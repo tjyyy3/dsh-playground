@@ -16,6 +16,8 @@ const statusLabel = (value) => ({
 function errorText(code) {
   return {
     account_required: msg('请在连接设置中核实 Playground 账号。', 'Verify your Playground account in Connection settings.'),
+    account_identity_missing: msg('当前账号缺少用户编号或邮箱，无法核实上传身份。请在连接设置中切换到有用户编号或邮箱的账号。',
+      'This account needs a user ID or email to verify uploads. In Connection settings, switch to an account with a user ID or email.'),
     confirm_again: msg('确认已失效。请检查当前账号和上传设置，再次核对。', 'Review the current account and upload settings, then open confirmation again.'),
     insecure_endpoint: msg('完整题包含隐藏评测材料，需要 HTTPS 上传端点。', 'Complete packages include hidden grading files and require an HTTPS upload endpoint.'),
     upload_record_failed: msg('无法读写 Host 的上传记录，请检查私有目录。', 'Could not access the Host upload record. Check the private storage directory.'),
@@ -80,7 +82,23 @@ function Receipt({ operation, retry, disabled }) {
       action(msg('再次尝试', 'Try again'), () => retry(operation.visibility, operation.id), { disabled })) : null);
 }
 
-export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, warnings, expirePreview }) {
+const progress = { uploading: 0, unknown: 1, received: 2, rejected: 2 };
+
+function mergeOperations(before, updates, replace = false) {
+  const byId = new Map(before.map((item) => [item.id, item]));
+  for (const item of updates) {
+    const current = byId.get(item.id);
+    const attempt = item.attempt ?? 0;
+    const currentAttempt = current?.attempt ?? 0;
+    if (!current || attempt > currentAttempt || (attempt === currentAttempt && progress[item.status] >= progress[current.status])) {
+      byId.set(item.id, item);
+    }
+  }
+  const operations = replace ? updates.map(({ id }) => byId.get(id)) : [...byId.values()];
+  return operations.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, accountIdentityMissing, warnings, expirePreview }) {
   const scope = useRequestScope([authoring, workspaceId, draft?.id, draft?.directory]);
   const bound = () => ({ workspaceId, draftId: draft?.id, taskDir: draft?.directory || '' });
   const [confirmation, setConfirmation] = React.useState(null);
@@ -88,14 +106,18 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerif
   const [error, setError] = React.useState('');
   const [busy, setBusy] = React.useState('');
   const held = React.useRef(null);
+  const operationUpdates = React.useRef(0);
   const refresh = async () => {
     if (!workspaceId || !authoring || !accountVerified) return;
     const operation = scope.begin('status');
     if (!operation) return;
+    const revision = operationUpdates.current;
     try {
       const value = await authoring({ action: 'uploadStatus', workspaceId, ...(draft?.id ? { draftId: draft.id } : {}) }, operation.signal);
       if (operation.isCurrent()) {
-        setOperations(value.operations || []);
+        // A status read started before a confirmation response may omit its operation.
+        const replace = revision === operationUpdates.current;
+        setOperations((before) => mergeOperations(before, value.operations || [], replace));
         if (value.error) setError(value.error);
       }
     } catch {
@@ -125,8 +147,8 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerif
   }
 
   function record(value) {
-    scope.abort('status');
-    setOperations((before) => [value, ...before.filter(({ id }) => id !== value.id)]);
+    operationUpdates.current++;
+    setOperations((before) => mergeOperations(before, [value]));
   }
 
   async function open(visibility = 'private', operationId) {
@@ -185,7 +207,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerif
   const showConfirmation = accountVerified && (ready || confirmation?.retry);
   const notes = [
     !ready && msg('请先生成有效的打包预览。', 'Prepare a valid package preview first.'),
-    !accountVerified && msg('请先在连接设置中核实 Playground 账号。', 'Verify your Playground account in Connection settings.'),
+    !accountVerified && errorText(accountIdentityMissing ? 'account_identity_missing' : 'account_required'),
   ].filter(Boolean);
   const selector = confirmation && !confirmation.retry ? h('select', {
     'aria-label': msg('可见性', 'Visibility'), value: confirmation.visibility, disabled: Boolean(busy),

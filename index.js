@@ -69,7 +69,7 @@ export function apply(ctx, config) {
         if (!token) return;
         const auth = await client.getCurrentUser({ token, signal });
         if (auth.authenticated && token === await resolveToken()) {
-          return { id: auth.user.id, name: auth.user.name || auth.user.email, token };
+          return { ...auth.user, token };
         }
       },
     });

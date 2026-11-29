@@ -75,7 +75,11 @@ async function inspect(taskDir, errors) {
 async function example(t, { errors = 0, duringCopy, beforePackage, alterFiles, realCli, homeWorkspace = false } = {}) {
   const { createAuthoring, createPlaygroundCli } = await modules();
   const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-authoring-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const services = [];
+  t.after(async () => {
+    for (const service of services) await service.dispose();
+    await rm(root, { recursive: true, force: true });
+  });
   const workspace = homeWorkspace ? root : join(root, 'workspace');
   const dataDir = homeWorkspace ? join(root, '.local', 'share', 'authoring') : join(root, 'data');
   const taskDir = join(workspace, 'task');
@@ -101,10 +105,13 @@ async function example(t, { errors = 0, duringCopy, beforePackage, alterFiles, r
     },
   };
   const workspaces = [{ id: 'workspace', path: workspace }];
-  const makeService = (options = {}) => createAuthoring({ dataDir, workspaceRegistry: { list: () => workspaces }, cli,
-    afterCopyFile: duringCopy && ((path) => duringCopy(taskDir, path)), ...options });
+  const makeService = (options = {}) => {
+    const service = createAuthoring({ dataDir, workspaceRegistry: { list: () => workspaces }, cli,
+      afterCopyFile: duringCopy && ((path) => duringCopy(taskDir, path)), ...options });
+    services.push(service);
+    return service;
+  };
   const service = makeService();
-  t.after(() => service.dispose?.());
   const input = { workspaceId: 'workspace', draftId: 'draft', taskDir };
   return { root, workspace, taskDir, dataDir, input, workspaces, calls, makeService, service, cli,
     prepare: (options, peerSignal) => service.prepare({ ...input, ...options }, undefined, peerSignal),
@@ -735,7 +742,7 @@ const uploadTag = '[authoring-upload]';
 const uploadSchema = 'playground-task-package-upload/v1';
 const account = { id: 17, name: 'Fixture author', token: 'private-fixture-token' };
 
-async function uploadExample(t, { endpoint = 'https://worker.invalid/api/task-packages', dryRun, upload, realCli } = {}) {
+async function uploadExample(t, { identifyUploadAccount, endpoint = 'https://worker.invalid/api/task-packages', dryRun, upload, realCli } = {}) {
   const f = await example(t, { realCli });
   let currentAccount = account;
   const calls = [];
@@ -756,15 +763,15 @@ async function uploadExample(t, { endpoint = 'https://worker.invalid/api/task-pa
     };
   }
   const open = () => {
-    const service = f.makeService({ identifyUploadAccount: async () => currentAccount, site: 'https://site.invalid/api' });
-    t.after(() => service.dispose());
+    const service = f.makeService({ identifyUploadAccount: identifyUploadAccount ?? (async () => currentAccount), site: 'https://site.invalid/api' });
     const invoke = (action, params, peerSignal) => service[action]({ ...f.input, ...params }, undefined, peerSignal);
     return { service, invoke };
   };
   const { invoke, service } = open();
   const plan = (visibility = 'private', params, peer) => invoke('plan', { visibility, ...params }, peer);
   const confirm = (confirmation, peer) => invoke('confirm', { confirmationId: confirmation.confirmationId }, peer);
-  return { ...f, open, service, invoke, calls, plan, confirm, setAccount: (value) => { currentAccount = value; } };
+  return { ...f, open, service, invoke, calls, plan, confirm, setAccount: (value) => { currentAccount = value; },
+    get zip() { return f.zip; } };
 }
 
 function uploaded(options, bytes, extra = {}) {
@@ -942,6 +949,114 @@ test(`${uploadTag} recovers durable status by workspace and filters out credenti
   }
   f.setAccount({ ...account, id: 18 });
   assert.deepEqual((await restarted.invoke('uploadStatus')).operations, []);
+});
+
+test('[upload-review] projects the attempt through confirmation, saved plan and status', async (t) => {
+  let invocations = 0;
+  const f = await uploadExample(t, { upload: (options, bytes) => ++invocations === 1 ? null : uploaded(options, bytes) });
+  await f.invoke('prepare');
+  const original = await f.confirm(await f.plan());
+  const retry = await f.plan('private', { operationId: original.id });
+  const received = await f.confirm(retry);
+  const status = await f.invoke('uploadStatus');
+  assert.deepEqual([original.attempt, received.attempt, status.operations[0].attempt, (await f.plan()).attempt], [1, 2, 2, 2]);
+});
+
+test('[upload-review] authorizes normalized email identities and refuses name-only auth/me responses', async (t) => {
+  const { createPlaygroundClient } = await import('../lib/api.js');
+  let body = { user: { email: '  Fixture@Example.invalid  ' } };
+  const client = createPlaygroundClient({ baseUrl: 'https://site.invalid/api',
+    fetchImpl: async (url) => {
+      assert.equal(String(url), 'https://site.invalid/api/auth/me');
+      return Response.json(body);
+    } });
+  const f = await uploadExample(t, { identifyUploadAccount: async (signal) => {
+    const { user } = await client.getCurrentUser({ token: account.token, signal });
+    return { ...user, token: account.token };
+  } });
+  await f.invoke('prepare');
+  const plan = await f.plan();
+  assert.equal(plan.status, 'confirm_upload');
+  body = { email: 'fixture@example.invalid' };
+  const received = await f.confirm(plan);
+  assert.equal(received.status, 'received');
+  assert.equal((await f.invoke('uploadStatus')).operations[0].id, received.id);
+
+  body = { id: 'fixture@example.invalid' };
+  assert.deepEqual((await f.invoke('uploadStatus')).operations, []);
+  body = { name: 'Fixture author' };
+  assert.equal((await f.plan()).error, 'account_identity_missing');
+  assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry', 'upload']);
+});
+
+test('[upload-review] binds the receipt link to the returned challenge ID', async (t) => {
+  let response = { challenge_url: 'https://site.invalid/api/user-submissions' };
+  const f = await uploadExample(t, { upload: (options, bytes) => uploaded(options, bytes, response) });
+  await f.invoke('prepare');
+  const wrongRoute = await f.confirm(await f.plan());
+  assert.equal(wrongRoute.status, 'received');
+  assert.equal(wrongRoute.receipt.challengeUrl, 'https://site.invalid/challenge/42');
+
+  response = { challenge_url: 'https://site.invalid/challenge/43' };
+  const wrongChallenge = await f.confirm(await f.plan('public'));
+  assert.equal(wrongChallenge.receipt.challengeUrl, 'https://site.invalid/challenge/42');
+  response = { challenge_id: undefined, challenge_url: 'https://site.invalid/challenge/42' };
+  await writeFile(join(f.taskDir, 'instruction.md'), 'Another fixture task');
+  await f.invoke('prepare');
+  const noId = await f.confirm(await f.plan());
+  assert.equal(noId.receipt.challengeUrl, undefined);
+});
+
+test('[upload-review] reclaims received and rejected packages and keeps unknown packages retryable', async (t) => {
+  let outcome = 'received';
+  const f = await uploadExample(t, { upload: (options, bytes) => {
+    if (outcome === 'rejected') return { rejection: 403 };
+    if (outcome === 'unknown') return null;
+    return uploaded(options, bytes);
+  } });
+  await f.invoke('prepare');
+  const received = await f.confirm(await f.plan());
+  const receivedZip = f.zip;
+  assert.equal(received.status, 'received');
+  outcome = 'unknown';
+  const unknown = await f.confirm(await f.plan('public'));
+  await writeFile(join(f.taskDir, 'instruction.md'), 'Changed task for the refusal case');
+  await f.invoke('prepare');
+  assert.ok((await lstat(receivedZip)).isFile(), 'the unknown public upload pins the shared ZIP');
+  outcome = 'rejected';
+  const refusedZip = f.zip;
+  const rejected = await f.confirm(await f.plan());
+  assert.equal(rejected.status, 'rejected');
+  await f.service.dispose();
+  await assert.rejects(lstat(refusedZip), { code: 'ENOENT' });
+  assert.ok((await lstat(receivedZip)).isFile());
+  const reopened = f.open();
+  const statuses = (await reopened.invoke('uploadStatus')).operations;
+  assert.deepEqual(new Set(statuses.map(({ status }) => status)), new Set(['received', 'rejected', 'unknown']));
+  const retry = await reopened.invoke('plan', { visibility: 'public', operationId: unknown.id });
+  assert.equal(retry.status, 'confirm_upload');
+  outcome = 'received';
+  assert.equal((await reopened.invoke('confirm', { confirmationId: retry.confirmationId })).status, 'received');
+
+  // A different Host's startup sweep can reclaim the retired package after the retry.
+  const sweeper = f.open();
+  await sweeper.service.dispose();
+  await assert.rejects(lstat(receivedZip), { code: 'ENOENT' });
+  const newStatuses = (await reopened.invoke('uploadStatus')).operations;
+  assert.deepEqual(new Set(newStatuses.map(({ status }) => status)), new Set(['received', 'rejected']));
+});
+
+test('[upload-review] reclaims a pin left before the journal record was published', async (t) => {
+  const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
+  const f = await uploadExample(t);
+  await f.invoke('prepare');
+  const folder = join(f.zip, '..');
+  const { identity, parentIdentity } = JSON.parse(await readFile(join(folder, 'owner.json'), 'utf8'));
+  uploadJournal(await realpath(f.dataDir)).pin({ folder, identity, parentIdentity });
+  assert.ok((await lstat(join(folder, 'uploads', 'pinned'))).isFile());
+  await f.service.dispose();
+  await assert.rejects(lstat(folder), { code: 'ENOENT' });
+  assert.deepEqual((await f.open().invoke('uploadStatus')).operations, []);
 });
 
 test('[authoring-upload-dryrun] real CLI reports the trusted prepared bytes and digest', {

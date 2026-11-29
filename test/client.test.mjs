@@ -9957,7 +9957,10 @@ async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
   };
   click('新建出题任务');
   await click('选择题目目录');
-  return { f, render, click, report, async revisit() {
+  return { f, render, click, report, setAuthUser(user) {
+    const auth = f.find(top(), (node) => node.type?.name === 'AuthStatusPanel' && node.props.onStatusChange);
+    auth.props.onStatusChange('authenticated', user);
+  }, async revisit() {
     const previous = view();
     tab('首页');
     assert.equal(f.find(top(), (node) => node.type === previous.type), undefined);
@@ -10162,4 +10165,77 @@ test('[authoring-upload] confirmation disables insecure endpoints and renders th
   assert.match(text(displayed), /赛题编号 42/);
   assert.equal(f.find(displayed, (node) => node.type === 'a').props.href, 'https://site.invalid/challenge/42');
   assert.equal(inputs.filter((action) => action === 'confirm').length, 1);
+});
+
+
+test('[upload-review] a delayed first confirmation cannot replace a second window’s receipt', async (t) => {
+  const firstConfirmation = Promise.withResolvers();
+  const taskDir = '/workspace/task';
+  const archive = { sizeBytes: 500, sha256: 'a'.repeat(64), counts: { agent: 2, runtime: 1, hidden: 2 } };
+  const ready = { status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', archive,
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] } };
+  const details = { ...archive, accountName: 'Fixture author', timeout: 20 * 60 * 1000, visibility: 'private',
+    endpoint: 'https://worker.invalid/api/task-packages', idempotencyKey: 'task-package:fixture-idempotency-key' };
+  const unknown = { ...details, id: 'shared-operation', attempt: 1, status: 'unknown', startedAt: '2026-11-29T01:01:00Z' };
+  const received = { ...unknown, attempt: 2, status: 'received', startedAt: '2026-11-29T01:02:00Z',
+    receipt: { challengeId: '42', challengeUrl: 'https://site.invalid/challenge/42' } };
+  let latest = unknown;
+  let firstList = [{ ...unknown, status: 'uploading' }];
+  async function workbench(onConfirm, list) {
+    const { f, click, render, setAuthUser } = await authoringReviewFixture(t, {
+      pickAuthorDirectory: async () => taskDir,
+      authoring: async (input) => {
+        if (input.action === 'prepare') return ready;
+        if (input.action === 'uploadStatus') return { operations: list() };
+        if (input.action === 'plan') return { ...details, status: 'confirm_upload', confirmationId: 'confirmation', canUpload: true };
+        if (input.action === 'confirm') return onConfirm();
+        return { status: 'cancelled' };
+      },
+    });
+    setAuthUser({ id: 17 });
+    await click('开始预检');
+    const panel = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+    await f.mount(panel);
+    const view = () => f.render(panel.type, panel.props);
+    return {
+      click(label) {
+        const tree = view();
+        const receipt = f.find(tree, (node) => node.type?.name === 'Receipt');
+        const button = buttonLabeled(f, tree, label) ?? buttonLabeled(f, f.render(receipt.type, receipt.props), label);
+        return button.props.onClick();
+      },
+      operation: () => f.find(view(), (node) => node.type?.name === 'Receipt')?.props.operation,
+    };
+  }
+
+  const first = await workbench(() => firstConfirmation.promise, () => firstList);
+  await first.click('核对上传信息');
+  const late = first.click('确认上传');
+  const second = await workbench(() => { latest = received; return latest; }, () => [latest]);
+  await second.click('再次尝试');
+  await second.click('确认上传');
+  firstList = [latest];
+  // The first window refreshes while its confirmation RPC is still pending.
+  await first.click('刷新');
+  assert.equal(first.operation().status, 'received');
+  firstConfirmation.resolve(unknown);
+  await late;
+  assert.equal(first.operation().status, 'received');
+  firstList = [{ ...unknown, status: 'uploading' }];
+  await first.click('刷新');
+  assert.equal(first.operation().status, 'received');
+});
+
+test('[upload-review] the Author page accepts email-only accounts and explains name-only accounts', async (t) => {
+  const { f, render, setAuthUser } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => '/workspace/task',
+    authoring: async () => ({}),
+  });
+  const panel = () => f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  setAuthUser({ email: 'Fixture@Example.invalid' });
+  assert.equal(panel().props.accountVerified, true);
+  setAuthUser({ name: 'Fixture author' });
+  const { type, props } = panel();
+  assert.equal(props.accountVerified, false);
+  assert.match(text(f.render(type, props)), /用户编号或邮箱/);
 });

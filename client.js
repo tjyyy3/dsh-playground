@@ -3376,19 +3376,19 @@ function noticeBadge(item) {
 }
 __name(noticeBadge, "noticeBadge");
 function noticeSchedule(item, start, end, startZone, now, unknown) {
-  const progress = start?.zone && end?.zone && start.ms < end.ms ? Math.min(100, Math.max(0, 100 * (now - start.ms) / (end.ms - start.ms))) : null;
+  const progress2 = start?.zone && end?.zone && start.ms < end.ms ? Math.min(100, Math.max(0, 100 * (now - start.ms) / (end.ms - start.ms))) : null;
   return h(
     "div",
     { className: "pg-notice-schedule" },
-    progress === null ? null : h(
+    progress2 === null ? null : h(
       "div",
       {
         className: "pg-notice-track",
         role: "progressbar",
         "aria-label": msg("赛程进度", "Competition progress"),
-        "aria-valuenow": Math.round(progress)
+        "aria-valuenow": Math.round(progress2)
       },
-      h("span", { style: { width: progress + "%", "--pg-notice-progress": progress + "%" } })
+      h("span", { style: { width: progress2 + "%", "--pg-notice-progress": progress2 + "%" } })
     ),
     h(
       "div",
@@ -4167,12 +4167,12 @@ function missingDetail(text) {
   return h("p", { className: "pg-detail-note" }, h("span", { "aria-hidden": true }, "ⓘ"), text);
 }
 __name(missingDetail, "missingDetail");
-function challengeOverview(detail, progress) {
+function challengeOverview(detail, progress2) {
   const content = !detail.contentGated && typeof detail.content === "string" ? detail.content : "";
   const firstParagraph = content.trim().split(/\r?\n\s*\r?\n/, 1)[0] || "";
   const excerpt = Array.from(firstParagraph);
   const summary2 = !detail.contentGated && excerpt.length ? excerpt.length > 240 ? `${excerpt.slice(0, 240).join("")}…` : firstParagraph : "";
-  const { workspace, submissions, partial } = progress || {};
+  const { workspace, submissions, partial } = progress2 || {};
   const { controllers, running, unknown, participation } = workspace || {};
   const controllerLabel = running ? msg(`主控任务 · ${running} 个运行中`, `Controller tasks · ${running} running`) : unknown ? msg("主控任务 · 状态未知", "Controller tasks · Status unknown") : msg("主控任务", "Controller tasks");
   const limit = detectStatementLimit(content);
@@ -4205,7 +4205,7 @@ function challengeOverview(detail, progress) {
   ];
 }
 __name(challengeOverview, "challengeOverview");
-function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competition, group, progress, close, focusFallback }) {
+function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competition, group, progress: progress2, close, focusFallback }) {
   const [detail, setDetail] = React11.useState(null);
   const [busy, setBusy] = React11.useState(false);
   const [failed, setFailed] = React11.useState(false);
@@ -4393,7 +4393,7 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
           h("button", { type: "button", className: "pg-button", disabled: busy, onClick: load }, busy ? msg("正在读取…", "Loading…") : msg("重试", "Retry"))
         ) : null,
         busy && !detail && !failed ? h("p", { className: "pg-note" }, msg("正在读取赛题详情…", "Loading challenge details…")) : null,
-        detail && tab === "overview" ? challengeOverview(detail, progress) : null,
+        detail && tab === "overview" ? challengeOverview(detail, progress2) : null,
         detail && tab === "statement" ? renderStatement() : null,
         detail && tab === "resources" ? renderResources() : null,
         tab === "overview" && tags.length ? h(
@@ -4448,8 +4448,8 @@ function challengeProgress(challengeId, controllerRows = [], sessions = [], hist
   return { workspace, submissions, partial, score };
 }
 __name(challengeProgress, "challengeProgress");
-function progressSummary(progress, msg2) {
-  const { workspace, submissions, partial, score } = progress;
+function progressSummary(progress2, msg2) {
+  const { workspace, submissions, partial, score } = progress2;
   const { controllers, running, unknown } = workspace;
   const lines = [];
   if (controllers) {
@@ -5659,7 +5659,7 @@ function competitionsSection(items, now, actions) {
       const count = period ? period.count : item.count;
       const start = noticeScheduleDate(schedule.startAt)?.ms;
       const end = noticeScheduleDate(schedule.endAt)?.ms;
-      const progress = status === "live" && Number.isFinite(start) && Number.isFinite(end) && start < now && now < end ? (now - start) / (end - start) : void 0;
+      const progress2 = status === "live" && Number.isFinite(start) && Number.isFinite(end) && start < now && now < end ? (now - start) / (end - start) : void 0;
       return h(
         "li",
         { key: item.id, className: "pg-home-contest" },
@@ -5671,9 +5671,9 @@ function competitionsSection(items, now, actions) {
           remaining && h("span", null, remaining),
           positiveCount(count) && h("span", null, msg(formatHomeNumber(count) + " 道题", formatHomeNumber(count) + " challenges"))
         ),
-        progress !== void 0 ? h("progress", {
+        progress2 !== void 0 ? h("progress", {
           className: "pg-home-contest-progress",
-          value: progress,
+          value: progress2,
           max: 1,
           "aria-label": msg("比赛时间进度", "Competition time elapsed")
         }) : null,
@@ -5858,6 +5858,10 @@ var statusLabel = /* @__PURE__ */ __name((value) => ({
 function errorText(code) {
   return {
     account_required: msg("请在连接设置中核实 Playground 账号。", "Verify your Playground account in Connection settings."),
+    account_identity_missing: msg(
+      "当前账号缺少用户编号或邮箱，无法核实上传身份。请在连接设置中切换到有用户编号或邮箱的账号。",
+      "This account needs a user ID or email to verify uploads. In Connection settings, switch to an account with a user ID or email."
+    ),
     confirm_again: msg("确认已失效。请检查当前账号和上传设置，再次核对。", "Review the current account and upload settings, then open confirmation again."),
     insecure_endpoint: msg("完整题包含隐藏评测材料，需要 HTTPS 上传端点。", "Complete packages include hidden grading files and require an HTTPS upload endpoint."),
     upload_record_failed: msg("无法读写 Host 的上传记录，请检查私有目录。", "Could not access the Host upload record. Check the private storage directory."),
@@ -5940,7 +5944,22 @@ function Receipt({ operation, retry, disabled }) {
   );
 }
 __name(Receipt, "Receipt");
-function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, warnings, expirePreview }) {
+var progress = { uploading: 0, unknown: 1, received: 2, rejected: 2 };
+function mergeOperations(before, updates, replace = false) {
+  const byId = new Map(before.map((item) => [item.id, item]));
+  for (const item of updates) {
+    const current = byId.get(item.id);
+    const attempt = item.attempt ?? 0;
+    const currentAttempt = current?.attempt ?? 0;
+    if (!current || attempt > currentAttempt || attempt === currentAttempt && progress[item.status] >= progress[current.status]) {
+      byId.set(item.id, item);
+    }
+  }
+  const operations = replace ? updates.map(({ id }) => byId.get(id)) : [...byId.values()];
+  return operations.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+__name(mergeOperations, "mergeOperations");
+function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, accountIdentityMissing, warnings, expirePreview }) {
   const scope = useRequestScope([authoring, workspaceId, draft?.id, draft?.directory]);
   const bound = /* @__PURE__ */ __name(() => ({ workspaceId, draftId: draft?.id, taskDir: draft?.directory || "" }), "bound");
   const [confirmation, setConfirmation] = React15.useState(null);
@@ -5948,14 +5967,17 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, wa
   const [error, setError] = React15.useState("");
   const [busy, setBusy] = React15.useState("");
   const held = React15.useRef(null);
+  const operationUpdates = React15.useRef(0);
   const refresh = /* @__PURE__ */ __name(async () => {
     if (!workspaceId || !authoring || !accountVerified) return;
     const operation = scope.begin("status");
     if (!operation) return;
+    const revision = operationUpdates.current;
     try {
       const value = await authoring({ action: "uploadStatus", workspaceId, ...draft?.id ? { draftId: draft.id } : {} }, operation.signal);
       if (operation.isCurrent()) {
-        setOperations(value.operations || []);
+        const replace = revision === operationUpdates.current;
+        setOperations((before) => mergeOperations(before, value.operations || [], replace));
         if (value.error) setError(value.error);
       }
     } catch {
@@ -5990,8 +6012,8 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, wa
   }
   __name(clear, "clear");
   function record(value) {
-    scope.abort("status");
-    setOperations((before) => [value, ...before.filter(({ id }) => id !== value.id)]);
+    operationUpdates.current++;
+    setOperations((before) => mergeOperations(before, [value]));
   }
   __name(record, "record");
   async function open(visibility = "private", operationId) {
@@ -6049,7 +6071,7 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, wa
   const showConfirmation = accountVerified && (ready || confirmation?.retry);
   const notes = [
     !ready && msg("请先生成有效的打包预览。", "Prepare a valid package preview first."),
-    !accountVerified && msg("请先在连接设置中核实 Playground 账号。", "Verify your Playground account in Connection settings.")
+    !accountVerified && errorText(accountIdentityMissing ? "account_identity_missing" : "account_required")
   ].filter(Boolean);
   const selector = confirmation && !confirmation.retry ? h("select", {
     "aria-label": msg("可见性", "Visibility"),
@@ -6281,7 +6303,7 @@ function Preview({ result, prepare, enabled }) {
   );
 }
 __name(Preview, "Preview");
-function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory, accountVerified, accountId }) {
+function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory, accountVerified, uploadAccount, accountIdentityMissing }) {
   usePluginLanguage();
   const scope = useRequestScope([workspaceId]);
   const [session] = React16.useState(() => {
@@ -6461,12 +6483,13 @@ function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory, a
         [msg("评测主张", "Grading claims"), metadata.claims || void 0]
       ].filter(([, value]) => value !== void 0).map(([name, value]) => h("div", { key: name }, h("dt", null, name), h("dd", null, value)))) : null,
       h(UploadPanel, {
-        key: JSON.stringify([draft?.id, draft?.directory, draft?.name, result?.snapshotAt, accountVerified, accountId]),
+        key: JSON.stringify([draft?.id, draft?.directory, draft?.name, result?.snapshotAt, accountVerified, uploadAccount]),
         authoring,
         workspaceId,
         draft,
         ready: Boolean(result?.archive),
         accountVerified,
+        accountIdentityMissing,
         warnings: report?.summary.warnings,
         expirePreview: /* @__PURE__ */ __name(() => {
           if (draft) draft.hasPreview = false;
@@ -6478,6 +6501,15 @@ function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory, a
   );
 }
 __name(AuthoringPanel, "AuthoringPanel");
+
+// lib/authoring-account.js
+function uploadAccountIdentity(user) {
+  const id = user?.id;
+  if (typeof id === "string" && id || Number.isSafeInteger(id)) return { accountId: String(id) };
+  const email = typeof user?.email === "string" ? user.email.trim().toLowerCase() : "";
+  if (/^[^\s@]+@[^\s@]+$/.test(email)) return { accountEmail: email };
+}
+__name(uploadAccountIdentity, "uploadAccountIdentity");
 
 // src/client/controller/task-evidence.js
 function taskEvidence({ state, liveEnd, terminalText }) {
@@ -6762,6 +6794,7 @@ function ControllerPanel(props) {
   const [authStatus, setAuthStatus] = React17.useState("checking");
   const [accountName, setAccountName] = React17.useState("");
   const [accountId, setAccountId] = React17.useState(void 0);
+  const [uploadAccount, setUploadAccount] = React17.useState(void 0);
   const [configuredBase, setConfiguredBase] = React17.useState("");
   const [authReason, setAuthReason] = React17.useState("");
   const [cliUpdate, setCliUpdate] = React17.useState(null);
@@ -6771,6 +6804,7 @@ function ControllerPanel(props) {
     setAuthReason(reason);
     setAccountName(status === "authenticated" ? user?.name || user?.email || "" : "");
     setAccountId(status === "authenticated" ? user?.id : void 0);
+    setUploadAccount(status === "authenticated" ? uploadAccountIdentity(user) : void 0);
     setConfiguredBase(baseUrl || "");
     setCliUpdate(update);
   });
@@ -7430,8 +7464,9 @@ function ControllerPanel(props) {
         memory: props.authoringMemory,
         authoring: props.authoring,
         pickAuthorDirectory: props.pickAuthorDirectory,
-        accountVerified: authStatus === "authenticated" && accountId != null,
-        accountId
+        accountVerified: authStatus === "authenticated" && Boolean(uploadAccount),
+        uploadAccount,
+        accountIdentityMissing: authStatus === "authenticated" && !uploadAccount
       }) : null,
       view === "controller" && showTasks ? h(
         React17.Fragment,
@@ -7654,13 +7689,13 @@ var React20 = __toESM(require("react"), 1);
 // src/client/tasks/submit-evidence.js
 var needsQuotaDecision = /* @__PURE__ */ __name((request) => request?.status === "awaiting_user" && request.policy?.askFirst !== false, "needsQuotaDecision");
 function submissionStatus(item, bundleMissing) {
-  const progress = receiptProgress(item, void 0, { bundleMissing });
-  if (item?.bundleNotReceived && !progress.scoreIsFinal) return { key: "missing", tone: "warning", shape: "dot", label: msg("未收到评测包，需重新提交", "Bundle missing. Submit again.") };
-  if (progress.stage === "failed") return { key: "failed", tone: "error", shape: "ring", label: msg("未通过", "Failed") };
-  if (progress.scoreIsFinal) return { key: "final", tone: "scored", shape: "square", label: progress.stage === "finalLate" ? msg("赛后评分完成", "Late score finalized") : msg("评分完成", "Scored") };
+  const progress2 = receiptProgress(item, void 0, { bundleMissing });
+  if (item?.bundleNotReceived && !progress2.scoreIsFinal) return { key: "missing", tone: "warning", shape: "dot", label: msg("未收到评测包，需重新提交", "Bundle missing. Submit again.") };
+  if (progress2.stage === "failed") return { key: "failed", tone: "error", shape: "ring", label: msg("未通过", "Failed") };
+  if (progress2.scoreIsFinal) return { key: "final", tone: "scored", shape: "square", label: progress2.stage === "finalLate" ? msg("赛后评分完成", "Late score finalized") : msg("评分完成", "Scored") };
   if (!platformReceivedBundle(item) && item?.submissionState === "created") return { key: "created", tone: "warning", shape: "striped", label: msg("已创建，上传未确认", "Created. Upload unconfirmed.") };
-  if (progress.stage === "evaluating") return { key: "evaluating", tone: "evaluating", shape: "dot", label: msg("评测中", "Evaluating") };
-  return { key: bundleMissing || progress.stage === "incomplete" || item?.scoringState?.actionNeeded ? "attention" : "other", tone: progress.badgeTone, label: progress.badgeText };
+  if (progress2.stage === "evaluating") return { key: "evaluating", tone: "evaluating", shape: "dot", label: msg("评测中", "Evaluating") };
+  return { key: bundleMissing || progress2.stage === "incomplete" || item?.scoringState?.actionNeeded ? "attention" : "other", tone: progress2.badgeTone, label: progress2.badgeText };
 }
 __name(submissionStatus, "submissionStatus");
 function submissionTotals(items, { counts, scoringTotals, partial, nextCursor } = {}, now = /* @__PURE__ */ new Date()) {
@@ -8317,7 +8352,7 @@ __name(MaterialPermissions, "MaterialPermissions");
 function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission, materials, t, inline, renderInline, account, authorizationScope, activeView = true, diagnostics, suppressError }) {
   const task = state?.task;
   const receipt = state?.receipt;
-  const progress = receiptProgress(receipt, t, { running });
+  const progress2 = receiptProgress(receipt, t, { running });
   const identity = useRequestScope([sessionId, task?.challengeId, task?.baseUrl, task?.mode, cwd, account, activeView]);
   const projection = JSON.stringify([state?.submission, state?.materialAccess]);
   const operation = useRequestScope([identity, projection, allowed, run, submission]);
@@ -8576,7 +8611,7 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
     receipt ? h(
       "details",
       { className: "pg-raw" },
-      h("summary", null, `${t("progress.attempt")} #${receipt.attemptId ?? "—"} · ${progress.badgeText} · ${progress.stageText} · ${progress.scoreText}`),
+      h("summary", null, `${t("progress.attempt")} #${receipt.attemptId ?? "—"} · ${progress2.badgeText} · ${progress2.stageText} · ${progress2.scoreText}`),
       h(PlaygroundToolCard, { phase: "result", block: { meta: { playground: receipt } }, toolName: "playground_get_attempt", t })
     ) : null,
     error ? h("p", { className: "pg-error", role: "alert" }, error) : null,
@@ -8626,10 +8661,10 @@ function TaskSummaryRow({ session, attempts, selected, onSelect, onOpen, selectR
   const state = session.projectionValues?.playgroundTask || {};
   const task = state.task;
   const receipt = withLatestAttempt(state, attempts, session.id);
-  const progress = receiptProgress(receipt, zhText, { running: session.running });
+  const progress2 = receiptProgress(receipt, zhText, { running: session.running });
   const title2 = task?.title || session.displayTitle?.replace(/^Playground · /, "") || msg("Playground 任务", "Playground task");
   const challengeId = task?.challengeId || msg("赛题待读取", "Challenge pending");
-  const stage = receipt || task || session.running ? progress.stageText : msg("状态待读取", "Status pending");
+  const stage = receipt || task || session.running ? progress2.stageText : msg("状态待读取", "Status pending");
   const updatedAt = session.updatedAt || session.lastActivityAt || session.createdAt;
   const updated = updatedAt ? new Date(updatedAt).toLocaleString(msg("zh-CN", "en-US"), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : msg("暂无时间", "Time unavailable");
   return h(
@@ -8647,8 +8682,8 @@ function TaskSummaryRow({ session, attempts, selected, onSelect, onOpen, selectR
       h(
         "span",
         { className: "pg-task-row-side" },
-        h("span", { className: "pg-badge", "data-tone": progress.badgeTone }, progress.badgeText),
-        h("span", { className: "pg-task-row-score" }, progress.scoreText),
+        h("span", { className: "pg-badge", "data-tone": progress2.badgeTone }, progress2.badgeText),
+        h("span", { className: "pg-task-row-score" }, progress2.scoreText),
         h("span", { className: "pg-task-row-updated" }, updated)
       )
     ),
@@ -8767,7 +8802,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
       const id = Number(item.id);
       const latest2 = id === latestId;
       const attempt = latest2 ? receipt : attempts?.[attemptKey({ baseUrl, challengeId }, id)]?.attempt;
-      const progress = receiptProgress(withHistoryAttempt(item, attempt, { latest: latest2, closed: closedIds.includes(id) }), t, { bundleMissing: missing.has(id) });
+      const progress2 = receiptProgress(withHistoryAttempt(item, attempt, { latest: latest2, closed: closedIds.includes(id) }), t, { bundleMissing: missing.has(id) });
       const created = Number.isFinite(Date.parse(item.createdAt)) ? new Date(item.createdAt).toLocaleString(msg("zh-CN", "en-US"), { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : msg("提交时间未知", "Submission time unknown");
       const own = linked.has(id);
       return h(
@@ -8777,12 +8812,12 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
           "div",
           { className: "pg-row-main" },
           msg(`提交 #${item.id ?? "—"}`, `Submission #${item.id ?? "—"}`),
-          h("div", { className: "pg-row-sub" }, created, " · ", progress.stageText, " · ", progress.scoreText)
+          h("div", { className: "pg-row-sub" }, created, " · ", progress2.stageText, " · ", progress2.scoreText)
         ),
         h(
           "div",
           { className: "pg-history-side" },
-          h("span", { className: "pg-badge", "data-tone": progress.badgeTone }, progress.badgeText),
+          h("span", { className: "pg-badge", "data-tone": progress2.badgeTone }, progress2.badgeText),
           h("span", { className: "pg-badge", "data-tone": own ? "success" : "neutral" }, own ? msg("本对话", "This chat") : msg("未关联到对话", "Unlinked to this chat")),
           h("span", { className: "pg-badge pg-identity", "data-tone": "neutral" }, item.identity === "agent" ? msg("Agent 账号 · ", "Agent account · ") + (item.agentName || item.authorName || msg("未命名", "Unnamed")) : msg("本人", "My account"))
         )
