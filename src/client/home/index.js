@@ -3,7 +3,7 @@ import { currentLanguage, msg } from '../shared/language.js';
 import { h } from '../shared/react.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';
 import { competitionName, competitionStatusText, competitionValue, periodName, startingPeriod } from '../catalog/index.js';
-import { challengeProgress } from '../catalog/progress.js';
+import { useChallengeDetailProgress } from '../catalog/detail-progress.js';
 import { receiptProgress } from '../tasks/attempts.js';
 import { noticeScheduleDate } from '../controller/competition-notice-state.js';
 import { homeCss } from './styles.js';
@@ -154,7 +154,7 @@ function latestAttempt(result, account) {
       ? item : latest, undefined);
 }
 
-export function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, actions, handoff, requestTask }) {
+export function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
   const [snapshot, setSnapshot] = React.useState(null);
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
@@ -191,6 +191,8 @@ export function HomePanel({ query, account, authStatus, workspace, inspection, c
     return () => abort.abort();
   }, [query, controllerId, authStatus, account]);
 
+  const detailProgress = useChallengeDetailProgress({ detail, query, webBase, controllerRows, taskSessions,
+    account: authStatus === 'authenticated' ? account : undefined });
   const now = Date.now();
   const feed = snapshot?.feed?.slice(0, 8).map((item) => ({ ...item, text: feedText(item.text) })).filter((item) => item.text);
   const challenges = snapshot?.challenges?.slice(0, 6);
@@ -213,7 +215,7 @@ export function HomePanel({ query, account, authStatus, workspace, inspection, c
           const title = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
           return h('li', { key: item.id }, h('button', { type: 'button', 'aria-haspopup': 'dialog',
             ref: (node) => { if (node) entries.current.set(item.id, node); else entries.current.delete(item.id); },
-            onClick: () => setDetail(item) }, title),
+            onClick: () => setDetail({ ...item }) }, title),
           positiveCount(item.attempts) ? h('span', null, msg(formatHomeNumber(item.attempts) + ' 次', formatHomeNumber(item.attempts) + ' attempts')) : null);
         }))) : null,
       feed?.length ? h('section', null, h('h2', null, msg('实时动态', 'Live activity')),
@@ -223,6 +225,6 @@ export function HomePanel({ query, account, authStatus, workspace, inspection, c
             when ? h('time', { dateTime: item.time }, when) : null);
         }))) : null) : null,
     detail ? h(ChallengeDetailDrawer, { key: detail.id, challenge: detail, query, handoff, requestTask,
-      progress: challengeProgress(detail.id, taskRows, [], undefined, undefined, account),
+      progress: detailProgress,
       close: () => setDetail(null), focusFallback: () => [entries.current.get(detail.id), heading.current] }) : null);
 }

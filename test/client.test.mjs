@@ -8515,6 +8515,60 @@ async function homeFixture(t, reply = homeReply, extra = {}) {
   return { f, props, Component, calls, render, home, mount };
 }
 
+test('[review-137] Home and Catalog show the same task and submission for the signed-in challenge', async (t) => {
+  const account = 'account-a';
+  const webBase = 'https://play.example.test';
+  const challenge = homeReply.challenges[0];
+  const controllerRows = [{ childId: 'child-a', state: 'running', challenge: { id: challenge.id, baseUrl: webBase } }];
+  const queries = [];
+  const page = await homeFixture(t, undefined, { query: async (input) => {
+    queries.push(input);
+    if (input.action === 'home') return homeReply;
+    if (input.action === 'catalog') return { ok: true, webBase, challenges: { items: [challenge] } };
+    if (input.action === 'challenge') return { ...challengeDetail(), id: challenge.id };
+    if (input.action === 'my_attempts') return { ok: true, items: [{ id: 101, challengeId: challenge.id, authorId: account }] };
+    assert.fail(input.action);
+  } });
+  const { f } = page;
+  globalThis.document = { addEventListener() {}, removeEventListener() {} };
+  t.after(() => { delete globalThis.document; });
+  f.find(page.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: account }, webBase);
+  const home = page.home();
+  await page.mount();
+  const renderHome = () => f.render(home.type, { ...home.props, taskRows: controllerRows, controllerRows });
+  buttonLabeled(f, renderHome(), challenge.titleZh).props.onClick();
+
+  const library = f.registrations.get('playground.library');
+  const panel = f.find(f.render(library.Component, { ...page.props, libraryOnly: true, section: 'catalog', controllerRows, account }),
+    (node) => node.type?.name === 'CatalogPanel');
+  const catalog = { ...panel, props: { ...panel.props, webBase } };
+  buttonLabeled(f, await f.mount(catalog), '查看详情').props.onClick();
+  const renderCatalog = () => f.render(catalog.type, catalog.props);
+
+  const readDrawer = async (render) => {
+    f.effects.length = 0;
+    render();
+    const cleanups = f.effects.splice(0).map((effect) => effect());
+    try {
+      await settle();
+      const drawer = f.find(render(), (node) => node.type?.name === 'ChallengeDetailDrawer');
+      const shown = await f.mount(drawer);
+      return ['本地任务', '我的进度 · 当前账号'].map((label) => {
+        const section = f.find(shown, (node) => node.props?.['aria-label'] === label);
+        return findAll(section, (node) => node.type === 'dd').map(text);
+      });
+    } finally {
+      cleanups.forEach((cleanup) => cleanup?.());
+    }
+  };
+  const fromHome = await readDrawer(renderHome);
+  const fromCatalog = await readDrawer(renderCatalog);
+  assert.deepEqual(fromCatalog, [['1', '—'], ['1']]);
+  assert.deepEqual(fromHome, fromCatalog);
+  assert.deepEqual(queries.filter(({ action }) => action === 'my_attempts'),
+    Array(2).fill({ action: 'my_attempts', challengeId: challenge.id, limit: 1 }));
+});
+
 test('[home] defaults to home, remembers a tab on remount, and the brand returns home', async (t) => {
   const page = await homeFixture(t);
   const tab = (label) => page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === label);

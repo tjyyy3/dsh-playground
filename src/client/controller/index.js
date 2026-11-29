@@ -13,6 +13,7 @@ import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
 import { CompetitionNotices, CompetitionNoticeSetting } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
 import { HomePanel } from '../home/index.js';
+import { playgroundTaskSessions } from '../tasks/sessions.js';
 import { taskEvidence } from './task-evidence.js';
 import { calendarTime, challengeSubtitle, taskProvider, taskRowTime } from './task-presentation.js';
 
@@ -475,7 +476,9 @@ function ControllerPanel(props) {
     challengeGroups.get(groupKey).rows.push(item);
   }
   const taskCount = (tasks?.rows?.length ?? 0) - maintenance.length;
-  const taskRows = tasks?.kind === 'ready' ? tasks.rows.filter(({ category }) => category !== 'maintenance') : undefined;
+  const controllerRows = tasks?.kind === 'ready' ? tasks.rows : undefined;
+  const taskRows = controllerRows?.filter(({ category }) => category !== 'maintenance');
+  const homeTaskSessions = view === 'home' ? playgroundTaskSessions(sessions).filter(({ id }) => !workspaces.archivedSessionIds?.includes(id)) : undefined;
   const childAddress = expectedId && (row?.mode === 'continuable' || row?.mode === 'one-shot')
     ? { parentSessionId: expectedId, childSessionId: row.childId, mode: row.mode } : null;
   const evidenceLabels = {
@@ -574,7 +577,8 @@ function ControllerPanel(props) {
           h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true }, h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }), h('path', { d: 'M15 4v16' }))) : null)),
     h('div', { className: 'pg-controller-body', ref: (node) => { pane.body = node; } },
       view === 'home' ? h(HomePanel, { query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
-        inspection, controllerId: homeController, taskRows, requestTask: props.requestTask,
+        inspection, controllerId: homeController, taskRows, controllerRows, taskSessions: homeTaskSessions, webBase: configuredBase,
+        requestTask: props.requestTask,
         handoff: { state: dispatchState, start: (challenge) => startHandoff(challenge, undefined, { webBase: configuredBase }) },
         actions: { browse, controller: showController, submissions: () => selectTab('submissions'),
           settings: () => setView('settings'), versions: showVersion, recheck: () => setRetry(retry + 1),
@@ -603,7 +607,7 @@ function ControllerPanel(props) {
         view === 'settings' ? h(CompetitionNoticeSetting, { memory: props.noticeMemory }) : null,
         visited.has('settings') ? h(ReleaseStatusPanel, { query: props.query, checks: props.releaseChecks,
           installRelease: props.installRelease, visit: releaseVisit }) : null),
-      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows: tasks?.kind === 'ready' ? tasks.rows : undefined, account: authStatus === 'authenticated' ? accountId : undefined } : {}) })) : null),
+      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: authStatus === 'authenticated' ? accountId : undefined } : {}) })) : null),
       view === 'controller' && showTasks ? h(React.Fragment, null,
         h('div', { className: 'pg-controller-resize', role: 'separator', tabIndex: 0, 'aria-label': msg('调整任务侧栏宽度', 'Resize task sidebar'), 'aria-orientation': 'vertical', 'aria-valuemin': 300, 'aria-valuemax': 520, 'aria-valuenow': taskWidth,
           onKeyDown: (event) => { const next = { ArrowLeft: taskWidth + 10, ArrowRight: taskWidth - 10, Home: 300, End: 520 }[event.key]; if (next !== undefined) { event.preventDefault(); resize(next); } },

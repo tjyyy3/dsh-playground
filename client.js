@@ -490,7 +490,7 @@ __name(stateLabel, "stateLabel");
 var zhText = /* @__PURE__ */ __name((key2) => key2.split(".").reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key2, "zhText");
 
 // src/client/controller/index.js
-var React11 = __toESM(require("react"), 1);
+var React12 = __toESM(require("react"), 1);
 
 // src/client/shared/workspaces.js
 function workspaceOptions(items) {
@@ -2764,7 +2764,7 @@ var controllerPanelCss = `
 `;
 
 // src/client/home/index.js
-var React10 = __toESM(require("react"), 1);
+var React11 = __toESM(require("react"), 1);
 
 // src/client/catalog/detail.js
 var React8 = __toESM(require("react"), 1);
@@ -3395,7 +3395,7 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
 __name(ChallengeDetailDrawer, "ChallengeDetailDrawer");
 
 // src/client/catalog/index.js
-var React9 = __toESM(require("react"), 1);
+var React10 = __toESM(require("react"), 1);
 
 // src/client/catalog/progress.js
 var samePlatform = /* @__PURE__ */ __name((base, other) => Boolean(base && other && webRootOf(base) === webRootOf(other)), "samePlatform");
@@ -3439,6 +3439,30 @@ function progressSummary(progress, msg2) {
   return lines;
 }
 __name(progressSummary, "progressSummary");
+
+// src/client/catalog/detail-progress.js
+var React9 = __toESM(require("react"), 1);
+function useChallengeDetailProgress({ detail, active = true, account, webBase, query, controllerRows, taskSessions }) {
+  const [history, setHistory] = React9.useState(null);
+  const signedIn = account != null && account !== "";
+  React9.useEffect(() => {
+    if (!signedIn || !active || !webBase || !detail) {
+      setHistory(null);
+      return;
+    }
+    const abort = new AbortController();
+    const input = { action: "my_attempts", challengeId: String(detail.id), limit: 1 };
+    void Promise.resolve().then(() => query(input, abort.signal)).then((result) => {
+      if (!abort.signal.aborted && result?.ok === true) setHistory({ account, webBase, query, detail, result });
+    }).catch(() => {
+    });
+    return () => abort.abort();
+  }, [active, account, webBase, query, detail]);
+  if (!detail) return void 0;
+  const current = active && signedIn && history?.account === account && history.webBase === webBase && history.query === query && history.detail === detail ? history.result : void 0;
+  return challengeProgress(detail.id, controllerRows, taskSessions, current, webBase, account);
+}
+__name(useChallengeDetailProgress, "useChallengeDetailProgress");
 
 // src/client/catalog/index.js
 var competitionGroups = /* @__PURE__ */ __name(() => [["live", msg("进行中", "Live")], ["upcoming", msg("即将开始", "Upcoming")], ["ended", msg("已结束", "Ended")]], "competitionGroups");
@@ -3524,28 +3548,27 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
   const target = catalogNotice?.target;
   const noticeTitle = catalogNotice && msg(catalogNotice.titleZh || catalogNotice.title, catalogNotice.title || catalogNotice.titleZh);
   const noticeCompetition = target?.competition ? `competition:${target.competition}` : target?.season ? `season:${target.season}` : "";
-  const [gatedIds] = React9.useState(() => new Set(target?.gatedChallengeId ? [target.gatedChallengeId] : []));
-  const [search, setSearch] = React9.useState("");
-  const [season, setSeason] = React9.useState(noticeCompetition || destination?.value || "");
-  const [period, setPeriod] = React9.useState(target?.period ?? destination?.period ?? "");
-  const [group, setGroup] = React9.useState(target?.group ?? "");
-  const [origin, setOrigin] = React9.useState("");
-  const [disciplineChoice, setDisciplineChoice] = React9.useState("");
-  const [otherDiscipline, setOtherDiscipline] = React9.useState("");
-  const [appliedOther, setAppliedOther] = React9.useState(null);
-  const [sort, setSort] = React9.useState("newest");
-  const [openOnly, setOpenOnly] = React9.useState(false);
-  const [competitionTable, setCompetitionTable] = React9.useState(null);
-  const [list, setList] = React9.useState(null);
-  const [facets, setFacets] = React9.useState(null);
-  const [busy, setBusy] = React9.useState("");
-  const [failure, setFailure] = React9.useState(null);
-  const [status, setStatus] = React9.useState(null);
-  const [notice, setNotice] = React9.useState(null);
-  const [latest] = React9.useState(() => ({ controller: null, metadataOnly: false, facets: null, heading: null, count: null, more: null, details: /* @__PURE__ */ new Map(), refocus: null }));
-  const [detail, setDetail] = React9.useState(null);
-  const [catalogHistory, setCatalogHistory] = React9.useState(null);
-  const [detailHistory, setDetailHistory] = React9.useState(null);
+  const [gatedIds] = React10.useState(() => new Set(target?.gatedChallengeId ? [target.gatedChallengeId] : []));
+  const [search, setSearch] = React10.useState("");
+  const [season, setSeason] = React10.useState(noticeCompetition || destination?.value || "");
+  const [period, setPeriod] = React10.useState(target?.period ?? destination?.period ?? "");
+  const [group, setGroup] = React10.useState(target?.group ?? "");
+  const [origin, setOrigin] = React10.useState("");
+  const [disciplineChoice, setDisciplineChoice] = React10.useState("");
+  const [otherDiscipline, setOtherDiscipline] = React10.useState("");
+  const [appliedOther, setAppliedOther] = React10.useState(null);
+  const [sort, setSort] = React10.useState("newest");
+  const [openOnly, setOpenOnly] = React10.useState(false);
+  const [competitionTable, setCompetitionTable] = React10.useState(null);
+  const [list, setList] = React10.useState(null);
+  const [facets, setFacets] = React10.useState(null);
+  const [busy, setBusy] = React10.useState("");
+  const [failure, setFailure] = React10.useState(null);
+  const [status, setStatus] = React10.useState(null);
+  const [notice, setNotice] = React10.useState(null);
+  const [latest] = React10.useState(() => ({ controller: null, metadataOnly: false, facets: null, heading: null, count: null, more: null, details: /* @__PURE__ */ new Map(), refocus: null }));
+  const [detail, setDetail] = React10.useState(null);
+  const [catalogHistory, setCatalogHistory] = React10.useState(null);
   const openDetail = /* @__PURE__ */ __name((item) => setDetail({ ...item }), "openDetail");
   const discipline = disciplineChoice === OTHER_DISCIPLINE ? appliedOther : disciplineChoice;
   const otherPending = discipline === null;
@@ -3675,14 +3698,14 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
     }
   }, "loadMore");
   const retry = /* @__PURE__ */ __name(() => failure?.kind === "more" ? canLoadMore ? loadMore() : load() : load(failure?.filters, { refresh: failure?.refresh }), "retry");
-  React9.useEffect(() => {
+  React10.useEffect(() => {
     load();
     return () => {
       latest.controller?.abort();
       latest.controller = null;
     };
   }, [query]);
-  React9.useEffect(() => {
+  React10.useEffect(() => {
     const ids = latest.refocus;
     if (!ids) return;
     latest.refocus = null;
@@ -3717,7 +3740,7 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
   }));
   const trackedIds = JSON.stringify(loaded.map(({ id }) => String(id)).filter((id) => tracked.has(id)));
   const signedIn = account != null && account !== "";
-  React9.useEffect(() => {
+  React10.useEffect(() => {
     if (!signedIn) {
       setCatalogHistory(null);
       return;
@@ -3731,30 +3754,9 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
     void read();
     return () => abort.abort();
   }, [active, account, webBase, query, shownList, trackedIds]);
-  React9.useEffect(() => {
-    if (!signedIn) {
-      setDetailHistory(null);
-      return;
-    }
-    if (!active || !webBase || !detail) return;
-    const abort = new AbortController();
-    const read = /* @__PURE__ */ __name(async () => {
-      const input = { action: "my_attempts", challengeId: String(detail.id), limit: 1 };
-      const result = await Promise.resolve().then(() => query(input, abort.signal)).catch(() => void 0);
-      if (!abort.signal.aborted) setDetailHistory({
-        account,
-        webBase,
-        query,
-        detail,
-        result: result?.ok === true ? result : void 0
-      });
-    }, "read");
-    void read();
-    return () => abort.abort();
-  }, [active, account, webBase, query, detail]);
+  const detailProgress = useChallengeDetailProgress({ detail, active, account, webBase, query, controllerRows, taskSessions });
   const matchesAccount = /* @__PURE__ */ __name((snapshot2) => snapshot2 && snapshot2.account === account && snapshot2.webBase === webBase && snapshot2.query === query, "matchesAccount");
   const historyById = matchesAccount(catalogHistory) ? catalogHistory.byId : void 0;
-  const drawerHistory = matchesAccount(detailHistory) && detailHistory.detail === detail ? detailHistory.result : void 0;
   const progressFor = /* @__PURE__ */ __name((item, history) => challengeProgress(item.id, controllerRows, taskSessions, history, webBase, account), "progressFor");
   const groupFor = /* @__PURE__ */ __name((item) => {
     const tags = Array.isArray(item.tags) ? item.tags : [];
@@ -4155,7 +4157,7 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
       requestTask,
       competition: infoName,
       group: groupFor(detail),
-      progress: progressFor(detail, drawerHistory),
+      progress: detailProgress,
       close: /* @__PURE__ */ __name(() => setDetail(null), "close"),
       focusFallback: /* @__PURE__ */ __name(() => [latest.details.get(String(detail.id)), latest.heading], "focusFallback")
     }) : null
@@ -4569,7 +4571,7 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
     { className: "pg-home-work" },
     h("h2", null, msg("我的工作", "My work")),
     controllerId ? h(
-      React10.Fragment,
+      React11.Fragment,
       null,
       h(
         "dl",
@@ -4645,13 +4647,13 @@ function latestAttempt(result, account) {
   return Object.values(result.byId ?? {}).flatMap(({ items }) => items ?? []).filter((item) => positiveCount(item?.id) && (item.authorId == null || String(item.authorId) === String(account))).reduce((latest, item) => !latest || when(item) > when(latest) || when(item) === when(latest) && item.id > latest.id ? item : latest, void 0);
 }
 __name(latestAttempt, "latestAttempt");
-function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, actions, handoff, requestTask }) {
-  const [snapshot2, setSnapshot] = React10.useState(null);
-  const [attempt, setAttempt] = React10.useState(null);
-  const [detail, setDetail] = React10.useState(null);
-  const heading = React10.useRef(null);
-  const entries = React10.useRef(/* @__PURE__ */ new Map());
-  React10.useEffect(() => {
+function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
+  const [snapshot2, setSnapshot] = React11.useState(null);
+  const [attempt, setAttempt] = React11.useState(null);
+  const [detail, setDetail] = React11.useState(null);
+  const heading = React11.useRef(null);
+  const entries = React11.useRef(/* @__PURE__ */ new Map());
+  React11.useEffect(() => {
     const abort = new AbortController();
     let running = false;
     const refresh = /* @__PURE__ */ __name(async () => {
@@ -4673,7 +4675,7 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
       abort.abort();
     };
   }, [query]);
-  React10.useEffect(() => {
+  React11.useEffect(() => {
     setAttempt(null);
     if (!controllerId || authStatus !== "authenticated" || account == null) return;
     const abort = new AbortController();
@@ -4683,6 +4685,14 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
     });
     return () => abort.abort();
   }, [query, controllerId, authStatus, account]);
+  const detailProgress = useChallengeDetailProgress({
+    detail,
+    query,
+    webBase,
+    controllerRows,
+    taskSessions,
+    account: authStatus === "authenticated" ? account : void 0
+  });
   const now = Date.now();
   const feed = snapshot2?.feed?.slice(0, 8).map((item) => ({ ...item, text: feedText(item.text) })).filter((item) => item.text);
   const challenges = snapshot2?.challenges?.slice(0, 6);
@@ -4737,7 +4747,7 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
                 if (node) entries.current.set(item.id, node);
                 else entries.current.delete(item.id);
               }, "ref"),
-              onClick: /* @__PURE__ */ __name(() => setDetail(item), "onClick")
+              onClick: /* @__PURE__ */ __name(() => setDetail({ ...item }), "onClick")
             }, title),
             positiveCount(item.attempts) ? h("span", null, msg(formatHomeNumber(item.attempts) + " 次", formatHomeNumber(item.attempts) + " attempts")) : null
           );
@@ -4764,13 +4774,19 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
       query,
       handoff,
       requestTask,
-      progress: challengeProgress(detail.id, taskRows, [], void 0, void 0, account),
+      progress: detailProgress,
       close: /* @__PURE__ */ __name(() => setDetail(null), "close"),
       focusFallback: /* @__PURE__ */ __name(() => [entries.current.get(detail.id), heading.current], "focusFallback")
     }) : null
   );
 }
 __name(HomePanel, "HomePanel");
+
+// src/client/tasks/sessions.js
+function playgroundTaskSessions(catalog) {
+  return catalog.ids.map((id) => catalog.byId[id]).filter((session) => session && !session.parentId && (session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith("Playground · ")));
+}
+__name(playgroundTaskSessions, "playgroundTaskSessions");
 
 // src/client/controller/task-evidence.js
 function taskEvidence({ state, liveEnd, terminalText }) {
@@ -4965,14 +4981,14 @@ function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useCo
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory((value) => value);
   const viewRequest = useStore?.((value) => value.viewRequest);
-  const [traceSessionId, setTraceSessionId] = React11.useState(null);
+  const [traceSessionId, setTraceSessionId] = React12.useState(null);
   const showViewSwitch = trajectoryAvailable && canSwitchView;
-  React11.useEffect(() => {
+  React12.useEffect(() => {
     if (showViewSwitch && viewRequest?.view === TRAJECTORY_VIEW_ID) setTraceSessionId(sessionId);
   }, [sessionId, showViewSwitch, viewRequest]);
   const view = showViewSwitch && traceSessionId === sessionId ? trajectoryView : chatView;
   return h(
-    React11.Fragment,
+    React12.Fragment,
     null,
     controllerHeader(sessionId, showViewSwitch ? h(
       "div",
@@ -4998,22 +5014,22 @@ function ControllerPanel(props) {
   const controllerTarget = useControllerTarget((value) => value);
   const selectedSession = sessions.ids.map((id) => sessions.byId[id]).find((item) => (item?.retainedBy?.mainView ?? 0) > 0);
   const selectedMarker = selectedSession?.projectionValues?.playgroundController;
-  const [workspaceId, setWorkspaceId] = React11.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : "") || "");
-  const [inspection, setInspection] = React11.useState(null);
-  const [expectedId, setExpectedId] = React11.useState("");
-  const [busy, setBusy] = React11.useState(false);
-  const [errorMessage, setError] = React11.useState("");
-  const [view, updateView] = React11.useState(() => props.controllerSelection.view || "home");
+  const [workspaceId, setWorkspaceId] = React12.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : "") || "");
+  const [inspection, setInspection] = React12.useState(null);
+  const [expectedId, setExpectedId] = React12.useState("");
+  const [busy, setBusy] = React12.useState(false);
+  const [errorMessage, setError] = React12.useState("");
+  const [view, updateView] = React12.useState(() => props.controllerSelection.view || "home");
   const setView = /* @__PURE__ */ __name((next) => {
     props.controllerSelection.view = next;
     updateView(next);
   }, "setView");
-  const [releaseVisit, setReleaseVisit] = React11.useState(0);
+  const [releaseVisit, setReleaseVisit] = React12.useState(0);
   const error = controllerMessage(errorMessage);
-  const [dispatchState, setDispatchState] = React11.useState(null);
-  const [catalogNotice, setCatalogNotice] = React11.useState(null);
-  const [catalogDestination, setCatalogDestination] = React11.useState(null);
-  const workspacePicker = React11.useRef(null);
+  const [dispatchState, setDispatchState] = React12.useState(null);
+  const [catalogNotice, setCatalogNotice] = React12.useState(null);
+  const [catalogDestination, setCatalogDestination] = React12.useState(null);
+  const workspacePicker = React12.useRef(null);
   const selectTab = /* @__PURE__ */ __name((tab) => {
     if (tab === "catalog" && view !== "catalog") setCatalogNotice(null);
     setView(tab);
@@ -5023,33 +5039,33 @@ function ControllerPanel(props) {
     setCatalogDestination((previous) => ({ ...destination, visit: (previous?.visit ?? 0) + 1 }));
     setView("catalog");
   }, "browse");
-  const [dispatchControls] = React11.useState(() => ({ busy: false }));
-  const [authStatus, setAuthStatus] = React11.useState("checking");
-  const [accountName, setAccountName] = React11.useState("");
-  const [accountId, setAccountId] = React11.useState(void 0);
-  const [configuredBase, setConfiguredBase] = React11.useState("");
-  const [updateAuthStatus] = React11.useState(() => (status, user, baseUrl) => {
+  const [dispatchControls] = React12.useState(() => ({ busy: false }));
+  const [authStatus, setAuthStatus] = React12.useState("checking");
+  const [accountName, setAccountName] = React12.useState("");
+  const [accountId, setAccountId] = React12.useState(void 0);
+  const [configuredBase, setConfiguredBase] = React12.useState("");
+  const [updateAuthStatus] = React12.useState(() => (status, user, baseUrl) => {
     setAuthStatus(status);
     if (status === "checking") return;
     setAccountName(status === "authenticated" ? user?.name || user?.email || "" : "");
     setAccountId(status === "authenticated" ? user?.id : void 0);
     setConfiguredBase(baseUrl || "");
   });
-  const [visited] = React11.useState(() => /* @__PURE__ */ new Set());
+  const [visited] = React12.useState(() => /* @__PURE__ */ new Set());
   if (view === "catalog" || view === "submissions" || view === "settings") visited.add(view);
-  const [preferences] = React11.useState(() => {
+  const [preferences] = React12.useState(() => {
     try {
       return JSON.parse(window.localStorage?.getItem("playground.controller.pane") || "{}");
     } catch {
       return {};
     }
   });
-  const [showTasks, setShowTasks] = React11.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.("(max-width: 600px)").matches);
-  const [taskWidth, setTaskWidth] = React11.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
-  const [selectedTask, setSelectedTask] = React11.useState("");
-  const [groupOpen, setGroupOpen] = React11.useState(() => /* @__PURE__ */ new Map());
-  const [taskActionStatus, setTaskActionStatus] = React11.useState("");
-  const [pane] = React11.useState(() => ({ toggle: null, body: null, heading: null, back: null, rows: /* @__PURE__ */ new Map(), focus: "", drag: null }));
+  const [showTasks, setShowTasks] = React12.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.("(max-width: 600px)").matches);
+  const [taskWidth, setTaskWidth] = React12.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
+  const [selectedTask, setSelectedTask] = React12.useState("");
+  const [groupOpen, setGroupOpen] = React12.useState(() => /* @__PURE__ */ new Map());
+  const [taskActionStatus, setTaskActionStatus] = React12.useState("");
+  const [pane] = React12.useState(() => ({ toggle: null, body: null, heading: null, back: null, rows: /* @__PURE__ */ new Map(), focus: "", drag: null }));
   const savePane = /* @__PURE__ */ __name((change) => {
     Object.assign(preferences, change);
     try {
@@ -5069,17 +5085,17 @@ function ControllerPanel(props) {
     savePane({ open: !showTasks });
     setShowTasks(!showTasks);
   }, "toggleTasks");
-  React11.useEffect(() => {
+  React12.useEffect(() => {
     if (pane.focus === "heading") pane.heading?.focus();
     else if (pane.focus === "back") pane.back?.focus();
     else if (pane.focus) pane.rows.get(pane.focus)?.focus();
     pane.focus = "";
   }, [selectedTask, showTasks]);
-  const [taskSnapshot, setTaskSnapshot] = React11.useState(null);
-  const [includeChallengeId, setIncludeChallengeId] = React11.useState("");
+  const [taskSnapshot, setTaskSnapshot] = React12.useState(null);
+  const [includeChallengeId, setIncludeChallengeId] = React12.useState("");
   const tasks = taskSnapshot?.workspaceId === workspaceId && taskSnapshot.sessionId === expectedId ? taskSnapshot.value : null;
-  const [retry, setRetry] = React11.useState(0);
-  const [taskRetry, setTaskRetry] = React11.useState(0);
+  const [retry, setRetry] = React12.useState(0);
+  const [taskRetry, setTaskRetry] = React12.useState(0);
   const selectWorkspace = /* @__PURE__ */ __name((id) => {
     if (id === workspaceId) return;
     props.controllerSelection.workspaceId = id;
@@ -5094,14 +5110,14 @@ function ControllerPanel(props) {
     setWorkspaceId(id);
   }, "selectWorkspace");
   const targetWorkspaceId = controllerTarget && (controllerTarget.workspaceId || workspaces.items.find((item) => item.sessionIds?.includes(controllerTarget.sessionId))?.workspaceId);
-  React11.useEffect(() => {
+  React12.useEffect(() => {
     if (!targetWorkspaceId) return;
     setView("controller");
     if (targetWorkspaceId !== workspaceId) selectWorkspace(targetWorkspaceId);
     else if (controllerTarget.sessionId !== expectedId) setRetry(retry + 1);
     props.clearControllerTarget(controllerTarget);
   }, [controllerTarget, targetWorkspaceId]);
-  React11.useEffect(() => {
+  React12.useEffect(() => {
     const media = window.matchMedia?.("(max-width: 600px)");
     if (!media) return;
     const changed = /* @__PURE__ */ __name((event) => {
@@ -5111,13 +5127,13 @@ function ControllerPanel(props) {
     media.addEventListener("change", changed);
     return () => media.removeEventListener("change", changed);
   }, []);
-  React11.useEffect(() => {
+  React12.useEffect(() => {
     if (!workspaceId && selectedMarker?.sessionId === selectedSession?.id && selectedMarker?.workspaceId) {
       props.controllerSelection.workspaceId = selectedMarker.workspaceId;
       setWorkspaceId(selectedMarker.workspaceId);
     }
   }, [workspaceId, selectedSession?.id, selectedMarker?.workspaceId]);
-  React11.useEffect(() => {
+  React12.useEffect(() => {
     setExpectedId("");
     setInspection(null);
     setError("");
@@ -5141,10 +5157,10 @@ function ControllerPanel(props) {
     });
     return () => abort.abort();
   }, [workspaceId, retry]);
-  React11.useEffect(() => {
+  React12.useEffect(() => {
     setTaskSnapshot(null);
   }, [workspaceId, expectedId]);
-  React11.useEffect(() => {
+  React12.useEffect(() => {
     if (!workspaceId || !expectedId || !controllerTasks) return;
     const abort = new AbortController();
     let inFlight = false;
@@ -5373,8 +5389,8 @@ function ControllerPanel(props) {
   }
   const handoffBase = showHandoffDialog && webRootOf(dispatchState.context?.webBase || configuredBase);
   const handoffChallengeId = showHandoffDialog && handoffWorkspace ? dispatchState.challenge.id : "";
-  const [handoffTasks, setHandoffTasks] = React11.useState(null);
-  React11.useEffect(() => {
+  const [handoffTasks, setHandoffTasks] = React12.useState(null);
+  React12.useEffect(() => {
     setHandoffTasks(null);
     if (!handoffChallengeId || !handoffBase || !selectedController || !controllerTasks) return;
     const abort = new AbortController();
@@ -5406,7 +5422,9 @@ function ControllerPanel(props) {
     challengeGroups.get(groupKey).rows.push(item);
   }
   const taskCount = (tasks?.rows?.length ?? 0) - maintenance.length;
-  const taskRows = tasks?.kind === "ready" ? tasks.rows.filter(({ category }) => category !== "maintenance") : void 0;
+  const controllerRows = tasks?.kind === "ready" ? tasks.rows : void 0;
+  const taskRows = controllerRows?.filter(({ category }) => category !== "maintenance");
+  const homeTaskSessions = view === "home" ? playgroundTaskSessions(sessions).filter(({ id }) => !workspaces.archivedSessionIds?.includes(id)) : void 0;
   const childAddress = expectedId && (row?.mode === "continuable" || row?.mode === "one-shot") ? { parentSessionId: expectedId, childSessionId: row.childId, mode: row.mode } : null;
   const evidenceLabels = {
     host: msg("宿主记录", "Host record"),
@@ -5604,6 +5622,9 @@ function ControllerPanel(props) {
         inspection,
         controllerId: homeController,
         taskRows,
+        controllerRows,
+        taskSessions: homeTaskSessions,
+        webBase: configuredBase,
         requestTask: props.requestTask,
         handoff: { state: dispatchState, start: /* @__PURE__ */ __name((challenge) => startHandoff(challenge, void 0, { webBase: configuredBase }), "start") },
         actions: {
@@ -5658,9 +5679,9 @@ function ControllerPanel(props) {
           visit: releaseVisit
         }) : null
       ),
-      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "catalog" ? { handoff, catalogDestination, controllerRows: tasks?.kind === "ready" ? tasks.rows : void 0, account: authStatus === "authenticated" ? accountId : void 0 } : {} })) : null),
+      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: authStatus === "authenticated" ? accountId : void 0 } : {} })) : null),
       view === "controller" && showTasks ? h(
-        React11.Fragment,
+        React12.Fragment,
         null,
         h("div", {
           className: "pg-controller-resize",
@@ -5814,7 +5835,7 @@ function ControllerPanel(props) {
               taskActionStatus ? h("p", { role: "status" }, controllerMessage(taskActionStatus)) : null,
               row.terminalText ? h("details", { className: "pg-controller-raw" }, h("summary", null, row.state !== "ended" ? msg("历史原始通知", "Original notification from an earlier run") : msg("原始通知", "Original notification")), h("pre", null, row.terminalText)) : null
             ) : h(
-              React11.Fragment,
+              React12.Fragment,
               null,
               [...challengeGroups].map(([key2, group]) => taskGroup(
                 key2,
@@ -5866,19 +5887,19 @@ function ControllerPanel(props) {
 __name(ControllerPanel, "ControllerPanel");
 
 // src/client/workbench.js
-var React16 = __toESM(require("react"), 1);
+var React17 = __toESM(require("react"), 1);
 
 // src/client/tasks/list.js
-var React15 = __toESM(require("react"), 1);
+var React16 = __toESM(require("react"), 1);
 
 // src/client/tasks/workflow.js
-var React14 = __toESM(require("react"), 1);
+var React15 = __toESM(require("react"), 1);
 
 // src/client/cards/tool.js
-var React13 = __toESM(require("react"), 1);
+var React14 = __toESM(require("react"), 1);
 
 // src/client/tasks/start.js
-var React12 = __toESM(require("react"), 1);
+var React13 = __toESM(require("react"), 1);
 var import_dsh_client_ui_primitives3 = require("@deepseek-ai/dsh-client-ui-primitives");
 function StartTaskButton({ id, title, mode = "participate", sessionId, requestTask, disabled = false, primary = false }) {
   return h(
@@ -5901,18 +5922,18 @@ function TaskStartOverlay(props) {
 __name(TaskStartOverlay, "TaskStartOverlay");
 function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorkspace, run, openTask, inspectController, openController, openControllerChat }) {
   const workspaces = useWorkspaces((value) => value);
-  const [selectedId, setSelectedId] = React12.useState("");
-  const [busy, setBusy] = React12.useState(false);
-  const [adding, setAdding] = React12.useState(false);
-  const [error, setError] = React12.useState("");
-  const [recovery, setRecovery] = React12.useState(null);
-  const [inspection, setInspection] = React12.useState(null);
+  const [selectedId, setSelectedId] = React13.useState("");
+  const [busy, setBusy] = React13.useState(false);
+  const [adding, setAdding] = React13.useState(false);
+  const [error, setError] = React13.useState("");
+  const [recovery, setRecovery] = React13.useState(null);
+  const [inspection, setInspection] = React13.useState(null);
   const controller = request.kind === "controller";
   const workspace = workspaces.items.find((item) => item.workspaceId === selectedId);
   const inspectId = controller && workspaces.phase === "ready" ? workspace?.workspaceId : void 0;
   const snapshot2 = inspectId && inspection?.workspaceId === inspectId ? inspection.snapshot : null;
   const checking = Boolean(inspectId && !snapshot2);
-  React12.useEffect(() => {
+  React13.useEffect(() => {
     if (!inspectId) return;
     const abort = new AbortController();
     inspectController({ workspaceId: inspectId }, abort.signal).catch((failure) => ({ kind: "blocked", reason: failure.message })).then((value) => {
@@ -6196,7 +6217,7 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
     ) : null,
     data?.status === "awaiting_confirmation" && openWorkbench ? h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => openWorkbench(sessionId), "onClick") }, msg("打开工作台", "Open workbench")) : null,
     data ? h(
-      React13.Fragment,
+      React14.Fragment,
       null,
       h(
         "div",
@@ -6234,7 +6255,7 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
       )) : h("li", { className: "pg-note" }, t("empty"))) : null,
       data.hasMore ? h("p", { className: "pg-note" }, t("more")) : null,
       data.metrics?.length ? h(
-        React13.Fragment,
+        React14.Fragment,
         null,
         h("p", { className: "pg-note" }, t("metricTitle")),
         h("dl", { className: "pg-metrics" }, data.metrics.map((item) => h(
@@ -6260,11 +6281,11 @@ __name(PlaygroundToolCard, "PlaygroundToolCard");
 
 // src/client/tasks/workflow.js
 function MaterialPermissions({ sessionId, request, materials, resume, disabled }) {
-  const [snapshot2, setSnapshot] = React14.useState(null);
-  const [scope, setScope] = React14.useState("operation");
-  const [recursive, setRecursive] = React14.useState(false);
-  const [error, setError] = React14.useState("");
-  const [busy, setBusy] = React14.useState(false);
+  const [snapshot2, setSnapshot] = React15.useState(null);
+  const [scope, setScope] = React15.useState("operation");
+  const [recursive, setRecursive] = React15.useState(false);
+  const [error, setError] = React15.useState("");
+  const [busy, setBusy] = React15.useState(false);
   const refresh = /* @__PURE__ */ __name(async () => {
     try {
       const value = await materials({ action: "status", sessionId });
@@ -6275,7 +6296,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled }
       setError(failure.message);
     }
   }, "refresh");
-  React14.useEffect(() => {
+  React15.useEffect(() => {
     setScope("operation");
     setRecursive(false);
     refresh();
@@ -6324,7 +6345,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled }
       }, item.operation === "submit" ? msg("允许引用并继续交接", "Allow references and resume handoff") : msg("允许引用并继续记录", "Allow references and resume recording"))
     )),
     snapshot2?.grants?.length ? h(
-      React14.Fragment,
+      React15.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("本次任务已允许的范围", "Access granted for this task")),
       ...snapshot2.grants.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
@@ -6340,19 +6361,19 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
   const task = state?.task;
   const receipt = state?.receipt;
   const progress = receiptProgress(receipt, t, { running });
-  const [files, setFiles] = React14.useState(state?.materials || {});
-  const [busy, setBusy] = React14.useState(false);
-  const [error, setError] = React14.useState("");
-  const [request, setRequest] = React14.useState(state?.submission);
-  const [accessRequest, setAccessRequest] = React14.useState(state?.materialAccess);
-  const [showAccess, setShowAccess] = React14.useState(Boolean(state?.materialAccess));
-  React14.useEffect(() => {
+  const [files, setFiles] = React15.useState(state?.materials || {});
+  const [busy, setBusy] = React15.useState(false);
+  const [error, setError] = React15.useState("");
+  const [request, setRequest] = React15.useState(state?.submission);
+  const [accessRequest, setAccessRequest] = React15.useState(state?.materialAccess);
+  const [showAccess, setShowAccess] = React15.useState(Boolean(state?.materialAccess));
+  React15.useEffect(() => {
     setFiles(state?.materials || {});
   }, [state?.materials]);
-  React14.useEffect(() => {
+  React15.useEffect(() => {
     setRequest(state?.submission);
   }, [state?.submission]);
-  React14.useEffect(() => {
+  React15.useEffect(() => {
     if (state?.materialAccess) {
       setAccessRequest(state.materialAccess);
       setShowAccess(true);
@@ -6398,19 +6419,19 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
     h("h3", { className: "pg-brand" }, task ? `Playground · ${task.title}` : msg("Playground · 开始任务", "Playground · Start task")),
     task ? h("p", { className: "pg-note pg-path" }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
     task && materials ? h(
-      React14.Fragment,
+      React15.Fragment,
       null,
       h("button", { className: "pg-button", "aria-expanded": showAccess, onClick: /* @__PURE__ */ __name(() => setShowAccess(!showAccess), "onClick") }, msg("外部材料权限", "External material permissions")),
       showAccess ? h(MaterialPermissions, { sessionId, request: accessRequest, materials, resume: act, disabled }) : null
     ) : null,
     task?.mode === "author" ? h(
-      React14.Fragment,
+      React15.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("出题模式目前只支持本地准备。", "Authoring mode currently supports local preparation only.")),
       h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation"))
     ) : null,
     task && task.mode !== "author" ? h(
-      React14.Fragment,
+      React15.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.")),
       h(
@@ -6440,7 +6461,7 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
       submissionCountsLine(request.counts) ? h("p", { className: "pg-note" }, submissionCountsLine(request.counts)) : null,
       request.message ? h("p", { className: "pg-note" }, request.reportedBy === "agent" ? msg(`Agent 报告：${request.message}`, `Agent report: ${request.message}`) : request.message) : null,
       request.status === "awaiting_user" ? h(
-        React14.Fragment,
+        React15.Fragment,
         null,
         h(
           "p",
@@ -6470,8 +6491,8 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
 __name(TaskWorkflow, "TaskWorkflow");
 function SelectedTask({ session, projection, attempts, useSessionAccess, refreshProjections, ...props }) {
   const allowed = useSessionAccess(session.id, "commands/execute");
-  const [error, setError] = React14.useState("");
-  React14.useEffect(() => {
+  const [error, setError] = React15.useState("");
+  React15.useEffect(() => {
     refreshProjections(session.id).catch((failure) => setError(failure.message));
   }, [session.id, refreshProjections]);
   if (error || projection?.state === "error" || projection?.state === "migration-required") {
@@ -6532,13 +6553,13 @@ function taskAttemptIds(state) {
 }
 __name(taskAttemptIds, "taskAttemptIds");
 function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], limits, attempts, query, t }) {
-  const [history, setHistory] = React15.useState({ items: [], nextCursor: null, loaded: false });
-  const [overview, setOverview] = React15.useState({ counts: void 0, partial: "" });
-  const [busy, setBusy] = React15.useState(false);
-  const [error, setError] = React15.useState("");
-  const [signedOut, setSignedOut] = React15.useState(false);
-  const [status, setStatus] = React15.useState(null);
-  const [latest] = React15.useState(() => ({ controller: null, list: null, heading: null, refocus: false }));
+  const [history, setHistory] = React16.useState({ items: [], nextCursor: null, loaded: false });
+  const [overview, setOverview] = React16.useState({ counts: void 0, partial: "" });
+  const [busy, setBusy] = React16.useState(false);
+  const [error, setError] = React16.useState("");
+  const [signedOut, setSignedOut] = React16.useState(false);
+  const [status, setStatus] = React16.useState(null);
+  const [latest] = React16.useState(() => ({ controller: null, list: null, heading: null, refocus: false }));
   const refocusHeading = /* @__PURE__ */ __name(() => {
     if (latest.refocus) {
       latest.refocus = false;
@@ -6596,7 +6617,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
       }
     }
   }, "load");
-  React15.useEffect(() => {
+  React16.useEffect(() => {
     load();
     return () => {
       latest.controller?.abort();
@@ -6804,26 +6825,25 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const archivedIds = typeof useWorkspaces === "function" ? useWorkspaces((value) => value?.archivedSessionIds) : void 0;
   const archiveAvailable = Array.isArray(archivedIds);
   const archivedSet = new Set(archiveAvailable ? archivedIds : []);
-  const sessions = catalog.ids.map((id) => catalog.byId[id]).filter((session2) => !session2.parentId);
-  const allTaskSessions = sessions.filter((session2) => session2.projectionValues?.playgroundTask?.task || session2.displayTitle?.startsWith("Playground · "));
+  const allTaskSessions = playgroundTaskSessions(catalog);
   const taskSessions = allTaskSessions.filter((session2) => !archivedSet.has(session2.id));
   const archivedTasks = allTaskSessions.filter((session2) => archivedSet.has(session2.id));
-  const [selected, setSelected] = React16.useState(() => taskSessions.find((session2) => (session2.retainedBy?.mainView ?? 0) > 0)?.id || taskSessions[0]?.id || "");
-  const [showArchived, setShowArchived] = React16.useState(false);
-  const [archiveBusy, setArchiveBusy] = React16.useState("");
-  const [archiveError, setArchiveError] = React16.useState(noArchiveError);
-  const [split, setSplit] = React16.useState(50);
-  const [announcement, setAnnouncement] = React16.useState("");
-  const [drawerOpen, setDrawerOpen] = React16.useState(false);
-  const [nav] = React16.useState(() => ({ rows: /* @__PURE__ */ new Map(), archived: /* @__PURE__ */ new Map(), toggle: null, heading: null, restored: null }));
+  const [selected, setSelected] = React17.useState(() => taskSessions.find((session2) => (session2.retainedBy?.mainView ?? 0) > 0)?.id || taskSessions[0]?.id || "");
+  const [showArchived, setShowArchived] = React17.useState(false);
+  const [archiveBusy, setArchiveBusy] = React17.useState("");
+  const [archiveError, setArchiveError] = React17.useState(noArchiveError);
+  const [split, setSplit] = React17.useState(50);
+  const [announcement, setAnnouncement] = React17.useState("");
+  const [drawerOpen, setDrawerOpen] = React17.useState(false);
+  const [nav] = React17.useState(() => ({ rows: /* @__PURE__ */ new Map(), archived: /* @__PURE__ */ new Map(), toggle: null, heading: null, restored: null }));
   const refInto = /* @__PURE__ */ __name((map, id) => (node) => {
     if (node) map.set(id, node);
     else map.delete(id);
   }, "refInto");
-  const [webBase, setWebBase] = React16.useState("");
-  const [openError, setOpenError] = React16.useState("");
-  const [, setVersion] = React16.useState(0);
-  const [store] = React16.useState(() => {
+  const [webBase, setWebBase] = React17.useState("");
+  const [openError, setOpenError] = React17.useState("");
+  const [, setVersion] = React17.useState(0);
+  const [store] = React17.useState(() => {
     const holder = {
       attempts: {},
       refreshedAt: void 0,
@@ -6855,14 +6875,14 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     if (receiptPending(withLatestAttempt(state, store.attempts, item.id))) pendingKeys.add(key2);
   }
   const anyPending = pendingKeys.size > 0;
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     store.query = query;
     store.taskKeys = [...receipts.keys()];
     store.pendingKeys = [...pendingKeys];
     store.receipts = receipts;
   });
   const pageVisible = /* @__PURE__ */ __name(() => typeof document === "undefined" || document.visibilityState !== "hidden", "pageVisible");
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     store.disposed = !active;
     if (active && pageVisible() && section !== "catalog") refreshAttempts(store, store.pendingKeys);
     return () => {
@@ -6871,7 +6891,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       store.controller = null;
     };
   }, [active]);
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     if (!active || section === "catalog" || !anyPending) return void 0;
     const tick = /* @__PURE__ */ __name(() => {
       if (pageVisible()) refreshAttempts(store, store.pendingKeys);
@@ -6888,13 +6908,13 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     };
   }, [active, anyPending]);
   const refreshing = Boolean(store.controller);
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     if (selected && !allTaskSessions.some((session2) => session2.id === selected)) {
       setSelected(taskSessions[0]?.id || "");
       setDrawerOpen(false);
     } else if (!drawerOpen && archivedSet.has(selected)) setSelected(taskSessions[0]?.id || "");
   }, [selected, drawerOpen, allTaskSessions.map((session2) => session2.id).join(","), archivedTasks.map((session2) => session2.id).join(",")]);
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     const pending = nav.restored;
     if (!pending) return;
     if (performance.now() - pending.at > unarchiveFocusMs) {
