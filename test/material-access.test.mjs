@@ -242,3 +242,35 @@ test('internal credential parsing stays independent and grants no material acces
   const operation = await f.workflow.materialAccess.begin(f.exec, f.args);
   await assert.rejects(operation.resolve(path), { code: 'material_authorization_required' });
 });
+
+test('[right-rail-r2] browser denial removes only its request and preserves another pending request and existing grants', async (t) => {
+  const f = await fixture(t);
+  const access = f.workflow.materialAccess;
+  const bundle = join(f.outside, 'bundle.zip');
+  const trace = join(f.outside, 'trace.json');
+  const missed = async (operation, path) => {
+    const active = await access.begin(f.exec, f.args, operation);
+    let request;
+    await assert.rejects(active.resolve(path), (error) => {
+      request = error.materialAccess;
+      return error.code === 'material_authorization_required';
+    });
+    return request;
+  };
+  const grantRequest = await missed('check', bundle);
+  const grant = await f.authorize(grantRequest.requestId, 'task');
+  await access.begin(f.exec, grant.input, 'check');
+  const deny = await missed('check', trace);
+  const keep = await missed('submit', trace);
+  t.mock.method(access, 'revoke', () => assert.fail('Denial called whole-task revoke'));
+  const request = { action: 'deny', sessionId: f.exec.agent.id, requestId: deny.requestId };
+  f.ctx.invocation.peer = {};
+  assert.equal((await f.ctx.queries.materials(request)).error.code, 'user_action_required');
+  f.ctx.invocation.peer = f.browserPeer;
+  assert.equal((await f.ctx.queries.materials(request)).ok, true);
+  const status = await access.status(f.exec);
+  assert.deepEqual(status.requests, [keep]);
+  assert.deepEqual(status.grants, [{ path: bundle, kind: 'file', recursive: false }]);
+  assert.equal(await (await access.begin(f.exec, f.args)).resolve(bundle), bundle);
+  assert.equal((await f.authorize(deny.requestId)).error.code, 'material_authorization_expired');
+});

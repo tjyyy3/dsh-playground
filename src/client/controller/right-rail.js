@@ -7,7 +7,7 @@ import { useRequestScope } from '../shared/request-scope.js';
 import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
-import { calendarTime, taskProvider, taskRowTime } from './task-presentation.js';
+import { calendarTime, taskProvider, taskRowTime, taskRunningTime } from './task-presentation.js';
 
 function challengeName(row) {
   const { challenge } = row;
@@ -30,9 +30,11 @@ export function controllerWorkflowTasks(rows, sessions, archivedIds) {
   });
 }
 
-function RailTaskAction({ section, session, state, useSessionAccess, workspaceId, controllerId, selectedTask, account, platformBase,
-  run, submission, materials, materialChanges, submissionChanges, refreshProjections }) {
+export function RailTaskAction({ section, session, state, useSessionAccess, workspaceId, controllerId, selectedTask, account, platformBase,
+  run, submission, materials, materialChanges, submissionChanges, refreshProjections, completionScope, report, t }) {
   const allowed = useSessionAccess(session.id, 'commands/execute');
+  const reportAttention = React.useMemo(() => report && ((present) => report(`${section}:${session.id}`, present)),
+    [report, section, session.id]);
   const { task } = state;
   const cwd = session.cwd || task.cwd;
   const authorizationScope = useRequestScope([workspaceId, controllerId, selectedTask, session.id, session.workspaceId, cwd,
@@ -41,15 +43,26 @@ function RailTaskAction({ section, session, state, useSessionAccess, workspaceId
   const platformMatches = !task.baseUrl || !platformBase || webRootOf(task.baseUrl) === webRootOf(platformBase);
   if (!allowed || !platformMatches || (session.workspaceId && session.workspaceId !== workspaceId)) return null;
   return h(TaskWorkflow, { sessionId: session.id, state, cwd, workspaceId, running: session.running, allowed, run, submission, materials,
-    materialChanges, submissionChanges, refreshProjections, account, platformBase, authorizationScope, rail: section });
+    materialChanges, submissionChanges, refreshProjections, account, platformBase, authorizationScope, completionScope, reportAttention, t, rail: section });
 }
 
 export function ControllerAttention({ tasks, failures, useSessionAccess, workspaceId, controllerId, selectedTask, account, platformBase,
-  run, submission, materials, materialChanges, submissionChanges, refreshProjections, openConversation }) {
+  run, submission, materials, materialChanges, submissionChanges, refreshProjections, openConversation, completionScope }) {
   const language = usePluginLanguage();
+  const [shown, setShown] = React.useState(() => new Set());
+  const report = React.useMemo(() => (key, present) => {
+    setShown((previous) => {
+      if (previous.has(key) === present) return previous;
+      const next = new Set(previous);
+      if (present) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
   const actions = (section, entries) => typeof useSessionAccess === 'function' ? entries.map(({ session, state }) =>
     h(RailTaskAction, { key: `${section}:${session.id}`, section, session, state, useSessionAccess, workspaceId, controllerId, selectedTask,
-      account, platformBase, run, submission, materials, materialChanges, submissionChanges, refreshProjections })) : [];
+      account, platformBase, run, submission, materials, materialChanges, submissionChanges, refreshProjections, completionScope,
+      report })) : [];
   const material = actions('material', tasks.filter(({ state }) => materials && state.materialAccess));
   const quota = submission && account != null ? actions('quota', tasks) : [];
   const cards = failures.map(({ row, reason }) => {
@@ -64,32 +77,75 @@ export function ControllerAttention({ tasks, failures, useSessionAccess, workspa
   });
   const empty = h('p', { className: 'pg-rail-quiet' }, msg('没有需要你处理的事', 'Nothing needs your attention'));
   if (!material.length && !quota.length && !cards.length) return empty;
+  const hasAttention = Boolean(shown.size || cards.length);
   return h('section', { className: 'pg-rail-attention', 'data-rail-section': 'attention' },
-    h('h2', null, msg('等你处理', 'Needs your attention')), empty, material, quota, cards);
+    hasAttention ? h('h2', null, msg('等你处理', 'Needs your attention')) : empty, material, quota, cards);
+}
+
+function activityLine({ phase, toolName }) {
+  const label = {
+    running: msg('运行中', 'Running'),
+    idle: msg('暂时空闲', 'Idle'),
+    'tool-running': msg('正在调用工具', 'Calling tool'),
+    'tool-result': msg('工具已返回', 'Tool returned'),
+  }[phase];
+  return label && h('small', { className: 'pg-rail-tool' }, label, toolName ? ` · ${toolName}` : null);
 }
 
 export function controllerRunning(rows, language) {
   const running = rows.filter(({ state }) => state === 'running');
   return running.length ? h('section', { className: 'pg-rail-section', 'data-rail-section': 'running' },
     h('h2', null, msg('正在跑', 'Running')),
-    h('ul', null, running.map((row) => h('li', { key: row.childId },
-      h('span', { className: 'pg-rail-running-dot', 'aria-hidden': true }),
-      h('strong', null, challengeName(row)), h('small', null, taskProvider(row.provider, language)))))) : null;
+    h('ul', null, running.map((row) => {
+      const time = taskRunningTime(row, language);
+      const timeLabel = time?.duration ? msg(`本轮用时 ${time.duration}`, `Current run ${time.duration}`) : time?.label;
+      const provider = taskProvider(row.provider, language);
+      return h('li', { key: row.childId },
+        h('span', { className: 'pg-rail-running-dot', 'aria-hidden': true }),
+        h('div', { className: 'pg-rail-running-copy' }, h('strong', null, row.label || challengeName(row)),
+          provider || time ? h('small', null, provider, provider && time ? ' · ' : null,
+            time ? h('time', { dateTime: time.dateTime, title: time.title }, timeLabel) : null) : null,
+          row.activity ? activityLine(row.activity) : null));
+    }))) : null;
 }
 
-export function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections }) {
+export function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, pollRevision, projectionState }) {
   const allowed = useSessionAccess(sessionId, 'commands/execute');
+  const scope = useRequestScope([allowed, sessionId, refreshProjections]);
+  const [failure, setFailure] = React.useState(null);
+  const attempt = React.useRef(null);
   React.useEffect(() => {
-    if (allowed) void refreshProjections(sessionId).catch(() => {});
-  }, [allowed, sessionId, refreshProjections]);
-  return null;
+    if (!allowed || (scope.pending('projection') && attempt.current === taskRetry)) return;
+    const read = scope.begin('projection');
+    if (!read) return;
+    attempt.current = taskRetry;
+    const refresh = async () => {
+      try {
+        await refreshProjections(sessionId);
+        if (read.isCurrent()) setFailure(null);
+      } catch {
+        if (read.isCurrent()) setFailure(scope);
+      } finally {
+        read.finish();
+      }
+    };
+    void refresh();
+  }, [scope, taskRetry, pollRevision]);
+  return allowed && (failure === scope || projectionState === 'error') ?
+    h('p', { className: 'pg-error', role: 'status' }, msg('无法读取任务状态。可点击“刷新任务”重试。', 'Could not load task status. Select Refresh tasks to retry.')) : null;
 }
 
-export function ControllerRailResults({ account, platformBase, query, refresh }) {
+const noSubscription = () => () => {};
+
+export function ControllerRailResults({ account, platformBase, query, refresh, taskRevision, submissionChanges }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
   const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(root);
-  const scope = useRequestScope([account, root, query, refresh]);
+  const submissionRevision = React.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, () =>
+    JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version }) =>
+      request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && webRootOf(request.baseUrl) === root ? [version] : [])));
+  const identity = useRequestScope([account, root, query]);
+  const scope = useRequestScope([identity, refresh, taskRevision, submissionRevision]);
   const [snapshot, setSnapshot] = React.useState(null);
   React.useEffect(() => {
     if (!verified || !query) return;
@@ -100,10 +156,10 @@ export function ControllerRailResults({ account, platformBase, query, refresh })
         if (!read.isCurrent() || !value?.ok || webRootOf(value.baseUrl) !== root || !Array.isArray(value.items)) return;
         const items = value.items.filter(({ authorId, challengeId, id }) => authorId != null
           && String(authorId) === String(account) && challengeId && Number.isSafeInteger(id));
-        setSnapshot({ scope, items: items.sort(sortSubmissionRows).slice(0, 4) });
+        setSnapshot({ identity, items: items.sort(sortSubmissionRows).slice(0, 4) });
       }).catch(() => {}).finally(read.finish);
   }, [scope]);
-  if (!verified || snapshot?.scope !== scope) return null;
+  if (!verified || snapshot?.identity !== identity) return null;
   return h('section', { className: 'pg-rail-section', 'data-rail-section': 'results' },
     h('h2', null, msg('最近结果', 'Recent results')),
     snapshot.items.length ? h('ul', null, snapshot.items.map((item) => {
@@ -117,12 +173,13 @@ export function ControllerRailResults({ account, platformBase, query, refresh })
     })) : h('p', null, msg('暂无提交记录。', 'No submissions yet.')));
 }
 
-export function ControllerRailSchedule({ platformBase, query, refresh }) {
+export function ControllerRailSchedule({ platformBase, query, refresh, taskRevision }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
-  const scope = useRequestScope([root, query, refresh]);
-  const [snapshot, setSnapshot] = React.useState(null);
   const [now, setNow] = React.useState(Date.now);
+  const identity = useRequestScope([root, query]);
+  const scope = useRequestScope([identity, refresh, taskRevision, Math.floor(now / 60000)]);
+  const [snapshot, setSnapshot] = React.useState(null);
   React.useEffect(() => {
     if (!query) return;
     const read = scope.begin('schedule');
@@ -131,15 +188,15 @@ export function ControllerRailSchedule({ platformBase, query, refresh }) {
       if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || !Array.isArray(value.sources)
         || (root && webRootOf(value.scope) !== root)) return;
       setNow(Date.now());
-      setSnapshot({ scope, items: value.items, sources: new Set(value.sources) });
+      setSnapshot({ identity, items: value.items, sources: new Set(value.sources) });
     }).catch(() => {}).finally(read.finish);
   }, [scope]);
   React.useEffect(() => {
-    if (snapshot?.scope !== scope || !snapshot.items.length) return;
+    if (!query) return;
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
-  }, [snapshot, scope]);
-  if (snapshot?.scope !== scope) return null;
+  }, [identity]);
+  if (snapshot?.identity !== identity) return null;
   const merged = collectNoticeItems(snapshot.items, snapshot.sources, now);
   const active = [];
   for (const { item, ended, schedules } of merged.values()) {

@@ -952,3 +952,59 @@ test('association conflict identifies a stored platform mismatch even when the c
   assert.match(result.reason, /平台.*不一致/);
   assert.doesNotMatch(result.reason, /另一道赛题/);
 });
+
+test('[right-rail-r2] native activity is scoped to its session, keeps only safe metadata, and times each new round', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const native = { id: 'native', session: { id: 'native' }, status: 'running' };
+  const external = { id: 'external', session: { id: 'external' }, status: 'running' };
+  const getAgent = f.ctx.agents.get;
+  f.ctx.agents.get = (id) => id === native.id ? native : id === external.id ? external : getAgent(id);
+  const getService = f.ctx.get;
+  f.ctx.get = (key) => key === 'subagents' ? { listChildren: async () => [
+    { id: native.id, mode: 'continuable', createdAt: 100 },
+    { id: external.id, mode: 'external', createdAt: 200 },
+  ] } : getService(key);
+  const hooks = new Map();
+  f.ctx.on = (name, callback) => hooks.set(name, callback);
+  let since = 1000;
+  const project = f.ctx.sessionProjections.stateOf;
+  f.ctx.sessionProjections.stateOf = (session, key) => {
+    if (key !== 'subagentTiming') return project(session, key);
+    if (since === undefined) throw new Error('Projection unavailable on this Host');
+    return { active: { since } };
+  };
+  const controller = createController(f.ctx, undefined, f.client);
+  const emit = hooks.get('session/event');
+  assert.equal(typeof emit, 'function');
+  const read = () => controller.tasks({ workspaceId: 'one', sessionId });
+  controller.observeStart({ id: native.id, runId: 'first', provider: 'dsh' });
+  emit(native.session, { type: 'turn/start' });
+  emit(native.session, { type: 'tool/call', data: { input: { command: 'private invocation' } } });
+  emit(external.session, { type: 'tool/result', data: { meta: { playgroundToolName: 'playground_task' } } });
+  let [row, externalRow] = (await read()).rows;
+  assert.deepEqual(row.activity, { phase: 'tool-running' });
+  assert.equal(row.activeSince, 1000);
+  assert.equal(externalRow.activity, undefined);
+  assert.equal(externalRow.activeSince, undefined);
+  emit(native.session, { type: 'tool/result', data: { meta: { playgroundToolName: 'playground_task', output: 'private output' } } });
+  [row] = (await read()).rows;
+  assert.deepEqual(row.activity, { phase: 'tool-result', toolName: 'playground_task' });
+  emit(native.session, { type: 'turn/end' });
+  native.status = 'idle';
+  emit(native.session, { type: 'agent/status' });
+  [row] = (await read()).rows;
+  assert.deepEqual(row.activity, { phase: 'idle' });
+  controller.observeEnd({ id: native.id, runId: 'first', stopReason: 'completed' });
+  since = 2000;
+  native.status = 'running';
+  controller.observeStart({ id: native.id, runId: 'second', provider: 'dsh' });
+  emit(native.session, { type: 'turn/start' });
+  [row] = (await read()).rows;
+  assert.equal(row.activeSince, 2000);
+  assert.deepEqual(row.activity, { phase: 'running' });
+  since = undefined;
+  [row] = (await read()).rows;
+  assert.equal(row.activeSince, undefined);
+  assert.equal(row.createdAt, 100);
+});

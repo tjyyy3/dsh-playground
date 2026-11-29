@@ -17,7 +17,7 @@ import { HomePanel } from '../home/index.js';
 import { playgroundTaskSessions } from '../tasks/sessions.js';
 import { taskEvidence } from './task-evidence.js';
 import { calendarTime, challengeSubtitle, taskProvider, taskRowTime } from './task-presentation.js';
-import { ControllerAttention, ControllerRailResults, ControllerRailSchedule, RailProjectionReader, controllerRunning, controllerWorkflowTasks } from './right-rail.js';
+import { ControllerAttention, ControllerRailResults, ControllerRailSchedule, RailProjectionReader, RailTaskAction, controllerRunning, controllerWorkflowTasks } from './right-rail.js';
 import { useRequestScope } from '../shared/request-scope.js';
 
 function lineIcon(path, size = 16, viewBox = '0 0 16 16') {
@@ -224,14 +224,14 @@ function ControllerPanel(props) {
   const [showTasks, setShowTasks] = React.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.('(max-width: 600px)').matches);
   const [taskWidth, setTaskWidth] = React.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
   const [selectedTask, setSelectedTask] = React.useState('');
-  const [allTasksOpen, setAllTasksOpen] = React.useState(false);
+  const [taskDetailsOpen, setTaskDetailsOpen] = React.useState(false);
   const [groupOpen, setGroupOpen] = React.useState(() => new Map());
   const [taskActionStatus, setTaskActionStatus] = React.useState('');
-  const [pane] = React.useState(() => ({ toggle: null, body: null, heading: null, back: null, rows: new Map(), focus: '', drag: null }));
+  const [pane] = React.useState(() => ({ toggle: null, body: null, heading: null, back: null, rows: new Map(), focus: '', drag: null, details: null, detailsToggle: null }));
   const savePane = (change) => { Object.assign(preferences, change); try { window.localStorage?.setItem('playground.controller.pane', JSON.stringify(preferences)); } catch {} };
   const resize = (width) => { const next = Math.min(520, Math.max(300, width)); props.controllerSelection.taskWidth = next; savePane({ width: next }); setTaskWidth(next); };
   const toggleTasks = () => { if (!showTasks && pane.body?.clientWidth <= 720) pane.focus = 'heading'; props.controllerSelection.showTasks = !showTasks; savePane({ open: !showTasks }); setShowTasks(!showTasks); };
-  React.useEffect(() => { if (pane.focus === 'heading') pane.heading?.focus(); else if (pane.focus === 'back') pane.back?.focus(); else if (pane.focus) pane.rows.get(pane.focus)?.focus(); pane.focus = ''; }, [selectedTask, showTasks]);
+  React.useEffect(() => { if (pane.focus === 'heading') pane.heading?.focus(); else if (pane.focus === 'back') pane.back?.focus(); else if (pane.focus === 'details') pane.details?.focus(); else if (pane.focus === 'details-toggle') pane.detailsToggle?.focus(); else if (pane.focus) pane.rows.get(pane.focus)?.focus(); pane.focus = ''; }, [selectedTask, showTasks, taskDetailsOpen]);
   const [taskSnapshot, setTaskSnapshot] = React.useState(null);
   const [includeChallengeId, setIncludeChallengeId] = React.useState('');
   const tasks = taskSnapshot?.workspaceId === workspaceId && taskSnapshot.sessionId === expectedId ? taskSnapshot.value : null;
@@ -245,7 +245,7 @@ function ControllerPanel(props) {
     setInspection(null);
     setError('');
     setSelectedTask('');
-    setAllTasksOpen(false);
+    setTaskDetailsOpen(false);
     setTaskSnapshot(null);
     setIncludeChallengeId('');
     setGroupOpen(new Map());
@@ -349,7 +349,8 @@ function ControllerPanel(props) {
         }
         setIncludeChallengeId(state.challenge.id);
         setTaskSnapshot({ workspaceId: state.workspaceId, sessionId: state.sessionId, value, updatedAt: Date.now() });
-        setShowTasks(true);
+        setTaskDetailsOpen(true);
+        if (!(pane.body?.clientWidth <= 720)) setShowTasks(true);
         setSelectedTask(state.childIds.length === 1 ? state.childIds[0] : '');
         setGroupOpen(new Map());
       }
@@ -518,6 +519,20 @@ function ControllerPanel(props) {
     .filter(({ mode }) => mode === 'continuable' || mode === 'one-shot')
     .map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
   const taskAccount = authStatus === 'authenticated' ? accountId : undefined;
+  const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
+  const taskRevision = JSON.stringify([
+    Math.floor((taskSnapshot?.updatedAt ?? 0) / 30000),
+    taskRows?.map(({ childId, state, challenge, liveEnd }) =>
+      [childId, state, challenge?.id, challenge?.baseUrl, liveEnd?.stopReason]),
+    workflowTasks.map(({ session, state }) => [session.id, state.attemptIds, state.receipt, state.submission?.status]),
+  ]);
+  const taskActions = {
+    workspaceId, controllerId: expectedId, selectedTask, account: taskAccount, platformBase: configuredBase,
+    useSessionAccess: props.useSessionAccess, run: props.run, submission: props.submission,
+    materials: props.materials, materialChanges: props.materialChanges, submissionChanges: props.submissionChanges,
+    refreshProjections: props.refreshProjections, completionScope,
+  };
+  const detailWorkflow = workflowTasks.find(({ session }) => session.id === row?.childId);
   const failureRows = (taskRows || []).filter((item) => taskTone(item) === 'error').map((item) => ({
     row: item, reason: taskState(item),
   }));
@@ -603,6 +618,75 @@ function ControllerPanel(props) {
       taskRailStatus = h('p', { role: 'status' }, controllerChecking);
     }
   }
+  const showTaskDetails = view === 'controller' && (taskDetailsOpen || Boolean(row));
+  const toggleTaskDetails = () => {
+    if (showTaskDetails) {
+      pane.focus = 'details-toggle';
+      setSelectedTask('');
+      setTaskDetailsOpen(false);
+    } else {
+      pane.focus = 'details';
+      setTaskDetailsOpen(true);
+      if (pane.body?.clientWidth <= 720) setShowTasks(false);
+    }
+  };
+  const refreshTaskList = () => setTaskRetry((previous) => previous + 1);
+  const taskDetails = showTaskDetails ? h('section', { id: 'pg-controller-task-details', className: 'pg-controller-task-details',
+    'aria-labelledby': 'pg-controller-task-details-title' },
+    h('header', { className: 'pg-controller-task-head' },
+      h('h2', { id: 'pg-controller-task-details-title', tabIndex: -1, ref: (node) => { pane.details = node; } }, msg('任务详情', 'Task details')),
+      h('button', { type: 'button', className: 'pg-button pg-controller-refresh', disabled: !expectedId,
+        'aria-label': msg('刷新任务', 'Refresh tasks'), onClick: refreshTaskList }, lineIcon('M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75', 14)),
+      h('button', { type: 'button', className: 'pg-button', onClick: toggleTaskDetails }, msg('返回主控对话', 'Back to controller chat'))),
+    tasks?.kind === 'ready' ? h('div', { className: 'pg-controller-task-content' },
+      h('p', { className: 'pg-controller-task-intro' }, msg(
+        '按赛题查看主控派给 Codex 或 DSH 子智能体的任务与结果。',
+        'Browse the tasks assigned to Codex or DSH subagents and their results by challenge.')),
+      h('div', { className: 'pg-controller-task-status' },
+        h('span', null, msg('状态更新于 ', 'Updated '), taskTime(calendarTime(taskSnapshot.updatedAt, language))),
+        h('span', { className: 'pg-controller-rule', 'aria-hidden': true })),
+      row ? h('div', { className: 'pg-controller-detail' },
+        h('button', { className: 'pg-button pg-controller-back', ref: (node) => { pane.back = node; }, onClick: () => { pane.focus = row.childId; setSelectedTask(''); } }, msg('返回任务', 'Back to tasks')),
+        h('div', { className: 'pg-controller-detail-title' },
+          h('p', { className: 'pg-controller-detail-context' }, row.challenge
+            ? [msg(row.challenge.titleZh || row.challenge.title, row.challenge.title || row.challenge.titleZh),
+              challengeSubtitle(row.challenge, configuredBase)].filter(Boolean).join(' · ')
+            : row.category === 'maintenance' ? msg('后台维护', 'Background maintenance') : msg('没有对上赛题的任务', 'Tasks without a challenge link')),
+          h('h3', null, row.label || msg('未命名任务', 'Untitled task')),
+          h('div', { className: 'pg-controller-detail-meta' }, stateBadge(row),
+            evidenceMark(detailEvidence, evidenceLabels[detailEvidence], evidenceDescriptions[detailEvidence]),
+            detailProvider ? h('span', { className: 'pg-controller-detail-provider' }, detailProvider) : null,
+            detailTime)),
+        detailWorkflow && taskActions.useSessionAccess ? h(RailTaskAction, { key: detailWorkflow.session.id, ...taskActions, ...detailWorkflow, t: props.t }) : null,
+        childAddress ? h('button', { className: 'pg-button pg-controller-back', onClick: async () => {
+          setTaskActionStatus('');
+          try { await openTask(childAddress); }
+          catch { setTaskActionStatus('无法打开子智能体对话，请重试。'); }
+        } }, msg('打开子智能体对话', 'Open subagent chat')) : null,
+        row.state === 'unknown' ? h('p', null, msg('未收到结果通知，也未观察到本次运行记录。可能发生在重启后，这不表示任务失败。', 'No result notification or current run record is available. This can happen after a restart even if the task succeeded.')) : null,
+        row.liveEnd ? h('p', null, msg(`${row.state === 'running' ? '上次' : '本次'}运行结束：${stopReasonLabels()[row.liveEnd.stopReason]?.detail || row.liveEnd.stopReason || '未知'}`, `${row.state === "running" ? "Previous" : "Current"} run ended: ${stopReasonLabels()[row.liveEnd.stopReason]?.detail || row.liveEnd.stopReason || "Unknown"}`)) : null,
+        row.state === 'settled' && row.terminalText ? h('p', null, msg(`当前执行状态未知。已收到历史结果通知，不能作为本次运行已结束或比赛测评成功的依据。${typeof row.noticeStopReason === 'string' ? `历史通知的结束原因：${stopReasonLabels()[row.noticeStopReason]?.detail || row.noticeStopReason}` : ''}`, `Current run status is unknown. A previous result notification does not confirm that this run ended or that the challenge evaluation succeeded.${typeof row.noticeStopReason === 'string' ? ` Previous stop reason: ${stopReasonLabels()[row.noticeStopReason]?.detail || row.noticeStopReason}` : ''}`)) : null,
+        row.state === 'running' && row.terminalText ? h('p', null, msg('正在运行。已收到的通知属于历史结果，不能作为本次运行已结束的依据。', 'Running. The available notification belongs to an earlier run.')) : null,
+        output ? h('section', { className: 'pg-controller-result' },
+          h('h4', null, msg('返回结果', 'Result')),
+          h('div', { className: 'pg-controller-markdown' }, typeof renderFactorySlot === 'function'
+            ? renderFactorySlot('conversation.chat.reasoning.content', { text: output, running: false }, { fallback: h('pre', null, output) })
+            : h('pre', null, output)),
+          h('button', { className: 'pg-button pg-controller-back', onClick: async () => {
+            try { await navigator.clipboard.writeText(output); setTaskActionStatus('已复制结果'); }
+            catch { setTaskActionStatus('无法复制，请选择文本后复制。'); }
+          } }, msg('复制结果', 'Copy result'))) : null,
+        taskActionStatus ? h('p', { role: 'status' }, controllerMessage(taskActionStatus)) : null,
+        row.terminalText ? h('details', { className: 'pg-controller-raw' }, h('summary', null, row.state !== 'ended' ? msg('历史原始通知', 'Original notification from an earlier run') : msg('原始通知', 'Original notification')), h('pre', null, row.terminalText)) : null)
+      : h(React.Fragment, null,
+        [...challengeGroups].map(([key, group]) => taskGroup(key, group.rows,
+          msg(group.challenge.titleZh || group.challenge.title, group.challenge.title || group.challenge.titleZh) || group.challenge.id,
+          challengeSubtitle(group.challenge, configuredBase), true)),
+        unassociated.length ? taskGroup('unassociated', unassociated, msg('没有对上赛题的任务', 'Tasks without a challenge link'),
+          msg('主控派活时没登记是哪道题', 'The controller did not record a challenge for these tasks')) : null,
+        maintenance.length ? taskGroup('maintenance', maintenance, msg('后台维护', 'Background maintenance'), null, false, 'pg-controller-maintenance') : null))
+      : h('p', { className: 'pg-note', role: 'status' }, tasks?.kind === 'unavailable'
+        ? msg('无法读取任务。', 'Could not load tasks.') : msg('正在读取任务…', 'Loading tasks…'))) : null;
   return h('div', { className: 'pg-controller' }, h('style', null, css + controllerPanelCss + codexCss),
     view === 'controller' ? h(CompetitionNotices, { query: props.query, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h('header', { className: 'pg-controller-bar', style: view === 'settings' ? { display: 'none' } : undefined }, controllerBrand(() => selectTab('home')),
@@ -627,6 +711,9 @@ function ControllerPanel(props) {
           accountName ? h('span', { className: 'pg-controller-account-mark', title: accountName, 'aria-hidden': true }, Array.from(accountName).slice(0, 2).join('').toLocaleUpperCase()) : null,
           h('span', { className: 'pg-controller-connection-dot', 'aria-hidden': true }),
           { checking: msg('检查中…', 'Checking…'), authenticated: msg('已登录', 'Signed in'), unauthenticated: msg('未登录', 'Signed out'), unavailable: msg('检测失败', 'Check failed') }[authStatus]),
+        view === 'controller' && expectedId && (showTaskDetails || tasks?.rows?.length > 0) ? h('button', { type: 'button', className: 'pg-button',
+          ref: (node) => { pane.detailsToggle = node; }, 'aria-controls': showTaskDetails ? 'pg-controller-task-details' : undefined,
+          'aria-expanded': showTaskDetails, onClick: toggleTaskDetails }, msg('任务详情', 'Task details')) : null,
         view === 'controller' ? h('button', { className: 'pg-controller-icon', ref: (node) => { pane.toggle = node; }, title: showTasks ? msg('隐藏任务侧栏', 'Hide task sidebar') : msg('显示任务侧栏', 'Show task sidebar'), 'aria-label': showTasks ? msg('隐藏任务侧栏', 'Hide task sidebar') : msg('显示任务侧栏', 'Show task sidebar'), 'aria-expanded': showTasks, 'aria-controls': 'pg-controller-tasks', onClick: toggleTasks },
           h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true }, h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }), h('path', { d: 'M15 4v16' }))) : null)),
     h('div', { className: 'pg-controller-body', ref: (node) => { pane.body = node; } },
@@ -637,7 +724,8 @@ function ControllerPanel(props) {
         actions: { browse, controller: showController, submissions: () => selectTab('submissions'),
           settings: openSettings, versions: showVersion, recheck: () => setRetry(retry + 1),
           focusWorkspace: () => workspacePicker.current?.focus() } }) : null,
-      h('main', { className: 'pg-controller-chat', style: { display: view === 'controller' ? 'flex' : 'none' } },
+      taskDetails,
+      h('main', { className: 'pg-controller-chat', style: { display: view === 'controller' && !showTaskDetails ? 'flex' : 'none' } },
         !expectedId ? controllerHeader() : null,
         !workspaceId ? h('div', { className: 'pg-controller-placeholder', role: workspaces.state === 'error' ? 'alert' : undefined }, workspaces.state === 'error' ? workspaceLoadError : workspaces.phase !== 'ready' ? workspaceLoading : msg('选择工作区以打开或创建主控对话。', 'Choose a workspace to open or create a controller chat.'), error ? h('p', { className: 'pg-controller-error', role: 'alert' }, error) : null)
           : !expectedId && workspaceId && error && !inspection ? h('div', { className: 'pg-controller-placeholder', role: 'alert' }, error, h('button', { className: 'pg-button', onClick: () => setRetry(retry + 1) }, msg('重试', 'Retry')))
@@ -676,19 +764,14 @@ function ControllerPanel(props) {
             tasks?.kind === 'ready' && taskCount > 0 ? h('span', { className: 'pg-controller-task-count' },
               msg(`${taskCount} 个 · ${challengeGroups.size} 道赛题`, `${taskCount} tasks · ${challengeGroups.size} challenges`)) : null,
             h('button', { type: 'button', className: 'pg-button pg-controller-refresh', disabled: !expectedId,
-              'aria-label': msg('刷新任务', 'Refresh tasks'), onClick: () => setTaskRetry(taskRetry + 1) },
+              'aria-label': msg('刷新任务', 'Refresh tasks'), onClick: refreshTaskList },
               lineIcon('M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75', 14)),
             h('details', { className: 'pg-controller-evidence-info' },
               h('summary', null, h('span', { 'aria-hidden': true }, 'ⓘ'), msg('状态从哪来', 'Status sources')),
               h('ul', null, Object.entries(evidenceLabels).map(([kind, label]) => h('li', { key: kind },
                 evidenceMark(kind, label), h('span', null, evidenceDescriptions[kind])))))),
           h('div', { className: 'pg-controller-task-content' },
-            (controllerRows || emptyTaskRail) ? h(ControllerAttention, { tasks: workflowTasks, failures: failureRows,
-              workspaceId, controllerId: expectedId, selectedTask, account: taskAccount, platformBase: configuredBase,
-              useSessionAccess: props.useSessionAccess, run: props.run, submission: props.submission,
-              materials: props.materials, materialChanges: props.materialChanges, submissionChanges: props.submissionChanges,
-              refreshProjections: props.refreshProjections,
-              openConversation: openFailedTask }) : null,
+            (controllerRows || emptyTaskRail) ? h(ControllerAttention, { ...taskActions, tasks: workflowTasks, failures: failureRows, openConversation: openFailedTask }) : null,
             failureOpen && failureOpen === failureOpenScope ? h('p', { className: 'pg-error', role: 'alert' },
               msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')) : null,
             showOnboarding ? h('section', { className: 'pg-controller-task-empty' },
@@ -699,69 +782,18 @@ function ControllerPanel(props) {
                 h('li', null, msg('回到这里确认提交、查看分数。', 'Return here to confirm submissions and check scores.'))),
               h('button', { type: 'button', className: 'pg-button pg-primary', onClick: () => browse() }, msg('浏览赛题', 'Browse challenges'))) : null,
             controllerRunning(taskRows || [], language),
-            h(ControllerRailResults, { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry }),
-            h(ControllerRailSchedule, { platformBase: configuredBase, query: props.query, refresh: taskRetry }),
-            taskRailStatus ?? (emptyTaskRail ? null
+            h(ControllerRailResults, { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision, submissionChanges: props.submissionChanges }),
+            h(ControllerRailSchedule, { platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision }),
+            taskRailStatus ?? (emptyTaskRail || tasks?.kind === 'ready' ? null
               : !tasks ? h('p', { role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
-              : tasks.kind !== 'ready' ? h('p', { role: 'alert' }, msg('无法读取任务。', 'Could not load tasks.'), h('button', { className: 'pg-button', onClick: () => setTaskRetry(taskRetry + 1) }, msg('重试', 'Retry')))
-              : h('details', { className: 'pg-rail-all', 'data-rail-section': 'all', open: allTasksOpen || Boolean(row),
-                onToggle: (event) => {
-                  const open = event.currentTarget.open;
-                  if (!open && row) setSelectedTask('');
-                  if (open !== allTasksOpen) setAllTasksOpen(open);
-                } },
-                h('summary', { className: 'pg-controller-group' }, lineIcon('M3.5 2 6.5 5l-3 3', 10, '0 0 10 10'),
-                  h('span', { className: 'pg-controller-group-label' }, msg('全部任务', 'All tasks'))),
-                h('p', { className: 'pg-controller-task-intro' }, msg(
-                  '按赛题查看主控派给 Codex 或 DSH 子智能体的任务与结果。',
-                  'Browse the tasks assigned to Codex or DSH subagents and their results by challenge.')),
-                h('div', { className: 'pg-controller-task-status' },
-                  h('span', null, msg('状态更新于 ', 'Updated '), taskTime(calendarTime(taskSnapshot.updatedAt, language))),
-                  h('span', { className: 'pg-controller-rule', 'aria-hidden': true })),
-                row ? h('div', { className: 'pg-controller-detail' },
-                h('button', { className: 'pg-button pg-controller-back', ref: (node) => { pane.back = node; }, onClick: () => { pane.focus = row.childId; setSelectedTask(''); } }, msg('返回任务', 'Back to tasks')),
-                h('div', { className: 'pg-controller-detail-title' },
-                  h('p', { className: 'pg-controller-detail-context' }, row.challenge
-                    ? [msg(row.challenge.titleZh || row.challenge.title, row.challenge.title || row.challenge.titleZh),
-                      challengeSubtitle(row.challenge, configuredBase)].filter(Boolean).join(' · ')
-                    : row.category === 'maintenance' ? msg('后台维护', 'Background maintenance') : msg('没有对上赛题的任务', 'Tasks without a challenge link')),
-                  h('h3', null, row.label || msg('未命名任务', 'Untitled task')),
-                  h('div', { className: 'pg-controller-detail-meta' }, stateBadge(row),
-                    evidenceMark(detailEvidence, evidenceLabels[detailEvidence], evidenceDescriptions[detailEvidence]),
-                    detailProvider ? h('span', { className: 'pg-controller-detail-provider' }, detailProvider) : null,
-                    detailTime)),
-                childAddress ? h('button', { className: 'pg-button pg-controller-back', onClick: async () => {
-                  setTaskActionStatus('');
-                  try { await openTask(childAddress); }
-                  catch { setTaskActionStatus('无法打开子智能体对话，请重试。'); }
-                } }, msg('打开子智能体对话', 'Open subagent chat')) : null,
-                row.state === 'unknown' ? h('p', null, msg('未收到结果通知，也未观察到本次运行记录。可能发生在重启后，这不表示任务失败。', 'No result notification or current run record is available. This can happen after a restart even if the task succeeded.')) : null,
-                row.liveEnd ? h('p', null, msg(`${row.state === 'running' ? '上次' : '本次'}运行结束：${stopReasonLabels()[row.liveEnd.stopReason]?.detail || row.liveEnd.stopReason || '未知'}`, `${row.state === "running" ? "Previous" : "Current"} run ended: ${stopReasonLabels()[row.liveEnd.stopReason]?.detail || row.liveEnd.stopReason || "Unknown"}`)) : null,
-                row.state === 'settled' && row.terminalText ? h('p', null, msg(`当前执行状态未知。已收到历史结果通知，不能作为本次运行已结束或比赛测评成功的依据。${typeof row.noticeStopReason === 'string' ? `历史通知的结束原因：${stopReasonLabels()[row.noticeStopReason]?.detail || row.noticeStopReason}` : ''}`, `Current run status is unknown. A previous result notification does not confirm that this run ended or that the challenge evaluation succeeded.${typeof row.noticeStopReason === 'string' ? ` Previous stop reason: ${stopReasonLabels()[row.noticeStopReason]?.detail || row.noticeStopReason}` : ''}`)) : null,
-                row.state === 'running' && row.terminalText ? h('p', null, msg('正在运行。已收到的通知属于历史结果，不能作为本次运行已结束的依据。', 'Running. The available notification belongs to an earlier run.')) : null,
-                output ? h('section', { className: 'pg-controller-result' },
-                  h('h4', null, msg('返回结果', 'Result')),
-                  h('div', { className: 'pg-controller-markdown' }, typeof renderFactorySlot === 'function'
-                    ? renderFactorySlot('conversation.chat.reasoning.content', { text: output, running: false }, { fallback: h('pre', null, output) })
-                    : h('pre', null, output)),
-                  h('button', { className: 'pg-button pg-controller-back', onClick: async () => {
-                    try { await navigator.clipboard.writeText(output); setTaskActionStatus('已复制结果'); }
-                    catch { setTaskActionStatus('无法复制，请选择文本后复制。'); }
-                  } }, msg('复制结果', 'Copy result'))) : null,
-                taskActionStatus ? h('p', { role: 'status' }, controllerMessage(taskActionStatus)) : null,
-                row.terminalText ? h('details', { className: 'pg-controller-raw' }, h('summary', null, row.state !== 'ended' ? msg('历史原始通知', 'Original notification from an earlier run') : msg('原始通知', 'Original notification')), h('pre', null, row.terminalText)) : null)
-              : h(React.Fragment, null,
-                [...challengeGroups].map(([key, group]) => taskGroup(key, group.rows,
-                  msg(group.challenge.titleZh || group.challenge.title, group.challenge.title || group.challenge.titleZh) || group.challenge.id,
-                  challengeSubtitle(group.challenge, configuredBase), true)),
-                unassociated.length ? taskGroup('unassociated', unassociated, msg('没有对上赛题的任务', 'Tasks without a challenge link'),
-                  msg('主控派活时没登记是哪道题', 'The controller did not record a challenge for these tasks')) : null,
-                maintenance.length ? taskGroup('maintenance', maintenance, msg('后台维护', 'Background maintenance'), null, false, 'pg-controller-maintenance') : null))),
-            props.useSessionAccess && props.refreshProjections ? taskRows?.filter(({ childId, mode }) =>
-              mode !== 'external' && !workspaces.archivedSessionIds?.includes(childId) && !sessions.projectionsBySession?.[childId]
-              && !sessions.byId[childId]?.projectionValues?.playgroundTask?.task)
-              .map(({ childId }) => h(RailProjectionReader, { key: childId, sessionId: childId,
-                useSessionAccess: props.useSessionAccess, refreshProjections: props.refreshProjections })) : null,
+              : h('p', { role: 'alert' }, msg('无法读取任务。', 'Could not load tasks.'), h('button', { className: 'pg-button', onClick: () => setTaskRetry(taskRetry + 1) }, msg('重试', 'Retry')))),
+            props.useSessionAccess && props.refreshProjections ? taskRows?.filter(({ childId, mode }) => {
+              const projection = sessions.projectionsBySession?.[childId];
+              return mode !== 'external' && !workspaces.archivedSessionIds?.includes(childId)
+                && (projection?.state === 'error' || !projection && !sessions.byId[childId]?.projectionValues?.playgroundTask?.task);
+            }).map(({ childId }) => h(RailProjectionReader, { key: childId, sessionId: childId,
+              useSessionAccess: props.useSessionAccess, refreshProjections: props.refreshProjections, taskRetry,
+              pollRevision: taskSnapshot?.updatedAt, projectionState: sessions.projectionsBySession?.[childId]?.state })) : null,
             expectedId && props.codexChats ? h(ExternalCodexChats, { key: `${workspaceId}:${expectedId}`,
               workspaceId, sessionId: expectedId, query: props.codexChats, refresh: taskRetry }) : null))) : null),
     showHandoffDialog ? h(ControllerHandoffDialog, { state: dispatchState, workspaces, workspace: handoffWorkspace, busy: handoffBusy,

@@ -12,7 +12,7 @@ import { PlaygroundToolCard } from '../cards/tool.js';
 const noSubscription = () => () => {};
 const submissionVersion = (request) => JSON.stringify([request?.requestId, request?.status]);
 
-function MaterialPermissions({ sessionId, request, materials, resume, disabled, inline, owner, activeView, materialChanges, railTitle }) {
+function MaterialPermissions({ sessionId, request, materials, resume, disabled, inline, owner, activeView, materialChanges, railTitle, reportAttention }) {
   const revision = React.useSyncExternalStore(materialChanges?.subscribe ?? noSubscription,
     () => materialChanges?.revision(sessionId) ?? 0);
   const scope = useRequestScope([sessionId, request?.requestId, request?.operation, materials, owner]);
@@ -23,6 +23,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
   const controls = useRequestScope([view, disabled]);
   const [selection, setSelection] = React.useState({});
   const choices = selection.scope === scope ? selection.choices : {};
+  useAttentionPresence(reportAttention, Boolean(snapshot?.requests.length || error));
   const choose = (requestId, change) => {
     if (!controls.isCurrent() || disabled || scope.pending('action')) return;
     setSelection((previous) => {
@@ -87,30 +88,28 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     } catch (failure) {
       if (isCurrent()) setError(failure.message);
     } finally {
-      if (isCurrent()) {
-        setBusyView(null);
-        if (changed) materialChanges?.publish(sessionId);
-      }
+      if (isCurrent()) setBusyView(null);
+      if (changed) materialChanges?.publish(sessionId);
       action.finish();
     }
   };
   const refreshFromView = () => view.isCurrent() && !scope.pending('action') ? refresh() : undefined;
+  const deny = (item) => h('button', { type: 'button', className: 'pg-button', disabled: disabled || busy,
+    onClick: () => act({ action: 'deny', requestId: item.requestId }) }, msg('拒绝本次请求', 'Deny this request'));
   const scopeText = (item) => msg(`${item.kind === 'directory' ? `目录（${item.recursive ? '含子目录' : '仅直接文件'}）` : '文件'}：${item.path}`, `${item.kind === 'directory' ? `Directory (${item.recursive ? 'including subfolders' : 'direct files only'})` : 'File'}: ${item.path}`);
   if (railTitle) return h(React.Fragment, null,
     ...(snapshot?.requests || []).map((item) => h('article', { key: item.requestId, className: 'pg-rail-action', 'data-kind': 'material' },
       h('h3', null, msg('材料授权', 'Material access'), ' · ', railTitle),
       h('p', null, item.operation === 'submit'
-        ? msg('允许引用下列材料并继续提交请求。', 'Allow the references below and continue the submission request.')
-        : msg('允许记录下列材料引用。', 'Allow the material references below to be recorded.')),
+        ? msg('允许引用下列工作区外材料并继续提交请求。', 'Allow the materials outside the workspace below and continue the submission request.')
+        : msg('允许记录下列工作区外材料的引用。', 'Allow the references below to materials outside the workspace.')),
       h('ul', { className: 'pg-rail-material-paths' }, item.scopes.map((entry) =>
         h('li', { key: entry.path }, scopeText(entry)))),
       h('div', { className: 'pg-actions' },
         h('button', { type: 'button', className: 'pg-button pg-primary', disabled: disabled || busy,
           onClick: () => act({ action: 'authorize', requestId: item.requestId, ...defaults }) }, msg('允许', 'Allow')),
-        h('button', { type: 'button', className: 'pg-button', disabled: disabled || busy,
-          'aria-describedby': `pg-rail-revoke-${item.requestId}`, onClick: () => act({ action: 'revoke' }) }, msg('拒绝', 'Deny'))),
-      h('p', { id: `pg-rail-revoke-${item.requestId}` }, msg('允许仅用于本次操作。拒绝会清除本任务的全部材料授权和待授权请求。',
-        'Allow applies to this operation. Deny clears all material grants and pending access requests for this task.')))),
+        deny(item)),
+      h('p', null, msg('授权范围为所列路径，仅限本次操作。', 'Access covers the listed paths for this operation only.')))),
     error ? h('p', { className: 'pg-error pg-rail-action', role: 'alert' }, error,
       h('button', { type: 'button', className: 'pg-button', disabled: busy, onClick: refreshFromView }, msg('刷新权限', 'Refresh access'))) : null);
   if (inline) return h('aside', { className: 'pg-submit-access', 'aria-label': msg('外部材料权限', 'External material permissions') },
@@ -133,9 +132,11 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
         item.scopes.some((entry) => entry.kind === 'directory') ? h('label', { className: 'pg-submit-recursive' },
           h('input', { type: 'checkbox', checked: choice.recursive, onChange: (event) => choose(item.requestId, { recursive: event.target.checked }) }), msg('目录授权包含子目录', 'Include subfolders in directory access')) : null),
       h('p', null, msg('平台提交仍需单独请求。任务结束、切换工作区或宿主重启后授权失效。', 'Submitting to the platform requires a separate request. Access expires when the task ends, the workspace changes, or the host restarts.')),
-      h('button', { type: 'button', className: 'pg-button pg-primary', disabled: disabled || busy,
-        onClick: () => act({ action: 'authorize', requestId: item.requestId, ...choice }) },
-      item.operation === 'submit' ? msg('允许引用并继续交接', 'Allow references and resume handoff') : msg('允许引用并继续记录', 'Allow references and resume recording')));
+      h('div', { className: 'pg-actions' },
+        h('button', { type: 'button', className: 'pg-button pg-primary', disabled: disabled || busy,
+          onClick: () => act({ action: 'authorize', requestId: item.requestId, ...choice }) },
+        item.operation === 'submit' ? msg('允许引用并继续交接', 'Allow references and resume handoff') : msg('允许引用并继续记录', 'Allow references and resume recording')),
+        deny(item)));
     }),
     snapshot?.grants.length ? h('section', { className: 'pg-submit-grants' },
       h('small', null, msg('本次任务已允许的范围', 'Access granted for this task')),
@@ -161,8 +162,10 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
         h('option', { value: 'operation' }, msg('仅本次操作允许', 'This operation only')), h('option', { value: 'task' }, msg('本次任务内允许', 'This task')))),
       item.scopes.some((entry) => entry.kind === 'directory') ? h('label', { className: 'pg-field' },
         h('input', { type: 'checkbox', checked: choices[item.requestId]?.recursive ?? defaults.recursive, disabled: disabled || busy, onChange: (event) => choose(item.requestId, { recursive: event.target.checked }) }), msg('目录授权包含子目录', 'Include subfolders in directory access')) : null,
-      h('button', { className: 'pg-button pg-primary', disabled: disabled || busy,
-        onClick: () => act({ action: 'authorize', requestId: item.requestId, ...defaults, ...choices[item.requestId] }) }, item.operation === 'submit' ? msg('允许引用并继续交接', 'Allow references and resume handoff') : msg('允许引用并继续记录', 'Allow references and resume recording')))),
+      h('div', { className: 'pg-actions' },
+        h('button', { className: 'pg-button pg-primary', disabled: disabled || busy,
+          onClick: () => act({ action: 'authorize', requestId: item.requestId, ...defaults, ...choices[item.requestId] }) }, item.operation === 'submit' ? msg('允许引用并继续交接', 'Allow references and resume handoff') : msg('允许引用并继续记录', 'Allow references and resume recording')),
+        deny(item)))),
     snapshot?.grants?.length ? h(React.Fragment, null,
       h('p', { className: 'pg-note' }, msg('本次任务已允许的范围', 'Access granted for this task')),
       ...snapshot.grants.map((entry) => h('p', { key: entry.path, className: 'pg-note pg-path' }, scopeText(entry))),
@@ -172,8 +175,16 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     error ? h('p', { className: 'pg-error', role: 'alert' }, error) : null);
 }
 
+function useAttentionPresence(report, present) {
+  React.useLayoutEffect(() => {
+    if (!report || !present) return;
+    report(true);
+    return () => report(false);
+  }, [report, present]);
+}
+
 function TaskWorkflow({ sessionId, state, cwd, workspaceId, running, allowed, run, submission, materials, t, inline, renderInline,
-  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, materialChanges, submissionChanges, rail, refreshProjections }) {
+  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, materialChanges, submissionChanges, rail, refreshProjections, completionScope, reportAttention }) {
   const task = state?.task;
   const receipt = state?.receipt;
   const progress = receiptProgress(receipt, t, { running });
@@ -220,7 +231,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, running, allowed, ru
     try {
       const result = mutatesSubmission ? await submission({ ...input, sessionId }) : await run(sessionId, input);
       const materialRequest = result.workflow?.kind === 'material-access' ? result.workflow.request : undefined;
-      if (!sharedIsCurrent()) {
+      if (!sharedIsCurrent() || (input.requestId && result.submission && result.submission.requestId !== input.requestId)) {
         if (isCurrent()) update({ busy: false });
         return;
       }
@@ -234,7 +245,9 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, running, allowed, ru
         });
         if (materialRequest) setAccessVisibility({ operation, visible: true });
       }
-      if (!mutatesSubmission || !canPublish() || (result.ok === false && !result.submission && !materialRequest)) return;
+      // The original session owns an accepted mutation even after the initiating card closes.
+      if (!mutatesSubmission || !(completionScope?.isCurrent() ?? canPublish())
+        || (result.ok === false && !result.submission && !materialRequest)) return;
       const version = submissionVersion(result.submission);
       if (submissionChanges && result.submission && version !== submissionVersion(request)) {
         // Use the Host reply while either view still has a predecessor of this submission.
@@ -276,16 +289,19 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, running, allowed, ru
   const active = ['dispatching', 'dispatched', 'created', 'unknown'].includes(request?.status);
   const canCancel = ['awaiting_user', 'dispatching', 'dispatched', 'created', 'unknown'].includes(request?.status);
   const [snoozed, setSnoozed] = React.useState(null);
+  const matchesAccount = request?.expectedAccount?.id != null && account != null
+    && String(request.expectedAccount.id) === String(account)
+    && (!request.workspaceId || request.workspaceId === workspaceId)
+    && (!request.baseUrl || webRootOf(request.baseUrl) === webRootOf(platformBase));
+  const showQuota = matchesAccount && needsQuotaDecision(request);
+  const later = snoozed?.identity === identity && snoozed.requestId === request?.requestId;
+  useAttentionPresence(rail === 'quota' ? reportAttention : undefined, Boolean(showQuota || error));
   const permissions = (inline, railTitle) => h(MaterialPermissions, {
-    sessionId, request: accessRequest, materials, resume, disabled, inline, owner: permissionsOwner, activeView, materialChanges, railTitle,
+    sessionId, request: accessRequest, materials, resume, disabled, inline, owner: permissionsOwner, activeView, materialChanges, railTitle, reportAttention,
   });
   if (rail === 'material') return materials && accessRequest ? permissions(false, task.title || task.challengeId) : null;
   if (rail === 'quota') {
-    const matches = request?.expectedAccount?.id != null && account != null
-      && String(request.expectedAccount.id) === String(account)
-      && (!request.workspaceId || request.workspaceId === workspaceId)
-      && (!request.baseUrl || webRootOf(request.baseUrl) === webRootOf(platformBase));
-    if (!matches || !needsQuotaDecision(request) || snoozed?.identity === identity && snoozed.requestId === request.requestId) {
+    if (!showQuota) {
       return error ? h('p', { className: 'pg-error pg-rail-action', role: 'alert' }, error) : null;
     }
     const counts = request.counts?.scope === 'current_account' ? request.counts : undefined;
@@ -295,9 +311,13 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, running, allowed, ru
       h('h3', null, msg('待确认的提交', 'Submission awaiting confirmation'), ' · ', task.title || task.challengeId),
       h('p', null, msg('今天已占名额', 'Quota used today'), ' ', counts?.counted ?? '—', ' / ', limit ?? '—'),
       h('p', null, msg('本题累计提交', 'Challenge submissions'), ' ', counts?.lifetime ?? '—'),
-      h('div', { className: 'pg-actions' },
+      later ? h('button', { type: 'button', className: 'pg-button', onClick: () => {
+        if (controlsScope.isCurrent()) setSnoozed(null);
+      } }, msg('查看提交确认', 'Review submission')) : h('div', { className: 'pg-actions' },
         h('button', { type: 'button', className: 'pg-button pg-risk', disabled,
           onClick: () => act({ action: 'confirm_quota', requestId: request.requestId }) }, msg('确认提交', 'Confirm submission')),
+        h('button', { type: 'button', className: 'pg-button', disabled: busy || !allowed,
+          onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request')),
         h('button', { type: 'button', className: 'pg-button', disabled: busy,
           onClick: () => { if (controlsScope.isCurrent()) setSnoozed({ identity, requestId: request.requestId }); } }, msg('稍后', 'Later'))),
       error ? h('p', { className: 'pg-error', role: 'alert' }, error) : null);
