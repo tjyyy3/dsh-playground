@@ -646,14 +646,19 @@ test('[review-142b] expands Windows short names per directory and rejects links 
   const junction = win32.join(workspace, 'JUNCTI~1');
   const linkedTask = win32.join(junction, 'HARBOR~1');
   const outside = win32.join(drive, 'Outside', 'HARBOR~1');
+  const unrelatedDrive = 'D:\\HARBOR~1';
   const real = new Map(Object.entries({ [workspaceShort]: workspace, [shortParent]: parent, [shortTask]: task,
     [shortInput]: task, [allShort]: task, [junction]: parent, [linkedTask]: task }));
   const directories = [drive, workspace, parent, task];
   const options = {
     paths: win32,
-    resolvePath: async (path) => real.get(path) ?? path,
+    resolvePath: async (path) => {
+      assert.ok(path !== outside && path !== unrelatedDrive, 'reject foreign paths before resolving the selection');
+      return real.get(path) ?? path;
+    },
     stat: async (path) => {
       const index = directories.indexOf(real.get(path) ?? path);
+      if (path === win32.dirname(outside)) throw Object.assign(new Error('Unknown directory'), { code: 'ENOENT' });
       assert.ok(index >= 0, path);
       return { dev: 1n, ino: BigInt(index + 1), birthtimeNs: 0n, isDirectory: () => path !== junction };
     },
@@ -662,6 +667,7 @@ test('[review-142b] expands Windows short names per directory and rejects links 
     assert.equal(await canonicalSource(workspace, input, options), task);
   }
   await assert.rejects(canonicalSource(workspace, outside, options), { code: 'directory_outside_workspace' });
+  await assert.rejects(canonicalSource(workspace, unrelatedDrive, options), { code: 'directory_outside_workspace' });
   await assert.rejects(canonicalSource(workspace, linkedTask, options), { code: 'unsafe_source' });
 });
 
