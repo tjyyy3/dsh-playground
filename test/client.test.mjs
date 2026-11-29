@@ -10028,3 +10028,20 @@ test('[review-142] keeps preflight running on picker cancel or same directory an
   assert.match(text(render()), /workspace\/other/);
   assert.doesNotMatch(text(report()), /instruction\.md/);
 });
+
+test('[review-142b] displays a preflight response error for malformed authoring metadata', async (t) => {
+  let value;
+  const { click, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => '/workspace/task',
+    authoring: async () => value,
+  });
+  for (const metadata of [{ title: {} }, { profile: 42 }, { workflowSteps: {} }, { outputs: {} }]) {
+    value = { status: 'ready', preflight: { ...authoringReviewFailure.preflight, metadata } };
+    await click('开始预检');
+    const panel = render();
+    assert.match(text(panel), /预检响应格式无效/);
+  }
+  value = { status: 'unavailable', error: 'cli_response' };
+  await click('开始预检');
+  assert.match(text(render()), /预检响应格式无效/);
+});

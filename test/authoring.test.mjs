@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { cp, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, win32 } from 'node:path';
+import { basename, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32 } from 'node:zlib';
 import test from 'node:test';
@@ -459,9 +459,9 @@ test('[review-142] retries a busy detached run after the browser disconnects', a
   assert.equal((await recovering.prepare(f.input, undefined, peer.signal)).status, 'ready');
   peer.abort();
   assert.equal((await recovering.preview(f.input, undefined, peer.signal)).error, 'prepare_again');
-  const folders = await readdir(f.dataDir);
+  const folders = (await readdir(f.dataDir, { withFileTypes: true })).filter((entry) => entry.isDirectory());
   assert.equal(folders.length, 1, 'the blocked detached run remains on disk');
-  const detached = join(f.dataDir, folders[0]);
+  const detached = join(f.dataDir, folders[0].name);
   assert.deepEqual(attempts, [detached]);
   assert.match(detached, /\.reap-/);
   busy = false;
@@ -510,9 +510,9 @@ test('[review-142] accepts Windows namespace aliases and rejects escapes and chi
     assert.ok(dirs.has(path), `unexpected realpath: ${path}`);
     return dirs.get(path);
   }, async stat(path) {
-    assert.ok([root, task, registered, '\\\\?\\' + task].includes(path), `unexpected lstat: ${path}`);
+    assert.ok([root, task, junction, registered, '\\\\?\\' + task].includes(path), `unexpected lstat: ${path}`);
     const ino = path.endsWith('task') ? (mismatched && path !== task ? 3n : 2n) : 1n;
-    return { dev: 1n, ino, birthtimeNs: 0n, isDirectory: () => true };
+    return { dev: 1n, ino, birthtimeNs: 0n, isDirectory: () => path !== junction };
   } };
   assert.equal(await canonicalSource(registered, task, options), task);
   assert.equal(await canonicalSource(registered, registered + '\\task', options), task);
@@ -600,3 +600,88 @@ for (const [label, edit, findingCode, path] of [
       && finding.code === findingCode && finding.path === path && finding.fix));
   });
 }
+
+test('[review-142b] reclaims a partially deleted ZIP after the Host restarts', async (t) => {
+  const f = await example(t);
+  const peer = new AbortController();
+  let detached;
+  const first = f.makeService({ async removeTree(folder) {
+    detached = folder;
+    await rm(join(folder, 'owner.json'));
+    throw Object.assign(new Error('ZIP still open'), { code: 'EBUSY' });
+  } });
+  assert.equal((await first.prepare(f.input, undefined, peer.signal)).status, 'ready');
+  peer.abort();
+  await first.dispose();
+  assert.match(detached, /\.reap-/);
+  assert.ok((await lstat(join(detached, 'task.zip'))).isFile());
+
+  // A copy of a pending directory and its record cannot authorize deleting it.
+  const entries = await readdir(f.dataDir);
+  const replaced = join(f.dataDir, 'prepare-Abc123.reap-01234567-89ab-cdef-0123-456789abcdef');
+  await cp(detached, replaced, { recursive: true });
+  for (const entry of entries.filter((name) => name.endsWith('.reap.json'))) {
+    await cp(join(f.dataDir, entry), replaced + '.reap.json');
+  }
+
+  const second = f.makeService();
+  t.after(() => second.dispose());
+  await second.dispose(); // Wait for its startup sweep without preparing another run.
+  await assert.rejects(lstat(detached), { code: 'ENOENT' });
+  assert.ok((await lstat(join(replaced, 'task.zip'))).isFile());
+  assert.ok(!(await readdir(f.dataDir)).some((name) => name.startsWith(basename(detached))));
+});
+
+test('[review-142b] expands Windows short names per directory and rejects links and escapes', async () => {
+  const { canonicalSource } = await import('../lib/authoring-snapshot.js');
+  const drive = 'C:\\';
+  const workspace = win32.join(drive, 'Workspace Long');
+  const workspaceShort = win32.join(drive, 'WORKSP~1');
+  const parent = win32.join(workspace, 'Task Projects');
+  const task = win32.join(parent, 'Harbor Example');
+  const shortParent = win32.join(workspace, 'TASKPR~1');
+  const shortTask = win32.join(parent, 'HARBOR~1');
+  const shortInput = win32.join(workspace, 'TASKPR~1', 'HARBOR~1');
+  const allShort = win32.join(workspaceShort, 'TASKPR~1', 'HARBOR~1');
+  const junction = win32.join(workspace, 'JUNCTI~1');
+  const linkedTask = win32.join(junction, 'HARBOR~1');
+  const outside = win32.join(drive, 'Outside', 'HARBOR~1');
+  const real = new Map(Object.entries({ [workspaceShort]: workspace, [shortParent]: parent, [shortTask]: task,
+    [shortInput]: task, [allShort]: task, [junction]: parent, [linkedTask]: task }));
+  const directories = [drive, workspace, parent, task];
+  const options = {
+    paths: win32,
+    resolvePath: async (path) => real.get(path) ?? path,
+    stat: async (path) => {
+      const index = directories.indexOf(real.get(path) ?? path);
+      assert.ok(index >= 0, path);
+      return { dev: 1n, ino: BigInt(index + 1), birthtimeNs: 0n, isDirectory: () => path !== junction };
+    },
+  };
+  for (const input of [task, shortInput, allShort]) {
+    assert.equal(await canonicalSource(workspace, input, options), task);
+  }
+  await assert.rejects(canonicalSource(workspace, outside, options), { code: 'directory_outside_workspace' });
+  await assert.rejects(canonicalSource(workspace, linkedTask, options), { code: 'unsafe_source' });
+});
+
+test('[review-142b] rejects malformed CLI preflight metadata before packaging', async (t) => {
+  const f = await example(t);
+  let alteration;
+  const service = f.makeService({ cli: {
+    async taskPreflight({ taskDir }) {
+      const { report } = await inspect(taskDir, 0);
+      return { ...report, ...alteration };
+    },
+    async taskPackage() { assert.fail('malformed preflight must stop packaging'); },
+  } });
+  t.after(() => service.dispose());
+  for (const fields of [
+    { profile: {} }, { public_metadata: [] },
+    ...[{ title: {} }, { title: 42 }, { workflow_steps: {} }, { outputs: {} }, { outputs: [null] },
+      { outputs: [{ file: 42 }] }, { checks: -1 }, { claims: '1' }].map((public_metadata) => ({ public_metadata })),
+  ]) {
+    alteration = fields;
+    assert.deepEqual(await service.prepare(f.input), { status: 'unavailable', error: 'cli_response' }, JSON.stringify(fields));
+  }
+});

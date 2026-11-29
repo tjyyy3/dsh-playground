@@ -5833,6 +5833,17 @@ __name(playgroundTaskSessions, "playgroundTaskSessions");
 // src/client/authoring/index.js
 var React15 = __toESM(require("react"), 1);
 
+// lib/authoring-metadata.js
+var isRecord = /* @__PURE__ */ __name((value) => value !== null && typeof value === "object" && !Array.isArray(value), "isRecord");
+var isCount = /* @__PURE__ */ __name((value) => Number.isSafeInteger(value) && value >= 0, "isCount");
+function validPreflightMetadata(value) {
+  if (value === void 0) return true;
+  if (!isRecord(value)) return false;
+  const { profile, title, workflowSteps, checks, claims, outputs } = value;
+  return [profile, title].every((text) => text === void 0 || typeof text === "string") && [workflowSteps, checks, claims].every((count) => count === void 0 || isCount(count)) && (outputs === void 0 || Array.isArray(outputs) && outputs.every((output) => isRecord(output) && typeof output.file === "string" && output.file.trim() !== "" && (output.format === void 0 || typeof output.format === "string") && (output.schema_declared === void 0 || typeof output.schema_declared === "boolean")));
+}
+__name(validPreflightMetadata, "validPreflightMetadata");
+
 // src/client/authoring/styles.js
 var authoringCss = `
   .pg-author{display:grid;grid-template-columns:minmax(180px,260px) minmax(0,1fr) minmax(190px,285px);flex:1;min-width:0;min-height:0;overflow:auto;background:var(--pg-base);color:var(--pg-text)}
@@ -5906,6 +5917,7 @@ function message(error) {
     source_changed: msg("复制期间源目录有变化，请重试。", "The source directory changed during copying. Try again."),
     cli_not_found: msg("找不到 Playground CLI，请安装或检查工作台中的 CLI 路径。", "Playground CLI was not found. Install it or check the workbench CLI path."),
     cli_launch_failed: msg("无法启动 Playground CLI，请检查工作台中的 CLI 路径和权限。", "Could not start Playground CLI. Check the workbench CLI path and permissions."),
+    cli_response: msg("预检响应格式无效。请检查 Playground CLI 版本后重试。", "The preflight response is invalid. Check your Playground CLI version and try again."),
     package_mismatch: msg("打包产物与封存快照不一致，请重新准备。", "The package differs from the sealed snapshot. Prepare it again."),
     prepare_again: msg("打包预览已失效，请重新准备。", "The package preview expired. Prepare it again."),
     user_action_required: msg("请在 DSH 工作台内重新准备。", "Prepare the task again in the DSH workbench."),
@@ -6033,6 +6045,11 @@ function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory })
     try {
       const value = await authoring({ action, workspaceId, draftId: draft.id, taskDir: draft.directory }, operation.signal);
       if (!operation.isCurrent()) return;
+      if (!validPreflightMetadata(value.preflight?.metadata)) {
+        draft.hasPreview = false;
+        setError("cli_response");
+        return;
+      }
       draft.hasPreview = value.status === "ready";
       if (value.preflight) draft.preflight = value.preflight;
       setResult(draft.hasPreview ? value : null);
