@@ -10297,3 +10297,35 @@ test('[review-147] shows private visibility without a selector and refreshes a s
   assert.equal(windowB.receipt()?.receipt.challengeId, '42');
   assert.equal(selector, undefined);
 });
+
+
+test('[review-147] replaces a cached legacy receipt and explains when the original ZIP is gone', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const previous = { id: 'legacy-operation', attempt: 1, status: 'received', accountName: 'Fixture author',
+    endpoint: 'https://worker.invalid/api/task-packages', visibility: 'private', sha256: 'a'.repeat(64), sizeBytes: 500,
+    idempotencyKey: 'task-package:fixture-key', timeout: 20 * 60 * 1000, startedAt: '2026-11-29T01:00:00Z',
+    receipt: { challengeId: '42' } };
+  let item = previous;
+  const { f, render, setAuthUser } = await authoringReviewFixture(t, {
+    authoring: async () => ({ operations: [item] }),
+  });
+  setAuthUser({ id: 17 });
+  const panel = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  t.after(() => f.unmount(panel.type));
+  await f.mount(panel);
+  const view = () => f.render(panel.type, panel.props);
+  const receipt = () => {
+    const node = f.find(view(), (node) => node.type?.name === 'Receipt');
+    return text(f.render(node.type, node.props));
+  };
+  const refresh = () => buttonLabeled(f, view(), '刷新').props.onClick();
+  assert.match(receipt(), /题包已接收/);
+  item = { ...previous, status: 'unknown', receipt: undefined, receiptUnverified: true, packageRetained: false };
+  await refresh();
+  assert.match(receipt(), /结果待核对/);
+  assert.match(receipt(), /重新准备并核对题包/);
+  assert.doesNotMatch(receipt(), /赛题编号|原题包与幂等键已保留/);
+  item = previous;
+  await refresh();
+  assert.match(receipt(), /结果待核对/);
+});

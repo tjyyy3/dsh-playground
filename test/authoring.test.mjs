@@ -1159,8 +1159,65 @@ test('[review-147] verifies the Worker receipt identity and package digest befor
     assert.equal(result.status, status);
     assert.equal(result.receipt?.challengeId, status === 'received' ? '42' : undefined);
     await f.service.dispose();
-    if (status === 'unknown') assert.equal(digest(await readFile(zip)), plan.sha256);
-    else await assert.rejects(lstat(zip), { code: 'ENOENT' });
+    if (status === 'unknown') {
+      assert.equal(digest(await readFile(zip)), plan.sha256);
+    } else {
+      await assert.rejects(lstat(zip), { code: 'ENOENT' });
+      const recordPath = join(f.dataDir, 'uploads', result.id + '.1.json');
+      const record = JSON.parse(await readFile(recordPath, 'utf8'));
+      assert.equal(record.version, 2);
+      assert.deepEqual(record.receiptAttestation, { challengeId: '42', sha256: plan.sha256 });
+      const reopened = f.open();
+      const [verified] = (await reopened.invoke('uploadStatus')).operations;
+      assert.equal(verified.status, 'received');
+      record.receiptAttestation.sha256 = '0'.repeat(64);
+      await writeFile(recordPath, JSON.stringify(record));
+      const [unverified] = (await reopened.invoke('uploadStatus')).operations;
+      assert.equal(unverified.status, 'unknown');
+      assert.equal(unverified.receipt, undefined);
+      assert.equal(unverified.packageRetained, false);
+    }
+  }
+});
+
+test('[review-147] reopens old received records as unconfirmed and preserves any remaining pinned ZIP', async (t) => {
+  const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
+  for (const { label, receipt, available, hasRun } of [
+    { label: 'empty Worker reply', receipt: {}, available: true, hasRun: true },
+    { label: 'wrong Worker digest', receipt: { challengeId: '42' }, available: true, hasRun: false },
+    { label: 'reclaimed ZIP', receipt: { challengeId: '42' }, available: false, hasRun: false },
+  ]) {
+    await t.test(label, async (t) => {
+      const f = await uploadExample(t);
+      const ready = await f.invoke('prepare');
+      const zip = f.zip;
+      const folder = join(zip, '..');
+      const { identity, parentIdentity } = JSON.parse(await readFile(join(folder, 'owner.json'), 'utf8'));
+      const plan = await f.plan();
+      const id = digest(JSON.stringify(['17', plan.endpoint, plan.sha256, plan.visibility, plan.idempotencyKey]));
+      const run = { folder, identity, parentIdentity };
+      const journal = uploadJournal(await realpath(f.dataDir));
+      journal.pin(run);
+      journal.write({ version: 1, id, attempt: 1, pid: process.pid, status: 'received', receipt,
+        workspaceId: f.input.workspaceId, draftId: f.input.draftId, accountId: '17', accountName: account.name,
+        startedAt: '2026-11-29T01:00:00Z', endpoint: plan.endpoint, visibility: plan.visibility,
+        sha256: ready.archive.sha256, sizeBytes: ready.archive.sizeBytes, idempotencyKey: plan.idempotencyKey,
+        ...(hasRun ? { run } : {}) });
+      if (!available) await rm(folder, { recursive: true });
+      await f.service.dispose();
+      const reopened = f.open();
+      const { operations: [result] } = await reopened.invoke('uploadStatus');
+      assert.equal(result.status, 'unknown');
+      assert.equal(result.receipt, undefined);
+      assert.equal(result.packageRetained, available);
+      assert.equal(result.idempotencyKey, plan.idempotencyKey);
+      assert.equal((await reopened.invoke('plan', { visibility: 'private', operationId: id })).status, 'unknown');
+      if (available) assert.equal(digest(await readFile(zip)), ready.archive.sha256);
+      else await assert.rejects(lstat(zip), { code: 'ENOENT' });
+      await reopened.invoke('prepare');
+      assert.equal((await reopened.invoke('plan', { visibility: 'private' })).status, 'unknown');
+      assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 0);
+    });
   }
 });
 

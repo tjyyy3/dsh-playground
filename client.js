@@ -5938,25 +5938,25 @@ function Receipt({ operation }) {
       " ",
       msg("修正后请重新核对同一份题包并确认上传。", "After resolving the issue, review the same package and confirm again.")
     ) : null,
-    status === "unknown" ? h(
-      "p",
-      null,
-      msg(
-        "当前接口无法核对该笔上传。原题包与幂等键已保留，请在 Playground 核对。",
-        "This upload cannot be verified through the current interface. The original ZIP and key are retained. Check its status in Playground."
-      )
-    ) : null
+    status === "unknown" ? h("p", null, operation.packageRetained === false ? msg(
+      "原题包已不可用。请在 Playground 核对这笔上传，再重新准备并核对题包。",
+      "The original ZIP is unavailable. Check this upload in Playground, then prepare and review the package again."
+    ) : msg(
+      "当前接口无法核对该笔上传。原题包与幂等键已保留，请在 Playground 核对。",
+      "This upload cannot be verified through the current interface. The original ZIP and key are retained. Check its status in Playground."
+    )) : null
   );
 }
 __name(Receipt, "Receipt");
 var progress = { uploading: 0, unknown: 1, received: 2, rejected: 2 };
+var operationProgress = /* @__PURE__ */ __name((item) => item.receiptUnverified ? 3 : progress[item.status], "operationProgress");
 function mergeOperations(before, updates, replace = false) {
   const byId = new Map(before.map((item) => [item.id, item]));
   for (const item of updates) {
     const current = byId.get(item.id);
     const attempt = item.attempt ?? 0;
     const currentAttempt = current?.attempt ?? 0;
-    if (!current || attempt > currentAttempt || attempt === currentAttempt && progress[item.status] >= progress[current.status]) {
+    if (!current || attempt > currentAttempt || attempt === currentAttempt && operationProgress(item) >= operationProgress(current)) {
       byId.set(item.id, item);
     }
   }
