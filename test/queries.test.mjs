@@ -636,7 +636,7 @@ const facilitiesSchedule = `
   const questions = [{code: "Q1", period: "p1", direction: "optics", challengeId: "facilities-1"}];
 `;
 
-async function homeScheduleFixture(t, { entry, bundles, hub = [] }) {
+async function homeScheduleFixture(t, { entry, bundles, hub = [], seasons = [], unavailable = () => false }) {
   t.mock.method(Date, 'now', () => Date.parse('2035-01-03T12:00:00Z'));
   const server = createServer((request, response) => {
     const { pathname } = new URL(request.url, 'http://localhost');
@@ -647,9 +647,13 @@ async function homeScheduleFixture(t, { entry, bundles, hub = [] }) {
       return response.end();
     }
     if (bundles.has(pathname)) return response.end(bundles.get(pathname));
+    if (unavailable(pathname)) {
+      response.statusCode = 503;
+      return response.end();
+    }
     const api = {
       '/api/contests': hub,
-      '/api/hackathon/seasons': [],
+      '/api/hackathon/seasons': seasons,
       '/api/challenges/facets': { total: 27, attempts: 53, disciplines: { optics: 2 } },
       '/api/stats/participation': { total: 8 },
       '/api/challenges': { items: [{ id: 'fixture', title: 'Trace a ray' }] },
@@ -724,6 +728,52 @@ test('[review-145c] keeps a schedule-only competition in the aggregate Home quer
   assert.deepEqual(refreshed.stats, { challenges: 27, attempts: 53, disciplines: 1, discussions: 0, knights: 8 });
   assert.deepEqual(refreshed.challenges, [{ id: 'fixture', title: 'Trace a ray' }]);
 });
+
+for (const source of ['hub', 'seasons']) {
+  test(`[review-145c] preserves ${source} competitions when that source fails and still applies new schedules`, async (t) => {
+    let entry = 'first';
+    let failedPath;
+    const isHub = source === 'hub';
+    const hub = isHub ? [{ slug: 'llm-deploy', hasPage: true, visibility: 'public', status: 'active' }] : [];
+    const seasons = isHub ? [] : [{ id: 91, slug: 'fixture', nameEn: 'Fixture contest', status: 'active' }];
+    const retainedId = isHub ? 'llm-deploy' : 'season:fixture';
+    const query = await homeScheduleFixture(t, {
+      entry: () => entry, hub, seasons, unavailable: (path) => path === failedPath,
+      bundles: new Map([['/first.js', homeScheduleBundle('1')], ['/second.js', homeScheduleBundle('2')]]),
+    });
+    const section = { action: 'home_section', section: 'competitions' };
+    const first = await query(section);
+    assert.equal(first.ok, true);
+    assert.equal(first.value.find(({ id }) => id === 'bohr-product').defaultPeriod, '1');
+    const retained = first.value.find(({ id }) => id === retainedId);
+    assert.ok(retained);
+
+    entry = 'second';
+    failedPath = isHub ? '/api/contests' : '/api/hackathon/seasons';
+    const refreshed = await query(section);
+    assert.equal(refreshed.ok, true);
+    assert.deepEqual(refreshed.value.find(({ id }) => id === retainedId), retained);
+    assert.equal(refreshed.value.find(({ id }) => id === 'bohr-product').defaultPeriod, '2');
+    assert.equal(refreshed.metadataStale, true);
+    const { ok, ...cachedEntry } = refreshed;
+    assert.deepEqual((await query({ action: 'home_cache' })).sections.competitions, cachedEntry);
+    const aggregate = await query({ action: 'home' });
+    assert.deepEqual(aggregate.competitions, refreshed.value);
+    assert.equal(aggregate.competitionMetadataStale, true);
+    assert.equal(aggregate.stats.knights, 8);
+
+    failedPath = undefined;
+    (isHub ? hub : seasons).pop();
+    const cleared = await query(section);
+    assert.equal(cleared.ok, true);
+    assert.deepEqual(cleared.value.map(({ id }) => id), ['bohr-product']);
+    assert.equal(cleared.metadataStale, undefined);
+    failedPath = isHub ? '/api/contests' : '/api/hackathon/seasons';
+    const afterEmpty = await query(section);
+    assert.deepEqual(afterEmpty.value, cleared.value);
+    assert.equal(afterEmpty.metadataStale, true);
+  });
+}
 
 test('[home-progressive] the Host keeps public successes across failures and ignores aborted or out-of-order results', async (t) => {
   const reads = [];

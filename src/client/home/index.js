@@ -61,11 +61,14 @@ function sectionStatus(block, retry, label) {
   if (block?.status === 'ready') return null;
   const updatedAt = block?.entry?.updatedAt;
   const time = Number.isFinite(updatedAt) ? updateTime.format(updatedAt) : null;
+  const failure = block?.status === 'partial'
+    ? block.entry?.metadataStale ? msg('赛事信息暂未同步', 'Some competition information could not be refreshed')
+      : msg('有赛程未更新', 'Some schedules could not be refreshed')
+    : msg('读取失败', 'Could not load');
   return h('span', { className: 'pg-home-section-status' },
     time && h('time', { dateTime: new Date(updatedAt).toISOString() }, msg('更新于 ' + time, 'Updated at ' + time)),
     ['failed', 'partial'].includes(block?.status)
-      ? h(React.Fragment, null, h('span', { role: 'status' }, block.status === 'partial'
-        ? msg('有赛程未更新', 'Some schedules could not be refreshed') : msg('读取失败', 'Could not load')),
+      ? h(React.Fragment, null, h('span', { role: 'status' }, failure),
         homeAction(msg('重试', 'Retry'), retry, false, { 'aria-label': msg('重试 ' + label, 'Retry ' + label) }))
       : h('span', { role: 'status' }, msg('加载中', 'Loading')));
 }
@@ -108,7 +111,8 @@ function useHomeSections(query) {
       const result = await query({ action: 'home_section', section: name }, request.signal);
       if (!request.isCurrent()) return;
       if (result?.ok) {
-        setSection(name, () => ({ status: 'ready', entry: { value: result.value, updatedAt: result.updatedAt } }));
+        const { value, updatedAt, metadataStale } = result;
+        setSection(name, () => ({ status: 'ready', entry: { value, updatedAt, metadataStale } }));
       } else {
         setSection(name, (previous) => ({ ...previous, status: 'failed' }));
       }
@@ -202,7 +206,8 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
 function competitionsSection(block, now, actions, retry) {
   const title = msg('进行中的比赛', 'Ongoing competitions');
   const items = block?.entry?.value;
-  const partial = block?.status === 'ready' && items?.some(({ periodsStale }) => periodsStale);
+  const partial = block?.status === 'ready'
+    && (block.entry?.metadataStale || items?.some(({ periodsStale }) => periodsStale));
   const status = sectionStatus(partial ? { ...block, status: 'partial' } : block, retry, title);
   if (!items?.length) return status && h('section', { className: 'pg-home-competitions pg-home-placeholder', 'aria-label': title },
     h('strong', null, title), status);

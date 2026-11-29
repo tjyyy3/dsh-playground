@@ -8832,6 +8832,28 @@ test('[review-145c] marks only the stale Home card and retries the competitions 
   assert.doesNotMatch(text(page.f.render(home.type, home.props)), /赛程暂未同步/);
 });
 
+test('[review-145c] offers a competition-only retry when Home uses cached competition metadata', async (t) => {
+  const calls = [];
+  let metadataStale = true;
+  const page = await homeFixture(t, undefined, { query: async (input) => {
+    calls.push(input.section ?? input.action);
+    const result = homeSectionReply(homeReply, input);
+    return input.section === 'competitions' && metadataStale ? { ...result, metadataStale } : result;
+  } });
+  const tree = await page.mount();
+  assert.match(text(tree), /赛事信息暂未同步/);
+  assert.match(text(tree), /野外测量练习赛/);
+  assert.doesNotMatch(text(tree), /赛程暂未同步/);
+
+  metadataStale = false;
+  const before = calls.length;
+  buttonLabeled(page.f, tree, '重试').props.onClick();
+  await settle();
+  assert.deepEqual(calls.slice(before), ['competitions']);
+  const home = page.home();
+  assert.doesNotMatch(text(page.f.render(home.type, home.props)), /赛事信息暂未同步/);
+});
+
 test('[home] displays feed activity as text without active feed links or HTML', async (t) => {
   const page = await homeFixture(t);
   const tree = await page.mount();
