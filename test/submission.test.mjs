@@ -820,3 +820,100 @@ test('[review-146c] revoking current-account grants invalidates approved referen
   assert.equal(result.error.code, 'material_authorization_expired');
   assert.equal(f.calls.length, 0);
 });
+
+test('[review-146d] a task material grant cannot dispatch for another account, including a switch before handoff', async (t) => {
+  const f = await fixture(t);
+  let accountId = 5;
+  f.client.getCurrentUser = async () => ({ authenticated: true, user: { id: accountId } });
+  const bundle_path = join(f.root, 'outside.zip');
+  await writeFile(bundle_path, 'synthetic fixture');
+  const submit = () => f.submit({ action: 'request', bundle_path });
+  const materials = (action, input) => f.ctx.queries.materials({ sessionId: 'task', action, ...input }, f.exec.signal);
+  const request = await submit();
+  assert.equal(request.error?.code, 'material_authorization_required');
+  const approved = await materials('authorize', { requestId: request.workflow.request.requestId, scope: 'task' });
+  assert.equal(approved.ok, true);
+  assert.deepEqual((await materials('status')).grants.map(({ path }) => path), [bundle_path]);
+
+  accountId = 6;
+  assert.deepEqual((await materials('status')).grants, []);
+  assert.equal((await submit()).error?.code, 'material_authorization_required');
+  assert.equal((await f.submit(approved.input)).error?.code, 'material_authorization_expired');
+  assert.equal(f.calls.length, 0);
+
+  accountId = 5;
+  const execute = f.ctx.commands.execute;
+  f.ctx.commands.execute = async (...args) => {
+    const result = await execute(...args);
+    if (f.state().submission?.status === 'dispatching') accountId = 6;
+    return result;
+  };
+  const refused = await f.submit(approved.input);
+  assert.equal(f.calls.length, 0);
+  assert.equal(refused.error?.code, 'material_authorization_expired');
+  assert.match(refused.error.message, /重新.*授权/);
+  assert.equal(f.state().submission?.status, 'not_created');
+  assert.deepEqual((await materials('status')).grants, []);
+});
+
+test('[review-146d] a material continuation rechecks the account after recording a quota-confirmed handoff', async (t) => {
+  const f = await fixture(t, { content: '每天最多提交 3 次' });
+  let accountId = 5;
+  f.client.getCurrentUser = async () => ({ authenticated: true, user: { id: accountId } });
+  const bundle_path = join(f.root, 'outside.zip');
+  await writeFile(bundle_path, 'synthetic fixture');
+  const request = await f.submit({ action: 'request', bundle_path });
+  const approved = await f.ctx.queries.materials({
+    sessionId: 'task', action: 'authorize', requestId: request.workflow.request.requestId, scope: 'operation',
+  }, f.exec.signal);
+  const waiting = await f.submit(approved.input);
+  assert.equal(waiting.status, 'awaiting_user');
+  const { requestId } = waiting.submission;
+  const execute = f.ctx.commands.execute;
+  f.ctx.commands.execute = async (...args) => {
+    const result = await execute(...args);
+    if (f.state().submission?.status === 'dispatching') accountId = 6;
+    return result;
+  };
+  const refused = await f.submit({ action: 'confirm_quota', requestId });
+  assert.equal(f.calls.length, 0);
+  assert.equal(refused.error?.code, 'material_authorization_expired');
+  assert.equal(f.state().submission?.status, 'not_created');
+  assert.equal(f.state().submission?.requestId, requestId);
+});
+
+test('[review-146d] revocation with unavailable identity fails and can be retried by the verified owner', async (t) => {
+  const f = await fixture(t);
+  let accountId = 5;
+  let unavailable = false;
+  f.client.getCurrentUser = async () => {
+    if (unavailable) throw Object.assign(new Error('Synthetic identity query failure'), { code: 'network_error' });
+    return { authenticated: true, user: { id: accountId } };
+  };
+  const bundle_path = join(f.root, 'outside.zip');
+  await writeFile(bundle_path, 'synthetic fixture');
+  const submit = () => f.submit({ action: 'request', bundle_path });
+  const materials = (action, input) => f.ctx.queries.materials({ sessionId: 'task', action, ...input }, f.exec.signal);
+  for (const owner of [5, 6]) {
+    accountId = owner;
+    const request = await submit();
+    assert.equal(request.error?.code, 'material_authorization_required');
+    const approved = await materials('authorize', { requestId: request.workflow.request.requestId, scope: 'task' });
+    assert.equal(approved.ok, true);
+  }
+
+  accountId = 5;
+  unavailable = true;
+  const failed = await materials('revoke');
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error?.code, 'identity_unknown');
+  assert.match(failed.error.message, /重试撤销/);
+  unavailable = false;
+  assert.deepEqual((await materials('status')).grants.map(({ path }) => path), [bundle_path]);
+  assert.equal((await materials('revoke')).ok, true);
+  assert.deepEqual((await materials('status')).grants, []);
+  assert.equal((await submit()).error?.code, 'material_authorization_required');
+  accountId = 6;
+  assert.deepEqual((await materials('status')).grants.map(({ path }) => path), [bundle_path]);
+  assert.equal(f.calls.length, 0);
+});
