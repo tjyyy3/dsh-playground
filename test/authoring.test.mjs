@@ -835,7 +835,7 @@ test(`${uploadTag} invokes upload once for the exact private ZIP and exposes the
   const [dry, call] = f.calls;
   assert.equal(f.calls.length, 2);
   assert.equal(call.packagePath, dry.packagePath);
-  assert.ok(call.packagePath.startsWith(f.dataDir + '/prepare-'));
+  assert.ok(call.packagePath.startsWith(join(f.dataDir, 'prepare-')));
   assert.equal(digest(await readFile(call.packagePath)), preview.archive.sha256);
   assert.equal(call.visibility, 'public');
   assert.equal(call.idempotencyKey, dry.idempotencyKey || 'task-package:' + preview.archive.sha256);
