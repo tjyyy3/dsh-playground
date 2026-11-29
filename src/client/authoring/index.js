@@ -83,12 +83,15 @@ export function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirec
   const [selected, setSelected] = React.useState(session.selected);
   const [result, setResult] = React.useState(null);
   const [state, setState] = React.useState('');
+  const [picking, setPicking] = React.useState(false);
   const [error, setError] = React.useState('');
   const [, redraw] = React.useState(0);
   const draft = session.items.find(({ id }) => id === selected);
 
   function select(next) {
     scope.abort('draft');
+    scope.abort('picker');
+    setPicking(false);
     session.selected = next.id;
     setSelected(next.id);
     setResult(null);
@@ -103,12 +106,16 @@ export function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirec
     setResult(null);
     setError('');
     setState(action === 'prepare' ? 'busy' : 'verifying');
-    if (action === 'prepare') draft.hasPreview = false;
+    if (action === 'prepare') {
+      draft.hasPreview = false;
+      draft.preflight = null;
+    }
     try {
       const value = await authoring({ action, workspaceId, draftId: draft.id, taskDir: draft.directory }, operation.signal);
       if (!operation.isCurrent()) return;
       draft.hasPreview = value.status === 'ready';
-      setResult(value);
+      if (value.preflight) draft.preflight = value.preflight;
+      setResult(draft.hasPreview ? value : null);
       setError(value.error || '');
     } catch {
       if (operation.isCurrent()) setError('prepare_failed');
@@ -124,28 +131,33 @@ export function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirec
 
   const chooseDirectory = async () => {
     if (!pickAuthorDirectory) return;
-    const operation = scope.begin('draft');
+    const operation = scope.begin('picker');
     if (!operation) return;
-    setState('picking');
+    setPicking(true);
     try {
       const directory = await pickAuthorDirectory();
       if (!operation.isCurrent() || !directory || directory === draft.directory) return;
+      scope.abort('draft');
       draft.directory = directory;
       draft.hasPreview = false;
+      draft.preflight = null;
       if (!draft.name) draft.name = directory.split(/[\\/]/).filter(Boolean).at(-1) || '';
       setResult(null);
+      setState('');
       setError('');
+      redraw((version) => version + 1);
     } catch {
       if (operation.isCurrent()) setError('picker_failed');
     } finally {
-      if (operation.isCurrent()) setState('');
+      if (operation.isCurrent()) setPicking(false);
       operation.finish();
     }
   };
-  const canPrepare = Boolean(draft?.directory && workspaceId && authoring) && state !== 'picking';
+  const canPrepare = Boolean(draft?.directory && workspaceId && authoring) && !picking;
   const prepare = () => request('prepare');
-  const step = result?.archive ? 2 : state === 'busy' || result?.preflight ? 1 : 0;
-  const metadata = result?.preflight?.metadata;
+  const report = draft?.preflight;
+  const step = result?.archive ? 2 : state === 'busy' || report ? 1 : 0;
+  const metadata = report?.metadata;
   const work = labels();
 
   return h('main', { className: 'pg-author', 'aria-label': msg('出题工作台', 'Task authoring workbench') },
@@ -176,12 +188,12 @@ export function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirec
           h('span', { 'aria-hidden': true }, index < step ? '✓' : `0${index + 1}`), label))),
       draft ? h('div', { className: 'pg-author-actions' },
         button(draft.directory ? msg('更换题目目录', 'Change task directory') : msg('选择题目目录', 'Choose task directory'),
-          chooseDirectory, state === 'picking'),
-        !result?.preflight && state !== 'busy'
+          chooseDirectory, picking),
+        !report && state !== 'busy'
           ? button(msg('开始预检', 'Run preflight'), prepare, !canPrepare, { className: 'pg-button pg-primary' }) : null) : null,
       error ? h('p', { className: 'pg-author-error', role: 'alert' }, message(error)) : null,
       state === 'verifying' ? h('p', { className: 'pg-author-mono', role: 'status' }, msg('正在核验打包预览…', 'Verifying the package preview…')) : null,
-      h(Preflight, { report: result?.preflight, state, prepare, enabled: canPrepare }),
+      h(Preflight, { report, state, prepare, enabled: canPrepare }),
       h(Preview, { result, prepare, enabled: canPrepare })),
     h('aside', { className: 'pg-author-meta', 'aria-label': work[0] }, h('h2', null, work[0]),
       draft ? h('label', null, msg('草稿名称', 'Draft name'), h('input', { value: draft.name, maxLength: 200, onChange: (event) => {

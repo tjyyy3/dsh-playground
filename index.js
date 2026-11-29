@@ -64,7 +64,7 @@ export function apply(ctx, config) {
       tokenStatus: resolveToken.inspect, isController: controller.owns });
     const authoring = createAuthoring({ workspaceRegistry: scope.workspaceRegistry, cli });
     scope.effect?.(() => () => { void authoring.dispose(); });
-    scope.inject(['typert'], (queryScope) => registerWorkbenchQueries(queryScope, workflow, controller, releaseQuery, installRelease, client, authoring));
+    scope.inject(['typert'], (queryScope) => registerWorkbenchQueries(queryScope, workflow, controller, releaseQuery, installRelease, client, { authoring }));
     scope.inject(['systemPrompt'], (promptScope) => {
       promptScope.systemPrompt.context({ name: 'playground-controller:current',
         order: promptScope.systemPrompt.getContextOrder('WORKING_DIRECTORY') + 1,

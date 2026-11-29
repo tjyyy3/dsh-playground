@@ -595,7 +595,7 @@ test('[authoring-local] restricts local authoring to the admitted browser and ex
     calls.push(input.action);
     return { status: 'ready' };
   };
-  registerWorkbenchQueries(ctx, {}, {}, undefined, undefined, undefined, { prepare: record, preview: record });
+  registerWorkbenchQueries(ctx, {}, {}, undefined, undefined, undefined, { authoring: { prepare: record, preview: record } });
   const schema = invocations.find(({ method }) => method === 'authoring').parameters[0].codec.create();
   const input = { action: 'prepare', workspaceId: 'workspace', draftId: crypto.randomUUID(), taskDir: '/work/task' };
   assert.equal(schema.safeParse({ ...input, out: '/somewhere' }).success, false);

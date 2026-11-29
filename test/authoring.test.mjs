@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32 } from 'node:zlib';
 import test from 'node:test';
@@ -441,3 +441,160 @@ test('[authoring-real-cli] prepares the Harbor fixture and verifies the archive 
   assert.equal(preview.preflight.summary.errors, 0);
   assert.equal(preview.preflight.summary.warnings, 5);
 });
+
+
+test('[review-142] retries a busy detached run after the browser disconnects', async (t) => {
+  const f = await example(t);
+  const attempts = [];
+  let busy = true;
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  // Make a new service so its recovery interval is controlled by this clock.
+  const recovering = f.makeService({ async removeTree(folder, options) {
+    attempts.push(folder);
+    if (busy) throw Object.assign(new Error('ZIP still open'), { code: 'EBUSY' });
+    await rm(folder, options);
+  } });
+  t.after(() => recovering.dispose());
+  const peer = new AbortController();
+  assert.equal((await recovering.prepare(f.input, undefined, peer.signal)).status, 'ready');
+  peer.abort();
+  assert.equal((await recovering.preview(f.input, undefined, peer.signal)).error, 'prepare_again');
+  const folders = await readdir(f.dataDir);
+  assert.equal(folders.length, 1, 'the blocked detached run remains on disk');
+  const detached = join(f.dataDir, folders[0]);
+  assert.deepEqual(attempts, [detached]);
+  assert.match(detached, /\.reap-/);
+  busy = false;
+  t.mock.timers.tick(15 * 60 * 1000);
+  await recovering.dispose();
+  assert.equal(attempts.length, 2);
+  assert.match(attempts[1], /\.reap-/);
+  assert.deepEqual(await readdir(f.dataDir), []);
+});
+
+test('[review-142] resolves a relative CLI from Host cwd and runs in the private cwd', async (t) => {
+  const { createPlaygroundCli } = await modules();
+  const f = await example(t);
+  const bin = join(f.root, 'bin');
+  const run = join(f.root, 'run');
+  const log = join(run, 'calls.jsonl');
+  await mkdir(bin);
+  await mkdir(run);
+  await writeFile(join(bin, 'playground.cjs'), `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.appendFileSync('calls.jsonl', JSON.stringify({ cwd: process.cwd(), action: process.argv[3] }) + '\\n');
+console.log('{}');
+`, { mode: 0o700 });
+  t.mock.method(process, 'cwd', () => f.root);
+  const cli = createPlaygroundCli({ command: join('bin', 'playground.cjs') });
+  await cli.taskPreflight({ taskDir: f.taskDir, cwd: run });
+  await cli.taskPackage({ taskDir: f.taskDir, out: join(run, 'task.zip'), cwd: run });
+  const calls = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
+  const canonicalRun = await realpath(run);
+  assert.deepEqual(calls, ['preflight', 'package'].map((action) => ({ cwd: canonicalRun, action })));
+});
+
+test('[review-142] accepts Windows namespace aliases and rejects escapes and child aliases', async () => {
+  const { canonicalSource } = await import('../lib/authoring-snapshot.js');
+  const root = 'C:\\Workspace';
+  const registered = '\\\\?\\' + root;
+  const task = win32.join(root, 'task');
+  const outside = 'D:\\outside\\task';
+  const link = win32.join(root, 'link');
+  const junction = win32.join(root, 'junction');
+  let mismatched = false;
+  const dirs = new Map([[registered, registered], [task, '\\\\?\\' + task], [registered + '\\task', task], [outside, outside], [link, outside], [junction, task]]);
+  const options = { paths: win32, async resolvePath(path) {
+    assert.ok(dirs.has(path), `unexpected realpath: ${path}`);
+    return dirs.get(path);
+  }, async stat(path) {
+    assert.ok([root, task, registered, '\\\\?\\' + task].includes(path), `unexpected lstat: ${path}`);
+    const ino = path.endsWith('task') ? (mismatched && path !== task ? 3n : 2n) : 1n;
+    return { dev: 1n, ino, birthtimeNs: 0n, isDirectory: () => true };
+  } };
+  assert.equal(await canonicalSource(registered, task, options), task);
+  assert.equal(await canonicalSource(registered, registered + '\\task', options), task);
+  await assert.rejects(canonicalSource(registered, outside, options), { code: 'directory_outside_workspace' });
+  await assert.rejects(canonicalSource(registered, link, options), { code: 'unsafe_source' });
+  await assert.rejects(canonicalSource(registered, junction, options), { code: 'unsafe_source' });
+  mismatched = true;
+  await assert.rejects(canonicalSource(registered, task, options), { code: 'unsafe_source' });
+});
+
+async function fileStreams(t, observe) {
+  const file = await open(fixture + 'instruction.md', 'r');
+  const prototype = Object.getPrototypeOf(file);
+  await file.close();
+  const original = prototype.createReadStream;
+  t.mock.method(prototype, 'createReadStream', function (options) {
+    const stream = original.call(this, options);
+    observe(this, stream, options);
+    return stream;
+  });
+}
+
+test('[review-142] cancels the ZIP stream before opening the manifest and keeps a valid preview', async (t) => {
+  const f = await example(t);
+  const prepared = await f.prepare();
+  assert.equal(prepared.status, 'ready');
+  const { sizeBytes } = prepared.archive;
+  const controller = new AbortController();
+  const artifactStreams = [];
+  const sizes = new Set([sizeBytes, (await lstat(f.zip + '.manifest.json')).size]);
+  const fixtureSizes = await Promise.all((await readdir(f.taskDir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile()).map((entry) => lstat(join(entry.parentPath, entry.name)).then(({ size }) => size)));
+  assert.ok(fixtureSizes.every((size) => !sizes.has(size)));
+  await fileStreams(t, (file, stream, options) => {
+    const read = file.stat().then(({ size }) => {
+      if (!sizes.has(size)) return;
+      artifactStreams.push({ size, signal: options.signal, stream });
+      if (size === sizeBytes) controller.abort();
+    });
+    // Wait for the stat before the async iterator pulls its first chunk.
+    const iterate = stream[Symbol.asyncIterator];
+    stream[Symbol.asyncIterator] = async function* () {
+      await read;
+      yield* { [Symbol.asyncIterator]: () => iterate.call(this) };
+    };
+  });
+  assert.equal((await f.service.preview(f.input, controller.signal)).error, 'prepare_again');
+  assert.deepEqual(artifactStreams.map(({ size }) => size), [sizeBytes]);
+  assert.ok(artifactStreams[0].signal?.aborted);
+  assert.equal(artifactStreams[0].stream.errored?.name, 'AbortError');
+  t.mock.restoreAll();
+  assert.equal((await f.preview()).status, 'ready');
+});
+
+for (const [label, edit, findingCode, path] of [
+  ['missing required file', (root) => rm(join(root, 'instruction.md')), 'REQUIRED_PATH_MISSING', 'instruction.md'],
+  ['oversized file', async (root) => {
+    const file = join(root, 'z-large.bin');
+    await writeFile(file, '');
+    await truncate(file, 64 * 1024 * 1024 + 1);
+  }, 'FILE_TOO_LARGE', 'z-large.bin'],
+  ['oversized total', async (root) => {
+    for (let n = 0; n < 8; n++) {
+      const file = join(root, `budget-${n}.bin`);
+      await writeFile(file, '');
+      await truncate(file, 64 * 1024 * 1024);
+    }
+  }, 'PACKAGE_TOO_LARGE', undefined],
+]) {
+  test(`[review-142] reports ${label} before reading or copying task contents`, async (t) => {
+    let copies = 0, reads = 0;
+    const f = await example(t, { duringCopy: () => { copies++; } });
+    await edit(f.taskDir);
+    await fileStreams(t, (_file, stream) => {
+      reads++;
+      stream.destroy();
+      throw new Error('Task content was opened before the local check');
+    });
+    const result = await f.prepare();
+    assert.equal(reads, 0);
+    assert.equal(copies, 0);
+    assert.deepEqual(f.calls, []);
+    assert.equal(result.status, 'preflight_failed');
+    assert.ok(result.preflight.findings.some((finding) => finding.severity === 'error'
+      && finding.code === findingCode && finding.path === path && finding.fix));
+  });
+}

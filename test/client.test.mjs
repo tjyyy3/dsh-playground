@@ -9933,3 +9933,98 @@ test('[authoring-local] ignores stale results after restart, workspace switch or
   requests[2].resolve(failed('Exited draft')); await last;
   assert.doesNotMatch(text(render()), /Exited draft/);
 });
+
+
+async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
+  const f = await clientFixture(t);
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work' }] }),
+    renderSlot: () => null };
+  const top = () => f.render(main.Component, props);
+  const tab = (label) => f.find(top(), (node) => node.props?.role === 'tab' && text(node) === label).props.onClick();
+  const view = () => {
+    const element = f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
+    return { ...element, props: { ...element.props, authoring, pickAuthorDirectory } };
+  };
+  tab('出题');
+  const render = () => f.render(view().type, view().props);
+  const click = (label) => buttonLabeled(f, render(), label).props.onClick();
+  const report = () => {
+    const { type, props } = f.find(render(), (node) => node.type?.name === 'Preflight');
+    return f.render(type, props);
+  };
+  click('新建出题任务');
+  await click('选择题目目录');
+  return { f, render, click, report, async revisit() {
+    const previous = view();
+    tab('首页');
+    assert.equal(f.find(top(), (node) => node.type === previous.type), undefined);
+    f.unmount(previous.type);
+    tab('出题');
+    await f.mount(view());
+  } };
+}
+
+const authoringReviewFailure = { status: 'preflight_failed', preflight: {
+  summary: { errors: 1, warnings: 0 }, metadata: {},
+  findings: [{ severity: 'error', code: 'MISSING', path: 'instruction.md', message: 'Missing instruction.', fix: 'Add a task instruction.' }],
+} };
+
+test('[review-142] restores completed findings after leaving Author and clears them on a new run or directory', async (t) => {
+  const paths = ['/workspace/task', '/workspace/other'];
+  const requests = [];
+  const { f, click, report, revisit } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => paths.shift(),
+    authoring: (input) => {
+      const request = Promise.withResolvers();
+      requests.push({ ...request, input });
+      return request.promise;
+    },
+  });
+  const first = click('开始预检');
+  requests[0].resolve(authoringReviewFailure);
+  await first;
+  await revisit();
+  assert.equal(requests.length, 1);
+  assert.match(text(report()), /instruction\.md/);
+  assert.match(text(report()), /Add a task instruction/);
+  const second = buttonLabeled(f, report(), '重新预检').props.onClick();
+  assert.doesNotMatch(text(report()), /instruction\.md/);
+  requests[1].resolve(authoringReviewFailure);
+  await second;
+  await click('更换题目目录');
+  assert.doesNotMatch(text(report()), /instruction\.md/);
+  await revisit();
+  assert.doesNotMatch(text(report()), /instruction\.md/);
+});
+
+test('[review-142] keeps preflight running on picker cancel or same directory and aborts on a changed directory', async (t) => {
+  const firstPicker = Promise.withResolvers();
+  const picks = ['/workspace/task', firstPicker.promise, '/workspace/task', '/workspace/other'];
+  const request = Promise.withResolvers();
+  let signal;
+  const { click, report, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => picks.shift(),
+    authoring: (_input, current) => {
+      signal = current;
+      return request.promise;
+    },
+  });
+  const pending = click('开始预检');
+  const picking = click('更换题目目录');
+  assert.equal(signal.aborted, false);
+  firstPicker.resolve(null);
+  await picking;
+  assert.equal(signal.aborted, false);
+  await click('更换题目目录');
+  assert.equal(signal.aborted, false);
+  assert.match(text(report()), /正在创建快照并预检/);
+  await click('更换题目目录');
+  assert.equal(signal.aborted, true);
+  request.resolve(authoringReviewFailure);
+  await pending;
+  assert.match(text(render()), /workspace\/other/);
+  assert.doesNotMatch(text(report()), /instruction\.md/);
+});
