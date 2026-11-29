@@ -1628,6 +1628,231 @@ test('[review-147d] keeps the old run pinned during an active upload even if its
   }
 });
 
+for (const update of ['repaired ZIP', 'new unresolved record', 'check failure']) {
+  test('[review-147d] retains a detached run after a ' + update, async (t) => {
+    const fs = (await import('node:fs')).default;
+    const promises = (await import('node:fs/promises')).default;
+    const { syncBuiltinESMExports } = await import('node:module');
+    const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
+    const f = await uploadExample(t, { upload: () => null });
+    await f.invoke('prepare');
+    const result = await f.confirm(await f.plan());
+    const zip = f.zip;
+    const folder = join(zip, '..');
+    const original = await readFile(zip);
+    await writeFile(zip, Buffer.alloc(original.length));
+    const journal = uploadJournal(f.dataDir);
+    const [record] = journal.read(result.id);
+    const originalRename = fs.renameSync;
+    const originalOpen = promises.open;
+    let raced = false;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      if (from === folder && !raced) {
+        raced = true;
+        if (update === 'new unresolved record') journal.write({ ...record, id: digest('second operation') });
+        else fs.writeFileSync(zip, original);
+      }
+      return originalRename(from, to);
+    });
+    if (update === 'check failure') {
+      t.mock.method(promises, 'open', (path, ...args) => {
+        if (path.startsWith(folder + '.reap-') && basename(path) === 'task.zip') {
+          throw Object.assign(new Error('synthetic storage failure'), { code: 'EIO' });
+        }
+        return originalOpen(path, ...args);
+      });
+    }
+    syncBuiltinESMExports();
+    try {
+      assert.equal((await f.invoke('prepare')).status, 'ready');
+      assert.equal(raced, true);
+      assert.ok((await lstat(folder)).isDirectory(), 'the detached run is restored');
+      assert.equal((await f.invoke('uploadStatus')).operations[0].packageRetained, update !== 'new unresolved record');
+      assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry', 'upload']);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
+}
+
+test('[review-147d] expires an unidentifiable writer lease with a reused live PID', async (t) => {
+  const { uploadWriterActive } = await import('../lib/authoring-upload.js');
+  const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
+  const f = await uploadExample(t, { upload: () => null });
+  await f.invoke('prepare');
+  const result = await f.confirm(await f.plan());
+  const zip = f.zip;
+  const folder = join(zip, '..');
+  const journal = uploadJournal(f.dataDir);
+  const [record] = journal.read(result.id);
+  process.kill(process.ppid, 0);
+  const writer = { ...record, status: 'uploading', pid: process.ppid, ownerStart: undefined };
+  assert.equal(uploadWriterActive(f.dataDir, writer), true, 'a live writer without an identity has a lease');
+  journal.write({ ...writer, startedAt: new Date(Date.now() - 3_600_000).toISOString() });
+  assert.equal((await f.invoke('uploadStatus')).operations[0].status, 'unknown');
+  assert.equal((await f.invoke('prepare')).status, 'ready');
+  assert.ok((await lstat(folder)).isDirectory(), 'an expired writer still has an intact package');
+  await rm(zip);
+  assert.equal((await f.invoke('prepare')).status, 'ready');
+  await assert.rejects(lstat(folder), { code: 'ENOENT' });
+  assert.equal((await f.invoke('uploadStatus')).operations[0].idempotencyKey, result.idempotencyKey);
+  assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry', 'upload']);
+});
+
+test('[review-147d] prepares an unrelated draft during startup ZIP verification', async (t) => {
+  const fs = (await import('node:fs/promises')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { setTimeout } = await import('node:timers/promises');
+  const f = await uploadExample(t, { upload: () => null });
+  await f.invoke('prepare');
+  await f.confirm(await f.plan());
+  const zip = f.zip;
+  await f.service.dispose();
+  const checking = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const originalOpen = fs.open;
+  t.mock.method(fs, 'open', async (path, ...args) => {
+    if (path === zip) {
+      checking.resolve();
+      await release.promise;
+    }
+    return originalOpen(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const restarted = f.open();
+    const prepared = restarted.invoke('prepare', { draftId: 'unrelated' });
+    const deadline = setTimeout(2000, 'verification still blocking', { ref: false });
+    assert.equal(await Promise.race([checking.promise, deadline]), undefined);
+    const result = await Promise.race([prepared, deadline]);
+    assert.equal(result?.status, 'ready');
+  } finally {
+    release.resolve();
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+for (const phase of ['open', 'stat']) {
+  test('[review-147d] waits for a cancelled ZIP ' + phase + ' before opening again', async (t) => {
+    const fs = (await import('node:fs/promises')).default;
+    const { syncBuiltinESMExports } = await import('node:module');
+    const { createUploadRetention } = await import('../lib/authoring-upload-journal.js');
+    const { metadata } = await import('../lib/authoring-snapshot.js');
+    const f = await uploadExample(t, { upload: () => null });
+    await f.invoke('prepare');
+    const zipPath = f.zip;
+    const zip = await metadata(zipPath);
+    const candidate = { zipPath, zip, unchanged: () => true, sha256: digest(await readFile(zipPath)) };
+    const retention = createUploadRetention();
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const originalOpen = fs.open;
+    let opens = 0;
+    let closed = false;
+    let reads = 0;
+    t.mock.method(fs, 'open', async (path, ...args) => {
+      if (path !== zipPath || ++opens > 1) return originalOpen(path, ...args);
+      if (phase === 'open') {
+        started.resolve();
+        await release.promise;
+      }
+      const file = await originalOpen(path, ...args);
+      const close = file.close.bind(file);
+      const stat = file.stat.bind(file);
+      const stream = file.createReadStream.bind(file);
+      file.close = async () => { await close(); closed = true; };
+      file.createReadStream = (options) => { reads++; return stream(options); };
+      if (phase === 'stat') file.stat = async (options) => {
+        started.resolve();
+        await release.promise;
+        return stat(options);
+      };
+      return file;
+    });
+    syncBuiltinESMExports();
+    let retry;
+    try {
+      const request = new AbortController();
+      const original = retention.verify(candidate, request.signal);
+      await started.promise;
+      request.abort();
+      await assert.rejects(original, { name: 'AbortError' });
+      retry = retention.verify(candidate);
+      assert.equal(opens, 1, 'the previous file operation is still pending');
+      release.resolve();
+      assert.equal(await retry, true);
+      assert.equal(opens, 2);
+      assert.equal(closed, true, 'the obsolete handle was closed');
+      assert.equal(reads, 0, 'the obsolete handle never started reading');
+    } finally {
+      release.resolve();
+      await retry?.catch(() => {});
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
+}
+
+for (const published of ['candidate ZIP', 'candidate folder']) {
+  test('[review-147d] rediscovers a legacy ' + published + ' published during status', async (t) => {
+    const fs = (await import('node:fs')).default;
+    const promises = (await import('node:fs/promises')).default;
+    const { syncBuiltinESMExports } = await import('node:module');
+    const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
+    const f = await uploadExample(t, { upload: () => null });
+    await f.invoke('prepare');
+    const result = await f.confirm(await f.plan());
+    const zip = f.zip;
+    const folder = join(zip, '..');
+    const added = join(f.dataDir, 'prepare-000000');
+    await cp(folder, added, { recursive: true });
+    const addedZip = join(added, 'task.zip');
+    const bytes = await readFile(addedZip);
+    bytes[0] ^= 0xff;
+    const manifestPath = addedZip + '.manifest.json';
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    manifest.archive.sha256 = digest(bytes);
+    await writeFile(addedZip, bytes);
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    const deferredPath = published === 'candidate ZIP' ? addedZip : added;
+    const staged = join(f.root, 'pending');
+    await rename(deferredPath, staged);
+    const journal = uploadJournal(f.dataDir);
+    const [{ run, ...record }] = journal.read(result.id);
+    const legacy = { ...record, version: 1, status: 'received', startedAt: new Date().toISOString() };
+    journal.write(legacy);
+    journal.write({ ...legacy, id: digest('second legacy upload'), sha256: manifest.archive.sha256,
+      startedAt: new Date(0).toISOString() });
+    await utimes(zip, 1, 1);
+    const originalRead = fs.readdirSync;
+    const originalOpen = promises.open;
+    t.mock.method(fs, 'readdirSync', (path, options) => {
+      const entries = originalRead(path, options);
+      if (path === f.dataDir && options?.withFileTypes) entries.sort((a, b) => a.name.localeCompare(b.name));
+      return entries;
+    });
+    let publishedDuringCheck = false;
+    t.mock.method(promises, 'open', async (path, ...args) => {
+      if (path === zip && !publishedDuringCheck) {
+        await rename(staged, deferredPath);
+        publishedDuringCheck = true;
+      }
+      return originalOpen(path, ...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const { operations } = await f.invoke('uploadStatus');
+      assert.equal(publishedDuringCheck, true);
+      assert.deepEqual(operations.map(({ packageRetained }) => packageRetained), [true, true]);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
+}
+
 test('[review-147c] binds a custom site and Worker through dry-run, confirmation and receipt', async (t) => {
   const { createPlaygroundCli } = await modules();
   const site = 'https://site.invalid/api';
