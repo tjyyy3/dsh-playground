@@ -917,3 +917,49 @@ test('[review-146d] revocation with unavailable identity fails and can be retrie
   assert.deepEqual((await materials('status')).grants.map(({ path }) => path), [bundle_path]);
   assert.equal(f.calls.length, 0);
 });
+
+for (const action of ['authorize', 'deny', 'revoke', 'status']) {
+  test(`[review-146d] materials ${action} refuses stale submit ownership after workspace revalidation`, async (t) => {
+    const f = await fixture(t);
+    let accountId = 5;
+    f.client.getCurrentUser = async () => ({ authenticated: true, user: { id: accountId } });
+    const materials = (action, input) => f.ctx.queries.materials({ sessionId: 'task', action, ...input }, f.exec.signal);
+    const grantedPath = join(f.root, 'granted.zip');
+    const pendingPath = join(f.root, 'pending.zip');
+    await writeFile(grantedPath, 'synthetic fixture');
+    await writeFile(pendingPath, 'synthetic fixture');
+    const first = await f.submit({ action: 'request', bundle_path: grantedPath });
+    assert.equal((await materials('authorize', { requestId: first.workflow.request.requestId, scope: 'task' })).ok, true);
+    const pending = await f.submit({ action: 'request', bundle_path: pendingPath });
+    const { requestId } = pending.workflow.request;
+
+    const resolveWorkspace = f.ctx.workspaceRegistry.resolveByPath;
+    const revalidating = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    let resolutions = 0;
+    f.ctx.workspaceRegistry.resolveByPath = async (...args) => {
+      if (++resolutions === 2) {
+        revalidating.resolve();
+        await resume.promise;
+      }
+      return resolveWorkspace(...args);
+    };
+    const input = action === 'authorize' ? { requestId, scope: 'task' } : action === 'deny' ? { requestId } : {};
+    const result = materials(action, input);
+    await revalidating.promise;
+    accountId = 6;
+    resume.resolve();
+
+    const response = await result;
+    assert.equal(response.error?.code, 'material_authorization_expired');
+    if (action === 'status') {
+      assert.deepEqual(response.grants ?? [], []);
+      assert.deepEqual(response.requests ?? [], []);
+    }
+    accountId = 5;
+    const ownerStatus = await materials('status');
+    assert.deepEqual(ownerStatus.grants.map(({ path }) => path), [grantedPath]);
+    assert.deepEqual(ownerStatus.requests.map((request) => request.requestId), [requestId]);
+    assert.equal(f.calls.length, 0);
+  });
+}
