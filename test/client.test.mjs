@@ -6740,6 +6740,7 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
   const modalWorkspace = () => workspaceRadios().find((radio) => radio.props.checked)?.props.value ?? '';
   const chooseModalWorkspace = (id) => workspaceRadios().find((radio) => radio.props.value === id).props.onChange();
   const modalButton = (label) => f.find(modal(), buttonLabelled(label));
+  const checkStatement = () => f.mount(f.find(view(), (node) => node.type?.name === 'ControllerHandoffDialog'));
   const refresh = async () => { view(); await runEffects(); };
   const changeWorkspace = async (workspaceId) => {
     f.find(view(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: workspaceId } });
@@ -6756,7 +6757,7 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
     f.find(view(), buttonLabelled('主控')).props.onClick();
     return f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'));
   };
-  return { f, calls, view, notices, catalog, cardButton, modal, modalWorkspace, chooseModalWorkspace, workspaceRadios, modalButton, changeWorkspace, refresh, remount, dispatchCalls };
+  return { f, calls, view, notices, catalog, cardButton, modal, modalWorkspace, chooseModalWorkspace, workspaceRadios, modalButton, checkStatement, changeWorkspace, refresh, remount, dispatchCalls };
 }
 
 const existingController = (sessionId) => ({ kind: 'existing', sessionId, archived: false });
@@ -6778,6 +6779,17 @@ function noticeQuery(target, { detail = challengeCard, reads = [], key = 'editio
   };
 }
 const singleNotice = { kind: 'challenge', challengeId: challengeCard.id, title: challengeCard.id, competition: 'bohr-product', period: '5' };
+
+test('[review-136] a restricted statement cannot initialize a controller or dispatch a challenge', async (t) => {
+  const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: { kind: 'absent' } },
+    query: noticeQuery(singleNotice, { detail: { ...challengeCard, contentGated: true } }), dispatch: admittedController });
+  h.cardButton().props.onClick();
+  await h.checkStatement();
+  assert.match(text(h.modal()), /需要访问权限/);
+  const confirm = h.modalButton('创建主控并交接');
+  await confirm.props.onClick();
+  assert.deepEqual({ disabled: confirm.props.disabled, calls: h.calls }, { disabled: true, calls: [] });
+});
 
 test('coordinate participation in a fresh install offers workspace registration before any controller action', async (t) => {
   const h = await controllerHandoffHarness(t, { workspaceItems: [], inspections: { registered: { kind: 'absent' } },
@@ -6834,6 +6846,7 @@ for (const [inspection, label] of [[{ kind: 'absent' }, '创建主控对话'], [
     await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
     assert.equal(h.modalButton(label), undefined);
     h.chooseModalWorkspace('one');
+    await h.checkStatement();
     await h.modalButton(label).props.onClick();
     assert.deepEqual(h.calls, [['initialize', { workspaceId: 'one', expectedSessionId: inspection.sessionId ?? null, createIfMissing: true }],
       ['open', inspection.sessionId || 'new-controller']]);
@@ -7344,6 +7357,7 @@ for (const [kind, label] of [['absent', '创建主控并交接'], ['incomplete',
     assert.deepEqual(h.calls, []);
     assert.equal(h.modalWorkspace(), 'two');
     assert.equal(h.f.find(h.view(), (node) => node.props?.['aria-label'] === '工作区').props.value, 'two');
+    await h.checkStatement();
     const confirm = h.modalButton(label).props.onClick;
     const sending = confirm();
     await confirm();

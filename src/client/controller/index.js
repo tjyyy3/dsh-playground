@@ -406,7 +406,7 @@ function ControllerPanel(props) {
             `Controller ${selectedController} in workspace “${handoffWorkspace.title || workspaceId}” will coordinate this challenge. Follow its progress in the controller chat.`),
       };
       handoffMessage = dispatchState.phase === 'error' && state === dispatchState ? controllerMessage(dispatchState.message) : copy.message;
-      handoffAction = { label: copy.label, run: () => sendChallenge({ ...state, showDialog: true }, { workspaceId, sessionId }, !selectedController) };
+      handoffAction = { label: copy.label, handoff: true, initializes: !selectedController, run: () => sendChallenge({ ...state, showDialog: true }, { workspaceId, sessionId }, !selectedController) };
     } else {
       handoffMessage = error || msg('正在核对工作区的主控对话…', 'Checking the workspace controller chat…');
       if (error) handoffAction = { label: msg('重新核对', 'Check again'), run: () => setRetry(retry + 1) };

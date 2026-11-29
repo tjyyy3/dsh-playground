@@ -1947,9 +1947,9 @@ function ControllerHandoffDialog({
     void query({ action: "challenge", challengeId }, abort.signal).then((detail) => {
       if (abort.signal.aborted) return;
       const checked = detail?.ok && String(detail.id) === challengeId && typeof detail.contentGated === "boolean";
-      setPlatformCheck({ challengeId, kind: checked ? detail.contentGated ? "gated" : "readable" : "unavailable" });
+      setPlatformCheck({ challengeId, query, checkAttempt, kind: checked ? detail.contentGated ? "gated" : "readable" : "unavailable" });
     }).catch(() => {
-      if (!abort.signal.aborted) setPlatformCheck({ challengeId, kind: "unavailable" });
+      if (!abort.signal.aborted) setPlatformCheck({ challengeId, query, checkAttempt, kind: "unavailable" });
     });
     return () => abort.abort();
   }, [challengeId, query, checkAttempt]);
@@ -1982,7 +1982,8 @@ function ControllerHandoffDialog({
   }, "controllerStatus");
   const workspaceCheck = workspaces.state === "error" || ["workspace_missing", "directory_missing"].includes(inspection?.code) ? [msg("无法读取", "Unavailable"), "error"] : workspace ? [msg("已注册", "Registered"), "ready"] : [msg("等待选择", "Choose a workspace"), "muted"];
   const selected = workspace && controllerStatus(workspace);
-  const platformKind = platformCheck?.challengeId === challengeId && platformCheck.kind;
+  const platformKind = platformCheck?.challengeId === challengeId && platformCheck.query === query && platformCheck.checkAttempt === checkAttempt ? platformCheck.kind : null;
+  const actionDisabled = busy || adding || Boolean(action?.handoff && (platformKind === "gated" || action.initializes && !platformKind));
   const platformResult = {
     readable: [msg("可查看题面", "Statement available"), "ready"],
     gated: [msg("需要访问权限", "Access required"), "warning"],
@@ -2100,7 +2101,15 @@ function ControllerHandoffDialog({
       h("button", { type: "button", className: "pg-task-button", disabled: busy || adding, onClick: dismiss }, accepted ? msg("关闭", "Close") : msg("取消", "Cancel")),
       action || busy ? h(
         "button",
-        { type: "button", className: "pg-task-button pg-task-create", disabled: busy || adding, "data-busy": busy, onClick: action?.run },
+        {
+          type: "button",
+          className: "pg-task-button pg-task-create",
+          disabled: actionDisabled,
+          "data-busy": busy,
+          onClick: /* @__PURE__ */ __name(() => {
+            if (!actionDisabled) return action?.run();
+          }, "onClick")
+        },
         busy ? h("svg", { viewBox: "0 0 24 24", "aria-hidden": true }, h("path", { d: "M21 12a9 9 0 1 1-9-9" })) : null,
         busy ? state.phase === "opening" ? msg("正在打开…", "Opening…") : state.phase === "initializing" ? msg("正在初始化…", "Setting up…") : msg("正在交接…", "Handing off…") : action.label
       ) : null
@@ -3294,7 +3303,7 @@ function ControllerPanel(props) {
         )
       };
       handoffMessage = dispatchState.phase === "error" && state === dispatchState ? controllerMessage(dispatchState.message) : copy.message;
-      handoffAction = { label: copy.label, run: /* @__PURE__ */ __name(() => sendChallenge({ ...state, showDialog: true }, { workspaceId, sessionId }, !selectedController), "run") };
+      handoffAction = { label: copy.label, handoff: true, initializes: !selectedController, run: /* @__PURE__ */ __name(() => sendChallenge({ ...state, showDialog: true }, { workspaceId, sessionId }, !selectedController), "run") };
     } else {
       handoffMessage = error || msg("正在核对工作区的主控对话…", "Checking the workspace controller chat…");
       if (error) handoffAction = { label: msg("重新核对", "Check again"), run: /* @__PURE__ */ __name(() => setRetry(retry + 1), "run") };
