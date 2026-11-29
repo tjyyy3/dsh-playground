@@ -5550,10 +5550,10 @@ function sectionStatus(block, retry, label2) {
     "span",
     { className: "pg-home-section-status" },
     time && h("time", { dateTime: new Date(updatedAt).toISOString() }, msg("更新于 " + time, "Updated at " + time)),
-    block?.status === "failed" ? h(
+    ["failed", "partial"].includes(block?.status) ? h(
       React14.Fragment,
       null,
-      h("span", { role: "status" }, msg("读取失败", "Could not load")),
+      h("span", { role: "status" }, block.status === "partial" ? msg("有赛程未更新", "Some schedules could not be refreshed") : msg("读取失败", "Could not load")),
       homeAction(msg("重试", "Retry"), retry, false, { "aria-label": msg("重试 " + label2, "Retry " + label2) })
     ) : h("span", { role: "status" }, msg("加载中", "Loading"))
   );
@@ -5738,7 +5738,8 @@ __name(myWork, "myWork");
 function competitionsSection(block, now, actions, retry) {
   const title = msg("进行中的比赛", "Ongoing competitions");
   const items = block?.entry?.value;
-  const status = sectionStatus(block, retry, title);
+  const partial = block?.status === "ready" && items?.some(({ periodsStale }) => periodsStale);
+  const status = sectionStatus(partial ? { ...block, status: "partial" } : block, retry, title);
   if (!items?.length) return status && h(
     "section",
     { className: "pg-home-competitions pg-home-placeholder", "aria-label": title },
@@ -5773,6 +5774,7 @@ function competitionsSection(block, now, actions, retry) {
           "div",
           { className: "pg-home-contest-meta" },
           h("span", { "data-status": status2 }, competitionStatusText(status2)),
+          item.periodsStale && h("span", null, msg("赛程暂未同步", "Schedule out of date")),
           remaining && h("span", null, remaining),
           positiveCount(count) && h("span", null, msg(formatHomeNumber(count) + " 道题", formatHomeNumber(count) + " challenges"))
         ),

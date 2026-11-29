@@ -8805,6 +8805,33 @@ test('[review-145] Home refresh displays the newly published period, keeps it on
   assert.equal(reads[0].period, '2');
 });
 
+test('[review-145c] marks only the stale Home card and retries the competitions section', async (t) => {
+  const stale = { id: 'scientific-facilities', nameZh: '赛程暂缓的比赛', status: 'live', periodsStale: true,
+    periods: [{ slug: '1', labelZh: '第一期', status: 'live' }], defaultPeriod: '1' };
+  const fresh = { id: 'bohr-product', nameZh: '赛程已更新的比赛', status: 'live',
+    periods: [{ slug: '2', labelZh: '第二期', status: 'live' }], defaultPeriod: '2' };
+  const calls = [];
+  let competitions = [stale, fresh];
+  const page = await homeFixture(t, undefined, { query: async (input) => {
+    calls.push(input.section ?? input.action);
+    return homeSectionReply({ ...homeReply, competitions }, input);
+  } });
+  const tree = await page.mount();
+  const cards = findAll(tree, (node) => node.props?.className === 'pg-home-contest');
+  assert.equal(cards.length, 2);
+  assert.match(text(cards[0]), /第一期.*赛程暂未同步/);
+  assert.match(text(cards[1]), /第二期/);
+  assert.doesNotMatch(text(cards[1]), /赛程暂未同步/);
+
+  competitions = [{ ...stale, periodsStale: false }, fresh];
+  const before = calls.length;
+  buttonLabeled(page.f, tree, '重试').props.onClick();
+  await settle();
+  assert.deepEqual(calls.slice(before), ['competitions']);
+  const home = page.home();
+  assert.doesNotMatch(text(page.f.render(home.type, home.props)), /赛程暂未同步/);
+});
+
 test('[home] displays feed activity as text without active feed links or HTML', async (t) => {
   const page = await homeFixture(t);
   const tree = await page.mount();

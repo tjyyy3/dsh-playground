@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import test from 'node:test';
 import { createPlaygroundClient } from '../lib/api.js';
 import { COMPETITION_IDS } from '../lib/competitions.js';
@@ -619,6 +620,109 @@ test('[review-145] a stale schedule fails the Home competition refresh and prese
 
   schedule = { periods: [] };
   assert.deepEqual(await query(request), { ok: true, value: [], updatedAt: now });
+});
+
+function homeScheduleBundle(period, facilities = '') {
+  const labels = { 1: '第一期', 2: '第二期' };
+  const weekly = { slug: period, labelZh: labels[period], startAt: '2035-01-01T00:00:00Z',
+    endAt: '2035-01-08T00:00:00Z', layout: 'challenges', slots: [{ challengeId: 'weekly-' + period }] };
+  return `const schedule = Object.freeze([${JSON.stringify(weekly)}].map(period => Object.freeze({
+    ...period, challengeIds: Object.freeze(period.slots.map(slot => slot.challengeId).filter(Boolean)),
+  })));${facilities}`;
+}
+
+const facilitiesSchedule = `
+  const periods = [{key: "p1", name: {zh: "第一期"}, openAt: "2035-01-01", endAt: "2035-01-08"}];
+  const questions = [{code: "Q1", period: "p1", direction: "optics", challengeId: "facilities-1"}];
+`;
+
+async function homeScheduleFixture(t, { entry, bundles, hub = [] }) {
+  t.mock.method(Date, 'now', () => Date.parse('2035-01-03T12:00:00Z'));
+  const server = createServer((request, response) => {
+    const { pathname } = new URL(request.url, 'http://localhost');
+    const currentEntry = entry();
+    if (pathname === '/contests') {
+      if (currentEntry) return response.end(`<script type="module" src="/${currentEntry}.js"></script>`);
+      response.statusCode = 503;
+      return response.end();
+    }
+    if (bundles.has(pathname)) return response.end(bundles.get(pathname));
+    const api = {
+      '/api/contests': hub,
+      '/api/hackathon/seasons': [],
+      '/api/challenges/facets': { total: 27, attempts: 53, disciplines: { optics: 2 } },
+      '/api/stats/participation': { total: 8 },
+      '/api/challenges': { items: [{ id: 'fixture', title: 'Trace a ray' }] },
+      '/api/topics': { topics: [] },
+      '/api/feed': [],
+    };
+    if (Object.hasOwn(api, pathname)) {
+      response.setHeader('Content-Type', 'application/json');
+      return response.end(JSON.stringify(api[pathname]));
+    }
+    response.statusCode = 404;
+    response.end();
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}/api`;
+  return homeService(createPlaygroundClient({ baseUrl }));
+}
+
+test('[review-145c] refreshes healthy Home schedules and removes ended contests alongside one stale schedule', async (t) => {
+  let entry = 'first';
+  const hub = [{ slug: 'llm-deploy', hasPage: true, visibility: 'public', status: 'active' }];
+  const bundles = new Map([
+    ['/first.js', homeScheduleBundle('1', facilitiesSchedule)],
+    ['/second.js', homeScheduleBundle('2', facilitiesSchedule.replace('key: "p1"', 'key: "invalid"'))],
+  ]);
+  const query = await homeScheduleFixture(t, { entry: () => entry, bundles, hub });
+  const request = { action: 'home_section', section: 'competitions' };
+  const first = await query(request);
+  assert.equal(first.ok, true);
+  assert.equal(first.value.find(({ id }) => id === 'bohr-product').defaultPeriod, '1');
+  const facilities = first.value.find(({ id }) => id === 'scientific-facilities');
+  assert.equal(facilities.defaultPeriod, '1');
+  assert.ok(first.value.some(({ id }) => id === 'llm-deploy'));
+
+  entry = 'second';
+  hub[0].status = 'ended';
+  const refreshed = await query(request);
+  assert.equal(refreshed.ok, true, 'a failed schedule must not block the other competitions');
+  const weekly = refreshed.value.find(({ id }) => id === 'bohr-product');
+  assert.equal(weekly.defaultPeriod, '2');
+  assert.equal(weekly.periodsStale, undefined);
+  assert.deepEqual(refreshed.value.find(({ id }) => id === facilities.id), { ...facilities, periodsStale: true });
+  assert.ok(!refreshed.value.some(({ id }) => id === 'llm-deploy'));
+  assert.deepEqual((await query({ action: 'home_cache' })).sections.competitions.value, refreshed.value);
+
+  hub.push({ slug: 'scientific-facilities', hasPage: true, visibility: 'public', status: 'ended' });
+  const ended = await query(request);
+  assert.equal(ended.ok, true);
+  assert.deepEqual(ended.value.map(({ id, defaultPeriod }) => [id, defaultPeriod]), [['bohr-product', '2']]);
+});
+
+test('[review-145c] keeps a schedule-only competition in the aggregate Home query after a 503', async (t) => {
+  let entry = 'first';
+  const query = await homeScheduleFixture(t, {
+    entry: () => entry,
+    bundles: new Map([['/first.js', homeScheduleBundle('2')]]),
+  });
+  const first = await query({ action: 'home' });
+  assert.deepEqual(first.competitions.map(({ id, defaultPeriod }) => [id, defaultPeriod]), [['bohr-product', '2']]);
+
+  entry = undefined;
+  const refreshed = await query({ action: 'home' });
+  assert.equal(refreshed.ok, true);
+  assert.deepEqual(refreshed.competitions, [{ ...first.competitions[0], periodsStale: true }]);
+  assert.deepEqual(refreshed.stats, { challenges: 27, attempts: 53, disciplines: 1, discussions: 0, knights: 8 });
+  assert.deepEqual(refreshed.challenges, [{ id: 'fixture', title: 'Trace a ray' }]);
 });
 
 test('[home-progressive] the Host keeps public successes across failures and ignores aborted or out-of-order results', async (t) => {
