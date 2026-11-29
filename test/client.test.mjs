@@ -5412,6 +5412,49 @@ test('#12: saving an API token stores it only in the DSH credential store, then 
   assert.doesNotMatch(text(tree), /asp_synthetic/);
 });
 
+test('saving the first API token signs in when DSH registers credentials after Host startup', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'playground-first-login-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const inheritedToken = process.env.PLAYGROUND_TOKEN;
+  delete process.env.PLAYGROUND_TOKEN;
+  t.after(() => {
+    if (inheritedToken !== undefined) process.env.PLAYGROUND_TOKEN = inheritedToken;
+  });
+
+  const saved = new Map();
+  const credentials = {
+    set: (name, value) => saved.set(name, value),
+    resolve: (name) => saved.has(name) ? { source: 'file', value: saved.get(name) } : undefined,
+  };
+  // The plugin starts before DSH provides the credential service to the Host.
+  let credentialService;
+  const ctx = { get: (name) => name === 'credentials' ? credentialService : undefined };
+  const resolver = createTokenResolver(normalizeSettings({ credentialsPath: join(folder, 'credentials.env') }), ctx);
+  credentialService = credentials;
+  const client = createPlaygroundClient({ baseUrl: 'https://example.test', resolveToken: resolver,
+    fetchImpl: async (url, init) => {
+      assert.equal(url.pathname, '/api/auth/me');
+      assert.equal(init.headers.authorization, 'Bearer synthetic-first-token');
+      return Response.json({ id: 'first-account', name: 'Ada' });
+    } });
+  const call = historyRpc(client, [], { ctx, tokenStatus: resolver.inspect });
+  let authRequest;
+  const panel = await tokenPanel(t, undefined, { credentials, call: (...args) => authRequest = call(...args) });
+  const before = await authRequest;
+  await settle();
+  panel.rerender();
+  assert.deepEqual([before.value.authenticated, before.value.reason, before.value.tokenSource], [false, 'no_token', 'none']);
+  assert.match(panel.text(), /未登录/);
+
+  panel.tokenInput().props.onChange({ target: { value: 'synthetic-first-token' } });
+  panel.rerender();
+  await submitTokenForm(panel);
+  assert.equal(saved.get('PLAYGROUND_TOKEN'), 'synthetic-first-token');
+  const after = await authRequest;
+  assert.deepEqual([after.value.authenticated, after.value.tokenSource, after.value.user?.id], [true, 'dsh', 'first-account']);
+  assert.match(text(panel.rerender()), /已登录.*Ada/);
+});
+
 test('#12: an empty or malformed token is rejected in the Client and never stored', async (t) => {
   const panel = await tokenPanel(t, { authenticated: false, baseUrl: 'https://play.bohrium.com/api', reason: 'no_token' });
   panel.tokenInput().props.onChange({ target: { value: '   ' } });
