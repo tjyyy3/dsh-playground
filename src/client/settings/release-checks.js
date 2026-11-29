@@ -4,10 +4,22 @@ const retryDelay = 3 * 60 * 1000;
 const channels = ['stable', 'beta'];
 const supported = ['registry', 'git_pinned', 'git_unpinned', 'file'];
 
+export function pinnedReleaseSpec(target) {
+  return /^github:tjyyy3\/dsh-playground#[0-9a-f]{40}$/.test(target?.gitSpec) ? target.gitSpec : null;
+}
+
+export function isEligibleReleaseUpgrade(release) {
+  return release.status === 'ready' && release.comparison === 'upgrade' && Boolean(release.target?.version)
+    && !release.incomplete && !release.restartRequired && release.compatible === true
+    && release.registry?.status === 'ready' && supported.includes(release.source)
+    && (release.source === 'registry' || Boolean(pinnedReleaseSpec(release.target)));
+}
+
 export function createReleaseChecks(query, storage, now = Date.now) {
   let saved;
   try { saved = JSON.parse(storage()?.getItem(key)); } catch { /* Private browsing. */ }
   const records = { ...saved?.records };
+  const installedVersions = new Map();
   let channel = saved?.channel;
   let rateLimitUntil = Number.isFinite(saved?.rateLimitUntil) ? saved.rateLimitUntil : 0;
   let infoRetryAt = 0;
@@ -33,9 +45,9 @@ export function createReleaseChecks(query, storage, now = Date.now) {
       && (!result.target || result.comparison === 'current' || result.comparison === 'downgrade'
         || (result.registry?.status === 'ready' && typeof result.compatible === 'boolean'));
     if (authoritative) {
-      const upgrade = supported.includes(result.source) && result.compatible === true && result.comparison === 'upgrade' && !result.restartRequired
-        && (result.source === 'registry' || Boolean(result.target?.gitSpec));
-      records[channel] = { identity: id, checkedAt: time, version: upgrade ? result.target?.version ?? null : null };
+      const targetVersion = isEligibleReleaseUpgrade(result) ? result.target.version : null;
+      records[channel] = { identity: id, checkedAt: time,
+        version: targetVersion === installedVersions.get(channel) ? null : targetVersion };
     } else {
       const previous = records[channel];
       const resetAt = result.error === 'rate_limited' ? Date.parse(result.resetAt) : NaN;
@@ -86,6 +98,13 @@ export function createReleaseChecks(query, storage, now = Date.now) {
       if (enabled) void check();
     },
     checked(result) { cancel(); infoRetryAt = 0; record(result); },
-    installed() { cancel(); delete records[channel]; publish(null); save(); },
+    installed(installedChannel, version) {
+      if (!channels.includes(installedChannel) || !version) return;
+      installedVersions.set(installedChannel, version);
+      if (records[installedChannel]?.version !== version) return;
+      delete records[installedChannel];
+      if (channel === installedChannel) publish(null);
+      save();
+    },
   };
 }

@@ -14,6 +14,7 @@ test('Client builds reproduce the committed entry and freshness checks never ove
   await cp(join(root, 'src'), join(fixture, 'src'), { recursive: true });
   await mkdir(join(fixture, 'lib/task'), { recursive: true });
   await cp(join(root, 'lib/task/evidence.js'), join(fixture, 'lib/task/evidence.js'));
+  await cp(join(root, 'lib/redaction.js'), join(fixture, 'lib/redaction.js'));
   await mkdir(join(fixture, 'lib/submission'));
   await cp(join(root, 'lib/submission/policy.js'), join(fixture, 'lib/submission/policy.js'));
   await mkdir(join(fixture, 'scripts'));

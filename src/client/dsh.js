@@ -2,6 +2,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store';
 import { h } from './shared/react.js';
 import { followHostLocale, msg } from './shared/language.js';
 import { queryFailure, safeMessage } from './shared/errors.js';
+import { createDiagnostics } from './settings/diagnostics.js';
 import { createReleaseChecks } from './settings/release-checks.js';
 import { locales } from './shared/locale.js';
 import { ControllerPanel, ControllerSession, ControllerSessionContent, TRAJECTORY_VIEW_ID } from './controller/index.js';
@@ -72,6 +73,7 @@ const plugin = {
     ctx.effect(() => () => releaseChecks.cancel());
     const actions = {
       controllerSelection,
+      diagnostics: createDiagnostics(),
       noticeMemory: {},
       clearControllerTarget: (target) => { if (controllerTarget.getSnapshot() === target) controllerTarget.set(null); },
       requestTask: (request) => taskRequest.set(request),

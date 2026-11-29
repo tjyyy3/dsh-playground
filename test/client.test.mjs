@@ -5108,7 +5108,7 @@ test('#25: an ordinary conversation bound with playground_bind_task appears in t
 });
 
 // #12: the API token login. `auth` is what the Host's auth query answers; every RPC and credential call is recorded.
-async function tokenPanel(t, auth, { credentials, call, language } = {}) {
+async function tokenPanel(t, auth, { credentials, call, language, settings } = {}) {
   const calls = [];
   const opened = [];
   let value = auth;
@@ -5131,7 +5131,8 @@ async function tokenPanel(t, auth, { credentials, call, language } = {}) {
     } } },
   }, { localStorage: { getItem: (key) => key === 'dsh-playground.ui-language' ? language ?? null : null } });
   globalThis.window.open = (...args) => { opened.push(args); };
-  const element = f.workbench(undefined).auth;
+  const authElement = f.workbench(undefined).auth;
+  const element = { ...authElement, props: { ...authElement.props, settings } };
   const view = { calls, opened, f, element, setAuth: (next) => { value = next; },
     tree: await f.mount(element),
     rerender: () => { view.tree = f.render(element.type, element.props); return view.tree; },
@@ -6651,9 +6652,11 @@ test('controller tabs keep the chat occurrence while routing separate library se
   assert.equal(f.find(tree, (node) => node.type === 'div' && node.props?.key === 'submissions').props.style.display, 'flex');
   f.find(tree, (node) => node.props?.title === '连接设置').props.onClick();
   tree = f.render(Main, props);
-  assert.equal(f.find(tree, (node) => node.props?.role === 'tab' && text(node) === '主控').props.tabIndex, 0);
+  assert.equal(f.find(tree, (node) => node.props?.className === 'pg-controller-bar').props.style.display, 'none');
   assert.equal(f.find(tree, (node) => node.props?.['aria-controls'] === 'pg-controller-tasks'), undefined);
-  f.find(tree, (node) => node.props?.role === 'tab' && text(node) === '主控').props.onClick();
+  f.find(tree, (node) => node.type?.name === 'SettingsPage').props.onBack();
+  assert.equal(selection.view, 'submissions');
+  f.find(f.render(Main, props), (node) => node.props?.role === 'tab' && text(node) === '主控').props.onClick();
   tree = f.render(Main, props);
   assert.ok(f.find(tree, (node) => node.props?.['aria-controls'] === 'pg-controller-tasks'));
   assert.ok(f.find(tree, (node) => node.type === 'div' && node.props?.key === 'catalog'));
@@ -7468,7 +7471,7 @@ test('controller login indicator follows verified auth status and opens connecti
     assert.equal(text(indicator()).trim(), label);
   }
   indicator().props.onClick();
-  assert.equal(f.find(f.render(Main, props), (node) => node.type === 'main' && node.props?.className === 'pg-workbench').props.style.display, 'block');
+  assert.equal(f.find(f.render(Main, props), (node) => node.type?.name === 'SettingsPage').props.active, true);
 });
 
 test('the login indicator retains the account mark until a delayed recheck finishes', async (t) => {
@@ -7483,6 +7486,7 @@ test('the login indicator retains the account mark until a delayed recheck finis
   };
   const tree = () => f.render(Main, props);
   const mark = () => f.find(tree(), (node) => node.props?.className === 'pg-controller-account-mark');
+  f.find(tree(), (node) => node.props?.title === '连接设置').props.onClick();
   const auth = f.find(tree(), (node) => node.type?.name === 'AuthStatusPanel');
   const panel = await f.mount(auth);
   f.effects.at(-1)();
@@ -7563,7 +7567,8 @@ async function releasePanel(t, reply) {
   const element = panel(main());
   const render = () => f.render(element.type, element.props);
   await f.mount(element);
-  return { ...f, calls, writes, render,
+  return { ...f, calls, writes, render, element, main,
+    renderPage: (page) => f.render(page.type, page.props),
     checkButton: () => f.find(render(), (node) => node.type === 'button' && /检查|额度/.test(text(node))),
     check: () => f.find(render(), (node) => node.type === 'button' && /检查/.test(text(node))).props.onClick() };
 }
@@ -7598,6 +7603,57 @@ test('verified update entry opens the release panel and only Update now dispatch
   assert.deepEqual(installs, [{ version: target.version }]);
   assert.match(text(f.render(panel.type, panel.props)), /下次重启 DSH 时生效/);
 });
+test('[review-139] a finished installation clears its update indicator after leaving Settings', async (t) => {
+  const installation = deferred();
+  const target = releaseTarget('0.7.0');
+  const offers = { channel: 'stable', source: 'registry', restartRequired: false, currentVersion: '0.6.0', installedVersion: '0.6.0',
+    target, comparison: 'upgrade', registry: { status: 'ready' }, compatible: true, canInstall: true };
+  const f = await clientFixture(t, { connection: { rpc: { call: async (_route, method, { args: { input } }) => {
+    if (method.endsWith('/installRelease')) {
+      assert.deepEqual(input, { version: target.version });
+      return installation.promise;
+    }
+    return releaseReply(input, offers);
+  } } } });
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), controllerSelection: { view: 'controller' }, useControllerTarget: fn => fn(null),
+    useWorkspaces: fn => fn({ phase: 'ready', items: [] }), useSessions: fn => fn({ ids: [], byId: {} }), renderSlot: () => null };
+  const render = () => f.render(main.Component, props);
+  const indicator = () => f.find(render(), (node) => node.type?.name === 'ReleaseIndicator');
+  const entry = await f.mount(indicator());
+  assert.equal(text(entry).trim(), '有新版本');
+  entry.props.onClick();
+  const panel = f.find(render(), (node) => node.type?.name === 'ReleaseStatusPanel');
+  const tree = await f.mount(panel);
+  const update = buttonLabeled(f, tree, '立即更新').props.onClick();
+  const settings = f.find(render(), (node) => node.type?.name === 'SettingsPage');
+  settings.props.onBack();
+  assert.equal(f.find(render(), (node) => node.type?.name === 'ReleaseStatusPanel'), undefined);
+  f.unmount(panel.type);
+  const writes = f.stateWrites.length;
+  installation.resolve({ ok: true, value: { status: 'restart-required' } });
+  await update;
+  const entryAfter = indicator();
+  assert.equal(f.render(entryAfter.type, entryAfter.props), null);
+  assert.equal(f.stateWrites.length, writes);
+});
+
+test('[review-139] a late installation preserves an update for a newer version or another channel', async () => {
+  const { createReleaseChecks } = await import('../src/client/settings/release-checks.js');
+  const checks = createReleaseChecks(() => assert.fail('unexpected release query'), () => undefined);
+  const offer = (channel, version) => ({ ...runningRelease, channel, source: 'registry', restartRequired: false,
+    status: 'ready', target: releaseTarget(version), comparison: 'upgrade', compatible: true, registry: { status: 'ready' } });
+  checks.checked(offer('stable', '0.7.0'));
+  checks.checked(offer('stable', '0.8.0'));
+  checks.installed('stable', '0.7.0');
+  assert.equal(checks.getSnapshot().version, '0.8.0');
+  checks.checked(offer('beta', '0.9.0-beta.1'));
+  checks.installed('stable', '0.8.0');
+  assert.equal(checks.getSnapshot().version, '0.9.0-beta.1');
+  checks.checked(offer('stable', '0.8.0'));
+  assert.equal(checks.getSnapshot().version, null);
+});
+
 const runningRelease = { currentVersion: '0.5.0-preview.7', currentChannel: 'beta', channel: 'stable',
   installedVersion: '0.5.1-beta.1', restartRequired: true, source: 'git_unpinned',
   sourceHint: '当前 Git spec 未固定完整 commit，DSH 无法更新该来源。用固定 spec 覆盖安装。仅当返回 already-installed 时才移除后重新安装。' };
@@ -9367,4 +9423,433 @@ test('[submit-race] ignores an earlier projection read failing after a fresh ses
   assert.equal(view.update({ session: next, refreshProjections: refresh }).type.name, 'TaskWorkflow');
   assert.equal(f.stateWrites.length, writes);
   view.unmount();
+});
+
+async function settingsPageFixture(t, { version = null, cliUpdate, configuredBase, view = 'controller' } = {}) {
+  const f = await clientFixture(t);
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), controllerSelection: { view },
+    useControllerTarget: (fn) => fn(null), useWorkspaces: (fn) => fn({ phase: 'ready', items: [] }),
+    useSessions: (fn) => fn({ ids: [], byId: {} }), renderSlot: () => null };
+  const root = () => f.render(main.Component, props);
+  const connection = () => f.find(root(), (node) => node.props?.title === '连接设置');
+  const open = () => connection().props.onClick();
+  open();
+  const getPage = () => f.find(root(), (node) => node.type?.name === 'SettingsPage');
+  const page = getPage();
+  const checks = { subscribe: () => () => {}, getSnapshot: () => ({ version }) };
+  return { f, main, props, root, page, connection, open, getPage,
+    render: () => f.render(page.type, { ...getPage().props, checks, cliUpdate, configuredBase }) };
+}
+
+test('[settings-page] section navigation scrolls and announces attention markers', async (t) => {
+  const h = await settingsPageFixture(t, { version: '0.7.0', cliUpdate: { current: '0.5.0', latest: '0.6.0' } });
+  const tree = h.render();
+  const nav = h.f.find(tree, (node) => node.type === 'nav');
+  const buttons = findAll(nav, (node) => node.type === 'button');
+  assert.equal(buttons.length, 6);
+  assert.equal(buttons[0].props['aria-current'], 'true');
+  assert.equal(h.f.find(buttons[1], (node) => node.props?.['data-tone'] === 'warning').props.title, 'CLI 需更新');
+  assert.equal(h.f.find(buttons[4], (node) => node.props?.['data-tone'] === 'info').props.title, '有新版本');
+  let scrolled = 0, focused = 0;
+  h.f.find(tree, (node) => node.props?.['data-section'] === 'cli').props.ref({
+    scrollIntoView: () => scrolled++, focus: () => focused++,
+  });
+  buttons[1].props.onClick();
+  assert.equal(scrolled, 1);
+  assert.equal(focused, 1);
+  assert.equal(findAll(h.render(), (node) => node.type === 'button' && node.props['aria-current'] === 'true').at(0).props['aria-controls'], buttons[1].props['aria-controls']);
+});
+
+test('[settings-page] account card distinguishes confirmed, signed out, checking and invalid credentials', async (t) => {
+  const answers = [
+    { authenticated: true, user: { name: '林研' }, tokenSource: 'dsh', baseUrl: 'https://example.test' },
+    { authenticated: false, reason: 'no_token' },
+    { authenticated: false, reason: 'rejected', tokenSource: 'dsh' },
+  ];
+  const pending = deferred();
+  const panel = await tokenPanel(t, pending.promise, { settings: true });
+  const card = () => panel.f.find(panel.rerender(), (node) => node.props?.className === 'pg-settings-account-card');
+  assert.equal(card().props['data-status'], 'checking');
+  pending.resolve(answers[0]);
+  await settle();
+  assert.match(text(card()), /林研.*已登录.*令牌来源.*身份核实.*example\.test/);
+  for (const [answer, status, label] of [[answers[1], 'signed-out', '未登录'], [answers[2], 'invalid', '令牌无效']]) {
+    panel.setAuth(answer);
+    await panel.button('重新检测').props.onClick();
+    assert.equal(card().props['data-status'], status);
+    assert.match(text(card()), new RegExp(label));
+  }
+});
+
+test('[settings-page] switch steps advance to confirmation and cancellation keeps the credential', async (t) => {
+  const auth = { authenticated: true, baseUrl: 'https://example.test', user: { id: 'old', name: 'Original' }, tokenSource: 'dsh' };
+  const preview = deferred();
+  const f = await clientFixture(t);
+  const authElement = f.workbench().auth;
+  const props = { ...authElement.props, settings: true, query: async () => auth,
+    previewToken: () => preview.promise, saveToken: () => assert.fail('preview or cancellation must not save') };
+  const render = () => f.render(authElement.type, props);
+  await f.mount({ ...authElement, props });
+  const steps = () => findAll(render(), (node) => node.type === 'li').map((node) => node.props['data-state']);
+  assert.deepEqual(steps(), ['active', 'waiting', 'waiting']);
+  const input = f.find(render(), (node) => node.type === 'input' && node.props.type === 'password');
+  input.props.onChange({ target: { value: 'pg_synthetic' } });
+  assert.deepEqual(steps(), ['done', 'active', 'waiting']);
+  const form = f.find(render(), (node) => node.type === 'form' && node.props['aria-label'] === '切换账号');
+  const checking = form.props.onSubmit({ preventDefault() {} });
+  preview.resolve({ authenticated: true, user: { id: 'new', name: 'Target' } });
+  await checking;
+  assert.deepEqual(steps(), ['done', 'done', 'confirm']);
+  buttonLabeled(f, render(), '取消').props.onClick();
+  assert.deepEqual(steps(), ['active', 'waiting', 'waiting']);
+  assert.match(text(render()), /Original.*已登录/);
+});
+
+test('[settings-page] CLI advisory uses the reported versions and the API address is read-only', async (t) => {
+  const h = await settingsPageFixture(t, { cliUpdate: { current: '0.5.0', latest: '0.6.0' }, configuredBase: 'https://example.test/api' });
+  const tree = h.render();
+  assert.match(text(tree), /Playground CLI.*CLI 需更新.*0\.5\.0.*0\.6\.0.*查看安装或更新说明/);
+  const input = h.f.find(tree, (node) => node.type === 'input' && node.props.type === 'url');
+  assert.equal(input.props.readOnly, true);
+  assert.equal(input.props.value, 'https://example.test/api');
+});
+
+test('[settings-page] version card distinguishes checking, available and failed results', async (t) => {
+  const pending = deferred();
+  let reply = pending.promise;
+  const panel = await releasePanel(t, (input) => input.check ? reply : releaseReply(input));
+  const card = () => panel.find(panel.render(), (node) => node.props?.className === 'pg-settings-release-card');
+  const checking = panel.check();
+  try {
+    assert.equal(card().props['data-status'], 'checking');
+  } finally {
+    pending.resolve(releaseReply({ check: true }, { restartRequired: false, source: 'registry',
+      target: releaseTarget('0.7.0'), comparison: 'upgrade', registry: { status: 'ready' }, compatible: true }));
+    await checking;
+  }
+  assert.equal(card().props['data-status'], 'ready');
+  assert.match(text(card()), /可更新至 0\.7\.0/);
+  reply = releaseReply({ check: true }, { status: 'unavailable', error: 'failed' });
+  await panel.check();
+  assert.equal(card().props['data-status'], 'unavailable');
+  assert.match(text(card()), /无法读取发布版本/);
+});
+
+test('[settings-page] manual scroll selects the visible section and reopening starts at the account', async (t) => {
+  const h = await settingsPageFixture(t);
+  const scroll = {
+    scrollTop: 0, clientHeight: 300, scrollHeight: 1100,
+    getBoundingClientRect: () => ({ top: 56 }),
+  };
+  const scrollNode = () => h.f.find(h.render(), (node) => node.props?.className === 'pg-settings-scroll');
+  const current = () => {
+    const selected = h.f.find(h.render(), (node) => node.type === 'button' && node.props['aria-current'] === 'true');
+    return selected.props['aria-controls'].split('-').at(-1);
+  };
+  const tree = h.render();
+  scrollNode().props.ref.current = scroll;
+  findAll(tree, (node) => node.props?.['data-section']).forEach((node, index) => {
+    node.props.ref({ getBoundingClientRect: () => ({ top: 56 + index * 240 - scroll.scrollTop }) });
+  });
+  assert.equal(current(), 'account');
+  scroll.scrollTop = 475;
+  scrollNode().props.onScroll({ currentTarget: scroll });
+  assert.equal(current(), 'api');
+  scroll.scrollTop = 800;
+  scrollNode().props.onScroll({ currentTarget: scroll });
+  assert.equal(current(), 'diagnostics');
+
+  h.getPage().props.onBack();
+  h.render();
+  scroll.scrollTop = 800;
+  h.open();
+  h.render();
+  assert.equal(scroll.scrollTop, 0);
+  assert.equal(current(), 'account');
+});
+
+test('[settings-page] the updates marker requires an eligible release even with a cached update', async (t) => {
+  const target = releaseTarget('0.7.0');
+  const eligible = { target, comparison: 'upgrade', source: 'registry', restartRequired: false,
+    registry: { status: 'ready' }, compatible: true };
+  let reply;
+  const panel = await releasePanel(t, (input) => releaseReply(input, input.check ? reply : {}));
+  const marker = () => {
+    const page = panel.find(panel.main(), (node) => node.type?.name === 'SettingsPage');
+    return panel.find(panel.renderPage(page), (node) => node.props?.['data-tone'] === 'info');
+  };
+  for (const ineligible of [
+    { compatible: false },
+    { incomplete: true },
+    { registry: { status: 'pending', stage: 'tarball' } },
+    { source: 'git_pinned', target: { ...target, gitSpec: null } },
+    { source: 'git_unpinned', target: { ...target, gitSpec: 'github:tjyyy3/dsh-playground#main' } },
+    { source: 'link' },
+  ]) {
+    reply = eligible;
+    await panel.check();
+    panel.render();
+    assert.equal(marker()?.props['aria-label'], '有新版本');
+    reply = { ...eligible, ...ineligible };
+    await panel.check();
+    panel.render();
+    assert.equal(marker(), undefined, JSON.stringify(ineligible));
+  }
+  reply = { ...eligible, source: 'git_pinned' };
+  await panel.check();
+  panel.render();
+  assert.equal(marker()?.props['aria-label'], '有新版本');
+});
+
+test('[settings-page] returns keyboard focus from a detached Home readiness action', async (t) => {
+  const h = await settingsPageFixture(t, { view: 'home' });
+  h.getPage().props.onBack();
+  h.root();
+  const home = h.f.find(h.root(), (node) => node.type?.name === 'HomePanel');
+  const button = buttonLabeled(h.f, h.f.render(home.type, home.props), '用 API 令牌登录');
+  let restored = 0;
+  const ref = h.connection().props.ref;
+  if (ref) ref.current = { isConnected: true, focus: () => restored++ };
+  const opener = { isConnected: true, focus: () => assert.fail('the Home button was detached') };
+  button.props.onClick({ currentTarget: opener });
+  assert.equal(h.f.find(h.root(), (node) => node.type?.name === 'HomePanel'), undefined);
+  opener.isConnected = false;
+  h.render().props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  assert.ok(h.f.find(h.root(), (node) => node.type?.name === 'HomePanel'));
+  assert.equal(restored, 1);
+});
+
+test('[settings-page] returns to the originating tab after the controller remounts', async (t) => {
+  const h = await settingsPageFixture(t, { view: 'submissions' });
+  assert.equal(h.props.controllerSelection.view, 'settings');
+  h.f.unmount(h.main.Component);
+  assert.equal(h.getPage().props.active, true);
+  buttonLabeled(h.f, h.render(), '返回工作台').props.onClick();
+  const selected = h.f.find(h.root(), (node) => node.props?.role === 'tab' && node.props['aria-selected']);
+  assert.equal(text(selected), '提交');
+});
+
+test('[settings-page] Escape returns to the previous workbench tab', async (t) => {
+  const h = await settingsPageFixture(t);
+  const tree = h.render();
+  const brand = h.f.find(tree, (node) => node.props?.className === 'pg-controller-brand');
+  assert.equal(brand.props['aria-label'], '返回工作台');
+  let prevented = false;
+  tree.props.onKeyDown({ key: 'Escape', preventDefault: () => { prevented = true; }, stopPropagation() {} });
+  assert.equal(prevented, true);
+  assert.equal(h.props.controllerSelection.view, 'controller');
+});
+
+test('[settings-page] discards an account preview that finishes after leaving settings', async (t) => {
+  const f = await clientFixture(t);
+  const element = f.workbench().auth;
+  const preview = deferred();
+  const props = { ...element.props, settings: true, active: true,
+    query: async () => ({ authenticated: true, user: { id: 'old', name: 'Original' }, tokenSource: 'dsh' }),
+    previewToken: () => preview.promise, saveToken: () => assert.fail('no confirmed token') };
+  const render = () => f.render(element.type, props);
+  await f.mount({ ...element, props });
+  f.find(render(), (node) => node.type === 'input' && node.props.type === 'password')
+    .props.onChange({ target: { value: 'pg_synthetic' } });
+  const form = f.find(render(), (node) => node.type === 'form' && node.props['aria-label'] === '切换账号');
+  const checking = form.props.onSubmit({ preventDefault() {} });
+  props.active = false;
+  render();
+  props.active = true;
+  render();
+  const before = f.stateWrites.length;
+  preview.resolve({ authenticated: true, user: { id: 'new', name: 'Obsolete' } });
+  await checking;
+  assert.equal(f.stateWrites.length, before);
+  assert.doesNotMatch(text(render()), /Obsolete/);
+  assert.equal(f.find(render(), (node) => node.type === 'input' && node.props.type === 'password').props.value, '');
+});
+
+test('[settings-page] aborts a release check when leaving settings and ignores its result', async (t) => {
+  const pending = deferred();
+  const panel = await releasePanel(t, (input) => input.check ? pending.promise : releaseReply(input));
+  const checking = panel.check();
+  const { signal } = panel.calls.at(-1);
+  try {
+    panel.unmount(panel.element.type);
+    assert.equal(signal.aborted, true);
+  } finally {
+    pending.resolve(releaseReply({ check: true }));
+    await checking;
+  }
+  assert.equal(panel.writes.length, 0);
+});
+
+async function diagnosticsFixture(t, { clipboard, configuredBase = 'https://play.bohrium.com', authStatus = 'authenticated',
+  releaseInfo, browserPlatform = 'Linux x86_64' } = {}) {
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard, platform: browserPlatform }));
+  const h = await settingsPageFixture(t, { configuredBase });
+  const component = () => h.f.find(h.render(), (node) => node.type?.name === 'DiagnosticsPanel');
+  const render = () => {
+    const node = component();
+    assert.ok(node, 'settings contains the diagnostics panel');
+    return h.f.render(node.type, { ...node.props, authStatus, releaseInfo });
+  };
+  const copy = () => buttonLabeled(h.f, render(), '复制诊断信息').props.onClick();
+  return { ...h, component, copy, panel: render, store: h.props.diagnostics };
+}
+
+test('[review-139] diagnostics include a rejected token preview using fixed text', async (t) => {
+  const token = 'pg_synthetic_preview_fixture_only';
+  const privatePath = '/home/fixture/private-preview.txt';
+  let copied;
+  const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
+  const element = h.f.find(h.render(), (node) => node.type?.name === 'AuthStatusPanel');
+  const props = { ...element.props, query: async () => ({
+    authenticated: true, tokenSource: 'dsh', user: { id: 'original' },
+  }), previewToken: async (value) => {
+    assert.equal(value, token);
+    return { authenticated: false, reason: 'rejected', message: token + ' ' + privatePath };
+  }, saveToken: () => assert.fail('a rejected token must not be saved') };
+  const auth = () => h.f.render(element.type, props);
+  await h.f.mount({ ...element, props });
+  h.f.find(auth(), (node) => node.type === 'input' && node.props.type === 'password').props.onChange({ target: { value: token } });
+  const form = h.f.find(auth(), (node) => node.type === 'form' && node.props['aria-label'] === '切换账号');
+  await form.props.onSubmit({ preventDefault() {} });
+  assert.match(text(auth()), /Playground 拒绝了新令牌/);
+  auth();
+  await h.copy();
+  assert.match(copied, /最近错误：\n- .*登录检测 · 凭据被拒绝/);
+  assert.equal(h.store.recent().length, 1);
+  assert.equal(copied.includes(token), false);
+  assert.equal(copied.includes(privatePath), false);
+});
+
+test('[settings-diagnostics] copies runtime, installed version, source, channel, system and UTC time', async (t) => {
+  let copied;
+  const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } },
+    configuredBase: 'https://play.bohrium.com/api/', releaseInfo: { currentVersion: '0.6.0', installedVersion: '0.7.0-beta.1',
+      source: 'registry', channel: 'beta', restartRequired: true } });
+  await h.copy();
+  for (const label of ['界面语言：zh', '系统：Linux', 'DSH 版本：未提供，请手动补充', '插件运行版本：0.6.0',
+    '磁盘上已安装版本：0.7.0-beta.1', '是否待重启：是', '安装来源：npm', '更新渠道：Beta',
+    'API 地址：默认（play.bohrium.com）', '登录状态：已登录']) assert.ok(copied.split('\n').includes(label), label);
+  assert.match(copied, /^生成时间：\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\n/);
+});
+
+test('[settings-diagnostics] handles unavailable environment and release fields', async (t) => {
+  let copied;
+  const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } },
+    browserPlatform: 'corrupt platform field', configuredBase: '', authStatus: 'checking' });
+  await h.copy();
+  assert.match(copied, /系统：未提供\n.*\n插件运行版本：读取中\n磁盘上已安装版本：读取中/s);
+  assert.match(copied, /API 地址：未提供\n登录状态：检测中\n最近错误：无/);
+});
+
+test('[settings-diagnostics] masks arbitrary credentials, account details, endpoints and both path formats', async (t) => {
+  let copied;
+  const secrets = ['pg_saved_value', 'pg_pasted_value', '00000000-0000-4000-8000-000000000007',
+    'PLAYGROUND_SWITCH_00000001', '测试账号甲', 'other-user', 'private@example.test', '912031',
+    'https://private.example.test/api', '/home/name/private-run', 'C:\\Users\\Other\\Files',
+    '/private.txt', 'BareSecret42'];
+  const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } },
+    configuredBase: secrets[8], authStatus: 'invalid' });
+  h.store.recordDetail('submission', ['Upload failed', ...secrets.slice(0, 9),
+    secrets[9] + '/bundle.zip', secrets[10] + '\\bundle.zip', ...secrets.slice(11)].join(' '));
+  await h.copy();
+  assert.match(copied, /API 地址：自定义\n登录状态：凭据失效/);
+  assert.match(copied, /bundle\.zip/);
+  for (const secret of secrets) assert.ok(!copied.includes(secret), secret);
+});
+
+test('[settings-diagnostics] records the latest five errors in order after cleaning and bounding the text', async (t) => {
+  let copied;
+  const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
+  for (let i = 0; i < 6; i++) {
+    t.mock.method(Date.prototype, 'toISOString', () => `2026-11-29T00:00:0${i}.000Z`);
+    h.store.recordDetail('submission', 'upload failed /home/fixture/bundle.zip ghp_Fixture0Diagnostics0Token0000000000 ' + 'x'.repeat(500));
+  }
+  await h.copy();
+  const lines = copied.split('\n').filter((line) => line.startsWith('- '));
+  assert.equal(lines.length, 5);
+  assert.deepEqual(lines.map((line) => line.match(/T00:00:0(\d)\.000Z/)[1]), ['5', '4', '3', '2', '1']);
+  for (const line of lines) {
+    assert.match(line, /提交.*bundle\.zip/);
+    assert.doesNotMatch(line, /ghp_|\/home\/|xxxx/);
+    assert.ok(line.split(' · ').at(-1).length <= 200);
+  }
+});
+
+test('[settings-diagnostics] exposes an accessible final navigation item and focuses and scrolls to its section', async (t) => {
+  const h = await diagnosticsFixture(t);
+  const tree = h.render();
+  const nav = h.f.find(tree, (node) => node.type === 'nav');
+  const target = h.f.find(tree, (node) => node.props?.['data-section'] === 'diagnostics');
+  const button = findAll(nav, (node) => node.type === 'button').at(-1);
+  assert.equal(text(button).trim(), '诊断与反馈');
+  assert.equal(button.props['aria-controls'], target.props.id);
+  assert.equal(findAll(button, (node) => node.props?.role === 'img').length, 0);
+  assert.ok(h.f.find(target, (node) => node.type === 'h2' && node.props.id === target.props['aria-labelledby']));
+  const events = [];
+  target.props.ref({ focus: (options) => events.push(options), scrollIntoView: (options) => events.push(options) });
+  button.props.onClick();
+  assert.deepEqual(events, [{ preventScroll: true }, { block: 'start', behavior: 'instant' }]);
+});
+
+test('[settings-diagnostics] announces clipboard success and renders the same read-only text on failure', async (t) => {
+  let copied, fail;
+  const h = await diagnosticsFixture(t, { clipboard: { async writeText(value) {
+    copied = value;
+    if (fail) throw new Error('clipboard denied');
+  } } });
+  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status');
+  await h.copy();
+  assert.equal(text(status()), '已复制诊断信息');
+  fail = true;
+  await h.copy();
+  const manual = h.f.find(h.panel(), (node) => node.type === 'textarea');
+  assert.equal(manual.props.readOnly, true);
+  assert.equal(manual.props.value, copied);
+  assert.doesNotMatch(text(status()), /已复制诊断信息/);
+});
+
+test('[settings-diagnostics] ignores the previous copy and completion after unmount', async (t) => {
+  const first = deferred(), last = deferred();
+  const pending = [first.promise, Promise.resolve(), last.promise];
+  const h = await diagnosticsFixture(t, { clipboard: { writeText: () => pending.shift() } });
+  const previous = h.copy();
+  await h.copy();
+  first.reject(new Error('late'));
+  await previous;
+  assert.equal(text(h.f.find(h.panel(), (node) => node.props?.role === 'status')), '已复制诊断信息');
+  assert.equal(h.f.find(h.panel(), (node) => node.type === 'textarea'), undefined);
+
+  const latest = h.copy();
+  h.f.unmount(h.component().type);
+  h.f.stateWrites.length = 0;
+  last.resolve();
+  await latest;
+  assert.equal(h.f.stateWrites.length, 0);
+});
+
+test('[settings-diagnostics] records a visible version-check failure, once per response', async (t) => {
+  const panel = await releasePanel(t, (input) => releaseReply(input, input.check
+    ? { status: 'unavailable', error: 'timeout' } : {}));
+  await panel.check();
+  assert.match(text(panel.render()), /检查发布版本超时/);
+  panel.render();
+  const entries = panel.element.props.diagnostics.recent();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].source, 'releases');
+  assert.equal(entries[0].detail[1], 'Timed out');
+});
+
+test('[settings-diagnostics] records a visible failure from the task detail submission button', async (t) => {
+  const reply = 'Upload failed reading /home/fixture/bundle.zip';
+  const f = await submitFixture(t, { submission: async () => ({ ok: false, error: { message: reply } }) });
+  const workflow = f.workflow();
+  const diagnostics = f.page.props.diagnostics;
+  await f.btn(f.renderElement(workflow).props.controls, '提交').props.onClick();
+  const pane = f.renderElement(workflow);
+  assert.match(text(f.renderElement(pane)), /Upload failed reading/);
+  const entries = diagnostics.recent();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].source, 'submission');
+  assert.equal(entries[0].detail[1], 'Upload failed · bundle.zip');
 });
