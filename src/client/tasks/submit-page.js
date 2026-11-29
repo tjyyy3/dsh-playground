@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { attemptScore, compareAttemptRevisions, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle } from '../../../lib/task/evidence.js';
+import { attemptScore, compareAttemptRevisions, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, submissionNeedsAttention } from '../../../lib/task/evidence.js';
 import { msg } from '../shared/language.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
@@ -8,7 +8,7 @@ import { safeMessage } from '../shared/errors.js';
 import { attemptKey, clock, receiptAttemptId, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
 import { SelectedTask } from './workflow.js';
-import { attributedAttempt, compareFinalScores, lifecycle, needsAttention, scoreDimensions, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
+import { attributedAttempt, compareFinalScores, lifecycle, scoreDimensions, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
 import { submitCss } from './submit-styles.js';
 
 const stages = () => [
@@ -267,15 +267,19 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const scoringTotals = history.scoringTotals && { ...history.scoringTotals };
   if (scoringTotals && loaded) {
     for (const [index, row] of loaded.entries()) {
-      const before = submissionStatus(history.items[index]).key;
+      const previous = history.items[index];
+      const before = submissionStatus(previous).key;
       const after = submissionStatus(row.attempt, row.bundleMissing).key;
       scoringTotals.final += Number(after === 'final') - Number(before === 'final');
-      scoringTotals.attention += Number(needsAttention(after)) - Number(needsAttention(before));
+      scoringTotals.attention += Number(submissionNeedsAttention(row.attempt, row.bundleMissing)) -
+        Number(submissionNeedsAttention(previous));
     }
   }
   const totals = submissionTotals(loaded, { ...history, scoringTotals });
   const filtered = (loaded || []).filter((row) => (!challenge || row.attempt.challengeId === challenge)
-    && (!status || submissionStatus(row.attempt, row.bundleMissing).key === status));
+    && (!status || (status === 'attention'
+      ? submissionNeedsAttention(row.attempt, row.bundleMissing)
+      : submissionStatus(row.attempt, row.bundleMissing).key === status)));
   const available = new Map((loaded || []).map((row) => [rowKey(row.attempt), row]));
   const selectedRows = compare.map((key) => available.get(key)).filter(Boolean);
   const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));

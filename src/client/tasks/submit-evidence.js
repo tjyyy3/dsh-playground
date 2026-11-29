@@ -1,4 +1,4 @@
-import { attemptNumber, attemptScore, parsePlatformTime, platformReceivedBundle, taskAttemptIds, taskAttemptScope } from '../../../lib/task/evidence.js';
+import { attemptNumber, attemptScore, parsePlatformTime, platformReceivedBundle, submissionNeedsAttention, taskAttemptIds, taskAttemptScope } from '../../../lib/task/evidence.js';
 import { beijingDate } from '../../../lib/submission/policy.js';
 import { msg } from '../shared/language.js';
 import { receiptAttemptId, receiptProgress } from './attempts.js';
@@ -15,8 +15,6 @@ export function submissionStatus(item, bundleMissing) {
   return { key: bundleMissing || progress.stage === 'incomplete' || item?.scoringState?.actionNeeded ? 'attention' : 'other', tone: progress.badgeTone, label: progress.badgeText };
 }
 
-export const needsAttention = (key) => ['missing', 'created', 'attention'].includes(key);
-
 export function submissionTotals(items, { counts, scoringTotals, partial, nextCursor } = {}, now = new Date()) {
   const date = beijingDate(now);
   if (!items || partial) return { date };
@@ -28,7 +26,7 @@ export function submissionTotals(items, { counts, scoringTotals, partial, nextCu
       : nextCursor || items.some(({ attempt }) => !beijingDate(attempt.createdAt)) ? undefined
         : items.filter(({ attempt }) => beijingDate(attempt.createdAt) === date).length,
     final: scoringTotals?.final ?? (nextCursor ? undefined : statuses.filter((key) => key === 'final').length),
-    attention: scoringTotals?.attention ?? (nextCursor ? undefined : statuses.filter(needsAttention).length),
+    attention: scoringTotals?.attention ?? (nextCursor ? undefined : items.filter(({ attempt, bundleMissing }) => submissionNeedsAttention(attempt, bundleMissing)).length),
   };
 }
 

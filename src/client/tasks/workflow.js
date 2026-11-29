@@ -58,15 +58,13 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     setBusyView(view); setError('');
     try {
       const result = await materials({ ...input, sessionId });
-      if (!isCurrent()) return;
       if (result.ok === false) throw new Error(result.error.message);
       if (input.action === 'authorize') {
-        if (!controls.isCurrent()) return;
         if (result.input?.material_request_id !== input.requestId) throw new Error(msg('材料请求已变化，请刷新权限。', 'The material request changed. Refresh access.'));
-        await resume(result.input);
-        if (!isCurrent()) return;
+        // The Host already granted this request. Finish the original handoff even if its view closed.
+        await resume(result.input, isCurrent);
       }
-      await refresh();
+      if (isCurrent()) await refresh();
     } catch (failure) {
       if (isCurrent()) setError(failure.message);
     } finally {
@@ -158,26 +156,35 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
   const setFiles = (files) => {
     if (controlsScope.isCurrent() && !operation.pending('action')) setDraft({ identity, revision: materialFields, files });
   };
-  const act = async (input) => {
-    if (!activeView || !allowed || (running && input.action !== 'cancel') || !controlsScope.isCurrent() || operation.pending('action')) return;
-    const action = operation.begin('action');
-    if (!action) return;
-    const update = (fields) => setLocal((previous) => ({ ...(previous.operation === operation ? previous : {}), operation, ...fields }));
-    update({ busy: true, error: '' });
+  const update = (fields) => setLocal((previous) => ({ ...(previous.operation === operation ? previous : {}), operation, ...fields }));
+  const execute = async (input, isCurrent) => {
     try {
       const result = ['request', 'confirm_quota', 'cancel'].includes(input.action)
         ? await submission({ ...input, sessionId }) : await run(sessionId, input);
-      if (!action.isCurrent()) return;
+      if (!isCurrent()) return;
       update({
         busy: false,
-        ...(result.ok === false ? { error: result.error?.message || result.note || msg('操作未完成', 'Operation did not finish') } : {}),
+        error: result.ok === false ? result.error?.message || result.note || msg('操作未完成', 'Operation did not finish') : '',
         ...(result.submission ? { request: result.submission } : {}),
         ...(result.workflow?.kind === 'material-access' ? { accessRequest: result.workflow.request } : {}),
       });
       if (result.workflow?.kind === 'material-access') setAccessVisibility({ operation, visible: true });
     } catch (failure) {
-      if (action.isCurrent()) update({ busy: false, error: failure.message });
-    } finally { action.finish(); }
+      if (isCurrent()) update({ busy: false, error: failure.message });
+    }
+  };
+  const act = async (input) => {
+    if (!activeView || !allowed || (running && input.action !== 'cancel') || !controlsScope.isCurrent() || operation.pending('action')) return;
+    const action = operation.begin('action');
+    if (!action) return;
+    update({ busy: true, error: '' });
+    try { await execute(input, action.isCurrent); }
+    finally { action.finish(); }
+  };
+  const resume = async (input, permissionIsCurrent) => {
+    const action = permissionIsCurrent() && !operation.pending('action') ? operation.begin('action') : undefined;
+    try { await execute(input, () => Boolean(action?.isCurrent() && permissionIsCurrent())); }
+    finally { action?.finish(); }
   };
   const disabled = busy || running || !allowed || !activeView;
   const active = ['dispatching', 'dispatched', 'created', 'unknown'].includes(request?.status);
@@ -233,7 +240,7 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
             cancel, h('p', { className: 'pg-note' }, stages[request?.status] || announcement)),
           request?.message ? h('p', { className: 'pg-note' }, request.message) : null));
     return renderInline({ state, request, controls, error, allowed, permissions: task && materials
-      ? h(MaterialPermissions, { sessionId, request: accessRequest, materials, resume: act, disabled, inline: true, owner: permissionsOwner, activeView }) : null });
+      ? h(MaterialPermissions, { sessionId, request: accessRequest, materials, resume, disabled, inline: true, owner: permissionsOwner, activeView }) : null });
   }
   return h('section', { className: 'pg-guide pg-workflow', 'aria-label': msg('Playground 任务', 'Playground task') },
     h('style', null, css + '.pg-form{display:grid;gap:8px;margin-top:10px}.pg-field{display:grid;gap:4px;font-size:12px}.pg-input{width:100%}.pg-confirm{margin-top:10px;padding-top:10px;border-top:1px solid var(--pg-line)}.pg-path{overflow-wrap:anywhere;white-space:pre-line}.pg-advanced{margin-top:10px}'),
@@ -241,7 +248,7 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
     task ? h('p', { className: 'pg-note pg-path' }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
     task && materials ? h(React.Fragment, null,
       h('button', { className: 'pg-button', 'aria-expanded': showAccess, onClick: () => { if (controlsScope.isCurrent()) setAccessVisibility({ operation, visible: !showAccess }); } }, msg('外部材料权限', 'External material permissions')),
-      showAccess ? h(MaterialPermissions, { sessionId, request: accessRequest, materials, resume: act, disabled, owner: permissionsOwner, activeView }) : null) : null,
+      showAccess ? h(MaterialPermissions, { sessionId, request: accessRequest, materials, resume, disabled, owner: permissionsOwner, activeView }) : null) : null,
     task?.mode === 'author' ? h(React.Fragment, null,
       h('p', { className: 'pg-note' }, msg('出题模式目前只支持本地准备。', 'Authoring mode currently supports local preparation only.')),
       h('button', { className: 'pg-button', disabled, onClick: () => act({ action: 'mode', mode: 'participate' }) }, msg('切回参赛', 'Switch to participation'))) : null,

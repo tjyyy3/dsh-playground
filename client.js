@@ -3058,6 +3058,14 @@ function keepsWorkerProgress(previous, next) {
   return phase > 0 || phase === 0 && (before.referenceScore === void 0 || after.referenceScore !== void 0);
 }
 __name(keepsWorkerProgress, "keepsWorkerProgress");
+var receiptBundleMissing = /* @__PURE__ */ __name((receipt) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && attemptNumber(receipt?.attemptId) !== void 0 && !platformReceivedBundle(receipt), "receiptBundleMissing");
+function submissionNeedsAttention(item, bundleMissing = false) {
+  if (!item) return false;
+  const { failed, scoreIsFinal, scoring } = attemptScore(item);
+  if (item.bundleNotReceived === true || item.status === "draft" || scoring.actionNeeded === true) return true;
+  return !failed && !scoreIsFinal && !platformReceivedBundle(item) && (bundleMissing || receiptBundleMissing(item) || item.submissionState === "created" || scoring.state === "draft" || item.ok === false && !item.status && !scoring.state);
+}
+__name(submissionNeedsAttention, "submissionNeedsAttention");
 var workChallengeId = /* @__PURE__ */ __name((item) => {
   const id = item?.challenge?.id ?? item?.challengeId ?? item?.args?.challenge_id;
   return id === void 0 || id === null ? void 0 : String(id);
@@ -4181,10 +4189,10 @@ __name(CatalogPanel, "CatalogPanel");
 
 // src/client/tasks/attempts.js
 var stageTones = { final: "scored", finalLate: "scored", failed: "error", evaluating: "evaluating", incomplete: "error" };
-var receiptBundleMissing = /* @__PURE__ */ __name((receipt) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && Number.isSafeInteger(Number(receipt?.attemptId)) && Number(receipt.attemptId) > 0 && !platformReceivedBundle(receipt), "receiptBundleMissing");
+var receiptBundleMissing2 = /* @__PURE__ */ __name((receipt) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && Number.isSafeInteger(Number(receipt?.attemptId)) && Number(receipt.attemptId) > 0 && !platformReceivedBundle(receipt), "receiptBundleMissing");
 function taskBundleMissingIds(state) {
   const ids = Array.isArray(state?.bundleMissingIds) ? [...state.bundleMissingIds] : [];
-  if (receiptBundleMissing(state?.receipt)) ids.push(state.receipt.attemptId);
+  if (receiptBundleMissing2(state?.receipt)) ids.push(state.receipt.attemptId);
   return ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
 }
 __name(taskBundleMissingIds, "taskBundleMissingIds");
@@ -4238,7 +4246,7 @@ function receiptProgress(receipt, t = zhText, { running = false, bundleMissing =
   const state = known(scoring.state) || known(receipt?.bundleStatus) || known(receipt?.status);
   const uploadFailed = receipt?.ok === false && !receipt.status && !scoring.state;
   const notReceived = Boolean(receipt) && receipt.bundleNotReceived === true && !scoreIsFinal;
-  const notUploaded = Boolean(receipt) && !failed && !scoreIsFinal && !platformReceivedBundle(receipt) && (bundleMissing || receiptBundleMissing(receipt));
+  const notUploaded = Boolean(receipt) && !failed && !scoreIsFinal && !platformReceivedBundle(receipt) && (bundleMissing || receiptBundleMissing2(receipt));
   const reported = !failed && !scoreIsFinal && !platformReceivedBundle(receipt) ? { created: ["已创建，上传未确认", "Created; upload unconfirmed"], uploaded: ["Agent 报告已上传", "Agent reports uploaded"], unknown: ["结果未知，先核对已有提交", "Outcome unknown; reconcile existing attempts"] }[receipt?.submissionState] : void 0;
   const receiptStage = !receipt ? "created" : notReceived ? "incomplete" : failed ? "failed" : scoreIsFinal ? states.includes("late_scored") ? "finalLate" : "final" : notUploaded ? "incomplete" : reported ? "submitted" : states.some((value) => ["queued", "evaluating", "scoring", "provisional", "pending_review"].includes(value)) ? "evaluating" : uploadFailed || states.includes("draft") ? "incomplete" : "submitted";
   const stage = running ? "running" : receiptStage;
@@ -4286,7 +4294,7 @@ function receiptPending(receipt) {
   if (receiptAttemptId(receipt) === void 0 || receipt.bundleStatus === "incomplete") return false;
   const { stage } = receiptProgress({ ...receipt, submissionState: void 0 }, zhText);
   if (stage === "evaluating") return true;
-  if (stage === "incomplete" && receiptBundleMissing(receipt) && receipt.bundleNotReceived !== true) return true;
+  if (stage === "incomplete" && receiptBundleMissing2(receipt) && receipt.bundleNotReceived !== true) return true;
   const awaitingReview = [attemptScore(receipt).scoring.state, receipt.status].includes("awaiting_review");
   return stage === "submitted" && ([void 0, "submitted"].includes(receipt.status) || awaitingReview);
 }
@@ -5979,7 +5987,6 @@ function submissionStatus(item, bundleMissing) {
   return { key: bundleMissing || progress.stage === "incomplete" || item?.scoringState?.actionNeeded ? "attention" : "other", tone: progress.badgeTone, label: progress.badgeText };
 }
 __name(submissionStatus, "submissionStatus");
-var needsAttention = /* @__PURE__ */ __name((key2) => ["missing", "created", "attention"].includes(key2), "needsAttention");
 function submissionTotals(items, { counts, scoringTotals, partial, nextCursor } = {}, now = /* @__PURE__ */ new Date()) {
   const date = beijingDate(now);
   if (!items || partial) return { date };
@@ -5989,7 +5996,7 @@ function submissionTotals(items, { counts, scoringTotals, partial, nextCursor } 
     total: counts?.lifetime ?? (nextCursor ? void 0 : items.length),
     today: counts?.partialReasons?.includes("time_unknown") ? void 0 : counts?.date === date ? counts.total : nextCursor || items.some(({ attempt }) => !beijingDate(attempt.createdAt)) ? void 0 : items.filter(({ attempt }) => beijingDate(attempt.createdAt) === date).length,
     final: scoringTotals?.final ?? (nextCursor ? void 0 : statuses.filter((key2) => key2 === "final").length),
-    attention: scoringTotals?.attention ?? (nextCursor ? void 0 : statuses.filter(needsAttention).length)
+    attention: scoringTotals?.attention ?? (nextCursor ? void 0 : items.filter(({ attempt, bundleMissing }) => submissionNeedsAttention(attempt, bundleMissing)).length)
   };
 }
 __name(submissionTotals, "submissionTotals");
@@ -6480,15 +6487,12 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     setError("");
     try {
       const result = await materials({ ...input, sessionId });
-      if (!isCurrent()) return;
       if (result.ok === false) throw new Error(result.error.message);
       if (input.action === "authorize") {
-        if (!controls.isCurrent()) return;
         if (result.input?.material_request_id !== input.requestId) throw new Error(msg("材料请求已变化，请刷新权限。", "The material request changed. Refresh access."));
-        await resume(result.input);
-        if (!isCurrent()) return;
+        await resume(result.input, isCurrent);
       }
-      await refresh();
+      if (isCurrent()) await refresh();
     } catch (failure) {
       if (isCurrent()) setError(failure.message);
     } finally {
@@ -6663,28 +6667,41 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
   const setFiles = /* @__PURE__ */ __name((files2) => {
     if (controlsScope.isCurrent() && !operation.pending("action")) setDraft({ identity, revision: materialFields, files: files2 });
   }, "setFiles");
-  const act = /* @__PURE__ */ __name(async (input) => {
-    if (!activeView || !allowed || running && input.action !== "cancel" || !controlsScope.isCurrent() || operation.pending("action")) return;
-    const action = operation.begin("action");
-    if (!action) return;
-    const update = /* @__PURE__ */ __name((fields) => setLocal((previous) => ({ ...previous.operation === operation ? previous : {}, operation, ...fields })), "update");
-    update({ busy: true, error: "" });
+  const update = /* @__PURE__ */ __name((fields) => setLocal((previous) => ({ ...previous.operation === operation ? previous : {}, operation, ...fields })), "update");
+  const execute = /* @__PURE__ */ __name(async (input, isCurrent) => {
     try {
       const result = ["request", "confirm_quota", "cancel"].includes(input.action) ? await submission({ ...input, sessionId }) : await run(sessionId, input);
-      if (!action.isCurrent()) return;
+      if (!isCurrent()) return;
       update({
         busy: false,
-        ...result.ok === false ? { error: result.error?.message || result.note || msg("操作未完成", "Operation did not finish") } : {},
+        error: result.ok === false ? result.error?.message || result.note || msg("操作未完成", "Operation did not finish") : "",
         ...result.submission ? { request: result.submission } : {},
         ...result.workflow?.kind === "material-access" ? { accessRequest: result.workflow.request } : {}
       });
       if (result.workflow?.kind === "material-access") setAccessVisibility({ operation, visible: true });
     } catch (failure) {
-      if (action.isCurrent()) update({ busy: false, error: failure.message });
+      if (isCurrent()) update({ busy: false, error: failure.message });
+    }
+  }, "execute");
+  const act = /* @__PURE__ */ __name(async (input) => {
+    if (!activeView || !allowed || running && input.action !== "cancel" || !controlsScope.isCurrent() || operation.pending("action")) return;
+    const action = operation.begin("action");
+    if (!action) return;
+    update({ busy: true, error: "" });
+    try {
+      await execute(input, action.isCurrent);
     } finally {
       action.finish();
     }
   }, "act");
+  const resume = /* @__PURE__ */ __name(async (input, permissionIsCurrent) => {
+    const action = permissionIsCurrent() && !operation.pending("action") ? operation.begin("action") : void 0;
+    try {
+      await execute(input, () => Boolean(action?.isCurrent() && permissionIsCurrent()));
+    } finally {
+      action?.finish();
+    }
+  }, "resume");
   const disabled = busy || running || !allowed || !activeView;
   const active = ["dispatching", "dispatched", "created", "unknown"].includes(request?.status);
   const canCancel = ["awaiting_user", "dispatching", "dispatched", "created", "unknown"].includes(request?.status);
@@ -6786,7 +6803,7 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
       ),
       request?.message ? h("p", { className: "pg-note" }, request.message) : null
     ));
-    return renderInline({ state, request, controls, error, allowed, permissions: task && materials ? h(MaterialPermissions, { sessionId, request: accessRequest, materials, resume: act, disabled, inline: true, owner: permissionsOwner, activeView }) : null });
+    return renderInline({ state, request, controls, error, allowed, permissions: task && materials ? h(MaterialPermissions, { sessionId, request: accessRequest, materials, resume, disabled, inline: true, owner: permissionsOwner, activeView }) : null });
   }
   return h(
     "section",
@@ -6800,7 +6817,7 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
       h("button", { className: "pg-button", "aria-expanded": showAccess, onClick: /* @__PURE__ */ __name(() => {
         if (controlsScope.isCurrent()) setAccessVisibility({ operation, visible: !showAccess });
       }, "onClick") }, msg("外部材料权限", "External material permissions")),
-      showAccess ? h(MaterialPermissions, { sessionId, request: accessRequest, materials, resume: act, disabled, owner: permissionsOwner, activeView }) : null
+      showAccess ? h(MaterialPermissions, { sessionId, request: accessRequest, materials, resume, disabled, owner: permissionsOwner, activeView }) : null
     ) : null,
     task?.mode === "author" ? h(
       React16.Fragment,
@@ -7801,14 +7818,15 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const scoringTotals = history.scoringTotals && { ...history.scoringTotals };
   if (scoringTotals && loaded) {
     for (const [index, row] of loaded.entries()) {
-      const before = submissionStatus(history.items[index]).key;
+      const previous = history.items[index];
+      const before = submissionStatus(previous).key;
       const after = submissionStatus(row.attempt, row.bundleMissing).key;
       scoringTotals.final += Number(after === "final") - Number(before === "final");
-      scoringTotals.attention += Number(needsAttention(after)) - Number(needsAttention(before));
+      scoringTotals.attention += Number(submissionNeedsAttention(row.attempt, row.bundleMissing)) - Number(submissionNeedsAttention(previous));
     }
   }
   const totals = submissionTotals(loaded, { ...history, scoringTotals });
-  const filtered = (loaded || []).filter((row) => (!challenge || row.attempt.challengeId === challenge) && (!status || submissionStatus(row.attempt, row.bundleMissing).key === status));
+  const filtered = (loaded || []).filter((row) => (!challenge || row.attempt.challengeId === challenge) && (!status || (status === "attention" ? submissionNeedsAttention(row.attempt, row.bundleMissing) : submissionStatus(row.attempt, row.bundleMissing).key === status)));
   const available = new Map((loaded || []).map((row) => [rowKey(row.attempt), row]));
   const selectedRows = compare.map((key2) => available.get(key2)).filter(Boolean);
   const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));

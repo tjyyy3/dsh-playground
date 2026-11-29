@@ -8969,6 +8969,28 @@ test('[submit-page] status labels and symbols preserve the five evidenced outcom
   assert.deepEqual(badges.map((badge) => [text(badge), badge.props['data-tone'], badge.props['data-shape']]), cases.map(([, ...expected]) => expected));
 });
 
+test('[review-138] the attention filter includes a failed submission without changing its status', async (t) => {
+  const { createSubmissionOverview } = await import('../lib/submission/overview.js');
+  const account = 'fixture-account';
+  const overview = createSubmissionOverview({
+    baseUrl: 'https://play.example.test',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: account } }),
+    getUserSubmissions: async () => [{
+      attemptId: 21, challengeId: 'fixture', authorId: account, status: 'failed',
+      time: '2026-11-26T16:00:00Z', scoringState: { state: 'failed', actionNeeded: true },
+    }],
+  });
+  const history = await overview.history({ allChallenges: true, limit: 6 }, {});
+  assert.equal(history.scoringTotals.attention, 1);
+
+  const f = await submitFixture(t);
+  const view = f.renderElement(f.openScores(), { history, status: 'attention' });
+  const totals = f.find(view, (node) => node.props?.className === 'pg-submit-totals');
+  assert.equal(text(findAll(totals, (node) => node.type === 'dd').at(-1)), '1');
+  const badges = findAll(view, (node) => node.props?.className === 'pg-badge pg-submit-status');
+  assert.deepEqual(badges.map(text), ['未通过']);
+});
+
 test('[submit-page] computes four totals on the Beijing day boundary and leaves unread counts blank', async (t) => {
   const date = new Date('2026-11-27T08:00:00Z');
   t.mock.timers.enable({ apis: ['Date'], now: date });
@@ -9074,8 +9096,43 @@ const raceMaterial = (requestId) => ({ requestId, operation: 'submit', scopes: [
 const racePermissions = (request) => ({ ok: true, requests: [request], grants: [] });
 const raceTicket = (request) => ({ ok: true, input: { action: 'request', material_request_id: request.requestId } });
 
+test('[review-138] an authorization confirmed before leaving Submit resumes the original handoff once', async (t) => {
+  const request = raceMaterial('original-material-request');
+  const authorization = deferred();
+  const calls = [];
+  const f = await submitFixture(t, {
+    state: { ...submitTaskState, materialAccess: request },
+    materials: (input) => {
+      calls.push(input);
+      return input.action === 'status' ? Promise.resolve(racePermissions(request)) : authorization.promise;
+    },
+    submission: async (input) => { calls.push(input); return { ok: true }; },
+  });
+  const workflow = f.workflow();
+  const permission = f.renderElement(workflow).props.permissions;
+  const view = submitRaceView(f, permission);
+  view.update({});
+  await settle();
+  const authorize = f.btn(view.update({}), '允许引用并继续交接').props.onClick;
+  const action = authorize();
+  await authorize();
+  assert.deepEqual(calls.filter(({ action }) => action === 'authorize').map(({ sessionId, requestId }) =>
+    [sessionId, requestId]), [[f.session.id, request.requestId]]);
+
+  assert.ok(f.openScores());
+  view.unmount();
+  f.unmount(workflow.type);
+  const writes = f.stateWrites.length;
+  authorization.resolve(raceTicket(request));
+  await action;
+  assert.deepEqual(calls.filter(({ action }) => action === 'request'), [{
+    action: 'request', sessionId: f.session.id, material_request_id: request.requestId,
+  }]);
+  assert.equal(f.stateWrites.length, writes);
+});
+
 for (const unmount of [false, true]) {
-  test('[submit-race] drops a delayed authorization after ' + (unmount ? 'unmount' : 'switching material requests'), async (t) => {
+  test('[submit-race] rejects a mismatched authorization after ' + (unmount ? 'unmount' : 'switching material requests'), async (t) => {
     const a = raceMaterial('request-a'), b = raceMaterial('request-b');
     const authorization = deferred();
     const calls = [];
@@ -9105,9 +9162,9 @@ for (const unmount of [false, true]) {
     }
     const reads = calls.length;
     const writes = f.stateWrites.length;
-    authorization.resolve(raceTicket(a));
+    authorization.resolve(raceTicket(b));
     await oldAction;
-    assert.equal(calls.length, reads, 'expired authorization cannot resume or refresh');
+    assert.equal(calls.length, reads, 'mismatched authorization cannot resume or refresh');
     assert.equal(f.stateWrites.length, writes, 'the expired action cannot write state');
     assert.ok(calls.every((input) => input.material_request_id !== a.requestId));
     if (!unmount) {
