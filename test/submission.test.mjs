@@ -693,3 +693,59 @@ test('#74/#75: retired tools, commands, API uploads and CLI submit/precheck are 
   assert.equal(schema.safeParse({ action: 'request', sessionId: 'task', user_confirmed_limit: true }).success, false);
 });
 
+
+test('[review-146c] Host hides and rejects another account’s material handoff', async (t) => {
+  const f = await fixture(t);
+  let accountId = 5;
+  f.client.getCurrentUser = async () => ({ authenticated: true, user: { id: accountId } });
+  const bundle_path = join(f.root, 'outside.zip');
+  await writeFile(bundle_path, 'synthetic fixture');
+  const blocked = await f.submit({ action: 'request', bundle_path });
+  assert.equal(blocked.error.code, 'material_authorization_required');
+  const { requestId } = blocked.workflow.request;
+  const materials = (action, input) => f.ctx.queries.materials({ sessionId: 'task', action, ...input }, f.exec.signal);
+  const authorize = () => materials('authorize', { requestId, scope: 'operation' });
+
+  accountId = 6;
+  const otherStatus = await materials('status');
+  const otherGrant = await authorize();
+  if (otherGrant.ok) await f.submit(otherGrant.input);
+  assert.equal(f.calls.length, 0, 'the foreign account must not dispatch');
+  assert.deepEqual(otherStatus.requests, []);
+  assert.equal(otherGrant.ok, false);
+  assert.equal((await materials('deny', { requestId })).ok, false);
+
+  const otherRequest = await f.submit({ action: 'request', bundle_path });
+  assert.equal(otherRequest.error.code, 'material_authorization_required');
+  assert.deepEqual((await materials('status')).requests.map((request) => request.requestId), [otherRequest.workflow.request.requestId]);
+  accountId = 5;
+  assert.equal((await materials('status')).requests[0]?.requestId, requestId);
+  const ownerGrant = await authorize();
+  assert.equal(ownerGrant.ok, true);
+  accountId = 6;
+  assert.equal((await f.submit(ownerGrant.input)).ok, false);
+  assert.equal(f.calls.length, 0);
+  accountId = 5;
+  assert.equal((await f.submit(ownerGrant.input)).status, 'dispatched');
+  assert.equal(f.calls.length, 1);
+});
+
+test('[review-146c] resuming an older material request preserves the live quota confirmation', async (t) => {
+  const f = await fixture(t, { content: '每天最多提交 3 次' });
+  const bundle_path = join(f.root, 'outside.zip');
+  await writeFile(bundle_path, 'synthetic fixture');
+  const blocked = await f.submit({ action: 'request', bundle_path });
+  const requestId = blocked.workflow.request.requestId;
+  // Retain the approved ticket to exercise a quota request arriving before the continuation.
+  const approved = await f.ctx.queries.materials({ action: 'authorize', sessionId: 'task', requestId, scope: 'operation' }, f.exec.signal);
+  assert.equal(approved.ok, true);
+  const current = await f.submit();
+  assert.equal(current.status, 'awaiting_user');
+  const resumed = await f.submit(approved.input);
+  assert.equal(f.state().submission.requestId, current.submission.requestId);
+  assert.equal(f.state().submission.status, 'awaiting_user');
+  assert.equal(resumed.error.code, 'quota_confirmation_pending');
+  assert.match(resumed.error.message, /先处理.*确认/);
+  assert.equal(f.calls.length, 0);
+  assert.equal((await f.submit({ action: 'confirm_quota', requestId: current.submission.requestId })).status, 'dispatched');
+});

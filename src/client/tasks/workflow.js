@@ -28,12 +28,14 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
   const scope = useRequestScope([sessionId, rail ? undefined : request?.requestId, rail ? undefined : request?.operation, materials, owner]);
   const [status, setStatus] = React.useState({});
   const latestRevision = () => materialChanges?.revision(sessionId) ?? 0;
-  const { snapshot, error } = status.scope === scope && (rail || status.revision === revision) ? status : {};
+  const { snapshot, error, explicitError } = status.scope === scope && (rail || status.revision === revision) ? status : {};
+  const hasRequests = Boolean(snapshot?.requests.length);
+  const visibleError = !rail || hasRequests || explicitError ? error : undefined;
   const view = useRequestScope([scope, JSON.stringify(snapshot?.requests.map(({ requestId }) => requestId))]);
   const controls = useRequestScope([view, disabled]);
   const [selection, setSelection] = React.useState({});
   const choices = selection.scope === scope ? selection.choices : {};
-  useAttentionPresence(reportAttention, Boolean(snapshot?.requests.length || error));
+  useAttentionPresence(reportAttention, hasRequests);
   const choose = (requestId, change) => {
     if (!controls.isCurrent() || disabled || scope.pending('action')) return;
     setSelection((previous) => {
@@ -42,37 +44,60 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     });
   };
   const defaults = { scope: 'operation', recursive: false };
-  const [busyView, setBusyView] = React.useState(null);
-  const busy = busyView === view;
-  const setError = (error, at = latestRevision()) => setStatus((previous) => ({
-    scope, revision: at, snapshot: previous.scope === scope && previous.revision === at ? previous.snapshot : undefined, error,
+  const [busyScope, setBusyScope] = React.useState(null);
+  const busy = busyScope === scope;
+  const setError = (error, at = latestRevision(), explicitError = false) => setStatus((previous) => ({
+    scope, revision: at, snapshot: previous.scope === scope && (rail || previous.revision === at) ? previous.snapshot : undefined,
+    error, explicitError,
   }));
+  const hint = rail ? request?.requestId : undefined;
   const reading = React.useRef(null);
-  const refresh = async () => {
+  const latestRead = React.useRef(null);
+  const refresh = (explicit = false) => {
     if (activeView === false) return;
     const at = latestRevision();
+    const currentRead = reading.current;
+    if (scope.pending('status') && currentRead?.scope === scope && (rail || currentRead.at === at)) {
+      currentRead.explicit ||= explicit;
+      return currentRead.done;
+    }
     const read = scope.begin('status');
     if (!read) return;
-    reading.current = { scope, at };
-    const isCurrent = () => read.isCurrent() && at === latestRevision();
-    try {
-      const value = await materials({ action: 'status', sessionId });
-      if (!isCurrent()) return;
-      if (value.ok === false) throw new Error(value.error.message);
-      const requests = !rail && request?.operation ? value.requests.filter((item) => item.operation !== request.operation
-        || item.requestId === request.requestId) : value.requests;
-      setStatus({ scope, revision: at, snapshot: { ...value, requests } });
-    } catch (failure) {
-      if (isCurrent()) setError(failure.message, at);
-    } finally { read.finish(); }
+    const flight = { scope, at, explicit, done: undefined };
+    reading.current = flight;
+    const isCurrent = () => read.isCurrent() && at === latestRevision() && hint === latestRead.current?.hint;
+    const run = async () => {
+      try {
+        const value = await materials({ action: 'status', sessionId });
+        if (!isCurrent()) return;
+        if (value.ok === false) throw new Error(value.error.message);
+        const requests = !rail && request?.operation ? value.requests.filter((item) => item.operation !== request.operation
+          || item.requestId === request.requestId) : value.requests;
+        setStatus({ scope, revision: at, snapshot: { ...value, requests } });
+      } catch (failure) {
+        if (isCurrent()) setError(failure.message, at, flight.explicit);
+      } finally {
+        const finishedCurrent = read.isCurrent();
+        read.finish();
+        if (reading.current === flight) {
+          reading.current = null;
+          const latest = latestRead.current;
+          if (finishedCurrent && latest?.scope === scope && (latest.hint !== hint || at !== latestRevision())) {
+            await latest.refresh(flight.explicit);
+          }
+        }
+      }
+    };
+    flight.done = run();
+    return flight.done;
   };
+  React.useLayoutEffect(() => { latestRead.current = { scope, hint, refresh }; });
   const requestHint = React.useRef(null);
   React.useEffect(() => {
-    const hintChanged = requestHint.current !== request?.requestId;
-    requestHint.current = request?.requestId;
-    const readingCurrent = scope.pending('status') && reading.current?.scope === scope && reading.current.at === revision;
-    if (!readingCurrent && (!snapshot || status.revision !== revision || (rail && hintChanged))) void refresh();
-  }, [scope, activeView, revision, request?.requestId]);
+    const hintChanged = requestHint.current !== hint;
+    requestHint.current = hint;
+    if (!snapshot || status.revision !== revision || hintChanged) void refresh();
+  }, [scope, activeView, revision, hint]);
 
   const act = async (input) => {
     if (!controls.isCurrent() || disabled || scope.pending('action') || revision !== latestRevision()) return;
@@ -81,17 +106,19 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     const isCurrent = () => action.isCurrent() && view.isCurrent();
     // An earlier status read cannot invalidate the authorization just started on this card.
     scope.abort('status');
-    setBusyView(view); setError('');
+    setBusyScope(scope);
+    setError('');
     let changed = false;
     try {
       const result = await materials({ ...input, sessionId });
       if (result.ok === false) throw new Error(result.error.message);
       changed = true;
       if (railTitle && !isCurrent()) return;
+      let continuation;
       if (input.action === 'authorize') {
         if (result.input?.material_request_id !== input.requestId) throw new Error(msg('材料请求已变化，请刷新权限。', 'The material request changed. Refresh access.'));
         // Resume validates the operation independently of the permission card.
-        await resume(result.input, isCurrent);
+        continuation = await resume(result.input, isCurrent);
       }
       if (isCurrent()) {
         materialChanges?.publish(sessionId);
@@ -100,17 +127,19 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
             requests: (previous.snapshot?.requests || []).filter(({ requestId }) => requestId !== input.requestId) },
         }));
         changed = false;
-        await refresh();
+        await refresh(true);
+        if (rail && action.isCurrent() && continuation?.ok === false && continuation.error) setError(continuation.error.message, latestRevision(), true);
       }
     } catch (failure) {
-      if (isCurrent()) setError(failure.message);
+      if (isCurrent()) setError(failure.message, latestRevision(), true);
     } finally {
-      if (isCurrent()) setBusyView(null);
-      if (changed) materialChanges?.publish(sessionId);
+      const finishedCurrent = action.isCurrent();
       action.finish();
+      if (finishedCurrent) setBusyScope(null);
+      if (changed) materialChanges?.publish(sessionId);
     }
   };
-  const refreshFromView = () => view.isCurrent() && !scope.pending('action') ? refresh() : undefined;
+  const refreshFromView = () => view.isCurrent() && !scope.pending('action') ? refresh(true) : undefined;
   const deny = (item) => h('button', { type: 'button', className: 'pg-button', disabled: disabled || busy,
     onClick: () => act({ action: 'deny', requestId: item.requestId }) }, msg('拒绝本次请求', 'Deny this request'));
   const scopeText = (item) => msg(`${item.kind === 'directory' ? `目录（${item.recursive ? '含子目录' : '仅直接文件'}）` : '文件'}：${item.path}`, `${item.kind === 'directory' ? `Directory (${item.recursive ? 'including subfolders' : 'direct files only'})` : 'File'}: ${item.path}`);
@@ -127,7 +156,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
           onClick: () => act({ action: 'authorize', requestId: item.requestId, ...defaults }) }, msg('允许', 'Allow')),
         deny(item)),
       h('p', null, msg('授权范围为所列路径，仅限本次操作。', 'Access covers the listed paths for this operation only.')))),
-    error ? h('p', { className: 'pg-error pg-rail-action', role: 'alert' }, error,
+    visibleError ? h('p', { className: 'pg-error pg-rail-action', role: 'alert' }, visibleError,
       h('button', { type: 'button', className: 'pg-button', disabled: busy, onClick: refreshFromView }, msg('刷新权限', 'Refresh access'))) : null);
   if (inline) return h('aside', { className: 'pg-submit-access', 'aria-label': msg('外部材料权限', 'External material permissions') },
     h('header', null, h('h2', null, h('span', { className: 'pg-submit-lock', 'aria-hidden': true }), msg('外部材料权限', 'External material permissions')),
@@ -240,8 +269,8 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
   const canCancel = Boolean(request?.requestId && (ownsRequest || legacyRecovery) && cancellableStatuses.includes(request.status));
   const committed = React.useRef(null);
   React.useLayoutEffect(() => {
-    committed.current = { submissionKey, projected: state?.submission, projectedVersion };
-  }, [submissionKey, projectedVersion]);
+    committed.current = { submissionKey, requestId: state?.submission?.requestId };
+  }, [submissionKey, state?.submission?.requestId]);
   const accessRequest = current.accessRequest ?? state?.materialAccess;
   const [accessVisibility, setAccessVisibility] = React.useState({});
   const showAccess = accessVisibility.operation === operation ? accessVisibility.visible : Boolean(accessRequest);
@@ -281,9 +310,8 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         if (materialRequest) setAccessVisibility({ operation, visible: true });
       }
       // The original session owns an accepted mutation even after the initiating card closes.
-      if (!mutatesSubmission || !canPublish() || (result.ok === false && !result.submission && !materialRequest)) return;
-      const { submissionKey: currentKey, projected, projectedVersion: latestVersion } = committed.current;
-      const projectedId = projected?.requestId;
+      if (!mutatesSubmission || !canPublish() || (result.ok === false && !result.submission && !materialRequest)) return result;
+      const { submissionKey: currentKey, requestId: projectedId } = committed.current;
       const resultId = result.submission?.requestId;
       if (currentKey === submissionKey && projectedId !== initialProjectedId && projectedId !== resultId) return;
       if (submissionChanges?.getSnapshot().get(submissionKey) !== sharedAtStart) return;
@@ -294,18 +322,21 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         const previous = new Set(shared?.previous);
         previous.add(projectedVersion);
         previous.add(submissionVersion(request));
-        // A Host projection can report dispatching before the response confirms dispatch.
-        if (currentKey === submissionKey && projectedId === resultId && input.action === 'confirm_quota'
-          && projected.status === 'dispatching') previous.add(latestVersion);
+        // Another view can observe the same handoff's intermediate status before this reply.
+        if (submits && ['dispatched', 'not_created', 'unknown'].includes(result.submission.status)) {
+          previous.add(submissionVersion({ requestId: resultId, status: 'dispatching' }));
+        }
         previous.delete(version);
         const changes = new Map(submissionChanges.getSnapshot());
         changes.set(submissionKey, { previous, version, request: result.submission });
         submissionChanges.set(changes);
       }
       if (refreshProjections) void refreshProjections(sessionId).catch(() => {});
+      return result;
     } catch (failure) {
       if (isCurrent()) update(sharedIsCurrent()
         ? { busy: false, error: failure.message, submissionFailure: submits } : { busy: false });
+      return { ok: false, error: { message: failure.message } };
     }
   };
   const act = async (input) => {
@@ -328,7 +359,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     // Submit can finish an authorized handoff after its pane closes if the parent still owns it.
     const canPublish = () => completionScope?.isCurrent()
       ?? (ownsResume() && (isCurrent() || (!rail && authorizationScope && !identity.isCurrent())));
-    try { await execute(input, isCurrent, canPublish); }
+    try { return await execute(input, isCurrent, canPublish); }
     finally { action?.finish(); }
   };
   const disabled = busy || running || !allowed || !taskInScope || !activeView;

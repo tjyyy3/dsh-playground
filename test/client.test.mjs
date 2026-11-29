@@ -10577,3 +10577,124 @@ test('[review-146] the rail keeps the second Host material request after approva
   assert.equal(cardFor(view.update(permissions.props), record), undefined);
   view.unmount();
 });
+
+test('[review-146c] a Host reply advances the controller detail after leaving Submit for scoring', async (t) => {
+  const reply = deferred();
+  const f = await pairedSubmissionViews(t, { initial: { submission: railQuota }, reply: () => reply.promise });
+  let projected = { ...railQuota, status: 'dispatching' };
+  const controller = review146ControllerState(f.rail, () => review146Ready(projected), {
+    submissionChanges: f.detail.page.props.submissionChanges, submission: f.detailWorkflow.props.submission,
+  });
+  controller.signIn(railAccount);
+  const pending = f.submitButton(submitQuotaLabel).props.onClick();
+  assert.ok(f.detail.openScores());
+  f.detail.unmount(f.detailWorkflow.type);
+  const detailText = () => text(f.rail.renderElement(controller.workflow()));
+  assert.match(detailText(), /正在交接/);
+
+  reply.resolve({ ok: true, submission: { ...railQuota, status: 'dispatched' } });
+  await pending;
+  assert.deepEqual(f.refreshes, [['submit', railSession]]);
+  assert.match(detailText(), /已派发给 Agent/);
+  projected = { ...railQuota, status: 'uploaded' };
+  assert.match(detailText(), /Agent 报告已上传/);
+  projected = { ...railQuota, requestId: 'new-confirmation' };
+  assert.match(detailText(), /等待配额答复/);
+  f.refreshing.resolve();
+});
+
+test('[review-146c] a new material hint queues a status read behind the current read', async (t) => {
+  const oldRead = deferred();
+  const newRead = deferred();
+  const next = raceMaterial('new-material');
+  let hint = railMaterial;
+  let reads = 0;
+  const panel = await rightRailFixture(t, { state: () => ({ materialAccess: hint }),
+    materials: () => (++reads === 1 ? oldRead.promise : newRead.promise) });
+  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  t.after(() => view.unmount());
+  const render = () => view.update(panel.permissions().props);
+  render();
+  await settle();
+  hint = next;
+  render();
+  assert.equal(reads, 1);
+  oldRead.resolve(racePermissions(railMaterial));
+  await settle();
+  assert.equal(reads, 2);
+  newRead.resolve(racePermissions(next));
+  await settle();
+  assert.match(text(render()), /\/materials\/new-material/);
+  assert.doesNotMatch(text(render()), /external\/package/);
+});
+
+test('[review-146c] the remaining material card unlocks when the first decision refresh finishes', async (t) => {
+  const refreshing = deferred();
+  const second = { ...raceMaterial('second-material'), operation: 'check' };
+  const decisions = [];
+  let reads = 0;
+  const panel = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }),
+    materials: async ({ action, requestId }) => {
+      if (action === 'status') {
+        if (++reads === 1) return { ok: true, requests: [railMaterial, second], grants: [] };
+        return reads === 2 ? refreshing.promise : { ok: true, requests: [], grants: [] };
+      }
+      decisions.push([action, requestId]);
+      return { ok: true };
+    } });
+  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  t.after(() => view.unmount());
+  const render = () => view.update(panel.permissions().props);
+  const deny = (tree, request) => panel.button(panel.f.find(tree, (node) =>
+    node.type === 'article' && text(node).includes(request.scopes[0].path)), '拒绝本次请求');
+  render();
+  await settle();
+  const firstDenial = deny(render(), railMaterial).props.onClick();
+  await settle();
+  const waiting = render();
+  assert.doesNotMatch(text(waiting), /external\/package/);
+  assert.equal(deny(waiting, second).props.disabled, true);
+  refreshing.resolve(racePermissions(second));
+  await firstDenial;
+  const next = deny(render(), second);
+  assert.equal(next.props.disabled, false);
+  await next.props.onClick();
+  assert.deepEqual(decisions, [['deny', railMaterial.requestId], ['deny', second.requestId]]);
+});
+
+test('[review-146c] passive material status failure on an ended native task shows no attention item', async (t) => {
+  const panel = await rightRailFixture(t, {
+    rows: [{ childId: railSession, label: 'Historical child', mode: 'continuable', provider: 'dsh', state: 'ended', challenge: railChallenge }],
+    state: () => ({ materialAccess: railMaterial }),
+    materials: async () => ({ ok: false, error: { code: 'session_unavailable', message: '无法加载历史任务会话' } }),
+  });
+  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  t.after(() => view.unmount());
+  view.update({});
+  await settle();
+  assert.doesNotMatch(text(view.update({})), /刷新权限|无法加载历史任务会话/);
+  assert.match(text(panel.attentionTree()), /没有需要你处理的事/);
+});
+
+test('[review-146c] the rail displays a material continuation conflict and retains the quota action', async (t) => {
+  let requests = [railMaterial];
+  const calls = [];
+  const panel = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial, submission: railQuota }),
+    materials: async ({ action }) => {
+      if (action === 'status') return { ok: true, requests, grants: [] };
+      requests = [];
+      return raceTicket(railMaterial);
+    },
+    submission: async (input) => {
+      calls.push(input);
+      return { ok: false, error: { code: 'quota_confirmation_pending', message: '请先处理当前的提交确认，再继续材料提交。' } };
+    } });
+  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  t.after(() => view.unmount());
+  view.update({});
+  await settle();
+  await panel.button(view.update({}), '允许').props.onClick();
+  assert.deepEqual(calls, [{ action: 'request', material_request_id: railMaterial.requestId, sessionId: railSession }]);
+  assert.match(text(view.update({})), /请先处理当前的提交确认/);
+  assert.ok(panel.button(panel.renderElement(panel.workflow('quota')), '确认提交'));
+});
