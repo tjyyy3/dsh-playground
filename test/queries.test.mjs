@@ -577,7 +577,7 @@ test('[home-progressive] public Home sections can return while participation nev
   ]);
 });
 
-test('[home-progressive] Home uses the existing schedule cache for both query contracts', async () => {
+test('[home-progressive] Home revalidates through the existing schedule cache for both query contracts', async () => {
   const options = [];
   const query = homeService({
     baseUrl: 'https://example.test/api',
@@ -588,7 +588,7 @@ test('[home-progressive] Home uses the existing schedule cache for both query co
   });
   await query({ action: 'home' });
   await query({ action: 'home_section', section: 'competitions' });
-  assert.deepEqual(options, [{ revalidate: false }, { revalidate: false }]);
+  assert.deepEqual(options, [{ revalidate: true }, { revalidate: true }]);
 });
 
 test('[home-progressive] the Host keeps public successes across failures and ignores aborted or out-of-order results', async (t) => {

@@ -8739,6 +8739,63 @@ test('[home] opens the challenge catalog with the chosen competition and period'
   assert.equal(reads[0].period, '2');
 });
 
+test('[review-145] Home refresh displays the newly published period and opens its catalog', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.parse('2035-01-03T12:00:00Z') });
+  let published = '1';
+  const labels = { 1: '第一期', 2: '第二期' };
+  const client = createPlaygroundClient({ baseUrl: 'https://example.test/api', fetchImpl: async (url) => {
+    if (url.pathname === '/api/contests' || url.pathname === '/api/hackathon/seasons') return Response.json([]);
+    if (url.pathname === '/contests') {
+      return new Response('<script type="module" src="/period-' + published + '.js"></script>');
+    }
+    if (url.pathname === '/period-' + published + '.js') {
+      return new Response('const schedule = Object.freeze([' + JSON.stringify({
+        slug: published, labelZh: labels[published], startAt: '2035-01-01T00:00:00Z',
+        endAt: '2035-01-08T00:00:00Z', layout: 'challenges', slots: [{ challengeId: 'fixture-' + published }],
+      }) + '].map(period => Object.freeze({ ...period, ' +
+        'challengeIds: Object.freeze(period.slots.map(slot => slot.challengeId).filter(Boolean)) })));');
+    }
+    assert.fail('unexpected request: ' + url.pathname);
+  } });
+  let service;
+  registerWorkbenchQueries({ provide: (_, value) => { service = value; }, typert: { register() {} } },
+    {}, undefined, undefined, undefined, client);
+
+  let scheduleRead;
+  const page = await homeFixture(t, undefined, { query(input, signal) {
+    if (input.action === 'home_cache') return service.query(input, signal);
+    if (input.section === 'competitions') return scheduleRead = service.query(input, signal);
+    return homeSectionReply(homeReply, input);
+  } });
+  const home = page.home();
+  const renderHome = () => page.f.render(home.type, home.props);
+  const periodHeading = (tree) => text(page.f.find(tree, (node) => node.type === 'h3' && /第[一二]期/.test(text(node))));
+  await page.mount();
+  await scheduleRead;
+  await settle();
+  assert.match(periodHeading(renderHome()), /第一期/);
+
+  published = '2';
+  t.mock.timers.tick(300000);
+  const { value: competitionTable } = await scheduleRead;
+  await settle();
+  const refreshed = renderHome();
+  buttonLabeled(page.f, refreshed, '看赛题').props.onClick();
+  page.render();
+  const catalogProps = page.calls.findLast(([, input]) => input.section === 'catalog')[1];
+  const library = page.f.registrations.get('playground.library');
+  const libraryTree = page.f.render(library.Component, { ...page.props, ...catalogProps });
+  const panel = page.f.find(libraryTree, (node) => node.type?.name === 'CatalogPanel');
+  const reads = [];
+  await page.f.mount({ ...panel, props: { ...panel.props, query: async (input) => {
+    reads.push(input);
+    return { ok: true, competitionTable, challenges: { items: [] } };
+  } } });
+  assert.match(periodHeading(refreshed), /第二期/);
+  assert.equal(reads[0].competition, 'bohr-product');
+  assert.equal(reads[0].period, '2');
+});
+
 test('[home] displays feed activity as text without active feed links or HTML', async (t) => {
   const page = await homeFixture(t);
   const tree = await page.mount();
