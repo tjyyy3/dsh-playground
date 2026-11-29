@@ -74,7 +74,7 @@ async function inspect(taskDir, errors) {
 
 async function example(t, { errors = 0, duringCopy, beforePackage, alterFiles, realCli, homeWorkspace = false } = {}) {
   const { createAuthoring, createPlaygroundCli } = await modules();
-  const root = await mkdtemp(join(tmpdir(), 'dsh-authoring-'));
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-authoring-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const workspace = homeWorkspace ? root : join(root, 'workspace');
   const dataDir = homeWorkspace ? join(root, '.local', 'share', 'authoring') : join(root, 'data');
@@ -115,7 +115,7 @@ async function example(t, { errors = 0, duringCopy, beforePackage, alterFiles, r
 test(`${tag} CLI wrappers use exact local arguments and a credential-free environment`, async (t) => {
   const { createPlaygroundCli } = await modules();
   assert.equal(typeof createPlaygroundCli().taskPreflight, 'function');
-  const dir = await mkdtemp(join(tmpdir(), 'dsh-cli-local-'));
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'dsh-cli-local-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const script = join(dir, 'fake-cli.js');
   await writeFile(script, `#!/usr/bin/env node
@@ -477,21 +477,23 @@ test('[review-142] resolves a relative CLI from Host cwd and runs in the private
   const f = await example(t);
   const bin = join(f.root, 'bin');
   const run = join(f.root, 'run');
+  const alias = join(f.root, 'run-alias');
   const log = join(run, 'calls.jsonl');
   await mkdir(bin);
   await mkdir(run);
+  await symlink(run, alias, 'junction');
   await writeFile(join(bin, 'playground.cjs'), `#!/usr/bin/env node
 const fs = require('node:fs');
-fs.appendFileSync('calls.jsonl', JSON.stringify({ cwd: process.cwd(), action: process.argv[3] }) + '\\n');
+fs.appendFileSync('calls.jsonl', JSON.stringify({ cwd: process.cwd(), tmpdir: process.env.TMPDIR, action: process.argv[3] }) + '\\n');
 console.log('{}');
 `, { mode: 0o700 });
   t.mock.method(process, 'cwd', () => f.root);
   const cli = createPlaygroundCli({ command: join('bin', 'playground.cjs') });
-  await cli.taskPreflight({ taskDir: f.taskDir, cwd: run });
-  await cli.taskPackage({ taskDir: f.taskDir, out: join(run, 'task.zip'), cwd: run });
+  await cli.taskPreflight({ taskDir: f.taskDir, cwd: alias });
+  await cli.taskPackage({ taskDir: f.taskDir, out: join(run, 'task.zip'), cwd: alias });
   const calls = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
   const canonicalRun = await realpath(run);
-  assert.deepEqual(calls, ['preflight', 'package'].map((action) => ({ cwd: canonicalRun, action })));
+  assert.deepEqual(calls, ['preflight', 'package'].map((action) => ({ cwd: canonicalRun, tmpdir: canonicalRun, action })));
 });
 
 test('[review-142] accepts Windows namespace aliases and rejects escapes and child aliases', async () => {
