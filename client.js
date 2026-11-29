@@ -443,6 +443,7 @@ function createReleaseChecks(query, storage, now = Date.now) {
   } catch {
   }
   const records = { ...saved?.records };
+  const installedVersions = /* @__PURE__ */ new Map();
   let channel = saved?.channel;
   let rateLimitUntil = Number.isFinite(saved?.rateLimitUntil) ? saved.rateLimitUntil : 0;
   let infoRetryAt = 0;
@@ -469,10 +470,11 @@ function createReleaseChecks(query, storage, now = Date.now) {
     const id = identity(result);
     const authoritative = result.status === "ready" && !result.incomplete && (!result.target || result.comparison === "current" || result.comparison === "downgrade" || result.registry?.status === "ready" && typeof result.compatible === "boolean");
     if (authoritative) {
+      const targetVersion = isEligibleReleaseUpgrade(result) ? result.target.version : null;
       records[channel] = {
         identity: id,
         checkedAt: time,
-        version: isEligibleReleaseUpgrade(result) ? result.target.version : null
+        version: targetVersion === installedVersions.get(channel) ? null : targetVersion
       };
     } else {
       const previous = records[channel];
@@ -552,10 +554,12 @@ function createReleaseChecks(query, storage, now = Date.now) {
       infoRetryAt = 0;
       record(result);
     },
-    installed() {
-      cancel();
-      delete records[channel];
-      publish(null);
+    installed(installedChannel, version2) {
+      if (!channels.includes(installedChannel) || !version2) return;
+      installedVersions.set(installedChannel, version2);
+      if (records[installedChannel]?.version !== version2) return;
+      delete records[installedChannel];
+      if (channel === installedChannel) publish(null);
       save();
     }
   };
@@ -1298,7 +1302,8 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
   const [loginDone, setLoginDone] = React4.useState(false);
   const [token, setToken] = React4.useState("");
   const [tokenBusy, setTokenBusy] = React4.useState(false);
-  const [tokenError, setTokenError] = React4.useState("");
+  const [tokenIssue, setTokenError] = React4.useState("");
+  const tokenError = typeof tokenIssue === "string" ? tokenIssue : tokenIssue.message;
   const [accountSwitch, setAccountSwitch] = React4.useState(null);
   const editing = accountSwitch?.phase === "editing" || accountSwitch?.phase === "preview";
   const preview = accountSwitch?.phase === "preview" ? accountSwitch.expected : null;
@@ -1399,16 +1404,20 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
       const request = page.begin("preview");
       if (!request) return;
       setTokenBusy(true);
+      const previewFailed = /* @__PURE__ */ __name((rejected = false) => setTokenError({
+        message: rejected ? msg("Playground 拒绝了新令牌。请核对令牌后重试。当前 DSH 令牌未被替换。", "Playground rejected the new token. Check the token and try again. The current DSH token was kept.") : msg("暂时无法核实新令牌的账号。请稍后重试。当前 DSH 令牌未被替换。", "Could not verify the account for the new token. Try again later. The current DSH token was kept."),
+        diagnostic: rejected ? "Token rejected" : "Token verification failed"
+      }), "previewFailed");
       try {
         const identity = await previewToken(token);
         if (!request.isCurrent()) return;
         if (!identity?.authenticated || identity.user?.id == null && !identity.user?.email) {
-          setTokenError(["rejected", "forbidden"].includes(identity?.reason) ? msg("Playground 拒绝了新令牌。请核对令牌后重试。当前 DSH 令牌未被替换。", "Playground rejected the new token. Check the token and try again. The current DSH token was kept.") : msg("暂时无法核实新令牌的账号。请稍后重试。当前 DSH 令牌未被替换。", "Could not verify the account for the new token. Try again later. The current DSH token was kept."));
+          previewFailed(["rejected", "forbidden"].includes(identity?.reason));
           return;
         }
         setAccountSwitch({ phase: "preview", previous: accountSwitch?.previous ?? latest.credential?.user, expected: identity.user });
-      } catch (failure) {
-        if (request.isCurrent()) setTokenError(failure.message);
+      } catch {
+        if (request.isCurrent()) previewFailed();
       } finally {
         if (request.isCurrent()) {
           request.finish();
@@ -1454,6 +1463,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
   const failedCheck = current.reason === "network" || current.reason === "unavailable";
   const checkDetail = accountCheckDetail({ refusedText, failedCheck, current });
   useDisplayedDiagnostic(diagnostics, "auth", settings && active ? checkDetail : "", state);
+  useDisplayedDiagnostic(diagnostics, "auth", settings && active ? tokenIssue.diagnostic : "", tokenIssue);
   const note = clearNote(current);
   const overridden = loginDone && !loading ? loginOverridden(current) : "";
   const switchNote = accountSwitch?.phase !== "saved" ? "" : tokenBusy || checking ? msg(`正在核实工作台是否已使用 ${accountLabel(accountSwitch.expected)}…`, `Checking whether the workbench is using ${accountLabel(accountSwitch.expected)}…`) : savedSwitchNote(accountSwitch, current);
@@ -2242,15 +2252,16 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
               if (scope.pending("install")) return;
               const request = scope.begin("install");
               if (!request) return;
+              const { channel } = release;
+              const { version: version2 } = target;
               setInstallState("installing");
               try {
-                const result = await installRelease(target.version);
+                const result = await installRelease(version2);
+                const installed = ["restart-required", "applied"].includes(result.status);
+                if (installed) checks.installed(channel, version2);
                 if (!request.isCurrent()) return;
                 setInstallState(result.status);
-                if (["restart-required", "applied"].includes(result.status)) {
-                  checks.installed();
-                  await load(false);
-                }
+                if (installed) await load(false);
               } catch {
                 if (request.isCurrent()) setInstallState("unverified");
               } finally {

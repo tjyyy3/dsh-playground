@@ -146,12 +146,16 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
                 if (scope.pending('install')) return;
                 const request = scope.begin('install');
                 if (!request) return;
+                const { channel } = release;
+                const { version } = target;
                 setInstallState('installing');
                 try {
-                  const result = await installRelease(target.version);
+                  const result = await installRelease(version);
+                  const installed = ['restart-required', 'applied'].includes(result.status);
+                  if (installed) checks.installed(channel, version);
                   if (!request.isCurrent()) return;
                   setInstallState(result.status);
-                  if (['restart-required', 'applied'].includes(result.status)) { checks.installed(); await load(false); }
+                  if (installed) await load(false);
                 } catch { if (request.isCurrent()) setInstallState('unverified'); }
                 finally { request.finish(); }
               } }, msg('立即更新', 'Update now')) : null)),

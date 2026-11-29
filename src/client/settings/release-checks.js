@@ -19,6 +19,7 @@ export function createReleaseChecks(query, storage, now = Date.now) {
   let saved;
   try { saved = JSON.parse(storage()?.getItem(key)); } catch { /* Private browsing. */ }
   const records = { ...saved?.records };
+  const installedVersions = new Map();
   let channel = saved?.channel;
   let rateLimitUntil = Number.isFinite(saved?.rateLimitUntil) ? saved.rateLimitUntil : 0;
   let infoRetryAt = 0;
@@ -44,8 +45,9 @@ export function createReleaseChecks(query, storage, now = Date.now) {
       && (!result.target || result.comparison === 'current' || result.comparison === 'downgrade'
         || (result.registry?.status === 'ready' && typeof result.compatible === 'boolean'));
     if (authoritative) {
+      const targetVersion = isEligibleReleaseUpgrade(result) ? result.target.version : null;
       records[channel] = { identity: id, checkedAt: time,
-        version: isEligibleReleaseUpgrade(result) ? result.target.version : null };
+        version: targetVersion === installedVersions.get(channel) ? null : targetVersion };
     } else {
       const previous = records[channel];
       const resetAt = result.error === 'rate_limited' ? Date.parse(result.resetAt) : NaN;
@@ -96,6 +98,13 @@ export function createReleaseChecks(query, storage, now = Date.now) {
       if (enabled) void check();
     },
     checked(result) { cancel(); infoRetryAt = 0; record(result); },
-    installed() { cancel(); delete records[channel]; publish(null); save(); },
+    installed(installedChannel, version) {
+      if (!channels.includes(installedChannel) || !version) return;
+      installedVersions.set(installedChannel, version);
+      if (records[installedChannel]?.version !== version) return;
+      delete records[installedChannel];
+      if (channel === installedChannel) publish(null);
+      save();
+    },
   };
 }

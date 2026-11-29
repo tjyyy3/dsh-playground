@@ -7603,6 +7603,57 @@ test('verified update entry opens the release panel and only Update now dispatch
   assert.deepEqual(installs, [{ version: target.version }]);
   assert.match(text(f.render(panel.type, panel.props)), /下次重启 DSH 时生效/);
 });
+test('[review-139] a finished installation clears its update indicator after leaving Settings', async (t) => {
+  const installation = deferred();
+  const target = releaseTarget('0.7.0');
+  const offers = { channel: 'stable', source: 'registry', restartRequired: false, currentVersion: '0.6.0', installedVersion: '0.6.0',
+    target, comparison: 'upgrade', registry: { status: 'ready' }, compatible: true, canInstall: true };
+  const f = await clientFixture(t, { connection: { rpc: { call: async (_route, method, { args: { input } }) => {
+    if (method.endsWith('/installRelease')) {
+      assert.deepEqual(input, { version: target.version });
+      return installation.promise;
+    }
+    return releaseReply(input, offers);
+  } } } });
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), controllerSelection: { view: 'controller' }, useControllerTarget: fn => fn(null),
+    useWorkspaces: fn => fn({ phase: 'ready', items: [] }), useSessions: fn => fn({ ids: [], byId: {} }), renderSlot: () => null };
+  const render = () => f.render(main.Component, props);
+  const indicator = () => f.find(render(), (node) => node.type?.name === 'ReleaseIndicator');
+  const entry = await f.mount(indicator());
+  assert.equal(text(entry).trim(), '有新版本');
+  entry.props.onClick();
+  const panel = f.find(render(), (node) => node.type?.name === 'ReleaseStatusPanel');
+  const tree = await f.mount(panel);
+  const update = buttonLabeled(f, tree, '立即更新').props.onClick();
+  const settings = f.find(render(), (node) => node.type?.name === 'SettingsPage');
+  settings.props.onBack();
+  assert.equal(f.find(render(), (node) => node.type?.name === 'ReleaseStatusPanel'), undefined);
+  f.unmount(panel.type);
+  const writes = f.stateWrites.length;
+  installation.resolve({ ok: true, value: { status: 'restart-required' } });
+  await update;
+  const entryAfter = indicator();
+  assert.equal(f.render(entryAfter.type, entryAfter.props), null);
+  assert.equal(f.stateWrites.length, writes);
+});
+
+test('[review-139] a late installation preserves an update for a newer version or another channel', async () => {
+  const { createReleaseChecks } = await import('../src/client/settings/release-checks.js');
+  const checks = createReleaseChecks(() => assert.fail('unexpected release query'), () => undefined);
+  const offer = (channel, version) => ({ ...runningRelease, channel, source: 'registry', restartRequired: false,
+    status: 'ready', target: releaseTarget(version), comparison: 'upgrade', compatible: true, registry: { status: 'ready' } });
+  checks.checked(offer('stable', '0.7.0'));
+  checks.checked(offer('stable', '0.8.0'));
+  checks.installed('stable', '0.7.0');
+  assert.equal(checks.getSnapshot().version, '0.8.0');
+  checks.checked(offer('beta', '0.9.0-beta.1'));
+  checks.installed('stable', '0.8.0');
+  assert.equal(checks.getSnapshot().version, '0.9.0-beta.1');
+  checks.checked(offer('stable', '0.8.0'));
+  assert.equal(checks.getSnapshot().version, null);
+});
+
 const runningRelease = { currentVersion: '0.5.0-preview.7', currentChannel: 'beta', channel: 'stable',
   installedVersion: '0.5.1-beta.1', restartRequired: true, source: 'git_unpinned',
   sourceHint: '当前 Git spec 未固定完整 commit，DSH 无法更新该来源。用固定 spec 覆盖安装。仅当返回 already-installed 时才移除后重新安装。' };
@@ -9643,6 +9694,32 @@ async function diagnosticsFixture(t, { clipboard, configuredBase = 'https://play
   const copy = () => buttonLabeled(h.f, render(), '复制诊断信息').props.onClick();
   return { ...h, component, copy, panel: render, store: h.props.diagnostics };
 }
+
+test('[review-139] diagnostics include a rejected token preview using fixed text', async (t) => {
+  const token = 'pg_synthetic_preview_fixture_only';
+  const privatePath = '/home/fixture/private-preview.txt';
+  let copied;
+  const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
+  const element = h.f.find(h.render(), (node) => node.type?.name === 'AuthStatusPanel');
+  const props = { ...element.props, query: async () => ({
+    authenticated: true, tokenSource: 'dsh', user: { id: 'original' },
+  }), previewToken: async (value) => {
+    assert.equal(value, token);
+    return { authenticated: false, reason: 'rejected', message: token + ' ' + privatePath };
+  }, saveToken: () => assert.fail('a rejected token must not be saved') };
+  const auth = () => h.f.render(element.type, props);
+  await h.f.mount({ ...element, props });
+  h.f.find(auth(), (node) => node.type === 'input' && node.props.type === 'password').props.onChange({ target: { value: token } });
+  const form = h.f.find(auth(), (node) => node.type === 'form' && node.props['aria-label'] === '切换账号');
+  await form.props.onSubmit({ preventDefault() {} });
+  assert.match(text(auth()), /Playground 拒绝了新令牌/);
+  auth();
+  await h.copy();
+  assert.match(copied, /最近错误：\n- .*登录检测 · 凭据被拒绝/);
+  assert.equal(h.store.recent().length, 1);
+  assert.equal(copied.includes(token), false);
+  assert.equal(copied.includes(privatePath), false);
+});
 
 test('[settings-diagnostics] copies runtime, installed version, source, channel, system and UTC time', async (t) => {
   let copied;

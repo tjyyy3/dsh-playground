@@ -116,7 +116,8 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
   const [loginDone, setLoginDone] = React.useState(false);
   const [token, setToken] = React.useState('');
   const [tokenBusy, setTokenBusy] = React.useState(false);
-  const [tokenError, setTokenError] = React.useState('');
+  const [tokenIssue, setTokenError] = React.useState('');
+  const tokenError = typeof tokenIssue === 'string' ? tokenIssue : tokenIssue.message;
   const [accountSwitch, setAccountSwitch] = React.useState(null);
   const editing = accountSwitch?.phase === 'editing' || accountSwitch?.phase === 'preview';
   const preview = accountSwitch?.phase === 'preview' ? accountSwitch.expected : null;
@@ -204,18 +205,22 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
       const request = page.begin('preview');
       if (!request) return;
       setTokenBusy(true);
+      const previewFailed = (rejected = false) => setTokenError({
+        message: rejected
+          ? msg('Playground 拒绝了新令牌。请核对令牌后重试。当前 DSH 令牌未被替换。', 'Playground rejected the new token. Check the token and try again. The current DSH token was kept.')
+          : msg('暂时无法核实新令牌的账号。请稍后重试。当前 DSH 令牌未被替换。', 'Could not verify the account for the new token. Try again later. The current DSH token was kept.'),
+        diagnostic: rejected ? 'Token rejected' : 'Token verification failed',
+      });
       try {
         const identity = await previewToken(token);
         if (!request.isCurrent()) return;
         if (!identity?.authenticated || (identity.user?.id == null && !identity.user?.email)) {
-          setTokenError(['rejected', 'forbidden'].includes(identity?.reason)
-            ? msg('Playground 拒绝了新令牌。请核对令牌后重试。当前 DSH 令牌未被替换。', 'Playground rejected the new token. Check the token and try again. The current DSH token was kept.')
-            : msg('暂时无法核实新令牌的账号。请稍后重试。当前 DSH 令牌未被替换。', 'Could not verify the account for the new token. Try again later. The current DSH token was kept.'));
+          previewFailed(['rejected', 'forbidden'].includes(identity?.reason));
           return;
         }
         setAccountSwitch({ phase: 'preview', previous: accountSwitch?.previous ?? latest.credential?.user, expected: identity.user });
-      } catch (failure) {
-        if (request.isCurrent()) setTokenError(failure.message);
+      } catch {
+        if (request.isCurrent()) previewFailed();
       } finally {
         if (request.isCurrent()) { request.finish(); setTokenBusy(false); }
       }
@@ -256,6 +261,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
   const failedCheck = current.reason === 'network' || current.reason === 'unavailable';
   const checkDetail = accountCheckDetail({ refusedText, failedCheck, current });
   useDisplayedDiagnostic(diagnostics, 'auth', settings && active ? checkDetail : '', state);
+  useDisplayedDiagnostic(diagnostics, 'auth', settings && active ? tokenIssue.diagnostic : '', tokenIssue);
   const note = clearNote(current);
   const overridden = loginDone && !loading ? loginOverridden(current) : '';
   const switchNote = accountSwitch?.phase !== 'saved' ? '' : tokenBusy || checking
