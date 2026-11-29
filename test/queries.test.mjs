@@ -542,6 +542,83 @@ test('[home] queries anonymous public sources independently and projects the fie
   assert.ok(requests.some(([path, , , perPage]) => path === '/api/challenges' && perPage === '6'));
 });
 
+function homeService(client) {
+  let service, schema;
+  registerWorkbenchQueries({
+    provide: (_, value) => { service = value; },
+    typert: { register: ({ invocations }) => {
+      schema = invocations.find(({ method }) => method === 'query').parameters[0].codec.create();
+    } },
+  }, {}, undefined, undefined, undefined, client);
+  return (input, signal) => service.query(schema.parse(input), signal);
+}
+
+test('[home-progressive] public Home sections can return while participation never resolves', { timeout: 500 }, async () => {
+  const anonymous = (read) => {
+    assert.equal(read.token, '');
+  };
+  const query = homeService({
+    baseUrl: 'https://example.test/api',
+    getPublicParticipation: (read) => { anonymous(read); return new Promise(() => {}); },
+    getChallengeFacets: async (read) => { anonymous(read); return { total: 11, attempts: 26 }; },
+    getPublicDiscussionCount: async (read) => { anonymous(read); return 0; },
+    noticeHub: async (read) => { anonymous(read); return []; },
+    listCompetitions: async (_, read) => { anonymous(read); return { items: [] }; },
+    getCompetitionSchedules: async () => ({}),
+    listChallenges: async (_, read) => { anonymous(read); return { items: [{ id: 'fixture', title: 'Latest' }] }; },
+    getPublicFeed: async (read) => { anonymous(read); return [{ text: 'New activity' }]; },
+  });
+  void query({ action: 'home_section', section: 'participation' });
+  const sections = ['facets', 'discussions', 'competitions', 'challenges', 'feed'];
+  const results = await Promise.all(sections.map((section) => query({ action: 'home_section', section })));
+  assert.deepEqual(results.map(({ ok, value }) => [ok, value]), [
+    [true, { challenges: 11, attempts: 26, disciplines: 0 }], [true, 0], [true, []],
+    [true, [{ id: 'fixture', title: 'Latest' }]], [true, [{ text: 'New activity' }]],
+  ]);
+});
+
+test('[home-progressive] Home uses the existing schedule cache for both query contracts', async () => {
+  const options = [];
+  const query = homeService({
+    baseUrl: 'https://example.test/api',
+    getPublicParticipation: async () => 0, getChallengeFacets: async () => ({ total: 0, attempts: 0 }),
+    getPublicDiscussionCount: async () => 0, listChallenges: async () => ({ items: [] }),
+    getPublicFeed: async () => [], noticeHub: async () => [], listCompetitions: async () => ({ items: [] }),
+    getCompetitionSchedules: async (read) => { options.push(read); return {}; },
+  });
+  await query({ action: 'home' });
+  await query({ action: 'home_section', section: 'competitions' });
+  assert.deepEqual(options, [{ revalidate: false }, { revalidate: false }]);
+});
+
+test('[home-progressive] the Host keeps public successes across failures and ignores aborted or out-of-order results', async (t) => {
+  const reads = [];
+  const query = homeService({ getPublicDiscussionCount: () => new Promise((resolve, reject) => reads.push({ resolve, reject })) });
+  const request = { action: 'home_section', section: 'discussions' };
+  const cache = () => query({ action: 'home_cache' });
+  assert.deepEqual(await cache(), { ok: true, sections: {} });
+
+  let now = 1000;
+  t.mock.method(Date, 'now', () => now);
+  const older = query(request);
+  const newer = query(request);
+  reads[1].resolve(9);
+  assert.deepEqual(await newer, { ok: true, value: 9, updatedAt: 1000 });
+  now = 2000;
+  reads[0].resolve(3);
+  await older;
+
+  const failed = query(request);
+  reads[2].reject(Error('offline'));
+  assert.deepEqual(await failed, { ok: false });
+  const abort = new AbortController();
+  const abandoned = query(request, abort.signal);
+  abort.abort();
+  reads[3].resolve(77);
+  await assert.rejects(abandoned, { name: 'AbortError' });
+  assert.deepEqual(await cache(), { ok: true, sections: { discussions: { value: 9, updatedAt: 1000 } } });
+});
+
 test('[submit-page] reads account-wide pages and scoring totals without changing the scoped history contract', async () => {
   let service;
   let query;

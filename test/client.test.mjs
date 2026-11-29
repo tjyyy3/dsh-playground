@@ -8567,6 +8567,17 @@ const homeReply = {
   feed: [{ text: '<strong>样例研究员</strong> 提交了比较虚构地图', time: '2035-01-03T12:00:00Z' }],
 };
 
+const homeSections = ['facets', 'participation', 'discussions', 'competitions', 'challenges', 'feed'];
+
+function homeSectionReply(reply, { action, section }) {
+  if (reply instanceof Error) throw reply;
+  if (action === 'home_cache') return { ok: true, sections: {} };
+  const { challenges, attempts, disciplines, discussions, knights } = reply.stats ?? {};
+  const values = { facets: { challenges, attempts, disciplines }, participation: knights, discussions,
+    competitions: reply.competitions ?? [], challenges: reply.challenges ?? [], feed: reply.feed ?? [] };
+  return { ok: true, value: values[section], updatedAt: Date.now() };
+}
+
 async function homeFixture(t, reply = homeReply, extra = {}) {
   const f = await clientFixture(t);
   const { Component, definition } = f.registrations.get('main');
@@ -8574,7 +8585,7 @@ async function homeFixture(t, reply = homeReply, extra = {}) {
   const props = { ...definition.inject(), useControllerTarget: (select) => select(null),
     useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
     useSessions: (select) => select({ ids: [], byId: {} }),
-    query: async () => { if (reply instanceof Error) throw reply; return reply; },
+    query: async (input) => homeSectionReply(reply, input),
     renderSlot: (name, input) => { calls.push([name, input]); return null; }, ...extra };
   const render = () => f.render(Component, props);
   const home = () => f.find(render(), (node) => node.type?.name === 'HomePanel');
@@ -8607,7 +8618,7 @@ async function readHomeAndCatalogProgress(t, { participation = false } = {}) {
     useWorkspaces: (select) => select({ phase: 'ready', items: [], archivedSessionIds: ['archived'] }),
     query: async (input) => {
       queries.push(input);
-      if (input.action === 'home') return homeReply;
+      if (input.action === 'home_cache' || input.action === 'home_section') return homeSectionReply(homeReply, input);
       if (input.action === 'catalog') return { ok: true, webBase, challenges: { items: [challenge] } };
       if (input.action === 'challenge') return { ...challengeDetail(), id: challenge.id };
       if (input.action === 'my_attempts') return { ok: true, items: [{ id: 101, challengeId: challenge.id, authorId: account }] };
@@ -8692,18 +8703,20 @@ test('[home] keeps entry points and all five readiness steps available when all 
   const page = await homeFixture(t, Error('offline'));
   const tree = await page.mount();
   assert.match(text(tree), /浏览赛题.*创建主控.*我的工作.*准备就绪检查/);
-  assert.doesNotMatch(text(tree), /开放挑战|进行中的比赛|最新挑战|实时动态/);
+  assert.match(text(tree), /进行中的比赛.*读取失败.*最新挑战.*读取失败.*实时动态.*读取失败/);
+  assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '重试').length, 6);
   const readiness = page.f.find(tree, (node) => node.props?.className === 'pg-home-readiness');
   assert.equal(findAll(readiness, (node) => node.type === 'li').length, 5);
   buttonLabeled(page.f, tree, '创建主控').props.onClick();
   assert.ok(page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '主控').props['aria-selected']);
 });
 
-test('[home] hides incomplete or zero-valued public statistics and suppresses zero attempt counts', async (t) => {
+test('[home] shows a zero statistic alongside available counts and suppresses zero attempt counts', async (t) => {
   const page = await homeFixture(t, { ok: true, stats: { ...homeReply.stats, discussions: 0 },
     challenges: [{ id: 'fresh', titleZh: '虚构新题', attempts: 0 }] });
   const tree = await page.mount();
-  assert.doesNotMatch(text(tree), /开放挑战|累计尝试|进行中的比赛|实时动态|0 次/);
+  assert.match(text(tree), /开放挑战 41.*累计尝试 321.*讨论 0/);
+  assert.doesNotMatch(text(tree), /进行中的比赛|实时动态|0 次/);
   assert.match(text(tree), /最新挑战.*虚构新题/);
 });
 
@@ -8733,6 +8746,80 @@ test('[home] displays feed activity as text without active feed links or HTML', 
   assert.match(text(list), /样例研究员 提交了比较虚构地图/);
   assert.doesNotMatch(text(list), /<strong>/);
   assert.equal(findAll(list, (node) => node.type === 'a' || node.props?.dangerouslySetInnerHTML).length, 0);
+});
+
+test('[home-progressive] a pending participation count leaves the other stats and sections visible', async (t) => {
+  const page = await homeFixture(t, undefined, { query: async (input) =>
+    input.section === 'participation' ? new Promise(() => {}) : homeSectionReply(homeReply, input) });
+  const tree = await page.mount();
+  const stat = (label) => findAll(tree, (node) => node.type === 'div')
+    .find((node) => node.props.children.some((child) => child?.type === 'dt' && text(child) === label));
+  assert.match(text(stat('开放挑战')), /41/);
+  assert.match(text(stat('骑士')), /加载中/);
+  assert.equal(page.f.find(stat('骑士'), (node) => node.props?.role === 'status')?.type, 'span');
+  for (const content of ['野外测量练习赛', '比较虚构地图', '样例研究员']) assert.ok(text(tree).includes(content));
+});
+
+test('[home-progressive] a failed block can be retried without rereading other blocks', async (t) => {
+  const calls = [];
+  const page = await homeFixture(t, undefined, { query: async (input) => {
+    calls.push(input.section ?? input.action);
+    if (input.section === 'feed' && calls.filter((section) => section === 'feed').length === 1) {
+      return { ok: false };
+    }
+    return homeSectionReply(homeReply, input);
+  } });
+  const tree = await page.mount();
+  assert.match(text(tree), /读取失败/);
+  assert.match(text(tree), /比较虚构地图/);
+  const before = calls.length;
+  buttonLabeled(page.f, tree, '重试').props.onClick();
+  await settle();
+  assert.deepEqual(calls.slice(before), ['feed']);
+  const element = page.home();
+  assert.match(text(page.f.render(element.type, element.props)), /样例研究员/);
+});
+
+test('[home-progressive] reopening shows the Host timestamp and cached rows while a new read runs', async (t) => {
+  let cached;
+  let reads = 0;
+  let finish;
+  const page = await homeFixture(t, undefined, { query: async (input) => {
+    if (input.action === 'home_cache') return { ok: true, sections: cached ? { challenges: cached } : {} };
+    if (input.section !== 'challenges') return homeSectionReply(homeReply, input);
+    if (++reads === 1) {
+      cached = { value: homeReply.challenges, updatedAt: Date.parse('2026-11-29T02:34:00Z') };
+      return { ok: true, ...cached };
+    }
+    return new Promise((resolve) => { finish = resolve; });
+  } });
+  const first = page.home();
+  assert.match(text(await page.mount()), /比较虚构地图/);
+  page.f.unmount(first.type);
+  const reopened = await page.mount();
+  assert.equal(reads, 2);
+  assert.match(text(reopened), /更新于 \d\d:\d\d/);
+  assert.match(text(reopened), /比较虚构地图/);
+  finish({ ok: true, value: [{ id: 'new', titleZh: '刷新后新题' }], updatedAt: Date.now() });
+  await settle();
+  assert.match(text(page.f.render(first.type, first.props)), /刷新后新题/);
+});
+
+test('[home-progressive] unmount aborts a pending section even if the transport returns a late result', async (t) => {
+  let finish, signal;
+  const page = await homeFixture(t, undefined, { query: async (input, requestSignal) => {
+    if (input.section !== 'feed') return homeSectionReply(homeReply, input);
+    signal = requestSignal;
+    return new Promise((resolve) => { finish = resolve; });
+  } });
+  const element = page.home();
+  assert.match(text(await page.mount()), /加载中/);
+  page.f.unmount(element.type);
+  assert.equal(signal?.aborted, true);
+  const before = page.f.stateWrites.length;
+  finish(homeSectionReply(homeReply, { section: 'feed' }));
+  await settle();
+  assert.equal(page.f.stateWrites.length, before);
 });
 
 test('[tasks-rail] names the rail and keeps the explanatory subtitle visible', async (t) => {
@@ -8801,31 +8888,56 @@ test('[tasks-rail] summarizes each challenge and names the unassociated group', 
   assert.match(text(sidebar()), /没有对上赛题的任务.*主控派活时没登记是哪道题/);
 });
 
-test('[home] refreshes at five minutes and stops and aborts when home is left', async (t) => {
+test('[home] refreshes all public sections at five minutes and stops when home is left', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
-  const signals = [];
-  const page = await homeFixture(t, undefined, { query: async ({ action }, signal) => {
-    assert.equal(action, 'home');
-    signals.push(signal);
-    return homeReply;
+  const reads = [];
+  const page = await homeFixture(t, undefined, { query: async (input) => {
+    reads.push(input.section ?? input.action);
+    return homeSectionReply(homeReply, input);
   } });
   const home = page.home();
-  assert.ok(home);
   page.f.effects.length = 0;
   page.f.render(home.type, home.props);
   const cleanups = page.f.effects.splice(0).map((effect) => effect());
+  t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
   await settle();
   t.mock.timers.tick(299999);
-  assert.equal(signals.length, 1);
+  assert.deepEqual(reads, ['home_cache', ...homeSections]);
   t.mock.timers.tick(1);
   await settle();
-  assert.equal(signals.length, 2);
+  assert.deepEqual(reads, ['home_cache', ...homeSections, ...homeSections]);
   home.props.actions.browse();
   assert.equal(page.home(), undefined);
+  page.f.unmount(home.type);
   cleanups.forEach((cleanup) => cleanup?.());
   t.mock.timers.tick(300000);
-  assert.equal(signals.length, 2);
-  assert.ok(signals.every((signal) => signal.aborted));
+  assert.deepEqual(reads, ['home_cache', ...homeSections, ...homeSections]);
+});
+
+test('[home-progressive] a refresh supersedes a pending section without letting its old result replace the newer one', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let finish, originalSignal;
+  const page = await homeFixture(t, undefined, { query: async (input, signal) => {
+    if (input.section === 'feed' && !originalSignal) {
+      originalSignal = signal;
+      return new Promise((resolve) => { finish = resolve; });
+    }
+    return homeSectionReply(homeReply, input);
+  } });
+  const tree = await page.mount();
+  const feed = page.f.find(tree, (node) => node.type === 'section' && node.props['aria-label'] === '实时动态');
+  assert.equal(text(page.f.find(feed, (node) => node.props?.role === 'status')), '加载中');
+  t.mock.timers.tick(300000);
+  await settle();
+  assert.equal(originalSignal.aborted, true);
+  const before = page.f.stateWrites.length;
+  finish({ ok: true, value: [{ text: '过期的结果' }], updatedAt: Date.now() });
+  await settle();
+  const element = page.home();
+  const content = text(page.f.render(element.type, element.props));
+  assert.equal(page.f.stateWrites.length, before);
+  assert.match(content, /样例研究员/);
+  assert.doesNotMatch(content, /过期的结果/);
 });
 
 function submitSession(state) {
