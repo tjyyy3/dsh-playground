@@ -539,8 +539,7 @@ function ControllerPanel(props) {
     const { childId } = item;
     const projection = sessions.projectionsBySession?.[childId];
     const state = projection?.state;
-    const cached = sessions.byId[childId]?.projectionValues?.playgroundTask?.task;
-    if (state !== 'idle' && state !== 'error' && (projection || cached)) return null;
+    if (projection && state !== 'idle' && state !== 'error') return null;
     return h(RailProjectionReader, { key: childId, sessionId: childId,
       useSessionAccess: taskActions.useSessionAccess, refreshProjections: taskActions.refreshProjections, taskRetry,
       pollRevision: taskSnapshot?.updatedAt, projectionState: state });

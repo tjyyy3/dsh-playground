@@ -10422,7 +10422,8 @@ test('[right-rail-r2] automatically retries a projection on the next controller 
 });
 
 function review146ControllerState(panel, projection, extra = {}) {
-  const session = { id: railSession, workspaceId: 'ws', cwd: '/workspace' };
+  const session = { id: railSession, workspaceId: 'ws', cwd: '/workspace',
+    projectionValues: review146Ready(undefined).values };
   Object.assign(panel.props, {
     useSessionAccess: () => true,
     useSessions: (select) => select({ ids: [railSession], byId: { [railSession]: session },

@@ -7007,7 +7007,7 @@ function TaskWorkflow({
       ),
       request?.message ? h("p", { className: "pg-note" }, request.message) : null
     ));
-    return renderInline({ state, request, controls, error, allowed, permissions: task && materials ? permissions(true) : null });
+    return renderInline({ state, request, controls, error, allowed, permissions: task && materials && taskInScope ? permissions(true) : null });
   }
   return h(
     "section",
@@ -7015,7 +7015,7 @@ function TaskWorkflow({
     h("style", null, css + ".pg-form{display:grid;gap:8px;margin-top:10px}.pg-field{display:grid;gap:4px;font-size:12px}.pg-input{width:100%}.pg-confirm{margin-top:10px;padding-top:10px;border-top:1px solid var(--pg-line)}.pg-path{overflow-wrap:anywhere;white-space:pre-line}.pg-advanced{margin-top:10px}"),
     h("h3", { className: "pg-brand" }, task ? `Playground · ${task.title}` : msg("Playground · 开始任务", "Playground · Start task")),
     task ? h("p", { className: "pg-note pg-path" }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
-    task && materials ? h(
+    task && materials && taskInScope ? h(
       React17.Fragment,
       null,
       h("button", { className: "pg-button", "aria-expanded": showAccess, onClick: /* @__PURE__ */ __name(() => {
@@ -8115,8 +8115,7 @@ function ControllerPanel(props) {
     const { childId } = item;
     const projection = sessions.projectionsBySession?.[childId];
     const state = projection?.state;
-    const cached = sessions.byId[childId]?.projectionValues?.playgroundTask?.task;
-    if (state !== "idle" && state !== "error" && (projection || cached)) return null;
+    if (projection && state !== "idle" && state !== "error") return null;
     return h(RailProjectionReader, {
       key: childId,
       sessionId: childId,
