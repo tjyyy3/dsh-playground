@@ -10329,3 +10329,22 @@ test('[review-147] replaces a cached legacy receipt and explains when the origin
   await refresh();
   assert.match(receipt(), /结果待核对/);
 });
+
+test('[review-147d] explains a storage check failure separately from a lost ZIP', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const operation = { id: 'unresolved-operation', attempt: 1, status: 'unknown', accountName: 'Fixture author',
+    endpoint: 'https://worker.invalid/api/task-packages', visibility: 'private', sha256: 'a'.repeat(64), sizeBytes: 500,
+    idempotencyKey: 'task-package:fixture-key', timeout: 20 * 60 * 1000, startedAt: '2026-11-29T01:00:00Z',
+    retentionCheckFailed: true };
+  const { f, render, setAuthUser } = await authoringReviewFixture(t, {
+    authoring: async () => ({ operations: [operation] }),
+  });
+  setAuthUser({ id: 17 });
+  const panel = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  t.after(() => f.unmount(panel.type));
+  await f.mount(panel);
+  const receipt = f.find(f.render(panel.type, panel.props), (node) => node.type?.name === 'Receipt');
+  const message = text(f.render(receipt.type, receipt.props));
+  assert.match(message, /结果待核对.*暂时无法检查 Host 上的原题包/);
+  assert.doesNotMatch(message, /原题包已不可用|原题包与幂等键已保留/);
+});

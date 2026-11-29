@@ -78,11 +78,20 @@ function Receipt({ operation }) {
     status === 'received' ? h('p', null, msg('赛题详情和发布状态请以平台为准。', 'Check Playground for challenge details and publication status.')) : null,
     status === 'rejected' ? h('p', null, refusal(operation.httpStatus), ' ',
       msg('修正后请重新核对同一份题包并确认上传。', 'After resolving the issue, review the same package and confirm again.')) : null,
-    status === 'unknown' ? h('p', null, operation.packageRetained === false
-      ? msg('原题包已不可用。请在 Playground 核对这笔上传，再重新准备并核对题包。',
-        'The original ZIP is unavailable. Check this upload in Playground, then prepare and review the package again.')
-      : msg('当前接口无法核对该笔上传。原题包与幂等键已保留，请在 Playground 核对。',
-        'This upload cannot be verified through the current interface. The original ZIP and key are retained. Check its status in Playground.')) : null);
+    status === 'unknown' ? h('p', null, retentionText(operation)) : null);
+}
+
+function retentionText({ packageRetained }) {
+  if (packageRetained === false) {
+    return msg('原题包已不可用。请在 Playground 核对这笔上传，再重新准备并核对题包。',
+      'The original ZIP is unavailable. Check this upload in Playground, then prepare and review the package again.');
+  }
+  if (packageRetained !== true) {
+    return msg('暂时无法检查 Host 上的原题包。请检查私有目录或刷新状态，并在 Playground 核对这笔上传。',
+      'Could not check the original ZIP on the Host. Check private storage or refresh, and review this upload in Playground.');
+  }
+  return msg('当前接口无法核对该笔上传。原题包与幂等键已保留，请在 Playground 核对。',
+    'This upload cannot be verified through the current interface. The original ZIP and key are retained. Check its status in Playground.');
 }
 
 const progress = { uploading: 0, unknown: 1, received: 2, rejected: 2 };

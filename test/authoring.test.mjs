@@ -1394,6 +1394,7 @@ test('[review-147c] rejects a legacy ZIP replaced during the digest read', async
   const replacement = zip + '.replacement';
   const bytes = await readFile(zip);
   await writeFile(replacement, bytes, { mode: 0o600 });
+  await utimes(zip, 1, 1);
   const originalOpen = fs.open;
   let replaced = false;
   t.mock.method(fs, 'open', async (path, ...args) => {
@@ -1426,6 +1427,204 @@ test('[review-147c] rejects a legacy ZIP replaced during the digest read', async
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();
+  }
+});
+
+test('[review-147d] distinguishes ZIP open and read failures from confirmed loss', async (t) => {
+  const fs = (await import('node:fs/promises')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  const f = await uploadExample(t, { upload: () => null });
+  await f.invoke('prepare');
+  const { id } = await f.confirm(await f.plan());
+  const zip = f.zip;
+  // Force a fresh integrity check without changing the archive contents.
+  await utimes(zip, 1, 1);
+  const originalOpen = fs.open;
+  let faultAt, code, failures;
+  t.mock.method(fs, 'open', async (path, ...args) => {
+    if (path !== zip) return originalOpen(path, ...args);
+    const failure = () => {
+      failures++;
+      return Object.assign(new Error('synthetic storage failure'), { code });
+    };
+    if (faultAt === 'open') throw failure();
+    const file = await originalOpen(path, ...args);
+    if (faultAt === 'read') file.createReadStream = async function* () { throw failure(); };
+    return file;
+  });
+  syncBuiltinESMExports();
+  try {
+    for (faultAt of ['open', 'read']) {
+      for (code of ['EIO', 'EACCES']) {
+        failures = 0;
+        const { operations: [polled] } = await f.invoke('uploadStatus');
+        const planned = await f.plan('private', { operationId: id });
+        for (const operation of [polled, planned]) {
+          assert.equal(operation.status, 'unknown');
+          assert.equal(operation.packageRetained, undefined, faultAt + ' ' + code);
+          assert.equal(operation.retentionCheckFailed, true);
+        }
+        assert.equal(failures, 2, 'a transient failure is retried');
+      }
+    }
+    faultAt = undefined;
+    assert.equal((await f.invoke('uploadStatus')).operations[0].packageRetained, true);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+test('[review-147d] shares unchanged checks and revalidates a same-size ZIP change', async (t) => {
+  const fs = (await import('node:fs/promises')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  const f = await uploadExample(t, { upload: () => null });
+  await f.invoke('prepare');
+  const { id } = await f.confirm(await f.plan());
+  const zip = f.zip;
+  const original = await readFile(zip);
+  const originalOpen = fs.open;
+  let reads = 0;
+  t.mock.method(fs, 'open', async (path, ...args) => {
+    const file = await originalOpen(path, ...args);
+    if (path === zip) {
+      const stream = file.createReadStream.bind(file);
+      file.createReadStream = (options) => { reads++; return stream(options); };
+    }
+    return file;
+  });
+  syncBuiltinESMExports();
+  try {
+    const check = async () => (await f.invoke('uploadStatus')).operations[0].packageRetained;
+    await utimes(zip, 1, 1);
+    assert.deepEqual(await Promise.all([check(), check()]), [true, true]);
+    assert.equal(await check(), true);
+    assert.equal(reads, 1);
+    const damaged = Buffer.from(original);
+    damaged[0] ^= 0xff;
+    await writeFile(zip, damaged);
+    await utimes(zip, 1, 1);
+    assert.equal(await check(), false);
+    assert.equal((await f.plan('private', { operationId: id })).packageRetained, false);
+    assert.equal(reads, 2);
+    await writeFile(zip, original);
+    assert.equal(await check(), true);
+    assert.equal(reads, 3);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+test('[review-147d] cancels retained ZIP reads with the request or the Host', async (t) => {
+  const fs = (await import('node:fs/promises')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { addAbortSignal, Readable } = await import('node:stream');
+  const f = await uploadExample(t, { upload: () => null });
+  await f.invoke('prepare');
+  await f.confirm(await f.plan());
+  const zip = f.zip;
+  const originalOpen = fs.open;
+  let opened;
+  t.mock.method(fs, 'open', async (path, ...args) => {
+    const file = await originalOpen(path, ...args);
+    if (path === zip && opened) {
+      const read = file.createReadStream.bind(file);
+      file.createReadStream = (options) => {
+        const stream = options.signal ? addAbortSignal(options.signal, new Readable({ read() {} })) : read(options);
+        opened.resolve({ signal: options.signal, stream });
+        return stream;
+      };
+    }
+    return file;
+  });
+  syncBuiltinESMExports();
+  try {
+    const request = new AbortController();
+    for (const cancel of [() => request.abort(), () => f.service.dispose()]) {
+      await utimes(zip, 1, 1);
+      opened = Promise.withResolvers();
+      const status = f.service.uploadStatus(f.input, request.signal.aborted ? undefined : request.signal);
+      const { signal, stream } = await opened.promise;
+      assert.ok(signal, 'the stream receives a cancellation signal');
+      const closed = new Promise((resolve) => stream.once('close', resolve));
+      await cancel();
+      await status;
+      await closed;
+      assert.equal(signal.aborted, true);
+    }
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+for (const damage of ['missing', 'same-size corrupted']) {
+  test(`[review-147d] reclaims a ${damage} retired ZIP while keeping the upload journal`, async (t) => {
+    const f = await uploadExample(t, { upload: () => null });
+    await f.invoke('prepare');
+    const zip = f.zip;
+    const folder = join(zip, '..');
+    const original = await f.confirm(await f.plan());
+    if (damage === 'missing') await rm(zip);
+    else {
+      const bytes = await readFile(zip);
+      bytes[0] ^= 0xff;
+      await writeFile(zip, bytes);
+    }
+    assert.equal((await f.invoke('uploadStatus')).operations[0].packageRetained, false);
+    assert.equal((await f.invoke('prepare')).status, 'ready');
+    await assert.rejects(lstat(folder), { code: 'ENOENT' });
+    const operation = await f.plan('private', { operationId: original.id });
+    assert.equal(operation.status, 'unknown');
+    assert.equal(operation.idempotencyKey, original.idempotencyKey);
+    assert.equal(operation.packageRetained, false);
+    assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry', 'upload']);
+  });
+}
+
+test('[review-147d] reclaims a package damaged after the previous Host retired it', async (t) => {
+  const f = await uploadExample(t, { upload: () => null });
+  await f.invoke('prepare');
+  const zip = f.zip;
+  const folder = join(zip, '..');
+  const original = await f.confirm(await f.plan());
+  await f.service.dispose();
+  const reopened = f.open();
+  assert.equal((await reopened.invoke('prepare')).status, 'ready');
+  assert.ok((await lstat(folder)).isDirectory(), 'the intact retired package is still protected');
+  await rm(zip);
+  assert.equal((await reopened.invoke('prepare')).status, 'ready');
+  await assert.rejects(lstat(folder), { code: 'ENOENT' });
+  const { operations: [operation] } = await reopened.invoke('uploadStatus');
+  assert.equal(operation.status, 'unknown');
+  assert.equal(operation.id, original.id);
+  assert.equal(operation.idempotencyKey, original.idempotencyKey);
+  assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry', 'upload']);
+});
+
+test('[review-147d] keeps the old run pinned during an active upload even if its ZIP disappears', async (t) => {
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const f = await uploadExample(t, { upload: async () => {
+    started.resolve();
+    await finish.promise;
+    return null;
+  } });
+  await f.invoke('prepare');
+  const zip = f.zip;
+  const folder = join(zip, '..');
+  const pending = f.confirm(await f.plan());
+  try {
+    await started.promise;
+    await rm(zip);
+    assert.equal((await f.invoke('prepare')).status, 'ready');
+    assert.ok((await lstat(folder)).isDirectory());
+    assert.equal((await f.invoke('uploadStatus')).operations[0].status, 'uploading');
+    assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry', 'upload']);
+  } finally {
+    finish.resolve();
+    await pending;
   }
 });
 
