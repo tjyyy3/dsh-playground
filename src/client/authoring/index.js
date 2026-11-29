@@ -16,6 +16,8 @@ function message(error) {
     unsafe_source: msg('题目目录包含符号链接、特殊文件或非法路径。', 'The task directory contains a symlink, special file or invalid path.'),
     unsafe_storage: msg('Host 私有准备目录不可用。', 'The Host’s private preparation directory is unavailable.'),
     source_changed: msg('复制期间源目录有变化，请重试。', 'The source directory changed during copying. Try again.'),
+    cli_not_found: msg('找不到 Playground CLI，请安装或检查工作台中的 CLI 路径。', 'Playground CLI was not found. Install it or check the workbench CLI path.'),
+    cli_launch_failed: msg('无法启动 Playground CLI，请检查工作台中的 CLI 路径和权限。', 'Could not start Playground CLI. Check the workbench CLI path and permissions.'),
     package_mismatch: msg('打包产物与封存快照不一致，请重新准备。', 'The package differs from the sealed snapshot. Prepare it again.'),
     prepare_again: msg('打包预览已失效，请重新准备。', 'The package preview expired. Prepare it again.'),
     user_action_required: msg('请在 DSH 工作台内重新准备。', 'Prepare the task again in the DSH workbench.'),

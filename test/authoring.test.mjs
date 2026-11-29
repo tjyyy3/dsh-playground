@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32 } from 'node:zlib';
 import test from 'node:test';
+import { promisify } from 'node:util';
 
 const tag = '[authoring-local]';
 const fixture = fileURLToPath(new URL('./fixtures/authoring/', import.meta.url));
@@ -70,14 +72,14 @@ async function inspect(taskDir, errors) {
     findings: [...(errors ? [finding('error')] : []), finding('warning')], public_metadata: { title: 'Fixture task' } } };
 }
 
-async function example(t, { errors = 0, duringCopy, beforePackage, alterFiles, realCli } = {}) {
+async function example(t, { errors = 0, duringCopy, beforePackage, alterFiles, realCli, homeWorkspace = false } = {}) {
   const { createAuthoring, createPlaygroundCli } = await modules();
   const root = await mkdtemp(join(tmpdir(), 'dsh-authoring-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const workspace = join(root, 'workspace');
-  const dataDir = join(root, 'data');
+  const workspace = homeWorkspace ? root : join(root, 'workspace');
+  const dataDir = homeWorkspace ? join(root, '.local', 'share', 'authoring') : join(root, 'data');
   const taskDir = join(workspace, 'task');
-  await mkdir(workspace);
+  await mkdir(workspace, { recursive: true });
   await cp(fixture, taskDir, { recursive: true });
   const calls = [];
   let zipPath;
@@ -99,11 +101,14 @@ async function example(t, { errors = 0, duringCopy, beforePackage, alterFiles, r
     },
   };
   const workspaces = [{ id: 'workspace', path: workspace }];
-  const service = createAuthoring({ dataDir, workspaceRegistry: { list: () => workspaces }, cli,
-    afterCopyFile: duringCopy && ((path) => duringCopy(taskDir, path)) });
+  const makeService = (options = {}) => createAuthoring({ dataDir, workspaceRegistry: { list: () => workspaces }, cli,
+    afterCopyFile: duringCopy && ((path) => duringCopy(taskDir, path)), ...options });
+  const service = makeService();
+  t.after(() => service.dispose?.());
   const input = { workspaceId: 'workspace', draftId: 'draft', taskDir };
-  return { root, workspace, taskDir, dataDir, input, workspaces, calls,
-    prepare: (options) => service.prepare({ ...input, ...options }), preview: () => service.preview(input),
+  return { root, workspace, taskDir, dataDir, input, workspaces, calls, makeService, service,
+    prepare: (options, peerSignal) => service.prepare({ ...input, ...options }, undefined, peerSignal),
+    preview: (peerSignal) => service.preview(input, undefined, peerSignal),
     get zip() { return zipPath; } };
 }
 
@@ -276,6 +281,152 @@ for (const finishFirst of [false, true]) {
     assert.deepEqual(f.calls, ['task preflight', 'task package', 'task preflight', 'task package']);
   });
 }
+
+test(`${tag} prepares a task in a home workspace and refuses storage collisions`, async (t) => {
+  const f = await example(t, { homeWorkspace: true });
+  assert.equal((await f.prepare()).status, 'ready');
+  assert.equal((await f.prepare({ taskDir: f.workspace })).error, 'unsafe_storage');
+
+  const service = f.makeService({ dataDir: f.workspace });
+  t.after(() => service.dispose?.());
+  assert.equal((await service.prepare(f.input)).error, 'unsafe_storage');
+});
+
+test(`${tag} reports the missing CLI when it vanishes between preflight and packaging`, async (t) => {
+  const f = await example(t);
+  const { createPlaygroundCli } = await modules();
+  const script = join(f.root, 'ephemeral-cli.js');
+  const { report } = await inspect(f.taskDir, 0);
+  await writeFile(script, `#!/usr/bin/env node
+require('node:fs').unlinkSync(__filename);
+console.log(${JSON.stringify(JSON.stringify(report))});
+`, { mode: 0o700 });
+  const service = f.makeService({ cli: createPlaygroundCli({ command: script }) });
+  t.after(() => service.dispose?.());
+  const result = await service.prepare(f.input);
+  assert.equal(result.error, 'cli_not_found');
+  assert.equal(result.preflight.summary.warnings, 1);
+  assert.deepEqual(await readdir(f.dataDir), []);
+});
+
+test(`${tag} treats a source removed before the initial scan as a copy conflict`, async (t) => {
+  const f = await example(t);
+  const { canonicalSource, sealTask } = await import('../lib/authoring-snapshot.js');
+  const source = await canonicalSource(f.workspace, f.taskDir);
+  await rename(f.taskDir, f.taskDir + '-moved');
+  await assert.rejects(sealTask(source, join(f.root, 'copy'), {}), { code: 'source_changed' });
+});
+
+test(`${tag} treats loss of the source root during sealing as a copy conflict`, async (t) => {
+  let moved = false;
+  const f = await example(t, { async duringCopy(source) {
+    if (moved) return;
+    moved = true;
+    await rename(source, source + '-moved');
+  } });
+  assert.equal((await f.prepare()).error, 'source_changed');
+  assert.deepEqual(f.calls, []);
+});
+
+test(`${tag} drops all previews when their browser peer disconnects`, async (t) => {
+  const f = await example(t);
+  const browser = new AbortController();
+  assert.equal((await f.prepare({}, browser.signal)).status, 'ready');
+  assert.equal((await f.prepare({ draftId: 'other-draft' }, browser.signal)).status, 'ready');
+  const folders = await readdir(f.dataDir);
+  assert.equal(folders.length, 2);
+  const nextBrowser = new AbortController();
+  assert.equal((await f.preview(nextBrowser.signal)).error, 'prepare_again');
+  browser.abort();
+  assert.equal((await f.preview(browser.signal)).error, 'prepare_again');
+  for (const folder of folders) await assert.rejects(lstat(join(f.dataDir, folder)), { code: 'ENOENT' });
+  await f.service.dispose();
+  assert.deepEqual(await readdir(f.dataDir), []);
+});
+
+test(`${tag} expires a retained preview even if the browser stays connected`, async (t) => {
+  const f = await example(t);
+  const browser = new AbortController();
+  const now = Date.now();
+  const clock = t.mock.method(Date, 'now', () => now);
+  assert.equal((await f.prepare({}, browser.signal)).status, 'ready');
+  clock.mock.mockImplementation(() => now + 60 * 60 * 1000);
+  assert.equal((await f.preview(browser.signal)).error, 'prepare_again');
+  assert.deepEqual(await readdir(f.dataDir), []);
+});
+
+test(`${tag} disposes Host runs without removing a replacement Host's new preparation`, async (t) => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const f = await example(t, { beforePackage: async (zip) => {
+    entered.resolve(zip);
+    await release.promise;
+  } });
+  const old = f.prepare();
+  const oldZip = await entered.promise;
+  const disposing = f.service.dispose();
+
+  const { files, report } = await inspect(f.taskDir, 0);
+  const bytes = archive(files);
+  const next = f.makeService({ cli: {
+    taskPreflight: () => report,
+    async taskPackage({ out }) {
+      await writeFile(out, bytes);
+      await writeFile(out + '.manifest.json', JSON.stringify({ schema_version: 'playground-task-package/v1',
+        archive: { path: 'task.zip', size_bytes: bytes.length, sha256: digest(bytes) }, preflight: report }));
+    },
+  } });
+  t.after(() => next.dispose?.());
+  const prepared = await next.prepare(f.input).finally(release.resolve);
+  assert.equal(prepared.status, 'ready');
+  assert.equal((await old).error, 'superseded');
+  await disposing;
+  assert.equal((await next.preview(f.input)).status, 'ready');
+  await assert.rejects(lstat(oldZip), { code: 'ENOENT' });
+});
+
+test(`${tag} reaps expired preparations after Host restart and preserves copied or unmarked directories`, async (t) => {
+  const f = await example(t);
+  const { files, report } = await inspect(f.taskDir, 0);
+  const bytes = archive(files);
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
+    import { readdir, writeFile } from 'node:fs/promises';
+    import { createAuthoring } from ${JSON.stringify(new URL('../lib/authoring.js', import.meta.url).href)};
+    const [dataDir, input, workspace, report, zip, sha] = process.argv.slice(1);
+    const service = createAuthoring({ dataDir, workspaceRegistry: { list: () => [{ path: workspace, id: 'workspace' }] },
+      cli: { taskPreflight: () => JSON.parse(report), async taskPackage({ out }) {
+        const bytes = Buffer.from(zip, 'base64');
+        await writeFile(out, bytes);
+        await writeFile(out + '.manifest.json', JSON.stringify({ schema_version: 'playground-task-package/v1',
+          archive: { path: 'task.zip', size_bytes: bytes.length, sha256: sha }, preflight: JSON.parse(report) }));
+      } },
+    });
+    const result = await service.prepare(JSON.parse(input));
+    if (result.status !== 'ready') throw new Error(JSON.stringify(result));
+    console.log((await readdir(dataDir))[0]);
+  `, f.dataDir, JSON.stringify(f.input), f.workspace, JSON.stringify(report), bytes.toString('base64'), digest(bytes)]);
+  const abandoned = join(f.dataDir, stdout.trim());
+  const lease = join(abandoned, 'owner.json');
+  await utimes(lease, new Date(0), new Date(0));
+  const unmarked = join(f.dataDir, 'prepare-Aaaaa1');
+  const replaced = join(f.dataDir, 'prepare-Bbbbb2');
+  await mkdir(unmarked, { mode: 0o700 });
+  await cp(abandoned, replaced, { recursive: true, preserveTimestamps: true });
+
+  assert.equal((await f.prepare()).status, 'ready');
+  const live = join(f.zip, '..');
+  await utimes(join(live, 'owner.json'), new Date(0), new Date(0));
+
+  const restarted = f.makeService();
+  t.after(() => restarted.dispose?.());
+  assert.equal((await restarted.prepare(f.input)).status, 'ready');
+  assert.equal((await restarted.preview(f.input)).status, 'ready');
+  await assert.rejects(lstat(abandoned), { code: 'ENOENT' });
+  assert.ok((await lstat(unmarked)).isDirectory());
+  assert.ok((await lstat(replaced)).isDirectory());
+  assert.ok((await lstat(live)).isDirectory());
+  assert.equal((await f.preview()).status, 'ready');
+});
 
 test('[authoring-real-cli] prepares the Harbor fixture and verifies the archive and categories', { skip: !process.env.DSH_AUTHORING_REAL_CLI }, async (t) => {
   const f = await example(t, { realCli: process.env.DSH_AUTHORING_REAL_CLI });
