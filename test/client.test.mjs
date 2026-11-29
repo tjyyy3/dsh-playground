@@ -8881,14 +8881,14 @@ const submitOlder = { ...submitFinal, id: 20, createdAt: '2026-11-26T15:59:59Z',
 const submitTaskState = { task: { challengeId: 'fixture', title: 'Test challenge', cwd: '/workspace' } };
 const submitRisk = { requestId: 'quota-test', status: 'awaiting_user', latestAttemptId: 21, policy: { askFirst: true, reasons: ['quota_used_today'] } };
 
-async function submitFixture(t, { state = submitTaskState, query, submission, materials, account, platformBase, materialChanges } = {}) {
+async function submitFixture(t, { state = submitTaskState, query, submission, materials, account, platformBase, materialChanges, workspaceId, refreshProjections = async () => {} } = {}) {
   const f = await clientFixture(t);
   const main = f.registrations.get('playground.library');
-  const session = submitSession(state);
+  const session = { ...submitSession(state), workspaceId };
   const projection = { state: 'ready', values: session.projectionValues };
   const tree = f.render(main.Component, { ...main.definition.inject(), section: 'submissions', active: true, libraryOnly: true,
     useSessions: (select) => select({ ids: [session.id], byId: { [session.id]: session }, projectionsBySession: { [session.id]: projection } }),
-    useSessionAccess: () => true, refreshProjections: async () => {}, query, submission, materials, account, platformBase,
+    useSessionAccess: () => true, refreshProjections, query, submission, materials, account, platformBase,
     ...(materialChanges && { materialChanges }) });
   const page = f.find(tree, (node) => node.type?.name === 'SubmitPage');
   assert.ok(page, 'the Submit tab renders the Instrument submission page');
@@ -9805,10 +9805,12 @@ test('[settings-diagnostics] masks arbitrary credentials, account details, endpo
 test('[settings-diagnostics] records the latest five errors in order after cleaning and bounding the text', async (t) => {
   let copied;
   const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
-  for (let i = 0; i < 6; i++) {
-    t.mock.method(Date.prototype, 'toISOString', () => `2026-11-29T00:00:0${i}.000Z`);
+  let second = 0;
+  const clock = t.mock.method(Date.prototype, 'toISOString', () => `2026-11-29T00:00:0${second}.000Z`);
+  for (; second < 6; second++) {
     h.store.recordDetail('submission', 'upload failed /home/fixture/bundle.zip ghp_Fixture0Diagnostics0Token0000000000 ' + 'x'.repeat(500));
   }
+  clock.mock.restore();
   await h.copy();
   const lines = copied.split('\n').filter((line) => line.startsWith('- '));
   assert.equal(lines.length, 5);
@@ -9907,7 +9909,7 @@ const railQuota = { requestId: 'rail-quota', status: 'awaiting_user', policy: { 
   expectedAccount: { id: railAccount }, baseUrl: railBase, workspaceId: 'ws',
   counts: { scope: 'current_account', counted: 2, lifetime: 5 }, limits: [{ period: 'day', limit: 3 }] };
 
-async function rightRailFixture(t, { rows, state, materials, submission, query, materialChanges, account = railAccount } = {}) {
+async function rightRailFixture(t, { rows, state, materials, submission, query, materialChanges, submissionChanges, refreshProjections, account = railAccount } = {}) {
   const child = { childId: railSession, label: 'Rail child', mode: 'continuable', challenge: railChallenge,
     state: 'ended', liveEnd: { stopReason: 'error' }, createdAt: '2026-11-26T10:00:00Z' };
   const panel = await codexSidebarFixture(t, undefined, { taskRows: rows ?? [child] });
@@ -9921,7 +9923,7 @@ async function rightRailFixture(t, { rows, state, materials, submission, query, 
   const session = { id: railSession, workspaceId: 'ws' };
   const access = () => true;
   const workflowProps = { session, state: workflowState(), useSessionAccess: access, workspaceId: 'ws', controllerId: 'controller',
-    account, platformBase: railBase, materials, submission, materialChanges };
+    account, platformBase: railBase, materials, submission, materialChanges, submissionChanges, refreshProjections };
   const attentionTree = () => render(attention, { ...workflowProps, tasks: [{ session, state: workflowState() }] });
   const workflow = (section) => {
     const node = f.find(attentionTree(), (item) => item.type?.name === 'RailTaskAction' && item.props.section === section);
@@ -9929,8 +9931,9 @@ async function rightRailFixture(t, { rows, state, materials, submission, query, 
   };
   const permissions = (overrides) => component(render(workflow('material'), overrides), 'MaterialPermissions');
   const results = component(rail, 'ControllerRailResults');
+  const schedule = component(rail, 'ControllerRailSchedule');
   return { ...panel, attentionTree, renderElement: render, button, rail, workflow, permissions,
-    results: () => render(results, { query, account, platformBase: railBase }) };
+    results: () => render(results, { query, account, platformBase: railBase }), schedule };
 }
 
 test('[right-rail] puts attention ahead of running work, results and the schedule', async (t) => {
@@ -9988,15 +9991,142 @@ test('[right-rail] confirms the existing quota request and displays the recorded
   assert.equal(rail.button(rail.renderElement(workflow), '确认提交'), undefined);
 });
 
-test('[right-rail] observes the same persisted quota transition as the task pane', async (t) => {
-  let state = { submission: railQuota };
-  const submission = async () => { state = { submission: { ...railQuota, status: 'dispatched' } }; return { ok: true, ...state }; };
-  const rail = await rightRailFixture(t, { state: () => state, submission });
-  assert.ok(rail.button(rail.renderElement(rail.workflow('quota')), '确认提交'));
-  const detail = await submitFixture(t, { state: { ...submitTaskState, ...state }, submission });
-  const workflow = detail.workflow();
-  await detail.btn(detail.renderElement(workflow).props.controls, '知悉配额风险，继续本次提交').props.onClick();
-  assert.equal(rail.workflow('quota'), undefined);
+const submitQuotaLabel = '知悉配额风险，继续本次提交';
+const railQuotaLabel = '确认提交';
+
+async function pairedSubmissionViews(t, { initial, reply, materials }) {
+  const snapshot = () => Object.freeze({
+    task: Object.freeze({ challengeId: railChallenge.id, title: railChallenge.title, cwd: '/workspace', baseUrl: railBase }),
+    ...Object.fromEntries(Object.entries(structuredClone(initial)).map(([key, value]) => [key, Object.freeze(value)])),
+  });
+  const detailState = snapshot();
+  const railState = snapshot();
+  const calls = [];
+  const submission = async (input) => {
+    calls.push(input);
+    return typeof reply === 'function' ? reply(input) : reply;
+  };
+  const refreshes = [];
+  const refreshing = deferred();
+  const refresh = (source) => (sessionId) => {
+    refreshes.push([source, sessionId]);
+    return refreshing.promise;
+  };
+  const detail = await submitFixture(t, { state: detailState, account: railAccount, platformBase: railBase, workspaceId: 'ws',
+    submission, materials, refreshProjections: refresh('submit') });
+  const rail = await rightRailFixture(t, { state: () => railState, submission, materials,
+    materialChanges: detail.page.props.materialChanges, submissionChanges: detail.page.props.submissionChanges,
+    refreshProjections: refresh('rail') });
+  const detailWorkflow = detail.workflow();
+  const submitButton = (label, overrides = {}) => {
+    const tree = detail.renderElement(detailWorkflow, overrides);
+    return detail.btn(tree.props.controls ?? tree, label);
+  };
+  const railButton = (label) => {
+    const workflow = rail.workflow('quota');
+    return workflow && rail.button(rail.renderElement(workflow), label);
+  };
+  // Ignore the initial DSH projection read from mounting SelectedTask.
+  refreshes.length = 0;
+  return { calls, refreshes, refreshing, detail, rail, detailState, detailWorkflow, submitButton, railButton };
+}
+
+for (const source of ['submit', 'rail']) {
+  test(`[right-rail] ${source} confirmation clears both independent snapshots while refresh is pending`, async (t) => {
+    const f = await pairedSubmissionViews(t, { initial: { submission: railQuota },
+      reply: { ok: true, submission: { ...railQuota, status: 'dispatched' } } });
+    const fromSubmit = f.submitButton(submitQuotaLabel);
+    const fromRail = f.railButton(railQuotaLabel);
+    assert.ok(fromSubmit && fromRail);
+    await (source === 'submit' ? fromSubmit : fromRail).props.onClick();
+    assert.deepEqual(f.refreshes, [[source, railSession]]);
+    // Exercise the other entry's already-rendered handler before its next commit.
+    await (source === 'submit' ? fromRail : fromSubmit).props.onClick();
+    assert.deepEqual(f.calls, [{ action: 'confirm_quota', requestId: railQuota.requestId, sessionId: railSession }]);
+    assert.equal(f.submitButton(submitQuotaLabel), undefined);
+    assert.equal(f.railButton(railQuotaLabel), undefined);
+    f.refreshing.resolve();
+  });
+
+  test(`[right-rail] ${source} material resume exposes the next quota decision in both independent snapshots`, async (t) => {
+    const materials = async ({ action }) => action === 'status' ? racePermissions(railMaterial) : raceTicket(railMaterial);
+    const f = await pairedSubmissionViews(t, { initial: { materialAccess: railMaterial }, materials,
+      reply: { ok: true, submission: railQuota } });
+    const fromRail = source === 'rail';
+    const fixture = fromRail ? { ...f.rail.f, renderElement: f.rail.renderElement } : f.detail;
+    const permissions = fromRail ? f.rail.permissions() : f.detail.renderElement(f.detailWorkflow).props.permissions;
+    const view = submitRaceView(fixture, permissions);
+    t.after(() => view.unmount());
+    assert.equal(f.submitButton(submitQuotaLabel), undefined);
+    assert.equal(f.railButton(railQuotaLabel), undefined);
+    view.update({});
+    await settle();
+    const button = fromRail ? f.rail.button(view.update({}), '允许')
+      : f.detail.btn(view.update({}), '允许引用并继续交接');
+    await button.props.onClick();
+    assert.deepEqual(f.calls, [{ action: 'request', material_request_id: railMaterial.requestId, sessionId: railSession }]);
+    assert.deepEqual(f.refreshes, [[source, railSession]]);
+    assert.ok(f.submitButton(submitQuotaLabel));
+    assert.ok(f.railButton(railQuotaLabel));
+    f.refreshing.resolve();
+  });
+}
+
+for (const presentation of ['Submit', 'task detail']) {
+  test(`[right-rail] cancel in ${presentation} retracts the stale rail action before refresh`, async (t) => {
+    const f = await pairedSubmissionViews(t, { initial: { submission: railQuota },
+      reply: { ok: true, submission: { ...railQuota, status: 'not_created' } } });
+    const fromRail = f.railButton(railQuotaLabel);
+    assert.ok(fromRail);
+    const cancel = f.submitButton('取消本次请求', { inline: presentation === 'Submit' });
+    await cancel.props.onClick();
+    assert.deepEqual(f.refreshes, [['submit', railSession]]);
+    await fromRail.props.onClick();
+    assert.deepEqual(f.calls, [{ action: 'cancel', requestId: railQuota.requestId, sessionId: railSession }]);
+    assert.equal(f.railButton(railQuotaLabel), undefined);
+    assert.equal(f.submitButton(submitQuotaLabel), undefined);
+    f.refreshing.resolve();
+  });
+}
+
+test('[right-rail] retains a cancellation across two consecutive transitions while one projection lags', async (t) => {
+  const dispatched = Object.freeze({ ...railQuota, status: 'dispatched' });
+  const f = await pairedSubmissionViews(t, { initial: { submission: railQuota },
+    reply: ({ action }) => ({ ok: true, submission: action === 'confirm_quota' ? dispatched : { ...railQuota, status: 'not_created' } }) });
+  await f.railButton(railQuotaLabel).props.onClick();
+  const refreshedDetail = { state: Object.freeze({ ...f.detailState, submission: dispatched }) };
+  await f.submitButton('取消本次请求', refreshedDetail).props.onClick();
+  assert.deepEqual(f.refreshes, [['rail', railSession], ['submit', railSession]]);
+  assert.equal(f.submitButton('取消本次请求', refreshedDetail), undefined);
+  assert.equal(f.railButton(railQuotaLabel), undefined);
+  assert.deepEqual(f.calls.map(({ action }) => action), ['confirm_quota', 'cancel']);
+  f.refreshing.resolve();
+});
+
+test('[right-rail] merges season and hub deadlines and prefers the active round over its parent', async (t) => {
+  const now = Date.UTC(2026, 10, 29, 12);
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const at = (days) => new Date(now + days * 86_400_000).toISOString();
+  const season = { key: 'season', source: 'seasons', title: 'Season', startAt: at(-2), endAt: at(3) };
+  const hub = { ...season, source: 'hub', endAt: at(2) };
+  const round = { ...season, key: 'round-1', parentKey: season.key, title: 'Round 1', endAt: at(1) };
+  const read = async (items) => {
+    const query = async () => ({ ok: true, scope: railBase, sources: ['seasons', 'hub'], items });
+    const f = await rightRailFixture(t, { query });
+    const view = submitRaceView({ ...f.f, renderElement: f.renderElement }, f.schedule);
+    try {
+      view.update({ query, platformBase: railBase });
+      await settle();
+      return findAll(view.update({ query, platformBase: railBase }), (node) => node.type === 'li');
+    } finally { view.unmount(); }
+  };
+  const parentRows = await read([season, hub]);
+  assert.deepEqual(parentRows.map(({ props }) => props.key), [season.key]);
+  assert.equal(findAll(parentRows[0], (node) => node.type === 'time')[0].props.dateTime, hub.endAt);
+  const roundRows = await read([season, hub, round]);
+  assert.deepEqual(roundRows.map(({ props }) => props.key), [round.key]);
+  assert.match(text(roundRows[0]), /Round 1/);
+  assert.deepEqual(await read([season, { ...hub, officialStatus: 'ended' }]), []);
 });
 
 test('[right-rail] invalidates the Submit material status when the rail denies access', async (t) => {

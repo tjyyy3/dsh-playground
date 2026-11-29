@@ -41,6 +41,7 @@ const plugin = {
     ctx.effect(() => followHostLocale(ctx.locale));
     const taskRequest = createSnapshotStore(null);
     const controllerTarget = createSnapshotStore(null);
+    const submissionChanges = createSnapshotStore(new Map());
     const materialRevisions = createSnapshotStore(new Map());
     const materialChanges = {
       subscribe: (listener) => materialRevisions.subscribe(listener),
@@ -116,7 +117,7 @@ const plugin = {
         ctx.layout.selectPanel('playground');
       },
       refreshProjections: (sessionId) => ctx.sessions.refreshProjections(sessionId),
-      materialChanges,
+      materialChanges, submissionChanges,
       query, releaseChecks,
       installRelease: version => requestHost('installRelease', { version }),
       materials: (input) => requestHost('materials', input),

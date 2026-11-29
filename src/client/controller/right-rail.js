@@ -6,7 +6,7 @@ import { openWebButton, taskWebUrl, webRootOf } from '../shared/display.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
-import { noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
+import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
 import { calendarTime, taskProvider, taskRowTime } from './task-presentation.js';
 
 function challengeName(row) {
@@ -31,7 +31,7 @@ export function controllerWorkflowTasks(rows, sessions, archivedIds) {
 }
 
 function RailTaskAction({ section, session, state, useSessionAccess, workspaceId, controllerId, selectedTask, account, platformBase,
-  run, submission, materials, materialChanges, refreshProjections }) {
+  run, submission, materials, materialChanges, submissionChanges, refreshProjections }) {
   const allowed = useSessionAccess(session.id, 'commands/execute');
   const { task } = state;
   const cwd = session.cwd || task.cwd;
@@ -40,22 +40,18 @@ function RailTaskAction({ section, session, state, useSessionAccess, workspaceId
     state.submission?.requestId, state.submission?.status]);
   const platformMatches = !task.baseUrl || !platformBase || webRootOf(task.baseUrl) === webRootOf(platformBase);
   if (!allowed || !platformMatches || (session.workspaceId && session.workspaceId !== workspaceId)) return null;
-  return h(TaskWorkflow, { sessionId: session.id, state, cwd, running: session.running, allowed, run, submission, materials,
-    materialChanges, refreshProjections, account, authorizationScope, rail: section });
+  return h(TaskWorkflow, { sessionId: session.id, state, cwd, workspaceId, running: session.running, allowed, run, submission, materials,
+    materialChanges, submissionChanges, refreshProjections, account, platformBase, authorizationScope, rail: section });
 }
 
 export function ControllerAttention({ tasks, failures, useSessionAccess, workspaceId, controllerId, selectedTask, account, platformBase,
-  run, submission, materials, materialChanges, refreshProjections, openConversation }) {
+  run, submission, materials, materialChanges, submissionChanges, refreshProjections, openConversation }) {
   const language = usePluginLanguage();
   const actions = (section, entries) => typeof useSessionAccess === 'function' ? entries.map(({ session, state }) =>
     h(RailTaskAction, { key: `${section}:${session.id}`, section, session, state, useSessionAccess, workspaceId, controllerId, selectedTask,
-      account, platformBase, run, submission, materials, materialChanges, refreshProjections })) : [];
+      account, platformBase, run, submission, materials, materialChanges, submissionChanges, refreshProjections })) : [];
   const material = actions('material', tasks.filter(({ state }) => materials && state.materialAccess));
-  const quota = actions('quota', tasks.filter(({ state }) => submission && account != null
-    && state.submission?.status === 'awaiting_user' && state.submission.expectedAccount?.id != null
-    && String(state.submission.expectedAccount.id) === String(account)
-    && (!state.submission.workspaceId || state.submission.workspaceId === workspaceId)
-    && (!state.submission.baseUrl || webRootOf(state.submission.baseUrl) === webRootOf(platformBase))));
+  const quota = submission && account != null ? actions('quota', tasks) : [];
   const cards = failures.map(({ row, reason }) => {
     const time = taskRowTime(row, language);
     const openable = row.mode === 'continuable' || row.mode === 'one-shot';
@@ -132,9 +128,10 @@ export function ControllerRailSchedule({ platformBase, query, refresh }) {
     const read = scope.begin('schedule');
     if (!read) return;
     void query({ action: 'competition_notices' }, read.signal).then((value) => {
-      if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || (root && webRootOf(value.scope) !== root)) return;
+      if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || !Array.isArray(value.sources)
+        || (root && webRootOf(value.scope) !== root)) return;
       setNow(Date.now());
-      setSnapshot({ scope, items: value.items });
+      setSnapshot({ scope, items: value.items, sources: new Set(value.sources) });
     }).catch(() => {}).finally(read.finish);
   }, [scope]);
   React.useEffect(() => {
@@ -142,11 +139,16 @@ export function ControllerRailSchedule({ platformBase, query, refresh }) {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, [snapshot, scope]);
-  const active = (snapshot?.scope === scope ? snapshot.items : []).flatMap((item) => {
-    const start = noticeScheduleDate(item.startAt)?.ms ?? null;
+  if (snapshot?.scope !== scope) return null;
+  const merged = collectNoticeItems(snapshot.items, snapshot.sources, now);
+  const active = [];
+  for (const { item, ended, schedules } of merged.values()) {
     const end = noticeScheduleDate(item.endAt);
-    return end && (start === null || start <= now) && noticeIsActive(item, now, start, end.ms) ? [{ item, end }] : [];
-  });
+    if (end && !ended && schedules.some(({ item, start, end }) =>
+      (start === null || start <= now) && noticeIsActive(item, now, start, end))) {
+      active.push({ item, end });
+    }
+  }
   const withActiveRounds = new Set(active.map(({ item }) => item.parentKey).filter(Boolean));
   const deadlines = active.filter(({ item }) => !withActiveRounds.has(item.key))
     .sort((a, b) => (a.end.ms ?? Infinity) - (b.end.ms ?? Infinity));

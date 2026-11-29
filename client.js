@@ -3178,7 +3178,7 @@ function createNoticeState(saved = null) {
   };
 }
 __name(createNoticeState, "createNoticeState");
-function collectItems(items, sources2, now) {
+function collectNoticeItems(items, sources2, now) {
   const byKey = /* @__PURE__ */ new Map();
   for (const item of items) {
     if (typeof item?.key !== "string" || !item.key || !sources2.has(item.source)) continue;
@@ -3199,14 +3199,14 @@ function collectItems(items, sources2, now) {
     prior.ended ||= ended;
     prior.active ||= active;
     prior.upcoming ||= upcoming;
-    if (end !== null && (prior.endAt === null || end < prior.endAt)) {
+    if (end !== null && (prior.endAt === null || end < prior.endAt) || prior.endAt === null && !noticeScheduleDate(prior.item.endAt) && noticeScheduleDate(item.endAt)) {
       prior.item = item;
       prior.endAt = end;
     }
   }
   return byKey;
 }
-__name(collectItems, "collectItems");
+__name(collectNoticeItems, "collectNoticeItems");
 function enterNotices(state, snapshot2, time) {
   const now = clockTime(time);
   const scope = typeof snapshot2?.scope === "string" ? snapshot2.scope : "";
@@ -3214,7 +3214,7 @@ function enterNotices(state, snapshot2, time) {
   if (!state.enabled) return { ...view, status: "disabled" };
   if (!scope || snapshot2?.ok !== true || !isStringArray(snapshot2?.sources) || !snapshot2.sources.length || !Array.isArray(snapshot2.items)) return { ...view, status: "error" };
   const sources2 = new Set(snapshot2.sources);
-  const current = collectItems(snapshot2.items, sources2, now);
+  const current = collectNoticeItems(snapshot2.items, sources2, now);
   const site = Object.hasOwn(state.sites, scope) ? state.sites[scope] : emptySite();
   const known = new Set(site.discovered);
   const initialized = new Set(site.initializedSources);
@@ -6367,11 +6367,12 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
 __name(PlaygroundToolCard, "PlaygroundToolCard");
 
 // src/client/tasks/workflow.js
-var noMaterialSubscription = /* @__PURE__ */ __name(() => () => {
-}, "noMaterialSubscription");
+var noSubscription = /* @__PURE__ */ __name(() => () => {
+}, "noSubscription");
+var submissionVersion = /* @__PURE__ */ __name((request) => JSON.stringify([request?.requestId, request?.status]), "submissionVersion");
 function MaterialPermissions({ sessionId, request, materials, resume, disabled, inline, owner, activeView, materialChanges, railTitle }) {
   const revision = React17.useSyncExternalStore(
-    materialChanges?.subscribe ?? noMaterialSubscription,
+    materialChanges?.subscribe ?? noSubscription,
     () => materialChanges?.revision(sessionId) ?? 0
   );
   const scope = useRequestScope([sessionId, request?.requestId, request?.operation, materials, owner]);
@@ -6631,11 +6632,43 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
   );
 }
 __name(MaterialPermissions, "MaterialPermissions");
-function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission, materials, t, inline, renderInline, account, authorizationScope, activeView = true, diagnostics, suppressError, materialChanges, rail, refreshProjections }) {
+function TaskWorkflow({
+  sessionId,
+  state,
+  cwd,
+  workspaceId,
+  running,
+  allowed,
+  run,
+  submission,
+  materials,
+  t,
+  inline,
+  renderInline,
+  account,
+  platformBase,
+  authorizationScope,
+  activeView = true,
+  diagnostics,
+  suppressError,
+  materialChanges,
+  submissionChanges,
+  rail,
+  refreshProjections
+}) {
   const task = state?.task;
   const receipt = state?.receipt;
   const progress = receiptProgress(receipt, t, { running });
-  const identity = useRequestScope([sessionId, task?.challengeId, task?.baseUrl, task?.mode, cwd, account, activeView, rail && authorizationScope]);
+  const context = [sessionId, task?.challengeId, task?.baseUrl, task?.mode, cwd, account, webRootOf(platformBase ?? task?.baseUrl)];
+  const identity = useRequestScope([...context, workspaceId, activeView, rail && authorizationScope]);
+  const submissionKey = JSON.stringify(context);
+  const projectedVersion = submissionVersion(state?.submission);
+  const readShared = /* @__PURE__ */ __name(() => {
+    const change = submissionChanges?.getSnapshot().get(submissionKey);
+    return change && (change.version === projectedVersion || change.previous.has(projectedVersion)) ? change : void 0;
+  }, "readShared");
+  const shared = React17.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, readShared);
+  const sharedIsCurrent = /* @__PURE__ */ __name(() => readShared() === shared, "sharedIsCurrent");
   const projection = JSON.stringify([state?.submission, state?.materialAccess]);
   const operation = useRequestScope([identity, projection, allowed, run, submission]);
   const materialFields = JSON.stringify(state?.materials);
@@ -6645,7 +6678,7 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
   const current = local.operation === operation ? local : {};
   const { busy, error, submissionFailure } = current;
   useDisplayedDiagnostic(diagnostics, "submission", activeView && !suppressError && submissionFailure ? error : "", current);
-  const request = current.request ?? state?.submission;
+  const request = shared?.previous.has(projectedVersion) ? shared.request : current.request ?? state?.submission;
   const accessRequest = current.accessRequest ?? state?.materialAccess;
   const [accessVisibility, setAccessVisibility] = React17.useState({});
   const showAccess = accessVisibility.operation === operation ? accessVisibility.visible : Boolean(accessRequest);
@@ -6683,27 +6716,45 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
     if (controlsScope.isCurrent() && !operation.pending("action")) setDraft({ identity, revision: materialFields, files: files2 });
   }, "setFiles");
   const update = /* @__PURE__ */ __name((fields) => setLocal((previous) => ({ ...previous.operation === operation ? previous : {}, operation, ...fields })), "update");
-  const execute = /* @__PURE__ */ __name(async (input, isCurrent) => {
+  const execute = /* @__PURE__ */ __name(async (input, isCurrent, canPublish = isCurrent) => {
     const submits = ["request", "confirm_quota"].includes(input.action);
+    const mutatesSubmission = submits || input.action === "cancel";
     try {
-      const result = submits || input.action === "cancel" ? await submission({ ...input, sessionId }) : await run(sessionId, input);
-      if (!isCurrent()) return;
-      update({
-        busy: false,
-        submissionFailure: result.ok === false && submits,
-        error: result.ok === false ? result.error?.message || result.note || msg("操作未完成", "Operation did not finish") : "",
-        ...result.submission ? { request: result.submission } : {},
-        ...result.workflow?.kind === "material-access" ? { accessRequest: result.workflow.request } : {}
-      });
-      if (result.workflow?.kind === "material-access") setAccessVisibility({ operation, visible: true });
-      if (rail && refreshProjections) void refreshProjections(sessionId).catch(() => {
+      const result = mutatesSubmission ? await submission({ ...input, sessionId }) : await run(sessionId, input);
+      const materialRequest = result.workflow?.kind === "material-access" ? result.workflow.request : void 0;
+      if (!sharedIsCurrent()) {
+        if (isCurrent()) update({ busy: false });
+        return;
+      }
+      if (isCurrent()) {
+        update({
+          busy: false,
+          submissionFailure: result.ok === false && submits,
+          error: result.ok === false ? result.error?.message || result.note || msg("操作未完成", "Operation did not finish") : "",
+          ...result.submission ? { request: result.submission } : {},
+          ...materialRequest ? { accessRequest: materialRequest } : {}
+        });
+        if (materialRequest) setAccessVisibility({ operation, visible: true });
+      }
+      if (!mutatesSubmission || !canPublish() || result.ok === false && !result.submission && !materialRequest) return;
+      const version2 = submissionVersion(result.submission);
+      if (submissionChanges && result.submission && version2 !== submissionVersion(request)) {
+        const previous = new Set(shared?.previous);
+        previous.add(projectedVersion);
+        previous.add(submissionVersion(request));
+        previous.delete(version2);
+        const changes = new Map(submissionChanges.getSnapshot());
+        changes.set(submissionKey, { previous, version: version2, request: result.submission });
+        submissionChanges.set(changes);
+      }
+      if (refreshProjections) void refreshProjections(sessionId).catch(() => {
       });
     } catch (failure) {
-      if (isCurrent()) update({ busy: false, error: failure.message, submissionFailure: submits });
+      if (isCurrent()) update(sharedIsCurrent() ? { busy: false, error: failure.message, submissionFailure: submits } : { busy: false });
     }
   }, "execute");
   const act = /* @__PURE__ */ __name(async (input) => {
-    if (!activeView || !allowed || running && input.action !== "cancel" || !controlsScope.isCurrent() || operation.pending("action")) return;
+    if (!activeView || !allowed || running && input.action !== "cancel" || !controlsScope.isCurrent() || !sharedIsCurrent() || operation.pending("action")) return;
     const action = operation.begin("action");
     if (!action) return;
     update({ busy: true, error: "", submissionFailure: false });
@@ -6714,10 +6765,13 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
     }
   }, "act");
   const resume = /* @__PURE__ */ __name(async (input, permissionIsCurrent) => {
-    if (!allowed || currentResume.current !== resumeIdentity || !(authorizationScope ?? permissionsOwner).isCurrent() || operation.pending("action")) return;
+    const ownsResume = /* @__PURE__ */ __name(() => currentResume.current === resumeIdentity && (authorizationScope ?? permissionsOwner).isCurrent(), "ownsResume");
+    if (!allowed || !ownsResume() || !sharedIsCurrent() || operation.pending("action")) return;
     const action = permissionIsCurrent() ? operation.begin("action") : void 0;
+    const isCurrent = /* @__PURE__ */ __name(() => Boolean(action?.isCurrent() && permissionIsCurrent()), "isCurrent");
+    const canPublish = /* @__PURE__ */ __name(() => ownsResume() && (isCurrent() || !rail && authorizationScope && !identity.isCurrent()), "canPublish");
     try {
-      await execute(input, () => Boolean(action?.isCurrent() && permissionIsCurrent()));
+      await execute(input, isCurrent, canPublish);
     } finally {
       action?.finish();
     }
@@ -6740,7 +6794,8 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
   }), "permissions");
   if (rail === "material") return materials && accessRequest ? permissions(false, task.title || task.challengeId) : null;
   if (rail === "quota") {
-    if (!needsQuotaDecision(request) || snoozed?.identity === identity && snoozed.requestId === request.requestId) {
+    const matches = request?.expectedAccount?.id != null && account != null && String(request.expectedAccount.id) === String(account) && (!request.workspaceId || request.workspaceId === workspaceId) && (!request.baseUrl || webRootOf(request.baseUrl) === webRootOf(platformBase));
+    if (!matches || !needsQuotaDecision(request) || snoozed?.identity === identity && snoozed.requestId === request.requestId) {
       return error ? h("p", { className: "pg-error pg-rail-action", role: "alert" }, error) : null;
     }
     const counts = request.counts?.scope === "current_account" ? request.counts : void 0;
@@ -6980,9 +7035,11 @@ function SelectedTask({ session, projection, attempts, useSessionAccess, refresh
     ...props,
     sessionId: session.id,
     state: receipt === task?.receipt ? task : { ...task, receipt },
-    cwd: projection.values.workingDirectory || session.cwd,
+    cwd: projection.values.workingDirectory || session.cwd || task?.task?.cwd,
+    workspaceId: session.workspaceId,
     running: session.running,
-    allowed
+    allowed,
+    refreshProjections
   });
 }
 __name(SelectedTask, "SelectedTask");
@@ -7025,6 +7082,7 @@ function RailTaskAction({
   submission,
   materials,
   materialChanges,
+  submissionChanges,
   refreshProjections
 }) {
   const allowed = useSessionAccess(session.id, "commands/execute");
@@ -7053,14 +7111,17 @@ function RailTaskAction({
     sessionId: session.id,
     state,
     cwd,
+    workspaceId,
     running: session.running,
     allowed,
     run,
     submission,
     materials,
     materialChanges,
+    submissionChanges,
     refreshProjections,
     account,
+    platformBase,
     authorizationScope,
     rail: section
   });
@@ -7079,6 +7140,7 @@ function ControllerAttention({
   submission,
   materials,
   materialChanges,
+  submissionChanges,
   refreshProjections,
   openConversation
 }) {
@@ -7098,10 +7160,11 @@ function ControllerAttention({
     submission,
     materials,
     materialChanges,
+    submissionChanges,
     refreshProjections
   })) : [], "actions");
   const material = actions("material", tasks.filter(({ state }) => materials && state.materialAccess));
-  const quota = actions("quota", tasks.filter(({ state }) => submission && account != null && state.submission?.status === "awaiting_user" && state.submission.expectedAccount?.id != null && String(state.submission.expectedAccount.id) === String(account) && (!state.submission.workspaceId || state.submission.workspaceId === workspaceId) && (!state.submission.baseUrl || webRootOf(state.submission.baseUrl) === webRootOf(platformBase))));
+  const quota = submission && account != null ? actions("quota", tasks) : [];
   const cards = failures.map(({ row, reason }) => {
     const time = taskRowTime(row, language);
     const openable = row.mode === "continuable" || row.mode === "one-shot";
@@ -7215,9 +7278,9 @@ function ControllerRailSchedule({ platformBase, query, refresh }) {
     const read = scope.begin("schedule");
     if (!read) return;
     void query({ action: "competition_notices" }, read.signal).then((value) => {
-      if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || root && webRootOf(value.scope) !== root) return;
+      if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || !Array.isArray(value.sources) || root && webRootOf(value.scope) !== root) return;
       setNow(Date.now());
-      setSnapshot({ scope, items: value.items });
+      setSnapshot({ scope, items: value.items, sources: new Set(value.sources) });
     }).catch(() => {
     }).finally(read.finish);
   }, [scope]);
@@ -7226,11 +7289,15 @@ function ControllerRailSchedule({ platformBase, query, refresh }) {
     const timer = setInterval(() => setNow(Date.now()), 6e4);
     return () => clearInterval(timer);
   }, [snapshot2, scope]);
-  const active = (snapshot2?.scope === scope ? snapshot2.items : []).flatMap((item) => {
-    const start = noticeScheduleDate(item.startAt)?.ms ?? null;
+  if (snapshot2?.scope !== scope) return null;
+  const merged = collectNoticeItems(snapshot2.items, snapshot2.sources, now);
+  const active = [];
+  for (const { item, ended, schedules } of merged.values()) {
     const end = noticeScheduleDate(item.endAt);
-    return end && (start === null || start <= now) && noticeIsActive(item, now, start, end.ms) ? [{ item, end }] : [];
-  });
+    if (end && !ended && schedules.some(({ item: item2, start, end: end2 }) => (start === null || start <= now) && noticeIsActive(item2, now, start, end2))) {
+      active.push({ item, end });
+    }
+  }
   const withActiveRounds = new Set(active.map(({ item }) => item.parentKey).filter(Boolean));
   const deadlines = active.filter(({ item }) => !withActiveRounds.has(item.key)).sort((a, b) => (a.end.ms ?? Infinity) - (b.end.ms ?? Infinity));
   return deadlines.length ? h(
@@ -8246,6 +8313,7 @@ function ControllerPanel(props) {
               submission: props.submission,
               materials: props.materials,
               materialChanges: props.materialChanges,
+              submissionChanges: props.submissionChanges,
               refreshProjections: props.refreshProjections,
               openConversation: openFailedTask
             }) : null,
@@ -9452,6 +9520,7 @@ function SubmitPage({
   submission,
   materials,
   materialChanges,
+  submissionChanges,
   t,
   taskFeedback,
   diagnostics
@@ -9538,7 +9607,7 @@ function SubmitPage({
       React21.Fragment,
       null,
       pane({ state, request: state.submission }),
-      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, t, account, authorizationScope, activeView: taskActive }) : null
+      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, authorizationScope, activeView: taskActive }) : null
     ) : h(SelectedTask, {
       key: session.id,
       session,
@@ -9550,8 +9619,10 @@ function SubmitPage({
       submission,
       materials,
       materialChanges,
+      submissionChanges,
       t,
       account,
+      platformBase,
       authorizationScope,
       activeView: taskActive,
       inline: true,
@@ -10135,6 +10206,7 @@ var plugin = {
     ctx.effect(() => followHostLocale(ctx.locale));
     const taskRequest = (0, import_dsh_client_store.createSnapshotStore)(null);
     const controllerTarget = (0, import_dsh_client_store.createSnapshotStore)(null);
+    const submissionChanges = (0, import_dsh_client_store.createSnapshotStore)(/* @__PURE__ */ new Map());
     const materialRevisions = (0, import_dsh_client_store.createSnapshotStore)(/* @__PURE__ */ new Map());
     const materialChanges = {
       subscribe: /* @__PURE__ */ __name((listener) => materialRevisions.subscribe(listener), "subscribe"),
@@ -10217,6 +10289,7 @@ var plugin = {
       }, "openWorkbench"),
       refreshProjections: /* @__PURE__ */ __name((sessionId) => ctx.sessions.refreshProjections(sessionId), "refreshProjections"),
       materialChanges,
+      submissionChanges,
       query,
       releaseChecks,
       installRelease: /* @__PURE__ */ __name((version2) => requestHost("installRelease", { version: version2 }), "installRelease"),
