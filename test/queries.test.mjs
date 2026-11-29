@@ -581,3 +581,25 @@ test('[submit-page] reads account-wide pages and scoring totals without changing
   assert.equal(scoped.scoringTotals, undefined);
   assert.equal(query.safeParse({ ...input, challengeId: 'beta' }).success, false);
 });
+
+test('[authoring-local] restricts local authoring to the admitted browser and exact request fields', async () => {
+  const browser = { signal: new AbortController().signal };
+  const calls = [];
+  let service, invocations;
+  const ctx = { provide: (_name, value) => { service = value; }, typert: { register: (value) => { invocations = value.invocations; } },
+    get: () => ({ browserPeer: browser }), invocation: { peer: {} } };
+  registerWorkbenchQueries(ctx, {}, {}, undefined, undefined, undefined, {
+    prepare: (input) => { calls.push(input.action); return { status: 'ready' }; },
+    preview: (input) => { calls.push(input.action); return { status: 'ready' }; },
+  });
+  const schema = invocations.find(({ method }) => method === 'authoring').parameters[0].codec.create();
+  const input = { action: 'prepare', workspaceId: 'workspace', draftId: crypto.randomUUID(), taskDir: '/work/task' };
+  assert.equal(schema.safeParse({ ...input, out: '/somewhere' }).success, false);
+  assert.equal(schema.safeParse({ ...input, action: 'anything-else' }).success, false);
+  assert.equal((await service.authoring(schema.parse(input))).error, 'user_action_required');
+  assert.deepEqual(calls, []);
+  ctx.invocation.peer = browser;
+  assert.equal((await service.authoring(schema.parse(input))).status, 'ready');
+  assert.equal((await service.authoring(schema.parse({ ...input, action: 'preview' }))).status, 'ready');
+  assert.deepEqual(calls, ['prepare', 'preview']);
+});

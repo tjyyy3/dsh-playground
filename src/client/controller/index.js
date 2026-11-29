@@ -15,6 +15,7 @@ import { CompetitionNotices, CompetitionNoticeSetting } from './competition-noti
 import { controllerPanelCss } from './styles.js';
 import { HomePanel } from '../home/index.js';
 import { playgroundTaskSessions } from '../tasks/sessions.js';
+import { AuthoringPanel } from '../authoring/index.js';
 import { taskEvidence } from './task-evidence.js';
 import { calendarTime, challengeSubtitle, taskProvider, taskRowTime } from './task-presentation.js';
 
@@ -136,7 +137,7 @@ function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useCo
     renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, { slots: view.slots }));
 }
 
-const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions'];
+const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'author'];
 
 function ControllerPanel(props) {
   const language = usePluginLanguage();
@@ -156,6 +157,8 @@ function ControllerPanel(props) {
     props.controllerSelection.view = next;
     updateView(next);
   };
+  const [authorWorkspaceId, setAuthorWorkspaceId] = React.useState(() => props.authoringMemory?.workspaceId || '');
+  const authoringView = view === 'author';
   const [releaseVisit, setReleaseVisit] = React.useState(0);
   const [releaseAvailable, setReleaseAvailable] = React.useState(null);
   const connectionButton = React.useRef(null);
@@ -190,6 +193,11 @@ function ControllerPanel(props) {
   const workspacePicker = React.useRef(null);
   const selectTab = (tab) => {
     if (tab === 'catalog' && view !== 'catalog') setCatalogNotice(null);
+    if (tab === 'author' && !authorWorkspaceId) {
+      const id = workspaceId || (workspaces.items.length === 1 ? workspaces.items[0].workspaceId : '');
+      setAuthorWorkspaceId(id);
+      if (props.authoringMemory) props.authoringMemory.workspaceId = id;
+    }
     setView(tab);
   };
   const browse = (destination) => {
@@ -282,7 +290,7 @@ function ControllerPanel(props) {
   }, [workspaceId, retry]);
   React.useEffect(() => { setTaskSnapshot(null); }, [workspaceId, expectedId]);
   React.useEffect(() => {
-    if (!workspaceId || !expectedId || !controllerTasks) return;
+    if (authoringView || !workspaceId || !expectedId || !controllerTasks) return;
     const abort = new AbortController();
     let inFlight = false;
     const refresh = () => {
@@ -296,7 +304,7 @@ function ControllerPanel(props) {
     void refresh();
     const timer = setInterval(refresh, 4000);
     return () => { abort.abort(); clearInterval(timer); };
-  }, [workspaceId, expectedId, controllerTasks, taskRetry, includeChallengeId]);
+  }, [workspaceId, expectedId, controllerTasks, taskRetry, includeChallengeId, authoringView]);
   const selectController = (sessionId) => {
     setInspection({ kind: 'existing', sessionId, archived: false });
     props.controllerSelection.sessionId = sessionId;
@@ -580,24 +588,30 @@ function ControllerPanel(props) {
       taskRailStatus = h('p', { role: 'status' }, controllerChecking);
     }
   }
+  const activeWorkspace = authoringView ? workspaces.items.find((item) => item.workspaceId === authorWorkspaceId) : selectedWorkspace;
   return h('div', { className: 'pg-controller' }, h('style', null, css + controllerPanelCss + codexCss),
     view === 'controller' ? h(CompetitionNotices, { query: props.query, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h('header', { className: 'pg-controller-bar', style: view === 'settings' ? { display: 'none' } : undefined }, controllerBrand(() => selectTab('home')),
       h('div', { className: 'pg-controller-workspace' },
         lineIcon('M1.75 4.25c0-.83.67-1.5 1.5-1.5h3l1.5 1.75h5c.83 0 1.5.67 1.5 1.5v6c0 .83-.67 1.5-1.5 1.5h-9.5c-.83 0-1.5-.67-1.5-1.5v-7.75Z'),
         h('span', { className: 'pg-controller-workspace-text' },
-          h('span', { 'aria-hidden': true }, selectedWorkspace ? selectedWorkspace.title || msg('未命名工作区', 'Untitled workspace') : msg('选择工作区', 'Select workspace')),
-          selectedWorkspace?.path ? h('small', { id: 'pg-controller-workspace-path', title: selectedWorkspace.path }, selectedWorkspace.path) : null),
+          h('span', { 'aria-hidden': true }, activeWorkspace ? activeWorkspace.title || msg('未命名工作区', 'Untitled workspace') : msg('选择工作区', 'Select workspace')),
+          activeWorkspace?.path ? h('small', { id: 'pg-controller-workspace-path', title: activeWorkspace.path }, activeWorkspace.path) : null),
         lineIcon('M3 4.5 6 7.5l3-3', 12, '0 0 12 12'),
-        h('select', { 'aria-label': msg('工作区', 'Workspace'), 'aria-describedby': selectedWorkspace?.path ? 'pg-controller-workspace-path' : undefined,
-          ref: workspacePicker, value: workspaceId, disabled: busy || handoffBusy, onChange: async (event) => {
+        h('select', { 'aria-label': msg('工作区', 'Workspace'), 'aria-describedby': activeWorkspace?.path ? 'pg-controller-workspace-path' : undefined,
+          ref: workspacePicker, value: authoringView ? authorWorkspaceId : workspaceId, disabled: busy || handoffBusy, onChange: async (event) => {
+            if (authoringView) {
+              setAuthorWorkspaceId(event.target.value);
+              if (props.authoringMemory) props.authoringMemory.workspaceId = event.target.value;
+              return;
+            }
             if (dispatchControls.busy) return;
             if (event.target.value === '__add_workspace__') { setBusy(true); setError(''); try { await props.addTaskWorkspace(); } catch { setError('无法添加工作区，请重试。'); } finally { setBusy(false); } return; }
             selectWorkspace(event.target.value);
           } }, h('option', { value: '' }, msg('选择工作区', 'Select workspace')), workspaceOptions(workspaces.items),
-          h('option', { value: '__add_workspace__', disabled: busy }, msg('添加工作区…', 'Add workspace…')))),
+          authoringView ? null : h('option', { value: '__add_workspace__', disabled: busy }, msg('添加工作区…', 'Add workspace…')))),
       h('nav', { className: 'pg-controller-tabs', role: 'tablist', 'aria-label': msg('Playground 导航', 'Playground navigation'), onKeyDown: (event) => { const ids = PRIMARY_TABS; const index = Math.max(0, ids.indexOf(view)); if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length; selectTab(ids[next]); event.currentTarget.querySelectorAll('[role=tab]')[next]?.focus(); } },
-        [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, title))),
+        [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')], ['author', msg('出题', 'Author')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, title))),
       h('div', { className: 'pg-controller-account' },
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === 'controller', open: showVersion }), h(LanguageMenu),
         h('button', { className: 'pg-controller-connection', ref: connectionButton, title: msg('连接设置', 'Connection settings'), 'data-status': authStatus, onClick: openSettings },
@@ -642,6 +656,9 @@ function ControllerPanel(props) {
           installRelease: props.installRelease, visit: releaseVisit, onAvailable: setReleaseAvailable,
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
       ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: authStatus === 'authenticated' ? accountId : undefined, accountName, platformBase: configuredBase } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: authStatus === 'authenticated' ? accountId : undefined } : {}) })) : null),
+      authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
+        workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
+        authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory }) : null,
       view === 'controller' && showTasks ? h(React.Fragment, null,
         h('div', { className: 'pg-controller-resize', role: 'separator', tabIndex: 0, 'aria-label': msg('调整任务侧栏宽度', 'Resize task sidebar'), 'aria-orientation': 'vertical', 'aria-valuemin': 300, 'aria-valuemax': 520, 'aria-valuenow': taskWidth,
           onKeyDown: (event) => { const next = { ArrowLeft: taskWidth + 10, ArrowRight: taskWidth - 10, Home: 300, End: 520 }[event.key]; if (next !== undefined) { event.preventDefault(); resize(next); } },

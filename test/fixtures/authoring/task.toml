@@ -1,0 +1,11 @@
+[task]
+name = "sum-two"
+
+[environment]
+docker_image = "python:3.12-slim"
+
+[agent]
+timeout_sec = 600
+
+[verifier]
+timeout_sec = 60

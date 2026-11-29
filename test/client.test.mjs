@@ -64,7 +64,7 @@ async function clientFixture(t, services = {}, browser = {}) {
       if (!(index in values)) values[index] = typeof initial === 'function' ? initial() : initial;
       return [values[index], (value) => { stateWrites.push(index); values[index] = typeof value === 'function' ? value(values[index]) : value; }];
     },
-    // Effects are collected, not run; a test runs them to simulate mounting.
+    // Passive effects are collected for tests to run when simulating mounting.
     useEffect: (effect, deps) => { effects.push(Object.assign(() => effect(), { deps })); }, Fragment: Symbol('fragment'),
   };
   t.after(() => { delete globalThis.window; });
@@ -7533,14 +7533,14 @@ test('the toolbar language menu follows DSH, remembers overrides, and closes aft
   assert.equal(text(first.tabs()[2]), '赛题');
   first.option(2).props.onClick();
   assert.equal(first.trigger().props['aria-expanded'], false);
-  assert.deepEqual(first.tabs().map(text), ['Home', 'Controller', 'Challenges', 'Submissions']);
+  assert.deepEqual(first.tabs().map(text), ['Home', 'Controller', 'Challenges', 'Submissions', 'Author']);
   assert.equal(first.tabs()[2].props['aria-selected'], true);
   const reopened = await panel();
   assert.equal(reopened.option(2).props['aria-checked'], true);
   assert.match(text(reopened.option(0)), /中文/);
   assert.equal(text(reopened.tabs()[2]), 'Challenges');
   reopened.option(0).props.onClick();
-  assert.deepEqual(reopened.tabs().map(text), ['首页', '主控', '赛题', '提交']);
+  assert.deepEqual(reopened.tabs().map(text), ['首页', '主控', '赛题', '提交', '出题']);
   changeHost('en-US');
   assert.equal(text(reopened.tabs()[2]), 'Challenges');
   assert.equal((await panel()).option(0).props['aria-checked'], true);
@@ -8107,8 +8107,8 @@ test('Instrument navigation exposes only the implemented primary tabs', async (t
     useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null,
   });
   const nav = find(tree, (node) => node.props?.role === 'tablist');
-  assert.deepEqual(findAll(nav, (node) => node.props?.role === 'tab').map(text), ['首页', '主控', '赛题', '提交']);
-  assert.doesNotMatch(text(nav), /出题|赛事/);
+  assert.deepEqual(findAll(nav, (node) => node.props?.role === 'tab').map(text), ['首页', '主控', '赛题', '提交', '出题']);
+  assert.doesNotMatch(text(nav), /赛事/);
 });
 
 test('controller groups use platform and challenge ids while retaining every child and result', async (t) => {
@@ -9852,4 +9852,84 @@ test('[settings-diagnostics] records a visible failure from the task detail subm
   assert.equal(entries.length, 1);
   assert.equal(entries[0].source, 'submission');
   assert.equal(entries[0].detail[1], 'Upload failed · bundle.zip');
+});
+
+test('[authoring-local] renders the selected draft, CLI findings and trusted preview', async (t) => {
+  const expected = { workspaceId: 'work', taskDir: '/workspace/task' };
+  const facts = { status: 'ready', source: expected.taskDir, snapshotAt: '2026-11-29T01:00:00Z',
+    preflight: { summary: { errors: 0, warnings: 1 }, metadata: { title: 'Fixture task', profile: 'standard' },
+      findings: [{ severity: 'warning', code: 'INSTRUCTION', path: 'instruction.md', message: 'A missing constraint.', fix: 'Describe the limit.' }] },
+    archive: { sizeBytes: 3132, sha256: 'a'.repeat(64), counts: { agent: 2, runtime: 1, hidden: 2, unknown: 0 } } };
+  const inputs = [];
+  const f = await clientFixture(t, { uiWorkspace: { pickDirectory: async () => expected.taskDir }, connection: { rpc: {
+    call: async (_base, action, { args: { input } }) => {
+      assert.equal(action, 'playgroundQueries/authoring');
+      inputs.push(input);
+      return { ok: true, value: facts };
+    },
+  } } });
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work', title: 'Workspace' }] }),
+    renderSlot: () => null };
+  const top = () => f.render(main.Component, props);
+  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题').props.onClick();
+  const view = () => f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
+  const render = () => f.render(view().type, view().props);
+  buttonLabeled(f, render(), '新建出题任务').props.onClick();
+  await buttonLabeled(f, render(), '选择题目目录').props.onClick();
+  await buttonLabeled(f, render(), '开始预检').props.onClick();
+  assert.deepEqual(inputs.map(({ draftId, ...input }) => input), [{ action: 'prepare', ...expected }]);
+  const panel = render();
+  const content = [text(panel), ...['Preflight', 'Preview'].map((name) => {
+    const part = f.find(panel, (node) => node.type?.name === name);
+    return text(f.render(part.type, part.props));
+  })].join(' ');
+  for (const label of ['本地预检和打包预览不会写入平台', '元数据', '文件预检', '打包预览',
+    '警告', 'instruction.md', 'Describe the limit.', 'aaaaaaaaaaaa', '重新打包', 'Fixture task']) {
+    assert.ok(content.includes(label), `missing ${label}`);
+  }
+});
+
+test('[authoring-local] ignores stale results after restart, workspace switch or page exit', async (t) => {
+  const f = await clientFixture(t);
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work' }, { workspaceId: 'other' }] }),
+    renderSlot: () => null };
+  const top = () => f.render(main.Component, props);
+  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题').props.onClick();
+  f.find(top(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: 'work' } });
+  const view = () => f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
+  const { type, props: panel } = view();
+  const requests = [];
+  const render = () => f.render(type, { ...panel, pickAuthorDirectory: async () => '/workspace/task',
+    authoring: (_input, signal) => {
+      const request = { signal, ...Promise.withResolvers() };
+      requests.push(request);
+      return request.promise;
+    } });
+  buttonLabeled(f, render(), '新建出题任务').props.onClick();
+  await buttonLabeled(f, render(), '选择题目目录').props.onClick();
+  const first = buttonLabeled(f, render(), '开始预检').props.onClick();
+  const preflight = f.find(render(), (node) => node.type?.name === 'Preflight');
+  const second = buttonLabeled(f, f.render(preflight.type, preflight.props), '重新预检').props.onClick();
+  assert.ok(requests[0].signal.aborted);
+  const failed = (title) => ({ status: 'preflight_failed',
+    preflight: { summary: { errors: 1, warnings: 0 }, findings: [], metadata: { title } } });
+  requests[1].resolve(failed('Current draft')); await second;
+  requests[0].resolve(failed('Stale draft')); await first;
+  assert.match(text(render()), /Current draft/);
+  assert.doesNotMatch(text(render()), /Stale draft/);
+  const preflightAfter = f.find(render(), (node) => node.type?.name === 'Preflight');
+  const last = buttonLabeled(f, f.render(preflightAfter.type, preflightAfter.props), '重新预检').props.onClick();
+  const oldKey = view().props.key;
+  f.find(top(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: 'other' } });
+  assert.notEqual(view().props.key, oldKey);
+  f.unmount(type);
+  assert.ok(requests[2].signal.aborted);
+  requests[2].resolve(failed('Exited draft')); await last;
+  assert.doesNotMatch(text(render()), /Exited draft/);
 });

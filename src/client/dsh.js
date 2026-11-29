@@ -74,6 +74,9 @@ const plugin = {
     const actions = {
       controllerSelection,
       diagnostics: createDiagnostics(),
+      authoringMemory: { workspaceId: '', workspaces: new Map() },
+      pickAuthorDirectory: () => ctx.uiWorkspace.pickDirectory(),
+      authoring: (input, signal) => requestHost('authoring', input, signal),
       noticeMemory: {},
       clearControllerTarget: (target) => { if (controllerTarget.getSnapshot() === target) controllerTarget.set(null); },
       requestTask: (request) => taskRequest.set(request),
