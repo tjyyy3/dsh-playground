@@ -5,3 +5,4 @@
         baseUrl: https://play.bohrium.com
         cliPath: playground
         releaseChannel: stable
+        allowControllerCodexChats: false

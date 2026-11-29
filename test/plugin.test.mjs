@@ -177,6 +177,14 @@ test('release channel comes from plugin config and defaults to stable', () => {
   assert.equal(normalizeSettings({ releaseChannel: 'preview' }).releaseChannel, 'stable');
 });
 
+test('[codex-read-switch] plugin config requires a literal true', () => {
+  assert.equal(normalizeSettings().allowControllerCodexChats, false);
+  for (const value of [false, 'yes', 'true', null, 1, {}, []]) {
+    assert.equal(normalizeSettings({ allowControllerCodexChats: value }).allowControllerCodexChats, false);
+  }
+  assert.equal(normalizeSettings({ allowControllerCodexChats: true }).allowControllerCodexChats, true);
+});
+
 test('#76: settings and environment reject remote HTTP before fetching', () => {
   const previousBase = process.env.PLAYGROUND_API_BASE;
   const previousFetch = globalThis.fetch;

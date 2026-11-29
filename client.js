@@ -1149,6 +1149,32 @@ function accountCheckDetail({ refusedText, failedCheck, current }) {
   return refusedText || (failedCheck ? msg("暂时无法确认登录状态。请检查连接后点击“重新检测”。", "Could not verify sign-in. Check the connection and select Check again.") : current.error);
 }
 __name(accountCheckDetail, "accountCheckDetail");
+function controllerCodexAccess({ loading, current }) {
+  const enabled = current.allowControllerCodexChats === true;
+  const status = loading ? msg("正在读取…", "Reading status…") : current.error ? msg("状态暂不可用", "Status unavailable") : enabled ? msg("已开启", "Enabled") : msg("已关闭（默认）", "Disabled (default)");
+  return h(
+    "div",
+    { className: "pg-settings-preference" },
+    h(
+      "div",
+      null,
+      h("span", null, msg("允许主控读取外部 Codex 对话内容", "Allow the controller to read external Codex chat content")),
+      h("small", null, msg(
+        "开启后，主控可以列出、总结并回复本机的外部 Codex 对话。关闭时仍可在右栏手动查看。",
+        "When enabled, the controller can list, summarize, and reply to local external Codex chats. You can still view them manually in the right sidebar when access is disabled."
+      )),
+      h("small", null, enabled ? msg(
+        "要关闭，请在 DSH 插件设置中把 allowControllerCodexChats 设为 false 后重新加载插件。",
+        "To disable access, set allowControllerCodexChats to false in the DSH plugin settings and reload the plugin."
+      ) : msg(
+        "要开启，请在 DSH 插件设置中把 allowControllerCodexChats 设为 true 后重新加载插件。",
+        "To enable access, set allowControllerCodexChats to true in the DSH plugin settings and reload the plugin."
+      ))
+    ),
+    h("strong", { "aria-live": "polite" }, status)
+  );
+}
+__name(controllerCodexAccess, "controllerCodexAccess");
 function renderSettingsAuth(props) {
   const {
     loading,
@@ -1171,6 +1197,7 @@ function renderSettingsAuth(props) {
     "section",
     { className: "pg-settings-auth", "aria-label": msg("Playground 登录状态", "Playground sign-in status") },
     accountCard(props),
+    controllerCodexAccess(props),
     checkDetail ? h("p", { className: "pg-error", role: "alert" }, checkDetail) : null,
     lastUser && !current.authenticated && !loading ? h(
       "p",

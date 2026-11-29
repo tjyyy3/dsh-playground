@@ -9442,6 +9442,25 @@ async function settingsPageFixture(t, { version = null, cliUpdate, configuredBas
     render: () => f.render(page.type, { ...getPage().props, checks, cliUpdate, configuredBase }) };
 }
 
+test('[codex-read-switch] connection settings show the default-off state and how to enable access', async (t) => {
+  const panel = await tokenPanel(t, { authenticated: false, allowControllerCodexChats: false }, { settings: true });
+  const view = panel.text();
+  assert.match(view, /允许主控读取外部 Codex 对话内容/);
+  assert.match(view, /已关闭（默认）/);
+  assert.match(view, /关闭时仍可在右栏手动查看/);
+  assert.match(view, /DSH 插件设置.*allowControllerCodexChats.*true.*重新加载插件/);
+});
+
+test('[codex-read-switch] English connection settings show enabled and how to disable access', async (t) => {
+  const panel = await tokenPanel(t, { authenticated: false, allowControllerCodexChats: true },
+    { settings: true, language: 'en' });
+  const view = panel.text();
+  assert.match(view, /Allow the controller to read external Codex chat content/);
+  assert.match(view, /\bEnabled\b/);
+  assert.match(view, /list, summarize, and reply/);
+  assert.match(view, /allowControllerCodexChats.*false.*reload the plugin/);
+});
+
 test('[settings-page] section navigation scrolls and announces attention markers', async (t) => {
   const h = await settingsPageFixture(t, { version: '0.7.0', cliUpdate: { current: '0.5.0', latest: '0.6.0' } });
   const tree = h.render();

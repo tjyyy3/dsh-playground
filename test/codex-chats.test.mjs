@@ -6,6 +6,7 @@ import { delimiter, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createCodexChats } from '../lib/controller/codex-chats.js';
 import * as codexRpc from '../lib/controller/codex-rpc.js';
+import { registerTaskTools } from '../lib/host/tools.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
 
 const cwd = await realpath('.');
@@ -169,6 +170,66 @@ test('a lost dispatch response is unknown and never triggers another send', asyn
   assert.equal(result.kind, 'unknown');
   assert.equal(result.source.threadId, item.id);
   assert.equal(calls.filter(({method}) => method === 'turn/start').length,1);
+});
+
+function controllerCodexTool(codexChats, allowControllerCodexChats) {
+  const tools = new Map();
+  registerTaskTools({
+    tools: { register: (tool) => tools.set(tool.name, tool) },
+    sessionProjections: { stateOf: () => ({ marker }) },
+  }, {}, { codexChats }, allowControllerCodexChats);
+  return tools.get('playground_controller_codex_chats');
+}
+
+for (const action of ['list', 'summary', 'reply']) {
+  test(`[codex-read-switch] blocks ${action} without reading conversation data`, async (t) => {
+    const privateThread = thread('private title');
+    const codexChats = t.mock.fn(async () => ({ kind: 'listed', threads: [privateThread] }));
+    const tool = controllerCodexTool(codexChats, false);
+    const result = await tool.execute({ action, thread_id: privateThread.id, target: privateThread.name, message: 'follow up' },
+      { agent: { id: marker.sessionId, session: {} } });
+    assert.equal(result.ok, false);
+    assert.equal(result.error?.code, 'controller_codex_chats_disabled');
+    assert.match(result.error.message, /已关闭.*默认关闭/);
+    assert.match(result.error.message, /DSH 插件设置.*allowControllerCodexChats.*true.*重新加载插件/);
+    assert.equal(codexChats.mock.callCount(), 0);
+    assert.ok(!JSON.stringify(result).includes(privateThread.id));
+    assert.ok(!JSON.stringify(result).includes(privateThread.name));
+    assert.deepEqual(tool.output.presentationMeta({}, result), {});
+  });
+}
+
+test('[codex-read-switch] enabled tools forward all three actions with the original inputs', async (t) => {
+  const selected = thread('selected chat');
+  const signal = new AbortController().signal;
+  const exec = { agent: { id: marker.sessionId, session: {} }, signal };
+  const codexChats = t.mock.fn(async ({ action }) => ({ kind: action, threads: [selected] }));
+  const tool = controllerCodexTool(codexChats, true);
+  const message = '  preserve my follow-up\n';
+  for (const [action, forwarded] of [['list', 'list'], ['summary', 'summary'], ['reply', 'choose']]) {
+    const result = await tool.execute({ action, thread_id: selected.id, target: selected.name, message }, exec);
+    assert.deepEqual(result, { ...marker, ok: true, kind: forwarded, threads: [selected],
+      ...(action === 'reply' ? { message } : {}) });
+  }
+  assert.deepEqual(codexChats.mock.calls.map(({ arguments: args }) => args), ['list', 'summary', 'choose'].map((action) =>
+    [{ ...marker, action, threadId: selected.id, target: selected.name }, signal]));
+});
+
+test('[codex-read-switch] disabled controller setting is reported while the browser can still list and read chats', async (t) => {
+  let service;
+  const browserPeer = {};
+  const ctx = { provide: (_key, value) => { service = value; }, typert: { register() {} },
+    get: () => ({ browserPeer }), invocation: { peer: browserPeer } };
+  const result = { kind: 'listed', threads: [thread('visible to browser')] };
+  const codexChats = t.mock.fn(async () => result);
+  registerWorkbenchQueries(ctx, { auth: async () => ({ authenticated: false }) },
+    { codexChats }, undefined, undefined, undefined, false);
+  assert.deepEqual(await service.query({ action: 'auth' }), { authenticated: false, allowControllerCodexChats: false });
+  for (const action of ['list', 'summary']) {
+    const input = { ...marker, action };
+    assert.deepEqual(await service.codexChats(input), result);
+    assert.deepEqual(codexChats.mock.calls.at(-1).arguments, [input, undefined]);
+  }
 });
 
 test('only the authenticated browser peer can invoke Codex RPCs', async () => {
