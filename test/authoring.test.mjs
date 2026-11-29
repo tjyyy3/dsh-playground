@@ -691,3 +691,42 @@ test('[review-142b] rejects malformed CLI preflight metadata before packaging', 
     assert.deepEqual(await service.prepare(f.input), { status: 'unavailable', error: 'cli_response' }, JSON.stringify(fields));
   }
 });
+
+
+test('[review-142c] accepts a registered Windows junction through its long and short parent paths', async () => {
+  const { canonicalSource } = await import('../lib/authoring-snapshot.js');
+  const parent = 'C:\\Author Workspaces';
+  const shortParent = 'C:\\AUTHOR~1';
+  const workspace = win32.join(parent, 'Registered');
+  const shortWorkspace = win32.join(shortParent, 'Registered');
+  const otherWorkspace = win32.join(shortParent, 'Other');
+  const target = 'D:\\Task Storage';
+  const task = win32.join(target, 'Forge Task');
+  const selected = win32.join(workspace, 'Forge Task');
+  const selectedShort = win32.join(shortWorkspace, 'Forge Task');
+  const selectedOther = win32.join(otherWorkspace, 'Forge Task');
+  const resolved = new Map([
+    [workspace, target], [shortWorkspace, target], [selected, task], [selectedShort, task],
+  ]);
+  const entries = new Map([
+    [parent, [1n, true]], [shortParent, [1n, true]], [win32.join(parent, 'Other'), [2n, false]],
+    [target, [3n, true]], [task, [4n, true]], [workspace, [5n, false]],
+  ]);
+  const options = {
+    paths: win32,
+    async resolvePath(path) {
+      assert.ok(resolved.has(path), `Unexpected realpath: ${path}`);
+      return resolved.get(path);
+    },
+    async stat(path) {
+      assert.ok(entries.has(path), `Unexpected lstat: ${path}`);
+      const [ino, directory] = entries.get(path);
+      return { dev: 1n, ino, birthtimeNs: 0n, isDirectory: () => directory };
+    },
+  };
+  assert.equal(await canonicalSource(workspace, selected, options), task);
+  assert.equal(await canonicalSource(workspace, selectedShort, options), task);
+  await assert.rejects(canonicalSource(workspace, selectedOther, options), { code: 'directory_outside_workspace' });
+  resolved.set(shortWorkspace, 'D:\\Other Storage');
+  await assert.rejects(canonicalSource(workspace, selectedShort, options), { code: 'directory_outside_workspace' });
+});

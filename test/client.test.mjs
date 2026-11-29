@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10044,4 +10044,76 @@ test('[review-142b] displays a preflight response error for malformed authoring 
   value = { status: 'unavailable', error: 'cli_response' };
   await click('开始预检');
   assert.match(text(render()), /预检响应格式无效/);
+});
+
+
+test('[review-142c] shows the Forge output diagnosis for a blank file and blocks packaging', async (t) => {
+  const { createAuthoring } = await import('../lib/authoring.js');
+  const { createPlaygroundCli } = await import('../lib/cli.js');
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-forge-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = join(root, 'workspace');
+  const taskDir = join(workspace, 'task');
+  await mkdir(workspace);
+  await cp(new URL('./fixtures/authoring/', import.meta.url), taskDir, { recursive: true });
+  await writeFile(join(taskDir, 'instruction.md'), [
+    '# Sum two', '## Task and scope', 'Goal: add two integer inputs.',
+    '## Method and steps', '## Environment and assets', '## Deliverables', 'Write the output file.',
+    '## Scoring and constraints', 'Completion requires the correct sum.',
+  ].join('\n'));
+  await writeFile(join(taskDir, 'tests', 'verification_plan.json'), JSON.stringify({ claims: [{}], checks: [{}] }));
+
+  const contract = { severity: 'error', code: 'OUTPUT_CONTRACT', path: 'task_spec.json',
+    message: 'Output 0 must declare file, format, and object schema.',
+    fix: 'Add a relative output file, explicit format, and JSON schema-like object.' };
+  const realCli = process.env.DSH_AUTHORING_REAL_CLI;
+  let packageCalls = 0;
+  const service = createAuthoring({
+    dataDir: join(root, 'data'),
+    workspaceRegistry: { list: () => [{ id: 'work', path: workspace }] },
+    cli: {
+      taskPreflight: realCli ? createPlaygroundCli({ command: realCli }).taskPreflight : async ({ taskDir }) => {
+        // Mirror the CLI 0.1.58 report for this Forge fixture in the offline suite.
+        const spec = JSON.parse(await readFile(join(taskDir, 'task_spec.json'), 'utf8'));
+        const outputs = spec.outputs.map(({ file, format, schema }) => ({ file, format, schema_declared: Boolean(schema) }));
+        const findings = outputs[0].schema_declared ? [] : [contract];
+        return { schema_version: 'playground-task-preflight/v1', profile: 'standard+forge',
+          summary: { errors: findings.length, warnings: 0, files: 7 }, findings,
+          public_metadata: { title: spec.title, workflow_steps: 1, outputs, checks: 1, claims: 1 } };
+      },
+      async taskPackage() { packageCalls++; },
+    },
+  });
+  t.after(() => service.dispose());
+
+  const { f, click, report, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => taskDir,
+    authoring: (input, signal) => service.prepare(input, signal),
+  });
+  const schema = { type: 'object' };
+  for (const schemaDeclared of [false, true]) {
+    await writeFile(join(taskDir, 'task_spec.json'), JSON.stringify({
+      title: 'Sum two', workflow: ['add'],
+      outputs: [
+        { file: '   ', format: 'json', ...(schemaDeclared ? { schema } : {}) },
+        { file: 'result.json', format: 'json', schema },
+      ],
+    }));
+    if (schemaDeclared) await buttonLabeled(f, report(), '重新预检').props.onClick();
+    else await click('开始预检');
+    const panel = report();
+    const diagnostic = f.find(panel, (node) => node.type === 'code' && node.props.title === 'OUTPUT_CONTRACT');
+    if (schemaDeclared) {
+      assert.equal(diagnostic, undefined);
+    } else {
+      assert.equal(text(diagnostic), 'task_spec.json');
+      assert.ok(text(panel).includes(contract.message));
+      assert.ok(text(panel).includes(contract.fix));
+    }
+    assert.match(text(panel), /outputs\[0\]\.file/);
+    assert.match(text(panel), schemaDeclared ? /1 错误/ : /2 错误/);
+    assert.match(text(render()), /result\.json/);
+    assert.doesNotMatch(text(render()), /预检响应格式无效/);
+  }
+  assert.equal(packageCalls, 0);
 });
