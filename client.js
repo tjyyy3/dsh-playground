@@ -796,7 +796,7 @@ __name(stateLabel, "stateLabel");
 var zhText = /* @__PURE__ */ __name((key2) => key2.split(".").reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key2, "zhText");
 
 // src/client/controller/index.js
-var React16 = __toESM(require("react"), 1);
+var React17 = __toESM(require("react"), 1);
 
 // src/client/shared/workspaces.js
 function workspaceOptions(items) {
@@ -946,13 +946,13 @@ function taskWebUrl(task, webBase) {
   return root ? `${root}/challenge/${encodeURIComponent(id)}` : void 0;
 }
 __name(taskWebUrl, "taskWebUrl");
-function openWebButton(value, title, { label: label2 = msg("在网页中打开", "Open in browser"), className = "" } = {}) {
+function openWebButton(value, title2, { label: label2 = msg("在网页中打开", "Open in browser"), className = "" } = {}) {
   const url = openableWebUrl(value);
   if (!url) return null;
   return h("button", {
     type: "button",
     className: className ? `pg-button ${className}` : "pg-button",
-    "aria-label": title ? msg(`在网页中打开：${title}`, `Open in browser: ${title}`) : label2,
+    "aria-label": title2 ? msg(`在网页中打开：${title2}`, `Open in browser: ${title2}`) : label2,
     onClick: /* @__PURE__ */ __name(() => {
       window.open(url, "_blank", "noopener,noreferrer");
     }, "onClick")
@@ -1081,21 +1081,21 @@ function tokenForm({
   submitToken,
   tokenId
 }) {
-  const title = verifyFirst ? msg("切换账号", "Switch account") : msg("API 令牌登录", "Sign in with an API token");
+  const title2 = verifyFirst ? msg("切换账号", "Switch account") : msg("API 令牌登录", "Sign in with an API token");
   const disabled = loginBusy || tokenBusy;
   const submit = /* @__PURE__ */ __name((label2) => button(label2, { type: "submit", className: "pg-button pg-primary", disabled }), "submit");
   const cancel = button(msg("取消", "Cancel"), { disabled: writingToken || loginBusy, onClick: cancelDraft });
   const verifyLabel = tokenBusy ? msg("正在验证…", "Verifying…") : msg("验证新账号", "Verify new account");
   return h(
     "form",
-    { className: "pg-settings-switch", "aria-label": title, onSubmit: /* @__PURE__ */ __name((event) => {
+    { className: "pg-settings-switch", "aria-label": title2, onSubmit: /* @__PURE__ */ __name((event) => {
       event.preventDefault();
       if (!disabled) return submitToken();
     }, "onSubmit") },
     h(
       "div",
       { className: "pg-settings-switch-head" },
-      h("h3", null, title),
+      h("h3", null, title2),
       verifyFirst ? h("span", { className: "pg-settings-switch-note" }, msg(
         "只影响之后的操作，已有任务和提交记录保留原归属",
         "Applies to future operations. Existing tasks and submissions keep their original owners."
@@ -1358,12 +1358,12 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     onStatusChange?.(!state || checking ? "checking" : state.authenticated ? "authenticated" : state.error || ["network", "unavailable"].includes(state.reason) ? "unavailable" : "unauthenticated", state?.user, state?.baseUrl, state?.cliUpdate, state?.reason);
   }, [state, checking, onStatusChange]);
   const canWrite = /* @__PURE__ */ __name(() => active && page.isCurrent() && !scope.pending("write"), "canWrite");
-  const writeCredential = /* @__PURE__ */ __name(async (action, onSuccess, onError) => {
+  const writeCredential = /* @__PURE__ */ __name(async (action2, onSuccess, onError) => {
     scope.abort("auth");
     const readAfterWrite = scope.begin("write");
     if (!readAfterWrite) return;
     try {
-      await action();
+      await action2();
       if (!readAfterWrite.isCurrent()) return;
       if (page.isCurrent()) onSuccess();
       await check();
@@ -2179,7 +2179,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
   const installSpec = gitSource ? gitSpec : registrySource && registryReady && target && release.compatible !== false ? `dsh-playground@${target.version}` : null;
   const specLabel = gitSource ? "Git spec" : "npm spec";
   const rateLimited = release.error === "rate_limited";
-  const errorText = {
+  const errorText2 = {
     info_timeout: msg("读取本地版本信息超时。请稍后重试。", "Reading local version information timed out. Try again later."),
     timeout: msg("检查发布版本超时。请稍后检查。", "The release check timed out. Try again later."),
     rate_limited: msg(`GitHub 请求额度已用完。额度恢复时间为 ${release.resetAt || "未知"}，恢复前不会再次请求。`, `GitHub rate limit reached. Requests resume after ${release.resetAt || "an unknown reset time"}.`),
@@ -2192,7 +2192,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
     loading: msg("正在读取插件版本…", "Reading plugin version…"),
     unchecked: msg("尚未检查更新。", "Updates have not been checked yet."),
     checking: msg("正在检查发布版本…", "Checking releases…"),
-    unavailable: errorText,
+    unavailable: errorText2,
     ready: target && registrySource && !registryReady ? release.registry?.status === "pending" ? msg(`GitHub 已发布 ${targetLabel}，npm ${release.registry.stage === "tarball" ? "安装包" : "版本"}尚未就绪（404）。请稍后再次检查更新。`, `GitHub released ${targetLabel}. The npm ${release.registry.stage === "tarball" ? "package" : "version"} is unavailable (404). Check again later.`) : msg(`GitHub 已发布 ${targetLabel}，无法确认 npm 版本及安装包是否就绪${release.registry?.error === "timeout" ? "（检查超时）" : ""}。请检查网络后重试。`, `GitHub released ${targetLabel}. Could not verify npm version and package availability${release.registry?.error === "timeout" ? " (check timed out)" : ""}. Check the network and try again.`) : target && release.compatible === false ? msg(`版本 ${targetLabel} 与当前 DSH 不兼容。`, `Version ${targetLabel} is incompatible with this DSH host.`) : target ? {
       current: msg(`当前已运行此版本（${targetChannel}）。`, `You are running this version (${targetChannel}).`),
       upgrade: msg(`可升级至 ${targetLabel}。`, `Update available: ${targetLabel}.`),
@@ -2536,12 +2536,12 @@ function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true
     const abort = control.read;
     return () => abort.abort();
   }, [query, listRefresh]);
-  async function read(action, threadId) {
+  async function read(action2, threadId) {
     control.read?.abort();
     const abort = new AbortController();
     control.read = abort;
     try {
-      const result = await query({ action, workspaceId, sessionId, ...threadId ? { threadId } : {} }, abort.signal);
+      const result = await query({ action: action2, workspaceId, sessionId, ...threadId ? { threadId } : {} }, abort.signal);
       if (!abort.signal.aborted) setData(result);
     } catch {
       if (!abort.signal.aborted) setData({ kind: "unavailable" });
@@ -2919,13 +2919,13 @@ function ControllerHandoffDialog({
   selectWorkspace,
   addTaskWorkspace,
   message: message2,
-  action,
+  action: action2,
   close
 }) {
   const [picker] = React8.useState(() => ({ pending: false }));
   const [adding, setAdding] = React8.useState(false);
   const [addError, setAddError] = React8.useState("");
-  const title = msg("交给工作区主控", "Hand off to workspace controller");
+  const title2 = msg("交给工作区主控", "Hand off to workspace controller");
   const groupName = React8.useId();
   const [others, setOthers] = React8.useState(null);
   const [platformCheck, setPlatformCheck] = React8.useState(null);
@@ -2984,7 +2984,7 @@ function ControllerHandoffDialog({
   const workspaceCheck = workspaces.state === "error" || ["workspace_missing", "directory_missing"].includes(inspection?.code) ? [msg("无法读取", "Unavailable"), "error"] : workspace ? [msg("已注册", "Registered"), "ready"] : [msg("等待选择", "Choose a workspace"), "muted"];
   const selected = workspace && controllerStatus(workspace);
   const platformKind = platformCheck?.challengeId === challengeId && platformCheck.query === query && platformCheck.checkAttempt === checkAttempt ? platformCheck.kind : null;
-  const actionDisabled = busy || adding || Boolean(action?.handoff && (platformKind === "gated" || action.initializes && !platformKind));
+  const actionDisabled = busy || adding || Boolean(action2?.handoff && (platformKind === "gated" || action2.initializes && !platformKind));
   const platformResult = {
     readable: [msg("可查看题面", "Statement available"), "ready"],
     gated: [msg("需要访问权限", "Access required"), "warning"],
@@ -3004,12 +3004,12 @@ function ControllerHandoffDialog({
   ) : msg("Codex 子智能体可用性待核对。", "Codex subagent availability is unverified.");
   return h(
     import_dsh_client_ui_primitives.Modal,
-    { open: true, headless: true, backdropBlur: true, className: "pg-task-modal pg-controller-dialog pg-handoff-dialog", title, onClose: dismiss },
+    { open: true, headless: true, backdropBlur: true, className: "pg-task-modal pg-controller-dialog pg-handoff-dialog", title: title2, onClose: dismiss },
     h("style", null, taskModalCss + controllerDialogCss + handoffCss),
     h(
       "header",
       { className: "pg-task-header" },
-      h("h2", { tabIndex: -1, "data-modal-autofocus": true }, title),
+      h("h2", { tabIndex: -1, "data-modal-autofocus": true }, title2),
       h(
         "button",
         { type: "button", className: "pg-task-close", "aria-label": msg("关闭交接弹窗", "Close handoff dialog"), disabled: busy || adding, onClick: dismiss },
@@ -3100,7 +3100,7 @@ function ControllerHandoffDialog({
       { className: "pg-task-footer" },
       h("p", null, msg("提交评测需在参赛任务中另行请求。", "Request evaluation separately in the participation task.")),
       h("button", { type: "button", className: "pg-task-button", disabled: busy || adding, onClick: dismiss }, accepted ? msg("关闭", "Close") : msg("取消", "Cancel")),
-      action || busy ? h(
+      action2 || busy ? h(
         "button",
         {
           type: "button",
@@ -3108,11 +3108,11 @@ function ControllerHandoffDialog({
           disabled: actionDisabled,
           "data-busy": busy,
           onClick: /* @__PURE__ */ __name(() => {
-            if (!actionDisabled) return action?.run();
+            if (!actionDisabled) return action2?.run();
           }, "onClick")
         },
         busy ? h("svg", { viewBox: "0 0 24 24", "aria-hidden": true }, h("path", { d: "M21 12a9 9 0 1 1-9-9" })) : null,
-        busy ? state.phase === "opening" ? msg("正在打开…", "Opening…") : state.phase === "initializing" ? msg("正在初始化…", "Setting up…") : msg("正在交接…", "Handing off…") : action.label
+        busy ? state.phase === "opening" ? msg("正在打开…", "Opening…") : state.phase === "initializing" ? msg("正在初始化…", "Setting up…") : msg("正在交接…", "Handing off…") : action2.label
       ) : null
     )
   );
@@ -3289,9 +3289,9 @@ function enterNotices(state, snapshot2, time) {
   };
 }
 __name(enterNotices, "enterNotices");
-function actOnNotices(state, view, action, time) {
-  if (action === "enable" || action === "disable") {
-    const enabled = action === "enable";
+function actOnNotices(state, view, action2, time) {
+  if (action2 === "enable" || action2 === "disable") {
+    const enabled = action2 === "enable";
     if (enabled === state.enabled) return state;
     const sites = Object.fromEntries(Object.entries(state.sites).map(([scope, site2]) => [scope, {
       ...site2,
@@ -3301,7 +3301,7 @@ function actOnNotices(state, view, action, time) {
     }]));
     return { ...state, enabled, baseline: "silent", sites };
   }
-  if (action !== "snooze" && action !== "acknowledge" || !state.enabled || view?.status !== "ready" || !Object.hasOwn(state.sites, view.scope)) return state;
+  if (action2 !== "snooze" && action2 !== "acknowledge" || !state.enabled || view?.status !== "ready" || !Object.hasOwn(state.sites, view.scope)) return state;
   const site = state.sites[view.scope];
   const batchIds = new Set(view.batchIds);
   const keys = new Set(view.items.map((item) => item.key));
@@ -3320,7 +3320,7 @@ function actOnNotices(state, view, action, time) {
     if (remaining.length) pending.push({ ...batch, entries: remaining });
   }
   if (!actedOn.length) return state;
-  const snooze = action === "snooze";
+  const snooze = action2 === "snooze";
   if (snooze) {
     const now = clockTime(time);
     const dueAt = (Math.floor((now + beijingOffset) / day2) + 1) * day2 - beijingOffset;
@@ -3499,9 +3499,9 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
     return () => clearTimeout(timer);
   }, [view]);
   if (!view?.items.length) return null;
-  function dismiss(action) {
+  function dismiss(action2) {
     reading.current?.abort();
-    saveState(memory, actOnNotices(readState(memory), view, action, Date.now()));
+    saveState(memory, actOnNotices(readState(memory), view, action2, Date.now()));
     setView(null);
   }
   __name(dismiss, "dismiss");
@@ -3512,13 +3512,13 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
       const abort = new AbortController();
       reading.current = abort;
       setReadingKey(item.key);
-      const { challengeId, title: title2, ...source } = target;
+      const { challengeId, title: title3, ...source } = target;
       const detail = await query({ action: "challenge", challengeId }, abort.signal).catch(() => void 0);
       if (abort.signal.aborted) return;
       reading.current = null;
       setReadingKey("");
       const resolved = detail?.ok && String(detail.id) === challengeId;
-      target = resolved && !detail.contentGated ? { kind: "challenge", challengeId, title: msg(detail.titleZh || detail.title, detail.title || detail.titleZh) || title2 } : { ...source, kind: "collection", ...resolved && detail.contentGated && { gatedChallengeId: challengeId } };
+      target = resolved && !detail.contentGated ? { kind: "challenge", challengeId, title: msg(detail.titleZh || detail.title, detail.title || detail.titleZh) || title3 } : { ...source, kind: "collection", ...resolved && detail.contentGated && { gatedChallengeId: challengeId } };
     }
     onCoordinate(target, {
       scope: view.scope,
@@ -3532,11 +3532,11 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
   }
   __name(coordinate, "coordinate");
   const unknown = msg("暂未公布", "Not announced");
-  const title = view.kind === "overview" ? msg("正在进行的比赛", "Ongoing competitions") : view.kind === "reminder" ? msg("赛事提醒", "Competition reminders") : msg("新比赛提醒", "New competition alerts");
+  const title2 = view.kind === "overview" ? msg("正在进行的比赛", "Ongoing competitions") : view.kind === "reminder" ? msg("赛事提醒", "Competition reminders") : msg("新比赛提醒", "New competition alerts");
   const count = view.items.length;
   return h(
     import_dsh_client_ui_primitives2.Modal,
-    { open: true, headless: true, backdropBlur: true, className: "pg-task-modal pg-controller-dialog pg-contest-notice", title, onClose: /* @__PURE__ */ __name(() => dismiss("snooze"), "onClose") },
+    { open: true, headless: true, backdropBlur: true, className: "pg-task-modal pg-controller-dialog pg-contest-notice", title: title2, onClose: /* @__PURE__ */ __name(() => dismiss("snooze"), "onClose") },
     h("style", null, taskModalCss + controllerDialogCss + noticeCss),
     h(
       "header",
@@ -3545,7 +3545,7 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
         "div",
         { className: "pg-notice-heading" },
         h("span", { className: "pg-dialog-label" }, msg(`EVENTS · ${count} 条 · 按最近截止排序`, `EVENTS · ${count} · Earliest deadlines first`)),
-        h("h2", { tabIndex: -1, "data-modal-autofocus": true }, title),
+        h("h2", { tabIndex: -1, "data-modal-autofocus": true }, title2),
         h("p", null, view.kind === "overview" ? msg("只列出能由官方状态或带时区赛程确认正在进行的比赛和赛期。", "Ongoing competitions and rounds are verified by official status or a schedule with a time zone.") : msg("查看比赛和赛期。进行中状态来自官方状态或带时区赛程。", "Explore competitions and rounds. Ongoing status comes from official status or a schedule with a time zone."))
       ),
       h(
@@ -4154,11 +4154,11 @@ function DispatchChallengeButton({ challenge, handoff, beforeDispatch, primary =
   }, gated ? msg("题面需要权限", "Statement access required") : busy && handoff.state.challenge?.id === String(challenge.id) ? msg("正在交接…", "Handing off…") : msg("交给主控", "Hand off to controller"));
 }
 __name(DispatchChallengeButton, "DispatchChallengeButton");
-function overviewSection(title, children) {
+function overviewSection(title2, children) {
   return h(
     "section",
-    { className: "pg-detail-section", "aria-label": title },
-    h("h3", { className: "pg-detail-rule" }, title),
+    { className: "pg-detail-section", "aria-label": title2 },
+    h("h3", { className: "pg-detail-rule" }, title2),
     children
   );
 }
@@ -4264,15 +4264,15 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
     };
   }, [query, challengeId]);
   const shown = detail || challenge;
-  const title = msg(shown.titleZh || shown.title, shown.title || shown.titleZh) || challengeId;
-  const statusLabel = shown.status && (locales[currentLanguage()].states[shown.status] || shown.status);
+  const title2 = msg(shown.titleZh || shown.title, shown.title || shown.titleZh) || challengeId;
+  const statusLabel2 = shown.status && (locales[currentLanguage()].states[shown.status] || shown.status);
   const source = {
     benchmark: msg("基准", "Benchmark"),
     community: msg("社区", "Community"),
     hackathon: msg("黑客松", "Hackathon"),
     arena: msg("竞技场", "Arena")
   };
-  const facts = [
+  const facts2 = [
     competition,
     group || shown.discipline,
     shown.origin && msg(
@@ -4332,7 +4332,7 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
     { className: "pg-drawer-backdrop", "data-drawer": "challenge", onMouseDown: dismiss },
     h(
       "aside",
-      { className: "pg-drawer pg-challenge-drawer", role: "dialog", "aria-modal": true, "aria-label": msg(`${title} 赛题详情`, `Challenge details: ${title}`), "aria-busy": busy, onMouseDown: /* @__PURE__ */ __name((event) => event.stopPropagation(), "onMouseDown"), ref: /* @__PURE__ */ __name((node) => {
+      { className: "pg-drawer pg-challenge-drawer", role: "dialog", "aria-modal": true, "aria-label": msg(`${title2} 赛题详情`, `Challenge details: ${title2}`), "aria-busy": busy, onMouseDown: /* @__PURE__ */ __name((event) => event.stopPropagation(), "onMouseDown"), ref: /* @__PURE__ */ __name((node) => {
         focus.dialog = node;
       }, "ref") },
       h("style", null, challengeDetailCss),
@@ -4359,12 +4359,12 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
         { className: "pg-detail-heading" },
         h("h2", { className: "pg-drawer-title", tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
           focus.title = node;
-        }, "ref") }, title),
+        }, "ref") }, title2),
         h(
           "div",
           { className: "pg-detail-facts" },
-          statusLabel ? h("span", { className: "pg-badge", "data-tone": statusTone(shown.status) }, statusLabel) : null,
-          facts.map((fact, index) => h("span", { key: index, className: "pg-badge" }, fact))
+          statusLabel2 ? h("span", { className: "pg-badge", "data-tone": statusTone(shown.status) }, statusLabel2) : null,
+          facts2.map((fact, index) => h("span", { key: index, className: "pg-badge" }, fact))
         )
       ),
       h(
@@ -4405,17 +4405,17 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
       h(
         "footer",
         { className: "pg-detail-footer" },
-        handoff ? h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true }) : null,
+        handoff ? h(DispatchChallengeButton, { challenge: { id: challengeId, title: title2 }, handoff, beforeDispatch: dismiss, primary: true }) : null,
         requestTask ? h("button", {
           type: "button",
           className: "pg-button",
           disabled: detail?.contentGated === true || handoff?.gatedIds?.has(challengeId) || void 0,
           onClick: /* @__PURE__ */ __name(() => {
             dismiss();
-            requestTask({ id: challengeId, title, mode: "participate" });
+            requestTask({ id: challengeId, title: title2, mode: "participate" });
           }, "onClick")
         }, msg("开始参赛任务", "Start participation task")) : null,
-        openWebButton(detail?.webUrl || challenge.webUrl, title, { label: msg("在网页中查看", "View on the web"), className: "pg-detail-web" })
+        openWebButton(detail?.webUrl || challenge.webUrl, title2, { label: msg("在网页中查看", "View on the web"), className: "pg-detail-web" })
       )
     )
   );
@@ -4664,15 +4664,15 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
       }
       if (typeof result?.webBase === "string") onWebBase?.(result.webBase);
       if (latest.metadataOnly) return;
-      const facts = pageFacts(result?.challenges);
-      setList({ selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, ...facts });
+      const facts2 = pageFacts(result?.challenges);
+      setList({ selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, ...facts2 });
       if (next.season && table && !table.some((item) => item && typeof item === "object" && competitionValue(item) === next.season)) {
         setSeason("");
         setPeriod("");
         setGroup("");
         return readFirstPage({ ...next, season: "", period: "", group: "" }, { notice: ["之前选择的比赛已不在列表中，已改为显示全部比赛。", "The selected competition is no longer listed. Showing all competitions."] });
       }
-      setStatus(facts.missing ? [`赛题目录已更新，有 ${facts.missing} 道赛题读取失败。`, `Catalog updated. Challenges that failed to load: ${facts.missing}.`] : ["赛题目录已更新。", "Challenge catalog updated."]);
+      setStatus(facts2.missing ? [`赛题目录已更新，有 ${facts2.missing} 道赛题读取失败。`, `Catalog updated. Challenges that failed to load: ${facts2.missing}.`] : ["赛题目录已更新。", "Challenge catalog updated."]);
     } catch {
       if (latest.controller === controller && !latest.metadataOnly) handleReadFailure("load", next, void 0, refresh);
     } finally {
@@ -4701,18 +4701,18 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
       const result = await query({ ...shown.input, page, ...shown.pageSignature ? { page_signature: shown.pageSignature } : {} }, controller.signal);
       if (latest.controller !== controller) return;
       if (result?.ok === false) return handleReadFailure("more", shown.filters, result.error);
-      const facts = pageFacts(result?.challenges);
+      const facts2 = pageFacts(result?.challenges);
       const added = uniqueCards(result?.challenges?.items, new Set(shown.items.map((item) => String(item.id))));
-      const hasMore = facts.hasMore && Array.isArray(result?.challenges?.items) && result.challenges.items.length > 0;
+      const hasMore = facts2.hasMore && Array.isArray(result?.challenges?.items) && result.challenges.items.length > 0;
       if (!hasMore && latest.more && typeof document !== "undefined" && document.activeElement === latest.more) latest.refocus = added.map((item) => String(item.id));
       setList({
         ...shown,
         page,
         items: [...shown.items, ...added],
         updatedAt: Date.now(),
-        ...facts,
-        total: facts.total ?? shown.total,
-        missing: Math.max(shown.missing, facts.missing),
+        ...facts2,
+        total: facts2.total ?? shown.total,
+        missing: Math.max(shown.missing, facts2.missing),
         hasMore
       });
       setStatus(added.length ? [`已加载 ${added.length} 道赛题。`, `Challenges loaded: ${added.length}.`] : ["没有更多赛题。", "No more challenges."]);
@@ -5105,7 +5105,7 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
         )
       ),
       h("div", { className: "pg-challenge-grid" }, challenges.map((item) => {
-        const title = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
+        const title2 = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
         const id = String(item.id);
         const progressLines = progressSummary(progressFor(item, tracked.has(id) ? historyById?.[id] : void 0), msg);
         const itemGroup = groupFor(item);
@@ -5124,10 +5124,10 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
           h(
             "div",
             { className: "pg-head" },
-            h("span", { className: "pg-challenge-id" }, openWebButton(item.webUrl, title, { label: String(item.id) }) || item.id),
+            h("span", { className: "pg-challenge-id" }, openWebButton(item.webUrl, title2, { label: String(item.id) }) || item.id),
             status2 ? h("span", { className: "pg-badge", "data-tone": statusTone(item.status) }, status2) : null
           ),
-          h("h3", null, title),
+          h("h3", null, title2),
           h("p", { className: "pg-note pg-challenge-meta" }, [itemGroup, item.discipline || item.origin].filter(Boolean).join(" · ") || msg("Playground 赛题", "Playground challenge")),
           difficulty !== void 0 || attempts !== void 0 ? h(
             "div",
@@ -5152,7 +5152,7 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
               type: "button",
               className: "pg-button pg-challenge-detail",
               "aria-haspopup": "dialog",
-              "aria-label": msg(`查看详情：${title}`, `View details: ${title}`),
+              "aria-label": msg(`查看详情：${title2}`, `View details: ${title2}`),
               onClick: /* @__PURE__ */ __name(() => openDetail(item), "onClick"),
               ref: /* @__PURE__ */ __name((node) => {
                 if (node) latest.details.set(String(item.id), node);
@@ -5593,11 +5593,11 @@ function readiness({ workspace, inspection, authStatus, actions }) {
     "div",
     null,
     h("h3", null, msg("准备就绪检查", "Readiness check")),
-    h("ol", { className: "pg-home-readiness" }, steps.map(([done, title, detail, label2, run], index) => h(
+    h("ol", { className: "pg-home-readiness" }, steps.map(([done, title2, detail, label2, run], index) => h(
       "li",
       { key: index, "data-state": done ? "done" : index === next ? "next" : "todo" },
       h("span", { className: "pg-home-step", "aria-hidden": true }, done ? "✓" : String(index + 1).padStart(2, "0")),
-      h("div", null, h("strong", null, title), h("small", null, detail)),
+      h("div", null, h("strong", null, title2), h("small", null, detail)),
       h("span", { className: "pg-home-step-status" }, done ? msg("就绪", "Ready") : msg("待完成", "Pending")),
       homeAction(label2, run)
     )))
@@ -5778,7 +5778,7 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
         null,
         h("h2", null, msg("最新挑战", "Latest challenges")),
         h("ul", { className: "pg-home-latest" }, challenges.map((item) => {
-          const title = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
+          const title2 = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
           return h(
             "li",
             { key: item.id },
@@ -5790,7 +5790,7 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
                 else entries.current.delete(item.id);
               }, "ref"),
               onClick: /* @__PURE__ */ __name(() => setDetail({ ...item }), "onClick")
-            }, title),
+            }, title2),
             positiveCount(item.attempts) ? h("span", null, msg(formatHomeNumber(item.attempts) + " 次", formatHomeNumber(item.attempts) + " attempts")) : null
           );
         }))
@@ -5831,7 +5831,7 @@ function playgroundTaskSessions(catalog) {
 __name(playgroundTaskSessions, "playgroundTaskSessions");
 
 // src/client/authoring/index.js
-var React15 = __toESM(require("react"), 1);
+var React16 = __toESM(require("react"), 1);
 
 // lib/authoring-metadata.js
 var isRecord = /* @__PURE__ */ __name((value) => value !== null && typeof value === "object" && !Array.isArray(value), "isRecord");
@@ -5839,10 +5839,269 @@ var isCount = /* @__PURE__ */ __name((value) => Number.isSafeInteger(value) && v
 function validPreflightMetadata(value) {
   if (value === void 0) return true;
   if (!isRecord(value)) return false;
-  const { profile, title, workflowSteps, checks, claims, outputs } = value;
-  return [profile, title].every((text) => text === void 0 || typeof text === "string") && [workflowSteps, checks, claims].every((count) => count === void 0 || isCount(count)) && (outputs === void 0 || Array.isArray(outputs) && outputs.every((output) => isRecord(output) && typeof output.file === "string" && output.file.trim() !== "" && (output.format === void 0 || typeof output.format === "string") && (output.schema_declared === void 0 || typeof output.schema_declared === "boolean")));
+  const { profile, title: title2, workflowSteps, checks, claims, outputs } = value;
+  return [profile, title2].every((text) => text === void 0 || typeof text === "string") && [workflowSteps, checks, claims].every((count) => count === void 0 || isCount(count)) && (outputs === void 0 || Array.isArray(outputs) && outputs.every((output) => isRecord(output) && typeof output.file === "string" && output.file.trim() !== "" && (output.format === void 0 || typeof output.format === "string") && (output.schema_declared === void 0 || typeof output.schema_declared === "boolean")));
 }
 __name(validPreflightMetadata, "validPreflightMetadata");
+
+// src/client/authoring/upload.js
+var React15 = __toESM(require("react"), 1);
+var title = /* @__PURE__ */ __name(() => msg("上传到平台", "Upload to Playground"), "title");
+var visibilityLabel = /* @__PURE__ */ __name((value) => value === "public" ? msg("公开", "Public") : msg("私有", "Private"), "visibilityLabel");
+var shortKey = /* @__PURE__ */ __name((key2) => key2.length > 27 ? `${key2.slice(0, 20)}…${key2.slice(-6)}` : key2, "shortKey");
+var statusLabel = /* @__PURE__ */ __name((value) => ({
+  uploading: msg("上传中", "Uploading"),
+  received: msg("题包已接收", "Package received"),
+  rejected: msg("上传被拒绝", "Upload rejected"),
+  unknown: msg("结果待核对", "Upload result unconfirmed")
+})[value], "statusLabel");
+function errorText(code) {
+  return {
+    account_required: msg("请在连接设置中核实 Playground 账号。", "Verify your Playground account in Connection settings."),
+    confirm_again: msg("确认已失效。请检查当前账号和上传设置，再次核对。", "Review the current account and upload settings, then open confirmation again."),
+    insecure_endpoint: msg("完整题包含隐藏评测材料，需要 HTTPS 上传端点。", "Complete packages include hidden grading files and require an HTTPS upload endpoint."),
+    upload_record_failed: msg("无法读写 Host 的上传记录，请检查私有目录。", "Could not access the Host upload record. Check the private storage directory."),
+    upload_plan_failed: msg("无法生成确认信息。请检查 CLI、题包大小和上传端点。", "Could not prepare confirmation. Check the CLI, package size and upload endpoint.")
+  }[code] || msg("暂时无法核对上传。请刷新状态。", "Could not check the upload. Refresh its status.");
+}
+__name(errorText, "errorText");
+function action(label2, onClick, { primary, disabled } = {}) {
+  return h("button", { type: "button", className: primary ? "pg-button pg-primary" : "pg-button", onClick, disabled }, label2);
+}
+__name(action, "action");
+function facts(rows) {
+  return h("dl", null, rows.filter(([, value]) => value != null).map(([label2, value]) => h("div", { key: label2 }, h("dt", null, label2), h("dd", null, value))));
+}
+__name(facts, "facts");
+function packageFacts(value, visibilityPicker) {
+  return facts([
+    [msg("账号", "Account"), value.accountName],
+    [msg("上传端点", "Upload endpoint"), h("code", null, value.endpoint)],
+    [msg("可见性", "Visibility"), visibilityPicker || visibilityLabel(value.visibility)],
+    [msg("包摘要", "Package digest"), h(
+      React15.Fragment,
+      null,
+      `ZIP · ${value.sizeBytes.toLocaleString()} B`,
+      h("code", { className: "pg-author-upload-sha" }, value.sha256)
+    )],
+    [msg("幂等键", "Idempotency key"), h("code", { title: value.idempotencyKey }, shortKey(value.idempotencyKey))],
+    [msg("上传总时限", "Upload time limit"), msg(`${value.timeout / 6e4} 分钟`, `${value.timeout / 6e4} minutes`)]
+  ]);
+}
+__name(packageFacts, "packageFacts");
+function refusal(status) {
+  const reason = {
+    400: msg("请求格式无效。", "The request was invalid."),
+    401: msg("身份验证失败。", "The Worker did not accept the current sign-in."),
+    403: msg("当前账号无权上传。", "The current account lacks upload permission."),
+    404: msg("上传端点不存在。", "The upload endpoint was not found."),
+    409: msg("提交与平台已有记录冲突。", "The request conflicts with an existing platform record."),
+    413: msg("题包超出平台大小限制。", "The package exceeds the platform size limit."),
+    415: msg("平台不接受该题包格式。", "The platform does not accept this package format."),
+    422: msg("平台无法处理该题包。", "The platform could not process the package.")
+  }[status] || msg("Worker 拒绝了该请求。", "The Worker rejected the request.");
+  return `${reason} (HTTP ${status})`;
+}
+__name(refusal, "refusal");
+function Receipt({ operation, retry, disabled }) {
+  const { receipt, status, startedAt } = operation;
+  const timestamp2 = new Date(startedAt).toLocaleString();
+  return h(
+    "article",
+    { className: "pg-author-upload-record" },
+    h(
+      "div",
+      { className: "pg-author-upload-status", "data-state": status },
+      h("strong", null, statusLabel(status)),
+      h("time", { dateTime: startedAt }, timestamp2)
+    ),
+    h("details", null, h("summary", null, msg("查看上传记录", "Upload record")), packageFacts(operation)),
+    receipt ? facts([
+      [msg("赛题编号", "Challenge ID"), receipt.challengeId],
+      [msg("来源题目编号", "Source question ID"), receipt.sourceQuestionId],
+      [msg("平台处理", "Platform processing"), receipt.wenyon === "pending" ? msg("等待处理", "Pending") : null],
+      [msg("赛题链接", "Challenge link"), receipt.challengeUrl && h(
+        "a",
+        { href: receipt.challengeUrl, target: "_blank", rel: "noopener noreferrer" },
+        msg("在 Playground 查看", "View in Playground")
+      )]
+    ]) : null,
+    status === "received" ? h("p", null, msg("赛题详情和发布状态请以平台为准。", "Check Playground for challenge details and publication status.")) : null,
+    status === "rejected" ? h("p", null, refusal(operation.httpStatus)) : null,
+    status === "unknown" ? h(
+      React15.Fragment,
+      null,
+      h("p", null, msg(
+        "先核对平台是否已收到题包。再次尝试会沿用原题包与幂等键。",
+        "Check whether Playground received the package. A retry uses the original ZIP and idempotency key."
+      )),
+      action(msg("再次尝试", "Try again"), () => retry(operation.visibility, operation.id), { disabled })
+    ) : null
+  );
+}
+__name(Receipt, "Receipt");
+function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, warnings, expirePreview }) {
+  const scope = useRequestScope([authoring, workspaceId, draft?.id, draft?.directory]);
+  const bound = /* @__PURE__ */ __name(() => ({ workspaceId, draftId: draft?.id, taskDir: draft?.directory || "" }), "bound");
+  const [confirmation, setConfirmation] = React15.useState(null);
+  const [operations, setOperations] = React15.useState([]);
+  const [error, setError] = React15.useState("");
+  const [busy, setBusy] = React15.useState("");
+  const held = React15.useRef(null);
+  const refresh = /* @__PURE__ */ __name(async () => {
+    if (!workspaceId || !authoring || !accountVerified) return;
+    const operation = scope.begin("status");
+    if (!operation) return;
+    try {
+      const value = await authoring({ action: "uploadStatus", workspaceId, ...draft?.id ? { draftId: draft.id } : {} }, operation.signal);
+      if (operation.isCurrent()) {
+        setOperations(value.operations || []);
+        if (value.error) setError(value.error);
+      }
+    } catch {
+      if (operation.isCurrent()) setError("upload_status_failed");
+    } finally {
+      operation.finish();
+    }
+  }, "refresh");
+  React15.useEffect(() => {
+    void refresh();
+    return () => {
+      const request = held.current;
+      held.current = null;
+      if (request) void Promise.resolve().then(() => authoring(request)).catch(() => {
+      });
+    };
+  }, []);
+  const uploading = operations.some(({ status }) => status === "uploading");
+  React15.useEffect(() => {
+    if (!uploading) return;
+    const timer = setInterval(() => {
+      void refresh();
+    }, 1e4);
+    return () => clearInterval(timer);
+  }, [uploading]);
+  function clear() {
+    const request = held.current;
+    held.current = null;
+    setConfirmation(null);
+    if (request) void Promise.resolve().then(() => authoring(request)).catch(() => {
+    });
+  }
+  __name(clear, "clear");
+  function record(value) {
+    scope.abort("status");
+    setOperations((before) => [value, ...before.filter(({ id }) => id !== value.id)]);
+  }
+  __name(record, "record");
+  async function open(visibility = "private", operationId) {
+    const operation = scope.begin("upload");
+    if (!operation) return;
+    clear();
+    setBusy("dry-run");
+    setError("");
+    const target = bound();
+    if (!target.draftId && operationId) target.draftId = globalThis.crypto.randomUUID();
+    try {
+      const value = await authoring({ action: "plan", ...target, visibility, ...operationId ? { operationId } : {} }, operation.signal);
+      if (!operation.isCurrent()) return;
+      if (value.status === "confirm_upload") {
+        held.current = { action: "cancelUpload", ...target, confirmationId: value.confirmationId };
+        setConfirmation({ ...value, retry: Boolean(operationId) });
+      } else if (value.id) record(value);
+      else if (value.error === "prepare_again" && !operationId) expirePreview();
+      else setError(value.error || "upload_plan_failed");
+    } catch {
+      if (operation.isCurrent()) setError("upload_plan_failed");
+    } finally {
+      if (operation.isCurrent()) setBusy("");
+      operation.finish();
+    }
+  }
+  __name(open, "open");
+  async function submit() {
+    const request = held.current;
+    if (!request || !confirmation?.canUpload || scope.pending("upload")) return;
+    const operation = scope.begin("upload");
+    if (!operation) return;
+    setBusy("upload");
+    setError("");
+    try {
+      const value = await authoring({ ...request, action: "confirm" }, operation.signal);
+      if (!operation.isCurrent()) return;
+      if (value.id) record(value);
+      else if (value.error === "prepare_again" && !confirmation.retry) expirePreview();
+      else setError(value.error || "upload_status_failed");
+    } catch {
+      if (operation.isCurrent()) {
+        setError("upload_status_failed");
+        void refresh();
+      }
+    } finally {
+      if (operation.isCurrent()) {
+        clear();
+        setBusy("");
+      }
+      operation.finish();
+    }
+  }
+  __name(submit, "submit");
+  const showConfirmation = accountVerified && (ready || confirmation?.retry);
+  const notes = [
+    !ready && msg("请先生成有效的打包预览。", "Prepare a valid package preview first."),
+    !accountVerified && msg("请先在连接设置中核实 Playground 账号。", "Verify your Playground account in Connection settings.")
+  ].filter(Boolean);
+  const selector = confirmation && !confirmation.retry ? h("select", {
+    "aria-label": msg("可见性", "Visibility"),
+    value: confirmation.visibility,
+    disabled: Boolean(busy),
+    onChange: /* @__PURE__ */ __name((event) => {
+      void open(event.target.value);
+    }, "onChange")
+  }, ["private", "public"].map((value) => h("option", { key: value, value }, visibilityLabel(value)))) : null;
+  return h(
+    "div",
+    { className: "pg-author-upload" },
+    showConfirmation ? h(
+      "section",
+      { className: "pg-author-upload-card", "aria-label": title() },
+      h("h2", null, title()),
+      confirmation ? h(
+        React15.Fragment,
+        null,
+        packageFacts(confirmation, selector),
+        warnings && !confirmation.retry ? h("p", null, msg(
+          `此题包有 ${warnings} 条预检警告，请核对。`,
+          `Review the ${warnings} preflight warnings for this package.`
+        )) : null,
+        !confirmation.canUpload ? h(
+          "p",
+          { className: "pg-author-upload-alert", role: "alert" },
+          msg(
+            "完整题包含隐藏评测材料，不能明文传输。请平台提供 HTTPS 上传端点。",
+            "Complete packages contain hidden grading files. The platform must provide an HTTPS upload endpoint."
+          )
+        ) : null,
+        h(
+          "div",
+          { className: "pg-author-actions" },
+          action(msg("取消", "Cancel"), clear, { disabled: Boolean(busy) }),
+          action(msg("确认上传", "Confirm upload"), submit, { primary: true, disabled: !confirmation.canUpload || Boolean(busy) })
+        )
+      ) : action(msg("核对上传信息", "Review upload"), () => open(), { primary: true, disabled: Boolean(busy) })
+    ) : null,
+    notes.length && !confirmation ? h("p", null, notes.join(" ")) : null,
+    busy ? h("p", { role: "status" }, busy === "upload" ? statusLabel("uploading") : msg("正在核对上传信息…", "Checking upload details…")) : null,
+    error ? h("p", { className: "pg-author-upload-alert", role: "alert" }, errorText(error)) : null,
+    operations.length ? h(
+      "section",
+      { className: "pg-author-upload-history", "aria-label": msg("上传记录", "Upload history") },
+      h("header", null, h("h2", null, msg("上传记录", "Upload history")), action(msg("刷新", "Refresh"), refresh)),
+      operations.map((item) => h(Receipt, { key: item.id, operation: item, retry: open, disabled: Boolean(busy) }))
+    ) : null
+  );
+}
+__name(UploadPanel, "UploadPanel");
 
 // src/client/authoring/styles.js
 var authoringCss = `
@@ -5898,6 +6157,25 @@ var authoringCss = `
   .pg-author-meta dl{display:grid;gap:10px;margin-top:14px;font-size:12px}
   .pg-author-meta dd{margin-top:3px}
   .pg-author :is(button,a,input,summary):focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
+  .pg-author-upload{display:grid;gap:10px;margin-top:20px;font-size:12px}
+  .pg-author-upload-card,.pg-author-upload-record{min-width:0;display:grid;gap:10px;padding:12px;border:1px solid var(--pg-line);border-radius:8px;background:var(--pg-base)}
+  .pg-author-upload-card h2{padding-bottom:10px;border-bottom:1px solid var(--pg-line)}
+  .pg-author-upload :is(p,dl){margin:0}
+  .pg-author-upload p,.pg-author-upload time{color:var(--pg-muted);line-height:1.45}
+  .pg-author-upload select{width:100%;min-width:0;padding:6px;border:1px solid var(--pg-line);border-radius:6px;background:var(--pg-panel);color:var(--pg-text)}
+  .pg-author-upload select:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
+  .pg-author-upload-sha{display:block;margin-top:4px}
+  .pg-author-upload p.pg-author-upload-alert{color:var(--pg-error)}
+  .pg-author-upload-history{display:grid;gap:8px}
+  .pg-author-upload-history header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+  .pg-author-upload-status{display:grid;gap:3px}
+  .pg-author-upload-status time{font-family:var(--pg-font-mono,ui-monospace,monospace);font-size:10px}
+  .pg-author-upload-status[data-state=received]{color:var(--pg-accent-strong)}
+  .pg-author-upload-status[data-state=unknown]{color:var(--pg-warning)}
+  .pg-author-upload-status[data-state=rejected]{color:var(--pg-error)}
+  .pg-author-upload-record details dl{margin-top:8px}
+  .pg-author-upload-record summary{cursor:pointer}
+  .pg-author-upload a{color:var(--pg-accent-strong)}
   @container (max-width:1080px){.pg-author{grid-template-columns:minmax(145px,190px) minmax(0,1fr) minmax(145px,195px)}.pg-author-core{padding-inline:18px}}
   @container (max-width:760px){.pg-author{grid-template-columns:minmax(135px,175px) minmax(0,1fr)}.pg-author-meta{grid-column:2;border-inline-start:0;border-top:1px solid var(--pg-line)}.pg-author-rail{grid-row:span 2}}
   @container (max-width:500px){.pg-author{grid-template-columns:minmax(0,1fr)}.pg-author-meta,.pg-author-rail{grid-column:auto;grid-row:auto}.pg-author-rail{border-inline-end:0;border-bottom:1px solid var(--pg-line)}.pg-author-core{padding:14px}.pg-author-findings li{grid-template-columns:auto minmax(0,1fr)}.pg-author-findings code{grid-column:2}}
@@ -5981,7 +6259,7 @@ function Preview({ result, prepare, enabled }) {
       archive ? button2(msg("重新打包", "Package again"), prepare, !enabled) : null
     ),
     archive ? h(
-      React15.Fragment,
+      React16.Fragment,
       null,
       h(
         "dl",
@@ -6003,22 +6281,22 @@ function Preview({ result, prepare, enabled }) {
   );
 }
 __name(Preview, "Preview");
-function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory }) {
+function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory, accountVerified, accountId }) {
   usePluginLanguage();
   const scope = useRequestScope([workspaceId]);
-  const [session] = React15.useState(() => {
+  const [session] = React16.useState(() => {
     const drafts = memory?.workspaces;
     if (!workspaceId || !drafts) return emptyDrafts();
     const saved = drafts.get(workspaceId) || emptyDrafts();
     drafts.set(workspaceId, saved);
     return saved;
   });
-  const [selected, setSelected] = React15.useState(session.selected);
-  const [result, setResult] = React15.useState(null);
-  const [state, setState] = React15.useState("");
-  const [picking, setPicking] = React15.useState(false);
-  const [error, setError] = React15.useState("");
-  const [, redraw] = React15.useState(0);
+  const [selected, setSelected] = React16.useState(session.selected);
+  const [result, setResult] = React16.useState(null);
+  const [state, setState] = React16.useState("");
+  const [picking, setPicking] = React16.useState(false);
+  const [error, setError] = React16.useState("");
+  const [, redraw] = React16.useState(0);
   const draft = session.items.find(({ id }) => id === selected);
   function select(next) {
     scope.abort("draft");
@@ -6031,19 +6309,19 @@ function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory })
     setError("");
   }
   __name(select, "select");
-  async function request(action) {
+  async function request(action2) {
     if (!draft?.directory || !workspaceId || !authoring) return;
     const operation = scope.begin("draft");
     if (!operation) return;
     setResult(null);
     setError("");
-    setState(action === "prepare" ? "busy" : "verifying");
-    if (action === "prepare") {
+    setState(action2 === "prepare" ? "busy" : "verifying");
+    if (action2 === "prepare") {
       draft.hasPreview = false;
       draft.preflight = null;
     }
     try {
-      const value = await authoring({ action, workspaceId, draftId: draft.id, taskDir: draft.directory }, operation.signal);
+      const value = await authoring({ action: action2, workspaceId, draftId: draft.id, taskDir: draft.directory }, operation.signal);
       if (!operation.isCurrent()) return;
       if (!validPreflightMetadata(value.preflight?.metadata)) {
         draft.hasPreview = false;
@@ -6062,7 +6340,7 @@ function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory })
     }
   }
   __name(request, "request");
-  React15.useEffect(() => {
+  React16.useEffect(() => {
     if (draft?.hasPreview) void request("preview");
   }, [selected]);
   const chooseDirectory = /* @__PURE__ */ __name(async () => {
@@ -6181,7 +6459,21 @@ function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory })
         [msg("输出文件", "Output files"), metadata.outputs?.map(({ file }) => file).join(", ") || void 0],
         [msg("评测检查", "Grading checks"), metadata.checks || void 0],
         [msg("评测主张", "Grading claims"), metadata.claims || void 0]
-      ].filter(([, value]) => value !== void 0).map(([name, value]) => h("div", { key: name }, h("dt", null, name), h("dd", null, value)))) : null
+      ].filter(([, value]) => value !== void 0).map(([name, value]) => h("div", { key: name }, h("dt", null, name), h("dd", null, value)))) : null,
+      h(UploadPanel, {
+        key: JSON.stringify([draft?.id, draft?.directory, draft?.name, result?.snapshotAt, accountVerified, accountId]),
+        authoring,
+        workspaceId,
+        draft,
+        ready: Boolean(result?.archive),
+        accountVerified,
+        warnings: report?.summary.warnings,
+        expirePreview: /* @__PURE__ */ __name(() => {
+          if (draft) draft.hasPreview = false;
+          setResult(null);
+          setError("prepare_again");
+        }, "expirePreview")
+      })
     )
   );
 }
@@ -6269,7 +6561,7 @@ function evidenceMark(evidence, label2, description2) {
   return h("span", { className: "pg-controller-evidence", "data-evidence": evidence, title: description2 }, label2);
 }
 __name(evidenceMark, "evidenceMark");
-function groupHeading(title, rows, subtitle, summarize) {
+function groupHeading(title2, rows, subtitle, summarize) {
   const running = rows.filter((row) => row.state === "running").length;
   const received = rows.filter((row) => row.state !== "running" && (row.terminalText || row.liveEnd?.lastAssistantMessage?.some((part) => part.type === "text" && part.text))).length;
   const summary2 = summarize ? msg(
@@ -6283,7 +6575,7 @@ function groupHeading(title, rows, subtitle, summarize) {
     h(
       "span",
       { className: "pg-controller-group-label" },
-      h("span", null, title),
+      h("span", null, title2),
       subtitle ? h("small", null, subtitle) : null,
       summary2 ? h("small", { className: "pg-controller-group-overview" }, summary2) : null
     ),
@@ -6375,14 +6667,14 @@ function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useCo
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory((value) => value);
   const viewRequest = useStore?.((value) => value.viewRequest);
-  const [traceSessionId, setTraceSessionId] = React16.useState(null);
+  const [traceSessionId, setTraceSessionId] = React17.useState(null);
   const showViewSwitch = trajectoryAvailable && canSwitchView;
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     if (showViewSwitch && viewRequest?.view === TRAJECTORY_VIEW_ID) setTraceSessionId(sessionId);
   }, [sessionId, showViewSwitch, viewRequest]);
   const view = showViewSwitch && traceSessionId === sessionId ? trajectoryView : chatView;
   return h(
-    React16.Fragment,
+    React17.Fragment,
     null,
     controllerHeader(sessionId, showViewSwitch ? h(
       "div",
@@ -6408,23 +6700,23 @@ function ControllerPanel(props) {
   const controllerTarget = useControllerTarget((value) => value);
   const selectedSession = sessions.ids.map((id) => sessions.byId[id]).find((item) => (item?.retainedBy?.mainView ?? 0) > 0);
   const selectedMarker = selectedSession?.projectionValues?.playgroundController;
-  const [workspaceId, setWorkspaceId] = React16.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : "") || "");
-  const [inspection, setInspection] = React16.useState(null);
-  const [expectedId, setExpectedId] = React16.useState("");
-  const [busy, setBusy] = React16.useState(false);
-  const [errorMessage, setError] = React16.useState("");
-  const [view, updateView] = React16.useState(() => props.controllerSelection.view || "home");
+  const [workspaceId, setWorkspaceId] = React17.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : "") || "");
+  const [inspection, setInspection] = React17.useState(null);
+  const [expectedId, setExpectedId] = React17.useState("");
+  const [busy, setBusy] = React17.useState(false);
+  const [errorMessage, setError] = React17.useState("");
+  const [view, updateView] = React17.useState(() => props.controllerSelection.view || "home");
   const setView = /* @__PURE__ */ __name((next) => {
     props.controllerSelection.view = next;
     updateView(next);
   }, "setView");
-  const [authorWorkspaceId, setAuthorWorkspaceId] = React16.useState(() => props.authoringMemory?.workspaceId || "");
+  const [authorWorkspaceId, setAuthorWorkspaceId] = React17.useState(() => props.authoringMemory?.workspaceId || "");
   const authoringView = view === "author";
-  const [releaseVisit, setReleaseVisit] = React16.useState(0);
-  const [releaseAvailable, setReleaseAvailable] = React16.useState(null);
-  const connectionButton = React16.useRef(null);
-  const settingsOpener = React16.useRef(null);
-  const restoreSettingsFocus = React16.useRef(false);
+  const [releaseVisit, setReleaseVisit] = React17.useState(0);
+  const [releaseAvailable, setReleaseAvailable] = React17.useState(null);
+  const connectionButton = React17.useRef(null);
+  const settingsOpener = React17.useRef(null);
+  const restoreSettingsFocus = React17.useRef(false);
   const openSettings = /* @__PURE__ */ __name((event) => {
     if (view !== "settings") {
       props.controllerSelection.settingsReturnView = view;
@@ -6439,7 +6731,7 @@ function ControllerPanel(props) {
     const previous = props.controllerSelection.settingsReturnView;
     setView(PRIMARY_TABS.includes(previous) ? previous : "home");
   }, "closeSettings");
-  React16.useLayoutEffect(() => {
+  React17.useLayoutEffect(() => {
     if (view === "settings" || !restoreSettingsFocus.current) return;
     restoreSettingsFocus.current = false;
     const opener = settingsOpener.current;
@@ -6448,10 +6740,10 @@ function ControllerPanel(props) {
     settingsOpener.current = null;
   }, [view]);
   const error = controllerMessage(errorMessage);
-  const [dispatchState, setDispatchState] = React16.useState(null);
-  const [catalogNotice, setCatalogNotice] = React16.useState(null);
-  const [catalogDestination, setCatalogDestination] = React16.useState(null);
-  const workspacePicker = React16.useRef(null);
+  const [dispatchState, setDispatchState] = React17.useState(null);
+  const [catalogNotice, setCatalogNotice] = React17.useState(null);
+  const [catalogDestination, setCatalogDestination] = React17.useState(null);
+  const workspacePicker = React17.useRef(null);
   const selectTab = /* @__PURE__ */ __name((tab) => {
     if (tab === "catalog" && view !== "catalog") setCatalogNotice(null);
     if (tab === "author" && !authorWorkspaceId) {
@@ -6466,14 +6758,14 @@ function ControllerPanel(props) {
     setCatalogDestination((previous) => ({ ...destination, visit: (previous?.visit ?? 0) + 1 }));
     setView("catalog");
   }, "browse");
-  const [dispatchControls] = React16.useState(() => ({ busy: false }));
-  const [authStatus, setAuthStatus] = React16.useState("checking");
-  const [accountName, setAccountName] = React16.useState("");
-  const [accountId, setAccountId] = React16.useState(void 0);
-  const [configuredBase, setConfiguredBase] = React16.useState("");
-  const [authReason, setAuthReason] = React16.useState("");
-  const [cliUpdate, setCliUpdate] = React16.useState(null);
-  const [updateAuthStatus] = React16.useState(() => (status, user, baseUrl, update, reason) => {
+  const [dispatchControls] = React17.useState(() => ({ busy: false }));
+  const [authStatus, setAuthStatus] = React17.useState("checking");
+  const [accountName, setAccountName] = React17.useState("");
+  const [accountId, setAccountId] = React17.useState(void 0);
+  const [configuredBase, setConfiguredBase] = React17.useState("");
+  const [authReason, setAuthReason] = React17.useState("");
+  const [cliUpdate, setCliUpdate] = React17.useState(null);
+  const [updateAuthStatus] = React17.useState(() => (status, user, baseUrl, update, reason) => {
     setAuthStatus(status);
     if (status === "checking") return;
     setAuthReason(reason);
@@ -6482,22 +6774,22 @@ function ControllerPanel(props) {
     setConfiguredBase(baseUrl || "");
     setCliUpdate(update);
   });
-  const [diagnosticRelease, setDiagnosticRelease] = React16.useState(null);
-  const [visited] = React16.useState(() => /* @__PURE__ */ new Set());
+  const [diagnosticRelease, setDiagnosticRelease] = React17.useState(null);
+  const [visited] = React17.useState(() => /* @__PURE__ */ new Set());
   if (view === "catalog" || view === "submissions") visited.add(view);
-  const [preferences] = React16.useState(() => {
+  const [preferences] = React17.useState(() => {
     try {
       return JSON.parse(window.localStorage?.getItem("playground.controller.pane") || "{}");
     } catch {
       return {};
     }
   });
-  const [showTasks, setShowTasks] = React16.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.("(max-width: 600px)").matches);
-  const [taskWidth, setTaskWidth] = React16.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
-  const [selectedTask, setSelectedTask] = React16.useState("");
-  const [groupOpen, setGroupOpen] = React16.useState(() => /* @__PURE__ */ new Map());
-  const [taskActionStatus, setTaskActionStatus] = React16.useState("");
-  const [pane] = React16.useState(() => ({ toggle: null, body: null, heading: null, back: null, rows: /* @__PURE__ */ new Map(), focus: "", drag: null }));
+  const [showTasks, setShowTasks] = React17.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.("(max-width: 600px)").matches);
+  const [taskWidth, setTaskWidth] = React17.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
+  const [selectedTask, setSelectedTask] = React17.useState("");
+  const [groupOpen, setGroupOpen] = React17.useState(() => /* @__PURE__ */ new Map());
+  const [taskActionStatus, setTaskActionStatus] = React17.useState("");
+  const [pane] = React17.useState(() => ({ toggle: null, body: null, heading: null, back: null, rows: /* @__PURE__ */ new Map(), focus: "", drag: null }));
   const savePane = /* @__PURE__ */ __name((change) => {
     Object.assign(preferences, change);
     try {
@@ -6517,17 +6809,17 @@ function ControllerPanel(props) {
     savePane({ open: !showTasks });
     setShowTasks(!showTasks);
   }, "toggleTasks");
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     if (pane.focus === "heading") pane.heading?.focus();
     else if (pane.focus === "back") pane.back?.focus();
     else if (pane.focus) pane.rows.get(pane.focus)?.focus();
     pane.focus = "";
   }, [selectedTask, showTasks]);
-  const [taskSnapshot, setTaskSnapshot] = React16.useState(null);
-  const [includeChallengeId, setIncludeChallengeId] = React16.useState("");
+  const [taskSnapshot, setTaskSnapshot] = React17.useState(null);
+  const [includeChallengeId, setIncludeChallengeId] = React17.useState("");
   const tasks = taskSnapshot?.workspaceId === workspaceId && taskSnapshot.sessionId === expectedId ? taskSnapshot.value : null;
-  const [retry, setRetry] = React16.useState(0);
-  const [taskRetry, setTaskRetry] = React16.useState(0);
+  const [retry, setRetry] = React17.useState(0);
+  const [taskRetry, setTaskRetry] = React17.useState(0);
   const selectWorkspace = /* @__PURE__ */ __name((id) => {
     if (id === workspaceId) return;
     props.controllerSelection.workspaceId = id;
@@ -6542,14 +6834,14 @@ function ControllerPanel(props) {
     setWorkspaceId(id);
   }, "selectWorkspace");
   const targetWorkspaceId = controllerTarget && (controllerTarget.workspaceId || workspaces.items.find((item) => item.sessionIds?.includes(controllerTarget.sessionId))?.workspaceId);
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     if (!targetWorkspaceId) return;
     setView("controller");
     if (targetWorkspaceId !== workspaceId) selectWorkspace(targetWorkspaceId);
     else if (controllerTarget.sessionId !== expectedId) setRetry(retry + 1);
     props.clearControllerTarget(controllerTarget);
   }, [controllerTarget, targetWorkspaceId]);
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     const media = window.matchMedia?.("(max-width: 600px)");
     if (!media) return;
     const changed = /* @__PURE__ */ __name((event) => {
@@ -6559,13 +6851,13 @@ function ControllerPanel(props) {
     media.addEventListener("change", changed);
     return () => media.removeEventListener("change", changed);
   }, []);
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     if (!workspaceId && selectedMarker?.sessionId === selectedSession?.id && selectedMarker?.workspaceId) {
       props.controllerSelection.workspaceId = selectedMarker.workspaceId;
       setWorkspaceId(selectedMarker.workspaceId);
     }
   }, [workspaceId, selectedSession?.id, selectedMarker?.workspaceId]);
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     setExpectedId("");
     setInspection(null);
     setError("");
@@ -6589,10 +6881,10 @@ function ControllerPanel(props) {
     });
     return () => abort.abort();
   }, [workspaceId, retry]);
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     setTaskSnapshot(null);
   }, [workspaceId, expectedId]);
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     if (authoringView || !workspaceId || !expectedId || !controllerTasks) return;
     const abort = new AbortController();
     let inFlight = false;
@@ -6821,8 +7113,8 @@ function ControllerPanel(props) {
   }
   const handoffBase = showHandoffDialog && webRootOf(dispatchState.context?.webBase || configuredBase);
   const handoffChallengeId = showHandoffDialog && handoffWorkspace ? dispatchState.challenge.id : "";
-  const [handoffTasks, setHandoffTasks] = React16.useState(null);
-  React16.useEffect(() => {
+  const [handoffTasks, setHandoffTasks] = React17.useState(null);
+  React17.useEffect(() => {
     setHandoffTasks(null);
     if (!handoffChallengeId || !handoffBase || !selectedController || !controllerTasks) return;
     const abort = new AbortController();
@@ -6919,7 +7211,7 @@ function ControllerPanel(props) {
   const detailProvider = row && taskProvider(row.provider, language);
   const detailTime = row && taskTime(taskRowTime(row, language));
   const output = row && taskOutput(row);
-  const taskGroup = /* @__PURE__ */ __name((key2, rows, title, subtitle, initiallyOpen = false, className = "pg-controller-challenge") => {
+  const taskGroup = /* @__PURE__ */ __name((key2, rows, title2, subtitle, initiallyOpen = false, className = "pg-controller-challenge") => {
     const open2 = groupOpen.get(key2) ?? initiallyOpen;
     return h(
       "details",
@@ -6932,7 +7224,7 @@ function ControllerPanel(props) {
           if (expanded !== open2) setGroupOpen((groups) => new Map(groups).set(key2, expanded));
         }, "onToggle")
       },
-      groupHeading(title, rows, subtitle, initiallyOpen),
+      groupHeading(title2, rows, subtitle, initiallyOpen),
       h("div", { className: "pg-controller-group-rows" }, rows.map(listRow))
     );
   }, "taskGroup");
@@ -7024,7 +7316,7 @@ function ControllerPanel(props) {
           selectTab(ids[next]);
           event.currentTarget.querySelectorAll("[role=tab]")[next]?.focus();
         }, "onKeyDown") },
-        [["home", msg("首页", "Home")], ["controller", msg("主控", "Controller")], ["catalog", msg("赛题", "Challenges")], ["submissions", msg("提交", "Submissions")], ["author", msg("出题", "Author")]].map(([id, title]) => h("button", { key: id, className: "pg-controller-tab", role: "tab", tabIndex: view === id ? 0 : -1, "aria-selected": view === id, onClick: /* @__PURE__ */ __name(() => selectTab(id), "onClick") }, title))
+        [["home", msg("首页", "Home")], ["controller", msg("主控", "Controller")], ["catalog", msg("赛题", "Challenges")], ["submissions", msg("提交", "Submissions")], ["author", msg("出题", "Author")]].map(([id, title2]) => h("button", { key: id, className: "pg-controller-tab", role: "tab", tabIndex: view === id ? 0 : -1, "aria-selected": view === id, onClick: /* @__PURE__ */ __name(() => selectTab(id), "onClick") }, title2))
       ),
       h(
         "div",
@@ -7137,10 +7429,12 @@ function ControllerPanel(props) {
         workspaceId: activeWorkspace ? authorWorkspaceId : "",
         memory: props.authoringMemory,
         authoring: props.authoring,
-        pickAuthorDirectory: props.pickAuthorDirectory
+        pickAuthorDirectory: props.pickAuthorDirectory,
+        accountVerified: authStatus === "authenticated" && accountId != null,
+        accountId
       }) : null,
       view === "controller" && showTasks ? h(
-        React16.Fragment,
+        React17.Fragment,
         null,
         h("div", {
           className: "pg-controller-resize",
@@ -7294,7 +7588,7 @@ function ControllerPanel(props) {
               taskActionStatus ? h("p", { role: "status" }, controllerMessage(taskActionStatus)) : null,
               row.terminalText ? h("details", { className: "pg-controller-raw" }, h("summary", null, row.state !== "ended" ? msg("历史原始通知", "Original notification from an earlier run") : msg("原始通知", "Original notification")), h("pre", null, row.terminalText)) : null
             ) : h(
-              React16.Fragment,
+              React17.Fragment,
               null,
               [...challengeGroups].map(([key2, group]) => taskGroup(
                 key2,
@@ -7346,16 +7640,16 @@ function ControllerPanel(props) {
 __name(ControllerPanel, "ControllerPanel");
 
 // src/client/workbench.js
-var React22 = __toESM(require("react"), 1);
+var React23 = __toESM(require("react"), 1);
 
 // src/client/tasks/submit-page.js
-var React21 = __toESM(require("react"), 1);
+var React22 = __toESM(require("react"), 1);
 
 // src/client/tasks/list.js
-var React20 = __toESM(require("react"), 1);
+var React21 = __toESM(require("react"), 1);
 
 // src/client/tasks/workflow.js
-var React19 = __toESM(require("react"), 1);
+var React20 = __toESM(require("react"), 1);
 
 // src/client/tasks/submit-evidence.js
 var needsQuotaDecision = /* @__PURE__ */ __name((request) => request?.status === "awaiting_user" && request.policy?.askFirst !== false, "needsQuotaDecision");
@@ -7429,21 +7723,21 @@ function attributedAttempt(state, attempt) {
 __name(attributedAttempt, "attributedAttempt");
 
 // src/client/cards/tool.js
-var React18 = __toESM(require("react"), 1);
+var React19 = __toESM(require("react"), 1);
 
 // src/client/tasks/start.js
-var React17 = __toESM(require("react"), 1);
+var React18 = __toESM(require("react"), 1);
 var import_dsh_client_ui_primitives3 = require("@deepseek-ai/dsh-client-ui-primitives");
-function StartTaskButton({ id, title, mode = "participate", sessionId, requestTask, disabled = false, primary = false }) {
+function StartTaskButton({ id, title: title2, mode = "participate", sessionId, requestTask, disabled = false, primary = false }) {
   return h(
     "button",
-    { type: "button", className: primary ? "pg-button pg-primary" : "pg-button pg-list-action", disabled, onClick: /* @__PURE__ */ __name(() => requestTask({ id: String(id), title: title || String(id), mode, sessionId }), "onClick") },
+    { type: "button", className: primary ? "pg-button pg-primary" : "pg-button pg-list-action", disabled, onClick: /* @__PURE__ */ __name(() => requestTask({ id: String(id), title: title2 || String(id), mode, sessionId }), "onClick") },
     primary ? h(
       "svg",
       { width: 10, height: 10, viewBox: "0 0 10 10", "aria-hidden": true },
       h("path", { d: "M2 1v8l6-4z", fill: "currentColor" })
     ) : null,
-    mode === "author" ? msg(`开始出题任务 · ${title || id}`, `Start authoring task · ${title || id}`) : msg(`开始参赛任务 · ${title || id}`, `Start participation task · ${title || id}`)
+    mode === "author" ? msg(`开始出题任务 · ${title2 || id}`, `Start authoring task · ${title2 || id}`) : msg(`开始参赛任务 · ${title2 || id}`, `Start participation task · ${title2 || id}`)
   );
 }
 __name(StartTaskButton, "StartTaskButton");
@@ -7455,18 +7749,18 @@ function TaskStartOverlay(props) {
 __name(TaskStartOverlay, "TaskStartOverlay");
 function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorkspace, run, openTask, inspectController, openController, openControllerChat }) {
   const workspaces = useWorkspaces((value) => value);
-  const [selectedId, setSelectedId] = React17.useState("");
-  const [busy, setBusy] = React17.useState(false);
-  const [adding, setAdding] = React17.useState(false);
-  const [error, setError] = React17.useState("");
-  const [recovery, setRecovery] = React17.useState(null);
-  const [inspection, setInspection] = React17.useState(null);
+  const [selectedId, setSelectedId] = React18.useState("");
+  const [busy, setBusy] = React18.useState(false);
+  const [adding, setAdding] = React18.useState(false);
+  const [error, setError] = React18.useState("");
+  const [recovery, setRecovery] = React18.useState(null);
+  const [inspection, setInspection] = React18.useState(null);
   const controller = request.kind === "controller";
   const workspace = workspaces.items.find((item) => item.workspaceId === selectedId);
   const inspectId = controller && workspaces.phase === "ready" ? workspace?.workspaceId : void 0;
   const snapshot2 = inspectId && inspection?.workspaceId === inspectId ? inspection.snapshot : null;
   const checking = Boolean(inspectId && !snapshot2);
-  React17.useEffect(() => {
+  React18.useEffect(() => {
     if (!inspectId) return;
     const abort = new AbortController();
     inspectController({ workspaceId: inspectId }, abort.signal).catch((failure) => ({ kind: "blocked", reason: failure.message })).then((value) => {
@@ -7478,7 +7772,7 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
   const needsInitialization = snapshot2?.kind === "absent" || snapshot2?.kind === "incomplete";
   const createLabel = controller ? snapshot2?.kind === "absent" ? msg("创建主控对话", "Create controller chat") : snapshot2?.kind === "incomplete" ? msg("初始化主控对话", "Initialize controller chat") : msg("打开主控对话", "Open controller chat") : request.mode === "author" ? msg("创建出题任务", "Create authoring task") : msg("创建参赛任务", "Create participation task");
   const actionLabel = recovery ? msg("打开任务对话", "Open task chat") : createLabel;
-  const title = controller ? msg("打开工作区主控", "Open workspace controller") : actionLabel;
+  const title2 = controller ? msg("打开工作区主控", "Open workspace controller") : actionLabel;
   const controllerError = snapshot2?.kind === "blocked" ? blockedReason(snapshot2) : archived ? msg("主控对话已归档。请先在 DSH 中取消归档。", "The controller chat is archived. Unarchive it in DSH first.") : "";
   const listError = workspaces.state === "error" ? msg(`无法读取 DSH 工作区列表${workspaces.error?.message ? `：${workspaces.error.message}` : ""}。请重启 DSH 后重试。`, `Could not load DSH workspaces${workspaces.error?.message ? `: ${workspaces.error.message}` : ""}. Restart DSH and try again.`) : "";
   const loading = workspaces.phase !== "ready" && !listError;
@@ -7544,7 +7838,7 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
       headless: true,
       backdropBlur: false,
       className: "pg-task-modal",
-      title,
+      title: title2,
       onClose: /* @__PURE__ */ __name(() => {
         if (!busy && !adding) closeTaskStart();
       }, "onClose")
@@ -7553,7 +7847,7 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
     h(
       "header",
       { className: "pg-task-header" },
-      h("h2", null, title),
+      h("h2", null, title2),
       recovery ? null : h("p", { className: "pg-task-subtitle" }, controller ? msg("选择要协调工作的 DSH 工作区。", "Select the DSH workspace for the controller.") : msg("选择任务文件的存放工作区", "Choose a workspace for the task files")),
       h(
         "button",
@@ -7671,8 +7965,8 @@ var challengeCardCss = `
   .pg-tool-challenge footer { margin:0; color:var(--pg-label); font:10.5px/1.55 var(--pg-font-mono); }
 `;
 function challengeToolCard(data, text, t, sessionId, requestTask) {
-  const title = msg(data.titleZh || data.title, data.title || data.titleZh) || data.id;
-  const facts = [data.origin && t(`origins.${data.origin}`), data.discipline && t(`disciplines.${data.discipline}`)].filter(Boolean);
+  const title2 = msg(data.titleZh || data.title, data.title || data.titleZh) || data.id;
+  const facts2 = [data.origin && t(`origins.${data.origin}`), data.discipline && t(`disciplines.${data.discipline}`)].filter(Boolean);
   return h(
     "section",
     { className: "pg-card pg-tool-challenge", "aria-label": t("tools.playground_get_challenge") },
@@ -7686,8 +7980,8 @@ function challengeToolCard(data, text, t, sessionId, requestTask) {
     h(
       "div",
       { className: "pg-tool-challenge-body" },
-      h("h3", null, title),
-      facts.length ? h("div", { className: "pg-tool-challenge-facts" }, facts.join(" · ")) : null,
+      h("h3", null, title2),
+      facts2.length ? h("div", { className: "pg-tool-challenge-facts" }, facts2.join(" · ")) : null,
       requestTask ? h(
         "div",
         { className: "pg-tool-challenge-actions" },
@@ -7750,7 +8044,7 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
     ) : null,
     data?.status === "awaiting_confirmation" && openWorkbench ? h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => openWorkbench(sessionId), "onClick") }, msg("打开工作台", "Open workbench")) : null,
     data ? h(
-      React18.Fragment,
+      React19.Fragment,
       null,
       h(
         "div",
@@ -7788,7 +8082,7 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
       )) : h("li", { className: "pg-note" }, t("empty"))) : null,
       data.hasMore ? h("p", { className: "pg-note" }, t("more")) : null,
       data.metrics?.length ? h(
-        React18.Fragment,
+        React19.Fragment,
         null,
         h("p", { className: "pg-note" }, t("metricTitle")),
         h("dl", { className: "pg-metrics" }, data.metrics.map((item) => h(
@@ -7815,11 +8109,11 @@ __name(PlaygroundToolCard, "PlaygroundToolCard");
 // src/client/tasks/workflow.js
 function MaterialPermissions({ sessionId, request, materials, resume, disabled, inline, owner, activeView }) {
   const scope = useRequestScope([sessionId, request?.requestId, request?.operation, materials, owner]);
-  const [status, setStatus] = React19.useState({});
+  const [status, setStatus] = React20.useState({});
   const { snapshot: snapshot2, error } = status.scope === scope ? status : {};
   const view = useRequestScope([scope, JSON.stringify(snapshot2?.requests.map(({ requestId }) => requestId))]);
   const controls = useRequestScope([view, disabled]);
-  const [selection, setSelection] = React19.useState({});
+  const [selection, setSelection] = React20.useState({});
   const choices = selection.scope === scope ? selection.choices : {};
   const choose = /* @__PURE__ */ __name((requestId, change) => {
     if (!controls.isCurrent() || disabled || scope.pending("action")) return;
@@ -7829,7 +8123,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     });
   }, "choose");
   const defaults = { scope: "operation", recursive: false };
-  const [busyView, setBusyView] = React19.useState(null);
+  const [busyView, setBusyView] = React20.useState(null);
   const busy = busyView === view;
   const setError = /* @__PURE__ */ __name((error2) => setStatus((previous) => ({
     scope,
@@ -7852,7 +8146,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
       read.finish();
     }
   }, "refresh");
-  React19.useEffect(() => {
+  React20.useEffect(() => {
     void refresh();
     return () => {
       scope.abort("status");
@@ -7861,9 +8155,9 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
   }, [scope]);
   const act = /* @__PURE__ */ __name(async (input) => {
     if (!controls.isCurrent() || disabled || scope.pending("action")) return;
-    const action = scope.begin("action");
-    if (!action) return;
-    const isCurrent = /* @__PURE__ */ __name(() => action.isCurrent() && view.isCurrent(), "isCurrent");
+    const action2 = scope.begin("action");
+    if (!action2) return;
+    const isCurrent = /* @__PURE__ */ __name(() => action2.isCurrent() && view.isCurrent(), "isCurrent");
     scope.abort("status");
     setBusyView(view);
     setError("");
@@ -7879,7 +8173,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
       if (isCurrent()) setError(failure.message);
     } finally {
       if (isCurrent()) setBusyView(null);
-      action.finish();
+      action2.finish();
     }
   }, "act");
   const refreshFromView = /* @__PURE__ */ __name(() => view.isCurrent() && !scope.pending("action") ? refresh() : void 0, "refreshFromView");
@@ -8008,7 +8302,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
       }, item.operation === "submit" ? msg("允许引用并继续交接", "Allow references and resume handoff") : msg("允许引用并继续记录", "Allow references and resume recording"))
     )),
     snapshot2?.grants?.length ? h(
-      React19.Fragment,
+      React20.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("本次任务已允许的范围", "Access granted for this task")),
       ...snapshot2.grants.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
@@ -8028,15 +8322,15 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
   const projection = JSON.stringify([state?.submission, state?.materialAccess]);
   const operation = useRequestScope([identity, projection, allowed, run, submission]);
   const materialFields = JSON.stringify(state?.materials);
-  const [draft, setDraft] = React19.useState({});
+  const [draft, setDraft] = React20.useState({});
   const files = draft.identity === identity && draft.revision === materialFields ? draft.files : state?.materials || {};
-  const [local, setLocal] = React19.useState({});
+  const [local, setLocal] = React20.useState({});
   const current = local.operation === operation ? local : {};
   const { busy, error, submissionFailure } = current;
   useDisplayedDiagnostic(diagnostics, "submission", activeView && !suppressError && submissionFailure ? error : "", current);
   const request = current.request ?? state?.submission;
   const accessRequest = current.accessRequest ?? state?.materialAccess;
-  const [accessVisibility, setAccessVisibility] = React19.useState({});
+  const [accessVisibility, setAccessVisibility] = React20.useState({});
   const showAccess = accessVisibility.operation === operation ? accessVisibility.visible : Boolean(accessRequest);
   const controlsScope = useRequestScope([
     operation,
@@ -8046,7 +8340,7 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
     accessRequest?.requestId,
     JSON.stringify(files)
   ]);
-  const resumeIdentity = React19.useMemo(() => ({}), [
+  const resumeIdentity = React20.useMemo(() => ({}), [
     authorizationScope,
     sessionId,
     task?.challengeId,
@@ -8063,8 +8357,8 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
     accessRequest?.requestId,
     accessRequest?.operation
   ]);
-  const currentResume = React19.useRef(null);
-  React19.useLayoutEffect(() => {
+  const currentResume = React20.useRef(null);
+  React20.useLayoutEffect(() => {
     currentResume.current = resumeIdentity;
   }, [resumeIdentity]);
   const permissionsOwner = useRequestScope([identity, resumeIdentity]);
@@ -8091,22 +8385,22 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
   }, "execute");
   const act = /* @__PURE__ */ __name(async (input) => {
     if (!activeView || !allowed || running && input.action !== "cancel" || !controlsScope.isCurrent() || operation.pending("action")) return;
-    const action = operation.begin("action");
-    if (!action) return;
+    const action2 = operation.begin("action");
+    if (!action2) return;
     update({ busy: true, error: "", submissionFailure: false });
     try {
-      await execute(input, action.isCurrent);
+      await execute(input, action2.isCurrent);
     } finally {
-      action.finish();
+      action2.finish();
     }
   }, "act");
   const resume = /* @__PURE__ */ __name(async (input, permissionIsCurrent) => {
     if (!allowed || currentResume.current !== resumeIdentity || !(authorizationScope ?? permissionsOwner).isCurrent() || operation.pending("action")) return;
-    const action = permissionIsCurrent() ? operation.begin("action") : void 0;
+    const action2 = permissionIsCurrent() ? operation.begin("action") : void 0;
     try {
-      await execute(input, () => Boolean(action?.isCurrent() && permissionIsCurrent()));
+      await execute(input, () => Boolean(action2?.isCurrent() && permissionIsCurrent()));
     } finally {
-      action?.finish();
+      action2?.finish();
     }
   }, "resume");
   const disabled = busy || running || !allowed || !activeView;
@@ -8219,7 +8513,7 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
     h("h3", { className: "pg-brand" }, task ? `Playground · ${task.title}` : msg("Playground · 开始任务", "Playground · Start task")),
     task ? h("p", { className: "pg-note pg-path" }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
     task && materials ? h(
-      React19.Fragment,
+      React20.Fragment,
       null,
       h("button", { className: "pg-button", "aria-expanded": showAccess, onClick: /* @__PURE__ */ __name(() => {
         if (controlsScope.isCurrent()) setAccessVisibility({ operation, visible: !showAccess });
@@ -8227,13 +8521,13 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
       showAccess ? h(MaterialPermissions, { sessionId, request: accessRequest, materials, resume, disabled, owner: permissionsOwner, activeView }) : null
     ) : null,
     task?.mode === "author" ? h(
-      React19.Fragment,
+      React20.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("出题模式目前只支持本地准备。", "Authoring mode currently supports local preparation only.")),
       h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation"))
     ) : null,
     task && task.mode !== "author" ? h(
-      React19.Fragment,
+      React20.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.")),
       h(
@@ -8263,7 +8557,7 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
       submissionCountsLine(request.counts) ? h("p", { className: "pg-note" }, submissionCountsLine(request.counts)) : null,
       request.message ? h("p", { className: "pg-note" }, request.reportedBy === "agent" ? msg(`Agent 报告：${request.message}`, `Agent report: ${request.message}`) : request.message) : null,
       request.status === "awaiting_user" ? h(
-        React19.Fragment,
+        React20.Fragment,
         null,
         h(
           "p",
@@ -8294,9 +8588,9 @@ __name(TaskWorkflow, "TaskWorkflow");
 function SelectedTask({ session, projection, attempts, useSessionAccess, refreshProjections, ...props }) {
   const allowed = useSessionAccess(session.id, "commands/execute");
   const scope = useRequestScope([session.id, props.account, props.activeView, refreshProjections]);
-  const [failure, setFailure] = React19.useState({});
+  const [failure, setFailure] = React20.useState({});
   const error = failure.scope === scope ? failure.message : "";
-  React19.useEffect(() => {
+  React20.useEffect(() => {
     if (props.activeView === false) return;
     const read = scope.begin("projection");
     if (!read) return;
@@ -8333,7 +8627,7 @@ function TaskSummaryRow({ session, attempts, selected, onSelect, onOpen, selectR
   const task = state.task;
   const receipt = withLatestAttempt(state, attempts, session.id);
   const progress = receiptProgress(receipt, zhText, { running: session.running });
-  const title = task?.title || session.displayTitle?.replace(/^Playground · /, "") || msg("Playground 任务", "Playground task");
+  const title2 = task?.title || session.displayTitle?.replace(/^Playground · /, "") || msg("Playground 任务", "Playground task");
   const challengeId = task?.challengeId || msg("赛题待读取", "Challenge pending");
   const stage = receipt || task || session.running ? progress.stageText : msg("状态待读取", "Status pending");
   const updatedAt = session.updatedAt || session.lastActivityAt || session.createdAt;
@@ -8347,7 +8641,7 @@ function TaskSummaryRow({ session, attempts, selected, onSelect, onOpen, selectR
       h(
         "span",
         { className: "pg-task-row-main" },
-        h("strong", null, title),
+        h("strong", null, title2),
         h("span", { className: "pg-task-row-meta" }, challengeId, " · ", stage)
       ),
       h(
@@ -8358,7 +8652,7 @@ function TaskSummaryRow({ session, attempts, selected, onSelect, onOpen, selectR
         h("span", { className: "pg-task-row-updated" }, updated)
       )
     ),
-    h("button", { type: "button", className: "pg-task-row-open", onClick: onOpen, "aria-label": msg(`打开对话：${title}`, `Open chat: ${title}`) }, msg("打开对话", "Open chat"))
+    h("button", { type: "button", className: "pg-task-row-open", onClick: onOpen, "aria-label": msg(`打开对话：${title2}`, `Open chat: ${title2}`) }, msg("打开对话", "Open chat"))
   );
 }
 __name(TaskSummaryRow, "TaskSummaryRow");
@@ -8369,13 +8663,13 @@ function taskAttemptIds2(state) {
 __name(taskAttemptIds2, "taskAttemptIds");
 function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], limits, attempts, query, t }) {
   const scope = useRequestScope([baseUrl, challengeId, query]);
-  const [history, setHistory] = React20.useState({ items: [], nextCursor: null, loaded: false });
-  const [overview, setOverview] = React20.useState({ counts: void 0, partial: "" });
-  const [busy, setBusy] = React20.useState(false);
-  const [error, setError] = React20.useState("");
-  const [signedOut, setSignedOut] = React20.useState(false);
-  const [status, setStatus] = React20.useState(null);
-  const [latest] = React20.useState(() => ({ list: null, heading: null, refocus: false }));
+  const [history, setHistory] = React21.useState({ items: [], nextCursor: null, loaded: false });
+  const [overview, setOverview] = React21.useState({ counts: void 0, partial: "" });
+  const [busy, setBusy] = React21.useState(false);
+  const [error, setError] = React21.useState("");
+  const [signedOut, setSignedOut] = React21.useState(false);
+  const [status, setStatus] = React21.useState(null);
+  const [latest] = React21.useState(() => ({ list: null, heading: null, refocus: false }));
   const refocusHeading = /* @__PURE__ */ __name(() => {
     if (latest.refocus) {
       latest.refocus = false;
@@ -8430,7 +8724,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
       read.finish();
     }
   }, "load");
-  React20.useEffect(() => {
+  React21.useEffect(() => {
     load();
     return () => scope.abort("history");
   }, [scope]);
@@ -8536,16 +8830,16 @@ function TaskArchiveControl({ session, archive }) {
 }
 __name(TaskArchiveControl, "TaskArchiveControl");
 function ArchivedTaskRow({ session, archive, buttonRef }) {
-  const title = session.projectionValues?.playgroundTask?.task?.title || session.displayTitle?.replace(/^Playground · /, "") || msg("Playground 任务", "Playground task");
+  const title2 = session.projectionValues?.playgroundTask?.task?.title || session.displayTitle?.replace(/^Playground · /, "") || msg("Playground 任务", "Playground task");
   return h(
     "div",
     { className: "pg-task-row pg-archived-row", role: "listitem" },
-    h("span", { className: "pg-archived-title" }, title),
+    h("span", { className: "pg-archived-title" }, title2),
     h("button", {
       type: "button",
       className: "pg-task-row-open pg-unarchive",
       "aria-disabled": archive.busy ? true : void 0,
-      "aria-label": msg(`取消归档：${title}`, `Unarchive: ${title}`),
+      "aria-label": msg(`取消归档：${title2}`, `Unarchive: ${title2}`),
       ref: buttonRef,
       onClick: /* @__PURE__ */ __name(() => {
         if (!archive.busy) archive.change(session.id, false, { fromList: true });
@@ -8562,7 +8856,7 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
   }, "dismiss");
   focus.dismiss = dismiss;
   const state = session?.projectionValues?.playgroundTask || {};
-  const title = state.task?.title || session.displayTitle?.replace(/^Playground · /, "") || msg("Playground 任务", "Playground task");
+  const title2 = state.task?.title || session.displayTitle?.replace(/^Playground · /, "") || msg("Playground 任务", "Playground task");
   const current = projection?.state === "ready" && projection.values?.playgroundTask || state;
   const scope = taskAttemptScope({ task: current.task || state.task, receipt: current.receipt });
   const historyChallenge = !scope.conflict && (current.task?.challengeId || state.task?.challengeId);
@@ -8573,14 +8867,14 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
     ...latestReceipt?.bundleNotReceived === true ? [receiptAttemptId(latestReceipt)] : [],
     ...attemptIds.filter((id) => id !== receiptAttemptId(current.receipt) && props.attempts?.[attemptKey(scope, id)]?.attempt?.bundleNotReceived === true)
   ])].filter((id) => Number.isSafeInteger(id) && id > 0);
-  const openWeb = openWebButton(taskWebUrl(current.task?.challengeId ? current.task : state.task, webBase), title);
+  const openWeb = openWebButton(taskWebUrl(current.task?.challengeId ? current.task : state.task, webBase), title2);
   const archived = Boolean(archive?.archived);
   return h(
     "div",
     { className: "pg-drawer-backdrop", onMouseDown: dismiss },
     h(
       "aside",
-      { className: "pg-drawer", role: "dialog", "aria-modal": true, "aria-label": msg(`${title} 任务详情`, `Task details: ${title}`), onMouseDown: /* @__PURE__ */ __name((event) => event.stopPropagation(), "onMouseDown"), ref: /* @__PURE__ */ __name((node) => {
+      { className: "pg-drawer", role: "dialog", "aria-modal": true, "aria-label": msg(`${title2} 任务详情`, `Task details: ${title2}`), onMouseDown: /* @__PURE__ */ __name((event) => event.stopPropagation(), "onMouseDown"), ref: /* @__PURE__ */ __name((node) => {
         focus.dialog = node;
       }, "ref") },
       h(
@@ -8588,7 +8882,7 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
         { className: "pg-drawer-header" },
         h("div", { className: "pg-drawer-heading" }, h("h2", { className: "pg-drawer-title", tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
           focus.title = node;
-        }, "ref") }, title)),
+        }, "ref") }, title2)),
         h(
           "div",
           { className: "pg-drawer-actions" },
@@ -8599,7 +8893,7 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
           archived ? null : h("button", { type: "button", className: "pg-button pg-primary pg-drawer-open", onClick: /* @__PURE__ */ __name(() => {
             props.openConversation(session.id);
             dismiss();
-          }, "onClick"), "aria-label": msg(`打开任务对话：${title}`, `Open task chat: ${title}`) }, msg("打开任务对话", "Open task chat")),
+          }, "onClick"), "aria-label": msg(`打开任务对话：${title2}`, `Open task chat: ${title2}`) }, msg("打开任务对话", "Open task chat")),
           h("button", { type: "button", className: "pg-button pg-drawer-close", onClick: dismiss, "aria-label": msg("关闭任务详情", "Close task details") }, msg("关闭", "Close"))
         )
       ),
@@ -8853,7 +9147,7 @@ var description = /* @__PURE__ */ __name(() => msg("按时间从新到旧 · 包
 function useHistory(query, active, context, limit) {
   const { account, challengeId, baseUrl, stamp, sessionId } = context;
   const scope = useRequestScope([query, active, account, sessionId, challengeId, baseUrl, stamp, limit]);
-  const [data, setData] = React21.useState({});
+  const [data, setData] = React22.useState({});
   const current = data.scope === scope ? data : {};
   const load = /* @__PURE__ */ __name(async (cursor) => {
     if (!query || !active) return;
@@ -8893,7 +9187,7 @@ function useHistory(query, active, context, limit) {
       read.finish();
     }
   }, "load");
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     void load();
     return () => scope.abort("history");
   }, [scope]);
@@ -8988,7 +9282,7 @@ function Lifecycle({ session, state, request }) {
 __name(Lifecycle, "Lifecycle");
 function HistoryNotice({ history }) {
   return h(
-    React21.Fragment,
+    React22.Fragment,
     null,
     history.error ? h("p", { className: "pg-error", role: "alert" }, history.error, " ", button3(msg("重试", "Retry"), history.reload)) : null,
     history.partial ? h("p", { className: "pg-note", role: "status" }, msg("平台记录不完整，仅显示可核实的提交。", "Platform history is incomplete. Showing verified submissions.")) : null,
@@ -9045,7 +9339,7 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
       const [label2, tone] = steps[2].current && state.submission?.status === "awaiting_user" ? [msg("等待配额答复", "Waiting for quota decision"), "warning"] : session.running ? [msg("Agent 执行中", "Agent running"), "active"] : state?.submission?.status === "unknown" ? [msg("状态未知 · 先核对已有提交", "Unknown · Reconcile existing attempts"), "neutral"] : status.key === "evaluating" && platformReceivedBundle(receipt) ? [msg("评测中 · 平台已接收", "Evaluating · Received"), status.tone] : [status.label, status.tone];
       return button3(
         h(
-          React21.Fragment,
+          React22.Fragment,
           null,
           h("strong", null, titleOf(session, state?.task)),
           h(
@@ -9060,7 +9354,7 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
       );
     }),
     archive && archivedTasks.length ? h(
-      React21.Fragment,
+      React22.Fragment,
       null,
       button3(msg(`已归档 ${archivedTasks.length} 个`, `Archived (${archivedTasks.length})`), () => setShowArchived(!showArchived), {
         className: "pg-archived-toggle",
@@ -9080,7 +9374,7 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
   const context = [task?.competitionName, task?.periodName, task?.categoryName].filter(Boolean);
   const meta = [session.modelName || session.modelId, task?.cwd || session.cwd || workspaceOf(session, task)?.path].filter(Boolean);
   return h(
-    React21.Fragment,
+    React22.Fragment,
     null,
     h(
       "article",
@@ -9126,7 +9420,7 @@ __name(TaskPane, "TaskPane");
 function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id]);
-  const [detail, setDetail] = React21.useState({});
+  const [detail, setDetail] = React22.useState({});
   const load = /* @__PURE__ */ __name(async (refresh = false) => {
     if (!query || !active) return;
     const read = scope.begin("detail");
@@ -9153,7 +9447,7 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
       read.finish();
     }
   }, "load");
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     void load();
     return () => scope.abort("detail");
   }, [scope]);
@@ -9215,7 +9509,7 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
 __name(Scorecard, "Scorecard");
 function ScoringPane({ history, account, challenge, status, query, attempts, tasks, openTask, active, picked, setPicked, compare, setCompare }) {
   const scope = useRequestScope([account, query, active]);
-  const [updates, setUpdates] = React21.useState({});
+  const [updates, setUpdates] = React22.useState({});
   const observedRow = /* @__PURE__ */ __name((item) => {
     const row = relatedRow(item, tasks, attempts);
     const update = updates.scope === scope ? updates.items[rowKey(item)] : void 0;
@@ -9364,10 +9658,10 @@ function SubmitPage({
   taskFeedback,
   diagnostics
 }) {
-  const [view, setView] = React21.useState("tasks");
-  const [picked, setPicked] = React21.useState(null);
-  const [comparison, setComparison] = React21.useState({});
-  const [filtersByAccount, setFilters] = React21.useState({});
+  const [view, setView] = React22.useState("tasks");
+  const [picked, setPicked] = React22.useState(null);
+  const [comparison, setComparison] = React22.useState({});
+  const [filtersByAccount, setFilters] = React22.useState({});
   const accountScope = useRequestScope([account, query]);
   const scoreActive = active && view === "scores";
   const taskActive = active && view === "tasks";
@@ -9443,7 +9737,7 @@ function SubmitPage({
     { className: "pg-submit-task-grid" },
     h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
     archived || projection?.state !== "ready" ? h(
-      React21.Fragment,
+      React22.Fragment,
       null,
       pane({ state, request: state.submission }),
       !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, t, account, authorizationScope, activeView: taskActive }) : null
@@ -9484,7 +9778,7 @@ function SubmitPage({
         if (scoreActive && viewScope.isCurrent()) setFilters({ scope: accountScope, challenge: event.target.value, status: activeStatus });
       }, "onChange") },
       h("option", { value: "" }, msg("全部赛题", "All challenges")),
-      ...challengeOptions.map(([id, title]) => h("option", { key: id, value: id }, title || id))
+      ...challengeOptions.map(([id, title2]) => h("option", { key: id, value: id }, title2 || id))
     )),
     h("label", null, msg("状态", "Status"), h(
       "select",
@@ -9514,7 +9808,7 @@ function SubmitPage({
       h(
         "div",
         { role: "group", "aria-label": msg("提交视图", "Submission view"), className: "pg-submit-tabs" },
-        button3(h(React21.Fragment, null, msg("参赛任务", "Participation tasks"), h("small", null, taskSessions.length)), () => {
+        button3(h(React22.Fragment, null, msg("参赛任务", "Participation tasks"), h("small", null, taskSessions.length)), () => {
           if (active && viewScope.isCurrent()) setView("tasks");
         }, { "aria-pressed": view === "tasks" }),
         button3(msg("提交记录与评分", "Submissions and scores"), () => {
@@ -9559,25 +9853,25 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const allTaskSessions = playgroundTaskSessions(catalog);
   const taskSessions = allTaskSessions.filter((session2) => !archivedSet.has(session2.id));
   const archivedTasks = allTaskSessions.filter((session2) => archivedSet.has(session2.id));
-  const [selected, setSelected] = React22.useState(() => taskSessions.find((session2) => (session2.retainedBy?.mainView ?? 0) > 0)?.id || taskSessions[0]?.id || "");
-  const [showArchived, setShowArchived] = React22.useState(false);
-  const [archiveStatus, setArchiveStatus] = React22.useState({});
+  const [selected, setSelected] = React23.useState(() => taskSessions.find((session2) => (session2.retainedBy?.mainView ?? 0) > 0)?.id || taskSessions[0]?.id || "");
+  const [showArchived, setShowArchived] = React23.useState(false);
+  const [archiveStatus, setArchiveStatus] = React23.useState({});
   const clearArchiveError = /* @__PURE__ */ __name(() => setArchiveStatus((previous) => ({ ...previous, error: void 0 })), "clearArchiveError");
-  const [split, setSplit] = React22.useState(50);
-  const [notice, setNotice] = React22.useState({});
+  const [split, setSplit] = React23.useState(50);
+  const [notice, setNotice] = React23.useState({});
   const setAnnouncement = /* @__PURE__ */ __name((text, owner) => setNotice({ text, owner, scope: actions }), "setAnnouncement");
-  const [drawerOpen, setDrawerOpen] = React22.useState(false);
-  const [nav] = React22.useState(() => ({ rows: /* @__PURE__ */ new Map(), archived: /* @__PURE__ */ new Map(), toggle: null, heading: null, restored: null }));
+  const [drawerOpen, setDrawerOpen] = React23.useState(false);
+  const [nav] = React23.useState(() => ({ rows: /* @__PURE__ */ new Map(), archived: /* @__PURE__ */ new Map(), toggle: null, heading: null, restored: null }));
   const refInto = /* @__PURE__ */ __name((map, id) => (node) => {
     if (node) map.set(id, node);
     else map.delete(id);
   }, "refInto");
-  const [webBase, setWebBase] = React22.useState("");
-  const [openFailure, setOpenFailure] = React22.useState({});
+  const [webBase, setWebBase] = React23.useState("");
+  const [openFailure, setOpenFailure] = React23.useState({});
   const clearOpenError = /* @__PURE__ */ __name(() => setOpenFailure({}), "clearOpenError");
-  const [, setVersion] = React22.useState(0);
+  const [, setVersion] = React23.useState(0);
   const polling = useRequestScope([active, section, account, query]);
-  const store = React22.useMemo(() => {
+  const store = React23.useMemo(() => {
     const holder = {
       attempts: {},
       refreshedAt: void 0,
@@ -9607,7 +9901,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     if (receiptPending(withLatestAttempt(state, store.attempts, item.id))) pendingKeys.add(key2);
   }
   const anyPending = pendingKeys.size > 0;
-  React22.useLayoutEffect(() => {
+  React23.useLayoutEffect(() => {
     store.query = query;
     store.taskKeys = [...receipts.keys()];
     store.pendingKeys = [...pendingKeys];
@@ -9615,11 +9909,11 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   });
   const refresh = /* @__PURE__ */ __name((keys) => refreshAttempts(store, keys, polling), "refresh");
   const pageVisible = /* @__PURE__ */ __name(() => typeof document === "undefined" || document.visibilityState !== "hidden", "pageVisible");
-  React22.useEffect(() => {
+  React23.useEffect(() => {
     if (active && pageVisible() && section !== "catalog") refresh(store.pendingKeys);
     return () => polling.abort("attempts");
   }, [polling]);
-  React22.useEffect(() => {
+  React23.useEffect(() => {
     if (!active || section === "catalog" || !anyPending) return void 0;
     const tick = /* @__PURE__ */ __name(() => {
       if (pageVisible()) refresh(store.pendingKeys);
@@ -9636,13 +9930,13 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     };
   }, [polling, anyPending]);
   const refreshing = polling.pending("attempts");
-  React22.useEffect(() => {
+  React23.useEffect(() => {
     if (selected && !allTaskSessions.some((session2) => session2.id === selected)) {
       setSelected(taskSessions[0]?.id || "");
       setDrawerOpen(false);
     } else if (!drawerOpen && archivedSet.has(selected)) setSelected(taskSessions[0]?.id || "");
   }, [selected, drawerOpen, allTaskSessions.map((session2) => session2.id).join(","), archivedTasks.map((session2) => session2.id).join(",")]);
-  React22.useEffect(() => {
+  React23.useEffect(() => {
     const pending = nav.restored;
     if (!pending) return;
     if (!isVisible(pending)) {
@@ -9668,9 +9962,9 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const openError = isVisible(openFailure) ? openFailure.message : "";
   const toggleArchive = /* @__PURE__ */ __name(async (id, archive2, { fromList = false, owner } = {}) => {
     if (!active || owner && !owner.isCurrent() || actions.pending("archive")) return;
-    const action = actions.begin("archive");
-    if (!action) return;
-    const isCurrent = /* @__PURE__ */ __name(() => action.isCurrent() && (!owner || owner.isCurrent()), "isCurrent");
+    const action2 = actions.begin("archive");
+    if (!action2) return;
+    const isCurrent = /* @__PURE__ */ __name(() => action2.isCurrent() && (!owner || owner.isCurrent()), "isCurrent");
     const target = { scope: actions, owner };
     setArchiveStatus({ ...target, busy: id });
     setAnnouncement("", owner);
@@ -9697,7 +9991,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         if (fromList && !archive2) nav.restored = { ...target, id, ...neighbours, at: performance.now() };
       }
     } finally {
-      action.finish();
+      action2.finish();
     }
   }, "toggleArchive");
   const archive = archiveAvailable ? { busy: archiveBusy, change: toggleArchive } : void 0;
@@ -9708,9 +10002,9 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const openable = session && !archivedSet.has(session.id) ? session : taskSessions[0];
   const openConversation = /* @__PURE__ */ __name(async (id, owner) => {
     if (!active || owner && !owner.isCurrent()) return;
-    const action = actions.begin("open");
-    if (!action) return;
-    const isCurrent = /* @__PURE__ */ __name(() => action.isCurrent() && (!owner || owner.isCurrent()), "isCurrent");
+    const action2 = actions.begin("open");
+    if (!action2) return;
+    const isCurrent = /* @__PURE__ */ __name(() => action2.isCurrent() && (!owner || owner.isCurrent()), "isCurrent");
     setAnnouncement("", owner);
     clearOpenError();
     try {
@@ -9723,7 +10017,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       setAnnouncement(message2, owner);
       setOpenFailure({ scope: actions, owner, message: message2 });
     } finally {
-      action.finish();
+      action2.finish();
     }
   }, "openConversation");
   if (section === "submissions") return h(SubmitPage, {
@@ -9934,8 +10228,8 @@ function PlaygroundCommandCard({ node, sessionId, openTask, openWorkbench }) {
   const legacyQuery = "playgroundAuth" in result || "playgroundCatalog" in result || input.action === "auth" || input.action === "catalog";
   if (node.name === "playground" && !workflow && legacyQuery) return null;
   const challenges = Array.isArray(catalog?.challenges?.items) ? catalog.challenges.items.filter((item) => item && typeof item === "object") : [];
-  const action = auth ? "auth" : catalog ? "catalog" : input.action || workflow?.kind;
-  const label2 = node.name === "playground-auth-login" ? msg("Playground 登录", "Playground sign-in") : node.name === "playground-confirm" ? msg("确认提交", "Confirm submission") : action === "results" ? msg("查询评测结果", "Get evaluation results") : workflow?.kind === "receipt" ? msg("提交回执", "Submission receipt") : {
+  const action2 = auth ? "auth" : catalog ? "catalog" : input.action || workflow?.kind;
+  const label2 = node.name === "playground-auth-login" ? msg("Playground 登录", "Playground sign-in") : node.name === "playground-confirm" ? msg("确认提交", "Confirm submission") : action2 === "results" ? msg("查询评测结果", "Get evaluation results") : workflow?.kind === "receipt" ? msg("提交回执", "Submission receipt") : {
     auth: msg("登录状态检测", "Check sign-in status"),
     catalog: msg("赛题目录查询", "Browse challenges"),
     start: msg("创建任务对话", "Create task chat"),
@@ -9949,7 +10243,7 @@ function PlaygroundCommandCard({ node, sessionId, openTask, openWorkbench }) {
     clear: msg("取消提交准备", "Cancel submission preparation"),
     record_submission: msg("提交请求状态", "Submission request status"),
     submission: msg("提交请求状态", "Submission request status")
-  }[action] || msg("Playground 命令", "Playground command");
+  }[action2] || msg("Playground 命令", "Playground command");
   const failed = node.outcome?.kind === "error" || result.ok === false || Boolean(result.error);
   const available = Object.keys(result).length > 0;
   const status = !node.outcome ? msg("执行中 / 尚未完成", "In progress") : failed ? msg("未完成", "Incomplete") : !available ? msg("结果不可用", "Result unavailable") : workflow?.kind === "prepared" ? msg("历史检查记录，已退役", "Historical check (retired)") : workflow?.kind === "clear" ? msg("已取消或失效", "Canceled or expired") : auth ? auth.authenticated ? msg("已登录", "Signed in") : msg("未登录", "Signed out") : msg("已完成", "Completed");
@@ -9957,14 +10251,14 @@ function PlaygroundCommandCard({ node, sessionId, openTask, openWorkbench }) {
   const challengeCount = commandFact(catalog?.challenges?.total) ?? challenges.length;
   const attemptId = commandFact(workflow?.receipt?.attemptId ?? result.attemptId ?? result.id);
   const evaluationState = commandFact(workflow?.receipt?.scoringState?.state || result.scoringState?.state || result.status);
-  const hasReceipt = workflow?.receipt || action === "results";
+  const hasReceipt = workflow?.receipt || action2 === "results";
   const details = {
     [msg("操作", "Action")]: label2,
     [msg("状态", "Status")]: status,
     ...catalog ? {
       [msg("比赛数量", "Competitions")]: competitionCount,
       [msg("赛题数量", "Challenges")]: challengeCount,
-      [msg("当前页赛题", "Challenges on this page")]: challenges.slice(0, 12).map((item) => commandFact(item.titleZh || item.title || item.id)).filter((title) => title !== void 0)
+      [msg("当前页赛题", "Challenges on this page")]: challenges.slice(0, 12).map((item) => commandFact(item.titleZh || item.title || item.id)).filter((title2) => title2 !== void 0)
     } : {},
     ...workflow?.task ? { [msg("赛题", "Challenge")]: commandFact(workflow.task.title) } : {},
     ...workflow?.mode ? { [msg("工作模式", "Work mode")]: workflow.mode === "author" ? msg("出题", "Author") : msg("参赛", "Participant") } : {},

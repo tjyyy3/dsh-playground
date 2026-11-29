@@ -10117,3 +10117,49 @@ test('[review-142c] shows the Forge output diagnosis for a blank file and blocks
   }
   assert.equal(packageCalls, 0);
 });
+
+test('[authoring-upload] confirmation disables insecure endpoints and renders the successful receipt', async (t) => {
+  const inputs = [];
+  const sha256 = 'a'.repeat(64);
+  const taskDir = '/workspace/task';
+  const details = { accountName: 'Fixture author', sizeBytes: 500, timeout: 20 * 60 * 1000,
+    visibility: 'private', sha256, idempotencyKey: 'task-package:fixture-idempotency-key' };
+  let secure = false;
+  const expected = { status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z',
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] },
+    archive: { sizeBytes: details.sizeBytes, sha256, counts: { agent: 2, runtime: 1, hidden: 2 } } };
+  const { f, click, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => taskDir,
+    authoring: async (input) => {
+      inputs.push(input.action);
+      if (input.action === 'prepare') return expected;
+      if (input.action === 'uploadStatus') return { operations: [] };
+      const endpoint = (secure ? 'https:' : 'http:') + '//worker.invalid/api/task-packages';
+      if (input.action === 'plan') return { status: 'confirm_upload', confirmationId: 'new-confirmation', canUpload: secure, ...details, endpoint };
+      if (input.action === 'confirm') return { status: 'received', id: 'upload-fixture', ...details, endpoint,
+        startedAt: '2026-11-29T01:00:00Z', receipt: { challengeId: '42', challengeUrl: 'https://site.invalid/challenge/42' } };
+      return { status: 'cancelled' };
+    },
+  });
+  await click('开始预检');
+  const upload = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  const right = (accountVerified) => f.render(upload.type, { ...upload.props, accountVerified });
+  assert.match(text(right(false)), /核实 Playground 账号/);
+  assert.equal(f.find(right(false), (node) => node.type === 'section' && node.props['aria-label'] === '上传到平台'), undefined);
+  await buttonLabeled(f, right(true), '核对上传信息').props.onClick();
+  assert.ok(buttonLabeled(f, right(true), '确认上传').props.disabled);
+  assert.match(text(right(true)), /完整题包含隐藏评测材料/);
+  assert.doesNotMatch(inputs.join(' '), /confirm/);
+  buttonLabeled(f, right(true), '取消').props.onClick();
+  secure = true;
+  await buttonLabeled(f, right(true), '核对上传信息').props.onClick();
+  const submit = buttonLabeled(f, right(true), '确认上传');
+  assert.equal(submit.props.disabled, false);
+  await submit.props.onClick();
+  const receipt = f.find(right(true), (node) => node.type?.name === 'Receipt');
+  const displayed = f.render(receipt.type, receipt.props);
+  assert.match(text(displayed), /题包已接收/);
+  assert.match(text(displayed), /赛题编号 42/);
+  assert.equal(f.find(displayed, (node) => node.type === 'a').props.href, 'https://site.invalid/challenge/42');
+  assert.equal(inputs.filter((action) => action === 'confirm').length, 1);
+});

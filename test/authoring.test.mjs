@@ -106,7 +106,7 @@ async function example(t, { errors = 0, duringCopy, beforePackage, alterFiles, r
   const service = makeService();
   t.after(() => service.dispose?.());
   const input = { workspaceId: 'workspace', draftId: 'draft', taskDir };
-  return { root, workspace, taskDir, dataDir, input, workspaces, calls, makeService, service,
+  return { root, workspace, taskDir, dataDir, input, workspaces, calls, makeService, service, cli,
     prepare: (options, peerSignal) => service.prepare({ ...input, ...options }, undefined, peerSignal),
     preview: (peerSignal) => service.preview(input, undefined, peerSignal),
     get zip() { return zipPath; } };
@@ -729,4 +729,284 @@ test('[review-142c] accepts a registered Windows junction through its long and s
   await assert.rejects(canonicalSource(workspace, selectedOther, options), { code: 'directory_outside_workspace' });
   resolved.set(shortWorkspace, 'D:\\Other Storage');
   await assert.rejects(canonicalSource(workspace, selectedShort, options), { code: 'directory_outside_workspace' });
+});
+
+const uploadTag = '[authoring-upload]';
+const uploadSchema = 'playground-task-package-upload/v1';
+const account = { id: 17, name: 'Fixture author', token: 'private-fixture-token' };
+
+async function uploadExample(t, { endpoint = 'https://worker.invalid/api/task-packages', dryRun, upload, realCli } = {}) {
+  const f = await example(t, { realCli });
+  let currentAccount = account;
+  const calls = [];
+  if (!realCli) {
+    f.cli.taskUploadPlan = async (options) => {
+      calls.push({ kind: 'dry', ...options });
+      const bytes = await readFile(options.packagePath);
+      return dryRun?.(bytes, options) ?? {
+        schema_version: uploadSchema, status: 'dry_run', endpoint, package_sha256: digest(bytes),
+        package_bytes: bytes.length, visibility: options.visibility, idempotency_key: 'task-package:' + digest(bytes),
+      };
+    };
+    f.cli.taskUploadPackage = async (options) => {
+      calls.push({ kind: 'upload', ...options });
+      const bytes = await readFile(options.packagePath);
+      if (upload) return upload(options, bytes);
+      return uploaded(options, bytes);
+    };
+  }
+  const open = () => {
+    const service = f.makeService({ identifyUploadAccount: async () => currentAccount, site: 'https://site.invalid/api' });
+    t.after(() => service.dispose());
+    const invoke = (action, params, peerSignal) => service[action]({ ...f.input, ...params }, undefined, peerSignal);
+    return { service, invoke };
+  };
+  const { invoke, service } = open();
+  const plan = (visibility = 'private', params, peer) => invoke('plan', { visibility, ...params }, peer);
+  const confirm = (confirmation, peer) => invoke('confirm', { confirmationId: confirmation.confirmationId }, peer);
+  return { ...f, open, service, invoke, calls, plan, confirm, setAccount: (value) => { currentAccount = value; } };
+}
+
+function uploaded(options, bytes, extra = {}) {
+  return {
+    schema_version: uploadSchema, status: 'uploaded', endpoint: options.endpoint,
+    package_sha256: digest(bytes), package_bytes: bytes.length, visibility: options.visibility,
+    idempotency_key: options.idempotencyKey, challenge_id: 42, challenge_url: 'https://site.invalid/challenge/42',
+    sourceQuestionId: 'source-1', ...extra,
+  };
+}
+
+test(`${uploadTag} requires both a verified account and a trusted preview before dry-run`, async (t) => {
+  const f = await uploadExample(t);
+  assert.equal((await f.plan()).error, 'prepare_again');
+  await f.invoke('prepare');
+  f.setAccount(null);
+  assert.equal((await f.plan()).error, 'account_required');
+  assert.deepEqual(f.calls, []);
+});
+
+for (const field of ['package_sha256', 'package_bytes']) {
+  test(`${uploadTag} invalidates a preview when dry-run disagrees on ${field}`, async (t) => {
+    const f = await uploadExample(t, { dryRun: (bytes, { visibility }) => ({
+      schema_version: uploadSchema, status: 'dry_run', endpoint: 'https://worker.invalid/api/task-packages',
+      package_sha256: digest(bytes), package_bytes: bytes.length, visibility, idempotency_key: 'task-package:1234',
+      [field]: field === 'package_bytes' ? 1 : '0'.repeat(64),
+    }) });
+    await f.invoke('prepare');
+    assert.equal((await f.plan()).error, 'prepare_again');
+    assert.equal((await f.invoke('preview')).error, 'prepare_again');
+    assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry']);
+  });
+}
+
+test(`${uploadTag} blocks non-local plain HTTP in the Host`, async (t) => {
+  const f = await uploadExample(t, { endpoint: 'http://worker.invalid/api/task-packages' });
+  await f.invoke('prepare');
+  const plan = await f.plan();
+  assert.equal(plan.canUpload, false);
+  assert.equal((await f.confirm(plan)).error, 'insecure_endpoint');
+  assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry']);
+});
+
+test(`${uploadTag} does not upload before confirmation or after cancellation`, async (t) => {
+  const f = await uploadExample(t);
+  await f.invoke('prepare');
+  const plan = await f.plan();
+  assert.equal(plan.status, 'confirm_upload');
+  await f.invoke('cancelUpload', { confirmationId: plan.confirmationId });
+  assert.equal((await f.confirm(plan)).error, 'confirm_again');
+  assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry']);
+});
+
+test(`${uploadTag} invokes upload once for the exact private ZIP and exposes the normalized receipt`, async (t) => {
+  const f = await uploadExample(t, { endpoint: 'http://127.0.0.1:4444/api/task-packages' });
+  const preview = await f.invoke('prepare');
+  const plan = await f.plan('public');
+  const result = await f.confirm(plan);
+  assert.equal(result.status, 'received');
+  assert.deepEqual(result.receipt, { challengeId: '42', challengeUrl: 'https://site.invalid/challenge/42', sourceQuestionId: 'source-1' });
+  const [dry, call] = f.calls;
+  assert.equal(f.calls.length, 2);
+  assert.equal(call.packagePath, dry.packagePath);
+  assert.ok(call.packagePath.startsWith(f.dataDir + '/prepare-'));
+  assert.equal(digest(await readFile(call.packagePath)), preview.archive.sha256);
+  assert.equal(call.visibility, 'public');
+  assert.equal(call.idempotencyKey, dry.idempotencyKey || 'task-package:' + preview.archive.sha256);
+  assert.equal(call.timeout, 20 * 60 * 1000);
+});
+
+test(`${uploadTag} shares one running upload across peers and keeps its package through re-preparation`, async (t) => {
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const f = await uploadExample(t, { upload: async (options, bytes) => {
+    started.resolve(options.packagePath);
+    await finish.promise;
+    assert.deepEqual(await readFile(options.packagePath), bytes);
+    return uploaded(options, bytes);
+  } });
+  const other = new AbortController();
+  await f.invoke('prepare');
+  f.workspaces.push({ id: 'other-workspace', path: f.workspace });
+  const workspaceId = 'other-workspace';
+  await f.invoke('prepare', { workspaceId }, other.signal);
+  const a = await f.plan();
+  const b = await f.plan('private', { workspaceId }, other.signal);
+  const first = f.confirm(a);
+  try {
+    const zip = await started.promise;
+    const again = f.confirm(a);
+    const secondPeer = f.invoke('confirm', { workspaceId, confirmationId: b.confirmationId }, other.signal);
+    await f.invoke('prepare');
+    assert.ok((await lstat(zip)).isFile());
+    finish.resolve();
+    assert.deepEqual((await Promise.all([first, again, secondPeer])).map(({ status }) => status), ['received', 'received', 'received']);
+    assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
+    const reopened = f.open();
+    const status = await reopened.invoke('uploadStatus', { workspaceId });
+    assert.equal(status.operations.length, 1);
+    assert.equal(status.operations[0].status, 'received');
+  } finally {
+    finish.resolve();
+  }
+});
+
+test(`${uploadTag} invalidates the confirmation on account or visibility changes`, async (t) => {
+  const f = await uploadExample(t);
+  await f.invoke('prepare');
+  const first = await f.plan();
+  f.setAccount({ ...account, id: 18 });
+  assert.equal((await f.confirm(first)).error, 'confirm_again');
+  const second = await f.plan();
+  const third = await f.plan('public');
+  assert.equal((await f.confirm(second)).error, 'confirm_again');
+  assert.equal(third.visibility, 'public');
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 0);
+});
+
+test(`${uploadTag} invalidates an unstarted confirmation when the source draft changes`, async (t) => {
+  const f = await uploadExample(t);
+  await f.invoke('prepare');
+  const plan = await f.plan();
+  await writeFile(join(f.taskDir, 'instruction.md'), 'changed after confirmation opened');
+  assert.equal((await f.confirm(plan)).error, 'prepare_again');
+  assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry']);
+});
+
+for (const failure of ['timeout', 'crash', 'invalid-json']) {
+  test(`${uploadTag} preserves the exact operation and only retries ${failure} after reconfirmation`, async (t) => {
+    let attempts = 0;
+    const f = await uploadExample(t, { upload: (options, bytes) => {
+      if (++attempts === 1) {
+        if (failure === 'invalid-json') return null;
+        throw Object.assign(new Error(failure), { code: failure === 'timeout' ? 'cli_terminated' : 'cli_error' });
+      }
+      return uploaded(options, bytes);
+    } });
+    await f.invoke('prepare');
+    const original = await f.plan();
+    const pending = await f.confirm(original);
+    assert.equal(pending.status, 'unknown');
+    assert.equal((await f.confirm(original)).status, 'unknown');
+    assert.equal(attempts, 1);
+    const resume = await f.plan('private', { operationId: pending.id });
+    assert.equal(resume.idempotencyKey, original.idempotencyKey);
+    assert.equal(attempts, 1);
+    assert.equal((await f.confirm(resume)).status, 'received');
+    const [a, b] = f.calls.filter(({ kind }) => kind === 'upload');
+    for (const field of ['packagePath', 'endpoint', 'visibility', 'idempotencyKey', 'token']) assert.equal(a[field], b[field], field);
+  });
+}
+
+test(`${uploadTag} reports definite HTTP refusal without returning untrusted CLI output`, async (t) => {
+  const f = await uploadExample(t, { upload: () => ({ rejection: 403 }) });
+  await f.invoke('prepare');
+  const rejected = await f.confirm(await f.plan());
+  assert.equal(rejected.status, 'rejected');
+  assert.equal(rejected.httpStatus, 403);
+});
+
+test(`${uploadTag} recovers durable status by workspace and filters out credentials and raw receipt data`, async (t) => {
+  const f = await uploadExample(t, { upload: (options, bytes) => uploaded(options, bytes, {
+    worker_response: { echoed: account.token }, sourceQuestionId: account.token,
+  }) });
+  await f.invoke('prepare');
+  const result = await f.confirm(await f.plan());
+  await f.service.dispose();
+  const restarted = f.open();
+  const status = await restarted.invoke('uploadStatus');
+  assert.deepEqual(status.operations, [result]);
+  assert.equal(JSON.stringify(status).includes(account.token), false);
+  const journal = join(f.dataDir, 'uploads');
+  for (const name of await readdir(journal)) {
+    assert.equal((await readFile(join(journal, name), 'utf8')).includes(account.token), false);
+  }
+  f.setAccount({ ...account, id: 18 });
+  assert.deepEqual((await restarted.invoke('uploadStatus')).operations, []);
+});
+
+test('[authoring-upload-dryrun] real CLI reports the trusted prepared bytes and digest', {
+  skip: !process.env.DSH_AUTHORING_REAL_CLI,
+}, async (t) => {
+  const f = await uploadExample(t, { realCli: process.env.DSH_AUTHORING_REAL_CLI });
+  const ready = await f.invoke('prepare');
+  assert.equal(ready.status, 'ready');
+  const plan = await f.plan();
+  assert.equal(plan.status, 'confirm_upload');
+  assert.equal(plan.sha256, ready.archive.sha256);
+  assert.equal(plan.sizeBytes, ready.archive.sizeBytes);
+  assert.equal(plan.canUpload, false);
+});
+
+test(`${uploadTag} recovers an interrupted record as unknown before allowing an explicit retry`, async (t) => {
+  const f = await uploadExample(t, { upload: () => null });
+  await f.invoke('prepare');
+  const result = await f.confirm(await f.plan());
+  await f.service.dispose();
+  const path = join(f.dataDir, 'uploads', result.id + '.1.json');
+  const persisted = JSON.parse(await readFile(path, 'utf8'));
+  persisted.status = 'uploading';
+  await writeFile(path, JSON.stringify(persisted));
+  const reopened = f.open();
+  const { operations } = await reopened.invoke('uploadStatus');
+  assert.equal(operations[0].status, 'unknown');
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).status, 'unknown');
+  assert.equal(operations[0].idempotencyKey, result.idempotencyKey);
+  assert.ok((await lstat(persisted.run.folder)).isDirectory());
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
+});
+
+test(`${uploadTag} subprocess receives the pinned endpoint, exact flags and the verified credential via its environment`, {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const { createPlaygroundCli } = await modules();
+  const root = await mkdtemp(join(tmpdir(), 'dsh-cli-upload-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cliPath = join(root, 'fake-cli.cjs');
+  const packagePath = join(root, 'task.zip');
+  const log = join(root, 'arguments.ndjson');
+  await writeFile(packagePath, 'test package');
+  await writeFile(cliPath, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, target: process.env.PLAYGROUND_WORKER_API_BASE,
+  supplied: process.env.PLAYGROUND_TOKEN === ${JSON.stringify(account.token)},
+  hasToken: Object.hasOwn(process.env, 'PLAYGROUND_TOKEN') }) + '\\n');
+if (args.includes('--dry-run')) console.log('{}');
+else {
+  process.stderr.write('error: Worker HTTP 403: synthetic private response');
+  process.exitCode = 1;
+}
+`, { mode: 0o700 });
+  const cli = createPlaygroundCli({ command: cliPath });
+  const endpoint = 'https://confirmed.invalid/api/task-packages';
+  const idempotencyKey = 'task-package:fixture';
+  assert.deepEqual(await cli.taskUploadPlan({ packagePath, visibility: 'private', target: 'https://configured.invalid/api' }), {});
+  assert.deepEqual(await cli.taskUploadPackage({ packagePath, endpoint, idempotencyKey, visibility: 'private',
+    token: account.token, timeout: 20 * 60 * 1000 }), { rejection: 403 });
+  const [dry, uploaded] = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(dry, { args: ['task', 'upload-package', '--package', packagePath, '--visibility', 'private', '--dry-run'],
+    target: 'https://configured.invalid/api', supplied: false, hasToken: false });
+  assert.deepEqual(uploaded, { args: ['task', 'upload-package', '--package', packagePath, '--visibility', 'private',
+    '--idempotency-key', idempotencyKey, '--worker-api-base', 'https://confirmed.invalid/api', '--token-env', 'PLAYGROUND_TOKEN'],
+    supplied: true, hasToken: true });
 });
