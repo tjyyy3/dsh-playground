@@ -8515,20 +8515,29 @@ async function homeFixture(t, reply = homeReply, extra = {}) {
   return { f, props, Component, calls, render, home, mount };
 }
 
-test('[review-137] Home and Catalog show the same task and submission for the signed-in challenge', async (t) => {
+async function readHomeAndCatalogProgress(t, { participation = false } = {}) {
   const account = 'account-a';
   const webBase = 'https://play.example.test';
   const challenge = homeReply.challenges[0];
-  const controllerRows = [{ childId: 'child-a', state: 'running', challenge: { id: challenge.id, baseUrl: webBase } }];
+  const controllerRows = participation ? [] : [{ childId: 'child-a', state: 'running', challenge: { id: challenge.id, baseUrl: webBase } }];
+  const session = (id, baseUrl) => ({ id, projectionValues: { playgroundTask: {
+    task: { challengeId: challenge.id, baseUrl, mode: 'participate' },
+  } } });
+  const sessions = participation ? [session('participating', webBase), session('other-platform', 'https://other.example.test'),
+    session('archived', webBase)] : [];
   const queries = [];
-  const page = await homeFixture(t, undefined, { query: async (input) => {
-    queries.push(input);
-    if (input.action === 'home') return homeReply;
-    if (input.action === 'catalog') return { ok: true, webBase, challenges: { items: [challenge] } };
-    if (input.action === 'challenge') return { ...challengeDetail(), id: challenge.id };
-    if (input.action === 'my_attempts') return { ok: true, items: [{ id: 101, challengeId: challenge.id, authorId: account }] };
-    assert.fail(input.action);
-  } });
+  const page = await homeFixture(t, undefined, {
+    useSessions: (select) => select({ ids: sessions.map(({ id }) => id), byId: Object.fromEntries(sessions.map((item) => [item.id, item])) }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [], archivedSessionIds: ['archived'] }),
+    query: async (input) => {
+      queries.push(input);
+      if (input.action === 'home') return homeReply;
+      if (input.action === 'catalog') return { ok: true, webBase, challenges: { items: [challenge] } };
+      if (input.action === 'challenge') return { ...challengeDetail(), id: challenge.id };
+      if (input.action === 'my_attempts') return { ok: true, items: [{ id: 101, challengeId: challenge.id, authorId: account }] };
+      assert.fail(input.action);
+    },
+  });
   const { f } = page;
   globalThis.document = { addEventListener() {}, removeEventListener() {} };
   t.after(() => { delete globalThis.document; });
@@ -8563,10 +8572,21 @@ test('[review-137] Home and Catalog show the same task and submission for the si
   };
   const fromHome = await readDrawer(renderHome);
   const fromCatalog = await readDrawer(renderCatalog);
+  return { fromHome, fromCatalog, queries, challenge };
+}
+
+test('[review-137] Home and Catalog show the same task and submission for the signed-in challenge', async (t) => {
+  const { fromHome, fromCatalog, queries, challenge } = await readHomeAndCatalogProgress(t);
   assert.deepEqual(fromCatalog, [['1', '—'], ['1']]);
   assert.deepEqual(fromHome, fromCatalog);
   assert.deepEqual(queries.filter(({ action }) => action === 'my_attempts'),
     Array(2).fill({ action: 'my_attempts', challengeId: challenge.id, limit: 1 }));
+});
+
+test('[review-137] Home and Catalog count only the active participation task on this platform', async (t) => {
+  const { fromHome, fromCatalog } = await readHomeAndCatalogProgress(t, { participation: true });
+  assert.deepEqual(fromCatalog[0], ['—', '1']);
+  assert.deepEqual(fromHome[0], fromCatalog[0]);
 });
 
 test('[home] defaults to home, remembers a tab on remount, and the brand returns home', async (t) => {
