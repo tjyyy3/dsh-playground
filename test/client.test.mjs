@@ -10169,6 +10169,7 @@ test('[authoring-upload] confirmation disables insecure endpoints and renders th
 
 
 test('[upload-review] a delayed first confirmation cannot replace a second window’s receipt', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
   const firstConfirmation = Promise.withResolvers();
   const taskDir = '/workspace/task';
   const archive = { sizeBytes: 500, sha256: 'a'.repeat(64), counts: { agent: 2, runtime: 1, hidden: 2 } };
@@ -10195,6 +10196,7 @@ test('[upload-review] a delayed first confirmation cannot replace a second windo
     setAuthUser({ id: 17 });
     await click('开始预检');
     const panel = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+    t.after(() => f.unmount(panel.type));
     await f.mount(panel);
     const view = () => f.render(panel.type, panel.props);
     return {
@@ -10212,7 +10214,7 @@ test('[upload-review] a delayed first confirmation cannot replace a second windo
   await first.click('核对上传信息');
   const late = first.click('确认上传');
   const second = await workbench(() => { latest = received; return latest; }, () => [latest]);
-  await second.click('再次尝试');
+  await second.click('核对上传信息');
   await second.click('确认上传');
   firstList = [latest];
   // The first window refreshes while its confirmation RPC is still pending.
@@ -10238,4 +10240,60 @@ test('[upload-review] the Author page accepts email-only accounts and explains n
   const { type, props } = panel();
   assert.equal(props.accountVerified, false);
   assert.match(text(f.render(type, props)), /用户编号或邮箱/);
+});
+
+test('[review-147] shows private visibility without a selector and refreshes a second window from empty history', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const taskDir = '/workspace/task';
+  const archive = { sizeBytes: 500, sha256: 'a'.repeat(64), counts: { agent: 2, runtime: 1, hidden: 2 } };
+  const ready = { status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', archive,
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] } };
+  const details = { ...archive, accountName: 'Fixture author', timeout: 20 * 60 * 1000, visibility: 'private',
+    endpoint: 'https://worker.invalid/api/task-packages', idempotencyKey: 'task-package:fixture-idempotency-key' };
+  let latest;
+  let calls = 0;
+  async function workbench() {
+    const { f, click, render, setAuthUser } = await authoringReviewFixture(t, {
+      pickAuthorDirectory: async () => taskDir,
+      authoring: async (input) => {
+        if (input.action === 'prepare') return ready;
+        if (input.action === 'uploadStatus') return { operations: latest ? [latest] : [] };
+        if (input.action === 'plan') {
+          assert.equal(input.visibility, 'private');
+          return { ...details, status: 'confirm_upload', confirmationId: 'confirmation', canUpload: true };
+        }
+        if (input.action === 'confirm') {
+          calls++;
+          return latest = { ...details, id: 'shared-operation', attempt: 1, status: 'received',
+            startedAt: '2026-11-29T01:01:00Z', receipt: { challengeId: '42' } };
+        }
+        return { status: 'cancelled' };
+      },
+    });
+    setAuthUser({ id: 17 });
+    await click('开始预检');
+    const panel = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+    t.after(() => f.unmount(panel.type));
+    await f.mount(panel);
+    const view = () => f.render(panel.type, panel.props);
+    return { f, view, button: (label) => buttonLabeled(f, view(), label),
+      receipt: () => f.find(view(), (node) => node.type?.name === 'Receipt')?.props.operation };
+  }
+
+  const windowB = await workbench();
+  const windowA = await workbench();
+  assert.equal(windowB.receipt(), undefined);
+  assert.ok(windowB.button('刷新'), 'manual refresh remains available when upload history is empty');
+  await windowA.button('核对上传信息').props.onClick();
+  const confirmation = windowA.view();
+  const facts = windowA.f.find(confirmation, (node) => node.type === 'dl');
+  assert.match(text(facts), /可见性 私有/);
+  const selector = windowA.f.find(facts, (node) => node.type === 'select');
+  await windowA.button('确认上传').props.onClick();
+  assert.equal(calls, 1);
+  assert.equal(windowB.receipt(), undefined);
+  t.mock.timers.tick(10_000);
+  await settle();
+  assert.equal(windowB.receipt()?.receipt.challengeId, '42');
+  assert.equal(selector, undefined);
 });

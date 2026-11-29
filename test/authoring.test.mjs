@@ -779,7 +779,9 @@ function uploaded(options, bytes, extra = {}) {
     schema_version: uploadSchema, status: 'uploaded', endpoint: options.endpoint,
     package_sha256: digest(bytes), package_bytes: bytes.length, visibility: options.visibility,
     idempotency_key: options.idempotencyKey, challenge_id: 42, challenge_url: 'https://site.invalid/challenge/42',
-    sourceQuestionId: 'source-1', ...extra,
+    sourceQuestionId: 'source-1',
+    worker_response: { challenge_id: 42, package_sha256: digest(bytes) },
+    ...extra,
   };
 }
 
@@ -828,7 +830,7 @@ test(`${uploadTag} does not upload before confirmation or after cancellation`, a
 test(`${uploadTag} invokes upload once for the exact private ZIP and exposes the normalized receipt`, async (t) => {
   const f = await uploadExample(t, { endpoint: 'http://127.0.0.1:4444/api/task-packages' });
   const preview = await f.invoke('prepare');
-  const plan = await f.plan('public');
+  const plan = await f.plan();
   const result = await f.confirm(plan);
   assert.equal(result.status, 'received');
   assert.deepEqual(result.receipt, { challengeId: '42', challengeUrl: 'https://site.invalid/challenge/42', sourceQuestionId: 'source-1' });
@@ -837,7 +839,7 @@ test(`${uploadTag} invokes upload once for the exact private ZIP and exposes the
   assert.equal(call.packagePath, dry.packagePath);
   assert.ok(call.packagePath.startsWith(join(f.dataDir, 'prepare-')));
   assert.equal(digest(await readFile(call.packagePath)), preview.archive.sha256);
-  assert.equal(call.visibility, 'public');
+  assert.equal(call.visibility, 'private');
   assert.equal(call.idempotencyKey, dry.idempotencyKey || 'task-package:' + preview.archive.sha256);
   assert.equal(call.timeout, 20 * 60 * 1000);
 });
@@ -877,16 +879,16 @@ test(`${uploadTag} shares one running upload across peers and keeps its package 
   }
 });
 
-test(`${uploadTag} invalidates the confirmation on account or visibility changes`, async (t) => {
+test(`${uploadTag} invalidates the confirmation on account changes or a new plan`, async (t) => {
   const f = await uploadExample(t);
   await f.invoke('prepare');
   const first = await f.plan();
   f.setAccount({ ...account, id: 18 });
   assert.equal((await f.confirm(first)).error, 'confirm_again');
   const second = await f.plan();
-  const third = await f.plan('public');
+  const third = await f.plan();
   assert.equal((await f.confirm(second)).error, 'confirm_again');
-  assert.equal(third.visibility, 'public');
+  assert.equal(third.visibility, 'private');
   assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 0);
 });
 
@@ -900,7 +902,7 @@ test(`${uploadTag} invalidates an unstarted confirmation when the source draft c
 });
 
 for (const failure of ['timeout', 'crash', 'invalid-json']) {
-  test(`${uploadTag} preserves the exact operation and only retries ${failure} after reconfirmation`, async (t) => {
+  test(`${uploadTag} preserves the exact operation after ${failure} without retrying`, async (t) => {
     let attempts = 0;
     const f = await uploadExample(t, { upload: (options, bytes) => {
       if (++attempts === 1) {
@@ -916,11 +918,12 @@ for (const failure of ['timeout', 'crash', 'invalid-json']) {
     assert.equal((await f.confirm(original)).status, 'unknown');
     assert.equal(attempts, 1);
     const resume = await f.plan('private', { operationId: pending.id });
-    assert.equal(resume.idempotencyKey, original.idempotencyKey);
-    assert.equal(attempts, 1);
-    assert.equal((await f.confirm(resume)).status, 'received');
-    const [a, b] = f.calls.filter(({ kind }) => kind === 'upload');
-    for (const field of ['packagePath', 'endpoint', 'visibility', 'idempotencyKey', 'token']) assert.equal(a[field], b[field], field);
+    assert.equal(resume.status, 'unknown');
+    for (const field of ['idempotencyKey', 'endpoint', 'visibility', 'sha256', 'sizeBytes']) {
+      assert.equal(resume[field], original[field], field);
+    }
+    assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry', 'upload']);
+    assert.equal(digest(await readFile(f.calls[1].packagePath)), original.sha256);
   });
 }
 
@@ -934,15 +937,17 @@ test(`${uploadTag} reports definite HTTP refusal without returning untrusted CLI
 
 test(`${uploadTag} recovers durable status by workspace and filters out credentials and raw receipt data`, async (t) => {
   const f = await uploadExample(t, { upload: (options, bytes) => uploaded(options, bytes, {
-    worker_response: { echoed: account.token }, sourceQuestionId: account.token,
+    worker_response: { challenge_id: 42, package_sha256: digest(bytes), echoed: account.token }, sourceQuestionId: account.token,
   }) });
   await f.invoke('prepare');
   const result = await f.confirm(await f.plan());
+  assert.equal(result.status, 'received');
   await f.service.dispose();
   const restarted = f.open();
   const status = await restarted.invoke('uploadStatus');
   assert.deepEqual(status.operations, [result]);
   assert.equal(JSON.stringify(status).includes(account.token), false);
+  assert.equal(status.operations[0].receipt.sourceQuestionId, undefined);
   const journal = join(f.dataDir, 'uploads');
   for (const name of await readdir(journal)) {
     assert.equal((await readFile(join(journal, name), 'utf8')).includes(account.token), false);
@@ -953,10 +958,10 @@ test(`${uploadTag} recovers durable status by workspace and filters out credenti
 
 test('[upload-review] projects the attempt through confirmation, saved plan and status', async (t) => {
   let invocations = 0;
-  const f = await uploadExample(t, { upload: (options, bytes) => ++invocations === 1 ? null : uploaded(options, bytes) });
+  const f = await uploadExample(t, { upload: (options, bytes) => ++invocations === 1 ? { rejection: 403 } : uploaded(options, bytes) });
   await f.invoke('prepare');
   const original = await f.confirm(await f.plan());
-  const retry = await f.plan('private', { operationId: original.id });
+  const retry = await f.plan();
   const received = await f.confirm(retry);
   const status = await f.invoke('uploadStatus');
   assert.deepEqual([original.attempt, received.attempt, status.operations[0].attempt, (await f.plan()).attempt], [1, 2, 2, 2]);
@@ -998,16 +1003,19 @@ test('[upload-review] binds the receipt link to the returned challenge ID', asyn
   assert.equal(wrongRoute.receipt.challengeUrl, 'https://site.invalid/challenge/42');
 
   response = { challenge_url: 'https://site.invalid/challenge/43' };
-  const wrongChallenge = await f.confirm(await f.plan('public'));
+  await writeFile(join(f.taskDir, 'instruction.md'), 'Fixture task with an unrelated receipt URL');
+  await f.invoke('prepare');
+  const wrongChallenge = await f.confirm(await f.plan());
   assert.equal(wrongChallenge.receipt.challengeUrl, 'https://site.invalid/challenge/42');
   response = { challenge_id: undefined, challenge_url: 'https://site.invalid/challenge/42' };
   await writeFile(join(f.taskDir, 'instruction.md'), 'Another fixture task');
   await f.invoke('prepare');
   const noId = await f.confirm(await f.plan());
-  assert.equal(noId.receipt.challengeUrl, undefined);
+  assert.equal(noId.status, 'unknown');
+  assert.equal(noId.receipt, undefined);
 });
 
-test('[upload-review] reclaims received and rejected packages and keeps unknown packages retryable', async (t) => {
+test('[upload-review] reclaims received and rejected packages and retains packages with unresolved outcomes', async (t) => {
   let outcome = 'received';
   const f = await uploadExample(t, { upload: (options, bytes) => {
     if (outcome === 'rejected') return { rejection: 403 };
@@ -1019,31 +1027,28 @@ test('[upload-review] reclaims received and rejected packages and keeps unknown 
   const receivedZip = f.zip;
   assert.equal(received.status, 'received');
   outcome = 'unknown';
-  const unknown = await f.confirm(await f.plan('public'));
+  await writeFile(join(f.taskDir, 'instruction.md'), 'Changed task for the unknown outcome');
+  await f.invoke('prepare');
+  await assert.rejects(lstat(receivedZip), { code: 'ENOENT' });
+  const unknownZip = f.zip;
+  const unknown = await f.confirm(await f.plan());
   await writeFile(join(f.taskDir, 'instruction.md'), 'Changed task for the refusal case');
   await f.invoke('prepare');
-  assert.ok((await lstat(receivedZip)).isFile(), 'the unknown public upload pins the shared ZIP');
+  assert.ok((await lstat(unknownZip)).isFile(), 'the unknown upload pins its ZIP');
   outcome = 'rejected';
   const refusedZip = f.zip;
   const rejected = await f.confirm(await f.plan());
   assert.equal(rejected.status, 'rejected');
   await f.service.dispose();
   await assert.rejects(lstat(refusedZip), { code: 'ENOENT' });
-  assert.ok((await lstat(receivedZip)).isFile());
+  assert.ok((await lstat(unknownZip)).isFile());
   const reopened = f.open();
   const statuses = (await reopened.invoke('uploadStatus')).operations;
   assert.deepEqual(new Set(statuses.map(({ status }) => status)), new Set(['received', 'rejected', 'unknown']));
-  const retry = await reopened.invoke('plan', { visibility: 'public', operationId: unknown.id });
-  assert.equal(retry.status, 'confirm_upload');
-  outcome = 'received';
-  assert.equal((await reopened.invoke('confirm', { confirmationId: retry.confirmationId })).status, 'received');
-
-  // A different Host's startup sweep can reclaim the retired package after the retry.
-  const sweeper = f.open();
-  await sweeper.service.dispose();
-  await assert.rejects(lstat(receivedZip), { code: 'ENOENT' });
-  const newStatuses = (await reopened.invoke('uploadStatus')).operations;
-  assert.deepEqual(new Set(newStatuses.map(({ status }) => status)), new Set(['received', 'rejected']));
+  const retry = await reopened.invoke('plan', { visibility: 'private', operationId: unknown.id });
+  assert.equal(retry.status, 'unknown');
+  assert.equal(digest(await readFile(unknownZip)), unknown.sha256);
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 3);
 });
 
 test('[upload-review] reclaims a pin left before the journal record was published', async (t) => {
@@ -1072,7 +1077,7 @@ test('[authoring-upload-dryrun] real CLI reports the trusted prepared bytes and 
   assert.equal(plan.canUpload, false);
 });
 
-test(`${uploadTag} recovers an interrupted record as unknown before allowing an explicit retry`, async (t) => {
+test(`${uploadTag} recovers an interrupted record as unknown without creating another attempt`, async (t) => {
   const f = await uploadExample(t, { upload: () => null });
   await f.invoke('prepare');
   const result = await f.confirm(await f.plan());
@@ -1124,4 +1129,85 @@ else {
   assert.deepEqual(uploaded, { args: ['task', 'upload-package', '--package', packagePath, '--visibility', 'private',
     '--idempotency-key', idempotencyKey, '--worker-api-base', 'https://confirmed.invalid/api', '--token-env', 'PLAYGROUND_TOKEN'],
     supplied: true, hasToken: true });
+});
+
+test('[review-147] rejects a public plan before any upload CLI call', async (t) => {
+  const f = await uploadExample(t);
+  assert.equal((await f.invoke('prepare')).status, 'ready');
+  assert.equal((await f.plan('public')).status, 'unavailable');
+  assert.deepEqual(f.calls, []);
+});
+
+test('[review-147] verifies the Worker receipt identity and package digest before releasing the ZIP', async (t) => {
+  const cases = [
+    { id: null, body: () => ({}), status: 'unknown' },
+    { id: null, body: (sha) => ({ package_sha256: sha }), status: 'unknown' },
+    { id: 42, body: () => ({ challenge_id: 42 }), status: 'unknown' },
+    { id: 42, body: () => ({ challenge_id: 42, package_sha256: '0'.repeat(64) }), status: 'unknown' },
+    { id: 42, body: (sha) => ({ challenge_id: 42, package_sha256: sha }), status: 'received' },
+  ];
+  for (const { id, body, status } of cases) {
+    const f = await uploadExample(t, { upload: (options, bytes) => uploaded(options, bytes, {
+      challenge_id: id, package: { sha256: digest(bytes), readiness: 'worker_accepted' },
+      worker_response: body(digest(bytes)),
+    }) });
+    const ready = await f.invoke('prepare');
+    const zip = f.zip;
+    const plan = await f.plan();
+    assert.equal(plan.sha256, ready.archive.sha256);
+    const result = await f.confirm(plan);
+    assert.equal(result.status, status);
+    assert.equal(result.receipt?.challengeId, status === 'received' ? '42' : undefined);
+    await f.service.dispose();
+    if (status === 'unknown') assert.equal(digest(await readFile(zip)), plan.sha256);
+    else await assert.rejects(lstat(zip), { code: 'ENOENT' });
+  }
+});
+
+test('[review-147] leaves a timeout unconfirmed when the platform has no supported lookup', async (t) => {
+  const f = await uploadExample(t, { upload: () => { throw new Error('synthetic timeout'); } });
+  assert.equal((await f.invoke('prepare')).status, 'ready');
+  const original = await f.plan();
+  const unknown = await f.confirm(original);
+  assert.equal(unknown.status, 'unknown');
+  const retry = await f.plan('private', { operationId: unknown.id });
+  assert.equal(retry.status, 'unknown');
+  assert.equal(retry.idempotencyKey, original.idempotencyKey);
+  assert.equal((await f.confirm(retry)).status, 'unavailable');
+  assert.equal((await f.plan()).status, 'unknown');
+  assert.equal(digest(await readFile(f.zip)), original.sha256);
+  assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry', 'upload', 'dry']);
+});
+
+test('[review-147] requires a fresh confirmation for the same package after permission is restored', async (t) => {
+  let allowed = false;
+  const f = await uploadExample(t, { upload: (options, bytes) => allowed ? uploaded(options, bytes, {
+    worker_response: { challenge_id: 42, package_sha256: digest(bytes) },
+  }) : { rejection: 403 } });
+  const other = new AbortController();
+  const ready = await f.invoke('prepare');
+  await f.invoke('prepare', {}, other.signal);
+  const original = await f.plan();
+  const stale = await f.plan('private', {}, other.signal);
+  const refused = await f.confirm(original);
+  assert.equal(refused.status, 'rejected');
+  assert.equal(refused.httpStatus, 403);
+  allowed = true;
+  const duplicate = await f.confirm(stale, other.signal);
+  assert.equal(duplicate.status, 'rejected');
+  assert.equal(duplicate.attempt, 1);
+  const rePrepared = await f.invoke('prepare');
+  const zip = f.zip;
+  assert.equal(rePrepared.archive.sha256, ready.archive.sha256);
+  const updated = await f.plan();
+  assert.equal(updated.status, 'confirm_upload');
+  assert.notEqual(updated.confirmationId, original.confirmationId);
+  assert.equal(updated.idempotencyKey, original.idempotencyKey);
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
+  const result = await f.confirm(updated);
+  assert.equal(result.status, 'received');
+  assert.equal(result.id, refused.id);
+  assert.equal(result.attempt, 2);
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 2);
+  assert.equal(f.calls.at(-1).packagePath, zip);
 });

@@ -34,11 +34,11 @@ function facts(rows) {
     h('div', { key: label }, h('dt', null, label), h('dd', null, value))));
 }
 
-function packageFacts(value, visibilityPicker) {
+function packageFacts(value) {
   return facts([
     [msg('账号', 'Account'), value.accountName],
     [msg('上传端点', 'Upload endpoint'), h('code', null, value.endpoint)],
-    [msg('可见性', 'Visibility'), visibilityPicker || visibilityLabel(value.visibility)],
+    [msg('可见性', 'Visibility'), visibilityLabel(value.visibility)],
     [msg('包摘要', 'Package digest'), h(React.Fragment, null, `ZIP · ${value.sizeBytes.toLocaleString()} B`,
       h('code', { className: 'pg-author-upload-sha' }, value.sha256))],
     [msg('幂等键', 'Idempotency key'), h('code', { title: value.idempotencyKey }, shortKey(value.idempotencyKey))],
@@ -60,7 +60,7 @@ function refusal(status) {
   return `${reason} (HTTP ${status})`;
 }
 
-function Receipt({ operation, retry, disabled }) {
+function Receipt({ operation }) {
   const { receipt, status, startedAt } = operation;
   const timestamp = new Date(startedAt).toLocaleString();
   return h('article', { className: 'pg-author-upload-record' },
@@ -75,11 +75,11 @@ function Receipt({ operation, retry, disabled }) {
         msg('在 Playground 查看', 'View in Playground'))],
     ]) : null,
     status === 'received' ? h('p', null, msg('赛题详情和发布状态请以平台为准。', 'Check Playground for challenge details and publication status.')) : null,
-    status === 'rejected' ? h('p', null, refusal(operation.httpStatus)) : null,
-    status === 'unknown' ? h(React.Fragment, null,
-      h('p', null, msg('先核对平台是否已收到题包。再次尝试会沿用原题包与幂等键。',
-        'Check whether Playground received the package. A retry uses the original ZIP and idempotency key.')),
-      action(msg('再次尝试', 'Try again'), () => retry(operation.visibility, operation.id), { disabled })) : null);
+    status === 'rejected' ? h('p', null, refusal(operation.httpStatus), ' ',
+      msg('修正后请重新核对同一份题包并确认上传。', 'After resolving the issue, review the same package and confirm again.')) : null,
+    status === 'unknown' ? h('p', null,
+      msg('当前接口无法核对该笔上传。原题包与幂等键已保留，请在 Playground 核对。',
+        'This upload cannot be verified through the current interface. The original ZIP and key are retained. Check its status in Playground.')) : null);
 }
 
 const progress = { uploading: 0, unknown: 1, received: 2, rejected: 2 };
@@ -107,8 +107,9 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerif
   const [busy, setBusy] = React.useState('');
   const held = React.useRef(null);
   const operationUpdates = React.useRef(0);
+  const canRefresh = Boolean(workspaceId && authoring && accountVerified);
   const refresh = async () => {
-    if (!workspaceId || !authoring || !accountVerified) return;
+    if (!canRefresh) return;
     const operation = scope.begin('status');
     if (!operation) return;
     const revision = operationUpdates.current;
@@ -125,19 +126,20 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerif
     } finally { operation.finish(); }
   };
   React.useEffect(() => {
-    void refresh();
     return () => {
       const request = held.current;
       held.current = null;
       if (request) void Promise.resolve().then(() => authoring(request)).catch(() => {});
     };
   }, []);
-  const uploading = operations.some(({ status }) => status === 'uploading');
   React.useEffect(() => {
-    if (!uploading) return;
-    const timer = setInterval(() => { void refresh(); }, 10000);
+    if (!canRefresh) return;
+    void refresh();
+    const timer = setInterval(() => {
+      if (!scope.pending('status')) void refresh();
+    }, 10000);
     return () => clearInterval(timer);
-  }, [uploading]);
+  }, [scope, canRefresh]);
 
   function clear() {
     const request = held.current;
@@ -151,23 +153,21 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerif
     setOperations((before) => mergeOperations(before, [value]));
   }
 
-  async function open(visibility = 'private', operationId) {
+  async function open() {
     const operation = scope.begin('upload');
     if (!operation) return;
     clear();
     setBusy('dry-run');
     setError('');
-    // A saved operation can be reviewed after restart, before a draft is opened.
     const target = bound();
-    if (!target.draftId && operationId) target.draftId = globalThis.crypto.randomUUID();
     try {
-      const value = await authoring({ action: 'plan', ...target, visibility, ...(operationId ? { operationId } : {}) }, operation.signal);
+      const value = await authoring({ action: 'plan', ...target, visibility: 'private' }, operation.signal);
       if (!operation.isCurrent()) return;
       if (value.status === 'confirm_upload') {
         held.current = { action: 'cancelUpload', ...target, confirmationId: value.confirmationId };
-        setConfirmation({ ...value, retry: Boolean(operationId) });
+        setConfirmation(value);
       } else if (value.id) record(value);
-      else if (value.error === 'prepare_again' && !operationId) expirePreview();
+      else if (value.error === 'prepare_again') expirePreview();
       else setError(value.error || 'upload_plan_failed');
     } catch {
       if (operation.isCurrent()) setError('upload_plan_failed');
@@ -188,7 +188,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerif
       const value = await authoring({ ...request, action: 'confirm' }, operation.signal);
       if (!operation.isCurrent()) return;
       if (value.id) record(value);
-      else if (value.error === 'prepare_again' && !confirmation.retry) expirePreview();
+      else if (value.error === 'prepare_again') expirePreview();
       else setError(value.error || 'upload_status_failed');
     } catch {
       if (operation.isCurrent()) {
@@ -204,22 +204,17 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerif
     }
   }
 
-  const showConfirmation = accountVerified && (ready || confirmation?.retry);
+  const showConfirmation = accountVerified && ready;
   const notes = [
     !ready && msg('请先生成有效的打包预览。', 'Prepare a valid package preview first.'),
     !accountVerified && errorText(accountIdentityMissing ? 'account_identity_missing' : 'account_required'),
   ].filter(Boolean);
-  const selector = confirmation && !confirmation.retry ? h('select', {
-    'aria-label': msg('可见性', 'Visibility'), value: confirmation.visibility, disabled: Boolean(busy),
-    onChange: (event) => { void open(event.target.value); },
-  }, ['private', 'public'].map((value) => h('option', { key: value, value }, visibilityLabel(value)))) : null;
-
   return h('div', { className: 'pg-author-upload' },
     showConfirmation ? h('section', { className: 'pg-author-upload-card', 'aria-label': title() },
       h('h2', null, title()),
       confirmation ? h(React.Fragment, null,
-        packageFacts(confirmation, selector),
-        warnings && !confirmation.retry ? h('p', null, msg(`此题包有 ${warnings} 条预检警告，请核对。`,
+        packageFacts(confirmation),
+        warnings ? h('p', null, msg(`此题包有 ${warnings} 条预检警告，请核对。`,
           `Review the ${warnings} preflight warnings for this package.`)) : null,
         !confirmation.canUpload ? h('p', { className: 'pg-author-upload-alert', role: 'alert' },
           msg('完整题包含隐藏评测材料，不能明文传输。请平台提供 HTTPS 上传端点。',
@@ -231,7 +226,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerif
     notes.length && !confirmation ? h('p', null, notes.join(' ')) : null,
     busy ? h('p', { role: 'status' }, busy === 'upload' ? statusLabel('uploading') : msg('正在核对上传信息…', 'Checking upload details…')) : null,
     error ? h('p', { className: 'pg-author-upload-alert', role: 'alert' }, errorText(error)) : null,
-    operations.length ? h('section', { className: 'pg-author-upload-history', 'aria-label': msg('上传记录', 'Upload history') },
+    canRefresh ? h('section', { className: 'pg-author-upload-history', 'aria-label': msg('上传记录', 'Upload history') },
       h('header', null, h('h2', null, msg('上传记录', 'Upload history')), action(msg('刷新', 'Refresh'), refresh)),
-      operations.map((item) => h(Receipt, { key: item.id, operation: item, retry: open, disabled: Boolean(busy) }))) : null);
+      operations.map((item) => h(Receipt, { key: item.id, operation: item }))) : null);
 }

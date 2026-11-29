@@ -5877,11 +5877,11 @@ function facts(rows) {
   return h("dl", null, rows.filter(([, value]) => value != null).map(([label2, value]) => h("div", { key: label2 }, h("dt", null, label2), h("dd", null, value))));
 }
 __name(facts, "facts");
-function packageFacts(value, visibilityPicker) {
+function packageFacts(value) {
   return facts([
     [msg("账号", "Account"), value.accountName],
     [msg("上传端点", "Upload endpoint"), h("code", null, value.endpoint)],
-    [msg("可见性", "Visibility"), visibilityPicker || visibilityLabel(value.visibility)],
+    [msg("可见性", "Visibility"), visibilityLabel(value.visibility)],
     [msg("包摘要", "Package digest"), h(
       React15.Fragment,
       null,
@@ -5907,7 +5907,7 @@ function refusal(status) {
   return `${reason} (HTTP ${status})`;
 }
 __name(refusal, "refusal");
-function Receipt({ operation, retry, disabled }) {
+function Receipt({ operation }) {
   const { receipt, status, startedAt } = operation;
   const timestamp2 = new Date(startedAt).toLocaleString();
   return h(
@@ -5931,15 +5931,20 @@ function Receipt({ operation, retry, disabled }) {
       )]
     ]) : null,
     status === "received" ? h("p", null, msg("赛题详情和发布状态请以平台为准。", "Check Playground for challenge details and publication status.")) : null,
-    status === "rejected" ? h("p", null, refusal(operation.httpStatus)) : null,
-    status === "unknown" ? h(
-      React15.Fragment,
+    status === "rejected" ? h(
+      "p",
       null,
-      h("p", null, msg(
-        "先核对平台是否已收到题包。再次尝试会沿用原题包与幂等键。",
-        "Check whether Playground received the package. A retry uses the original ZIP and idempotency key."
-      )),
-      action(msg("再次尝试", "Try again"), () => retry(operation.visibility, operation.id), { disabled })
+      refusal(operation.httpStatus),
+      " ",
+      msg("修正后请重新核对同一份题包并确认上传。", "After resolving the issue, review the same package and confirm again.")
+    ) : null,
+    status === "unknown" ? h(
+      "p",
+      null,
+      msg(
+        "当前接口无法核对该笔上传。原题包与幂等键已保留，请在 Playground 核对。",
+        "This upload cannot be verified through the current interface. The original ZIP and key are retained. Check its status in Playground."
+      )
     ) : null
   );
 }
@@ -5968,8 +5973,9 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, ac
   const [busy, setBusy] = React15.useState("");
   const held = React15.useRef(null);
   const operationUpdates = React15.useRef(0);
+  const canRefresh = Boolean(workspaceId && authoring && accountVerified);
   const refresh = /* @__PURE__ */ __name(async () => {
-    if (!workspaceId || !authoring || !accountVerified) return;
+    if (!canRefresh) return;
     const operation = scope.begin("status");
     if (!operation) return;
     const revision = operationUpdates.current;
@@ -5987,7 +5993,6 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, ac
     }
   }, "refresh");
   React15.useEffect(() => {
-    void refresh();
     return () => {
       const request = held.current;
       held.current = null;
@@ -5995,14 +6000,14 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, ac
       });
     };
   }, []);
-  const uploading = operations.some(({ status }) => status === "uploading");
   React15.useEffect(() => {
-    if (!uploading) return;
+    if (!canRefresh) return;
+    void refresh();
     const timer = setInterval(() => {
-      void refresh();
+      if (!scope.pending("status")) void refresh();
     }, 1e4);
     return () => clearInterval(timer);
-  }, [uploading]);
+  }, [scope, canRefresh]);
   function clear() {
     const request = held.current;
     held.current = null;
@@ -6016,22 +6021,21 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, ac
     setOperations((before) => mergeOperations(before, [value]));
   }
   __name(record, "record");
-  async function open(visibility = "private", operationId) {
+  async function open() {
     const operation = scope.begin("upload");
     if (!operation) return;
     clear();
     setBusy("dry-run");
     setError("");
     const target = bound();
-    if (!target.draftId && operationId) target.draftId = globalThis.crypto.randomUUID();
     try {
-      const value = await authoring({ action: "plan", ...target, visibility, ...operationId ? { operationId } : {} }, operation.signal);
+      const value = await authoring({ action: "plan", ...target, visibility: "private" }, operation.signal);
       if (!operation.isCurrent()) return;
       if (value.status === "confirm_upload") {
         held.current = { action: "cancelUpload", ...target, confirmationId: value.confirmationId };
-        setConfirmation({ ...value, retry: Boolean(operationId) });
+        setConfirmation(value);
       } else if (value.id) record(value);
-      else if (value.error === "prepare_again" && !operationId) expirePreview();
+      else if (value.error === "prepare_again") expirePreview();
       else setError(value.error || "upload_plan_failed");
     } catch {
       if (operation.isCurrent()) setError("upload_plan_failed");
@@ -6052,7 +6056,7 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, ac
       const value = await authoring({ ...request, action: "confirm" }, operation.signal);
       if (!operation.isCurrent()) return;
       if (value.id) record(value);
-      else if (value.error === "prepare_again" && !confirmation.retry) expirePreview();
+      else if (value.error === "prepare_again") expirePreview();
       else setError(value.error || "upload_status_failed");
     } catch {
       if (operation.isCurrent()) {
@@ -6068,19 +6072,11 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, ac
     }
   }
   __name(submit, "submit");
-  const showConfirmation = accountVerified && (ready || confirmation?.retry);
+  const showConfirmation = accountVerified && ready;
   const notes = [
     !ready && msg("请先生成有效的打包预览。", "Prepare a valid package preview first."),
     !accountVerified && errorText(accountIdentityMissing ? "account_identity_missing" : "account_required")
   ].filter(Boolean);
-  const selector = confirmation && !confirmation.retry ? h("select", {
-    "aria-label": msg("可见性", "Visibility"),
-    value: confirmation.visibility,
-    disabled: Boolean(busy),
-    onChange: /* @__PURE__ */ __name((event) => {
-      void open(event.target.value);
-    }, "onChange")
-  }, ["private", "public"].map((value) => h("option", { key: value, value }, visibilityLabel(value)))) : null;
   return h(
     "div",
     { className: "pg-author-upload" },
@@ -6091,8 +6087,8 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, ac
       confirmation ? h(
         React15.Fragment,
         null,
-        packageFacts(confirmation, selector),
-        warnings && !confirmation.retry ? h("p", null, msg(
+        packageFacts(confirmation),
+        warnings ? h("p", null, msg(
           `此题包有 ${warnings} 条预检警告，请核对。`,
           `Review the ${warnings} preflight warnings for this package.`
         )) : null,
@@ -6115,11 +6111,11 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, ac
     notes.length && !confirmation ? h("p", null, notes.join(" ")) : null,
     busy ? h("p", { role: "status" }, busy === "upload" ? statusLabel("uploading") : msg("正在核对上传信息…", "Checking upload details…")) : null,
     error ? h("p", { className: "pg-author-upload-alert", role: "alert" }, errorText(error)) : null,
-    operations.length ? h(
+    canRefresh ? h(
       "section",
       { className: "pg-author-upload-history", "aria-label": msg("上传记录", "Upload history") },
       h("header", null, h("h2", null, msg("上传记录", "Upload history")), action(msg("刷新", "Refresh"), refresh)),
-      operations.map((item) => h(Receipt, { key: item.id, operation: item, retry: open, disabled: Boolean(busy) }))
+      operations.map((item) => h(Receipt, { key: item.id, operation: item }))
     ) : null
   );
 }
