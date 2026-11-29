@@ -749,3 +749,74 @@ test('[review-146c] resuming an older material request preserves the live quota 
   assert.equal(f.calls.length, 0);
   assert.equal((await f.submit({ action: 'confirm_quota', requestId: current.submission.requestId })).status, 'dispatched');
 });
+
+test('[review-146c] task-scoped submit grants are private to their account and cannot be revoked by another', async (t) => {
+  const f = await fixture(t);
+  let accountId = 5;
+  f.client.getCurrentUser = async () => ({ authenticated: true, user: { id: accountId } });
+  const bundle_path = join(f.root, 'outside.zip');
+  await writeFile(bundle_path, 'synthetic fixture');
+  const submit = () => f.submit({ action: 'request', bundle_path });
+  const materials = (action, input) => f.ctx.queries.materials({ sessionId: 'task', action, ...input }, f.exec.signal);
+  const grant = ({ workflow }) => materials('authorize', { requestId: workflow.request.requestId, scope: 'task' });
+
+  const first = await submit();
+  assert.equal((await grant(first)).ok, true);
+  assert.deepEqual((await materials('status')).grants.map(({ path }) => path), [bundle_path]);
+
+  accountId = 6;
+  const foreignStatus = await materials('status');
+  const fresh = await submit();
+  assert.equal(f.calls.length, 0, 'a fresh request cannot dispatch using another account’s task grant');
+  assert.equal(fresh.error.code, 'material_authorization_required');
+  assert.deepEqual(foreignStatus.grants, []);
+  assert.equal((await grant(fresh)).ok, true);
+  assert.equal((await materials('revoke')).ok, true);
+  assert.deepEqual((await materials('status')).grants, []);
+
+  accountId = 5;
+  assert.deepEqual((await materials('status')).grants.map(({ path }) => path), [bundle_path]);
+  assert.equal((await submit()).status, 'dispatched');
+  assert.equal(f.calls.length, 1);
+});
+
+test('[review-146c] check grants authorize neither a submit operation nor recursive submit references', async (t) => {
+  const f = await fixture(t);
+  const outputs_path = join(f.root, 'outside');
+  await mkdir(outputs_path);
+  const materials = (action, input) => f.ctx.queries.materials({ sessionId: 'task', action, ...input }, f.exec.signal);
+  const approve = (blocked, recursive) => materials('authorize', {
+    requestId: blocked.workflow.request.requestId, scope: 'task', recursive,
+  });
+  const check = await f.workflow.setMaterials({ outputs_path }, f.exec);
+  const checkTicket = await approve(check, true);
+  assert.equal((await f.workflow.setMaterials(checkTicket.input, f.exec)).ok, true);
+  const submit = await f.submit({ action: 'request', outputs_path });
+  assert.equal(submit.error?.code, 'material_authorization_required');
+  assert.equal(f.calls.length, 0);
+  const submitTicket = await approve(submit, false);
+  const resumed = await f.submit(submitTicket.input);
+  assert.equal(resumed.status, 'dispatched');
+  assert.deepEqual(resumed.submission.materialScopes, [{ path: outputs_path, kind: 'directory', recursive: false }]);
+});
+
+test('[review-146c] revoking current-account grants invalidates approved references held for quota confirmation', async (t) => {
+  const f = await fixture(t, { content: '每天最多提交 3 次' });
+  let accountId = 5;
+  f.client.getCurrentUser = async () => ({ authenticated: true, user: { id: accountId } });
+  const bundle_path = join(f.root, 'outside.zip');
+  await writeFile(bundle_path, 'synthetic fixture');
+  const materials = (action, input) => f.ctx.queries.materials({ sessionId: 'task', action, ...input }, f.exec.signal);
+  const request = await f.submit({ action: 'request', bundle_path });
+  const approved = await materials('authorize', { requestId: request.workflow.request.requestId, scope: 'task' });
+  const awaiting = await f.submit(approved.input);
+  assert.equal(awaiting.status, 'awaiting_user');
+  accountId = 6;
+  assert.equal((await materials('revoke')).ok, true);
+  accountId = 5;
+  assert.equal((await materials('status')).grants.length, 1);
+  assert.equal((await materials('revoke')).ok, true);
+  const result = await f.submit({ action: 'confirm_quota', requestId: awaiting.submission.requestId });
+  assert.equal(result.error.code, 'material_authorization_expired');
+  assert.equal(f.calls.length, 0);
+});
