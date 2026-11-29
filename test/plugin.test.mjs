@@ -334,7 +334,11 @@ const codexAccessQuery = { action: 'controller_codex_access' };
 const enableCodexAccess = { enabled: true };
 
 test('[review-141c] saves a file URL and reports editor incompatibility for rejected ordinary paths', async () => {
-  for (const name of ['./plugins/dsh-playground', String.raw`C:\plugins\dsh-playground`]) {
+  for (const name of [
+    './plugins/dsh-playground',
+    String.raw`C:\plugins\dsh-playground`,
+    '/opt/plugins/dsh-playground',
+  ]) {
     const profile = codexAccessProfile(name, { reject: () => true });
     assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
     assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess),
@@ -374,13 +378,15 @@ test('[review-141c] preserves the effective value when an upper profile layer pi
 });
 
 test('keeps a transient editor error retryable when the selected layer has no inherited value', async () => {
-  let fail = true;
-  const profile = codexAccessProfile('file:///plugins/dsh-playground', { reject: () => fail });
-  assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: false, reason: 'save_failed' });
-  assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
-  fail = false;
-  assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: true });
-  assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: true, editable: true });
+  for (const name of ['file:///plugins/dsh-playground', 'dsh-playground']) {
+    let fail = true;
+    const profile = codexAccessProfile(name, { reject: () => fail });
+    assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: false, reason: 'save_failed' });
+    assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
+    fail = false;
+    assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: true });
+    assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: true, editable: true });
+  }
 });
 
 test('[codex-read-switch] plugin config requires a literal true', () => {
