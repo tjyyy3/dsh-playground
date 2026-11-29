@@ -21,6 +21,7 @@ function errorText(code) {
     confirm_again: msg('确认已失效。请检查当前账号和上传设置，再次核对。', 'Review the current account and upload settings, then open confirmation again.'),
     insecure_endpoint: msg('完整题包含隐藏评测材料，需要 HTTPS 上传端点。', 'Complete packages include hidden grading files and require an HTTPS upload endpoint.'),
     upload_record_failed: msg('无法读写 Host 的上传记录，请检查私有目录。', 'Could not access the Host upload record. Check the private storage directory.'),
+    upload_worker_not_configured: msg('请为当前 Playground 站点配置匹配的上传端点。', 'Configure an upload endpoint for the current Playground site.'),
     upload_plan_failed: msg('无法生成确认信息。请检查 CLI、题包大小和上传端点。', 'Could not prepare confirmation. Check the CLI, package size and upload endpoint.'),
   }[code] || msg('暂时无法核对上传。请刷新状态。', 'Could not check the upload. Refresh its status.');
 }

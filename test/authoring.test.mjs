@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { renameSync } from 'node:fs';
 import { cp, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -1267,4 +1268,172 @@ test('[review-147] requires a fresh confirmation for the same package after perm
   assert.equal(result.attempt, 2);
   assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 2);
   assert.equal(f.calls.at(-1).packagePath, zip);
+});
+
+test('[review-147c] recovers a cross-process upload despite a live reused PID', async (t) => {
+  const f = await uploadExample(t, { upload: () => null });
+  await f.invoke('prepare');
+  const result = await f.confirm(await f.plan());
+  await f.service.dispose();
+  const path = join(f.dataDir, 'uploads', result.id + '.1.json');
+  const record = JSON.parse(await readFile(path, 'utf8'));
+  const reopened = f.open();
+  process.kill(process.ppid, 0);
+  const records = [{ ...record, ownerStart: undefined, startedAt: new Date(Date.now() - 3_600_000).toISOString() }];
+  if (process.platform === 'linux') records.unshift({ ...record, ownerStart: 'previous-writer-on-this-pid' });
+  for (const abandoned of records) {
+    await writeFile(path, JSON.stringify({ ...abandoned, pid: process.ppid, status: 'uploading' }));
+    const { operations: [operation] } = await reopened.invoke('uploadStatus');
+    assert.equal(operation.status, 'unknown');
+    assert.equal(operation.idempotencyKey, result.idempotencyKey);
+    assert.equal((await reopened.invoke('plan', { visibility: 'private', operationId: result.id })).status, 'unknown');
+  }
+  if (process.platform === 'linux') assert.ok(record.ownerStart, 'the writer records its start identity');
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
+});
+
+test('[review-147c] leaves an active in-process upload alone after its journal lease expires', async (t) => {
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const f = await uploadExample(t, { upload: async () => {
+    started.resolve();
+    await finish.promise;
+    return null;
+  } });
+  await f.invoke('prepare');
+  const pending = f.confirm(await f.plan());
+  try {
+    await started.promise;
+    const [name] = await readdir(join(f.dataDir, 'uploads'));
+    const path = join(f.dataDir, 'uploads', name);
+    const record = JSON.parse(await readFile(path, 'utf8'));
+    await writeFile(path, JSON.stringify({ ...record, startedAt: new Date(Date.now() - 3_600_000).toISOString() }));
+    const { operations: [operation] } = await f.open().invoke('uploadStatus');
+    assert.equal(operation.status, 'uploading');
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).status, 'uploading');
+  } finally {
+    finish.resolve();
+    await pending;
+  }
+});
+
+async function unverifiedPinnedPackage(t, version) {
+  const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
+  const f = await uploadExample(t);
+  await f.invoke('prepare');
+  const zip = f.zip;
+  const folder = join(zip, '..');
+  const { identity, parentIdentity } = JSON.parse(await readFile(join(folder, 'owner.json'), 'utf8'));
+  const run = { folder, identity, parentIdentity };
+  const { endpoint, visibility, sha256, sizeBytes, idempotencyKey } = await f.plan();
+  const id = digest(JSON.stringify(['17', endpoint, sha256, visibility, idempotencyKey]));
+  const journal = uploadJournal(await realpath(f.dataDir));
+  journal.pin(run);
+  journal.write({ version, id, attempt: 1, status: 'received', receipt: { challengeId: '42' },
+    workspaceId: f.input.workspaceId, draftId: f.input.draftId, accountId: '17', accountName: account.name,
+    startedAt: new Date().toISOString(), endpoint, visibility, sha256, sizeBytes, idempotencyKey,
+    ...(version === 2 ? { run } : {}) });
+  const status = async () => (await f.invoke('uploadStatus')).operations[0];
+  assert.equal((await status()).packageRetained, true);
+  return { zip, status };
+}
+
+test('[review-147c] does not report a same-size corrupted ZIP as retained in v1 or v2 journals', async (t) => {
+  for (const version of [1, 2]) {
+    const { zip, status } = await unverifiedPinnedPackage(t, version);
+    const bytes = await readFile(zip);
+    bytes[0] ^= 0xff;
+    await writeFile(zip, bytes);
+    const result = await status();
+    assert.equal(result.status, 'unknown');
+    assert.equal(result.packageRetained, false, `journal v${version}`);
+  }
+});
+
+test('[review-147c] rejects a legacy ZIP replaced during the digest read', async (t) => {
+  const fs = (await import('node:fs/promises')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { zip, status } = await unverifiedPinnedPackage(t, 1);
+  const replacement = zip + '.replacement';
+  const bytes = await readFile(zip);
+  await writeFile(replacement, bytes, { mode: 0o600 });
+  const originalOpen = fs.open;
+  let replaced = false;
+  t.mock.method(fs, 'open', async (path, ...args) => {
+    const file = await originalOpen(path, ...args);
+    if (path === zip && !replaced) {
+      const stream = file.createReadStream.bind(file);
+      file.createReadStream = (options) => {
+        const input = stream(options);
+        // Swap in a different inode with identical bytes as reading begins.
+        const { read } = input;
+        input.read = function (...args) {
+          if (!replaced) {
+            renameSync(zip, zip + '.original');
+            renameSync(replacement, zip);
+            replaced = true;
+          }
+          return read.apply(this, args);
+        };
+        return input;
+      };
+    }
+    return file;
+  });
+  syncBuiltinESMExports();
+  try {
+    const result = await status();
+    assert.equal(result.status, 'unknown');
+    assert.equal(result.packageRetained, false);
+    assert.equal(replaced, true);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+test('[review-147c] binds a custom site and Worker through dry-run, confirmation and receipt', async (t) => {
+  const { createPlaygroundCli } = await modules();
+  const site = 'https://site.invalid/api';
+  const worker = 'https://stage-worker.invalid/packages/api';
+  for (const key of ['PLAYGROUND_WORKER_API_BASE', 'PLAYGROUND_WORKER_SITE_BASE']) {
+    const saved = process.env[key];
+    delete process.env[key];
+    t.after(() => { if (saved === undefined) delete process.env[key]; else process.env[key] = saved; });
+  }
+  let ignoreTarget = false;
+  const f = await uploadExample(t, { dryRun: (bytes, { target, visibility }) => ({
+    schema_version: uploadSchema, status: 'dry_run',
+    endpoint: (target && !ignoreTarget ? target : 'https://default-worker.invalid/api') + '/task-packages',
+    package_sha256: digest(bytes), package_bytes: bytes.length, visibility, idempotency_key: 'task-package:' + digest(bytes),
+  }) });
+  f.cli.taskUploadTarget = createPlaygroundCli({ baseUrl: site }).taskUploadTarget;
+  await f.invoke('prepare');
+  const unbound = await f.plan();
+  assert.equal(unbound.error, 'upload_worker_not_configured');
+  assert.equal((await f.confirm(unbound)).error, 'confirm_again');
+  assert.deepEqual(f.calls, []);
+  process.env.PLAYGROUND_WORKER_API_BASE = worker;
+  process.env.PLAYGROUND_WORKER_SITE_BASE = 'https://other-site.invalid';
+  assert.equal((await f.plan()).error, 'upload_worker_not_configured');
+  assert.deepEqual(f.calls, []);
+
+  process.env.PLAYGROUND_WORKER_SITE_BASE = 'https://site.invalid/';
+  const obsolete = await f.plan();
+  assert.equal(obsolete.endpoint, worker + '/task-packages');
+  delete process.env.PLAYGROUND_WORKER_API_BASE;
+  assert.equal((await f.confirm(obsolete)).error, 'confirm_again');
+  assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry']);
+
+  process.env.PLAYGROUND_WORKER_API_BASE = worker;
+  ignoreTarget = true;
+  assert.equal((await f.plan()).error, 'upload_plan_failed');
+  ignoreTarget = false;
+  const plan = await f.plan();
+  const result = await f.confirm(plan);
+  assert.equal(result.status, 'received');
+  assert.equal(result.receipt.challengeUrl, 'https://site.invalid/challenge/42');
+  assert.equal(f.calls.at(-2).target + '/task-packages', plan.endpoint);
+  assert.equal(f.calls.at(-1).endpoint, plan.endpoint);
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
 });
