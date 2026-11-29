@@ -10,7 +10,7 @@ import { CatalogPanel } from './catalog/index.js';
 import { playgroundTaskSessions } from './tasks/sessions.js';
 import { ArchivedTaskRow, TaskDetailDrawer, TaskSummaryRow } from './tasks/list.js';
 
-function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
+function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
   const catalog = useSessions((state) => state);
   // DSH's archive set lives on the workspace list snapshot. Without it nothing counts as archived and
@@ -19,7 +19,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const archivedIds = workspaceSnapshot?.archivedSessionIds;
   const archiveAvailable = Array.isArray(archivedIds);
   const archivedSet = new Set(archiveAvailable ? archivedIds : []);
-  const allTaskSessions = playgroundTaskSessions(catalog);
+  const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses);
   // Everything below counts, refreshes and selects by default from the tasks that are not archived.
   const taskSessions = allTaskSessions.filter((session) => !archivedSet.has(session.id));
   const archivedTasks = allTaskSessions.filter((session) => archivedSet.has(session.id));
@@ -173,7 +173,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     try {
       // Let a caller close its drawer before navigation, and validate again after yielding.
       await Promise.resolve();
-      if (isCurrent()) await openTask(id);
+      if (isCurrent()) await openTask(controllerTaskAddresses?.get(id) ?? id);
     } catch (failure) {
       if (!isCurrent()) return;
       console.warn('Playground: failed to open the task conversation', failure);

@@ -333,7 +333,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
 
 export function SubmitPage({ active, account, accountName, platformBase, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
-  refreshProjections, query, run, submission, materials, t, taskFeedback, diagnostics }) {
+  refreshProjections, query, run, submission, materials, materialChanges, t, taskFeedback, diagnostics }) {
   const [view, setView] = React.useState('tasks');
   const [picked, setPicked] = React.useState(null);
   const [comparison, setComparison] = React.useState({});
@@ -378,8 +378,8 @@ export function SubmitPage({ active, account, accountName, platformBase, taskSes
     h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
     archived || projection?.state !== 'ready'
       ? h(React.Fragment, null, pane({ state, request: state.submission }),
-        !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, t, account, authorizationScope, activeView: taskActive }) : null)
-      : h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, t, account, authorizationScope, activeView: taskActive,
+        !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, t, account, authorizationScope, activeView: taskActive }) : null)
+      : h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, t, account, authorizationScope, activeView: taskActive,
         inline: true, renderInline: pane, diagnostics, suppressError: Boolean(feedback.openError) }))
     : h('div', { className: 'pg-submit-task-grid' },
       h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),

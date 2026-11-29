@@ -17,6 +17,8 @@ import { HomePanel } from '../home/index.js';
 import { playgroundTaskSessions } from '../tasks/sessions.js';
 import { taskEvidence } from './task-evidence.js';
 import { calendarTime, challengeSubtitle, taskProvider, taskRowTime } from './task-presentation.js';
+import { ControllerAttention, ControllerRailResults, ControllerRailSchedule, RailProjectionReader, controllerRunning, controllerWorkflowTasks } from './right-rail.js';
+import { useRequestScope } from '../shared/request-scope.js';
 
 function lineIcon(path, size = 16, viewBox = '0 0 16 16') {
   return h('svg', { width: size, height: size, viewBox, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3,
@@ -222,6 +224,7 @@ function ControllerPanel(props) {
   const [showTasks, setShowTasks] = React.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.('(max-width: 600px)').matches);
   const [taskWidth, setTaskWidth] = React.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
   const [selectedTask, setSelectedTask] = React.useState('');
+  const [allTasksOpen, setAllTasksOpen] = React.useState(false);
   const [groupOpen, setGroupOpen] = React.useState(() => new Map());
   const [taskActionStatus, setTaskActionStatus] = React.useState('');
   const [pane] = React.useState(() => ({ toggle: null, body: null, heading: null, back: null, rows: new Map(), focus: '', drag: null }));
@@ -242,6 +245,7 @@ function ControllerPanel(props) {
     setInspection(null);
     setError('');
     setSelectedTask('');
+    setAllTasksOpen(false);
     setTaskSnapshot(null);
     setIncludeChallengeId('');
     setGroupOpen(new Map());
@@ -509,6 +513,24 @@ function ControllerPanel(props) {
   const taskCount = (tasks?.rows?.length ?? 0) - maintenance.length;
   const controllerRows = tasks?.kind === 'ready' ? tasks.rows : undefined;
   const taskRows = controllerRows?.filter(({ category }) => category !== 'maintenance');
+  const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds);
+  const controllerTaskAddresses = new Map(workflowTasks
+    .filter(({ mode }) => mode === 'continuable' || mode === 'one-shot')
+    .map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
+  const taskAccount = authStatus === 'authenticated' ? accountId : undefined;
+  const failureRows = (taskRows || []).filter((item) => taskTone(item) === 'error').map((item) => ({
+    row: item, reason: taskState(item),
+  }));
+  const failureOpenScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, view]);
+  const [failureOpen, setFailureOpen] = React.useState(null);
+  const openFailedTask = async (item) => {
+    if (!failureOpenScope.isCurrent()) return;
+    setFailureOpen(null);
+    try { await openTask({ parentSessionId: expectedId, childSessionId: item.childId, mode: item.mode }); }
+    catch {
+      if (failureOpenScope.isCurrent()) setFailureOpen(failureOpenScope);
+    }
+  };
   const homeTaskSessions = view === 'home' ? playgroundTaskSessions(sessions).filter(({ id }) => !workspaces.archivedSessionIds?.includes(id)) : undefined;
   const childAddress = expectedId && (row?.mode === 'continuable' || row?.mode === 'one-shot')
     ? { parentSessionId: expectedId, childSessionId: row.childId, mode: row.mode } : null;
@@ -564,6 +586,7 @@ function ControllerPanel(props) {
   const emptyTaskRail = tasks?.kind === 'ready' && !tasks.rows.length || !expectedId && (
     workspaceId ? inspection?.kind === 'absent' : workspaces.phase === 'ready' && workspaces.state !== 'error'
   );
+  const showOnboarding = emptyTaskRail || Boolean(controllerRows && !taskCount);
   let taskRailStatus;
   if (!expectedId && !emptyTaskRail) {
     if (!workspaceId) {
@@ -641,7 +664,7 @@ function ControllerPanel(props) {
         view === 'settings' ? h(ReleaseStatusPanel, { query: props.query, checks: props.releaseChecks,
           installRelease: props.installRelease, visit: releaseVisit, onAvailable: setReleaseAvailable,
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
-      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: authStatus === 'authenticated' ? accountId : undefined, accountName, platformBase: configuredBase } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: authStatus === 'authenticated' ? accountId : undefined } : {}) })) : null),
+      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: taskAccount, accountName, platformBase: configuredBase, controllerTaskAddresses } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {}) })) : null),
       view === 'controller' && showTasks ? h(React.Fragment, null,
         h('div', { className: 'pg-controller-resize', role: 'separator', tabIndex: 0, 'aria-label': msg('调整任务侧栏宽度', 'Resize task sidebar'), 'aria-orientation': 'vertical', 'aria-valuemin': 300, 'aria-valuemax': 520, 'aria-valuenow': taskWidth,
           onKeyDown: (event) => { const next = { ArrowLeft: taskWidth + 10, ArrowRight: taskWidth - 10, Home: 300, End: 520 }[event.key]; if (next !== undefined) { event.preventDefault(); resize(next); } },
@@ -659,23 +682,42 @@ function ControllerPanel(props) {
               h('summary', null, h('span', { 'aria-hidden': true }, 'ⓘ'), msg('状态从哪来', 'Status sources')),
               h('ul', null, Object.entries(evidenceLabels).map(([kind, label]) => h('li', { key: kind },
                 evidenceMark(kind, label), h('span', null, evidenceDescriptions[kind])))))),
-          h('p', { className: 'pg-controller-task-intro' }, msg(
-            '主控把题拆成子任务，交给 Codex 或 DSH 子智能体去做；这里看每个子任务做到哪、结果回来没有。提交评测不在这里。',
-            'The controller assigns subtasks to Codex or DSH subagents. Follow their progress and results here. Evaluation is under Submissions.')),
-          tasks?.kind === 'ready' ? h('div', { className: 'pg-controller-task-status' },
-            h('span', null, msg('状态更新于 ', 'Updated '), taskTime(calendarTime(taskSnapshot.updatedAt, language))),
-            h('span', { className: 'pg-controller-rule', 'aria-hidden': true })) : null,
           h('div', { className: 'pg-controller-task-content' },
-            taskRailStatus ?? (emptyTaskRail ? h('div', { className: 'pg-controller-task-empty' },
-              h('h3', null, msg('还没有派出的任务', 'No dispatched tasks yet')),
+            (controllerRows || emptyTaskRail) ? h(ControllerAttention, { tasks: workflowTasks, failures: failureRows,
+              workspaceId, controllerId: expectedId, selectedTask, account: taskAccount, platformBase: configuredBase,
+              useSessionAccess: props.useSessionAccess, run: props.run, submission: props.submission,
+              materials: props.materials, materialChanges: props.materialChanges, refreshProjections: props.refreshProjections,
+              openConversation: openFailedTask }) : null,
+            failureOpen && failureOpen === failureOpenScope ? h('p', { className: 'pg-error', role: 'alert' },
+              msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')) : null,
+            showOnboarding ? h('section', { className: 'pg-controller-task-empty' },
+              h('h3', null, msg('从这里开始', 'Start here')),
               h('ol', null,
-                h('li', null, msg('在「赛题」选一道题，点「交给主控」', 'Choose a challenge and select “Hand off to controller.”')),
-                h('li', null, msg('在对话里说：「把这道题交给 Codex，先读题列验证计划」', 'In the chat, say “Give this challenge to Codex. Read it and draft a validation plan first.”')),
-                h('li', null, msg('主控派出的子任务会按赛题出现在这里', 'The assigned subtasks appear here by challenge.'))),
-              h('button', { type: 'button', className: 'pg-button pg-primary', onClick: () => browse() }, msg('去选题', 'Choose a challenge')))
+                h('li', null, msg('在「赛题」选一道题，点「交给主控」。', 'Choose a challenge and select “Hand off to controller.”')),
+                h('li', null, msg('让主控把任务派给智能体。', 'Ask the controller to assign the work to an agent.')),
+                h('li', null, msg('回到这里确认提交、查看分数。', 'Return here to confirm submissions and check scores.'))),
+              h('button', { type: 'button', className: 'pg-button pg-primary', onClick: () => browse() }, msg('浏览赛题', 'Browse challenges'))) : null,
+            controllerRunning(taskRows || [], language),
+            h(ControllerRailResults, { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry }),
+            h(ControllerRailSchedule, { platformBase: configuredBase, query: props.query, refresh: taskRetry }),
+            taskRailStatus ?? (emptyTaskRail ? null
               : !tasks ? h('p', { role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
               : tasks.kind !== 'ready' ? h('p', { role: 'alert' }, msg('无法读取任务。', 'Could not load tasks.'), h('button', { className: 'pg-button', onClick: () => setTaskRetry(taskRetry + 1) }, msg('重试', 'Retry')))
-              : row ? h('div', { className: 'pg-controller-detail' },
+              : h('details', { className: 'pg-rail-all', 'data-rail-section': 'all', open: allTasksOpen || Boolean(row),
+                onToggle: (event) => {
+                  const open = event.currentTarget.open;
+                  if (!open && row) setSelectedTask('');
+                  if (open !== allTasksOpen) setAllTasksOpen(open);
+                } },
+                h('summary', { className: 'pg-controller-group' }, lineIcon('M3.5 2 6.5 5l-3 3', 10, '0 0 10 10'),
+                  h('span', { className: 'pg-controller-group-label' }, msg('全部任务', 'All tasks'))),
+                h('p', { className: 'pg-controller-task-intro' }, msg(
+                  '按赛题查看主控派给 Codex 或 DSH 子智能体的任务与结果。',
+                  'Browse the tasks assigned to Codex or DSH subagents and their results by challenge.')),
+                h('div', { className: 'pg-controller-task-status' },
+                  h('span', null, msg('状态更新于 ', 'Updated '), taskTime(calendarTime(taskSnapshot.updatedAt, language))),
+                  h('span', { className: 'pg-controller-rule', 'aria-hidden': true })),
+                row ? h('div', { className: 'pg-controller-detail' },
                 h('button', { className: 'pg-button pg-controller-back', ref: (node) => { pane.back = node; }, onClick: () => { pane.focus = row.childId; setSelectedTask(''); } }, msg('返回任务', 'Back to tasks')),
                 h('div', { className: 'pg-controller-detail-title' },
                   h('p', { className: 'pg-controller-detail-context' }, row.challenge
@@ -713,7 +755,12 @@ function ControllerPanel(props) {
                   challengeSubtitle(group.challenge, configuredBase), true)),
                 unassociated.length ? taskGroup('unassociated', unassociated, msg('没有对上赛题的任务', 'Tasks without a challenge link'),
                   msg('主控派活时没登记是哪道题', 'The controller did not record a challenge for these tasks')) : null,
-                maintenance.length ? taskGroup('maintenance', maintenance, msg('后台维护', 'Background maintenance'), null, false, 'pg-controller-maintenance') : null)),
+                maintenance.length ? taskGroup('maintenance', maintenance, msg('后台维护', 'Background maintenance'), null, false, 'pg-controller-maintenance') : null))),
+            props.useSessionAccess && props.refreshProjections ? taskRows?.filter(({ childId, mode }) =>
+              mode !== 'external' && !workspaces.archivedSessionIds?.includes(childId) && !sessions.projectionsBySession?.[childId]
+              && !sessions.byId[childId]?.projectionValues?.playgroundTask?.task)
+              .map(({ childId }) => h(RailProjectionReader, { key: childId, sessionId: childId,
+                useSessionAccess: props.useSessionAccess, refreshProjections: props.refreshProjections })) : null,
             expectedId && props.codexChats ? h(ExternalCodexChats, { key: `${workspaceId}:${expectedId}`,
               workspaceId, sessionId: expectedId, query: props.codexChats, refresh: taskRetry }) : null))) : null),
     showHandoffDialog ? h(ControllerHandoffDialog, { state: dispatchState, workspaces, workspace: handoffWorkspace, busy: handoffBusy,

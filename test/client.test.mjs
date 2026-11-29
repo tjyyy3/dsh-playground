@@ -8778,10 +8778,10 @@ test('[home] displays feed activity as text without active feed links or HTML', 
   assert.equal(findAll(list, (node) => node.type === 'a' || node.props?.dangerouslySetInnerHTML).length, 0);
 });
 
-test('[tasks-rail] names the rail and keeps the explanatory subtitle visible', async (t) => {
+test('[tasks-rail] names the rail and describes the grouped task list', async (t) => {
   const { sidebar } = await codexSidebarFixture(t);
   assert.equal(sidebar().props['aria-label'], '派出的任务');
-  assert.match(text(sidebar()), /主控把题拆成子任务，交给 Codex 或 DSH 子智能体去做；这里看每个子任务做到哪、结果回来没有。提交评测不在这里。/);
+  assert.match(text(sidebar()), /按赛题查看主控派给 Codex 或 DSH 子智能体的任务与结果/);
 });
 
 test('[tasks-rail] explains the three evidence sources and describes row markers', async (t) => {
@@ -8796,7 +8796,7 @@ test('[tasks-rail] explains the three evidence sources and describes row markers
 
 test('[tasks-rail] guides an empty user to the catalog', async (t) => {
   const { sidebar } = await codexSidebarFixture(t, undefined, { taskRows: [] });
-  assert.match(text(sidebar()), /还没有派出的任务.*交给主控.*先读题列验证计划.*按赛题出现在这里.*去选题/);
+  assert.match(text(sidebar()), /从这里开始.*交给主控.*派给智能体.*确认提交、查看分数.*浏览赛题/);
 });
 
 test('[tasks-rail] offers an inspection retry when the controller lookup fails', async (t) => {
@@ -8804,7 +8804,7 @@ test('[tasks-rail] offers an inspection retry when the controller lookup fails',
   const { f, sidebar, render, runEffects } = await codexSidebarFixture(t, undefined, {
     inspectController: async () => { checks += 1; throw new Error('Fixture controller lookup failed'); },
   });
-  assert.doesNotMatch(text(sidebar()), /还没有派出的任务|去选题/);
+  assert.doesNotMatch(text(sidebar()), /从这里开始|浏览赛题/);
   const retry = buttonLabeled(f, sidebar(), '重试');
   assert.ok(retry);
   retry.props.onClick();
@@ -8820,7 +8820,7 @@ test('[tasks-rail] explains when the controller is archived or blocked', async (
   for (const [inspection, message] of cases) {
     const { sidebar } = await codexSidebarFixture(t, undefined, { inspectController: async () => inspection });
     assert.match(text(sidebar()), message);
-    assert.doesNotMatch(text(sidebar()), /还没有派出的任务|去选题/);
+    assert.doesNotMatch(text(sidebar()), /从这里开始|浏览赛题/);
   }
 });
 
@@ -8829,10 +8829,10 @@ test('[tasks-rail] waits for the controller inspection before showing first-use 
   const result = new Promise((resolve) => { settleInspection = resolve; });
   const { sidebar } = await codexSidebarFixture(t, undefined, { inspectController: () => result });
   assert.match(text(sidebar()), /正在核对主控对话/);
-  assert.doesNotMatch(text(sidebar()), /还没有派出的任务|去选题/);
+  assert.doesNotMatch(text(sidebar()), /从这里开始|浏览赛题/);
   settleInspection({ kind: 'absent' });
   await settle();
-  assert.match(text(sidebar()), /还没有派出的任务.*去选题/);
+  assert.match(text(sidebar()), /从这里开始.*浏览赛题/);
 });
 
 test('[tasks-rail] summarizes each challenge and names the unassociated group', async (t) => {
@@ -8881,14 +8881,15 @@ const submitOlder = { ...submitFinal, id: 20, createdAt: '2026-11-26T15:59:59Z',
 const submitTaskState = { task: { challengeId: 'fixture', title: 'Test challenge', cwd: '/workspace' } };
 const submitRisk = { requestId: 'quota-test', status: 'awaiting_user', latestAttemptId: 21, policy: { askFirst: true, reasons: ['quota_used_today'] } };
 
-async function submitFixture(t, { state = submitTaskState, query, submission, materials, account, platformBase } = {}) {
+async function submitFixture(t, { state = submitTaskState, query, submission, materials, account, platformBase, materialChanges } = {}) {
   const f = await clientFixture(t);
   const main = f.registrations.get('playground.library');
   const session = submitSession(state);
   const projection = { state: 'ready', values: session.projectionValues };
   const tree = f.render(main.Component, { ...main.definition.inject(), section: 'submissions', active: true, libraryOnly: true,
     useSessions: (select) => select({ ids: [session.id], byId: { [session.id]: session }, projectionsBySession: { [session.id]: projection } }),
-    useSessionAccess: () => true, refreshProjections: async () => {}, query, submission, materials, account, platformBase });
+    useSessionAccess: () => true, refreshProjections: async () => {}, query, submission, materials, account, platformBase,
+    ...(materialChanges && { materialChanges }) });
   const page = f.find(tree, (node) => node.type?.name === 'SubmitPage');
   assert.ok(page, 'the Submit tab renders the Instrument submission page');
   const render = (node, props = {}) => f.render(node.type, { ...node.props, ...props });
@@ -9895,4 +9896,197 @@ test('[settings-diagnostics] records a visible failure from the task detail subm
   assert.equal(entries.length, 1);
   assert.equal(entries[0].source, 'submission');
   assert.equal(entries[0].detail[1], 'Upload failed · bundle.zip');
+});
+
+const railAccount = 'rail-account';
+const railBase = 'https://play.example.test';
+const railChallenge = { id: 'rail-challenge', title: 'Rail challenge', baseUrl: railBase };
+const railSession = 'submit-task';
+const railMaterial = { requestId: 'rail-material', operation: 'submit', scopes: [{ path: '/external/package.zip', kind: 'file' }] };
+const railQuota = { requestId: 'rail-quota', status: 'awaiting_user', policy: { askFirst: true },
+  expectedAccount: { id: railAccount }, baseUrl: railBase, workspaceId: 'ws',
+  counts: { scope: 'current_account', counted: 2, lifetime: 5 }, limits: [{ period: 'day', limit: 3 }] };
+
+async function rightRailFixture(t, { rows, state, materials, submission, query, materialChanges, account = railAccount } = {}) {
+  const child = { childId: railSession, label: 'Rail child', mode: 'continuable', challenge: railChallenge,
+    state: 'ended', liveEnd: { stopReason: 'error' }, createdAt: '2026-11-26T10:00:00Z' };
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows ?? [child] });
+  const { f } = panel;
+  const component = (tree, name) => f.find(tree, (node) => node.type?.name === name);
+  const render = (element, overrides) => f.render(element.type, { ...element.props, ...overrides });
+  const button = (tree, label) => f.find(tree, (node) => node.type === 'button' && text(node) === label);
+  const rail = panel.sidebar();
+  const attention = component(rail, 'ControllerAttention');
+  const workflowState = () => ({ task: { challengeId: railChallenge.id, title: railChallenge.title, cwd: '/workspace', baseUrl: railBase }, ...state?.() });
+  const session = { id: railSession, workspaceId: 'ws' };
+  const access = () => true;
+  const workflowProps = { session, state: workflowState(), useSessionAccess: access, workspaceId: 'ws', controllerId: 'controller',
+    account, platformBase: railBase, materials, submission, materialChanges };
+  const attentionTree = () => render(attention, { ...workflowProps, tasks: [{ session, state: workflowState() }] });
+  const workflow = (section) => {
+    const node = f.find(attentionTree(), (item) => item.type?.name === 'RailTaskAction' && item.props.section === section);
+    return node && component(render(node), 'TaskWorkflow');
+  };
+  const permissions = (overrides) => component(render(workflow('material'), overrides), 'MaterialPermissions');
+  const results = component(rail, 'ControllerRailResults');
+  return { ...panel, attentionTree, renderElement: render, button, rail, workflow, permissions,
+    results: () => render(results, { query, account, platformBase: railBase }) };
+}
+
+test('[right-rail] puts attention ahead of running work, results and the schedule', async (t) => {
+  const { f, rail } = await rightRailFixture(t, { rows: [{ childId: 'running', state: 'running', provider: 'dsh', challenge: railChallenge }] });
+  const content = f.find(rail, (node) => node.props?.className === 'pg-controller-task-content');
+  const children = content.props.children.flat(Infinity).filter(Boolean);
+  assert.deepEqual(children.slice(0, 4).map(({ type, props }) => type.name ?? props['data-rail-section']),
+    ['ControllerAttention', 'running', 'ControllerRailResults', 'ControllerRailSchedule']);
+});
+
+test('[right-rail] renders only the quiet line when no action is required', async (t) => {
+  const { rail, f, renderElement } = await rightRailFixture(t, { rows: [] });
+  const attention = f.find(rail, (node) => node.type?.name === 'ControllerAttention');
+  assert.equal(text(renderElement(attention)), '没有需要你处理的事');
+});
+
+test('[right-rail] authorizes via the original MaterialPermissions and the same Host ticket', async (t) => {
+  const calls = [];
+  const materials = async (input) => {
+    calls.push(input);
+    return input.action === 'status' ? racePermissions(railMaterial) : raceTicket(railMaterial);
+  };
+  const submission = async (input) => { calls.push(input); return { ok: true }; };
+  const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }), materials, submission });
+  const permissions = rail.permissions();
+  const view = submitRaceView({ ...rail.f, renderElement: rail.renderElement }, permissions);
+  view.update({});
+  await settle();
+  await rail.button(view.update({}), '允许').props.onClick();
+  const direct = calls.filter(({ action }) => action !== 'status');
+  calls.length = 0;
+  const detail = await submitFixture(t, { state: { ...submitTaskState, materialAccess: railMaterial }, materials, submission });
+  const original = detail.renderElement(detail.workflow()).props.permissions;
+  const detailView = submitRaceView(detail, original);
+  detailView.update({});
+  await settle();
+  await detail.btn(detailView.update({}), '允许引用并继续交接').props.onClick();
+  assert.equal(permissions.type.name, original.type.name);
+  assert.deepEqual(direct, calls.filter(({ action }) => action !== 'status'));
+  assert.ok(direct.every(({ sessionId }) => sessionId === railSession));
+  view.unmount();
+  detailView.unmount();
+});
+
+test('[right-rail] confirms the existing quota request and displays the recorded count and limit', async (t) => {
+  const calls = [];
+  const submission = async (input) => { calls.push(input); return { ok: true, submission: { ...railQuota, status: 'dispatched' } }; };
+  const rail = await rightRailFixture(t, { state: () => ({ submission: railQuota }), submission });
+  const workflow = rail.workflow('quota');
+  const card = rail.renderElement(workflow);
+  assert.match(text(card), /今天已占名额\s+2\s*\/\s*3/);
+  assert.match(text(card), /本题累计提交\s+5/);
+  await rail.button(card, '确认提交').props.onClick();
+  assert.deepEqual(calls, [{ action: 'confirm_quota', requestId: railQuota.requestId, sessionId: railSession }]);
+  assert.equal(rail.button(rail.renderElement(workflow), '确认提交'), undefined);
+});
+
+test('[right-rail] observes the same persisted quota transition as the task pane', async (t) => {
+  let state = { submission: railQuota };
+  const submission = async () => { state = { submission: { ...railQuota, status: 'dispatched' } }; return { ok: true, ...state }; };
+  const rail = await rightRailFixture(t, { state: () => state, submission });
+  assert.ok(rail.button(rail.renderElement(rail.workflow('quota')), '确认提交'));
+  const detail = await submitFixture(t, { state: { ...submitTaskState, ...state }, submission });
+  const workflow = detail.workflow();
+  await detail.btn(detail.renderElement(workflow).props.controls, '知悉配额风险，继续本次提交').props.onClick();
+  assert.equal(rail.workflow('quota'), undefined);
+});
+
+test('[right-rail] invalidates the Submit material status when the rail denies access', async (t) => {
+  const calls = [];
+  let requests = [railMaterial];
+  let grants = [{ path: '/external', kind: 'directory' }];
+  let revision = 0;
+  const materialChanges = {
+    subscribe: () => () => {},
+    revision: (sessionId) => sessionId === railSession ? revision : 0,
+    publish: (sessionId) => { assert.equal(sessionId, railSession); revision++; },
+  };
+  const materials = async ({ action, sessionId }) => {
+    calls.push({ action, sessionId });
+    if (action === 'revoke') { requests = []; grants = []; }
+    return { ok: true, requests, grants };
+  };
+  const state = { ...submitTaskState, materialAccess: railMaterial };
+  const rail = await rightRailFixture(t, { state: () => state, materials, materialChanges });
+  const detail = await submitFixture(t, { state, materials, materialChanges });
+  const railView = submitRaceView({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
+  const detailView = submitRaceView(detail, detail.renderElement(detail.workflow()).props.permissions);
+  railView.update({});
+  detailView.update({});
+  await settle();
+  assert.ok(detail.btn(detailView.update({}), '允许引用并继续交接'));
+  await rail.button(railView.update({}), '拒绝').props.onClick();
+  assert.deepEqual(calls.filter(({ action }) => action === 'revoke'), [{ action: 'revoke', sessionId: railSession }]);
+  assert.equal(revision, 1);
+  assert.equal(rail.button(railView.update({}), '允许'), undefined);
+  assert.equal(detail.btn(detailView.update({}), '允许引用并继续交接'), undefined);
+  await settle();
+  assert.match(text(detailView.update({})), /没有待授权的外部材料或任务级授权/);
+  railView.unmount();
+  detailView.unmount();
+});
+
+test('[right-rail] drops a late material authorization after changing accounts', async (t) => {
+  const pending = Promise.withResolvers();
+  const submissions = [];
+  const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }),
+    materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(railMaterial)) : pending.promise,
+    submission: async (input) => { submissions.push(input); return { ok: true }; } });
+  const view = submitRaceView({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
+  view.update({});
+  await settle();
+  const authorization = rail.button(view.update({}), '允许').props.onClick();
+  view.update(rail.permissions({ account: 'other' }).props);
+  await settle();
+  const writes = rail.f.stateWrites.length;
+  pending.resolve(raceTicket(railMaterial));
+  await authorization;
+  assert.deepEqual(submissions, []);
+  assert.equal(rail.f.stateWrites.length, writes);
+  view.unmount();
+});
+
+test('[right-rail] shows recent results only for a verified account and filters foreign records', async (t) => {
+  const calls = [];
+  const query = async (input) => {
+    if (input.action !== 'my_attempts') return {};
+    calls.push(input);
+    return { ok: true, baseUrl: railBase, items: [
+      { ...submitFinal, authorId: railAccount }, { ...submitOlder, authorId: 'other', challengeTitle: 'Foreign result' },
+    ] };
+  };
+  const anonymous = await rightRailFixture(t, { account: null, query });
+  assert.equal(anonymous.results(), null);
+  anonymous.runEffects();
+  assert.deepEqual(calls, []);
+  const verified = await rightRailFixture(t, { query });
+  verified.results(); verified.runEffects(); await settle();
+  assert.deepEqual(calls, [{ action: 'my_attempts', allChallenges: true, limit: 4 }]);
+  assert.match(text(verified.results()), /最终分.*71\.5|71\.5.*最终分/);
+  assert.doesNotMatch(text(verified.results()), /Foreign result/);
+});
+
+test('[right-rail] keeps the complete task list inside a collapsed disclosure', async (t) => {
+  const { f, rail, sidebar } = await rightRailFixture(t);
+  const all = f.find(rail, (node) => node.type === 'details' && node.props['data-rail-section'] === 'all');
+  assert.equal(all.props.open, false);
+  assert.match(text(all), /全部任务.*Rail child/);
+  const row = f.find(all, (node) => node.props?.className === 'pg-controller-row');
+  row.props.onClick();
+  assert.ok(f.find(sidebar(), (node) => node.props?.className === 'pg-controller-detail'));
+});
+
+test('[right-rail] guides a new workspace to the challenge catalog', async (t) => {
+  const { f, rail, button, render } = await rightRailFixture(t, { rows: [] });
+  assert.match(text(rail), /从这里开始/);
+  button(rail, '浏览赛题').props.onClick();
+  assert.equal(f.find(render(), (node) => node.props?.role === 'tab' && text(node) === '赛题').props['aria-selected'], true);
 });
