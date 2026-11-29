@@ -19,18 +19,32 @@ async function fixture(t, { content = 'Submit using the official API.', counts =
   const agent = { id: 'task', session: { id: 'task' } };
   let state = { ...workflowProjection.init(), task: { challengeId: 'challenge-a', title: 'A', cwd, mode: 'participate', baseUrl: 'http://127.0.0.1:1/api' } };
   const calls = [];
+  const hooks = new Map();
   const browserPeer = { signal: new AbortController().signal };
   const ctx = {
     workingDirectory: { get: () => cwd },
     workspaceRegistry: { resolveByPath: async (path) => await realpath(path) === cwd ? { id: 'workspace', path: cwd } : undefined },
     sessionProjections: { stateOf: () => state },
     agents: { get: (id) => id === agent.id ? agent : undefined },
-    sessionController: { prompt: async (request) => { calls.push(request); return { accepted: true }; }, create: () => assert.fail('must not create a session') },
+    on(name, handler) { hooks.set(name, handler); },
+    sessionController: { prompt: async (request, signal) => {
+      await deliverPrompt(request, signal);
+      return { accepted: true };
+    }, create: () => assert.fail('must not create a session') },
     get: () => ({ browserPeer }), invocation: { peer: browserPeer },
     provide: (_name, value) => { ctx.queries = value; },
     typert: { register: (value) => { ctx.descriptors = value.invocations; } },
   };
   const exec = { agent, signal: new AbortController().signal };
+  async function deliverPrompt(request, admissionSignal) {
+    if (admissionSignal?.aborted) return;
+    const message = { id: 'host-item', role: 'user', content: request.content };
+    const messages = [message];
+    const signal = new AbortController().signal;
+    const next = async () => ({ kind: 'enter', messages });
+    const proposed = await (hooks.get('agent/pre-step')?.({ agent, messages, turn: 1, step: 1, signal }, next) ?? next());
+    if (proposed.kind === 'enter') calls.push({ ...request, content: proposed.messages[0].content });
+  }
   const client = {
     baseUrl: 'http://127.0.0.1:1/api',
     currentToken: async () => 'SYNTHETIC-TOKEN-DO-NOT-LOG',
@@ -54,7 +68,7 @@ async function fixture(t, { content = 'Submit using the official API.', counts =
   registerWorkbenchQueries(ctx, workflow);
   const record = (value) => { state = workflowProjection.apply(state, { type: 'tool/result', data: { meta: presentationMeta({}, value) } }); };
   const submit = (input = { action: 'request' }, signal = exec.signal) => ctx.queries.submission({ sessionId: 'task', ...input }, signal);
-  return { root, cwd, ctx, client, workflow, exec, calls, browserPeer, submit, record, state: () => state, setState: (value) => { state = value; } };
+  return { root, cwd, ctx, client, workflow, exec, calls, browserPeer, submit, record, deliverPrompt, state: () => state, setState: (value) => { state = value; } };
 }
 
 for (const route of ['CLI', 'API']) test('#74/#75: one click dispatches references to the existing Agent for an official ' + route + ' challenge', async (t) => {
@@ -963,3 +977,118 @@ for (const action of ['authorize', 'deny', 'revoke', 'status']) {
     assert.equal(f.calls.length, 0);
   });
 }
+
+for (const change of ['account switch', 'revoke', 'unverifiable revoke']) {
+  test(`[review-146d] deferred material handoff blocks delivery after ${change}`, async (t) => {
+    const f = await fixture(t);
+    let accountId = 5;
+    let unavailable = false;
+    f.client.getCurrentUser = async () => {
+      if (unavailable) throw Object.assign(new Error('Synthetic identity failure'), { code: 'network_error' });
+      return { authenticated: true, user: { id: accountId } };
+    };
+    const bundle_path = join(f.root, 'outside.zip');
+    await writeFile(bundle_path, 'synthetic fixture');
+    const materials = (action, input) => f.ctx.queries.materials({ sessionId: 'task', action, ...input }, f.exec.signal);
+    const request = await f.submit({ action: 'request', bundle_path });
+    const approved = await materials('authorize', { requestId: request.workflow.request.requestId, scope: 'task' });
+
+    const queued = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    f.ctx.sessionController.prompt = async (request, signal) => {
+      queued.resolve(request);
+      await release.promise;
+      await f.deliverPrompt(request, signal);
+      return { accepted: true };
+    };
+    const result = f.submit(approved.input);
+    const hostRequest = await queued.promise;
+    if (change === 'account switch') {
+      accountId = 6;
+    } else {
+      unavailable = change === 'unverifiable revoke';
+      const revoked = await materials('revoke');
+      assert.equal(revoked.ok, !unavailable);
+      if (unavailable) assert.equal(revoked.error.code, 'identity_unknown');
+    }
+    release.resolve();
+    const response = await result;
+    assert.equal(f.calls.length, 0, 'the Agent must receive no submission prompt');
+    assert.equal(response.error?.code, 'material_authorization_expired');
+    assert.match(response.error.message, /重新.*授权/);
+    assert.equal(f.state().submission.status, 'not_created');
+    assert.equal(hostRequest.sessionId, 'task');
+    assert.ok(hostRequest.requestId.endsWith(response.submission.requestId));
+    assert.ok(!JSON.stringify(hostRequest.content).includes(bundle_path));
+  });
+}
+
+test('[review-146d] an acknowledged queue marker releases external references only to the verified task step', async (t) => {
+  const f = await fixture(t);
+  const bundle_path = join(f.root, 'outside.zip');
+  await writeFile(bundle_path, 'synthetic fixture');
+  const request = await f.submit({ action: 'request', bundle_path });
+  const approved = await f.ctx.queries.materials({
+    action: 'authorize', sessionId: 'task', requestId: request.workflow.request.requestId, scope: 'operation',
+  }, f.exec.signal);
+  const rpc = new AbortController();
+  let queued;
+  f.ctx.sessionController.prompt = async (message) => {
+    queued = message;
+    return { accepted: true };
+  };
+  assert.equal((await f.submit(approved.input, rpc.signal)).status, 'dispatched');
+  rpc.abort();
+  assert.ok(!JSON.stringify(queued.content).includes(bundle_path));
+  await f.deliverPrompt(queued);
+  assert.equal(f.calls.length, 1);
+  assert.ok(f.calls[0].content[0].text.includes(bundle_path));
+  await f.deliverPrompt(queued);
+  assert.equal(f.calls.length, 1, 'the marker cannot release the same references twice');
+});
+
+test('[review-146d] revocation after payload release and before acknowledgement preserves unknown handoff', async (t) => {
+  const f = await fixture(t);
+  const bundle_path = join(f.root, 'outside.zip');
+  await writeFile(bundle_path, 'synthetic fixture');
+  const materials = (action, input) => f.ctx.queries.materials({ sessionId: 'task', action, ...input }, f.exec.signal);
+  const request = await f.submit({ action: 'request', bundle_path });
+  const approved = await materials('authorize', { requestId: request.workflow.request.requestId, scope: 'task' });
+  const delivered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  f.ctx.sessionController.prompt = async (message, signal) => {
+    await f.deliverPrompt(message, signal);
+    delivered.resolve();
+    await release.promise;
+    return { accepted: true };
+  };
+  const result = f.submit(approved.input);
+  await delivered.promise;
+  assert.equal((await materials('revoke')).ok, true);
+  release.resolve();
+  const response = await result;
+  assert.equal(f.calls.length, 1);
+  assert.equal(response.error?.code, 'dispatch_unknown');
+  assert.equal(f.state().submission.status, 'unknown');
+  assert.equal((await f.submit()).alreadyDispatched, true);
+});
+
+test('[review-146d] revocation invalidates an acknowledged marker before the task starts', async (t) => {
+  const f = await fixture(t);
+  const bundle_path = join(f.root, 'outside.zip');
+  await writeFile(bundle_path, 'synthetic fixture');
+  const materials = (action, input) => f.ctx.queries.materials({ sessionId: 'task', action, ...input }, f.exec.signal);
+  const request = await f.submit({ action: 'request', bundle_path });
+  const approved = await materials('authorize', { requestId: request.workflow.request.requestId, scope: 'task' });
+  let queued;
+  f.ctx.sessionController.prompt = async (message) => {
+    queued = message;
+    return { accepted: true };
+  };
+  assert.equal((await f.submit(approved.input)).status, 'dispatched');
+  assert.equal((await materials('revoke')).ok, true);
+  await f.deliverPrompt(queued);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.state().submission.status, 'not_created');
+  assert.match(f.state().submission.message, /重新.*授权/);
+});
