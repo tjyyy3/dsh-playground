@@ -533,6 +533,18 @@ function ControllerPanel(props) {
     refreshProjections: props.refreshProjections, completionScope,
   };
   const detailWorkflow = workflowTasks.find(({ session }) => session.id === row?.childId);
+  const projectionReader = (item) => {
+    if (!item || !taskActions.useSessionAccess || !taskActions.refreshProjections || item.mode === 'external'
+      || item.category === 'maintenance' || workspaces.archivedSessionIds?.includes(item.childId)) return null;
+    const { childId } = item;
+    const projection = sessions.projectionsBySession?.[childId];
+    const state = projection?.state;
+    const cached = sessions.byId[childId]?.projectionValues?.playgroundTask?.task;
+    if (state !== 'idle' && state !== 'error' && (projection || cached)) return null;
+    return h(RailProjectionReader, { key: childId, sessionId: childId,
+      useSessionAccess: taskActions.useSessionAccess, refreshProjections: taskActions.refreshProjections, taskRetry,
+      pollRevision: taskSnapshot?.updatedAt, projectionState: state });
+  };
   const failureRows = (taskRows || []).filter((item) => taskTone(item) === 'error').map((item) => ({
     row: item, reason: taskState(item),
   }));
@@ -657,6 +669,7 @@ function ControllerPanel(props) {
             evidenceMark(detailEvidence, evidenceLabels[detailEvidence], evidenceDescriptions[detailEvidence]),
             detailProvider ? h('span', { className: 'pg-controller-detail-provider' }, detailProvider) : null,
             detailTime)),
+        projectionReader(row),
         detailWorkflow && taskActions.useSessionAccess ? h(RailTaskAction, { key: detailWorkflow.session.id, ...taskActions, ...detailWorkflow, t: props.t }) : null,
         childAddress ? h('button', { className: 'pg-button pg-controller-back', onClick: async () => {
           setTaskActionStatus('');
@@ -787,13 +800,7 @@ function ControllerPanel(props) {
             taskRailStatus ?? (emptyTaskRail || tasks?.kind === 'ready' ? null
               : !tasks ? h('p', { role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
               : h('p', { role: 'alert' }, msg('无法读取任务。', 'Could not load tasks.'), h('button', { className: 'pg-button', onClick: () => setTaskRetry(taskRetry + 1) }, msg('重试', 'Retry')))),
-            props.useSessionAccess && props.refreshProjections ? taskRows?.filter(({ childId, mode }) => {
-              const projection = sessions.projectionsBySession?.[childId];
-              return mode !== 'external' && !workspaces.archivedSessionIds?.includes(childId)
-                && (projection?.state === 'error' || !projection && !sessions.byId[childId]?.projectionValues?.playgroundTask?.task);
-            }).map(({ childId }) => h(RailProjectionReader, { key: childId, sessionId: childId,
-              useSessionAccess: props.useSessionAccess, refreshProjections: props.refreshProjections, taskRetry,
-              pollRevision: taskSnapshot?.updatedAt, projectionState: sessions.projectionsBySession?.[childId]?.state })) : null,
+            taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item)),
             expectedId && props.codexChats ? h(ExternalCodexChats, { key: `${workspaceId}:${expectedId}`,
               workspaceId, sessionId: expectedId, query: props.codexChats, refresh: taskRetry }) : null))) : null),
     showHandoffDialog ? h(ControllerHandoffDialog, { state: dispatchState, workspaces, workspace: handoffWorkspace, busy: handoffBusy,

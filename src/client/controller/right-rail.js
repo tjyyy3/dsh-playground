@@ -38,11 +38,9 @@ export function RailTaskAction({ section, session, state, useSessionAccess, work
   const { task } = state;
   const cwd = session.cwd || task.cwd;
   const authorizationScope = useRequestScope([workspaceId, controllerId, selectedTask, session.id, session.workspaceId, cwd,
-    account, platformBase, allowed, task.challengeId, task.baseUrl, task.mode, state.materialAccess?.requestId,
-    state.submission?.requestId, state.submission?.status]);
-  const platformMatches = !task.baseUrl || !platformBase || webRootOf(task.baseUrl) === webRootOf(platformBase);
-  if (!allowed || !platformMatches || (session.workspaceId && session.workspaceId !== workspaceId)) return null;
-  return h(TaskWorkflow, { sessionId: session.id, state, cwd, workspaceId, running: session.running, allowed, run, submission, materials,
+    account, platformBase, allowed, task.challengeId, task.baseUrl, task.mode]);
+  if (!allowed) return null;
+  return h(TaskWorkflow, { sessionId: session.id, state, cwd, workspaceId: session.workspaceId ?? workspaceId, expectedWorkspaceId: workspaceId, running: session.running, allowed, run, submission, materials,
     materialChanges, submissionChanges, refreshProjections, account, platformBase, authorizationScope, completionScope, reportAttention, t, rail: section });
 }
 
@@ -63,7 +61,7 @@ export function ControllerAttention({ tasks, failures, useSessionAccess, workspa
     h(RailTaskAction, { key: `${section}:${session.id}`, section, session, state, useSessionAccess, workspaceId, controllerId, selectedTask,
       account, platformBase, run, submission, materials, materialChanges, submissionChanges, refreshProjections, completionScope,
       report })) : [];
-  const material = actions('material', tasks.filter(({ state }) => materials && state.materialAccess));
+  const material = materials ? actions('material', tasks) : [];
   const quota = submission && account != null ? actions('quota', tasks) : [];
   const cards = failures.map(({ row, reason }) => {
     const time = taskRowTime(row, language);

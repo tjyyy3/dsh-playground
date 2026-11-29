@@ -8893,9 +8893,9 @@ const submitFinal = { id: 21, challengeId: 'fixture', challengeTitle: 'Test chal
   createdAt: '2026-11-26T16:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 71.5 } };
 const submitOlder = { ...submitFinal, id: 20, createdAt: '2026-11-26T15:59:59Z', scoringState: { ...submitFinal.scoringState, displayScore: 63 } };
 const submitTaskState = { task: { challengeId: 'fixture', title: 'Test challenge', cwd: '/workspace' } };
-const submitRisk = { requestId: 'quota-test', status: 'awaiting_user', latestAttemptId: 21, policy: { askFirst: true, reasons: ['quota_used_today'] } };
+const submitRisk = { expectedAccount: { id: 'submit-account' }, requestId: 'quota-test', status: 'awaiting_user', latestAttemptId: 21, policy: { askFirst: true, reasons: ['quota_used_today'] } };
 
-async function submitFixture(t, { state = submitTaskState, query, submission, materials, account, platformBase, materialChanges, workspaceId, refreshProjections = async () => {} } = {}) {
+async function submitFixture(t, { state = submitTaskState, query, submission, materials, account = state.submission?.expectedAccount?.id, platformBase, materialChanges, workspaceId, refreshProjections = async () => {} } = {}) {
   const f = await clientFixture(t);
   const main = f.registrations.get('playground.library');
   const session = { ...submitSession(state), workspaceId };
@@ -8929,7 +8929,7 @@ test('[submit-page] lifecycle uses evidence for the current request and excludes
 });
 
 test('[submit-page] quota risk follows the persisted user-decision state', async (t) => {
-  const f = await submitFixture(t);
+  const f = await submitFixture(t, { account: submitRisk.expectedAccount.id });
   const workflow = f.workflow();
   const controls = (submissionState) => f.renderElement(workflow, { state: { ...submitTaskState, submission: submissionState } }).props.controls;
   assert.doesNotMatch(text(controls(undefined)), /本次提交有配额风险/);
@@ -9923,7 +9923,7 @@ const railQuota = { requestId: 'rail-quota', status: 'awaiting_user', policy: { 
   expectedAccount: { id: railAccount }, baseUrl: railBase, workspaceId: 'ws',
   counts: { scope: 'current_account', counted: 2, lifetime: 5 }, limits: [{ period: 'day', limit: 3 }] };
 
-async function rightRailFixture(t, { rows, state, materials, submission, query, materialChanges, submissionChanges, refreshProjections, account = railAccount } = {}) {
+async function rightRailFixture(t, { rows, state, materials, submission, query, run, materialChanges, submissionChanges, refreshProjections, account = railAccount } = {}) {
   const child = { childId: railSession, label: 'Rail child', mode: 'continuable', challenge: railChallenge,
     state: 'ended', liveEnd: { stopReason: 'error' }, createdAt: '2026-11-26T10:00:00Z' };
   const panel = await codexSidebarFixture(t, undefined, { taskRows: rows ?? [child] });
@@ -9937,13 +9937,16 @@ async function rightRailFixture(t, { rows, state, materials, submission, query, 
   const session = { id: railSession, workspaceId: 'ws' };
   const access = () => true;
   const workflowProps = { session, state: workflowState(), useSessionAccess: access, workspaceId: 'ws', controllerId: 'controller',
-    account, platformBase: railBase, materials, submission, materialChanges, submissionChanges, refreshProjections };
+    account, platformBase: railBase, materials, submission, run, materialChanges, submissionChanges, refreshProjections };
   const attentionTree = () => render(attention, { ...workflowProps, tasks: [{ session, state: workflowState() }] });
   const workflow = (section) => {
     const node = f.find(attentionTree(), (item) => item.type?.name === 'RailTaskAction' && item.props.section === section);
     return node && component(render(node), 'TaskWorkflow');
   };
-  const permissions = (overrides) => component(render(workflow('material'), overrides), 'MaterialPermissions');
+  const permissions = (overrides) => {
+    const element = workflow('material');
+    return element && component(render(element, overrides), 'MaterialPermissions');
+  };
   const results = component(rail, 'ControllerRailResults');
   const schedule = component(rail, 'ControllerRailSchedule');
   return { ...panel, attentionTree, renderElement: render, button, rail, workflow, permissions,
@@ -10415,5 +10418,161 @@ test('[right-rail-r2] automatically retries a projection on the next controller 
   const attention = f.f.find(f.sidebar(), (node) => node.type?.name === 'ControllerAttention');
   assert.equal(attention.props.tasks[0].state.materialAccess.requestId, railMaterial.requestId);
   assert.equal(reader(), undefined);
+  view.unmount();
+});
+
+function review146ControllerState(panel, projection, extra = {}) {
+  const session = { id: railSession, workspaceId: 'ws', cwd: '/workspace' };
+  Object.assign(panel.props, {
+    useSessionAccess: () => true,
+    useSessions: (select) => select({ ids: [railSession], byId: { [railSession]: session },
+      projectionsBySession: { [railSession]: projection() } }),
+    ...extra,
+  });
+  const signIn = (account, platform = railBase) => {
+    const auth = panel.f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel');
+    auth.props.onStatusChange('authenticated', { id: account }, platform);
+  };
+  const details = () => {
+    const tree = panel.taskDetails();
+    const row = panel.f.find(tree, (node) => node.props?.className === 'pg-controller-row');
+    if (row) row.props.onClick();
+    return panel.taskDetails();
+  };
+  const workflow = () => {
+    const entry = panel.f.find(details(), (node) => node.type?.name === 'RailTaskAction');
+    return entry && panel.f.find(panel.renderElement(entry), (node) => node.type?.name === 'TaskWorkflow');
+  };
+  return { signIn, details, workflow };
+}
+
+const review146Ready = (submission) => ({ state: 'ready', values: { workingDirectory: '/workspace', playgroundTask: {
+  task: { challengeId: railChallenge.id, title: railChallenge.title, cwd: '/workspace', baseUrl: railBase }, submission,
+} } });
+
+test('[review-146] task detail blocks another account from confirming or cancelling a quota request', async (t) => {
+  const panel = await rightRailFixture(t);
+  const calls = [];
+  let quota = railQuota;
+  const controller = review146ControllerState(panel, () => review146Ready(quota), {
+    submission: async (input) => { calls.push(input); return { ok: true }; },
+  });
+  controller.signIn(railAccount);
+  const before = panel.renderElement(controller.workflow());
+  const staleConfirm = panel.button(before, submitQuotaLabel);
+  const staleCancel = panel.button(before, '取消本次请求');
+  assert.ok(staleConfirm && staleCancel);
+  controller.signIn('account-b');
+  const next = panel.renderElement(controller.workflow());
+  for (const button of [staleConfirm, staleCancel, panel.button(next, submitQuotaLabel), panel.button(next, '取消本次请求')]) {
+    await button?.props.onClick();
+  }
+  assert.deepEqual(calls, []);
+  for (const [platform, workspaceId] of [['https://other.example.test', 'ws'], [railBase, 'other-ws']]) {
+    quota = { ...railQuota, workspaceId };
+    controller.signIn(railAccount, platform);
+    const detail = panel.renderElement(controller.workflow());
+    assert.equal(panel.button(detail, submitQuotaLabel), undefined);
+    assert.equal(panel.button(detail, '取消本次请求'), undefined);
+  }
+});
+
+test('[review-146] task detail reads and retries its projection with the right rail closed', async (t) => {
+  for (const [initial, retry] of [[undefined, false], [{ state: 'idle' }, false], [{ state: 'error' }, true]]) {
+    const panel = await rightRailFixture(t);
+    let projection = initial;
+    const reads = [];
+    const controller = review146ControllerState(panel, () => projection, {
+      submission: async () => assert.fail('loading a projection cannot submit'),
+      refreshProjections: async (id) => {
+        reads.push(id);
+        if (retry && reads.length === 1) throw new Error('temporary projection failure');
+        projection = review146Ready(railQuota);
+      },
+    });
+    controller.signIn(railAccount);
+    panel.f.find(panel.render(), (node) => node.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
+    assert.equal(panel.sidebar(), undefined);
+    const reader = () => panel.f.find(controller.details(), (node) =>
+      node.props?.sessionId === railSession && node.props?.refreshProjections === panel.props.refreshProjections);
+    assert.ok(reader(), `detail must read a projection in state ${initial?.state ?? 'missing'}`);
+    const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, reader());
+    view.update({});
+    await settle();
+    if (retry) {
+      panel.f.find(controller.details(), (node) => node.props?.['aria-label'] === '刷新任务').props.onClick();
+      view.update(reader().props);
+      await settle();
+    }
+    assert.deepEqual(reads, retry ? [railSession, railSession] : [railSession]);
+    assert.ok(panel.button(panel.renderElement(controller.workflow()), submitQuotaLabel));
+    view.unmount();
+  }
+});
+
+test('[review-146] a Submit confirmation updates the rail after returning to the controller', async (t) => {
+  const reply = deferred();
+  const f = await pairedSubmissionViews(t, { initial: { submission: railQuota }, reply: () => reply.promise });
+  const pending = f.submitButton(submitQuotaLabel).props.onClick();
+  f.detail.renderElement(f.detail.page, { active: false });
+  f.detail.unmount(f.detailWorkflow.type);
+  reply.resolve({ ok: true, submission: { ...railQuota, status: 'dispatched' } });
+  await pending;
+  assert.deepEqual(f.refreshes, [['submit', railSession]]);
+  assert.equal(f.railButton(railQuotaLabel), undefined);
+  f.refreshing.resolve();
+});
+
+test('[review-146] a former account’s delayed Submit confirmation stays out of the new account', async (t) => {
+  const reply = deferred();
+  const f = await pairedSubmissionViews(t, { initial: { submission: railQuota }, reply: () => reply.promise });
+  const pending = f.submitButton(submitQuotaLabel).props.onClick();
+  const other = { ...railQuota, expectedAccount: { id: 'account-b' } };
+  f.detail.renderElement(f.detail.page, { active: false, account: 'account-b' });
+  f.detail.unmount(f.detailWorkflow.type);
+  reply.resolve({ ok: true, submission: { ...railQuota, status: 'dispatched' } });
+  await pending;
+  const current = f.detail.renderElement(f.detailWorkflow, { account: 'account-b',
+    state: { ...f.detailState, submission: { ...railQuota, status: 'dispatched' } } });
+  assert.equal(current.props.request, undefined);
+  assert.ok(f.submitButton(submitQuotaLabel, { state: { ...f.detailState, submission: other }, account: 'account-b' }));
+  assert.equal(f.detail.page.props.submissionChanges.getSnapshot().size, 0);
+  f.refreshing.resolve();
+});
+
+test('[review-146] the rail keeps the second Host material request after approval enters quota confirmation', async (t) => {
+  const record = { ...raceMaterial('record-reference'), operation: 'check' };
+  let projection = { materialAccess: railMaterial };
+  let requests = [railMaterial, record];
+  const decisions = [];
+  const submission = async () => {
+    projection = { materialAccess: null, submission: railQuota };
+    return { ok: true, submission: railQuota };
+  };
+  const materials = async ({ action, requestId }) => {
+    if (action === 'status') return { ok: true, requests, grants: [] };
+    decisions.push([action, requestId]);
+    requests = requests.filter((request) => request.requestId !== requestId);
+    return requestId === railMaterial.requestId ? raceTicket(railMaterial)
+      : { ok: true, input: { action: 'materials', material_request_id: record.requestId } };
+  };
+  const recorded = [];
+  const run = async (sessionId, input) => { recorded.push([sessionId, input]); return { ok: true }; };
+  const panel = await rightRailFixture(t, { state: () => projection, materials, submission, run });
+  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  view.update({});
+  await settle();
+  const cardFor = (tree, entry) => panel.f.find(tree, (node) => node.type === 'article' && text(node).includes(entry.scopes[0].path));
+  await panel.button(cardFor(view.update({}), railMaterial), '允许').props.onClick();
+  const permissions = panel.permissions();
+  assert.ok(permissions, 'Host still has a material request after the projection cleared its hint');
+  view.update(permissions.props);
+  await settle();
+  const remaining = cardFor(view.update(permissions.props), record);
+  assert.ok(remaining);
+  await panel.button(remaining, '允许').props.onClick();
+  assert.deepEqual(decisions, [['authorize', railMaterial.requestId], ['authorize', record.requestId]]);
+  assert.deepEqual(recorded, [[railSession, { action: 'materials', material_request_id: record.requestId }]]);
+  assert.equal(cardFor(view.update(permissions.props), record), undefined);
   view.unmount();
 });

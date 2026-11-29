@@ -992,7 +992,7 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   assert.deepEqual(row.activity, { phase: 'tool-result', toolName: 'playground_task' });
   emit(native.session, { type: 'turn/end' });
   native.status = 'idle';
-  emit(native.session, { type: 'agent/status' });
+  hooks.get('agent/status')({ agent: native, status: 'idle' });
   [row] = (await read()).rows;
   assert.deepEqual(row.activity, { phase: 'idle' });
   controller.observeEnd({ id: native.id, runId: 'first', stopReason: 'completed' });
@@ -1007,4 +1007,33 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   [row] = (await read()).rows;
   assert.equal(row.activeSince, undefined);
   assert.equal(row.createdAt, 100);
+});
+
+test('[review-146] independent DSH agent status events update only native child activity', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const native = { id: 'native', session: { id: 'native' }, status: 'running' };
+  const external = { id: 'external', session: { id: 'external' }, status: 'running' };
+  const getAgent = f.ctx.agents.get;
+  f.ctx.agents.get = (id) => [native, external].find((agent) => agent.id === id) ?? getAgent(id);
+  const getService = f.ctx.get;
+  f.ctx.get = (key) => key === 'subagents' ? { listChildren: async () => [
+    { id: native.id, mode: 'continuable', createdAt: 100 },
+    { id: external.id, mode: 'external', createdAt: 200 },
+  ] } : getService(key);
+  const hooks = new Map();
+  f.ctx.on = (name, callback) => hooks.set(name, callback);
+  const controller = createController(f.ctx, undefined, f.client);
+  const read = () => controller.tasks({ workspaceId: 'one', sessionId });
+  await read();
+  const emit = hooks.get('agent/status');
+  assert.equal(typeof emit, 'function');
+  emit({ agent: native, status: 'idle' });
+  emit({ agent: external, status: 'running' });
+  let [row, foreign] = (await read()).rows;
+  assert.deepEqual(row.activity, { phase: 'idle' });
+  assert.equal(foreign.activity, undefined);
+  emit({ agent: native, status: 'running' });
+  [row] = (await read()).rows;
+  assert.deepEqual(row.activity, { phase: 'running' });
 });

@@ -6382,15 +6382,22 @@ __name(PlaygroundToolCard, "PlaygroundToolCard");
 var noSubscription = /* @__PURE__ */ __name(() => () => {
 }, "noSubscription");
 var submissionVersion = /* @__PURE__ */ __name((request) => JSON.stringify([request?.requestId, request?.status]), "submissionVersion");
+var activeSubmissionStatuses = ["dispatching", "dispatched", "created", "unknown"];
+var cancellableStatuses = ["awaiting_user", ...activeSubmissionStatuses];
+function submissionBelongsTo(request, account, platform, workspaceId) {
+  return request?.expectedAccount?.id != null && account != null && String(request.expectedAccount.id) === String(account) && (!request.workspaceId || request.workspaceId === workspaceId) && (!request.baseUrl || webRootOf(request.baseUrl) === platform);
+}
+__name(submissionBelongsTo, "submissionBelongsTo");
 function MaterialPermissions({ sessionId, request, materials, resume, disabled, inline, owner, activeView, materialChanges, railTitle, reportAttention }) {
   const revision = React17.useSyncExternalStore(
     materialChanges?.subscribe ?? noSubscription,
     () => materialChanges?.revision(sessionId) ?? 0
   );
-  const scope = useRequestScope([sessionId, request?.requestId, request?.operation, materials, owner]);
+  const rail = railTitle !== void 0;
+  const scope = useRequestScope([sessionId, rail ? void 0 : request?.requestId, rail ? void 0 : request?.operation, materials, owner]);
   const [status, setStatus] = React17.useState({});
   const latestRevision = /* @__PURE__ */ __name(() => materialChanges?.revision(sessionId) ?? 0, "latestRevision");
-  const { snapshot: snapshot2, error } = status.scope === scope && status.revision === revision ? status : {};
+  const { snapshot: snapshot2, error } = status.scope === scope && (rail || status.revision === revision) ? status : {};
   const view = useRequestScope([scope, JSON.stringify(snapshot2?.requests.map(({ requestId }) => requestId))]);
   const controls = useRequestScope([view, disabled]);
   const [selection, setSelection] = React17.useState({});
@@ -6424,7 +6431,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
       const value = await materials({ action: "status", sessionId });
       if (!isCurrent()) return;
       if (value.ok === false) throw new Error(value.error.message);
-      const requests = request?.operation ? value.requests.filter((item) => item.operation !== request.operation || item.requestId === request.requestId) : value.requests;
+      const requests = !rail && request?.operation ? value.requests.filter((item) => item.operation !== request.operation || item.requestId === request.requestId) : value.requests;
       setStatus({ scope, revision: at, snapshot: { ...value, requests } });
     } catch (failure) {
       if (isCurrent()) setError(failure.message, at);
@@ -6432,10 +6439,13 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
       read.finish();
     }
   }, "refresh");
+  const requestHint = React17.useRef(null);
   React17.useEffect(() => {
+    const hintChanged = requestHint.current !== request?.requestId;
+    requestHint.current = request?.requestId;
     const readingCurrent = scope.pending("status") && reading.current?.scope === scope && reading.current.at === revision;
-    if (!readingCurrent && !snapshot2) void refresh();
-  }, [scope, activeView, revision]);
+    if (!readingCurrent && (!snapshot2 || status.revision !== revision || rail && hintChanged)) void refresh();
+  }, [scope, activeView, revision, request?.requestId]);
   const act = /* @__PURE__ */ __name(async (input) => {
     if (!controls.isCurrent() || disabled || scope.pending("action") || revision !== latestRevision()) return;
     const action = scope.begin("action");
@@ -6456,6 +6466,14 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
       }
       if (isCurrent()) {
         materialChanges?.publish(sessionId);
+        if (rail && input.requestId) setStatus((previous) => ({
+          scope,
+          revision: latestRevision(),
+          snapshot: {
+            ...previous.snapshot,
+            requests: (previous.snapshot?.requests || []).filter(({ requestId }) => requestId !== input.requestId)
+          }
+        }));
         changed = false;
         await refresh();
       }
@@ -6663,6 +6681,7 @@ function TaskWorkflow({
   state,
   cwd,
   workspaceId,
+  expectedWorkspaceId,
   running,
   allowed,
   run,
@@ -6687,8 +6706,11 @@ function TaskWorkflow({
   const task = state?.task;
   const receipt = state?.receipt;
   const progress = receiptProgress(receipt, t, { running });
-  const context = [sessionId, task?.challengeId, task?.baseUrl, task?.mode, cwd, account, webRootOf(platformBase ?? task?.baseUrl)];
-  const identity = useRequestScope([...context, workspaceId, activeView, rail && authorizationScope]);
+  const platform = webRootOf(platformBase);
+  const taskPlatform = webRootOf(task?.baseUrl);
+  const taskInScope = (!platform || !taskPlatform || platform === taskPlatform) && (!expectedWorkspaceId || workspaceId === expectedWorkspaceId);
+  const context = [account == null ? null : String(account), platform || taskPlatform, workspaceId, sessionId, task?.challengeId, task?.mode];
+  const identity = useRequestScope([...context, taskPlatform, cwd, activeView, rail && authorizationScope]);
   const submissionKey = JSON.stringify(context);
   const projectedVersion = submissionVersion(state?.submission);
   const readShared = /* @__PURE__ */ __name(() => {
@@ -6706,7 +6728,18 @@ function TaskWorkflow({
   const current = local.operation === operation ? local : {};
   const { busy, error, submissionFailure } = current;
   useDisplayedDiagnostic(diagnostics, "submission", activeView && !suppressError && submissionFailure ? error : "", current);
-  const request = shared?.previous.has(projectedVersion) ? shared.request : current.request ?? state?.submission;
+  const currentRequest = shared?.previous.has(projectedVersion) ? shared.request : current.request ?? state?.submission;
+  const ownsRequest = taskInScope && submissionBelongsTo(currentRequest, account, platform, workspaceId);
+  const request = currentRequest?.expectedAccount?.id != null && !ownsRequest ? void 0 : currentRequest;
+  const showQuota = Boolean(ownsRequest && request.requestId && needsQuotaDecision(request));
+  const active = activeSubmissionStatuses.includes(currentRequest?.status);
+  const pendingQuota = currentRequest?.status === "awaiting_user";
+  const legacyRecovery = taskInScope && request?.expectedAccount?.id == null && !request?.workspaceId && !request?.baseUrl && request?.status !== "awaiting_user";
+  const canCancel = Boolean(request?.requestId && (ownsRequest || legacyRecovery) && cancellableStatuses.includes(request.status));
+  const committed = React17.useRef(null);
+  React17.useLayoutEffect(() => {
+    committed.current = { submissionKey, projected: state?.submission, projectedVersion };
+  }, [submissionKey, projectedVersion]);
   const accessRequest = current.accessRequest ?? state?.materialAccess;
   const [accessVisibility, setAccessVisibility] = React17.useState({});
   const showAccess = accessVisibility.operation === operation ? accessVisibility.visible : Boolean(accessRequest);
@@ -6724,8 +6757,10 @@ function TaskWorkflow({
     task?.challengeId,
     task?.baseUrl,
     task?.mode,
+    workspaceId,
     cwd,
     account,
+    platform,
     allowed,
     run,
     submission,
@@ -6745,6 +6780,8 @@ function TaskWorkflow({
   }, "setFiles");
   const update = /* @__PURE__ */ __name((fields) => setLocal((previous) => ({ ...previous.operation === operation ? previous : {}, operation, ...fields })), "update");
   const execute = /* @__PURE__ */ __name(async (input, isCurrent, canPublish = isCurrent) => {
+    const sharedAtStart = submissionChanges?.getSnapshot().get(submissionKey);
+    const initialProjectedId = state?.submission?.requestId;
     const submits = ["request", "confirm_quota"].includes(input.action);
     const mutatesSubmission = submits || input.action === "cancel";
     try {
@@ -6764,12 +6801,18 @@ function TaskWorkflow({
         });
         if (materialRequest) setAccessVisibility({ operation, visible: true });
       }
-      if (!mutatesSubmission || !(completionScope?.isCurrent() ?? canPublish()) || result.ok === false && !result.submission && !materialRequest) return;
+      if (!mutatesSubmission || !canPublish() || result.ok === false && !result.submission && !materialRequest) return;
+      const { submissionKey: currentKey, projected, projectedVersion: latestVersion } = committed.current;
+      const projectedId = projected?.requestId;
+      const resultId = result.submission?.requestId;
+      if (currentKey === submissionKey && projectedId !== initialProjectedId && projectedId !== resultId) return;
+      if (submissionChanges?.getSnapshot().get(submissionKey) !== sharedAtStart) return;
       const version2 = submissionVersion(result.submission);
-      if (submissionChanges && result.submission && version2 !== submissionVersion(request)) {
+      if (submissionChanges && resultId && version2 !== submissionVersion(request)) {
         const previous = new Set(shared?.previous);
         previous.add(projectedVersion);
         previous.add(submissionVersion(request));
+        if (currentKey === submissionKey && projectedId === resultId && input.action === "confirm_quota" && projected.status === "dispatching") previous.add(latestVersion);
         previous.delete(version2);
         const changes = new Map(submissionChanges.getSnapshot());
         changes.set(submissionKey, { previous, version: version2, request: result.submission });
@@ -6782,34 +6825,33 @@ function TaskWorkflow({
     }
   }, "execute");
   const act = /* @__PURE__ */ __name(async (input) => {
-    if (!activeView || !allowed || running && input.action !== "cancel" || !controlsScope.isCurrent() || !sharedIsCurrent() || operation.pending("action")) return;
+    if (!activeView || !allowed || !taskInScope || running && input.action !== "cancel" || !controlsScope.isCurrent() || !sharedIsCurrent() || operation.pending("action")) return;
+    if (input.action === "request" && (active || pendingQuota)) return;
+    if (input.action === "confirm_quota" && (!showQuota || input.requestId !== request.requestId)) return;
+    if (input.action === "cancel" && (!canCancel || input.requestId !== request.requestId)) return;
     const action = operation.begin("action");
     if (!action) return;
     update({ busy: true, error: "", submissionFailure: false });
     try {
-      await execute(input, action.isCurrent);
+      await execute(input, action.isCurrent, completionScope?.isCurrent ?? action.isCurrent);
     } finally {
       action.finish();
     }
   }, "act");
   const resume = /* @__PURE__ */ __name(async (input, permissionIsCurrent) => {
     const ownsResume = /* @__PURE__ */ __name(() => currentResume.current === resumeIdentity && (authorizationScope ?? permissionsOwner).isCurrent(), "ownsResume");
-    if (!allowed || !ownsResume() || !sharedIsCurrent() || operation.pending("action")) return;
+    if (!allowed || !taskInScope || !ownsResume() || !sharedIsCurrent() || operation.pending("action")) return;
     const action = permissionIsCurrent() ? operation.begin("action") : void 0;
     const isCurrent = /* @__PURE__ */ __name(() => Boolean(action?.isCurrent() && permissionIsCurrent()), "isCurrent");
-    const canPublish = /* @__PURE__ */ __name(() => ownsResume() && (isCurrent() || !rail && authorizationScope && !identity.isCurrent()), "canPublish");
+    const canPublish = /* @__PURE__ */ __name(() => completionScope?.isCurrent() ?? (ownsResume() && (isCurrent() || !rail && authorizationScope && !identity.isCurrent())), "canPublish");
     try {
       await execute(input, isCurrent, canPublish);
     } finally {
       action?.finish();
     }
   }, "resume");
-  const disabled = busy || running || !allowed || !activeView;
-  const active = ["dispatching", "dispatched", "created", "unknown"].includes(request?.status);
-  const canCancel = ["awaiting_user", "dispatching", "dispatched", "created", "unknown"].includes(request?.status);
+  const disabled = busy || running || !allowed || !taskInScope || !activeView;
   const [snoozed, setSnoozed] = React17.useState(null);
-  const matchesAccount = request?.expectedAccount?.id != null && account != null && String(request.expectedAccount.id) === String(account) && (!request.workspaceId || request.workspaceId === workspaceId) && (!request.baseUrl || webRootOf(request.baseUrl) === webRootOf(platformBase));
-  const showQuota = matchesAccount && needsQuotaDecision(request);
   const later = snoozed?.identity === identity && snoozed.requestId === request?.requestId;
   useAttentionPresence(rail === "quota" ? reportAttention : void 0, Boolean(showQuota || error));
   const permissions = /* @__PURE__ */ __name((inline2, railTitle) => h(MaterialPermissions, {
@@ -6819,13 +6861,13 @@ function TaskWorkflow({
     resume,
     disabled,
     inline: inline2,
-    owner: permissionsOwner,
+    owner: railTitle === void 0 ? permissionsOwner : identity,
     activeView,
     materialChanges,
     railTitle,
     reportAttention
   }), "permissions");
-  if (rail === "material") return materials && accessRequest ? permissions(false, task.title || task.challengeId) : null;
+  if (rail === "material") return materials && taskInScope ? permissions(false, task.title || task.challengeId) : null;
   if (rail === "quota") {
     if (!showQuota) {
       return error ? h("p", { className: "pg-error pg-rail-action", role: "alert" }, error) : null;
@@ -6880,7 +6922,7 @@ function TaskWorkflow({
     final: msg("平台已返回最终结果", "Final result received")
   };
   if (inline) {
-    const risk = needsQuotaDecision(request);
+    const risk = showQuota;
     const counts = request?.counts;
     const limit = (request?.limits || counts?.limits)?.find((entry) => entry.period === "day" && Number.isSafeInteger(entry.limit));
     const lastScore = receiptProgress(receipt);
@@ -6959,7 +7001,7 @@ function TaskWorkflow({
       h(
         "div",
         { className: "pg-actions" },
-        h("button", { type: "button", className: "pg-button pg-primary", disabled: disabled || active, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
+        h("button", { type: "button", className: "pg-button pg-primary", disabled: disabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
         cancel,
         h("p", { className: "pg-note" }, stages2[request?.status] || announcement)
       ),
@@ -7006,7 +7048,7 @@ function TaskWorkflow({
       h(
         "div",
         { className: "pg-actions" },
-        h("button", { className: "pg-button pg-primary", disabled: disabled || active || request?.status === "awaiting_user", onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
+        h("button", { className: "pg-button pg-primary", disabled: disabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
         receipt?.attemptId ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "results" }), "onClick") }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null
       )
     ) : null,
@@ -7017,7 +7059,7 @@ function TaskWorkflow({
       request.policy?.announcement ? h("p", { className: "pg-note" }, request.policy.announcement) : null,
       submissionCountsLine(request.counts) ? h("p", { className: "pg-note" }, submissionCountsLine(request.counts)) : null,
       request.message ? h("p", { className: "pg-note" }, request.reportedBy === "agent" ? msg(`Agent 报告：${request.message}`, `Agent report: ${request.message}`) : request.message) : null,
-      request.status === "awaiting_user" ? h(
+      showQuota ? h(
         React17.Fragment,
         null,
         h(
@@ -7076,7 +7118,7 @@ function SelectedTask({ session, projection, attempts, useSessionAccess, refresh
     sessionId: session.id,
     state: receipt === task?.receipt ? task : { ...task, receipt },
     cwd: projection.values.workingDirectory || session.cwd || task?.task?.cwd,
-    workspaceId: session.workspaceId,
+    workspaceId: props.workspaceId ?? session.workspaceId,
     running: session.running,
     allowed,
     refreshProjections
@@ -7147,18 +7189,15 @@ function RailTaskAction({
     allowed,
     task.challengeId,
     task.baseUrl,
-    task.mode,
-    state.materialAccess?.requestId,
-    state.submission?.requestId,
-    state.submission?.status
+    task.mode
   ]);
-  const platformMatches = !task.baseUrl || !platformBase || webRootOf(task.baseUrl) === webRootOf(platformBase);
-  if (!allowed || !platformMatches || session.workspaceId && session.workspaceId !== workspaceId) return null;
+  if (!allowed) return null;
   return h(TaskWorkflow, {
     sessionId: session.id,
     state,
     cwd,
-    workspaceId,
+    workspaceId: session.workspaceId ?? workspaceId,
+    expectedWorkspaceId: workspaceId,
     running: session.running,
     allowed,
     run,
@@ -7226,7 +7265,7 @@ function ControllerAttention({
     completionScope,
     report
   })) : [], "actions");
-  const material = actions("material", tasks.filter(({ state }) => materials && state.materialAccess));
+  const material = materials ? actions("material", tasks) : [];
   const quota = submission && account != null ? actions("quota", tasks) : [];
   const cards = failures.map(({ row, reason }) => {
     const time = taskRowTime(row, language);
@@ -8071,6 +8110,23 @@ function ControllerPanel(props) {
     completionScope
   };
   const detailWorkflow = workflowTasks.find(({ session }) => session.id === row?.childId);
+  const projectionReader = /* @__PURE__ */ __name((item) => {
+    if (!item || !taskActions.useSessionAccess || !taskActions.refreshProjections || item.mode === "external" || item.category === "maintenance" || workspaces.archivedSessionIds?.includes(item.childId)) return null;
+    const { childId } = item;
+    const projection = sessions.projectionsBySession?.[childId];
+    const state = projection?.state;
+    const cached = sessions.byId[childId]?.projectionValues?.playgroundTask?.task;
+    if (state !== "idle" && state !== "error" && (projection || cached)) return null;
+    return h(RailProjectionReader, {
+      key: childId,
+      sessionId: childId,
+      useSessionAccess: taskActions.useSessionAccess,
+      refreshProjections: taskActions.refreshProjections,
+      taskRetry,
+      pollRevision: taskSnapshot?.updatedAt,
+      projectionState: state
+    });
+  }, "projectionReader");
   const failureRows = (taskRows || []).filter((item) => taskTone(item) === "error").map((item) => ({
     row: item,
     reason: taskState(item)
@@ -8262,6 +8318,7 @@ function ControllerPanel(props) {
             detailTime
           )
         ),
+        projectionReader(row),
         detailWorkflow && taskActions.useSessionAccess ? h(RailTaskAction, { key: detailWorkflow.session.id, ...taskActions, ...detailWorkflow, t: props.t }) : null,
         childAddress ? h("button", { className: "pg-button pg-controller-back", onClick: /* @__PURE__ */ __name(async () => {
           setTaskActionStatus("");
@@ -8592,18 +8649,7 @@ function ControllerPanel(props) {
             h(ControllerRailResults, { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision, submissionChanges: props.submissionChanges }),
             h(ControllerRailSchedule, { platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision }),
             taskRailStatus ?? (emptyTaskRail || tasks?.kind === "ready" ? null : !tasks ? h("p", { role: "status" }, msg("正在读取任务…", "Loading tasks…")) : h("p", { role: "alert" }, msg("无法读取任务。", "Could not load tasks."), h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setTaskRetry(taskRetry + 1), "onClick") }, msg("重试", "Retry")))),
-            props.useSessionAccess && props.refreshProjections ? taskRows?.filter(({ childId, mode }) => {
-              const projection = sessions.projectionsBySession?.[childId];
-              return mode !== "external" && !workspaces.archivedSessionIds?.includes(childId) && (projection?.state === "error" || !projection && !sessions.byId[childId]?.projectionValues?.playgroundTask?.task);
-            }).map(({ childId }) => h(RailProjectionReader, {
-              key: childId,
-              sessionId: childId,
-              useSessionAccess: props.useSessionAccess,
-              refreshProjections: props.refreshProjections,
-              taskRetry,
-              pollRevision: taskSnapshot?.updatedAt,
-              projectionState: sessions.projectionsBySession?.[childId]?.state
-            })) : null,
+            taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item)),
             expectedId && props.codexChats ? h(ExternalCodexChats, {
               key: `${workspaceId}:${expectedId}`,
               workspaceId,
@@ -9698,9 +9744,13 @@ function SubmitPage({
   const projection = projections?.[selected];
   const state = projection?.state === "ready" ? projection.values?.playgroundTask || {} : stateOf(session) || {};
   const archived = archivedTasks.some(({ id }) => id === selected);
+  const { challenge: activeChallenge = "", status: activeStatus = "" } = filtersByAccount.scope === accountScope ? filtersByAccount : {};
+  const tasks = [...taskSessions, ...archivedTasks];
+  const workspaceOf = /* @__PURE__ */ __name((item, task) => workspaces?.find((workspace) => item.workspaceId && workspace.workspaceId === item.workspaceId || workspace.sessionIds?.includes(item.id) || (item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)), "workspaceOf");
+  const workspaceId = session?.workspaceId ?? (session && workspaceOf(session, state.task)?.workspaceId);
   const authorizationScope = useRequestScope([
     session?.id,
-    session?.workspaceId,
+    workspaceId,
     account,
     platformBase,
     archived,
@@ -9718,9 +9768,7 @@ function SubmitPage({
     submission,
     materials
   ]);
-  const { challenge: activeChallenge = "", status: activeStatus = "" } = filtersByAccount.scope === accountScope ? filtersByAccount : {};
-  const tasks = [...taskSessions, ...archivedTasks];
-  const workspaceOf = /* @__PURE__ */ __name((item, task) => workspaces?.find((workspace) => item.workspaceId && workspace.workspaceId === item.workspaceId || workspace.sessionIds?.includes(item.id) || (item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)), "workspaceOf");
+  const completionScope = useRequestScope([account, platformBase, submission]);
   const openScore = /* @__PURE__ */ __name((attempt) => {
     if (!taskActive || !viewScope.isCurrent()) return;
     setPicked({ scope: accountScope, attempt });
@@ -9766,7 +9814,7 @@ function SubmitPage({
       React21.Fragment,
       null,
       pane({ state, request: state.submission }),
-      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, authorizationScope, activeView: taskActive }) : null
+      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null
     ) : h(SelectedTask, {
       key: session.id,
       session,
@@ -9782,7 +9830,9 @@ function SubmitPage({
       t,
       account,
       platformBase,
+      workspaceId,
       authorizationScope,
+      completionScope,
       activeView: taskActive,
       inline: true,
       renderInline: pane,
@@ -10208,6 +10258,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         run,
         query,
         webBase,
+        account,
         archive: archive && { ...archive, archived: archivedSet.has(session.id), error: archiveError.id === session.id ? archiveError.message : "" },
         ...props
       }) : null,
