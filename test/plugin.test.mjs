@@ -177,6 +177,95 @@ test('release channel comes from plugin config and defaults to stable', () => {
   assert.equal(normalizeSettings({ releaseChannel: 'preview' }).releaseChannel, 'stable');
 });
 
+function mountCodexAccess(config, editor, entries) {
+  const browserPeer = {};
+  let service, schema;
+  const ctx = {
+    get: (name) => name === 'configEditor' ? editor : undefined,
+    tools: { register() {} },
+    inject: (_keys, activate) => activate(scope),
+  };
+  const scope = {
+    get: (name) => name === 'connection' ? { browserPeer } : undefined,
+    invocation: { peer: browserPeer },
+    tools: ctx.tools, commands: { register() {} }, sessionProjections: { register() {} },
+    typert: { register({ invocations }) {
+      schema = invocations.find(({ method }) => method === 'setControllerCodexAccess')?.parameters[0].codec.create();
+    } },
+    provide: (_name, value) => { service = value; },
+    inject: (keys, activate) => { if (keys.includes('typert')) activate(scope); },
+  };
+  entries?.(ctx);
+  apply(ctx, config);
+  return { service, schema, scope, browserPeer };
+}
+
+test('[review-141] saves only the active entry and reads the setting after the Loader reapplies and restarts', async () => {
+  const inherited = { allowControllerCodexChats: false };
+  let persisted = { releaseChannel: 'beta' };
+  let entries, nextHost;
+  const editCalls = [];
+  const editor = {
+    entries: () => entries,
+    async edit(entry, change) {
+      editCalls.push(entry);
+      persisted = change(persisted, inherited);
+      nextHost = mountCodexAccess({ ...inherited, ...persisted }, editor);
+    },
+  };
+  const name = 'dsh-playground';
+  let activeEntry;
+  const host = mountCodexAccess({ ...inherited, ...persisted }, editor, (ctx) => {
+    activeEntry = { ctx, options: { name: 'file:local-copy' } };
+    entries = [{ options: { name } }, activeEntry, { options: { name } }];
+  });
+  const input = { enabled: true };
+  assert.equal(host.schema.safeParse({ enabled: 'true' }).success, false);
+  assert.equal(host.schema.safeParse({ ...input, entry: 'foreign' }).success, false);
+  assert.deepEqual(await host.service.query({ action: 'controller_codex_access' }), { enabled: false, editable: true });
+  host.scope.invocation.peer = {};
+  assert.deepEqual(await host.service.setControllerCodexAccess(input), { ok: false, reason: 'user_action_required' });
+  assert.deepEqual(editCalls, []);
+  host.scope.invocation.peer = host.browserPeer;
+  assert.deepEqual(await host.service.setControllerCodexAccess(host.schema.parse(input)), { ok: true });
+  assert.deepEqual(editCalls, [activeEntry]);
+  assert.deepEqual(persisted, { releaseChannel: 'beta', allowControllerCodexChats: true });
+  entries = [{ options: { name } }];
+  assert.deepEqual(await nextHost.service.query({ action: 'controller_codex_access' }), { enabled: true, editable: true });
+  const restarted = mountCodexAccess({ ...inherited, ...persisted }, editor);
+  assert.deepEqual(await restarted.service.query({ action: 'controller_codex_access' }), { enabled: true, editable: true });
+  assert.deepEqual(await restarted.service.setControllerCodexAccess({ enabled: false }), { ok: true });
+  assert.equal(editCalls.at(-1), entries[0]);
+  assert.equal((await nextHost.service.query({ action: 'controller_codex_access' })).enabled, false);
+});
+
+test('[review-141] missing or ambiguous entries and rejected writes leave the active config untouched', async () => {
+  const name = 'dsh-playground';
+  const selected = { options: { name } };
+  let entries = [];
+  let calls = 0;
+  const editor = {
+    entries: () => entries,
+    async edit() { calls++; throw new Error('synthetic persistence failure'); },
+  };
+  const action = { action: 'controller_codex_access' };
+  const input = { enabled: true };
+  const missing = mountCodexAccess({}, undefined).service;
+  assert.deepEqual(await missing.query(action), { enabled: false, editable: false, reason: 'editor_unavailable' });
+  assert.deepEqual(await missing.setControllerCodexAccess(input), { ok: false, reason: 'editor_unavailable' });
+  const { service } = mountCodexAccess({}, editor);
+  for (const rows of [[], [selected, { options: { name } }]]) {
+    entries = rows;
+    assert.deepEqual(await service.query(action), { enabled: false, editable: false, reason: 'entry_unavailable' });
+    assert.deepEqual(await service.setControllerCodexAccess(input), { ok: false, reason: 'entry_unavailable' });
+  }
+  assert.equal(calls, 0);
+  entries = [selected];
+  assert.deepEqual(await service.setControllerCodexAccess(input), { ok: false, reason: 'save_failed' });
+  assert.equal(calls, 1);
+  assert.equal((await service.query(action)).enabled, false);
+});
+
 test('[codex-read-switch] plugin config requires a literal true', () => {
   assert.equal(normalizeSettings().allowControllerCodexChats, false);
   for (const value of [false, 'yes', 'true', null, 1, {}, []]) {

@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { controllerCommand, controllerProjection, controllerNoticesProjection, createController } from './lib/controller.js';
 import { createPlaygroundCli } from './lib/cli.js';
 import { createPlaygroundClient } from './lib/api.js';
-import { normalizeSettings, createTokenResolver } from './lib/host/settings.js';
+import { normalizeSettings, createTokenResolver, controllerCodexConfig } from './lib/host/settings.js';
 import { presentationMeta, promptFailure } from './lib/host/views.js';
 import { registerReadOnlyTools, registerTaskTools } from './lib/host/tools.js';
 
@@ -63,7 +63,9 @@ export function apply(ctx, config) {
     workflow = createWorkflow({ ctx: scope, client, cli, overview, presentationMeta,
       tokenStatus: resolveToken.inspect, isController: controller.owns });
     scope.inject(['typert'], (queryScope) =>
-      registerWorkbenchQueries(queryScope, workflow, controller, releaseQuery, installRelease, client, allowControllerCodexChats));
+      registerWorkbenchQueries(queryScope, workflow, controller, releaseQuery, installRelease, client, {
+        allowControllerCodexChats, resolveControllerCodexConfig: () => controllerCodexConfig(ctx),
+      }));
     scope.inject(['systemPrompt'], (promptScope) => {
       promptScope.systemPrompt.context({ name: 'playground-controller:current',
         order: promptScope.systemPrompt.getContextOrder('WORKING_DIRECTORY') + 1,

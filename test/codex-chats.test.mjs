@@ -199,6 +199,24 @@ for (const action of ['list', 'summary', 'reply']) {
   });
 }
 
+test('[review-141] checks the controller marker before choosing whether to give enablement instructions', async (t) => {
+  const codexChats = t.mock.fn();
+  const task = { agent: { id: 'ordinary-task', session: {} } };
+  const controller = { agent: { id: marker.sessionId, session: {} } };
+  for (const enabled of [false, true]) {
+    const tool = controllerCodexTool(codexChats, enabled);
+    for (const action of ['list', 'summary', 'reply']) {
+      assert.deepEqual(await tool.execute({ action }, task), { ok: false, error: { code: 'not_controller' } });
+      if (!enabled) {
+        const result = await tool.execute({ action }, controller);
+        assert.equal(result.error.code, 'controller_codex_chats_disabled');
+        assert.match(result.error.message, /allowControllerCodexChats.*true/);
+      }
+    }
+  }
+  assert.equal(codexChats.mock.callCount(), 0);
+});
+
 test('[codex-read-switch] enabled tools forward all three actions with the original inputs', async (t) => {
   const selected = thread('selected chat');
   const signal = new AbortController().signal;
@@ -223,8 +241,10 @@ test('[codex-read-switch] disabled controller setting is reported while the brow
   const result = { kind: 'listed', threads: [thread('visible to browser')] };
   const codexChats = t.mock.fn(async () => result);
   registerWorkbenchQueries(ctx, { auth: async () => ({ authenticated: false }) },
-    { codexChats }, undefined, undefined, undefined, false);
-  assert.deepEqual(await service.query({ action: 'auth' }), { authenticated: false, allowControllerCodexChats: false });
+    { codexChats }, undefined, undefined, undefined, { allowControllerCodexChats: false });
+  assert.deepEqual(await service.query({ action: 'auth' }), { authenticated: false });
+  assert.deepEqual(await service.query({ action: 'controller_codex_access' }),
+    { enabled: false, editable: false, reason: 'editor_unavailable' });
   for (const action of ['list', 'summary']) {
     const input = { ...marker, action };
     assert.deepEqual(await service.codexChats(input), result);

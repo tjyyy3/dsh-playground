@@ -138,7 +138,9 @@ test('the session-free query contract admits only reads and forwards cancellatio
   const schema = descriptor.parameters[0].codec.create();
   const signal = new AbortController().signal;
   assert.deepEqual(await service.query(schema.parse({ action: 'auth' }), signal),
-    { authenticated: false, allowControllerCodexChats: false });
+    { authenticated: false });
+  assert.deepEqual(await service.query(schema.parse({ action: 'controller_codex_access' }), signal),
+    { enabled: false, editable: false, reason: 'editor_unavailable' });
   const input = { action: 'catalog', search: 'synthetic', season: 'spring', per_page: 12 };
   await service.query(schema.parse(input), signal);
   assert.deepEqual(calls, [['auth', { signal }], ['catalog', input, { signal }]]);
