@@ -61,7 +61,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
       if (result.ok === false) throw new Error(result.error.message);
       if (input.action === 'authorize') {
         if (result.input?.material_request_id !== input.requestId) throw new Error(msg('材料请求已变化，请刷新权限。', 'The material request changed. Refresh access.'));
-        // The Host already granted this request. Finish the original handoff even if its view closed.
+        // Resume validates the operation independently of the permission card.
         await resume(result.input, isCurrent);
       }
       if (isCurrent()) await refresh();
@@ -133,7 +133,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     error ? h('p', { className: 'pg-error', role: 'alert' }, error) : null);
 }
 
-function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission, materials, t, inline, renderInline, account, activeView = true }) {
+function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission, materials, t, inline, renderInline, account, authorizationScope, activeView = true }) {
   const task = state?.task;
   const receipt = state?.receipt;
   const progress = receiptProgress(receipt, t, { running });
@@ -152,7 +152,13 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
   const showAccess = accessVisibility.operation === operation ? accessVisibility.visible : Boolean(accessRequest);
   const controlsScope = useRequestScope([operation, running, request?.requestId, request?.status, accessRequest?.requestId,
     JSON.stringify(files)]);
-  const permissionsOwner = useRequestScope([identity, request?.requestId, allowed]);
+  const resumeIdentity = React.useMemo(() => ({}), [authorizationScope, sessionId, task?.challengeId, task?.baseUrl,
+    task?.mode, cwd, account, allowed, run, submission, materials, request?.requestId, request?.status,
+    accessRequest?.requestId, accessRequest?.operation]);
+  const currentResume = React.useRef(null);
+  // Invalidate local operation changes at commit. The parent scope governs lifetime after pane unmount.
+  React.useLayoutEffect(() => { currentResume.current = resumeIdentity; }, [resumeIdentity]);
+  const permissionsOwner = useRequestScope([identity, resumeIdentity]);
   const setFiles = (files) => {
     if (controlsScope.isCurrent() && !operation.pending('action')) setDraft({ identity, revision: materialFields, files });
   };
@@ -182,7 +188,9 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
     finally { action.finish(); }
   };
   const resume = async (input, permissionIsCurrent) => {
-    const action = permissionIsCurrent() && !operation.pending('action') ? operation.begin('action') : undefined;
+    if (!allowed || currentResume.current !== resumeIdentity || !(authorizationScope ?? permissionsOwner).isCurrent()
+      || operation.pending('action')) return;
+    const action = permissionIsCurrent() ? operation.begin('action') : undefined;
     try { await execute(input, () => Boolean(action?.isCurrent() && permissionIsCurrent())); }
     finally { action?.finish(); }
   };

@@ -331,7 +331,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
         } }) : null));
 }
 
-export function SubmitPage({ active, account, accountName, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
+export function SubmitPage({ active, account, accountName, platformBase, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
   refreshProjections, query, run, submission, materials, t, taskFeedback }) {
   const [view, setView] = React.useState('tasks');
@@ -348,6 +348,11 @@ export function SubmitPage({ active, account, accountName, taskSessions, archive
   const projection = projections?.[selected];
   const state = projection?.state === 'ready' ? projection.values?.playgroundTask || {} : stateOf(session) || {};
   const archived = archivedTasks.some(({ id }) => id === selected);
+  // This scope outlives the task pane when the user opens scores or leaves Submit.
+  const authorizationScope = useRequestScope([session?.id, session?.workspaceId, account, platformBase, archived,
+    projection?.state, projection?.values?.workingDirectory || session?.cwd, state.task?.challengeId, state.task?.baseUrl,
+    state.task?.mode, state.task?.cwd, state.submission?.requestId, state.submission?.status,
+    state.materialAccess?.requestId, state.materialAccess?.operation, run, submission, materials]);
   const { challenge: activeChallenge = '', status: activeStatus = '' } = filtersByAccount.scope === accountScope ? filtersByAccount : {};
   const tasks = [...taskSessions, ...archivedTasks];
   const workspaceOf = (item, task) => workspaces?.find((workspace) => (item.workspaceId && workspace.workspaceId === item.workspaceId)
@@ -373,8 +378,8 @@ export function SubmitPage({ active, account, accountName, taskSessions, archive
     h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
     archived || projection?.state !== 'ready'
       ? h(React.Fragment, null, pane({ state, request: state.submission }),
-        !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, t, account, activeView: taskActive }) : null)
-      : h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, t, account, activeView: taskActive,
+        !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, t, account, authorizationScope, activeView: taskActive }) : null)
+      : h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, t, account, authorizationScope, activeView: taskActive,
         inline: true, renderInline: pane }))
     : h('div', { className: 'pg-submit-task-grid' },
       h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),

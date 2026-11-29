@@ -5715,7 +5715,7 @@ function ControllerPanel(props) {
           visit: releaseVisit
         }) : null
       ),
-      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? { account: authStatus === "authenticated" ? accountId : void 0, accountName } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: authStatus === "authenticated" ? accountId : void 0 } : {} })) : null),
+      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? { account: authStatus === "authenticated" ? accountId : void 0, accountName, platformBase: configuredBase } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: authStatus === "authenticated" ? accountId : void 0 } : {} })) : null),
       view === "controller" && showTasks ? h(
         React12.Fragment,
         null,
@@ -6638,7 +6638,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
   );
 }
 __name(MaterialPermissions, "MaterialPermissions");
-function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission, materials, t, inline, renderInline, account, activeView = true }) {
+function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission, materials, t, inline, renderInline, account, authorizationScope, activeView = true }) {
   const task = state?.task;
   const receipt = state?.receipt;
   const progress = receiptProgress(receipt, t, { running });
@@ -6663,7 +6663,28 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
     accessRequest?.requestId,
     JSON.stringify(files)
   ]);
-  const permissionsOwner = useRequestScope([identity, request?.requestId, allowed]);
+  const resumeIdentity = React16.useMemo(() => ({}), [
+    authorizationScope,
+    sessionId,
+    task?.challengeId,
+    task?.baseUrl,
+    task?.mode,
+    cwd,
+    account,
+    allowed,
+    run,
+    submission,
+    materials,
+    request?.requestId,
+    request?.status,
+    accessRequest?.requestId,
+    accessRequest?.operation
+  ]);
+  const currentResume = React16.useRef(null);
+  React16.useLayoutEffect(() => {
+    currentResume.current = resumeIdentity;
+  }, [resumeIdentity]);
+  const permissionsOwner = useRequestScope([identity, resumeIdentity]);
   const setFiles = /* @__PURE__ */ __name((files2) => {
     if (controlsScope.isCurrent() && !operation.pending("action")) setDraft({ identity, revision: materialFields, files: files2 });
   }, "setFiles");
@@ -6695,7 +6716,8 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
     }
   }, "act");
   const resume = /* @__PURE__ */ __name(async (input, permissionIsCurrent) => {
-    const action = permissionIsCurrent() && !operation.pending("action") ? operation.begin("action") : void 0;
+    if (!allowed || currentResume.current !== resumeIdentity || !(authorizationScope ?? permissionsOwner).isCurrent() || operation.pending("action")) return;
+    const action = permissionIsCurrent() ? operation.begin("action") : void 0;
     try {
       await execute(input, () => Boolean(action?.isCurrent() && permissionIsCurrent()));
     } finally {
@@ -7929,6 +7951,7 @@ function SubmitPage({
   active,
   account,
   accountName,
+  platformBase,
   taskSessions,
   archivedTasks,
   workspaces,
@@ -7969,6 +7992,26 @@ function SubmitPage({
   const projection = projections?.[selected];
   const state = projection?.state === "ready" ? projection.values?.playgroundTask || {} : stateOf(session) || {};
   const archived = archivedTasks.some(({ id }) => id === selected);
+  const authorizationScope = useRequestScope([
+    session?.id,
+    session?.workspaceId,
+    account,
+    platformBase,
+    archived,
+    projection?.state,
+    projection?.values?.workingDirectory || session?.cwd,
+    state.task?.challengeId,
+    state.task?.baseUrl,
+    state.task?.mode,
+    state.task?.cwd,
+    state.submission?.requestId,
+    state.submission?.status,
+    state.materialAccess?.requestId,
+    state.materialAccess?.operation,
+    run,
+    submission,
+    materials
+  ]);
   const { challenge: activeChallenge = "", status: activeStatus = "" } = filtersByAccount.scope === accountScope ? filtersByAccount : {};
   const tasks = [...taskSessions, ...archivedTasks];
   const workspaceOf = /* @__PURE__ */ __name((item, task) => workspaces?.find((workspace) => item.workspaceId && workspace.workspaceId === item.workspaceId || workspace.sessionIds?.includes(item.id) || (item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)), "workspaceOf");
@@ -8017,7 +8060,7 @@ function SubmitPage({
       React18.Fragment,
       null,
       pane({ state, request: state.submission }),
-      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, t, account, activeView: taskActive }) : null
+      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, t, account, authorizationScope, activeView: taskActive }) : null
     ) : h(SelectedTask, {
       key: session.id,
       session,
@@ -8030,6 +8073,7 @@ function SubmitPage({
       materials,
       t,
       account,
+      authorizationScope,
       activeView: taskActive,
       inline: true,
       renderInline: pane

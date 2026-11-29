@@ -8782,14 +8782,14 @@ const submitOlder = { ...submitFinal, id: 20, createdAt: '2026-11-26T15:59:59Z',
 const submitTaskState = { task: { challengeId: 'fixture', title: 'Test challenge', cwd: '/workspace' } };
 const submitRisk = { requestId: 'quota-test', status: 'awaiting_user', latestAttemptId: 21, policy: { askFirst: true, reasons: ['quota_used_today'] } };
 
-async function submitFixture(t, { state = submitTaskState, query, submission, materials } = {}) {
+async function submitFixture(t, { state = submitTaskState, query, submission, materials, account, platformBase } = {}) {
   const f = await clientFixture(t);
   const main = f.registrations.get('playground.library');
   const session = submitSession(state);
   const projection = { state: 'ready', values: session.projectionValues };
   const tree = f.render(main.Component, { ...main.definition.inject(), section: 'submissions', active: true, libraryOnly: true,
     useSessions: (select) => select({ ids: [session.id], byId: { [session.id]: session }, projectionsBySession: { [session.id]: projection } }),
-    useSessionAccess: () => true, refreshProjections: async () => {}, query, submission, materials });
+    useSessionAccess: () => true, refreshProjections: async () => {}, query, submission, materials, account, platformBase });
   const page = f.find(tree, (node) => node.type?.name === 'SubmitPage');
   assert.ok(page, 'the Submit tab renders the Instrument submission page');
   const render = (node, props = {}) => f.render(node.type, { ...node.props, ...props });
@@ -9129,6 +9129,63 @@ test('[review-138] an authorization confirmed before leaving Submit resumes the 
     action: 'request', sessionId: f.session.id, material_request_id: request.requestId,
   }]);
   assert.equal(f.stateWrites.length, writes);
+});
+
+for (const [identity, change] of [
+  ['account', { account: 'account-b' }],
+  ['platform', { platformBase: 'https://other.example.test' }],
+  ['task', { selected: undefined }],
+]) {
+  test(`[review-138] a pending material authorization cannot resume after changing the ${identity}`, async (t) => {
+    const request = raceMaterial('original-material-request');
+    const authorization = deferred();
+    const submissions = [];
+    const f = await submitFixture(t, {
+      account: 'account-a', platformBase: 'https://play.example.test',
+      state: { ...submitTaskState, materialAccess: request },
+      materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(request)) : authorization.promise,
+      submission: async (input) => { submissions.push(input); return { ok: true }; },
+    });
+    const workflow = f.workflow();
+    const view = submitRaceView(f, f.renderElement(workflow).props.permissions);
+    view.update({});
+    await settle();
+    const action = f.btn(view.update({}), '允许引用并继续交接').props.onClick();
+    assert.ok(f.openScores());
+    view.unmount();
+    f.unmount(workflow.type);
+    f.renderElement(f.page, change);
+
+    const writes = f.stateWrites.length;
+    authorization.resolve(raceTicket(request));
+    await action;
+    assert.deepEqual(submissions, []);
+    assert.equal(f.stateWrites.length, writes);
+  });
+}
+
+test('[review-138] a pending authorization cannot resume a replaced material request', async (t) => {
+  const request = raceMaterial('original-material-request');
+  const replacement = raceMaterial('replacement-material-request');
+  const authorization = deferred();
+  const submissions = [];
+  const f = await submitFixture(t, {
+    state: { ...submitTaskState, materialAccess: request },
+    materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(request)) : authorization.promise,
+    submission: async (input) => { submissions.push(input); return { ok: true }; },
+  });
+  const workflow = f.workflow();
+  const view = submitRaceView(f, f.renderElement(workflow).props.permissions);
+  view.update({});
+  await settle();
+  const action = f.btn(view.update({}), '允许引用并继续交接').props.onClick();
+  const next = f.renderElement(workflow, { state: { ...submitTaskState, materialAccess: replacement } }).props.permissions;
+  view.update(next.props);
+
+  authorization.resolve(raceTicket(request));
+  await action;
+  assert.deepEqual(submissions, []);
+  view.unmount();
 });
 
 for (const unmount of [false, true]) {
