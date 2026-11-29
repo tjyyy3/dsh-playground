@@ -8739,13 +8739,15 @@ test('[home] opens the challenge catalog with the chosen competition and period'
   assert.equal(reads[0].period, '2');
 });
 
-test('[review-145] Home refresh displays the newly published period and opens its catalog', async (t) => {
+test('[review-145] Home refresh displays the newly published period, keeps it on failure, and opens its catalog', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.parse('2035-01-03T12:00:00Z') });
   let published = '1';
+  let scheduleUnavailable = false;
   const labels = { 1: '第一期', 2: '第二期' };
   const client = createPlaygroundClient({ baseUrl: 'https://example.test/api', fetchImpl: async (url) => {
     if (url.pathname === '/api/contests' || url.pathname === '/api/hackathon/seasons') return Response.json([]);
     if (url.pathname === '/contests') {
+      if (scheduleUnavailable) return new Response('', { status: 503 });
       return new Response('<script type="module" src="/period-' + published + '.js"></script>');
     }
     if (url.pathname === '/period-' + published + '.js') {
@@ -8779,8 +8781,16 @@ test('[review-145] Home refresh displays the newly published period and opens it
   t.mock.timers.tick(300000);
   const { value: competitionTable } = await scheduleRead;
   await settle();
-  const refreshed = renderHome();
-  buttonLabeled(page.f, refreshed, '看赛题').props.onClick();
+  assert.match(periodHeading(renderHome()), /第二期/);
+
+  scheduleUnavailable = true;
+  t.mock.timers.tick(300000);
+  await scheduleRead;
+  await settle();
+  const afterFailure = renderHome();
+  assert.match(periodHeading(afterFailure), /第二期/);
+  assert.match(text(afterFailure), /读取失败/);
+  buttonLabeled(page.f, afterFailure, '看赛题').props.onClick();
   page.render();
   const catalogProps = page.calls.findLast(([, input]) => input.section === 'catalog')[1];
   const library = page.f.registrations.get('playground.library');
@@ -8791,7 +8801,6 @@ test('[review-145] Home refresh displays the newly published period and opens it
     reads.push(input);
     return { ok: true, competitionTable, challenges: { items: [] } };
   } } });
-  assert.match(periodHeading(refreshed), /第二期/);
   assert.equal(reads[0].competition, 'bohr-product');
   assert.equal(reads[0].period, '2');
 });

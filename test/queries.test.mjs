@@ -591,6 +591,36 @@ test('[home-progressive] Home revalidates through the existing schedule cache fo
   assert.deepEqual(options, [{ revalidate: true }, { revalidate: true }]);
 });
 
+test('[review-145] a stale schedule fails the Home competition refresh and preserves its cached card', async (t) => {
+  let now = Date.parse('2035-01-03T12:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const periods = [{ slug: '2', labelZh: '第二期', startAt: '2035-01-01T00:00:00Z',
+    endAt: '2035-01-08T00:00:00Z', challengeIds: ['fixture'] }];
+  let schedule = { periods };
+  const query = homeService({
+    baseUrl: 'https://example.test/api',
+    noticeHub: async () => [],
+    listCompetitions: async () => ({ items: [] }),
+    getCompetitionSchedules: async () => ({ 'bohr-product': schedule }),
+  });
+  const request = { action: 'home_section', section: 'competitions' };
+  const first = await query(request);
+  assert.equal(first.ok, true);
+  assert.deepEqual(first.value.map(({ id, defaultPeriod }) => [id, defaultPeriod]), [['bohr-product', '2']]);
+
+  now += 300000;
+  schedule = { periods, stale: true };
+  const failed = await query(request);
+  const cached = await query({ action: 'home_cache' });
+  assert.deepEqual({ failed, cached }, {
+    failed: { ok: false },
+    cached: { ok: true, sections: { competitions: { value: first.value, updatedAt: first.updatedAt } } },
+  });
+
+  schedule = { periods: [] };
+  assert.deepEqual(await query(request), { ok: true, value: [], updatedAt: now });
+});
+
 test('[home-progressive] the Host keeps public successes across failures and ignores aborted or out-of-order results', async (t) => {
   const reads = [];
   const query = homeService({ getPublicDiscussionCount: () => new Promise((resolve, reject) => reads.push({ resolve, reject })) });
