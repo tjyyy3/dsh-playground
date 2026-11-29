@@ -48,7 +48,9 @@ export function useControllerCodexAccess(active, query, update) {
     let next;
     if (result?.ok === false) {
       const current = await readSetting(request.signal);
-      next = { ...current, enabled: current.enabled ?? state.enabled, reason: result.reason || 'save_failed' };
+      const reason = result.reason || 'save_failed';
+      const readOnly = reason === 'editor_path_incompatible' || reason === 'config_layer_read_only';
+      next = { ...current, enabled: current.enabled ?? state.enabled, editable: readOnly ? false : current.editable, reason };
     } else {
       for (const delay of [0, 150, 400, 800, 1500]) {
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay));

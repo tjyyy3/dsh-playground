@@ -107,19 +107,27 @@ function controllerCodexAccess({ codexAccess }) {
   const { state, busy, read, save } = codexAccess;
   const { enabled, editable, reason, saved } = state;
   const label = msg('允许主控读取外部 Codex 对话内容', 'Allow the controller to read external Codex chat content');
+  const fixedLayer = reason === 'config_layer_read_only';
+  const disabled = fixedLayer ? msg('已关闭', 'Disabled') : msg('已关闭（默认）', 'Disabled (default)');
   const status = enabled === true ? msg('已开启', 'Enabled')
-    : enabled === false ? msg('已关闭（默认）', 'Disabled (default)')
+    : enabled === false ? disabled
       : reason ? msg('状态暂不可用', 'Status unavailable') : msg('正在读取…', 'Reading status…');
   const detail = {
     editor_unavailable: msg('当前 DSH 无法从工作台编辑插件配置。', 'This DSH host cannot edit plugin configuration from the workbench.'),
     entry_unavailable: msg('无法唯一确定当前插件的配置条目。', 'The current plugin configuration entry could not be identified uniquely.'),
+    editor_path_incompatible: msg('当前 DSH 版本不支持从工作台保存此路径加载的插件。',
+      'This DSH version cannot save settings from the workbench for a plugin loaded through this path.'),
+    config_layer_read_only: msg('当前配置层无法写入。', 'This configuration layer is read-only.'),
     user_action_required: msg('DSH 无法核实工作台的操作权限。', 'DSH could not verify permission to save from the workbench.'),
     save_failed: msg('无法保存此设置。', 'Could not save this setting.'),
     save_unconfirmed: msg('暂时无法确认保存结果，请刷新状态。', 'Could not confirm the save. Refresh the status.'),
     refresh_after_save: msg('已保存，正在使用的值暂未确认。请刷新状态，或重新加载插件。', 'Saved. Refresh the status or reload the plugin to confirm the active value.'),
     read_failed: msg('无法从 DSH 读取当前设置。', 'Could not read the active setting from DSH.'),
   }[reason];
-  const fallback = enabled === true
+  const fallback = fixedLayer
+    ? msg('请在当前生效的配置层修改 allowControllerCodexChats 后重新加载插件。',
+      'Edit allowControllerCodexChats in the active configuration layer and reload the plugin.')
+    : enabled === true
     ? msg('要关闭，请在当前生效的插件配置中把 allowControllerCodexChats 设为 false 后重新加载插件。',
       'To disable access, set allowControllerCodexChats to false in the active plugin configuration and reload the plugin.')
     : msg('要开启，请在当前生效的插件配置中把 allowControllerCodexChats 设为 true 后重新加载插件。',

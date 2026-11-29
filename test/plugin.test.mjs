@@ -301,6 +301,88 @@ test('[review-141] missing or ambiguous entries and rejected writes leave the ac
   assert.equal((await service.query(action)).enabled, false);
 });
 
+function codexAccessProfile(specifier, { inherited = {}, override = { releaseChannel: 'beta' }, reject } = {}) {
+  let entry, host;
+  const edits = [];
+  const other = { options: { id: 'another-install', name: 'dsh-playground' } };
+  const editor = {
+    entries: () => [entry, other],
+    configuration: () => [
+      { entry: other, inherited: { allowControllerCodexChats: false }, override: {} },
+      { entry, inherited, override },
+    ],
+    async edit(target, change) {
+      assert.equal(target, entry, 'only the current Loader entry is editable');
+      const next = change(override, inherited);
+      edits.push(next);
+      if (reject?.()) throw new Error('synthetic editor rejection');
+      override = next;
+      restart();
+    },
+  };
+  function restart() {
+    host = mountCodexAccess({ ...inherited, ...override }, editor, (ctx) => {
+      entry = loaderEntry(ctx, specifier);
+      entry.options.id = 'playground-competition';
+    });
+  }
+  restart();
+  return { get service() { return host.service; }, get override() { return override; }, edits, restart };
+}
+
+const codexAccessQuery = { action: 'controller_codex_access' };
+const enableCodexAccess = { enabled: true };
+
+test('[review-141c] saves a file URL and reports editor incompatibility for rejected ordinary paths', async () => {
+  for (const name of ['./plugins/dsh-playground', String.raw`C:\plugins\dsh-playground`]) {
+    const profile = codexAccessProfile(name, { reject: () => true });
+    assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
+    assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess),
+      { ok: false, reason: 'editor_path_incompatible' });
+    assert.deepEqual(profile.edits, [{ releaseChannel: 'beta', allowControllerCodexChats: true }]);
+    assert.deepEqual(profile.override, { releaseChannel: 'beta' });
+    assert.deepEqual(await profile.service.query(codexAccessQuery),
+      { enabled: false, editable: false, reason: 'editor_path_incompatible' });
+  }
+
+  const profile = codexAccessProfile('file:///C:/plugins/dsh-playground');
+  assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: true });
+  assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: true, editable: true });
+  profile.restart();
+  assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: true, editable: true });
+});
+
+test('[review-141c] preserves the effective value when an upper profile layer pins the setting', async () => {
+  const inherited = { allowControllerCodexChats: false };
+  const readOnly = { enabled: false, editable: false, reason: 'config_layer_read_only' };
+  const refusal = { ok: false, reason: 'config_layer_read_only' };
+  const inheritedOnly = codexAccessProfile('file:///plugins/dsh-playground', { inherited });
+  assert.deepEqual(await inheritedOnly.service.query(codexAccessQuery), readOnly);
+  assert.deepEqual(await inheritedOnly.service.setControllerCodexAccess(enableCodexAccess), refusal);
+  assert.deepEqual(inheritedOnly.edits, []);
+
+  // With a local override present, a rejection confirms that the upper layer wins.
+  const profile = codexAccessProfile('file:///plugins/dsh-playground',
+    { inherited, override: { allowControllerCodexChats: false }, reject: () => true });
+  assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), refusal);
+  }
+  assert.deepEqual(profile.edits, [{ allowControllerCodexChats: true }]);
+  assert.deepEqual(profile.override, { allowControllerCodexChats: false });
+  assert.deepEqual(await profile.service.query(codexAccessQuery), readOnly);
+});
+
+test('keeps a transient editor error retryable when the selected layer has no inherited value', async () => {
+  let fail = true;
+  const profile = codexAccessProfile('file:///plugins/dsh-playground', { reject: () => fail });
+  assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: false, reason: 'save_failed' });
+  assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
+  fail = false;
+  assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: true });
+  assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: true, editable: true });
+});
+
 test('[codex-read-switch] plugin config requires a literal true', () => {
   assert.equal(normalizeSettings().allowControllerCodexChats, false);
   for (const value of [false, 'yes', 'true', null, 1, {}, []]) {

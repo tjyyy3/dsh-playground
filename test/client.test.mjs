@@ -9541,6 +9541,33 @@ test('[review-141b] points the read-only fallback to the active plugin configura
   assert.equal(panel.button('开启'), undefined);
 });
 
+for (const [reason, detail, target] of [
+  ['editor_path_incompatible', /当前 DSH 版本不支持从工作台保存此路径加载的插件/, /当前生效的插件配置/],
+  ['config_layer_read_only', /当前配置层无法写入/, /当前生效的配置层/],
+]) {
+  test(`[review-141c] shows ${reason} and the effective value after a refused save`, async (t) => {
+    let saves = 0;
+    const panel = await tokenPanel(t, null, { settings: true, async call(_path, method, { args: { input } }) {
+      if (method === 'playgroundQueries/setControllerCodexAccess') {
+        saves++;
+        return { ok: true, value: { ok: false, reason } };
+      }
+      if (input.action !== 'controller_codex_access') return { ok: true, value: { authenticated: false } };
+      // A reconnect can interrupt readback. Retain the last confirmed effective value.
+      if (saves && reason === 'editor_path_incompatible') throw new Error('synthetic reconnect');
+      return { ok: true, value: { enabled: false, editable: true } };
+    } });
+    await panel.button('开启').props.onClick();
+    panel.rerender();
+    assert.equal(saves, 1);
+    assert.match(panel.text(), /已关闭/);
+    assert.match(panel.text(), detail);
+    assert.match(panel.text(), target);
+    assert.match(panel.text(), /allowControllerCodexChats.*重新加载插件/);
+    assert.equal(panel.button('开启'), undefined);
+  });
+}
+
 test('[review-141] connection settings keep the active state when readback confirms it is read-only', async (t) => {
   let editable = true;
   const panel = await tokenPanel(t, null, { settings: true, async call(_path, method, { args: { input } }) {
