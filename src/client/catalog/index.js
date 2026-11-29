@@ -5,6 +5,7 @@ import { openWebButton, statusTone } from '../shared/display.js';
 import { locales } from '../shared/locale.js';
 import { ChallengeDetailDrawer, DispatchChallengeButton } from './detail.js';
 import { challengeProgress, progressSummary, samePlatform } from './progress.js';
+import { useChallengeDetailProgress } from './detail-progress.js';
 import { catalogCss } from './styles.js';
 
 // The competition selector. The Host returns built-in competitions (queried by `competition`) and API
@@ -110,16 +111,16 @@ const pageFacts = (page) => ({ total: Number.isInteger(page?.total) ? page.total
   pageSignature: page?.pageSignature,
   missing: Number.isSafeInteger(page?.missing) && page.missing > 0 ? page.missing : 0 });
 
-function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, account, active = true, taskSessions = [], webBase }) {
+function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, account, destination, active = true, taskSessions = [], webBase }) {
   const catalogNotice = handoff?.catalogNotice;
   const target = catalogNotice?.target;
   const noticeTitle = catalogNotice && msg(catalogNotice.titleZh || catalogNotice.title, catalogNotice.title || catalogNotice.titleZh);
   const noticeCompetition = target?.competition ? `competition:${target.competition}` : target?.season ? `season:${target.season}` : '';
   const [gatedIds] = React.useState(() => new Set(target?.gatedChallengeId ? [target.gatedChallengeId] : []));
   const [search, setSearch] = React.useState('');
-  const [season, setSeason] = React.useState(noticeCompetition);
+  const [season, setSeason] = React.useState(noticeCompetition || destination?.value || '');
   // The chosen period of a competition with periods; '' is 全部期 and the value for every other choice.
-  const [period, setPeriod] = React.useState(target?.period ?? '');
+  const [period, setPeriod] = React.useState(target?.period ?? destination?.period ?? '');
   // The chosen official group of that period; '' is 全部 and the value whenever the period has no groups.
   const [group, setGroup] = React.useState(target?.group ?? '');
   const [origin, setOrigin] = React.useState('');
@@ -149,7 +150,6 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
   // The catalog card whose detail drawer is open; the drawer reads the full detail itself.
   const [detail, setDetail] = React.useState(null);
   const [catalogHistory, setCatalogHistory] = React.useState(null);
-  const [detailHistory, setDetailHistory] = React.useState(null);
   // Give each opening its own identity, including consecutive openings of the same card.
   const openDetail = (item) => setDetail({ ...item });
   // null waits for an applied Other key; '' is a query for all disciplines.
@@ -330,25 +330,9 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
     void read();
     return () => abort.abort();
   }, [active, account, webBase, query, shownList, trackedIds]);
-  React.useEffect(() => {
-    if (!signedIn) {
-      setDetailHistory(null);
-      return;
-    }
-    if (!active || !webBase || !detail) return;
-    const abort = new AbortController();
-    const read = async () => {
-      const input = { action: 'my_attempts', challengeId: String(detail.id), limit: 1 };
-      const result = await Promise.resolve().then(() => query(input, abort.signal)).catch(() => undefined);
-      if (!abort.signal.aborted) setDetailHistory({ account, webBase, query, detail,
-        result: result?.ok === true ? result : undefined });
-    };
-    void read();
-    return () => abort.abort();
-  }, [active, account, webBase, query, detail]);
+  const detailProgress = useChallengeDetailProgress({ detail, active, account, webBase, query, controllerRows, taskSessions });
   const matchesAccount = (snapshot) => snapshot && snapshot.account === account && snapshot.webBase === webBase && snapshot.query === query;
   const historyById = matchesAccount(catalogHistory) ? catalogHistory.byId : undefined;
-  const drawerHistory = matchesAccount(detailHistory) && detailHistory.detail === detail ? detailHistory.result : undefined;
   const progressFor = (item, history) => challengeProgress(item.id, controllerRows, taskSessions, history, webBase, account);
   const groupFor = (item) => {
     const tags = Array.isArray(item.tags) ? item.tags : [];
@@ -550,9 +534,9 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
         ref: (node) => { latest.more = node; } }, busy === 'more' ? msg('正在加载…', 'Loading…') : msg('加载更多', 'Load more')) : null),
     // Keyed by challenge, so opening another card (or reopening this one) mounts a fresh drawer that reads again.
     detail ? h(ChallengeDetailDrawer, { key: String(detail.id), challenge: detail, query, handoff: catalogHandoff, requestTask, competition: infoName, group: groupFor(detail),
-      progress: progressFor(detail, drawerHistory), close: () => setDetail(null),
+      progress: detailProgress, close: () => setDetail(null),
       focusFallback: () => [latest.details.get(String(detail.id)), latest.heading] }) : null);
 }
 
-export { CatalogPanel };
+export { CatalogPanel, competitionName, competitionStatusText, competitionValue, periodName, startingPeriod };
 
