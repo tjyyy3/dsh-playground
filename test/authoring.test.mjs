@@ -1310,12 +1310,49 @@ test('[review-147c] leaves an active in-process upload alone after its journal l
     await writeFile(path, JSON.stringify({ ...record, startedAt: new Date(Date.now() - 3_600_000).toISOString() }));
     const { operations: [operation] } = await f.open().invoke('uploadStatus');
     assert.equal(operation.status, 'uploading');
+    assert.equal(operation.packageRetained, undefined);
     assert.equal(JSON.parse(await readFile(path, 'utf8')).status, 'uploading');
   } finally {
     finish.resolve();
     await pending;
   }
 });
+
+for (const damage of ['missing', 'same-size corrupted']) {
+  test(`[review-147c] rechecks a ${damage} ZIP after an ordinary unknown upload`, async (t) => {
+    const f = await uploadExample(t, { upload: () => {
+      if (damage === 'missing') throw new Error('synthetic timeout');
+      return null;
+    } });
+    await f.invoke('prepare');
+    const zip = f.zip;
+    const confirmed = await f.confirm(await f.plan());
+    await f.service.dispose();
+    const reopened = f.open();
+    const { operations: [intact] } = await reopened.invoke('uploadStatus');
+
+    if (damage === 'missing') {
+      await rm(zip);
+    } else {
+      const bytes = await readFile(zip);
+      bytes[0] ^= 0xff;
+      await writeFile(zip, bytes);
+    }
+
+    const { operations: [damaged] } = await reopened.invoke('uploadStatus');
+    assert.equal(damaged.status, 'unknown');
+    assert.equal(damaged.packageRetained, false);
+    assert.equal(damaged.receiptUnverified, undefined);
+    assert.equal(damaged.idempotencyKey, confirmed.idempotencyKey);
+    assert.equal(confirmed.packageRetained, true);
+    assert.equal(intact.packageRetained, true);
+
+    const plan = await reopened.invoke('plan', { visibility: 'private', operationId: damaged.id });
+    assert.equal(plan.status, 'unknown');
+    assert.equal(plan.packageRetained, false);
+    assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry', 'upload']);
+  });
+}
 
 async function unverifiedPinnedPackage(t, version) {
   const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
