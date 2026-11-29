@@ -200,6 +200,41 @@ function mountCodexAccess(config, editor, entries) {
   return { service, schema, scope, browserPeer };
 }
 
+function loaderEntry(applyCtx, name) {
+  const entry = { ctx: {}, options: { name } };
+  const fiber = { ctx: applyCtx, entry };
+  entry.fiber = applyCtx.fiber = fiber;
+  return entry;
+}
+
+test('[review-141b] edits the current Loader entry when the profile loads by path', async () => {
+  let currentEntry;
+  const namedEntry = { options: { name: 'dsh-playground' } };
+  let entries;
+  const edits = [];
+  const editor = {
+    entries: () => entries,
+    async edit(entry, change) {
+      edits.push({ entry, config: change({ releaseChannel: 'beta' }) });
+    },
+  };
+  const { service } = mountCodexAccess({}, editor, (ctx) => {
+    currentEntry = loaderEntry(ctx, './plugins/dsh-playground');
+    entries = [currentEntry];
+  });
+  const access = { action: 'controller_codex_access' };
+
+  assert.deepEqual(await service.query(access), { enabled: false, editable: true });
+  entries.unshift(namedEntry);
+  assert.deepEqual(await service.setControllerCodexAccess({ enabled: true }), { ok: true });
+  assert.deepEqual(edits, [{ entry: currentEntry, config: { releaseChannel: 'beta', allowControllerCodexChats: true } }]);
+
+  entries = [namedEntry];
+  assert.deepEqual(await service.query(access), { enabled: false, editable: false, reason: 'entry_unavailable' });
+  assert.deepEqual(await service.setControllerCodexAccess({ enabled: true }), { ok: false, reason: 'entry_unavailable' });
+  assert.equal(edits.length, 1);
+});
+
 test('[review-141] saves only the active entry and reads the setting after the Loader reapplies and restarts', async () => {
   const inherited = { allowControllerCodexChats: false };
   let persisted = { releaseChannel: 'beta' };
@@ -216,7 +251,7 @@ test('[review-141] saves only the active entry and reads the setting after the L
   const name = 'dsh-playground';
   let activeEntry;
   const host = mountCodexAccess({ ...inherited, ...persisted }, editor, (ctx) => {
-    activeEntry = { ctx, options: { name: 'file:local-copy' } };
+    activeEntry = loaderEntry(ctx, 'file:local-copy');
     entries = [{ options: { name } }, activeEntry, { options: { name } }];
   });
   const input = { enabled: true };

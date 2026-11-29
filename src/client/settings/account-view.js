@@ -120,12 +120,11 @@ function controllerCodexAccess({ codexAccess }) {
     read_failed: msg('无法从 DSH 读取当前设置。', 'Could not read the active setting from DSH.'),
   }[reason];
   const fallback = enabled === true
-    ? msg('要关闭，请在 DSH 插件设置中把 allowControllerCodexChats 设为 false 后重新加载插件。',
-      'To disable access, set allowControllerCodexChats to false in the DSH plugin settings and reload the plugin.')
-    : enabled === false
-      ? msg('要开启，请在 DSH 插件设置中把 allowControllerCodexChats 设为 true 后重新加载插件。',
-        'To enable access, set allowControllerCodexChats to true in the DSH plugin settings and reload the plugin.')
-      : msg('可在 DSH 插件设置中查看或修改 allowControllerCodexChats。', 'View or edit allowControllerCodexChats in DSH plugin settings.');
+    ? msg('要关闭，请在当前生效的插件配置中把 allowControllerCodexChats 设为 false 后重新加载插件。',
+      'To disable access, set allowControllerCodexChats to false in the active plugin configuration and reload the plugin.')
+    : msg('要开启，请在当前生效的插件配置中把 allowControllerCodexChats 设为 true 后重新加载插件。',
+      'To enable access, set allowControllerCodexChats to true in the active plugin configuration and reload the plugin.');
+  const canRefresh = ['save_unconfirmed', 'refresh_after_save'].includes(reason) || (editable === undefined && !!reason);
   return h('div', { className: 'pg-settings-preference' },
     h('div', null,
       h('span', null, label),
@@ -133,14 +132,14 @@ function controllerCodexAccess({ codexAccess }) {
         'When enabled, the controller can list, summarize, and reply to local external Codex chats. You can still view them manually in the right sidebar when access is disabled.')),
       h('small', { 'aria-live': 'polite' }, busy ? msg('正在保存并重新读取状态…', 'Saving and checking the active setting…')
         : saved ? msg('已保存并生效。', 'Saved and active.')
-          : detail ? detail + ' ' + fallback
+          : detail ? (editable === false ? detail + ' ' + fallback : detail)
             : editable ? msg('保存时 DSH 会重新加载插件，工作台可能短暂重连。', 'DSH reloads the plugin when saving. The workbench may briefly reconnect.')
               : null)),
     h('strong', { 'aria-live': 'polite' }, status),
     editable ? button(enabled ? msg('关闭', 'Disable') : msg('开启', 'Enable'), {
       role: 'switch', 'aria-label': label, 'aria-checked': enabled, disabled: busy, onClick: () => save(!enabled),
     }) : null,
-    ['read_failed', 'save_unconfirmed', 'refresh_after_save'].includes(reason)
+    canRefresh
       ? button(msg('刷新权限状态', 'Refresh access status'), { onClick: read }) : null);
 }
 

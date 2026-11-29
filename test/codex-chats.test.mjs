@@ -191,13 +191,23 @@ for (const action of ['list', 'summary', 'reply']) {
     assert.equal(result.ok, false);
     assert.equal(result.error?.code, 'controller_codex_chats_disabled');
     assert.match(result.error.message, /已关闭.*默认关闭/);
-    assert.match(result.error.message, /DSH 插件设置.*allowControllerCodexChats.*true.*重新加载插件/);
+    assert.match(result.error.message, /工作台.*连接设置.*开启.*允许主控读取外部 Codex 对话内容/);
     assert.equal(codexChats.mock.callCount(), 0);
     assert.ok(!JSON.stringify(result).includes(privateThread.id));
     assert.ok(!JSON.stringify(result).includes(privateThread.name));
     assert.deepEqual(tool.output.presentationMeta({}, result), {});
   });
 }
+
+test('[review-141b] directs the controller to Connection settings when summary access is off', async (t) => {
+  const codexChats = t.mock.fn();
+  const tool = controllerCodexTool(codexChats, false);
+  const result = await tool.execute({ action: 'summary' }, { agent: { id: marker.sessionId, session: {} } });
+  assert.equal(result.error.code, 'controller_codex_chats_disabled');
+  assert.match(result.error.message, /工作台.*连接设置.*开启.*允许主控读取外部 Codex 对话内容/);
+  assert.doesNotMatch(result.error.message, /DSH 插件设置/);
+  assert.equal(codexChats.mock.callCount(), 0);
+});
 
 test('[review-141] checks the controller marker before choosing whether to give enablement instructions', async (t) => {
   const codexChats = t.mock.fn();
@@ -210,7 +220,7 @@ test('[review-141] checks the controller marker before choosing whether to give 
       if (!enabled) {
         const result = await tool.execute({ action }, controller);
         assert.equal(result.error.code, 'controller_codex_chats_disabled');
-        assert.match(result.error.message, /allowControllerCodexChats.*true/);
+        assert.match(result.error.message, /连接设置.*允许主控读取外部 Codex 对话内容/);
       }
     }
   }
