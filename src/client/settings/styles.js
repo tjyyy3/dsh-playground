@@ -4,7 +4,7 @@ export const settingsCss = `
   .pg-settings-page { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--pg-base); font:14px/1.55 var(--pg-font-title); container-type:inline-size }
   .pg-settings-page[hidden] { display:none }
   .pg-settings-page *, .pg-settings-page *::before, .pg-settings-page *::after { box-sizing:border-box }
-  .pg-settings-page :is(button,a,summary,input):focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px }
+  .pg-settings-page :is(button,a,summary,input,textarea):focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px }
   .pg-settings-page h1,.pg-settings-page h2,.pg-settings-page h3 { margin:0; font-family:var(--pg-font-title); font-weight:600 }
   .pg-settings-page h1,.pg-settings-page h3 { font-size:15px }
   .pg-settings-page h2 { font-size:18px }
@@ -29,7 +29,11 @@ export const settingsCss = `
   .pg-settings-section { display:flex; flex-direction:column; gap:12px; min-width:0; scroll-margin-block-start:${sectionScrollMargin}px }
   .pg-settings-section:focus { outline:none }
   .pg-settings-section[data-section=account],.pg-settings-auth { display:grid; gap:14px }
-  .pg-settings-section[data-section=api] { gap:10px }
+  .pg-settings-section:is([data-section=api],[data-section=diagnostics]) { gap:10px }
+  .pg-settings-diagnostics { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
+  .pg-settings-diagnostics p { flex:1 1 260px; color:var(--pg-muted); font-size:12.5px }
+  .pg-settings-diagnostics .pg-button { min-height:34px; border-color:var(--pg-control-line) }
+  .pg-settings-page .pg-settings-diagnostics-text { height:auto; min-height:8em; padding:8px 12px; resize:vertical }
   .pg-settings-field { display:grid; gap:6px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-account-card { display:flex; flex-wrap:wrap; align-items:center; gap:16px; padding:18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel) }
   .pg-settings-avatar { flex:none; display:grid; place-items:center; width:48px; height:48px; border-radius:var(--pg-r10); background:var(--pg-accent-soft); border:1px solid #2E3A1E; color:var(--pg-accent); font:15px/1 var(--pg-font-mono) }

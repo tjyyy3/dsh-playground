@@ -3,7 +3,8 @@ import * as React from 'react';
 import { openableWebUrl, webRootOf } from '../shared/display.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
-import { renderSettingsAuth } from './account-view.js';
+import { accountCheckDetail, renderSettingsAuth } from './account-view.js';
+import { useDisplayedDiagnostic } from './diagnostics.js';
 
 // Where the Host found the token it uses (`tokenSource` of the auth query); the value never reaches the Client.
 // `dsh_other` is a value the DSH credential store answered from an origin the Host could not confirm, so
@@ -97,7 +98,7 @@ function savedSwitchNote(attempt, current) {
   return msg(`已验证当前账号 ${target}。`, `Verified the current account as ${target}.`);
 }
 
-function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, onStatusChange, settings, active = true }) {
+function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, onStatusChange, settings, active = true, diagnostics }) {
   // `state` is the last auth answer (null until the first one). It stays rendered while a re-check runs,
   // so the controls keep their place; `checking` only marks the re-check.
   const [state, setState] = React.useState(null);
@@ -160,7 +161,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
   React.useEffect(() => { check(); }, [scope]);
   React.useEffect(() => {
     onStatusChange?.(!state || checking ? 'checking' : state.authenticated ? 'authenticated'
-      : state.error || ['network', 'unavailable'].includes(state.reason) ? 'unavailable' : 'unauthenticated', state?.user, state?.baseUrl, state?.cliUpdate);
+      : state.error || ['network', 'unavailable'].includes(state.reason) ? 'unavailable' : 'unauthenticated', state?.user, state?.baseUrl, state?.cliUpdate, state?.reason);
   }, [state, checking, onStatusChange]);
 
   const canWrite = () => active && page.isCurrent() && !scope.pending('write');
@@ -253,6 +254,8 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
   const refused = current.reason === 'rejected' || current.reason === 'forbidden';
   const [refusedBadge, refusedText] = refused ? tokenProblem(current) : [];
   const failedCheck = current.reason === 'network' || current.reason === 'unavailable';
+  const checkDetail = accountCheckDetail({ refusedText, failedCheck, current });
+  useDisplayedDiagnostic(diagnostics, 'auth', settings && active ? checkDetail : '', state);
   const note = clearNote(current);
   const overridden = loginDone && !loading ? loginOverridden(current) : '';
   const switchNote = accountSwitch?.phase !== 'saved' ? '' : tokenBusy || checking
@@ -292,7 +295,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
             loginError ? h('p', { className: 'pg-error', role: 'alert' }, loginError) : null)];
   if (settings) return active ? renderSettingsAuth({
     checking, loading, current, user, sourceLabel, verifiedTime, refused, refusedBadge, refusedText,
-    failedCheck, statusRef, note, overridden, switchNote, configNote, fromConfig, verifyFirst, token, tokenError,
+    failedCheck, statusRef, note, overridden, switchNote, configNote, fromConfig, verifyFirst, token, tokenError, checkDetail,
     preview, previewIsCurrent: preview && sameAccount(accountSwitch.previous, preview) === true,
     pageUrl, loginBusy, tokenBusy, writingToken, otherLogin, changeToken, check,
     cancelDraft, submitToken, removeToken, tokenId, agent, operator, operatorState, lastUser: latest.credential?.user,

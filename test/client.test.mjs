@@ -9396,7 +9396,7 @@ test('[settings-page] section navigation scrolls and announces attention markers
   const tree = h.render();
   const nav = h.f.find(tree, (node) => node.type === 'nav');
   const buttons = findAll(nav, (node) => node.type === 'button');
-  assert.equal(buttons.length, 5);
+  assert.equal(buttons.length, 6);
   assert.equal(buttons[0].props['aria-current'], 'true');
   assert.equal(h.f.find(buttons[1], (node) => node.props?.['data-tone'] === 'warning').props.title, 'CLI 需更新');
   assert.equal(h.f.find(buttons[4], (node) => node.props?.['data-tone'] === 'info').props.title, '有新版本');
@@ -9507,7 +9507,7 @@ test('[settings-page] manual scroll selects the visible section and reopening st
   assert.equal(current(), 'api');
   scroll.scrollTop = 800;
   scrollNode().props.onScroll({ currentTarget: scroll });
-  assert.equal(current(), 'updates');
+  assert.equal(current(), 'diagnostics');
 
   h.getPage().props.onBack();
   h.render();
@@ -9628,4 +9628,151 @@ test('[settings-page] aborts a release check when leaving settings and ignores i
     await checking;
   }
   assert.equal(panel.writes.length, 0);
+});
+
+async function diagnosticsFixture(t, { clipboard, configuredBase = 'https://play.bohrium.com', authStatus = 'authenticated',
+  releaseInfo, browserPlatform = 'Linux x86_64' } = {}) {
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard, platform: browserPlatform }));
+  const h = await settingsPageFixture(t, { configuredBase });
+  const component = () => h.f.find(h.render(), (node) => node.type?.name === 'DiagnosticsPanel');
+  const render = () => {
+    const node = component();
+    assert.ok(node, 'settings contains the diagnostics panel');
+    return h.f.render(node.type, { ...node.props, authStatus, releaseInfo });
+  };
+  const copy = () => buttonLabeled(h.f, render(), '复制诊断信息').props.onClick();
+  return { ...h, component, copy, panel: render, store: h.props.diagnostics };
+}
+
+test('[settings-diagnostics] copies runtime, installed version, source, channel, system and UTC time', async (t) => {
+  let copied;
+  const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } },
+    configuredBase: 'https://play.bohrium.com/api/', releaseInfo: { currentVersion: '0.6.0', installedVersion: '0.7.0-beta.1',
+      source: 'registry', channel: 'beta', restartRequired: true } });
+  await h.copy();
+  for (const label of ['界面语言：zh', '系统：Linux', 'DSH 版本：未提供，请手动补充', '插件运行版本：0.6.0',
+    '磁盘上已安装版本：0.7.0-beta.1', '是否待重启：是', '安装来源：npm', '更新渠道：Beta',
+    'API 地址：默认（play.bohrium.com）', '登录状态：已登录']) assert.ok(copied.split('\n').includes(label), label);
+  assert.match(copied, /^生成时间：\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\n/);
+});
+
+test('[settings-diagnostics] handles unavailable environment and release fields', async (t) => {
+  let copied;
+  const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } },
+    browserPlatform: 'corrupt platform field', configuredBase: '', authStatus: 'checking' });
+  await h.copy();
+  assert.match(copied, /系统：未提供\n.*\n插件运行版本：读取中\n磁盘上已安装版本：读取中/s);
+  assert.match(copied, /API 地址：未提供\n登录状态：检测中\n最近错误：无/);
+});
+
+test('[settings-diagnostics] masks arbitrary credentials, account details, endpoints and both path formats', async (t) => {
+  let copied;
+  const secrets = ['pg_saved_value', 'pg_pasted_value', '00000000-0000-4000-8000-000000000007',
+    'PLAYGROUND_SWITCH_00000001', '测试账号甲', 'other-user', 'private@example.test', '912031',
+    'https://private.example.test/api', '/home/name/private-run', 'C:\\Users\\Other\\Files',
+    '/private.txt', 'BareSecret42'];
+  const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } },
+    configuredBase: secrets[8], authStatus: 'invalid' });
+  h.store.recordDetail('submission', ['Upload failed', ...secrets.slice(0, 9),
+    secrets[9] + '/bundle.zip', secrets[10] + '\\bundle.zip', ...secrets.slice(11)].join(' '));
+  await h.copy();
+  assert.match(copied, /API 地址：自定义\n登录状态：凭据失效/);
+  assert.match(copied, /bundle\.zip/);
+  for (const secret of secrets) assert.ok(!copied.includes(secret), secret);
+});
+
+test('[settings-diagnostics] records the latest five errors in order after cleaning and bounding the text', async (t) => {
+  let copied;
+  const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
+  for (let i = 0; i < 6; i++) {
+    t.mock.method(Date.prototype, 'toISOString', () => `2026-11-29T00:00:0${i}.000Z`);
+    h.store.recordDetail('submission', 'upload failed /home/fixture/bundle.zip ghp_Fixture0Diagnostics0Token0000000000 ' + 'x'.repeat(500));
+  }
+  await h.copy();
+  const lines = copied.split('\n').filter((line) => line.startsWith('- '));
+  assert.equal(lines.length, 5);
+  assert.deepEqual(lines.map((line) => line.match(/T00:00:0(\d)\.000Z/)[1]), ['5', '4', '3', '2', '1']);
+  for (const line of lines) {
+    assert.match(line, /提交.*bundle\.zip/);
+    assert.doesNotMatch(line, /ghp_|\/home\/|xxxx/);
+    assert.ok(line.split(' · ').at(-1).length <= 200);
+  }
+});
+
+test('[settings-diagnostics] exposes an accessible final navigation item and focuses and scrolls to its section', async (t) => {
+  const h = await diagnosticsFixture(t);
+  const tree = h.render();
+  const nav = h.f.find(tree, (node) => node.type === 'nav');
+  const target = h.f.find(tree, (node) => node.props?.['data-section'] === 'diagnostics');
+  const button = findAll(nav, (node) => node.type === 'button').at(-1);
+  assert.equal(text(button).trim(), '诊断与反馈');
+  assert.equal(button.props['aria-controls'], target.props.id);
+  assert.equal(findAll(button, (node) => node.props?.role === 'img').length, 0);
+  assert.ok(h.f.find(target, (node) => node.type === 'h2' && node.props.id === target.props['aria-labelledby']));
+  const events = [];
+  target.props.ref({ focus: (options) => events.push(options), scrollIntoView: (options) => events.push(options) });
+  button.props.onClick();
+  assert.deepEqual(events, [{ preventScroll: true }, { block: 'start', behavior: 'instant' }]);
+});
+
+test('[settings-diagnostics] announces clipboard success and renders the same read-only text on failure', async (t) => {
+  let copied, fail;
+  const h = await diagnosticsFixture(t, { clipboard: { async writeText(value) {
+    copied = value;
+    if (fail) throw new Error('clipboard denied');
+  } } });
+  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status');
+  await h.copy();
+  assert.equal(text(status()), '已复制诊断信息');
+  fail = true;
+  await h.copy();
+  const manual = h.f.find(h.panel(), (node) => node.type === 'textarea');
+  assert.equal(manual.props.readOnly, true);
+  assert.equal(manual.props.value, copied);
+  assert.doesNotMatch(text(status()), /已复制诊断信息/);
+});
+
+test('[settings-diagnostics] ignores the previous copy and completion after unmount', async (t) => {
+  const first = deferred(), last = deferred();
+  const pending = [first.promise, Promise.resolve(), last.promise];
+  const h = await diagnosticsFixture(t, { clipboard: { writeText: () => pending.shift() } });
+  const previous = h.copy();
+  await h.copy();
+  first.reject(new Error('late'));
+  await previous;
+  assert.equal(text(h.f.find(h.panel(), (node) => node.props?.role === 'status')), '已复制诊断信息');
+  assert.equal(h.f.find(h.panel(), (node) => node.type === 'textarea'), undefined);
+
+  const latest = h.copy();
+  h.f.unmount(h.component().type);
+  h.f.stateWrites.length = 0;
+  last.resolve();
+  await latest;
+  assert.equal(h.f.stateWrites.length, 0);
+});
+
+test('[settings-diagnostics] records a visible version-check failure, once per response', async (t) => {
+  const panel = await releasePanel(t, (input) => releaseReply(input, input.check
+    ? { status: 'unavailable', error: 'timeout' } : {}));
+  await panel.check();
+  assert.match(text(panel.render()), /检查发布版本超时/);
+  panel.render();
+  const entries = panel.element.props.diagnostics.recent();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].source, 'releases');
+  assert.equal(entries[0].detail[1], 'Timed out');
+});
+
+test('[settings-diagnostics] records a visible failure from the task detail submission button', async (t) => {
+  const reply = 'Upload failed reading /home/fixture/bundle.zip';
+  const f = await submitFixture(t, { submission: async () => ({ ok: false, error: { message: reply } }) });
+  const workflow = f.workflow();
+  const diagnostics = f.page.props.diagnostics;
+  await f.btn(f.renderElement(workflow).props.controls, '提交').props.onClick();
+  const pane = f.renderElement(workflow);
+  assert.match(text(f.renderElement(pane)), /Upload failed reading/);
+  const entries = diagnostics.recent();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].source, 'submission');
+  assert.equal(entries[0].detail[1], 'Upload failed · bundle.zip');
 });

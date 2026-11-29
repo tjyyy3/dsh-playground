@@ -3,6 +3,7 @@ import * as React from 'react';
 import { openableWebUrl } from '../shared/display.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
+import { useDisplayedDiagnostic } from './diagnostics.js';
 import { isEligibleReleaseUpgrade, pinnedReleaseSpec } from './release-checks.js';
 
 function icon(path, size = 16) {
@@ -22,7 +23,7 @@ function ReleaseIndicator({ checks, active, open }) {
     title: msg(`查看版本 ${version}`, `View version ${version}`) }, icon('M12 20V4m0 0-6 6m6-6 6 6', 14), msg('有新版本', 'Update available')) : null;
 }
 
-function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable }) {
+function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
   const { enabled } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const heading = React.useRef(null);
   const [installState, setInstallState] = React.useState('');
@@ -120,6 +121,9 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable 
 
   const showTarget = status === 'ready' && comparison === 'upgrade' && target && release.compatible !== false
     && !info?.restartRequired && (!registrySource || registryReady);
+  const visibleFailure = status === 'unavailable' || (status === 'ready' && target && registrySource && !registryReady);
+  useDisplayedDiagnostic(diagnostics, 'releases', visibleFailure ? statusText : '', release);
+  React.useLayoutEffect(() => { onDiagnosticRelease?.({ info, status }); }, [info, status, onDiagnosticRelease]);
   const updateAvailable = status === 'ready' ? isEligibleReleaseUpgrade(release) : null;
   React.useLayoutEffect(() => { onAvailable?.(updateAvailable); }, [updateAvailable, onAvailable]);
 

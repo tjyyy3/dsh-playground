@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { languagePreference, msg, setLanguage } from '../shared/language.js';
 import { h } from '../shared/react.js';
+import { DiagnosticsPanel } from './diagnostics.js';
 import { settingsCss, releaseSettingsCss, sectionScrollMargin } from './styles.js';
 
 const cliGuide = 'https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli';
@@ -17,7 +18,8 @@ function LanguageSetting() {
           'aria-pressed': selected === value, onClick: () => setLanguage(value) }, label))));
 }
 
-export function SettingsPage({ active, brand, onBack, checks, cliUpdate, configuredBase, authStatus, releaseAvailable, releaseVisit, children }) {
+export function SettingsPage({ active, brand, onBack, checks, cliUpdate, configuredBase, authStatus, authReason, releaseAvailable, releaseVisit,
+  diagnostics, diagnosticRelease, children }) {
   const id = React.useId();
   const root = React.useRef(null);
   const back = React.useRef(null);
@@ -34,6 +36,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, configu
     api: msg('API 地址', 'API address'),
     prefs: msg('语言与提醒', 'Language and alerts'),
     updates: msg('版本与更新', 'Version and updates'),
+    diagnostics: msg('诊断与反馈', 'Diagnostics and feedback'),
   };
   const attention = {
     cli: cliWarning ? ['warning', msg('CLI 需更新', 'CLI update needed')] : null,
@@ -64,7 +67,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, configu
     if (navigationOffset.current === scrollTop) return;
     navigationOffset.current = null;
     if (scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 1) {
-      setSelected('updates');
+      setSelected('diagnostics');
       return;
     }
     const threshold = currentTarget.getBoundingClientRect().top + sectionScrollMargin + 1;
@@ -132,5 +135,8 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, configu
               h('input', { className: 'pg-input', type: 'url', value: configuredBase ?? '', readOnly: true,
                 placeholder: msg('地址暂不可用', 'Address unavailable') }))),
           section('prefs', h(LanguageSetting), notices),
-          section('updates', release)) : null))));
+          section('updates', release),
+          section('diagnostics', h(DiagnosticsPanel, { diagnostics, configuredBase,
+            authStatus: authStatus === 'unauthenticated' && ['rejected', 'forbidden'].includes(authReason) ? 'invalid' : authStatus,
+            releaseInfo: diagnosticRelease?.info, releaseStatus: diagnosticRelease?.status }))) : null))));
 }

@@ -1,0 +1,133 @@
+import * as React from 'react';
+import { cleanDetail } from '../../../lib/redaction.js';
+import { currentLanguage, msg } from '../shared/language.js';
+import { h } from '../shared/react.js';
+import { useRequestScope } from '../shared/request-scope.js';
+import { webRootOf } from '../shared/web-address.js';
+
+const sourceLabels = {
+  auth: ['登录检测', 'Sign-in check'],
+  releases: ['版本检查', 'Release check'],
+  submission: ['提交', 'Submission'],
+};
+const failureReasons = [
+  [/额度|rate limit/i, '请求额度已用完', 'Rate limit reached'],
+  [/超时|timed?\s*out|timeout/i, '操作超时', 'Timed out'],
+  [/无法连接|网络|network|connection|transport/i, '连接失败', 'Connection failed'],
+  [/令牌无效|凭据失效|凭据被拒绝|invalid credential|token (?:is )?(?:invalid|rejected)/i, '凭据被拒绝', 'Credentials rejected'],
+  [/权限|permission|forbidden/i, '权限不足', 'Permission denied'],
+  [/上传|upload/i, '上传失败', 'Upload failed'],
+];
+const conventionalFiles = ['bundle.zip', 'arm_manifest.json'];
+
+export function createDiagnostics() {
+  const errors = [];
+  return {
+    recordDetail(source, displayedText) {
+      if (!Object.hasOwn(sourceLabels, source)) return;
+      const cleaned = cleanDetail(displayedText);
+      if (!cleaned) return;
+      // Free-form replies can contain unlabelled names, short secrets or URLs. Retain only fixed
+      // diagnostic wording and conventional artifact names, even after the general-purpose scrub.
+      const [, zh, en] = failureReasons.find(([pattern]) => pattern.test(cleaned)) ?? [null, '操作失败', 'Operation failed'];
+      const files = (cleaned.match(/(?<![\w./\\-])[\w.-]+\.(?:zip|json)(?![\w./\\-])/g) ?? [])
+        .filter((name) => conventionalFiles.includes(name));
+      const detail = (label) => Array.from([label, ...new Set(files)].join(' · ')).slice(0, 200).join('');
+      errors.unshift({ time: new Date().toISOString(), source, detail: [detail(zh), detail(en)] });
+      if (errors.length > 5) errors.pop();
+    },
+    recent() { return errors.slice(); },
+  };
+}
+
+export function useDisplayedDiagnostic(diagnostics, source, description, event) {
+  const seen = React.useMemo(() => new WeakSet(), [diagnostics]);
+  React.useLayoutEffect(() => {
+    if (!description || !diagnostics || seen.has(event)) return;
+    seen.add(event);
+    diagnostics.recordDetail(source, description);
+  }, [diagnostics, source, description, event, seen]);
+}
+
+function browserSystem(browser) {
+  const reported = browser?.userAgentData?.platform || browser?.platform;
+  if (typeof reported !== 'string') return;
+  // Platform strings can be overridden by the browser. Emit only recognized OS families.
+  if (/^android(?:$|\b)/i.test(reported)) return 'Android';
+  if (/^(?:iOS|iPhone|iPad|iPod)(?:$|\b)/i.test(reported)) return 'iOS';
+  if (/^(?:macOS|macintel|macppc|mac)(?:$|\b)/i.test(reported)) return 'macOS';
+  if (/^(?:windows|win32|win64)(?:$|\b)/i.test(reported)) return 'Windows';
+  if (/^(?:chrome os|cros)(?:$|\b)/i.test(reported)) return 'ChromeOS';
+  if (/^linux(?:$|\b)/i.test(reported)) return 'Linux';
+  if (/^freebsd(?:$|\b)/i.test(reported)) return 'FreeBSD';
+}
+
+const publicVersion = (value) => typeof value === 'string'
+  && /^(?:\d{1,9}\.){2}\d{1,9}(?:-(?:alpha|beta|rc|dev|preview)(?:\.\d{1,9})*)?$/.test(value) ? value.trim() : undefined;
+const valueFor = (labels, key) => Object.hasOwn(labels, key) ? labels[key] : undefined;
+
+function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, authStatus, browser }) {
+  const missing = msg('未提供', 'Not provided');
+  const releaseMissing = !releaseInfo && (!releaseStatus || releaseStatus === 'loading' || releaseStatus === 'checking')
+    ? msg('读取中', 'Loading') : missing;
+  const installSources = {
+    registry: 'npm', git_pinned: msg('Git（固定提交）', 'Git (pinned commit)'),
+    git_unpinned: msg('Git（未固定提交）', 'Git (unpinned)'),
+    file: msg('本地文件或安装包', 'Local file or archive'), link: msg('本地链接', 'Local link'),
+  };
+  const authLabels = {
+    authenticated: msg('已登录', 'Signed in'), unauthenticated: msg('未登录', 'Signed out'),
+    invalid: msg('凭据失效', 'Credentials invalid'), checking: msg('检测中', 'Checking'),
+    unavailable: msg('检测失败', 'Check failed'),
+  };
+  const recent = diagnostics?.recent() ?? [];
+  return [
+    [msg('生成时间', 'Generated at'), new Date().toISOString()],
+    [msg('界面语言', 'Interface language'), currentLanguage()],
+    [msg('系统', 'System'), browserSystem(browser) ?? missing],
+    [msg('DSH 版本', 'DSH version'), msg('未提供，请手动补充', 'Not provided. Please add it manually.')],
+    [msg('插件运行版本', 'Running plugin version'), publicVersion(releaseInfo?.currentVersion) ?? releaseMissing],
+    [msg('磁盘上已安装版本', 'Installed plugin version'), publicVersion(releaseInfo?.installedVersion) ?? releaseMissing],
+    [msg('是否待重启', 'Restart required'), typeof releaseInfo?.restartRequired === 'boolean'
+      ? (releaseInfo.restartRequired ? msg('是', 'Yes') : msg('否', 'No')) : releaseMissing],
+    [msg('安装来源', 'Install source'), valueFor(installSources, releaseInfo?.source) ?? releaseMissing],
+    [msg('更新渠道', 'Update channel'), valueFor({ stable: msg('正式版', 'Stable'), beta: 'Beta' }, releaseInfo?.channel) ?? releaseMissing],
+    [msg('API 地址', 'API address'), !configuredBase ? missing : webRootOf(configuredBase) === 'https://play.bohrium.com'
+      ? msg('默认（play.bohrium.com）', 'Default (play.bohrium.com)') : msg('自定义', 'Custom')],
+    [msg('登录状态', 'Sign-in status'), valueFor(authLabels, authStatus) ?? missing],
+    [msg('最近错误', 'Recent errors'), recent.length ? '' : msg('无', 'None')],
+  ].map(([label, value]) => label + msg('：', ': ') + value).concat(
+    recent.map(({ time, source, detail }) => `- ${time} · ${msg(...sourceLabels[source])} · ${msg(...detail)}`),
+  ).join('\n');
+}
+
+export function DiagnosticsPanel(props) {
+  const scope = useRequestScope([]);
+  const [copyResult, setCopyResult] = React.useState(null);
+  const copy = async () => {
+    const request = scope.begin('copy');
+    if (!request) return;
+    const browser = globalThis.navigator;
+    const value = summary({ ...props, browser });
+    setCopyResult(null);
+    try {
+      await browser.clipboard.writeText(value);
+      if (request.isCurrent()) setCopyResult({ copied: true });
+    } catch {
+      if (request.isCurrent()) setCopyResult({ value });
+    } finally {
+      request.finish();
+    }
+  };
+  const label = msg('诊断信息', 'Diagnostics');
+  return h(React.Fragment, null,
+    h('div', { className: 'pg-settings-diagnostics' },
+      h('p', null, msg('复制一份不含令牌的环境摘要（系统、DSH 与插件版本、安装来源、最近错误），附在 GitHub Issue 或试用群反馈里。',
+        'Copy a token-free environment summary (system, DSH and plugin versions, install source, and recent errors) for a GitHub issue or feedback in the trial group.')),
+      h('button', { type: 'button', className: 'pg-button', onClick: copy }, msg('复制诊断信息', 'Copy diagnostics'))),
+    copyResult?.copied ? h('p', { className: 'pg-note', role: 'status' }, msg('已复制诊断信息', 'Diagnostics copied')) : null,
+    copyResult?.value ? h('label', { className: 'pg-settings-field' },
+      msg('无法访问剪贴板。请选中文本手动复制。', 'Clipboard access failed. Select and copy the text manually.'),
+      h('textarea', { className: 'pg-input pg-settings-diagnostics-text', rows: 8, 'aria-label': label,
+        value: copyResult.value, readOnly: true })) : null);
+}

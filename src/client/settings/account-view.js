@@ -97,15 +97,18 @@ function tokenForm({ verifyFirst, preview, previewIsCurrent, token, tokenError, 
   tokenError ? h('p', { className: 'pg-error', role: 'alert' }, tokenError) : null);
 }
 
-export function renderSettingsAuth(props) {
-  const { loading, current, user, refusedText, failedCheck, note, overridden, switchNote, fromConfig,
-    configNote, tokenError, otherLogin, lastUser, agent, operator, operatorState } = props;
-  const detail = refusedText || (failedCheck
+export function accountCheckDetail({ refusedText, failedCheck, current }) {
+  return refusedText || (failedCheck
     ? msg('暂时无法确认登录状态。请检查连接后点击“重新检测”。', 'Could not verify sign-in. Check the connection and select Check again.')
     : current.error);
+}
+
+export function renderSettingsAuth(props) {
+  const { loading, current, user, checkDetail, note, overridden, switchNote, fromConfig,
+    configNote, tokenError, otherLogin, lastUser, agent, operator, operatorState } = props;
   return h('section', { className: 'pg-settings-auth', 'aria-label': msg('Playground 登录状态', 'Playground sign-in status') },
     accountCard(props),
-    detail ? h('p', { className: 'pg-error', role: 'alert' }, detail) : null,
+    checkDetail ? h('p', { className: 'pg-error', role: 'alert' }, checkDetail) : null,
     lastUser && !current.authenticated && !loading ? h('p', { className: 'pg-note' },
       msg(`上次核实的账号为 ${lastUser.name || lastUser.email || lastUser.id}。`, `Last verified account: ${lastUser.name || lastUser.email || lastUser.id}.`)) : null,
     overridden || switchNote ? h('p', { className: 'pg-note', role: 'status' }, overridden || switchNote) : null,

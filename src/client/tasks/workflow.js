@@ -1,6 +1,7 @@
 import { msg } from '../shared/language.js';
 import * as React from 'react';
 import { h } from '../shared/react.js';
+import { useDisplayedDiagnostic } from '../settings/diagnostics.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { receiptProgress, submissionCountsLine, withLatestAttempt } from './attempts.js';
 import { css } from '../shared/styles.js';
@@ -133,7 +134,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     error ? h('p', { className: 'pg-error', role: 'alert' }, error) : null);
 }
 
-function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission, materials, t, inline, renderInline, account, authorizationScope, activeView = true }) {
+function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission, materials, t, inline, renderInline, account, authorizationScope, activeView = true, diagnostics, suppressError }) {
   const task = state?.task;
   const receipt = state?.receipt;
   const progress = receiptProgress(receipt, t, { running });
@@ -145,7 +146,8 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
   const files = draft.identity === identity && draft.revision === materialFields ? draft.files : state?.materials || {};
   const [local, setLocal] = React.useState({});
   const current = local.operation === operation ? local : {};
-  const { busy, error } = current;
+  const { busy, error, submissionFailure } = current;
+  useDisplayedDiagnostic(diagnostics, 'submission', activeView && !suppressError && submissionFailure ? error : '', current);
   const request = current.request ?? state?.submission;
   const accessRequest = current.accessRequest ?? state?.materialAccess;
   const [accessVisibility, setAccessVisibility] = React.useState({});
@@ -164,26 +166,28 @@ function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission
   };
   const update = (fields) => setLocal((previous) => ({ ...(previous.operation === operation ? previous : {}), operation, ...fields }));
   const execute = async (input, isCurrent) => {
+    const submits = ['request', 'confirm_quota'].includes(input.action);
     try {
-      const result = ['request', 'confirm_quota', 'cancel'].includes(input.action)
+      const result = submits || input.action === 'cancel'
         ? await submission({ ...input, sessionId }) : await run(sessionId, input);
       if (!isCurrent()) return;
       update({
         busy: false,
+        submissionFailure: result.ok === false && submits,
         error: result.ok === false ? result.error?.message || result.note || msg('操作未完成', 'Operation did not finish') : '',
         ...(result.submission ? { request: result.submission } : {}),
         ...(result.workflow?.kind === 'material-access' ? { accessRequest: result.workflow.request } : {}),
       });
       if (result.workflow?.kind === 'material-access') setAccessVisibility({ operation, visible: true });
     } catch (failure) {
-      if (isCurrent()) update({ busy: false, error: failure.message });
+      if (isCurrent()) update({ busy: false, error: failure.message, submissionFailure: submits });
     }
   };
   const act = async (input) => {
     if (!activeView || !allowed || (running && input.action !== 'cancel') || !controlsScope.isCurrent() || operation.pending('action')) return;
     const action = operation.begin('action');
     if (!action) return;
-    update({ busy: true, error: '' });
+    update({ busy: true, error: '', submissionFailure: false });
     try { await execute(input, action.isCurrent); }
     finally { action.finish(); }
   };
