@@ -3571,7 +3571,19 @@ function saveState(memory, state) {
 }
 __name(saveState, "saveState");
 function useNoticeEnabled(memory) {
-  return React10.useSyncExternalStore(memory.state.subscribe, () => readState(memory).enabled);
+  const subscribe2 = React10.useMemo(() => (listener) => {
+    const page = window;
+    const unsubscribe = memory.state.subscribe(listener);
+    const onStorage = /* @__PURE__ */ __name(({ key: key2 }) => {
+      if (key2 === storageKey2 || key2 === legacyStorageKey || key2 === null) listener();
+    }, "onStorage");
+    page.addEventListener("storage", onStorage);
+    return () => {
+      page.removeEventListener("storage", onStorage);
+      unsubscribe();
+    };
+  }, [memory]);
+  return React10.useSyncExternalStore(subscribe2, () => readState(memory).enabled);
 }
 __name(useNoticeEnabled, "useNoticeEnabled");
 function CompetitionNoticeSetting({ memory, enabled }) {

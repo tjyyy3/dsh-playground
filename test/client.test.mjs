@@ -28,7 +28,7 @@ function findAll(node, predicate, found = []) {
   return found;
 }
 
-async function clientFixture(t, services = {}, browser = {}) {
+async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
   let plugin;
   const states = new Map();
   const effects = [];
@@ -56,7 +56,18 @@ async function clientFixture(t, services = {}, browser = {}) {
         values[index] = { deps, cleanup: effect() };
       });
     },
-    useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+    useSyncExternalStore: (subscribe, getSnapshot) => {
+      if (onStoreChange) React.useLayoutEffect(() => {
+        let observed = getSnapshot();
+        return subscribe(() => {
+          const current = getSnapshot();
+          if (Object.is(observed, current)) return;
+          observed = current;
+          onStoreChange();
+        });
+      }, [subscribe]);
+      return getSnapshot();
+    },
     createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
     useState: (initial) => {
       const values = hooks;
@@ -137,7 +148,7 @@ async function clientFixture(t, services = {}, browser = {}) {
   return { plugin, registrations, find, render, unmount, effects, workbench, mount, stateWrites };
 }
 
-async function workbenchNoticeFixture(t, query, { view, workspaces = [] } = {}) {
+async function workbenchNoticeFixture(t, query, { view, workspaces = [], browser, onStoreChange } = {}) {
   let activePanelId = null;
   const f = await clientFixture(t, {
     layout: {
@@ -147,7 +158,8 @@ async function workbenchNoticeFixture(t, query, { view, workspaces = [] } = {}) 
     uiWorkspace: { openSession: async () => {} },
     connection: { rpc: { call: async (_route, _method, { args: { input } }, signal) =>
       ({ ok: true, value: await query(input, signal) }) } },
-  });
+  }, browser, onStoreChange);
+  const browserWindow = globalThis.window;
   const main = f.registrations.get('main');
   const actions = main.definition.inject();
   const props = { ...actions, usePanelInfo: (select) => select(actions.hooks.panelInfo.getSnapshot()),
@@ -156,7 +168,10 @@ async function workbenchNoticeFixture(t, query, { view, workspaces = [] } = {}) 
     useWorkspaces: (select) => select({ items: workspaces, phase: 'ready' }),
     renderSlot: () => null, inspectController: async () => ({ kind: 'absent' }) };
   if (view) actions.controllerSelection.view = view;
-  const tree = () => f.render(main.Component, props);
+  const tree = () => {
+    globalThis.window = browserWindow;
+    return f.render(main.Component, props);
+  };
   const children = new Map();
   const unmount = (name) => {
     const child = children.get(name);
@@ -311,6 +326,46 @@ test('turning off a workbench alert updates the already-open settings switch', a
   (await toggle()).props.onChange({ target: { checked: true } });
   assert.equal((await toggle()).props.checked, true);
   assert.equal(await h.modal(), null);
+});
+
+test('turning alerts off in another tab closes an ongoing notice in a workbench without a workspace', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-30T12:00:00+08:00'));
+  const stored = new Map();
+  const viewingTab = new EventTarget();
+  const localStorage = {
+    getItem: (key) => stored.get(key) ?? null,
+    setItem: (key, value) => stored.set(key, value),
+  };
+  let updatedTree;
+  const view = await workbenchNoticeFixture(t, () => workbenchNoticeSnapshot('本周比赛'), {
+    browser: {
+      localStorage,
+      addEventListener: viewingTab.addEventListener.bind(viewingTab),
+      removeEventListener: viewingTab.removeEventListener.bind(viewingTab),
+    },
+    onStoreChange: () => { updatedTree = view.tree(); },
+  });
+  view.enter();
+  assert.match(text(await view.modal()), /本周比赛/);
+  assert.equal(view.actions.controllerSelection.workspaceId, '');
+
+  const setting = await workbenchNoticeFixture(t, () => workbenchNoticeSnapshot('本周比赛'), {
+    view: 'settings',
+    browser: { localStorage: {
+      ...localStorage,
+      setItem(key, value) {
+        localStorage.setItem(key, value);
+        viewingTab.dispatchEvent(Object.assign(new Event('storage'), { key }));
+      },
+    } },
+  });
+  setting.enter();
+  const toggle = setting.f.find(await setting.settings(), (node) => node.props?.role === 'switch');
+  assert.equal(toggle.props.checked, true);
+  toggle.props.onChange({ target: { checked: false } });
+  assert.ok(updatedTree, 'the remote preference change schedules a workbench update');
+  assert.equal(view.f.find(updatedTree, (node) => node.type?.name === 'CompetitionNotices'), undefined);
+  assert.equal(await view.modal(), null);
 });
 
 test('leaving cancels a pending notice read and a controller deep link keeps its destination on entry', async (t) => {
