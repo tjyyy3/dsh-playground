@@ -85,6 +85,9 @@ const plugin = {
     const actions = {
       controllerSelection,
       diagnostics: createDiagnostics(),
+      authoringMemory: { workspaceId: '', workspaces: new Map() },
+      pickAuthorDirectory: () => ctx.uiWorkspace.pickDirectory(),
+      authoring: (input, signal) => requestHost('authoring', input, signal),
       noticeMemory: {},
       clearControllerTarget: (target) => { if (controllerTarget.getSnapshot() === target) controllerTarget.set(null); },
       requestTask: (request) => taskRequest.set(request),
@@ -119,6 +122,7 @@ const plugin = {
       refreshProjections: (sessionId) => ctx.sessions.refreshProjections(sessionId),
       materialChanges, submissionChanges,
       query, releaseChecks,
+      setControllerCodexAccess: (enabled, signal) => requestHost('setControllerCodexAccess', { enabled }, signal),
       installRelease: version => requestHost('installRelease', { version }),
       materials: (input) => requestHost('materials', input),
       submission: (input) => requestHost('submission', input),

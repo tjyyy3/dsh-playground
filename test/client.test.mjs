@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -64,7 +64,7 @@ async function clientFixture(t, services = {}, browser = {}) {
       if (!(index in values)) values[index] = typeof initial === 'function' ? initial() : initial;
       return [values[index], (value) => { stateWrites.push(index); values[index] = typeof value === 'function' ? value(values[index]) : value; }];
     },
-    // Effects are collected, not run; a test runs them to simulate mounting.
+    // Passive effects are collected for tests to run when simulating mounting.
     useEffect: (effect, deps) => { effects.push(Object.assign(() => effect(), { deps })); }, Fragment: Symbol('fragment'),
   };
   t.after(() => { delete globalThis.window; });
@@ -181,7 +181,7 @@ test('upgrading enabled competition alerts retains history, batches new entries 
   assert.equal(await enter(), null);
 });
 
-test('English first-use alerts focus the heading, snooze until Beijing midnight and acknowledge only the displayed batch', async (t) => {
+test('English first-use alerts require an explicit choice and snooze until Beijing midnight', async (t) => {
   let now = Date.parse('2026-11-25T19:00:00+08:00');
   t.mock.method(Date, 'now', () => now);
   const values = new Map([['dsh-playground.ui-language', 'en']]);
@@ -196,7 +196,8 @@ test('English first-use alerts focus the heading, snooze until Beijing midnight 
   const props = { ...main.definition.inject(), controllerSelection: { view: 'controller' }, useControllerTarget: (select) => select(null),
     useSessions: (select) => select({ ids: [], byId: {} }), useWorkspaces: (select) => select({ items: [] }),
     renderSlot: () => null, query: async () => { reads++; return { ok: true, scope: 'site', sources: ['seasons'], items }; } };
-  const enter = () => f.mount(f.find(f.render(main.Component, props), (node) => node.type?.name === 'CompetitionNotices'));
+  const notice = () => f.find(f.render(main.Component, props), (node) => node.type?.name === 'CompetitionNotices');
+  const enter = () => f.mount(notice());
   const titles = (tree) => findAll(tree, (node) => node.type === 'h3').map(text);
   const first = await enter();
   assert.equal(first.props.title, 'Ongoing competitions');
@@ -217,7 +218,14 @@ test('English first-use alerts focus the heading, snooze until Beijing midnight 
   const tomorrow = await enter();
   assert.equal(tomorrow.props.title, 'Competition reminders');
   assert.deepEqual(titles(tomorrow), ['Navigator']);
+  const pendingReminder = values.get('dsh-playground.competition-notices.v2');
   tomorrow.props.onClose();
+  const { type, props: noticeProps } = notice();
+  const stillOpen = f.render(type, noticeProps);
+  assert.deepEqual(titles(stillOpen), ['Navigator']);
+  assert.equal(values.get('dsh-playground.competition-notices.v2'), pendingReminder);
+  const close = f.find(stillOpen, (node) => node.props?.['aria-label'] === 'Close competition alerts dialog');
+  close.props.onClick();
   assert.equal(await enter(), null);
   items.push(row('Another round', '2026-11-28T20:00:00+08:00'));
   const last = await enter();
@@ -5108,7 +5116,7 @@ test('#25: an ordinary conversation bound with playground_bind_task appears in t
 });
 
 // #12: the API token login. `auth` is what the Host's auth query answers; every RPC and credential call is recorded.
-async function tokenPanel(t, auth, { credentials, call, language, settings } = {}) {
+async function tokenPanel(t, auth, { credentials, call, language, settings, codexAccess } = {}) {
   const calls = [];
   const opened = [];
   let value = auth;
@@ -5123,6 +5131,7 @@ async function tokenPanel(t, auth, { credentials, call, language, settings } = {
     connection: { rpc: { call: async (...args) => {
       calls.push(['rpc', ...args.slice(0, 3)]);
       if (call) return call(...args);
+      if (args[2].args.input.action === 'controller_codex_access') return { ok: true, value: codexAccess };
       if (args[1] === 'playgroundQueries/startAccountSwitch') {
         const id = crypto.randomUUID();
         return { ok: true, value: { ok: true, id, proof: crypto.randomUUID(), credential: 'PLAYGROUND_SWITCH_' + '1'.repeat(8) + '_' + id.replaceAll('-', '').toUpperCase() } };
@@ -5132,7 +5141,8 @@ async function tokenPanel(t, auth, { credentials, call, language, settings } = {
   }, { localStorage: { getItem: (key) => key === 'dsh-playground.ui-language' ? language ?? null : null } });
   globalThis.window.open = (...args) => { opened.push(args); };
   const authElement = f.workbench(undefined).auth;
-  const element = { ...authElement, props: { ...authElement.props, settings } };
+  const { setControllerCodexAccess } = f.registrations.get('main').definition.inject();
+  const element = { ...authElement, props: { ...authElement.props, settings, setControllerCodexAccess } };
   const view = { calls, opened, f, element, setAuth: (next) => { value = next; },
     tree: await f.mount(element),
     rerender: () => { view.tree = f.render(element.type, element.props); return view.tree; },
@@ -7526,7 +7536,10 @@ test('the login indicator retains the account mark until a delayed recheck finis
   const props = { controllerSelection: {}, useControllerTarget: (select) => select(null),
     useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
     useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null,
-    query: async () => checks++ ? next.promise : { authenticated: true, user: { name: 'Initial Account' } },
+    query: async ({ action }) => {
+      if (action === 'controller_codex_access') return { enabled: false, editable: false, reason: 'editor_unavailable' };
+      return checks++ ? next.promise : { authenticated: true, user: { name: 'Initial Account' } };
+    },
   };
   const tree = () => f.render(Main, props);
   const mark = () => f.find(tree(), (node) => node.props?.className === 'pg-controller-account-mark');
@@ -7577,14 +7590,14 @@ test('the toolbar language menu follows DSH, remembers overrides, and closes aft
   assert.equal(text(first.tabs()[2]), '赛题');
   first.option(2).props.onClick();
   assert.equal(first.trigger().props['aria-expanded'], false);
-  assert.deepEqual(first.tabs().map(text), ['Home', 'Controller', 'Challenges', 'Submissions']);
+  assert.deepEqual(first.tabs().map(text), ['Home', 'Controller', 'Challenges', 'Submissions', 'Author']);
   assert.equal(first.tabs()[2].props['aria-selected'], true);
   const reopened = await panel();
   assert.equal(reopened.option(2).props['aria-checked'], true);
   assert.match(text(reopened.option(0)), /中文/);
   assert.equal(text(reopened.tabs()[2]), 'Challenges');
   reopened.option(0).props.onClick();
-  assert.deepEqual(reopened.tabs().map(text), ['首页', '主控', '赛题', '提交']);
+  assert.deepEqual(reopened.tabs().map(text), ['首页', '主控', '赛题', '提交', '出题']);
   changeHost('en-US');
   assert.equal(text(reopened.tabs()[2]), 'Challenges');
   assert.equal((await panel()).option(0).props['aria-checked'], true);
@@ -8153,8 +8166,8 @@ test('Instrument navigation exposes only the implemented primary tabs', async (t
     useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null,
   });
   const nav = find(tree, (node) => node.props?.role === 'tablist');
-  assert.deepEqual(findAll(nav, (node) => node.props?.role === 'tab').map(text), ['首页', '主控', '赛题', '提交']);
-  assert.doesNotMatch(text(nav), /出题|赛事/);
+  assert.deepEqual(findAll(nav, (node) => node.props?.role === 'tab').map(text), ['首页', '主控', '赛题', '提交', '出题']);
+  assert.doesNotMatch(text(nav), /赛事/);
 });
 
 test('controller groups use platform and challenge ids while retaining every child and result', async (t) => {
@@ -8624,6 +8637,17 @@ const homeReply = {
   feed: [{ text: '<strong>样例研究员</strong> 提交了比较虚构地图', time: '2035-01-03T12:00:00Z' }],
 };
 
+const homeSections = ['facets', 'participation', 'discussions', 'competitions', 'challenges', 'feed'];
+
+function homeSectionReply(reply, { action, section }) {
+  if (reply instanceof Error) throw reply;
+  if (action === 'home_cache') return { ok: true, sections: {} };
+  const { challenges, attempts, disciplines, discussions, knights } = reply.stats ?? {};
+  const values = { facets: { challenges, attempts, disciplines }, participation: knights, discussions,
+    competitions: reply.competitions ?? [], challenges: reply.challenges ?? [], feed: reply.feed ?? [] };
+  return { ok: true, value: values[section], updatedAt: Date.now() };
+}
+
 async function homeFixture(t, reply = homeReply, extra = {}) {
   const f = await clientFixture(t);
   const { Component, definition } = f.registrations.get('main');
@@ -8631,7 +8655,7 @@ async function homeFixture(t, reply = homeReply, extra = {}) {
   const props = { ...definition.inject(), useControllerTarget: (select) => select(null),
     useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
     useSessions: (select) => select({ ids: [], byId: {} }),
-    query: async () => { if (reply instanceof Error) throw reply; return reply; },
+    query: async (input) => homeSectionReply(reply, input),
     renderSlot: (name, input) => { calls.push([name, input]); return null; }, ...extra };
   const render = () => f.render(Component, props);
   const home = () => f.find(render(), (node) => node.type?.name === 'HomePanel');
@@ -8664,7 +8688,7 @@ async function readHomeAndCatalogProgress(t, { participation = false } = {}) {
     useWorkspaces: (select) => select({ phase: 'ready', items: [], archivedSessionIds: ['archived'] }),
     query: async (input) => {
       queries.push(input);
-      if (input.action === 'home') return homeReply;
+      if (input.action === 'home_cache' || input.action === 'home_section') return homeSectionReply(homeReply, input);
       if (input.action === 'catalog') return { ok: true, webBase, challenges: { items: [challenge] } };
       if (input.action === 'challenge') return { ...challengeDetail(), id: challenge.id };
       if (input.action === 'my_attempts') return { ok: true, items: [{ id: 101, challengeId: challenge.id, authorId: account }] };
@@ -8749,18 +8773,20 @@ test('[home] keeps entry points and all five readiness steps available when all 
   const page = await homeFixture(t, Error('offline'));
   const tree = await page.mount();
   assert.match(text(tree), /浏览赛题.*创建主控.*我的工作.*准备就绪检查/);
-  assert.doesNotMatch(text(tree), /开放挑战|进行中的比赛|最新挑战|实时动态/);
+  assert.match(text(tree), /进行中的比赛.*读取失败.*最新挑战.*读取失败.*实时动态.*读取失败/);
+  assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '重试').length, 6);
   const readiness = page.f.find(tree, (node) => node.props?.className === 'pg-home-readiness');
   assert.equal(findAll(readiness, (node) => node.type === 'li').length, 5);
   buttonLabeled(page.f, tree, '创建主控').props.onClick();
   assert.ok(page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '主控').props['aria-selected']);
 });
 
-test('[home] hides incomplete or zero-valued public statistics and suppresses zero attempt counts', async (t) => {
+test('[home] shows a zero statistic alongside available counts and suppresses zero attempt counts', async (t) => {
   const page = await homeFixture(t, { ok: true, stats: { ...homeReply.stats, discussions: 0 },
     challenges: [{ id: 'fresh', titleZh: '虚构新题', attempts: 0 }] });
   const tree = await page.mount();
-  assert.doesNotMatch(text(tree), /开放挑战|累计尝试|进行中的比赛|实时动态|0 次/);
+  assert.match(text(tree), /开放挑战 41.*累计尝试 321.*讨论 0/);
+  assert.doesNotMatch(text(tree), /进行中的比赛|实时动态|0 次/);
   assert.match(text(tree), /最新挑战.*虚构新题/);
 });
 
@@ -8783,6 +8809,138 @@ test('[home] opens the challenge catalog with the chosen competition and period'
   assert.equal(reads[0].period, '2');
 });
 
+test('[review-145] Home refresh displays the newly published period, keeps it on failure, and opens its catalog', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.parse('2035-01-03T12:00:00Z') });
+  let published = '1';
+  let scheduleUnavailable = false;
+  let hubStatus = 'active';
+  const labels = { 1: '第一期', 2: '第二期' };
+  const client = createPlaygroundClient({ baseUrl: 'https://example.test/api', fetchImpl: async (url) => {
+    if (url.pathname === '/api/contests') {
+      return Response.json([{ slug: 'llm-deploy', hasPage: true, visibility: 'public', status: hubStatus }]);
+    }
+    if (url.pathname === '/api/hackathon/seasons') return Response.json([]);
+    if (url.pathname === '/contests') {
+      if (scheduleUnavailable) return new Response('', { status: 503 });
+      return new Response('<script type="module" src="/period-' + published + '.js"></script>');
+    }
+    if (url.pathname === '/period-' + published + '.js') {
+      return new Response('const schedule = Object.freeze([' + JSON.stringify({
+        slug: published, labelZh: labels[published], startAt: '2035-01-01T00:00:00Z',
+        endAt: '2035-01-08T00:00:00Z', layout: 'challenges', slots: [{ challengeId: 'fixture-' + published }],
+      }) + '].map(period => Object.freeze({ ...period, ' +
+        'challengeIds: Object.freeze(period.slots.map(slot => slot.challengeId).filter(Boolean)) })));');
+    }
+    assert.fail('unexpected request: ' + url.pathname);
+  } });
+  let service;
+  registerWorkbenchQueries({ provide: (_, value) => { service = value; }, typert: { register() {} } },
+    {}, undefined, undefined, undefined, client);
+
+  let scheduleRead;
+  const page = await homeFixture(t, undefined, { query(input, signal) {
+    if (input.action === 'home_cache') return service.query(input, signal);
+    if (input.section === 'competitions') return scheduleRead = service.query(input, signal);
+    return homeSectionReply(homeReply, input);
+  } });
+  const home = page.home();
+  const renderHome = () => page.f.render(home.type, home.props);
+  const periodHeading = (tree) => text(page.f.find(tree, (node) => node.type === 'h3' && /第[一二]期/.test(text(node))));
+  await page.mount();
+  await scheduleRead;
+  await settle();
+  assert.match(periodHeading(renderHome()), /第一期/);
+
+  published = '2';
+  t.mock.timers.tick(300000);
+  const { value: competitionTable } = await scheduleRead;
+  await settle();
+  assert.match(periodHeading(renderHome()), /第二期/);
+
+  scheduleUnavailable = true;
+  t.mock.timers.tick(300000);
+  await scheduleRead;
+  await settle();
+  const afterFailure = renderHome();
+  assert.match(periodHeading(afterFailure), /第二期/);
+  assert.match(text(afterFailure), /有赛程未更新/);
+  assert.match(text(afterFailure), /模型部署赛/);
+
+  hubStatus = 'ended';
+  const otherView = await service.query({ action: 'home_section', section: 'competitions' });
+  assert.deepEqual(otherView.value.map(({ id }) => id), ['bohr-product']);
+  t.mock.timers.tick(300000);
+  await scheduleRead;
+  await settle();
+  const reconciled = renderHome();
+  assert.doesNotMatch(text(reconciled), /模型部署赛/);
+  assert.match(text(reconciled), /读取失败.*重试/);
+  assert.equal(page.f.find(reconciled, (node) => node.type === 'time')?.props.dateTime,
+    new Date(otherView.updatedAt).toISOString());
+  buttonLabeled(page.f, reconciled, '看赛题').props.onClick();
+  page.render();
+  const catalogProps = page.calls.findLast(([, input]) => input.section === 'catalog')[1];
+  const library = page.f.registrations.get('playground.library');
+  const libraryTree = page.f.render(library.Component, { ...page.props, ...catalogProps });
+  const panel = page.f.find(libraryTree, (node) => node.type?.name === 'CatalogPanel');
+  const reads = [];
+  await page.f.mount({ ...panel, props: { ...panel.props, query: async (input) => {
+    reads.push(input);
+    return { ok: true, competitionTable, challenges: { items: [] } };
+  } } });
+  assert.equal(reads[0].competition, 'bohr-product');
+  assert.equal(reads[0].period, '2');
+});
+
+test('[review-145c] marks only the stale Home card and retries the competitions section', async (t) => {
+  const stale = { id: 'scientific-facilities', nameZh: '赛程暂缓的比赛', status: 'live', periodsStale: true,
+    periods: [{ slug: '1', labelZh: '第一期', status: 'live' }], defaultPeriod: '1' };
+  const fresh = { id: 'bohr-product', nameZh: '赛程已更新的比赛', status: 'live',
+    periods: [{ slug: '2', labelZh: '第二期', status: 'live' }], defaultPeriod: '2' };
+  const calls = [];
+  let competitions = [stale, fresh];
+  const page = await homeFixture(t, undefined, { query: async (input) => {
+    calls.push(input.section ?? input.action);
+    return homeSectionReply({ ...homeReply, competitions }, input);
+  } });
+  const tree = await page.mount();
+  const cards = findAll(tree, (node) => node.props?.className === 'pg-home-contest');
+  assert.equal(cards.length, 2);
+  assert.match(text(cards[0]), /第一期.*赛程暂未同步/);
+  assert.match(text(cards[1]), /第二期/);
+  assert.doesNotMatch(text(cards[1]), /赛程暂未同步/);
+
+  competitions = [{ ...stale, periodsStale: false }, fresh];
+  const before = calls.length;
+  buttonLabeled(page.f, tree, '重试').props.onClick();
+  await settle();
+  assert.deepEqual(calls.slice(before), ['competitions']);
+  const home = page.home();
+  assert.doesNotMatch(text(page.f.render(home.type, home.props)), /赛程暂未同步/);
+});
+
+test('[review-145c] offers a competition-only retry when Home uses cached competition metadata', async (t) => {
+  const calls = [];
+  let metadataStale = true;
+  const page = await homeFixture(t, undefined, { query: async (input) => {
+    calls.push(input.section ?? input.action);
+    const result = homeSectionReply(homeReply, input);
+    return input.section === 'competitions' && metadataStale ? { ...result, metadataStale } : result;
+  } });
+  const tree = await page.mount();
+  assert.match(text(tree), /赛事信息暂未同步/);
+  assert.match(text(tree), /野外测量练习赛/);
+  assert.doesNotMatch(text(tree), /赛程暂未同步/);
+
+  metadataStale = false;
+  const before = calls.length;
+  buttonLabeled(page.f, tree, '重试').props.onClick();
+  await settle();
+  assert.deepEqual(calls.slice(before), ['competitions']);
+  const home = page.home();
+  assert.doesNotMatch(text(page.f.render(home.type, home.props)), /赛事信息暂未同步/);
+});
+
 test('[home] displays feed activity as text without active feed links or HTML', async (t) => {
   const page = await homeFixture(t);
   const tree = await page.mount();
@@ -8790,6 +8948,80 @@ test('[home] displays feed activity as text without active feed links or HTML', 
   assert.match(text(list), /样例研究员 提交了比较虚构地图/);
   assert.doesNotMatch(text(list), /<strong>/);
   assert.equal(findAll(list, (node) => node.type === 'a' || node.props?.dangerouslySetInnerHTML).length, 0);
+});
+
+test('[home-progressive] a pending participation count leaves the other stats and sections visible', async (t) => {
+  const page = await homeFixture(t, undefined, { query: async (input) =>
+    input.section === 'participation' ? new Promise(() => {}) : homeSectionReply(homeReply, input) });
+  const tree = await page.mount();
+  const stat = (label) => findAll(tree, (node) => node.type === 'div')
+    .find((node) => node.props.children.some((child) => child?.type === 'dt' && text(child) === label));
+  assert.match(text(stat('开放挑战')), /41/);
+  assert.match(text(stat('骑士')), /加载中/);
+  assert.equal(page.f.find(stat('骑士'), (node) => node.props?.role === 'status')?.type, 'span');
+  for (const content of ['野外测量练习赛', '比较虚构地图', '样例研究员']) assert.ok(text(tree).includes(content));
+});
+
+test('[home-progressive] a failed block can be retried without rereading other blocks', async (t) => {
+  const calls = [];
+  const page = await homeFixture(t, undefined, { query: async (input) => {
+    calls.push(input.section ?? input.action);
+    if (input.section === 'feed' && calls.filter((section) => section === 'feed').length === 1) {
+      return { ok: false };
+    }
+    return homeSectionReply(homeReply, input);
+  } });
+  const tree = await page.mount();
+  assert.match(text(tree), /读取失败/);
+  assert.match(text(tree), /比较虚构地图/);
+  const before = calls.length;
+  buttonLabeled(page.f, tree, '重试').props.onClick();
+  await settle();
+  assert.deepEqual(calls.slice(before), ['feed']);
+  const element = page.home();
+  assert.match(text(page.f.render(element.type, element.props)), /样例研究员/);
+});
+
+test('[home-progressive] reopening shows the Host timestamp and cached rows while a new read runs', async (t) => {
+  let cached;
+  let reads = 0;
+  let finish;
+  const page = await homeFixture(t, undefined, { query: async (input) => {
+    if (input.action === 'home_cache') return { ok: true, sections: cached ? { challenges: cached } : {} };
+    if (input.section !== 'challenges') return homeSectionReply(homeReply, input);
+    if (++reads === 1) {
+      cached = { value: homeReply.challenges, updatedAt: Date.parse('2026-11-29T02:34:00Z') };
+      return { ok: true, ...cached };
+    }
+    return new Promise((resolve) => { finish = resolve; });
+  } });
+  const first = page.home();
+  assert.match(text(await page.mount()), /比较虚构地图/);
+  page.f.unmount(first.type);
+  const reopened = await page.mount();
+  assert.equal(reads, 2);
+  assert.match(text(reopened), /更新于 \d\d:\d\d/);
+  assert.match(text(reopened), /比较虚构地图/);
+  finish({ ok: true, value: [{ id: 'new', titleZh: '刷新后新题' }], updatedAt: Date.now() });
+  await settle();
+  assert.match(text(page.f.render(first.type, first.props)), /刷新后新题/);
+});
+
+test('[home-progressive] unmount aborts a pending section even if the transport returns a late result', async (t) => {
+  let finish, signal;
+  const page = await homeFixture(t, undefined, { query: async (input, requestSignal) => {
+    if (input.section !== 'feed') return homeSectionReply(homeReply, input);
+    signal = requestSignal;
+    return new Promise((resolve) => { finish = resolve; });
+  } });
+  const element = page.home();
+  assert.match(text(await page.mount()), /加载中/);
+  page.f.unmount(element.type);
+  assert.equal(signal?.aborted, true);
+  const before = page.f.stateWrites.length;
+  finish(homeSectionReply(homeReply, { section: 'feed' }));
+  await settle();
+  assert.equal(page.f.stateWrites.length, before);
 });
 
 test('[tasks-rail] names the rail and describes the grouped task list', async (t) => {
@@ -8858,31 +9090,56 @@ test('[tasks-rail] summarizes each challenge and names the unassociated group', 
   assert.match(text(taskDetails()), /没有对上赛题的任务.*主控派活时没登记是哪道题/);
 });
 
-test('[home] refreshes at five minutes and stops and aborts when home is left', async (t) => {
+test('[home] refreshes all public sections at five minutes and stops when home is left', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
-  const signals = [];
-  const page = await homeFixture(t, undefined, { query: async ({ action }, signal) => {
-    assert.equal(action, 'home');
-    signals.push(signal);
-    return homeReply;
+  const reads = [];
+  const page = await homeFixture(t, undefined, { query: async (input) => {
+    reads.push(input.section ?? input.action);
+    return homeSectionReply(homeReply, input);
   } });
   const home = page.home();
-  assert.ok(home);
   page.f.effects.length = 0;
   page.f.render(home.type, home.props);
   const cleanups = page.f.effects.splice(0).map((effect) => effect());
+  t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
   await settle();
   t.mock.timers.tick(299999);
-  assert.equal(signals.length, 1);
+  assert.deepEqual(reads, ['home_cache', ...homeSections]);
   t.mock.timers.tick(1);
   await settle();
-  assert.equal(signals.length, 2);
+  assert.deepEqual(reads, ['home_cache', ...homeSections, ...homeSections]);
   home.props.actions.browse();
   assert.equal(page.home(), undefined);
+  page.f.unmount(home.type);
   cleanups.forEach((cleanup) => cleanup?.());
   t.mock.timers.tick(300000);
-  assert.equal(signals.length, 2);
-  assert.ok(signals.every((signal) => signal.aborted));
+  assert.deepEqual(reads, ['home_cache', ...homeSections, ...homeSections]);
+});
+
+test('[home-progressive] a refresh supersedes a pending section without letting its old result replace the newer one', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let finish, originalSignal;
+  const page = await homeFixture(t, undefined, { query: async (input, signal) => {
+    if (input.section === 'feed' && !originalSignal) {
+      originalSignal = signal;
+      return new Promise((resolve) => { finish = resolve; });
+    }
+    return homeSectionReply(homeReply, input);
+  } });
+  const tree = await page.mount();
+  const feed = page.f.find(tree, (node) => node.type === 'section' && node.props['aria-label'] === '实时动态');
+  assert.equal(text(page.f.find(feed, (node) => node.props?.role === 'status')), '加载中');
+  t.mock.timers.tick(300000);
+  await settle();
+  assert.equal(originalSignal.aborted, true);
+  const before = page.f.stateWrites.length;
+  finish({ ok: true, value: [{ text: '过期的结果' }], updatedAt: Date.now() });
+  await settle();
+  const element = page.home();
+  const content = text(page.f.render(element.type, element.props));
+  assert.equal(page.f.stateWrites.length, before);
+  assert.match(content, /样例研究员/);
+  assert.doesNotMatch(content, /过期的结果/);
 });
 
 function submitSession(state) {
@@ -9500,6 +9757,167 @@ async function settingsPageFixture(t, { version = null, cliUpdate, configuredBas
     render: () => f.render(page.type, { ...getPage().props, checks, cliUpdate, configuredBase }) };
 }
 
+for (const authFailure of [false, true]) {
+  test(`[review-141] connection settings can save access with sign-in ${authFailure ? 'failed' : 'pending'}`, async (t) => {
+    const saves = [];
+    const auth = deferred();
+    let enabled = false;
+    let reconnecting = false;
+    const panel = await tokenPanel(t, null, { settings: true, async call(_path, method, { args: { input } }) {
+      if (method === 'playgroundQueries/setControllerCodexAccess') {
+        saves.push(input);
+        enabled = input.enabled;
+        reconnecting = true;
+        throw new Error('synthetic reconnect while applying the config');
+      }
+      if (input.action === 'controller_codex_access') {
+        if (reconnecting) {
+          reconnecting = false;
+          throw new Error('synthetic reconnect still in progress');
+        }
+        return { ok: true, value: { enabled, editable: true } };
+      }
+      assert.equal(input.action, 'auth');
+      if (authFailure) throw new Error('synthetic sign-in failure');
+      return auth.promise;
+    } });
+    assert.match(panel.text(), /已关闭（默认）/);
+    assert.match(panel.text(), authFailure ? /检测失败/ : /正在检测/);
+    await panel.button('开启').props.onClick();
+    panel.rerender();
+    assert.deepEqual(saves, [{ enabled: true }]);
+    assert.match(panel.text(), /已开启/);
+    assert.match(panel.text(), /已保存并生效/);
+    assert.match(panel.text(), authFailure ? /检测失败/ : /正在检测/);
+  });
+}
+
+test('[review-141c] retries saving when editable readback disagrees with a read-only save reply', async (t) => {
+  const saves = [];
+  let enabled = true;
+  const panel = await tokenPanel(t, null, { settings: true, async call(_path, method, { args: { input } }) {
+    if (method === 'playgroundQueries/setControllerCodexAccess') {
+      saves.push(input);
+      if (saves.length === 1) return { ok: true, value: { ok: false, reason: 'config_layer_read_only' } };
+      enabled = input.enabled;
+      return { ok: true, value: { ok: true } };
+    }
+    return { ok: true, value: input.action === 'controller_codex_access'
+      ? { enabled, editable: true } : { authenticated: false } };
+  } });
+  await panel.button('关闭').props.onClick();
+  panel.rerender();
+  assert.match(panel.text(), /已开启/);
+  assert.match(panel.text(), /无法保存/);
+  assert.doesNotMatch(panel.text(), /allowControllerCodexChats/);
+  assert.ok(panel.button('关闭'));
+  await panel.button('关闭').props.onClick();
+  panel.rerender();
+  assert.deepEqual(saves, [{ enabled: false }, { enabled: false }]);
+  assert.match(panel.text(), /已关闭（默认）/);
+  assert.match(panel.text(), /已保存并生效/);
+});
+
+test('[review-141b] refreshes access without repeating a write when saving and readback fail', async (t) => {
+  let loseReadback = false;
+  let saves = 0;
+  const panel = await tokenPanel(t, null, { settings: true, async call(_path, method, { args: { input } }) {
+    if (method === 'playgroundQueries/setControllerCodexAccess') {
+      saves++;
+      loseReadback = true;
+      return { ok: true, value: { ok: false, reason: 'save_failed' } };
+    }
+    if (input.action !== 'controller_codex_access') return { ok: true, value: { authenticated: false } };
+    if (loseReadback) throw new Error('synthetic readback failure');
+    return { ok: true, value: { enabled: true, editable: true } };
+  } });
+  await panel.button('关闭').props.onClick();
+  panel.rerender();
+  assert.match(panel.text(), /无法保存/);
+  assert.equal(panel.button('关闭'), undefined);
+  const refresh = panel.button('刷新权限状态');
+  assert.ok(refresh);
+  loseReadback = false;
+  await refresh.props.onClick();
+  panel.rerender();
+  assert.ok(panel.button('关闭'));
+  assert.equal(saves, 1);
+});
+
+test('[review-141b] points the read-only fallback to the active plugin configuration', async (t) => {
+  const panel = await tokenPanel(t, { authenticated: false }, { settings: true,
+    codexAccess: { enabled: false, editable: false, reason: 'editor_unavailable' } });
+  assert.match(panel.text(), /当前生效的插件配置.*allowControllerCodexChats.*true.*重新加载插件/);
+  assert.doesNotMatch(panel.text(), /DSH 插件设置/);
+  assert.equal(panel.button('开启'), undefined);
+});
+
+for (const [reason, detail, target] of [
+  ['editor_path_incompatible', /当前 DSH 版本不支持从工作台保存此路径加载的插件/, /当前生效的插件配置/],
+  ['config_layer_read_only', /当前配置层无法写入/, /当前生效的配置层/],
+]) {
+  test(`[review-141c] shows ${reason} and the effective value after a refused save`, async (t) => {
+    let saves = 0;
+    const panel = await tokenPanel(t, null, { settings: true, async call(_path, method, { args: { input } }) {
+      if (method === 'playgroundQueries/setControllerCodexAccess') {
+        saves++;
+        return { ok: true, value: { ok: false, reason } };
+      }
+      if (input.action !== 'controller_codex_access') return { ok: true, value: { authenticated: false } };
+      // A reconnect can interrupt readback. Retain the last confirmed effective value.
+      if (saves && reason === 'editor_path_incompatible') throw new Error('synthetic reconnect');
+      if (saves) return { ok: true, value: { enabled: false, editable: false, reason } };
+      return { ok: true, value: { enabled: false, editable: true } };
+    } });
+    await panel.button('开启').props.onClick();
+    panel.rerender();
+    assert.equal(saves, 1);
+    assert.match(panel.text(), /已关闭/);
+    assert.match(panel.text(), detail);
+    assert.match(panel.text(), target);
+    assert.match(panel.text(), /allowControllerCodexChats.*重新加载插件/);
+    assert.equal(panel.button('开启'), undefined);
+  });
+}
+
+test('[review-141] connection settings keep the active state when readback confirms it is read-only', async (t) => {
+  let editable = true;
+  const panel = await tokenPanel(t, null, { settings: true, async call(_path, method, { args: { input } }) {
+    if (method === 'playgroundQueries/setControllerCodexAccess') {
+      editable = false;
+      return { ok: true, value: { ok: false, reason: 'save_failed' } };
+    }
+    return { ok: true, value: input.action === 'controller_codex_access'
+      ? { enabled: true, editable } : { authenticated: false } };
+  } });
+  await panel.button('关闭').props.onClick();
+  panel.rerender();
+  assert.match(panel.text(), /已开启/);
+  assert.match(panel.text(), /无法保存.*allowControllerCodexChats.*false/);
+  assert.equal(panel.button('关闭'), undefined);
+});
+
+test('[codex-read-switch] connection settings show the default-off state and how to enable access', async (t) => {
+  const panel = await tokenPanel(t, { authenticated: false }, { settings: true,
+    codexAccess: { enabled: false, editable: false, reason: 'editor_unavailable' } });
+  const view = panel.text();
+  assert.match(view, /允许主控读取外部 Codex 对话内容/);
+  assert.match(view, /已关闭（默认）/);
+  assert.match(view, /关闭时仍可在右栏手动查看/);
+  assert.match(view, /无法从工作台编辑插件配置.*当前生效的插件配置.*allowControllerCodexChats.*true.*重新加载插件/);
+  assert.equal(panel.button('开启'), undefined);
+});
+
+test('[codex-read-switch] English connection settings show enabled and how to disable access', async (t) => {
+  const panel = await tokenPanel(t, { authenticated: false },
+    { settings: true, language: 'en', codexAccess: { enabled: true, editable: false, reason: 'editor_unavailable' } });
+  const view = panel.text();
+  assert.match(view, /Allow the controller to read external Codex chat content/);
+  assert.match(view, /\bEnabled\b/);
+  assert.match(view, /list, summarize, and reply/);
+  assert.match(view, /allowControllerCodexChats.*false.*active plugin configuration.*reload the plugin/);
+});
+
 test('[settings-page] section navigation scrolls and announces attention markers', async (t) => {
   const h = await settingsPageFixture(t, { version: '0.7.0', cliUpdate: { current: '0.5.0', latest: '0.6.0' } });
   const tree = h.render();
@@ -9912,6 +10330,279 @@ test('[settings-diagnostics] records a visible failure from the task detail subm
   assert.equal(entries.length, 1);
   assert.equal(entries[0].source, 'submission');
   assert.equal(entries[0].detail[1], 'Upload failed · bundle.zip');
+});
+
+test('[authoring-local] renders the selected draft, CLI findings and trusted preview', async (t) => {
+  const expected = { workspaceId: 'work', taskDir: '/workspace/task' };
+  const facts = { status: 'ready', source: expected.taskDir, snapshotAt: '2026-11-29T01:00:00Z',
+    preflight: { summary: { errors: 0, warnings: 1 }, metadata: { title: 'Fixture task', profile: 'standard' },
+      findings: [{ severity: 'warning', code: 'INSTRUCTION', path: 'instruction.md', message: 'A missing constraint.', fix: 'Describe the limit.' }] },
+    archive: { sizeBytes: 3132, sha256: 'a'.repeat(64), counts: { agent: 2, runtime: 1, hidden: 2, unknown: 0 } } };
+  const inputs = [];
+  const f = await clientFixture(t, { uiWorkspace: { pickDirectory: async () => expected.taskDir }, connection: { rpc: {
+    call: async (_base, action, { args: { input } }) => {
+      assert.equal(action, 'playgroundQueries/authoring');
+      inputs.push(input);
+      return { ok: true, value: facts };
+    },
+  } } });
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work', title: 'Workspace' }] }),
+    renderSlot: () => null };
+  const top = () => f.render(main.Component, props);
+  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题').props.onClick();
+  const view = () => f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
+  const render = () => f.render(view().type, view().props);
+  buttonLabeled(f, render(), '新建出题任务').props.onClick();
+  await buttonLabeled(f, render(), '选择题目目录').props.onClick();
+  await buttonLabeled(f, render(), '开始预检').props.onClick();
+  assert.deepEqual(inputs.map(({ draftId, ...input }) => input), [{ action: 'prepare', ...expected }]);
+  const panel = render();
+  const content = [text(panel), ...['Preflight', 'Preview'].map((name) => {
+    const part = f.find(panel, (node) => node.type?.name === name);
+    return text(f.render(part.type, part.props));
+  })].join(' ');
+  for (const label of ['本地预检和打包预览不会写入平台', '元数据', '文件预检', '打包预览',
+    '警告', 'instruction.md', 'Describe the limit.', 'aaaaaaaaaaaa', '重新打包', 'Fixture task']) {
+    assert.ok(content.includes(label), `missing ${label}`);
+  }
+});
+
+test('[authoring-local] ignores stale results after restart, workspace switch or page exit', async (t) => {
+  const f = await clientFixture(t);
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work' }, { workspaceId: 'other' }] }),
+    renderSlot: () => null };
+  const top = () => f.render(main.Component, props);
+  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题').props.onClick();
+  f.find(top(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: 'work' } });
+  const view = () => f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
+  const { type, props: panel } = view();
+  const requests = [];
+  const render = () => f.render(type, { ...panel, pickAuthorDirectory: async () => '/workspace/task',
+    authoring: (_input, signal) => {
+      const request = { signal, ...Promise.withResolvers() };
+      requests.push(request);
+      return request.promise;
+    } });
+  buttonLabeled(f, render(), '新建出题任务').props.onClick();
+  await buttonLabeled(f, render(), '选择题目目录').props.onClick();
+  const first = buttonLabeled(f, render(), '开始预检').props.onClick();
+  const preflight = f.find(render(), (node) => node.type?.name === 'Preflight');
+  const second = buttonLabeled(f, f.render(preflight.type, preflight.props), '重新预检').props.onClick();
+  assert.ok(requests[0].signal.aborted);
+  const failed = (title) => ({ status: 'preflight_failed',
+    preflight: { summary: { errors: 1, warnings: 0 }, findings: [], metadata: { title } } });
+  requests[1].resolve(failed('Current draft')); await second;
+  requests[0].resolve(failed('Stale draft')); await first;
+  assert.match(text(render()), /Current draft/);
+  assert.doesNotMatch(text(render()), /Stale draft/);
+  const preflightAfter = f.find(render(), (node) => node.type?.name === 'Preflight');
+  const last = buttonLabeled(f, f.render(preflightAfter.type, preflightAfter.props), '重新预检').props.onClick();
+  const oldKey = view().props.key;
+  f.find(top(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: 'other' } });
+  assert.notEqual(view().props.key, oldKey);
+  f.unmount(type);
+  assert.ok(requests[2].signal.aborted);
+  requests[2].resolve(failed('Exited draft')); await last;
+  assert.doesNotMatch(text(render()), /Exited draft/);
+});
+
+
+async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
+  const f = await clientFixture(t);
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work' }] }),
+    renderSlot: () => null };
+  const top = () => f.render(main.Component, props);
+  const tab = (label) => f.find(top(), (node) => node.props?.role === 'tab' && text(node) === label).props.onClick();
+  const view = () => {
+    const element = f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
+    return { ...element, props: { ...element.props, authoring, pickAuthorDirectory } };
+  };
+  tab('出题');
+  const render = () => f.render(view().type, view().props);
+  const click = (label) => buttonLabeled(f, render(), label).props.onClick();
+  const report = () => {
+    const { type, props } = f.find(render(), (node) => node.type?.name === 'Preflight');
+    return f.render(type, props);
+  };
+  click('新建出题任务');
+  await click('选择题目目录');
+  return { f, render, click, report, async revisit() {
+    const previous = view();
+    tab('首页');
+    assert.equal(f.find(top(), (node) => node.type === previous.type), undefined);
+    f.unmount(previous.type);
+    tab('出题');
+    await f.mount(view());
+  } };
+}
+
+const authoringReviewFailure = { status: 'preflight_failed', preflight: {
+  summary: { errors: 1, warnings: 0 }, metadata: {},
+  findings: [{ severity: 'error', code: 'MISSING', path: 'instruction.md', message: 'Missing instruction.', fix: 'Add a task instruction.' }],
+} };
+
+test('[review-142] restores completed findings after leaving Author and clears them on a new run or directory', async (t) => {
+  const paths = ['/workspace/task', '/workspace/other'];
+  const requests = [];
+  const { f, click, report, revisit } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => paths.shift(),
+    authoring: (input) => {
+      const request = Promise.withResolvers();
+      requests.push({ ...request, input });
+      return request.promise;
+    },
+  });
+  const first = click('开始预检');
+  requests[0].resolve(authoringReviewFailure);
+  await first;
+  await revisit();
+  assert.equal(requests.length, 1);
+  assert.match(text(report()), /instruction\.md/);
+  assert.match(text(report()), /Add a task instruction/);
+  const second = buttonLabeled(f, report(), '重新预检').props.onClick();
+  assert.doesNotMatch(text(report()), /instruction\.md/);
+  requests[1].resolve(authoringReviewFailure);
+  await second;
+  await click('更换题目目录');
+  assert.doesNotMatch(text(report()), /instruction\.md/);
+  await revisit();
+  assert.doesNotMatch(text(report()), /instruction\.md/);
+});
+
+test('[review-142] keeps preflight running on picker cancel or same directory and aborts on a changed directory', async (t) => {
+  const firstPicker = Promise.withResolvers();
+  const picks = ['/workspace/task', firstPicker.promise, '/workspace/task', '/workspace/other'];
+  const request = Promise.withResolvers();
+  let signal;
+  const { click, report, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => picks.shift(),
+    authoring: (_input, current) => {
+      signal = current;
+      return request.promise;
+    },
+  });
+  const pending = click('开始预检');
+  const picking = click('更换题目目录');
+  assert.equal(signal.aborted, false);
+  firstPicker.resolve(null);
+  await picking;
+  assert.equal(signal.aborted, false);
+  await click('更换题目目录');
+  assert.equal(signal.aborted, false);
+  assert.match(text(report()), /正在创建快照并预检/);
+  await click('更换题目目录');
+  assert.equal(signal.aborted, true);
+  request.resolve(authoringReviewFailure);
+  await pending;
+  assert.match(text(render()), /workspace\/other/);
+  assert.doesNotMatch(text(report()), /instruction\.md/);
+});
+
+test('[review-142b] displays a preflight response error for malformed authoring metadata', async (t) => {
+  let value;
+  const { click, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => '/workspace/task',
+    authoring: async () => value,
+  });
+  for (const metadata of [{ title: {} }, { profile: 42 }, { workflowSteps: {} }, { outputs: {} }]) {
+    value = { status: 'ready', preflight: { ...authoringReviewFailure.preflight, metadata } };
+    await click('开始预检');
+    const panel = render();
+    assert.match(text(panel), /预检响应格式无效/);
+  }
+  value = { status: 'unavailable', error: 'cli_response' };
+  await click('开始预检');
+  assert.match(text(render()), /预检响应格式无效/);
+});
+
+
+test('[review-142c] shows the Forge output diagnosis for a blank file and blocks packaging', async (t) => {
+  const { createAuthoring } = await import('../lib/authoring.js');
+  const { createPlaygroundCli } = await import('../lib/cli.js');
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-forge-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = join(root, 'workspace');
+  const taskDir = join(workspace, 'task');
+  await mkdir(workspace);
+  await cp(new URL('./fixtures/authoring/', import.meta.url), taskDir, { recursive: true });
+  await writeFile(join(taskDir, 'instruction.md'), [
+    '# Sum two', '## Task and scope', 'Goal: add two integer inputs.',
+    '## Method and steps', '## Environment and assets', '## Deliverables', 'Write the output file.',
+    '## Scoring and constraints', 'Completion requires the correct sum.',
+  ].join('\n'));
+  await writeFile(join(taskDir, 'tests', 'verification_plan.json'), JSON.stringify({ claims: [{}], checks: [{}] }));
+
+  const contract = { severity: 'error', code: 'OUTPUT_CONTRACT', path: 'task_spec.json',
+    message: 'Output 0 must declare file, format, and object schema.',
+    fix: 'Add a relative output file, explicit format, and JSON schema-like object.' };
+  const realCli = process.env.DSH_AUTHORING_REAL_CLI;
+  let packageCalls = 0;
+  const service = createAuthoring({
+    dataDir: join(root, 'data'),
+    workspaceRegistry: { list: () => [{ id: 'work', path: workspace }] },
+    cli: {
+      taskPreflight: realCli ? createPlaygroundCli({ command: realCli }).taskPreflight : async ({ taskDir }) => {
+        // Mirror the CLI 0.1.58 report for this Forge fixture in the offline suite.
+        const spec = JSON.parse(await readFile(join(taskDir, 'task_spec.json'), 'utf8'));
+        const outputs = spec.outputs.filter(({ format }) => typeof format === 'string')
+          .map(({ file, format, schema }) => ({ file, format, schema_declared: Boolean(schema) }));
+        const findings = spec.outputs.some(({ format, schema }) => typeof format !== 'string' || !schema) ? [contract] : [];
+        return { schema_version: 'playground-task-preflight/v1', profile: 'standard+forge',
+          summary: { errors: findings.length, warnings: 0, files: 7 }, findings,
+          public_metadata: { title: spec.title, workflow_steps: 1, outputs, checks: 1, claims: 1 } };
+      },
+      async taskPackage() { packageCalls++; },
+    },
+  });
+  t.after(() => service.dispose());
+
+  const { f, click, report, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => taskDir,
+    authoring: (input, signal) => service.prepare(input, signal),
+  });
+  const schema = { type: 'object' };
+  const fixtures = [
+    { preceding: [{ file: 'first.json', schema }], blankSchema: schema, expectsContract: true },
+    { preceding: [], blankSchema: undefined, expectsContract: true },
+    { preceding: [], blankSchema: schema, expectsContract: false },
+  ];
+  for (const [index, { preceding, blankSchema, expectsContract }] of fixtures.entries()) {
+    await writeFile(join(taskDir, 'task_spec.json'), JSON.stringify({
+      title: 'Sum two', workflow: ['add'],
+      outputs: [
+        ...preceding,
+        { file: '   ', format: 'json', schema: blankSchema },
+        { file: 'result.json', format: 'json', schema },
+      ],
+    }));
+    if (index === 0) await click('开始预检');
+    else await buttonLabeled(f, report(), '重新预检').props.onClick();
+    const panel = report();
+    const diagnostic = f.find(panel, (node) => node.type === 'code' && node.props.title === 'OUTPUT_CONTRACT');
+    if (expectsContract) {
+      assert.equal(text(diagnostic), 'task_spec.json');
+      assert.ok(text(panel).includes(contract.message));
+      assert.ok(text(panel).includes(contract.fix));
+    } else {
+      assert.equal(diagnostic, undefined);
+    }
+    const blankFile = f.find(panel, (node) => node.type === 'code' && node.props.title === 'OUTPUT_FILE_BLANK');
+    assert.equal(text(blankFile), 'task_spec.json');
+    assert.match(text(panel), /An output in task_spec\.json has a blank file field\./);
+    assert.match(text(panel), expectsContract ? /2 错误/ : /1 错误/);
+    assert.match(text(render()), /result\.json/);
+    assert.doesNotMatch(text(render()), /预检响应格式无效/);
+  }
+  assert.equal(packageCalls, 0);
 });
 
 const railAccount = 'rail-account';

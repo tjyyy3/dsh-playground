@@ -1,0 +1,732 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cp, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { basename, join, win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { crc32 } from 'node:zlib';
+import test from 'node:test';
+import { promisify } from 'node:util';
+
+const tag = '[authoring-local]';
+const fixture = fileURLToPath(new URL('./fixtures/authoring/', import.meta.url));
+const digest = (data) => createHash('sha256').update(data).digest('hex');
+const modules = async () => ({
+  ...(await import('../lib/authoring.js')),
+  ...(await import('../lib/cli.js')),
+});
+
+function archive(files) {
+  const local = [], central = [];
+  let offset = 0;
+  for (const { path, bytes } of files) {
+    const name = Buffer.from(path);
+    const crc = crc32(bytes);
+    const a = Buffer.alloc(30), b = Buffer.alloc(46);
+    a.writeUInt32LE(0x04034b50, 0);
+    b.writeUInt32LE(0x02014b50, 0);
+    a.writeUInt16LE(20, 4);
+    b.writeUInt16LE(20, 6);
+    a.writeUInt16LE(0x800, 6);
+    b.writeUInt16LE(0x800, 8);
+    a.writeUInt32LE(crc, 14);
+    b.writeUInt32LE(crc, 16);
+    a.writeUInt32LE(bytes.length, 18);
+    a.writeUInt32LE(bytes.length, 22);
+    b.writeUInt32LE(bytes.length, 20);
+    b.writeUInt32LE(bytes.length, 24);
+    a.writeUInt16LE(name.length, 26);
+    b.writeUInt16LE(name.length, 28);
+    b.writeUInt32LE(path.endsWith('/') ? 0o40755 * 65536 : 0o100644 * 65536, 38);
+    b.writeUInt32LE(offset, 42);
+    local.push(a, name, bytes);
+    central.push(b, name);
+    offset += a.length + name.length + bytes.length;
+  }
+  const metadata = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(metadata.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, metadata, end]);
+}
+
+const finding = (severity) => ({ severity, code: 'TEST_FINDING', path: 'instruction.md', message: 'Check the instruction.', fix: 'Describe the goal.' });
+
+async function inspect(taskDir, errors) {
+  const paths = (await readdir(taskDir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name).slice(taskDir.length + 1).replaceAll('\\', '/')).sort();
+  const files = await Promise.all(paths.map(async (path) => ({ path, bytes: await readFile(join(taskDir, path)) })));
+  const inventory = files.map(({ path, bytes }) => ({
+    path, size_bytes: bytes.length, sha256: digest(bytes),
+    classification: path === 'task.toml' ? 'trusted_runtime' : path.startsWith('tests/') || path.startsWith('solution/')
+      ? 'hidden_grading' : 'public_agent_visible',
+  }));
+  return { files, report: { schema_version: 'playground-task-preflight/v1', task_root: taskDir, profile: 'standard',
+    status: errors ? 'error' : 'warning', summary: { errors, warnings: 1, files: files.length }, inventory,
+    findings: [...(errors ? [finding('error')] : []), finding('warning')], public_metadata: { title: 'Fixture task' } } };
+}
+
+async function example(t, { errors = 0, duringCopy, beforePackage, alterFiles, realCli, homeWorkspace = false } = {}) {
+  const { createAuthoring, createPlaygroundCli } = await modules();
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-authoring-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = homeWorkspace ? root : join(root, 'workspace');
+  const dataDir = homeWorkspace ? join(root, '.local', 'share', 'authoring') : join(root, 'data');
+  const taskDir = join(workspace, 'task');
+  await mkdir(workspace, { recursive: true });
+  await cp(fixture, taskDir, { recursive: true });
+  const calls = [];
+  let zipPath;
+  const cli = realCli ? createPlaygroundCli({ command: realCli }) : {
+    async taskPreflight({ taskDir }) {
+      calls.push('task preflight');
+      return (await inspect(taskDir, errors)).report;
+    },
+    async taskPackage({ taskDir, out }) {
+      calls.push('task package');
+      zipPath = out;
+      const { report, files } = await inspect(taskDir, errors);
+      await beforePackage?.(out);
+      if (!files.some(({ path }) => path.startsWith('environment/'))) files.unshift({ path: 'environment/', bytes: Buffer.alloc(0) });
+      const bytes = archive(alterFiles ? alterFiles(files) : files);
+      await writeFile(out, bytes);
+      await writeFile(out + '.manifest.json', JSON.stringify({ schema_version: 'playground-task-package/v1',
+        archive: { path: 'task.zip', size_bytes: bytes.length, sha256: digest(bytes) }, preflight: report }));
+    },
+  };
+  const workspaces = [{ id: 'workspace', path: workspace }];
+  const makeService = (options = {}) => createAuthoring({ dataDir, workspaceRegistry: { list: () => workspaces }, cli,
+    afterCopyFile: duringCopy && ((path) => duringCopy(taskDir, path)), ...options });
+  const service = makeService();
+  t.after(() => service.dispose?.());
+  const input = { workspaceId: 'workspace', draftId: 'draft', taskDir };
+  return { root, workspace, taskDir, dataDir, input, workspaces, calls, makeService, service,
+    prepare: (options, peerSignal) => service.prepare({ ...input, ...options }, undefined, peerSignal),
+    preview: (peerSignal) => service.preview(input, undefined, peerSignal),
+    get zip() { return zipPath; } };
+}
+
+test(`${tag} CLI wrappers use exact local arguments and a credential-free environment`, async (t) => {
+  const { createPlaygroundCli } = await modules();
+  assert.equal(typeof createPlaygroundCli().taskPreflight, 'function');
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'dsh-cli-local-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const script = join(dir, 'fake-cli.js');
+  await writeFile(script, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(join(dir, 'calls'))}, JSON.stringify({ args, env: Object.keys(process.env), noUpdate: process.env.PLAYGROUND_NO_UPDATE_CHECK, home: require('node:os').homedir(), credentials: process.env.PLAYGROUND_CREDENTIALS_PATH }) + '\\n');
+if (args[1] === 'preflight') {
+  console.log(JSON.stringify({ schema_version: 'playground-task-preflight/v1', status: 'error', summary: { errors: 1, warnings: 0 }, findings: [], inventory: [] }));
+  process.exitCode = 1;
+}
+`, { mode: 0o700 });
+  for (const name of ['PLAYGROUND_TOKEN', 'PLAYGROUND_PASSWORD', 'BOHRIUM_ACCESS_KEY', 'ARBITRARY_SECRET', 'NODE_OPTIONS']) {
+    const original = process.env[name];
+    t.after(() => { if (original === undefined) delete process.env[name]; else process.env[name] = original; });
+    process.env[name] = 'must-not-cross';
+  }
+  const cli = createPlaygroundCli({ command: script, baseUrl: 'https://unused.invalid/api', credentialsPath: join(dir, 'secret.env') });
+  const taskDir = join(dir, 'snapshot'), out = join(dir, 'task.zip');
+  assert.equal((await cli.taskPreflight({ taskDir, cwd: dir })).summary.errors, 1);
+  await cli.taskPackage({ taskDir, out, cwd: dir });
+  const logs = (await readFile(join(dir, 'calls'), 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(logs.map(({ args }) => args), [
+    ['task', 'preflight', '--task-dir', taskDir, '--json'], ['task', 'package', '--task-dir', taskDir, '--out', out],
+  ]);
+  for (const log of logs) {
+    assert.equal(log.noUpdate, '1');
+    assert.equal(log.home, dir);
+    assert.equal(log.credentials, join(dir, 'credentials.disabled'));
+    assert.ok(!log.env.some((key) => /^(PLAYGROUND_TOKEN|PLAYGROUND_PASSWORD|BOHRIUM_ACCESS_KEY|ARBITRARY_SECRET|NODE_OPTIONS)$/i.test(key)));
+  }
+});
+
+test(`${tag} rejects unregistered and outside directories`, async (t) => {
+  const f = await example(t);
+  assert.equal((await f.prepare({ taskDir: f.root })).error, 'directory_outside_workspace');
+  assert.equal((await f.prepare({ workspaceId: 'unknown' })).error, 'workspace_missing');
+  assert.deepEqual(f.calls, []);
+});
+
+test(`${tag} rejects symlinks and special files before contacting the CLI`, { skip: process.platform === 'win32' }, async (t) => {
+  const f = await example(t);
+  const link = join(f.workspace, 'link');
+  await symlink(f.taskDir, link);
+  assert.equal((await f.prepare({ taskDir: link })).error, 'unsafe_source');
+  const entry = join(f.taskDir, 'link');
+  await symlink(f.root, entry);
+  assert.equal((await f.prepare()).error, 'unsafe_source');
+  await rm(entry);
+  const socket = createServer();
+  await new Promise((resolve) => socket.listen(join(f.workspace, 'socket'), resolve));
+  t.after(() => socket.close());
+  await rename(join(f.workspace, 'socket'), join(f.taskDir, 'socket'));
+  assert.equal((await f.prepare()).error, 'unsafe_source');
+  assert.deepEqual(f.calls, []);
+});
+
+for (const [label, mutation] of [
+  ['simultaneous rewrite of public and hidden files', async (root) => {
+    await writeFile(join(root, 'instruction.md'), 'new public');
+    await writeFile(join(root, 'tests/test.sh'), 'new hidden');
+  }],
+  ['new file', (root) => writeFile(join(root, 'added.md'), 'added')],
+  ['deleted file', (root) => rm(join(root, 'tests/test.sh'))],
+]) {
+  test(`${tag} rejects ${label} during copy`, async (t) => {
+    let changed = false;
+    const f = await example(t, { duringCopy: async (root) => {
+      if (!changed) { changed = true; await mutation(root); }
+    } });
+    assert.equal((await f.prepare()).error, 'source_changed');
+    assert.deepEqual(f.calls, []);
+  });
+}
+
+test(`${tag} returns findings and stops packaging on preflight errors`, async (t) => {
+  const f = await example(t, { errors: 1 });
+  const result = await f.prepare();
+  assert.equal(result.status, 'preflight_failed');
+  assert.deepEqual(result.preflight.findings, [finding('error'), finding('warning')]);
+  assert.deepEqual(f.calls, ['task preflight']);
+});
+
+for (const [label, tamper] of [
+  ['both the ZIP and manifest', async (zip) => {
+    const bytes = Buffer.from('arbitrary');
+    await writeFile(zip, bytes);
+    const manifest = JSON.parse(await readFile(zip + '.manifest.json'));
+    Object.assign(manifest.archive, { sha256: digest(bytes), size_bytes: bytes.length });
+    await writeFile(zip + '.manifest.json', JSON.stringify(manifest));
+  }],
+  ['the manifest alone', (zip) => writeFile(zip + '.manifest.json', '{}')],
+  ['the ZIP alone', (zip) => writeFile(zip, 'altered')],
+  ['the entire directory with identical bytes', async (zip) => {
+    const dir = join(zip, '..');
+    await rename(dir, dir + '-replaced');
+    await cp(dir + '-replaced', dir, { recursive: true });
+  }],
+]) {
+  test(`${tag} revokes previews after replacing ${label}`, async (t) => {
+    const f = await example(t);
+    const prepared = await f.prepare();
+    assert.equal(prepared.status, 'ready');
+    assert.equal((await f.preview()).status, 'ready');
+    if (process.platform !== 'win32') {
+      assert.equal((await lstat(join(f.zip, '..'))).mode & 0o777, 0o700);
+      assert.equal((await lstat(f.zip)).mode & 0o777, 0o600);
+      assert.equal((await lstat(f.zip + '.manifest.json')).mode & 0o777, 0o600);
+    }
+    await tamper(f.zip);
+    assert.equal((await f.preview()).error, 'prepare_again');
+    assert.equal((await f.preview()).error, 'prepare_again');
+    assert.deepEqual(f.calls, ['task preflight', 'task package']);
+  });
+}
+
+for (const [label, alterFiles] of [
+  ['extra', (files) => [...files, { path: 'extra', bytes: Buffer.alloc(0) }]],
+  ['missing', (files) => files.slice(1)],
+  ['duplicate', (files) => [...files, files[0]]],
+  ['illegal path', (files) => [...files, { path: '../escaped', bytes: Buffer.alloc(0) }]],
+  ['wrong content', ([file, ...rest]) => [{ ...file, bytes: Buffer.alloc(file.bytes.length, 3) }, ...rest]],
+]) {
+  test(`${tag} rejects a self-consistent manifest archive hash with ${label} ZIP entries`, async (t) => {
+    const f = await example(t, { alterFiles });
+    assert.equal((await f.prepare()).error, 'package_mismatch');
+    assert.equal((await f.preview()).error, 'prepare_again');
+  });
+}
+
+test(`${tag} permits the official empty environment directory entry`, async (t) => {
+  const f = await example(t);
+  await rm(join(f.taskDir, 'environment', 'README.md'));
+  assert.equal((await f.prepare()).status, 'ready');
+});
+
+for (const finishFirst of [false, true]) {
+  test(`${tag} only publishes the latest preparation when the older package finishes ${finishFirst ? 'first' : 'last'}`, async (t) => {
+    const starts = [Promise.withResolvers(), Promise.withResolvers()];
+    const release = [Promise.withResolvers(), Promise.withResolvers()];
+    let index = 0;
+    const f = await example(t, { beforePackage: async (zip) => {
+      const slot = index++;
+      starts[slot].resolve(zip);
+      await release[slot].promise;
+    } });
+    const first = f.prepare();
+    const firstZip = await starts[0].promise;
+    await writeFile(join(f.taskDir, 'instruction.md'), 'second preparation');
+    const second = f.prepare();
+    const secondZip = await starts[1].promise;
+    assert.notEqual(firstZip, secondZip);
+    assert.equal((await f.preview()).error, 'prepare_again');
+    if (finishFirst) {
+      release[0].resolve();
+      assert.equal((await first).error, 'superseded');
+      assert.equal((await f.preview()).error, 'prepare_again');
+    }
+    release[1].resolve();
+    assert.equal((await second).status, 'ready');
+    release[0].resolve();
+    assert.equal((await first).error, 'superseded');
+    assert.equal((await f.preview()).archive.sha256, digest(await readFile(secondZip)));
+    assert.deepEqual(f.calls, ['task preflight', 'task package', 'task preflight', 'task package']);
+  });
+}
+
+test(`${tag} prepares a task in a home workspace and refuses storage collisions`, async (t) => {
+  const f = await example(t, { homeWorkspace: true });
+  assert.equal((await f.prepare()).status, 'ready');
+  assert.equal((await f.prepare({ taskDir: f.workspace })).error, 'unsafe_storage');
+
+  const service = f.makeService({ dataDir: f.workspace });
+  t.after(() => service.dispose?.());
+  assert.equal((await service.prepare(f.input)).error, 'unsafe_storage');
+});
+
+test(`${tag} reports the missing CLI when it vanishes between preflight and packaging`, async (t) => {
+  const f = await example(t);
+  const { createPlaygroundCli } = await modules();
+  const script = join(f.root, 'ephemeral-cli.js');
+  const { report } = await inspect(f.taskDir, 0);
+  await writeFile(script, `#!/usr/bin/env node
+require('node:fs').unlinkSync(__filename);
+console.log(${JSON.stringify(JSON.stringify(report))});
+`, { mode: 0o700 });
+  const service = f.makeService({ cli: createPlaygroundCli({ command: script }) });
+  t.after(() => service.dispose?.());
+  const result = await service.prepare(f.input);
+  assert.equal(result.error, 'cli_not_found');
+  assert.equal(result.preflight.summary.warnings, 1);
+  assert.deepEqual(await readdir(f.dataDir), []);
+});
+
+test(`${tag} treats a source removed before the initial scan as a copy conflict`, async (t) => {
+  const f = await example(t);
+  const { canonicalSource, sealTask } = await import('../lib/authoring-snapshot.js');
+  const source = await canonicalSource(f.workspace, f.taskDir);
+  await rename(f.taskDir, f.taskDir + '-moved');
+  await assert.rejects(sealTask(source, join(f.root, 'copy'), {}), { code: 'source_changed' });
+});
+
+test(`${tag} treats loss of the source root during sealing as a copy conflict`, async (t) => {
+  let moved = false;
+  const f = await example(t, { async duringCopy(source) {
+    if (moved) return;
+    moved = true;
+    await rename(source, source + '-moved');
+  } });
+  assert.equal((await f.prepare()).error, 'source_changed');
+  assert.deepEqual(f.calls, []);
+});
+
+test(`${tag} drops all previews when their browser peer disconnects`, async (t) => {
+  const f = await example(t);
+  const browser = new AbortController();
+  assert.equal((await f.prepare({}, browser.signal)).status, 'ready');
+  assert.equal((await f.prepare({ draftId: 'other-draft' }, browser.signal)).status, 'ready');
+  const folders = await readdir(f.dataDir);
+  assert.equal(folders.length, 2);
+  const nextBrowser = new AbortController();
+  assert.equal((await f.preview(nextBrowser.signal)).error, 'prepare_again');
+  browser.abort();
+  assert.equal((await f.preview(browser.signal)).error, 'prepare_again');
+  for (const folder of folders) await assert.rejects(lstat(join(f.dataDir, folder)), { code: 'ENOENT' });
+  await f.service.dispose();
+  assert.deepEqual(await readdir(f.dataDir), []);
+});
+
+test(`${tag} expires a retained preview even if the browser stays connected`, async (t) => {
+  const f = await example(t);
+  const browser = new AbortController();
+  const now = Date.now();
+  const clock = t.mock.method(Date, 'now', () => now);
+  assert.equal((await f.prepare({}, browser.signal)).status, 'ready');
+  clock.mock.mockImplementation(() => now + 60 * 60 * 1000);
+  assert.equal((await f.preview(browser.signal)).error, 'prepare_again');
+  assert.deepEqual(await readdir(f.dataDir), []);
+});
+
+test(`${tag} disposes Host runs without removing a replacement Host's new preparation`, async (t) => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const f = await example(t, { beforePackage: async (zip) => {
+    entered.resolve(zip);
+    await release.promise;
+  } });
+  const old = f.prepare();
+  const oldZip = await entered.promise;
+  const disposing = f.service.dispose();
+
+  const { files, report } = await inspect(f.taskDir, 0);
+  const bytes = archive(files);
+  const next = f.makeService({ cli: {
+    taskPreflight: () => report,
+    async taskPackage({ out }) {
+      await writeFile(out, bytes);
+      await writeFile(out + '.manifest.json', JSON.stringify({ schema_version: 'playground-task-package/v1',
+        archive: { path: 'task.zip', size_bytes: bytes.length, sha256: digest(bytes) }, preflight: report }));
+    },
+  } });
+  t.after(() => next.dispose?.());
+  const prepared = await next.prepare(f.input).finally(release.resolve);
+  assert.equal(prepared.status, 'ready');
+  assert.equal((await old).error, 'superseded');
+  await disposing;
+  assert.equal((await next.preview(f.input)).status, 'ready');
+  await assert.rejects(lstat(oldZip), { code: 'ENOENT' });
+});
+
+test(`${tag} reaps expired preparations after Host restart and preserves copied or unmarked directories`, async (t) => {
+  const f = await example(t);
+  const { files, report } = await inspect(f.taskDir, 0);
+  const bytes = archive(files);
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
+    import { readdir, writeFile } from 'node:fs/promises';
+    import { createAuthoring } from ${JSON.stringify(new URL('../lib/authoring.js', import.meta.url).href)};
+    const [dataDir, input, workspace, report, zip, sha] = process.argv.slice(1);
+    const service = createAuthoring({ dataDir, workspaceRegistry: { list: () => [{ path: workspace, id: 'workspace' }] },
+      cli: { taskPreflight: () => JSON.parse(report), async taskPackage({ out }) {
+        const bytes = Buffer.from(zip, 'base64');
+        await writeFile(out, bytes);
+        await writeFile(out + '.manifest.json', JSON.stringify({ schema_version: 'playground-task-package/v1',
+          archive: { path: 'task.zip', size_bytes: bytes.length, sha256: sha }, preflight: JSON.parse(report) }));
+      } },
+    });
+    const result = await service.prepare(JSON.parse(input));
+    if (result.status !== 'ready') throw new Error(JSON.stringify(result));
+    console.log((await readdir(dataDir))[0]);
+  `, f.dataDir, JSON.stringify(f.input), f.workspace, JSON.stringify(report), bytes.toString('base64'), digest(bytes)]);
+  const abandoned = join(f.dataDir, stdout.trim());
+  const lease = join(abandoned, 'owner.json');
+  await utimes(lease, new Date(0), new Date(0));
+  const unmarked = join(f.dataDir, 'prepare-Aaaaa1');
+  const replaced = join(f.dataDir, 'prepare-Bbbbb2');
+  await mkdir(unmarked, { mode: 0o700 });
+  await cp(abandoned, replaced, { recursive: true, preserveTimestamps: true });
+
+  assert.equal((await f.prepare()).status, 'ready');
+  const live = join(f.zip, '..');
+  await utimes(join(live, 'owner.json'), new Date(0), new Date(0));
+
+  const restarted = f.makeService();
+  t.after(() => restarted.dispose?.());
+  assert.equal((await restarted.prepare(f.input)).status, 'ready');
+  assert.equal((await restarted.preview(f.input)).status, 'ready');
+  await assert.rejects(lstat(abandoned), { code: 'ENOENT' });
+  assert.ok((await lstat(unmarked)).isDirectory());
+  assert.ok((await lstat(replaced)).isDirectory());
+  assert.ok((await lstat(live)).isDirectory());
+  assert.equal((await f.preview()).status, 'ready');
+});
+
+test('[authoring-real-cli] prepares the Harbor fixture and verifies the archive and categories', { skip: !process.env.DSH_AUTHORING_REAL_CLI }, async (t) => {
+  const f = await example(t, { realCli: process.env.DSH_AUTHORING_REAL_CLI });
+  assert.equal((await f.prepare()).status, 'ready');
+  const entries = await readdir(f.dataDir, { recursive: true });
+  const zip = entries.find((entry) => entry.endsWith('task.zip'));
+  const bytes = await readFile(join(f.dataDir, zip));
+  const preview = await f.preview();
+  assert.equal(preview.archive.sha256, digest(bytes));
+  assert.equal(preview.archive.sizeBytes, bytes.length);
+  assert.deepEqual(preview.archive.counts, { agent: 2, runtime: 1, hidden: 2, unknown: 0 });
+  assert.equal(preview.preflight.summary.errors, 0);
+  assert.equal(preview.preflight.summary.warnings, 5);
+});
+
+
+test('[review-142] retries a busy detached run after the browser disconnects', async (t) => {
+  const f = await example(t);
+  const attempts = [];
+  let busy = true;
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  // Make a new service so its recovery interval is controlled by this clock.
+  const recovering = f.makeService({ async removeTree(folder, options) {
+    attempts.push(folder);
+    if (busy) throw Object.assign(new Error('ZIP still open'), { code: 'EBUSY' });
+    await rm(folder, options);
+  } });
+  t.after(() => recovering.dispose());
+  const peer = new AbortController();
+  assert.equal((await recovering.prepare(f.input, undefined, peer.signal)).status, 'ready');
+  peer.abort();
+  assert.equal((await recovering.preview(f.input, undefined, peer.signal)).error, 'prepare_again');
+  const folders = (await readdir(f.dataDir, { withFileTypes: true })).filter((entry) => entry.isDirectory());
+  assert.equal(folders.length, 1, 'the blocked detached run remains on disk');
+  const detached = join(f.dataDir, folders[0].name);
+  assert.deepEqual(attempts, [detached]);
+  assert.match(detached, /\.reap-/);
+  busy = false;
+  t.mock.timers.tick(15 * 60 * 1000);
+  await recovering.dispose();
+  assert.equal(attempts.length, 2);
+  assert.match(attempts[1], /\.reap-/);
+  assert.deepEqual(await readdir(f.dataDir), []);
+});
+
+test('[review-142] resolves a relative CLI from Host cwd and runs in the private cwd', async (t) => {
+  const { createPlaygroundCli } = await modules();
+  const f = await example(t);
+  const bin = join(f.root, 'bin');
+  const run = join(f.root, 'run');
+  const alias = join(f.root, 'run-alias');
+  const log = join(run, 'calls.jsonl');
+  await mkdir(bin);
+  await mkdir(run);
+  await symlink(run, alias, 'junction');
+  await writeFile(join(bin, 'playground.cjs'), `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.appendFileSync('calls.jsonl', JSON.stringify({ cwd: process.cwd(), tmpdir: process.env.TMPDIR, action: process.argv[3] }) + '\\n');
+console.log('{}');
+`, { mode: 0o700 });
+  t.mock.method(process, 'cwd', () => f.root);
+  const cli = createPlaygroundCli({ command: join('bin', 'playground.cjs') });
+  await cli.taskPreflight({ taskDir: f.taskDir, cwd: alias });
+  await cli.taskPackage({ taskDir: f.taskDir, out: join(run, 'task.zip'), cwd: alias });
+  const calls = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
+  const canonicalRun = await realpath(run);
+  assert.deepEqual(calls, ['preflight', 'package'].map((action) => ({ cwd: canonicalRun, tmpdir: canonicalRun, action })));
+});
+
+test('[review-142] accepts Windows namespace aliases and rejects escapes and child aliases', async () => {
+  const { canonicalSource } = await import('../lib/authoring-snapshot.js');
+  const root = 'C:\\Workspace';
+  const registered = '\\\\?\\' + root;
+  const task = win32.join(root, 'task');
+  const outside = 'D:\\outside\\task';
+  const link = win32.join(root, 'link');
+  const junction = win32.join(root, 'junction');
+  let mismatched = false;
+  const dirs = new Map([[registered, registered], [task, '\\\\?\\' + task], [registered + '\\task', task], [outside, outside], [link, outside], [junction, task]]);
+  const options = { paths: win32, async resolvePath(path) {
+    assert.ok(dirs.has(path), `unexpected realpath: ${path}`);
+    return dirs.get(path);
+  }, async stat(path) {
+    assert.ok([root, task, junction, registered, '\\\\?\\' + task].includes(path), `unexpected lstat: ${path}`);
+    const ino = path.endsWith('task') ? (mismatched && path !== task ? 3n : 2n) : 1n;
+    return { dev: 1n, ino, birthtimeNs: 0n, isDirectory: () => path !== junction };
+  } };
+  assert.equal(await canonicalSource(registered, task, options), task);
+  assert.equal(await canonicalSource(registered, registered + '\\task', options), task);
+  await assert.rejects(canonicalSource(registered, outside, options), { code: 'directory_outside_workspace' });
+  await assert.rejects(canonicalSource(registered, link, options), { code: 'unsafe_source' });
+  await assert.rejects(canonicalSource(registered, junction, options), { code: 'unsafe_source' });
+  mismatched = true;
+  await assert.rejects(canonicalSource(registered, task, options), { code: 'unsafe_source' });
+});
+
+async function fileStreams(t, observe) {
+  const file = await open(fixture + 'instruction.md', 'r');
+  const prototype = Object.getPrototypeOf(file);
+  await file.close();
+  const original = prototype.createReadStream;
+  t.mock.method(prototype, 'createReadStream', function (options) {
+    const stream = original.call(this, options);
+    observe(this, stream, options);
+    return stream;
+  });
+}
+
+test('[review-142] cancels the ZIP stream before opening the manifest and keeps a valid preview', async (t) => {
+  const f = await example(t);
+  const prepared = await f.prepare();
+  assert.equal(prepared.status, 'ready');
+  const { sizeBytes } = prepared.archive;
+  const controller = new AbortController();
+  const artifactStreams = [];
+  const sizes = new Set([sizeBytes, (await lstat(f.zip + '.manifest.json')).size]);
+  const fixtureSizes = await Promise.all((await readdir(f.taskDir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile()).map((entry) => lstat(join(entry.parentPath, entry.name)).then(({ size }) => size)));
+  assert.ok(fixtureSizes.every((size) => !sizes.has(size)));
+  await fileStreams(t, (file, stream, options) => {
+    const read = file.stat().then(({ size }) => {
+      if (!sizes.has(size)) return;
+      artifactStreams.push({ size, signal: options.signal, stream });
+      if (size === sizeBytes) controller.abort();
+    });
+    // Wait for the stat before the async iterator pulls its first chunk.
+    const iterate = stream[Symbol.asyncIterator];
+    stream[Symbol.asyncIterator] = async function* () {
+      await read;
+      yield* { [Symbol.asyncIterator]: () => iterate.call(this) };
+    };
+  });
+  assert.equal((await f.service.preview(f.input, controller.signal)).error, 'prepare_again');
+  assert.deepEqual(artifactStreams.map(({ size }) => size), [sizeBytes]);
+  assert.ok(artifactStreams[0].signal?.aborted);
+  assert.equal(artifactStreams[0].stream.errored?.name, 'AbortError');
+  t.mock.restoreAll();
+  assert.equal((await f.preview()).status, 'ready');
+});
+
+for (const [label, edit, findingCode, path] of [
+  ['missing required file', (root) => rm(join(root, 'instruction.md')), 'REQUIRED_PATH_MISSING', 'instruction.md'],
+  ['oversized file', async (root) => {
+    const file = join(root, 'z-large.bin');
+    await writeFile(file, '');
+    await truncate(file, 64 * 1024 * 1024 + 1);
+  }, 'FILE_TOO_LARGE', 'z-large.bin'],
+  ['oversized total', async (root) => {
+    for (let n = 0; n < 8; n++) {
+      const file = join(root, `budget-${n}.bin`);
+      await writeFile(file, '');
+      await truncate(file, 64 * 1024 * 1024);
+    }
+  }, 'PACKAGE_TOO_LARGE', undefined],
+]) {
+  test(`[review-142] reports ${label} before reading or copying task contents`, async (t) => {
+    let copies = 0, reads = 0;
+    const f = await example(t, { duringCopy: () => { copies++; } });
+    await edit(f.taskDir);
+    await fileStreams(t, (_file, stream) => {
+      reads++;
+      stream.destroy();
+      throw new Error('Task content was opened before the local check');
+    });
+    const result = await f.prepare();
+    assert.equal(reads, 0);
+    assert.equal(copies, 0);
+    assert.deepEqual(f.calls, []);
+    assert.equal(result.status, 'preflight_failed');
+    assert.ok(result.preflight.findings.some((finding) => finding.severity === 'error'
+      && finding.code === findingCode && finding.path === path && finding.fix));
+  });
+}
+
+test('[review-142b] reclaims a partially deleted ZIP after the Host restarts', async (t) => {
+  const f = await example(t);
+  const peer = new AbortController();
+  let detached;
+  const first = f.makeService({ async removeTree(folder) {
+    detached = folder;
+    await rm(join(folder, 'owner.json'));
+    throw Object.assign(new Error('ZIP still open'), { code: 'EBUSY' });
+  } });
+  assert.equal((await first.prepare(f.input, undefined, peer.signal)).status, 'ready');
+  peer.abort();
+  await first.dispose();
+  assert.match(detached, /\.reap-/);
+  assert.ok((await lstat(join(detached, 'task.zip'))).isFile());
+
+  // A copy of a pending directory and its record cannot authorize deleting it.
+  const entries = await readdir(f.dataDir);
+  const replaced = join(f.dataDir, 'prepare-Abc123.reap-01234567-89ab-cdef-0123-456789abcdef');
+  await cp(detached, replaced, { recursive: true });
+  for (const entry of entries.filter((name) => name.endsWith('.reap.json'))) {
+    await cp(join(f.dataDir, entry), replaced + '.reap.json');
+  }
+
+  const second = f.makeService();
+  t.after(() => second.dispose());
+  await second.dispose(); // Wait for its startup sweep without preparing another run.
+  await assert.rejects(lstat(detached), { code: 'ENOENT' });
+  assert.ok((await lstat(join(replaced, 'task.zip'))).isFile());
+  assert.ok(!(await readdir(f.dataDir)).some((name) => name.startsWith(basename(detached))));
+});
+
+test('[review-142b] expands Windows short names per directory and rejects links and escapes', async () => {
+  const { canonicalSource } = await import('../lib/authoring-snapshot.js');
+  const drive = 'C:\\';
+  const workspace = win32.join(drive, 'Workspace Long');
+  const workspaceShort = win32.join(drive, 'WORKSP~1');
+  const parent = win32.join(workspace, 'Task Projects');
+  const task = win32.join(parent, 'Harbor Example');
+  const shortParent = win32.join(workspace, 'TASKPR~1');
+  const shortTask = win32.join(parent, 'HARBOR~1');
+  const shortInput = win32.join(workspace, 'TASKPR~1', 'HARBOR~1');
+  const allShort = win32.join(workspaceShort, 'TASKPR~1', 'HARBOR~1');
+  const junction = win32.join(workspace, 'JUNCTI~1');
+  const linkedTask = win32.join(junction, 'HARBOR~1');
+  const outside = win32.join(drive, 'Outside', 'HARBOR~1');
+  const unrelatedDrive = 'D:\\HARBOR~1';
+  const real = new Map(Object.entries({ [workspaceShort]: workspace, [shortParent]: parent, [shortTask]: task,
+    [shortInput]: task, [allShort]: task, [junction]: parent, [linkedTask]: task }));
+  const directories = [drive, workspace, parent, task];
+  const options = {
+    paths: win32,
+    resolvePath: async (path) => {
+      assert.ok(path !== outside && path !== unrelatedDrive, 'reject foreign paths before resolving the selection');
+      return real.get(path) ?? path;
+    },
+    stat: async (path) => {
+      const index = directories.indexOf(real.get(path) ?? path);
+      if (path === win32.dirname(outside)) throw Object.assign(new Error('Unknown directory'), { code: 'ENOENT' });
+      assert.ok(index >= 0, path);
+      return { dev: 1n, ino: BigInt(index + 1), birthtimeNs: 0n, isDirectory: () => path !== junction };
+    },
+  };
+  for (const input of [task, shortInput, allShort]) {
+    assert.equal(await canonicalSource(workspace, input, options), task);
+  }
+  await assert.rejects(canonicalSource(workspace, outside, options), { code: 'directory_outside_workspace' });
+  await assert.rejects(canonicalSource(workspace, unrelatedDrive, options), { code: 'directory_outside_workspace' });
+  await assert.rejects(canonicalSource(workspace, linkedTask, options), { code: 'unsafe_source' });
+});
+
+test('[review-142b] rejects malformed CLI preflight metadata before packaging', async (t) => {
+  const f = await example(t);
+  let alteration;
+  const service = f.makeService({ cli: {
+    async taskPreflight({ taskDir }) {
+      const { report } = await inspect(taskDir, 0);
+      return { ...report, ...alteration };
+    },
+    async taskPackage() { assert.fail('malformed preflight must stop packaging'); },
+  } });
+  t.after(() => service.dispose());
+  for (const fields of [
+    { profile: {} }, { public_metadata: [] },
+    ...[{ title: {} }, { title: 42 }, { workflow_steps: {} }, { outputs: {} }, { outputs: [null] },
+      { outputs: [{ file: 42 }] }, { checks: -1 }, { claims: '1' }].map((public_metadata) => ({ public_metadata })),
+  ]) {
+    alteration = fields;
+    assert.deepEqual(await service.prepare(f.input), { status: 'unavailable', error: 'cli_response' }, JSON.stringify(fields));
+  }
+});
+
+
+test('[review-142c] accepts a registered Windows junction through its long and short parent paths', async () => {
+  const { canonicalSource } = await import('../lib/authoring-snapshot.js');
+  const parent = 'C:\\Author Workspaces';
+  const shortParent = 'C:\\AUTHOR~1';
+  const workspace = win32.join(parent, 'Registered');
+  const shortWorkspace = win32.join(shortParent, 'Registered');
+  const otherWorkspace = win32.join(shortParent, 'Other');
+  const target = 'D:\\Task Storage';
+  const task = win32.join(target, 'Forge Task');
+  const selected = win32.join(workspace, 'Forge Task');
+  const selectedShort = win32.join(shortWorkspace, 'Forge Task');
+  const selectedOther = win32.join(otherWorkspace, 'Forge Task');
+  const resolved = new Map([
+    [workspace, target], [shortWorkspace, target], [selected, task], [selectedShort, task],
+  ]);
+  const entries = new Map([
+    [parent, [1n, true]], [shortParent, [1n, true]], [win32.join(parent, 'Other'), [2n, false]],
+    [target, [3n, true]], [task, [4n, true]], [workspace, [5n, false]],
+  ]);
+  const options = {
+    paths: win32,
+    async resolvePath(path) {
+      assert.ok(resolved.has(path), `Unexpected realpath: ${path}`);
+      return resolved.get(path);
+    },
+    async stat(path) {
+      assert.ok(entries.has(path), `Unexpected lstat: ${path}`);
+      const [ino, directory] = entries.get(path);
+      return { dev: 1n, ino, birthtimeNs: 0n, isDirectory: () => directory };
+    },
+  };
+  assert.equal(await canonicalSource(workspace, selected, options), task);
+  assert.equal(await canonicalSource(workspace, selectedShort, options), task);
+  await assert.rejects(canonicalSource(workspace, selectedOther, options), { code: 'directory_outside_workspace' });
+  resolved.set(shortWorkspace, 'D:\\Other Storage');
+  await assert.rejects(canonicalSource(workspace, selectedShort, options), { code: 'directory_outside_workspace' });
+});
