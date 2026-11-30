@@ -8743,9 +8743,13 @@ test('[review-145] Home refresh displays the newly published period, keeps it on
   t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.parse('2035-01-03T12:00:00Z') });
   let published = '1';
   let scheduleUnavailable = false;
+  let hubStatus = 'active';
   const labels = { 1: '第一期', 2: '第二期' };
   const client = createPlaygroundClient({ baseUrl: 'https://example.test/api', fetchImpl: async (url) => {
-    if (url.pathname === '/api/contests' || url.pathname === '/api/hackathon/seasons') return Response.json([]);
+    if (url.pathname === '/api/contests') {
+      return Response.json([{ slug: 'llm-deploy', hasPage: true, visibility: 'public', status: hubStatus }]);
+    }
+    if (url.pathname === '/api/hackathon/seasons') return Response.json([]);
     if (url.pathname === '/contests') {
       if (scheduleUnavailable) return new Response('', { status: 503 });
       return new Response('<script type="module" src="/period-' + published + '.js"></script>');
@@ -8789,8 +8793,21 @@ test('[review-145] Home refresh displays the newly published period, keeps it on
   await settle();
   const afterFailure = renderHome();
   assert.match(periodHeading(afterFailure), /第二期/);
-  assert.match(text(afterFailure), /读取失败/);
-  buttonLabeled(page.f, afterFailure, '看赛题').props.onClick();
+  assert.match(text(afterFailure), /有赛程未更新/);
+  assert.match(text(afterFailure), /模型部署赛/);
+
+  hubStatus = 'ended';
+  const otherView = await service.query({ action: 'home_section', section: 'competitions' });
+  assert.deepEqual(otherView.value.map(({ id }) => id), ['bohr-product']);
+  t.mock.timers.tick(300000);
+  await scheduleRead;
+  await settle();
+  const reconciled = renderHome();
+  assert.doesNotMatch(text(reconciled), /模型部署赛/);
+  assert.match(text(reconciled), /读取失败.*重试/);
+  assert.equal(page.f.find(reconciled, (node) => node.type === 'time')?.props.dateTime,
+    new Date(otherView.updatedAt).toISOString());
+  buttonLabeled(page.f, reconciled, '看赛题').props.onClick();
   page.render();
   const catalogProps = page.calls.findLast(([, input]) => input.section === 'catalog')[1];
   const library = page.f.registrations.get('playground.library');

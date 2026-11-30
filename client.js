@@ -5601,9 +5601,9 @@ function useHomeSections(query) {
     try {
       const result = await query({ action: "home_section", section: name }, request.signal);
       if (!request.isCurrent()) return;
-      if (result?.ok) {
+      if (result?.value !== void 0) {
         const { value, updatedAt, metadataStale } = result;
-        setSection(name, () => ({ status: "ready", entry: { value, updatedAt, metadataStale } }));
+        setSection(name, () => ({ status: result.ok ? "ready" : "failed", entry: { value, updatedAt, metadataStale } }));
       } else {
         setSection(name, (previous) => ({ ...previous, status: "failed" }));
       }

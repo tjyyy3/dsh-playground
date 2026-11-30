@@ -614,7 +614,7 @@ test('[review-145] a stale schedule fails the Home competition refresh and prese
   const failed = await query(request);
   const cached = await query({ action: 'home_cache' });
   assert.deepEqual({ failed, cached }, {
-    failed: { ok: false },
+    failed: { ok: false, value: first.value, updatedAt: first.updatedAt },
     cached: { ok: true, sections: { competitions: { value: first.value, updatedAt: first.updatedAt } } },
   });
 
@@ -730,6 +730,75 @@ test('[review-145c] keeps a schedule-only competition in the aggregate Home quer
 });
 
 for (const source of ['hub', 'seasons']) {
+  test(`[review-145d] cold Home preserves healthy cards when ${source} returns 503`, async (t) => {
+    const isHub = source === 'hub';
+    const query = await homeScheduleFixture(t, {
+      entry: () => 'first',
+      bundles: new Map([['/first.js', homeScheduleBundle('1')]]),
+      hub: [{ slug: 'llm-deploy', hasPage: true, visibility: 'public', status: 'active' }],
+      seasons: [{ id: 91, slug: 'fixture', nameEn: 'Fixture contest', status: 'active' }],
+      unavailable: (path) => path === (isHub ? '/api/contests' : '/api/hackathon/seasons'),
+    });
+    const section = await query({ action: 'home_section', section: 'competitions' });
+    const aggregate = await query({ action: 'home' });
+    const ids = (items) => items?.map(({ id }) => id).sort();
+    const expected = ['bohr-product', isHub ? 'season:fixture' : 'llm-deploy'];
+    assert.deepEqual([ids(section.value), ids(aggregate.competitions)], [expected, expected]);
+    assert.equal(section.metadataStale, true);
+    assert.equal(aggregate.competitionMetadataStale, true);
+  });
+
+  for (const successFirst of [true, false]) test(`[review-145d] an empty ${source} success wins when it settles ${successFirst ? 'before' : 'after'} a newer failure`, async () => {
+    const isHub = source === 'hub';
+    const initial = isHub
+      ? [{ slug: 'llm-deploy', visibility: 'public', status: 'active' }]
+      : { items: [{ slug: 'fixture', status: 'active' }] };
+    const empty = isHub ? [] : { items: [] };
+    const siblingValue = isHub ? { items: [] } : [];
+    let readSource = async () => initial;
+    let readSibling = async () => siblingValue;
+    const query = homeService({
+      baseUrl: 'https://example.test/api',
+      noticeHub: () => (isHub ? readSource() : readSibling()),
+      listCompetitions: () => (isHub ? readSibling() : readSource()),
+      getCompetitionSchedules: async () => ({}),
+    });
+    const section = { action: 'home_section', section: 'competitions' };
+    const first = await query(section);
+    assert.deepEqual(first.value.map(({ id }) => id), [isHub ? 'llm-deploy' : 'season:fixture']);
+
+    const abortedSource = Promise.withResolvers();
+    const abort = new AbortController();
+    readSource = () => abortedSource.promise;
+    const aborted = query(section, abort.signal);
+    abort.abort();
+    abortedSource.resolve(empty);
+    await assert.rejects(aborted, { name: 'AbortError' });
+    const unavailable = async () => { throw Error('HTTP 503'); };
+    readSource = unavailable;
+    assert.deepEqual((await query(section)).value, first.value);
+
+    const success = Promise.withResolvers();
+    const sibling = Promise.withResolvers();
+    readSource = () => success.promise;
+    readSibling = () => sibling.promise;
+    const recovering = query(section);
+    if (successFirst) {
+      success.resolve(empty);
+      await success.promise;
+    }
+
+    readSource = unavailable;
+    readSibling = async () => siblingValue;
+    const later = await query(section);
+    if (!successFirst) success.resolve(empty);
+    sibling.resolve(siblingValue);
+    assert.deepEqual((await recovering).value, []);
+    assert.equal(later.metadataStale, true);
+    assert.deepEqual(later.value, successFirst ? [] : first.value);
+    assert.deepEqual((await query({ action: 'home_cache' })).sections.competitions.value, []);
+  });
+
   test(`[review-145c] preserves ${source} competitions when that source fails and still applies new schedules`, async (t) => {
     let entry = 'first';
     let failedPath;
@@ -774,6 +843,44 @@ for (const source of ['hub', 'seasons']) {
     assert.equal(afterEmpty.metadataStale, true);
   });
 }
+
+test('[review-145d] fresh Home periods supersede a stale lobby deadline or ended status', async (t) => {
+  let now = Date.parse('2035-01-03T12:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const startAt = '2035-01-01T00:00:00Z';
+  const oldEnd = '2035-01-04T00:00:00Z';
+  const newEnd = '2035-01-08T00:00:00Z';
+  let period = { slug: 'first', startAt, endAt: oldEnd, challengeIds: ['fixture'] };
+  let hubStatus = 'active';
+  let hubUnavailable = false;
+  const query = homeService({
+    baseUrl: 'https://example.test/api',
+    noticeHub: async () => {
+      if (hubUnavailable) throw Error('HTTP 503');
+      return [{ slug: 'pku', visibility: 'public', status: hubStatus, startAt, endAt: oldEnd }];
+    },
+    listCompetitions: async () => ({ items: [] }),
+    getCompetitionSchedules: async () => ({ pku: { periods: [period] } }),
+  });
+  const section = { action: 'home_section', section: 'competitions' };
+  assert.equal((await query(section)).value[0].defaultPeriod, 'first');
+
+  now = Date.parse('2035-01-05T00:00:00Z');
+  period = { ...period, slug: 'extended', endAt: newEnd };
+  hubUnavailable = true;
+  const deadlineFallback = await query(section);
+
+  hubStatus = 'ended';
+  hubUnavailable = false;
+  assert.deepEqual((await query(section)).value, []);
+  hubUnavailable = true;
+  const endedFallback = await query(section);
+  for (const result of [deadlineFallback, endedFallback]) {
+    assert.equal(result.metadataStale, true);
+    assert.deepEqual(result.value.map(({ id, status, endAt, defaultPeriod }) => [id, status, endAt, defaultPeriod]),
+      [['pku', 'live', newEnd, 'extended']]);
+  }
+});
 
 test('[home-progressive] the Host keeps public successes across failures and ignores aborted or out-of-order results', async (t) => {
   const reads = [];
