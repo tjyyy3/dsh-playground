@@ -5,6 +5,7 @@ import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { accountCheckDetail, renderSettingsAuth } from './account-view.js';
 import { useDisplayedDiagnostic } from './diagnostics.js';
+import { useControllerCodexAccess } from './controller-codex-access.js';
 
 // Where the Host found the token it uses (`tokenSource` of the auth query); the value never reaches the Client.
 // `dsh_other` is a value the DSH credential store answered from an origin the Host could not confirm, so
@@ -98,13 +99,14 @@ function savedSwitchNote(attempt, current) {
   return msg(`已验证当前账号 ${target}。`, `Verified the current account as ${target}.`);
 }
 
-function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, onStatusChange, settings, active = true, diagnostics }) {
+function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
   // `state` is the last auth answer (null until the first one). It stays rendered while a re-check runs,
   // so the controls keep their place; `checking` only marks the re-check.
   const [state, setState] = React.useState(null);
   const [checking, setChecking] = React.useState(true);
   const scope = useRequestScope([query]);
   const page = useRequestScope([query, active]);
+  const codexAccess = useControllerCodexAccess(settings && active, query, setControllerCodexAccess);
   const latest = React.useRef({ query }).current;
   const tokenId = React.useId();
   const statusRef = React.useRef(null);
@@ -300,7 +302,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
             h('button', { type: 'submit', className: 'pg-button pg-primary', disabled: loginBusy || writingToken || !email.trim() || !password }, loginBusy ? msg('正在登录…', 'Signing in…') : msg('登录 Playground', 'Sign in to Playground')),
             loginError ? h('p', { className: 'pg-error', role: 'alert' }, loginError) : null)];
   if (settings) return active ? renderSettingsAuth({
-    checking, loading, current, user, sourceLabel, verifiedTime, refused, refusedBadge, refusedText,
+    checking, loading, current, codexAccess, user, sourceLabel, verifiedTime, refused, refusedBadge, refusedText,
     failedCheck, statusRef, note, overridden, switchNote, configNote, fromConfig, verifyFirst, token, tokenError, checkDetail,
     preview, previewIsCurrent: preview && sameAccount(accountSwitch.previous, preview) === true,
     pageUrl, loginBusy, tokenBusy, writingToken, otherLogin, changeToken, check,

@@ -5116,7 +5116,7 @@ test('#25: an ordinary conversation bound with playground_bind_task appears in t
 });
 
 // #12: the API token login. `auth` is what the Host's auth query answers; every RPC and credential call is recorded.
-async function tokenPanel(t, auth, { credentials, call, language, settings } = {}) {
+async function tokenPanel(t, auth, { credentials, call, language, settings, codexAccess } = {}) {
   const calls = [];
   const opened = [];
   let value = auth;
@@ -5131,6 +5131,7 @@ async function tokenPanel(t, auth, { credentials, call, language, settings } = {
     connection: { rpc: { call: async (...args) => {
       calls.push(['rpc', ...args.slice(0, 3)]);
       if (call) return call(...args);
+      if (args[2].args.input.action === 'controller_codex_access') return { ok: true, value: codexAccess };
       if (args[1] === 'playgroundQueries/startAccountSwitch') {
         const id = crypto.randomUUID();
         return { ok: true, value: { ok: true, id, proof: crypto.randomUUID(), credential: 'PLAYGROUND_SWITCH_' + '1'.repeat(8) + '_' + id.replaceAll('-', '').toUpperCase() } };
@@ -5140,7 +5141,8 @@ async function tokenPanel(t, auth, { credentials, call, language, settings } = {
   }, { localStorage: { getItem: (key) => key === 'dsh-playground.ui-language' ? language ?? null : null } });
   globalThis.window.open = (...args) => { opened.push(args); };
   const authElement = f.workbench(undefined).auth;
-  const element = { ...authElement, props: { ...authElement.props, settings } };
+  const { setControllerCodexAccess } = f.registrations.get('main').definition.inject();
+  const element = { ...authElement, props: { ...authElement.props, settings, setControllerCodexAccess } };
   const view = { calls, opened, f, element, setAuth: (next) => { value = next; },
     tree: await f.mount(element),
     rerender: () => { view.tree = f.render(element.type, element.props); return view.tree; },
@@ -7533,7 +7535,10 @@ test('the login indicator retains the account mark until a delayed recheck finis
   const props = { controllerSelection: {}, useControllerTarget: (select) => select(null),
     useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
     useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null,
-    query: async () => checks++ ? next.promise : { authenticated: true, user: { name: 'Initial Account' } },
+    query: async ({ action }) => {
+      if (action === 'controller_codex_access') return { enabled: false, editable: false, reason: 'editor_unavailable' };
+      return checks++ ? next.promise : { authenticated: true, user: { name: 'Initial Account' } };
+    },
   };
   const tree = () => f.render(Main, props);
   const mark = () => f.find(tree(), (node) => node.props?.className === 'pg-controller-account-mark');
@@ -9492,6 +9497,167 @@ async function settingsPageFixture(t, { version = null, cliUpdate, configuredBas
   return { f, main, props, root, page, connection, open, getPage,
     render: () => f.render(page.type, { ...getPage().props, checks, cliUpdate, configuredBase }) };
 }
+
+for (const authFailure of [false, true]) {
+  test(`[review-141] connection settings can save access with sign-in ${authFailure ? 'failed' : 'pending'}`, async (t) => {
+    const saves = [];
+    const auth = deferred();
+    let enabled = false;
+    let reconnecting = false;
+    const panel = await tokenPanel(t, null, { settings: true, async call(_path, method, { args: { input } }) {
+      if (method === 'playgroundQueries/setControllerCodexAccess') {
+        saves.push(input);
+        enabled = input.enabled;
+        reconnecting = true;
+        throw new Error('synthetic reconnect while applying the config');
+      }
+      if (input.action === 'controller_codex_access') {
+        if (reconnecting) {
+          reconnecting = false;
+          throw new Error('synthetic reconnect still in progress');
+        }
+        return { ok: true, value: { enabled, editable: true } };
+      }
+      assert.equal(input.action, 'auth');
+      if (authFailure) throw new Error('synthetic sign-in failure');
+      return auth.promise;
+    } });
+    assert.match(panel.text(), /已关闭（默认）/);
+    assert.match(panel.text(), authFailure ? /检测失败/ : /正在检测/);
+    await panel.button('开启').props.onClick();
+    panel.rerender();
+    assert.deepEqual(saves, [{ enabled: true }]);
+    assert.match(panel.text(), /已开启/);
+    assert.match(panel.text(), /已保存并生效/);
+    assert.match(panel.text(), authFailure ? /检测失败/ : /正在检测/);
+  });
+}
+
+test('[review-141c] retries saving when editable readback disagrees with a read-only save reply', async (t) => {
+  const saves = [];
+  let enabled = true;
+  const panel = await tokenPanel(t, null, { settings: true, async call(_path, method, { args: { input } }) {
+    if (method === 'playgroundQueries/setControllerCodexAccess') {
+      saves.push(input);
+      if (saves.length === 1) return { ok: true, value: { ok: false, reason: 'config_layer_read_only' } };
+      enabled = input.enabled;
+      return { ok: true, value: { ok: true } };
+    }
+    return { ok: true, value: input.action === 'controller_codex_access'
+      ? { enabled, editable: true } : { authenticated: false } };
+  } });
+  await panel.button('关闭').props.onClick();
+  panel.rerender();
+  assert.match(panel.text(), /已开启/);
+  assert.match(panel.text(), /无法保存/);
+  assert.doesNotMatch(panel.text(), /allowControllerCodexChats/);
+  assert.ok(panel.button('关闭'));
+  await panel.button('关闭').props.onClick();
+  panel.rerender();
+  assert.deepEqual(saves, [{ enabled: false }, { enabled: false }]);
+  assert.match(panel.text(), /已关闭（默认）/);
+  assert.match(panel.text(), /已保存并生效/);
+});
+
+test('[review-141b] refreshes access without repeating a write when saving and readback fail', async (t) => {
+  let loseReadback = false;
+  let saves = 0;
+  const panel = await tokenPanel(t, null, { settings: true, async call(_path, method, { args: { input } }) {
+    if (method === 'playgroundQueries/setControllerCodexAccess') {
+      saves++;
+      loseReadback = true;
+      return { ok: true, value: { ok: false, reason: 'save_failed' } };
+    }
+    if (input.action !== 'controller_codex_access') return { ok: true, value: { authenticated: false } };
+    if (loseReadback) throw new Error('synthetic readback failure');
+    return { ok: true, value: { enabled: true, editable: true } };
+  } });
+  await panel.button('关闭').props.onClick();
+  panel.rerender();
+  assert.match(panel.text(), /无法保存/);
+  assert.equal(panel.button('关闭'), undefined);
+  const refresh = panel.button('刷新权限状态');
+  assert.ok(refresh);
+  loseReadback = false;
+  await refresh.props.onClick();
+  panel.rerender();
+  assert.ok(panel.button('关闭'));
+  assert.equal(saves, 1);
+});
+
+test('[review-141b] points the read-only fallback to the active plugin configuration', async (t) => {
+  const panel = await tokenPanel(t, { authenticated: false }, { settings: true,
+    codexAccess: { enabled: false, editable: false, reason: 'editor_unavailable' } });
+  assert.match(panel.text(), /当前生效的插件配置.*allowControllerCodexChats.*true.*重新加载插件/);
+  assert.doesNotMatch(panel.text(), /DSH 插件设置/);
+  assert.equal(panel.button('开启'), undefined);
+});
+
+for (const [reason, detail, target] of [
+  ['editor_path_incompatible', /当前 DSH 版本不支持从工作台保存此路径加载的插件/, /当前生效的插件配置/],
+  ['config_layer_read_only', /当前配置层无法写入/, /当前生效的配置层/],
+]) {
+  test(`[review-141c] shows ${reason} and the effective value after a refused save`, async (t) => {
+    let saves = 0;
+    const panel = await tokenPanel(t, null, { settings: true, async call(_path, method, { args: { input } }) {
+      if (method === 'playgroundQueries/setControllerCodexAccess') {
+        saves++;
+        return { ok: true, value: { ok: false, reason } };
+      }
+      if (input.action !== 'controller_codex_access') return { ok: true, value: { authenticated: false } };
+      // A reconnect can interrupt readback. Retain the last confirmed effective value.
+      if (saves && reason === 'editor_path_incompatible') throw new Error('synthetic reconnect');
+      if (saves) return { ok: true, value: { enabled: false, editable: false, reason } };
+      return { ok: true, value: { enabled: false, editable: true } };
+    } });
+    await panel.button('开启').props.onClick();
+    panel.rerender();
+    assert.equal(saves, 1);
+    assert.match(panel.text(), /已关闭/);
+    assert.match(panel.text(), detail);
+    assert.match(panel.text(), target);
+    assert.match(panel.text(), /allowControllerCodexChats.*重新加载插件/);
+    assert.equal(panel.button('开启'), undefined);
+  });
+}
+
+test('[review-141] connection settings keep the active state when readback confirms it is read-only', async (t) => {
+  let editable = true;
+  const panel = await tokenPanel(t, null, { settings: true, async call(_path, method, { args: { input } }) {
+    if (method === 'playgroundQueries/setControllerCodexAccess') {
+      editable = false;
+      return { ok: true, value: { ok: false, reason: 'save_failed' } };
+    }
+    return { ok: true, value: input.action === 'controller_codex_access'
+      ? { enabled: true, editable } : { authenticated: false } };
+  } });
+  await panel.button('关闭').props.onClick();
+  panel.rerender();
+  assert.match(panel.text(), /已开启/);
+  assert.match(panel.text(), /无法保存.*allowControllerCodexChats.*false/);
+  assert.equal(panel.button('关闭'), undefined);
+});
+
+test('[codex-read-switch] connection settings show the default-off state and how to enable access', async (t) => {
+  const panel = await tokenPanel(t, { authenticated: false }, { settings: true,
+    codexAccess: { enabled: false, editable: false, reason: 'editor_unavailable' } });
+  const view = panel.text();
+  assert.match(view, /允许主控读取外部 Codex 对话内容/);
+  assert.match(view, /已关闭（默认）/);
+  assert.match(view, /关闭时仍可在右栏手动查看/);
+  assert.match(view, /无法从工作台编辑插件配置.*当前生效的插件配置.*allowControllerCodexChats.*true.*重新加载插件/);
+  assert.equal(panel.button('开启'), undefined);
+});
+
+test('[codex-read-switch] English connection settings show enabled and how to disable access', async (t) => {
+  const panel = await tokenPanel(t, { authenticated: false },
+    { settings: true, language: 'en', codexAccess: { enabled: true, editable: false, reason: 'editor_unavailable' } });
+  const view = panel.text();
+  assert.match(view, /Allow the controller to read external Codex chat content/);
+  assert.match(view, /\bEnabled\b/);
+  assert.match(view, /list, summarize, and reply/);
+  assert.match(view, /allowControllerCodexChats.*false.*active plugin configuration.*reload the plugin/);
+});
 
 test('[settings-page] section navigation scrolls and announces attention markers', async (t) => {
   const h = await settingsPageFixture(t, { version: '0.7.0', cliUpdate: { current: '0.5.0', latest: '0.6.0' } });
