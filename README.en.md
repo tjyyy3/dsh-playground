@@ -38,11 +38,11 @@ Challenge titles and groups use the platform's translation when available. Chall
 
 ## Competition alerts
 
-On your first visit to the controller, Playground lists competitions and rounds confirmed to be in progress by their official status or time-zone-aware schedule, with the nearest deadline first. If none qualify, the controller opens directly. Later visits check the public contest APIs, supported schedules and the website's contest overview for new competitions and rounds.
+The first time you open Playground Workbench, it defaults to Home and lists competitions and rounds whose official status or time-zone-aware schedule confirms they are in progress. The nearest deadline appears first. Each later visit checks the public contest APIs, supported schedules, and website overview for new competitions and rounds. You can see alerts before you select a workspace or bind a controller.
 
 Select **Coordinate participation** on an alert. A round with one verified challenge takes you to workspace selection. For other competitions, choose a challenge in the catalog or visit the official page. Create or initialize a controller if needed, then confirm the workspace and controller shown. The controller opens existing linked work for that challenge. Submitting for evaluation requires a separate request.
 
-Choose **Remind me tomorrow** to see the still-valid entries in this batch the next time you open the controller on or after the next Beijing calendar day. **Got it** acknowledges only this batch. New rounds can still trigger an alert after either choice. **Turn off competition alerts** in the lower left disables all alerts. Turn them back on in **Connection settings**. The client stores your preference and alert history locally.
+Choose **Remind me tomorrow** to see the still-valid entries in this batch the next time you open Playground Workbench on or after the next day in Beijing time. **Got it** acknowledges only this batch. New rounds can still trigger an alert after either choice. **Turn off competition alerts** in the lower left disables all alerts. Turn them back on in **Connection settings**. The client stores your preference and alert history locally.
 
 ## Find Codex chats in your workspace
 
