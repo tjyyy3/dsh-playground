@@ -1,4 +1,4 @@
-import { msg, currentLanguage } from '../shared/language.js';
+import { currentLanguage, msg } from '../shared/preferences.js';
 import * as React from 'react';
 import { useDrawerFocus } from '../shared/drawer.js';
 import { locales } from '../shared/locale.js';

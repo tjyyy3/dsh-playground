@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { msg } from '../shared/language.js';
+import { msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { PreferenceSetting } from './appearance.js';
 import { DiagnosticsPanel } from './diagnostics.js';

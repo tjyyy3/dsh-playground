@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { attemptScore } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
-import { msg, usePluginLanguage } from '../shared/language.js';
+import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { openWebButton, taskWebUrl, webRootOf } from '../shared/display.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';

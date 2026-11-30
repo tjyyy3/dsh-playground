@@ -1,4 +1,4 @@
-import { msg } from '../shared/language.js';
+import { msg } from '../shared/preferences.js';
 import * as React from 'react';
 import { attemptKey, receiptAttemptId, receiptProgress, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { zhText } from '../shared/locale.js';

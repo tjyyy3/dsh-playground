@@ -1,8 +1,7 @@
-import { useThemeClass } from '../shared/preferences.js';
+import { msg, useThemeClass } from '../shared/preferences.js';
 import * as React from 'react';
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives';
 import { h } from '../shared/react.js';
-import { msg } from '../shared/language.js';
 import { openableWebUrl } from '../shared/display.js';
 import { taskModalCss } from '../shared/styles.js';
 import { controllerDialogCss, noticeCss } from './dialog-styles.js';

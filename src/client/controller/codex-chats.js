@@ -1,5 +1,4 @@
-import { useThemeClass } from '../shared/preferences.js';
-import { msg } from '../shared/language.js';
+import { msg, useThemeClass } from '../shared/preferences.js';
 import * as React from 'react';
 import { h } from '../shared/react.js';
 import { css } from '../shared/styles.js';

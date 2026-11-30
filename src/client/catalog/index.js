@@ -1,4 +1,4 @@
-import { msg, currentLanguage } from '../shared/language.js';
+import { currentLanguage, msg } from '../shared/preferences.js';
 import * as React from 'react';
 import { h } from '../shared/react.js';
 import { openWebButton, statusTone } from '../shared/display.js';

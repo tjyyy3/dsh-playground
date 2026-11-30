@@ -1,4 +1,4 @@
-import { msg } from './language.js';
+import { msg } from './preferences.js';
 
 // Gateway codes come from the DSH API gateway; a business throw reaches the Client as gateway/internal.
 function queryFailure(error) {

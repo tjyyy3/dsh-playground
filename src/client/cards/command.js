@@ -1,5 +1,4 @@
-import { useThemeClass } from '../shared/preferences.js';
-import { msg, usePluginLanguage } from '../shared/language.js';
+import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import { bundleSummaryLine } from '../tasks/attempts.js';
 import { diagnosedMessage, safeMessage } from '../shared/errors.js';
 import { h } from '../shared/react.js';

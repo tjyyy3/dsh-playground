@@ -1,6 +1,6 @@
 import { attemptNumber, attemptScore, parsePlatformTime, platformReceivedBundle, submissionNeedsAttention, taskAttemptIds, taskAttemptScope } from '../../../lib/task/evidence.js';
 import { beijingDate } from '../../../lib/submission/policy.js';
-import { msg } from '../shared/language.js';
+import { msg } from '../shared/preferences.js';
 import { receiptAttemptId, receiptProgress } from './attempts.js';
 
 export const needsQuotaDecision = (request) => request?.status === 'awaiting_user' && request.policy?.askFirst !== false;

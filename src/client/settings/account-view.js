@@ -1,4 +1,4 @@
-import { msg } from '../shared/language.js';
+import { msg } from '../shared/preferences.js';
 import { openableWebUrl } from '../shared/display.js';
 import { h } from '../shared/react.js';
 

@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { currentHostLanguage, msg } from '../shared/language.js';
-import { getPreference, setPreference } from '../shared/preferences.js';
+import { currentHostLanguage, getPreference, msg, setPreference } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 
 function appearance(kind, menu = false) {

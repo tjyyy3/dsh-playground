@@ -1,5 +1,4 @@
-import { useThemeClass } from '../shared/preferences.js';
-import { msg, usePluginLanguage } from '../shared/language.js';
+import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import * as React from 'react';
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives';
 import { controllerMessage } from '../controller/messages.js';

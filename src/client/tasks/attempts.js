@@ -1,4 +1,4 @@
-import { msg } from '../shared/language.js';
+import { msg } from '../shared/preferences.js';
 import { stateLabel, zhText } from '../shared/locale.js';
 import { ATTEMPT_STATE_FIELDS, attemptScore, compareAttemptRevisions, compareAttemptUpdates, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, taskAttemptScope } from '../../../lib/task/evidence.js';
 

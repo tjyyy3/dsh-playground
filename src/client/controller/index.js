@@ -1,5 +1,4 @@
-import { useThemeClass } from '../shared/preferences.js';
-import { msg, usePluginLanguage } from '../shared/language.js';
+import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import * as React from 'react';
 import { h } from '../shared/react.js';
 import { workspaceOptions } from '../shared/workspaces.js';

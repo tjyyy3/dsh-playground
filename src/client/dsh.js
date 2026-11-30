@@ -1,6 +1,6 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store';
 import { h } from './shared/react.js';
-import { followHostLocale, msg } from './shared/language.js';
+import { followHostLocale, msg } from './shared/preferences.js';
 import { queryFailure, safeMessage } from './shared/errors.js';
 import { createDiagnostics } from './settings/diagnostics.js';
 import { createReleaseChecks } from './settings/release-checks.js';

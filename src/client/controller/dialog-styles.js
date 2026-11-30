@@ -1,14 +1,13 @@
 export const controllerDialogCss = `
   .pg-task-modal.pg-controller-dialog {
-    --pg-dialog-bg:var(--pg-panel); --pg-dialog-card:var(--pg-inset); --pg-dialog-rule:var(--pg-line); --pg-dialog-selected:var(--pg-accent);
     display:flex; flex-direction:column; width:min(var(--pg-dialog-width),calc(100dvw - 32px)); max-width:none;
     max-height:calc(100dvh - var(--pg-dialog-inset)); padding:0; border:1px solid var(--pg-line-strong); border-radius:var(--pg-r14);
-    background:var(--pg-dialog-bg); box-shadow:0 40px 100px rgba(0,0,0,.6); line-height:1.55;
+    background:var(--pg-panel); box-shadow:0 40px 100px rgba(0,0,0,.6); line-height:1.55;
     font-family:var(--pg-font-title);
   }
   .pg-controller-dialog .pg-task-header {
     display:flex; align-items:center; justify-content:space-between; gap:12px; padding:18px 22px;
-    border-bottom:1px solid var(--pg-dialog-rule);
+    border-bottom:1px solid var(--pg-line);
   }
   .pg-controller-dialog .pg-task-header h2 { min-width:0; margin:0; padding:0; font-size:19px; line-height:1.55; letter-spacing:normal; overflow-wrap:anywhere }
   .pg-controller-dialog .pg-task-close {
@@ -20,7 +19,7 @@ export const controllerDialogCss = `
   .pg-controller-dialog .pg-task-body > * { flex-shrink:0 }
   .pg-controller-dialog .pg-task-footer {
     display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:14px 22px;
-    border-color:var(--pg-dialog-rule); background:var(--pg-dialog-card); border-radius:0 0 var(--pg-r14) var(--pg-r14);
+    border-color:var(--pg-line); background:var(--pg-inset); border-radius:0 0 var(--pg-r14) var(--pg-r14);
   }
   .pg-controller-dialog .pg-task-button {
     min-width:0; height:auto; min-height:38px; padding:6px 14px; border-color:var(--pg-line-strong);
@@ -53,7 +52,7 @@ export const handoffCss = `
   .pg-handoff-dialog legend { padding:0 0 8px }
   .pg-handoff-target,.pg-handoff-option {
     display:flex; align-items:center; gap:14px; padding:12px 14px;
-    border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-dialog-card); line-height:1.35;
+    border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset); line-height:1.35;
   }
   .pg-handoff-icon {
     flex:none; display:grid; place-items:center; width:36px; height:36px; border:1px solid var(--pg-accent-line);
@@ -65,7 +64,7 @@ export const handoffCss = `
   .pg-handoff-target p,.pg-handoff-path { margin:0; color:var(--pg-label); font:11.5px/1.35 var(--pg-font-mono) }
   .pg-handoff-option { align-items:flex-start; gap:12px; cursor:pointer }
   .pg-handoff-option:hover:not(:has(:disabled)) { border-color:var(--pg-input-outline) }
-  .pg-handoff-option[data-selected=true],.pg-handoff-option[data-selected=true]:hover { border-color:var(--pg-dialog-selected); background:var(--pg-accent-soft) }
+  .pg-handoff-option[data-selected=true],.pg-handoff-option[data-selected=true]:hover { border-color:var(--pg-accent); background:var(--pg-accent-soft) }
   .pg-handoff-option:has(:disabled) { cursor:default }
   .pg-handoff-option input { position:absolute; width:1px; height:1px; padding:0; margin:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
   .pg-handoff-option input:focus-visible + span { outline:2px solid var(--pg-accent); outline-offset:3px }
@@ -107,7 +106,7 @@ export const noticeCss = `
   .pg-contest-notice .pg-task-body { padding-block:16px; gap:12px; overscroll-behavior:contain }
   .pg-notice-entry {
     display:flex; flex-direction:column; gap:14px; min-width:0; padding:16px;
-    border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-dialog-card); overflow-wrap:anywhere;
+    border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset); overflow-wrap:anywhere;
   }
   .pg-notice-entry-header,.pg-notice-entry-actions,.pg-notice-groups { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px }
   .pg-notice-entry h3 { flex:1 1 auto; min-width:0; font-size:17px; font-weight:600; margin:0 }
@@ -119,7 +118,7 @@ export const noticeCss = `
   @keyframes pg-notice-pulse { from { box-shadow:0 0 0 0 color-mix(in srgb,var(--pg-success) 55%,transparent) } 70%,to { box-shadow:0 0 0 6px transparent } }
   @media(prefers-reduced-motion:reduce) { .pg-notice-live::before { animation:none } }
   .pg-notice-schedule { display:grid; gap:6px }
-  .pg-notice-track { position:relative; height:6px; border-radius:3px; background:var(--pg-dialog-rule) }
+  .pg-notice-track { position:relative; height:6px; border-radius:3px; background:var(--pg-line) }
   .pg-notice-track span { display:block; height:100%; margin:0; border-radius:inherit; background:var(--pg-success) }
   .pg-notice-track span::after { content:""; position:absolute; top:-4px; left:clamp(0px,var(--pg-notice-progress),calc(100% - 2px)); width:2px; height:14px; background:var(--pg-text) }
   .pg-notice-times { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 16px; font:11.5px/1.55 var(--pg-font-mono); color:var(--pg-muted) }
@@ -135,8 +134,8 @@ export const noticeCss = `
   .pg-notice-entry-actions { gap:8px; padding-top:12px; border-top:1px solid var(--pg-line) }
   .pg-notice-entry-actions span { color:var(--pg-label); font-size:12px }
   .pg-contest-notice .pg-task-button { min-height:36px; border-radius:var(--pg-r6) }
-  .pg-contest-notice .pg-notice-coordinate { border-color:var(--pg-dialog-selected); background:var(--pg-accent-soft); color:var(--pg-accent); font-weight:600 }
-  .pg-contest-notice .pg-notice-coordinate:hover:not(:disabled) { background:var(--pg-accent-soft); border-color:var(--pg-dialog-selected); color:var(--pg-accent) }
+  .pg-contest-notice .pg-notice-coordinate { border-color:var(--pg-accent); background:var(--pg-accent-soft); color:var(--pg-accent); font-weight:600 }
+  .pg-contest-notice .pg-notice-coordinate:hover:not(:disabled) { background:var(--pg-accent-soft); border-color:var(--pg-accent); color:var(--pg-accent) }
   .pg-contest-notice .pg-notice-coordinate svg { width:13px; height:13px; stroke-width:1.5 }
   .pg-contest-notice .pg-task-footer { gap:10px 12px }
   .pg-contest-notice .pg-task-footer p { flex-basis:100%; margin:0; color:var(--pg-label); font-size:11.5px; line-height:1.55 }

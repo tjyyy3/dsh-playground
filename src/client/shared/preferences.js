@@ -10,8 +10,7 @@ const store = createSnapshotStore(Object.fromEntries(Object.entries(options).map
 })));
 
 export const getPreference = (kind) => store.getSnapshot()[kind];
-const update = (kind, value) => store.set({ ...store.getSnapshot(), [kind]: value });
-export const setHostLanguage = (value) => update('hostLanguage', value);
+const updatePreference = (kind, value) => store.set({ ...store.getSnapshot(), [kind]: value });
 
 export function setPreference(kind, value) {
   if (value === getPreference(kind) || (value !== null && !options[kind].includes(value))) return;
@@ -20,13 +19,32 @@ export function setPreference(kind, value) {
     if (value === null) storage?.removeItem(storageKey(kind));
     else storage?.setItem(storageKey(kind), value);
   } catch {}
-  update(kind, value);
+  updatePreference(kind, value);
 }
 
-export const usePreference = (snapshot) => useSyncExternalStore(store.subscribe, snapshot, snapshot);
+const usePreference = (snapshot) => useSyncExternalStore(store.subscribe, snapshot, snapshot);
 
 const themeSnapshot = () => getPreference('theme');
 export function useThemeClass(base) {
   const theme = usePreference(themeSnapshot);
   return theme ? base + ' pg-theme-' + theme : base;
+}
+
+export const currentHostLanguage = () => (/^en(?:-|$)/i.test(getPreference('hostLanguage') ?? globalThis.document?.documentElement?.lang ?? '') ? 'en' : 'zh');
+export const currentLanguage = () => getPreference('language') ?? currentHostLanguage();
+export const msg = (chinese, english) => currentLanguage() === 'en' ? english : chinese;
+
+export function followHostLocale(locale) {
+  if (!locale?.getSnapshot || !locale.subscribe) return;
+  const update = () => updatePreference('hostLanguage', locale.getSnapshot().active);
+  update();
+  const unsubscribe = locale.subscribe(update);
+  return () => { unsubscribe(); updatePreference('hostLanguage', undefined); };
+}
+
+const languageSnapshot = () => `${getPreference('language') ?? 'follow'}-${currentHostLanguage()}`;
+
+export function usePluginLanguage() {
+  usePreference(languageSnapshot);
+  return currentLanguage();
 }
