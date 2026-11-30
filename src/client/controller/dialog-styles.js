@@ -37,7 +37,7 @@ export const controllerDialogCss = `
   .pg-controller-dialog a:focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px }
   .pg-controller-dialog h2[data-modal-autofocus]:focus { outline:none }
   .pg-dialog-label { font:10.5px/1.55 var(--pg-font-mono); letter-spacing:.1em; color:var(--pg-label) }
-  .pg-controller-dialog [data-tone=ready] { color:var(--pg-accent) }
+  .pg-controller-dialog [data-tone=ready] { color:var(--pg-success) }
   .pg-controller-dialog [data-tone=warning] { color:var(--pg-warning) }
   .pg-controller-dialog [data-tone=error] { color:var(--pg-error) }
   .pg-controller-dialog [data-tone=muted] { color:var(--pg-muted) }
@@ -114,13 +114,13 @@ export const noticeCss = `
   .pg-notice-badge { padding:2px 7px; border-radius:var(--pg-r4); background:var(--pg-control-line); font:10.5px/1.55 var(--pg-font-mono); letter-spacing:.06em }
   .pg-notice-badge[data-kind=period] { background:var(--pg-accent); color:var(--pg-on-accent) }
   .pg-notice-badge[data-kind=competition] { background:var(--pg-info-soft); color:var(--pg-info) }
-  .pg-notice-live { display:inline-flex; align-items:center; gap:6px; margin-inline-start:auto; font-size:12px; color:var(--pg-accent) }
+  .pg-notice-live { display:inline-flex; align-items:center; gap:6px; margin-inline-start:auto; font-size:12px; color:var(--pg-success) }
   .pg-notice-live::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; animation:pg-notice-pulse 1.8s ease-out infinite }
-  @keyframes pg-notice-pulse { from { box-shadow:0 0 0 0 color-mix(in srgb,var(--pg-accent) 55%,transparent) } 70%,to { box-shadow:0 0 0 6px transparent } }
+  @keyframes pg-notice-pulse { from { box-shadow:0 0 0 0 color-mix(in srgb,var(--pg-success) 55%,transparent) } 70%,to { box-shadow:0 0 0 6px transparent } }
   @media(prefers-reduced-motion:reduce) { .pg-notice-live::before { animation:none } }
   .pg-notice-schedule { display:grid; gap:6px }
   .pg-notice-track { position:relative; height:6px; border-radius:3px; background:var(--pg-dialog-rule) }
-  .pg-notice-track span { display:block; height:100%; margin:0; border-radius:inherit; background:var(--pg-accent) }
+  .pg-notice-track span { display:block; height:100%; margin:0; border-radius:inherit; background:var(--pg-success) }
   .pg-notice-track span::after { content:""; position:absolute; top:-4px; left:clamp(0px,var(--pg-notice-progress),calc(100% - 2px)); width:2px; height:14px; background:var(--pg-text) }
   .pg-notice-times { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 16px; font:11.5px/1.55 var(--pg-font-mono); color:var(--pg-muted) }
   .pg-notice-remaining { color:var(--pg-text) }

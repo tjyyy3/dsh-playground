@@ -13,7 +13,7 @@ const challengeCardCss = `
   .pg-card.pg-tool-challenge { padding:0; border-color:var(--pg-control-line); background:var(--pg-control); overflow:hidden; }
   .pg-tool-challenge-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:12px 16px; border-bottom:1px solid var(--pg-line); background:var(--pg-panel); }
   .pg-tool-challenge-id { color:var(--pg-label); font:11px/1.55 var(--pg-font-mono); letter-spacing:.06em; overflow-wrap:anywhere; }
-  .pg-tool-challenge-meta [data-tone=open] { border-color:var(--pg-accent-line); }
+  .pg-tool-challenge-meta [data-tone=open] { border-color:var(--pg-success-line); }
   .pg-tool-challenge-body { display:grid; gap:var(--pg-s16); padding:var(--pg-s16); }
   .pg-tool-challenge-body h3 { font-size:19px; letter-spacing:-.01em; }
   .pg-tool-challenge-facts,.pg-tool-challenge-actions { display:flex; flex-wrap:wrap; align-items:center; gap:var(--pg-s8); }

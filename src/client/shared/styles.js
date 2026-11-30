@@ -6,9 +6,11 @@ const instrumentCss = `
     --pg-line:light-dark(#d9e0e7,#1e232c); --pg-line-strong:light-dark(#b8c4d0,#2c3340);
     --pg-control:light-dark(#fff,#0f1216); --pg-control-line:light-dark(#ccd6e0,#262c36);
     --pg-selected:light-dark(#e2e9ef,#1e242d); --pg-input-outline:light-dark(#68798a,#808b9b);
-    --pg-accent:light-dark(#416600,#c6f24e); --pg-accent-hover:light-dark(#304f00,#daff73);
-    --pg-accent-soft:light-dark(#edf4df,#12170c); --pg-accent-line:light-dark(#b7cb96,#2e3a1e);
+    --pg-accent:light-dark(#5034dc,#c6f24e); --pg-accent-hover:light-dark(#4026be,#daff73);
+    --pg-accent-soft:light-dark(#efebff,#12170c); --pg-accent-line:light-dark(#c2b7ff,#2e3a1e);
     --pg-on-accent:light-dark(#fff,#0a0c0f); --pg-accent-strong:var(--pg-accent);
+    --pg-success:light-dark(#21633d,#c6f24e); --pg-success-soft:light-dark(#eaf6ed,#12170c);
+    --pg-success-line:light-dark(#a9c9b3,#2e3a1e);
     --pg-info:light-dark(#175b89,#7cc0ff); --pg-info-line:light-dark(#b3cbe0,#23364a);
     --pg-info-soft:light-dark(#edf5fc,#0f1620);
     --pg-warning:light-dark(#824800,#ffb04a); --pg-warning-line:light-dark(#d7bb91,#4a3a1a);
@@ -54,7 +56,7 @@ const css = instrumentCss + `
   .pg-card h3{font-family:var(--pg-font-title);font-weight:600;font-size:14px;line-height:1.5;margin:0;overflow-wrap:anywhere}
   .pg-badge{display:inline-flex;align-items:center;gap:6px;min-height:20px;font-size:11.5px;border:1px solid var(--pg-control-line);border-radius:var(--pg-r4);padding:0 6px;color:var(--pg-muted);white-space:nowrap}
   .pg-badge:is([data-tone=running],[data-tone=result],[data-tone=evaluating],[data-tone=warning],[data-tone=scored],[data-tone=error],[data-tone=unknown])::before {content:"";width:7px;height:7px;box-sizing:border-box;border-radius:50%;background:currentColor;flex:none}
-  .pg-badge:is([data-tone=running],[data-tone=open],[data-tone=success]){color:var(--pg-accent)}
+  .pg-badge:is([data-tone=running],[data-tone=open],[data-tone=success]){color:var(--pg-success)}
   .pg-badge:is([data-tone=result],[data-tone=scored]){color:var(--pg-text)}
   .pg-badge[data-tone=scored]::before{border-radius:0}
   .pg-badge[data-tone=evaluating]{color:var(--pg-info)}
@@ -63,7 +65,7 @@ const css = instrumentCss + `
   .pg-badge[data-tone=error]::before{border:1.5px solid currentColor;background:none}
   .pg-badge[data-tone=unknown]::before{width:9px;height:9px;border:1px solid var(--pg-label);border-radius:2px;background:repeating-linear-gradient(135deg,var(--pg-label) 0 1.5px,transparent 1.5px 3.5px)}
   .pg-badge[data-tone=running]::before{animation:pg-signal-pulse 1.8s ease-out infinite}
-  @keyframes pg-signal-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--pg-accent) 55%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
+  @keyframes pg-signal-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--pg-success) 55%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
   @media(prefers-reduced-motion:reduce){.pg-badge[data-tone=running]::before{animation:none}}
   .pg-facts{display:flex;gap:8px 16px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--pg-muted)}
   .pg-score{font-family:var(--pg-font-mono);font-size:15px;font-weight:600;margin:12px 0 8px}

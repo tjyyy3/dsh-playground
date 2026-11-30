@@ -43,7 +43,7 @@ export const settingsCss = `
   .pg-settings-account-name strong { color:var(--pg-text); font-size:16px; font-weight:600 }
   .pg-settings-account-state,.pg-settings-cli-state { display:inline-flex; align-items:center; gap:5px; color:var(--pg-muted); font-size:12px }
   .pg-settings-account-state::before,.pg-settings-cli[data-tone=warning] .pg-settings-cli-state::before { content:""; width:7px; height:7px; flex:none; border-radius:50%; background:currentColor }
-  .pg-settings-account-card[data-status=signed-in] .pg-settings-account-state { color:var(--pg-accent) }
+  .pg-settings-account-card[data-status=signed-in] .pg-settings-account-state { color:var(--pg-success) }
   .pg-settings-account-card:is([data-status=invalid],[data-status=error]) .pg-settings-account-state,.pg-settings-page .pg-settings-clear { color:var(--pg-error) }
   .pg-settings-verification { color:var(--pg-label); font:11px/1.55 var(--pg-font-mono) }
   .pg-settings-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
@@ -53,8 +53,8 @@ export const settingsCss = `
   .pg-settings-steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:10px; margin:0; padding:0; list-style:none }
   .pg-settings-steps li { display:grid; gap:4px; padding:10px 12px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-panel); font-size:13px }
   .pg-settings-steps small { color:var(--pg-label); font:11px/1.55 var(--pg-font-mono) }
-  .pg-settings-steps li[data-state=done] { border-color:var(--pg-accent-line); background:var(--pg-accent-soft) }
-  .pg-settings-steps li[data-state=done] small { color:var(--pg-accent) }
+  .pg-settings-steps li[data-state=done] { border-color:var(--pg-success-line); background:var(--pg-success-soft) }
+  .pg-settings-steps li[data-state=done] small { color:var(--pg-success) }
   .pg-settings-steps li:is([data-state=active],[data-state=confirm]) { border-color:var(--pg-accent) }
   .pg-settings-steps li:is([data-state=active],[data-state=confirm]) small { color:var(--pg-text) }
   .pg-settings-token-row { display:flex; gap:8px }
@@ -82,7 +82,7 @@ export const settingsCss = `
   .pg-settings-segmented { display:flex; flex-wrap:wrap; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control) }
   .pg-settings-segmented button { min-height:30px; padding:0 12px; border:0; border-radius:var(--pg-r4); background:transparent; color:var(--pg-muted); font:inherit; font-size:12.5px; cursor:pointer }
   .pg-settings-segmented button:hover { background:var(--pg-hover); color:var(--pg-text) }
-  .pg-settings-segmented button[aria-pressed=true] { background:var(--pg-selected); color:var(--pg-text) }
+  .pg-settings-segmented button[aria-pressed=true] { background:light-dark(var(--pg-accent-soft),var(--pg-selected)); color:light-dark(var(--pg-accent),var(--pg-text)) }
   .pg-settings-notice input { appearance:none; display:grid; align-items:center; width:42px; height:24px; margin:0; border-radius:12px; background:var(--pg-control-line); cursor:pointer }
   .pg-settings-notice input::before { content:""; width:18px; height:18px; margin:0 3px; border-radius:50%; background:var(--pg-muted) }
   .pg-settings-notice input:checked { background:var(--pg-accent) }
@@ -113,7 +113,7 @@ export const releaseSettingsCss = `
   .pg-release-arrow,.pg-settings-release-card[data-tone=info] .pg-release-target :is(small,strong) { color:var(--pg-info) }
   .pg-release-verified { display:flex; flex-wrap:wrap; gap:8px; color:var(--pg-info); font-size:12px }
   .pg-release-verified span { flex:1 1 170px; padding:8px 10px; border:1px solid var(--pg-info-line); border-radius:var(--pg-r6) }
-  .pg-release-verified span::before { content:"✓"; margin-right:8px; color:var(--pg-accent) }
+  .pg-release-verified span::before { content:"✓"; margin-right:8px; color:var(--pg-success) }
   .pg-release-pref { padding:12px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10); font-size:12.5px }
   .pg-release-pref label { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
   .pg-release-pref input { width:16px; height:16px; margin:0; accent-color:var(--pg-accent) }
