@@ -268,6 +268,42 @@ test('the controller rail refreshes an expired workbench snapshot on entry', asy
   assert.equal(reads, 2);
 });
 
+test('a controller schedule response across a minute boundary does not trigger an extra read', async (t) => {
+  const now = Date.parse('2026-11-30T12:00:59.900+08:00');
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now });
+  const slow = deferred();
+  const due = workbenchNoticeSnapshot('刚刚截止').items[0];
+  due.endAt = '2026-11-30T12:02:00+08:00';
+  let reads = 0;
+  const h = await workbenchNoticeFixture(t, () => {
+    reads++;
+    if (reads === 1) return workbenchNoticeSnapshot('初次提醒');
+    if (reads === 2) return slow.promise;
+    return workbenchNoticeSnapshot('定时刷新');
+  });
+  h.enter();
+  buttonLabeled(h.f, await h.modal(), '知道了').props.onClick();
+  t.mock.timers.tick(60_000);
+
+  h.selectTab('主控');
+  assert.equal(await h.schedule(), null);
+  assert.equal(reads, 2);
+  t.mock.timers.tick(200);
+  const current = workbenchNoticeSnapshot('新一期比赛');
+  current.items.push(due);
+  slow.resolve(current);
+  await settle();
+
+  const schedule = text(await h.schedule());
+  assert.match(schedule, /新一期比赛/);
+  assert.doesNotMatch(schedule, /刚刚截止/);
+  assert.equal(reads, 2);
+
+  t.mock.timers.tick(59_800);
+  assert.match(text(await h.schedule()), /定时刷新/);
+  assert.equal(reads, 3);
+});
+
 test('turning off a workbench alert updates the already-open settings switch', async (t) => {
   const h = await workbenchNoticeFixture(t, () => workbenchNoticeSnapshot('本周比赛'), { view: 'settings' });
   const toggle = async () => h.f.find(await h.settings(), (node) => node.props?.role === 'switch');

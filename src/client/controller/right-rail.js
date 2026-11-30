@@ -176,9 +176,9 @@ const scheduleRefreshMs = 60_000;
 export function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevision }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
-  const [now, setNow] = React.useState(Date.now);
+  const [{ now, refreshTick }, setClock] = React.useState(() => ({ now: Date.now(), refreshTick: 0 }));
   const identity = useRequestScope([root, readNotices]);
-  const revision = JSON.stringify([refresh, taskRevision, Math.floor(now / scheduleRefreshMs)]);
+  const revision = JSON.stringify([refresh, taskRevision, refreshTick]);
   const scope = useRequestScope([identity, revision]);
   const lastRevision = React.useRef(null);
   const [snapshot, setSnapshot] = React.useState(null);
@@ -191,13 +191,17 @@ export function ControllerRailSchedule({ platformBase, readNotices, refresh, tas
     void readNotices({ refresh: refreshSnapshot, maxAge: scheduleRefreshMs }).then((value) => {
       if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || !Array.isArray(value.sources)
         || (root && webRootOf(value.scope) !== root)) return;
-      setNow(Date.now());
+      const receivedAt = Date.now();
+      setClock((clock) => ({ ...clock, now: receivedAt }));
       setSnapshot({ identity, items: value.items, sources: new Set(value.sources) });
     }).catch(() => {}).finally(read.finish);
   }, [scope]);
   React.useEffect(() => {
     if (!readNotices) return;
-    const timer = setInterval(() => setNow(Date.now()), scheduleRefreshMs);
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setClock(({ refreshTick }) => ({ now, refreshTick: refreshTick + 1 }));
+    }, scheduleRefreshMs);
     return () => clearInterval(timer);
   }, [identity]);
   if (snapshot?.identity !== identity) return null;
