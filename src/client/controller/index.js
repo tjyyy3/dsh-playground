@@ -1,5 +1,6 @@
 import { msg, usePluginLanguage } from '../shared/language.js';
 import * as React from 'react';
+import { PlaygroundIcon } from '../shared/brand-icon.js';
 import { h } from '../shared/react.js';
 import { workspaceOptions } from '../shared/workspaces.js';
 import { webRootOf } from '../shared/web-address.js';
@@ -28,9 +29,7 @@ function lineIcon(path, size = 16, viewBox = '0 0 16 16') {
 
 function controllerBrand(onClick, label = msg('Playground 首页', 'Playground home')) {
   return h('button', { type: 'button', className: 'pg-controller-brand', onClick, 'aria-label': label },
-    h('svg', { width: 26, height: 26, viewBox: '0 0 26 26', fill: 'none', 'aria-hidden': true },
-      h('rect', { x: 1, y: 1, width: 24, height: 24, rx: 6, stroke: 'currentColor', strokeWidth: 1.5 }),
-      h('path', { d: 'M5 13.5c2.1 0 2.1-6.5 4.2-6.5s2.1 12 4.3 12 2.1-8.5 4.2-8.5c1.3 0 1.9 3 3.3 3', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' })),
+    h(PlaygroundIcon, { size: 26 }),
     h('strong', null, 'Playground'), h('small', null, 'DSH'));
 }
 

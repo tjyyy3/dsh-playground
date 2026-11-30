@@ -1,5 +1,5 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store';
-import { h } from './shared/react.js';
+import { PlaygroundIcon } from './shared/brand-icon.js';
 import { followHostLocale, msg } from './shared/language.js';
 import { queryFailure, safeMessage } from './shared/errors.js';
 import { createDiagnostics } from './settings/diagnostics.js';
@@ -10,11 +10,6 @@ import { PlaygroundWorkbench } from './workbench.js';
 import { TaskStartOverlay } from './tasks/start.js';
 import { PlaygroundToolCard } from './cards/tool.js';
 import { ControllerWelcome, PlaygroundCommandCard } from './cards/command.js';
-
-function PlaygroundPanelIcon({ size = 20 }) {
-  return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true },
-    h('path', { d: 'M8 3h8M10 3v6l-6 10a1.3 1.3 0 0 0 1.1 2h13.8a1.3 1.3 0 0 0 1.1-2L14 9V3M7 15h10' }));
-}
 
 // uiWorkspace.archiveSession throws WorkspaceArchiveError carrying the host rpcError (read from the error, not
 // its class: bundles do not share classes). `workspace/session-active` covers any running work in the
@@ -194,7 +189,7 @@ const plugin = {
     }));
     ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
       name: 'sidebar.panellist', id: 'playground', order: 20, label: () => 'Playground', locale: 'playground',
-    }, PlaygroundPanelIcon));
+    }, PlaygroundIcon));
     ctx.slots.inject('shell.overlay', () => ctx.slots.register({
       name: 'shell.overlay', id: 'playground.task-start', inject: () => ({ ...actions, hooks: { taskRequest } }),
     }, TaskStartOverlay));
