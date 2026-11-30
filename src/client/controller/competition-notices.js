@@ -3,6 +3,7 @@ import { Modal } from '@deepseek-ai/dsh-client-ui-primitives';
 import { h } from '../shared/react.js';
 import { msg } from '../shared/language.js';
 import { openableWebUrl } from '../shared/display.js';
+import { useRequestScope } from '../shared/request-scope.js';
 import { taskModalCss } from '../shared/styles.js';
 import { controllerDialogCss, noticeCss } from './dialog-styles.js';
 import { actOnNotices, createNoticeState, enterNotices, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
@@ -87,80 +88,59 @@ function saveState(memory, state) {
   memory.state.set(state);
 }
 
-function useNoticeEnabled(memory) {
+export function useNoticeEnabled(memory) {
   return React.useSyncExternalStore(memory.state.subscribe, () => readState(memory).enabled);
 }
 
-export function CompetitionNoticeSetting({ memory }) {
-  const enabled = useNoticeEnabled(memory);
+export function CompetitionNoticeSetting({ memory, enabled }) {
   const label = msg('新比赛提醒', 'New competition alerts');
   return h('label', { className: 'pg-settings-preference pg-settings-notice' },
     h('span', null, h('span', null, label), h('small', null,
       msg('打开 Playground 工作台时检查新比赛和新一期；偏好保存在本机', 'Check for new competitions and editions when opening the Playground workbench. This preference is saved locally.'))),
-    h('input', { type: 'checkbox', role: 'switch', 'aria-label': label, checked: enabled, onChange: (event) => {
-      const checked = event.target.checked;
-      saveState(memory, actOnNotices(readState(memory), null, checked ? 'enable' : 'disable', Date.now()));
+    h('input', { type: 'checkbox', role: 'switch', 'aria-label': label, checked: enabled, onChange: ({ target }) => {
+      saveState(memory, actOnNotices(readState(memory), null, target.checked ? 'enable' : 'disable', Date.now()));
     } }));
 }
 
 export function useCompetitionNoticeReader(query, active) {
-  const reader = React.useMemo(() => {
-    let transport;
+  const scope = useRequestScope([query, active]);
+  return React.useMemo(() => {
     let snapshot;
-    return {
-      read({ refresh = false, maxAge = Infinity } = {}) {
-        if (!snapshot || (snapshot.loadedAt !== null && (refresh || Date.now() - snapshot.loadedAt >= maxAge))) {
-          transport ??= new AbortController();
-          const request = { promise: query({ action: 'competition_notices' }, transport.signal), loadedAt: null };
-          snapshot = request;
-          const clear = () => { if (snapshot === request) snapshot = undefined; };
-          void request.promise.then((value) => {
-            if (!value?.ok) clear();
-            else request.loadedAt = Date.now();
-          }, clear);
-        }
-        return snapshot.promise;
-      },
-      close() {
-        transport?.abort();
-        transport = undefined;
-        snapshot = undefined;
-      },
+    return (freshAfter = -Infinity) => {
+      if (snapshot?.request.isCurrent() && (snapshot.loadedAt === undefined || snapshot.loadedAt > freshAfter)) return snapshot.promise;
+      const request = scope.begin('notices');
+      if (!request) return Promise.resolve();
+      const next = { request };
+      next.promise = query({ action: 'competition_notices' }, request.signal).then((value) => {
+        if (!request.isCurrent() || !value?.ok) return request.finish();
+        next.loadedAt = Date.now();
+        return value;
+      }, request.finish);
+      snapshot = next;
+      return next.promise;
     };
-  }, [query, active]);
-  React.useLayoutEffect(() => reader.close, [reader]);
-  return reader.read;
+  }, [scope]);
 }
 
 export function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
-  const enabled = useNoticeEnabled(memory);
   const [view, setView] = React.useState(null);
   const [now, setNow] = React.useState(Date.now);
   const [readingKey, setReadingKey] = React.useState('');
   const reading = React.useRef(null);
   const hintId = React.useId();
   React.useEffect(() => {
-    if (!enabled) {
-      setView(null);
-      return;
-    }
-    const abort = new AbortController();
-    async function check() {
-      let snapshot;
-      try { snapshot = await readNotices(); }
-      catch { return; }
-      if (abort.signal.aborted || !snapshot?.ok) return;
+    let mounted = true;
+    void readNotices().then((snapshot) => {
+      if (!mounted || !snapshot?.ok) return;
       const state = readState(memory);
-      if (!state.enabled) return;
       const current = Date.now();
       const next = enterNotices(state, snapshot, current);
       if (next.state !== state) saveState(memory, next.state);
       setNow(current);
       setView(next);
-    }
-    void check();
-    return () => { abort.abort(); reading.current?.abort(); };
-  }, [enabled, memory, readNotices]);
+    }).catch(() => {});
+    return () => { mounted = false; reading.current?.abort(); };
+  }, [memory, readNotices]);
   React.useEffect(() => {
     if (!view?.items.length) return;
     const boundaries = [...view.activityByKey.values()].flatMap((schedules) =>
@@ -175,7 +155,7 @@ export function CompetitionNotices({ memory, query, readNotices, onCoordinate })
     tick();
     return () => clearTimeout(timer);
   }, [view]);
-  if (!enabled || !view?.items.length) return null;
+  if (!view?.items.length) return null;
   function dismiss(action) {
     reading.current?.abort();
     saveState(memory, actOnNotices(readState(memory), view, action, Date.now()));

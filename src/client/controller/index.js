@@ -11,7 +11,7 @@ import { ReleaseStatusPanel, ReleaseIndicator } from '../settings/releases.js';
 import { controllerMessage } from './messages.js';
 import { codexCss, ExternalCodexChats } from './codex-chats.js';
 import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
-import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader } from './competition-notices.js';
+import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader, useNoticeEnabled } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
 import { HomePanel } from '../home/index.js';
 import { playgroundTaskSessions } from '../tasks/sessions.js';
@@ -145,6 +145,7 @@ function ControllerPanel(props) {
   const language = usePluginLanguage();
   const workbenchActive = props.usePanelInfo?.((info) => info.activePanelId === 'playground') ?? true;
   const readNotices = useCompetitionNoticeReader(props.query, workbenchActive);
+  const noticeEnabled = useNoticeEnabled(props.noticeMemory);
   const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
   const sessions = useSessions((value) => value);
@@ -711,7 +712,7 @@ function ControllerPanel(props) {
       : h('p', { className: 'pg-note', role: 'status' }, tasks?.kind === 'unavailable'
         ? msg('无法读取任务。', 'Could not load tasks.') : msg('正在读取任务…', 'Loading tasks…'))) : null;
   return h('div', { className: 'pg-controller' }, h('style', null, css + controllerPanelCss + codexCss),
-    workbenchActive ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
+    workbenchActive && noticeEnabled ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h('header', { className: 'pg-controller-bar', style: view === 'settings' ? { display: 'none' } : undefined }, controllerBrand(() => selectTab('home')),
       h('div', { className: 'pg-controller-workspace' },
         lineIcon('M1.75 4.25c0-.83.67-1.5 1.5-1.5h3l1.5 1.75h5c.83 0 1.5.67 1.5 1.5v6c0 .83-.67 1.5-1.5 1.5h-9.5c-.83 0-1.5-.67-1.5-1.5v-7.75Z'),
@@ -776,7 +777,7 @@ function ControllerPanel(props) {
         checks: props.releaseChecks, configuredBase, authStatus, authReason, cliUpdate, releaseAvailable, releaseVisit,
         diagnostics: props.diagnostics, diagnosticRelease },
         h(AuthStatusPanel, { ...props, settings: true, active: view === 'settings', onStatusChange: updateAuthStatus }),
-        view === 'settings' ? h(CompetitionNoticeSetting, { memory: props.noticeMemory }) : null,
+        view === 'settings' ? h(CompetitionNoticeSetting, { memory: props.noticeMemory, enabled: noticeEnabled }) : null,
         view === 'settings' ? h(ReleaseStatusPanel, { query: props.query, checks: props.releaseChecks,
           installRelease: props.installRelease, visit: releaseVisit, onAvailable: setReleaseAvailable,
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),

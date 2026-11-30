@@ -103,6 +103,8 @@ async function clientFixture(t, services = {}, browser = {}) {
     for (const child of (node.props?.children || []).flat(Infinity)) { const found = find(child, predicate); if (found) return found; }
   }
   function render(Component, props) {
+    const main = registrations.get('main');
+    if (Component === main.Component && !props.noticeMemory) props = { ...props, noticeMemory: main.definition.inject().noticeMemory };
     if (!states.has(Component)) states.set(Component, []);
     hooks = states.get(Component);
     cursor = 0;
@@ -159,8 +161,7 @@ async function workbenchNoticeFixture(t, query, { view, workspaces = [] } = {}) 
   const unmount = (name) => {
     const child = children.get(name);
     if (!child) return;
-    child.effects.forEach(({ cleanup }) => cleanup?.());
-    f.unmount(child.type);
+    child.view.unmount();
     children.delete(name);
   };
   t.after(() => {
@@ -172,18 +173,12 @@ async function workbenchNoticeFixture(t, query, { view, workspaces = [] } = {}) 
     const previous = children.get(name);
     if (element?.type !== previous?.type || element?.props.key !== previous?.key) unmount(name);
     if (!element) return null;
-    const child = children.get(name) ?? { type: element.type, key: element.props.key, effects: [] };
+    const child = children.get(name) ?? {
+      type: element.type, key: element.props.key,
+      view: renderWithEffects(f, element, (node, props) => f.render(node.type, props)),
+    };
     children.set(name, child);
-    const { effects } = child;
-    f.effects.length = 0;
-    f.render(element.type, element.props);
-    f.effects.splice(0).forEach((effect, index) => {
-      const previous = effects[index];
-      if (previous && effect.deps?.length === previous.deps?.length
-        && effect.deps.every((dep, i) => Object.is(dep, previous.deps[i]))) return;
-      previous?.cleanup?.();
-      effects[index] = { deps: effect.deps, cleanup: effect() };
-    });
+    child.view.update(element.props);
     await settle();
     return f.render(element.type, element.props);
   }
@@ -365,7 +360,8 @@ test('upgrading enabled competition alerts retains history, batches new entries 
   const view = () => f.render(main.Component, props);
   const enter = () => {
     f.unmount(main.Component);
-    return f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'));
+    const alerts = f.find(view(), (node) => node.type?.name === 'CompetitionNotices');
+    return alerts ? f.mount(alerts) : null;
   };
   assert.equal(await enter(), null);
   snapshot = { ...snapshot, sources: [], items: [] };
@@ -424,7 +420,8 @@ test('English first-use alerts require an explicit choice and snooze until Beiji
   const notice = () => f.find(f.render(main.Component, props), (node) => node.type?.name === 'CompetitionNotices');
   const enter = () => {
     f.unmount(main.Component);
-    return f.mount(notice());
+    const alerts = notice();
+    return alerts ? f.mount(alerts) : null;
   };
   const titles = (tree) => findAll(tree, (node) => node.type === 'h3').map(text);
   const first = await enter();
@@ -9673,16 +9670,16 @@ test('[submit-page] shows explicitly supplied numeric dimensions and ignores nar
   assert.doesNotMatch(text(dimensions), /note/);
 });
 
-function submitRaceView(f, element) {
+function renderWithEffects(f, element, render = f.renderElement) {
   let effects = [];
   return {
     update(props) {
       f.effects.length = 0;
-      const tree = f.renderElement(element, props);
+      const tree = render(element, props);
       effects = f.effects.splice(0).map((effect, index) => {
         const previous = effects[index];
-        if (previous && effect.deps.length === previous.deps.length
-          && effect.deps.every((dep, i) => Object.is(dep, previous.deps[i]))) return previous;
+        if (previous && effect.deps?.length === previous.deps?.length
+          && effect.deps?.every((dep, i) => Object.is(dep, previous.deps[i]))) return previous;
         previous?.cleanup?.();
         return { deps: effect.deps, cleanup: effect() };
       });
@@ -9714,7 +9711,7 @@ test('[review-138] an authorization confirmed before leaving Submit resumes the 
   });
   const workflow = f.workflow();
   const permission = f.renderElement(workflow).props.permissions;
-  const view = submitRaceView(f, permission);
+  const view = renderWithEffects(f, permission);
   view.update({});
   await settle();
   const authorize = f.btn(view.update({}), '允许引用并继续交接').props.onClick;
@@ -9751,7 +9748,7 @@ for (const [identity, change] of [
       submission: async (input) => { submissions.push(input); return { ok: true }; },
     });
     const workflow = f.workflow();
-    const view = submitRaceView(f, f.renderElement(workflow).props.permissions);
+    const view = renderWithEffects(f, f.renderElement(workflow).props.permissions);
     view.update({});
     await settle();
     const action = f.btn(view.update({}), '允许引用并继续交接').props.onClick();
@@ -9779,7 +9776,7 @@ test('[review-138] a pending authorization cannot resume a replaced material req
     submission: async (input) => { submissions.push(input); return { ok: true }; },
   });
   const workflow = f.workflow();
-  const view = submitRaceView(f, f.renderElement(workflow).props.permissions);
+  const view = renderWithEffects(f, f.renderElement(workflow).props.permissions);
   view.update({});
   await settle();
   const action = f.btn(view.update({}), '允许引用并继续交接').props.onClick();
@@ -9807,7 +9804,7 @@ for (const unmount of [false, true]) {
       submission: async (input) => { calls.push(input); return { ok: true }; },
     });
     const permission = f.renderElement(f.workflow()).props.permissions;
-    const view = submitRaceView(f, permission);
+    const view = renderWithEffects(f, permission);
     view.update({ request: a });
     await settle();
     const authorize = f.btn(view.update({ request: a }), '允许引用并继续交接').props.onClick;
@@ -9852,7 +9849,7 @@ for (const failure of [false, true]) {
       submission: async () => ({ ok: true }),
     });
     const permission = f.renderElement(f.workflow()).props.permissions;
-    const view = submitRaceView(f, permission);
+    const view = renderWithEffects(f, permission);
     view.update({ request: a });
     view.update({ request: b });
     latest.resolve(racePermissions(b));
@@ -9881,7 +9878,7 @@ test('[submit-race] refreshes score details when the same attempt gains a final 
   const f = await submitFixture(t);
   const pane = f.openScores();
   const card = (attempt) => f.component(f.renderElement(pane, { history: { items: [attempt] }, query }), 'Scorecard');
-  const view = submitRaceView(f, card(evaluating));
+  const view = renderWithEffects(f, card(evaluating));
   view.update(card(evaluating).props);
   const old = { ...evaluating, authorName: 'Earlier submitter label', scorecard: '{"dimensions":{"oldMetric":0.2}}' };
   initial.resolve(old);
@@ -9913,7 +9910,7 @@ test('[submit-race] ignores detail for A arriving after the user selects B', asy
   const f = await submitFixture(t);
   const pane = f.openScores();
   const card = (picked) => f.component(f.renderElement(pane, { history: { items: [a, b] }, query, picked }), 'Scorecard');
-  const view = submitRaceView(f, card(a));
+  const view = renderWithEffects(f, card(a));
   view.update(card(a).props);
   view.update(card(b).props);
   latest.resolve({ ...b, authorName: 'Submitter B' });
@@ -9936,7 +9933,7 @@ test('[submit-race] discards a stale confirmation reply and rejects the earlier 
     submission: (input) => { calls.push(input); return older.promise; },
   });
   const workflow = f.workflow();
-  const view = submitRaceView(f, workflow);
+  const view = renderWithEffects(f, workflow);
   const a = view.update().props.controls;
   const confirm = f.btn(a, '知悉配额风险，继续本次提交').props.onClick;
   const inFlight = confirm();
@@ -9958,7 +9955,7 @@ test('[submit-race] ignores an earlier projection read failing after a fresh ses
   const previous = deferred(), current = deferred();
   const f = await submitFixture(t);
   const task = f.task();
-  const view = submitRaceView(f, task);
+  const view = renderWithEffects(f, task);
   const refresh = (id) => id === f.session.id ? previous.promise : current.promise;
   view.update({ refreshProjections: refresh });
   const next = { ...f.session, id: 'other-task' };
@@ -10900,7 +10897,7 @@ test('[right-rail] authorizes via the original MaterialPermissions and the same 
   const submission = async (input) => { calls.push(input); return { ok: true }; };
   const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }), materials, submission });
   const permissions = rail.permissions();
-  const view = submitRaceView({ ...rail.f, renderElement: rail.renderElement }, permissions);
+  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, permissions);
   view.update({});
   await settle();
   await rail.button(view.update({}), '允许').props.onClick();
@@ -10908,7 +10905,7 @@ test('[right-rail] authorizes via the original MaterialPermissions and the same 
   calls.length = 0;
   const detail = await submitFixture(t, { state: { ...submitTaskState, materialAccess: railMaterial }, materials, submission });
   const original = detail.renderElement(detail.workflow()).props.permissions;
-  const detailView = submitRaceView(detail, original);
+  const detailView = renderWithEffects(detail, original);
   detailView.update({});
   await settle();
   await detail.btn(detailView.update({}), '允许引用并继续交接').props.onClick();
@@ -10996,7 +10993,7 @@ for (const source of ['submit', 'rail']) {
     const fromRail = source === 'rail';
     const fixture = fromRail ? { ...f.rail.f, renderElement: f.rail.renderElement } : f.detail;
     const permissions = fromRail ? f.rail.permissions() : f.detail.renderElement(f.detailWorkflow).props.permissions;
-    const view = submitRaceView(fixture, permissions);
+    const view = renderWithEffects(fixture, permissions);
     t.after(() => view.unmount());
     assert.equal(f.submitButton(submitQuotaLabel), undefined);
     assert.equal(f.railButton(railQuotaLabel), undefined);
@@ -11054,7 +11051,7 @@ test('[right-rail] merges season and hub deadlines and prefers the active round 
   const read = async (items) => {
     const readNotices = async () => ({ ok: true, scope: railBase, sources: ['seasons', 'hub'], items });
     const f = await rightRailFixture(t);
-    const view = submitRaceView({ ...f.f, renderElement: f.renderElement }, f.schedule);
+    const view = renderWithEffects({ ...f.f, renderElement: f.renderElement }, f.schedule);
     try {
       view.update({ readNotices, platformBase: railBase });
       await settle();
@@ -11088,8 +11085,8 @@ test('[right-rail] invalidates the Submit material status when the rail denies a
   const state = { ...submitTaskState, materialAccess: railMaterial };
   const rail = await rightRailFixture(t, { state: () => state, materials, materialChanges });
   const detail = await submitFixture(t, { state, materials, materialChanges });
-  const railView = submitRaceView({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
-  const detailView = submitRaceView(detail, detail.renderElement(detail.workflow()).props.permissions);
+  const railView = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
+  const detailView = renderWithEffects(detail, detail.renderElement(detail.workflow()).props.permissions);
   railView.update({});
   detailView.update({});
   await settle();
@@ -11113,7 +11110,7 @@ test('[right-rail] drops a late material authorization after changing accounts',
   const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }),
     materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(railMaterial)) : pending.promise,
     submission: async (input) => { submissions.push(input); return { ok: true }; } });
-  const view = submitRaceView({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
+  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
   view.update({});
   await settle();
   const authorization = rail.button(view.update({}), '允许').props.onClick();
@@ -11235,7 +11232,7 @@ test('[right-rail-r2] retries a rejected projection when Refresh tasks is clicke
   } });
   const reader = () => f.f.find(f.sidebar(), (node) => node.type?.name === 'RailProjectionReader');
   const element = reader();
-  const view = submitRaceView({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
+  const view = renderWithEffects({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
   view.update({});
   await settle();
   assert.match(text(view.update({})), /无法读取任务状态/);
@@ -11257,7 +11254,7 @@ test('[right-rail-r2] refreshes recent results after a task poll and a completed
     rows: () => [{ childId: railSession, mode: 'continuable', state, challenge: railChallenge }],
     reply: { ok: true, submission: { ...railQuota, status: 'dispatched' } } });
   const results = () => f.rail.f.find(f.rail.sidebar(), (item) => item.type?.name === 'ControllerRailResults');
-  const view = submitRaceView({ ...f.rail.f, renderElement: f.rail.renderElement }, results());
+  const view = renderWithEffects({ ...f.rail.f, renderElement: f.rail.renderElement }, results());
   const props = () => ({ ...results().props, query, account: railAccount, platformBase: railBase,
     submissionChanges: f.detail.page.props.submissionChanges });
   view.update(props());
@@ -11301,7 +11298,7 @@ test('[right-rail-r2] invalidates a completed material grant after the rail clos
   const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }), materialChanges,
     materials: ({ action }) => action === 'status' ? Promise.resolve(racePermissions(railMaterial)) : approval.promise,
     submission: async (input) => { submissions.push(input); return { ok: true }; } });
-  const view = submitRaceView({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
+  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
   view.update({});
   await settle();
   const grant = rail.button(view.update({}), '允许').props.onClick();
@@ -11330,7 +11327,7 @@ test('[right-rail-r2] automatically retries a projection on the next controller 
     } });
   const reader = () => f.f.find(f.sidebar(), (node) => node.type?.name === 'RailProjectionReader');
   const element = reader();
-  const view = submitRaceView({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
+  const view = renderWithEffects({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
   view.update({});
   await settle();
   assert.match(text(view.update({})), /无法读取任务状态/);
@@ -11421,7 +11418,7 @@ test('[review-146] task detail reads and retries its projection with the right r
     const reader = () => panel.f.find(controller.details(), (node) =>
       node.props?.sessionId === railSession && node.props?.refreshProjections === panel.props.refreshProjections);
     assert.ok(reader(), `detail must read a projection in state ${initial?.state ?? 'missing'}`);
-    const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, reader());
+    const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, reader());
     view.update({});
     await settle();
     if (retry) {
@@ -11484,7 +11481,7 @@ test('[review-146] the rail keeps the second Host material request after approva
   const recorded = [];
   const run = async (sessionId, input) => { recorded.push([sessionId, input]); return { ok: true }; };
   const panel = await rightRailFixture(t, { state: () => projection, materials, submission, run });
-  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
   view.update({});
   await settle();
   const cardFor = (tree, entry) => panel.f.find(tree, (node) => node.type === 'article' && text(node).includes(entry.scopes[0].path));
@@ -11535,7 +11532,7 @@ test('[review-146c] a new material hint queues a status read behind the current 
   let reads = 0;
   const panel = await rightRailFixture(t, { state: () => ({ materialAccess: hint }),
     materials: () => (++reads === 1 ? oldRead.promise : newRead.promise) });
-  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
   t.after(() => view.unmount());
   const render = () => view.update(panel.permissions().props);
   render();
@@ -11566,7 +11563,7 @@ test('[review-146c] the remaining material card unlocks when the first decision 
       decisions.push([action, requestId]);
       return { ok: true };
     } });
-  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
   t.after(() => view.unmount());
   const render = () => view.update(panel.permissions().props);
   const deny = (tree, request) => panel.button(panel.f.find(tree, (node) =>
@@ -11592,7 +11589,7 @@ test('[review-146c] passive material status failure on an ended native task show
     state: () => ({ materialAccess: railMaterial }),
     materials: async () => ({ ok: false, error: { code: 'session_unavailable', message: '无法加载历史任务会话' } }),
   });
-  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
   t.after(() => view.unmount());
   view.update({});
   await settle();
@@ -11614,7 +11611,7 @@ test('[review-146c] the rail displays a material continuation conflict and retai
       requests = [{ ...railMaterial, resumable: true }];
       return { ok: false, error: { code: 'quota_confirmation_pending', message: '请先处理当前的提交确认，再继续材料提交。' } };
     } });
-  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
   t.after(() => view.unmount());
   view.update({});
   await settle();

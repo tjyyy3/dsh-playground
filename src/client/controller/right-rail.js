@@ -176,35 +176,31 @@ const scheduleRefreshMs = 60_000;
 export function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevision }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
-  const [{ now, refreshTick }, setClock] = React.useState(() => ({ now: Date.now(), refreshTick: 0 }));
-  const identity = useRequestScope([root, readNotices]);
-  const revision = JSON.stringify([refresh, taskRevision, refreshTick]);
+  const [tick, setTick] = React.useState(0);
+  const identity = React.useMemo(() => ({}), [root, readNotices]);
+  const revision = JSON.stringify([refresh, taskRevision, tick]);
   const scope = useRequestScope([identity, revision]);
-  const lastRevision = React.useRef(null);
+  const lastRevision = React.useRef(revision);
   const [snapshot, setSnapshot] = React.useState(null);
   React.useEffect(() => {
     if (!readNotices) return;
     const read = scope.begin('schedule');
     if (!read) return;
-    const refreshSnapshot = lastRevision.current !== null && lastRevision.current !== revision;
+    const freshAfter = lastRevision.current === revision ? Date.now() - scheduleRefreshMs : Infinity;
     lastRevision.current = revision;
-    void readNotices({ refresh: refreshSnapshot, maxAge: scheduleRefreshMs }).then((value) => {
+    void readNotices(freshAfter).then((value) => {
       if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || !Array.isArray(value.sources)
         || (root && webRootOf(value.scope) !== root)) return;
-      const receivedAt = Date.now();
-      setClock((clock) => ({ ...clock, now: receivedAt }));
       setSnapshot({ identity, items: value.items, sources: new Set(value.sources) });
     }).catch(() => {}).finally(read.finish);
   }, [scope]);
   React.useEffect(() => {
     if (!readNotices) return;
-    const timer = setInterval(() => {
-      const now = Date.now();
-      setClock(({ refreshTick }) => ({ now, refreshTick: refreshTick + 1 }));
-    }, scheduleRefreshMs);
+    const timer = setInterval(() => setTick((previous) => previous + 1), scheduleRefreshMs);
     return () => clearInterval(timer);
   }, [identity]);
   if (snapshot?.identity !== identity) return null;
+  const now = Date.now();
   const merged = collectNoticeItems(snapshot.items, snapshot.sources, now);
   const active = [];
   for (const { item, ended, schedules } of merged.values()) {
