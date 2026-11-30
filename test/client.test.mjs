@@ -10075,8 +10075,9 @@ test('[review-142c] shows the Forge output diagnosis for a blank file and blocks
       taskPreflight: realCli ? createPlaygroundCli({ command: realCli }).taskPreflight : async ({ taskDir }) => {
         // Mirror the CLI 0.1.58 report for this Forge fixture in the offline suite.
         const spec = JSON.parse(await readFile(join(taskDir, 'task_spec.json'), 'utf8'));
-        const outputs = spec.outputs.map(({ file, format, schema }) => ({ file, format, schema_declared: Boolean(schema) }));
-        const findings = outputs[0].schema_declared ? [] : [contract];
+        const outputs = spec.outputs.filter(({ format }) => typeof format === 'string')
+          .map(({ file, format, schema }) => ({ file, format, schema_declared: Boolean(schema) }));
+        const findings = spec.outputs.some(({ format, schema }) => typeof format !== 'string' || !schema) ? [contract] : [];
         return { schema_version: 'playground-task-preflight/v1', profile: 'standard+forge',
           summary: { errors: findings.length, warnings: 0, files: 7 }, findings,
           public_metadata: { title: spec.title, workflow_steps: 1, outputs, checks: 1, claims: 1 } };
@@ -10091,27 +10092,35 @@ test('[review-142c] shows the Forge output diagnosis for a blank file and blocks
     authoring: (input, signal) => service.prepare(input, signal),
   });
   const schema = { type: 'object' };
-  for (const schemaDeclared of [false, true]) {
+  const fixtures = [
+    { preceding: [{ file: 'first.json', schema }], blankSchema: schema, expectsContract: true },
+    { preceding: [], blankSchema: undefined, expectsContract: true },
+    { preceding: [], blankSchema: schema, expectsContract: false },
+  ];
+  for (const [index, { preceding, blankSchema, expectsContract }] of fixtures.entries()) {
     await writeFile(join(taskDir, 'task_spec.json'), JSON.stringify({
       title: 'Sum two', workflow: ['add'],
       outputs: [
-        { file: '   ', format: 'json', ...(schemaDeclared ? { schema } : {}) },
+        ...preceding,
+        { file: '   ', format: 'json', schema: blankSchema },
         { file: 'result.json', format: 'json', schema },
       ],
     }));
-    if (schemaDeclared) await buttonLabeled(f, report(), '重新预检').props.onClick();
-    else await click('开始预检');
+    if (index === 0) await click('开始预检');
+    else await buttonLabeled(f, report(), '重新预检').props.onClick();
     const panel = report();
     const diagnostic = f.find(panel, (node) => node.type === 'code' && node.props.title === 'OUTPUT_CONTRACT');
-    if (schemaDeclared) {
-      assert.equal(diagnostic, undefined);
-    } else {
+    if (expectsContract) {
       assert.equal(text(diagnostic), 'task_spec.json');
       assert.ok(text(panel).includes(contract.message));
       assert.ok(text(panel).includes(contract.fix));
+    } else {
+      assert.equal(diagnostic, undefined);
     }
-    assert.match(text(panel), /outputs\[0\]\.file/);
-    assert.match(text(panel), schemaDeclared ? /1 错误/ : /2 错误/);
+    const blankFile = f.find(panel, (node) => node.type === 'code' && node.props.title === 'OUTPUT_FILE_BLANK');
+    assert.equal(text(blankFile), 'task_spec.json');
+    assert.match(text(panel), /An output in task_spec\.json has a blank file field\./);
+    assert.match(text(panel), expectsContract ? /2 错误/ : /1 错误/);
     assert.match(text(render()), /result\.json/);
     assert.doesNotMatch(text(render()), /预检响应格式无效/);
   }
