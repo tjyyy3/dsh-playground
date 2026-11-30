@@ -1,23 +1,11 @@
 import * as React from 'react';
-import { languagePreference, msg, setLanguage } from '../shared/language.js';
+import { msg } from '../shared/language.js';
 import { h } from '../shared/react.js';
-import { ThemeSetting } from './theme.js';
+import { PreferenceSetting } from './appearance.js';
 import { DiagnosticsPanel } from './diagnostics.js';
 import { settingsCss, releaseSettingsCss, sectionScrollMargin } from './styles.js';
 
 const cliGuide = 'https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli';
-
-function LanguageSetting() {
-  const selected = languagePreference();
-  const label = msg('界面语言', 'Interface language');
-  return h('div', { className: 'pg-settings-preference' },
-    h('div', null, h('span', null, label), h('small', null,
-      msg('题面正文、聊天记录和你的输入保留原文', 'Challenge text, chats, and your input keep their original language'))),
-    h('div', { className: 'pg-settings-segmented', role: 'group', 'aria-label': label },
-      [[null, msg('跟随 DSH', 'Follow DSH')], ['zh', '中文'], ['en', 'English']].map(([value, label]) =>
-        h('button', { key: value ?? 'follow', type: 'button', lang: value ?? undefined,
-          'aria-pressed': selected === value, onClick: () => setLanguage(value) }, label))));
-}
 
 export function SettingsPage({ active, brand, onBack, checks, cliUpdate, configuredBase, authStatus, authReason, releaseAvailable, releaseVisit,
   diagnostics, diagnosticRelease, children }) {
@@ -135,7 +123,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, configu
               msg('远程 API 必须使用 HTTPS；本机 HTTP 仅用于调试。', 'Remote APIs require HTTPS. Local HTTP is for debugging.'),
               h('input', { className: 'pg-input', type: 'url', value: configuredBase ?? '', readOnly: true,
                 placeholder: msg('地址暂不可用', 'Address unavailable') }))),
-          section('prefs', h(LanguageSetting), h(ThemeSetting), notices),
+          section('prefs', h(PreferenceSetting, { kind: 'language' }), h(PreferenceSetting, { kind: 'theme' }), notices),
           section('updates', release),
           section('diagnostics', h(DiagnosticsPanel, { diagnostics, configuredBase,
             authStatus: authStatus === 'unauthenticated' && ['rejected', 'forbidden'].includes(authReason) ? 'invalid' : authStatus,

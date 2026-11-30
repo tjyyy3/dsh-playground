@@ -1,4 +1,4 @@
-import { useThemeClass } from '../shared/theme.js';
+import { useThemeClass } from '../shared/preferences.js';
 import { languagePreference, msg, usePluginLanguage } from '../shared/language.js';
 import { CodexChats } from '../controller/codex-chats.js';
 import * as React from 'react';

@@ -40,66 +40,66 @@ __export(index_exports, {
 module.exports = __toCommonJS(index_exports);
 
 // src/client/dsh.js
-var import_dsh_client_store = require("@deepseek-ai/dsh-client-store");
+var import_dsh_client_store2 = require("@deepseek-ai/dsh-client-store");
 
 // src/client/shared/react.js
 var React = __toESM(require("react"), 1);
 var h = React.createElement;
 
-// src/client/shared/language.js
+// src/client/shared/preferences.js
+var import_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 var import_react = require("react");
-var storageKey = "dsh-playground.ui-language";
-var listeners = /* @__PURE__ */ new Set();
-function readPreference() {
+var options = { language: ["zh", "en"], theme: ["light", "dark"] };
+var storageKey = /* @__PURE__ */ __name((kind) => "dsh-playground.ui-" + kind, "storageKey");
+var store = (0, import_dsh_client_store.createSnapshotStore)(Object.fromEntries(Object.entries(options).map(([kind, choices]) => {
+  let saved;
   try {
-    const value = globalThis.window?.localStorage?.getItem(storageKey);
-    return value === "en" || value === "zh" ? value : null;
+    saved = globalThis.window?.localStorage?.getItem(storageKey(kind));
   } catch {
-    return null;
   }
+  return [kind, choices.includes(saved) ? saved : null];
+})));
+var getPreference = /* @__PURE__ */ __name((kind) => store.getSnapshot()[kind], "getPreference");
+var update = /* @__PURE__ */ __name((kind, value) => store.set({ ...store.getSnapshot(), [kind]: value }), "update");
+var setHostLanguage = /* @__PURE__ */ __name((value) => update("hostLanguage", value), "setHostLanguage");
+function setPreference(kind, value) {
+  if (value === getPreference(kind) || value !== null && !options[kind].includes(value)) return;
+  try {
+    const storage = globalThis.window?.localStorage;
+    if (value === null) storage?.removeItem(storageKey(kind));
+    else storage?.setItem(storageKey(kind), value);
+  } catch {
+  }
+  update(kind, value);
 }
-__name(readPreference, "readPreference");
-var preference = readPreference();
-var hostLanguage;
-var languagePreference = /* @__PURE__ */ __name(() => preference, "languagePreference");
-var currentHostLanguage = /* @__PURE__ */ __name(() => /^en(?:-|$)/i.test(hostLanguage ?? globalThis.document?.documentElement?.lang ?? "") ? "en" : "zh", "currentHostLanguage");
-var currentLanguage = /* @__PURE__ */ __name(() => preference ?? currentHostLanguage(), "currentLanguage");
+__name(setPreference, "setPreference");
+var usePreference = /* @__PURE__ */ __name((snapshot2) => (0, import_react.useSyncExternalStore)(store.subscribe, snapshot2, snapshot2), "usePreference");
+var themeSnapshot = /* @__PURE__ */ __name(() => getPreference("theme"), "themeSnapshot");
+function useThemeClass(base) {
+  const theme = usePreference(themeSnapshot);
+  return theme ? base + " pg-theme-" + theme : base;
+}
+__name(useThemeClass, "useThemeClass");
+
+// src/client/shared/language.js
+var languagePreference = /* @__PURE__ */ __name(() => getPreference("language"), "languagePreference");
+var currentHostLanguage = /* @__PURE__ */ __name(() => /^en(?:-|$)/i.test(getPreference("hostLanguage") ?? globalThis.document?.documentElement?.lang ?? "") ? "en" : "zh", "currentHostLanguage");
+var currentLanguage = /* @__PURE__ */ __name(() => languagePreference() ?? currentHostLanguage(), "currentLanguage");
 var msg = /* @__PURE__ */ __name((chinese, english) => currentLanguage() === "en" ? english : chinese, "msg");
 function followHostLocale(locale) {
   if (!locale?.getSnapshot || !locale.subscribe) return;
-  const update = /* @__PURE__ */ __name(() => {
-    const previous = currentHostLanguage();
-    hostLanguage = locale.getSnapshot().active;
-    if (currentHostLanguage() !== previous) for (const notify of listeners) notify();
-  }, "update");
-  update();
-  const unsubscribe = locale.subscribe(update);
+  const update2 = /* @__PURE__ */ __name(() => setHostLanguage(locale.getSnapshot().active), "update");
+  update2();
+  const unsubscribe = locale.subscribe(update2);
   return () => {
     unsubscribe();
-    hostLanguage = void 0;
+    setHostLanguage(void 0);
   };
 }
 __name(followHostLocale, "followHostLocale");
-function setLanguage(value) {
-  if (value !== null && value !== "zh" && value !== "en" || value === preference) return;
-  preference = value;
-  try {
-    const storage = globalThis.window?.localStorage;
-    if (value === null) storage?.removeItem(storageKey);
-    else storage?.setItem(storageKey, value);
-  } catch {
-  }
-  for (const notify of listeners) notify();
-}
-__name(setLanguage, "setLanguage");
-function subscribe(notify) {
-  listeners.add(notify);
-  return () => listeners.delete(notify);
-}
-__name(subscribe, "subscribe");
-var snapshot = /* @__PURE__ */ __name(() => `${preference ?? "follow"}-${currentHostLanguage()}`, "snapshot");
+var snapshot = /* @__PURE__ */ __name(() => `${languagePreference() ?? "follow"}-${currentHostLanguage()}`, "snapshot");
 function usePluginLanguage() {
-  (0, import_react.useSyncExternalStore)(subscribe, snapshot, snapshot);
+  usePreference(snapshot);
   return currentLanguage();
 }
 __name(usePluginLanguage, "usePluginLanguage");
@@ -449,11 +449,11 @@ function createReleaseChecks(query, storage, now = Date.now) {
   let infoRetryAt = 0;
   let state = { enabled: saved?.enabled !== false, version: null };
   let active;
-  const listeners3 = /* @__PURE__ */ new Set();
+  const listeners = /* @__PURE__ */ new Set();
   const publish = /* @__PURE__ */ __name((version2, enabled = state.enabled) => {
     if (enabled === state.enabled && version2 === state.version) return;
     state = { enabled, version: version2 };
-    for (const listener of listeners3) listener();
+    for (const listener of listeners) listener();
   }, "publish");
   const save = /* @__PURE__ */ __name(() => {
     try {
@@ -538,8 +538,8 @@ function createReleaseChecks(query, storage, now = Date.now) {
   return {
     getSnapshot: /* @__PURE__ */ __name(() => state, "getSnapshot"),
     subscribe(listener) {
-      listeners3.add(listener);
-      return () => listeners3.delete(listener);
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
     check,
     cancel,
@@ -794,48 +794,6 @@ function stateLabel(state, t) {
 }
 __name(stateLabel, "stateLabel");
 var zhText = /* @__PURE__ */ __name((key2) => key2.split(".").reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key2, "zhText");
-
-// src/client/shared/theme.js
-var import_react3 = require("react");
-var storageKey2 = "dsh-playground.ui-theme";
-var listeners2 = /* @__PURE__ */ new Set();
-function readTheme() {
-  try {
-    const value = globalThis.window?.localStorage?.getItem(storageKey2);
-    return value === "light" || value === "dark" ? value : "follow";
-  } catch {
-    return "follow";
-  }
-}
-__name(readTheme, "readTheme");
-var preference2 = readTheme();
-var snapshot2 = /* @__PURE__ */ __name(() => preference2, "snapshot");
-function subscribe2(listener) {
-  listeners2.add(listener);
-  return () => listeners2.delete(listener);
-}
-__name(subscribe2, "subscribe");
-function useThemePreference() {
-  return (0, import_react3.useSyncExternalStore)(subscribe2, snapshot2, snapshot2);
-}
-__name(useThemePreference, "useThemePreference");
-function useThemeClass(base) {
-  const theme = useThemePreference();
-  return theme === "follow" ? base : base + " pg-theme-" + theme;
-}
-__name(useThemeClass, "useThemeClass");
-function setThemePreference(value) {
-  if (value === preference2 || !["follow", "light", "dark"].includes(value)) return;
-  preference2 = value;
-  try {
-    const storage = globalThis.window?.localStorage;
-    if (value === "follow") storage?.removeItem(storageKey2);
-    else storage?.setItem(storageKey2, value);
-  } catch {
-  }
-  for (const notify of listeners2) notify();
-}
-__name(setThemePreference, "setThemePreference");
 
 // src/client/controller/index.js
 var React21 = __toESM(require("react"), 1);
@@ -1340,17 +1298,17 @@ __name(renderSettingsAuth, "renderSettingsAuth");
 
 // src/client/settings/controller-codex-access.js
 var React4 = __toESM(require("react"), 1);
-function useControllerCodexAccess(active, query, update) {
-  const scope = useRequestScope([active, query, update]);
-  const [snapshot3, setSnapshot] = React4.useState(null);
+function useControllerCodexAccess(active, query, update2) {
+  const scope = useRequestScope([active, query, update2]);
+  const [snapshot2, setSnapshot] = React4.useState(null);
   const [saving, setSaving] = React4.useState(null);
-  const state = snapshot3?.scope === scope ? snapshot3.state : {};
+  const state = snapshot2?.scope === scope ? snapshot2.state : {};
   const show = /* @__PURE__ */ __name((next) => setSnapshot({ scope, state: next }), "show");
   async function readSetting(signal) {
     try {
       const value = await query({ action: "controller_codex_access" }, signal);
       if (typeof value?.enabled === "boolean" && typeof value.editable === "boolean") {
-        return update ? value : { enabled: value.enabled, editable: false, reason: "editor_unavailable" };
+        return update2 ? value : { enabled: value.enabled, editable: false, reason: "editor_unavailable" };
       }
     } catch {
     }
@@ -1380,7 +1338,7 @@ function useControllerCodexAccess(active, query, update) {
     setSaving(scope);
     let result;
     try {
-      result = await update(enabled, request.signal);
+      result = await update2(enabled, request.signal);
     } catch {
     }
     if (!request.isCurrent()) return;
@@ -1802,19 +1760,66 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
 }
 __name(AuthStatusPanel, "AuthStatusPanel");
 
-// src/client/settings/preference-menu.js
-var import_react8 = require("react");
-function PreferenceMenu({ label: label2, options: options2, preference: preference3, select, icon: icon2 }) {
-  const id = (0, import_react8.useId)();
-  const root = (0, import_react8.useRef)(null);
-  const trigger = (0, import_react8.useRef)(null);
-  const menu = (0, import_react8.useRef)(null);
-  const [open, setOpen] = (0, import_react8.useState)(false);
-  const selectedLabel = options2.find(([value]) => value === preference3)[1];
-  (0, import_react8.useEffect)(() => {
+// src/client/settings/appearance.js
+var import_react7 = require("react");
+function appearance(kind, menu = false) {
+  const preference = getPreference(kind);
+  const follow = msg("跟随 DSH", "Follow DSH");
+  if (kind === "theme") {
+    return {
+      preference,
+      label: msg("界面主题", "Interface theme"),
+      options: [[null, follow], ["light", msg("日间", "Light")], ["dark", msg("夜间", "Dark")]]
+    };
+  }
+  const hostLabel = currentHostLanguage() === "en" ? "English" : "中文";
+  return {
+    preference,
+    label: msg("界面语言", "Interface language"),
+    options: [[null, menu ? follow + " · " + hostLabel : follow], ["zh", "中文", "zh"], ["en", "English", "en"]]
+  };
+}
+__name(appearance, "appearance");
+function preferenceIcon(kind) {
+  const svg = {
+    width: 18,
+    height: 18,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.7,
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    "aria-hidden": true
+  };
+  if (kind === "language") return h(
+    "svg",
+    svg,
+    h("path", { d: "M3 5h12M9 2v3m3 0c-.7 5.4-4.3 9.2-9 12m2-9c1.3 3.2 3.5 5.6 6.5 7.4M13 21l4.5-11L22 21m-7.4-3.5h5.8" })
+  );
+  return h(
+    "svg",
+    svg,
+    h(
+      "g",
+      { className: "pg-theme-sun" },
+      h("circle", { cx: 12, cy: 12, r: 4 }),
+      h("path", { d: "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" })
+    ),
+    h("path", { className: "pg-theme-moon", d: "M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z" })
+  );
+}
+__name(preferenceIcon, "preferenceIcon");
+function PreferenceMenu({ kind }) {
+  const { label: label2, options: options2, preference } = appearance(kind, true);
+  const id = (0, import_react7.useId)();
+  const root = (0, import_react7.useRef)(null);
+  const [open, setOpen] = (0, import_react7.useState)(false);
+  const selectedLabel = options2.find(([value]) => value === preference)[1];
+  (0, import_react7.useEffect)(() => {
     if (!open) return;
     const node = root.current;
-    menu.current?.querySelector("[aria-checked=true]")?.focus();
+    node.querySelector("[aria-checked=true]")?.focus();
     const dismissOutside = /* @__PURE__ */ __name((event) => {
       if (!node.contains(event.target)) setOpen(false);
     }, "dismissOutside");
@@ -1823,7 +1828,7 @@ function PreferenceMenu({ label: label2, options: options2, preference: preferen
   }, [open]);
   function close() {
     setOpen(false);
-    trigger.current?.focus();
+    root.current?.querySelector("[aria-haspopup=menu]")?.focus();
   }
   __name(close, "close");
   return h(
@@ -1845,7 +1850,6 @@ function PreferenceMenu({ label: label2, options: options2, preference: preferen
     h("button", {
       type: "button",
       className: "pg-controller-icon",
-      ref: trigger,
       "aria-label": label2,
       "aria-describedby": open ? void 0 : id + "-tip",
       "aria-haspopup": "menu",
@@ -1858,13 +1862,12 @@ function PreferenceMenu({ label: label2, options: options2, preference: preferen
           setOpen(true);
         }
       }, "onKeyDown")
-    }, icon2),
+    }, preferenceIcon(kind)),
     open ? h("div", {
       id,
       role: "menu",
       "aria-label": label2,
       className: "pg-preference-menu",
-      ref: menu,
       onKeyDown: /* @__PURE__ */ __name((event) => {
         const rows = Array.from(event.currentTarget.children);
         const index = rows.indexOf(event.target);
@@ -1878,106 +1881,40 @@ function PreferenceMenu({ label: label2, options: options2, preference: preferen
       key: value ?? "follow",
       type: "button",
       role: "menuitemradio",
-      "aria-checked": preference3 === value,
+      "aria-checked": preference === value,
       tabIndex: -1,
       onClick: /* @__PURE__ */ __name(() => {
-        select(value);
+        setPreference(kind, value);
         close();
       }, "onClick")
-    }, h("span", { lang }, text), h("span", { "aria-hidden": true }, preference3 === value ? "✓" : "")))) : h("span", { className: "pg-preference-tip", role: "tooltip", id: id + "-tip" }, label2 + " · " + selectedLabel)
+    }, h("span", { lang }, text), h("span", { "aria-hidden": true }, preference === value ? "✓" : "")))) : h("span", { className: "pg-preference-tip", role: "tooltip", id: id + "-tip" }, label2 + " · " + selectedLabel)
   );
 }
 __name(PreferenceMenu, "PreferenceMenu");
-
-// src/client/settings/language.js
-function LanguageMenu() {
-  usePluginLanguage();
-  const follow = msg("跟随 DSH", "Follow DSH") + " · " + (currentHostLanguage() === "en" ? "English" : "中文");
-  return h(PreferenceMenu, {
-    label: msg("界面语言", "Interface language"),
-    preference: languagePreference(),
-    select: setLanguage,
-    options: [[null, follow], ["zh", "中文", "zh"], ["en", "English", "en"]],
-    icon: h(
-      "svg",
-      {
-        width: 18,
-        height: 18,
-        viewBox: "0 0 24 24",
-        fill: "none",
-        stroke: "currentColor",
-        strokeWidth: 1.7,
-        strokeLinecap: "round",
-        strokeLinejoin: "round",
-        "aria-hidden": true
-      },
-      h("path", { d: "M3 5h12M9 2v3m3 0c-.7 5.4-4.3 9.2-9 12m2-9c1.3 3.2 3.5 5.6 6.5 7.4M13 21l4.5-11L22 21m-7.4-3.5h5.8" })
-    )
-  });
-}
-__name(LanguageMenu, "LanguageMenu");
-
-// src/client/settings/theme.js
-function options() {
-  return [["follow", msg("跟随 DSH", "Follow DSH")], ["light", msg("日间", "Light")], ["dark", msg("夜间", "Dark")]];
-}
-__name(options, "options");
-function ThemeIcon() {
-  return h(
-    "svg",
-    {
-      width: 18,
-      height: 18,
-      viewBox: "0 0 24 24",
-      fill: "none",
-      stroke: "currentColor",
-      strokeWidth: 1.7,
-      strokeLinecap: "round",
-      strokeLinejoin: "round",
-      "aria-hidden": true
-    },
-    h(
-      "g",
-      { className: "pg-theme-sun" },
-      h("circle", { cx: 12, cy: 12, r: 4 }),
-      h("path", { d: "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" })
-    ),
-    h("path", { className: "pg-theme-moon", d: "M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z" })
-  );
-}
-__name(ThemeIcon, "ThemeIcon");
-function ThemeMenu() {
-  usePluginLanguage();
-  const preference3 = useThemePreference();
-  return h(PreferenceMenu, {
-    label: msg("界面主题", "Interface theme"),
-    preference: preference3,
-    options: options(),
-    select: setThemePreference,
-    icon: h(ThemeIcon)
-  });
-}
-__name(ThemeMenu, "ThemeMenu");
-function ThemeSetting() {
-  const preference3 = useThemePreference();
-  const label2 = msg("界面主题", "Interface theme");
+function PreferenceSetting({ kind }) {
+  const { label: label2, options: options2, preference } = appearance(kind);
   return h(
     "div",
     { className: "pg-settings-preference" },
-    h("div", null, label2),
+    h("div", null, h("span", null, label2), kind === "language" ? h(
+      "small",
+      null,
+      msg("题面正文、聊天记录和你的输入保留原文", "Challenge text, chats, and your input keep their original language")
+    ) : null),
     h(
       "div",
       { className: "pg-settings-segmented", role: "group", "aria-label": label2 },
-      options().map(([value, text]) => h("button", {
-        key: value,
+      options2.map(([value, text, lang]) => h("button", {
+        key: value ?? "follow",
         type: "button",
-        "aria-pressed": preference3 === value,
-        onClick: /* @__PURE__ */ __name(() => setThemePreference(value), "onClick")
+        lang,
+        "aria-pressed": preference === value,
+        onClick: /* @__PURE__ */ __name(() => setPreference(kind, value), "onClick")
       }, text))
     )
   );
 }
-__name(ThemeSetting, "ThemeSetting");
+__name(PreferenceSetting, "PreferenceSetting");
 
 // src/client/settings/page.js
 var React6 = __toESM(require("react"), 1);
@@ -2111,31 +2048,6 @@ var releaseSettingsCss = `
 
 // src/client/settings/page.js
 var cliGuide = "https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli";
-function LanguageSetting() {
-  const selected = languagePreference();
-  const label2 = msg("界面语言", "Interface language");
-  return h(
-    "div",
-    { className: "pg-settings-preference" },
-    h("div", null, h("span", null, label2), h(
-      "small",
-      null,
-      msg("题面正文、聊天记录和你的输入保留原文", "Challenge text, chats, and your input keep their original language")
-    )),
-    h(
-      "div",
-      { className: "pg-settings-segmented", role: "group", "aria-label": label2 },
-      [[null, msg("跟随 DSH", "Follow DSH")], ["zh", "中文"], ["en", "English"]].map(([value, label3]) => h("button", {
-        key: value ?? "follow",
-        type: "button",
-        lang: value ?? void 0,
-        "aria-pressed": selected === value,
-        onClick: /* @__PURE__ */ __name(() => setLanguage(value), "onClick")
-      }, label3))
-    )
-  );
-}
-__name(LanguageSetting, "LanguageSetting");
 function SettingsPage({
   active,
   brand,
@@ -2314,7 +2226,7 @@ function SettingsPage({
                 })
               )
             ),
-            section("prefs", h(LanguageSetting), h(ThemeSetting), notices),
+            section("prefs", h(PreferenceSetting, { kind: "language" }), h(PreferenceSetting, { kind: "theme" }), notices),
             section("updates", release),
             section("diagnostics", h(DiagnosticsPanel, {
               diagnostics,
@@ -3474,14 +3386,14 @@ function collectNoticeItems(items, sources2, now) {
   return byKey;
 }
 __name(collectNoticeItems, "collectNoticeItems");
-function enterNotices(state, snapshot3, time) {
+function enterNotices(state, snapshot2, time) {
   const now = clockTime(time);
-  const scope = typeof snapshot3?.scope === "string" ? snapshot3.scope : "";
+  const scope = typeof snapshot2?.scope === "string" ? snapshot2.scope : "";
   const view = { state, scope, status: "ready", kind: "new", items: [], batchIds: [] };
   if (!state.enabled) return { ...view, status: "disabled" };
-  if (!scope || snapshot3?.ok !== true || !isStringArray(snapshot3?.sources) || !snapshot3.sources.length || !Array.isArray(snapshot3.items)) return { ...view, status: "error" };
-  const sources2 = new Set(snapshot3.sources);
-  const current = collectNoticeItems(snapshot3.items, sources2, now);
+  if (!scope || snapshot2?.ok !== true || !isStringArray(snapshot2?.sources) || !snapshot2.sources.length || !Array.isArray(snapshot2.items)) return { ...view, status: "error" };
+  const sources2 = new Set(snapshot2.sources);
+  const current = collectNoticeItems(snapshot2.items, sources2, now);
   const site = Object.hasOwn(state.sites, scope) ? state.sites[scope] : emptySite();
   const known = new Set(site.discovered);
   const initialized = new Set(site.initializedSources);
@@ -3603,7 +3515,7 @@ function actOnNotices(state, view, action, time) {
 __name(actOnNotices, "actOnNotices");
 
 // src/client/controller/competition-notices.js
-var storageKey3 = "dsh-playground.competition-notices.v2";
+var storageKey2 = "dsh-playground.competition-notices.v2";
 var legacyStorageKey = "dsh-playground.competition-notices.v1";
 function timeLabel(value, scheduleDate) {
   if (!scheduleDate) return value;
@@ -3684,7 +3596,7 @@ function noticeDetail(zh, en, keywords) {
 __name(noticeDetail, "noticeDetail");
 function readState(memory) {
   try {
-    const stored = window.localStorage?.getItem(storageKey3) ?? window.localStorage?.getItem(legacyStorageKey);
+    const stored = window.localStorage?.getItem(storageKey2) ?? window.localStorage?.getItem(legacyStorageKey);
     if (stored != null && !memory.unsaved) return createNoticeState(JSON.parse(stored));
   } catch {
   }
@@ -3694,7 +3606,7 @@ __name(readState, "readState");
 function saveState(memory, state) {
   memory.state = state;
   try {
-    window.localStorage.setItem(storageKey3, JSON.stringify(state));
+    window.localStorage.setItem(storageKey2, JSON.stringify(state));
     memory.unsaved = false;
   } catch {
     memory.unsaved = true;
@@ -3731,17 +3643,17 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
     if (!readState(memory).enabled) return;
     const abort = new AbortController();
     async function check() {
-      let snapshot3;
+      let snapshot2;
       try {
-        snapshot3 = await query({ action: "competition_notices" }, abort.signal);
+        snapshot2 = await query({ action: "competition_notices" }, abort.signal);
       } catch {
         return;
       }
-      if (abort.signal.aborted || !snapshot3?.ok) return;
+      if (abort.signal.aborted || !snapshot2?.ok) return;
       const state = readState(memory);
       if (!state.enabled) return;
       const current = Date.now();
-      const next = enterNotices(state, snapshot3, current);
+      const next = enterNotices(state, snapshot2, current);
       if (next.state !== state) saveState(memory, next.state);
       setNow(current);
       setView(next);
@@ -3902,6 +3814,53 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
 __name(CompetitionNotices, "CompetitionNotices");
 
 // src/client/controller/styles.js
+var embeddedThemeTokens = {
+  base: ["dsw-alias-bg-base"],
+  panel: ["dsw-alias-bg-layer-1", "dsw-alias-bg-module-platform", "dsw-specific-selector"],
+  "line-strong": ["dsw-alias-border-l1"],
+  "control-line": ["dsw-alias-border-l2", "dsw-alias-scrollbar-bg-l1", "dsw-alias-scrollbar-bg-l2"],
+  line: ["dsw-alias-border-l3", "dsw-alias-border-l4", "dsw-alias-separator-primary"],
+  control: [
+    "dsw-alias-button-floating-fill",
+    "dsw-alias-turn-trigger-bg",
+    "dsw-specific-bubble",
+    "dsw-specific-input-major",
+    "dsw-specific-menu"
+  ],
+  hover: [
+    "dsw-alias-button-floating-hover",
+    "dsw-alias-button-info-hover",
+    "dsw-alias-interactive-bg-hover",
+    "dsw-alias-interactive-bg-hover-solid",
+    "dsw-alias-turn-trigger-bg-hover"
+  ],
+  "info-soft": ["dsw-alias-button-info-fill", "dsw-alias-state-business-tertiary"],
+  accent: ["dsw-alias-button-primary-fill"],
+  "accent-hover": ["dsw-alias-button-primary-hover"],
+  label: ["dsw-alias-label-caption", "dsw-alias-label-tertiary", "shiki-token-comment"],
+  info: [
+    "dsw-alias-label-deep-diving",
+    "dsw-alias-label-deep-diving-shimmer",
+    "dsw-alias-state-business-primary",
+    "shiki-token-constant",
+    "shiki-token-link"
+  ],
+  muted: [
+    "dsw-alias-label-dimmed",
+    "dsw-alias-label-primary-dimmed",
+    "dsw-alias-label-secondary",
+    "dsw-alias-label-shimmer",
+    "shiki-token-punctuation"
+  ],
+  text: ["dsw-alias-label-primary", "dsw-alias-label-primary-bluish"],
+  "on-accent": ["dsw-alias-label-primary-foreground"],
+  inset: ["dsw-alias-markdown-code-block"],
+  "input-outline": ["dsw-alias-scrollbar-hover-l2"],
+  error: ["dsw-alias-state-error-primary", "shiki-token-keyword"],
+  success: ["dsw-alias-state-success-primary", "shiki-token-string", "shiki-token-string-expression"],
+  warning: ["dsw-alias-state-warn-label", "dsw-alias-state-warn-primary", "shiki-token-parameter"]
+};
+var embeddedThemeCss = Object.entries(embeddedThemeTokens).flatMap(([color, tokens]) => tokens.map((token) => `    --${token}:var(--pg-${color});`)).join("\n");
 var controllerPanelCss = `
   .pg-controller { height:100%; min-height:0; display:flex; flex-direction:column; background:var(--pg-base); }
   .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
@@ -3951,58 +3910,8 @@ var controllerPanelCss = `
   .pg-controller-body { flex:1; min-height:0; display:flex; position:relative; container-type:inline-size; }
   .pg-controller-chat { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--pg-grid),var(--pg-base); }
   .pg-controller:is(.pg-theme-light,.pg-theme-dark) :is(.pg-controller-chat,.pg-controller-markdown) {
-    --dsw-alias-bg-base:var(--pg-base);
-    --dsw-alias-bg-layer-1:var(--pg-panel);
-    --dsw-alias-bg-module-platform:var(--pg-panel);
-    --dsw-alias-border-l1:var(--pg-line-strong);
-    --dsw-alias-border-l2:var(--pg-control-line);
-    --dsw-alias-border-l3:var(--pg-line);
-    --dsw-alias-border-l4:var(--pg-line);
-    --dsw-alias-button-floating-fill:var(--pg-control);
-    --dsw-alias-button-floating-hover:var(--pg-hover);
-    --dsw-alias-button-info-fill:var(--pg-info-soft);
-    --dsw-alias-button-info-hover:var(--pg-hover);
-    --dsw-alias-button-primary-fill:var(--pg-accent);
-    --dsw-alias-button-primary-hover:var(--pg-accent-hover);
-    --dsw-alias-interactive-bg-hover:var(--pg-hover);
-    --dsw-alias-interactive-bg-hover-solid:var(--pg-hover);
-    --dsw-alias-label-caption:var(--pg-label);
-    --dsw-alias-label-deep-diving:var(--pg-info);
-    --dsw-alias-label-deep-diving-shimmer:var(--pg-info);
-    --dsw-alias-label-dimmed:var(--pg-muted);
-    --dsw-alias-label-primary:var(--pg-text);
-    --dsw-alias-label-primary-bluish:var(--pg-text);
-    --dsw-alias-label-primary-dimmed:var(--pg-muted);
-    --dsw-alias-label-primary-foreground:var(--pg-on-accent);
-    --dsw-alias-label-secondary:var(--pg-muted);
-    --dsw-alias-label-shimmer:var(--pg-muted);
-    --dsw-alias-label-tertiary:var(--pg-label);
-    --dsw-alias-markdown-code-block:var(--pg-inset);
-    --dsw-alias-scrollbar-bg-l1:var(--pg-control-line);
-    --dsw-alias-scrollbar-bg-l2:var(--pg-control-line);
-    --dsw-alias-scrollbar-hover-l2:var(--pg-input-outline);
-    --dsw-alias-separator-primary:var(--pg-line);
-    --dsw-alias-state-business-primary:var(--pg-info);
-    --dsw-alias-state-business-tertiary:var(--pg-info-soft);
-    --dsw-alias-state-error-primary:var(--pg-error);
-    --dsw-alias-state-success-primary:var(--pg-success);
-    --dsw-alias-state-warn-label:var(--pg-warning);
-    --dsw-alias-state-warn-primary:var(--pg-warning);
-    --dsw-alias-turn-trigger-bg:var(--pg-control);
-    --dsw-alias-turn-trigger-bg-hover:var(--pg-hover);
-    --dsw-specific-bubble:var(--pg-control);
-    --dsw-specific-input-major:var(--pg-control);
-    --dsw-specific-menu:var(--pg-control);
-    --dsw-specific-selector:var(--pg-panel);
-    --shiki-token-comment:var(--pg-label);
-    --shiki-token-constant:var(--pg-info);
+${embeddedThemeCss}
     --shiki-token-function:light-dark(#6e348e,#ce9cf0);
-    --shiki-token-keyword:var(--pg-error);
-    --shiki-token-link:var(--pg-info);
-    --shiki-token-parameter:var(--pg-warning);
-    --shiki-token-punctuation:var(--pg-muted);
-    --shiki-token-string:var(--pg-success);
-    --shiki-token-string-expression:var(--pg-success);
   }
   .pg-controller-chat-head { display:flex; flex:none; flex-wrap:wrap; align-items:center; gap:10px 14px; box-sizing:border-box; min-height:50px; padding:7px var(--pg-s24); border-bottom:1px solid var(--pg-line); background:color-mix(in srgb,var(--pg-base) 86%,transparent); }
   .pg-controller-chat-head h2 { font-weight:600; font-size:14px; margin:0; }
@@ -5133,7 +5042,7 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
     return () => abort.abort();
   }, [active, account, webBase, query, shownList, trackedIds]);
   const detailProgress = useChallengeDetailProgress({ detail, active, account, webBase, query, controllerRows, taskSessions });
-  const matchesAccount = /* @__PURE__ */ __name((snapshot3) => snapshot3 && snapshot3.account === account && snapshot3.webBase === webBase && snapshot3.query === query, "matchesAccount");
+  const matchesAccount = /* @__PURE__ */ __name((snapshot2) => snapshot2 && snapshot2.account === account && snapshot2.webBase === webBase && snapshot2.query === query, "matchesAccount");
   const historyById = matchesAccount(catalogHistory) ? catalogHistory.byId : void 0;
   const progressFor = /* @__PURE__ */ __name((item, history) => challengeProgress(item.id, controllerRows, taskSessions, history, webBase, account), "progressFor");
   const groupFor = /* @__PURE__ */ __name((item) => {
@@ -5717,22 +5626,22 @@ function withHistoryAttempt(item, attempt, { latest, closed }) {
 }
 __name(withHistoryAttempt, "withHistoryAttempt");
 var clock = /* @__PURE__ */ __name((time) => `${String(new Date(time).getHours()).padStart(2, "0")}:${String(new Date(time).getMinutes()).padStart(2, "0")}`, "clock");
-async function refreshAttempts(store, keys, scope) {
+async function refreshAttempts(store2, keys, scope) {
   if (!keys.length || scope.pending("attempts")) return;
   const round = scope.begin("attempts");
   if (!round) return;
-  const { query } = store;
+  const { query } = store2;
   const wanted = keys.flatMap((key2) => {
-    const receipt = store.receipts.get(key2);
+    const receipt = store2.receipts.get(key2);
     if (!receipt) return [];
     const { scope: scope2, attemptId, snapshots } = receipt;
     return [{ key: key2, input: { action: "attempt", attemptId, ...scope2 }, snapshots }];
   });
-  store.startedAt = Date.now();
-  store.publish();
+  store2.startedAt = Date.now();
+  store2.publish();
   const fresh = [];
   let next = 0;
-  const stillTracked = /* @__PURE__ */ __name(({ key: key2, snapshots }) => [...snapshots.keys()].some((id) => store.receipts.get(key2)?.snapshots.has(id)), "stillTracked");
+  const stillTracked = /* @__PURE__ */ __name(({ key: key2, snapshots }) => [...snapshots.keys()].some((id) => store2.receipts.get(key2)?.snapshots.has(id)), "stillTracked");
   const worker = /* @__PURE__ */ __name(async () => {
     while (next < wanted.length && round.isCurrent()) {
       const request = wanted[next++];
@@ -5752,8 +5661,8 @@ async function refreshAttempts(store, keys, scope) {
   if (!round.isCurrent()) return;
   round.finish();
   const updates = fresh.filter(stillTracked).map(({ key: key2, snapshots, attempt }) => {
-    const previous = store.attempts[key2];
-    const current = store.receipts.get(key2).snapshots;
+    const previous = store2.attempts[key2];
+    const current = store2.receipts.get(key2).snapshots;
     const overlays = /* @__PURE__ */ new Map();
     for (const [receiptId, receipt] of snapshots) {
       const latest = current.get(receiptId);
@@ -5766,14 +5675,14 @@ async function refreshAttempts(store, keys, scope) {
   });
   const tracked = wanted.filter(stillTracked).length;
   if (tracked) {
-    store.attempts = { ...store.attempts, ...Object.fromEntries(updates) };
-    store.failed = updates.length < tracked;
-    if (!store.failed) {
-      store.refreshedAt = Date.now();
-      store.partial = false;
-    } else if (updates.length) store.partial = true;
+    store2.attempts = { ...store2.attempts, ...Object.fromEntries(updates) };
+    store2.failed = updates.length < tracked;
+    if (!store2.failed) {
+      store2.refreshedAt = Date.now();
+      store2.partial = false;
+    } else if (updates.length) store2.partial = true;
   }
-  store.publish();
+  store2.publish();
 }
 __name(refreshAttempts, "refreshAttempts");
 
@@ -5936,11 +5845,11 @@ __name(statsRow, "statsRow");
 function useHomeSections(query) {
   const scope = useRequestScope([query]);
   const [home, setHome] = React15.useState(null);
-  const update = /* @__PURE__ */ __name((change) => setHome((current) => ({
+  const update2 = /* @__PURE__ */ __name((change) => setHome((current) => ({
     scope,
     sections: change(current?.scope === scope ? current.sections : {})
   })), "update");
-  const setSection = /* @__PURE__ */ __name((name, change) => update((sections) => ({
+  const setSection = /* @__PURE__ */ __name((name, change) => update2((sections) => ({
     ...sections,
     [name]: change(sections[name])
   })), "setSection");
@@ -5971,7 +5880,7 @@ function useHomeSections(query) {
       try {
         const result = await query({ action: "home_cache" }, request.signal);
         if (!request.isCurrent() || !result?.ok) return;
-        update((sections) => {
+        update2((sections) => {
           const next = { ...sections };
           for (const name of HOME_SECTIONS) {
             const entry = result.sections?.[name];
@@ -6803,8 +6712,8 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
   const controller = request.kind === "controller";
   const workspace = workspaces.items.find((item) => item.workspaceId === selectedId);
   const inspectId = controller && workspaces.phase === "ready" ? workspace?.workspaceId : void 0;
-  const snapshot3 = inspectId && inspection?.workspaceId === inspectId ? inspection.snapshot : null;
-  const checking = Boolean(inspectId && !snapshot3);
+  const snapshot2 = inspectId && inspection?.workspaceId === inspectId ? inspection.snapshot : null;
+  const checking = Boolean(inspectId && !snapshot2);
   React17.useEffect(() => {
     if (!inspectId) return;
     const abort = new AbortController();
@@ -6813,17 +6722,17 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
     });
     return () => abort.abort();
   }, [inspectId, inspectController]);
-  const archived = snapshot3?.archived;
-  const needsInitialization = snapshot3?.kind === "absent" || snapshot3?.kind === "incomplete";
-  const createLabel = controller ? snapshot3?.kind === "absent" ? msg("创建主控对话", "Create controller chat") : snapshot3?.kind === "incomplete" ? msg("初始化主控对话", "Initialize controller chat") : msg("打开主控对话", "Open controller chat") : request.mode === "author" ? msg("创建出题任务", "Create authoring task") : msg("创建参赛任务", "Create participation task");
+  const archived = snapshot2?.archived;
+  const needsInitialization = snapshot2?.kind === "absent" || snapshot2?.kind === "incomplete";
+  const createLabel = controller ? snapshot2?.kind === "absent" ? msg("创建主控对话", "Create controller chat") : snapshot2?.kind === "incomplete" ? msg("初始化主控对话", "Initialize controller chat") : msg("打开主控对话", "Open controller chat") : request.mode === "author" ? msg("创建出题任务", "Create authoring task") : msg("创建参赛任务", "Create participation task");
   const actionLabel = recovery ? msg("打开任务对话", "Open task chat") : createLabel;
   const title = controller ? msg("打开工作区主控", "Open workspace controller") : actionLabel;
-  const controllerError = snapshot3?.kind === "blocked" ? blockedReason(snapshot3) : archived ? msg("主控对话已归档。请先在 DSH 中取消归档。", "The controller chat is archived. Unarchive it in DSH first.") : "";
+  const controllerError = snapshot2?.kind === "blocked" ? blockedReason(snapshot2) : archived ? msg("主控对话已归档。请先在 DSH 中取消归档。", "The controller chat is archived. Unarchive it in DSH first.") : "";
   const listError = workspaces.state === "error" ? msg(`无法读取 DSH 工作区列表${workspaces.error?.message ? `：${workspaces.error.message}` : ""}。请重启 DSH 后重试。`, `Could not load DSH workspaces${workspaces.error?.message ? `: ${workspaces.error.message}` : ""}. Restart DSH and try again.`) : "";
   const loading = workspaces.phase !== "ready" && !listError;
   const hint = listError || (loading ? msg("正在读取 DSH 工作区列表…", "Loading DSH workspaces…") : workspaces.items.length ? msg("选择已有工作区，或添加一个专用目录。", "Select an existing workspace or add a dedicated folder.") : msg("还没有工作区，请先添加。", "Add a workspace to get started."));
   const actionError = recovery ? [recovery.message, error].filter(Boolean).join(" ") : error || controllerError;
-  const unavailable = busy || adding || !recovery && (!workspace || workspaces.phase !== "ready" || controller && (!snapshot3 || Boolean(controllerError)));
+  const unavailable = busy || adding || !recovery && (!workspace || workspaces.phase !== "ready" || controller && (!snapshot2 || Boolean(controllerError)));
   const confirm = /* @__PURE__ */ __name(async () => {
     if (unavailable) return;
     setBusy(true);
@@ -6843,10 +6752,10 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
         const result = await openController({ workspaceId: workspace.workspaceId, createIfMissing: needsInitialization });
         if (result.kind !== "opened") {
           setError(blockedReason(result));
-          if (result.code === "controller_init_failed" || result.code === "controller_init_required") setInspection({ workspaceId: inspectId, snapshot: { kind: "incomplete", codex: snapshot3.codex } });
+          if (result.code === "controller_init_failed" || result.code === "controller_init_required") setInspection({ workspaceId: inspectId, snapshot: { kind: "incomplete", codex: snapshot2.codex } });
           if (result.code === "controller_attach_failed") setInspection({ workspaceId: inspectId, snapshot: result });
         } else {
-          setInspection({ workspaceId: inspectId, snapshot: { kind: "existing", codex: snapshot3.codex } });
+          setInspection({ workspaceId: inspectId, snapshot: { kind: "existing", codex: snapshot2.codex } });
           await openControllerChat(result.sessionId, workspace.workspaceId);
           closeTaskStart();
           return;
@@ -6948,7 +6857,7 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
         checking ? h("p", { className: "pg-task-hint", role: "status" }, msg("正在核对工作区的主控对话…", "Checking the workspace controller chat…")) : null,
         actionError ? h("p", { id: "pg-task-error", className: "pg-task-error", role: "alert" }, actionError) : null,
         needsInitialization ? h("p", { className: "pg-task-hint" }, msg("初始化会请当前 DSH 模型确认主控角色。", "Initialization asks the current DSH model to confirm its controller role.")) : null,
-        snapshot3?.codex ? h("p", { className: "pg-task-hint" }, snapshot3.codex === "registered" ? msg("已检测到 Codex 子智能体。Codex 不可用时，主控可以改用 DSH 子智能体。", "Codex subagents are available. The controller can use DSH subagents if Codex becomes unavailable.") : msg("未启用 Codex 时，主控可将工作交给 DSH 子智能体，在独立对话中执行。", "When Codex is disabled, the controller can delegate work to DSH subagents in separate chats.")) : null,
+        snapshot2?.codex ? h("p", { className: "pg-task-hint" }, snapshot2.codex === "registered" ? msg("已检测到 Codex 子智能体。Codex 不可用时，主控可以改用 DSH 子智能体。", "Codex subagents are available. The controller can use DSH subagents if Codex becomes unavailable.") : msg("未启用 Codex 时，主控可将工作交给 DSH 子智能体，在独立对话中执行。", "When Codex is disabled, the controller can delegate work to DSH subagents in separate chats.")) : null,
         h("button", { type: "button", className: "pg-task-add", disabled: busy || adding, onClick: /* @__PURE__ */ __name(async () => {
           setAdding(true);
           setError("");
@@ -7171,10 +7080,10 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
   const scope = useRequestScope([sessionId, rail ? void 0 : request?.requestId, rail ? void 0 : request?.operation, materials, owner]);
   const [status, setStatus] = React19.useState({});
   const latestRevision = /* @__PURE__ */ __name(() => materialChanges?.revision(sessionId) ?? 0, "latestRevision");
-  const { snapshot: snapshot3, error, explicitError } = status.scope === scope && (rail || status.revision === revision) ? status : {};
-  const hasRequests = Boolean(snapshot3?.requests.length);
+  const { snapshot: snapshot2, error, explicitError } = status.scope === scope && (rail || status.revision === revision) ? status : {};
+  const hasRequests = Boolean(snapshot2?.requests.length);
   const visibleError = !rail || hasRequests || explicitError ? error : void 0;
-  const view = useRequestScope([scope, JSON.stringify(snapshot3?.requests.map(({ requestId }) => requestId))]);
+  const view = useRequestScope([scope, JSON.stringify(snapshot2?.requests.map(({ requestId }) => requestId))]);
   const controls = useRequestScope([view, disabled]);
   const [selection, setSelection] = React19.useState({});
   const choices = selection.scope === scope ? selection.choices : {};
@@ -7243,7 +7152,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
   React19.useEffect(() => {
     const hintChanged = requestHint.current !== hint;
     requestHint.current = hint;
-    if (!snapshot3 || status.revision !== revision || hintChanged) void refresh();
+    if (!snapshot2 || status.revision !== revision || hintChanged) void refresh();
   }, [scope, activeView, revision, hint]);
   const act = /* @__PURE__ */ __name(async (input) => {
     if (!controls.isCurrent() || disabled || scope.pending("action") || revision !== latestRevision()) return;
@@ -7305,7 +7214,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
   if (railTitle) return h(
     React19.Fragment,
     null,
-    ...(snapshot3?.requests || []).map((item) => h(
+    ...(snapshot2?.requests || []).map((item) => h(
       "article",
       { key: item.requestId, className: "pg-rail-action", "data-kind": "material" },
       h("h3", null, msg("材料授权", "Material access"), " · ", railTitle),
@@ -7338,9 +7247,9 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
       "header",
       null,
       h("h2", null, h("span", { className: "pg-submit-lock", "aria-hidden": true }), msg("外部材料权限", "External material permissions")),
-      snapshot3?.requests.length ? h("span", { className: "pg-submit-pending" }, msg(`${snapshot3.requests.length} 待处理`, `${snapshot3.requests.length} pending`)) : null
+      snapshot2?.requests.length ? h("span", { className: "pg-submit-pending" }, msg(`${snapshot2.requests.length} 待处理`, `${snapshot2.requests.length} pending`)) : null
     ),
-    ...(snapshot3?.requests || []).map((item) => {
+    ...(snapshot2?.requests || []).map((item) => {
       const choice = { ...defaults, ...choices[item.requestId] };
       return h(
         "div",
@@ -7396,11 +7305,11 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
         )
       );
     }),
-    snapshot3?.grants.length ? h(
+    snapshot2?.grants.length ? h(
       "section",
       { className: "pg-submit-grants" },
       h("small", null, msg("本次任务已允许的范围", "Access granted for this task")),
-      ...snapshot3.grants.map((entry, index) => h(
+      ...snapshot2.grants.map((entry, index) => h(
         "div",
         { key: `${entry.path}:${index}`, className: "pg-submit-path" },
         h("code", null, entry.path),
@@ -7412,14 +7321,14 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
         msg("撤销本任务全部材料授权", "Revoke all material access for this task")
       )
     ) : null,
-    snapshot3 && !snapshot3.requests.length && !snapshot3.grants.length ? h("p", null, msg("没有待授权的外部材料或任务级授权。", "No pending external materials or task grants.")) : null,
-    error ? h("p", { className: "pg-error", role: "alert" }, error, snapshot3?.requests.length ? null : h("button", {
+    snapshot2 && !snapshot2.requests.length && !snapshot2.grants.length ? h("p", null, msg("没有待授权的外部材料或任务级授权。", "No pending external materials or task grants.")) : null,
+    error ? h("p", { className: "pg-error", role: "alert" }, error, snapshot2?.requests.length ? null : h("button", {
       type: "button",
       className: "pg-submit-link",
       disabled: busy,
       onClick: refreshFromView
     }, msg("刷新权限", "Refresh access"))) : null,
-    snapshot3?.requests.length ? h(
+    snapshot2?.requests.length ? h(
       "footer",
       null,
       h(
@@ -7436,7 +7345,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     { className: "pg-confirm", "aria-label": msg("外部材料权限", "External material permissions") },
     h("h4", null, msg("外部材料权限", "External material permissions")),
     h("p", { className: "pg-note" }, msg("仅用于当前任务所列比赛材料引用和后续读取。此授权不代表同意提交；平台提交仍需单独请求。任务结束、工作区切换或宿主重启后失效。", "Access covers the listed material references and subsequent reads for this task. Submitting to the platform requires a separate request. Access expires when the task ends, the workspace changes, or the host restarts.")),
-    ...(snapshot3?.requests || []).map((item) => h(
+    ...(snapshot2?.requests || []).map((item) => h(
       "div",
       { key: item.requestId, className: "pg-form" },
       h("p", { className: "pg-note" }, item.resumable ? msg("这些材料已授权，可以继续交接。", "These materials are approved. You can resume the handoff.") : item.operation === "submit" ? msg("为已请求的提交传递材料引用。授权后继续交接，配额例外仍需答复。", "Pass material references for the requested submission. Granting access resumes the handoff. Quota exceptions still require your response.") : msg("记录材料引用。授权后继续记录，不会上传。", "Record material references. Granting access resumes recording without uploading files.")),
@@ -7468,14 +7377,14 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
         deny(item)
       )
     )),
-    snapshot3?.grants?.length ? h(
+    snapshot2?.grants?.length ? h(
       React19.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("本次任务已允许的范围", "Access granted for this task")),
-      ...snapshot3.grants.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
+      ...snapshot2.grants.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
       h("button", { className: "pg-button", disabled: disabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") }, msg("撤销本任务全部材料授权", "Revoke all material access for this task"))
     ) : null,
-    snapshot3 && !snapshot3.requests.length && !snapshot3.grants.length ? h("p", { className: "pg-note" }, msg("没有待授权的外部材料，也没有任务级授权。", "No external materials await approval and this task has no active grants.")) : null,
+    snapshot2 && !snapshot2.requests.length && !snapshot2.grants.length ? h("p", { className: "pg-note" }, msg("没有待授权的外部材料，也没有任务级授权。", "No external materials await approval and this task has no active grants.")) : null,
     h("button", { className: "pg-button", disabled: busy, onClick: refreshFromView }, msg("刷新材料权限", "Refresh permissions")),
     error ? h("p", { className: "pg-error", role: "alert" }, error) : null
   );
@@ -7591,7 +7500,7 @@ function TaskWorkflow({
   const setFiles = /* @__PURE__ */ __name((files2) => {
     if (controlsScope.isCurrent() && !operation.pending("action")) setDraft({ identity, revision: materialFields, files: files2 });
   }, "setFiles");
-  const update = /* @__PURE__ */ __name((fields) => setLocal((previous) => ({ ...previous.operation === operation ? previous : {}, operation, ...fields })), "update");
+  const update2 = /* @__PURE__ */ __name((fields) => setLocal((previous) => ({ ...previous.operation === operation ? previous : {}, operation, ...fields })), "update");
   const execute = /* @__PURE__ */ __name(async (input, isCurrent, canPublish = isCurrent) => {
     const sharedAtStart = submissionChanges?.getSnapshot().get(submissionKey);
     const initialProjectedId = state?.submission?.requestId;
@@ -7601,11 +7510,11 @@ function TaskWorkflow({
       const result = mutatesSubmission ? await submission({ ...input, sessionId }) : await run(sessionId, input);
       const materialRequest = result.workflow?.kind === "material-access" ? result.workflow.request : void 0;
       if (!sharedIsCurrent() || input.requestId && result.submission && result.submission.requestId !== input.requestId) {
-        if (isCurrent()) update({ busy: false });
+        if (isCurrent()) update2({ busy: false });
         return;
       }
       if (isCurrent()) {
-        update({
+        update2({
           busy: false,
           submissionFailure: result.ok === false && submits,
           error: result.ok === false ? result.error?.message || result.note || msg("操作未完成", "Operation did not finish") : "",
@@ -7636,7 +7545,7 @@ function TaskWorkflow({
       });
       return result;
     } catch (failure) {
-      if (isCurrent()) update(sharedIsCurrent() ? { busy: false, error: failure.message, submissionFailure: submits } : { busy: false });
+      if (isCurrent()) update2(sharedIsCurrent() ? { busy: false, error: failure.message, submissionFailure: submits } : { busy: false });
       return { ok: false, error: { message: failure.message } };
     }
   }, "execute");
@@ -7647,7 +7556,7 @@ function TaskWorkflow({
     if (input.action === "cancel" && (!canCancel || input.requestId !== request.requestId)) return;
     const action = operation.begin("action");
     if (!action) return;
-    update({ busy: true, error: "", submissionFailure: false });
+    update2({ busy: true, error: "", submissionFailure: false });
     try {
       await execute(input, action.isCurrent, completionScope?.isCurrent ?? action.isCurrent);
     } finally {
@@ -8192,7 +8101,7 @@ function ControllerRailResults({ account, platformBase, query, refresh, taskRevi
   const submissionRevision = React20.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription2, () => JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version: version2 }) => request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && webRootOf(request.baseUrl) === root ? [version2] : [])));
   const identity = useRequestScope([account, root, query]);
   const scope = useRequestScope([identity, refresh, taskRevision, submissionRevision]);
-  const [snapshot3, setSnapshot] = React20.useState(null);
+  const [snapshot2, setSnapshot] = React20.useState(null);
   React20.useEffect(() => {
     if (!verified || !query) return;
     const read = scope.begin("results");
@@ -8204,12 +8113,12 @@ function ControllerRailResults({ account, platformBase, query, refresh, taskRevi
     }).catch(() => {
     }).finally(read.finish);
   }, [scope]);
-  if (!verified || snapshot3?.identity !== identity) return null;
+  if (!verified || snapshot2?.identity !== identity) return null;
   return h(
     "section",
     { className: "pg-rail-section", "data-rail-section": "results" },
     h("h2", null, msg("最近结果", "Recent results")),
-    snapshot3.items.length ? h("ul", null, snapshot3.items.map((item) => {
+    snapshot2.items.length ? h("ul", null, snapshot2.items.map((item) => {
       const title = item.challengeTitle || item.challengeId;
       const score = attemptScore(item);
       const time = calendarTime(item.createdAt, language);
@@ -8237,7 +8146,7 @@ function ControllerRailSchedule({ platformBase, query, refresh, taskRevision }) 
   const [now, setNow] = React20.useState(Date.now);
   const identity = useRequestScope([root, query]);
   const scope = useRequestScope([identity, refresh, taskRevision, Math.floor(now / 6e4)]);
-  const [snapshot3, setSnapshot] = React20.useState(null);
+  const [snapshot2, setSnapshot] = React20.useState(null);
   React20.useEffect(() => {
     if (!query) return;
     const read = scope.begin("schedule");
@@ -8254,8 +8163,8 @@ function ControllerRailSchedule({ platformBase, query, refresh, taskRevision }) 
     const timer = setInterval(() => setNow(Date.now()), 6e4);
     return () => clearInterval(timer);
   }, [identity]);
-  if (snapshot3?.identity !== identity) return null;
-  const merged = collectNoticeItems(snapshot3.items, snapshot3.sources, now);
+  if (snapshot2?.identity !== identity) return null;
+  const merged = collectNoticeItems(snapshot2.items, snapshot2.sources, now);
   const active = [];
   for (const { item, ended, schedules } of merged.values()) {
     const end = noticeScheduleDate(item.endAt);
@@ -8521,14 +8430,14 @@ function ControllerPanel(props) {
   const [configuredBase, setConfiguredBase] = React21.useState("");
   const [authReason, setAuthReason] = React21.useState("");
   const [cliUpdate, setCliUpdate] = React21.useState(null);
-  const [updateAuthStatus] = React21.useState(() => (status, user, baseUrl, update, reason) => {
+  const [updateAuthStatus] = React21.useState(() => (status, user, baseUrl, update2, reason) => {
     setAuthStatus(status);
     if (status === "checking") return;
     setAuthReason(reason);
     setAccountName(status === "authenticated" ? user?.name || user?.email || "" : "");
     setAccountId(status === "authenticated" ? user?.id : void 0);
     setConfiguredBase(baseUrl || "");
-    setCliUpdate(update);
+    setCliUpdate(update2);
   });
   const [diagnosticRelease, setDiagnosticRelease] = React21.useState(null);
   const [visited] = React21.useState(() => /* @__PURE__ */ new Set());
@@ -8879,9 +8788,9 @@ function ControllerPanel(props) {
     setHandoffTasks(null);
     if (!handoffChallengeId || !handoffBase || !selectedController || !controllerTasks) return;
     const abort = new AbortController();
-    void controllerTasks({ workspaceId, sessionId: selectedController, includeChallengeId: handoffChallengeId }, abort.signal).then((snapshot3) => {
-      if (abort.signal.aborted || snapshot3?.kind !== "ready") return;
-      const count = snapshot3.rows?.filter(({ challenge }) => challenge?.id === handoffChallengeId && webRootOf(challenge.baseUrl) === handoffBase).length;
+    void controllerTasks({ workspaceId, sessionId: selectedController, includeChallengeId: handoffChallengeId }, abort.signal).then((snapshot2) => {
+      if (abort.signal.aborted || snapshot2?.kind !== "ready") return;
+      const count = snapshot2.rows?.filter(({ challenge }) => challenge?.id === handoffChallengeId && webRootOf(challenge.baseUrl) === handoffBase).length;
       setHandoffTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, base: handoffBase, retry, count });
     }).catch(() => {
     });
@@ -9264,8 +9173,8 @@ function ControllerPanel(props) {
         "div",
         { className: "pg-controller-account" },
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === "controller", open: showVersion }),
-        h(LanguageMenu),
-        h(ThemeMenu),
+        h(PreferenceMenu, { kind: "language" }),
+        h(PreferenceMenu, { kind: "theme" }),
         h(
           "button",
           { className: "pg-controller-connection", ref: connectionButton, title: msg("连接设置", "Connection settings"), "data-status": authStatus, onClick: openSettings },
@@ -10420,8 +10329,8 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const [updates, setUpdates] = React23.useState({});
   const observedRow = /* @__PURE__ */ __name((item) => {
     const row = relatedRow(item, tasks, attempts);
-    const update = updates.scope === scope ? updates.items[rowKey(item)] : void 0;
-    return update?.observation === row.observation ? { ...row, attempt: update.attempt } : row;
+    const update2 = updates.scope === scope ? updates.items[rowKey(item)] : void 0;
+    return update2?.observation === row.observation ? { ...row, attempt: update2.attempt } : row;
   }, "observedRow");
   const loaded = history.items?.map(observedRow);
   const scoringTotals = history.scoringTotals && { ...history.scoringTotals };
@@ -10555,7 +10464,7 @@ function SubmitPage({
   openError,
   openConversation,
   archiveError,
-  store,
+  store: store2,
   useSessionAccess,
   refreshProjections,
   query,
@@ -10642,24 +10551,24 @@ function SubmitPage({
     openError: feedback.openError,
     workspaceOf,
     nav,
-    history: { query, account, active: taskActive, tasks, attempts: store.attempts, openScore }
+    history: { query, account, active: taskActive, tasks, attempts: store2.attempts, openScore }
   }), "pane");
   const taskPane = session ? h(
     "div",
     { className: "pg-submit-task-grid" },
-    h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
+    h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store2.attempts, workspaceOf, nav, refInto }),
     archived || projection?.state !== "ready" ? h(
       React23.Fragment,
       null,
       pane({ state, request: state.submission }),
-      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null
+      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store2.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null
     ) : h(SelectedTask, {
       key: session.id,
       session,
       projection,
       useSessionAccess,
       refreshProjections,
-      attempts: store.attempts,
+      attempts: store2.attempts,
       run,
       submission,
       materials,
@@ -10680,7 +10589,7 @@ function SubmitPage({
   ) : h(
     "div",
     { className: "pg-submit-task-grid" },
-    h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
+    h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store2.attempts, workspaceOf, nav, refInto }),
     h("p", { className: "pg-note pg-submit-empty", tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
       nav.heading = node;
     }, "ref") }, msg("暂无参赛任务。", "No participation tasks yet."))
@@ -10732,10 +10641,10 @@ function SubmitPage({
           if (active && viewScope.isCurrent()) setView("scores");
         }, { "aria-pressed": view === "scores" })
       ),
-      accountName || store.refreshedAt ? h(
+      accountName || store2.refreshedAt ? h(
         "span",
         { className: "pg-submit-kicker pg-submit-account" },
-        [accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : "", store.refreshedAt ? msg(`状态更新于 ${clock(store.refreshedAt)}`, `Updated at ${clock(store.refreshedAt)}`) : ""].filter(Boolean).join(" · ")
+        [accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : "", store2.refreshedAt ? msg(`状态更新于 ${clock(store2.refreshedAt)}`, `Updated at ${clock(store2.refreshedAt)}`) : ""].filter(Boolean).join(" · ")
       ) : null,
       filters
     ),
@@ -10746,7 +10655,7 @@ function SubmitPage({
       challenge: activeChallenge,
       status: activeStatus,
       query,
-      attempts: store.attempts,
+      attempts: store2.attempts,
       tasks,
       active: scoreActive,
       openTask,
@@ -10788,7 +10697,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const clearOpenError = /* @__PURE__ */ __name(() => setOpenFailure({}), "clearOpenError");
   const [, setVersion] = React24.useState(0);
   const polling = useRequestScope([active, section, account, query]);
-  const store = React24.useMemo(() => {
+  const store2 = React24.useMemo(() => {
     const holder = {
       attempts: {},
       refreshedAt: void 0,
@@ -10815,30 +10724,30 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     if (!key2) continue;
     if (!receipts.has(key2)) receipts.set(key2, { scope, attemptId, snapshots: /* @__PURE__ */ new Map() });
     receipts.get(key2).snapshots.set(receiptKey(item.id, receipt), receipt);
-    if (receiptPending(withLatestAttempt(state, store.attempts, item.id))) pendingKeys.add(key2);
+    if (receiptPending(withLatestAttempt(state, store2.attempts, item.id))) pendingKeys.add(key2);
   }
   const anyPending = pendingKeys.size > 0;
   React24.useLayoutEffect(() => {
-    store.query = query;
-    store.taskKeys = [...receipts.keys()];
-    store.pendingKeys = [...pendingKeys];
-    store.receipts = receipts;
+    store2.query = query;
+    store2.taskKeys = [...receipts.keys()];
+    store2.pendingKeys = [...pendingKeys];
+    store2.receipts = receipts;
   });
-  const refresh = /* @__PURE__ */ __name((keys) => refreshAttempts(store, keys, polling), "refresh");
+  const refresh = /* @__PURE__ */ __name((keys) => refreshAttempts(store2, keys, polling), "refresh");
   const pageVisible = /* @__PURE__ */ __name(() => typeof document === "undefined" || document.visibilityState !== "hidden", "pageVisible");
   React24.useEffect(() => {
-    if (active && pageVisible() && section !== "catalog") refresh(store.pendingKeys);
+    if (active && pageVisible() && section !== "catalog") refresh(store2.pendingKeys);
     return () => polling.abort("attempts");
   }, [polling]);
   React24.useEffect(() => {
     if (!active || section === "catalog" || !anyPending) return void 0;
     const tick = /* @__PURE__ */ __name(() => {
-      if (pageVisible()) refresh(store.pendingKeys);
+      if (pageVisible()) refresh(store2.pendingKeys);
     }, "tick");
     const onVisibility = /* @__PURE__ */ __name(() => {
-      if (store.startedAt === void 0 || Date.now() - store.startedAt >= visibleRefreshGapMs) tick();
+      if (store2.startedAt === void 0 || Date.now() - store2.startedAt >= visibleRefreshGapMs) tick();
     }, "onVisibility");
-    if (store.startedAt === void 0) tick();
+    if (store2.startedAt === void 0) tick();
     const timer = setInterval(tick, attemptRefreshMs);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
     return () => {
@@ -10968,7 +10877,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       archiveError: archiveStatus.scope === actions && archiveStatus.owner === owner ? archiveStatus.error ?? noArchiveError : noArchiveError,
       archiveBusy: archiveStatus.scope === actions && archiveStatus.owner === owner ? archiveStatus.busy : ""
     }), "taskFeedback"),
-    store,
+    store: store2,
     useSessionAccess,
     refreshProjections,
     run,
@@ -11036,21 +10945,21 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
                 type: "button",
                 className: "pg-button pg-refresh",
                 disabled: refreshing || !receipts.size,
-                onClick: /* @__PURE__ */ __name(() => refresh(store.taskKeys), "onClick")
+                onClick: /* @__PURE__ */ __name(() => refresh(store2.taskKeys), "onClick")
               }, refreshing ? msg("正在刷新…", "Refreshing…") : msg("刷新", "Refresh")) : null
             )
           ),
-          store.failed ? h(
+          store2.failed ? h(
             "p",
             { className: "pg-note pg-refresh-status pg-error", role: "status" },
-            store.partial ? msg("刷新失败，部分任务显示的不是最新状态", "Refresh failed. Some task statuses may be out of date.") : store.refreshedAt ? msg(`刷新失败，显示的是 ${clock(store.refreshedAt)} 的状态`, `Refresh failed. Showing statuses from ${clock(store.refreshedAt)}.`) : msg("刷新失败，显示的是任务记录中的状态", "Refresh failed. Showing the statuses saved in the task records.")
-          ) : store.refreshedAt ? h("p", { className: "pg-note pg-refresh-status" }, msg(`状态更新于 ${clock(store.refreshedAt)}`, `Status updated at ${clock(store.refreshedAt)}`)) : null,
+            store2.partial ? msg("刷新失败，部分任务显示的不是最新状态", "Refresh failed. Some task statuses may be out of date.") : store2.refreshedAt ? msg(`刷新失败，显示的是 ${clock(store2.refreshedAt)} 的状态`, `Refresh failed. Showing statuses from ${clock(store2.refreshedAt)}.`) : msg("刷新失败，显示的是任务记录中的状态", "Refresh failed. Showing the statuses saved in the task records.")
+          ) : store2.refreshedAt ? h("p", { className: "pg-note pg-refresh-status" }, msg(`状态更新于 ${clock(store2.refreshedAt)}`, `Status updated at ${clock(store2.refreshedAt)}`)) : null,
           // Visible copy of the navigation failure; the live region above already announces it.
           openError ? h("p", { className: "pg-note pg-error pg-open-error", role: "none" }, openError) : null,
           taskSessions.length ? h(
             "div",
             { className: "pg-task-list", role: "list", "aria-label": msg("Playground 任务列表", "Playground task list") },
-            taskSessions.map((item) => h(TaskSummaryRow, { key: item.id, session: item, attempts: store.attempts, selected: item.id === selected, onSelect: /* @__PURE__ */ __name(() => {
+            taskSessions.map((item) => h(TaskSummaryRow, { key: item.id, session: item, attempts: store2.attempts, selected: item.id === selected, onSelect: /* @__PURE__ */ __name(() => {
               setSelected(item.id);
               setDrawerOpen(true);
               clearArchiveError();
@@ -11088,7 +10997,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         projection: catalog.projectionsBySession[session.id],
         close: closeDrawer,
         focusFallback: /* @__PURE__ */ __name(() => [nav.rows.get(session.id), nav.heading], "focusFallback"),
-        attempts: store.attempts,
+        attempts: store2.attempts,
         useSessionAccess,
         refreshProjections,
         openTask,
@@ -11254,10 +11163,10 @@ var plugin = {
   inject: ["slots", "locale", "remote", "remote.commands", "remote.credentials", "connection", "uiWorkspace", "workspaces", "layout", "sessions", "configForms"],
   apply(ctx) {
     ctx.effect(() => followHostLocale(ctx.locale));
-    const taskRequest = (0, import_dsh_client_store.createSnapshotStore)(null);
-    const controllerTarget = (0, import_dsh_client_store.createSnapshotStore)(null);
-    const submissionChanges = (0, import_dsh_client_store.createSnapshotStore)(/* @__PURE__ */ new Map());
-    const materialRevisions = (0, import_dsh_client_store.createSnapshotStore)(/* @__PURE__ */ new Map());
+    const taskRequest = (0, import_dsh_client_store2.createSnapshotStore)(null);
+    const controllerTarget = (0, import_dsh_client_store2.createSnapshotStore)(null);
+    const submissionChanges = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
+    const materialRevisions = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
     const materialChanges = {
       subscribe: /* @__PURE__ */ __name((listener) => materialRevisions.subscribe(listener), "subscribe"),
       revision: /* @__PURE__ */ __name((sessionId) => materialRevisions.getSnapshot().get(sessionId) ?? 0, "revision"),
@@ -11414,10 +11323,10 @@ var plugin = {
       children: { "playground.controller.content": { kind: "single", scope: "session" } }
     }, ControllerSession));
     ctx.slots.inject("conversation.view", () => ctx.slots.inject("playground.controller.content", () => {
-      const store = ctx.slots.entries("conversation.session").find((entry) => entry.children?.["conversation.view"])?.store;
+      const store2 = ctx.slots.entries("conversation.session").find((entry) => entry.children?.["conversation.view"])?.store;
       return ctx.slots.register({
         name: "playground.controller.content",
-        store: typeof store === "object" ? store : void 0,
+        store: typeof store2 === "object" ? store2 : void 0,
         inject: /* @__PURE__ */ __name(() => ({ hooks: { controllerTrajectory } }), "inject")
       }, ControllerSessionContent);
     }));

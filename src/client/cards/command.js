@@ -1,4 +1,4 @@
-import { useThemeClass } from '../shared/theme.js';
+import { useThemeClass } from '../shared/preferences.js';
 import { msg, usePluginLanguage } from '../shared/language.js';
 import { bundleSummaryLine } from '../tasks/attempts.js';
 import { diagnosedMessage, safeMessage } from '../shared/errors.js';
