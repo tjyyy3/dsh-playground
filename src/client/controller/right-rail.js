@@ -202,14 +202,13 @@ export function ControllerRailSchedule({ platformBase, readNotices, refresh, tas
   if (snapshot?.identity !== identity) return null;
   const now = Date.now();
   const merged = collectNoticeItems(snapshot.items, snapshot.sources, now);
-  const active = [];
-  for (const { item, ended, schedules } of merged.values()) {
+  const active = [...merged.values()].flatMap(({ item, ended, schedules }) => {
     const end = noticeScheduleDate(item.endAt);
-    if (end && !ended && schedules.some(({ item, start, end }) =>
-      (start === null || start <= now) && noticeIsActive(item, now, start, end))) {
-      active.push({ item, end });
-    }
-  }
+    if (!end || ended) return [];
+    const ongoing = schedules.some(({ item, start, end }) =>
+      (start === null || start <= now) && noticeIsActive(item, now, start, end));
+    return ongoing ? [{ item, end }] : [];
+  });
   const withActiveRounds = new Set(active.map(({ item }) => item.parentKey).filter(Boolean));
   const deadlines = active.filter(({ item }) => !withActiveRounds.has(item.key))
     .sort((a, b) => (a.end.ms ?? Infinity) - (b.end.ms ?? Infinity));

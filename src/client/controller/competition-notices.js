@@ -110,14 +110,13 @@ export function useCompetitionNoticeReader(query, active) {
       if (snapshot?.request.isCurrent() && (snapshot.loadedAt === undefined || snapshot.loadedAt > freshAfter)) return snapshot.promise;
       const request = scope.begin('notices');
       if (!request) return Promise.resolve();
-      const next = { request };
-      next.promise = query({ action: 'competition_notices' }, request.signal).then((value) => {
+      const promise = Promise.resolve(query({ action: 'competition_notices' }, request.signal)).then((value) => {
         if (!request.isCurrent() || !value?.ok) return request.finish();
-        next.loadedAt = Date.now();
+        snapshot.loadedAt = Date.now();
         return value;
       }, request.finish);
-      snapshot = next;
-      return next.promise;
+      snapshot = { request, promise };
+      return promise;
     };
   }, [scope]);
 }

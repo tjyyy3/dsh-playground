@@ -3598,14 +3598,13 @@ function useCompetitionNoticeReader(query, active) {
       if (snapshot2?.request.isCurrent() && (snapshot2.loadedAt === void 0 || snapshot2.loadedAt > freshAfter)) return snapshot2.promise;
       const request = scope.begin("notices");
       if (!request) return Promise.resolve();
-      const next = { request };
-      next.promise = query({ action: "competition_notices" }, request.signal).then((value) => {
+      const promise = Promise.resolve(query({ action: "competition_notices" }, request.signal)).then((value) => {
         if (!request.isCurrent() || !value?.ok) return request.finish();
-        next.loadedAt = Date.now();
+        snapshot2.loadedAt = Date.now();
         return value;
       }, request.finish);
-      snapshot2 = next;
-      return next.promise;
+      snapshot2 = { request, promise };
+      return promise;
     };
   }, [scope]);
 }
@@ -8081,13 +8080,12 @@ function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevisi
   if (snapshot2?.identity !== identity) return null;
   const now = Date.now();
   const merged = collectNoticeItems(snapshot2.items, snapshot2.sources, now);
-  const active = [];
-  for (const { item, ended, schedules } of merged.values()) {
+  const active = [...merged.values()].flatMap(({ item, ended, schedules }) => {
     const end = noticeScheduleDate(item.endAt);
-    if (end && !ended && schedules.some(({ item: item2, start, end: end2 }) => (start === null || start <= now) && noticeIsActive(item2, now, start, end2))) {
-      active.push({ item, end });
-    }
-  }
+    if (!end || ended) return [];
+    const ongoing = schedules.some(({ item: item2, start, end: end2 }) => (start === null || start <= now) && noticeIsActive(item2, now, start, end2));
+    return ongoing ? [{ item, end }] : [];
+  });
   const withActiveRounds = new Set(active.map(({ item }) => item.parentKey).filter(Boolean));
   const deadlines = active.filter(({ item }) => !withActiveRounds.has(item.key)).sort((a, b) => (a.end.ms ?? Infinity) - (b.end.ms ?? Infinity));
   return deadlines.length ? h(
