@@ -181,7 +181,7 @@ test('upgrading enabled competition alerts retains history, batches new entries 
   assert.equal(await enter(), null);
 });
 
-test('English first-use alerts focus the heading, snooze until Beijing midnight and acknowledge only the displayed batch', async (t) => {
+test('English first-use alerts require an explicit choice and snooze until Beijing midnight', async (t) => {
   let now = Date.parse('2026-11-25T19:00:00+08:00');
   t.mock.method(Date, 'now', () => now);
   const values = new Map([['dsh-playground.ui-language', 'en']]);
@@ -196,7 +196,8 @@ test('English first-use alerts focus the heading, snooze until Beijing midnight 
   const props = { ...main.definition.inject(), controllerSelection: { view: 'controller' }, useControllerTarget: (select) => select(null),
     useSessions: (select) => select({ ids: [], byId: {} }), useWorkspaces: (select) => select({ items: [] }),
     renderSlot: () => null, query: async () => { reads++; return { ok: true, scope: 'site', sources: ['seasons'], items }; } };
-  const enter = () => f.mount(f.find(f.render(main.Component, props), (node) => node.type?.name === 'CompetitionNotices'));
+  const notice = () => f.find(f.render(main.Component, props), (node) => node.type?.name === 'CompetitionNotices');
+  const enter = () => f.mount(notice());
   const titles = (tree) => findAll(tree, (node) => node.type === 'h3').map(text);
   const first = await enter();
   assert.equal(first.props.title, 'Ongoing competitions');
@@ -217,7 +218,14 @@ test('English first-use alerts focus the heading, snooze until Beijing midnight 
   const tomorrow = await enter();
   assert.equal(tomorrow.props.title, 'Competition reminders');
   assert.deepEqual(titles(tomorrow), ['Navigator']);
+  const pendingReminder = values.get('dsh-playground.competition-notices.v2');
   tomorrow.props.onClose();
+  const { type, props: noticeProps } = notice();
+  const stillOpen = f.render(type, noticeProps);
+  assert.deepEqual(titles(stillOpen), ['Navigator']);
+  assert.equal(values.get('dsh-playground.competition-notices.v2'), pendingReminder);
+  const close = f.find(stillOpen, (node) => node.props?.['aria-label'] === 'Close competition alerts dialog');
+  close.props.onClick();
   assert.equal(await enter(), null);
   items.push(row('Another round', '2026-11-28T20:00:00+08:00'));
   const last = await enter();
