@@ -1331,8 +1331,12 @@ function useControllerCodexAccess(active, query, update) {
     if (result?.ok === false) {
       const current = await readSetting(request.signal);
       const reason = result.reason || "save_failed";
-      const readOnly = reason === "editor_path_incompatible" || reason === "config_layer_read_only";
-      next = { ...current, enabled: current.enabled ?? state.enabled, editable: readOnly ? false : current.editable, reason };
+      const readOnly = ["editor_unavailable", "entry_unavailable", "editor_path_incompatible", "config_layer_read_only"].includes(reason);
+      next = {
+        enabled: current.enabled ?? state.enabled,
+        editable: current.editable ?? (readOnly ? false : void 0),
+        reason: current.editable && readOnly ? "save_failed" : current.editable === false ? current.reason ?? reason : reason
+      };
     } else {
       for (const delay of [0, 150, 400, 800, 1500]) {
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay));

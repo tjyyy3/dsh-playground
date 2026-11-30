@@ -9482,13 +9482,13 @@ for (const authFailure of [false, true]) {
   });
 }
 
-test('[review-141b] retries saving in connection settings when readback still allows editing', async (t) => {
+test('[review-141c] retries saving when editable readback disagrees with a read-only save reply', async (t) => {
   const saves = [];
   let enabled = true;
   const panel = await tokenPanel(t, null, { settings: true, async call(_path, method, { args: { input } }) {
     if (method === 'playgroundQueries/setControllerCodexAccess') {
       saves.push(input);
-      if (saves.length === 1) return { ok: true, value: { ok: false, reason: 'save_failed' } };
+      if (saves.length === 1) return { ok: true, value: { ok: false, reason: 'config_layer_read_only' } };
       enabled = input.enabled;
       return { ok: true, value: { ok: true } };
     }
@@ -9500,6 +9500,7 @@ test('[review-141b] retries saving in connection settings when readback still al
   assert.match(panel.text(), /已开启/);
   assert.match(panel.text(), /无法保存/);
   assert.doesNotMatch(panel.text(), /allowControllerCodexChats/);
+  assert.ok(panel.button('关闭'));
   await panel.button('关闭').props.onClick();
   panel.rerender();
   assert.deepEqual(saves, [{ enabled: false }, { enabled: false }]);
@@ -9555,6 +9556,7 @@ for (const [reason, detail, target] of [
       if (input.action !== 'controller_codex_access') return { ok: true, value: { authenticated: false } };
       // A reconnect can interrupt readback. Retain the last confirmed effective value.
       if (saves && reason === 'editor_path_incompatible') throw new Error('synthetic reconnect');
+      if (saves) return { ok: true, value: { enabled: false, editable: false, reason } };
       return { ok: true, value: { enabled: false, editable: true } };
     } });
     await panel.button('开启').props.onClick();

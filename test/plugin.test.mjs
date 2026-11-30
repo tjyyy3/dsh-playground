@@ -315,7 +315,8 @@ function codexAccessProfile(specifier, { inherited = {}, override = { releaseCha
       assert.equal(target, entry, 'only the current Loader entry is editable');
       const next = change(override, inherited);
       edits.push(next);
-      if (reject?.()) throw new Error('synthetic editor rejection');
+      const error = reject?.();
+      if (error) throw error;
       override = next;
       restart();
     },
@@ -339,7 +340,7 @@ test('[review-141c] saves a file URL and reports editor incompatibility for reje
     String.raw`C:\plugins\dsh-playground`,
     '/opt/plugins/dsh-playground',
   ]) {
-    const profile = codexAccessProfile(name, { reject: () => true });
+    const profile = codexAccessProfile(name, { reject: () => new Error('synthetic editor rejection') });
     assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
     assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess),
       { ok: false, reason: 'editor_path_incompatible' });
@@ -356,38 +357,34 @@ test('[review-141c] saves a file URL and reports editor incompatibility for reje
   assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: true, editable: true });
 });
 
-test('[review-141c] preserves the effective value when an upper profile layer pins the setting', async () => {
+test('[review-141c] starts OFF and saves a fresh override over the inherited bundle default', async () => {
   const inherited = { allowControllerCodexChats: false };
-  const readOnly = { enabled: false, editable: false, reason: 'config_layer_read_only' };
-  const refusal = { ok: false, reason: 'config_layer_read_only' };
-  const inheritedOnly = codexAccessProfile('file:///plugins/dsh-playground', { inherited });
-  assert.deepEqual(await inheritedOnly.service.query(codexAccessQuery), readOnly);
-  assert.deepEqual(await inheritedOnly.service.setControllerCodexAccess(enableCodexAccess), refusal);
-  assert.deepEqual(inheritedOnly.edits, []);
-
-  // With a local override present, a rejection confirms that the upper layer wins.
-  const profile = codexAccessProfile('file:///plugins/dsh-playground',
-    { inherited, override: { allowControllerCodexChats: false }, reject: () => true });
+  const profile = codexAccessProfile('dsh-playground', { inherited, override: {} });
+  assert.deepEqual(profile.override, {});
   assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
-  for (let attempt = 0; attempt < 2; attempt++) {
-    assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), refusal);
-  }
+  assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: true });
   assert.deepEqual(profile.edits, [{ allowControllerCodexChats: true }]);
-  assert.deepEqual(profile.override, { allowControllerCodexChats: false });
-  assert.deepEqual(await profile.service.query(codexAccessQuery), readOnly);
+  assert.deepEqual(profile.override, { allowControllerCodexChats: true });
+  profile.restart();
+  assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: true, editable: true });
 });
 
-test('keeps a transient editor error retryable when the selected layer has no inherited value', async () => {
-  for (const name of ['file:///plugins/dsh-playground', 'dsh-playground']) {
-    let fail = true;
-    const profile = codexAccessProfile(name, { reject: () => fail });
-    assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: false, reason: 'save_failed' });
+for (const inherited of [{}, { allowControllerCodexChats: false }]) {
+  test(`[review-141c] keeps a temporary EPERM retryable ${Object.keys(inherited).length ? 'with' : 'without'} an inherited default`, async () => {
+    let error = Object.assign(new Error('EPERM: operation not permitted, rename profile patch'), { code: 'EPERM' });
+    const override = { releaseChannel: 'beta', allowControllerCodexChats: false };
+    const profile = codexAccessProfile('file:///plugins/dsh-playground', { inherited, override, reject: () => error });
     assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
-    fail = false;
+    assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: false, reason: 'save_failed' });
+    assert.deepEqual(profile.override, override);
+    assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
+    error = undefined;
     assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: true });
+    assert.deepEqual(profile.override, { releaseChannel: 'beta', allowControllerCodexChats: true });
     assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: true, editable: true });
-  }
-});
+    assert.equal(profile.edits.length, 2);
+  });
+}
 
 test('[codex-read-switch] plugin config requires a literal true', () => {
   assert.equal(normalizeSettings().allowControllerCodexChats, false);
