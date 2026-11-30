@@ -219,7 +219,7 @@ test('English first-use alerts require an explicit choice and snooze until Beiji
   assert.equal(tomorrow.props.title, 'Competition reminders');
   assert.deepEqual(titles(tomorrow), ['Navigator']);
   const pendingReminder = values.get('dsh-playground.competition-notices.v2');
-  tomorrow.props.onClose?.();
+  tomorrow.props.onClose();
   const { type, props: noticeProps } = notice();
   const stillOpen = f.render(type, noticeProps);
   assert.deepEqual(titles(stillOpen), ['Navigator']);
