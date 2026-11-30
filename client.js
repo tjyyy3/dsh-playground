@@ -3536,7 +3536,7 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
   const count = view.items.length;
   return h(
     import_dsh_client_ui_primitives2.Modal,
-    { open: true, headless: true, backdropBlur: true, className: "pg-task-modal pg-controller-dialog pg-contest-notice", title, onClose: /* @__PURE__ */ __name(() => dismiss("snooze"), "onClose") },
+    { open: true, headless: true, backdropBlur: true, className: "pg-task-modal pg-controller-dialog pg-contest-notice", title },
     h("style", null, taskModalCss + controllerDialogCss + noticeCss),
     h(
       "header",
