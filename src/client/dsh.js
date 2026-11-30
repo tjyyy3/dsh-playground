@@ -110,6 +110,7 @@ const plugin = {
       },
       refreshProjections: (sessionId) => ctx.sessions.refreshProjections(sessionId),
       query, releaseChecks,
+      setControllerCodexAccess: (enabled, signal) => requestHost('setControllerCodexAccess', { enabled }, signal),
       installRelease: version => requestHost('installRelease', { version }),
       materials: (input) => requestHost('materials', input),
       submission: (input) => requestHost('submission', input),
