@@ -40,6 +40,7 @@ const plugin = {
   apply(ctx) {
     ctx.effect(() => followHostLocale(ctx.locale));
     const taskRequest = createSnapshotStore(null);
+    const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = createSnapshotStore(null);
     const submissionChanges = createSnapshotStore(new Map());
     const materialRevisions = createSnapshotStore(new Map());
@@ -179,7 +180,8 @@ const plugin = {
       )]),
     )));
     ctx.slots.inject('main', () => ctx.slots.register({
-      name: 'main', key: 'playground', locale: 'playground', inject: () => ({ ...actions, hooks: { controllerTarget } }),
+      name: 'main', key: 'playground', locale: 'playground',
+      inject: () => ({ ...actions, hooks: { controllerTarget, ...(panelInfo && { panelInfo }) } }),
       children: { 'playground.controller.session': { kind: 'single', scope: 'session-maybe' }, 'playground.library': { kind: 'single', scope: 'root' } },
     }, ControllerPanel));
     ctx.slots.inject('playground.library', () => ctx.slots.register({ name: 'playground.library', locale: 'playground', inject: () => actions }, PlaygroundWorkbench));

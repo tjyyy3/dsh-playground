@@ -123,6 +123,124 @@ async function clientFixture(t, services = {}, browser = {}) {
   return { plugin, registrations, find, render, unmount, effects, workbench, mount, stateWrites };
 }
 
+async function workbenchNoticeFixture(t, query, { view, workspaces = [] } = {}) {
+  let activePanelId = null;
+  const f = await clientFixture(t, {
+    layout: {
+      panelInfo: { getSnapshot: () => ({ activePanelId }) },
+      selectPanel: (id) => { activePanelId = id; },
+    },
+    uiWorkspace: { openSession: async () => {} },
+    connection: { rpc: { call: async (_route, _method, { args: { input } }, signal) =>
+      ({ ok: true, value: await query(input, signal) }) } },
+  });
+  const main = f.registrations.get('main');
+  const actions = main.definition.inject();
+  const props = { ...actions, usePanelInfo: (select) => select(actions.hooks.panelInfo.getSnapshot()),
+    useControllerTarget: (select) => select(actions.hooks.controllerTarget.getSnapshot()),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ items: workspaces, phase: 'ready' }),
+    renderSlot: () => null, inspectController: async () => ({ kind: 'absent' }) };
+  if (view) actions.controllerSelection.view = view;
+  const tree = () => f.render(main.Component, props);
+  let mounted;
+  const effects = [];
+  const unmount = () => {
+    effects.splice(0).forEach(({ cleanup }) => cleanup?.());
+    if (mounted) f.unmount(mounted.type);
+    mounted = undefined;
+  };
+  t.after(unmount);
+  async function modal() {
+    const element = f.find(tree(), (node) => node.type?.name === 'CompetitionNotices');
+    if (element?.type !== mounted?.type || element?.props.key !== mounted?.props.key) unmount();
+    mounted = element;
+    if (!mounted) return null;
+    f.effects.length = 0;
+    f.render(element.type, element.props);
+    f.effects.splice(0).forEach((effect, index) => {
+      const previous = effects[index];
+      if (previous && effect.deps?.length === previous.deps?.length
+        && effect.deps.every((dep, i) => Object.is(dep, previous.deps[i]))) return;
+      previous?.cleanup?.();
+      effects[index] = { deps: effect.deps, cleanup: effect() };
+    });
+    await settle();
+    return f.render(element.type, element.props);
+  }
+  const tab = () => text(f.find(tree(), (node) => node.props?.role === 'tab' && node.props['aria-selected']));
+  const selectTab = (label) => f.find(tree(), buttonLabelled(label)).props.onClick();
+  return { f, actions, tree, modal, tab, selectTab,
+    enter: () => { activePanelId = 'playground'; },
+    leave: () => { activePanelId = null; } };
+}
+
+const workbenchNoticeSnapshot = (key) => ({
+  ok: true, scope: 'https://example.com', sources: ['seasons'],
+  items: [{ key, source: 'seasons', titleZh: key, officialStatus: 'active' }],
+});
+
+test('first workbench entry checks alerts on Home without a workspace and tab changes keep the visit', async (t) => {
+  let reads = 0;
+  const h = await workbenchNoticeFixture(t, (input) => {
+    assert.deepEqual(input, { action: 'competition_notices' });
+    return workbenchNoticeSnapshot(++reads < 3 ? '本周比赛' : '新一期比赛');
+  });
+  assert.equal(await h.modal(), null);
+  assert.equal(reads, 0);
+  h.enter();
+  assert.equal(h.tab(), '首页');
+  assert.match(text(await h.modal()), /本周比赛/);
+  assert.equal(h.actions.controllerSelection.workspaceId, '');
+  h.selectTab('赛题');
+  assert.match(text(await h.modal()), /本周比赛/);
+  buttonLabeled(h.f, await h.modal(), '知道了').props.onClick();
+  h.selectTab('主控');
+  assert.equal(await h.modal(), null);
+  h.selectTab('提交');
+  assert.equal(await h.modal(), null);
+  assert.equal(reads, 1);
+  h.leave();
+  assert.equal(await h.modal(), null);
+  h.enter();
+  assert.equal(h.tab(), '提交');
+  assert.equal(await h.modal(), null);
+  assert.equal(reads, 2);
+  h.leave();
+  await h.modal();
+  h.enter();
+  assert.match(text(await h.modal()), /新一期比赛/);
+  assert.equal(reads, 3);
+});
+
+test('leaving cancels a pending notice read and a controller deep link keeps its destination on entry', async (t) => {
+  const pending = deferred();
+  const signals = [];
+  const h = await workbenchNoticeFixture(t, (_input, signal) => {
+    signals.push(signal);
+    return signals.length === 1 ? pending.promise : workbenchNoticeSnapshot('当前赛期');
+  }, { view: 'catalog', workspaces: [{ workspaceId: 'unbound', title: '未绑定', sessionIds: ['controller-deep-link'] }] });
+  h.enter();
+  assert.equal(h.tab(), '赛题');
+  assert.equal(await h.modal(), null);
+  assert.equal(signals.length, 1);
+  h.leave();
+  assert.equal(await h.modal(), null);
+  assert.equal(signals[0].aborted, true);
+
+  await h.actions.openControllerChat('controller-deep-link', 'unbound');
+  h.f.effects.length = 0;
+  h.tree();
+  const cleanups = h.f.effects.splice(0).map((effect) => effect());
+  t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
+  assert.equal(h.tab(), '主控');
+  assert.match(text(await h.modal()), /当前赛期/);
+  assert.equal(signals.length, 2);
+  pending.resolve(workbenchNoticeSnapshot('上次打开的赛期'));
+  await settle();
+  assert.doesNotMatch(text(await h.modal()), /上次打开的赛期/);
+});
+
 test('upgrading enabled competition alerts retains history, batches new entries and resumes quietly after opt-in', async (t) => {
   t.mock.method(Date, 'now', () => Date.parse('2026-11-25T10:00:00+08:00'));
   const values = new Map();
@@ -169,7 +287,6 @@ test('upgrading enabled competition alerts retains history, batches new entries 
   assert.equal(await enter(), null);
   assert.equal(reads, before);
   f.find(view(), (node) => node.type === 'button' && node.props.title === '连接设置').props.onClick();
-  assert.equal(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'), undefined);
   const setting = await f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNoticeSetting'));
   const checkbox = f.find(setting, (node) => node.type === 'input');
   assert.equal(checkbox.props.checked, false);
@@ -6831,10 +6948,7 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
     f.unmount(main.Component);
     await refresh();
   };
-  const notices = async () => {
-    f.find(view(), buttonLabelled('主控')).props.onClick();
-    return f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'));
-  };
+  const notices = () => f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'));
   return { f, calls, view, notices, catalog, cardButton, modal, modalWorkspace, chooseModalWorkspace, workspaceRadios, modalButton, checkStatement, changeWorkspace, refresh, remount, dispatchCalls };
 }
 
@@ -6882,11 +6996,12 @@ test('coordinate participation in a fresh install offers workspace registration 
   assert.deepEqual(h.calls, [['register', '/chosen-for-contest']]);
 });
 
-test('an alert confirms a chosen workspace and named controller even when one is already selected', async (t) => {
+test('a Home alert confirms a chosen workspace and named controller even when one is already selected', async (t) => {
   const admission = deferred();
   const reads = [];
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
     query: noticeQuery(singleNotice, { reads }), dispatch: async (input) => { await admission.promise; return admittedController(input); } });
+  buttonLabeled(h.f, h.view(), '首页').props.onClick();
   const enter = async () => buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   await enter();
   assert.equal(h.modalWorkspace(), '');

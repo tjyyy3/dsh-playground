@@ -143,6 +143,7 @@ const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'author'];
 
 function ControllerPanel(props) {
   const language = usePluginLanguage();
+  const workbenchActive = props.usePanelInfo?.((info) => info.activePanelId === 'playground') ?? true;
   const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
   const sessions = useSessions((value) => value);
@@ -709,7 +710,7 @@ function ControllerPanel(props) {
       : h('p', { className: 'pg-note', role: 'status' }, tasks?.kind === 'unavailable'
         ? msg('无法读取任务。', 'Could not load tasks.') : msg('正在读取任务…', 'Loading tasks…'))) : null;
   return h('div', { className: 'pg-controller' }, h('style', null, css + controllerPanelCss + codexCss),
-    view === 'controller' ? h(CompetitionNotices, { query: props.query, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
+    workbenchActive ? h(CompetitionNotices, { query: props.query, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h('header', { className: 'pg-controller-bar', style: view === 'settings' ? { display: 'none' } : undefined }, controllerBrand(() => selectTab('home')),
       h('div', { className: 'pg-controller-workspace' },
         lineIcon('M1.75 4.25c0-.83.67-1.5 1.5-1.5h3l1.5 1.75h5c.83 0 1.5.67 1.5 1.5v6c0 .83-.67 1.5-1.5 1.5h-9.5c-.83 0-1.5-.67-1.5-1.5v-7.75Z'),

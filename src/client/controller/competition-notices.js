@@ -92,7 +92,7 @@ export function CompetitionNoticeSetting({ memory }) {
   const label = msg('新比赛提醒', 'New competition alerts');
   return h('label', { className: 'pg-settings-preference pg-settings-notice' },
     h('span', null, h('span', null, label), h('small', null,
-      msg('进入主控时检查新比赛和新一期；偏好保存在本机', 'Check for new competitions and editions when opening Controller. This preference is saved locally.'))),
+      msg('打开 Playground 工作台时检查新比赛和新一期；偏好保存在本机', 'Check for new competitions and editions when opening the Playground workbench. This preference is saved locally.'))),
     h('input', { type: 'checkbox', role: 'switch', 'aria-label': label, checked: enabled, onChange: (event) => {
       const checked = event.target.checked;
       saveState(memory, actOnNotices(readState(memory), null, checked ? 'enable' : 'disable', Date.now()));
@@ -229,6 +229,6 @@ export function CompetitionNotices({ memory, query, onCoordinate }) {
       h('button', { type: 'button', className: 'pg-notice-disable', onClick: () => dismiss('disable') }, msg('关闭新比赛提醒', 'Turn off competition alerts')),
       h('button', { type: 'button', className: 'pg-task-button', 'aria-describedby': hintId, onClick: () => dismiss('snooze') }, msg('明天再提醒', 'Remind me tomorrow')),
       h('button', { type: 'button', className: 'pg-task-button pg-notice-ack', 'aria-describedby': hintId, onClick: () => dismiss('acknowledge') }, msg('知道了', 'Got it')),
-      h('p', { id: hintId }, msg('「明天再提醒」在北京时间次日或之后再次打开主控时，只显示本批仍有效的比赛。「知道了」仅确认本批。两者都保留新赛期提醒，可在连接设置中重新开启已关闭的提醒。',
-        'Remind me tomorrow shows the still-valid entries the next time you open the controller tomorrow or later (Beijing time). Got it acknowledges this batch. Both keep future alerts on. Re-enable alerts in Connection settings.'))));
+      h('p', { id: hintId }, msg('「明天再提醒」在北京时间次日或之后再次打开 Playground 工作台时，只显示本批仍有效的比赛。「知道了」仅确认本批。两者都保留新赛期提醒，可在连接设置中重新开启已关闭的提醒。',
+        'Remind me tomorrow shows the still-valid entries the next time you open the Playground workbench tomorrow or later (Beijing time). Got it acknowledges this batch. Both keep future alerts on. Re-enable alerts in Connection settings.'))));
 }

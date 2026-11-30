@@ -3579,7 +3579,7 @@ function CompetitionNoticeSetting({ memory }) {
     h("span", null, h("span", null, label2), h(
       "small",
       null,
-      msg("进入主控时检查新比赛和新一期；偏好保存在本机", "Check for new competitions and editions when opening Controller. This preference is saved locally.")
+      msg("打开 Playground 工作台时检查新比赛和新一期；偏好保存在本机", "Check for new competitions and editions when opening the Playground workbench. This preference is saved locally.")
     )),
     h("input", { type: "checkbox", role: "switch", "aria-label": label2, checked: enabled, onChange: /* @__PURE__ */ __name((event) => {
       const checked = event.target.checked;
@@ -3761,8 +3761,8 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
       h("button", { type: "button", className: "pg-task-button", "aria-describedby": hintId, onClick: /* @__PURE__ */ __name(() => dismiss("snooze"), "onClick") }, msg("明天再提醒", "Remind me tomorrow")),
       h("button", { type: "button", className: "pg-task-button pg-notice-ack", "aria-describedby": hintId, onClick: /* @__PURE__ */ __name(() => dismiss("acknowledge"), "onClick") }, msg("知道了", "Got it")),
       h("p", { id: hintId }, msg(
-        "「明天再提醒」在北京时间次日或之后再次打开主控时，只显示本批仍有效的比赛。「知道了」仅确认本批。两者都保留新赛期提醒，可在连接设置中重新开启已关闭的提醒。",
-        "Remind me tomorrow shows the still-valid entries the next time you open the controller tomorrow or later (Beijing time). Got it acknowledges this batch. Both keep future alerts on. Re-enable alerts in Connection settings."
+        "「明天再提醒」在北京时间次日或之后再次打开 Playground 工作台时，只显示本批仍有效的比赛。「知道了」仅确认本批。两者都保留新赛期提醒，可在连接设置中重新开启已关闭的提醒。",
+        "Remind me tomorrow shows the still-valid entries the next time you open the Playground workbench tomorrow or later (Beijing time). Got it acknowledges this batch. Both keep future alerts on. Re-enable alerts in Connection settings."
       ))
     )
   );
@@ -8257,6 +8257,7 @@ __name(ControllerSessionContent, "ControllerSessionContent");
 var PRIMARY_TABS = ["home", "controller", "catalog", "submissions", "author"];
 function ControllerPanel(props) {
   const language = usePluginLanguage();
+  const workbenchActive = props.usePanelInfo?.((info) => info.activePanelId === "playground") ?? true;
   const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
   const sessions = useSessions((value) => value);
@@ -9003,7 +9004,7 @@ function ControllerPanel(props) {
     "div",
     { className: "pg-controller" },
     h("style", null, css + controllerPanelCss + codexCss),
-    view === "controller" ? h(CompetitionNotices, { query: props.query, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
+    workbenchActive ? h(CompetitionNotices, { query: props.query, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h(
       "header",
       { className: "pg-controller-bar", style: view === "settings" ? { display: "none" } : void 0 },
@@ -11058,6 +11059,7 @@ var plugin = {
   apply(ctx) {
     ctx.effect(() => followHostLocale(ctx.locale));
     const taskRequest = (0, import_dsh_client_store.createSnapshotStore)(null);
+    const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = (0, import_dsh_client_store.createSnapshotStore)(null);
     const submissionChanges = (0, import_dsh_client_store.createSnapshotStore)(/* @__PURE__ */ new Map());
     const materialRevisions = (0, import_dsh_client_store.createSnapshotStore)(/* @__PURE__ */ new Map());
@@ -11208,7 +11210,7 @@ var plugin = {
       name: "main",
       key: "playground",
       locale: "playground",
-      inject: /* @__PURE__ */ __name(() => ({ ...actions, hooks: { controllerTarget } }), "inject"),
+      inject: /* @__PURE__ */ __name(() => ({ ...actions, hooks: { controllerTarget, ...panelInfo && { panelInfo } } }), "inject"),
       children: { "playground.controller.session": { kind: "single", scope: "session-maybe" }, "playground.library": { kind: "single", scope: "root" } }
     }, ControllerPanel));
     ctx.slots.inject("playground.library", () => ctx.slots.register({ name: "playground.library", locale: "playground", inject: /* @__PURE__ */ __name(() => actions, "inject") }, PlaygroundWorkbench));
