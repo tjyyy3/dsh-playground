@@ -7012,7 +7012,7 @@ test('a catalog opened by a bilingual notice follows the active language', async
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   assert.match(text(await h.f.mount(h.catalog())), /本周比赛/);
   const menu = h.f.find(h.view(), (node) => node.type?.name === 'LanguageMenu');
-  const renderMenu = () => h.f.render(menu.type, menu.props);
+  const renderMenu = () => renderPreferenceMenu(h.f, menu);
   h.f.find(renderMenu(), (node) => node.props?.['aria-label'] === '界面语言').props.onClick();
   h.f.find(renderMenu(), (node) => node.props?.role === 'menuitemradio' && /English/.test(text(node))).props.onClick();
   const panel = h.catalog();
@@ -7560,6 +7560,11 @@ test('the login indicator retains the account mark until a delayed recheck finis
   assert.equal(mark(), undefined);
 });
 
+function renderPreferenceMenu(fixture, element) {
+  const menu = fixture.render(element.type, element.props);
+  return fixture.render(menu.type, menu.props);
+}
+
 test('the toolbar language menu follows DSH, remembers overrides, and closes after selection', async (t) => {
   const values = new Map();
   const browser = { localStorage: { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) } };
@@ -7572,7 +7577,7 @@ test('the toolbar language menu follows DSH, remembers overrides, and closes aft
   const panel = async () => {
     const fixture = await clientFixture(t, { effect: (effect) => effect(), locale }, browser);
     const render = () => fixture.render(fixture.registrations.get('main').Component, props);
-    const menu = () => fixture.render(fixture.find(render(), (node) => node.type?.name === 'LanguageMenu').type, {});
+    const menu = () => renderPreferenceMenu(fixture, fixture.find(render(), (node) => node.type?.name === 'LanguageMenu'));
     const trigger = () => fixture.find(menu(), (node) => node.props?.['aria-haspopup'] === 'menu');
     const option = (index) => {
       if (!trigger().props['aria-expanded']) trigger().props.onClick();
@@ -7601,6 +7606,59 @@ test('the toolbar language menu follows DSH, remembers overrides, and closes aft
   changeHost('en-US');
   assert.equal(text(reopened.tabs()[2]), 'Challenges');
   assert.equal((await panel()).option(0).props['aria-checked'], true);
+});
+
+test('theme selection is shared with connection settings and applies to the separate task overlay', async (t) => {
+  const values = new Map();
+  const browser = { localStorage: { getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) } };
+  const panel = async () => {
+    const fixture = await clientFixture(t, {}, browser);
+    const main = fixture.registrations.get('main');
+    const actions = main.definition.inject();
+    const view = () => fixture.render(main.Component, { ...actions,
+      useControllerTarget: (select) => select(null), useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+      useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null });
+    const menu = () => renderPreferenceMenu(fixture, fixture.find(view(), (node) => node.type?.name === 'ThemeMenu'));
+    const optionList = () => {
+      const trigger = fixture.find(menu(), (node) => node.props?.['aria-haspopup'] === 'menu');
+      assert.equal(trigger.props['aria-label'], '界面主题');
+      if (!trigger.props['aria-expanded']) trigger.props.onClick();
+      return findAll(menu(), (node) => node.props?.role === 'menuitemradio');
+    };
+    const setting = () => {
+      const element = fixture.find(view(), (node) => node.type?.name === 'SettingsPage');
+      const page = fixture.render(element.type, element.props);
+      const theme = fixture.find(page, (node) => node.type?.name === 'ThemeSetting');
+      return findAll(fixture.render(theme.type, theme.props), (node) => node.type === 'button');
+    };
+    const modal = () => {
+      const overlay = fixture.registrations.get('playground.task-start');
+      const props = overlay.definition.inject();
+      const dialog = fixture.render(overlay.Component, { ...props,
+        useTaskRequest: (select) => select(props.hooks.taskRequest.getSnapshot()),
+        useWorkspaces: (select) => select({ phase: 'ready', items: [] }) });
+      return fixture.render(dialog.type, dialog.props);
+    };
+    actions.requestTask({ id: 'fixture', title: 'Fixture', mode: 'participate' });
+    return { fixture, view, optionList, setting, modal };
+  };
+  const first = await panel();
+  assert.equal(first.optionList()[0].props['aria-checked'], true);
+  first.optionList()[2].props.onClick();
+  assert.match(first.view().props.className, /pg-theme-dark/);
+  assert.match(first.modal().props.className, /pg-theme-dark/);
+  first.fixture.find(first.view(), (node) => node.props?.title === '连接设置').props.onClick();
+  assert.deepEqual(first.setting().map((node) => node.props['aria-pressed']), [false, false, true]);
+  first.setting()[1].props.onClick();
+  assert.match(first.view().props.className, /pg-theme-light/);
+  const reopened = await panel();
+  assert.equal(reopened.optionList()[1].props['aria-checked'], true);
+  assert.match(reopened.modal().props.className, /pg-theme-light/);
+  reopened.optionList()[0].props.onClick();
+  assert.equal(reopened.view().props.className, 'pg-controller');
+  assert.equal(reopened.modal().props.className, 'pg-task-modal');
+  assert.equal((await panel()).optionList()[0].props['aria-checked'], true);
 });
 
 async function releasePanel(t, reply) {

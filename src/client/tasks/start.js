@@ -1,3 +1,4 @@
+import { useThemeClass } from '../shared/theme.js';
 import { msg, usePluginLanguage } from '../shared/language.js';
 import * as React from 'react';
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives';
@@ -20,6 +21,7 @@ function TaskStartOverlay(props) {
 }
 
 function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorkspace, run, openTask, inspectController, openController, openControllerChat }) {
+  const themeClass = useThemeClass('pg-task-modal');
   const workspaces = useWorkspaces((value) => value);
   const [selectedId, setSelectedId] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -100,7 +102,7 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
     closeTaskStart();
     Promise.resolve(openTask(created)).catch((failure) => console.warn('Playground: failed to open the new task conversation', failure));
   };
-  return h(Modal, { open: true, headless: true, backdropBlur: false, className: 'pg-task-modal', title,
+  return h(Modal, { open: true, headless: true, backdropBlur: false, className: themeClass, title,
     onClose: () => { if (!busy && !adding) closeTaskStart(); } },
   h('style', null, taskModalCss),
   h('header', { className: 'pg-task-header' },

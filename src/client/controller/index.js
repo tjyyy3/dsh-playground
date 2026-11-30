@@ -1,3 +1,4 @@
+import { useThemeClass } from '../shared/theme.js';
 import { msg, usePluginLanguage } from '../shared/language.js';
 import * as React from 'react';
 import { h } from '../shared/react.js';
@@ -6,6 +7,7 @@ import { webRootOf } from '../shared/web-address.js';
 import { css } from '../shared/styles.js';
 import { AuthStatusPanel } from '../settings/auth.js';
 import { LanguageMenu } from '../settings/language.js';
+import { ThemeMenu } from '../settings/theme.js';
 import { SettingsPage } from '../settings/page.js';
 import { ReleaseStatusPanel, ReleaseIndicator } from '../settings/releases.js';
 import { controllerMessage } from './messages.js';
@@ -142,6 +144,7 @@ function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useCo
 const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'author'];
 
 function ControllerPanel(props) {
+  const themeClass = useThemeClass('pg-controller');
   const language = usePluginLanguage();
   const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
@@ -708,7 +711,7 @@ function ControllerPanel(props) {
         maintenance.length ? taskGroup('maintenance', maintenance, msg('后台维护', 'Background maintenance'), null, false, 'pg-controller-maintenance') : null))
       : h('p', { className: 'pg-note', role: 'status' }, tasks?.kind === 'unavailable'
         ? msg('无法读取任务。', 'Could not load tasks.') : msg('正在读取任务…', 'Loading tasks…'))) : null;
-  return h('div', { className: 'pg-controller' }, h('style', null, css + controllerPanelCss + codexCss),
+  return h('div', { className: themeClass }, h('style', null, css + controllerPanelCss + codexCss),
     view === 'controller' ? h(CompetitionNotices, { query: props.query, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h('header', { className: 'pg-controller-bar', style: view === 'settings' ? { display: 'none' } : undefined }, controllerBrand(() => selectTab('home')),
       h('div', { className: 'pg-controller-workspace' },
@@ -732,7 +735,7 @@ function ControllerPanel(props) {
       h('nav', { className: 'pg-controller-tabs', role: 'tablist', 'aria-label': msg('Playground 导航', 'Playground navigation'), onKeyDown: (event) => { const ids = PRIMARY_TABS; const index = Math.max(0, ids.indexOf(view)); if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length; selectTab(ids[next]); event.currentTarget.querySelectorAll('[role=tab]')[next]?.focus(); } },
         [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')], ['author', msg('出题', 'Author')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, title))),
       h('div', { className: 'pg-controller-account' },
-        h(ReleaseIndicator, { checks: props.releaseChecks, active: view === 'controller', open: showVersion }), h(LanguageMenu),
+        h(ReleaseIndicator, { checks: props.releaseChecks, active: view === 'controller', open: showVersion }), h(LanguageMenu), h(ThemeMenu),
         h('button', { className: 'pg-controller-connection', ref: connectionButton, title: msg('连接设置', 'Connection settings'), 'data-status': authStatus, onClick: openSettings },
           accountName ? h('span', { className: 'pg-controller-account-mark', title: accountName, 'aria-hidden': true }, Array.from(accountName).slice(0, 2).join('').toLocaleUpperCase()) : null,
           h('span', { className: 'pg-controller-connection-dot', 'aria-hidden': true }),

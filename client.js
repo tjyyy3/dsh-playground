@@ -449,11 +449,11 @@ function createReleaseChecks(query, storage, now = Date.now) {
   let infoRetryAt = 0;
   let state = { enabled: saved?.enabled !== false, version: null };
   let active;
-  const listeners2 = /* @__PURE__ */ new Set();
+  const listeners3 = /* @__PURE__ */ new Set();
   const publish = /* @__PURE__ */ __name((version2, enabled = state.enabled) => {
     if (enabled === state.enabled && version2 === state.version) return;
     state = { enabled, version: version2 };
-    for (const listener of listeners2) listener();
+    for (const listener of listeners3) listener();
   }, "publish");
   const save = /* @__PURE__ */ __name(() => {
     try {
@@ -538,8 +538,8 @@ function createReleaseChecks(query, storage, now = Date.now) {
   return {
     getSnapshot: /* @__PURE__ */ __name(() => state, "getSnapshot"),
     subscribe(listener) {
-      listeners2.add(listener);
-      return () => listeners2.delete(listener);
+      listeners3.add(listener);
+      return () => listeners3.delete(listener);
     },
     check,
     cancel,
@@ -795,6 +795,48 @@ function stateLabel(state, t) {
 __name(stateLabel, "stateLabel");
 var zhText = /* @__PURE__ */ __name((key2) => key2.split(".").reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key2, "zhText");
 
+// src/client/shared/theme.js
+var import_react3 = require("react");
+var storageKey2 = "dsh-playground.ui-theme";
+var listeners2 = /* @__PURE__ */ new Set();
+function readTheme() {
+  try {
+    const value = globalThis.window?.localStorage?.getItem(storageKey2);
+    return value === "light" || value === "dark" ? value : "follow";
+  } catch {
+    return "follow";
+  }
+}
+__name(readTheme, "readTheme");
+var preference2 = readTheme();
+var snapshot2 = /* @__PURE__ */ __name(() => preference2, "snapshot");
+function subscribe2(listener) {
+  listeners2.add(listener);
+  return () => listeners2.delete(listener);
+}
+__name(subscribe2, "subscribe");
+function useThemePreference() {
+  return (0, import_react3.useSyncExternalStore)(subscribe2, snapshot2, snapshot2);
+}
+__name(useThemePreference, "useThemePreference");
+function useThemeClass(base) {
+  const theme = useThemePreference();
+  return theme === "follow" ? base : base + " pg-theme-" + theme;
+}
+__name(useThemeClass, "useThemeClass");
+function setThemePreference(value) {
+  if (value === preference2 || !["follow", "light", "dark"].includes(value)) return;
+  preference2 = value;
+  try {
+    const storage = globalThis.window?.localStorage;
+    if (value === "follow") storage?.removeItem(storageKey2);
+    else storage?.setItem(storageKey2, value);
+  } catch {
+  }
+  for (const notify of listeners2) notify();
+}
+__name(setThemePreference, "setThemePreference");
+
 // src/client/controller/index.js
 var React21 = __toESM(require("react"), 1);
 
@@ -806,23 +848,36 @@ __name(workspaceOptions, "workspaceOptions");
 
 // src/client/shared/styles.js
 var instrumentCss = `
+  :where(.pg-theme-light) { color-scheme:light; }
+  :where(.pg-theme-dark) { color-scheme:dark; }
   :where(.pg-controller,.pg-workbench,.pg-guide,.pg-card,.pg-task-modal,.pg-codex-chats) {
-    --pg-base:#090B0E; --pg-panel:#0D1014; --pg-hover:#141920;
-    --pg-line:#1E232C; --pg-line-strong:#2C3340;
-    --pg-accent:#C6F24E; --pg-accent-hover:#DAFF73;
-    --pg-info:#7CC0FF; --pg-warning:#FFB04A; --pg-error:#FF8E7A;
-    --pg-text:#E6EAF0; --pg-muted:#A3ADBB; --pg-label:#808B9B; --pg-ink:#0A0C0F;
-    --pg-accent-strong:var(--pg-accent); --pg-accent-soft:#12170C;
-    --pg-control:#0F1216; --pg-control-line:#262C36;
+    --pg-base:light-dark(#f7f8fa,#090b0e); --pg-panel:light-dark(#fff,#0d1014); --pg-hover:light-dark(#e8edf2,#141920);
+    --pg-line:light-dark(#d9e0e7,#1e232c); --pg-line-strong:light-dark(#b8c4d0,#2c3340);
+    --pg-control:light-dark(#fff,#0f1216); --pg-control-line:light-dark(#ccd6e0,#262c36);
+    --pg-selected:light-dark(#e2e9ef,#1e242d); --pg-input-outline:light-dark(#68798a,#808b9b);
+    --pg-accent:light-dark(#416600,#c6f24e); --pg-accent-hover:light-dark(#304f00,#daff73);
+    --pg-accent-soft:light-dark(#edf4df,#12170c); --pg-accent-line:light-dark(#b7cb96,#2e3a1e);
+    --pg-on-accent:light-dark(#fff,#0a0c0f); --pg-accent-strong:var(--pg-accent);
+    --pg-info:light-dark(#175b89,#7cc0ff); --pg-info-line:light-dark(#b3cbe0,#23364a);
+    --pg-info-soft:light-dark(#edf5fc,#0f1620);
+    --pg-warning:light-dark(#824800,#ffb04a); --pg-warning-line:light-dark(#d7bb91,#4a3a1a);
+    --pg-warning-soft:light-dark(#fff5e6,#120f09); --pg-warning-text:light-dark(#633c11,#e8d7bc);
+    --pg-error:light-dark(#a32a21,#ff8e7a);
+    --pg-text:light-dark(#17222e,#e6eaf0); --pg-muted:light-dark(#425267,#a3adbb); --pg-label:light-dark(#526277,#808b9b);
+    --pg-bar:light-dark(#f0f3f7,#0b0d10); --pg-inset:light-dark(#f3f6f9,#0a0c0f);
     --pg-r4:4px; --pg-r6:6px; --pg-r8:8px; --pg-r10:10px; --pg-r14:14px;
     --pg-s4:4px; --pg-s8:8px; --pg-s12:12px; --pg-s16:16px; --pg-s24:24px;
     --pg-h30:30px; --pg-h36:36px; --pg-h42:42px;
     --pg-font-body:"Noto Sans SC",system-ui,sans-serif;
     --pg-font-title:"Space Grotesk",var(--pg-font-body);
     --pg-font-mono:"JetBrains Mono",ui-monospace,monospace;
-    --pg-grid:radial-gradient(rgba(230,234,240,0.05) 1px,transparent 1px) 0 0 / 22px 22px;
+    --pg-grid:radial-gradient(color-mix(in srgb,var(--pg-text) 5%,transparent) 1px,transparent 1px) 0 0 / 22px 22px;
     color:var(--pg-text);
+    accent-color:var(--pg-accent);
     font-family:var(--pg-font-body);
+  }
+  :where(.pg-controller,.pg-workbench,.pg-guide,.pg-card,.pg-task-modal,.pg-codex-chats) ::selection {
+    background:color-mix(in srgb,var(--pg-accent) 25%,var(--pg-base)); color:var(--pg-text);
   }
   :where(.pg-controller-brand,.pg-controller-chat-head,.pg-controller-tasks,.pg-workbench,.pg-guide,.pg-card,.pg-task-modal) :is(h1,h2,h3) {
     font-family:var(--pg-font-title);
@@ -840,7 +895,7 @@ var css = instrumentCss + `
   .pg-guide p,.pg-note{font-size:12px;line-height:1.6;color:var(--pg-muted);margin:8px 0}
   .pg-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .pg-button{min-height:var(--pg-h36);font:inherit;font-size:13px;line-height:1.4;padding:6px 14px;border-radius:var(--pg-r8);border:1px solid var(--pg-line-strong);background:transparent;color:var(--pg-text);cursor:pointer}
-  .pg-button:hover:not(:disabled){background:var(--pg-hover);border-color:#353D4A}
+  .pg-button:hover:not(:disabled){background:var(--pg-hover);border-color:var(--pg-input-outline)}
   .pg-button:focus-visible,.pg-input:focus-visible,.pg-session-picker:focus-visible,.pg-split-control input:focus-visible,.pg-raw summary:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
   .pg-button:is(:disabled,[aria-disabled="true"]){background:var(--pg-hover);border-color:var(--pg-control-line);color:var(--pg-label);cursor:default}
   .pg-toggle{border:0;background:transparent;padding:3px 0;color:var(--pg-muted)}
@@ -856,7 +911,7 @@ var css = instrumentCss + `
   .pg-badge[data-tone=error]::before{border:1.5px solid currentColor;background:none}
   .pg-badge[data-tone=unknown]::before{width:9px;height:9px;border:1px solid var(--pg-label);border-radius:2px;background:repeating-linear-gradient(135deg,var(--pg-label) 0 1.5px,transparent 1.5px 3.5px)}
   .pg-badge[data-tone=running]::before{animation:pg-signal-pulse 1.8s ease-out infinite}
-  @keyframes pg-signal-pulse{0%{box-shadow:0 0 0 0 rgba(198,242,78,.55)}70%,100%{box-shadow:0 0 0 6px rgba(198,242,78,0)}}
+  @keyframes pg-signal-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--pg-accent) 55%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
   @media(prefers-reduced-motion:reduce){.pg-badge[data-tone=running]::before{animation:none}}
   .pg-facts{display:flex;gap:8px 16px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--pg-muted)}
   .pg-score{font-family:var(--pg-font-mono);font-size:15px;font-weight:600;margin:12px 0 8px}
@@ -874,12 +929,12 @@ var css = instrumentCss + `
   .pg-raw pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;font:inherit;font-size:12px;line-height:1.6}
   .pg-error{font-size:12px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-line}
   .pg-card footer{margin-top:10px;font-size:11px;color:var(--pg-muted)}
-  .pg-primary{background:var(--pg-accent);border-color:transparent;color:var(--pg-ink);font-weight:600}
+  .pg-primary{background:var(--pg-accent);border-color:transparent;color:var(--pg-on-accent);font-weight:600}
   .pg-primary:hover:not(:disabled):not([aria-disabled="true"]){background:var(--pg-accent-hover);border-color:transparent}
-  .pg-list-action{background:var(--pg-accent-soft);border-color:#6E8A2A;color:var(--pg-accent);font-weight:600}
-  .pg-risk{background:var(--pg-warning);border-color:transparent;color:#1A1208;font-weight:600}
-  .pg-risk:hover:not(:disabled){background:#FFC276;border-color:transparent}
-  .pg-input{box-sizing:border-box;min-height:var(--pg-h36);padding:6px 10px;font:inherit;color:var(--pg-text);color-scheme:dark;background:var(--pg-control);border:1px solid var(--pg-control-line);border-radius:var(--pg-r8)}
+  .pg-list-action{background:var(--pg-accent-soft);border-color:var(--pg-accent);color:var(--pg-accent);font-weight:600}
+  .pg-risk{background:var(--pg-warning);border-color:transparent;color:var(--pg-warning-soft);font-weight:600}
+  .pg-risk:hover:not(:disabled){background:var(--pg-warning);border-color:transparent}
+  .pg-input{box-sizing:border-box;min-height:var(--pg-h36);padding:6px 10px;font:inherit;color:var(--pg-text);background:var(--pg-control);border:1px solid var(--pg-control-line);border-radius:var(--pg-r8)}
   .pg-input:disabled{background:var(--pg-hover);color:var(--pg-label)}
   .pg-input::placeholder,.pg-codex-chats textarea::placeholder{color:var(--pg-label)}
   .pg-confirm-impact{display:flex;align-items:flex-start;gap:8px;margin:10px 0;padding:10px;border:1px solid var(--pg-warning);border-radius:8px;color:var(--pg-warning);font-size:12px;line-height:1.5}.pg-readonly{box-sizing:border-box;padding:8px 10px;border:1px solid var(--pg-line);border-radius:7px;background:var(--pg-panel);color:var(--pg-muted);font-size:12px}.pg-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
@@ -899,11 +954,11 @@ var taskModalCss = instrumentCss + `
     .pg-task-footer{flex:none;padding:16px 24px 20px;border-top:1px solid var(--pg-line)}.pg-task-footer p{margin:0 0 16px;color:var(--pg-task-secondary);font-size:12px;line-height:19px}.pg-task-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
     .pg-task-button{display:flex;align-items:center;justify-content:center;gap:8px;min-width:76px;height:var(--pg-h42);padding:0 16px;border:1px solid var(--pg-task-border);border-radius:8px;background:var(--pg-task-base);color:var(--pg-task-text);font:inherit;font-size:14px;font-weight:500;line-height:20px;white-space:nowrap;cursor:pointer}
     .pg-task-button:hover:not(:disabled){background:var(--pg-task-subtle);border-color:var(--pg-task-secondary)}
-    .pg-task-create{min-width:144px;border-color:transparent;background:var(--pg-accent);color:var(--pg-ink)}
+    .pg-task-create{min-width:144px;border-color:transparent;background:var(--pg-accent);color:var(--pg-on-accent)}
     .pg-task-create:hover:not(:disabled){background:var(--pg-accent-hover);border-color:transparent}
     .pg-task-button:disabled,.pg-task-add:disabled,.pg-task-close:disabled{cursor:default;color:var(--pg-label)}
     .pg-task-create:disabled{border-color:transparent;background:color-mix(in srgb,var(--pg-task-text) 8%,var(--pg-task-base))}
-    .pg-task-create[data-busy=true]{background:var(--pg-accent);color:var(--pg-ink)}
+    .pg-task-create[data-busy=true]{background:var(--pg-accent);color:var(--pg-on-accent)}
     .pg-task-create svg{width:15px;height:15px;animation:pg-task-spin 1s linear infinite}
     .pg-task-modal button:focus-visible,.pg-task-select:focus-visible{outline:2px solid var(--pg-task-accent);outline-offset:3px}.pg-task-select:focus-visible{border-color:var(--pg-task-accent);outline-offset:2px}
     @keyframes pg-task-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.pg-task-create svg{animation:none}}
@@ -1285,9 +1340,9 @@ __name(renderSettingsAuth, "renderSettingsAuth");
 var React4 = __toESM(require("react"), 1);
 function useControllerCodexAccess(active, query, update) {
   const scope = useRequestScope([active, query, update]);
-  const [snapshot2, setSnapshot] = React4.useState(null);
+  const [snapshot3, setSnapshot] = React4.useState(null);
   const [saving, setSaving] = React4.useState(null);
-  const state = snapshot2?.scope === scope ? snapshot2.state : {};
+  const state = snapshot3?.scope === scope ? snapshot3.state : {};
   const show = /* @__PURE__ */ __name((next) => setSnapshot({ scope, state: next }), "show");
   async function readSetting(signal) {
     try {
@@ -1745,21 +1800,16 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
 }
 __name(AuthStatusPanel, "AuthStatusPanel");
 
-// src/client/settings/language.js
-var import_react7 = require("react");
-function LanguageMenu() {
-  usePluginLanguage();
-  const id = (0, import_react7.useId)();
-  const root = (0, import_react7.useRef)(null);
-  const trigger = (0, import_react7.useRef)(null);
-  const menu = (0, import_react7.useRef)(null);
-  const [open, setOpen] = (0, import_react7.useState)(false);
-  const preference2 = languagePreference();
-  const label2 = msg("界面语言", "Interface language");
-  const follow = msg("跟随 DSH", "Follow DSH") + " · " + (currentHostLanguage() === "en" ? "English" : "中文");
-  const options = [[null, follow], ["zh", "中文"], ["en", "English"]];
-  const selected = options.findIndex(([value]) => value === preference2);
-  (0, import_react7.useEffect)(() => {
+// src/client/settings/preference-menu.js
+var import_react8 = require("react");
+function PreferenceMenu({ label: label2, options: options2, preference: preference3, select, icon: icon2 }) {
+  const id = (0, import_react8.useId)();
+  const root = (0, import_react8.useRef)(null);
+  const trigger = (0, import_react8.useRef)(null);
+  const menu = (0, import_react8.useRef)(null);
+  const [open, setOpen] = (0, import_react8.useState)(false);
+  const selectedLabel = options2.find(([value]) => value === preference3)[1];
+  (0, import_react8.useEffect)(() => {
     if (!open) return;
     const node = root.current;
     menu.current?.querySelector("[aria-checked=true]")?.focus();
@@ -1777,7 +1827,7 @@ function LanguageMenu() {
   return h(
     "div",
     {
-      className: "pg-language",
+      className: "pg-preference",
       ref: root,
       onBlur: /* @__PURE__ */ __name((event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
@@ -1806,7 +1856,47 @@ function LanguageMenu() {
           setOpen(true);
         }
       }, "onKeyDown")
-    }, h(
+    }, icon2),
+    open ? h("div", {
+      id,
+      role: "menu",
+      "aria-label": label2,
+      className: "pg-preference-menu",
+      ref: menu,
+      onKeyDown: /* @__PURE__ */ __name((event) => {
+        const rows = Array.from(event.currentTarget.children);
+        const index = rows.indexOf(event.target);
+        const target = { ArrowDown: (index + 1) % rows.length, ArrowUp: (index + rows.length - 1) % rows.length, Home: 0, End: rows.length - 1 }[event.key];
+        if (target !== void 0) {
+          event.preventDefault();
+          rows[target].focus();
+        }
+      }, "onKeyDown")
+    }, options2.map(([value, text, lang]) => h("button", {
+      key: value ?? "follow",
+      type: "button",
+      role: "menuitemradio",
+      "aria-checked": preference3 === value,
+      tabIndex: -1,
+      onClick: /* @__PURE__ */ __name(() => {
+        select(value);
+        close();
+      }, "onClick")
+    }, h("span", { lang }, text), h("span", { "aria-hidden": true }, preference3 === value ? "✓" : "")))) : h("span", { className: "pg-preference-tip", role: "tooltip", id: id + "-tip" }, label2 + " · " + selectedLabel)
+  );
+}
+__name(PreferenceMenu, "PreferenceMenu");
+
+// src/client/settings/language.js
+function LanguageMenu() {
+  usePluginLanguage();
+  const follow = msg("跟随 DSH", "Follow DSH") + " · " + (currentHostLanguage() === "en" ? "English" : "中文");
+  return h(PreferenceMenu, {
+    label: msg("界面语言", "Interface language"),
+    preference: languagePreference(),
+    select: setLanguage,
+    options: [[null, follow], ["zh", "中文", "zh"], ["en", "English", "en"]],
+    icon: h(
       "svg",
       {
         width: 18,
@@ -1820,36 +1910,72 @@ function LanguageMenu() {
         "aria-hidden": true
       },
       h("path", { d: "M3 5h12M9 2v3m3 0c-.7 5.4-4.3 9.2-9 12m2-9c1.3 3.2 3.5 5.6 6.5 7.4M13 21l4.5-11L22 21m-7.4-3.5h5.8" })
-    )),
-    open ? h("div", {
-      id,
-      role: "menu",
-      "aria-label": label2,
-      className: "pg-language-menu",
-      ref: menu,
-      onKeyDown: /* @__PURE__ */ __name((event) => {
-        const rows = Array.from(event.currentTarget.children);
-        const index = rows.indexOf(event.target);
-        const target = { ArrowDown: (index + 1) % rows.length, ArrowUp: (index + rows.length - 1) % rows.length, Home: 0, End: rows.length - 1 }[event.key];
-        if (target !== void 0) {
-          event.preventDefault();
-          rows[target].focus();
-        }
-      }, "onKeyDown")
-    }, options.map(([value, text]) => h("button", {
-      key: value ?? "follow",
-      type: "button",
-      role: "menuitemradio",
-      "aria-checked": preference2 === value,
-      tabIndex: -1,
-      onClick: /* @__PURE__ */ __name(() => {
-        setLanguage(value);
-        close();
-      }, "onClick")
-    }, h("span", { lang: value ?? void 0 }, text), h("span", { "aria-hidden": true }, preference2 === value ? "✓" : "")))) : h("span", { className: "pg-language-tip", role: "tooltip", id: id + "-tip" }, label2 + " · " + options[selected][1])
-  );
+    )
+  });
 }
 __name(LanguageMenu, "LanguageMenu");
+
+// src/client/settings/theme.js
+function options() {
+  return [["follow", msg("跟随 DSH", "Follow DSH")], ["light", msg("日间", "Light")], ["dark", msg("夜间", "Dark")]];
+}
+__name(options, "options");
+function ThemeIcon() {
+  return h(
+    "svg",
+    {
+      width: 18,
+      height: 18,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      strokeWidth: 1.7,
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      "aria-hidden": true
+    },
+    h(
+      "g",
+      { className: "pg-theme-sun" },
+      h("circle", { cx: 12, cy: 12, r: 4 }),
+      h("path", { d: "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" })
+    ),
+    h("path", { className: "pg-theme-moon", d: "M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z" })
+  );
+}
+__name(ThemeIcon, "ThemeIcon");
+function ThemeMenu() {
+  usePluginLanguage();
+  const preference3 = useThemePreference();
+  return h(PreferenceMenu, {
+    label: msg("界面主题", "Interface theme"),
+    preference: preference3,
+    options: options(),
+    select: setThemePreference,
+    icon: h(ThemeIcon)
+  });
+}
+__name(ThemeMenu, "ThemeMenu");
+function ThemeSetting() {
+  const preference3 = useThemePreference();
+  const label2 = msg("界面主题", "Interface theme");
+  return h(
+    "div",
+    { className: "pg-settings-preference" },
+    h("div", null, label2),
+    h(
+      "div",
+      { className: "pg-settings-segmented", role: "group", "aria-label": label2 },
+      options().map(([value, text]) => h("button", {
+        key: value,
+        type: "button",
+        "aria-pressed": preference3 === value,
+        onClick: /* @__PURE__ */ __name(() => setThemePreference(value), "onClick")
+      }, text))
+    )
+  );
+}
+__name(ThemeSetting, "ThemeSetting");
 
 // src/client/settings/page.js
 var React6 = __toESM(require("react"), 1);
@@ -1867,16 +1993,16 @@ var settingsCss = `
   .pg-settings-page p { margin:0 }
   .pg-settings-page .pg-button { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:36px; padding:0 12px; border-radius:var(--pg-r6); font-size:12.5px; text-decoration:none }
   .pg-settings-page .pg-primary:not(:disabled) { padding:0 14px; border-color:transparent }
-  .pg-settings-page .pg-input { min-width:0; width:100%; height:38px; padding:0 12px; background:var(--pg-ink); border-color:var(--pg-control-line); border-radius:var(--pg-r6); font:12.5px/1.55 var(--pg-font-mono) }
+  .pg-settings-page .pg-input { min-width:0; width:100%; height:38px; padding:0 12px; background:var(--pg-inset); border-color:var(--pg-control-line); border-radius:var(--pg-r6); font:12.5px/1.55 var(--pg-font-mono) }
   .pg-settings-page .pg-input::placeholder { color:var(--pg-label) }
-  .pg-settings-header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:56px; padding:0 16px; border-bottom:1px solid var(--pg-line); background:#0B0D10 }
+  .pg-settings-header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:56px; padding:0 16px; border-bottom:1px solid var(--pg-line); background:var(--pg-bar) }
   .pg-settings-header .pg-settings-back { min-height:34px; border-color:var(--pg-control-line) }
   .pg-settings-escape { margin-left:auto; color:var(--pg-label); font:11px/1.55 var(--pg-font-mono) }
   .pg-settings-scroll { flex:1; min-height:0; display:flex; overflow:auto; scrollbar-color:var(--pg-control-line) var(--pg-base) }
-  .pg-settings-nav { position:sticky; top:0; flex:0 0 221px; align-self:flex-start; min-height:100%; display:flex; flex-direction:column; gap:2px; padding:22px 12px; border-right:1px solid #1A1F27; background:#0B0D10 }
+  .pg-settings-nav { position:sticky; top:0; flex:0 0 221px; align-self:flex-start; min-height:100%; display:flex; flex-direction:column; gap:2px; padding:22px 12px; border-right:1px solid var(--pg-line); background:var(--pg-bar) }
   .pg-settings-nav button { display:flex; align-items:center; gap:10px; min-height:38px; padding:0 12px; border:0; border-radius:var(--pg-r6); background:transparent; color:var(--pg-muted); font:inherit; font-size:13.5px; text-align:start; cursor:pointer }
   .pg-settings-nav button:hover { background:var(--pg-hover); color:var(--pg-text) }
-  .pg-settings-nav button[aria-current=true] { background:#161B22; color:var(--pg-text) }
+  .pg-settings-nav button[aria-current=true] { background:var(--pg-line); color:var(--pg-text) }
   .pg-settings-dot { width:7px; height:7px; flex:none; margin-left:auto; border-radius:50%; background:currentColor }
   .pg-settings-dot[data-tone=warning] { color:var(--pg-warning) }
   .pg-settings-dot[data-tone=info] { color:var(--pg-info) }
@@ -1892,7 +2018,7 @@ var settingsCss = `
   .pg-settings-page .pg-settings-diagnostics-text { height:auto; min-height:8em; padding:8px 12px; resize:vertical }
   .pg-settings-field { display:grid; gap:6px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-account-card { display:flex; flex-wrap:wrap; align-items:center; gap:16px; padding:18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel) }
-  .pg-settings-avatar { flex:none; display:grid; place-items:center; width:48px; height:48px; border-radius:var(--pg-r10); background:var(--pg-accent-soft); border:1px solid #2E3A1E; color:var(--pg-accent); font:15px/1 var(--pg-font-mono) }
+  .pg-settings-avatar { flex:none; display:grid; place-items:center; width:48px; height:48px; border-radius:var(--pg-r10); background:var(--pg-accent-soft); border:1px solid var(--pg-accent-line); color:var(--pg-accent); font:15px/1 var(--pg-font-mono) }
   .pg-settings-account-card:not([data-status=signed-in]) .pg-settings-avatar { background:var(--pg-control); border-color:var(--pg-control-line); color:var(--pg-muted) }
   .pg-settings-account-info { flex:1 1 220px; display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-account-name { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
@@ -1903,22 +2029,22 @@ var settingsCss = `
   .pg-settings-account-card:is([data-status=invalid],[data-status=error]) .pg-settings-account-state,.pg-settings-page .pg-settings-clear { color:var(--pg-error) }
   .pg-settings-verification { color:var(--pg-label); font:11px/1.55 var(--pg-font-mono) }
   .pg-settings-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
-  .pg-settings-switch { display:grid; gap:16px; padding:18px; border:1px solid var(--pg-line); border-radius:12px; background:#0B0E12 }
+  .pg-settings-switch { display:grid; gap:16px; padding:18px; border:1px solid var(--pg-line); border-radius:12px; background:var(--pg-inset) }
   .pg-settings-switch-head { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px }
   .pg-settings-switch-note,.pg-settings-other-caption { color:var(--pg-label); font-size:12px }
   .pg-settings-steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:10px; margin:0; padding:0; list-style:none }
   .pg-settings-steps li { display:grid; gap:4px; padding:10px 12px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-panel); font-size:13px }
   .pg-settings-steps small { color:var(--pg-label); font:11px/1.55 var(--pg-font-mono) }
-  .pg-settings-steps li[data-state=done] { border-color:#2E3A1E; background:#10140B }
+  .pg-settings-steps li[data-state=done] { border-color:var(--pg-accent-line); background:var(--pg-accent-soft) }
   .pg-settings-steps li[data-state=done] small { color:var(--pg-accent) }
-  .pg-settings-steps li:is([data-state=active],[data-state=confirm]) { border-color:#6E8A2A }
+  .pg-settings-steps li:is([data-state=active],[data-state=confirm]) { border-color:var(--pg-accent) }
   .pg-settings-steps li:is([data-state=active],[data-state=confirm]) small { color:var(--pg-text) }
   .pg-settings-token-row { display:flex; gap:8px }
   .pg-settings-token-row .pg-button { flex:none; min-height:38px }
-  .pg-settings-confirm { display:flex; flex-wrap:wrap; align-items:center; gap:14px; padding:12px 14px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-ink) }
+  .pg-settings-confirm { display:flex; flex-wrap:wrap; align-items:center; gap:14px; padding:12px 14px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-inset) }
   .pg-settings-confirm strong { font-weight:600; overflow-wrap:anywhere }
   .pg-settings-confirm code { flex:1; color:var(--pg-muted); font:11.5px/1.55 var(--pg-font-mono) }
-  .pg-settings-other { margin:0; border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:#0B0E12 }
+  .pg-settings-other { margin:0; border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset) }
   .pg-settings-other summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 14px; list-style:none; cursor:pointer; font-size:13px }
   .pg-settings-other summary::-webkit-details-marker { display:none }
   .pg-settings-other summary svg { color:var(--pg-label) }
@@ -1928,20 +2054,21 @@ var settingsCss = `
   .pg-settings-other-body label { display:grid; gap:4px; width:100%; max-width:360px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-cli,.pg-settings-preference { display:flex; flex-wrap:wrap; align-items:center; gap:12px 14px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
   .pg-settings-cli .pg-button { margin-left:auto; min-height:34px }
-  .pg-settings-cli[data-tone=warning] { background:#120F09; border-color:#4A3A1A }
+  .pg-settings-cli[data-tone=warning] { background:var(--pg-warning-soft); border-color:var(--pg-warning-line) }
   .pg-settings-cli[data-tone=warning] .pg-settings-cli-state { color:var(--pg-warning); font-size:12.5px }
-  .pg-settings-cli[data-tone=warning] .pg-button { border-color:#3A2F18 }
-  .pg-settings-cli[data-tone=warning] :is(code,.pg-button) { color:#E8D7BC }
+  .pg-settings-cli[data-tone=warning] .pg-button { border-color:var(--pg-warning-line) }
+  .pg-settings-cli[data-tone=warning] :is(code,.pg-button) { color:var(--pg-warning-text) }
   .pg-settings-cli code { font:12px/1.55 var(--pg-font-mono) }
   .pg-settings-preference > :first-child { display:grid; flex:1 1 200px }
   .pg-settings-preference small { color:var(--pg-label); font-size:12px }
-  .pg-settings-segmented { display:flex; padding:2px; border:1px solid #222833; border-radius:var(--pg-r6); background:var(--pg-control) }
+  .pg-settings-segmented { display:flex; flex-wrap:wrap; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control) }
   .pg-settings-segmented button { min-height:30px; padding:0 12px; border:0; border-radius:var(--pg-r4); background:transparent; color:var(--pg-muted); font:inherit; font-size:12.5px; cursor:pointer }
-  .pg-settings-segmented button[aria-pressed=true] { background:#1E242D; color:var(--pg-text) }
+  .pg-settings-segmented button:hover { background:var(--pg-hover); color:var(--pg-text) }
+  .pg-settings-segmented button[aria-pressed=true] { background:var(--pg-selected); color:var(--pg-text) }
   .pg-settings-notice input { appearance:none; display:grid; align-items:center; width:42px; height:24px; margin:0; border-radius:12px; background:var(--pg-control-line); cursor:pointer }
   .pg-settings-notice input::before { content:""; width:18px; height:18px; margin:0 3px; border-radius:50%; background:var(--pg-muted) }
   .pg-settings-notice input:checked { background:var(--pg-accent) }
-  .pg-settings-notice input:checked::before { justify-self:end; background:var(--pg-ink) }
+  .pg-settings-notice input:checked::before { justify-self:end; background:var(--pg-inset) }
   @media(forced-colors:active) { .pg-settings-notice input { appearance:auto } }
   @container(max-width:700px) {
     .pg-settings-scroll { flex-direction:column }
@@ -1959,14 +2086,14 @@ var releaseSettingsCss = `
   .pg-release-header,.pg-release-summary { justify-content:space-between }
   .pg-settings-release-channel { padding:4px 12px; border:1px solid var(--pg-line); border-radius:var(--pg-r6); color:var(--pg-muted); background:var(--pg-control); font-size:12.5px }
   .pg-settings-release-card { display:grid; gap:14px; padding:18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel) }
-  .pg-settings-release-card[data-tone=info] { border-color:#23364A; background:#0B1118 }
+  .pg-settings-release-card[data-tone=info] { border-color:var(--pg-info-line); background:var(--pg-info-soft) }
   .pg-release-versions { gap:16px }
   .pg-release-version { display:grid; gap:2px; font-family:var(--pg-font-mono) }
   .pg-release-version small { color:var(--pg-label); font-size:10.5px; letter-spacing:.1em }
   .pg-release-version strong { font-size:22px; font-weight:400 }
   .pg-release-arrow,.pg-settings-release-card[data-tone=info] .pg-release-target :is(small,strong) { color:var(--pg-info) }
-  .pg-release-verified { display:flex; flex-wrap:wrap; gap:8px; color:#C9DDF2; font-size:12px }
-  .pg-release-verified span { flex:1 1 170px; padding:8px 10px; border:1px solid #1B2A3A; border-radius:var(--pg-r6) }
+  .pg-release-verified { display:flex; flex-wrap:wrap; gap:8px; color:var(--pg-info); font-size:12px }
+  .pg-release-verified span { flex:1 1 170px; padding:8px 10px; border:1px solid var(--pg-info-line); border-radius:var(--pg-r6) }
   .pg-release-verified span::before { content:"✓"; margin-right:8px; color:var(--pg-accent) }
   .pg-release-pref { padding:12px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10); font-size:12.5px }
   .pg-release-pref label { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
@@ -2036,7 +2163,7 @@ function SettingsPage({
     account: msg("账号与令牌", "Account and token"),
     cli: msg("Playground CLI", "Playground CLI"),
     api: msg("API 地址", "API address"),
-    prefs: msg("语言与提醒", "Language and alerts"),
+    prefs: msg("外观与提醒", "Appearance and alerts"),
     updates: msg("版本与更新", "Version and updates"),
     diagnostics: msg("诊断与反馈", "Diagnostics and feedback")
   };
@@ -2185,7 +2312,7 @@ function SettingsPage({
                 })
               )
             ),
-            section("prefs", h(LanguageSetting), notices),
+            section("prefs", h(LanguageSetting), h(ThemeSetting), notices),
             section("updates", release),
             section("diagnostics", h(DiagnosticsPanel, {
               diagnostics,
@@ -2559,10 +2686,10 @@ __name(controllerMessage, "controllerMessage");
 // src/client/controller/codex-chats.js
 var React8 = __toESM(require("react"), 1);
 var codexCss = `
-  .pg-controller-external-chats { margin-top:6px; border:1px solid #1A1F27; border-radius:var(--pg-r10); background:#0A0D10; }
+  .pg-controller-external-chats { margin-top:6px; border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset); }
   .pg-controller-external-chats > summary { display:flex; align-items:center; gap:var(--pg-s8); padding:10px var(--pg-s12); border-radius:inherit; font-size:12.5px; font-weight:600; cursor:pointer; }
   .pg-controller-external-chats > summary svg { color:var(--pg-muted); }
-  .pg-controller-external-chats[open] > summary { border-bottom:1px solid #161B22; border-bottom-left-radius:0; border-bottom-right-radius:0; }
+  .pg-controller-external-chats[open] > summary { border-bottom:1px solid var(--pg-line); border-bottom-left-radius:0; border-bottom-right-radius:0; }
   .pg-codex-chats { display:grid; gap:var(--pg-s8); padding:var(--pg-s12); border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-panel); overflow-wrap:anywhere; }
   .pg-controller-external-chats .pg-codex-chats { border:0; background:transparent; }
   .pg-codex-chats h3,.pg-codex-chats p { margin:0; }
@@ -2649,6 +2776,7 @@ function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
 }
 __name(ExternalCodexChats, "ExternalCodexChats");
 function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true, visible = true, listRefresh = 0 }) {
+  const themeClass = useThemeClass("pg-codex-chats");
   const [data, setData] = React8.useState(initial || null);
   const [selected, select] = React8.useState(null);
   const [target, setTarget] = React8.useState("");
@@ -2743,7 +2871,7 @@ function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true
   const hasFollowUp = rows.length > 0 || selected || !initial && (target || draft);
   return h(
     "section",
-    { className: "pg-codex-chats", "aria-label": msg("外部 Codex 对话", "External Codex chats") },
+    { className: themeClass, "aria-label": msg("外部 Codex 对话", "External Codex chats") },
     showHeading ? h("style", null, css + codexCss) : null,
     showHeading ? h("h3", null, msg("外部 Codex 对话", "External Codex chats")) : null,
     !data ? h("p", { role: "status" }, msg("正在查找本工作区对话…", "Finding chats in this workspace…")) : data.kind === "unavailable" ? h("p", { role: "status" }, reasons()[data.code] || msg("无法读取本机 Codex 对话。", "Could not read local Codex chats.")) : rows.length === 0 ? h("p", null, msg("本工作区暂无可见的 Codex 对话。", "No Codex chats are visible in this workspace.")) : null,
@@ -2855,9 +2983,9 @@ var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primit
 // src/client/controller/dialog-styles.js
 var controllerDialogCss = `
   .pg-task-modal.pg-controller-dialog {
-    --pg-dialog-bg:#0E1115; --pg-dialog-card:#0B0E12; --pg-dialog-rule:#1A1F27; --pg-dialog-selected:#6E8A2A;
+    --pg-dialog-bg:var(--pg-panel); --pg-dialog-card:var(--pg-inset); --pg-dialog-rule:var(--pg-line); --pg-dialog-selected:var(--pg-accent);
     display:flex; flex-direction:column; width:min(var(--pg-dialog-width),calc(100dvw - 32px)); max-width:none;
-    max-height:calc(100dvh - var(--pg-dialog-inset)); padding:0; border:1px solid #2A313C; border-radius:var(--pg-r14);
+    max-height:calc(100dvh - var(--pg-dialog-inset)); padding:0; border:1px solid var(--pg-line-strong); border-radius:var(--pg-r14);
     background:var(--pg-dialog-bg); box-shadow:0 40px 100px rgba(0,0,0,.6); line-height:1.55;
     font-family:var(--pg-font-title);
   }
@@ -2882,12 +3010,12 @@ var controllerDialogCss = `
     background:transparent; font-size:13px; font-weight:400; white-space:normal; text-align:center; text-decoration:none;
   }
   .pg-controller-dialog .pg-task-button:hover:not(:disabled), .pg-controller-dialog .pg-task-close:hover:not(:disabled) {
-    background:#1B2028; border-color:#353D4A; color:var(--pg-text);
+    background:var(--pg-hover); border-color:var(--pg-input-outline); color:var(--pg-text);
   }
   .pg-controller-dialog .pg-task-create {
-    padding-inline:16px; border-color:transparent; background:var(--pg-accent); color:var(--pg-ink); font-weight:600;
+    padding-inline:16px; border-color:transparent; background:var(--pg-accent); color:var(--pg-on-accent); font-weight:600;
   }
-  .pg-controller-dialog .pg-task-create:hover:not(:disabled) { background:var(--pg-accent-hover); border-color:transparent; color:var(--pg-ink) }
+  .pg-controller-dialog .pg-task-create:hover:not(:disabled) { background:var(--pg-accent-hover); border-color:transparent; color:var(--pg-on-accent) }
   .pg-controller-dialog .pg-task-create:disabled:not([data-busy=true]) { background:var(--pg-hover); color:var(--pg-label) }
   .pg-controller-dialog a:focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px }
   .pg-controller-dialog h2[data-modal-autofocus]:focus { outline:none }
@@ -2910,7 +3038,7 @@ var handoffCss = `
     border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-dialog-card); line-height:1.35;
   }
   .pg-handoff-icon {
-    flex:none; display:grid; place-items:center; width:36px; height:36px; border:1px solid #2E3A1E;
+    flex:none; display:grid; place-items:center; width:36px; height:36px; border:1px solid var(--pg-accent-line);
     border-radius:var(--pg-r8); background:var(--pg-accent-soft); color:var(--pg-accent);
   }
   .pg-handoff-icon svg { width:16px; height:16px; stroke-width:1.3 }
@@ -2918,12 +3046,12 @@ var handoffCss = `
   .pg-handoff-target h3 { margin:0; font-size:15px; font-weight:600 }
   .pg-handoff-target p,.pg-handoff-path { margin:0; color:var(--pg-label); font:11.5px/1.35 var(--pg-font-mono) }
   .pg-handoff-option { align-items:flex-start; gap:12px; cursor:pointer }
-  .pg-handoff-option:hover:not(:has(:disabled)) { border-color:#353D4A }
-  .pg-handoff-option[data-selected=true],.pg-handoff-option[data-selected=true]:hover { border-color:var(--pg-dialog-selected); background:#10140B }
+  .pg-handoff-option:hover:not(:has(:disabled)) { border-color:var(--pg-input-outline) }
+  .pg-handoff-option[data-selected=true],.pg-handoff-option[data-selected=true]:hover { border-color:var(--pg-dialog-selected); background:var(--pg-accent-soft) }
   .pg-handoff-option:has(:disabled) { cursor:default }
   .pg-handoff-option input { position:absolute; width:1px; height:1px; padding:0; margin:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
   .pg-handoff-option input:focus-visible + span { outline:2px solid var(--pg-accent); outline-offset:3px }
-  .pg-handoff-radio { display:grid; place-items:center; flex:none; width:16px; height:16px; margin-top:3px; border:1.5px solid #4A5361; border-radius:50% }
+  .pg-handoff-radio { display:grid; place-items:center; flex:none; width:16px; height:16px; margin-top:3px; border:1.5px solid var(--pg-input-outline); border-radius:50% }
   .pg-handoff-option[data-selected=true] .pg-handoff-radio { border-color:var(--pg-accent) }
   .pg-handoff-option[data-selected=true] .pg-handoff-radio::after { content:""; width:8px; height:8px; background:var(--pg-accent); border-radius:50% }
   .pg-handoff-option-body { display:flex; flex-direction:column; min-width:0; gap:3px }
@@ -2936,11 +3064,11 @@ var handoffCss = `
     border-radius:var(--pg-r10); background:transparent; font-size:13px;
   }
   .pg-handoff-dialog .pg-task-add svg { width:14px; height:14px }
-  .pg-handoff-checks { border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:#0A0D10; overflow:hidden }
+  .pg-handoff-checks { border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset); overflow:hidden }
   .pg-handoff-checks ol { margin:0; padding:0; list-style:none; counter-reset:pg-handoff-check }
   .pg-handoff-checks li {
-    display:flex; align-items:baseline; gap:12px; padding:9px 14px; border-bottom:1px solid #13171D;
-    color:#D3D9E1; font-size:12.5px; counter-increment:pg-handoff-check;
+    display:flex; align-items:baseline; gap:12px; padding:9px 14px; border-bottom:1px solid var(--pg-line);
+    color:var(--pg-text); font-size:12.5px; counter-increment:pg-handoff-check;
   }
   .pg-handoff-checks li::before { content:counter(pg-handoff-check,decimal-leading-zero); color:var(--pg-label) }
   .pg-handoff-checks li::before,.pg-handoff-checks li strong { font:11px/1.55 var(--pg-font-mono) }
@@ -2965,11 +3093,11 @@ var noticeCss = `
   .pg-notice-entry-header,.pg-notice-entry-actions,.pg-notice-groups { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px }
   .pg-notice-entry h3 { flex:1 1 auto; min-width:0; font-size:17px; font-weight:600; margin:0 }
   .pg-notice-badge { padding:2px 7px; border-radius:var(--pg-r4); background:var(--pg-control-line); font:10.5px/1.55 var(--pg-font-mono); letter-spacing:.06em }
-  .pg-notice-badge[data-kind=period] { background:var(--pg-accent); color:var(--pg-ink) }
-  .pg-notice-badge[data-kind=competition] { background:var(--pg-info); color:var(--pg-ink) }
+  .pg-notice-badge[data-kind=period] { background:var(--pg-accent); color:var(--pg-on-accent) }
+  .pg-notice-badge[data-kind=competition] { background:var(--pg-info-soft); color:var(--pg-info) }
   .pg-notice-live { display:inline-flex; align-items:center; gap:6px; margin-inline-start:auto; font-size:12px; color:var(--pg-accent) }
   .pg-notice-live::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; animation:pg-notice-pulse 1.8s ease-out infinite }
-  @keyframes pg-notice-pulse { from { box-shadow:0 0 0 0 rgba(198,242,78,.55) } 70%,to { box-shadow:0 0 0 6px transparent } }
+  @keyframes pg-notice-pulse { from { box-shadow:0 0 0 0 color-mix(in srgb,var(--pg-accent) 55%,transparent) } 70%,to { box-shadow:0 0 0 6px transparent } }
   @media(prefers-reduced-motion:reduce) { .pg-notice-live::before { animation:none } }
   .pg-notice-schedule { display:grid; gap:6px }
   .pg-notice-track { position:relative; height:6px; border-radius:3px; background:var(--pg-dialog-rule) }
@@ -2984,19 +3112,19 @@ var noticeCss = `
   .pg-notice-entry :is(p,dd[data-field=reward]) { color:var(--pg-muted) }
   .pg-notice-entry p { margin:0; font-size:12.5px; white-space:pre-line }
   .pg-notice-groups { gap:6px; margin:0; padding:0; list-style:none }
-  .pg-notice-groups li { display:inline-flex; align-items:center; min-height:24px; padding:0 8px; border:1px solid #222833; border-radius:var(--pg-r4); color:var(--pg-muted); font-size:12px }
-  .pg-notice-entry-actions { gap:8px; padding-top:12px; border-top:1px solid #161B22 }
+  .pg-notice-groups li { display:inline-flex; align-items:center; min-height:24px; padding:0 8px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r4); color:var(--pg-muted); font-size:12px }
+  .pg-notice-entry-actions { gap:8px; padding-top:12px; border-top:1px solid var(--pg-line) }
   .pg-notice-entry-actions span { color:var(--pg-label); font-size:12px }
   .pg-contest-notice .pg-task-button { min-height:36px; border-radius:var(--pg-r6) }
   .pg-contest-notice .pg-notice-coordinate { border-color:var(--pg-dialog-selected); background:var(--pg-accent-soft); color:var(--pg-accent); font-weight:600 }
-  .pg-contest-notice .pg-notice-coordinate:hover:not(:disabled) { background:#1A2210; border-color:var(--pg-dialog-selected); color:var(--pg-accent) }
+  .pg-contest-notice .pg-notice-coordinate:hover:not(:disabled) { background:var(--pg-accent-soft); border-color:var(--pg-dialog-selected); color:var(--pg-accent) }
   .pg-contest-notice .pg-notice-coordinate svg { width:13px; height:13px; stroke-width:1.5 }
   .pg-contest-notice .pg-task-footer { gap:10px 12px }
   .pg-contest-notice .pg-task-footer p { flex-basis:100%; margin:0; color:var(--pg-label); font-size:11.5px; line-height:1.55 }
   .pg-notice-disable { min-height:36px; padding:0 4px; margin-inline-end:auto; border:0; background:transparent; color:var(--pg-muted); font:inherit; font-size:12.5px; cursor:pointer }
   .pg-notice-disable:hover { color:var(--pg-text); text-decoration:underline }
-  .pg-contest-notice .pg-notice-ack { padding-inline:16px; border-color:var(--pg-text); background:var(--pg-text); color:var(--pg-ink); font-weight:600 }
-  .pg-contest-notice .pg-notice-ack:hover:not(:disabled) { border-color:#fff; background:#fff; color:var(--pg-ink) }
+  .pg-contest-notice .pg-notice-ack { padding-inline:16px; border-color:var(--pg-text); background:var(--pg-text); color:var(--pg-base); font-weight:600 }
+  .pg-contest-notice .pg-notice-ack:hover:not(:disabled) { border-color:var(--pg-muted); background:var(--pg-muted); color:var(--pg-base) }
 `;
 
 // src/client/controller/handoff-status.js
@@ -3058,6 +3186,7 @@ function ControllerHandoffDialog({
   action,
   close
 }) {
+  const themeClass = useThemeClass("pg-task-modal pg-controller-dialog pg-handoff-dialog");
   const [picker] = React9.useState(() => ({ pending: false }));
   const [adding, setAdding] = React9.useState(false);
   const [addError, setAddError] = React9.useState("");
@@ -3140,7 +3269,7 @@ function ControllerHandoffDialog({
   ) : msg("Codex 子智能体可用性待核对。", "Codex subagent availability is unverified.");
   return h(
     import_dsh_client_ui_primitives.Modal,
-    { open: true, headless: true, backdropBlur: true, className: "pg-task-modal pg-controller-dialog pg-handoff-dialog", title, onClose: dismiss },
+    { open: true, headless: true, backdropBlur: true, className: themeClass, title, onClose: dismiss },
     h("style", null, taskModalCss + controllerDialogCss + handoffCss),
     h(
       "header",
@@ -3343,14 +3472,14 @@ function collectNoticeItems(items, sources2, now) {
   return byKey;
 }
 __name(collectNoticeItems, "collectNoticeItems");
-function enterNotices(state, snapshot2, time) {
+function enterNotices(state, snapshot3, time) {
   const now = clockTime(time);
-  const scope = typeof snapshot2?.scope === "string" ? snapshot2.scope : "";
+  const scope = typeof snapshot3?.scope === "string" ? snapshot3.scope : "";
   const view = { state, scope, status: "ready", kind: "new", items: [], batchIds: [] };
   if (!state.enabled) return { ...view, status: "disabled" };
-  if (!scope || snapshot2?.ok !== true || !isStringArray(snapshot2?.sources) || !snapshot2.sources.length || !Array.isArray(snapshot2.items)) return { ...view, status: "error" };
-  const sources2 = new Set(snapshot2.sources);
-  const current = collectNoticeItems(snapshot2.items, sources2, now);
+  if (!scope || snapshot3?.ok !== true || !isStringArray(snapshot3?.sources) || !snapshot3.sources.length || !Array.isArray(snapshot3.items)) return { ...view, status: "error" };
+  const sources2 = new Set(snapshot3.sources);
+  const current = collectNoticeItems(snapshot3.items, sources2, now);
   const site = Object.hasOwn(state.sites, scope) ? state.sites[scope] : emptySite();
   const known = new Set(site.discovered);
   const initialized = new Set(site.initializedSources);
@@ -3472,7 +3601,7 @@ function actOnNotices(state, view, action, time) {
 __name(actOnNotices, "actOnNotices");
 
 // src/client/controller/competition-notices.js
-var storageKey2 = "dsh-playground.competition-notices.v2";
+var storageKey3 = "dsh-playground.competition-notices.v2";
 var legacyStorageKey = "dsh-playground.competition-notices.v1";
 function timeLabel(value, scheduleDate) {
   if (!scheduleDate) return value;
@@ -3553,7 +3682,7 @@ function noticeDetail(zh, en, keywords) {
 __name(noticeDetail, "noticeDetail");
 function readState(memory) {
   try {
-    const stored = window.localStorage?.getItem(storageKey2) ?? window.localStorage?.getItem(legacyStorageKey);
+    const stored = window.localStorage?.getItem(storageKey3) ?? window.localStorage?.getItem(legacyStorageKey);
     if (stored != null && !memory.unsaved) return createNoticeState(JSON.parse(stored));
   } catch {
   }
@@ -3563,7 +3692,7 @@ __name(readState, "readState");
 function saveState(memory, state) {
   memory.state = state;
   try {
-    window.localStorage.setItem(storageKey2, JSON.stringify(state));
+    window.localStorage.setItem(storageKey3, JSON.stringify(state));
     memory.unsaved = false;
   } catch {
     memory.unsaved = true;
@@ -3590,6 +3719,7 @@ function CompetitionNoticeSetting({ memory }) {
 }
 __name(CompetitionNoticeSetting, "CompetitionNoticeSetting");
 function CompetitionNotices({ memory, query, onCoordinate }) {
+  const themeClass = useThemeClass("pg-task-modal pg-controller-dialog pg-contest-notice");
   const [view, setView] = React10.useState(null);
   const [now, setNow] = React10.useState(Date.now);
   const [readingKey, setReadingKey] = React10.useState("");
@@ -3599,17 +3729,17 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
     if (!readState(memory).enabled) return;
     const abort = new AbortController();
     async function check() {
-      let snapshot2;
+      let snapshot3;
       try {
-        snapshot2 = await query({ action: "competition_notices" }, abort.signal);
+        snapshot3 = await query({ action: "competition_notices" }, abort.signal);
       } catch {
         return;
       }
-      if (abort.signal.aborted || !snapshot2?.ok) return;
+      if (abort.signal.aborted || !snapshot3?.ok) return;
       const state = readState(memory);
       if (!state.enabled) return;
       const current = Date.now();
-      const next = enterNotices(state, snapshot2, current);
+      const next = enterNotices(state, snapshot3, current);
       if (next.state !== state) saveState(memory, next.state);
       setNow(current);
       setView(next);
@@ -3672,7 +3802,7 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
   const count = view.items.length;
   return h(
     import_dsh_client_ui_primitives2.Modal,
-    { open: true, headless: true, backdropBlur: true, className: "pg-task-modal pg-controller-dialog pg-contest-notice", title, onClose: /* @__PURE__ */ __name(() => {
+    { open: true, headless: true, backdropBlur: true, className: themeClass, title, onClose: /* @__PURE__ */ __name(() => {
     }, "onClose") },
     h("style", null, taskModalCss + controllerDialogCss + noticeCss),
     h(
@@ -3772,60 +3902,118 @@ __name(CompetitionNotices, "CompetitionNotices");
 // src/client/controller/styles.js
 var controllerPanelCss = `
   .pg-controller { height:100%; min-height:0; display:flex; flex-direction:column; background:var(--pg-base); }
-  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); border-bottom:1px solid var(--pg-line); background:#0B0D10; }
+  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
   .pg-controller-brand { display:flex; align-items:center; gap:10px; padding:0; border:0; color:var(--pg-text); background:transparent; cursor:pointer; }
   .pg-controller-brand:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px; }
   .pg-controller-brand svg { color:var(--pg-accent); flex:none; }
   .pg-controller-brand strong { margin:0; font-size:15px; font-weight:600; letter-spacing:-.01em; }
   .pg-controller-brand small { font:10.5px/1.55 var(--pg-font-mono); color:var(--pg-label); border:1px solid var(--pg-control-line); border-radius:var(--pg-r4); padding:1px 5px; }
   .pg-controller-workspace { position:relative; box-sizing:border-box; display:flex; align-items:center; gap:10px; height:var(--pg-h36); min-width:min(100%, 230px); max-width:min(100%, 280px); padding:0 10px 0 12px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
-  .pg-controller-workspace:not(:has(select:disabled)):hover { background:var(--pg-hover); border-color:#353D4A; }
+  .pg-controller-workspace:not(:has(select:disabled)):hover { background:var(--pg-hover); border-color:var(--pg-input-outline); }
   .pg-controller-workspace > svg { color:var(--pg-muted); flex:none; }
   .pg-controller-workspace-text { display:grid; flex:1; min-width:0; line-height:1.2; }
   .pg-controller-workspace-text > span { font-size:13px; font-weight:500; }
   .pg-controller-workspace-text small { font:10.5px/1.2 var(--pg-font-mono); color:var(--pg-label); }
   .pg-controller-workspace-text > * { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .pg-controller-workspace select { position:absolute; inset:0; width:100%; height:100%; opacity:0; color-scheme:dark; cursor:pointer; }
+  .pg-controller-workspace select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
   .pg-controller-workspace select:disabled { cursor:default; }
   .pg-controller-workspace:has(select:disabled) { color:var(--pg-label); }
   .pg-controller-bar button { font-family:inherit; }
-  .pg-controller-account-mark { display:grid; place-items:center; width:24px; height:24px; margin-left:-4px; border-radius:5px; background:#1B2028; color:var(--pg-accent); font:10.5px/1 var(--pg-font-mono); }
-  .pg-controller :is(.pg-controller-workspace:focus-within,.pg-controller-tab:focus-visible,.pg-controller-icon:focus-visible,.pg-controller-connection:focus-visible,.pg-release-indicator:focus-visible,.pg-language-menu button:focus-visible,.pg-controller-resize:focus-visible,.pg-controller-tasks summary:focus-visible,.pg-controller-row:focus-visible) { outline:2px solid var(--pg-accent); outline-offset:-2px; }
+  .pg-controller-account-mark { display:grid; place-items:center; width:24px; height:24px; margin-left:-4px; border-radius:5px; background:var(--pg-hover); color:var(--pg-accent); font:10.5px/1 var(--pg-font-mono); }
+  .pg-controller :is(.pg-controller-workspace:focus-within,.pg-controller-tab:focus-visible,.pg-controller-icon:focus-visible,.pg-controller-connection:focus-visible,.pg-release-indicator:focus-visible,.pg-preference-menu button:focus-visible,.pg-controller-resize:focus-visible,.pg-controller-tasks summary:focus-visible,.pg-controller-row:focus-visible) { outline:2px solid var(--pg-accent); outline-offset:-2px; }
   .pg-controller-tabs { display:flex; align-self:stretch; min-height:54px; gap:2px; }
   .pg-controller-tab { padding:0 12px; border:0; border-bottom:2px solid transparent; background:transparent; color:var(--pg-muted); font-size:14px; font-weight:500; cursor:pointer; }
   .pg-controller-tab:hover,.pg-controller-tab[aria-selected=true] { color:var(--pg-text); }
   .pg-controller-tab[aria-selected=true] { border-bottom-color:var(--pg-accent); font-weight:600; }
   .pg-controller-account { display:flex; align-items:center; flex-wrap:wrap; gap:var(--pg-s8); margin-left:auto; }
-  .pg-controller-account :is(.pg-controller-icon,.pg-controller-connection,.pg-release-indicator) { box-sizing:border-box; height:var(--pg-h36); border:1px solid #222833; border-radius:var(--pg-r6); background:var(--pg-control); color:var(--pg-muted); cursor:pointer; }
-  .pg-controller-account :is(.pg-controller-icon,.pg-controller-connection,.pg-release-indicator):hover { background:#1B2028; border-color:#353D4A; color:var(--pg-text); }
-  .pg-controller-account .pg-release-indicator { display:inline-flex; align-items:center; gap:6px; padding:0 10px; font-size:12.5px; color:var(--pg-info); border-color:#23364A; background:#0F1620; white-space:nowrap; }
+  .pg-controller-account :is(.pg-controller-icon,.pg-controller-connection,.pg-release-indicator) { box-sizing:border-box; height:var(--pg-h36); border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); color:var(--pg-muted); cursor:pointer; }
+  .pg-controller-account :is(.pg-controller-icon,.pg-controller-connection,.pg-release-indicator):hover { background:var(--pg-hover); border-color:var(--pg-input-outline); color:var(--pg-text); }
+  .pg-controller-account .pg-release-indicator { display:inline-flex; align-items:center; gap:6px; padding:0 10px; font-size:12.5px; color:var(--pg-info); border-color:var(--pg-info-line); background:var(--pg-info-soft); white-space:nowrap; }
   .pg-controller-account .pg-controller-connection { display:flex; align-items:center; gap:8px; padding:0 10px; font-size:13px; color:var(--pg-text); white-space:nowrap; }
   .pg-controller-connection-dot { width:7px; height:7px; flex:none; border-radius:50%; background:var(--pg-label); }
   .pg-controller-connection[data-status=authenticated] .pg-controller-connection-dot { background:var(--pg-accent); }
   .pg-controller-connection:is([data-status=unavailable],[data-status=unauthenticated]) .pg-controller-connection-dot { background:var(--pg-error); }
   .pg-controller-icon { display:grid; place-items:center; flex:none; width:var(--pg-h36); padding:0; }
   .pg-controller-account .pg-controller-icon[aria-expanded=true] { background:var(--pg-hover); }
-  .pg-language { position:relative; flex:none; }
-  .pg-language-menu,.pg-language-tip { position:absolute; z-index:20; top:calc(100% + 4px); right:0; width:max-content; max-width:calc(100vw - 16px); box-sizing:border-box; background:var(--pg-control); border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); box-shadow:0 4px 12px rgba(0,0,0,.24); }
-  .pg-language-menu { padding:var(--pg-s4); }
-  .pg-language-menu button { display:flex; align-items:center; justify-content:space-between; gap:var(--pg-s12); width:100%; min-height:var(--pg-h30); padding:4px 8px; text-align:start; border:0; border-radius:var(--pg-r4); background:transparent; color:inherit; cursor:pointer; }
-  .pg-language-menu button:hover { background:var(--pg-hover); }
-  .pg-language-tip { visibility:hidden; padding:5px 8px; font-size:12px; pointer-events:none; }
-  .pg-language:hover .pg-language-tip,.pg-language button:focus-visible + .pg-language-tip { visibility:visible; }
+  .pg-preference { position:relative; flex:none; }
+  .pg-preference-menu,.pg-preference-tip { position:absolute; z-index:20; top:calc(100% + 4px); right:0; width:max-content; max-width:calc(100vw - 16px); box-sizing:border-box; background:var(--pg-control); border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); box-shadow:0 4px 12px rgba(0,0,0,.24); }
+  .pg-preference-menu { padding:var(--pg-s4); }
+  .pg-preference-menu button { display:flex; align-items:center; justify-content:space-between; gap:var(--pg-s12); width:100%; min-height:var(--pg-h30); padding:4px 8px; text-align:start; border:0; border-radius:var(--pg-r4); background:transparent; color:inherit; cursor:pointer; }
+  .pg-preference-menu button[aria-checked=true] { color:var(--pg-accent); font-weight:600; }
+  .pg-preference-menu button:hover { background:var(--pg-hover); }
+  .pg-preference-tip { visibility:hidden; padding:5px 8px; font-size:12px; pointer-events:none; }
+  .pg-preference:hover .pg-preference-tip,.pg-preference button:focus-visible + .pg-preference-tip { visibility:visible; }
+  .pg-theme-moon { display:none; }
+  :is(.pg-controller.pg-theme-dark,body[data-ds-dark-theme] .pg-controller:not(.pg-theme-light)) .pg-theme-sun { display:none; }
+  :is(.pg-controller.pg-theme-dark,body[data-ds-dark-theme] .pg-controller:not(.pg-theme-light)) .pg-theme-moon { display:inline; }
   .pg-controller-body { flex:1; min-height:0; display:flex; position:relative; container-type:inline-size; }
   .pg-controller-chat { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--pg-grid),var(--pg-base); }
-  .pg-controller-chat-head { display:flex; flex:none; flex-wrap:wrap; align-items:center; gap:10px 14px; box-sizing:border-box; min-height:50px; padding:7px var(--pg-s24); border-bottom:1px solid #161B22; background:rgba(9,11,14,.86); }
+  .pg-controller:is(.pg-theme-light,.pg-theme-dark) :is(.pg-controller-chat,.pg-controller-markdown) {
+    --dsw-alias-bg-base:var(--pg-base);
+    --dsw-alias-bg-layer-1:var(--pg-panel);
+    --dsw-alias-bg-module-platform:var(--pg-panel);
+    --dsw-alias-border-l1:var(--pg-line-strong);
+    --dsw-alias-border-l2:var(--pg-control-line);
+    --dsw-alias-border-l3:var(--pg-line);
+    --dsw-alias-border-l4:var(--pg-line);
+    --dsw-alias-button-floating-fill:var(--pg-control);
+    --dsw-alias-button-floating-hover:var(--pg-hover);
+    --dsw-alias-button-info-fill:var(--pg-info-soft);
+    --dsw-alias-button-info-hover:var(--pg-hover);
+    --dsw-alias-button-primary-fill:var(--pg-accent);
+    --dsw-alias-button-primary-hover:var(--pg-accent-hover);
+    --dsw-alias-interactive-bg-hover:var(--pg-hover);
+    --dsw-alias-interactive-bg-hover-solid:var(--pg-hover);
+    --dsw-alias-label-caption:var(--pg-label);
+    --dsw-alias-label-deep-diving:var(--pg-info);
+    --dsw-alias-label-deep-diving-shimmer:var(--pg-info);
+    --dsw-alias-label-dimmed:var(--pg-muted);
+    --dsw-alias-label-primary:var(--pg-text);
+    --dsw-alias-label-primary-bluish:var(--pg-text);
+    --dsw-alias-label-primary-dimmed:var(--pg-muted);
+    --dsw-alias-label-primary-foreground:var(--pg-on-accent);
+    --dsw-alias-label-secondary:var(--pg-muted);
+    --dsw-alias-label-shimmer:var(--pg-muted);
+    --dsw-alias-label-tertiary:var(--pg-label);
+    --dsw-alias-markdown-code-block:var(--pg-inset);
+    --dsw-alias-scrollbar-bg-l1:var(--pg-control-line);
+    --dsw-alias-scrollbar-bg-l2:var(--pg-control-line);
+    --dsw-alias-scrollbar-hover-l2:var(--pg-input-outline);
+    --dsw-alias-separator-primary:var(--pg-line);
+    --dsw-alias-state-business-primary:var(--pg-info);
+    --dsw-alias-state-business-tertiary:var(--pg-info-soft);
+    --dsw-alias-state-error-primary:var(--pg-error);
+    --dsw-alias-state-success-primary:var(--pg-accent);
+    --dsw-alias-state-warn-label:var(--pg-warning);
+    --dsw-alias-state-warn-primary:var(--pg-warning);
+    --dsw-alias-turn-trigger-bg:var(--pg-control);
+    --dsw-alias-turn-trigger-bg-hover:var(--pg-hover);
+    --dsw-specific-bubble:var(--pg-control);
+    --dsw-specific-input-major:var(--pg-control);
+    --dsw-specific-menu:var(--pg-control);
+    --dsw-specific-selector:var(--pg-panel);
+    --shiki-token-comment:var(--pg-label);
+    --shiki-token-constant:var(--pg-info);
+    --shiki-token-function:light-dark(#6e348e,#ce9cf0);
+    --shiki-token-keyword:var(--pg-error);
+    --shiki-token-link:var(--pg-info);
+    --shiki-token-parameter:var(--pg-warning);
+    --shiki-token-punctuation:var(--pg-muted);
+    --shiki-token-string:var(--pg-accent);
+    --shiki-token-string-expression:var(--pg-accent);
+  }
+  .pg-controller-chat-head { display:flex; flex:none; flex-wrap:wrap; align-items:center; gap:10px 14px; box-sizing:border-box; min-height:50px; padding:7px var(--pg-s24); border-bottom:1px solid var(--pg-line); background:color-mix(in srgb,var(--pg-base) 86%,transparent); }
   .pg-controller-chat-head h2 { font-weight:600; font-size:14px; margin:0; }
-  .pg-controller-chat-head .pg-badge { height:22px; padding:0 8px; border-color:#2E3A1E; background:var(--pg-accent-soft); }
+  .pg-controller-chat-head .pg-badge { height:22px; padding:0 8px; border-color:var(--pg-accent-line); background:var(--pg-accent-soft); }
   .pg-controller-chat-head .pg-badge::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
   .pg-controller-session { font:11px/1.55 var(--pg-font-mono); color:var(--pg-label); }
-  .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid #222833; border-radius:var(--pg-r6); background:var(--pg-control); }
+  .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-view-switch .pg-button { min-height:28px; padding:0 12px; border:0; border-radius:var(--pg-r4); font-size:12.5px; color:var(--pg-muted); }
-  .pg-controller-view-switch .pg-button[aria-pressed=true] { background:#1E242D; color:var(--pg-text); }
+  .pg-controller-view-switch .pg-button[aria-pressed=true] { background:var(--pg-selected); color:var(--pg-text); }
   .pg-controller-placeholder { margin:auto; max-width:440px; padding:var(--pg-s24); line-height:1.6; }
   .pg-controller-resize { box-sizing:border-box; position:relative; z-index:1; flex:none; width:5px; margin-right:-5px; cursor:col-resize; touch-action:none; }
   .pg-controller-resize:hover { background:var(--pg-hover); }
-  .pg-controller-tasks { box-sizing:border-box; flex:none; min-width:0; display:flex; flex-direction:column; border-left:1px solid var(--pg-line); background:#0C0F13; }
+  .pg-controller-tasks { box-sizing:border-box; flex:none; min-width:0; display:flex; flex-direction:column; border-left:1px solid var(--pg-line); background:var(--pg-panel); }
   .pg-controller-task-details { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; background:var(--pg-base); }
   .pg-controller-task-details > .pg-controller-task-head { justify-content:space-between; border-bottom:1px solid var(--pg-line); }
   .pg-controller-task-details .pg-controller-task-content { padding-top:var(--pg-s12); }
@@ -3845,9 +4033,9 @@ var controllerPanelCss = `
   .pg-controller-task-empty li + li { margin-top:7px; }
   .pg-controller-task-empty .pg-button { min-height:30px; }
   .pg-controller-task-count { min-width:0; overflow-wrap:anywhere; color:var(--pg-label); font:11px/1.5 var(--pg-font-mono); }
-  .pg-button.pg-controller-refresh { margin-left:auto; display:grid; place-items:center; width:var(--pg-h30); min-height:var(--pg-h30); padding:0; border-color:#222833; border-radius:var(--pg-r6); color:var(--pg-muted); }
+  .pg-button.pg-controller-refresh { margin-left:auto; display:grid; place-items:center; width:var(--pg-h30); min-height:var(--pg-h30); padding:0; border-color:var(--pg-control-line); border-radius:var(--pg-r6); color:var(--pg-muted); }
   .pg-controller-task-status { display:flex; align-items:center; flex-wrap:wrap; gap:var(--pg-s8); padding:0 var(--pg-s16) 10px; color:var(--pg-label); font:10.5px/1.5 var(--pg-font-mono); }
-  .pg-controller-rule { flex:1; height:1px; background:#1A1F27; }
+  .pg-controller-rule { flex:1; height:1px; background:var(--pg-line); }
   .pg-controller-evidence { display:inline-flex; align-items:center; gap:var(--pg-s4); }
   .pg-controller-evidence::before { content:""; box-sizing:border-box; width:8px; height:8px; border:1px solid var(--pg-muted); }
   .pg-controller-evidence[data-evidence=host]::before { background:linear-gradient(135deg,var(--pg-muted) 50%,transparent 50%); }
@@ -3886,7 +4074,7 @@ var controllerPanelCss = `
   .pg-controller-group-label .pg-controller-group-overview { margin-top:3px; color:var(--pg-muted); }
   .pg-controller-maintenance .pg-controller-group-label { color:var(--pg-label); font-weight:400; }
   .pg-controller-group-rows { display:grid; gap:2px; padding:2px 0 6px 18px; }
-  .pg-controller-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; width:100%; padding:10px 12px; border:1px solid #1A1F27; border-radius:var(--pg-r8); background:var(--pg-control); color:var(--pg-text); text-align:left; font:inherit; cursor:pointer; }
+  .pg-controller-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; width:100%; padding:10px 12px; border:1px solid var(--pg-line); border-radius:var(--pg-r8); background:var(--pg-control); color:var(--pg-text); text-align:left; font:inherit; cursor:pointer; }
   .pg-controller-row:hover:not(:disabled) { background:var(--pg-hover); }
   .pg-controller-row:disabled { color:var(--pg-label); cursor:default; }
   .pg-controller-row strong { font-size:13.5px; line-height:1.35; font-weight:500; overflow-wrap:anywhere; }
@@ -3908,13 +4096,13 @@ var controllerPanelCss = `
   .pg-controller-detail > p { margin:0; }
   .pg-controller-result { display:grid; gap:var(--pg-s8); }
   .pg-controller-result h4 { display:flex; align-items:center; gap:var(--pg-s8); margin:0; color:var(--pg-label); font:10.5px/1.5 var(--pg-font-mono); letter-spacing:.08em; }
-  .pg-controller-result h4::after { content:""; flex:1; height:1px; background:#1A1F27; }
-  .pg-controller-markdown { min-width:0; color:#D3D9E1; overflow-wrap:anywhere; font-size:13.5px; line-height:1.55; }
+  .pg-controller-result h4::after { content:""; flex:1; height:1px; background:var(--pg-line); }
+  .pg-controller-markdown { min-width:0; color:var(--pg-text); overflow-wrap:anywhere; font-size:13.5px; line-height:1.55; }
   .pg-controller-markdown pre,.pg-controller-markdown table,.pg-controller-raw pre { max-width:100%; overflow:auto; }
   .pg-controller-markdown > pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; }
-  .pg-controller-raw { border:1px solid #1A1F27; border-radius:var(--pg-r8); background:var(--pg-ink); color:var(--pg-muted); font-size:12.5px; }
+  .pg-controller-raw { border:1px solid var(--pg-line); border-radius:var(--pg-r8); background:var(--pg-inset); color:var(--pg-muted); font-size:12.5px; }
   .pg-controller-raw summary { padding:9px var(--pg-s12); cursor:pointer; }
-  .pg-controller-raw pre { margin:0; padding:10px var(--pg-s12); border-top:1px solid #161B22; white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.55 var(--pg-font-mono); }
+  .pg-controller-raw pre { margin:0; padding:10px var(--pg-s12); border-top:1px solid var(--pg-line); white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.55 var(--pg-font-mono); }
   .pg-controller-error,.pg-controller-tasks .pg-controller-error { color:var(--pg-error); }
   @media (max-width:600px) {
     .pg-controller-bar { gap:4px 8px; padding:4px 8px; }
@@ -3998,7 +4186,7 @@ var catalogCss = `
   .pg-workbench-catalog .pg-workbench-grid{align-items:stretch}
   .pg-workbench .pg-guide.pg-catalog{container-type:inline-size;display:grid;grid-template-columns:minmax(0,248px) minmax(0,1fr);margin:0;padding:0;border:0;border-radius:0;background:var(--pg-base);height:100%;min-height:0}
   .pg-catalog-sidebar,.pg-catalog-main{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--pg-line) transparent;min-width:0}
-  .pg-catalog-sidebar{padding:18px 12px;background:#0B0D10;border-right:1px solid var(--pg-line)}
+  .pg-catalog-sidebar{padding:18px 12px;background:var(--pg-bar);border-right:1px solid var(--pg-line)}
   .pg-catalog-caption{margin:0 10px 12px;font:10.5px/1.5 var(--pg-font-mono);color:var(--pg-label);letter-spacing:.08em}
   .pg-catalog-competitions{display:grid;gap:4px}
   .pg-catalog-mobile-select{display:none}
@@ -4043,11 +4231,11 @@ var catalogCss = `
   .pg-catalog .pg-filter-check input{appearance:none;position:relative;width:28px;height:16px;margin:0;background:var(--pg-control-line);border-radius:999px;cursor:pointer}
   .pg-catalog .pg-filter-check input::before{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:100%;background:var(--pg-muted)}
   .pg-catalog .pg-filter-check input:checked{background:var(--pg-accent)}
-  .pg-catalog .pg-filter-check input:checked::before{left:14px;background:var(--pg-ink)}
+  .pg-catalog .pg-filter-check input:checked::before{left:14px;background:var(--pg-inset)}
   .pg-catalog .pg-filter-check input:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
   .pg-catalog .pg-catalog-groups{margin:0;gap:6px}
   .pg-catalog .pg-group-chip{min-height:30px;border-radius:var(--pg-r6);background:var(--pg-control);color:var(--pg-muted);padding:4px 11px;font-size:12.5px}
-  .pg-catalog .pg-group-chip[aria-pressed=true]{background:var(--pg-accent);color:var(--pg-ink)}
+  .pg-catalog .pg-group-chip[aria-pressed=true]{background:var(--pg-accent);color:var(--pg-on-accent)}
   .pg-catalog .pg-group-count{font-family:var(--pg-font-mono);font-size:10.5px}
   .pg-catalog-stats{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:16px 0 18px;color:var(--pg-label);font:11px/1.5 var(--pg-font-mono)}
   .pg-catalog .pg-catalog-count{margin:0;font:inherit;color:inherit}
@@ -4074,7 +4262,7 @@ var catalogCss = `
   .pg-challenge-progress[data-tone=result]::before{background:var(--pg-text)}
   .pg-catalog .pg-challenge .pg-actions{margin-top:auto;padding-top:6px}
   .pg-catalog .pg-actions .pg-button{min-height:34px;padding:4px 12px;border-radius:var(--pg-r6);font-size:12.5px}
-  .pg-catalog .pg-badge[data-tone=open]{border-color:#2E3A1E}
+  .pg-catalog .pg-badge[data-tone=open]{border-color:var(--pg-accent-line)}
   @container (max-width:1230px){
     .pg-catalog-main{padding-inline:24px}
     .pg-catalog .pg-challenge-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -4107,7 +4295,7 @@ var challengeDetailCss = `
   .pg-challenge-drawer .pg-drawer-title{font-size:24px;font-weight:600;letter-spacing:-.015em;line-height:1.3}
   .pg-detail-facts,.pg-detail-tags{display:flex;flex-wrap:wrap;gap:6px}
   .pg-detail-facts .pg-badge{min-height:22px;padding:0 8px;font-size:12px}
-  .pg-detail-facts .pg-badge[data-tone=open]{border-color:#2E3A1E}
+  .pg-detail-facts .pg-badge[data-tone=open]{border-color:var(--pg-accent-line)}
   .pg-detail-tabs{display:flex;gap:2px;flex:none;margin-top:15px;padding:0 14px;overflow-x:auto;border-bottom:1px solid var(--pg-line)}
   .pg-detail-tabs .pg-button{min-height:40px;padding:0 10px;border:0;border-bottom:2px solid transparent;border-radius:0;white-space:nowrap;color:var(--pg-muted)}
   .pg-detail-tabs .pg-button[aria-selected=true]{border-color:var(--pg-accent);color:var(--pg-text);font-weight:600}
@@ -4843,9 +5031,9 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
       }
     }
   }, "readFirstPage");
-  const load = /* @__PURE__ */ __name((changes = {}, { discipline: nextDiscipline = discipline, ...options } = {}) => {
+  const load = /* @__PURE__ */ __name((changes = {}, { discipline: nextDiscipline = discipline, ...options2 } = {}) => {
     if (nextDiscipline === null) return;
-    return readFirstPage({ ...filters, discipline: nextDiscipline, ...changes }, options);
+    return readFirstPage({ ...filters, discipline: nextDiscipline, ...changes }, options2);
   }, "load");
   const canLoadMore = Boolean(list?.hasMore) && list.selection === listSelection(filters) && (!failure || failure.kind === "more") && !otherPending && JSON.stringify(list.input) === JSON.stringify(catalogInput(filters));
   const loadMore = /* @__PURE__ */ __name(async () => {
@@ -4943,7 +5131,7 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
     return () => abort.abort();
   }, [active, account, webBase, query, shownList, trackedIds]);
   const detailProgress = useChallengeDetailProgress({ detail, active, account, webBase, query, controllerRows, taskSessions });
-  const matchesAccount = /* @__PURE__ */ __name((snapshot2) => snapshot2 && snapshot2.account === account && snapshot2.webBase === webBase && snapshot2.query === query, "matchesAccount");
+  const matchesAccount = /* @__PURE__ */ __name((snapshot3) => snapshot3 && snapshot3.account === account && snapshot3.webBase === webBase && snapshot3.query === query, "matchesAccount");
   const historyById = matchesAccount(catalogHistory) ? catalogHistory.byId : void 0;
   const progressFor = /* @__PURE__ */ __name((item, history) => challengeProgress(item.id, controllerRows, taskSessions, history, webBase, account), "progressFor");
   const groupFor = /* @__PURE__ */ __name((item) => {
@@ -6111,7 +6299,7 @@ var authoringCss = `
   .pg-author-draft{padding:10px 12px;color:inherit;background:transparent;border:1px solid transparent;border-radius:8px;text-align:start;cursor:pointer;overflow-wrap:anywhere}
   .pg-author-draft:hover,.pg-author-draft[aria-current]{background:var(--pg-hover);border-color:var(--pg-line)}
   .pg-author-core{align-self:start;display:flex;flex-direction:column;gap:18px;width:100%;max-width:900px;justify-self:center;min-width:0;padding:22px 28px 36px}
-  .pg-author-banner{margin:0;padding:10px 14px;border:1px solid #39516a;border-radius:8px;background:color-mix(in srgb,#7cc0ff 9%,var(--pg-base));font-size:12.5px;line-height:1.5}
+  .pg-author-banner{margin:0;padding:10px 14px;border:1px solid var(--pg-info-line);border-radius:8px;background:color-mix(in srgb,var(--pg-info) 9%,var(--pg-base));font-size:12.5px;line-height:1.5}
   .pg-author-heading{display:grid;gap:4px}
   .pg-author-heading h1{margin:0;font-size:24px;line-height:1.3;font-weight:600;letter-spacing:-.015em;overflow-wrap:anywhere}
   .pg-author-heading p{margin:0;font-size:13px;color:var(--pg-muted)}
@@ -6126,15 +6314,15 @@ var authoringCss = `
   .pg-author-card h2,.pg-author-meta h2{margin:0;font-size:15px;font-weight:600}
   .pg-author-card header button{margin-inline-start:auto}
   .pg-author-note,.pg-author-error{margin:0;padding:11px 15px;color:var(--pg-muted);font-size:12px}
-  .pg-author-error{border-radius:8px;background:var(--pg-danger-soft,#302222);color:var(--pg-error)}
+  .pg-author-error{border-radius:8px;background:color-mix(in srgb,var(--pg-error) 12%,var(--pg-base));color:var(--pg-error)}
   .pg-author-findings{margin:0;padding:0;list-style:none}
   .pg-author-findings li{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,auto);align-items:start;gap:10px;padding:11px 15px;font-size:13px;line-height:1.4}
   .pg-author-findings li+li{border-top:1px solid var(--pg-line)}
   .pg-author-finding-copy{display:grid;gap:3px;overflow-wrap:anywhere}
   .pg-author-finding-copy small{font-size:12px;color:var(--pg-muted)}
   .pg-author-findings code{max-width:160px}
-  .pg-author-severity{margin-top:1px;padding:2px 5px;border-radius:4px;background:#ffb04a22;color:var(--pg-warning);font-size:10px;font-weight:600}
-  .pg-author-severity[data-severity="error"]{background:#ff747422;color:var(--pg-error)}
+  .pg-author-severity{margin-top:1px;padding:2px 5px;border-radius:4px;background:var(--pg-warning-soft);color:var(--pg-warning);font-size:10px;font-weight:600}
+  .pg-author-severity[data-severity="error"]{background:color-mix(in srgb,var(--pg-error) 12%,var(--pg-base));color:var(--pg-error)}
   .pg-author-facts,.pg-author-counts,.pg-author-meta dl{margin:0}
   .pg-author-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;padding:12px 15px 10px;font-size:12px}
   .pg-author dd{margin:0;overflow-wrap:anywhere}
@@ -6602,6 +6790,7 @@ function TaskStartOverlay(props) {
 }
 __name(TaskStartOverlay, "TaskStartOverlay");
 function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorkspace, run, openTask, inspectController, openController, openControllerChat }) {
+  const themeClass = useThemeClass("pg-task-modal");
   const workspaces = useWorkspaces((value) => value);
   const [selectedId, setSelectedId] = React17.useState("");
   const [busy, setBusy] = React17.useState(false);
@@ -6612,8 +6801,8 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
   const controller = request.kind === "controller";
   const workspace = workspaces.items.find((item) => item.workspaceId === selectedId);
   const inspectId = controller && workspaces.phase === "ready" ? workspace?.workspaceId : void 0;
-  const snapshot2 = inspectId && inspection?.workspaceId === inspectId ? inspection.snapshot : null;
-  const checking = Boolean(inspectId && !snapshot2);
+  const snapshot3 = inspectId && inspection?.workspaceId === inspectId ? inspection.snapshot : null;
+  const checking = Boolean(inspectId && !snapshot3);
   React17.useEffect(() => {
     if (!inspectId) return;
     const abort = new AbortController();
@@ -6622,17 +6811,17 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
     });
     return () => abort.abort();
   }, [inspectId, inspectController]);
-  const archived = snapshot2?.archived;
-  const needsInitialization = snapshot2?.kind === "absent" || snapshot2?.kind === "incomplete";
-  const createLabel = controller ? snapshot2?.kind === "absent" ? msg("创建主控对话", "Create controller chat") : snapshot2?.kind === "incomplete" ? msg("初始化主控对话", "Initialize controller chat") : msg("打开主控对话", "Open controller chat") : request.mode === "author" ? msg("创建出题任务", "Create authoring task") : msg("创建参赛任务", "Create participation task");
+  const archived = snapshot3?.archived;
+  const needsInitialization = snapshot3?.kind === "absent" || snapshot3?.kind === "incomplete";
+  const createLabel = controller ? snapshot3?.kind === "absent" ? msg("创建主控对话", "Create controller chat") : snapshot3?.kind === "incomplete" ? msg("初始化主控对话", "Initialize controller chat") : msg("打开主控对话", "Open controller chat") : request.mode === "author" ? msg("创建出题任务", "Create authoring task") : msg("创建参赛任务", "Create participation task");
   const actionLabel = recovery ? msg("打开任务对话", "Open task chat") : createLabel;
   const title = controller ? msg("打开工作区主控", "Open workspace controller") : actionLabel;
-  const controllerError = snapshot2?.kind === "blocked" ? blockedReason(snapshot2) : archived ? msg("主控对话已归档。请先在 DSH 中取消归档。", "The controller chat is archived. Unarchive it in DSH first.") : "";
+  const controllerError = snapshot3?.kind === "blocked" ? blockedReason(snapshot3) : archived ? msg("主控对话已归档。请先在 DSH 中取消归档。", "The controller chat is archived. Unarchive it in DSH first.") : "";
   const listError = workspaces.state === "error" ? msg(`无法读取 DSH 工作区列表${workspaces.error?.message ? `：${workspaces.error.message}` : ""}。请重启 DSH 后重试。`, `Could not load DSH workspaces${workspaces.error?.message ? `: ${workspaces.error.message}` : ""}. Restart DSH and try again.`) : "";
   const loading = workspaces.phase !== "ready" && !listError;
   const hint = listError || (loading ? msg("正在读取 DSH 工作区列表…", "Loading DSH workspaces…") : workspaces.items.length ? msg("选择已有工作区，或添加一个专用目录。", "Select an existing workspace or add a dedicated folder.") : msg("还没有工作区，请先添加。", "Add a workspace to get started."));
   const actionError = recovery ? [recovery.message, error].filter(Boolean).join(" ") : error || controllerError;
-  const unavailable = busy || adding || !recovery && (!workspace || workspaces.phase !== "ready" || controller && (!snapshot2 || Boolean(controllerError)));
+  const unavailable = busy || adding || !recovery && (!workspace || workspaces.phase !== "ready" || controller && (!snapshot3 || Boolean(controllerError)));
   const confirm = /* @__PURE__ */ __name(async () => {
     if (unavailable) return;
     setBusy(true);
@@ -6652,10 +6841,10 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
         const result = await openController({ workspaceId: workspace.workspaceId, createIfMissing: needsInitialization });
         if (result.kind !== "opened") {
           setError(blockedReason(result));
-          if (result.code === "controller_init_failed" || result.code === "controller_init_required") setInspection({ workspaceId: inspectId, snapshot: { kind: "incomplete", codex: snapshot2.codex } });
+          if (result.code === "controller_init_failed" || result.code === "controller_init_required") setInspection({ workspaceId: inspectId, snapshot: { kind: "incomplete", codex: snapshot3.codex } });
           if (result.code === "controller_attach_failed") setInspection({ workspaceId: inspectId, snapshot: result });
         } else {
-          setInspection({ workspaceId: inspectId, snapshot: { kind: "existing", codex: snapshot2.codex } });
+          setInspection({ workspaceId: inspectId, snapshot: { kind: "existing", codex: snapshot3.codex } });
           await openControllerChat(result.sessionId, workspace.workspaceId);
           closeTaskStart();
           return;
@@ -6691,7 +6880,7 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
       open: true,
       headless: true,
       backdropBlur: false,
-      className: "pg-task-modal",
+      className: themeClass,
       title,
       onClose: /* @__PURE__ */ __name(() => {
         if (!busy && !adding) closeTaskStart();
@@ -6757,7 +6946,7 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
         checking ? h("p", { className: "pg-task-hint", role: "status" }, msg("正在核对工作区的主控对话…", "Checking the workspace controller chat…")) : null,
         actionError ? h("p", { id: "pg-task-error", className: "pg-task-error", role: "alert" }, actionError) : null,
         needsInitialization ? h("p", { className: "pg-task-hint" }, msg("初始化会请当前 DSH 模型确认主控角色。", "Initialization asks the current DSH model to confirm its controller role.")) : null,
-        snapshot2?.codex ? h("p", { className: "pg-task-hint" }, snapshot2.codex === "registered" ? msg("已检测到 Codex 子智能体。Codex 不可用时，主控可以改用 DSH 子智能体。", "Codex subagents are available. The controller can use DSH subagents if Codex becomes unavailable.") : msg("未启用 Codex 时，主控可将工作交给 DSH 子智能体，在独立对话中执行。", "When Codex is disabled, the controller can delegate work to DSH subagents in separate chats.")) : null,
+        snapshot3?.codex ? h("p", { className: "pg-task-hint" }, snapshot3.codex === "registered" ? msg("已检测到 Codex 子智能体。Codex 不可用时，主控可以改用 DSH 子智能体。", "Codex subagents are available. The controller can use DSH subagents if Codex becomes unavailable.") : msg("未启用 Codex 时，主控可将工作交给 DSH 子智能体，在独立对话中执行。", "When Codex is disabled, the controller can delegate work to DSH subagents in separate chats.")) : null,
         h("button", { type: "button", className: "pg-task-add", disabled: busy || adding, onClick: /* @__PURE__ */ __name(async () => {
           setAdding(true);
           setError("");
@@ -6806,9 +6995,9 @@ __name(blockedReason, "blockedReason");
 // src/client/cards/tool.js
 var challengeCardCss = `
   .pg-card.pg-tool-challenge { padding:0; border-color:var(--pg-control-line); background:var(--pg-control); overflow:hidden; }
-  .pg-tool-challenge-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:12px 16px; border-bottom:1px solid #1C2129; background:#0C0F13; }
+  .pg-tool-challenge-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:12px 16px; border-bottom:1px solid var(--pg-line); background:var(--pg-panel); }
   .pg-tool-challenge-id { color:var(--pg-label); font:11px/1.55 var(--pg-font-mono); letter-spacing:.06em; overflow-wrap:anywhere; }
-  .pg-tool-challenge-meta [data-tone=open] { border-color:#2E3A1E; }
+  .pg-tool-challenge-meta [data-tone=open] { border-color:var(--pg-accent-line); }
   .pg-tool-challenge-body { display:grid; gap:var(--pg-s16); padding:var(--pg-s16); }
   .pg-tool-challenge-body h3 { font-size:19px; letter-spacing:-.01em; }
   .pg-tool-challenge-facts,.pg-tool-challenge-actions { display:flex; flex-wrap:wrap; align-items:center; gap:var(--pg-s8); }
@@ -6818,12 +7007,12 @@ var challengeCardCss = `
   .pg-tool-challenge .pg-raw > summary { display:inline-flex; align-items:center; margin-bottom:var(--pg-s4); }
   .pg-tool-challenge footer { margin:0; color:var(--pg-label); font:10.5px/1.55 var(--pg-font-mono); }
 `;
-function challengeToolCard(data, text, t, sessionId, requestTask) {
+function challengeToolCard(data, text, t, sessionId, requestTask, themeClass) {
   const title = msg(data.titleZh || data.title, data.title || data.titleZh) || data.id;
   const facts = [data.origin && t(`origins.${data.origin}`), data.discipline && t(`disciplines.${data.discipline}`)].filter(Boolean);
   return h(
     "section",
-    { className: "pg-card pg-tool-challenge", "aria-label": t("tools.playground_get_challenge") },
+    { className: themeClass + " pg-tool-challenge", "aria-label": t("tools.playground_get_challenge") },
     h("style", null, css + challengeCardCss),
     h(
       "div",
@@ -6853,6 +7042,7 @@ function challengeToolCard(data, text, t, sessionId, requestTask) {
 }
 __name(challengeToolCard, "challengeToolCard");
 function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, requestTask, openTask, openControllerChat, openWorkbench, codexChats }) {
+  const themeClass = useThemeClass("pg-card");
   const language = usePluginLanguage();
   const t = languagePreference() ? zhText : hostText || zhText;
   const external = phase === "result" && block.meta?.codexChats;
@@ -6867,12 +7057,12 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
   const receiptId = receipt?.attemptId ?? data?.attemptId;
   const receiptState = receipt?.scoringState?.state || data?.scoringState?.state || receipt?.status || data?.status;
   if (toolName === "playground_get_challenge" && data?.ok && !failed && data.id !== void 0) {
-    return challengeToolCard(data, text, t, sessionId, requestTask);
+    return challengeToolCard(data, text, t, sessionId, requestTask, themeClass);
   }
   const receiptLine = approvedSubmit && receiptId !== void 0 ? `${t("progress.attempt")} #${receiptId} · ${receiptState ? stateLabel(receiptState, t) : t("awaitingScore")}` : "";
   return h(
     "section",
-    { className: "pg-card", "aria-label": t(`tools.${toolName}`) },
+    { className: themeClass, "aria-label": t(`tools.${toolName}`) },
     h("style", null, css),
     h(
       "div",
@@ -6979,10 +7169,10 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
   const scope = useRequestScope([sessionId, rail ? void 0 : request?.requestId, rail ? void 0 : request?.operation, materials, owner]);
   const [status, setStatus] = React19.useState({});
   const latestRevision = /* @__PURE__ */ __name(() => materialChanges?.revision(sessionId) ?? 0, "latestRevision");
-  const { snapshot: snapshot2, error, explicitError } = status.scope === scope && (rail || status.revision === revision) ? status : {};
-  const hasRequests = Boolean(snapshot2?.requests.length);
+  const { snapshot: snapshot3, error, explicitError } = status.scope === scope && (rail || status.revision === revision) ? status : {};
+  const hasRequests = Boolean(snapshot3?.requests.length);
   const visibleError = !rail || hasRequests || explicitError ? error : void 0;
-  const view = useRequestScope([scope, JSON.stringify(snapshot2?.requests.map(({ requestId }) => requestId))]);
+  const view = useRequestScope([scope, JSON.stringify(snapshot3?.requests.map(({ requestId }) => requestId))]);
   const controls = useRequestScope([view, disabled]);
   const [selection, setSelection] = React19.useState({});
   const choices = selection.scope === scope ? selection.choices : {};
@@ -7051,7 +7241,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
   React19.useEffect(() => {
     const hintChanged = requestHint.current !== hint;
     requestHint.current = hint;
-    if (!snapshot2 || status.revision !== revision || hintChanged) void refresh();
+    if (!snapshot3 || status.revision !== revision || hintChanged) void refresh();
   }, [scope, activeView, revision, hint]);
   const act = /* @__PURE__ */ __name(async (input) => {
     if (!controls.isCurrent() || disabled || scope.pending("action") || revision !== latestRevision()) return;
@@ -7113,7 +7303,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
   if (railTitle) return h(
     React19.Fragment,
     null,
-    ...(snapshot2?.requests || []).map((item) => h(
+    ...(snapshot3?.requests || []).map((item) => h(
       "article",
       { key: item.requestId, className: "pg-rail-action", "data-kind": "material" },
       h("h3", null, msg("材料授权", "Material access"), " · ", railTitle),
@@ -7146,9 +7336,9 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
       "header",
       null,
       h("h2", null, h("span", { className: "pg-submit-lock", "aria-hidden": true }), msg("外部材料权限", "External material permissions")),
-      snapshot2?.requests.length ? h("span", { className: "pg-submit-pending" }, msg(`${snapshot2.requests.length} 待处理`, `${snapshot2.requests.length} pending`)) : null
+      snapshot3?.requests.length ? h("span", { className: "pg-submit-pending" }, msg(`${snapshot3.requests.length} 待处理`, `${snapshot3.requests.length} pending`)) : null
     ),
-    ...(snapshot2?.requests || []).map((item) => {
+    ...(snapshot3?.requests || []).map((item) => {
       const choice = { ...defaults, ...choices[item.requestId] };
       return h(
         "div",
@@ -7204,11 +7394,11 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
         )
       );
     }),
-    snapshot2?.grants.length ? h(
+    snapshot3?.grants.length ? h(
       "section",
       { className: "pg-submit-grants" },
       h("small", null, msg("本次任务已允许的范围", "Access granted for this task")),
-      ...snapshot2.grants.map((entry, index) => h(
+      ...snapshot3.grants.map((entry, index) => h(
         "div",
         { key: `${entry.path}:${index}`, className: "pg-submit-path" },
         h("code", null, entry.path),
@@ -7220,14 +7410,14 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
         msg("撤销本任务全部材料授权", "Revoke all material access for this task")
       )
     ) : null,
-    snapshot2 && !snapshot2.requests.length && !snapshot2.grants.length ? h("p", null, msg("没有待授权的外部材料或任务级授权。", "No pending external materials or task grants.")) : null,
-    error ? h("p", { className: "pg-error", role: "alert" }, error, snapshot2?.requests.length ? null : h("button", {
+    snapshot3 && !snapshot3.requests.length && !snapshot3.grants.length ? h("p", null, msg("没有待授权的外部材料或任务级授权。", "No pending external materials or task grants.")) : null,
+    error ? h("p", { className: "pg-error", role: "alert" }, error, snapshot3?.requests.length ? null : h("button", {
       type: "button",
       className: "pg-submit-link",
       disabled: busy,
       onClick: refreshFromView
     }, msg("刷新权限", "Refresh access"))) : null,
-    snapshot2?.requests.length ? h(
+    snapshot3?.requests.length ? h(
       "footer",
       null,
       h(
@@ -7244,7 +7434,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     { className: "pg-confirm", "aria-label": msg("外部材料权限", "External material permissions") },
     h("h4", null, msg("外部材料权限", "External material permissions")),
     h("p", { className: "pg-note" }, msg("仅用于当前任务所列比赛材料引用和后续读取。此授权不代表同意提交；平台提交仍需单独请求。任务结束、工作区切换或宿主重启后失效。", "Access covers the listed material references and subsequent reads for this task. Submitting to the platform requires a separate request. Access expires when the task ends, the workspace changes, or the host restarts.")),
-    ...(snapshot2?.requests || []).map((item) => h(
+    ...(snapshot3?.requests || []).map((item) => h(
       "div",
       { key: item.requestId, className: "pg-form" },
       h("p", { className: "pg-note" }, item.resumable ? msg("这些材料已授权，可以继续交接。", "These materials are approved. You can resume the handoff.") : item.operation === "submit" ? msg("为已请求的提交传递材料引用。授权后继续交接，配额例外仍需答复。", "Pass material references for the requested submission. Granting access resumes the handoff. Quota exceptions still require your response.") : msg("记录材料引用。授权后继续记录，不会上传。", "Record material references. Granting access resumes recording without uploading files.")),
@@ -7276,14 +7466,14 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
         deny(item)
       )
     )),
-    snapshot2?.grants?.length ? h(
+    snapshot3?.grants?.length ? h(
       React19.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("本次任务已允许的范围", "Access granted for this task")),
-      ...snapshot2.grants.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
+      ...snapshot3.grants.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
       h("button", { className: "pg-button", disabled: disabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") }, msg("撤销本任务全部材料授权", "Revoke all material access for this task"))
     ) : null,
-    snapshot2 && !snapshot2.requests.length && !snapshot2.grants.length ? h("p", { className: "pg-note" }, msg("没有待授权的外部材料，也没有任务级授权。", "No external materials await approval and this task has no active grants.")) : null,
+    snapshot3 && !snapshot3.requests.length && !snapshot3.grants.length ? h("p", { className: "pg-note" }, msg("没有待授权的外部材料，也没有任务级授权。", "No external materials await approval and this task has no active grants.")) : null,
     h("button", { className: "pg-button", disabled: busy, onClick: refreshFromView }, msg("刷新材料权限", "Refresh permissions")),
     error ? h("p", { className: "pg-error", role: "alert" }, error) : null
   );
@@ -8000,7 +8190,7 @@ function ControllerRailResults({ account, platformBase, query, refresh, taskRevi
   const submissionRevision = React20.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription2, () => JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version: version2 }) => request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && webRootOf(request.baseUrl) === root ? [version2] : [])));
   const identity = useRequestScope([account, root, query]);
   const scope = useRequestScope([identity, refresh, taskRevision, submissionRevision]);
-  const [snapshot2, setSnapshot] = React20.useState(null);
+  const [snapshot3, setSnapshot] = React20.useState(null);
   React20.useEffect(() => {
     if (!verified || !query) return;
     const read = scope.begin("results");
@@ -8012,12 +8202,12 @@ function ControllerRailResults({ account, platformBase, query, refresh, taskRevi
     }).catch(() => {
     }).finally(read.finish);
   }, [scope]);
-  if (!verified || snapshot2?.identity !== identity) return null;
+  if (!verified || snapshot3?.identity !== identity) return null;
   return h(
     "section",
     { className: "pg-rail-section", "data-rail-section": "results" },
     h("h2", null, msg("最近结果", "Recent results")),
-    snapshot2.items.length ? h("ul", null, snapshot2.items.map((item) => {
+    snapshot3.items.length ? h("ul", null, snapshot3.items.map((item) => {
       const title = item.challengeTitle || item.challengeId;
       const score = attemptScore(item);
       const time = calendarTime(item.createdAt, language);
@@ -8045,7 +8235,7 @@ function ControllerRailSchedule({ platformBase, query, refresh, taskRevision }) 
   const [now, setNow] = React20.useState(Date.now);
   const identity = useRequestScope([root, query]);
   const scope = useRequestScope([identity, refresh, taskRevision, Math.floor(now / 6e4)]);
-  const [snapshot2, setSnapshot] = React20.useState(null);
+  const [snapshot3, setSnapshot] = React20.useState(null);
   React20.useEffect(() => {
     if (!query) return;
     const read = scope.begin("schedule");
@@ -8062,8 +8252,8 @@ function ControllerRailSchedule({ platformBase, query, refresh, taskRevision }) 
     const timer = setInterval(() => setNow(Date.now()), 6e4);
     return () => clearInterval(timer);
   }, [identity]);
-  if (snapshot2?.identity !== identity) return null;
-  const merged = collectNoticeItems(snapshot2.items, snapshot2.sources, now);
+  if (snapshot3?.identity !== identity) return null;
+  const merged = collectNoticeItems(snapshot3.items, snapshot3.sources, now);
   const active = [];
   for (const { item, ended, schedules } of merged.values()) {
     const end = noticeScheduleDate(item.endAt);
@@ -8256,6 +8446,7 @@ function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useCo
 __name(ControllerSessionContent, "ControllerSessionContent");
 var PRIMARY_TABS = ["home", "controller", "catalog", "submissions", "author"];
 function ControllerPanel(props) {
+  const themeClass = useThemeClass("pg-controller");
   const language = usePluginLanguage();
   const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
@@ -8686,9 +8877,9 @@ function ControllerPanel(props) {
     setHandoffTasks(null);
     if (!handoffChallengeId || !handoffBase || !selectedController || !controllerTasks) return;
     const abort = new AbortController();
-    void controllerTasks({ workspaceId, sessionId: selectedController, includeChallengeId: handoffChallengeId }, abort.signal).then((snapshot2) => {
-      if (abort.signal.aborted || snapshot2?.kind !== "ready") return;
-      const count = snapshot2.rows?.filter(({ challenge }) => challenge?.id === handoffChallengeId && webRootOf(challenge.baseUrl) === handoffBase).length;
+    void controllerTasks({ workspaceId, sessionId: selectedController, includeChallengeId: handoffChallengeId }, abort.signal).then((snapshot3) => {
+      if (abort.signal.aborted || snapshot3?.kind !== "ready") return;
+      const count = snapshot3.rows?.filter(({ challenge }) => challenge?.id === handoffChallengeId && webRootOf(challenge.baseUrl) === handoffBase).length;
       setHandoffTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, base: handoffBase, retry, count });
     }).catch(() => {
     });
@@ -9001,7 +9192,7 @@ function ControllerPanel(props) {
   ) : null;
   return h(
     "div",
-    { className: "pg-controller" },
+    { className: themeClass },
     h("style", null, css + controllerPanelCss + codexCss),
     view === "controller" ? h(CompetitionNotices, { query: props.query, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h(
@@ -9072,6 +9263,7 @@ function ControllerPanel(props) {
         { className: "pg-controller-account" },
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === "controller", open: showVersion }),
         h(LanguageMenu),
+        h(ThemeMenu),
         h(
           "button",
           { className: "pg-controller-connection", ref: connectionButton, title: msg("连接设置", "Connection settings"), "data-status": authStatus, onClick: openSettings },
@@ -9648,20 +9840,20 @@ var submitCss = `
   .pg-submit-page .pg-submit-kicker,.pg-submit-page time,.pg-submit-page code { font:11px/1.5 var(--pg-font-mono); color:var(--pg-label); }
   .pg-submit-page time { white-space:nowrap; }
   .pg-submit-page .pg-button { border-radius:6px; padding-inline:12px; }
-  .pg-submit-bar { min-height:48px; display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; padding:6px 20px; background:var(--pg-ink); border-bottom:1px solid #161B22; }
-  .pg-submit-tabs { display:flex; padding:2px; gap:2px; border:1px solid #222833; border-radius:6px; background:var(--pg-control); }
+  .pg-submit-bar { min-height:48px; display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; padding:6px 20px; background:var(--pg-inset); border-bottom:1px solid var(--pg-line); }
+  .pg-submit-tabs { display:flex; padding:2px; gap:2px; border:1px solid var(--pg-control-line); border-radius:6px; background:var(--pg-control); }
   .pg-submit-tabs .pg-button { display:flex; align-items:center; gap:6px; min-height:28px; padding:0 12px; font-size:12.5px; border:0; border-radius:4px; color:var(--pg-muted); }
-  .pg-submit-tabs .pg-button[aria-pressed=true] { background:#1E242D; color:var(--pg-text); }
+  .pg-submit-tabs .pg-button[aria-pressed=true] { background:var(--pg-selected); color:var(--pg-text); }
   .pg-submit-account { margin-inline-start:auto; }
   .pg-submit-filters { display:flex; flex-wrap:wrap; gap:16px; margin-inline-start:auto; }
   .pg-submit-filters label { display:flex; align-items:center; padding:0 9px; gap:6px; min-height:32px; border:1px solid var(--pg-control-line); border-radius:6px; background:var(--pg-control); color:var(--pg-muted); }
-  .pg-submit-filters select { max-width:145px; width:100%; border:0; font:inherit; color:var(--pg-text); background:var(--pg-control); color-scheme:dark; }
+  .pg-submit-filters select { max-width:145px; width:100%; border:0; font:inherit; color:var(--pg-text); background:var(--pg-control); }
   .pg-submit-filters label:first-child { width:198px; }
   .pg-submit-filters label { white-space:nowrap; }
   .pg-submit-filters label:last-child { width:122px; }
   .pg-submit-task-grid { flex:1; display:grid; grid-template-columns:minmax(215px,300px) minmax(0,1fr) minmax(270px,340px); min-height:0; }
-  .pg-submit-rail,.pg-submit-access { min-width:0; background:#0B0D10; overflow:auto; scrollbar-width:thin; }
-  .pg-submit-rail { padding:14px 10px; border-inline-end:1px solid #1A1F27; }
+  .pg-submit-rail,.pg-submit-access { min-width:0; background:var(--pg-bar); overflow:auto; scrollbar-width:thin; }
+  .pg-submit-rail { padding:14px 10px; border-inline-end:1px solid var(--pg-line); }
   .pg-submit-task { width:100%; display:grid; min-width:0; text-align:start; gap:8px; margin:0 0 7px; padding:11px 12px 13px; border:1px solid transparent; border-radius:8px; background:transparent; font:inherit; color:inherit; cursor:pointer; }
   .pg-submit-task:is(:hover,[aria-pressed=true]) { background:var(--pg-hover); border-color:var(--pg-control-line); }
   .pg-submit-task strong { font-size:13.5px; font-weight:500; overflow-wrap:anywhere; }
@@ -9684,7 +9876,7 @@ var submitCss = `
   .pg-submit-task-header p { color:var(--pg-muted); font-size:12.5px; overflow-wrap:anywhere; }
   .pg-submit-task-actions { display:flex; align-items:start; gap:8px; flex-wrap:wrap; }
   .pg-submit-task-actions .pg-archive { margin:0; display:grid; }
-  .pg-submit-lifecycle { position:relative; padding:18px 18px 18px; border:1px solid #222833; border-radius:12px; background:var(--pg-panel); }
+  .pg-submit-lifecycle { position:relative; padding:18px 18px 18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel); }
   .pg-submit-lifecycle::before,.pg-submit-lifecycle::after { position:absolute; content:''; width:12px; height:12px; border:solid var(--pg-accent); pointer-events:none; }
   .pg-submit-lifecycle::before { inset:-1px auto auto -1px; border-width:2px 0 0 2px; border-top-left-radius:12px; }
   .pg-submit-lifecycle::after { inset:auto -1px -1px auto; border-width:0 2px 2px 0; border-bottom-right-radius:12px; }
@@ -9705,19 +9897,19 @@ var submitCss = `
   [data-stage=pending] > .pg-submit-node span { color:var(--pg-label); border-style:dashed; }
   .pg-submit-lifecycle li:not(:last-child) .pg-submit-node::after { content:''; flex:1; height:2px; margin:0 6px; background:var(--pg-accent); }
   .pg-submit-lifecycle li[data-stage=current] .pg-submit-node::after,.pg-submit-lifecycle li[data-stage=pending] .pg-submit-node::after { background:repeating-linear-gradient(90deg,var(--pg-line-strong) 0 4px,transparent 4px 8px); }
-  .pg-submit-risk { display:grid; gap:14px; padding:18px; border:1px solid #4A3A1A; border-radius:12px; background:#120F09; color:#E8D7BC; }
+  .pg-submit-risk { display:grid; gap:14px; padding:18px; border:1px solid var(--pg-warning-line); border-radius:12px; background:var(--pg-warning-soft); color:var(--pg-warning-text); }
   .pg-submit-risk header { display:flex; gap:12px; }
   .pg-submit-risk header small { display:block; margin-top:3px; }
   .pg-submit-risk header > span { color:var(--pg-warning); font-size:20px; line-height:1.2; }
-  .pg-submit-risk h2 { color:#FFD9A0; font-size:16px; margin-bottom:4px; }
+  .pg-submit-risk h2 { color:var(--pg-warning); font-size:16px; margin-bottom:4px; }
   .pg-submit-risk p { font-size:13.5px; }
-  .pg-submit-risk small,.pg-submit-risk dt { color:#B9A27F; }
-  .pg-submit-risk dl { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1px; border:1px solid #2F2614; border-radius:8px; background:#2F2614; overflow:hidden; }
-  .pg-submit-risk dl div { display:grid; gap:4px; background:#15110A; padding:11px 12px; }
+  .pg-submit-risk small,.pg-submit-risk dt { color:var(--pg-warning-text); }
+  .pg-submit-risk dl { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1px; border:1px solid var(--pg-warning-line); border-radius:8px; background:var(--pg-warning-line); overflow:hidden; }
+  .pg-submit-risk dl div { display:grid; gap:4px; background:var(--pg-warning-soft); padding:11px 12px; }
   .pg-submit-risk dd { font:18px/1.3 var(--pg-font-mono); color:var(--pg-text); }
   .pg-submit-risk dt { font-size:11px; }
   .pg-submit-references { border:1px solid var(--pg-line); border-radius:8px; }
-  .pg-submit-risk .pg-submit-references { border-color:#2F2614; }
+  .pg-submit-risk .pg-submit-references { border-color:var(--pg-warning-line); }
   .pg-submit-references summary { padding:10px 12px; cursor:pointer; }
   .pg-submit-references summary small { margin-inline-start:12px; }
   .pg-submit-references > div { padding:4px 12px 12px; display:grid; grid-template-columns:repeat(auto-fit,minmax(185px,1fr)); gap:8px; }
@@ -9725,7 +9917,7 @@ var submitCss = `
   .pg-submit-references input { min-width:0; }
   .pg-submit-risk-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
   .pg-submit-risk-actions small { flex:1 1 220px; }
-  .pg-submit-risk-actions .pg-button { min-height:38px; padding-inline:14px; border-color:#3A2F18; }
+  .pg-submit-risk-actions .pg-button { min-height:38px; padding-inline:14px; border-color:var(--pg-warning-line); }
   .pg-submit-risk-actions .pg-risk { padding-inline:16px; }
   .pg-submit-link { padding:0; background:none; border:0; color:var(--pg-accent); cursor:pointer; font:inherit; }
   .pg-submit-link:hover { text-decoration:underline; }
@@ -9738,28 +9930,28 @@ var submitCss = `
   .pg-submit-history-row time { margin-inline-start:auto; }
   .pg-submit-history-row strong { font:500 18px var(--pg-font-mono); }
   .pg-submit-history-row button { color:var(--pg-text); font:12.5px var(--pg-font-mono); }
-  .pg-submit-access { display:flex; flex-direction:column; gap:14px; padding:18px 16px; border-inline-start:1px solid #1A1F27; }
+  .pg-submit-access { display:flex; flex-direction:column; gap:14px; padding:18px 16px; border-inline-start:1px solid var(--pg-line); }
   .pg-submit-access header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
   .pg-submit-access header h2 { display:flex; align-items:center; gap:10px; }
   .pg-submit-lock { display:inline-block; position:relative; width:11px; height:8px; border:1.5px solid currentColor; border-radius:2px; margin-top:3px; }
   .pg-submit-lock::before { content:''; position:absolute; width:7px; height:6px; inset:-6px 0 auto 0; margin:auto; border:1.5px solid currentColor; border-bottom:0; border-radius:6px 6px 0 0; }
   .pg-submit-access p { font-size:12px; color:var(--pg-muted); }
   .pg-submit-access-card,.pg-submit-grants { display:grid; gap:10px; }
-  .pg-submit-access-card { padding:13px; border:1px solid #2A313C; border-radius:10px; background:var(--pg-control); }
+  .pg-submit-access-card { padding:13px; border:1px solid var(--pg-line-strong); border-radius:10px; background:var(--pg-control); }
   .pg-submit-access-card > button,.pg-submit-access > button,.pg-submit-grants > button { justify-self:start; align-self:start; }
-  .pg-submit-pending { padding:1px 6px; border-radius:3px; background:var(--pg-warning); color:var(--pg-ink); font:11px/1.5 var(--pg-font-mono); }
-  .pg-submit-path { display:grid; gap:4px; padding:9px 10px; border:1px solid var(--pg-line); border-radius:6px; background:var(--pg-ink); }
+  .pg-submit-pending { padding:1px 6px; border-radius:3px; background:var(--pg-warning); color:var(--pg-on-accent); font:11px/1.5 var(--pg-font-mono); }
+  .pg-submit-path { display:grid; gap:4px; padding:9px 10px; border:1px solid var(--pg-line); border-radius:6px; background:var(--pg-inset); }
   .pg-submit-path code { color:var(--pg-text); font-size:12px; overflow-wrap:anywhere; }
   .pg-submit-path small { color:var(--pg-label); }
   .pg-submit-access fieldset { display:grid; gap:6px; margin:0; padding:0; border:0; }
   .pg-submit-access legend { color:var(--pg-muted); font-size:12px; padding:0 0 6px; }
   .pg-submit-radio { display:flex; align-items:flex-start; gap:9px; padding:9px; border:1px solid var(--pg-line); border-radius:8px; }
-  .pg-submit-radio[data-selected=true] { background:var(--pg-accent-soft); border-color:#657D27; }
+  .pg-submit-radio[data-selected=true] { background:var(--pg-accent-soft); border-color:var(--pg-accent); }
   .pg-submit-radio small { display:block; color:var(--pg-label); }
   .pg-submit-page input:is([type=radio],[type=checkbox]) { accent-color:var(--pg-accent); }
   .pg-submit-recursive { font-size:11px; color:var(--pg-muted); }
   .pg-submit-revoke { color:var(--pg-error); font-size:12px; }
-  .pg-submit-access footer { margin-top:auto; padding-top:12px; border-top:1px solid #1A1F27; }
+  .pg-submit-access footer { margin-top:auto; padding-top:12px; border-top:1px solid var(--pg-line); }
   .pg-submit-access footer > div { display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; gap:6px; }
   .pg-submit-access footer button { font-size:11px; }
   .pg-submit-access footer small { color:var(--pg-label); }
@@ -9774,7 +9966,7 @@ var submitCss = `
   .pg-submit-totals > div:last-child dd { color:var(--pg-warning); }
   .pg-submit-scoring-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(295px,400px); gap:18px; align-items:start; margin-top:18px; }
   .pg-submit-table-card,.pg-submit-scorecard { min-width:0; border:1px solid var(--pg-line); border-radius:12px; background:var(--pg-panel); overflow:hidden; }
-  .pg-submit-table-card header { padding:12px 16px; border-bottom:1px solid #161B22; }
+  .pg-submit-table-card header { padding:12px 16px; border-bottom:1px solid var(--pg-line); }
   .pg-submit-table-card header .pg-submit-kicker { white-space:nowrap; }
   .pg-submit-table-card > p { padding:8px 16px; }
   .pg-submit-table-scroll { overflow:auto; scrollbar-width:thin; }
@@ -9785,12 +9977,12 @@ var submitCss = `
   .pg-submit-table-card :is(td,th):nth-child(2) { min-width:82px; }
   .pg-submit-table-card :is(td,th):nth-child(4) { min-width:183px; }
   .pg-submit-table-card th { height:36px; color:var(--pg-label); font-size:11px; font-weight:400; }
-  .pg-submit-table-card td { height:48px; border-bottom:1px solid #161B22; overflow-wrap:anywhere; }
+  .pg-submit-table-card td { height:48px; border-bottom:1px solid var(--pg-line); overflow-wrap:anywhere; }
   .pg-submit-table-card td:nth-child(5) { font-size:12px; color:var(--pg-muted); }
   .pg-submit-table-card td:last-child { font:16px var(--pg-font-mono); }
   .pg-submit-reference-score { color:var(--pg-info); }
-  .pg-submit-table-card td input { appearance:none; display:grid; place-items:center; width:18px; height:18px; margin:0; border:1px solid #495568; border-radius:4px; cursor:pointer; }
-  .pg-submit-table-card td input:checked { background:var(--pg-accent); border-color:var(--pg-accent); color:var(--pg-ink); }
+  .pg-submit-table-card td input { appearance:none; display:grid; place-items:center; width:18px; height:18px; margin:0; border:1px solid var(--pg-input-outline); border-radius:4px; cursor:pointer; }
+  .pg-submit-table-card td input:checked { background:var(--pg-accent); border-color:var(--pg-accent); color:var(--pg-on-accent); }
   .pg-submit-table-card td input:checked::after { content:'✓'; font-size:11px; }
   .pg-submit-table-card td button { color:var(--pg-text); font:12.5px var(--pg-font-mono); }
   .pg-submit-table-card tr[data-selected=true] { background:var(--pg-hover); }
@@ -9802,12 +9994,12 @@ var submitCss = `
   .pg-submit-scorecard header { display:flex; justify-content:space-between; align-items:start; gap:12px; }
   .pg-submit-scorecard header > div:last-child { display:grid; text-align:end; }
   .pg-submit-scorecard header strong { font:40px/1.1 var(--pg-font-mono); letter-spacing:-.03em; }
-  .pg-submit-compared { display:flex; flex-wrap:wrap; gap:8px 12px; padding:11px 12px; margin:14px 0; border:1px solid #222833; border-radius:8px; background:var(--pg-ink); font:12px var(--pg-font-mono); }
+  .pg-submit-compared { display:flex; flex-wrap:wrap; gap:8px 12px; padding:11px 12px; margin:14px 0; border:1px solid var(--pg-control-line); border-radius:8px; background:var(--pg-inset); font:12px var(--pg-font-mono); }
   .pg-submit-compared span::before { content:''; display:inline-block; width:10px; height:4px; margin-inline-end:5px; background:var(--pg-accent); vertical-align:middle; }
   .pg-submit-compared span:nth-child(2) { color:var(--pg-muted); }
   .pg-submit-compared span:nth-child(2)::before { background:var(--pg-label); }
   .pg-submit-compared strong { margin-inline-start:auto; color:var(--pg-accent); font-weight:500; }
-  .pg-submit-scorecard dl { margin-top:14px; padding-top:12px; border-top:1px solid #161B22; display:grid; gap:5px; }
+  .pg-submit-scorecard dl { margin-top:14px; padding-top:12px; border-top:1px solid var(--pg-line); display:grid; gap:5px; }
   .pg-submit-scorecard dl > div { display:grid; grid-template-columns:80px minmax(0,1fr); gap:12px; }
   .pg-submit-scorecard dt { color:var(--pg-label); }
   .pg-submit-scorecard dd { overflow-wrap:anywhere; }
@@ -10431,8 +10623,8 @@ function SubmitPage({
   const toggleArchiveList = /* @__PURE__ */ __name((next) => {
     if (taskActive && viewScope.isCurrent()) setShowArchived(next);
   }, "toggleArchiveList");
-  const taskArchive = archive && { ...archive, busy: feedback.archiveBusy, change: /* @__PURE__ */ __name((id, next, options) => {
-    if (taskActive && viewScope.isCurrent()) return archive.change(id, next, { ...options, owner: viewScope });
+  const taskArchive = archive && { ...archive, busy: feedback.archiveBusy, change: /* @__PURE__ */ __name((id, next, options2) => {
+    if (taskActive && viewScope.isCurrent()) return archive.change(id, next, { ...options2, owner: viewScope });
   }, "change") };
   const openTaskConversation = /* @__PURE__ */ __name((id) => {
     if (taskActive && viewScope.isCurrent()) return openConversation(id, viewScope);
@@ -10929,6 +11121,7 @@ function commandFact(value) {
 }
 __name(commandFact, "commandFact");
 function PlaygroundCommandCard({ node, sessionId, openTask, openWorkbench }) {
+  const themeClass = useThemeClass("pg-card");
   usePluginLanguage();
   let result;
   let input;
@@ -11008,7 +11201,7 @@ function PlaygroundCommandCard({ node, sessionId, openTask, openWorkbench }) {
   }[result.error?.code] || diagnosedMessage(result) || safeMessage(result.error?.message ?? plainText) || msg("操作未完成或已中断。请检查工作台中的状态后重试。", "The operation did not finish. Check its status in the workbench before retrying.") : !node.outcome ? msg("此记录尚无完成结果；若任务已停止，请回到工作台核对状态。", "No result has been recorded. If the task has stopped, check its status in the workbench.") : auth ? auth.authenticated ? msg("Playground 身份已确认。", "Playground account verified.") : msg("尚未登录；公开赛题仍可浏览。", "Signed out. You can still browse public challenges.") : catalog ? msg(`共 ${competitionCount} 个比赛、${challengeCount} 道赛题。`, `Competitions: ${competitionCount}. Challenges: ${challengeCount}.`) : workflow?.prepared ? msg("历史材料目录信息。旧检查卡已退役，不表示本次材料已检查或归档安全验证通过。", "This historical material list comes from a retired check. It does not verify the current materials or archive safety.") : hasReceipt && attemptId !== void 0 ? msg(`提交 #${attemptId} · ${evaluationState || "评测状态待查询"}`, `Submission #${attemptId} · ${evaluationState || "Evaluation status pending"}`) : typeof result.sessionId === "string" ? msg("已创建独立任务对话。", "A separate task chat has been created.") : commandFact(workflow?.task?.title) || msg("可展开查看已保存的操作摘要；未提供的详情不可用。", "Expand the details to view the saved command summary.");
   return h(
     "section",
-    { className: "pg-card" },
+    { className: themeClass },
     h("style", null, css),
     h("div", { className: "pg-head" }, h("strong", null, label2), h("span", { className: "pg-badge", "data-tone": failed ? "error" : !node.outcome || auth?.authenticated === false ? "warning" : "neutral" }, status)),
     h("p", { className: failed ? "pg-error" : "pg-note", role: failed ? "alert" : "status" }, summary2),
@@ -11018,11 +11211,12 @@ function PlaygroundCommandCard({ node, sessionId, openTask, openWorkbench }) {
 }
 __name(PlaygroundCommandCard, "PlaygroundCommandCard");
 function ControllerWelcome({ node }) {
+  const themeClass = useThemeClass("pg-card");
   usePluginLanguage();
   const ready = node.outcome?.kind === "success";
   return h(
     "section",
-    { className: "pg-card" },
+    { className: themeClass },
     h("style", null, css),
     h("h3", null, msg("Playground 工作区主控", "Playground workspace controller")),
     h("p", { className: "pg-note" }, ready ? msg("在下方输入你要协调的工作。试试「请让 Codex 只读检查这个工作区的 README，并告诉我怎么运行测试」。", "Describe the work to coordinate below. Try “Ask Codex to read the workspace README and tell me how to run the tests.”") : msg("请从 Playground 工作台打开或创建工作区主控。", "Open or create a workspace controller from the Playground workbench."))
@@ -11073,7 +11267,7 @@ var plugin = {
     const controllerSelection = { workspaceId: "", sessionId: "" };
     const developerTools = ctx.configForms?.developerTools?.enabled;
     const controllerTrajectory = {
-      getSnapshot: /* @__PURE__ */ __name(() => developerTools?.getSnapshot() === true && ctx.slots.entries("conversation.view").some(({ options }) => options.id === TRAJECTORY_VIEW_ID), "getSnapshot"),
+      getSnapshot: /* @__PURE__ */ __name(() => developerTools?.getSnapshot() === true && ctx.slots.entries("conversation.view").some(({ options: options2 }) => options2.id === TRAJECTORY_VIEW_ID), "getSnapshot"),
       subscribe(listener) {
         const disposeDeveloperTools = developerTools?.subscribe(listener);
         const disposeView = ctx.slots.subscribe("conversation.view", listener);

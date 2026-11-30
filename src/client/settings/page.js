@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { languagePreference, msg, setLanguage } from '../shared/language.js';
 import { h } from '../shared/react.js';
+import { ThemeSetting } from './theme.js';
 import { DiagnosticsPanel } from './diagnostics.js';
 import { settingsCss, releaseSettingsCss, sectionScrollMargin } from './styles.js';
 
@@ -34,7 +35,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, configu
     account: msg('账号与令牌', 'Account and token'),
     cli: msg('Playground CLI', 'Playground CLI'),
     api: msg('API 地址', 'API address'),
-    prefs: msg('语言与提醒', 'Language and alerts'),
+    prefs: msg('外观与提醒', 'Appearance and alerts'),
     updates: msg('版本与更新', 'Version and updates'),
     diagnostics: msg('诊断与反馈', 'Diagnostics and feedback'),
   };
@@ -134,7 +135,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, configu
               msg('远程 API 必须使用 HTTPS；本机 HTTP 仅用于调试。', 'Remote APIs require HTTPS. Local HTTP is for debugging.'),
               h('input', { className: 'pg-input', type: 'url', value: configuredBase ?? '', readOnly: true,
                 placeholder: msg('地址暂不可用', 'Address unavailable') }))),
-          section('prefs', h(LanguageSetting), notices),
+          section('prefs', h(LanguageSetting), h(ThemeSetting), notices),
           section('updates', release),
           section('diagnostics', h(DiagnosticsPanel, { diagnostics, configuredBase,
             authStatus: authStatus === 'unauthenticated' && ['rejected', 'forbidden'].includes(authReason) ? 'invalid' : authStatus,

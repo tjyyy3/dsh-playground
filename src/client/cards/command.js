@@ -1,3 +1,4 @@
+import { useThemeClass } from '../shared/theme.js';
 import { msg, usePluginLanguage } from '../shared/language.js';
 import { bundleSummaryLine } from '../tasks/attempts.js';
 import { diagnosedMessage, safeMessage } from '../shared/errors.js';
@@ -9,6 +10,7 @@ function commandFact(value) {
 }
 
 function PlaygroundCommandCard({ node, sessionId, openTask, openWorkbench }) {
+  const themeClass = useThemeClass('pg-card');
   usePluginLanguage();
   let result;
   let input;
@@ -75,7 +77,7 @@ function PlaygroundCommandCard({ node, sessionId, openTask, openWorkbench }) {
     : workflow?.prepared ? msg('历史材料目录信息。旧检查卡已退役，不表示本次材料已检查或归档安全验证通过。', 'This historical material list comes from a retired check. It does not verify the current materials or archive safety.')
     : hasReceipt && attemptId !== undefined ? msg(`提交 #${attemptId} · ${evaluationState || '评测状态待查询'}`, `Submission #${attemptId} · ${evaluationState || 'Evaluation status pending'}`)
     : typeof result.sessionId === 'string' ? msg('已创建独立任务对话。', 'A separate task chat has been created.') : commandFact(workflow?.task?.title) || msg('可展开查看已保存的操作摘要；未提供的详情不可用。', 'Expand the details to view the saved command summary.');
-  return h('section', { className: 'pg-card' }, h('style', null, css),
+  return h('section', { className: themeClass }, h('style', null, css),
     h('div', { className: 'pg-head' }, h('strong', null, label), h('span', { className: 'pg-badge', 'data-tone': failed ? 'error' : !node.outcome || auth?.authenticated === false ? 'warning' : 'neutral' }, status)),
     h('p', { className: failed ? 'pg-error' : 'pg-note', role: failed ? 'alert' : 'status' }, summary),
     h('details', { className: 'pg-raw' }, h('summary', null, msg('查看操作详情', 'View command details')), h('pre', null, JSON.stringify(details, null, 2))),
@@ -83,9 +85,10 @@ function PlaygroundCommandCard({ node, sessionId, openTask, openWorkbench }) {
 }
 
 function ControllerWelcome({ node }) {
+  const themeClass = useThemeClass('pg-card');
   usePluginLanguage();
   const ready = node.outcome?.kind === 'success';
-  return h('section', { className: 'pg-card' }, h('style', null, css),
+  return h('section', { className: themeClass }, h('style', null, css),
     h('h3', null, msg('Playground 工作区主控', 'Playground workspace controller')),
     h('p', { className: 'pg-note' }, ready
       ? msg('在下方输入你要协调的工作。试试「请让 Codex 只读检查这个工作区的 README，并告诉我怎么运行测试」。', 'Describe the work to coordinate below. Try “Ask Codex to read the workspace README and tell me how to run the tests.”')

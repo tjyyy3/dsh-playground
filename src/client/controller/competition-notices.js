@@ -1,3 +1,4 @@
+import { useThemeClass } from '../shared/theme.js';
 import * as React from 'react';
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives';
 import { h } from '../shared/react.js';
@@ -101,6 +102,7 @@ export function CompetitionNoticeSetting({ memory }) {
 }
 
 export function CompetitionNotices({ memory, query, onCoordinate }) {
+  const themeClass = useThemeClass('pg-task-modal pg-controller-dialog pg-contest-notice');
   const [view, setView] = React.useState(null);
   const [now, setNow] = React.useState(Date.now);
   const [readingKey, setReadingKey] = React.useState('');
@@ -171,7 +173,7 @@ export function CompetitionNotices({ memory, query, onCoordinate }) {
   const title = view.kind === 'overview' ? msg('正在进行的比赛', 'Ongoing competitions')
     : view.kind === 'reminder' ? msg('赛事提醒', 'Competition reminders') : msg('新比赛提醒', 'New competition alerts');
   const count = view.items.length;
-  return h(Modal, { open: true, headless: true, backdropBlur: true, className: 'pg-task-modal pg-controller-dialog pg-contest-notice', title, onClose: () => {} },
+  return h(Modal, { open: true, headless: true, backdropBlur: true, className: themeClass, title, onClose: () => {} },
     h('style', null, taskModalCss + controllerDialogCss + noticeCss),
     h('header', { className: 'pg-task-header' },
       h('div', { className: 'pg-notice-heading' },
