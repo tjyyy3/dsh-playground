@@ -73,7 +73,19 @@ async function clientFixture(t, services = {}, browser = {}) {
     if (name === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'native-modal' };
     if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: (initial) => {
       let value = initial;
-      return { getSnapshot: () => value, set: (next) => { value = next; } };
+      const listeners = new Set();
+      return {
+        getSnapshot: () => value,
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        set(next) {
+          if (Object.is(value, next)) return;
+          value = next;
+          for (const listener of listeners) listener();
+        },
+      };
     } };
     throw Error(name);
   }); } } };
@@ -179,6 +191,7 @@ async function workbenchNoticeFixture(t, query, { view, workspaces = [] } = {}) 
   const selectTab = (label) => f.find(tree(), buttonLabelled(label)).props.onClick();
   return { f, actions, tree, tab, selectTab,
     modal: () => renderChild('CompetitionNotices'), schedule: () => renderChild('ControllerRailSchedule'),
+    settings: () => renderChild('CompetitionNoticeSetting'),
     enter: () => { activePanelId = 'playground'; },
     leave: () => { activePanelId = null; } };
 }
@@ -225,6 +238,20 @@ test('first workbench entry checks alerts on Home without a workspace and the co
   h.enter();
   assert.match(text(await h.modal()), /新一期比赛/);
   assert.equal(reads, 3);
+});
+
+test('turning off a workbench alert updates the already-open settings switch', async (t) => {
+  const h = await workbenchNoticeFixture(t, () => workbenchNoticeSnapshot('本周比赛'), { view: 'settings' });
+  const toggle = async () => h.f.find(await h.settings(), (node) => node.props?.role === 'switch');
+  h.enter();
+  assert.equal((await toggle()).props.checked, true);
+  const modal = await h.modal();
+  buttonLabeled(h.f, modal, '关闭新比赛提醒').props.onClick();
+  assert.equal((await toggle()).props.checked, false);
+  assert.equal(await h.modal(), null);
+  (await toggle()).props.onChange({ target: { checked: true } });
+  assert.equal((await toggle()).props.checked, true);
+  assert.equal(await h.modal(), null);
 });
 
 test('leaving cancels a pending notice read and a controller deep link keeps its destination on entry', async (t) => {

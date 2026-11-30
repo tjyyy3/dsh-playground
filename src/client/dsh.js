@@ -89,7 +89,7 @@ const plugin = {
       authoringMemory: { workspaceId: '', workspaces: new Map() },
       pickAuthorDirectory: () => ctx.uiWorkspace.pickDirectory(),
       authoring: (input, signal) => requestHost('authoring', input, signal),
-      noticeMemory: {},
+      noticeMemory: { state: createSnapshotStore(null) },
       clearControllerTarget: (target) => { if (controllerTarget.getSnapshot() === target) controllerTarget.set(null); },
       requestTask: (request) => taskRequest.set(request),
       closeTaskStart: () => taskRequest.set(null),

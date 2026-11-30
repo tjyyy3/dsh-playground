@@ -76,19 +76,23 @@ function readState(memory) {
     const stored = window.localStorage?.getItem(storageKey) ?? window.localStorage?.getItem(legacyStorageKey);
     if (stored != null && !memory.unsaved) return createNoticeState(JSON.parse(stored));
   } catch { /* Use this DSH session when browser storage is unavailable. */ }
-  return memory.state ?? createNoticeState();
+  return memory.state.getSnapshot() ?? createNoticeState();
 }
 
 function saveState(memory, state) {
-  memory.state = state;
   try {
     window.localStorage.setItem(storageKey, JSON.stringify(state));
     memory.unsaved = false;
   } catch { memory.unsaved = true; }
+  memory.state.set(state);
+}
+
+function useNoticeEnabled(memory) {
+  return React.useSyncExternalStore(memory.state.subscribe, () => readState(memory).enabled);
 }
 
 export function CompetitionNoticeSetting({ memory }) {
-  const [enabled, setEnabled] = React.useState(() => readState(memory).enabled);
+  const enabled = useNoticeEnabled(memory);
   const label = msg('新比赛提醒', 'New competition alerts');
   return h('label', { className: 'pg-settings-preference pg-settings-notice' },
     h('span', null, h('span', null, label), h('small', null,
@@ -96,7 +100,6 @@ export function CompetitionNoticeSetting({ memory }) {
     h('input', { type: 'checkbox', role: 'switch', 'aria-label': label, checked: enabled, onChange: (event) => {
       const checked = event.target.checked;
       saveState(memory, actOnNotices(readState(memory), null, checked ? 'enable' : 'disable', Date.now()));
-      setEnabled(checked);
     } }));
 }
 
@@ -127,13 +130,17 @@ export function useCompetitionNoticeReader(query, active) {
 }
 
 export function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
+  const enabled = useNoticeEnabled(memory);
   const [view, setView] = React.useState(null);
   const [now, setNow] = React.useState(Date.now);
   const [readingKey, setReadingKey] = React.useState('');
   const reading = React.useRef(null);
   const hintId = React.useId();
   React.useEffect(() => {
-    if (!readState(memory).enabled) return;
+    if (!enabled) {
+      setView(null);
+      return;
+    }
     const abort = new AbortController();
     async function check() {
       let snapshot;
@@ -150,7 +157,7 @@ export function CompetitionNotices({ memory, query, readNotices, onCoordinate })
     }
     void check();
     return () => { abort.abort(); reading.current?.abort(); };
-  }, [memory, readNotices]);
+  }, [enabled, memory, readNotices]);
   React.useEffect(() => {
     if (!view?.items.length) return;
     const boundaries = [...view.activityByKey.values()].flatMap((schedules) =>
@@ -165,7 +172,7 @@ export function CompetitionNotices({ memory, query, readNotices, onCoordinate })
     tick();
     return () => clearTimeout(timer);
   }, [view]);
-  if (!view?.items.length) return null;
+  if (!enabled || !view?.items.length) return null;
   function dismiss(action) {
     reading.current?.abort();
     saveState(memory, actOnNotices(readState(memory), view, action, Date.now()));

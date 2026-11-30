@@ -3557,21 +3557,25 @@ function readState(memory) {
     if (stored != null && !memory.unsaved) return createNoticeState(JSON.parse(stored));
   } catch {
   }
-  return memory.state ?? createNoticeState();
+  return memory.state.getSnapshot() ?? createNoticeState();
 }
 __name(readState, "readState");
 function saveState(memory, state) {
-  memory.state = state;
   try {
     window.localStorage.setItem(storageKey2, JSON.stringify(state));
     memory.unsaved = false;
   } catch {
     memory.unsaved = true;
   }
+  memory.state.set(state);
 }
 __name(saveState, "saveState");
+function useNoticeEnabled(memory) {
+  return React10.useSyncExternalStore(memory.state.subscribe, () => readState(memory).enabled);
+}
+__name(useNoticeEnabled, "useNoticeEnabled");
 function CompetitionNoticeSetting({ memory }) {
-  const [enabled, setEnabled] = React10.useState(() => readState(memory).enabled);
+  const enabled = useNoticeEnabled(memory);
   const label2 = msg("新比赛提醒", "New competition alerts");
   return h(
     "label",
@@ -3584,7 +3588,6 @@ function CompetitionNoticeSetting({ memory }) {
     h("input", { type: "checkbox", role: "switch", "aria-label": label2, checked: enabled, onChange: /* @__PURE__ */ __name((event) => {
       const checked = event.target.checked;
       saveState(memory, actOnNotices(readState(memory), null, checked ? "enable" : "disable", Date.now()));
-      setEnabled(checked);
     }, "onChange") })
   );
 }
@@ -3620,13 +3623,17 @@ function useCompetitionNoticeReader(query, active) {
 }
 __name(useCompetitionNoticeReader, "useCompetitionNoticeReader");
 function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
+  const enabled = useNoticeEnabled(memory);
   const [view, setView] = React10.useState(null);
   const [now, setNow] = React10.useState(Date.now);
   const [readingKey, setReadingKey] = React10.useState("");
   const reading = React10.useRef(null);
   const hintId = React10.useId();
   React10.useEffect(() => {
-    if (!readState(memory).enabled) return;
+    if (!enabled) {
+      setView(null);
+      return;
+    }
     const abort = new AbortController();
     async function check() {
       let snapshot2;
@@ -3650,7 +3657,7 @@ function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
       abort.abort();
       reading.current?.abort();
     };
-  }, [memory, readNotices]);
+  }, [enabled, memory, readNotices]);
   React10.useEffect(() => {
     if (!view?.items.length) return;
     const boundaries = [...view.activityByKey.values()].flatMap((schedules) => schedules.flatMap(({ start, end }) => [start, end]).filter((time) => time !== null));
@@ -3664,7 +3671,7 @@ function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
     tick();
     return () => clearTimeout(timer);
   }, [view]);
-  if (!view?.items.length) return null;
+  if (!enabled || !view?.items.length) return null;
   function dismiss(action) {
     reading.current?.abort();
     saveState(memory, actOnNotices(readState(memory), view, action, Date.now()));
@@ -11147,7 +11154,7 @@ var plugin = {
       authoringMemory: { workspaceId: "", workspaces: /* @__PURE__ */ new Map() },
       pickAuthorDirectory: /* @__PURE__ */ __name(() => ctx.uiWorkspace.pickDirectory(), "pickAuthorDirectory"),
       authoring: /* @__PURE__ */ __name((input, signal) => requestHost("authoring", input, signal), "authoring"),
-      noticeMemory: {},
+      noticeMemory: { state: (0, import_dsh_client_store.createSnapshotStore)(null) },
       clearControllerTarget: /* @__PURE__ */ __name((target) => {
         if (controllerTarget.getSnapshot() === target) controllerTarget.set(null);
       }, "clearControllerTarget"),
