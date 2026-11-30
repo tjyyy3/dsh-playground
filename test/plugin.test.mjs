@@ -177,6 +177,223 @@ test('release channel comes from plugin config and defaults to stable', () => {
   assert.equal(normalizeSettings({ releaseChannel: 'preview' }).releaseChannel, 'stable');
 });
 
+function mountCodexAccess(config, editor, entries) {
+  const browserPeer = {};
+  let service, schema;
+  const ctx = {
+    get: (name) => name === 'configEditor' ? editor : undefined,
+    tools: { register() {} },
+    inject: (_keys, activate) => activate(scope),
+  };
+  const scope = {
+    get: (name) => name === 'connection' ? { browserPeer } : undefined,
+    invocation: { peer: browserPeer },
+    tools: ctx.tools, commands: { register() {} }, sessionProjections: { register() {} },
+    typert: { register({ invocations }) {
+      schema = invocations.find(({ method }) => method === 'setControllerCodexAccess')?.parameters[0].codec.create();
+    } },
+    provide: (_name, value) => { service = value; },
+    inject: (keys, activate) => { if (keys.includes('typert')) activate(scope); },
+  };
+  entries?.(ctx);
+  apply(ctx, config);
+  return { service, schema, scope, browserPeer };
+}
+
+function loaderEntry(applyCtx, name) {
+  const entry = { ctx: {}, options: { name } };
+  const fiber = { ctx: applyCtx, entry };
+  entry.fiber = applyCtx.fiber = fiber;
+  return entry;
+}
+
+test('[review-141b] edits the current Loader entry when the profile loads by path', async () => {
+  let currentEntry;
+  const namedEntry = { options: { name: 'dsh-playground' } };
+  let entries;
+  const edits = [];
+  const editor = {
+    entries: () => entries,
+    async edit(entry, change) {
+      edits.push({ entry, config: change({ releaseChannel: 'beta' }) });
+    },
+  };
+  const { service } = mountCodexAccess({}, editor, (ctx) => {
+    currentEntry = loaderEntry(ctx, './plugins/dsh-playground');
+    entries = [currentEntry];
+  });
+  const access = { action: 'controller_codex_access' };
+
+  assert.deepEqual(await service.query(access), { enabled: false, editable: true });
+  entries.unshift(namedEntry);
+  assert.deepEqual(await service.setControllerCodexAccess({ enabled: true }), { ok: true });
+  assert.deepEqual(edits, [{ entry: currentEntry, config: { releaseChannel: 'beta', allowControllerCodexChats: true } }]);
+
+  entries = [namedEntry];
+  assert.deepEqual(await service.query(access), { enabled: false, editable: false, reason: 'entry_unavailable' });
+  assert.deepEqual(await service.setControllerCodexAccess({ enabled: true }), { ok: false, reason: 'entry_unavailable' });
+  assert.equal(edits.length, 1);
+});
+
+test('[review-141] saves only the active entry and reads the setting after the Loader reapplies and restarts', async () => {
+  const inherited = { allowControllerCodexChats: false };
+  let persisted = { releaseChannel: 'beta' };
+  let entries, nextHost;
+  const editCalls = [];
+  const editor = {
+    entries: () => entries,
+    async edit(entry, change) {
+      editCalls.push(entry);
+      persisted = change(persisted, inherited);
+      nextHost = mountCodexAccess({ ...inherited, ...persisted }, editor);
+    },
+  };
+  const name = 'dsh-playground';
+  let activeEntry;
+  const host = mountCodexAccess({ ...inherited, ...persisted }, editor, (ctx) => {
+    activeEntry = loaderEntry(ctx, 'file:local-copy');
+    entries = [{ options: { name } }, activeEntry, { options: { name } }];
+  });
+  const input = { enabled: true };
+  assert.equal(host.schema.safeParse({ enabled: 'true' }).success, false);
+  assert.equal(host.schema.safeParse({ ...input, entry: 'foreign' }).success, false);
+  assert.deepEqual(await host.service.query({ action: 'controller_codex_access' }), { enabled: false, editable: true });
+  host.scope.invocation.peer = {};
+  assert.deepEqual(await host.service.setControllerCodexAccess(input), { ok: false, reason: 'user_action_required' });
+  assert.deepEqual(editCalls, []);
+  host.scope.invocation.peer = host.browserPeer;
+  assert.deepEqual(await host.service.setControllerCodexAccess(host.schema.parse(input)), { ok: true });
+  assert.deepEqual(editCalls, [activeEntry]);
+  assert.deepEqual(persisted, { releaseChannel: 'beta', allowControllerCodexChats: true });
+  entries = [{ options: { name } }];
+  assert.deepEqual(await nextHost.service.query({ action: 'controller_codex_access' }), { enabled: true, editable: true });
+  const restarted = mountCodexAccess({ ...inherited, ...persisted }, editor);
+  assert.deepEqual(await restarted.service.query({ action: 'controller_codex_access' }), { enabled: true, editable: true });
+  assert.deepEqual(await restarted.service.setControllerCodexAccess({ enabled: false }), { ok: true });
+  assert.equal(editCalls.at(-1), entries[0]);
+  assert.equal((await nextHost.service.query({ action: 'controller_codex_access' })).enabled, false);
+});
+
+test('[review-141] missing or ambiguous entries and rejected writes leave the active config untouched', async () => {
+  const name = 'dsh-playground';
+  const selected = { options: { name } };
+  let entries = [];
+  let calls = 0;
+  const editor = {
+    entries: () => entries,
+    async edit() { calls++; throw new Error('synthetic persistence failure'); },
+  };
+  const action = { action: 'controller_codex_access' };
+  const input = { enabled: true };
+  const missing = mountCodexAccess({}, undefined).service;
+  assert.deepEqual(await missing.query(action), { enabled: false, editable: false, reason: 'editor_unavailable' });
+  assert.deepEqual(await missing.setControllerCodexAccess(input), { ok: false, reason: 'editor_unavailable' });
+  const { service } = mountCodexAccess({}, editor);
+  for (const rows of [[], [selected, { options: { name } }]]) {
+    entries = rows;
+    assert.deepEqual(await service.query(action), { enabled: false, editable: false, reason: 'entry_unavailable' });
+    assert.deepEqual(await service.setControllerCodexAccess(input), { ok: false, reason: 'entry_unavailable' });
+  }
+  assert.equal(calls, 0);
+  entries = [selected];
+  assert.deepEqual(await service.setControllerCodexAccess(input), { ok: false, reason: 'save_failed' });
+  assert.equal(calls, 1);
+  assert.equal((await service.query(action)).enabled, false);
+});
+
+function codexAccessProfile(specifier, { inherited = {}, override = { releaseChannel: 'beta' }, reject } = {}) {
+  let entry, host;
+  const edits = [];
+  const other = { options: { id: 'another-install', name: 'dsh-playground' } };
+  const editor = {
+    entries: () => [entry, other],
+    configuration: () => [
+      { entry: other, inherited: { allowControllerCodexChats: false }, override: {} },
+      { entry, inherited, override },
+    ],
+    async edit(target, change) {
+      assert.equal(target, entry, 'only the current Loader entry is editable');
+      const next = change(override, inherited);
+      edits.push(next);
+      const error = reject?.();
+      if (error) throw error;
+      override = next;
+      restart();
+    },
+  };
+  function restart() {
+    host = mountCodexAccess({ ...inherited, ...override }, editor, (ctx) => {
+      entry = loaderEntry(ctx, specifier);
+      entry.options.id = 'playground-competition';
+    });
+  }
+  restart();
+  return { get service() { return host.service; }, get override() { return override; }, edits, restart };
+}
+
+const codexAccessQuery = { action: 'controller_codex_access' };
+const enableCodexAccess = { enabled: true };
+
+test('[review-141c] saves a file URL and reports editor incompatibility for rejected ordinary paths', async () => {
+  for (const name of [
+    './plugins/dsh-playground',
+    String.raw`C:\plugins\dsh-playground`,
+    '/opt/plugins/dsh-playground',
+  ]) {
+    const profile = codexAccessProfile(name, { reject: () => new Error('synthetic editor rejection') });
+    assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
+    assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess),
+      { ok: false, reason: 'editor_path_incompatible' });
+    assert.deepEqual(profile.edits, [{ releaseChannel: 'beta', allowControllerCodexChats: true }]);
+    assert.deepEqual(profile.override, { releaseChannel: 'beta' });
+    assert.deepEqual(await profile.service.query(codexAccessQuery),
+      { enabled: false, editable: false, reason: 'editor_path_incompatible' });
+  }
+
+  const profile = codexAccessProfile('file:///C:/plugins/dsh-playground');
+  assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: true });
+  assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: true, editable: true });
+  profile.restart();
+  assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: true, editable: true });
+});
+
+test('[review-141c] starts OFF and saves a fresh override over the inherited bundle default', async () => {
+  const inherited = { allowControllerCodexChats: false };
+  const profile = codexAccessProfile('dsh-playground', { inherited, override: {} });
+  assert.deepEqual(profile.override, {});
+  assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
+  assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: true });
+  assert.deepEqual(profile.edits, [{ allowControllerCodexChats: true }]);
+  assert.deepEqual(profile.override, { allowControllerCodexChats: true });
+  profile.restart();
+  assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: true, editable: true });
+});
+
+for (const inherited of [{}, { allowControllerCodexChats: false }]) {
+  test(`[review-141c] keeps a temporary EPERM retryable ${Object.keys(inherited).length ? 'with' : 'without'} an inherited default`, async () => {
+    let error = Object.assign(new Error('EPERM: operation not permitted, rename profile patch'), { code: 'EPERM' });
+    const override = { releaseChannel: 'beta', allowControllerCodexChats: false };
+    const profile = codexAccessProfile('file:///plugins/dsh-playground', { inherited, override, reject: () => error });
+    assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
+    assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: false, reason: 'save_failed' });
+    assert.deepEqual(profile.override, override);
+    assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: false, editable: true });
+    error = undefined;
+    assert.deepEqual(await profile.service.setControllerCodexAccess(enableCodexAccess), { ok: true });
+    assert.deepEqual(profile.override, { releaseChannel: 'beta', allowControllerCodexChats: true });
+    assert.deepEqual(await profile.service.query(codexAccessQuery), { enabled: true, editable: true });
+    assert.equal(profile.edits.length, 2);
+  });
+}
+
+test('[codex-read-switch] plugin config requires a literal true', () => {
+  assert.equal(normalizeSettings().allowControllerCodexChats, false);
+  for (const value of [false, 'yes', 'true', null, 1, {}, []]) {
+    assert.equal(normalizeSettings({ allowControllerCodexChats: value }).allowControllerCodexChats, false);
+  }
+  assert.equal(normalizeSettings({ allowControllerCodexChats: true }).allowControllerCodexChats, true);
+});
+
 test('#76: settings and environment reject remote HTTP before fetching', () => {
   const previousBase = process.env.PLAYGROUND_API_BASE;
   const previousFetch = globalThis.fetch;

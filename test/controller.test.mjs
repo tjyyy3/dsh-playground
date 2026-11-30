@@ -477,6 +477,14 @@ test('a native workspace attach failure reports its created session instead of c
   assert.deepEqual(f.createRequests, [{ workspaceId: 'one' }]);
 });
 
+test('[codex-read-switch] controller prompt only describes external Codex chats when enabled', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const { agent } = f.live.get(sessionId);
+  assert.doesNotMatch(f.controller.context(agent, false), /playground_controller_codex_chats/);
+  assert.match(f.controller.context(agent, true), /playground_controller_codex_chats to list or summarize/);
+});
+
 test('controller guidance delegates solution work to a separate DSH child when Codex cannot run', async (t) => {
   const f = await fixture(t);
   const { sessionId } = await open(f.controller);

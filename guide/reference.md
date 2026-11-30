@@ -799,6 +799,20 @@ These controls cover retained plugin CLI calls, not commands the Agent launches
 through other tools. Actual DSH shutdown and real official CLI descendant
 behavior remain unverified.
 
+## Prepare a Harbor task locally
+
+Open **Author**, select a registered workspace, and create a draft for one
+Harbor task directory. Select **Run preflight** to check a local copy of the
+directory with the installed Playground CLI. The workbench displays warnings
+and errors with their paths and repair hints. If the check finds no errors, it
+also displays the verified ZIP digest, file counts by visibility, and source
+directory and time. Use **Package again** after editing the source.
+
+This path uses Playground CLI 0.1.58 and requires no account. Drafts live for
+the current workbench session. Directory snapshots use before-and-after file
+identity and content checks. Git commit snapshots and publishing are outside
+this preview flow.
+
 ## Submitting from the conversation
 
 An explicit user request permits the Agent to submit in the current task using
