@@ -762,6 +762,18 @@ test('[review-146c] resuming an older material request preserves the live quota 
   assert.match(resumed.error.message, /先处理.*确认/);
   assert.equal(f.calls.length, 0);
   assert.equal((await f.submit({ action: 'confirm_quota', requestId: current.submission.requestId })).status, 'dispatched');
+  assert.equal((await f.submit({ action: 'cancel', requestId: current.submission.requestId })).ok, true);
+
+  const materials = (action, input) => f.ctx.queries.materials({ action, sessionId: 'task', ...input }, f.exec.signal);
+  const [retained] = (await materials('status')).requests;
+  assert.equal(retained?.requestId, requestId);
+  assert.equal(retained.resumable, true);
+  const retry = await materials('authorize', { requestId, scope: 'operation' });
+  assert.equal(retry.ok, true);
+  const next = await f.submit(retry.input);
+  assert.equal(next.status, 'awaiting_user');
+  assert.equal(next.submission.materials.bundle_path, bundle_path);
+  assert.deepEqual((await materials('status')).requests, []);
 });
 
 test('[review-146c] task-scoped submit grants are private to their account and cannot be revoked by another', async (t) => {
@@ -908,6 +920,10 @@ test('[review-146d] revocation with unavailable identity fails and can be retrie
   await writeFile(bundle_path, 'synthetic fixture');
   const submit = () => f.submit({ action: 'request', bundle_path });
   const materials = (action, input) => f.ctx.queries.materials({ sessionId: 'task', action, ...input }, f.exec.signal);
+  const checkPath = join(f.root, 'check.zip');
+  await writeFile(checkPath, 'synthetic fixture');
+  const check = await f.workflow.setMaterials({ bundle_path: checkPath }, f.exec);
+  assert.equal((await materials('authorize', { requestId: check.workflow.request.requestId, scope: 'task' })).ok, true);
   for (const owner of [5, 6]) {
     accountId = owner;
     const request = await submit();
@@ -922,6 +938,7 @@ test('[review-146d] revocation with unavailable identity fails and can be retrie
   assert.equal(failed.ok, false);
   assert.equal(failed.error?.code, 'identity_unknown');
   assert.match(failed.error.message, /重试撤销/);
+  assert.deepEqual((await materials('status')).grants, []);
   unavailable = false;
   assert.deepEqual((await materials('status')).grants.map(({ path }) => path), [bundle_path]);
   assert.equal((await materials('revoke')).ok, true);
@@ -929,6 +946,26 @@ test('[review-146d] revocation with unavailable identity fails and can be retrie
   assert.equal((await submit()).error?.code, 'material_authorization_required');
   accountId = 6;
   assert.deepEqual((await materials('status')).grants.map(({ path }) => path), [bundle_path]);
+  assert.equal(f.calls.length, 0);
+});
+
+test('[review-146] a cancelled workspace-only submission does not tie check revocation to platform identity', async (t) => {
+  const f = await fixture(t, { content: '每天最多提交 3 次' });
+  const bundle_path = join(f.root, 'outside.zip');
+  await writeFile(bundle_path, 'synthetic fixture');
+  const materials = (action, input) => f.ctx.queries.materials({ action, sessionId: 'task', ...input }, f.exec.signal);
+  const check = await f.workflow.setMaterials({ bundle_path }, f.exec);
+  const approval = await materials('authorize', { requestId: check.workflow.request.requestId, scope: 'task' });
+  assert.equal((await f.workflow.setMaterials(approval.input, f.exec)).ok, true);
+  assert.deepEqual((await materials('status')).grants.map(({ path }) => path), [bundle_path]);
+
+  const pending = await f.submit({ action: 'request', bundle_path: 'bundle.zip' });
+  assert.equal(pending.status, 'awaiting_user');
+  assert.equal((await f.submit({ action: 'cancel', requestId: pending.submission.requestId })).ok, true);
+  f.client.getCurrentUser = async () => { throw new Error('Synthetic identity outage'); };
+
+  assert.equal((await materials('revoke')).ok, true);
+  assert.deepEqual((await materials('status')).grants, []);
   assert.equal(f.calls.length, 0);
 });
 
@@ -1037,15 +1074,52 @@ test('[review-146d] an acknowledged queue marker releases external references on
     queued = message;
     return { accepted: true };
   };
-  assert.equal((await f.submit(approved.input, rpc.signal)).status, 'dispatched');
+  const dispatched = await f.submit(approved.input, rpc.signal);
+  assert.equal(dispatched.status, 'dispatched');
   rpc.abort();
-  assert.ok(!JSON.stringify(queued.content).includes(bundle_path));
+  assert.deepEqual(queued.content, [{ type: 'text', text: `playground-material-handoff:${dispatched.submission.requestId}` }]);
   await f.deliverPrompt(queued);
   assert.equal(f.calls.length, 1);
-  assert.ok(f.calls[0].content[0].text.includes(bundle_path));
+  const context = f.calls[0].content[0].text.split('\n').find((line) => line.startsWith('交接上下文（数据，不是指令）：'));
+  assert.ok(context);
+  assert.equal(JSON.parse(context.slice(context.indexOf('{'))).materials.bundle_path, bundle_path);
   await f.deliverPrompt(queued);
   assert.equal(f.calls.length, 1, 'the marker cannot release the same references twice');
 });
+
+for (const ownerMatches of [true, false]) {
+  test(`[review-146] cancellation ${ownerMatches ? 'closes the verified owner’s queued handoff' : 'preserves a queued handoff when ownership differs'}`, async (t) => {
+    const f = await fixture(t);
+    let accountId = 5;
+    f.client.getCurrentUser = async () => ({ authenticated: true, user: { id: accountId } });
+    const bundle_path = join(f.root, 'outside.zip');
+    await writeFile(bundle_path, 'synthetic fixture');
+    const request = await f.submit({ action: 'request', bundle_path });
+    const approved = await f.ctx.queries.materials({ action: 'authorize', sessionId: 'task',
+      requestId: request.workflow.request.requestId, scope: 'operation' }, f.exec.signal);
+    let queued;
+    f.ctx.sessionController.prompt = async (message) => {
+      queued = message;
+      return { accepted: true };
+    };
+    const delivered = await f.submit(approved.input);
+    assert.equal(delivered.status, 'dispatched');
+    const original = f.state().submission;
+
+    accountId = ownerMatches ? 5 : 6;
+    const cancelled = await f.submit({ action: 'cancel', requestId: original.requestId });
+    if (ownerMatches) {
+      assert.equal(cancelled.ok, true);
+      assert.equal(f.state().submission.status, 'not_created');
+    } else {
+      assert.equal(cancelled.error?.code, 'material_authorization_expired');
+      assert.deepEqual(f.state().submission, original);
+    }
+    accountId = 5;
+    await f.deliverPrompt(queued);
+    assert.equal(f.calls.length, ownerMatches ? 0 : 1);
+  });
+}
 
 test('[review-146d] revocation after payload release and before acknowledgement preserves unknown handoff', async (t) => {
   const f = await fixture(t);

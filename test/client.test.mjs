@@ -10687,6 +10687,7 @@ test('[review-146c] the rail displays a material continuation conflict and retai
     },
     submission: async (input) => {
       calls.push(input);
+      requests = [{ ...railMaterial, resumable: true }];
       return { ok: false, error: { code: 'quota_confirmation_pending', message: '请先处理当前的提交确认，再继续材料提交。' } };
     } });
   const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
@@ -10696,5 +10697,6 @@ test('[review-146c] the rail displays a material continuation conflict and retai
   await panel.button(view.update({}), '允许').props.onClick();
   assert.deepEqual(calls, [{ action: 'request', material_request_id: railMaterial.requestId, sessionId: railSession }]);
   assert.match(text(view.update({})), /请先处理当前的提交确认/);
+  assert.ok(panel.button(view.update({}), '继续交接'));
   assert.ok(panel.button(panel.renderElement(panel.workflow('quota')), '确认提交'));
 });

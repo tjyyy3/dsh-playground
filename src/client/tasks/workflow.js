@@ -111,7 +111,13 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     let changed = false;
     try {
       const result = await materials({ ...input, sessionId });
-      if (result.ok === false) throw new Error(result.error.message);
+      if (result.ok === false) {
+        if (input.action === 'revoke' && result.error.code === 'identity_unknown') {
+          materialChanges?.publish(sessionId);
+          if (isCurrent()) await refresh(true);
+        }
+        throw new Error(result.error.message);
+      }
       changed = true;
       if (railTitle && !isCurrent()) return;
       let continuation;
@@ -143,32 +149,34 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
   const deny = (item) => h('button', { type: 'button', className: 'pg-button', disabled: disabled || busy,
     onClick: () => act({ action: 'deny', requestId: item.requestId }) }, msg('拒绝本次请求', 'Deny this request'));
   const scopeText = (item) => msg(`${item.kind === 'directory' ? `目录（${item.recursive ? '含子目录' : '仅直接文件'}）` : '文件'}：${item.path}`, `${item.kind === 'directory' ? `Directory (${item.recursive ? 'including subfolders' : 'direct files only'})` : 'File'}: ${item.path}`);
+  const resumeHandoffLabel = msg('继续交接', 'Resume handoff');
   if (railTitle) return h(React.Fragment, null,
     ...(snapshot?.requests || []).map((item) => h('article', { key: item.requestId, className: 'pg-rail-action', 'data-kind': 'material' },
       h('h3', null, msg('材料授权', 'Material access'), ' · ', railTitle),
-      h('p', null, item.operation === 'submit'
+      h('p', null, item.resumable ? msg('这些材料已授权，可以继续交接。', 'These materials are approved. You can resume the handoff.') : item.operation === 'submit'
         ? msg('允许引用下列工作区外材料并继续提交请求。', 'Allow the materials outside the workspace below and continue the submission request.')
         : msg('允许记录下列工作区外材料的引用。', 'Allow the references below to materials outside the workspace.')),
       h('ul', { className: 'pg-rail-material-paths' }, item.scopes.map((entry) =>
         h('li', { key: entry.path }, scopeText(entry)))),
       h('div', { className: 'pg-actions' },
         h('button', { type: 'button', className: 'pg-button pg-primary', disabled: disabled || busy,
-          onClick: () => act({ action: 'authorize', requestId: item.requestId, ...defaults }) }, msg('允许', 'Allow')),
+          onClick: () => act({ action: 'authorize', requestId: item.requestId, ...defaults }) }, item.resumable ? resumeHandoffLabel : msg('允许', 'Allow')),
         deny(item)),
-      h('p', null, msg('授权范围为所列路径，仅限本次操作。', 'Access covers the listed paths for this operation only.')))),
+      item.resumable ? null : h('p', null, msg('授权范围为所列路径，仅限本次操作。', 'Access covers the listed paths for this operation only.')))),
     visibleError ? h('p', { className: 'pg-error pg-rail-action', role: 'alert' }, visibleError,
       h('button', { type: 'button', className: 'pg-button', disabled: busy, onClick: refreshFromView }, msg('刷新权限', 'Refresh access'))) : null);
   if (inline) return h('aside', { className: 'pg-submit-access', 'aria-label': msg('外部材料权限', 'External material permissions') },
     h('header', null, h('h2', null, h('span', { className: 'pg-submit-lock', 'aria-hidden': true }), msg('外部材料权限', 'External material permissions')),
-      snapshot?.requests.length ? h('span', { className: 'pg-submit-pending' }, msg(`${snapshot.requests.length} 待授权`, `${snapshot.requests.length} pending`)) : null),
+      snapshot?.requests.length ? h('span', { className: 'pg-submit-pending' }, msg(`${snapshot.requests.length} 待处理`, `${snapshot.requests.length} pending`)) : null),
     ...(snapshot?.requests || []).map((item) => {
       const choice = { ...defaults, ...choices[item.requestId] };
       return h('div', { key: item.requestId, className: 'pg-submit-access-card' },
-      h('p', null, msg('Agent 请求引用工作区外的材料', 'The Agent requests materials outside the workspace')),
+      h('p', null, item.resumable ? msg('这些材料已授权，可以继续交接。', 'These materials are approved. You can resume the handoff.')
+        : msg('Agent 请求引用工作区外的材料', 'The Agent requests materials outside the workspace')),
       ...item.scopes.map((entry) => h('div', { key: entry.path, className: 'pg-submit-path' },
         h('code', null, entry.path), h('small', null, entry.kind === 'directory' ? msg('目录', 'Directory') : msg('文件', 'File'), ' · ',
           item.operation === 'submit' ? msg('用途：提交材料引用', 'Purpose: submission materials') : msg('用途：记录材料引用', 'Purpose: record material references')))),
-      h('fieldset', { disabled: disabled || busy },
+      item.resumable ? null : h('fieldset', { disabled: disabled || busy },
         h('legend', null, msg('允许范围', 'Allow access for')),
         [['operation', msg('仅本次操作允许', 'This operation only'), msg('默认 · 只用于这一次交接', 'Default · This handoff only')],
           ['task', msg('本次任务内允许', 'This task'), msg('按路径和用途限定', 'Limited to these paths and this purpose')]].map(([value, label, hint]) =>
@@ -181,7 +189,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
       h('div', { className: 'pg-actions' },
         h('button', { type: 'button', className: 'pg-button pg-primary', disabled: disabled || busy,
           onClick: () => act({ action: 'authorize', requestId: item.requestId, ...choice }) },
-        item.operation === 'submit' ? msg('允许引用并继续交接', 'Allow references and resume handoff') : msg('允许引用并继续记录', 'Allow references and resume recording')),
+        item.resumable ? resumeHandoffLabel : item.operation === 'submit' ? msg('允许引用并继续交接', 'Allow references and resume handoff') : msg('允许引用并继续记录', 'Allow references and resume recording')),
         deny(item)));
     }),
     snapshot?.grants.length ? h('section', { className: 'pg-submit-grants' },
@@ -202,15 +210,17 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     h('h4', null, msg('外部材料权限', 'External material permissions')),
     h('p', { className: 'pg-note' }, msg('仅用于当前任务所列比赛材料引用和后续读取。此授权不代表同意提交；平台提交仍需单独请求。任务结束、工作区切换或宿主重启后失效。', 'Access covers the listed material references and subsequent reads for this task. Submitting to the platform requires a separate request. Access expires when the task ends, the workspace changes, or the host restarts.')),
     ...(snapshot?.requests || []).map((item) => h('div', { key: item.requestId, className: 'pg-form' },
-      h('p', { className: 'pg-note' }, item.operation === 'submit' ? msg('为已请求的提交传递材料引用。授权后继续交接，配额例外仍需答复。', 'Pass material references for the requested submission. Granting access resumes the handoff. Quota exceptions still require your response.') : msg('记录材料引用。授权后继续记录，不会上传。', 'Record material references. Granting access resumes recording without uploading files.')),
+      h('p', { className: 'pg-note' }, item.resumable ? msg('这些材料已授权，可以继续交接。', 'These materials are approved. You can resume the handoff.')
+        : item.operation === 'submit' ? msg('为已请求的提交传递材料引用。授权后继续交接，配额例外仍需答复。', 'Pass material references for the requested submission. Granting access resumes the handoff. Quota exceptions still require your response.') : msg('记录材料引用。授权后继续记录，不会上传。', 'Record material references. Granting access resumes recording without uploading files.')),
       ...item.scopes.map((entry) => h('p', { key: entry.path, className: 'pg-note pg-path' }, scopeText(entry))),
-      h('label', { className: 'pg-field' }, msg('允许范围', 'Allow access for'), h('select', { value: choices[item.requestId]?.scope ?? defaults.scope, disabled: disabled || busy, onChange: (event) => choose(item.requestId, { scope: event.target.value }) },
+      item.resumable ? null : h('label', { className: 'pg-field' }, msg('允许范围', 'Allow access for'), h('select', { value: choices[item.requestId]?.scope ?? defaults.scope, disabled: disabled || busy, onChange: (event) => choose(item.requestId, { scope: event.target.value }) },
         h('option', { value: 'operation' }, msg('仅本次操作允许', 'This operation only')), h('option', { value: 'task' }, msg('本次任务内允许', 'This task')))),
-      item.scopes.some((entry) => entry.kind === 'directory') ? h('label', { className: 'pg-field' },
+      !item.resumable && item.scopes.some((entry) => entry.kind === 'directory') ? h('label', { className: 'pg-field' },
         h('input', { type: 'checkbox', checked: choices[item.requestId]?.recursive ?? defaults.recursive, disabled: disabled || busy, onChange: (event) => choose(item.requestId, { recursive: event.target.checked }) }), msg('目录授权包含子目录', 'Include subfolders in directory access')) : null,
       h('div', { className: 'pg-actions' },
         h('button', { className: 'pg-button pg-primary', disabled: disabled || busy,
-          onClick: () => act({ action: 'authorize', requestId: item.requestId, ...defaults, ...choices[item.requestId] }) }, item.operation === 'submit' ? msg('允许引用并继续交接', 'Allow references and resume handoff') : msg('允许引用并继续记录', 'Allow references and resume recording')),
+          onClick: () => act({ action: 'authorize', requestId: item.requestId, ...defaults, ...choices[item.requestId] }) },
+        item.resumable ? resumeHandoffLabel : item.operation === 'submit' ? msg('允许引用并继续交接', 'Allow references and resume handoff') : msg('允许引用并继续记录', 'Allow references and resume recording')),
         deny(item)))),
     snapshot?.grants?.length ? h(React.Fragment, null,
       h('p', { className: 'pg-note' }, msg('本次任务已允许的范围', 'Access granted for this task')),
