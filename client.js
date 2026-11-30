@@ -3589,7 +3589,37 @@ function CompetitionNoticeSetting({ memory }) {
   );
 }
 __name(CompetitionNoticeSetting, "CompetitionNoticeSetting");
-function CompetitionNotices({ memory, query, onCoordinate }) {
+function useCompetitionNoticeReader(query, active) {
+  const reader = React10.useMemo(() => {
+    let transport;
+    let snapshot2;
+    return {
+      read(refresh = false) {
+        if (!snapshot2 || refresh) {
+          transport ??= new AbortController();
+          const request = query({ action: "competition_notices" }, transport.signal);
+          snapshot2 = request;
+          const clear = /* @__PURE__ */ __name(() => {
+            if (snapshot2 === request) snapshot2 = void 0;
+          }, "clear");
+          void request.then((value) => {
+            if (!value?.ok) clear();
+          }, clear);
+        }
+        return snapshot2;
+      },
+      close() {
+        transport?.abort();
+        transport = void 0;
+        snapshot2 = void 0;
+      }
+    };
+  }, [query, active]);
+  React10.useLayoutEffect(() => reader.close, [reader]);
+  return reader.read;
+}
+__name(useCompetitionNoticeReader, "useCompetitionNoticeReader");
+function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
   const [view, setView] = React10.useState(null);
   const [now, setNow] = React10.useState(Date.now);
   const [readingKey, setReadingKey] = React10.useState("");
@@ -3601,7 +3631,7 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
     async function check() {
       let snapshot2;
       try {
-        snapshot2 = await query({ action: "competition_notices" }, abort.signal);
+        snapshot2 = await readNotices();
       } catch {
         return;
       }
@@ -3620,7 +3650,7 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
       abort.abort();
       reading.current?.abort();
     };
-  }, [memory, query]);
+  }, [memory, readNotices]);
   React10.useEffect(() => {
     if (!view?.items.length) return;
     const boundaries = [...view.activityByKey.values()].flatMap((schedules) => schedules.flatMap(({ start, end }) => [start, end]).filter((time) => time !== null));
@@ -8039,18 +8069,22 @@ function ControllerRailResults({ account, platformBase, query, refresh, taskRevi
   );
 }
 __name(ControllerRailResults, "ControllerRailResults");
-function ControllerRailSchedule({ platformBase, query, refresh, taskRevision }) {
+function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevision }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
   const [now, setNow] = React20.useState(Date.now);
-  const identity = useRequestScope([root, query]);
-  const scope = useRequestScope([identity, refresh, taskRevision, Math.floor(now / 6e4)]);
+  const identity = useRequestScope([root, readNotices]);
+  const revision = JSON.stringify([refresh, taskRevision, Math.floor(now / 6e4)]);
+  const scope = useRequestScope([identity, revision]);
+  const lastRevision = React20.useRef(null);
   const [snapshot2, setSnapshot] = React20.useState(null);
   React20.useEffect(() => {
-    if (!query) return;
+    if (!readNotices) return;
     const read = scope.begin("schedule");
     if (!read) return;
-    void query({ action: "competition_notices" }, read.signal).then((value) => {
+    const refreshSnapshot = lastRevision.current !== null && lastRevision.current !== revision;
+    lastRevision.current = revision;
+    void readNotices(refreshSnapshot).then((value) => {
       if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || !Array.isArray(value.sources) || root && webRootOf(value.scope) !== root) return;
       setNow(Date.now());
       setSnapshot({ identity, items: value.items, sources: new Set(value.sources) });
@@ -8058,7 +8092,7 @@ function ControllerRailSchedule({ platformBase, query, refresh, taskRevision }) 
     }).finally(read.finish);
   }, [scope]);
   React20.useEffect(() => {
-    if (!query) return;
+    if (!readNotices) return;
     const timer = setInterval(() => setNow(Date.now()), 6e4);
     return () => clearInterval(timer);
   }, [identity]);
@@ -8258,6 +8292,7 @@ var PRIMARY_TABS = ["home", "controller", "catalog", "submissions", "author"];
 function ControllerPanel(props) {
   const language = usePluginLanguage();
   const workbenchActive = props.usePanelInfo?.((info) => info.activePanelId === "playground") ?? true;
+  const readNotices = useCompetitionNoticeReader(props.query, workbenchActive);
   const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
   const sessions = useSessions((value) => value);
@@ -9004,7 +9039,7 @@ function ControllerPanel(props) {
     "div",
     { className: "pg-controller" },
     h("style", null, css + controllerPanelCss + codexCss),
-    workbenchActive ? h(CompetitionNotices, { query: props.query, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
+    workbenchActive ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h(
       "header",
       { className: "pg-controller-bar", style: view === "settings" ? { display: "none" } : void 0 },
@@ -9291,7 +9326,7 @@ function ControllerPanel(props) {
             ) : null,
             controllerRunning(taskRows || [], language),
             h(ControllerRailResults, { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision, submissionChanges: props.submissionChanges }),
-            h(ControllerRailSchedule, { platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision }),
+            h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
             taskRailStatus ?? (emptyTaskRail || tasks?.kind === "ready" ? null : !tasks ? h("p", { role: "status" }, msg("正在读取任务…", "Loading tasks…")) : h("p", { role: "alert" }, msg("无法读取任务。", "Could not load tasks."), h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setTaskRetry(taskRetry + 1), "onClick") }, msg("重试", "Retry")))),
             taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item)),
             expectedId && props.codexChats ? h(ExternalCodexChats, {

@@ -100,7 +100,33 @@ export function CompetitionNoticeSetting({ memory }) {
     } }));
 }
 
-export function CompetitionNotices({ memory, query, onCoordinate }) {
+export function useCompetitionNoticeReader(query, active) {
+  const reader = React.useMemo(() => {
+    let transport;
+    let snapshot;
+    return {
+      read(refresh = false) {
+        if (!snapshot || refresh) {
+          transport ??= new AbortController();
+          const request = query({ action: 'competition_notices' }, transport.signal);
+          snapshot = request;
+          const clear = () => { if (snapshot === request) snapshot = undefined; };
+          void request.then((value) => { if (!value?.ok) clear(); }, clear);
+        }
+        return snapshot;
+      },
+      close() {
+        transport?.abort();
+        transport = undefined;
+        snapshot = undefined;
+      },
+    };
+  }, [query, active]);
+  React.useLayoutEffect(() => reader.close, [reader]);
+  return reader.read;
+}
+
+export function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
   const [view, setView] = React.useState(null);
   const [now, setNow] = React.useState(Date.now);
   const [readingKey, setReadingKey] = React.useState('');
@@ -111,7 +137,7 @@ export function CompetitionNotices({ memory, query, onCoordinate }) {
     const abort = new AbortController();
     async function check() {
       let snapshot;
-      try { snapshot = await query({ action: 'competition_notices' }, abort.signal); }
+      try { snapshot = await readNotices(); }
       catch { return; }
       if (abort.signal.aborted || !snapshot?.ok) return;
       const state = readState(memory);
@@ -124,7 +150,7 @@ export function CompetitionNotices({ memory, query, onCoordinate }) {
     }
     void check();
     return () => { abort.abort(); reading.current?.abort(); };
-  }, [memory, query]);
+  }, [memory, readNotices]);
   React.useEffect(() => {
     if (!view?.items.length) return;
     const boundaries = [...view.activityByKey.values()].flatMap((schedules) =>

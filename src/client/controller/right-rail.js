@@ -171,18 +171,22 @@ export function ControllerRailResults({ account, platformBase, query, refresh, t
     })) : h('p', null, msg('暂无提交记录。', 'No submissions yet.')));
 }
 
-export function ControllerRailSchedule({ platformBase, query, refresh, taskRevision }) {
+export function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevision }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
   const [now, setNow] = React.useState(Date.now);
-  const identity = useRequestScope([root, query]);
-  const scope = useRequestScope([identity, refresh, taskRevision, Math.floor(now / 60000)]);
+  const identity = useRequestScope([root, readNotices]);
+  const revision = JSON.stringify([refresh, taskRevision, Math.floor(now / 60000)]);
+  const scope = useRequestScope([identity, revision]);
+  const lastRevision = React.useRef(null);
   const [snapshot, setSnapshot] = React.useState(null);
   React.useEffect(() => {
-    if (!query) return;
+    if (!readNotices) return;
     const read = scope.begin('schedule');
     if (!read) return;
-    void query({ action: 'competition_notices' }, read.signal).then((value) => {
+    const refreshSnapshot = lastRevision.current !== null && lastRevision.current !== revision;
+    lastRevision.current = revision;
+    void readNotices(refreshSnapshot).then((value) => {
       if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || !Array.isArray(value.sources)
         || (root && webRootOf(value.scope) !== root)) return;
       setNow(Date.now());
@@ -190,7 +194,7 @@ export function ControllerRailSchedule({ platformBase, query, refresh, taskRevis
     }).catch(() => {}).finally(read.finish);
   }, [scope]);
   React.useEffect(() => {
-    if (!query) return;
+    if (!readNotices) return;
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, [identity]);

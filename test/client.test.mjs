@@ -143,19 +143,26 @@ async function workbenchNoticeFixture(t, query, { view, workspaces = [] } = {}) 
     renderSlot: () => null, inspectController: async () => ({ kind: 'absent' }) };
   if (view) actions.controllerSelection.view = view;
   const tree = () => f.render(main.Component, props);
-  let mounted;
-  const effects = [];
-  const unmount = () => {
-    effects.splice(0).forEach(({ cleanup }) => cleanup?.());
-    if (mounted) f.unmount(mounted.type);
-    mounted = undefined;
+  const children = new Map();
+  const unmount = (name) => {
+    const child = children.get(name);
+    if (!child) return;
+    child.effects.forEach(({ cleanup }) => cleanup?.());
+    f.unmount(child.type);
+    children.delete(name);
   };
-  t.after(unmount);
-  async function modal() {
-    const element = f.find(tree(), (node) => node.type?.name === 'CompetitionNotices');
-    if (element?.type !== mounted?.type || element?.props.key !== mounted?.props.key) unmount();
-    mounted = element;
-    if (!mounted) return null;
+  t.after(() => {
+    for (const name of children.keys()) unmount(name);
+    f.unmount(main.Component);
+  });
+  async function renderChild(name) {
+    const element = f.find(tree(), (node) => node.type?.name === name);
+    const previous = children.get(name);
+    if (element?.type !== previous?.type || element?.props.key !== previous?.key) unmount(name);
+    if (!element) return null;
+    const child = children.get(name) ?? { type: element.type, key: element.props.key, effects: [] };
+    children.set(name, child);
+    const { effects } = child;
     f.effects.length = 0;
     f.render(element.type, element.props);
     f.effects.splice(0).forEach((effect, index) => {
@@ -170,17 +177,19 @@ async function workbenchNoticeFixture(t, query, { view, workspaces = [] } = {}) 
   }
   const tab = () => text(f.find(tree(), (node) => node.props?.role === 'tab' && node.props['aria-selected']));
   const selectTab = (label) => f.find(tree(), buttonLabelled(label)).props.onClick();
-  return { f, actions, tree, modal, tab, selectTab,
+  return { f, actions, tree, tab, selectTab,
+    modal: () => renderChild('CompetitionNotices'), schedule: () => renderChild('ControllerRailSchedule'),
     enter: () => { activePanelId = 'playground'; },
     leave: () => { activePanelId = null; } };
 }
 
 const workbenchNoticeSnapshot = (key) => ({
   ok: true, scope: 'https://example.com', sources: ['seasons'],
-  items: [{ key, source: 'seasons', titleZh: key, officialStatus: 'active' }],
+  items: [{ key, source: 'seasons', titleZh: key, officialStatus: 'active', endAt: '2030-12-01T23:00:00+08:00' }],
 });
 
-test('first workbench entry checks alerts on Home without a workspace and tab changes keep the visit', async (t) => {
+test('first workbench entry checks alerts on Home without a workspace and the controller rail reuses the snapshot', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-30T12:00:00+08:00'));
   let reads = 0;
   const h = await workbenchNoticeFixture(t, (input) => {
     assert.deepEqual(input, { action: 'competition_notices' });
@@ -197,6 +206,11 @@ test('first workbench entry checks alerts on Home without a workspace and tab ch
   buttonLabeled(h.f, await h.modal(), '知道了').props.onClick();
   h.selectTab('主控');
   assert.equal(await h.modal(), null);
+  assert.match(text(await h.schedule()), /比赛节奏.*本周比赛/);
+  h.selectTab('提交');
+  assert.equal(await h.schedule(), null);
+  h.selectTab('主控');
+  assert.match(text(await h.schedule()), /本周比赛/);
   h.selectTab('提交');
   assert.equal(await h.modal(), null);
   assert.equal(reads, 1);
@@ -258,7 +272,10 @@ test('upgrading enabled competition alerts retains history, batches new entries 
     useSessions: (select) => select({ ids: [], byId: {} }), useWorkspaces: (select) => select({ items: [] }),
     renderSlot: () => null, query: async ({ action }) => { assert.equal(action, 'competition_notices'); reads++; return snapshot; } };
   const view = () => f.render(main.Component, props);
-  const enter = () => f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'));
+  const enter = () => {
+    f.unmount(main.Component);
+    return f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'));
+  };
   assert.equal(await enter(), null);
   snapshot = { ...snapshot, sources: [], items: [] };
   assert.equal(await enter(), null);
@@ -314,7 +331,10 @@ test('English first-use alerts require an explicit choice and snooze until Beiji
     useSessions: (select) => select({ ids: [], byId: {} }), useWorkspaces: (select) => select({ items: [] }),
     renderSlot: () => null, query: async () => { reads++; return { ok: true, scope: 'site', sources: ['seasons'], items }; } };
   const notice = () => f.find(f.render(main.Component, props), (node) => node.type?.name === 'CompetitionNotices');
-  const enter = () => f.mount(notice());
+  const enter = () => {
+    f.unmount(main.Component);
+    return f.mount(notice());
+  };
   const titles = (tree) => findAll(tree, (node) => node.type === 'h3').map(text);
   const first = await enter();
   assert.equal(first.props.title, 'Ongoing competitions');
@@ -6876,6 +6896,7 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
   workspaceItems = [{ workspaceId: 'one', title: 'One', sessionIds: ['main-one'] }, { workspaceId: 'two', title: 'Two', sessionIds: ['main-two'] }],
 } = {}) {
   const calls = [];
+  let activePanelId = 'playground';
   const f = await clientFixture(t, { uiWorkspace: { openSession: (id) => calls.push(['native', id]), pickDirectory },
     workspaces: { create: async ({ path }) => {
       calls.push(['register', path]);
@@ -6883,7 +6904,7 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
       workspaceItems = [...workspaceItems, created];
       return created;
     } },
-    layout: { selectPanel: (panel) => calls.push(['panel', panel]) }, connection: { rpc: { call: async (_route, endpoint, { args: { input } }) => {
+    layout: { panelInfo: { getSnapshot: () => ({ activePanelId }) }, selectPanel: (panel) => calls.push(['panel', panel]) }, connection: { rpc: { call: async (_route, endpoint, { args: { input } }) => {
     if (endpoint === 'playgroundQueries/query') {
       return { ok: true, value: query ? await query(input) : { competitions: { items: [] }, challenges: { items: [challengeCard] } } };
     }
@@ -6894,7 +6915,8 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
   const actions = main.definition.inject();
   const selectedSession = { id: 'unrelated', retainedBy: { mainView: 1 } };
   actions.controllerSelection.workspaceId = workspaceId;
-  const props = { ...actions, useControllerTarget: (select) => select(actions.hooks.controllerTarget.getSnapshot()),
+  const props = { ...actions, usePanelInfo: (select) => select(actions.hooks.panelInfo.getSnapshot()),
+    useControllerTarget: (select) => select(actions.hooks.controllerTarget.getSnapshot()),
     useWorkspaces: (select) => select({ phase: 'ready', items: workspaceItems }),
     useSessions: (select) => select({ ids: [selectedSession.id], byId: { [selectedSession.id]: selectedSession } }),
     inspectController: async ({ workspaceId }) => inspections[workspaceId],
@@ -6948,7 +6970,12 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
     f.unmount(main.Component);
     await refresh();
   };
-  const notices = () => f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'));
+  const notices = () => {
+    activePanelId = null;
+    view();
+    activePanelId = 'playground';
+    return f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'));
+  };
   return { f, calls, view, notices, catalog, cardButton, modal, modalWorkspace, chooseModalWorkspace, workspaceRadios, modalButton, checkStatement, changeWorkspace, refresh, remount, dispatchCalls };
 }
 
@@ -10934,13 +10961,13 @@ test('[right-rail] merges season and hub deadlines and prefers the active round 
   const hub = { ...season, source: 'hub', endAt: at(2) };
   const round = { ...season, key: 'round-1', parentKey: season.key, title: 'Round 1', endAt: at(1) };
   const read = async (items) => {
-    const query = async () => ({ ok: true, scope: railBase, sources: ['seasons', 'hub'], items });
-    const f = await rightRailFixture(t, { query });
+    const readNotices = async () => ({ ok: true, scope: railBase, sources: ['seasons', 'hub'], items });
+    const f = await rightRailFixture(t);
     const view = submitRaceView({ ...f.f, renderElement: f.renderElement }, f.schedule);
     try {
-      view.update({ query, platformBase: railBase });
+      view.update({ readNotices, platformBase: railBase });
       await settle();
-      return findAll(view.update({ query, platformBase: railBase }), (node) => node.type === 'li');
+      return findAll(view.update({ readNotices, platformBase: railBase }), (node) => node.type === 'li');
     } finally { view.unmount(); }
   };
   const parentRows = await read([season, hub]);
