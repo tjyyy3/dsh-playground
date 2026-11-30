@@ -171,12 +171,14 @@ export function ControllerRailResults({ account, platformBase, query, refresh, t
     })) : h('p', null, msg('暂无提交记录。', 'No submissions yet.')));
 }
 
+const scheduleRefreshMs = 60_000;
+
 export function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevision }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
   const [now, setNow] = React.useState(Date.now);
   const identity = useRequestScope([root, readNotices]);
-  const revision = JSON.stringify([refresh, taskRevision, Math.floor(now / 60000)]);
+  const revision = JSON.stringify([refresh, taskRevision, Math.floor(now / scheduleRefreshMs)]);
   const scope = useRequestScope([identity, revision]);
   const lastRevision = React.useRef(null);
   const [snapshot, setSnapshot] = React.useState(null);
@@ -186,7 +188,7 @@ export function ControllerRailSchedule({ platformBase, readNotices, refresh, tas
     if (!read) return;
     const refreshSnapshot = lastRevision.current !== null && lastRevision.current !== revision;
     lastRevision.current = revision;
-    void readNotices(refreshSnapshot).then((value) => {
+    void readNotices({ refresh: refreshSnapshot, maxAge: scheduleRefreshMs }).then((value) => {
       if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || !Array.isArray(value.sources)
         || (root && webRootOf(value.scope) !== root)) return;
       setNow(Date.now());
@@ -195,7 +197,7 @@ export function ControllerRailSchedule({ platformBase, readNotices, refresh, tas
   }, [scope]);
   React.useEffect(() => {
     if (!readNotices) return;
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    const timer = setInterval(() => setNow(Date.now()), scheduleRefreshMs);
     return () => clearInterval(timer);
   }, [identity]);
   if (snapshot?.identity !== identity) return null;

@@ -3597,19 +3597,20 @@ function useCompetitionNoticeReader(query, active) {
     let transport;
     let snapshot2;
     return {
-      read(refresh = false) {
-        if (!snapshot2 || refresh) {
+      read({ refresh = false, maxAge = Infinity } = {}) {
+        if (!snapshot2 || snapshot2.loadedAt !== null && (refresh || Date.now() - snapshot2.loadedAt >= maxAge)) {
           transport ??= new AbortController();
-          const request = query({ action: "competition_notices" }, transport.signal);
+          const request = { promise: query({ action: "competition_notices" }, transport.signal), loadedAt: null };
           snapshot2 = request;
           const clear = /* @__PURE__ */ __name(() => {
             if (snapshot2 === request) snapshot2 = void 0;
           }, "clear");
-          void request.then((value) => {
+          void request.promise.then((value) => {
             if (!value?.ok) clear();
+            else request.loadedAt = Date.now();
           }, clear);
         }
-        return snapshot2;
+        return snapshot2.promise;
       },
       close() {
         transport?.abort();
@@ -8076,12 +8077,13 @@ function ControllerRailResults({ account, platformBase, query, refresh, taskRevi
   );
 }
 __name(ControllerRailResults, "ControllerRailResults");
+var scheduleRefreshMs = 6e4;
 function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevision }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
   const [now, setNow] = React20.useState(Date.now);
   const identity = useRequestScope([root, readNotices]);
-  const revision = JSON.stringify([refresh, taskRevision, Math.floor(now / 6e4)]);
+  const revision = JSON.stringify([refresh, taskRevision, Math.floor(now / scheduleRefreshMs)]);
   const scope = useRequestScope([identity, revision]);
   const lastRevision = React20.useRef(null);
   const [snapshot2, setSnapshot] = React20.useState(null);
@@ -8091,7 +8093,7 @@ function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevisi
     if (!read) return;
     const refreshSnapshot = lastRevision.current !== null && lastRevision.current !== revision;
     lastRevision.current = revision;
-    void readNotices(refreshSnapshot).then((value) => {
+    void readNotices({ refresh: refreshSnapshot, maxAge: scheduleRefreshMs }).then((value) => {
       if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || !Array.isArray(value.sources) || root && webRootOf(value.scope) !== root) return;
       setNow(Date.now());
       setSnapshot({ identity, items: value.items, sources: new Set(value.sources) });
@@ -8100,7 +8102,7 @@ function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevisi
   }, [scope]);
   React20.useEffect(() => {
     if (!readNotices) return;
-    const timer = setInterval(() => setNow(Date.now()), 6e4);
+    const timer = setInterval(() => setNow(Date.now()), scheduleRefreshMs);
     return () => clearInterval(timer);
   }, [identity]);
   if (snapshot2?.identity !== identity) return null;

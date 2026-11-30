@@ -240,6 +240,34 @@ test('first workbench entry checks alerts on Home without a workspace and the co
   assert.equal(reads, 3);
 });
 
+test('the controller rail refreshes an expired workbench snapshot on entry', async (t) => {
+  let now = Date.parse('2026-11-30T12:00:00+08:00');
+  t.mock.method(Date, 'now', () => now);
+  let reads = 0;
+  const h = await workbenchNoticeFixture(t, () => workbenchNoticeSnapshot(++reads === 1 ? '本周比赛' : '新一期比赛'));
+  h.enter();
+  buttonLabeled(h.f, await h.modal(), '知道了').props.onClick();
+
+  now += 59_999;
+  h.selectTab('主控');
+  assert.match(text(await h.schedule()), /本周比赛/);
+  assert.equal(reads, 1);
+  h.selectTab('首页');
+  assert.equal(await h.schedule(), null);
+
+  now += 1;
+  h.selectTab('主控');
+  assert.match(text(await h.schedule()), /新一期比赛/);
+  assert.equal(reads, 2);
+  assert.equal(await h.modal(), null);
+
+  h.selectTab('赛题');
+  assert.equal(await h.schedule(), null);
+  h.selectTab('主控');
+  assert.match(text(await h.schedule()), /新一期比赛/);
+  assert.equal(reads, 2);
+});
+
 test('turning off a workbench alert updates the already-open settings switch', async (t) => {
   const h = await workbenchNoticeFixture(t, () => workbenchNoticeSnapshot('本周比赛'), { view: 'settings' });
   const toggle = async () => h.f.find(await h.settings(), (node) => node.props?.role === 'switch');

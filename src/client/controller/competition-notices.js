@@ -108,15 +108,18 @@ export function useCompetitionNoticeReader(query, active) {
     let transport;
     let snapshot;
     return {
-      read(refresh = false) {
-        if (!snapshot || refresh) {
+      read({ refresh = false, maxAge = Infinity } = {}) {
+        if (!snapshot || (snapshot.loadedAt !== null && (refresh || Date.now() - snapshot.loadedAt >= maxAge))) {
           transport ??= new AbortController();
-          const request = query({ action: 'competition_notices' }, transport.signal);
+          const request = { promise: query({ action: 'competition_notices' }, transport.signal), loadedAt: null };
           snapshot = request;
           const clear = () => { if (snapshot === request) snapshot = undefined; };
-          void request.then((value) => { if (!value?.ok) clear(); }, clear);
+          void request.promise.then((value) => {
+            if (!value?.ok) clear();
+            else request.loadedAt = Date.now();
+          }, clear);
         }
-        return snapshot;
+        return snapshot.promise;
       },
       close() {
         transport?.abort();
