@@ -5581,6 +5581,11 @@ var homeCss = `
   .pg-home-stats > div { display:flex; flex-direction:column-reverse; gap:3px; }
   .pg-home-stats dt,.pg-home-work-facts dt { color:var(--pg-muted); font-size:12px; }
   .pg-home-stats dd { color:var(--pg-text); margin:0; font:600 clamp(13px,1.82cqw,26px)/1.15 var(--pg-font-mono); overflow-wrap:anywhere; }
+  .pg-home-stats dd .pg-home-section-status { margin:4px 0 0; }
+  .pg-home-section-status { display:flex; flex-wrap:wrap; align-items:center; gap:4px var(--pg-s8); margin-bottom:var(--pg-s8); color:var(--pg-muted); font:12px/1.4 var(--pg-font-mono); }
+  .pg-home-section-status .pg-button { min-height:24px; padding-inline:6px; }
+  .pg-home-placeholder { min-width:0; padding:var(--pg-s12) var(--pg-s16); border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-control); }
+  .pg-home-placeholder .pg-home-section-status { margin:var(--pg-s8) 0 0; }
   .pg-home-work { padding:var(--pg-s16); }
   .pg-home-work > h2 { border-bottom:1px solid var(--pg-control-line); padding-bottom:10px; margin-bottom:10px; }
   .pg-home-work-facts { display:grid; }
@@ -5631,6 +5636,8 @@ var homeCss = `
 
 // src/client/home/index.js
 var HOME_REFRESH_MS = 5 * 60 * 1e3;
+var HOME_SECTIONS = ["facets", "participation", "discussions", "competitions", "challenges", "feed"];
+var updateTime = new Intl.DateTimeFormat(void 0, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 var positiveCount = /* @__PURE__ */ __name((value) => Number.isSafeInteger(value) && value > 0, "positiveCount");
 var formatHomeNumber = /* @__PURE__ */ __name((value) => new Intl.NumberFormat(currentLanguage() === "zh" ? "zh-CN" : "en").format(value), "formatHomeNumber");
 var offsetTime = /[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
@@ -5672,18 +5679,109 @@ function homeAction(label2, onClick, primary = false, extra = {}) {
   return h("button", { ...extra, type: "button", className: "pg-button" + (primary ? " pg-primary" : ""), onClick }, label2);
 }
 __name(homeAction, "homeAction");
-function statsRow(stats) {
+function sectionStatus(block, retry, label2) {
+  if (block?.status === "ready") return null;
+  const updatedAt = block?.entry?.updatedAt;
+  const time = Number.isFinite(updatedAt) ? updateTime.format(updatedAt) : null;
+  const failure = block?.status === "partial" ? block.entry?.metadataStale ? msg("赛事信息暂未同步", "Some competition information could not be refreshed") : msg("有赛程未更新", "Some schedules could not be refreshed") : msg("读取失败", "Could not load");
+  return h(
+    "span",
+    { className: "pg-home-section-status" },
+    time && h("time", { dateTime: new Date(updatedAt).toISOString() }, msg("更新于 " + time, "Updated at " + time)),
+    ["failed", "partial"].includes(block?.status) ? h(
+      React15.Fragment,
+      null,
+      h("span", { role: "status" }, failure),
+      homeAction(msg("重试", "Retry"), retry, false, { "aria-label": msg("重试 " + label2, "Retry " + label2) })
+    ) : h("span", { role: "status" }, msg("加载中", "Loading"))
+  );
+}
+__name(sectionStatus, "sectionStatus");
+function statsRow(sections, refresh) {
   const fields = [
-    ["challenges", msg("开放挑战", "Open challenges")],
-    ["disciplines", msg("学科", "Disciplines")],
-    ["attempts", msg("累计尝试", "Total attempts")],
-    ["discussions", msg("讨论", "Discussions")],
-    ["knights", msg("骑士", "Knights")]
+    ["facets", "challenges", msg("开放挑战", "Open challenges")],
+    ["facets", "disciplines", msg("学科", "Disciplines")],
+    ["facets", "attempts", msg("累计尝试", "Total attempts")],
+    ["discussions", null, msg("讨论", "Discussions")],
+    ["participation", null, msg("骑士", "Knights")]
   ];
-  if (!fields.every(([name]) => positiveCount(stats?.[name]))) return null;
-  return h("dl", { className: "pg-home-stats" }, fields.map(([key2, label2]) => h("div", { key: key2 }, h("dt", null, label2), h("dd", null, formatHomeNumber(stats[key2])))));
+  return h("dl", { className: "pg-home-stats" }, fields.map(([name, key2, label2]) => {
+    const block = sections[name];
+    const data = block?.entry?.value;
+    const value = key2 ? data?.[key2] : data;
+    const count = Number.isSafeInteger(value) && value >= 0 ? formatHomeNumber(value) : null;
+    const status = !key2 || key2 === "challenges" ? sectionStatus(block, () => refresh(name), key2 ? msg("挑战统计", "Challenge statistics") : label2) : null;
+    return h(
+      "div",
+      { key: key2 ?? name },
+      h("dt", null, label2),
+      h("dd", null, count ?? "—", status)
+    );
+  }));
 }
 __name(statsRow, "statsRow");
+function useHomeSections(query) {
+  const scope = useRequestScope([query]);
+  const [home, setHome] = React15.useState(null);
+  const update = /* @__PURE__ */ __name((change) => setHome((current) => ({
+    scope,
+    sections: change(current?.scope === scope ? current.sections : {})
+  })), "update");
+  const setSection = /* @__PURE__ */ __name((name, change) => update((sections) => ({
+    ...sections,
+    [name]: change(sections[name])
+  })), "setSection");
+  async function refresh(name) {
+    const request = scope.begin(name);
+    if (!request) return;
+    setSection(name, (previous) => ({ ...previous, status: "loading" }));
+    try {
+      const result = await query({ action: "home_section", section: name }, request.signal);
+      if (!request.isCurrent()) return;
+      if (result?.value !== void 0) {
+        const { value, updatedAt, metadataStale } = result;
+        setSection(name, () => ({ status: result.ok ? "ready" : "failed", entry: { value, updatedAt, metadataStale } }));
+      } else {
+        setSection(name, (previous) => ({ ...previous, status: "failed" }));
+      }
+    } catch {
+      if (request.isCurrent()) setSection(name, (previous) => ({ ...previous, status: "failed" }));
+    } finally {
+      request.finish();
+    }
+  }
+  __name(refresh, "refresh");
+  React15.useEffect(() => {
+    const request = scope.begin("cache");
+    if (!request) return;
+    const showCached = /* @__PURE__ */ __name(async () => {
+      try {
+        const result = await query({ action: "home_cache" }, request.signal);
+        if (!request.isCurrent() || !result?.ok) return;
+        update((sections) => {
+          const next = { ...sections };
+          for (const name of HOME_SECTIONS) {
+            const entry = result.sections?.[name];
+            if (entry && !next[name]?.entry) next[name] = { ...next[name], entry };
+          }
+          return next;
+        });
+      } catch {
+      } finally {
+        request.finish();
+      }
+    }, "showCached");
+    const refreshAll = /* @__PURE__ */ __name(() => HOME_SECTIONS.forEach((name) => {
+      void refresh(name);
+    }), "refreshAll");
+    void showCached();
+    refreshAll();
+    const timer = setInterval(refreshAll, HOME_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [scope, query]);
+  return [home?.scope === scope ? home.sections : {}, refresh];
+}
+__name(useHomeSections, "useHomeSections");
 function readiness({ workspace, inspection, authStatus, actions }) {
   const codex = inspection?.codex;
   const agentReady = codex === "registered" || codex === "unavailable";
@@ -5776,27 +5874,37 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
   );
 }
 __name(myWork, "myWork");
-function competitionsSection(items, now, actions) {
-  if (!items?.length) return null;
+function competitionsSection(block, now, actions, retry) {
+  const title = msg("进行中的比赛", "Ongoing competitions");
+  const items = block?.entry?.value;
+  const partial = block?.status === "ready" && (block.entry?.metadataStale || items?.some(({ periodsStale }) => periodsStale));
+  const status = sectionStatus(partial ? { ...block, status: "partial" } : block, retry, title);
+  if (!items?.length) return status && h(
+    "section",
+    { className: "pg-home-competitions pg-home-placeholder", "aria-label": title },
+    h("strong", null, title),
+    status
+  );
   return h(
     "section",
-    { className: "pg-home-competitions" },
+    { className: "pg-home-competitions", "aria-label": title },
     h(
       "header",
       { className: "pg-home-section-head" },
-      h("h2", null, msg("进行中的比赛", "Ongoing competitions")),
+      h("h2", null, title),
       h("small", null, msg(items.length + " 场", items.length + " competitions")),
       homeAction(msg("查看全部 →", "View all →"), actions.browse)
     ),
+    status,
     h("ul", { className: "pg-home-contest-list" }, items.map((item) => {
       const period = item.periods?.find(({ slug }) => slug === startingPeriod(item));
       const schedule = period || item;
-      const status = schedule.status;
+      const status2 = schedule.status;
       const remaining = deadline(schedule, now);
       const count = period ? period.count : item.count;
       const start = noticeScheduleDate(schedule.startAt)?.ms;
       const end = noticeScheduleDate(schedule.endAt)?.ms;
-      const progress = status === "live" && Number.isFinite(start) && Number.isFinite(end) && start < now && now < end ? (now - start) / (end - start) : void 0;
+      const progress = status2 === "live" && Number.isFinite(start) && Number.isFinite(end) && start < now && now < end ? (now - start) / (end - start) : void 0;
       return h(
         "li",
         { key: item.id, className: "pg-home-contest" },
@@ -5804,7 +5912,8 @@ function competitionsSection(items, now, actions) {
         h(
           "div",
           { className: "pg-home-contest-meta" },
-          h("span", { "data-status": status }, competitionStatusText(status)),
+          h("span", { "data-status": status2 }, competitionStatusText(status2)),
+          item.periodsStale && h("span", null, msg("赛程暂未同步", "Schedule out of date")),
           remaining && h("span", null, remaining),
           positiveCount(count) && h("span", null, msg(formatHomeNumber(count) + " 道题", formatHomeNumber(count) + " challenges"))
         ),
@@ -5820,6 +5929,18 @@ function competitionsSection(items, now, actions) {
   );
 }
 __name(competitionsSection, "competitionsSection");
+function listSection(title, block, retry, list) {
+  const status = sectionStatus(block, retry, title);
+  if (!list && !status) return null;
+  return h(
+    "section",
+    { className: list ? void 0 : "pg-home-placeholder", "aria-label": title },
+    h(list ? "h2" : "strong", null, title),
+    status,
+    list
+  );
+}
+__name(listSection, "listSection");
 function latestAttempt(result, account) {
   if (!result?.ok) return void 0;
   const when = /* @__PURE__ */ __name(({ createdAt }) => Date.parse(createdAt) || 0, "when");
@@ -5827,33 +5948,11 @@ function latestAttempt(result, account) {
 }
 __name(latestAttempt, "latestAttempt");
 function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
-  const [snapshot2, setSnapshot] = React15.useState(null);
+  const [sections, refresh] = useHomeSections(query);
   const [attempt, setAttempt] = React15.useState(null);
   const [detail, setDetail] = React15.useState(null);
   const heading = React15.useRef(null);
   const entries = React15.useRef(/* @__PURE__ */ new Map());
-  React15.useEffect(() => {
-    const abort = new AbortController();
-    let running = false;
-    const refresh = /* @__PURE__ */ __name(async () => {
-      if (running) return;
-      running = true;
-      try {
-        const result = await query({ action: "home" }, abort.signal);
-        if (!abort.signal.aborted) setSnapshot(result?.ok ? result : null);
-      } catch {
-        if (!abort.signal.aborted) setSnapshot(null);
-      } finally {
-        running = false;
-      }
-    }, "refresh");
-    void refresh();
-    const timer = setInterval(refresh, HOME_REFRESH_MS);
-    return () => {
-      clearInterval(timer);
-      abort.abort();
-    };
-  }, [query]);
   React15.useEffect(() => {
     setAttempt(null);
     if (!controllerId || authStatus !== "authenticated" || account == null) return;
@@ -5873,8 +5972,36 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
     account: authStatus === "authenticated" ? account : void 0
   });
   const now = Date.now();
-  const feed = snapshot2?.feed?.slice(0, 8).map((item) => ({ ...item, text: feedText(item.text) })).filter((item) => item.text);
-  const challenges = snapshot2?.challenges?.slice(0, 6);
+  const feed = sections.feed?.entry?.value?.slice(0, 8).map((item) => ({ ...item, text: feedText(item.text) })).filter((item) => item.text);
+  const challenges = sections.challenges?.entry?.value?.slice(0, 6);
+  const latestList = challenges?.length ? h("ul", { className: "pg-home-latest" }, challenges.map((item) => {
+    const title = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
+    return h(
+      "li",
+      { key: item.id },
+      h("button", {
+        type: "button",
+        "aria-haspopup": "dialog",
+        ref: /* @__PURE__ */ __name((node) => {
+          if (node) entries.current.set(item.id, node);
+          else entries.current.delete(item.id);
+        }, "ref"),
+        onClick: /* @__PURE__ */ __name(() => setDetail({ ...item }), "onClick")
+      }, title),
+      positiveCount(item.attempts) ? h("span", null, msg(formatHomeNumber(item.attempts) + " 次", formatHomeNumber(item.attempts) + " attempts")) : null
+    );
+  })) : null;
+  const feedList = feed?.length ? h("ul", { className: "pg-home-feed" }, feed.map((item, index) => {
+    const when = relativeFeedTime(item.time, now);
+    return h(
+      "li",
+      { key: index },
+      h("span", null, item.text),
+      when ? h("time", { dateTime: item.time }, when) : null
+    );
+  })) : null;
+  const latestSection = listSection(msg("最新挑战", "Latest challenges"), sections.challenges, () => refresh("challenges"), latestList);
+  const feedSection = listSection(msg("实时动态", "Live activity"), sections.feed, () => refresh("feed"), feedList);
   return h(
     "main",
     { className: "pg-home", "aria-label": msg("Playground 首页", "Playground home") },
@@ -5894,7 +6021,7 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
           homeAction(msg("浏览赛题", "Browse challenges"), () => actions.browse(), true),
           homeAction(controllerId ? msg("继续主控对话", "Continue controller chat") : msg("创建主控", "Set up a controller"), actions.controller)
         ),
-        statsRow(snapshot2?.stats)
+        statsRow(sections, refresh)
       ),
       myWork({
         workspace,
@@ -5906,47 +6033,8 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
         actions
       })
     ),
-    competitionsSection(snapshot2?.competitions, now, actions),
-    challenges?.length || feed?.length ? h(
-      "div",
-      { className: "pg-home-lists" },
-      challenges?.length ? h(
-        "section",
-        null,
-        h("h2", null, msg("最新挑战", "Latest challenges")),
-        h("ul", { className: "pg-home-latest" }, challenges.map((item) => {
-          const title = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
-          return h(
-            "li",
-            { key: item.id },
-            h("button", {
-              type: "button",
-              "aria-haspopup": "dialog",
-              ref: /* @__PURE__ */ __name((node) => {
-                if (node) entries.current.set(item.id, node);
-                else entries.current.delete(item.id);
-              }, "ref"),
-              onClick: /* @__PURE__ */ __name(() => setDetail({ ...item }), "onClick")
-            }, title),
-            positiveCount(item.attempts) ? h("span", null, msg(formatHomeNumber(item.attempts) + " 次", formatHomeNumber(item.attempts) + " attempts")) : null
-          );
-        }))
-      ) : null,
-      feed?.length ? h(
-        "section",
-        null,
-        h("h2", null, msg("实时动态", "Live activity")),
-        h("ul", { className: "pg-home-feed" }, feed.map((item, index) => {
-          const when = relativeFeedTime(item.time, now);
-          return h(
-            "li",
-            { key: index },
-            h("span", null, item.text),
-            when ? h("time", { dateTime: item.time }, when) : null
-          );
-        }))
-      ) : null
-    ) : null,
+    competitionsSection(sections.competitions, now, actions, () => refresh("competitions")),
+    latestSection || feedSection ? h("div", { className: "pg-home-lists" }, latestSection, feedSection) : null,
     detail ? h(ChallengeDetailDrawer, {
       key: detail.id,
       challenge: detail,
