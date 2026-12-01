@@ -706,13 +706,13 @@ test('the challenge detail read returns only the drawer fields, caps the stateme
   const calls = [];
   const detail = { id: 'a b/c', title: 'Synthetic', titleZh: '合成赛题', discipline: 'physics', origin: 'github', difficulty: 3, status: 'open',
     attempts: 12, tags: ['t1', 't2', 't1', '', 7, 't2'], hasContent: true, contentGated: false, content: 'line 1\nline 2', reviewStatus: 'approved', submittedBy: 'someone',
-    armiId: 'armi-1', resources: [{ name: 'data.csv', kind: 'dataset', description: 'Input', role: 'input', source: 'https://example.test/data.csv' }, { name: 'x' }] };
+    roundEndAt: '2026-12-04T12:00:00+00:00', armiId: 'armi-1', resources: [{ name: 'data.csv', kind: 'dataset', description: 'Input', role: 'input', source: 'https://example.test/data.csv' }, { name: 'x' }] };
   f.client.getChallenge = async (id, options) => { calls.push([id, options]); return detail; };
   const signal = new AbortController().signal;
   const result = await f.workflow.challenge('a b/c', { signal });
   assert.deepEqual(calls, [['a b/c', { signal }]]);
   assert.deepEqual(result, { ok: true, id: 'a b/c', title: 'Synthetic', titleZh: '合成赛题', discipline: 'physics', origin: 'github', difficulty: 3,
-    status: 'open', attempts: 12, tags: ['t1', 't2'],
+    status: 'open', roundEndAt: detail.roundEndAt, attempts: 12, tags: ['t1', 't2'],
     resources: [{ name: 'data.csv', kind: 'dataset', description: 'Input', role: 'input', source: 'https://example.test/data.csv' }, { name: 'x' }],
     contentGated: false, content: 'line 1\nline 2', truncated: false, contentLimit: CHALLENGE_CONTENT_MAX, webUrl: 'http://127.0.0.1:15000/challenge/a%20b%2Fc' });
   // The drawer's truncation note reads its number from here; the cap itself is pinned once.

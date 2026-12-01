@@ -4,6 +4,7 @@ import { useDrawerFocus } from '../shared/drawer.js';
 import { locales } from '../shared/locale.js';
 import { h } from '../shared/react.js';
 import { openWebButton, statusTone } from '../shared/display.js';
+import { renderStatementBody } from './statement.js';
 import { challengeDetailCss } from './styles.js';
 import { detectStatementLimit } from '../../../lib/submission/policy.js';
 
@@ -30,7 +31,11 @@ function missingDetail(text) {
   return h('p', { className: 'pg-detail-note' }, h('span', { 'aria-hidden': true }, 'ⓘ'), text);
 }
 
-function challengeOverview(detail, progress) {
+const roundClock = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function challengeOverview(detail, progress, showStatement) {
   const content = !detail.contentGated && typeof detail.content === 'string' ? detail.content : '';
   const firstParagraph = content.trim().split(/\r?\n\s*\r?\n/, 1)[0] || '';
   const excerpt = Array.from(firstParagraph);
@@ -41,16 +46,25 @@ function challengeOverview(detail, progress) {
   const { controllers, running, unknown, participation } = workspace || {};
   const controllerLabel = running ? msg(`主控任务 · ${running} 个运行中`, `Controller tasks · ${running} running`)
     : unknown ? msg('主控任务 · 状态未知', 'Controller tasks · Status unknown') : msg('主控任务', 'Controller tasks');
+  let deadline;
+  if (detail.roundEndAt) {
+    const parts = Object.fromEntries(roundClock.formatToParts(new Date(detail.roundEndAt)).map(({ type, value }) => [type, value]));
+    deadline = msg(`本轮截止：${parts.month} 月 ${parts.day} 日 ${parts.hour}:${parts.minute}（北京时间）`,
+      `Round deadline: ${parts.month}/${parts.day} ${parts.hour}:${parts.minute} (Beijing time)`);
+  }
   const limit = detectStatementLimit(content);
-  const scope = limit?.period === 'day' ? msg('每天', ' per day') : limit?.period === 'total' ? msg('每人', ' per participant') : '';
+  const scope = limit?.period === 'day' ? msg('每天', ' per day') : limit?.period === 'total' ? msg('累计', ' in total') : '';
   const submissionCount = partial && submissions !== undefined ? `≥ ${submissions}` : submissions ?? '—';
   const metric = (label, value) => h('div', null, h('dt', null, label), h('dd', null, value));
   return [
     summary ? h('p', { key: 'summary', className: 'pg-detail-summary', 'aria-label': msg('摘要', 'Summary') }, summary) : null,
-    h('div', { key: 'scoring' }, overviewSection(msg('评分构成', 'Scoring breakdown'), missingDetail(
-      msg('未查到评分构成。题面写明或平台返回后，这里会标出来源。', 'No scoring breakdown was found. Its source will be shown once available in the statement or from the platform.')))),
-    h('div', { key: 'limits' }, overviewSection(msg('提交物限制', 'Artifact limits'), missingDetail(
-      msg('未查到提交物限制。题面写明或平台返回后，这里会标出来源。', 'No artifact limits were found. Their source will be shown once available in the statement or from the platform.')))),
+    h('div', { key: 'rules' }, overviewSection(msg('评分和交付', 'Scoring and deliverables'), [
+      h('p', { key: 'source', className: 'pg-note' }, detail.contentGated
+        ? msg('题面需要权限，请在网页中查看', 'Access is required. Open the statement on the web.')
+        : msg('评分方式和交付要求以题面为准。', 'See the challenge statement for scoring and deliverable requirements.')),
+      !detail.contentGated && h('button', { key: 'statement', type: 'button', className: 'pg-button', onClick: showStatement }, msg('查看题面', 'View statement')),
+    ])),
+    deadline && h('p', { key: 'deadline' }, h('time', { dateTime: detail.roundEndAt }, deadline)),
     h('div', { key: 'quota', 'aria-label': msg('提交次数上限', 'Submission limit') }, missingDetail(limit
       ? msg(`题面写明${scope}最多提交 ${limit.limit} 次。`, `The statement specifies a limit of ${limit.limit} submissions${scope}.`)
       : msg('未查到提交次数上限。题面写明或平台返回上限后，这里会标出来源。', 'No submission limit was found. Its source will be shown once available in the statement or from the platform.'))),
@@ -62,11 +76,11 @@ function challengeOverview(detail, progress) {
   ];
 }
 
-function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competition, group, progress, close, focusFallback }) {
+function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, competition, group, progress, close, focusFallback }) {
   const [detail, setDetail] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
-  const [expanded, setExpanded] = React.useState(false);
+  const statementTab = React.useRef(null);
   const [tab, setTab] = React.useState('overview');
   const [copyStatus, setCopyStatus] = React.useState('');
   const tabId = React.useId();
@@ -145,11 +159,9 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
   };
   const renderStatement = () => {
     if (detail.contentGated) return h('p', { className: 'pg-note' }, msg('题面需要权限，请在网页中查看', 'Access is required. Open the statement on the web.'));
-    if (!content) return h('p', { className: 'pg-note' }, msg('这道题没有题面文字。', 'No statement text is available.'));
-    return [h('button', { key: 'toggle', type: 'button', className: 'pg-button', 'aria-expanded': expanded, onClick: () => setExpanded(!expanded) },
-      expanded ? msg('收起题面', 'Collapse statement') : msg('展开题面', 'Expand statement')),
-    expanded ? h('pre', { key: 'statement', className: 'pg-statement', tabIndex: 0, 'aria-label': msg('题面全文', 'Full challenge statement') }, content) : null,
-    expanded && detail.truncated ? h('p', { key: 'truncated', className: 'pg-detail-note' }, Number.isSafeInteger(detail.contentLimit) && detail.contentLimit > 0
+    if (!content.trim()) return h('p', { className: 'pg-note' }, msg('暂无可读题面，请在网页中查看。', 'No statement text is available. Open the challenge on the web.'));
+    return [h('div', { key: 'statement', className: 'pg-statement-body' }, renderStatementBody(content, renderFactorySlot)),
+    detail.truncated ? h('p', { key: 'truncated', className: 'pg-detail-note' }, Number.isSafeInteger(detail.contentLimit) && detail.contentLimit > 0
       ? msg(`题面超过 ${detail.contentLimit} 字，这里只显示前 ${detail.contentLimit} 字；完整题面请在网页中查看。`, `Showing the first ${detail.contentLimit} characters. Open the challenge on the web to read the full statement.`)
       : msg('题面过长，这里只显示前一部分；完整题面请在网页中查看。', 'Only the beginning of the statement is shown. Open the challenge on the web to read the rest.')) : null];
   };
@@ -178,14 +190,14 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
           facts.map((fact, index) => h('span', { key: index, className: 'pg-badge' }, fact)))),
       h('div', { className: 'pg-detail-tabs', role: 'tablist', 'aria-label': msg('赛题详情分区', 'Challenge detail sections') },
         tabs.map(([id, label], index) => h('button', { type: 'button', className: 'pg-button', key: id, id: `${tabId}-${id}`,
-          role: 'tab', 'aria-selected': tab === id, 'aria-controls': `${tabId}-panel-${id}`, tabIndex: tab === id ? 0 : -1,
+          ref: id === 'statement' ? statementTab : undefined, role: 'tab', 'aria-selected': tab === id, 'aria-controls': `${tabId}-panel-${id}`, tabIndex: tab === id ? 0 : -1,
           onClick: () => setTab(id), onKeyDown: (event) => useTabKeys(event, index) }, label))),
       h('div', { className: 'pg-detail-body', role: 'tabpanel', id: `${tabId}-panel-${tab}`, 'aria-labelledby': `${tabId}-${tab}`, tabIndex: 0 },
         failed ? h('div', { className: 'pg-detail-section' },
           h('p', { className: 'pg-error', role: 'alert' }, msg('赛题详情读取失败，请稍后重试，或在网页中查看。', 'Could not load challenge details. Try again later or open the challenge on the web.')),
           h('button', { type: 'button', className: 'pg-button', disabled: busy, onClick: load }, busy ? msg('正在读取…', 'Loading…') : msg('重试', 'Retry'))) : null,
         busy && !detail && !failed ? h('p', { className: 'pg-note' }, msg('正在读取赛题详情…', 'Loading challenge details…')) : null,
-        detail && tab === 'overview' ? challengeOverview(detail, progress) : null,
+        detail && tab === 'overview' ? challengeOverview(detail, progress, () => { setTab('statement'); statementTab.current?.focus(); }) : null,
         detail && tab === 'statement' ? renderStatement() : null,
         detail && tab === 'resources' ? renderResources() : null,
         tab === 'overview' && tags.length ? h('ul', { className: 'pg-detail-tags', 'aria-label': msg('标签', 'Tags') },

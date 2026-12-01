@@ -3121,7 +3121,7 @@ const buttonLabelled = (label) => (node) => node.type === 'button' && (node.prop
 
 // The catalog panel with one card. Detail reads stay pending until a test resolves them, so each
 // test controls the order in which reads settle. `open` clicks "查看详情" and mounts the drawer.
-async function challengeDrawerHarness(t) {
+async function challengeDrawerHarness(t, renderFactorySlot) {
   const reads = [];
   const call = (_path, _method, { args: { input } }, signal) => {
     if (input.action === 'catalog') return Promise.resolve({ ok: true, value: { webBase: 'https://play.bohrium.com', competitions: { items: [] }, challenges: { items: [challengeCard] } } });
@@ -3135,6 +3135,7 @@ async function challengeDrawerHarness(t) {
   t.after(() => { delete globalThis.document; });
   const handoffs = [];
   const catalogElement = f.workbench(undefined, false, { start: (challenge) => handoffs.push(challenge) }).catalog;
+  catalogElement.props.renderFactorySlot = renderFactorySlot;
   await f.mount(catalogElement);
   const catalog = () => f.render(catalogElement.type, catalogElement.props);
   const drawerElement = () => f.find(catalog(), (node) => node.type?.name === 'ChallengeDetailDrawer');
@@ -3443,18 +3444,40 @@ test('"查看详情" opens a challenge drawer that reads the detail once and sho
   assert.deepEqual(opened, [['https://play.bohrium.com/challenge/a%20b%2Fc', '_blank', 'noopener,noreferrer']]);
 });
 
-test('challenge overview identifies missing scoring and artifact limits and has no discussion tab', async (t) => {
-  const harness = await challengeDrawerHarness(t);
-  harness.open();
-  await harness.respond(0, challengeDetail());
-  const tree = harness.view();
-  const tabs = findAll(tree, (node) => node.props?.role === 'tab');
-  assert.deepEqual(tabs.map((node) => text(node)), ['概览', '题面全文', '资源 · 1']);
-  for (const section of ['评分构成', '提交物限制', '提交次数上限']) {
-    const panel = harness.f.find(tree, (node) => node.props?.['aria-label'] === section);
-    assert.ok(panel, section);
-    assert.match(text(panel), /未查到/);
-    assert.doesNotMatch(text(panel), /\d/);
+test('the overview opens the selected statement tab and reports the round deadline in Beijing', async (t) => {
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail({ roundEndAt: '2026-12-04T12:00:00+00:00' }));
+  const tree = h.view();
+  assert.deepEqual(findAll(tree, (n) => n.props?.role === 'tab').map(text), ['概览', '题面全文', '资源 · 1']);
+  assert.match(text(tree), /评分方式和交付要求以题面为准/);
+  assert.match(text(tree), /本轮截止：12 月 4 日 20:00（北京时间）/);
+  let focused = false;
+  h.f.find(tree, (n) => n.props?.role === 'tab' && text(n) === '题面全文').props.ref.current = { focus() { focused = true; } };
+  h.f.find(tree, buttonLabelled('查看题面')).props.onClick();
+  assert.ok(focused);
+  const shown = h.view();
+  assert.equal(text(h.f.find(shown, (n) => n.props?.role === 'tab' && n.props['aria-selected'])), '题面全文');
+  assert.equal(text(h.f.find(shown, (n) => n.type === 'pre')), challengeDetail().content);
+});
+
+test('an empty statement retains the official web entry and a null deadline stays absent', async (t) => {
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail({ content: '  ', roundEndAt: null }));
+  assert.doesNotMatch(text(h.view()), /本轮截止/);
+  h.f.find(h.view(), buttonLabelled('查看题面')).props.onClick();
+  assert.match(text(h.view()), /暂无可读题面/);
+  assert.equal(findAll(h.view(), isOpenWeb).length, 1);
+});
+
+test('statement quota keeps total and unspecified periods distinct', async (t) => {
+  for (const [content, expected] of [['每人限 5 次', '累计最多提交 5 次'], ['at most 2 submissions', '题面写明最多提交 2 次']]) {
+    const h = await challengeDrawerHarness(t);
+    h.open();
+    await h.respond(0, challengeDetail({ content }));
+    assert.ok(text(h.f.find(h.view(), (n) => n.props?.['aria-label'] === '提交次数上限')).includes(expected));
+    h.unmountDrawer();
   }
 });
 
@@ -3473,27 +3496,45 @@ test('the detail drawer labels a stated daily limit and opens the existing parti
   assert.equal(h.handoffs.length, 0);
 });
 
-test('the challenge statement is collapsed until "展开题面" and then shows plain text with its line breaks', async (t) => {
-  const h = await challengeDrawerHarness(t);
+test('statement text is immediately readable verbatim when the factory is unavailable', async (t) => {
+  const content = '# Heading\r\n\r\n  [file](./notes.md)  \r\n\r\n~~literal~~\n';
+  for (const factory of [undefined, () => null, (_name, _input, { fallback }) => fallback, () => { throw Error('unavailable'); }]) {
+    const h = await challengeDrawerHarness(t, factory);
+    h.open();
+    await h.respond(0, challengeDetail({ content, truncated: true, contentLimit: 1234 }));
+    const tree = selectChallengeTab(h, '题面全文');
+    assert.equal(findAll(tree, (node) => node.type === 'pre').map(text).join(''), content);
+    assert.match(text(tree), /题面超过 1234 字，这里只显示前 1234 字/);
+    h.unmountDrawer();
+  }
+});
+
+test('statement formatting removes destinations and isolates literal examples before the factory', async (t) => {
+  const inputs = [];
+  const factory = (slot, input, { fallback }) => {
+    assert.equal(slot, 'conversation.chat.reasoning.content');
+    assert.equal(input.running, false);
+    inputs.push(input.text);
+    return { type: 'markdown', props: { children: [input.text] } };
+  };
+  const h = await challengeDrawerHarness(t, factory);
   h.open();
-  // The note's number is the Host's `contentLimit`, not a number written into the Client.
-  await h.respond(0, challengeDetail({ content: '# Heading\n\n**bold** line 2', truncated: true, contentLimit: 1234 }));
-  let tree = selectChallengeTab(h, '题面全文');
-  assert.equal(h.f.find(tree, (node) => node.type === 'pre'), undefined);
-  assert.doesNotMatch(text(tree), /Heading/);
-  const toggle = h.f.find(tree, buttonLabelled('展开题面'));
-  assert.equal(toggle.props['aria-expanded'], false);
-  toggle.props.onClick();
-  tree = h.view();
-  const statement = h.f.find(tree, (node) => node.type === 'pre');
-  assert.equal(statement.props.className, 'pg-statement');
-  // The statement is one text child, unchanged: no markdown rendering, line breaks kept.
-  assert.deepEqual(statement.props.children, ['# Heading\n\n**bold** line 2']);
-  assert.equal(h.f.find(tree, buttonLabelled('收起题面')).props['aria-expanded'], true);
-  assert.match(text(tree), /题面超过 1234 字，这里只显示前 1234 字/);
-  assert.doesNotMatch(text(tree), /50000/);
-  h.f.find(tree, buttonLabelled('收起题面')).props.onClick();
-  assert.equal(h.f.find(h.view(), (node) => node.type === 'pre'), undefined);
+  const table = '| Item | Score |\n|-|-|\n| Skill | 5 |';
+  const code = '![example](https://images.example.test/demo.png)\n~~~';
+  const content = [table, '- first\n- second', '$x_i$ and $y^2$', '$$\nx^2+y^2\n$$',
+    '![figure](https://images.example.test/plot.png) · [paper](./paper.pdf)',
+    '![ref][image] · [notes][file]', '[image]: https://images.example.test/ref.png', '[file]: file:///notes',
+    'www.example.test', 'https://external.example.test', '`https://code.example.test`', '<img src="literal.png">',
+    '```txt\n' + code + '\n```'].join('\n\n');
+  await h.respond(0, challengeDetail({ content }));
+  const tree = selectChallengeTab(h, '题面全文');
+  assert.deepEqual(inputs.filter(Boolean), [table, '- first\n- second', '$x_i$ and $y^2$', '$$\nx^2+y^2\n$$',
+    'figure · paper', 'ref · notes', '~~~~txt\n' + code + '\n~~~~']);
+  const literal = findAll(tree, (n) => n.type === 'pre').map(text).join('');
+  for (const example of ['www.example.test', 'https://external.example.test', '`https://code.example.test`', '<img src="literal.png">']) {
+    assert.ok(literal.includes(example));
+  }
+  assert.equal(findAll(tree, isOpenWeb).length, 1);
 });
 
 test('a truncated statement without a usable contentLimit names no number', async (t) => {
@@ -3501,7 +3542,7 @@ test('a truncated statement without a usable contentLimit names no number', asyn
     const h = await challengeDrawerHarness(t);
     h.open();
     await h.respond(0, challengeDetail({ truncated: true, ...(contentLimit === undefined ? {} : { contentLimit }) }));
-    h.f.find(selectChallengeTab(h, '题面全文'), buttonLabelled('展开题面')).props.onClick();
+    selectChallengeTab(h, '题面全文');
     const content = text(h.view());
     assert.match(content, /题面过长，这里只显示前一部分；完整题面请在网页中查看。/, String(contentLimit));
     assert.doesNotMatch(content, /题面超过/, String(contentLimit));
@@ -3535,13 +3576,18 @@ test('the challenge drawer subscribes to Escape once and calls the newest close'
   assert.equal(h.reads[0].signal.aborted, true);
 });
 
-test('a gated challenge statement asks the user to read it on the web', async (t) => {
-  const h = await challengeDrawerHarness(t);
+test('a gated statement never reaches the overview, the read action, or the factory', async (t) => {
+  let rendered = 0;
+  const h = await challengeDrawerHarness(t, () => { rendered++; });
   h.open();
-  await h.respond(0, challengeDetail({ contentGated: true, content: '' }));
+  await h.respond(0, challengeDetail({ contentGated: true, content: 'private fixture' }));
+  assert.match(text(h.view()), /题面需要权限，请在网页中查看/);
+  assert.equal(h.f.find(h.view(), buttonLabelled('查看题面')), undefined);
+  assert.doesNotMatch(text(h.view()), /private fixture/);
   const tree = selectChallengeTab(h, '题面全文');
   assert.match(text(tree), /题面需要权限，请在网页中查看/);
-  assert.equal(h.f.find(tree, buttonLabelled('展开题面')), undefined);
+  assert.doesNotMatch(text(tree), /private fixture/);
+  assert.equal(rendered, 0);
   assert.equal(findAll(tree, isOpenWeb).length, 1);
 });
 
@@ -9141,6 +9187,60 @@ test('[home] displays all home blocks and opens the existing challenge details d
   const home = page.home();
   const drawer = page.f.find(page.f.render(home.type, home.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
   assert.equal(drawer.props.challenge.id, 'fixture-maps');
+});
+
+test('Home and Catalog restore Escape focus after reading the formatted XRD statement', async (t) => {
+  const content = '平台用隐藏测试案例运行该 Skill，按固定检查点评测实际交付物。\n\n## GitHub 公开作品链接（5 分）';
+  for (const entry of ['home', 'catalog']) {
+    await t.test(entry, async (t) => {
+      const challenge = { id: 'xrd-60bd1981', titleZh: '科研绘图·XRD 图稿自查与修复' };
+      const reply = { ...homeReply, challenges: [challenge] };
+      const page = await homeFixture(t, reply, {
+        renderFactorySlot: (name, input) => ({ type: 'markdown', props: { name, children: [input.text] } }),
+        query: async (input) => {
+          if (input.action === 'catalog') return { ok: true, challenges: { items: [challenge] } };
+          if (input.action === 'challenge') return { ...challenge, content, contentGated: false };
+          return homeSectionReply(reply, input);
+        },
+      });
+      const { f } = page;
+      const dom = focusDom(t);
+      const library = f.registrations.get('playground.library');
+      const panel = entry === 'home' ? page.home() : f.find(f.render(library.Component, {
+        ...page.props, libraryOnly: true, section: 'catalog',
+      }), (node) => node.type?.name === 'CatalogPanel');
+      const owner = () => f.render(panel.type, panel.props);
+      const initial = entry === 'home' ? await page.mount() : await f.mount(panel);
+      const heading = dom.node('heading');
+      const headingRef = f.find(initial, (n) => n.type === (entry === 'home' ? 'h1' : 'h2')).props.ref;
+      if (typeof headingRef === 'function') headingRef(heading);
+      else headingRef.current = heading;
+      for (const removed of [false, true]) {
+        const trigger = buttonLabeled(f, owner(), entry === 'home' ? challenge.titleZh : '查看详情');
+        const opener = dom.node('opener');
+        trigger.props.ref(opener);
+        dom.focus(opener);
+        trigger.props.onClick();
+        const drawerElement = () => f.find(owner(), (node) => node.type?.name === 'ChallengeDetailDrawer');
+        const drawer = drawerElement();
+        const view = () => f.render(drawer.type, drawer.props);
+        f.unmount(drawer.type);
+        f.effects.length = 0;
+        fakeDrawer(dom).attach(view());
+        const cleanups = f.effects.splice(0).map((effect) => effect());
+        await settle();
+        buttonLabeled(f, view(), '查看题面').props.onClick();
+        const markdown = f.find(view(), (n) => n.type === 'markdown');
+        assert.equal(markdown.props.name, 'conversation.chat.reasoning.content');
+        assert.equal(text(markdown), content);
+        if (removed) { trigger.props.ref(null); opener.isConnected = false; }
+        press(dom.listeners, 'Escape');
+        assert.equal(drawerElement(), undefined);
+        assert.equal(dom.active(), removed ? 'heading' : 'opener');
+        cleanups.forEach((cleanup) => cleanup?.());
+      }
+    });
+  }
 });
 
 test('[home] keeps entry points and all five readiness steps available when all public sources fail', async (t) => {

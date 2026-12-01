@@ -74,6 +74,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@lezer/markdown": "1.8.3",
     "esbuild": "0.28.2"
   }
 }
