@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { createPlaygroundClient } from '../lib/api.js';
 import { registerReadOnlyTools } from '../lib/host/tools.js';
+import { createCatalog } from '../lib/catalog.js';
 
 const SLIDES = ['slide-5', 'slide-4', 'slide-3', 'slide-2', 'slide-1'];
 const WEEKLY = {
@@ -69,11 +70,12 @@ function register(client) {
   };
 }
 
-function toolsFor({ schedules = {}, listChallenges, listCompetitions, getChallenge, taggedTags, seasonRounds, seasonTracks } = {}) {
+function toolsFor({ schedules = {}, listChallenges, listCompetitions, getChallenge, taggedTags, seasonRounds, seasonTracks, currentToken } = {}) {
   const called = [];
   const note = (name, fn) => async (...args) => { called.push(name); return fn(...args); };
   const client = {
     baseUrl: 'https://play.example.test/api',
+    ...(currentToken ? { currentToken } : {}),
     listCompetitions: note('listCompetitions', listCompetitions ?? (async () => ({ items: [] }))),
     getCompetitionSchedules: note('getCompetitionSchedules', async () => schedules),
     listChallenges: note('listChallenges', listChallenges ?? (async () => { throw new Error('platform list'); })),
@@ -319,7 +321,9 @@ for (const change of ['detail recovers', 'official list grows']) {
   });
 }
 
-test('a sorted filtered continuation detects reordering with unchanged totals', async () => {
+test('a sorted filtered continuation detects reordering with unchanged totals once the kept cards expire', async (t) => {
+  let now = Date.parse('2026-11-23T12:00:00+08:00');
+  t.mock.method(Date, 'now', () => now);
   let promoted = false;
   const { challenges } = toolsFor({ schedules: { 'bohr-product': WEEKLY },
     getChallenge: async (id) => ({ id, title: id, attempts: promoted && id === 'slide-1' ? 2 : 1 }) });
@@ -328,7 +332,50 @@ test('a sorted filtered continuation detects reordering with unchanged totals', 
   const next = { ...args, page: 2, page_signature: first.pageSignature };
   assert.deepEqual((await challenges.execute(next, exec)).items.map(({ id }) => id), SLIDES.slice(2, 4));
   promoted = true;
+  assert.deepEqual((await challenges.execute(next, exec)).items.map(({ id }) => id), SLIDES.slice(2, 4));
+  now += 60_000;
   assert.equal((await challenges.execute(next, exec)).error.code, 'catalog_changed');
+});
+
+test('fixed-id pages reuse kept cards, and a refresh, an expired card or another token reads again', async (t) => {
+  let now = Date.parse('2026-11-23T12:00:00+08:00');
+  t.mock.method(Date, 'now', () => now);
+  const period = { ...WEEKLY.periods[0], challengeIds: ['A', 'B', 'C', 'D'], groups: [] };
+  const reads = [];
+  let token = 'first-token';
+  const { challenges } = toolsFor({ schedules: { 'bohr-product': { periods: [period] } },
+    currentToken: async () => token,
+    getChallenge: async (id) => { reads.push(id); if (id === 'D' && reads.length === 4) throw new Error('HTTP 503'); return { id, title: id }; } });
+  const read = (args = {}) => challenges.execute({ competition: 'bohr-product', period: '4', per_page: 2, ...args }, exec);
+  const first = await read();
+  assert.equal(first.missing, 1);
+  assert.deepEqual(reads, ['A', 'B', 'C', 'D']);
+  // The failed card is read again; the kept ones are not.
+  const again = await read();
+  assert.equal(again.missing, undefined);
+  assert.deepEqual(reads.slice(4), ['D']);
+  await read({ page: 2, page_signature: again.pageSignature });
+  assert.deepEqual(reads.slice(5), []);
+  now += 60_000;
+  await read();
+  assert.deepEqual(reads.slice(5), ['A', 'B', 'C', 'D']);
+  token = 'second-token';
+  await read();
+  assert.deepEqual(reads.slice(9), ['A', 'B', 'C', 'D']);
+});
+
+test('the workbench catalog refresh reads every fixed-id card again', async () => {
+  const period = { ...WEEKLY.periods[0], challengeIds: ['A', 'B'], groups: [] };
+  const reads = [];
+  const { catalog } = createCatalog({ client: { baseUrl: 'https://play.example.test/api',
+    getCompetitionSchedules: async () => ({ 'bohr-product': { periods: [period] } }), listCompetitions: async () => ({ items: [] }),
+    getChallenge: async (id) => { reads.push(id); return { id, title: id }; } } });
+  const args = { competition: 'bohr-product', period: '4' };
+  await catalog(args, exec);
+  await catalog(args, exec);
+  assert.deepEqual(reads, ['A', 'B']);
+  await catalog({ ...args, refresh: true }, exec);
+  assert.deepEqual(reads, ['A', 'B', 'A', 'B']);
 });
 
 test('a grouped count counts each challenge once, and every page of a period carries the period counts', async (t) => {

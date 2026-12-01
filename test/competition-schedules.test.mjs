@@ -228,11 +228,13 @@ const unavailableSchedules = {
   [pku]: unavailable,
 };
 
-function fixture() {
+// Most tests change a bundle under the same entry URL, so they retry a failed decode at once.
+function fixture({ decodeRetryMs = 0 } = {}) {
   const files = new Map([[pageUrl.pathname, page(firstEntry)], [firstEntry, firstBundle]]);
   const requests = [];
   const reader = createCompetitionSchedulesReader({
     baseUrl: pageUrl.origin,
+    decodeRetryMs,
     async readText(url, { signal }) {
       requests.push(url.href);
       signal.throwIfAborted();
@@ -536,6 +538,39 @@ test('keeps the whole PKU schedule stale when either table fails and refreshes t
   assert.deepEqual(await reader.read(), nextSchedules);
 });
 
+test('does not download an undecodable entry again until the retry delay passes, but reads a new entry at once', async (t) => {
+  let now = Date.parse('2026-11-30T12:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const { reader, files, requests } = fixture({ decodeRetryMs: 60_000 });
+  const bundleUrl = (entry) => new URL(entry, pageUrl).href;
+  await reader.read();
+  files.set(pageUrl.pathname, page(nextEntry));
+  files.set(nextEntry, bohrBundle(true).replace('slug: "2"', 'slug: "1"') + facilitiesBundle(true) + pkuBundle(true));
+  const bohrStale = { ...nextSchedules, [bohrProduct]: { periods: fourPeriods, stale: true } };
+  assert.deepEqual(await reader.read(), bohrStale);
+  requests.length = 0;
+  now += 59_000;
+  assert.deepEqual(await reader.read(), bohrStale);
+  assert.deepEqual(requests, [pageUrl.href]);
+
+  now += 1_000;
+  files.set(nextEntry, nextBundle);
+  assert.deepEqual(await reader.read(), nextSchedules);
+  assert.deepEqual(requests, [pageUrl.href, pageUrl.href, bundleUrl(nextEntry)]);
+
+  requests.length = 0;
+  const thirdEntry = '/assets/index-Third123.js';
+  files.set(nextEntry, 'const broken = [');
+  files.set(pageUrl.pathname, page(thirdEntry));
+  files.set(thirdEntry, 'const broken = [');
+  const allStale = Object.fromEntries(Object.entries(nextSchedules).map(([id, value]) => [id, { ...value, stale: true }]));
+  assert.deepEqual(await reader.read(), allStale);
+  assert.deepEqual(await reader.read(), allStale);
+  assert.deepEqual(requests, [pageUrl.href, bundleUrl(thirdEntry), pageUrl.href]);
+  files.set(pageUrl.pathname, page(firstEntry));
+  assert.deepEqual(await reader.read(), firstSchedules);
+});
+
 test('loads on a cold cache-only read and returns the available schedules', async () => {
   const { reader, files, requests } = fixture();
   files.set(firstEntry, facilitiesBundle());
@@ -724,7 +759,9 @@ test('keeps each challenge once in a period and in a group, while one challenge 
   assert.deepEqual(groupCounts(page, bohrProduct, '4').slice(0, 2), [['search', 11], ['reading', 15]]);
   reads.length = 0;
   assert.equal((await query({ competition: bohrProduct, period: '4' })).challenges.total, 77);
-  assert.equal(reads.length, 77);
+  // The group's cards are kept, so the whole period reads only the others.
+  assert.equal(reads.length, 77 - search.length);
+  assert.ok(search.every((id) => !reads.includes(id)));
 });
 
 test('a fresh schedule whose grouping cannot be read answers group_not_available and still lists the whole period', async () => {
