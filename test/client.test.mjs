@@ -8359,7 +8359,7 @@ test('the initial release RPC times out and cannot leave the check button disabl
   assert.match(text(panel.render()), /当前版本/);
 });
 
-test('task detail renders recognized result text with a preserved raw notice and keeps unknown states honest', async (t) => {
+test('task detail renders only the current reply as markdown and preserves raw historical notifications', async (t) => {
   const f = await clientFixture(t);
   const cleanups = [];
   t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
@@ -8377,8 +8377,7 @@ test('task detail renders recognized result text with a preserved raw notice and
   let tree = f.render(Main, props);
   f.find(tree, (node) => node.type === 'button' && text(node).includes('Work')).props.onClick();
   tree = f.render(Main, props);
-  assert.equal(factory.at(-1)[1].text, '# Result\n- Complete');
-  assert.equal(factory.at(-1)[2].fallback.type, 'pre');
+  assert.equal(factory.length, 0);
   assert.match(text(f.render(Main, { ...props, renderFactorySlot: undefined })), /# Result/);
   assert.ok(f.find(tree, (node) => node.type === 'details' && text(node).includes(raw)));
   f.find(tree, (node) => node.type === 'button' && text(node).includes('返回任务')).props.onClick();
@@ -8391,12 +8390,14 @@ test('task detail renders recognized result text with a preserved raw notice and
   tree = f.render(Main, props);
   f.find(tree, (node) => node.type === 'button' && text(node).includes('Other')).props.onClick();
   tree = f.render(Main, props);
-  assert.equal(factory.at(-1)[1].text, 'Unrecognized notification\nIts closing message:\nKeep everything');
+  assert.equal(factory.length, 0);
+  assert.match(text(tree), /Keep everything/);
   f.find(tree, (node) => node.type === 'button' && text(node).includes('返回任务')).props.onClick();
   tree = f.render(Main, props);
   f.find(tree, (node) => node.type === 'button' && text(node).includes('Live')).props.onClick();
   tree = f.render(Main, props);
   assert.equal(factory.at(-1)[1].text, 'Actual output');
+  assert.equal(factory.at(-1)[2].fallback.type, 'pre');
   assert.match(text(tree), /运行出错/);
   assert.ok(f.find(tree, (node) => node.type === 'details' && text(node).includes(raw)));
 });
@@ -8416,8 +8417,11 @@ test('controller stop reasons describe historical notices and never override a n
     [{ childId: 'saved-legacy', state: 'settled' }, '已收到历史结果'],
     [{ childId: 'new-running', state: 'running', noticeStopReason: 'error' }, '运行中'],
     [{ childId: 'new-running-with-end', state: 'running', noticeStopReason: 'error', liveEnd: { stopReason: 'error', lastAssistantMessage: [{ type: 'text', text: 'earlier output' }] } }, '运行中'],
-    [{ childId: 'new-ended', state: 'ended', noticeStopReason: 'error', liveEnd: { stopReason: 'completed' } }, '已收到结果'],
-    [{ childId: 'finished-with-notice', state: 'ended', noticeStopReason: 'completed', liveEnd: { stopReason: 'completed' } }, '已收到结果'],
+    [{ childId: 'new-ended', state: 'ended', noticeStopReason: 'error', liveEnd: { stopReason: 'completed' } }, '本次运行已结束'],
+    [{ childId: 'blank-ended', state: 'ended', liveEnd: { stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: '   ' }] } }, '本次运行已结束'],
+    [{ childId: 'tool-ended', state: 'ended', liveEnd: { stopReason: 'completed', lastAssistantMessage: [{ type: 'tool' }] } }, '本次运行已结束'],
+    [{ childId: 'reply-only', state: 'ended', terminalText: '', liveEnd: { stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'This turn only' }] } }, '已收到结果'],
+    ...['aborted', 'error'].map((reason) => [{ childId: 'ended-' + reason, state: 'ended', liveEnd: { stopReason: reason } }, reason === 'error' ? '运行出错' : '已中止']),
     [{ childId: 'finished-without-notice', state: 'ended', terminalText: '', liveEnd: { stopReason: 'completed' } }, '本次运行已结束'],
     [{ childId: 'live-limit', state: 'ended', liveEnd: { stopReason: 'max-tokens' } }, '达到输出上限'],
     [{ childId: 'live-refusal', state: 'ended', liveEnd: { stopReason: 'refusal' } }, '拒绝执行'],
@@ -8434,7 +8438,7 @@ test('controller stop reasons describe historical notices and never override a n
     let tree = f.render(Main, props);
     const button = f.find(tree, (node) => node.type === 'button' && text(node).includes(row.childId));
     assert.ok(text(button).includes(label), `${row.childId} shows ${label}`);
-    if (row.terminalText === '') assert.doesNotMatch(text(button), /已收到结果/);
+    if (row.childId !== 'reply-only') assert.doesNotMatch(text(button), /已收到结果/);
     button.props.onClick();
     tree = f.render(Main, props);
     if (row.state === 'settled') {
@@ -8451,15 +8455,20 @@ test('controller stop reasons describe historical notices and never override a n
       assert.doesNotMatch(text(tree), /当前执行状态未知/);
     } else {
       assert.doesNotMatch(text(tree), /历史结果通知|当前执行状态未知|不能作为本次运行已结束|历史通知的结束原因|上次运行出错/);
-      assert.equal(text(f.find(f.find(tree, (node) => node.props?.className === 'pg-controller-raw'), (node) => node.type === 'summary')), row.terminalText === '' ? '' : '原始通知');
+      assert.equal(text(f.find(f.find(tree, (node) => node.props?.className === 'pg-controller-raw'), (node) => node.type === 'summary')), row.terminalText === '' ? '' : '历史原始通知');
     }
     if (row.state === 'running' && row.liveEnd) {
-      assert.match(text(tree), /上次运行结束：出错/);
+      assert.match(text(tree), /正在工作，可以等待/);
+      assert.doesNotMatch(text(tree), /上次运行结束：出错/);
       assert.doesNotMatch(text(tree), /本次运行结束/);
     }
     if (row.liveEnd?.stopReason === 'completed') {
       assert.match(text(tree), /本次运行结束：完成/);
-      if (row.terminalText !== '') assert.match(text(tree), /本次运行已结束 · 已收到结果/);
+      if (row.childId === 'reply-only') assert.match(text(tree), /本次运行已结束 · 已收到结果.*可以阅读回复.*This turn only/);
+      else {
+        assert.match(text(tree), /没有取得本轮回复正文/);
+        assert.doesNotMatch(text(tree), /已收到结果/);
+      }
     }
     if (row.noticeStopReason === 'provider-specific') assert.match(text(tree), /provider-specific/);
     f.find(tree, (node) => node.type === 'button' && text(node).includes('返回任务')).props.onClick();
@@ -9460,7 +9469,7 @@ test('[tasks-rail] summarizes each challenge and names the unassociated group', 
   const rows = [{ childId: 'a', state: 'running', challenge }, { childId: 'b', state: 'settled', terminalText: 'result', challenge },
     { childId: 'c', state: 'unknown' }];
   const { taskDetails } = await codexSidebarFixture(t, undefined, { taskRows: rows });
-  assert.match(text(taskDetails()), /2 个任务 · 1 运行中 · 1 已回结果/);
+  assert.match(text(taskDetails()), /2 个任务 · 1 运行中 · 0 已回结果/);
   assert.match(text(taskDetails()), /没有对上赛题的任务.*主控派活时没登记是哪道题/);
 });
 
@@ -11012,10 +11021,15 @@ async function rightRailFixture(t, { rows, state, materials, submission, query, 
     const element = workflow('material');
     return element && component(render(element, overrides), 'MaterialPermissions');
   };
+  const reader = component(panel.render(), 'ControllerResultsReader');
   const results = component(rail, 'ControllerRailResults');
+  let snapshot;
   const schedule = component(rail, 'ControllerRailSchedule');
   return { ...panel, attentionTree, renderElement: render, button, rail, workflow, permissions,
-    results: () => render(results, { query, account, platformBase: railBase }), schedule };
+    results: () => {
+      render(reader, { query, account, platformBase: railBase, onResults: (value) => { snapshot = value; } });
+      return render(results, { snapshot });
+    }, schedule };
 }
 
 test('[right-rail] puts attention ahead of running work, results and the schedule', async (t) => {
@@ -11397,23 +11411,24 @@ test('[right-rail-r2] refreshes recent results after a task poll and a completed
   const f = await pairedSubmissionViews(t, { initial: { submission: railQuota },
     rows: () => [{ childId: railSession, mode: 'continuable', state, challenge: railChallenge }],
     reply: { ok: true, submission: { ...railQuota, status: 'dispatched' } } });
-  const results = () => f.rail.f.find(f.rail.sidebar(), (item) => item.type?.name === 'ControllerRailResults');
+  const results = () => f.rail.f.find(f.rail.render(), (item) => item.type?.name === 'ControllerResultsReader');
+  let snapshot;
   const view = renderWithEffects({ ...f.rail.f, renderElement: f.rail.renderElement }, results());
-  const props = () => ({ ...results().props, query, account: railAccount, platformBase: railBase,
+  const props = () => ({ ...results().props, onResults: (value) => { snapshot = value; }, query, account: railAccount, platformBase: railBase,
     submissionChanges: f.detail.page.props.submissionChanges });
   view.update(props());
   await settle();
-  assert.match(text(view.update(props())), /Result revision 1/);
+  assert.equal(snapshot.items[0].challengeTitle, 'Result revision 1');
   state = 'ended';
   t.mock.timers.tick(4000);
   await settle();
   view.update(props());
   await settle();
-  assert.match(text(view.update(props())), /Result revision 2/);
+  assert.equal(snapshot.items[0].challengeTitle, 'Result revision 2');
   await f.railButton(railQuotaLabel).props.onClick();
   view.update(props());
   await settle();
-  assert.match(text(view.update(props())), /Result revision 3/);
+  assert.equal(snapshot.items[0].challengeTitle, 'Result revision 3');
   f.refreshing.resolve();
   view.unmount();
 });
@@ -11764,4 +11779,181 @@ test('[review-146c] the rail displays a material continuation conflict and retai
   assert.match(text(view.update({})), /请先处理当前的提交确认/);
   assert.ok(panel.button(view.update({}), '继续交接'));
   assert.ok(panel.button(panel.renderElement(panel.workflow('quota')), '确认提交'));
+});
+
+test('[task-nav] exact child round trip, scoped attribution, and a disappearing destination', async (t) => {
+  const challenge = { id: 'a', title: 'Same title', baseUrl: railBase };
+  const rows = ['a1', 'a2', 'b'].map((id) => ({
+    childId: id, mode: 'continuable', state: 'running', label: 'Same title',
+    challenge: id === 'b' ? { ...challenge, id: 'b' } : challenge,
+  }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const opened = [], queries = [];
+  const states = Object.fromEntries(rows.map(({ childId: id, challenge }, i) => [id, {
+    task: { challengeId: challenge.id, title: 'Same title', baseUrl: railBase }, attemptIds: [20 + i],
+  }]));
+  const byId = Object.fromEntries(rows.map(({ childId: id }) => [id, { id, parentId: 'controller', workspaceId: 'ws',
+    displayTitle: 'Same title', projectionValues: { playgroundTask: states[id] } }]));
+  const catalog = { ids: ['b', 'a1', 'a2'], byId, projectionsBySession: {} };
+  const items = [21, 20, 19].map((id) => ({ ...submitFinal, challengeId: 'a', authorId: railAccount, id }));
+  const read = async (input) => {
+    queries.push(input);
+    if (input.action === 'attempt') return { ...items[0], baseUrl: railBase };
+    assert.equal(input.action, 'my_attempts');
+    return { ok: true, items, baseUrl: railBase };
+  };
+  const fail = () => assert.fail('navigation attempted a write');
+  Object.assign(panel.props, { useSessions: (select) => select(catalog), renderSlot: (type, props) => ({ type, props }),
+    openTask: (address) => opened.push(address), dispatchChallenge: fail, submission: fail, run: fail });
+  f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  const click = (tree, title) => buttonLabeled(f, tree, title).props.onClick();
+  const tab = (label) => f.find(panel.render(), (n) => n.props?.role === 'tab' && text(n) === label).props.onClick();
+  const child = (tree, name) => f.find(tree, (n) => n.type?.name === name);
+  const render = (element, extra) => f.render(element.type, { ...element.props, ...extra });
+  const page = () => {
+    const slot = f.find(panel.render(), (n) => n.type === 'playground.library' && n.props.section === 'submissions');
+    const library = f.registrations.get('playground.library');
+    return f.render(library.Component, { ...library.definition.inject(), ...slot.props,
+      useSessions: panel.props.useSessions, useWorkspaces: panel.props.useWorkspaces, query: read,
+      openTask: panel.props.openTask, useSessionAccess: () => true, refreshProjections: async () => {}, run: fail, submission: fail });
+  };
+  tab('提交');
+  assert.equal(page().props.selected, 'b');
+  click(render(page()), '提交记录与评分');
+  tab('主控');
+  const selectSecond = () => f.find(panel.taskDetails(), (n) => n.props?.className === 'pg-controller-row' && n.props.key === 'a2').props.onClick();
+  selectSecond();
+  const oldLink = buttonLabeled(f, panel.taskDetails(), '查看提交记录');
+  byId.a2.parentId = 'another-controller';
+  panel.render();
+  oldLink.props.onClick();
+  assert.match(text(panel.taskDetails()), /无法核对参赛任务或父子对话地址/);
+  assert.equal(page().props.selected, 'b');
+  byId.a2.parentId = 'controller';
+  click(panel.taskDetails(), '查看提交记录');
+  const taskPage = page();
+  assert.equal(taskPage.props.selected, 'a2');
+  const task = child(render(taskPage), 'TaskPane');
+  assert.equal(task.props.session.id, 'a2');
+  const history = child(render(task), 'TaskHistory');
+  const mounted = await f.mount(history);
+  const historyRows = findAll(mounted, (n) => n.props?.className === 'pg-submit-history-row').map(text);
+  assert.equal(historyRows.length, 3);
+  assert.deepEqual(historyRows.filter((row) => row.includes('本对话')).map((row) => row.match(/#(\d+)/)[1]), ['21']);
+  click(mounted, '#21');
+  const scores = child(render(page()), 'ScoringPane');
+  const scorecard = child(render(scores), 'Scorecard');
+  assert.equal(scorecard.props.row.attempt.id, 21);
+  assert.match(text(await f.mount(scorecard)), /71.5/);
+  click(render(scorecard), '打开参赛任务');
+  const detail = child(render(page()), 'TaskPane');
+  await click(render(detail), '打开任务对话');
+  assert.deepEqual(opened, [{ parentSessionId: 'controller', childSessionId: 'a2', mode: 'continuable' }]);
+  assert.ok(queries.some((input) => input.challengeId === 'a' && input.action === 'my_attempts'));
+  assert.ok(queries.some((input) => input.challengeId === 'a' && input.attemptId === 21));
+  tab('主控');
+  click(panel.taskDetails(), '查看提交记录');
+  page();
+  const staleOpen = buttonLabeled(f, render(child(render(page()), 'TaskPane')), '打开任务对话');
+  catalog.ids = ['b', 'a1'];
+  const lost = page();
+  assert.equal(lost.props.selected, undefined);
+  assert.match(text(render(lost)), /参赛任务已不可见/);
+  await staleOpen.props.onClick();
+  assert.equal(opened.length, 1);
+});
+
+test('[task-nav] challenge progress uses host runs and verified platform milestones', async (t) => {
+  const challenge = { id: 'a', title: 'Challenge', baseUrl: railBase };
+  const rows = [{ childId: 'one', state: 'running', terminalText: 'submitted, scored 99', challenge },
+    { childId: 'two', state: 'unknown', challenge }, { childId: 'other', state: 'unknown', challenge: { ...challenge, id: 'b' } }];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const state = { task: { baseUrl: railBase, challengeId: 'a' } };
+  panel.props.useSessions = (select) => select({ ids: [], byId: {}, projectionsBySession: {
+    two: { state: 'ready', values: { playgroundTask: state } },
+  } });
+  f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  const cards = () => findAll(panel.taskDetails(), (n) => n.props?.className === 'pg-challenge-card');
+  assert.match(text(cards()[0]), /在做 · 2\/4/);
+  assert.match(text(cards()[0]), /Agent 自述/);
+  assert.match(text(cards()[1]), /待核实/);
+  state.attemptIds = [21];
+  state.receipt = { attemptId: 21, challengeId: 'a', baseUrl: railBase, scoringState: { state: 'evaluating' } };
+  assert.match(text(cards()[0]), /已提交 · 3\/4/);
+  assert.equal(findAll(cards()[0], (n) => n.props?.className === 'pg-controller-row').length, 2);
+  const reader = f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader');
+  const read = async () => ({ ok: true, baseUrl: railBase, items: [], milestones: [
+    { ...submitFinal, challengeId: 'a', authorId: railAccount, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 } },
+    { ...submitFinal, challengeId: 'b', authorId: 'foreign' },
+  ] });
+  await f.mount({ ...reader, props: { ...reader.props, query: read } });
+  assert.match(text(cards()[0]), /已出分 · 4\/4.*最终分 0/);
+  assert.match(text(cards()[1]), /待核实/);
+  panel.refresh();
+  assert.match(text(cards()[0]), /最终分 0/);
+});
+
+test('[task-nav] current child directory, copy denial and current-run timing', async (t) => {
+  const now = Date.now();
+  const rows = ['one', 'two', 'unknown', 'external'].map((childId) => ({
+    childId, label: childId, mode: childId === 'external' ? 'external' : 'continuable',
+    state: 'running', createdAt: now - 60_000, activeSince: childId === 'unknown' ? undefined : now - 3000,
+    liveEnd: { stopReason: 'error' },
+  }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const catalog = { ids: ['one', 'two', 'unknown', 'external', 'controller'], byId: {
+    controller: { cwd: '/controller' }, one: { cwd: '/first' }, two: { cwd: '/fallback' }, external: { cwd: '/unverified' },
+  }, projectionsBySession: { two: { state: 'ready', values: { workingDirectory: '/second' } } } };
+  panel.props.useSessions = (select) => select(catalog);
+  const copies = [];
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: async (value) => { copies.push(value); throw Error('denied'); } } }));
+  const select = (id) => f.find(panel.taskDetails(), (n) => n.props?.key === id && n.props.className === 'pg-controller-row').props.onClick();
+  const directory = () => f.find(panel.taskDetails(), (n) => n.props?.className === 'pg-controller-directory');
+  for (const [id, label] of [['one', '/first'], ['two', '/second'], ['unknown', '未知'], ['external', '未知']]) {
+    select(id);
+    const path = f.find(directory(), (n) => n.type === 'code');
+    assert.equal(text(path), label);
+    assert.match(text(panel.taskDetails()), /创建于/);
+    if (id === 'one' || id === 'two') {
+      assert.match(text(panel.taskDetails()), /本轮开始于.*本轮用时/);
+      await buttonLabeled(f, directory(), '复制路径').props.onClick();
+      assert.equal(text(f.find(directory(), (n) => n.type === 'code')), label);
+      assert.match(text(panel.taskDetails()), /请选择文本|选择文本后复制/);
+    } else {
+      assert.doesNotMatch(text(panel.taskDetails()), /本轮用时/);
+      assert.doesNotMatch(text(directory()), /复制路径/);
+    }
+    buttonLabeled(f, panel.taskDetails(), '返回任务').props.onClick();
+  }
+  assert.deepEqual(copies, ['/first', '/second']);
+});
+
+test('[task-nav] detail opens the pending material card and drops it after the decision', async (t) => {
+  let requests = [railMaterial];
+  const decisions = [];
+  const panel = await rightRailFixture(t);
+  const controller = review146ControllerState(panel, () => review146Ready(undefined), {
+    materials: async ({ action, sessionId, requestId }) => {
+      if (action === 'status') return { ok: true, requests, grants: [] };
+      decisions.push([action, sessionId, requestId]);
+      requests = [];
+      return { ok: true };
+    },
+  });
+  controller.signIn(railAccount);
+  const permissions = panel.f.find(panel.renderElement(controller.workflow()), (node) => node.type?.name === 'MaterialPermissions');
+  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, permissions);
+  t.after(() => view.unmount());
+  view.update({});
+  await settle();
+  const card = view.update({});
+  assert.match(text(card), /等你处理 · 查看材料授权.*external/);
+  assert.deepEqual(decisions, []);
+  await panel.button(card, '拒绝本次请求').props.onClick();
+  await settle();
+  assert.deepEqual(decisions, [['deny', railSession, railMaterial.requestId]]);
+  assert.doesNotMatch(text(view.update({})), /等你处理|拒绝本次请求/);
 });

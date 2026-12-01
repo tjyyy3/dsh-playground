@@ -48,7 +48,9 @@ function useHistory(query, active, context, limit) {
       const byKey = new Map((cursor ? current.items : []).map((item) => [rowKey(item), item]));
       for (const item of result.items) {
         if (!item || !Number.isSafeInteger(item.id)) continue;
-        const attempt = { ...item, baseUrl: item.baseUrl ?? result.baseUrl ?? baseUrl };
+        if (challengeId && String(item.challengeId) !== challengeId) continue;
+        if (baseUrl && ((result.baseUrl && result.baseUrl !== baseUrl) || (item.baseUrl && item.baseUrl !== baseUrl))) continue;
+        const attempt = { ...item, baseUrl: item.baseUrl ?? result.baseUrl };
         const previous = byKey.get(rowKey(attempt));
         if (!previous || !olderDetail(previous, attempt)) byKey.set(rowKey(attempt), attempt);
       }
@@ -84,7 +86,8 @@ function olderDetail(summary, detail) {
 }
 
 function relatedRow(item, tasks, attempts) {
-  const session = tasks.find((task) => attributedAttempt(stateOf(task), item));
+  const matches = tasks.filter((task) => attributedAttempt(stateOf(task), item));
+  const session = matches.length === 1 ? matches[0] : undefined;
   const state = stateOf(session);
   const receipt = withLatestAttempt(state, attempts, session?.id);
   const latest = receiptAttemptId(receipt) === item.id;
@@ -138,7 +141,7 @@ function TaskHistory({ scope, attemptId, stamp, sessionId, account, query, activ
   const history = useHistory(query, active && Boolean(scope.challengeId) && !scope.conflict,
     { account, challengeId: scope.challengeId, baseUrl: scope.baseUrl, stamp, sessionId }, 20);
   const pick = (attempt) => { if (active && history.isCurrent()) openScore(attempt); };
-  const rows = (history.items || []).map((item) => relatedRow(item, tasks, attempts));
+  const rows = (history.items || []).map((item) => relatedRow(item, tasks.filter((task) => task.id === sessionId), attempts));
   const recent = rows.find(({ attempt }) => attempt.id === attemptId) || rows[0];
   return h('section', { className: 'pg-submit-task-history', 'aria-label': msg('本题提交历史', 'Challenge submission history') },
     h('header', null, h('h2', null, msg('本题提交历史', 'Challenge submission history')), h('small', null, historyContext()),
@@ -331,14 +334,24 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
         } }) : null));
 }
 
-export function SubmitPage({ active, account, accountName, platformBase, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
+export function SubmitPage({ active, account, accountName, platformBase, destination, destinationError, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
   refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics }) {
-  const [view, setView] = React.useState('tasks');
+  const [tab, setTab] = React.useState({ view: 'tasks' });
+  const arrived = destination && tab.destination !== destination;
+  const view = arrived ? (destination.attempt ? 'scores' : 'tasks') : tab.view;
+  const setView = (view) => setTab({ view, destination });
   const [picked, setPicked] = React.useState(null);
   const [comparison, setComparison] = React.useState({});
   const [filtersByAccount, setFilters] = React.useState({});
   const accountScope = useRequestScope([account, query]);
+  React.useLayoutEffect(() => {
+    if (!arrived) return;
+    setView(view);
+    setPicked({ scope: accountScope, attempt: destination.attempt });
+    setComparison({ scope: accountScope, keys: [] });
+    setFilters({ scope: accountScope, challenge: destination.challengeId });
+  }, [destination, arrived]);
   const scoreActive = active && view === 'scores';
   const taskActive = active && view === 'tasks';
   const viewScope = useRequestScope([active, account, view, selected]);
@@ -349,7 +362,8 @@ export function SubmitPage({ active, account, accountName, platformBase, taskSes
   const state = projection?.state === 'ready' ? projection.values?.playgroundTask || {} : stateOf(session) || {};
   const archived = archivedTasks.some(({ id }) => id === selected);
   const { challenge: activeChallenge = '', status: activeStatus = '' } = filtersByAccount.scope === accountScope ? filtersByAccount : {};
-  const tasks = [...taskSessions, ...archivedTasks];
+  const tasks = [...taskSessions, ...archivedTasks].map((task) => projections?.[task.id]?.state === 'ready'
+    ? { ...task, projectionValues: projections[task.id].values } : task);
   const workspaceOf = (item, task) => workspaces?.find((workspace) => (item.workspaceId && workspace.workspaceId === item.workspaceId)
     || workspace.sessionIds?.includes(item.id) || ((item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)));
   const workspaceId = session?.workspaceId ?? (session && workspaceOf(session, state.task)?.workspaceId);
@@ -405,6 +419,7 @@ export function SubmitPage({ active, account, accountName, platformBase, taskSes
       accountName || store.refreshedAt ? h('span', { className: 'pg-submit-kicker pg-submit-account' },
         [accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : '', store.refreshedAt ? msg(`状态更新于 ${clock(store.refreshedAt)}`, `Updated at ${clock(store.refreshedAt)}`) : ''].filter(Boolean).join(' · ')) : null,
       filters),
+    destinationError ? h('p', { role: 'alert', className: 'pg-error' }, destinationError) : null,
     view === 'tasks' ? taskPane : h(ScoringPane, { key: account ?? '', account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, active: scoreActive,
       openTask, picked: picked?.scope === accountScope ? picked.attempt : undefined, setPicked: (attempt) => setPicked({ scope: accountScope, attempt }),
       compare: comparison.scope === accountScope ? comparison.keys : [], setCompare: (change) =>

@@ -141,6 +141,21 @@ ${embeddedThemeCss}
   .pg-rail-section .pg-rail-result-link { margin-inline-start:auto; min-height:22px; padding:1px 6px; }
   .pg-controller-tasks p { color:var(--pg-muted); font-size:13px; line-height:1.5; }
   .pg-controller-challenge,.pg-controller-maintenance { margin-bottom:6px; }
+  .pg-challenge-card { position:relative; margin-bottom:8px; padding:8px; border:1px solid var(--pg-line); border-radius:var(--pg-r8); background:var(--pg-control); }
+  .pg-challenge-card .pg-controller-group { padding-inline-end:105px; }
+  .pg-challenge-primary { position:absolute; right:8px; top:8px; }
+  .pg-challenge-info { color:var(--pg-muted); font-size:12px; }
+  .pg-challenge-info summary { position:absolute; inset-inline-end:10px; top:12px; cursor:pointer; list-style:none; }
+  .pg-challenge-info summary::-webkit-details-marker { display:none; }
+  .pg-challenge-card .pg-challenge-primary { right:36px; }
+  .pg-challenge-info p { margin:4px 0; }
+  .pg-challenge-progress { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:12px; }
+  .pg-challenge-progress ol { display:flex; flex:1; gap:4px; margin:4px 0; padding:0; list-style:none; }
+  .pg-challenge-progress li { flex:1; padding-block:4px; border-top:2px solid var(--pg-line); color:var(--pg-muted); }
+  .pg-challenge-progress [aria-current] { border-color:currentColor; color:var(--pg-text); font-weight:700; }
+  .pg-challenge-stage { font-size:12px; font-weight:600; }
+  .pg-controller-directory code { user-select:all; overflow-wrap:anywhere; }
+  .pg-controller-directory button { margin-inline-start:8px; }
   .pg-controller-group { display:flex; align-items:center; gap:var(--pg-s8); padding:var(--pg-s8); border-radius:var(--pg-r6); cursor:pointer; }
   .pg-controller-group::-webkit-details-marker,.pg-controller-external-chats > summary::-webkit-details-marker { display:none; }
   .pg-controller-group:hover,.pg-controller-external-chats > summary:hover { background:var(--pg-hover); }
@@ -190,6 +205,10 @@ ${embeddedThemeCss}
     .pg-controller-tasks { width:min(380px,90%); }
   }
   @container (max-width:720px) {
+    .pg-challenge-card .pg-controller-group { padding-right:112px; }
+    .pg-challenge-card .pg-controller-challenge { margin:0; }
+    .pg-challenge-stage { white-space:nowrap; }
+    .pg-challenge-card .pg-controller-group-label small,.pg-challenge-progress ol { display:none; }
     .pg-controller-resize { display:none; }
     .pg-controller-tasks { position:absolute; right:0; top:0; bottom:0; max-width:90%; z-index:10; box-shadow:-8px 0 24px rgba(0,0,0,.24); }
   }

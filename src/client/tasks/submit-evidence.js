@@ -71,5 +71,5 @@ export const sortSubmissionRows = (a, b) => (parsePlatformTime(b.createdAt) || 0
 export function attributedAttempt(state, attempt) {
   const scope = taskAttemptScope(state);
   return !scope.conflict && scope.challengeId === attempt.challengeId && taskAttemptIds(state).includes(attempt.id)
-    && (!scope.baseUrl || !attempt.baseUrl || scope.baseUrl === attempt.baseUrl);
+    && Boolean(scope.baseUrl) && scope.baseUrl === attempt.baseUrl;
 }

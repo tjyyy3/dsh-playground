@@ -5,3 +5,15 @@ export function playgroundTaskSessions(catalog, controllerTasks) {
     return session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith('Playground · ');
   });
 }
+
+export function matchesControllerTask(target, catalog, addresses, archivedIds) {
+  const { childSessionId: id, parentSessionId, mode } = target.address;
+  const current = addresses?.get(id);
+  const session = catalog.byId[id];
+  const projection = catalog.projectionsBySession?.[id];
+  const values = projection ? projection.state === 'ready' && projection.values : session?.projectionValues;
+  const task = values?.playgroundTask?.task;
+  return Boolean(task && catalog.ids.includes(id) && !archivedIds?.includes(id) && session?.parentId === parentSessionId
+    && current?.parentSessionId === parentSessionId && current.mode === mode && (!session.workspaceId || session.workspaceId === target.workspaceId)
+    && target.baseUrl && task.baseUrl === target.baseUrl && String(task.challengeId) === target.challengeId);
+}

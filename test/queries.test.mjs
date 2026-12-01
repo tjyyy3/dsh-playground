@@ -943,6 +943,8 @@ test('[submit-page] reads account-wide pages and scoring totals without changing
   assert.deepEqual(first.scoringTotals, { final: 1, attention: 2 });
   assert.deepEqual(first.challenges.map(([id]) => id), ['gamma', 'beta', 'alpha']);
   assert.deepEqual(first.items.map(({ id }) => id), [3, 2]);
+  assert.equal(first.milestones.find(({ challengeId }) => challengeId === 'alpha').scoringState.displayScore, 71.5);
+  assert.deepEqual(first.milestones.map(({ authorId }) => authorId), ['member', 'member', 'member']);
   assert.equal(first.items[1].bundleNotReceived, true);
   const next = await service.query(query.parse({ ...input, cursor: first.nextCursor }), signal);
   assert.deepEqual(next.items.map(({ id }) => id), [1]);

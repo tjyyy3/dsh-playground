@@ -15,12 +15,13 @@ function challengeName(row) {
     || challenge?.id || row.label || msg('未命名任务', 'Untitled task');
 }
 
-export function controllerWorkflowTasks(rows, sessions, archivedIds) {
+export function controllerWorkflowTasks(rows, sessions, archivedIds, controllerId) {
   return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
     if (mode === 'external' || category === 'maintenance' || archivedIds?.includes(childId)) return [];
     const projection = sessions.projectionsBySession?.[childId];
     if (projection && projection.state !== 'ready') return [];
     const info = sessions.byId[childId];
+    if (info?.parentId && info.parentId !== controllerId) return [];
     const values = projection?.values ?? info?.projectionValues;
     const state = values?.playgroundTask;
     if (!state?.task || (challenge && (String(state.task.challengeId) !== String(challenge.id)
@@ -41,7 +42,7 @@ export function RailTaskAction({ section, session, state, useSessionAccess, work
     account, platformBase, allowed, task.challengeId, task.baseUrl, task.mode]);
   if (!allowed) return null;
   return h(TaskWorkflow, { sessionId: session.id, state, cwd, workspaceId: session.workspaceId ?? workspaceId, expectedWorkspaceId: workspaceId, running: session.running, allowed, run, submission, materials,
-    materialChanges, submissionChanges, refreshProjections, account, platformBase, authorizationScope, completionScope, reportAttention, t, rail: section });
+    materialChanges, submissionChanges, refreshProjections, account, platformBase, authorizationScope, completionScope, reportAttention, t, rail: section, controllerDetail: section === undefined });
 }
 
 export function ControllerAttention({ tasks, failures, useSessionAccess, workspaceId, controllerId, selectedTask, account, platformBase,
@@ -135,8 +136,7 @@ export function RailProjectionReader({ sessionId, useSessionAccess, refreshProje
 
 const noSubscription = () => () => {};
 
-export function ControllerRailResults({ account, platformBase, query, refresh, taskRevision, submissionChanges }) {
-  const language = usePluginLanguage();
+export function ControllerResultsReader({ account, platformBase, query, refresh, taskRevision, submissionChanges, onResults }) {
   const root = webRootOf(platformBase);
   const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(root);
   const submissionRevision = React.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, () =>
@@ -144,7 +144,6 @@ export function ControllerRailResults({ account, platformBase, query, refresh, t
       request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && webRootOf(request.baseUrl) === root ? [version] : [])));
   const identity = useRequestScope([account, root, query]);
   const scope = useRequestScope([identity, refresh, taskRevision, submissionRevision]);
-  const [snapshot, setSnapshot] = React.useState(null);
   React.useEffect(() => {
     if (!verified || !query) return;
     const read = scope.begin('results');
@@ -154,10 +153,18 @@ export function ControllerRailResults({ account, platformBase, query, refresh, t
         if (!read.isCurrent() || !value?.ok || webRootOf(value.baseUrl) !== root || !Array.isArray(value.items)) return;
         const items = value.items.filter(({ authorId, challengeId, id }) => authorId != null
           && String(authorId) === String(account) && challengeId && Number.isSafeInteger(id));
-        setSnapshot({ identity, items: items.sort(sortSubmissionRows).slice(0, 4) });
+        const milestones = (value.milestones ?? items).filter((item) => item.authorId != null && String(item.authorId) === String(account)
+          && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl));
+        onResults({ account, baseUrl: value.baseUrl, items: items.sort(sortSubmissionRows).slice(0, 4), milestones });
       }).catch(() => {}).finally(read.finish);
   }, [scope]);
-  if (!verified || snapshot?.identity !== identity) return null;
+  return null;
+}
+
+export function ControllerRailResults({ snapshot }) {
+  const language = usePluginLanguage();
+  if (!snapshot) return null;
+  const root = webRootOf(snapshot.baseUrl);
   return h('section', { className: 'pg-rail-section', 'data-rail-section': 'results' },
     h('h2', null, msg('最近结果', 'Recent results')),
     snapshot.items.length ? h('ul', null, snapshot.items.map((item) => {
