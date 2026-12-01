@@ -465,6 +465,92 @@ for (const outcome of ['successful', 'failed', 'cancelled']) {
   });
 }
 
+test('a slower credential lookup cannot let an older failed refresh invalidate a newer card', async () => {
+  const slowToken = Promise.withResolvers();
+  const lookupStarted = Promise.withResolvers();
+  let lookups = 0;
+  let reads = 0;
+  const client = fixedCatalogClient(['A'], async (id) => {
+    reads += 1;
+    if (reads === 2) throw new Error('HTTP 503');
+    return { id, title: `read ${reads}` };
+  });
+  client.currentToken = async () => {
+    lookups += 1;
+    if (lookups !== 1) return 'same-token';
+    lookupStarted.resolve();
+    return slowToken.promise;
+  };
+  const { catalog } = createCatalog({ client });
+  const older = catalog({ ...fixedArgs, refresh: true }, exec);
+  await lookupStarted.promise;
+  const newer = await catalog({ ...fixedArgs, refresh: true }, exec);
+  assert.equal(newer.challenges.items[0].title, 'read 1');
+  slowToken.resolve('same-token');
+  await assert.rejects(older, /HTTP 503/);
+  assert.equal((await catalog(fixedArgs, exec)).challenges.items[0].title, 'read 1');
+});
+
+test('a late credential lookup for the previous account cannot switch the card cache back', async () => {
+  const slowToken = Promise.withResolvers();
+  const lookupStarted = Promise.withResolvers();
+  const ids = ['A'];
+  const reads = [];
+  let lookups = 0;
+  const client = fixedCatalogClient(ids, async (id, { token }) => {
+    reads.push([id, token]);
+    return { id, title: token };
+  });
+  client.currentToken = async () => {
+    lookups += 1;
+    if (lookups !== 1) return 'new-account';
+    lookupStarted.resolve();
+    return slowToken.promise;
+  };
+  const { catalog } = createCatalog({ client });
+  const older = catalog(fixedArgs, exec);
+  await lookupStarted.promise;
+  ids[0] = 'B';
+  assert.equal((await catalog(fixedArgs, exec)).challenges.items[0].title, 'new-account');
+  slowToken.resolve('old-account');
+  assert.equal((await older).challenges.items[0].title, 'old-account');
+  assert.equal((await catalog(fixedArgs, exec)).challenges.items[0].title, 'new-account');
+  assert.deepEqual(reads, [['B', 'new-account'], ['A', 'old-account']]);
+});
+
+test('cancelling a refresh during credential lookup prevents a prior response from refilling the card', async () => {
+  const first = Promise.withResolvers();
+  const firstStarted = Promise.withResolvers();
+  const slowToken = Promise.withResolvers();
+  const lookupStarted = Promise.withResolvers();
+  let lookups = 0;
+  let reads = 0;
+  const client = fixedCatalogClient(['A'], async (id) => {
+    reads += 1;
+    if (reads === 1) { firstStarted.resolve(); return first.promise; }
+    return { id, title: 'retry' };
+  });
+  client.currentToken = async () => {
+    lookups += 1;
+    if (lookups !== 2) return 'same-token';
+    lookupStarted.resolve();
+    return slowToken.promise;
+  };
+  const { catalog } = createCatalog({ client });
+  const older = catalog(fixedArgs, exec);
+  await firstStarted.promise;
+  const caller = new AbortController();
+  const newer = catalog({ ...fixedArgs, refresh: true }, { signal: caller.signal });
+  await lookupStarted.promise;
+  caller.abort(new Error('cancelled'));
+  await assert.rejects(newer, /cancelled/);
+  slowToken.resolve('same-token');
+  first.resolve({ id: 'A', title: 'older result' });
+  assert.equal((await older).challenges.items[0].title, 'older result');
+  assert.equal((await catalog(fixedArgs, exec)).challenges.items[0].title, 'retry');
+  assert.equal(reads, 2);
+});
+
 test('the workbench and tools reuse fixed-id cards only for the same client', async () => {
   let title = 'workbench card';
   const client = fixedCatalogClient(['A'], async (id) => ({ id, title }));
