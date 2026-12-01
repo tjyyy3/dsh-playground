@@ -8599,6 +8599,7 @@ function ControllerPanel(props) {
   const [taskRetry, setTaskRetry] = React21.useState(0);
   const selectWorkspace = /* @__PURE__ */ __name((id) => {
     if (id === workspaceId) return;
+    props.retainAttachmentDraft?.(expectedId);
     props.controllerSelection.workspaceId = id;
     props.controllerSelection.sessionId = "";
     setExpectedId("");
@@ -11279,6 +11280,31 @@ var plugin = {
       }
     };
     const controllerSelection = { workspaceId: "", sessionId: "" };
+    const attachmentDrafts = /* @__PURE__ */ new Map();
+    ctx.effect(() => () => {
+      for (const release of attachmentDrafts.values()) release();
+    });
+    function retainAttachmentDraft(sessionId) {
+      if (!sessionId || attachmentDrafts.has(sessionId) || !ctx.sessions?.retain) return;
+      const binding = ctx.sessions.binding?.(sessionId);
+      if (!binding || !ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView) return;
+      const input = ctx.get?.("conversation")?.input?.for?.(binding.ctx);
+      if (!input?.state.getSnapshot().attachmentIds.length) return;
+      const ref = ctx.sessions.retain(sessionId, { source: "playgroundAttachmentDraft" });
+      const unsubscribe = input.state.subscribe(() => {
+        if (!input.state.getSnapshot().attachmentIds.length) release();
+      });
+      function release() {
+        if (attachmentDrafts.get(sessionId) !== release) return;
+        attachmentDrafts.delete(sessionId);
+        unsubscribe();
+        ref.release();
+      }
+      __name(release, "release");
+      attachmentDrafts.set(sessionId, release);
+      void ref.ready.catch(release);
+    }
+    __name(retainAttachmentDraft, "retainAttachmentDraft");
     const developerTools = ctx.configForms?.developerTools?.enabled;
     const controllerTrajectory = {
       getSnapshot: /* @__PURE__ */ __name(() => developerTools?.getSnapshot() === true && ctx.slots.entries("conversation.view").some(({ options: options2 }) => options2.id === TRAJECTORY_VIEW_ID), "getSnapshot"),
@@ -11314,6 +11340,7 @@ var plugin = {
     ctx.effect(() => () => releaseChecks.cancel());
     const actions = {
       controllerSelection,
+      retainAttachmentDraft,
       diagnostics: createDiagnostics(),
       authoringMemory: { workspaceId: "", workspaces: /* @__PURE__ */ new Map() },
       pickAuthorDirectory: /* @__PURE__ */ __name(() => ctx.uiWorkspace.pickDirectory(), "pickAuthorDirectory"),
@@ -11330,6 +11357,7 @@ var plugin = {
       }, "addTaskWorkspace"),
       openTask: /* @__PURE__ */ __name((sessionId) => ctx.uiWorkspace.openSession(sessionId), "openTask"),
       openControllerChat: /* @__PURE__ */ __name((sessionId, workspaceId) => {
+        if (sessionId !== controllerSelection.sessionId) retainAttachmentDraft(controllerSelection.sessionId);
         if (workspaceId) controllerSelection.workspaceId = workspaceId;
         if (workspaceId !== void 0) controllerTarget.set({ workspaceId, sessionId });
         const opened = ctx.uiWorkspace.openSession(sessionId);

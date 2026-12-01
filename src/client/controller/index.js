@@ -253,6 +253,7 @@ function ControllerPanel(props) {
   const [taskRetry, setTaskRetry] = React.useState(0);
   const selectWorkspace = (id) => {
     if (id === workspaceId) return;
+    props.retainAttachmentDraft?.(expectedId);
     props.controllerSelection.workspaceId = id;
     props.controllerSelection.sessionId = '';
     setExpectedId('');

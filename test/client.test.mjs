@@ -6873,6 +6873,40 @@ test('the scoped controller renderer mounts native content only for the verified
   assert.equal(calls.length, 1);
 });
 
+test('switching controllers retains the native owner of unsent attachments until the draft is cleared', async (t) => {
+  let attachmentIds = [];
+  let notify;
+  let held = 0;
+  const binding = { sessionId: 'A', ctx: {} };
+  const f = await clientFixture(t, {
+    sessions: {
+      binding: (id) => id === 'A' ? binding : undefined,
+      list: { getSnapshot: () => ({ byId: { A: { retainedBy: { mainView: 1 } } } }) },
+      retain(id) {
+        assert.equal(id, 'A');
+        held++;
+        return { ready: Promise.resolve(binding), release() { held--; } };
+      },
+    },
+    get: () => ({ input: { for(scope) {
+      assert.equal(scope, binding.ctx);
+      return { state: { getSnapshot: () => ({ attachmentIds }), subscribe(fn) { notify = fn; return () => { notify = undefined; }; } } };
+    } } }),
+  });
+  const { retainAttachmentDraft } = f.registrations.get('main').definition.inject();
+  retainAttachmentDraft('A');
+  assert.equal(held, 0);
+  attachmentIds = ['native-image'];
+  retainAttachmentDraft('A');
+  retainAttachmentDraft('A');
+  retainAttachmentDraft('different');
+  assert.equal(held, 1);
+  attachmentIds = [];
+  notify();
+  assert.equal(held, 0);
+  assert.equal(notify, undefined);
+});
+
 test('starter clicks resolve the captured native binding against the current controller and main view', async (t) => {
   const bindings = new Map(['A', 'B'].map((sessionId) => [sessionId, { sessionId }]));
   let mainView = 'A';
