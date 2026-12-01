@@ -88,6 +88,25 @@ test('the browser collects each Host account verification once and the Host clea
   assert.equal(reads.includes('synthetic-blocked'), false);
 });
 
+test('[onboarding] the local CLI query accepts no commands and runs independently of auth', async () => {
+  const peer = {};
+  const calls = [];
+  let service, invocations;
+  const ctx = { provide: (_, value) => { service = value; }, typert: { register: (descriptor) => { invocations = descriptor.invocations; } },
+    get: () => ({ browserPeer: peer }), invocation: { peer: {} } };
+  registerWorkbenchQueries(ctx, {}, {}, undefined, undefined, undefined, { cli: {
+    checkVersion: (signal) => { calls.push(signal); return { status: 'runnable', version: '1.2.3' }; },
+  } });
+  const schema = invocations.find(({ method }) => method === 'query').parameters[0].codec.create();
+  assert.equal(schema.safeParse({ action: 'cli_version', command: 'custom' }).success, false);
+  const input = schema.parse({ action: 'cli_version' });
+  assert.deepEqual(await service.query(input), { status: 'failed' });
+  ctx.invocation.peer = peer;
+  const signal = new AbortController().signal;
+  assert.deepEqual(await service.query(input, signal), { status: 'runnable', version: '1.2.3' });
+  assert.deepEqual(calls, [signal]);
+});
+
 test('only the admitted browser peer can request a DSH-managed update', async () => {
   const peer = {};
   let service, calls = 0;

@@ -878,6 +878,26 @@ const minutes = (count) => count * 60 * 1000;
 const OUTDATED = { current: '0.1.43', latest: '0.1.47', checked: true, update_available: true };
 const UP_TO_DATE = { current: '0.1.47', latest: '0.1.47', checked: true, update_available: false };
 
+test('[onboarding] local CLI checks return version facts and classify failures without relaying command output', async () => {
+  const { cli, set, log } = await statefulCli('local version');
+  assert.deepEqual(await cli.checkVersion(), { status: 'runnable', version: '0.1.43' });
+  assert.deepEqual(await cli.updateStatus(), { current: '0.1.43', latest: '0.1.47' });
+  assert.deepEqual(await cli.checkVersion(), { status: 'runnable', version: '0.1.43' });
+  await set('unrecognized output', OUTDATED);
+  assert.deepEqual(await cli.checkVersion(), { status: 'invalid_version' });
+  await set('', OUTDATED, true);
+  assert.deepEqual(await cli.checkVersion(), { status: 'failed' });
+  assert.deepEqual(await loggedCalls(log), [['--version'], ['update-check'], ['--version'], ['--version'], ['--version']]);
+  const missing = createPlaygroundCli({ command: join(root, 'does-not-exist') });
+  assert.deepEqual(await missing.checkVersion(), { status: 'not_found' });
+  const command = await fakeCli(join(root, 'probe', 'slow.mjs'), HANG);
+  const slow = createPlaygroundCli({ command, timeoutMs: 100, killGraceMs: GRACE });
+  assert.deepEqual(await slow.checkVersion(), { status: 'timeout' });
+  await withEnv({ PATH: root }, async () => {
+    assert.deepEqual(await createPlaygroundCli({ command }).checkVersion(), { status: 'node_missing' });
+  });
+});
+
 test('updateStatus: a warning ends when the CLI is updated, and each result keeps its own lifetime', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
   const { log, set, cli } = await statefulCli('positive');

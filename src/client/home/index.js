@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { currentLanguage, msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
+import { subagentCheck } from '../shared/subagent-check.js';
+import { cliStatus } from '../settings/cli.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';
 import { competitionName, competitionStatusText, competitionValue, periodName, startingPeriod } from '../catalog/index.js';
@@ -155,18 +157,15 @@ function useHomeSections(query) {
 }
 
 function readiness({ workspace, inspection, authStatus, actions }) {
-  const codex = inspection?.codex;
-  const agentReady = codex === 'registered' || codex === 'unavailable';
+  const agent = subagentCheck(workspace, inspection);
   const signedIn = authStatus === 'authenticated';
   const steps = [
     [true, msg('插件已加载', 'Plugin loaded'), msg('Playground 工作台已就绪', 'Playground Workbench is ready'),
       msg('查看版本', 'View version'), actions.versions],
-    [agentReady, msg('子智能体可用', 'Subagents available'), codex === 'registered'
-      ? msg('已检测到 Codex 子智能体', 'Codex subagent detected') : codex === 'unavailable'
-        ? msg('可使用 DSH 子智能体', 'DSH subagents are available') : msg('选择工作区后检查', 'Select a workspace to check'),
-      msg('检查子智能体', 'Check subagents'), workspace ? actions.recheck : actions.focusWorkspace],
+    [agent.ready, msg('子智能体检查', 'Subagent check'), agent.detail,
+      msg('检查子智能体', 'Check subagents'), workspace ? actions.recheck : actions.focusWorkspace, agent.status],
     [Boolean(workspace), msg('选择工作区', 'Choose a workspace'),
-      workspace?.title || msg('选择已有 DSH 工作区，或添加一个专用目录', 'Choose a DSH workspace or add a folder'),
+      [workspace?.title, msg('在 DSH 中登记、用于存放比赛文件的文件夹。', 'A folder registered in DSH for your competition files.')].filter(Boolean).join(' · '),
       msg('选择工作区', 'Choose workspace'), actions.focusWorkspace],
     [false, msg('创建主控对话', 'Create a controller chat'),
       msg('主控会在选定工作区协调赛题工作', 'The controller coordinates challenges in your workspace'),
@@ -177,15 +176,15 @@ function readiness({ workspace, inspection, authStatus, actions }) {
   ];
   const next = steps.findIndex(([done], index) => !done && index > 1);
   return h('div', null, h('h3', null, msg('准备就绪检查', 'Readiness check')),
-    h('ol', { className: 'pg-home-readiness' }, steps.map(([done, title, detail, label, run], index) =>
+    h('ol', { className: 'pg-home-readiness' }, steps.map(([done, title, detail, label, run, status], index) =>
       h('li', { key: index, 'data-state': done ? 'done' : index === next ? 'next' : 'todo' },
         h('span', { className: 'pg-home-step', 'aria-hidden': true }, done ? '✓' : String(index + 1).padStart(2, '0')),
         h('div', null, h('strong', null, title), h('small', null, detail)),
-        h('span', { className: 'pg-home-step-status' }, done ? msg('就绪', 'Ready') : msg('待完成', 'Pending')),
+        h('span', { className: 'pg-home-step-status' }, status ?? (done ? msg('就绪', 'Ready') : msg('待完成', 'Pending'))),
         homeAction(label, run)))));
 }
 
-function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions }) {
+function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, cliResult, actions }) {
   const running = taskRows?.filter((row) => row.state === 'running').length;
   const score = latest ? receiptProgress(latest).score : undefined;
   const fact = (label, value) => h('div', null, h('dt', null, label), h('dd', null, value));
@@ -200,7 +199,8 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
           '#' + latest.id + (Number.isFinite(score) ? ' · ' + formatHomeNumber(score) : ''))),
       h('div', { className: 'pg-home-actions' }, homeAction(msg('打开主控', 'Open controller'), actions.controller),
         homeAction(msg('看提交', 'View submissions'), actions.submissions)))
-      : readiness({ workspace, inspection, authStatus, actions }));
+      : readiness({ workspace, inspection, authStatus, actions }),
+    h('p', { className: 'pg-note' }, msg('本机 CLI（可选）', 'Local CLI (optional)'), ' · ', cliStatus(cliResult)));
 }
 
 function competitionsSection(block, now, actions, retry) {
@@ -256,7 +256,7 @@ function latestAttempt(result, account) {
       ? item : latest, undefined);
 }
 
-export function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
+export function HomePanel({ query, account, authStatus, workspace, inspection, cliResult, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
   const [sections, refresh] = useHomeSections(query);
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
@@ -298,11 +298,14 @@ export function HomePanel({ query, account, authStatus, workspace, inspection, c
       h('section', { className: 'pg-home-hero' },
         h('p', { className: 'pg-home-kicker' }, msg('OPEN AGENTIC SCIENCE PLATFORM', 'OPEN AGENTIC SCIENCE PLATFORM')),
         h('h1', { tabIndex: -1, ref: heading }, msg('从一道题直击科研现场', 'Start with a real research challenge')),
-        h('p', { className: 'pg-home-tagline' }, msg('碳基硅基各显本领。', 'A place for people and agents to do science.')),
+        h('p', { className: 'pg-home-tagline' }, msg('第一次来，可以先点「浏览赛题」，读公开题面无需登录。',
+          'New here? Select “Browse challenges” to read a public challenge without signing in.')),
+        h('p', null, msg('你选题、补充假设和验证标准，并检查结果。主控负责读题和分派，子智能体在所选目录执行。需要评测时，由你向该题任务明确提出提交。',
+          'You choose the challenge, supply hypotheses and validation criteria, and check the results. The controller reads the challenge and assigns work. Subagents do the work in the selected folder. When you want an evaluation, ask that challenge’s task to submit.')),
         h('div', { className: 'pg-home-actions' }, homeAction(msg('浏览赛题', 'Browse challenges'), () => actions.browse(), true),
           homeAction(controllerId ? msg('继续主控对话', 'Continue controller chat') : msg('创建主控', 'Set up a controller'), actions.controller)),
         statsRow(sections, refresh)),
-      myWork({ workspace, inspection, controllerId, taskRows, authStatus,
+      myWork({ workspace, inspection, controllerId, taskRows, authStatus, cliResult,
         latest: authStatus === 'authenticated' && attempt?.account === account ? attempt?.value : undefined, actions })),
     competitionsSection(sections.competitions, now, actions, () => refresh('competitions')),
     latestSection || feedSection ? h('div', { className: 'pg-home-lists' }, latestSection, feedSection) : null,

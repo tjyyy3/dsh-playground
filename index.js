@@ -67,7 +67,7 @@ export function apply(ctx, config) {
     scope.effect?.(() => () => { void authoring.dispose(); });
     scope.inject(['typert'], (queryScope) =>
       registerWorkbenchQueries(queryScope, workflow, controller, releaseQuery, installRelease, client, {
-        authoring, allowControllerCodexChats, resolveControllerCodexConfig: () => controllerCodexConfig(ctx),
+        authoring, cli, allowControllerCodexChats, resolveControllerCodexConfig: () => controllerCodexConfig(ctx),
       }));
     scope.inject(['systemPrompt'], (promptScope) => {
       promptScope.systemPrompt.context({ name: 'playground-controller:current',

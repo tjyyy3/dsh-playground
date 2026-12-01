@@ -86,8 +86,8 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
     [msg('界面语言', 'Interface language'), currentLanguage()],
     [msg('系统', 'System'), browserSystem(browser) ?? missing],
     [msg('DSH 版本', 'DSH version'), msg('未提供，请手动补充', 'Not provided. Please add it manually.')],
-    [msg('插件运行版本', 'Running plugin version'), publicVersion(releaseInfo?.currentVersion) ?? releaseMissing],
-    [msg('磁盘上已安装版本', 'Installed plugin version'), publicVersion(releaseInfo?.installedVersion) ?? releaseMissing],
+    [msg('插件运行版本', 'Running plugin version'), publicVersion(releaseInfo?.currentVersion)],
+    [msg('磁盘上已安装版本', 'Installed plugin version'), publicVersion(releaseInfo?.installedVersion)],
     [msg('是否待重启', 'Restart required'), typeof releaseInfo?.restartRequired === 'boolean'
       ? (releaseInfo.restartRequired ? msg('是', 'Yes') : msg('否', 'No')) : releaseMissing],
     [msg('安装来源', 'Install source'), valueFor(installSources, releaseInfo?.source) ?? releaseMissing],
@@ -96,7 +96,7 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
       ? msg('默认（play.bohrium.com）', 'Default (play.bohrium.com)') : msg('自定义', 'Custom')],
     [msg('登录状态', 'Sign-in status'), valueFor(authLabels, authStatus) ?? missing],
     [msg('最近错误', 'Recent errors'), recent.length ? '' : msg('无', 'None')],
-  ].map(([label, value]) => label + msg('：', ': ') + value).concat(
+  ].filter(([, value]) => value !== undefined).map(([label, value]) => label + msg('：', ': ') + value).concat(
     recent.map(({ time, source, detail }) => `- ${time} · ${msg(...sourceLabels[source])} · ${msg(...detail)}`),
   ).join('\n');
 }
