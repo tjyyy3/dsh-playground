@@ -323,6 +323,33 @@ test('inspect reads workspace projections a few at a time and still reports the 
   await assert.rejects(() => f.controller.inspect({ workspaceId: 'one' }, aborted.signal), /stop/);
 });
 
+test('inspect returns the first confirmed blocker while later speculative reads are still pending', async (t) => {
+  const f = await fixture(t);
+  for (let i = 0; i < 30; i++) f.put('one', String(i), f.snapshot(null, f.task));
+  const first = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const later = Promise.withResolvers();
+  const signals = [];
+  f.ctx.sessionController.projections = async ({ sessionId }, signal) => {
+    signals.push(signal);
+    if (sessionId === '0') return first.promise;
+    if (sessionId === '1') { started.resolve(); return { kind: 'migration-required' }; }
+    return later.promise;
+  };
+  try {
+    const result = f.controller.inspect({ workspaceId: 'one' });
+    await started.promise;
+    const pending = Symbol();
+    const nextTurn = () => new Promise((resolve) => setImmediate(() => resolve(pending)));
+    assert.equal(await Promise.race([result, nextTurn()]), pending);
+    first.resolve(null);
+    const blocked = await Promise.race([result, nextTurn()]);
+    assert.deepEqual([blocked.code, blocked.sessionIds], ['projection_unavailable', ['0']]);
+    assert.ok(signals.length <= 8);
+    assert.ok(signals.every((signal) => signal.aborted), 'the remaining speculative reads are cancelled');
+  } finally { later.resolve(null); }
+});
+
 test('explicit concurrent creation writes one native session and cold reopening keeps its id', async (t) => {
   const f = await fixture(t);
   f.put('one', 'challenge', f.snapshot(null, f.task));
@@ -1005,8 +1032,10 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   const hooks = new Map();
   f.ctx.on = (name, callback) => hooks.set(name, callback);
   let since = 1000;
+  const attemptIds = [];
   const project = f.ctx.sessionProjections.stateOf;
   f.ctx.sessionProjections.stateOf = (session, key) => {
+    if (key === 'playgroundTask' && session === native.session) return { attemptIds };
     if (key !== 'subagentTiming') return project(session, key);
     if (since === undefined) throw new Error('Projection unavailable on this Host');
     return { active: { since } };
@@ -1024,6 +1053,9 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   assert.equal(row.activeSince, 1000);
   assert.equal(externalRow.activity, undefined);
   assert.equal(externalRow.activeSince, undefined);
+  assert.equal(row.attemptCount, undefined);
+  attemptIds.push(321);
+  assert.equal((await read()).rows[0].attemptCount, 1);
   emit(native.session, { type: 'tool/result', data: { meta: { playgroundToolName: 'playground_task', output: 'private output' } } });
   [row] = (await read()).rows;
   assert.deepEqual(row.activity, { phase: 'tool-result', toolName: 'playground_task' });

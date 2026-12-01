@@ -7682,7 +7682,8 @@ test('handoff counts old linked tasks without widening the sidebar feed', async 
   assert.deepEqual(scoped.map(([input]) => input), [{ workspaceId: 'one', sessionId: 'main-one', includeChallengeId: challengeCard.id }]);
   assert.equal(scoped[0][1].aborted, false);
   const catalogSlot = h.f.find(h.view(), (node) => node.props?.data?.section === 'catalog');
-  assert.deepEqual(catalogSlot.props.data.controllerRows, recent);
+  assert.equal(catalogSlot.props.data.controllerRows, undefined);
+  assert.equal(reads.length, 1, 'only the explicit challenge-scoped lookup ran');
   h.modalButton('取消').props.onClick();
   await h.refresh();
   assert.equal(scoped[0][1].aborted, true);
@@ -11453,36 +11454,40 @@ test('[right-rail-r2] invalidates a completed material grant after the rail clos
   assert.deepEqual(invalidations, [railSession]);
 });
 
-test('[right-rail-r2] automatically retries a projection on the next controller poll', async (t) => {
+test('[controller-poll] unchanged projection errors wait for a child change or explicit retry', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 29, 12) });
-  const child = { childId: railSession, mode: 'continuable', challenge: railChallenge };
-  const f = await codexSidebarFixture(t, undefined, { taskRows: [child] });
+  let childState = 'running';
+  let projectionState = 'error';
+  const f = await codexSidebarFixture(t, undefined, { taskRows: () => [
+    { childId: railSession, mode: 'continuable', challenge: railChallenge, state: childState },
+  ] });
   let reads = 0;
-  let projectionsBySession = {};
-  const ready = { state: 'ready', values: { workingDirectory: '/workspace', playgroundTask: {
-    task: { challengeId: railChallenge.id, baseUrl: railBase }, materialAccess: railMaterial,
-  } } };
   Object.assign(f.props, { useSessionAccess: () => true,
-    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession }),
-    materials: async () => racePermissions(railMaterial),
-    refreshProjections: async () => {
-      if (++reads === 1) throw new Error('transient projection failure');
-      projectionsBySession = { [railSession]: ready };
-    } });
+    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: { [railSession]: { state: projectionState } } }),
+    refreshProjections: async () => { if (++reads > 1) throw Error('unavailable'); } });
   const reader = () => f.f.find(f.sidebar(), (node) => node.type?.name === 'RailProjectionReader');
-  const element = reader();
-  const view = renderWithEffects({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
-  view.update({});
-  await settle();
-  assert.match(text(view.update({})), /无法读取任务状态/);
-  t.mock.timers.tick(4000);
-  await settle();
-  view.update(reader().props);
-  await settle();
+  const view = renderWithEffects(f.f, reader(), (node, props) => f.f.render(node.type, { ...node.props, ...props }));
+  const update = async (ms = 0) => {
+    t.mock.timers.tick(ms);
+    await settle();
+    const tree = view.update(reader().props);
+    await settle();
+    return tree;
+  };
+  await update();
+  projectionState = 'loading';
+  await update();
+  projectionState = 'error';
+  for (let poll = 0; poll < 3; poll++) assert.match(text(await update(4000)), /无法读取任务状态/);
+  assert.equal(reads, 1, 'a resolved read with a persistent DSH error stays quiet');
+  childState = 'ended';
+  await update(4000);
   assert.equal(reads, 2);
-  const attention = f.f.find(f.sidebar(), (node) => node.type?.name === 'ControllerAttention');
-  assert.equal(attention.props.tasks[0].state.materialAccess.requestId, railMaterial.requestId);
-  assert.equal(reader(), undefined);
+  for (let poll = 0; poll < 3; poll++) await update(4000);
+  assert.equal(reads, 2, 'a rejected read also stays quiet');
+  f.f.find(f.sidebar(), (node) => node.props?.['aria-label'] === '刷新任务').props.onClick();
+  await update();
+  assert.equal(reads, 3);
   view.unmount();
 });
 
@@ -11516,64 +11521,139 @@ const review146Ready = (submission) => ({ state: 'ready', values: { workingDirec
   task: { challengeId: railChallenge.id, title: railChallenge.title, cwd: '/workspace', baseUrl: railBase }, submission,
 } } });
 
-test('[controller-poll] tasks poll every 4 s on the controller tab, every 30 s on other tabs, and not while hidden', async (t) => {
+test('[controller-poll] only the visible controller polls; other tabs share a snapshot and refresh on demand', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 30, 12) });
   const page = fakeDocument(t);
   const f = await clientFixture(t);
   const Main = f.registrations.get('main').Component;
   let reads = 0;
-  const props = { controllerSelection: { view: 'controller', workspaceId: 'ws', showTasks: true }, useControllerTarget: (select) => select(null),
+  let activePanelId = 'playground';
+  const rows = [{ childId: 'child', mode: 'continuable', state: 'running', challenge: railChallenge }];
+  const child = { id: 'child', parentId: 'controller', projectionValues: review146Ready(undefined).values };
+  const props = { controllerSelection: { view: 'home', workspaceId: 'ws', showTasks: true }, useControllerTarget: (select) => select(null),
+    usePanelInfo: (select) => select({ activePanelId }),
     useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }] }),
-    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null, openControllerChat: async () => {},
+    useSessions: (select) => select({ ids: ['controller', 'child'], byId: { child, controller: { id: 'controller', projectionValues: {
+      playgroundController: { workspaceId: 'ws', sessionId: 'controller', taskChallenges: { child: railChallenge } },
+    } } } }), renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }), openControllerChat: async () => {},
     inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }),
-    controllerTasks: async () => { reads += 1; return { kind: 'ready', rows: [] }; } };
+    controllerTasks: async () => { reads++; return { kind: 'ready', rows }; } };
   const view = renderWithEffects(f, { type: Main, props }, (element, next) => f.render(element.type, { ...element.props, ...next }));
-  const step = async (ms = 0) => { if (ms) t.mock.timers.tick(ms); await settle(); view.update({}); await settle(); };
+  const step = async (ms = 0) => { t.mock.timers.tick(ms); await settle(); view.update({}); await settle(); };
+  const minute = async () => { for (let i = 0; i < 15; i++) await step(4000); };
+  const tab = async (label) => {
+    f.find(view.update({}), (node) => node.props?.role === 'tab' && text(node) === label).props.onClick();
+    await step();
+  };
+  const home = () => f.find(view.update({}), (node) => node.type?.name === 'HomePanel');
   await step();
   await step();
-  assert.equal(reads, 1);
-  await step(4000);
-  assert.equal(reads, 2);
-  f.find(view.update({}), (node) => node.props?.role === 'tab' && text(node) === '首页').props.onClick();
+  assert.equal(home().props.taskRows, undefined);
+  assert.deepEqual(home().props.controllerRows, [{ childId: 'child', challenge: railChallenge, state: 'unknown' }]);
+  assert.match(text(view.update({})), /主控任务状态未知/);
+  await minute();
+  assert.equal(reads, 0, 'cold Home reads no controller tasks');
+  buttonLabeled(f, view.update({}), '刷新主控任务').props.onClick();
   await step();
-  assert.equal(reads, 3, 'leaving the controller tab reads once at the new rate');
-  await step(4000);
-  assert.equal(reads, 3);
-  await step(26000);
-  assert.equal(reads, 4);
+  assert.deepEqual(home().props.taskRows, rows);
+  assert.match(text(view.update({})), /主控任务 · 缓存/);
+  for (const label of ['赛题', '提交', '出题', '首页']) {
+    await tab(label);
+    await minute();
+    page.setVisibility('hidden');
+    page.setVisibility('visible');
+    await step();
+    assert.equal(reads, 1, label);
+  }
+  await tab('主控');
+  assert.equal(reads, 2, 'entry reads immediately');
+  await minute();
+  assert.equal(reads, 17, '15 completed four-second polls in one minute');
   page.setVisibility('hidden');
-  await step(30000);
-  assert.equal(reads, 4, 'a hidden page skips the round');
+  await minute();
+  assert.equal(reads, 17);
   page.setVisibility('visible');
   await step();
-  assert.equal(reads, 5, 'showing the page reads at once');
+  assert.equal(reads, 18);
+  activePanelId = 'another-panel';
+  await step();
+  await minute();
+  assert.equal(reads, 18);
+  activePanelId = 'playground';
+  await step();
+  assert.equal(reads, 19);
+  f.find(view.update({}), (node) => node.props?.className === 'pg-controller-connection').props.onClick();
+  await step();
+  await minute();
+  assert.equal(reads, 19, 'settings has no background reads');
+  view.unmount();
+
+  props.controllerSelection.view = 'submissions';
+  await step();
+  await step();
+  const submit = f.find(view.update({}), (node) => node.props?.data?.section === 'submissions');
+  assert.deepEqual(submit.props.data.controllerTaskAddresses.get('child'),
+    { parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable' });
+  assert.equal(reads, 19, 'a remounted Submit uses the last verified child address');
   view.unmount();
 });
 
-test('[controller-poll] a projection read that succeeded is not repeated on every poll while the projection stays idle', async (t) => {
+test('[controller-poll] an idle projection follows start and end, including a newly recorded attempt ID', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 29, 12) });
-  const child = { childId: railSession, mode: 'continuable', challenge: railChallenge };
-  const f = await codexSidebarFixture(t, undefined, { taskRows: [child] });
+  let state = 'unknown';
+  let stopReason;
+  let attemptCount;
+  let projection = { state: 'idle' };
+  const f = await codexSidebarFixture(t, undefined, { taskRows: () => [
+    { childId: railSession, mode: 'continuable', state, attemptCount, challenge: railChallenge, ...(stopReason && { liveEnd: { stopReason } }) },
+  ] });
   let reads = 0;
   Object.assign(f.props, { useSessionAccess: () => true,
-    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: { [railSession]: { state: 'idle' } } }),
-    refreshProjections: async () => { reads += 1; } });
+    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: { [railSession]: projection } }),
+    refreshProjections: async () => {
+      reads++;
+      if (state === 'ended') {
+        projection = review146Ready(undefined);
+        projection.values.playgroundTask.attemptIds = attemptCount === 2 ? [321, 322] : [321];
+      }
+    } });
   const reader = () => f.f.find(f.sidebar(), (node) => node.type?.name === 'RailProjectionReader');
-  const view = renderWithEffects({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, reader());
-  view.update({});
-  await settle();
-  assert.equal(reads, 1);
-  for (let poll = 0; poll < 3; poll += 1) {
+  const view = renderWithEffects(f.f, reader(), (node, props) => f.f.render(node.type, { ...node.props, ...props }));
+  const poll = async () => {
     t.mock.timers.tick(4000);
     await settle();
     view.update(reader().props);
     await settle();
-  }
-  assert.equal(reads, 1);
-  view.update({ ...reader().props, taskRetry: reader().props.taskRetry + 1 });
+  };
+  view.update({});
   await settle();
-  assert.equal(reads, 2, 'Refresh tasks reads it again');
+  for (let i = 0; i < 15; i++) await poll();
+  assert.equal(reads, 1, 'no additional child reads in one idle minute');
+  state = 'running';
+  await poll();
+  assert.equal(reads, 2);
+  assert.match(text(f.sidebar()), /正在跑/);
+  state = 'ended';
+  stopReason = 'error';
+  await poll();
+  assert.equal(reads, 3);
+  const attention = f.f.find(f.sidebar(), (node) => node.type?.name === 'ControllerAttention');
+  assert.equal(attention.props.failures[0].row.childId, railSession);
+  assert.deepEqual(attention.props.tasks[0].state.attemptIds, [321]);
+  assert.equal(reader(), undefined);
   view.unmount();
+  attemptCount = 2;
+  t.mock.timers.tick(4000);
+  await settle();
+  const stale = reader();
+  assert.ok(stale, 'the Host observed another registration while the client projection was ready');
+  const registered = renderWithEffects(f.f, stale, (node, props) => f.f.render(node.type, { ...node.props, ...props }));
+  registered.update({});
+  await settle();
+  const next = f.f.find(f.sidebar(), (node) => node.type?.name === 'ControllerAttention');
+  assert.deepEqual(next.props.tasks[0].state.attemptIds, [321, 322], 'the new ID arrives without another lifecycle change');
+  assert.equal(reader(), undefined);
+  registered.unmount();
 });
 
 test('[review-146] task detail blocks another account from confirming or cancelling a quota request', async (t) => {
