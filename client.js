@@ -2189,7 +2189,6 @@ function SettingsPage({
   const [auth, notices, release] = children;
   const matchingVersion = cliResult?.version === cliUpdate?.current;
   const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== "checking" && (matchingVersion || cliUpdate !== cliResult?.updateAtCheck);
-  const showCliResult = !cliResult || !cliWarning || matchingVersion;
   const labels2 = {
     account: msg("账号与令牌", "Account and token"),
     cli: msg("Playground CLI", "Playground CLI"),
@@ -2321,18 +2320,23 @@ function SettingsPage({
               h(
                 "div",
                 { className: "pg-settings-cli", "data-tone": cliWarning ? "warning" : void 0 },
-                showCliResult ? h("span", { className: "pg-settings-cli-state", role: "status" }, cliStatus(cliResult)) : null,
+                h(
+                  "span",
+                  { className: "pg-settings-cli-state", role: "status" },
+                  cliResult && cliResult.status !== "checking" ? msg("上次手动检测 · ", "Last manual check · ") : "",
+                  cliStatus(cliResult)
+                ),
                 cliWarning ? h(
                   "span",
                   null,
-                  msg("CLI 需更新", "CLI update needed"),
+                  msg("更新提示 · CLI 需更新", "Update advisory · CLI update needed"),
                   " ",
                   h("code", null, cliUpdate.current, " → ", cliUpdate.latest)
                 ) : null,
                 h(
                   "button",
                   { type: "button", className: "pg-button", onClick: checkCli, disabled: cliResult?.status === "checking" },
-                  showCliResult && cliResult && !["checking", "runnable", "not_found"].includes(cliResult.status) ? msg("重试", "Retry") : msg("检测本机 CLI", "Check local CLI")
+                  cliResult && !["checking", "runnable", "not_found"].includes(cliResult.status) ? msg("重试", "Retry") : msg("检测本机 CLI", "Check local CLI")
                 ),
                 h(
                   "a",

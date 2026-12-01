@@ -10442,13 +10442,19 @@ test('[onboarding] settings follow the order of manual CLI checks and changed Ho
   assert.match(text(section()), /可运行.*1\.0\.0/);
   h.reportCliUpdate(advisory);
   assert.match(text(section()), /CLI 需更新.*2\.0\.0.*2\.0\.1/);
-  assert.doesNotMatch(text(section()), /1\.0\.0/);
+  assert.match(text(section()), /上次手动检测.*可运行.*1\.0\.0/);
   version = '2.0.1';
   await probe();
   h.reportCliUpdate({ ...advisory });
   assert.match(text(section()), /可运行.*2\.0\.1/);
   assert.doesNotMatch(text(section()), /CLI 需更新/);
   assert.deepEqual(reads, [{ action: 'cli_version' }, { action: 'cli_version' }]);
+  h.props.query = async () => ({ status: 'timeout' });
+  await probe();
+  h.reportCliUpdate({ current: '3.0.0', latest: '3.0.1' });
+  assert.match(text(section()), /检测超时/);
+  assert.match(text(section()), /CLI 需更新.*3\.0\.0.*3\.0\.1/);
+  assert.ok(h.f.find(section(), buttonLabelled('重试')));
 });
 
 test('[onboarding] offline help is reachable from all tabs, copies the fixed feedback address and focuses diagnostics', async (t) => {
