@@ -71,6 +71,26 @@ test('explanations re-read the raw permission for the confirmed identity includi
   assert.equal(f.deliveries.length, 1);
 });
 
+test('a controller replaced during the final identity read cannot receive the explanation', async () => {
+  const f = fixture();
+  const checking = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  let reads = 0;
+  f.client.getCurrentUser = async () => {
+    if (++reads === 2) { checking.resolve(); await resume.promise; }
+    return { authenticated: true, user: { id: 'user' } };
+  };
+  const result = f.send({ operation: 'explain', sessionId: 'controller' });
+  await checking.promise;
+  f.controller.inspect = async () => ({ kind: 'existing', sessionId: 'same' });
+  resume.resolve();
+  const reply = await result;
+  assert.equal(reply.kind, 'blocked');
+  assert.match(reply.reason, /主控已变更/);
+  assert.equal(reply.address, undefined);
+  assert.deepEqual(f.deliveries, []);
+});
+
 test('a late platform read cannot survive a change of identity, platform or selected target', async () => {
   for (const change of ['account', 'platform', 'selection']) {
     const f = fixture();
@@ -121,6 +141,18 @@ test('native followups require a continuable direct child, a live parent and act
   f.ctx.invocation.peer = { principal: { kind: 'owner' } };
   assert.equal((await f.send(target)).kind, 'blocked');
   assert.equal(f.deliveries.length, 1);
+});
+
+test('explicit child delivery refusals give the reason and verified original address', async () => {
+  const f = fixture();
+  for (const [code, reason] of [['subagent/delivery-unavailable', /无法接收排队问题/], ['subagent/not-resumable', /无法续聊/]]) {
+    f.subagents.prompt = async () => { throw Object.assign(Error(), { code }); };
+    const reply = await f.send({ sessionId: 'child', requestId: randomUUID() });
+    assert.equal(reply.kind, 'blocked');
+    assert.match(reply.reason, reason);
+    assert.deepEqual(reply.address, { kind: 'subagent', parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable' });
+  }
+  assert.deepEqual(f.deliveries, []);
 });
 
 test('uncertain receipts retain the original request even when native delivery has no idempotency', async () => {

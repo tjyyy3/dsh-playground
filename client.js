@@ -3213,6 +3213,7 @@ function ControllerHandoffDialog({
   const [platformCheck, setPlatformCheck] = React10.useState(null);
   const activeId = workspace?.workspaceId;
   const challengeId = state.challenge.id;
+  const statementScope = useRequestScope([challengeId, query, checkAttempt, state.identity, state.explain && activeId]);
   React10.useEffect(() => {
     setOthers(null);
     if (workspaces.phase !== "ready") return;
@@ -3226,16 +3227,16 @@ function ControllerHandoffDialog({
   }, [workspaces.phase, workspaces.items, activeId, inspectController, checkAttempt]);
   React10.useEffect(() => {
     setPlatformCheck(null);
-    const abort = new AbortController();
-    void query({ action: "challenge", challengeId }, abort.signal).then((detail) => {
-      if (abort.signal.aborted) return;
+    const read = statementScope.begin("statement");
+    void query({ action: "challenge", challengeId }, read.signal).then((detail) => {
+      if (!read.isCurrent()) return;
       const checked = detail?.ok && String(detail.id) === challengeId && typeof detail.contentGated === "boolean";
-      setPlatformCheck({ challengeId, query, checkAttempt, kind: checked ? detail.contentGated ? "gated" : "readable" : "unavailable" });
+      setPlatformCheck({ scope: statementScope, kind: checked ? detail.contentGated ? "gated" : "readable" : "unavailable" });
     }).catch(() => {
-      if (!abort.signal.aborted) setPlatformCheck({ challengeId, query, checkAttempt, kind: "unavailable" });
+      if (read.isCurrent()) setPlatformCheck({ scope: statementScope, kind: "unavailable" });
     });
-    return () => abort.abort();
-  }, [challengeId, query, checkAttempt]);
+    return () => statementScope.abort("statement");
+  }, [statementScope]);
   const accepted = state.phase === "accepted" || state.phase === "opening";
   const canAdd = workspaces.phase === "ready" && !accepted;
   const canSelect = canAdd && workspaces.items.length > 0 && !busy && !adding;
@@ -3265,8 +3266,8 @@ function ControllerHandoffDialog({
   }, "controllerStatus");
   const workspaceCheck = workspaces.state === "error" || ["workspace_missing", "directory_missing"].includes(inspection?.code) ? [msg("无法读取", "Unavailable"), "error"] : workspace ? [msg("已注册", "Registered"), "ready"] : [msg("等待选择", "Choose a workspace"), "muted"];
   const selected = workspace && controllerStatus(workspace);
-  const platformKind = platformCheck?.challengeId === challengeId && platformCheck.query === query && platformCheck.checkAttempt === checkAttempt ? platformCheck.kind : null;
-  const actionDisabled = busy || adding || Boolean(action?.handoff && (platformKind === "gated" || action.initializes && !platformKind));
+  const platformKind = platformCheck?.scope === statementScope ? platformCheck.kind : null;
+  const actionDisabled = busy || adding || Boolean(action?.requiresReadableStatement && platformKind !== "readable") || Boolean(action?.handoff && (platformKind === "gated" || action.initializes && !platformKind));
   const platformResult = {
     readable: [msg("可查看题面", "Statement available"), "ready"],
     gated: [msg("需要访问权限", "Access required"), "warning"],
@@ -3391,7 +3392,7 @@ function ControllerHandoffDialog({
           disabled: actionDisabled,
           "data-busy": busy,
           onClick: /* @__PURE__ */ __name(() => {
-            if (!actionDisabled) return action?.run();
+            if (!actionDisabled && statementScope.isCurrent()) return action?.run();
           }, "onClick")
         },
         busy ? h("svg", { viewBox: "0 0 24 24", "aria-hidden": true }, h("path", { d: "M21 12a9 9 0 1 1-9-9" })) : null,
@@ -6080,7 +6081,7 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
     competitionsSection(sections.competitions, now, actions, () => refresh("competitions")),
     latestSection || feedSection ? h("div", { className: "pg-home-lists" }, latestSection, feedSection) : null,
     detail ? h(ChallengeDetailDrawer, {
-      key: detail.id,
+      key: JSON.stringify([detail.id, authStatus, account, webBase]),
       challenge: detail,
       query,
       handoff,
@@ -8580,6 +8581,7 @@ function ControllerPanel(props) {
   const [catalogDestination, setCatalogDestination] = React22.useState(null);
   const workspacePicker = React22.useRef(null);
   const selectTab = /* @__PURE__ */ __name((tab) => {
+    if (tab === "controller" && view !== tab && workspaceId && selectedSession?.id !== expectedId) setRetry((value) => value + 1);
     if (tab === "catalog" && view !== "catalog") setCatalogNotice(null);
     if (tab === "author" && !authorWorkspaceId) {
       const id = workspaceId || (workspaces.items.length === 1 ? workspaces.items[0].workspaceId : "");
@@ -8988,7 +8990,7 @@ function ControllerPanel(props) {
       });
     } else if (!handoffBusy && canInitialize) {
       handoffMessage = dispatchState.message || msg("主控会收到一条初始化消息。完成后再确认讲解。", "The controller will receive a setup message. Confirm the explanation after setup.");
-      handoffAction = { label: msg("初始化主控", "Initialize controller"), run: /* @__PURE__ */ __name(async () => {
+      handoffAction = { label: msg("初始化主控", "Initialize controller"), requiresReadableStatement: true, run: /* @__PURE__ */ __name(async () => {
         if (dispatchControls.busy || !explainIdentity.isCurrent()) return;
         dispatchControls.busy = true;
         setDispatchState({ ...dispatchState, phase: "initializing" });
@@ -9446,7 +9448,7 @@ function ControllerPanel(props) {
         taskSessions: homeTaskSessions,
         webBase: configuredBase,
         requestTask: props.requestTask,
-        handoff: { state: dispatchState, start: /* @__PURE__ */ __name((challenge) => startHandoff(challenge, void 0, { webBase: configuredBase }), "start") },
+        handoff: { state: dispatchState, explain: handoff.explain, start: /* @__PURE__ */ __name((challenge) => startHandoff(challenge, void 0, { webBase: configuredBase }), "start") },
         actions: {
           browse,
           controller: showController,

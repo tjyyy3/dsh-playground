@@ -198,6 +198,7 @@ function ControllerPanel(props) {
   const [catalogDestination, setCatalogDestination] = React.useState(null);
   const workspacePicker = React.useRef(null);
   const selectTab = (tab) => {
+    if (tab === 'controller' && view !== tab && workspaceId && selectedSession?.id !== expectedId) setRetry(value => value + 1);
     if (tab === 'catalog' && view !== 'catalog') setCatalogNotice(null);
     if (tab === 'author' && !authorWorkspaceId) {
       const id = workspaceId || (workspaces.items.length === 1 ? workspaces.items[0].workspaceId : '');
@@ -512,7 +513,7 @@ function ControllerPanel(props) {
         }, label: msg('确认讲解', 'Confirm explanation') });
     } else if (!handoffBusy && canInitialize) {
       handoffMessage = dispatchState.message || msg('主控会收到一条初始化消息。完成后再确认讲解。', 'The controller will receive a setup message. Confirm the explanation after setup.');
-      handoffAction = { label: msg('初始化主控', 'Initialize controller'), run: async () => {
+      handoffAction = { label: msg('初始化主控', 'Initialize controller'), requiresReadableStatement: true, run: async () => {
         if (dispatchControls.busy || !explainIdentity.isCurrent()) return;
         dispatchControls.busy = true;
         setDispatchState({ ...dispatchState, phase: 'initializing' });
@@ -785,7 +786,7 @@ function ControllerPanel(props) {
       view === 'home' ? h(HomePanel, { query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
         inspection, controllerId: homeController, taskRows, controllerRows, taskSessions: homeTaskSessions, webBase: configuredBase,
         requestTask: props.requestTask,
-        handoff: { state: dispatchState, start: (challenge) => startHandoff(challenge, undefined, { webBase: configuredBase }) },
+        handoff: { state: dispatchState, explain: handoff.explain, start: (challenge) => startHandoff(challenge, undefined, { webBase: configuredBase }) },
         actions: { browse, controller: showController, submissions: () => selectTab('submissions'),
           settings: openSettings, versions: showVersion, recheck: () => setRetry(retry + 1),
           focusWorkspace: () => workspacePicker.current?.focus() } }) : null,
