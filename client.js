@@ -42,13 +42,22 @@ module.exports = __toCommonJS(index_exports);
 // src/client/dsh.js
 var import_dsh_client_store2 = require("@deepseek-ai/dsh-client-store");
 
+// icon.svg
+var icon_default = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Playground Workbench">%0A  <defs>%0A    <clipPath id="pg-workbench-tile">%0A      <rect width="32" height="32" rx="6"/>%0A    </clipPath>%0A  </defs>%0A  <g clip-path="url(%23pg-workbench-tile)">%0A    <rect width="32" height="32" fill="%231a1a2e"/>%0A    <rect x="26.5" width="5.5" height="32" fill="%2330314a"/>%0A  </g>%0A  <path fill="%23e8c547" d="M16.89062 20.5H10.85156V19.89062Q11.27344 19.85938 11.84375 19.73828Q12.41406 19.61719 12.41406 19.4375Q12.41406 19.375 12.40234 19.29688Q12.39062 19.21875 12.33594 19.08594L11.39062 16.78906H7.5625Q7.429688 17.10938 7.269531 17.53906Q7.109375 17.96875 6.992188 18.30469Q6.84375 18.74219 6.816406 18.9375Q6.789062 19.13281 6.789062 19.21094Q6.789062 19.46094 7.167969 19.63672Q7.546875 19.8125 8.429688 19.89062V20.5H3.882812V19.89062Q4.140625 19.875 4.464844 19.80859Q4.789062 19.74219 4.976562 19.625Q5.296875 19.4375 5.519531 19.16406Q5.742188 18.89062 5.890625 18.51562Q6.796875 16.32031 7.707031 14.11719Q8.617188 11.91406 9.71875 9.257812H11.28125Q12.8125 13.02344 13.67969 15.21094Q14.54688 17.39844 15.15625 18.83594Q15.25781 19.07031 15.41406 19.26172Q15.57031 19.45312 15.85938 19.625Q16.07812 19.75 16.36719 19.8125Q16.65625 19.875 16.89062 19.89062ZM11.07031 16.01562 9.460938 12 7.875 16.01562Z M25.65625 13.625H23.9375Q24.24219 13.96875 24.39453 14.35156Q24.54688 14.73438 24.54688 15.14844Q24.54688 15.6875 24.25781 16.16016Q23.96875 16.63281 23.5 16.92969Q23.02344 17.23438 22.38281 17.40625Q21.74219 17.57812 20.99219 17.57812H19.71875Q19.625 17.64844 19.51172 17.80078Q19.39844 17.95312 19.39844 18.09375Q19.39844 18.4375 19.67188 18.57031Q19.94531 18.70312 20.66406 18.71875Q21.375 18.73438 22.10156 18.77734Q22.82812 18.82031 23.14062 18.82812Q23.59375 18.85156 24.03906 19.01172Q24.48438 19.17188 24.8125 19.42969Q25.17188 19.70312 25.40625 20.12891Q25.64062 20.55469 25.64062 21.10938Q25.64062 21.70312 25.35547 22.22656Q25.07031 22.75 24.48438 23.13281Q23.86719 23.53125 23.00391 23.75Q22.14062 23.96875 20.86719 23.96875Q18.8125 23.96875 17.74219 23.46875Q16.67188 22.96875 16.67188 21.96875Q16.67188 21.35156 17.25 20.95312Q17.82812 20.55469 19.04688 20.51562V20.42188Q18.32812 20.17969 17.92578 19.77734Q17.52344 19.375 17.52344 18.84375Q17.52344 18.51562 17.68359 18.28906Q17.84375 18.0625 18.09375 17.89062Q18.3125 17.74219 18.625 17.63672Q18.9375 17.53125 19.14844 17.46875V17.38281Q18.09375 16.99219 17.59766 16.42969Q17.10156 15.86719 17.10156 15.05469Q17.10156 13.90625 18.16016 13.21875Q19.21875 12.53125 20.84375 12.53125Q21.375 12.53125 21.87109 12.62109Q22.36719 12.71094 22.625 12.78125H25.65625ZM21.99219 15.11719Q21.99219 14.20312 21.70312 13.67188Q21.41406 13.14062 20.8125 13.14062Q20.50781 13.14062 20.28125 13.28516Q20.05469 13.42969 19.91406 13.70312Q19.78125 13.96875 19.73438 14.32422Q19.6875 14.67969 19.6875 15.05469Q19.6875 15.90625 19.98438 16.45312Q20.28125 17 20.82812 17Q21.39062 17 21.69141 16.50781Q21.99219 16.01562 21.99219 15.11719ZM23.30469 21.67969Q23.30469 21.41406 23.15625 21.15234Q23.00781 20.89062 22.49219 20.72656Q22.21094 20.67969 21.56641 20.66406Q20.92188 20.64844 19.79688 20.64844Q19.52344 20.88281 19.33984 21.20312Q19.15625 21.52344 19.15625 21.97656Q19.15625 22.17188 19.26562 22.40625Q19.375 22.64062 19.60938 22.84375Q19.88281 23.07031 20.21875 23.19922Q20.55469 23.32812 21.23438 23.32812Q22.24219 23.32812 22.77344 22.9375Q23.30469 22.54688 23.30469 21.67969Z"/>%0A</svg>%0A';
+
 // src/client/shared/react.js
 var React = __toESM(require("react"), 1);
 var h = React.createElement;
 
+// src/client/shared/brand-icon.js
+function PlaygroundIcon({ size = 20 }) {
+  return h("img", { src: icon_default, width: size, height: size, alt: "" });
+}
+__name(PlaygroundIcon, "PlaygroundIcon");
+
 // src/client/shared/preferences.js
 var import_dsh_client_store = require("@deepseek-ai/dsh-client-store");
-var import_react = require("react");
+var import_react2 = require("react");
 var options = { language: ["zh", "en"], theme: ["light", "dark"] };
 var storageKey = /* @__PURE__ */ __name((kind) => "dsh-playground.ui-" + kind, "storageKey");
 var store = (0, import_dsh_client_store.createSnapshotStore)(Object.fromEntries(Object.entries(options).map(([kind, choices]) => {
@@ -72,7 +81,7 @@ function setPreference(kind, value) {
   updatePreference(kind, value);
 }
 __name(setPreference, "setPreference");
-var usePreference = /* @__PURE__ */ __name((snapshot) => (0, import_react.useSyncExternalStore)(store.subscribe, snapshot, snapshot), "usePreference");
+var usePreference = /* @__PURE__ */ __name((snapshot) => (0, import_react2.useSyncExternalStore)(store.subscribe, snapshot, snapshot), "usePreference");
 var themeSnapshot = /* @__PURE__ */ __name(() => getPreference("theme"), "themeSnapshot");
 function useThemeClass(base) {
   const theme = usePreference(themeSnapshot);
@@ -1757,7 +1766,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
 __name(AuthStatusPanel, "AuthStatusPanel");
 
 // src/client/settings/appearance.js
-var import_react7 = require("react");
+var import_react8 = require("react");
 function appearance(kind, menu = false) {
   const preference = getPreference(kind);
   const follow = msg("跟随 DSH", "Follow DSH");
@@ -1808,11 +1817,11 @@ function preferenceIcon(kind) {
 __name(preferenceIcon, "preferenceIcon");
 function PreferenceMenu({ kind }) {
   const { label: label2, options: options2, preference } = appearance(kind, true);
-  const id = (0, import_react7.useId)();
-  const root = (0, import_react7.useRef)(null);
-  const [open, setOpen] = (0, import_react7.useState)(false);
+  const id = (0, import_react8.useId)();
+  const root = (0, import_react8.useRef)(null);
+  const [open, setOpen] = (0, import_react8.useState)(false);
   const selectedLabel = options2.find(([value]) => value === preference)[1];
-  (0, import_react7.useEffect)(() => {
+  (0, import_react8.useEffect)(() => {
     if (!open) return;
     const node = root.current;
     node.querySelector("[aria-checked=true]")?.focus();
@@ -3595,21 +3604,36 @@ function readState(memory) {
     if (stored != null && !memory.unsaved) return createNoticeState(JSON.parse(stored));
   } catch {
   }
-  return memory.state ?? createNoticeState();
+  return memory.state.getSnapshot() ?? createNoticeState();
 }
 __name(readState, "readState");
 function saveState(memory, state) {
-  memory.state = state;
   try {
     window.localStorage.setItem(storageKey2, JSON.stringify(state));
     memory.unsaved = false;
   } catch {
     memory.unsaved = true;
   }
+  memory.state.set(state);
 }
 __name(saveState, "saveState");
-function CompetitionNoticeSetting({ memory }) {
-  const [enabled, setEnabled] = React10.useState(() => readState(memory).enabled);
+function useNoticeEnabled(memory) {
+  const subscribe = React10.useMemo(() => (listener) => {
+    const page = window;
+    const unsubscribe = memory.state.subscribe(listener);
+    const onStorage = /* @__PURE__ */ __name(({ key: key2 }) => {
+      if (key2 === storageKey2 || key2 === legacyStorageKey || key2 === null) listener();
+    }, "onStorage");
+    page.addEventListener("storage", onStorage);
+    return () => {
+      page.removeEventListener("storage", onStorage);
+      unsubscribe();
+    };
+  }, [memory]);
+  return React10.useSyncExternalStore(subscribe, () => readState(memory).enabled);
+}
+__name(useNoticeEnabled, "useNoticeEnabled");
+function CompetitionNoticeSetting({ memory, enabled }) {
   const label2 = msg("新比赛提醒", "New competition alerts");
   return h(
     "label",
@@ -3617,17 +3641,34 @@ function CompetitionNoticeSetting({ memory }) {
     h("span", null, h("span", null, label2), h(
       "small",
       null,
-      msg("进入主控时检查新比赛和新一期；偏好保存在本机", "Check for new competitions and editions when opening Controller. This preference is saved locally.")
+      msg("打开 Playground 工作台时检查新比赛和新一期；偏好保存在本机", "Check for new competitions and editions when opening the Playground workbench. This preference is saved locally.")
     )),
-    h("input", { type: "checkbox", role: "switch", "aria-label": label2, checked: enabled, onChange: /* @__PURE__ */ __name((event) => {
-      const checked = event.target.checked;
-      saveState(memory, actOnNotices(readState(memory), null, checked ? "enable" : "disable", Date.now()));
-      setEnabled(checked);
+    h("input", { type: "checkbox", role: "switch", "aria-label": label2, checked: enabled, onChange: /* @__PURE__ */ __name(({ target }) => {
+      saveState(memory, actOnNotices(readState(memory), null, target.checked ? "enable" : "disable", Date.now()));
     }, "onChange") })
   );
 }
 __name(CompetitionNoticeSetting, "CompetitionNoticeSetting");
-function CompetitionNotices({ memory, query, onCoordinate }) {
+function useCompetitionNoticeReader(query, active) {
+  const scope = useRequestScope([query, active]);
+  return React10.useMemo(() => {
+    let snapshot;
+    return (freshAfter = -Infinity) => {
+      if (snapshot?.request.isCurrent() && (snapshot.loadedAt === void 0 || snapshot.loadedAt > freshAfter)) return snapshot.promise;
+      const request = scope.begin("notices");
+      if (!request) return Promise.resolve();
+      const promise = Promise.resolve(query({ action: "competition_notices" }, request.signal)).then((value) => {
+        if (!request.isCurrent() || !value?.ok) return request.finish();
+        snapshot.loadedAt = Date.now();
+        return value;
+      }, request.finish);
+      snapshot = { request, promise };
+      return promise;
+    };
+  }, [scope]);
+}
+__name(useCompetitionNoticeReader, "useCompetitionNoticeReader");
+function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
   const themeClass = useThemeClass("pg-task-modal pg-controller-dialog pg-contest-notice");
   const [view, setView] = React10.useState(null);
   const [now, setNow] = React10.useState(Date.now);
@@ -3635,31 +3676,22 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
   const reading = React10.useRef(null);
   const hintId = React10.useId();
   React10.useEffect(() => {
-    if (!readState(memory).enabled) return;
-    const abort = new AbortController();
-    async function check() {
-      let snapshot;
-      try {
-        snapshot = await query({ action: "competition_notices" }, abort.signal);
-      } catch {
-        return;
-      }
-      if (abort.signal.aborted || !snapshot?.ok) return;
+    let mounted = true;
+    void readNotices().then((snapshot) => {
+      if (!mounted || !snapshot?.ok) return;
       const state = readState(memory);
-      if (!state.enabled) return;
       const current = Date.now();
       const next = enterNotices(state, snapshot, current);
       if (next.state !== state) saveState(memory, next.state);
       setNow(current);
       setView(next);
-    }
-    __name(check, "check");
-    void check();
+    }).catch(() => {
+    });
     return () => {
-      abort.abort();
+      mounted = false;
       reading.current?.abort();
     };
-  }, [memory, query]);
+  }, [memory, readNotices]);
   React10.useEffect(() => {
     if (!view?.items.length) return;
     const boundaries = [...view.activityByKey.values()].flatMap((schedules) => schedules.flatMap(({ start, end }) => [start, end]).filter((time) => time !== null));
@@ -3800,8 +3832,8 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
       h("button", { type: "button", className: "pg-task-button", "aria-describedby": hintId, onClick: /* @__PURE__ */ __name(() => dismiss("snooze"), "onClick") }, msg("明天再提醒", "Remind me tomorrow")),
       h("button", { type: "button", className: "pg-task-button pg-notice-ack", "aria-describedby": hintId, onClick: /* @__PURE__ */ __name(() => dismiss("acknowledge"), "onClick") }, msg("知道了", "Got it")),
       h("p", { id: hintId }, msg(
-        "「明天再提醒」在北京时间次日或之后再次打开主控时，只显示本批仍有效的比赛。「知道了」仅确认本批。两者都保留新赛期提醒，可在连接设置中重新开启已关闭的提醒。",
-        "Remind me tomorrow shows the still-valid entries the next time you open the controller tomorrow or later (Beijing time). Got it acknowledges this batch. Both keep future alerts on. Re-enable alerts in Connection settings."
+        "「明天再提醒」在北京时间次日或之后再次打开 Playground 工作台时，只显示本批仍有效的比赛。「知道了」仅确认本批。两者都保留新赛期提醒，可在连接设置中重新开启已关闭的提醒。",
+        "Remind me tomorrow shows the still-valid entries the next time you open the Playground workbench tomorrow or later (Beijing time). Got it acknowledges this batch. Both keep future alerts on. Re-enable alerts in Connection settings."
       ))
     )
   );
@@ -3861,7 +3893,7 @@ var controllerPanelCss = `
   .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
   .pg-controller-brand { display:flex; align-items:center; gap:10px; padding:0; border:0; color:var(--pg-text); background:transparent; cursor:pointer; }
   .pg-controller-brand:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px; }
-  .pg-controller-brand svg { color:var(--pg-accent); flex:none; }
+  .pg-controller-brand img { flex:none; }
   .pg-controller-brand strong { margin:0; font-size:15px; font-weight:600; letter-spacing:-.01em; }
   .pg-controller-brand small { font:10.5px/1.55 var(--pg-font-mono); color:var(--pg-label); border:1px solid var(--pg-control-line); border-radius:var(--pg-r4); padding:1px 5px; }
   .pg-controller-workspace { position:relative; box-sizing:border-box; display:flex; align-items:center; gap:10px; height:var(--pg-h36); min-width:min(100%, 230px); max-width:min(100%, 280px); padding:0 10px 0 12px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
@@ -8135,38 +8167,42 @@ function ControllerRailResults({ account, platformBase, query, refresh, taskRevi
   );
 }
 __name(ControllerRailResults, "ControllerRailResults");
-function ControllerRailSchedule({ platformBase, query, refresh, taskRevision }) {
+var scheduleRefreshMs = 6e4;
+function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevision }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
-  const [now, setNow] = React20.useState(Date.now);
-  const identity = useRequestScope([root, query]);
-  const scope = useRequestScope([identity, refresh, taskRevision, Math.floor(now / 6e4)]);
+  const [tick, setTick] = React20.useState(0);
+  const identity = React20.useMemo(() => ({}), [root, readNotices]);
+  const revision = JSON.stringify([refresh, taskRevision, tick]);
+  const scope = useRequestScope([identity, revision]);
+  const lastRevision = React20.useRef(revision);
   const [snapshot, setSnapshot] = React20.useState(null);
   React20.useEffect(() => {
-    if (!query) return;
+    if (!readNotices) return;
     const read = scope.begin("schedule");
     if (!read) return;
-    void query({ action: "competition_notices" }, read.signal).then((value) => {
+    const freshAfter = lastRevision.current === revision ? Date.now() - scheduleRefreshMs : Infinity;
+    lastRevision.current = revision;
+    void readNotices(freshAfter).then((value) => {
       if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || !Array.isArray(value.sources) || root && webRootOf(value.scope) !== root) return;
-      setNow(Date.now());
       setSnapshot({ identity, items: value.items, sources: new Set(value.sources) });
     }).catch(() => {
     }).finally(read.finish);
   }, [scope]);
   React20.useEffect(() => {
-    if (!query) return;
-    const timer = setInterval(() => setNow(Date.now()), 6e4);
+    if (!readNotices) return;
+    const timer = setInterval(() => setTick((previous) => previous + 1), scheduleRefreshMs);
     return () => clearInterval(timer);
   }, [identity]);
   if (snapshot?.identity !== identity) return null;
+  const now = Date.now();
   const merged = collectNoticeItems(snapshot.items, snapshot.sources, now);
-  const active = [];
-  for (const { item, ended, schedules } of merged.values()) {
+  const active = [...merged.values()].flatMap(({ item, ended, schedules }) => {
     const end = noticeScheduleDate(item.endAt);
-    if (end && !ended && schedules.some(({ item: item2, start, end: end2 }) => (start === null || start <= now) && noticeIsActive(item2, now, start, end2))) {
-      active.push({ item, end });
-    }
-  }
+    if (!end || ended) return [];
+    const ongoing = schedules.some(({ item: item2, start, end: end2 }) => (start === null || start <= now) && noticeIsActive(item2, now, start, end2));
+    return ongoing ? [{ item, end }] : [];
+  });
   const withActiveRounds = new Set(active.map(({ item }) => item.parentKey).filter(Boolean));
   const deadlines = active.filter(({ item }) => !withActiveRounds.has(item.key)).sort((a, b) => (a.end.ms ?? Infinity) - (b.end.ms ?? Infinity));
   return deadlines.length ? h(
@@ -8205,12 +8241,7 @@ function controllerBrand(onClick, label2 = msg("Playground 首页", "Playground 
   return h(
     "button",
     { type: "button", className: "pg-controller-brand", onClick, "aria-label": label2 },
-    h(
-      "svg",
-      { width: 26, height: 26, viewBox: "0 0 26 26", fill: "none", "aria-hidden": true },
-      h("rect", { x: 1, y: 1, width: 24, height: 24, rx: 6, stroke: "currentColor", strokeWidth: 1.5 }),
-      h("path", { d: "M5 13.5c2.1 0 2.1-6.5 4.2-6.5s2.1 12 4.3 12 2.1-8.5 4.2-8.5c1.3 0 1.9 3 3.3 3", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" })
-    ),
+    h(PlaygroundIcon, { size: 26 }),
     h("strong", null, "Playground"),
     h("small", null, "DSH")
   );
@@ -8354,6 +8385,9 @@ var PRIMARY_TABS = ["home", "controller", "catalog", "submissions", "author"];
 function ControllerPanel(props) {
   const themeClass = useThemeClass("pg-controller");
   const language = usePluginLanguage();
+  const workbenchActive = props.usePanelInfo?.((info) => info.activePanelId === "playground") ?? true;
+  const readNotices = useCompetitionNoticeReader(props.query, workbenchActive);
+  const noticeEnabled = useNoticeEnabled(props.noticeMemory);
   const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
   const sessions = useSessions((value) => value);
@@ -9100,7 +9134,7 @@ function ControllerPanel(props) {
     "div",
     { className: themeClass },
     h("style", null, css + controllerPanelCss + codexCss),
-    view === "controller" ? h(CompetitionNotices, { query: props.query, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
+    workbenchActive && noticeEnabled ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h(
       "header",
       { className: "pg-controller-bar", style: view === "settings" ? { display: "none" } : void 0 },
@@ -9270,7 +9304,7 @@ function ControllerPanel(props) {
           diagnosticRelease
         },
         h(AuthStatusPanel, { ...props, settings: true, active: view === "settings", onStatusChange: updateAuthStatus }),
-        view === "settings" ? h(CompetitionNoticeSetting, { memory: props.noticeMemory }) : null,
+        view === "settings" ? h(CompetitionNoticeSetting, { memory: props.noticeMemory, enabled: noticeEnabled }) : null,
         view === "settings" ? h(ReleaseStatusPanel, {
           query: props.query,
           checks: props.releaseChecks,
@@ -9388,7 +9422,7 @@ function ControllerPanel(props) {
             ) : null,
             controllerRunning(taskRows || [], language),
             h(ControllerRailResults, { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision, submissionChanges: props.submissionChanges }),
-            h(ControllerRailSchedule, { platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision }),
+            h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
             taskRailStatus ?? (emptyTaskRail || tasks?.kind === "ready" ? null : !tasks ? h("p", { role: "status" }, msg("正在读取任务…", "Loading tasks…")) : h("p", { role: "alert" }, msg("无法读取任务。", "Could not load tasks."), h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setTaskRetry(taskRetry + 1), "onClick") }, msg("重试", "Retry")))),
             taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item)),
             expectedId && props.codexChats ? h(ExternalCodexChats, {
@@ -11132,14 +11166,6 @@ function ControllerWelcome({ node }) {
 __name(ControllerWelcome, "ControllerWelcome");
 
 // src/client/dsh.js
-function PlaygroundPanelIcon({ size = 20 }) {
-  return h(
-    "svg",
-    { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.7, "aria-hidden": true },
-    h("path", { d: "M8 3h8M10 3v6l-6 10a1.3 1.3 0 0 0 1.1 2h13.8a1.3 1.3 0 0 0 1.1-2L14 9V3M7 15h10" })
-  );
-}
-__name(PlaygroundPanelIcon, "PlaygroundPanelIcon");
 async function changeArchive(uiWorkspace, method, sessionId) {
   const verb = method === "archiveSession" ? msg("归档", "archive") : msg("取消归档", "unarchive");
   if (typeof uiWorkspace?.[method] !== "function") return { ok: false, message: msg(`当前 DSH 版本不支持${verb}对话。`, `This version of DSH cannot ${verb} conversations.`) };
@@ -11159,6 +11185,7 @@ var plugin = {
   apply(ctx) {
     ctx.effect(() => followHostLocale(ctx.locale));
     const taskRequest = (0, import_dsh_client_store2.createSnapshotStore)(null);
+    const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = (0, import_dsh_client_store2.createSnapshotStore)(null);
     const submissionChanges = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
     const materialRevisions = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
@@ -11211,7 +11238,7 @@ var plugin = {
       authoringMemory: { workspaceId: "", workspaces: /* @__PURE__ */ new Map() },
       pickAuthorDirectory: /* @__PURE__ */ __name(() => ctx.uiWorkspace.pickDirectory(), "pickAuthorDirectory"),
       authoring: /* @__PURE__ */ __name((input, signal) => requestHost("authoring", input, signal), "authoring"),
-      noticeMemory: {},
+      noticeMemory: { state: (0, import_dsh_client_store2.createSnapshotStore)(null) },
       clearControllerTarget: /* @__PURE__ */ __name((target) => {
         if (controllerTarget.getSnapshot() === target) controllerTarget.set(null);
       }, "clearControllerTarget"),
@@ -11309,7 +11336,7 @@ var plugin = {
       name: "main",
       key: "playground",
       locale: "playground",
-      inject: /* @__PURE__ */ __name(() => ({ ...actions, hooks: { controllerTarget } }), "inject"),
+      inject: /* @__PURE__ */ __name(() => ({ ...actions, hooks: { controllerTarget, ...panelInfo && { panelInfo } } }), "inject"),
       children: { "playground.controller.session": { kind: "single", scope: "session-maybe" }, "playground.library": { kind: "single", scope: "root" } }
     }, ControllerPanel));
     ctx.slots.inject("playground.library", () => ctx.slots.register({ name: "playground.library", locale: "playground", inject: /* @__PURE__ */ __name(() => actions, "inject") }, PlaygroundWorkbench));
@@ -11331,7 +11358,7 @@ var plugin = {
       order: 20,
       label: /* @__PURE__ */ __name(() => "Playground", "label"),
       locale: "playground"
-    }, PlaygroundPanelIcon));
+    }, PlaygroundIcon));
     ctx.slots.inject("shell.overlay", () => ctx.slots.register({
       name: "shell.overlay",
       id: "playground.task-start",

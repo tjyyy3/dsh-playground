@@ -28,7 +28,7 @@ function findAll(node, predicate, found = []) {
   return found;
 }
 
-async function clientFixture(t, services = {}, browser = {}) {
+async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
   let plugin;
   const states = new Map();
   const effects = [];
@@ -56,7 +56,18 @@ async function clientFixture(t, services = {}, browser = {}) {
         values[index] = { deps, cleanup: effect() };
       });
     },
-    useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+    useSyncExternalStore: (subscribe, getSnapshot) => {
+      if (onStoreChange) React.useLayoutEffect(() => {
+        let observed = getSnapshot();
+        return subscribe(() => {
+          const current = getSnapshot();
+          if (Object.is(observed, current)) return;
+          observed = current;
+          onStoreChange();
+        });
+      }, [subscribe]);
+      return getSnapshot();
+    },
     createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
     useState: (initial) => {
       const values = hooks;
@@ -73,7 +84,19 @@ async function clientFixture(t, services = {}, browser = {}) {
     if (name === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'native-modal' };
     if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: (initial) => {
       let value = initial;
-      return { getSnapshot: () => value, set: (next) => { value = next; } };
+      const listeners = new Set();
+      return {
+        getSnapshot: () => value,
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        set(next) {
+          if (Object.is(value, next)) return;
+          value = next;
+          for (const listener of listeners) listener();
+        },
+      };
     } };
     throw Error(name);
   }); } } };
@@ -91,6 +114,8 @@ async function clientFixture(t, services = {}, browser = {}) {
     for (const child of (node.props?.children || []).flat(Infinity)) { const found = find(child, predicate); if (found) return found; }
   }
   function render(Component, props) {
+    const main = registrations.get('main');
+    if (Component === main.Component && !props.noticeMemory) props = { ...props, noticeMemory: main.definition.inject().noticeMemory };
     if (!states.has(Component)) states.set(Component, []);
     hooks = states.get(Component);
     cursor = 0;
@@ -123,6 +148,277 @@ async function clientFixture(t, services = {}, browser = {}) {
   return { plugin, registrations, find, render, unmount, effects, workbench, mount, stateWrites };
 }
 
+async function workbenchNoticeFixture(t, query, { view, workspaces = [], browser, onStoreChange } = {}) {
+  let activePanelId = null;
+  const f = await clientFixture(t, {
+    layout: {
+      panelInfo: { getSnapshot: () => ({ activePanelId }) },
+      selectPanel: (id) => { activePanelId = id; },
+    },
+    uiWorkspace: { openSession: async () => {} },
+    connection: { rpc: { call: async (_route, _method, { args: { input } }, signal) =>
+      ({ ok: true, value: await query(input, signal) }) } },
+  }, browser, onStoreChange);
+  const browserWindow = globalThis.window;
+  const main = f.registrations.get('main');
+  const actions = main.definition.inject();
+  const props = { ...actions, usePanelInfo: (select) => select(actions.hooks.panelInfo.getSnapshot()),
+    useControllerTarget: (select) => select(actions.hooks.controllerTarget.getSnapshot()),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ items: workspaces, phase: 'ready' }),
+    renderSlot: () => null, inspectController: async () => ({ kind: 'absent' }) };
+  if (view) actions.controllerSelection.view = view;
+  const tree = () => {
+    globalThis.window = browserWindow;
+    return f.render(main.Component, props);
+  };
+  const children = new Map();
+  const unmount = (name) => {
+    const child = children.get(name);
+    if (!child) return;
+    child.view.unmount();
+    children.delete(name);
+  };
+  t.after(() => {
+    for (const name of children.keys()) unmount(name);
+    f.unmount(main.Component);
+  });
+  async function renderChild(name) {
+    const element = f.find(tree(), (node) => node.type?.name === name);
+    const previous = children.get(name);
+    if (element?.type !== previous?.type || element?.props.key !== previous?.key) unmount(name);
+    if (!element) return null;
+    const child = children.get(name) ?? {
+      type: element.type, key: element.props.key,
+      view: renderWithEffects(f, element, (node, props) => f.render(node.type, props)),
+    };
+    children.set(name, child);
+    child.view.update(element.props);
+    await settle();
+    return f.render(element.type, element.props);
+  }
+  const tab = () => text(f.find(tree(), (node) => node.props?.role === 'tab' && node.props['aria-selected']));
+  const selectTab = (label) => f.find(tree(), buttonLabelled(label)).props.onClick();
+  return { f, actions, tree, tab, selectTab,
+    modal: () => renderChild('CompetitionNotices'), schedule: () => renderChild('ControllerRailSchedule'),
+    settings: () => renderChild('CompetitionNoticeSetting'),
+    enter: () => { activePanelId = 'playground'; },
+    leave: () => { activePanelId = null; } };
+}
+
+const workbenchNoticeSnapshot = (key) => ({
+  ok: true, scope: 'https://example.com', sources: ['seasons'],
+  items: [{ key, source: 'seasons', titleZh: key, officialStatus: 'active', endAt: '2030-12-01T23:00:00+08:00' }],
+});
+
+test('first workbench entry checks alerts on Home without a workspace and the controller rail reuses the snapshot', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-30T12:00:00+08:00'));
+  let reads = 0;
+  const h = await workbenchNoticeFixture(t, (input) => {
+    assert.deepEqual(input, { action: 'competition_notices' });
+    return workbenchNoticeSnapshot(++reads < 3 ? '本周比赛' : '新一期比赛');
+  });
+  assert.equal(await h.modal(), null);
+  assert.equal(reads, 0);
+  h.enter();
+  assert.equal(h.tab(), '首页');
+  assert.match(text(await h.modal()), /本周比赛/);
+  assert.equal(h.actions.controllerSelection.workspaceId, '');
+  h.selectTab('赛题');
+  assert.match(text(await h.modal()), /本周比赛/);
+  buttonLabeled(h.f, await h.modal(), '知道了').props.onClick();
+  h.selectTab('主控');
+  assert.equal(await h.modal(), null);
+  assert.match(text(await h.schedule()), /比赛节奏.*本周比赛/);
+  h.selectTab('提交');
+  assert.equal(await h.schedule(), null);
+  h.selectTab('主控');
+  assert.match(text(await h.schedule()), /本周比赛/);
+  h.selectTab('提交');
+  assert.equal(await h.modal(), null);
+  assert.equal(reads, 1);
+  h.leave();
+  assert.equal(await h.modal(), null);
+  h.enter();
+  assert.equal(h.tab(), '提交');
+  assert.equal(await h.modal(), null);
+  assert.equal(reads, 2);
+  h.leave();
+  await h.modal();
+  h.enter();
+  assert.match(text(await h.modal()), /新一期比赛/);
+  assert.equal(reads, 3);
+});
+
+test('the controller rail retries a failed competition notice read in the same workbench visit', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-30T12:00:00+08:00'));
+  for (const [name, fail] of [
+    ['unsuccessful response', () => ({ ok: false })],
+    ['rejected request', () => Promise.reject(new Error('competition notices unavailable'))],
+  ]) {
+    await t.test(name, async (t) => {
+      let reads = 0;
+      const h = await workbenchNoticeFixture(t, ({ action }) => {
+        assert.equal(action, 'competition_notices');
+        return ++reads === 1 ? fail() : workbenchNoticeSnapshot('本周比赛');
+      });
+      h.enter();
+      assert.equal(await h.modal(), null);
+      assert.equal(reads, 1);
+
+      h.selectTab('主控');
+      assert.match(text(await h.schedule()), /比赛节奏.*本周比赛/);
+      assert.equal(reads, 2);
+    });
+  }
+});
+
+test('the controller rail refreshes an expired workbench snapshot on entry', async (t) => {
+  let now = Date.parse('2026-11-30T12:00:00+08:00');
+  t.mock.method(Date, 'now', () => now);
+  let reads = 0;
+  const h = await workbenchNoticeFixture(t, () => workbenchNoticeSnapshot(++reads === 1 ? '本周比赛' : '新一期比赛'));
+  h.enter();
+  buttonLabeled(h.f, await h.modal(), '知道了').props.onClick();
+
+  now += 59_999;
+  h.selectTab('主控');
+  assert.match(text(await h.schedule()), /本周比赛/);
+  assert.equal(reads, 1);
+  h.selectTab('首页');
+  assert.equal(await h.schedule(), null);
+
+  now += 1;
+  h.selectTab('主控');
+  assert.match(text(await h.schedule()), /新一期比赛/);
+  assert.equal(reads, 2);
+  assert.equal(await h.modal(), null);
+
+  h.selectTab('赛题');
+  assert.equal(await h.schedule(), null);
+  h.selectTab('主控');
+  assert.match(text(await h.schedule()), /新一期比赛/);
+  assert.equal(reads, 2);
+});
+
+test('a controller schedule response across a minute boundary does not trigger an extra read', async (t) => {
+  const now = Date.parse('2026-11-30T12:00:59.900+08:00');
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now });
+  const slow = deferred();
+  const due = workbenchNoticeSnapshot('刚刚截止').items[0];
+  due.endAt = '2026-11-30T12:02:00+08:00';
+  let reads = 0;
+  const h = await workbenchNoticeFixture(t, () => {
+    reads++;
+    if (reads === 1) return workbenchNoticeSnapshot('初次提醒');
+    if (reads === 2) return slow.promise;
+    return workbenchNoticeSnapshot('定时刷新');
+  });
+  h.enter();
+  buttonLabeled(h.f, await h.modal(), '知道了').props.onClick();
+  t.mock.timers.tick(60_000);
+
+  h.selectTab('主控');
+  assert.equal(await h.schedule(), null);
+  assert.equal(reads, 2);
+  t.mock.timers.tick(200);
+  const current = workbenchNoticeSnapshot('新一期比赛');
+  current.items.push(due);
+  slow.resolve(current);
+  await settle();
+
+  const schedule = text(await h.schedule());
+  assert.match(schedule, /新一期比赛/);
+  assert.doesNotMatch(schedule, /刚刚截止/);
+  assert.equal(reads, 2);
+
+  t.mock.timers.tick(59_800);
+  assert.match(text(await h.schedule()), /定时刷新/);
+  assert.equal(reads, 3);
+});
+
+test('turning off a workbench alert updates the already-open settings switch', async (t) => {
+  const h = await workbenchNoticeFixture(t, () => workbenchNoticeSnapshot('本周比赛'), { view: 'settings' });
+  const toggle = async () => h.f.find(await h.settings(), (node) => node.props?.role === 'switch');
+  h.enter();
+  assert.equal((await toggle()).props.checked, true);
+  const modal = await h.modal();
+  buttonLabeled(h.f, modal, '关闭新比赛提醒').props.onClick();
+  assert.equal((await toggle()).props.checked, false);
+  assert.equal(await h.modal(), null);
+  (await toggle()).props.onChange({ target: { checked: true } });
+  assert.equal((await toggle()).props.checked, true);
+  assert.equal(await h.modal(), null);
+});
+
+test('turning alerts off in another tab closes an ongoing notice in a workbench without a workspace', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-30T12:00:00+08:00'));
+  const stored = new Map();
+  const viewingTab = new EventTarget();
+  const localStorage = {
+    getItem: (key) => stored.get(key) ?? null,
+    setItem: (key, value) => stored.set(key, value),
+  };
+  let updatedTree;
+  const view = await workbenchNoticeFixture(t, () => workbenchNoticeSnapshot('本周比赛'), {
+    browser: {
+      localStorage,
+      addEventListener: viewingTab.addEventListener.bind(viewingTab),
+      removeEventListener: viewingTab.removeEventListener.bind(viewingTab),
+    },
+    onStoreChange: () => { updatedTree = view.tree(); },
+  });
+  view.enter();
+  assert.match(text(await view.modal()), /本周比赛/);
+  assert.equal(view.actions.controllerSelection.workspaceId, '');
+
+  const setting = await workbenchNoticeFixture(t, () => workbenchNoticeSnapshot('本周比赛'), {
+    view: 'settings',
+    browser: { localStorage: {
+      ...localStorage,
+      setItem(key, value) {
+        localStorage.setItem(key, value);
+        viewingTab.dispatchEvent(Object.assign(new Event('storage'), { key }));
+      },
+    } },
+  });
+  setting.enter();
+  const toggle = setting.f.find(await setting.settings(), (node) => node.props?.role === 'switch');
+  assert.equal(toggle.props.checked, true);
+  toggle.props.onChange({ target: { checked: false } });
+  assert.ok(updatedTree, 'the remote preference change schedules a workbench update');
+  assert.equal(view.f.find(updatedTree, (node) => node.type?.name === 'CompetitionNotices'), undefined);
+  assert.equal(await view.modal(), null);
+});
+
+test('leaving cancels a pending notice read and a controller deep link keeps its destination on entry', async (t) => {
+  const pending = deferred();
+  const signals = [];
+  const h = await workbenchNoticeFixture(t, (_input, signal) => {
+    signals.push(signal);
+    return signals.length === 1 ? pending.promise : workbenchNoticeSnapshot('当前赛期');
+  }, { view: 'catalog', workspaces: [{ workspaceId: 'unbound', title: '未绑定', sessionIds: ['controller-deep-link'] }] });
+  h.enter();
+  assert.equal(h.tab(), '赛题');
+  assert.equal(await h.modal(), null);
+  assert.equal(signals.length, 1);
+  h.leave();
+  assert.equal(await h.modal(), null);
+  assert.equal(signals[0].aborted, true);
+
+  await h.actions.openControllerChat('controller-deep-link', 'unbound');
+  h.f.effects.length = 0;
+  h.tree();
+  const cleanups = h.f.effects.splice(0).map((effect) => effect());
+  t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
+  assert.equal(h.tab(), '主控');
+  assert.match(text(await h.modal()), /当前赛期/);
+  assert.equal(signals.length, 2);
+  pending.resolve(workbenchNoticeSnapshot('上次打开的赛期'));
+  await settle();
+  assert.doesNotMatch(text(await h.modal()), /上次打开的赛期/);
+});
+
 test('upgrading enabled competition alerts retains history, batches new entries and resumes quietly after opt-in', async (t) => {
   t.mock.method(Date, 'now', () => Date.parse('2026-11-25T10:00:00+08:00'));
   const values = new Map();
@@ -140,7 +436,11 @@ test('upgrading enabled competition alerts retains history, batches new entries 
     useSessions: (select) => select({ ids: [], byId: {} }), useWorkspaces: (select) => select({ items: [] }),
     renderSlot: () => null, query: async ({ action }) => { assert.equal(action, 'competition_notices'); reads++; return snapshot; } };
   const view = () => f.render(main.Component, props);
-  const enter = () => f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'));
+  const enter = () => {
+    f.unmount(main.Component);
+    const alerts = f.find(view(), (node) => node.type?.name === 'CompetitionNotices');
+    return alerts ? f.mount(alerts) : null;
+  };
   assert.equal(await enter(), null);
   snapshot = { ...snapshot, sources: [], items: [] };
   assert.equal(await enter(), null);
@@ -169,7 +469,6 @@ test('upgrading enabled competition alerts retains history, batches new entries 
   assert.equal(await enter(), null);
   assert.equal(reads, before);
   f.find(view(), (node) => node.type === 'button' && node.props.title === '连接设置').props.onClick();
-  assert.equal(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'), undefined);
   const setting = await f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNoticeSetting'));
   const checkbox = f.find(setting, (node) => node.type === 'input');
   assert.equal(checkbox.props.checked, false);
@@ -197,7 +496,11 @@ test('English first-use alerts require an explicit choice and snooze until Beiji
     useSessions: (select) => select({ ids: [], byId: {} }), useWorkspaces: (select) => select({ items: [] }),
     renderSlot: () => null, query: async () => { reads++; return { ok: true, scope: 'site', sources: ['seasons'], items }; } };
   const notice = () => f.find(f.render(main.Component, props), (node) => node.type?.name === 'CompetitionNotices');
-  const enter = () => f.mount(notice());
+  const enter = () => {
+    f.unmount(main.Component);
+    const alerts = notice();
+    return alerts ? f.mount(alerts) : null;
+  };
   const titles = (tree) => findAll(tree, (node) => node.type === 'h3').map(text);
   const first = await enter();
   assert.equal(first.props.title, 'Ongoing competitions');
@@ -6759,6 +7062,7 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
   workspaceItems = [{ workspaceId: 'one', title: 'One', sessionIds: ['main-one'] }, { workspaceId: 'two', title: 'Two', sessionIds: ['main-two'] }],
 } = {}) {
   const calls = [];
+  let activePanelId = 'playground';
   const f = await clientFixture(t, { uiWorkspace: { openSession: (id) => calls.push(['native', id]), pickDirectory },
     workspaces: { create: async ({ path }) => {
       calls.push(['register', path]);
@@ -6766,7 +7070,7 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
       workspaceItems = [...workspaceItems, created];
       return created;
     } },
-    layout: { selectPanel: (panel) => calls.push(['panel', panel]) }, connection: { rpc: { call: async (_route, endpoint, { args: { input } }) => {
+    layout: { panelInfo: { getSnapshot: () => ({ activePanelId }) }, selectPanel: (panel) => calls.push(['panel', panel]) }, connection: { rpc: { call: async (_route, endpoint, { args: { input } }) => {
     if (endpoint === 'playgroundQueries/query') {
       return { ok: true, value: query ? await query(input) : { competitions: { items: [] }, challenges: { items: [challengeCard] } } };
     }
@@ -6777,7 +7081,8 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
   const actions = main.definition.inject();
   const selectedSession = { id: 'unrelated', retainedBy: { mainView: 1 } };
   actions.controllerSelection.workspaceId = workspaceId;
-  const props = { ...actions, useControllerTarget: (select) => select(actions.hooks.controllerTarget.getSnapshot()),
+  const props = { ...actions, usePanelInfo: (select) => select(actions.hooks.panelInfo.getSnapshot()),
+    useControllerTarget: (select) => select(actions.hooks.controllerTarget.getSnapshot()),
     useWorkspaces: (select) => select({ phase: 'ready', items: workspaceItems }),
     useSessions: (select) => select({ ids: [selectedSession.id], byId: { [selectedSession.id]: selectedSession } }),
     inspectController: async ({ workspaceId }) => inspections[workspaceId],
@@ -6831,8 +7136,10 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
     f.unmount(main.Component);
     await refresh();
   };
-  const notices = async () => {
-    f.find(view(), buttonLabelled('主控')).props.onClick();
+  const notices = () => {
+    activePanelId = null;
+    view();
+    activePanelId = 'playground';
     return f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'));
   };
   return { f, calls, view, notices, catalog, cardButton, modal, modalWorkspace, chooseModalWorkspace, workspaceRadios, modalButton, checkStatement, changeWorkspace, refresh, remount, dispatchCalls };
@@ -6882,11 +7189,12 @@ test('coordinate participation in a fresh install offers workspace registration 
   assert.deepEqual(h.calls, [['register', '/chosen-for-contest']]);
 });
 
-test('an alert confirms a chosen workspace and named controller even when one is already selected', async (t) => {
+test('a Home alert confirms a chosen workspace and named controller even when one is already selected', async (t) => {
   const admission = deferred();
   const reads = [];
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
     query: noticeQuery(singleNotice, { reads }), dispatch: async (input) => { await admission.promise; return admittedController(input); } });
+  buttonLabeled(h.f, h.view(), '首页').props.onClick();
   const enter = async () => buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   await enter();
   assert.equal(h.modalWorkspace(), '');
@@ -9506,16 +9814,16 @@ test('[submit-page] shows explicitly supplied numeric dimensions and ignores nar
   assert.doesNotMatch(text(dimensions), /note/);
 });
 
-function submitRaceView(f, element) {
+function renderWithEffects(f, element, render = f.renderElement) {
   let effects = [];
   return {
     update(props) {
       f.effects.length = 0;
-      const tree = f.renderElement(element, props);
+      const tree = render(element, props);
       effects = f.effects.splice(0).map((effect, index) => {
         const previous = effects[index];
-        if (previous && effect.deps.length === previous.deps.length
-          && effect.deps.every((dep, i) => Object.is(dep, previous.deps[i]))) return previous;
+        if (previous && effect.deps?.length === previous.deps?.length
+          && effect.deps?.every((dep, i) => Object.is(dep, previous.deps[i]))) return previous;
         previous?.cleanup?.();
         return { deps: effect.deps, cleanup: effect() };
       });
@@ -9547,7 +9855,7 @@ test('[review-138] an authorization confirmed before leaving Submit resumes the 
   });
   const workflow = f.workflow();
   const permission = f.renderElement(workflow).props.permissions;
-  const view = submitRaceView(f, permission);
+  const view = renderWithEffects(f, permission);
   view.update({});
   await settle();
   const authorize = f.btn(view.update({}), '允许引用并继续交接').props.onClick;
@@ -9584,7 +9892,7 @@ for (const [identity, change] of [
       submission: async (input) => { submissions.push(input); return { ok: true }; },
     });
     const workflow = f.workflow();
-    const view = submitRaceView(f, f.renderElement(workflow).props.permissions);
+    const view = renderWithEffects(f, f.renderElement(workflow).props.permissions);
     view.update({});
     await settle();
     const action = f.btn(view.update({}), '允许引用并继续交接').props.onClick();
@@ -9612,7 +9920,7 @@ test('[review-138] a pending authorization cannot resume a replaced material req
     submission: async (input) => { submissions.push(input); return { ok: true }; },
   });
   const workflow = f.workflow();
-  const view = submitRaceView(f, f.renderElement(workflow).props.permissions);
+  const view = renderWithEffects(f, f.renderElement(workflow).props.permissions);
   view.update({});
   await settle();
   const action = f.btn(view.update({}), '允许引用并继续交接').props.onClick();
@@ -9640,7 +9948,7 @@ for (const unmount of [false, true]) {
       submission: async (input) => { calls.push(input); return { ok: true }; },
     });
     const permission = f.renderElement(f.workflow()).props.permissions;
-    const view = submitRaceView(f, permission);
+    const view = renderWithEffects(f, permission);
     view.update({ request: a });
     await settle();
     const authorize = f.btn(view.update({ request: a }), '允许引用并继续交接').props.onClick;
@@ -9685,7 +9993,7 @@ for (const failure of [false, true]) {
       submission: async () => ({ ok: true }),
     });
     const permission = f.renderElement(f.workflow()).props.permissions;
-    const view = submitRaceView(f, permission);
+    const view = renderWithEffects(f, permission);
     view.update({ request: a });
     view.update({ request: b });
     latest.resolve(racePermissions(b));
@@ -9714,7 +10022,7 @@ test('[submit-race] refreshes score details when the same attempt gains a final 
   const f = await submitFixture(t);
   const pane = f.openScores();
   const card = (attempt) => f.component(f.renderElement(pane, { history: { items: [attempt] }, query }), 'Scorecard');
-  const view = submitRaceView(f, card(evaluating));
+  const view = renderWithEffects(f, card(evaluating));
   view.update(card(evaluating).props);
   const old = { ...evaluating, authorName: 'Earlier submitter label', scorecard: '{"dimensions":{"oldMetric":0.2}}' };
   initial.resolve(old);
@@ -9746,7 +10054,7 @@ test('[submit-race] ignores detail for A arriving after the user selects B', asy
   const f = await submitFixture(t);
   const pane = f.openScores();
   const card = (picked) => f.component(f.renderElement(pane, { history: { items: [a, b] }, query, picked }), 'Scorecard');
-  const view = submitRaceView(f, card(a));
+  const view = renderWithEffects(f, card(a));
   view.update(card(a).props);
   view.update(card(b).props);
   latest.resolve({ ...b, authorName: 'Submitter B' });
@@ -9769,7 +10077,7 @@ test('[submit-race] discards a stale confirmation reply and rejects the earlier 
     submission: (input) => { calls.push(input); return older.promise; },
   });
   const workflow = f.workflow();
-  const view = submitRaceView(f, workflow);
+  const view = renderWithEffects(f, workflow);
   const a = view.update().props.controls;
   const confirm = f.btn(a, '知悉配额风险，继续本次提交').props.onClick;
   const inFlight = confirm();
@@ -9791,7 +10099,7 @@ test('[submit-race] ignores an earlier projection read failing after a fresh ses
   const previous = deferred(), current = deferred();
   const f = await submitFixture(t);
   const task = f.task();
-  const view = submitRaceView(f, task);
+  const view = renderWithEffects(f, task);
   const refresh = (id) => id === f.session.id ? previous.promise : current.promise;
   view.update({ refreshProjections: refresh });
   const next = { ...f.session, id: 'other-task' };
@@ -10733,7 +11041,7 @@ test('[right-rail] authorizes via the original MaterialPermissions and the same 
   const submission = async (input) => { calls.push(input); return { ok: true }; };
   const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }), materials, submission });
   const permissions = rail.permissions();
-  const view = submitRaceView({ ...rail.f, renderElement: rail.renderElement }, permissions);
+  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, permissions);
   view.update({});
   await settle();
   await rail.button(view.update({}), '允许').props.onClick();
@@ -10741,7 +11049,7 @@ test('[right-rail] authorizes via the original MaterialPermissions and the same 
   calls.length = 0;
   const detail = await submitFixture(t, { state: { ...submitTaskState, materialAccess: railMaterial }, materials, submission });
   const original = detail.renderElement(detail.workflow()).props.permissions;
-  const detailView = submitRaceView(detail, original);
+  const detailView = renderWithEffects(detail, original);
   detailView.update({});
   await settle();
   await detail.btn(detailView.update({}), '允许引用并继续交接').props.onClick();
@@ -10829,7 +11137,7 @@ for (const source of ['submit', 'rail']) {
     const fromRail = source === 'rail';
     const fixture = fromRail ? { ...f.rail.f, renderElement: f.rail.renderElement } : f.detail;
     const permissions = fromRail ? f.rail.permissions() : f.detail.renderElement(f.detailWorkflow).props.permissions;
-    const view = submitRaceView(fixture, permissions);
+    const view = renderWithEffects(fixture, permissions);
     t.after(() => view.unmount());
     assert.equal(f.submitButton(submitQuotaLabel), undefined);
     assert.equal(f.railButton(railQuotaLabel), undefined);
@@ -10885,13 +11193,13 @@ test('[right-rail] merges season and hub deadlines and prefers the active round 
   const hub = { ...season, source: 'hub', endAt: at(2) };
   const round = { ...season, key: 'round-1', parentKey: season.key, title: 'Round 1', endAt: at(1) };
   const read = async (items) => {
-    const query = async () => ({ ok: true, scope: railBase, sources: ['seasons', 'hub'], items });
-    const f = await rightRailFixture(t, { query });
-    const view = submitRaceView({ ...f.f, renderElement: f.renderElement }, f.schedule);
+    const readNotices = async () => ({ ok: true, scope: railBase, sources: ['seasons', 'hub'], items });
+    const f = await rightRailFixture(t);
+    const view = renderWithEffects({ ...f.f, renderElement: f.renderElement }, f.schedule);
     try {
-      view.update({ query, platformBase: railBase });
+      view.update({ readNotices, platformBase: railBase });
       await settle();
-      return findAll(view.update({ query, platformBase: railBase }), (node) => node.type === 'li');
+      return findAll(view.update({ readNotices, platformBase: railBase }), (node) => node.type === 'li');
     } finally { view.unmount(); }
   };
   const parentRows = await read([season, hub]);
@@ -10921,8 +11229,8 @@ test('[right-rail] invalidates the Submit material status when the rail denies a
   const state = { ...submitTaskState, materialAccess: railMaterial };
   const rail = await rightRailFixture(t, { state: () => state, materials, materialChanges });
   const detail = await submitFixture(t, { state, materials, materialChanges });
-  const railView = submitRaceView({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
-  const detailView = submitRaceView(detail, detail.renderElement(detail.workflow()).props.permissions);
+  const railView = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
+  const detailView = renderWithEffects(detail, detail.renderElement(detail.workflow()).props.permissions);
   railView.update({});
   detailView.update({});
   await settle();
@@ -10946,7 +11254,7 @@ test('[right-rail] drops a late material authorization after changing accounts',
   const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }),
     materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(railMaterial)) : pending.promise,
     submission: async (input) => { submissions.push(input); return { ok: true }; } });
-  const view = submitRaceView({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
+  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
   view.update({});
   await settle();
   const authorization = rail.button(view.update({}), '允许').props.onClick();
@@ -11068,7 +11376,7 @@ test('[right-rail-r2] retries a rejected projection when Refresh tasks is clicke
   } });
   const reader = () => f.f.find(f.sidebar(), (node) => node.type?.name === 'RailProjectionReader');
   const element = reader();
-  const view = submitRaceView({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
+  const view = renderWithEffects({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
   view.update({});
   await settle();
   assert.match(text(view.update({})), /无法读取任务状态/);
@@ -11090,7 +11398,7 @@ test('[right-rail-r2] refreshes recent results after a task poll and a completed
     rows: () => [{ childId: railSession, mode: 'continuable', state, challenge: railChallenge }],
     reply: { ok: true, submission: { ...railQuota, status: 'dispatched' } } });
   const results = () => f.rail.f.find(f.rail.sidebar(), (item) => item.type?.name === 'ControllerRailResults');
-  const view = submitRaceView({ ...f.rail.f, renderElement: f.rail.renderElement }, results());
+  const view = renderWithEffects({ ...f.rail.f, renderElement: f.rail.renderElement }, results());
   const props = () => ({ ...results().props, query, account: railAccount, platformBase: railBase,
     submissionChanges: f.detail.page.props.submissionChanges });
   view.update(props());
@@ -11134,7 +11442,7 @@ test('[right-rail-r2] invalidates a completed material grant after the rail clos
   const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }), materialChanges,
     materials: ({ action }) => action === 'status' ? Promise.resolve(racePermissions(railMaterial)) : approval.promise,
     submission: async (input) => { submissions.push(input); return { ok: true }; } });
-  const view = submitRaceView({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
+  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
   view.update({});
   await settle();
   const grant = rail.button(view.update({}), '允许').props.onClick();
@@ -11163,7 +11471,7 @@ test('[right-rail-r2] automatically retries a projection on the next controller 
     } });
   const reader = () => f.f.find(f.sidebar(), (node) => node.type?.name === 'RailProjectionReader');
   const element = reader();
-  const view = submitRaceView({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
+  const view = renderWithEffects({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
   view.update({});
   await settle();
   assert.match(text(view.update({})), /无法读取任务状态/);
@@ -11254,7 +11562,7 @@ test('[review-146] task detail reads and retries its projection with the right r
     const reader = () => panel.f.find(controller.details(), (node) =>
       node.props?.sessionId === railSession && node.props?.refreshProjections === panel.props.refreshProjections);
     assert.ok(reader(), `detail must read a projection in state ${initial?.state ?? 'missing'}`);
-    const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, reader());
+    const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, reader());
     view.update({});
     await settle();
     if (retry) {
@@ -11317,7 +11625,7 @@ test('[review-146] the rail keeps the second Host material request after approva
   const recorded = [];
   const run = async (sessionId, input) => { recorded.push([sessionId, input]); return { ok: true }; };
   const panel = await rightRailFixture(t, { state: () => projection, materials, submission, run });
-  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
   view.update({});
   await settle();
   const cardFor = (tree, entry) => panel.f.find(tree, (node) => node.type === 'article' && text(node).includes(entry.scopes[0].path));
@@ -11368,7 +11676,7 @@ test('[review-146c] a new material hint queues a status read behind the current 
   let reads = 0;
   const panel = await rightRailFixture(t, { state: () => ({ materialAccess: hint }),
     materials: () => (++reads === 1 ? oldRead.promise : newRead.promise) });
-  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
   t.after(() => view.unmount());
   const render = () => view.update(panel.permissions().props);
   render();
@@ -11399,7 +11707,7 @@ test('[review-146c] the remaining material card unlocks when the first decision 
       decisions.push([action, requestId]);
       return { ok: true };
     } });
-  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
   t.after(() => view.unmount());
   const render = () => view.update(panel.permissions().props);
   const deny = (tree, request) => panel.button(panel.f.find(tree, (node) =>
@@ -11425,7 +11733,7 @@ test('[review-146c] passive material status failure on an ended native task show
     state: () => ({ materialAccess: railMaterial }),
     materials: async () => ({ ok: false, error: { code: 'session_unavailable', message: '无法加载历史任务会话' } }),
   });
-  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
   t.after(() => view.unmount());
   view.update({});
   await settle();
@@ -11447,7 +11755,7 @@ test('[review-146c] the rail displays a material continuation conflict and retai
       requests = [{ ...railMaterial, resumable: true }];
       return { ok: false, error: { code: 'quota_confirmation_pending', message: '请先处理当前的提交确认，再继续材料提交。' } };
     } });
-  const view = submitRaceView({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
   t.after(() => view.unmount());
   view.update({});
   await settle();
