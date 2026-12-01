@@ -41,13 +41,13 @@ function evidenceMark(evidence, label, description) {
 
 const progressStages = () => [msg('未开始', 'Not started'), msg('在做', 'In progress'), msg('已提交', 'Submitted'), msg('已出分', 'Scored')];
 
-function groupHeading(title, rows, subtitle, summarize, progress) {
+function groupHeading(title, rows, subtitle, summarize, progress, openGroup) {
   const running = rows.filter((row) => row.state === 'running').length;
   const received = rows.filter(currentReply).length;
   const summary = summarize ? msg(
     rows.length + ' 个任务 · ' + running + ' 运行中 · ' + received + ' 已回结果',
     rows.length + ' tasks · ' + running + ' running · ' + received + ' with results') : null;
-  return h('summary', { className: 'pg-controller-group' }, lineIcon('M3.5 2 6.5 5l-3 3', 10, '0 0 10 10'),
+  return h(openGroup ? 'button' : 'summary', { className: 'pg-controller-group', ...(openGroup && { type: 'button', onClick: openGroup }) }, lineIcon('M3.5 2 6.5 5l-3 3', 10, '0 0 10 10'),
     h('span', { className: 'pg-controller-group-label' }, h('span', null, title), subtitle ? h('small', null, subtitle) : null,
       summary ? h('small', { className: 'pg-controller-group-overview' }, summary) : null),
     progress ? h('span', { className: 'pg-challenge-stage' }, progress.stage
@@ -554,6 +554,12 @@ function ControllerPanel(props) {
     refreshProjections: props.refreshProjections, completionScope,
   };
   const workflowById = new Map(workflowTasks.map(({ session, state }) => [session.id, state]));
+  const ownerStates = new Map(workflowById);
+  for (const session of challengeGroups.size ? playgroundTaskSessions(sessions, controllerTaskAddresses) : []) {
+    if (ownerStates.has(session.id)) continue;
+    const projection = sessions.projectionsBySession?.[session.id];
+    ownerStates.set(session.id, (projection?.state === 'ready' ? projection.values : session.projectionValues)?.playgroundTask);
+  }
   const accountResults = resultsSnapshot?.account === taskAccount && resultsSnapshot?.baseUrl === configuredBase ? resultsSnapshot : null;
   const milestonesByChallenge = new Map(accountResults?.milestones.map((item) =>
     [item.challengeId, { ...item, baseUrl: accountResults.baseUrl }]));
@@ -645,33 +651,51 @@ function ControllerPanel(props) {
   const cwd = row && row.mode !== 'external' && (!childInfo?.parentId || childInfo.parentId === expectedId)
     && ((childProjection?.state === 'ready' ? childProjection.values : childInfo?.projectionValues)?.workingDirectory || childInfo?.cwd);
   const output = row && currentReply(row);
-  const taskGroup = (key, rows, title, subtitle, initiallyOpen = false, className = 'pg-controller-challenge', challenge) => {
+  const taskGroup = (key, rows, title, subtitle, initiallyOpen = false, className = 'pg-controller-challenge', challenge, compact = false) => {
     const open = groupOpen.get(key) ?? (initiallyOpen && !challenge);
-    const progress = challenge && challengeProgress(challenge, rows, workflowById,
+    const progress = challenge && challengeProgress(challenge, rows, workflowById, ownerStates,
       challenge.baseUrl === configuredBase ? milestonesByChallenge.get(challenge.id) : undefined);
-    const details = h('details', { key, className, open,
+    const openGroup = () => {
+      setSelectedTask('');
+      setTaskDetailsOpen(true);
+      setGroupOpen((groups) => new Map(groups).set(key, true));
+      pane.focus = 'details';
+      if (pane.body?.clientWidth <= 720) setShowTasks(false);
+    };
+    const heading = groupHeading(title, rows, subtitle, initiallyOpen, progress, compact && openGroup);
+    const details = compact ? heading : h('details', { key, className, open,
       onToggle: (event) => {
         const expanded = event.currentTarget.open;
         if (expanded !== open) setGroupOpen((groups) => new Map(groups).set(key, expanded));
-      } }, groupHeading(title, rows, subtitle, initiallyOpen, progress),
+      } }, heading,
       h('div', { className: 'pg-controller-group-rows' }, rows.map(listRow)));
     if (!progress) return details;
     const { stage, attempt } = progress;
     const primary = stage === 4 ? msg('查看分数', 'View score') : stage === 3 ? msg('查看提交', 'View submission')
       : stage === 2 ? msg('查看结果', 'View result') : msg('查看任务', 'View task');
-    return h('article', { key, className: 'pg-challenge-card' }, details,
+    return h('article', { key, className: 'pg-challenge-card', 'data-compact': compact || undefined }, details,
       h('div', { className: 'pg-challenge-progress' }, h('ol', null, progressStages().map((label, i) =>
         h('li', { key: label, 'aria-current': stage === i + 1 ? 'step' : undefined }, label))),
         progress.detail ? h('strong', null, progress.detail) : null),
       h('button', { type: 'button', className: 'pg-button pg-challenge-primary', onClick: () => {
         if (stage >= 3) showHistory(progress.row, challenge, stage === 4 || !progress.row ? attempt : undefined);
-        else { setTaskActionStatus(''); pane.focus = 'back'; setSelectedTask(progress.row.childId); }
+        else {
+          setTaskActionStatus('');
+          pane.focus = 'back';
+          setTaskDetailsOpen(true);
+          setSelectedTask(progress.row.childId);
+          if (compact && pane.body?.clientWidth <= 720) setShowTasks(false);
+        }
       } }, primary),
       h('details', { className: 'pg-challenge-info' },
         h('summary', { 'aria-label': msg('进度依据', 'Progress evidence') }, 'ⓘ'),
+        progress.detail ? h('p', { className: 'pg-challenge-receipt' }, progress.detail) : null,
         h('p', null, msg('有宿主运行记录才标为「在做」。只有平台提交编号和平台评分能推进后两格。Agent 自述和本地测试分数不能作为依据。',
           'In progress requires a host run record. Submission and scoring require a platform ID and score. Agent reports and local scores do not count.'))));
   };
+  const challengeCards = (compact) => [...challengeGroups].map(([key, { challenge, rows }]) => taskGroup(key, rows,
+    msg(challenge.titleZh || challenge.title, challenge.title || challenge.titleZh) || challenge.id,
+    challengeSubtitle(challenge, configuredBase), true, 'pg-controller-challenge', challenge, compact));
   const workspaceLoadError = msg('无法读取工作区，请重启 DSH 后重试。', 'Could not load workspaces. Restart DSH and try again.');
   const workspaceLoading = msg('正在读取工作区…', 'Loading workspaces…');
   const controllerChecking = msg('正在核对主控对话…', 'Checking controller chat…');
@@ -774,9 +798,7 @@ function ControllerPanel(props) {
       : h(React.Fragment, null,
         selectedTask ? h('p', { role: 'status' }, msg('所选子任务已不可见，请刷新任务或选择其他任务。', 'The selected child task is unavailable. Refresh or choose another task.')) : null,
         !showTasks ? taskRows?.map(projectionReader) : null,
-        [...challengeGroups].map(([key, group]) => taskGroup(key, group.rows,
-          msg(group.challenge.titleZh || group.challenge.title, group.challenge.title || group.challenge.titleZh) || group.challenge.id,
-          challengeSubtitle(group.challenge, configuredBase), true, 'pg-controller-challenge', group.challenge)),
+        challengeCards(false),
         taskActionStatus ? h('p', { role: 'status' }, controllerMessage(taskActionStatus)) : null,
         unassociated.length ? taskGroup('unassociated', unassociated, msg('没有对上赛题的任务', 'Tasks without a challenge link'),
           msg('主控派活时没登记是哪道题', 'The controller did not record a challenge for these tasks')) : null,
@@ -886,6 +908,8 @@ function ControllerPanel(props) {
                 h('li', null, msg('让主控把任务派给智能体。', 'Ask the controller to assign the work to an agent.')),
                 h('li', null, msg('回到这里确认提交、查看分数。', 'Return here to confirm submissions and check scores.'))),
               h('button', { type: 'button', className: 'pg-button pg-primary', onClick: () => browse() }, msg('浏览赛题', 'Browse challenges'))) : null,
+            !showTaskDetails || row ? challengeCards(true) : null,
+            !showTaskDetails && taskActionStatus ? h('p', { role: 'status' }, controllerMessage(taskActionStatus)) : null,
             controllerRunning(taskRows || [], language),
             h(ControllerRailResults, { snapshot: accountResults }),
             h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),

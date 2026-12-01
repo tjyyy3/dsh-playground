@@ -8,7 +8,7 @@ import { safeMessage } from '../shared/errors.js';
 import { attemptKey, clock, receiptAttemptId, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
 import { SelectedTask } from './workflow.js';
-import { attributedAttempt, compareFinalScores, lifecycle, scoreDimensions, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
+import { uniqueAttemptOwner, compareFinalScores, lifecycle, scoreDimensions, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
 import { submitCss } from './submit-styles.js';
 
 const stages = () => [
@@ -85,9 +85,9 @@ function olderDetail(summary, detail) {
   return !after.scoreIsFinal && !after.failed && detail.bundleNotReceived !== true && !keepsWorkerProgress(summary, detail);
 }
 
-function relatedRow(item, tasks, attempts) {
-  const matches = tasks.filter((task) => attributedAttempt(stateOf(task), item));
-  const session = matches.length === 1 ? matches[0] : undefined;
+function relatedRow(item, tasks, attempts, sessionId) {
+  const owner = uniqueAttemptOwner(tasks, item, stateOf);
+  const session = !sessionId || owner?.id === sessionId ? owner : undefined;
   const state = stateOf(session);
   const receipt = withLatestAttempt(state, attempts, session?.id);
   const latest = receiptAttemptId(receipt) === item.id;
@@ -141,7 +141,7 @@ function TaskHistory({ scope, attemptId, stamp, sessionId, account, query, activ
   const history = useHistory(query, active && Boolean(scope.challengeId) && !scope.conflict,
     { account, challengeId: scope.challengeId, baseUrl: scope.baseUrl, stamp, sessionId }, 20);
   const pick = (attempt) => { if (active && history.isCurrent()) openScore(attempt); };
-  const rows = (history.items || []).map((item) => relatedRow(item, tasks.filter((task) => task.id === sessionId), attempts));
+  const rows = (history.items || []).map((item) => relatedRow(item, tasks, attempts, sessionId));
   const recent = rows.find(({ attempt }) => attempt.id === attemptId) || rows[0];
   return h('section', { className: 'pg-submit-task-history', 'aria-label': msg('本题提交历史', 'Challenge submission history') },
     h('header', null, h('h2', null, msg('本题提交历史', 'Challenge submission history')), h('small', null, historyContext()),
@@ -338,9 +338,10 @@ export function SubmitPage({ active, account, accountName, platformBase, destina
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
   refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics }) {
   const [tab, setTab] = React.useState({ view: 'tasks' });
-  const arrived = destination && tab.destination !== destination;
-  const view = arrived ? (destination.attempt ? 'scores' : 'tasks') : tab.view;
-  const setView = (view) => setTab({ view, destination });
+  const failed = Boolean(destinationError);
+  const arrived = destination && (tab.destination !== destination || tab.failed !== failed);
+  const view = arrived ? (!failed && destination.attempt ? 'scores' : 'tasks') : tab.view;
+  const setView = (view) => setTab({ view, destination, failed });
   const [picked, setPicked] = React.useState(null);
   const [comparison, setComparison] = React.useState({});
   const [filtersByAccount, setFilters] = React.useState({});
@@ -348,10 +349,10 @@ export function SubmitPage({ active, account, accountName, platformBase, destina
   React.useLayoutEffect(() => {
     if (!arrived) return;
     setView(view);
-    setPicked({ scope: accountScope, attempt: destination.attempt });
+    setPicked({ scope: accountScope, attempt: failed ? undefined : destination.attempt });
     setComparison({ scope: accountScope, keys: [] });
     setFilters({ scope: accountScope, challenge: destination.challengeId });
-  }, [destination, arrived]);
+  }, [destination, arrived, failed]);
   const scoreActive = active && view === 'scores';
   const taskActive = active && view === 'tasks';
   const viewScope = useRequestScope([active, account, view, selected]);
@@ -399,7 +400,8 @@ export function SubmitPage({ active, account, accountName, platformBase, destina
         inline: true, renderInline: pane, diagnostics, suppressError: Boolean(feedback.openError) }))
     : h('div', { className: 'pg-submit-task-grid' },
       h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
-      h('p', { className: 'pg-note pg-submit-empty', tabIndex: -1, ref: (node) => { nav.heading = node; } }, msg('暂无参赛任务。', 'No participation tasks yet.')));
+      failed ? null : h('p', { className: 'pg-note pg-submit-empty', tabIndex: -1, ref: (node) => { nav.heading = node; } },
+        taskSessions.length ? msg('请选择参赛任务。', 'Select a participation task.') : msg('暂无参赛任务。', 'No participation tasks yet.')));
   const challengeOptions = history.challenges || [...new Map((history.items || []).map(({ challengeId, challengeTitle }) => [challengeId, challengeTitle])).entries()];
   const filters = view === 'scores' ? h('div', { className: 'pg-submit-filters' },
     h('label', null, msg('赛题', 'Challenge'), h('select', { value: activeChallenge, onChange: (event) => { if (scoreActive && viewScope.isCurrent()) setFilters({ scope: accountScope, challenge: event.target.value, status: activeStatus }); } },

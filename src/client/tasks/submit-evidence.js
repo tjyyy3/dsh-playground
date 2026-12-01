@@ -68,8 +68,13 @@ export function scoreDimensions(attempt) {
 
 export const sortSubmissionRows = (a, b) => (parsePlatformTime(b.createdAt) || 0) - (parsePlatformTime(a.createdAt) || 0) || b.id - a.id;
 
-export function attributedAttempt(state, attempt) {
+function attributedAttempt(state, attempt) {
   const scope = taskAttemptScope(state);
   return !scope.conflict && scope.challengeId === attempt.challengeId && taskAttemptIds(state).includes(attempt.id)
     && Boolean(scope.baseUrl) && scope.baseUrl === attempt.baseUrl;
+}
+
+export function uniqueAttemptOwner(tasks, attempt, stateOf) {
+  const matches = tasks.filter((task) => attributedAttempt(stateOf(task), attempt));
+  return matches.length === 1 ? matches[0] : undefined;
 }
