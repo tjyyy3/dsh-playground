@@ -918,7 +918,8 @@ test('a fixed id that fails is skipped; only a read where every id fails is an e
   f.client.getChallenge = async (id) => { if (failing.has(id)) throw notFound(); return { id, title: id }; };
   assert.equal('missing' in (await f.workflow.catalog({ competition: 'pku' }, f.exec)).challenges, false);
   failing.add('biomaster-harness-optimization-4f6eec24');
-  await assert.rejects(() => f.workflow.catalog({ competition: 'harness' }, f.exec), (error) => error.code === 'not_found');
+  // A refresh reads the card kept from the first read again.
+  await assert.rejects(() => f.workflow.catalog({ competition: 'harness', refresh: true }, f.exec), (error) => error.code === 'not_found');
 });
 
 test('a cancelled fixed-id read is an error, not an empty list', async () => {
@@ -1035,18 +1036,20 @@ test('the product weekly contest lists the website\'s periods by fixed id from a
     assert.ok(result.competitionTable.filter((item) => !PUBLISHED_SCHEDULE_IDS.includes(item.id)).every((item) => !('periods' in item)));
     assert.equal([all, first, second].some((page) => 'missing' in page), false, 'a complete read carries no missing count');
     // A challenge the platform has dropped is skipped and counted; the rest of the period stays in order.
+    // Kept cards hide a change for a minute; the reads below refresh, as the workbench's refresh does.
     delete details['product-arena-06-6d8cf72b'];
-    const shorter = await list({ period: '2' });
+    assert.equal((await list({ period: '2' })).total, 10);
+    const shorter = await list({ period: '2', refresh: true });
     assert.deepEqual(shorter.items.map((item) => item.id), PERIOD_2.filter((id) => id !== 'product-arena-06-6d8cf72b'));
     assert.deepEqual([shorter.total, shorter.missing], [9, 1]);
-    assert.deepEqual([(await list({})).total, (await list({})).missing], [12, 1]);
-    assert.equal('missing' in await list({ period: '1' }), false, 'period 1 was read in full');
+    assert.deepEqual([(await list({ refresh: true })).total, (await list({ refresh: true })).missing], [12, 1]);
+    assert.equal('missing' in await list({ period: '1', refresh: true }), false, 'period 1 was read in full');
     // A transient failure (503) counts the same as a dropped id; only every id failing is an error.
     down.add('skill-13890f6a'); down.add('ai-635bc8b5');
-    const degraded = await list({ period: '1' });
+    const degraded = await list({ period: '1', refresh: true });
     assert.deepEqual([degraded.total, degraded.missing, degraded.items.map((item) => item.id)], [1, 2, ['ai-github-98fdb6f0']]);
     down.add('ai-github-98fdb6f0');
-    await assert.rejects(() => list({ period: '1' }));
+    await assert.rejects(() => list({ period: '1', refresh: true }));
   } finally {
     mock.timers.reset();
   }
@@ -1096,7 +1099,8 @@ test('a chosen group narrows its period before any challenge is read and pages t
   for (let page = 1, hasMore = true; hasMore; page += 1) {
     reads.length = 0;
     const { challenges } = await f.workflow.catalog({ competition: 'bohr-product', period: '4', group: 'graphics', per_page: 2, page }, f.exec);
-    assert.deepEqual(reads, GRAPHICS, `page ${page} reads only the group`);
+    // The first page reads only the group; the next pages reuse its cards.
+    assert.deepEqual(reads, page === 1 ? GRAPHICS : [], `page ${page} reads only the group, once`);
     seen.push(...challenges.items.map((item) => item.id));
     pages.push([challenges.page, challenges.pages, challenges.total]);
     hasMore = challenges.hasMore;
@@ -1206,7 +1210,7 @@ test('the model deployment contest lists both arena rounds', async () => {
   assert.deepEqual(result.challenges.items.map((item) => [item.id, item.status]), [['llm-challenge-arena-v1', 'open'], ['llm-challenge-arena-v2', 'closed']]);
   // Only the missing second round still lists the first.
   f.client.getChallenge = async (id) => { if (id.endsWith('v2')) throw notFound(); return { id, title: id }; };
-  assert.deepEqual((await f.workflow.catalog({ competition: 'llm-deploy' }, f.exec)).challenges.items.map((item) => item.id), ['llm-challenge-arena-v1']);
+  assert.deepEqual((await f.workflow.catalog({ competition: 'llm-deploy', refresh: true }, f.exec)).challenges.items.map((item) => item.id), ['llm-challenge-arena-v1']);
 });
 
 test('a failing seasons read still returns the built-in table and the challenges', async () => {
