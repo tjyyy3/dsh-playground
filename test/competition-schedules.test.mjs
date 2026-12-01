@@ -571,6 +571,86 @@ test('does not download an undecodable entry again until the retry delay passes,
   assert.deepEqual(await reader.read(), firstSchedules);
 });
 
+test('backs off each malformed bundle separately and retries missing bundles immediately', async (t) => {
+  let now = Date.parse('2026-11-30T12:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const { reader, files, requests } = fixture({ decodeRetryMs: 60_000 });
+  files.set(firstEntry, 'const broken = [');
+  assert.deepEqual(await reader.read(), unavailableSchedules);
+
+  now += 30_000;
+  files.set(pageUrl.pathname, page(nextEntry));
+  assert.deepEqual(await reader.read(), unavailableSchedules);
+  files.set(nextEntry, 'const alsoBroken = [');
+  assert.deepEqual(await reader.read(), unavailableSchedules);
+  assert.deepEqual(requests, [firstEntry, nextEntry, nextEntry].flatMap((entry) =>
+    [pageUrl.href, new URL(entry, pageUrl).href]));
+
+  requests.length = 0;
+  files.set(pageUrl.pathname, page(firstEntry));
+  files.set(firstEntry, firstBundle);
+  assert.deepEqual(await reader.read(), unavailableSchedules);
+  assert.deepEqual(requests, [pageUrl.href]);
+
+  now += 30_000;
+  assert.deepEqual(await reader.read(), firstSchedules);
+  files.set(pageUrl.pathname, page(nextEntry));
+  files.set(nextEntry, nextBundle);
+  assert.deepEqual(await reader.read(), Object.fromEntries(Object.entries(firstSchedules).map(([id, value]) =>
+    [id, { ...value, stale: true }])));
+  assert.deepEqual(requests, [pageUrl.href, pageUrl.href, new URL(firstEntry, pageUrl).href, pageUrl.href]);
+
+  now += 30_000;
+  assert.deepEqual(await reader.read(), nextSchedules);
+});
+
+test('reuses an entry’s successful tables when returning during its failed table’s backoff', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-30T12:00:00Z'));
+  const { reader, files, requests } = fixture({ decodeRetryMs: 60_000 });
+  const read = () => reader.read({ includeOverview: true });
+  files.set(firstEntry, facilitiesBundle() + pkuBundle() + overviewSource(
+    '{id: "entry-a", track: "lab", title: "Entry A", description: "", enterTarget: "questions/entry-a"},',
+  ));
+  const { overview: firstOverview, ...first } = await read();
+  assert.deepEqual(first, { ...firstSchedules, [bohrProduct]: unavailable });
+  assert.equal(firstOverview.at(-1).id, 'entry-a');
+
+  files.set(pageUrl.pathname, page(nextEntry));
+  files.set(nextEntry, facilitiesBundle(true) + pkuBundle(true) + overviewSource());
+  const { overview: nextOverview, ...next } = await read();
+  assert.deepEqual(next, { ...nextSchedules, [bohrProduct]: unavailable });
+  assert.equal(nextOverview.some(({ id }) => id === 'entry-a'), false);
+
+  requests.length = 0;
+  files.set(pageUrl.pathname, page(firstEntry));
+  files.set(firstEntry, firstBundle + overviewSource());
+  assert.deepEqual(await read(), { ...first, overview: firstOverview });
+  assert.deepEqual(requests, [pageUrl.href]);
+});
+
+test('backs off overview decoding for an earlier entry and retains its schedule snapshots', async (t) => {
+  let now = Date.parse('2026-11-30T12:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const { reader, files, requests } = fixture({ decodeRetryMs: 60_000 });
+  const read = () => reader.read({ includeOverview: true });
+  assert.deepEqual(await read(), firstSchedules);
+  files.set(pageUrl.pathname, page(nextEntry));
+  files.set(nextEntry, nextBundle);
+  assert.deepEqual(await read(), nextSchedules);
+
+  requests.length = 0;
+  files.set(pageUrl.pathname, page(firstEntry));
+  files.set(firstEntry, firstBundle + overviewSource());
+  assert.deepEqual(await read(), firstSchedules);
+  assert.deepEqual(requests, [pageUrl.href]);
+
+  now += 60_000;
+  const { overview, ...schedules } = await read();
+  assert.deepEqual(schedules, firstSchedules);
+  assert.ok(overview.some(({ id }) => id === bohrProduct));
+  assert.deepEqual(requests, [pageUrl.href, pageUrl.href, new URL(firstEntry, pageUrl).href]);
+});
+
 test('loads on a cold cache-only read and returns the available schedules', async () => {
   const { reader, files, requests } = fixture();
   files.set(firstEntry, facilitiesBundle());

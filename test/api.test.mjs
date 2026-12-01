@@ -503,6 +503,24 @@ test('getChallenge returns content and resources', async () => {
   assert.equal(detail.hackathonSeasonId, undefined);
 });
 
+test('getChallenge uses an explicit token or an explicit anonymous request without resolving credentials', async () => {
+  const requests = [];
+  let tokenLookups = 0;
+  const client = createPlaygroundClient({ baseUrl: 'https://example.test',
+    resolveToken: async () => { tokenLookups += 1; return 'current-token'; },
+    fetchImpl: async (_url, { headers, credentials }) => {
+      requests.push([headers.authorization, credentials]);
+      return jsonResponse({ id: 'demo' });
+    },
+  });
+
+  await client.getChallenge('demo', { token: 'pinned-token' });
+  await client.getChallenge('demo', { token: '' });
+  await client.getChallenge('demo');
+  assert.deepEqual(requests, [['Bearer pinned-token', undefined], [undefined, 'omit'], ['Bearer current-token', undefined]]);
+  assert.equal(tokenLookups, 1);
+});
+
 test('#67: getChallenge keeps a non-empty agentPrompt and an integer hackathonSeasonId', async () => {
   const detail = (raw) => createPlaygroundClient({ baseUrl: 'https://example.test',
     fetchImpl: async () => jsonResponse({ id: 'demo-1', title: 'Demo', content: '', ...raw }) }).getChallenge('demo-1');

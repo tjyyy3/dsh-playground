@@ -378,6 +378,128 @@ test('the workbench catalog refresh reads every fixed-id card again', async () =
   assert.deepEqual(reads, ['A', 'B', 'A', 'B']);
 });
 
+const fixedArgs = { competition: 'bohr-product', period: '4' };
+
+function fixedCatalogClient(challengeIds, getChallenge) {
+  const period = { ...WEEKLY.periods[0], challengeIds, groups: [] };
+  return {
+    baseUrl: 'https://play.example.test/api',
+    getCompetitionSchedules: async () => ({ 'bohr-product': { periods: [period] } }),
+    listCompetitions: async () => ({ items: [] }),
+    getChallenge,
+  };
+}
+
+test('fixed-id card requests use the account read before the credentials switch', async () => {
+  let token = 'first-token';
+  const client = createPlaygroundClient({ baseUrl: 'https://play.example.test',
+    resolveToken: async () => {
+      const resolved = token;
+      token = 'second-token';
+      return resolved;
+    },
+    fetchImpl: async (url, { headers }) => new Response(JSON.stringify({
+      id: url.pathname.split('/').at(-1), title: headers.authorization,
+    })),
+  });
+  const { getCompetitionSchedules, listCompetitions } = fixedCatalogClient(['A', 'B']);
+  Object.assign(client, { getCompetitionSchedules, listCompetitions, getChallengeFacets: undefined });
+  const { catalog } = createCatalog({ client });
+  const titles = async () => (await catalog(fixedArgs, exec)).challenges.items.map(({ title }) => title);
+
+  assert.deepEqual(await titles(), ['Bearer first-token', 'Bearer first-token']);
+  assert.deepEqual(await titles(), ['Bearer second-token', 'Bearer second-token']);
+});
+
+test('a failed manual refresh invalidates the card and the next read retries it', async () => {
+  let reads = 0;
+  const client = fixedCatalogClient(['A'], async (id) => {
+    reads += 1;
+    if (reads === 2) throw new Error('HTTP 503');
+    return { id, title: `read ${reads}` };
+  });
+  const { catalog } = createCatalog({ client });
+  const title = async () => (await catalog(fixedArgs, exec)).challenges.items[0].title;
+
+  assert.equal(await title(), 'read 1');
+  await assert.rejects(catalog({ ...fixedArgs, refresh: true }, exec), /HTTP 503/);
+  assert.equal(await title(), 'read 3');
+});
+
+for (const outcome of ['successful', 'failed', 'cancelled']) {
+  test(`an older card response cannot replace a ${outcome} newer refresh in the cache`, async () => {
+    const first = Promise.withResolvers();
+    const firstStarted = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const secondStarted = Promise.withResolvers();
+    let reads = 0;
+    const client = fixedCatalogClient(['A'], async (id, { signal }) => {
+      reads += 1;
+      if (reads === 1) { firstStarted.resolve(); return first.promise; }
+      if (reads === 2) { secondStarted.resolve(signal); return second.promise; }
+      return { id, title: 'retry' };
+    });
+    const { catalog } = createCatalog({ client });
+    const older = catalog(fixedArgs, exec);
+    await firstStarted.promise;
+    const caller = new AbortController();
+    const newer = catalog({ ...fixedArgs, refresh: true }, { signal: caller.signal });
+    const newSignal = await secondStarted.promise;
+
+    if (outcome === 'failed') {
+      second.reject(new Error('HTTP 503'));
+      await assert.rejects(newer, /HTTP 503/);
+    } else if (outcome === 'cancelled') {
+      caller.abort(new Error('cancelled'));
+      await assert.rejects(newer, /cancelled/);
+      assert.equal(newSignal.aborted, true);
+      second.resolve({ id: 'A', title: 'cancelled result' });
+    } else {
+      second.resolve({ id: 'A', title: 'newer result' });
+      assert.equal((await newer).challenges.items[0].title, 'newer result');
+    }
+    first.resolve({ id: 'A', title: 'older result' });
+    assert.equal((await older).challenges.items[0].title, 'older result');
+    assert.equal((await catalog(fixedArgs, exec)).challenges.items[0].title,
+      outcome === 'successful' ? 'newer result' : 'retry');
+  });
+}
+
+test('the workbench and tools reuse fixed-id cards only for the same client', async () => {
+  let title = 'workbench card';
+  const client = fixedCatalogClient(['A'], async (id) => ({ id, title }));
+  const another = fixedCatalogClient(['A'], async (id) => ({ id, title: 'other client card' }));
+  const { catalog } = createCatalog({ client });
+  assert.equal((await catalog(fixedArgs, exec)).challenges.items[0].title, 'workbench card');
+  title = 'tool card';
+  assert.equal((await register(client).challenges.execute(fixedArgs, exec)).items[0].title, 'workbench card');
+  assert.equal((await register(another).challenges.execute(fixedArgs, exec)).items[0].title, 'other client card');
+  assert.equal((await catalog(fixedArgs, exec)).challenges.items[0].title, 'workbench card');
+});
+
+test('the workbench and tools keep a combined maximum of 500 fixed-id cards', async () => {
+  const challengeIds = ['A'];
+  let readsOfA = 0;
+  const client = fixedCatalogClient(challengeIds, async (id) => {
+    if (id === 'A') readsOfA += 1;
+    return { id, title: id };
+  });
+  const { catalog } = createCatalog({ client });
+  const { challenges } = register(client);
+
+  await catalog(fixedArgs, exec);
+  challengeIds.splice(0, challengeIds.length, ...Array.from({ length: 499 }, (_, index) => `card-${index}`));
+  assert.equal((await challenges.execute(fixedArgs, exec)).total, 499);
+  challengeIds.splice(0, challengeIds.length, 'A');
+  await catalog(fixedArgs, exec);
+  assert.equal(readsOfA, 1);
+  challengeIds[0] = 'overflow';
+  await challenges.execute(fixedArgs, exec);
+  challengeIds[0] = 'A';
+  await catalog(fixedArgs, exec);
+  assert.equal(readsOfA, 2);
+});
+
 test('a grouped count counts each challenge once, and every page of a period carries the period counts', async (t) => {
   t.mock.method(Date, 'now', () => Date.parse('2026-11-23T12:00:00+08:00'));
   const { competitions, challenges } = toolsFor({ schedules: { 'bohr-product': { periods: [{

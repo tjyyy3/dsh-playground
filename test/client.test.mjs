@@ -4887,8 +4887,7 @@ test('the 分类 row lists a period\'s official groups and a chosen group reads 
   reads.length = 0;
   await pick('科研绘图');
   assert.deepEqual(catalogInputs().at(-1), { action: 'catalog', search: '', competition: 'bohr-product', period: '4', group: 'graphics', per_page: 20 });
-  // The refresh above kept the group's cards, so nothing outside the group is read.
-  assert.ok(reads.every((id) => GRAPHICS.includes(id)), 'only the group is read');
+  assert.deepEqual(reads, [], 'switching to a cached group does not read any challenge again');
   assert.deepEqual(cardIds(view()), GRAPHICS);
   assert.equal(count(), '共 5 道');
   assert.deepEqual(groupChips(view()).filter(([, pressed]) => pressed), [['科研绘图 5', true]]);
