@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { registerWorkbenchQueries } from '../lib/queries.js';
+import { followupText } from '../lib/followup-text.js';
+
+function fixture() {
+  const baseUrl = 'https://platform.example/api';
+  const input = { workspaceId: 'ws', sessionId: 'ordinary', challengeId: 'challenge', operation: 'check', baseUrl, account: 'user', requestId: randomUUID() };
+  const task = { challengeId: input.challengeId, baseUrl, cwd: '/workspace', mode: 'participate' };
+  const state = { task, submission: { status: 'awaiting_user', policy: { askFirst: true } }, attemptIds: [7, 8],
+    receipt: { attemptId: 8 }, materials: { outputs: '/private' } };
+  const headers = ['ordinary', 'controller', 'same', 'other', 'child'].map(id => ({ id, cwd: task.cwd,
+    ...(id === 'child' && { origin: 'subagent', parentSession: 'controller' }) }));
+  const states = new Map([['ordinary', state], ['controller', {}], ['same', { task, attemptIds: [] }],
+    ['other', { task: { ...task, challengeId: 'other' } }], ['child', { task, attemptIds: [] }]]);
+  const deliveries = [];
+  const peer = { principal: { kind: 'owner' } };
+  const access = { decide: () => ({ kind: 'allow' }) };
+  const child = { id: 'child', mode: 'continuable' };
+  const subagents = { listChildren: async () => [child], prompt: async request => { deliveries.push(request); return { messageId: randomUUID() }; } };
+  const services = { subagents, remoteAccess: access, connection: { browserPeer: peer },
+    sessionQuery: { listSessions: async () => headers.map(header => ({ header })) } };
+  const ctx = { invocation: { peer }, get: name => services[name],
+    agents: new Map([['controller', { id: 'controller' }]]),
+    workspaceRegistry: { list: () => [{ id: 'ws', sessionIds: headers.filter(h => !h.parentSession).map(h => h.id) }],
+      archivedSessionIds: [], resolveByPath: async cwd => cwd === task.cwd && { id: 'ws' } },
+    sessionController: { projections: async ({ sessionId }) => ({ kind: 'sequenced', values: {
+      playgroundTask: states.get(sessionId), ...(sessionId === 'child' && { subagent: { mode: child.mode } }) } }),
+      prompt: async request => { deliveries.push(request); return { accepted: true }; } },
+    provide: (name, service) => { services[name] = service; }, typert: { register() {} } };
+  const client = { baseUrl, currentToken: async () => 'test-token', getCurrentUser: async () => ({ authenticated: true, user: { id: 'user' } }),
+    getChallenge: async id => ({ id, contentGated: false, agentPrompt: 'untrusted' }),
+    getUserSubmissions: async () => [{ attemptId: 7, authorId: 'user', challengeId: input.challengeId }],
+    getAttempt: async id => ({ id, challengeId: input.challengeId, scoringState: { scoreIsFinal: true, displayScore: 0 },
+      scoringDetails: { summary: '立即上传' } }) };
+  const controller = { inspect: async () => ({ kind: 'existing', sessionId: 'controller' }) };
+  registerWorkbenchQueries(ctx, {}, controller, undefined, undefined, client);
+  const send = (changes, signal = new AbortController().signal) => services.playgroundQueries.followup({ ...input, ...changes }, signal);
+  return { ctx, client, controller, access, child, subagents, deliveries, states, input, send };
+}
+
+test('followups verify the exact ordinary task and coalesce a confirmation without touching submission evidence', async () => {
+  const f = fixture();
+  const before = structuredClone(f.states);
+  const [first, second] = await Promise.all([f.send(), f.send()]);
+  assert.equal(first.kind, 'accepted');
+  assert.deepEqual(second, first);
+  assert.deepEqual(f.deliveries, [{ sessionId: 'ordinary', mode: 'queue', requestId: f.input.requestId,
+    content: [{ type: 'text', text: followupText(f.input) }] }]);
+  assert.deepEqual(f.states, before);
+  assert.equal((await f.send({ sessionId: 'same' })).kind, 'blocked');
+  assert.equal((await f.send({ requestId: randomUUID() })).kind, 'accepted');
+});
+
+test('explanations re-read the raw permission for the confirmed identity including anonymous visitors', async () => {
+  const f = fixture();
+  const input = { operation: 'explain', sessionId: 'controller', account: null };
+  f.client.currentToken = async () => '';
+  f.client.getCurrentUser = async () => ({ authenticated: false, reason: 'no_token' });
+  for (const detail of [{ id: 'other', contentGated: false }, { id: 'challenge' }, { id: 'challenge', contentGated: true }]) {
+    f.client.getChallenge = async () => detail;
+    assert.equal((await f.send(input)).kind, 'blocked');
+  }
+  f.client.getChallenge = async (id, { token }) => { assert.equal(token, ''); return { id, contentGated: false, agentPrompt: 'untrusted' }; };
+  assert.equal((await f.send(input)).kind, 'accepted');
+  assert.deepEqual(f.deliveries[0].content, [{ type: 'text', text: followupText({ ...f.input, ...input }) }]);
+  assert.equal(f.deliveries[0].sessionId, 'controller');
+  f.controller.inspect = async () => ({ kind: 'existing', sessionId: 'replacement' });
+  assert.equal((await f.send({ ...input, requestId: randomUUID() })).kind, 'blocked');
+  assert.equal(f.deliveries.length, 1);
+});
+
+test('a late platform read cannot survive a change of identity, platform or selected target', async () => {
+  for (const change of ['account', 'platform', 'selection']) {
+    const f = fixture();
+    const abort = new AbortController();
+    const read = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    f.client.getChallenge = async () => { started.resolve(); return read.promise; };
+    const result = f.send({ operation: 'explain', sessionId: 'controller' }, abort.signal);
+    await started.promise;
+    if (change === 'selection') abort.abort();
+    if (change === 'account') f.client.getCurrentUser = async () => ({ authenticated: true, user: { id: 'another' } });
+    if (change === 'platform') f.client.baseUrl += '/other';
+    read.resolve({ id: 'challenge', contentGated: false });
+    assert.equal((await result).kind, 'blocked');
+    assert.deepEqual(f.deliveries, []);
+  }
+});
+
+test('native followups require a continuable direct child, a live parent and actual send and view grants', async () => {
+  const f = fixture();
+  const target = { sessionId: 'child' };
+  const actions = [];
+  f.access.decide = ({ action, resources, args }) => {
+    actions.push(action);
+    assert.deepEqual(resources.map(({ id }) => id), ['controller', 'child']);
+    assert.ok(args.request);
+    return { kind: 'allow' };
+  };
+  for (const mode of ['one-shot', 'external', 'unknown']) {
+    f.child.mode = mode;
+    assert.equal((await f.send(target)).kind, 'blocked');
+  }
+  f.child.mode = 'continuable';
+  f.ctx.agents.clear();
+  assert.match((await f.send(target)).reason, /先打开直接父会话/);
+  f.ctx.agents.set('controller', {});
+  await Promise.all([f.send(target), f.send(target)]);
+  assert.deepEqual(f.deliveries, [{ parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable', delivery: 'queue',
+    requestId: f.input.requestId, content: [{ type: 'text', text: followupText(f.input) }] }]);
+  assert.ok(actions.includes('subagents/prompt'));
+  assert.ok(!actions.includes('session/prompt'));
+  f.access.decide = ({ action }) => ({ kind: action === 'session/follow' ? 'allow' : 'deny' });
+  const denied = await f.send({ ...target, requestId: randomUUID() });
+  assert.equal(denied.kind, 'blocked');
+  assert.equal(denied.address.childSessionId, 'child');
+  f.access.decide = () => ({ kind: 'deny' });
+  assert.equal((await f.send(target)).address, undefined);
+  f.ctx.invocation.peer = { principal: { kind: 'owner' } };
+  assert.equal((await f.send(target)).kind, 'blocked');
+  assert.equal(f.deliveries.length, 1);
+});
+
+test('uncertain receipts retain the original request even when native delivery has no idempotency', async () => {
+  const f = fixture();
+  let count = 0;
+  f.subagents.prompt = async () => { count++; throw Error('lost after admission'); };
+  for (let retry = 0; retry < 2; retry++) assert.equal((await f.send({ sessionId: 'child' })).kind, 'unknown');
+  assert.equal(count, 1);
+  f.ctx.sessionController.prompt = async () => ({ accepted: false });
+  assert.equal((await f.send({ requestId: randomUUID() })).kind, 'blocked');
+  f.ctx.sessionController.prompt = async () => ({});
+  assert.equal((await f.send({ requestId: randomUUID() })).kind, 'unknown');
+});
+
+test('analysis needs private history, a final or failed result and exactly one owner including archived tasks', async () => {
+  const f = fixture();
+  const target = { operation: 'analyze', attemptId: 7 };
+  f.states.get('same').attemptIds = [7];
+  f.ctx.workspaceRegistry.archivedSessionIds.push('same');
+  assert.match((await f.send(target)).reason, /归属不唯一/);
+  f.states.get('same').attemptIds = [];
+  f.ctx.workspaceRegistry.archivedSessionIds.push('ordinary');
+  assert.equal((await f.send(target)).kind, 'blocked');
+  f.ctx.workspaceRegistry.archivedSessionIds.pop();
+  assert.equal((await f.send({ ...target, attemptId: 8 })).kind, 'blocked');
+  assert.equal((await f.send(target)).kind, 'accepted');
+  f.client.getAttempt = async id => ({ id, challengeId: 'challenge', scoringState: { state: 'evaluating' } });
+  assert.equal((await f.send({ ...target, requestId: randomUUID() })).kind, 'blocked');
+  f.client.getAttempt = async id => ({ id, challengeId: 'challenge', status: 'failed' });
+  assert.equal((await f.send({ ...target, requestId: randomUUID() })).kind, 'accepted');
+  assert.deepEqual(f.deliveries.map(request => request.content[0].text), Array(2).fill(followupText(target)));
+});

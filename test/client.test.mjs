@@ -9763,6 +9763,50 @@ test('[submit-page] computes four totals on the Beijing day boundary and leaves 
   assert.deepEqual(totals({ items: [submitFinal, submitOlder, { ...submitOlder, id: 19, scoringState: undefined, status: 'failed', bundleNotReceived: true }] }), ['3', '1', '2', '1']);
 });
 
+test('[followup] material checks queue once while running and a stale task cannot send', async (t) => {
+  const baseUrl = 'https://platform.example/api';
+  const state = { ...submitTaskState, task: { ...submitTaskState.task, mode: 'participate', baseUrl } };
+  const f = await submitFixture(t, { state, workspaceId: 'ws', account: 'user', platformBase: baseUrl });
+  const pending = deferred();
+  const calls = [];
+  const followup = (input, signal) => { calls.push({ input, signal }); return pending.promise; };
+  const workflow = f.renderElement(f.workflow(), { followup, running: true, allowed: false });
+  const action = f.component(workflow.props.controls, 'FollowupAction');
+  const mounted = renderWithEffects(f, action);
+  const click = f.btn(mounted.update({}), '请助手对照题面核对').props.onClick;
+  const waiting = click();
+  await click();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(Object.keys(calls[0].input).sort(), ['account', 'baseUrl', 'challengeId', 'operation', 'requestId', 'sessionId', 'workspaceId']);
+  assert.equal(calls[0].input.sessionId, f.session.id);
+  const next = { sessionId: 'next' };
+  mounted.update(next);
+  assert.equal(calls[0].signal.aborted, true);
+  await click();
+  pending.resolve({ kind: 'accepted' });
+  await waiting;
+  assert.doesNotMatch(text(mounted.update(next)), /问题已排队/);
+  assert.equal(calls.length, 1);
+});
+
+test('[followup] selected score offers analysis only for an attributable terminal attempt', async (t) => {
+  const baseUrl = 'https://platform.example/api';
+  const state = { ...submitTaskState, task: { ...submitTaskState.task, mode: 'participate', baseUrl }, attemptIds: [20, 21] };
+  const f = await submitFixture(t, { state, workspaceId: 'ws', account: 'user', platformBase: baseUrl });
+  const pane = f.openScores();
+  const score = attempt => {
+    const table = f.renderElement(pane, { history: { items: [attempt] } });
+    return f.renderElement(f.component(table, 'Scorecard'));
+  };
+  const earlier = { ...submitOlder, baseUrl, authorId: 'user' };
+  const action = f.component(score(earlier), 'FollowupAction');
+  assert.equal(action.props.attemptId, 20);
+  assert.equal(action.props.sessionId, f.session.id);
+  assert.equal(action.props.workspaceId, 'ws');
+  assert.equal(f.component(score({ ...earlier, status: 'evaluating', scoringState: { scoreIsFinal: false } }), 'FollowupAction'), undefined);
+  assert.equal(f.component(score({ ...earlier, id: 10 }), 'FollowupAction'), undefined);
+});
+
 test('[submit-page] compares two explicit final scores and omits dimensions without a scorecard', async (t) => {
   const f = await submitFixture(t);
   const pane = f.renderElement(f.openScores(), { history: { items: [submitFinal, submitOlder] },

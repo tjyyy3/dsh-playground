@@ -4,6 +4,7 @@ import * as React from 'react';
 import { h } from '../shared/react.js';
 import { useDisplayedDiagnostic } from '../settings/diagnostics.js';
 import { useRequestScope } from '../shared/request-scope.js';
+import { FollowupAction } from '../shared/followup.js';
 import { receiptProgress, submissionCountsLine, submissionLimitsOf, withLatestAttempt } from './attempts.js';
 import { css } from '../shared/styles.js';
 import { needsQuotaDecision } from './submit-evidence.js';
@@ -239,7 +240,7 @@ function useAttentionPresence(report, present) {
   }, [report, present]);
 }
 
-function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId, running, allowed, run, submission, materials, t, inline, renderInline,
+function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId, running, allowed, run, submission, materials, followup, openOriginal, t, inline, renderInline,
   account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, materialChanges, submissionChanges, rail, refreshProjections, completionScope, reportAttention }) {
   const task = state?.task;
   const receipt = state?.receipt;
@@ -372,6 +373,9 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     try { return await execute(input, isCurrent, canPublish); }
     finally { action?.finish(); }
   };
+  const check = task?.mode === 'participate' && taskInScope && activeView ? h(FollowupAction, { operation: 'check', workspaceId, sessionId,
+    challengeId: String(task.challengeId), baseUrl: platformBase, account, active: activeView, followup, open: openOriginal,
+    label: msg('请助手对照题面核对', 'Ask assistant to check against the statement') }) : null;
   const disabled = busy || running || !allowed || !taskInScope || !activeView;
   const [snoozed, setSnoozed] = React.useState(null);
   const later = snoozed?.identity === identity && snoozed.requestId === request?.requestId;
@@ -446,10 +450,10 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         referenceFields,
         h('div', { className: 'pg-submit-risk-actions' },
           h('button', { type: 'button', className: 'pg-button pg-risk', disabled, onClick: () => act({ action: 'confirm_quota', requestId: request.requestId }) }, msg('知悉配额风险，继续本次提交', 'Accept quota risk and continue')),
-          cancel, h('small', null, announcement)))
+          check, cancel, h('small', null, announcement)))
         : h('section', { className: 'pg-submit-request' }, referenceFields,
           h('div', { className: 'pg-actions' },
-            h('button', { type: 'button', className: 'pg-button pg-primary', disabled: disabled || active || pendingQuota, onClick: () => act({ action: 'request', ...files }) }, msg('提交', 'Submit')),
+            h('button', { type: 'button', className: 'pg-button pg-primary', disabled: disabled || active || pendingQuota, onClick: () => act({ action: 'request', ...files }) }, msg('提交', 'Submit')), check,
             cancel, h('p', { className: 'pg-note' }, stages[request?.status] || announcement)),
           request?.message ? h('p', { className: 'pg-note' }, request.message) : null));
     return renderInline({ state, request, controls, error, allowed, permissions: task && materials && taskInScope ? permissions(true) : null });
@@ -472,7 +476,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
             onChange: (event) => setFiles({ ...files, [key]: event.target.value }) })))),
         h('p', { className: 'pg-note' }, msg('仅传递路径，不读取内容或检查格式。留空时由 Agent 根据任务上下文处理，外部材料需先授权。', 'Only paths are passed. The plugin does not read files or check their format. Leave the fields blank to use the task context. External materials require permission.'))),
       h('div', { className: 'pg-actions' },
-        h('button', { className: 'pg-button pg-primary', disabled: disabled || active || pendingQuota, onClick: () => act({ action: 'request', ...files }) }, msg('提交', 'Submit')),
+        h('button', { className: 'pg-button pg-primary', disabled: disabled || active || pendingQuota, onClick: () => act({ action: 'request', ...files }) }, msg('提交', 'Submit')), check,
         receipt?.attemptId ? h('button', { className: 'pg-button', disabled, onClick: () => act({ action: 'results' }) }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null)) : null,
     request ? h('div', { className: 'pg-confirm', role: 'status' },
       h('p', { className: 'pg-note' }, request.status === 'not_created' && request.recovery ? msg('已解除交接状态，服务器结果待核对', 'Handoff cleared. The server outcome still needs verification.') : stages[request.status] || request.status),

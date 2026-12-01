@@ -21,12 +21,12 @@ function noticeHandoffCopy(inspection, workspace, notice) {
 }
 
 function ControllerHandoffDialog({ state, workspaces, workspace, inspection, inspectionFailed, inspectController,
-  taskCount, query, checkAttempt, busy, selectWorkspace, addTaskWorkspace, message, action, close }) {
+  taskCount, query, checkAttempt, busy, selectWorkspace, addTaskWorkspace, explainControl, message, action, close }) {
   const themeClass = useThemeClass('pg-task-modal pg-controller-dialog pg-handoff-dialog');
   const [picker] = React.useState(() => ({ pending: false }));
   const [adding, setAdding] = React.useState(false);
   const [addError, setAddError] = React.useState('');
-  const title = msg('交给工作区主控', 'Hand off to workspace controller');
+  const title = state.explain ? msg('让 AI 讲解这道题', 'Ask AI to explain this challenge') : msg('交给工作区主控', 'Hand off to workspace controller');
   const groupName = React.useId();
   const [others, setOthers] = React.useState(null);
   const [platformCheck, setPlatformCheck] = React.useState(null);
@@ -143,10 +143,11 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
         h('ol', null, checks.map(([label, result, tone]) => h('li', { key: label }, label, h('strong', { 'data-tone': tone }, result)))),
         message ? h('p', { id: groupName + '-status', 'data-tone': failed ? 'error' : undefined, role: failed ? 'alert' : 'status' }, message) : null),
       h('p', { className: 'pg-handoff-codex' },
-        h('svg', { viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: 'M2.5 4.5 6 8l-3.5 3.5M8 12h5.5' })), codexHint)),
+        h('svg', { viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: 'M2.5 4.5 6 8l-3.5 3.5M8 12h5.5' })), state.explain ? msg('AI 讲解，以官方题面为准', 'AI explanation. Refer to the official statement.') : codexHint)),
     h('footer', { className: 'pg-task-footer' },
       h('p', null, msg('提交评测需在参赛任务中另行请求。', 'Request evaluation separately in the participation task.')),
       h('button', { type: 'button', className: 'pg-task-button', disabled: busy || adding, onClick: dismiss }, accepted ? msg('关闭', 'Close') : msg('取消', 'Cancel')),
+      explainControl,
       action || busy ? h('button', { type: 'button', className: 'pg-task-button pg-task-create', disabled: actionDisabled, 'data-busy': busy,
         onClick: () => { if (!actionDisabled) return action?.run(); } },
         busy ? h('svg', { viewBox: '0 0 24 24', 'aria-hidden': true }, h('path', { d: 'M21 12a9 9 0 1 1-9-9' })) : null,

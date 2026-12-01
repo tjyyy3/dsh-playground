@@ -31,7 +31,7 @@ export function controllerWorkflowTasks(rows, sessions, archivedIds) {
 }
 
 export function RailTaskAction({ section, session, state, useSessionAccess, workspaceId, controllerId, selectedTask, account, platformBase,
-  run, submission, materials, materialChanges, submissionChanges, refreshProjections, completionScope, report, t }) {
+  run, submission, materials, followup, openOriginal, materialChanges, submissionChanges, refreshProjections, completionScope, report, t }) {
   const allowed = useSessionAccess(session.id, 'commands/execute');
   const reportAttention = React.useMemo(() => report && ((present) => report(`${section}:${session.id}`, present)),
     [report, section, session.id]);
@@ -39,8 +39,8 @@ export function RailTaskAction({ section, session, state, useSessionAccess, work
   const cwd = session.cwd || task.cwd;
   const authorizationScope = useRequestScope([workspaceId, controllerId, selectedTask, session.id, session.workspaceId, cwd,
     account, platformBase, allowed, task.challengeId, task.baseUrl, task.mode]);
-  if (!allowed) return null;
-  return h(TaskWorkflow, { sessionId: session.id, state, cwd, workspaceId: session.workspaceId ?? workspaceId, expectedWorkspaceId: workspaceId, running: session.running, allowed, run, submission, materials,
+  if (!allowed && section) return null;
+  return h(TaskWorkflow, { sessionId: session.id, state, cwd, workspaceId: session.workspaceId ?? workspaceId, expectedWorkspaceId: workspaceId, running: session.running, allowed, run, submission, materials, followup, openOriginal,
     materialChanges, submissionChanges, refreshProjections, account, platformBase, authorizationScope, completionScope, reportAttention, t, rail: section });
 }
 

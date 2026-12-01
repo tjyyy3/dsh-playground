@@ -298,7 +298,7 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
   // Challenges show only for the selection they were read for, never under another competition's, period's or group's controls.
   const shownList = list && list.selection === listSelection(filters) ? list : null;
   const loaded = shownList ? shownList.items : [];
-  const catalogHandoff = handoff && { state: handoff.state, gatedIds: catalogNotice ? gatedIds : handoff.gatedIds, start: (challenge) => {
+  const catalogHandoff = handoff && { state: handoff.state, explain: handoff.explain, gatedIds: catalogNotice ? gatedIds : handoff.gatedIds, start: (challenge) => {
     if (catalogNotice && gatedIds.has(challenge.id)) return;
     // Keep the notice for deduplication within its competition. The Host verifies exact membership.
     const fromNoticeCompetition = noticeCompetition && shownList?.filters.season === noticeCompetition
@@ -533,7 +533,7 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
       canLoadMore ? h('button', { type: 'button', className: 'pg-button pg-load-more', 'aria-disabled': busy ? true : undefined, 'aria-busy': busy === 'more', onClick: loadMore,
         ref: (node) => { latest.more = node; } }, busy === 'more' ? msg('正在加载…', 'Loading…') : msg('加载更多', 'Load more')) : null),
     // Keyed by challenge, so opening another card (or reopening this one) mounts a fresh drawer that reads again.
-    detail ? h(ChallengeDetailDrawer, { key: String(detail.id), challenge: detail, query, handoff: catalogHandoff, requestTask, competition: infoName, group: groupFor(detail),
+    detail ? h(ChallengeDetailDrawer, { key: JSON.stringify([detail.id, account, webBase]), challenge: detail, query, handoff: catalogHandoff, requestTask, competition: infoName, group: groupFor(detail),
       progress: detailProgress, close: () => setDetail(null),
       focusFallback: () => [latest.details.get(String(detail.id)), latest.heading] }) : null);
 }

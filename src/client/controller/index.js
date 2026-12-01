@@ -11,6 +11,7 @@ import { SettingsPage } from '../settings/page.js';
 import { ReleaseStatusPanel, ReleaseIndicator } from '../settings/releases.js';
 import { controllerMessage } from './messages.js';
 import { codexCss, ExternalCodexChats } from './codex-chats.js';
+import { FollowupAction } from '../shared/followup.js';
 import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
 import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader, useNoticeEnabled } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
@@ -291,7 +292,7 @@ function ControllerPanel(props) {
     inspectController({ workspaceId }, abort.signal).then((value) => {
       if (abort.signal.aborted) return;
       setInspection(value);
-      if (value.kind === 'existing' && !value.archived) { props.controllerSelection.sessionId = value.sessionId; setExpectedId(value.sessionId); Promise.resolve(openControllerChat(value.sessionId)).catch(() => { if (!abort.signal.aborted) { setExpectedId(''); setError('无法打开主控对话，请重试。'); } }); }
+      if (value.kind === 'existing' && !value.archived) { props.controllerSelection.sessionId = value.sessionId; setExpectedId(value.sessionId); if (!dispatchState?.explain) Promise.resolve(openControllerChat(value.sessionId)).catch(() => { if (!abort.signal.aborted) { setExpectedId(''); setError('无法打开主控对话，请重试。'); } }); }
     }).catch((failure) => { if (!abort.signal.aborted) setError(failure.message); });
     return () => abort.abort();
   }, [workspaceId, retry]);
@@ -438,11 +439,15 @@ function ControllerPanel(props) {
     setCatalogNotice({ ...notice, target, visit: (catalogNotice?.visit ?? 0) + 1 });
     setView('catalog');
   };
-  const handoff = { state: dispatchState, start: (challenge, notice, context) => startHandoff(challenge, catalogNotice ? { notice } : undefined, context), catalogNotice };
+  const explainAccount = authStatus === 'authenticated' ? accountId : authStatus === 'unauthenticated' && authReason === 'no_token' ? null : undefined;
+  const explainIdentity = useRequestScope([explainAccount, configuredBase, workbenchActive, view]);
+  const handoff = { state: dispatchState, explain: (challenge) => {
+    if (explainIdentity.isCurrent()) setDispatchState({ phase: 'guide', challenge, explain: true, identity: explainIdentity, showDialog: true });
+  }, start: (challenge, notice, context) => startHandoff(challenge, catalogNotice ? { notice } : undefined, context), catalogNotice };
   const selectHandoffWorkspace = (id) => {
     if (workspaceId !== id || dispatchState.coordination && dispatchState.workspaceId !== id) {
       setDispatchState({ phase: 'guide', challenge: dispatchState.challenge, context: dispatchState.context,
-        coordination: dispatchState.coordination, workspaceId: id, showDialog: true });
+        coordination: dispatchState.coordination, explain: dispatchState.explain, identity: dispatchState.identity, workspaceId: id, showDialog: true });
     }
     selectWorkspace(id);
   };
@@ -489,6 +494,37 @@ function ControllerPanel(props) {
     } else {
       handoffMessage = error || msg('正在核对工作区的主控对话…', 'Checking the workspace controller chat…');
       if (error) handoffAction = { label: msg('重新核对', 'Check again'), run: () => setRetry(retry + 1) };
+    }
+  }
+  let explainControl;
+  if (showHandoffDialog && dispatchState.explain) {
+    handoffAction = undefined;
+    const current = dispatchState.identity === explainIdentity && explainAccount !== undefined && configuredBase && workbenchActive;
+    if (!current) handoffMessage = msg('请在当前账号和平台重新打开赛题详情。', 'Reopen the challenge for the current account and platform.');
+    else if (!handoffBusy && selectedController) {
+      handoffMessage = msg(`将向工作区「${selectedWorkspace.title || workspaceId}」的主控 ${selectedController} 提问。`,
+        `Ask controller ${selectedController} in workspace “${selectedWorkspace.title || workspaceId}”.`);
+      explainControl = h(FollowupAction, { operation: 'explain', sessionId: selectedController, workspaceId, challengeId: dispatchState.challenge.id,
+        baseUrl: configuredBase, account: explainAccount, followup: props.followup, autoOpen: true,
+        open: async id => {
+          await openControllerChat(id);
+          if (explainIdentity.isCurrent()) { selectController(id); setDispatchState(null); setView('controller'); }
+        }, label: msg('确认讲解', 'Confirm explanation') });
+    } else if (!handoffBusy && canInitialize) {
+      handoffMessage = dispatchState.message || msg('主控会收到一条初始化消息。完成后再确认讲解。', 'The controller will receive a setup message. Confirm the explanation after setup.');
+      handoffAction = { label: msg('初始化主控', 'Initialize controller'), run: async () => {
+        if (dispatchControls.busy || !explainIdentity.isCurrent()) return;
+        dispatchControls.busy = true;
+        setDispatchState({ ...dispatchState, phase: 'initializing' });
+        try {
+          const opened = await openController({ workspaceId, createIfMissing: true, expectedSessionId: inspection.sessionId ?? null });
+          if (!explainIdentity.isCurrent()) return;
+          if (opened.kind === 'opened') { setInspection({ kind: 'existing', sessionId: opened.sessionId }); setDispatchState({ ...dispatchState, phase: 'guide' }); }
+          else setDispatchState({ ...dispatchState, phase: 'error', message: opened.reason });
+        } catch {
+          if (explainIdentity.isCurrent()) setDispatchState({ ...dispatchState, phase: 'error', message: msg('无法初始化主控，请核对对话。', 'Could not initialize the controller. Check the chat.') });
+        } finally { dispatchControls.busy = false; }
+      } };
     }
   }
   const handoffBase = showHandoffDialog && webRootOf(dispatchState.context?.webBase || configuredBase);
@@ -539,7 +575,7 @@ function ControllerPanel(props) {
   ]);
   const taskActions = {
     workspaceId, controllerId: expectedId, selectedTask, account: taskAccount, platformBase: configuredBase,
-    useSessionAccess: props.useSessionAccess, run: props.run, submission: props.submission,
+    useSessionAccess: props.useSessionAccess, run: props.run, submission: props.submission, followup: props.followup, openOriginal: openTask,
     materials: props.materials, materialChanges: props.materialChanges, submissionChanges: props.submissionChanges,
     refreshProjections: props.refreshProjections, completionScope,
   };
@@ -824,7 +860,7 @@ function ControllerPanel(props) {
               workspaceId, sessionId: expectedId, query: props.codexChats, refresh: taskRetry }) : null))) : null),
     showHandoffDialog ? h(ControllerHandoffDialog, { state: dispatchState, workspaces, workspace: handoffWorkspace, busy: handoffBusy,
       inspection: handoffWorkspace ? inspection : null, inspectionFailed: Boolean(error), inspectController, query: props.query, checkAttempt: retry, taskCount: handoffTaskCount,
-      selectWorkspace: selectHandoffWorkspace, addTaskWorkspace: props.addTaskWorkspace, message: handoffMessage, action: handoffAction,
+      selectWorkspace: selectHandoffWorkspace, addTaskWorkspace: props.addTaskWorkspace, explainControl, message: handoffMessage, action: handoffAction,
       close: () => { if (!dispatchControls.busy) setDispatchState(null); } }) : null);
 
 }

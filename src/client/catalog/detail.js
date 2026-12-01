@@ -79,11 +79,11 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
     if (latest.closed) return;
     const controller = new AbortController();
     latest.controller = controller;
-    setBusy(true); setFailed(false); setStatus(['正在读取赛题详情…', 'Loading challenge details…']);
+    setDetail(null); setBusy(true); setFailed(false); setStatus(['正在读取赛题详情…', 'Loading challenge details…']);
     try {
       const result = await query({ action: 'challenge', challengeId }, controller.signal);
       if (latest.controller !== controller) return;
-      if (!result || typeof result !== 'object' || result.ok === false) throw new Error('challenge detail unavailable');
+      if (!result || result.ok === false || String(result.id) !== challengeId) throw new Error('challenge detail unavailable');
       if (handoff?.gatedIds) {
         if (result.contentGated === true) handoff.gatedIds.add(challengeId);
         else if (result.contentGated === false && String(result.id) === challengeId) handoff.gatedIds.delete(challengeId);
@@ -191,6 +191,8 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
         tab === 'overview' && tags.length ? h('ul', { className: 'pg-detail-tags', 'aria-label': msg('标签', 'Tags') },
           tags.map((tag) => h('li', { key: tag, className: 'pg-badge' }, tag))) : null),
       h('footer', { className: 'pg-detail-footer' },
+        handoff?.explain ? h('button', { type: 'button', className: 'pg-button', disabled: detail?.contentGated !== false,
+          onClick: () => { dismiss(); handoff.explain({ id: challengeId, title }); } }, msg('让 AI 讲解这道题', 'Ask AI to explain this challenge')) : null,
         handoff ? h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true }) : null,
         requestTask ? h('button', { type: 'button', className: 'pg-button', disabled: detail?.contentGated === true || handoff?.gatedIds?.has(challengeId) || undefined,
           onClick: () => { dismiss(); requestTask({ id: challengeId, title, mode: 'participate' }); } }, msg('开始参赛任务', 'Start participation task')) : null,
