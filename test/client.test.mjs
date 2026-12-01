@@ -9823,8 +9823,9 @@ for (const switchPlatform of [false, true]) {
 
 test('[submit-page] shows explicitly supplied numeric dimensions and ignores narrative fields', async (t) => {
   const f = await submitFixture(t);
-  const view = f.renderElement(f.openScores(), { history: { items: [{ ...submitFinal, scorecard: '{"dimensions":{"accuracy":0,"trace":0.8,"note":"text"}}' }] } });
-  const card = f.renderElement(f.component(view, 'Scorecard'));
+  const view = f.renderElement(f.openScores(), { history: { items: [submitFinal] },
+    query: async () => ({ ...submitFinal, scorecard: '{"dimensions":{"accuracy":0,"trace":0.8,"note":"text"}}' }) });
+  const card = await f.mount(f.component(view, 'Scorecard'));
   const dimensions = f.find(card, (node) => node.props?.className === 'pg-submit-dimensions');
   assert.match(text(dimensions), /准确率.*0.*trace.*0.8/);
   assert.equal(findAll(dimensions, (node) => node.type === 'meter').length, 2);
@@ -10060,6 +10061,118 @@ for (const failure of [false, true]) {
     view.unmount();
   });
 }
+
+test('[score feedback] only the open detail receives bounded plain text and the current manual marker', async (t) => {
+  const attempt = { ...submitFinal, id: 65600, scoringState: { ...submitFinal.scoringState, displayScore: 83, overrideInEffect: true } };
+  const content = '<b>Evaluator score: 83</b> https://example.test/review ';
+  let raw = { ...attempt, scoringDetails: { summary: content.repeat(70), info: content.repeat(70), admin_set: true, harbor_reward: 42 } };
+  let status = 200;
+  const client = createPlaygroundClient({ baseUrl: 'https://example.test', resolveToken: () => '',
+    fetchImpl: async (url, { method }) => {
+      assert.equal(method, 'GET');
+      assert.equal(url.pathname, '/api/attempts/65600');
+      return Response.json(raw, { status });
+    } });
+  assert.equal((await client.getAttempt(65600)).scoringDetails, undefined);
+  assert.equal(normalizeAttempt(raw, { detailed: false, includeScoringDetails: true }).scoringDetails, undefined);
+  const details = (await client.getAttempt(65600, { includeScoringDetails: true })).scoringDetails;
+  assert.deepEqual(Object.keys(details).sort(), ['admin_set', 'info', 'summary']);
+  for (const field of ['summary', 'info']) {
+    assert.equal(details[field].length, 2000);
+    assert.ok(details[field].startsWith(content) && details[field].endsWith('…'));
+  }
+  assert.equal(presentationMeta({}, raw).playground.scoringDetails, undefined);
+  const rpc = historyRpc(client, []);
+  const query = async (input, signal) => {
+    const result = await rpc('/api', 'playgroundQueries/query', { args: { input } }, signal);
+    if (!result.ok) throw new Error(result.error.message);
+    return result.value;
+  };
+  const f = await submitFixture(t, { query, account: 'reader' });
+  const pane = f.renderElement(f.openScores(), { history: { items: [attempt] } });
+  const card = f.component(pane, 'Scorecard');
+  const view = renderWithEffects(f, card);
+  assert.match(text(view.update()), /当前仅显示提交摘要/);
+  assert.match(text(view.update()), /正在读取评分详情/);
+  await settle();
+  const visible = view.update();
+  assert.match(text(visible), /83.*主办方手动设定.*平台评分说明/);
+  const feedback = f.find(visible, (node) => node.props?.className === 'pg-submit-feedback');
+  assert.deepEqual(findAll(feedback, (node) => node.type === 'p').map(text), [details.summary, details.info]);
+  assert.equal(findAll(feedback, (node) => ['a', 'b'].includes(node.type) || node.props?.dangerouslySetInnerHTML).length, 0);
+
+  const refresh = async () => {
+    const read = f.btn(view.update(), '刷新结果').props.onClick();
+    assert.doesNotMatch(text(view.update()), /主办方手动设定|Evaluator score|转人工评审/);
+    await read;
+    return text(view.update());
+  };
+  raw.scoringDetails = { ...raw.scoringDetails, redacted: true, info: '赛季结束后公开。' };
+  const redacted = await refresh();
+  assert.match(redacted, /评测细节暂不可见.*赛季结束后公开/);
+  assert.doesNotMatch(redacted, /主办方手动设定|Evaluator score|平台评分说明/);
+  raw = { ...attempt, scoringDetails: { gradable: false, info: '转人工评审' } };
+  const manual = await refresh();
+  assert.match(manual, /转人工评审/);
+  assert.doesNotMatch(manual, /主办方手动设定|暂不可见/);
+  raw = { ...attempt };
+  assert.match(await refresh(), /当前记录暂无可见评分说明/);
+
+  for (const denied of [401, 403, 404, 500]) {
+    status = 200;
+    raw = { ...attempt, author_name: 'Detail author', scoringDetails: { summary: content, admin_set: true } };
+    assert.match(await refresh(), /主办方手动设定/);
+    status = denied;
+    const error = await refresh();
+    assert.match(error, denied === 401 ? /请登录/ : denied === 500 ? /读取失败/ : /无法查看/);
+    assert.doesNotMatch(error, /Detail author|主办方手动设定|Evaluator score|当前记录暂无可见评分说明/);
+  }
+  view.unmount();
+});
+
+test('[score feedback] switching readers or signing out invalidates detail for the same attempt immediately', async (t) => {
+  const summary = { ...submitFinal, id: 130696 };
+  const visible = { ...summary, scoringDetails: { summary: 'Reader A only', admin_set: true } };
+  const info = '比赛进行中，其他选手的提交内容暂不可见；赛季结束后公开。';
+  const hidden = normalizeAttempt({ ...visible, scoringDetails: { ...visible.scoringDetails, redacted: true, info } }, { includeScoringDetails: true });
+  assert.deepEqual(hidden.scoringDetails, { redacted: true, info });
+  const old = deferred(), newer = deferred(), anonymous = deferred();
+  const replies = [visible, old.promise, newer.promise, visible, anonymous.promise];
+  const signals = [];
+  const query = ({ attemptId, includeScoringDetails }, signal) => {
+    assert.equal(attemptId, summary.id);
+    assert.equal(includeScoringDetails, true);
+    signals.push(signal);
+    return replies.shift();
+  };
+  const f = await submitFixture(t, { account: 'A', query });
+  const pane = f.openScores();
+  const card = (account) => f.component(f.renderElement(pane, { account, history: { items: [visible] } }), 'Scorecard');
+  const view = renderWithEffects(f, card('A'));
+  const render = (account) => view.update(card(account).props);
+  assert.doesNotMatch(text(render('A')), /Reader A only|主办方手动设定/);
+  await settle();
+  assert.match(text(render('A')), /主办方手动设定.*Reader A only/);
+  const pending = f.btn(render('A'), '刷新结果').props.onClick();
+  assert.doesNotMatch(text(render('B')), /Reader A only|主办方手动设定/);
+  assert.equal(signals[1].aborted, true);
+  newer.resolve(hidden);
+  await settle();
+  assert.match(text(render('B')), /评测细节暂不可见.*比赛进行中/);
+  const writes = f.stateWrites.length;
+  old.resolve(visible);
+  await pending;
+  assert.equal(f.stateWrites.length, writes);
+  assert.doesNotMatch(text(render('B')), /Reader A only|主办方手动设定/);
+  render('A');
+  await settle();
+  assert.match(text(render('A')), /Reader A only/);
+  assert.doesNotMatch(text(render(undefined)), /Reader A only|主办方手动设定/);
+  anonymous.resolve({ ok: false, error: { status: 401 } });
+  await settle();
+  assert.match(text(render(undefined)), /请登录/);
+  view.unmount();
+});
 
 test('[submit-race] refreshes score details when the same attempt gains a final summary', async (t) => {
   const evaluating = { ...submitFinal, status: 'evaluating', updatedAt: '2026-11-27T00:00:00Z', scoringState: { state: 'evaluating' } };
