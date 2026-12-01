@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { h } from '../shared/react.js';
-import { msg } from '../shared/language.js';
+import { msg } from '../shared/preferences.js';
 import { useRequestScope } from '../shared/request-scope.js';
 
 const title = () => msg('上传到平台', 'Upload to Playground');

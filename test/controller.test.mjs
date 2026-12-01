@@ -477,6 +477,14 @@ test('a native workspace attach failure reports its created session instead of c
   assert.deepEqual(f.createRequests, [{ workspaceId: 'one' }]);
 });
 
+test('[codex-read-switch] controller prompt only describes external Codex chats when enabled', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const { agent } = f.live.get(sessionId);
+  assert.doesNotMatch(f.controller.context(agent, false), /playground_controller_codex_chats/);
+  assert.match(f.controller.context(agent, true), /playground_controller_codex_chats to list or summarize/);
+});
+
 test('controller guidance delegates solution work to a separate DSH child when Codex cannot run', async (t) => {
   const f = await fixture(t);
   const { sessionId } = await open(f.controller);
@@ -951,4 +959,89 @@ test('association conflict identifies a stored platform mismatch even when the c
   assert.equal(result.code, 'association_conflict');
   assert.match(result.reason, /平台.*不一致/);
   assert.doesNotMatch(result.reason, /另一道赛题/);
+});
+
+test('[right-rail-r2] native activity is scoped to its session, keeps only safe metadata, and times each new round', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const native = { id: 'native', session: { id: 'native' }, status: 'running' };
+  const external = { id: 'external', session: { id: 'external' }, status: 'running' };
+  const getAgent = f.ctx.agents.get;
+  f.ctx.agents.get = (id) => id === native.id ? native : id === external.id ? external : getAgent(id);
+  const getService = f.ctx.get;
+  f.ctx.get = (key) => key === 'subagents' ? { listChildren: async () => [
+    { id: native.id, mode: 'continuable', createdAt: 100 },
+    { id: external.id, mode: 'external', createdAt: 200 },
+  ] } : getService(key);
+  const hooks = new Map();
+  f.ctx.on = (name, callback) => hooks.set(name, callback);
+  let since = 1000;
+  const project = f.ctx.sessionProjections.stateOf;
+  f.ctx.sessionProjections.stateOf = (session, key) => {
+    if (key !== 'subagentTiming') return project(session, key);
+    if (since === undefined) throw new Error('Projection unavailable on this Host');
+    return { active: { since } };
+  };
+  const controller = createController(f.ctx, undefined, f.client);
+  const emit = hooks.get('session/event');
+  assert.equal(typeof emit, 'function');
+  const read = () => controller.tasks({ workspaceId: 'one', sessionId });
+  controller.observeStart({ id: native.id, runId: 'first', provider: 'dsh' });
+  emit(native.session, { type: 'turn/start' });
+  emit(native.session, { type: 'tool/call', data: { input: { command: 'private invocation' } } });
+  emit(external.session, { type: 'tool/result', data: { meta: { playgroundToolName: 'playground_task' } } });
+  let [row, externalRow] = (await read()).rows;
+  assert.deepEqual(row.activity, { phase: 'tool-running' });
+  assert.equal(row.activeSince, 1000);
+  assert.equal(externalRow.activity, undefined);
+  assert.equal(externalRow.activeSince, undefined);
+  emit(native.session, { type: 'tool/result', data: { meta: { playgroundToolName: 'playground_task', output: 'private output' } } });
+  [row] = (await read()).rows;
+  assert.deepEqual(row.activity, { phase: 'tool-result', toolName: 'playground_task' });
+  emit(native.session, { type: 'turn/end' });
+  native.status = 'idle';
+  hooks.get('agent/status')({ agent: native, status: 'idle' });
+  [row] = (await read()).rows;
+  assert.deepEqual(row.activity, { phase: 'idle' });
+  controller.observeEnd({ id: native.id, runId: 'first', stopReason: 'completed' });
+  since = 2000;
+  native.status = 'running';
+  controller.observeStart({ id: native.id, runId: 'second', provider: 'dsh' });
+  emit(native.session, { type: 'turn/start' });
+  [row] = (await read()).rows;
+  assert.equal(row.activeSince, 2000);
+  assert.deepEqual(row.activity, { phase: 'running' });
+  since = undefined;
+  [row] = (await read()).rows;
+  assert.equal(row.activeSince, undefined);
+  assert.equal(row.createdAt, 100);
+});
+
+test('[review-146] independent DSH agent status events update only native child activity', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const native = { id: 'native', session: { id: 'native' }, status: 'running' };
+  const external = { id: 'external', session: { id: 'external' }, status: 'running' };
+  const getAgent = f.ctx.agents.get;
+  f.ctx.agents.get = (id) => [native, external].find((agent) => agent.id === id) ?? getAgent(id);
+  const getService = f.ctx.get;
+  f.ctx.get = (key) => key === 'subagents' ? { listChildren: async () => [
+    { id: native.id, mode: 'continuable', createdAt: 100 },
+    { id: external.id, mode: 'external', createdAt: 200 },
+  ] } : getService(key);
+  const hooks = new Map();
+  f.ctx.on = (name, callback) => hooks.set(name, callback);
+  const controller = createController(f.ctx, undefined, f.client);
+  const read = () => controller.tasks({ workspaceId: 'one', sessionId });
+  await read();
+  const emit = hooks.get('agent/status');
+  assert.equal(typeof emit, 'function');
+  emit({ agent: native, status: 'idle' });
+  emit({ agent: external, status: 'running' });
+  let [row, foreign] = (await read()).rows;
+  assert.deepEqual(row.activity, { phase: 'idle' });
+  assert.equal(foreign.activity, undefined);
+  emit({ agent: native, status: 'running' });
+  [row] = (await read()).rows;
+  assert.deepEqual(row.activity, { phase: 'running' });
 });

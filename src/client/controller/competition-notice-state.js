@@ -67,7 +67,7 @@ export function createNoticeState(saved = null) {
   };
 }
 
-function collectItems(items, sources, now) {
+export function collectNoticeItems(items, sources, now) {
   const byKey = new Map();
   for (const item of items) {
     if (typeof item?.key !== 'string' || !item.key || !sources.has(item.source)) continue;
@@ -88,7 +88,8 @@ function collectItems(items, sources, now) {
     prior.ended ||= ended;
     prior.active ||= active;
     prior.upcoming ||= upcoming;
-    if (end !== null && (prior.endAt === null || end < prior.endAt)) {
+    if (end !== null && (prior.endAt === null || end < prior.endAt)
+      || (prior.endAt === null && !noticeScheduleDate(prior.item.endAt) && noticeScheduleDate(item.endAt))) {
       prior.item = item;
       prior.endAt = end;
     }
@@ -105,7 +106,7 @@ export function enterNotices(state, snapshot, time) {
       !Array.isArray(snapshot.items)) return { ...view, status: 'error' };
 
   const sources = new Set(snapshot.sources);
-  const current = collectItems(snapshot.items, sources, now);
+  const current = collectNoticeItems(snapshot.items, sources, now);
   const site = Object.hasOwn(state.sites, scope) ? state.sites[scope] : emptySite();
   const known = new Set(site.discovered);
   const initialized = new Set(site.initializedSources);

@@ -1,4 +1,4 @@
-import { msg } from '../shared/language.js';
+import { msg, useThemeClass } from '../shared/preferences.js';
 import * as React from 'react';
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives';
 import { h } from '../shared/react.js';
@@ -22,6 +22,7 @@ function noticeHandoffCopy(inspection, workspace, notice) {
 
 function ControllerHandoffDialog({ state, workspaces, workspace, inspection, inspectionFailed, inspectController,
   taskCount, query, checkAttempt, busy, selectWorkspace, addTaskWorkspace, message, action, close }) {
+  const themeClass = useThemeClass('pg-task-modal pg-controller-dialog pg-handoff-dialog');
   const [picker] = React.useState(() => ({ pending: false }));
   const [adding, setAdding] = React.useState(false);
   const [addError, setAddError] = React.useState('');
@@ -107,7 +108,7 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
         'No Codex subagent detected. The controller can use a DSH subagent in a separate chat.')
       : msg('Codex 子智能体可用性待核对。', 'Codex subagent availability is unverified.');
 
-  return h(Modal, { open: true, headless: true, backdropBlur: true, className: 'pg-task-modal pg-controller-dialog pg-handoff-dialog', title, onClose: dismiss },
+  return h(Modal, { open: true, headless: true, backdropBlur: true, className: themeClass, title, onClose: dismiss },
     h('style', null, taskModalCss + controllerDialogCss + handoffCss),
     h('header', { className: 'pg-task-header' }, h('h2', { tabIndex: -1, 'data-modal-autofocus': true }, title),
       h('button', { type: 'button', className: 'pg-task-close', 'aria-label': msg('关闭交接弹窗', 'Close handoff dialog'), disabled: busy || adding, onClick: dismiss },

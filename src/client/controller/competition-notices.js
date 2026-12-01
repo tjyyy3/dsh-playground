@@ -1,8 +1,9 @@
+import { msg, useThemeClass } from '../shared/preferences.js';
 import * as React from 'react';
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives';
 import { h } from '../shared/react.js';
-import { msg } from '../shared/language.js';
 import { openableWebUrl } from '../shared/display.js';
+import { useRequestScope } from '../shared/request-scope.js';
 import { taskModalCss } from '../shared/styles.js';
 import { controllerDialogCss, noticeCss } from './dialog-styles.js';
 import { actOnNotices, createNoticeState, enterNotices, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
@@ -76,55 +77,82 @@ function readState(memory) {
     const stored = window.localStorage?.getItem(storageKey) ?? window.localStorage?.getItem(legacyStorageKey);
     if (stored != null && !memory.unsaved) return createNoticeState(JSON.parse(stored));
   } catch { /* Use this DSH session when browser storage is unavailable. */ }
-  return memory.state ?? createNoticeState();
+  return memory.state.getSnapshot() ?? createNoticeState();
 }
 
 function saveState(memory, state) {
-  memory.state = state;
   try {
     window.localStorage.setItem(storageKey, JSON.stringify(state));
     memory.unsaved = false;
   } catch { memory.unsaved = true; }
+  memory.state.set(state);
 }
 
-export function CompetitionNoticeSetting({ memory }) {
-  const [enabled, setEnabled] = React.useState(() => readState(memory).enabled);
+export function useNoticeEnabled(memory) {
+  const subscribe = React.useMemo(() => (listener) => {
+    const page = window;
+    const unsubscribe = memory.state.subscribe(listener);
+    const onStorage = ({ key }) => {
+      if (key === storageKey || key === legacyStorageKey || key === null) listener();
+    };
+    page.addEventListener('storage', onStorage);
+    return () => {
+      page.removeEventListener('storage', onStorage);
+      unsubscribe();
+    };
+  }, [memory]);
+  return React.useSyncExternalStore(subscribe, () => readState(memory).enabled);
+}
+
+export function CompetitionNoticeSetting({ memory, enabled }) {
   const label = msg('新比赛提醒', 'New competition alerts');
   return h('label', { className: 'pg-settings-preference pg-settings-notice' },
     h('span', null, h('span', null, label), h('small', null,
-      msg('进入主控时检查新比赛和新一期；偏好保存在本机', 'Check for new competitions and editions when opening Controller. This preference is saved locally.'))),
-    h('input', { type: 'checkbox', role: 'switch', 'aria-label': label, checked: enabled, onChange: (event) => {
-      const checked = event.target.checked;
-      saveState(memory, actOnNotices(readState(memory), null, checked ? 'enable' : 'disable', Date.now()));
-      setEnabled(checked);
+      msg('打开 Playground 工作台时检查新比赛和新一期；偏好保存在本机', 'Check for new competitions and editions when opening the Playground workbench. This preference is saved locally.'))),
+    h('input', { type: 'checkbox', role: 'switch', 'aria-label': label, checked: enabled, onChange: ({ target }) => {
+      saveState(memory, actOnNotices(readState(memory), null, target.checked ? 'enable' : 'disable', Date.now()));
     } }));
 }
 
-export function CompetitionNotices({ memory, query, onCoordinate }) {
+export function useCompetitionNoticeReader(query, active) {
+  const scope = useRequestScope([query, active]);
+  return React.useMemo(() => {
+    let snapshot;
+    return (freshAfter = -Infinity) => {
+      if (snapshot?.request.isCurrent() && (snapshot.loadedAt === undefined || snapshot.loadedAt > freshAfter)) return snapshot.promise;
+      const request = scope.begin('notices');
+      if (!request) return Promise.resolve();
+      const promise = Promise.resolve(query({ action: 'competition_notices' }, request.signal)).then((value) => {
+        if (!request.isCurrent() || !value?.ok) return request.finish();
+        snapshot.loadedAt = Date.now();
+        return value;
+      }, request.finish);
+      snapshot = { request, promise };
+      return promise;
+    };
+  }, [scope]);
+}
+
+export function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
+  const themeClass = useThemeClass('pg-task-modal pg-controller-dialog pg-contest-notice');
   const [view, setView] = React.useState(null);
   const [now, setNow] = React.useState(Date.now);
   const [readingKey, setReadingKey] = React.useState('');
   const reading = React.useRef(null);
   const hintId = React.useId();
   React.useEffect(() => {
-    if (!readState(memory).enabled) return;
-    const abort = new AbortController();
-    async function check() {
-      let snapshot;
-      try { snapshot = await query({ action: 'competition_notices' }, abort.signal); }
-      catch { return; }
-      if (abort.signal.aborted || !snapshot?.ok) return;
+    let mounted = true;
+    void readNotices().then((snapshot) => {
+      if (!mounted || !snapshot?.ok) return;
       const state = readState(memory);
-      if (!state.enabled) return;
       const current = Date.now();
       const next = enterNotices(state, snapshot, current);
       if (next.state !== state) saveState(memory, next.state);
       setNow(current);
       setView(next);
-    }
-    void check();
-    return () => { abort.abort(); reading.current?.abort(); };
-  }, [memory, query]);
+    }).catch(() => {});
+    return () => { mounted = false; reading.current?.abort(); };
+  }, [memory, readNotices]);
   React.useEffect(() => {
     if (!view?.items.length) return;
     const boundaries = [...view.activityByKey.values()].flatMap((schedules) =>
@@ -171,7 +199,7 @@ export function CompetitionNotices({ memory, query, onCoordinate }) {
   const title = view.kind === 'overview' ? msg('正在进行的比赛', 'Ongoing competitions')
     : view.kind === 'reminder' ? msg('赛事提醒', 'Competition reminders') : msg('新比赛提醒', 'New competition alerts');
   const count = view.items.length;
-  return h(Modal, { open: true, headless: true, backdropBlur: true, className: 'pg-task-modal pg-controller-dialog pg-contest-notice', title, onClose: () => dismiss('snooze') },
+  return h(Modal, { open: true, headless: true, backdropBlur: true, className: themeClass, title, onClose: () => {} },
     h('style', null, taskModalCss + controllerDialogCss + noticeCss),
     h('header', { className: 'pg-task-header' },
       h('div', { className: 'pg-notice-heading' },
@@ -229,6 +257,6 @@ export function CompetitionNotices({ memory, query, onCoordinate }) {
       h('button', { type: 'button', className: 'pg-notice-disable', onClick: () => dismiss('disable') }, msg('关闭新比赛提醒', 'Turn off competition alerts')),
       h('button', { type: 'button', className: 'pg-task-button', 'aria-describedby': hintId, onClick: () => dismiss('snooze') }, msg('明天再提醒', 'Remind me tomorrow')),
       h('button', { type: 'button', className: 'pg-task-button pg-notice-ack', 'aria-describedby': hintId, onClick: () => dismiss('acknowledge') }, msg('知道了', 'Got it')),
-      h('p', { id: hintId }, msg('「明天再提醒」在北京时间次日或之后再次打开主控时，只显示本批仍有效的比赛。「知道了」仅确认本批。两者都保留新赛期提醒，可在连接设置中重新开启已关闭的提醒。',
-        'Remind me tomorrow shows the still-valid entries the next time you open the controller tomorrow or later (Beijing time). Got it acknowledges this batch. Both keep future alerts on. Re-enable alerts in Connection settings.'))));
+      h('p', { id: hintId }, msg('「明天再提醒」在北京时间次日或之后再次打开 Playground 工作台时，只显示本批仍有效的比赛。「知道了」仅确认本批。两者都保留新赛期提醒，可在连接设置中重新开启已关闭的提醒。',
+        'Remind me tomorrow shows the still-valid entries the next time you open the Playground workbench tomorrow or later (Beijing time). Got it acknowledges this batch. Both keep future alerts on. Re-enable alerts in Connection settings.'))));
 }

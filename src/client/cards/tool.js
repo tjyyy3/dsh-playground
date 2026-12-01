@@ -1,4 +1,4 @@
-import { languagePreference, msg, usePluginLanguage } from '../shared/language.js';
+import { getPreference, msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import { CodexChats } from '../controller/codex-chats.js';
 import * as React from 'react';
 import { locales, stateLabel, zhText } from '../shared/locale.js';
@@ -10,9 +10,9 @@ import { bundleSummaryLine, scoreLabel, submissionCountsLine } from '../tasks/at
 
 const challengeCardCss = `
   .pg-card.pg-tool-challenge { padding:0; border-color:var(--pg-control-line); background:var(--pg-control); overflow:hidden; }
-  .pg-tool-challenge-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:12px 16px; border-bottom:1px solid #1C2129; background:#0C0F13; }
+  .pg-tool-challenge-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:12px 16px; border-bottom:1px solid var(--pg-line); background:var(--pg-panel); }
   .pg-tool-challenge-id { color:var(--pg-label); font:11px/1.55 var(--pg-font-mono); letter-spacing:.06em; overflow-wrap:anywhere; }
-  .pg-tool-challenge-meta [data-tone=open] { border-color:#2E3A1E; }
+  .pg-tool-challenge-meta [data-tone=open] { border-color:var(--pg-success-line); }
   .pg-tool-challenge-body { display:grid; gap:var(--pg-s16); padding:var(--pg-s16); }
   .pg-tool-challenge-body h3 { font-size:19px; letter-spacing:-.01em; }
   .pg-tool-challenge-facts,.pg-tool-challenge-actions { display:flex; flex-wrap:wrap; align-items:center; gap:var(--pg-s8); }
@@ -23,10 +23,10 @@ const challengeCardCss = `
   .pg-tool-challenge footer { margin:0; color:var(--pg-label); font:10.5px/1.55 var(--pg-font-mono); }
 `;
 
-function challengeToolCard(data, text, t, sessionId, requestTask) {
+function challengeToolCard(data, text, t, sessionId, requestTask, themeClass) {
   const title = msg(data.titleZh || data.title, data.title || data.titleZh) || data.id;
   const facts = [data.origin && t(`origins.${data.origin}`), data.discipline && t(`disciplines.${data.discipline}`)].filter(Boolean);
-  return h('section', { className: 'pg-card pg-tool-challenge', 'aria-label': t('tools.playground_get_challenge') },
+  return h('section', { className: themeClass + ' pg-tool-challenge', 'aria-label': t('tools.playground_get_challenge') },
     h('style', null, css + challengeCardCss),
     h('div', { className: 'pg-tool-challenge-meta' },
       h('span', { className: 'pg-tool-challenge-id' }, 'CHALLENGE · ', data.id),
@@ -43,8 +43,9 @@ function challengeToolCard(data, text, t, sessionId, requestTask) {
 }
 
 function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, requestTask, openTask, openControllerChat, openWorkbench, codexChats }) {
+  const themeClass = useThemeClass('pg-card');
   const language = usePluginLanguage();
-  const t = languagePreference() ? zhText : hostText || zhText;
+  const t = getPreference('language') ? zhText : hostText || zhText;
   const external = phase === 'result' && block.meta?.codexChats;
   if (external && external.sessionId === sessionId) return h(CodexChats, { key: `${sessionId}:${block.id || ''}`, initial: external, workspaceId: external.workspaceId, sessionId, query: codexChats });
   const data = phase === 'result' ? block.meta?.playground : undefined;
@@ -58,11 +59,11 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
   const receiptId = receipt?.attemptId ?? data?.attemptId;
   const receiptState = receipt?.scoringState?.state || data?.scoringState?.state || receipt?.status || data?.status;
   if (toolName === 'playground_get_challenge' && data?.ok && !failed && data.id !== undefined) {
-    return challengeToolCard(data, text, t, sessionId, requestTask);
+    return challengeToolCard(data, text, t, sessionId, requestTask, themeClass);
   }
   const receiptLine = approvedSubmit && receiptId !== undefined
     ? `${t('progress.attempt')} #${receiptId} · ${receiptState ? stateLabel(receiptState, t) : t('awaitingScore')}` : '';
-  return h('section', { className: 'pg-card', 'aria-label': t(`tools.${toolName}`) },
+  return h('section', { className: themeClass, 'aria-label': t(`tools.${toolName}`) },
     h('style', null, css),
     h('div', { className: 'pg-head' },
       h('h3', null, data?.title || t(`tools.${toolName}`)),

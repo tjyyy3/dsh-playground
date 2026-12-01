@@ -40,66 +40,71 @@ __export(index_exports, {
 module.exports = __toCommonJS(index_exports);
 
 // src/client/dsh.js
-var import_dsh_client_store = require("@deepseek-ai/dsh-client-store");
+var import_dsh_client_store2 = require("@deepseek-ai/dsh-client-store");
+
+// icon.svg
+var icon_default = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Playground Workbench">%0A  <defs>%0A    <clipPath id="pg-workbench-tile">%0A      <rect width="32" height="32" rx="6"/>%0A    </clipPath>%0A  </defs>%0A  <g clip-path="url(%23pg-workbench-tile)">%0A    <rect width="32" height="32" fill="%231a1a2e"/>%0A    <rect x="26.5" width="5.5" height="32" fill="%2330314a"/>%0A  </g>%0A  <path fill="%23e8c547" d="M16.89062 20.5H10.85156V19.89062Q11.27344 19.85938 11.84375 19.73828Q12.41406 19.61719 12.41406 19.4375Q12.41406 19.375 12.40234 19.29688Q12.39062 19.21875 12.33594 19.08594L11.39062 16.78906H7.5625Q7.429688 17.10938 7.269531 17.53906Q7.109375 17.96875 6.992188 18.30469Q6.84375 18.74219 6.816406 18.9375Q6.789062 19.13281 6.789062 19.21094Q6.789062 19.46094 7.167969 19.63672Q7.546875 19.8125 8.429688 19.89062V20.5H3.882812V19.89062Q4.140625 19.875 4.464844 19.80859Q4.789062 19.74219 4.976562 19.625Q5.296875 19.4375 5.519531 19.16406Q5.742188 18.89062 5.890625 18.51562Q6.796875 16.32031 7.707031 14.11719Q8.617188 11.91406 9.71875 9.257812H11.28125Q12.8125 13.02344 13.67969 15.21094Q14.54688 17.39844 15.15625 18.83594Q15.25781 19.07031 15.41406 19.26172Q15.57031 19.45312 15.85938 19.625Q16.07812 19.75 16.36719 19.8125Q16.65625 19.875 16.89062 19.89062ZM11.07031 16.01562 9.460938 12 7.875 16.01562Z M25.65625 13.625H23.9375Q24.24219 13.96875 24.39453 14.35156Q24.54688 14.73438 24.54688 15.14844Q24.54688 15.6875 24.25781 16.16016Q23.96875 16.63281 23.5 16.92969Q23.02344 17.23438 22.38281 17.40625Q21.74219 17.57812 20.99219 17.57812H19.71875Q19.625 17.64844 19.51172 17.80078Q19.39844 17.95312 19.39844 18.09375Q19.39844 18.4375 19.67188 18.57031Q19.94531 18.70312 20.66406 18.71875Q21.375 18.73438 22.10156 18.77734Q22.82812 18.82031 23.14062 18.82812Q23.59375 18.85156 24.03906 19.01172Q24.48438 19.17188 24.8125 19.42969Q25.17188 19.70312 25.40625 20.12891Q25.64062 20.55469 25.64062 21.10938Q25.64062 21.70312 25.35547 22.22656Q25.07031 22.75 24.48438 23.13281Q23.86719 23.53125 23.00391 23.75Q22.14062 23.96875 20.86719 23.96875Q18.8125 23.96875 17.74219 23.46875Q16.67188 22.96875 16.67188 21.96875Q16.67188 21.35156 17.25 20.95312Q17.82812 20.55469 19.04688 20.51562V20.42188Q18.32812 20.17969 17.92578 19.77734Q17.52344 19.375 17.52344 18.84375Q17.52344 18.51562 17.68359 18.28906Q17.84375 18.0625 18.09375 17.89062Q18.3125 17.74219 18.625 17.63672Q18.9375 17.53125 19.14844 17.46875V17.38281Q18.09375 16.99219 17.59766 16.42969Q17.10156 15.86719 17.10156 15.05469Q17.10156 13.90625 18.16016 13.21875Q19.21875 12.53125 20.84375 12.53125Q21.375 12.53125 21.87109 12.62109Q22.36719 12.71094 22.625 12.78125H25.65625ZM21.99219 15.11719Q21.99219 14.20312 21.70312 13.67188Q21.41406 13.14062 20.8125 13.14062Q20.50781 13.14062 20.28125 13.28516Q20.05469 13.42969 19.91406 13.70312Q19.78125 13.96875 19.73438 14.32422Q19.6875 14.67969 19.6875 15.05469Q19.6875 15.90625 19.98438 16.45312Q20.28125 17 20.82812 17Q21.39062 17 21.69141 16.50781Q21.99219 16.01562 21.99219 15.11719ZM23.30469 21.67969Q23.30469 21.41406 23.15625 21.15234Q23.00781 20.89062 22.49219 20.72656Q22.21094 20.67969 21.56641 20.66406Q20.92188 20.64844 19.79688 20.64844Q19.52344 20.88281 19.33984 21.20312Q19.15625 21.52344 19.15625 21.97656Q19.15625 22.17188 19.26562 22.40625Q19.375 22.64062 19.60938 22.84375Q19.88281 23.07031 20.21875 23.19922Q20.55469 23.32812 21.23438 23.32812Q22.24219 23.32812 22.77344 22.9375Q23.30469 22.54688 23.30469 21.67969Z"/>%0A</svg>%0A';
 
 // src/client/shared/react.js
 var React = __toESM(require("react"), 1);
 var h = React.createElement;
 
-// src/client/shared/language.js
-var import_react = require("react");
-var storageKey = "dsh-playground.ui-language";
-var listeners = /* @__PURE__ */ new Set();
-function readPreference() {
-  try {
-    const value = globalThis.window?.localStorage?.getItem(storageKey);
-    return value === "en" || value === "zh" ? value : null;
-  } catch {
-    return null;
-  }
+// src/client/shared/brand-icon.js
+function PlaygroundIcon({ size = 20 }) {
+  return h("img", { src: icon_default, width: size, height: size, alt: "" });
 }
-__name(readPreference, "readPreference");
-var preference = readPreference();
-var hostLanguage;
-var languagePreference = /* @__PURE__ */ __name(() => preference, "languagePreference");
-var currentHostLanguage = /* @__PURE__ */ __name(() => /^en(?:-|$)/i.test(hostLanguage ?? globalThis.document?.documentElement?.lang ?? "") ? "en" : "zh", "currentHostLanguage");
-var currentLanguage = /* @__PURE__ */ __name(() => preference ?? currentHostLanguage(), "currentLanguage");
+__name(PlaygroundIcon, "PlaygroundIcon");
+
+// src/client/shared/preferences.js
+var import_dsh_client_store = require("@deepseek-ai/dsh-client-store");
+var import_react2 = require("react");
+var options = { language: ["zh", "en"], theme: ["light", "dark"] };
+var storageKey = /* @__PURE__ */ __name((kind) => "dsh-playground.ui-" + kind, "storageKey");
+var store = (0, import_dsh_client_store.createSnapshotStore)(Object.fromEntries(Object.entries(options).map(([kind, choices]) => {
+  let saved;
+  try {
+    saved = globalThis.window?.localStorage?.getItem(storageKey(kind));
+  } catch {
+  }
+  return [kind, choices.includes(saved) ? saved : null];
+})));
+var getPreference = /* @__PURE__ */ __name((kind) => store.getSnapshot()[kind], "getPreference");
+var updatePreference = /* @__PURE__ */ __name((kind, value) => store.set({ ...store.getSnapshot(), [kind]: value }), "updatePreference");
+function setPreference(kind, value) {
+  if (value === getPreference(kind) || value !== null && !options[kind].includes(value)) return;
+  try {
+    const storage = globalThis.window?.localStorage;
+    if (value === null) storage?.removeItem(storageKey(kind));
+    else storage?.setItem(storageKey(kind), value);
+  } catch {
+  }
+  updatePreference(kind, value);
+}
+__name(setPreference, "setPreference");
+var usePreference = /* @__PURE__ */ __name((snapshot) => (0, import_react2.useSyncExternalStore)(store.subscribe, snapshot, snapshot), "usePreference");
+var themeSnapshot = /* @__PURE__ */ __name(() => getPreference("theme"), "themeSnapshot");
+function useThemeClass(base) {
+  const theme = usePreference(themeSnapshot);
+  return theme ? base + " pg-theme-" + theme : base;
+}
+__name(useThemeClass, "useThemeClass");
+var currentHostLanguage = /* @__PURE__ */ __name(() => /^en(?:-|$)/i.test(getPreference("hostLanguage") ?? globalThis.document?.documentElement?.lang ?? "") ? "en" : "zh", "currentHostLanguage");
+var currentLanguage = /* @__PURE__ */ __name(() => getPreference("language") ?? currentHostLanguage(), "currentLanguage");
 var msg = /* @__PURE__ */ __name((chinese, english) => currentLanguage() === "en" ? english : chinese, "msg");
 function followHostLocale(locale) {
   if (!locale?.getSnapshot || !locale.subscribe) return;
-  const update = /* @__PURE__ */ __name(() => {
-    const previous = currentHostLanguage();
-    hostLanguage = locale.getSnapshot().active;
-    if (currentHostLanguage() !== previous) for (const notify of listeners) notify();
-  }, "update");
+  const update = /* @__PURE__ */ __name(() => updatePreference("hostLanguage", locale.getSnapshot().active), "update");
   update();
   const unsubscribe = locale.subscribe(update);
   return () => {
     unsubscribe();
-    hostLanguage = void 0;
+    updatePreference("hostLanguage", void 0);
   };
 }
 __name(followHostLocale, "followHostLocale");
-function setLanguage(value) {
-  if (value !== null && value !== "zh" && value !== "en" || value === preference) return;
-  preference = value;
-  try {
-    const storage = globalThis.window?.localStorage;
-    if (value === null) storage?.removeItem(storageKey);
-    else storage?.setItem(storageKey, value);
-  } catch {
-  }
-  for (const notify of listeners) notify();
-}
-__name(setLanguage, "setLanguage");
-function subscribe(notify) {
-  listeners.add(notify);
-  return () => listeners.delete(notify);
-}
-__name(subscribe, "subscribe");
-var snapshot = /* @__PURE__ */ __name(() => `${preference ?? "follow"}-${currentHostLanguage()}`, "snapshot");
+var languageSnapshot = /* @__PURE__ */ __name(() => `${getPreference("language") ?? "follow"}-${currentHostLanguage()}`, "languageSnapshot");
 function usePluginLanguage() {
-  (0, import_react.useSyncExternalStore)(subscribe, snapshot, snapshot);
+  usePreference(languageSnapshot);
   return currentLanguage();
 }
 __name(usePluginLanguage, "usePluginLanguage");
@@ -449,11 +454,11 @@ function createReleaseChecks(query, storage, now = Date.now) {
   let infoRetryAt = 0;
   let state = { enabled: saved?.enabled !== false, version: null };
   let active;
-  const listeners2 = /* @__PURE__ */ new Set();
+  const listeners = /* @__PURE__ */ new Set();
   const publish = /* @__PURE__ */ __name((version2, enabled = state.enabled) => {
     if (enabled === state.enabled && version2 === state.version) return;
     state = { enabled, version: version2 };
-    for (const listener of listeners2) listener();
+    for (const listener of listeners) listener();
   }, "publish");
   const save = /* @__PURE__ */ __name(() => {
     try {
@@ -538,8 +543,8 @@ function createReleaseChecks(query, storage, now = Date.now) {
   return {
     getSnapshot: /* @__PURE__ */ __name(() => state, "getSnapshot"),
     subscribe(listener) {
-      listeners2.add(listener);
-      return () => listeners2.delete(listener);
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
     check,
     cancel,
@@ -796,7 +801,7 @@ __name(stateLabel, "stateLabel");
 var zhText = /* @__PURE__ */ __name((key2) => key2.split(".").reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key2, "zhText");
 
 // src/client/controller/index.js
-var React17 = __toESM(require("react"), 1);
+var React22 = __toESM(require("react"), 1);
 
 // src/client/shared/workspaces.js
 function workspaceOptions(items) {
@@ -806,23 +811,38 @@ __name(workspaceOptions, "workspaceOptions");
 
 // src/client/shared/styles.js
 var instrumentCss = `
+  :where(.pg-theme-light) { color-scheme:light; }
+  :where(.pg-theme-dark) { color-scheme:dark; }
   :where(.pg-controller,.pg-workbench,.pg-guide,.pg-card,.pg-task-modal,.pg-codex-chats) {
-    --pg-base:#090B0E; --pg-panel:#0D1014; --pg-hover:#141920;
-    --pg-line:#1E232C; --pg-line-strong:#2C3340;
-    --pg-accent:#C6F24E; --pg-accent-hover:#DAFF73;
-    --pg-info:#7CC0FF; --pg-warning:#FFB04A; --pg-error:#FF8E7A;
-    --pg-text:#E6EAF0; --pg-muted:#A3ADBB; --pg-label:#808B9B; --pg-ink:#0A0C0F;
-    --pg-accent-strong:var(--pg-accent); --pg-accent-soft:#12170C;
-    --pg-control:#0F1216; --pg-control-line:#262C36;
+    --pg-base:light-dark(#f7f8fa,#090b0e); --pg-panel:light-dark(#fff,#0d1014); --pg-hover:light-dark(#e8edf2,#141920);
+    --pg-line:light-dark(#d9e0e7,#1e232c); --pg-line-strong:light-dark(#b8c4d0,#2c3340);
+    --pg-control:light-dark(#fff,#0f1216); --pg-control-line:light-dark(#ccd6e0,#262c36);
+    --pg-selected:light-dark(#e2e9ef,#1e242d); --pg-input-outline:light-dark(#68798a,#808b9b);
+    --pg-accent:light-dark(#5034dc,#c6f24e); --pg-accent-hover:light-dark(#4026be,#daff73);
+    --pg-accent-soft:light-dark(#efebff,#12170c); --pg-accent-line:light-dark(#c2b7ff,#2e3a1e);
+    --pg-on-accent:light-dark(#fff,#0a0c0f); --pg-accent-strong:var(--pg-accent);
+    --pg-success:light-dark(#21633d,#c6f24e); --pg-success-soft:light-dark(#eaf6ed,#12170c);
+    --pg-success-line:light-dark(#a9c9b3,#2e3a1e);
+    --pg-info:light-dark(#175b89,#7cc0ff); --pg-info-line:light-dark(#b3cbe0,#23364a);
+    --pg-info-soft:light-dark(#edf5fc,#0f1620);
+    --pg-warning:light-dark(#824800,#ffb04a); --pg-warning-line:light-dark(#d7bb91,#4a3a1a);
+    --pg-warning-soft:light-dark(#fff5e6,#120f09); --pg-warning-text:light-dark(#633c11,#e8d7bc);
+    --pg-error:light-dark(#a32a21,#ff8e7a);
+    --pg-text:light-dark(#17222e,#e6eaf0); --pg-muted:light-dark(#425267,#a3adbb); --pg-label:light-dark(#526277,#808b9b);
+    --pg-bar:light-dark(#f0f3f7,#0b0d10); --pg-inset:light-dark(#f3f6f9,#0a0c0f);
     --pg-r4:4px; --pg-r6:6px; --pg-r8:8px; --pg-r10:10px; --pg-r14:14px;
     --pg-s4:4px; --pg-s8:8px; --pg-s12:12px; --pg-s16:16px; --pg-s24:24px;
     --pg-h30:30px; --pg-h36:36px; --pg-h42:42px;
     --pg-font-body:"Noto Sans SC",system-ui,sans-serif;
     --pg-font-title:"Space Grotesk",var(--pg-font-body);
     --pg-font-mono:"JetBrains Mono",ui-monospace,monospace;
-    --pg-grid:radial-gradient(rgba(230,234,240,0.05) 1px,transparent 1px) 0 0 / 22px 22px;
+    --pg-grid:radial-gradient(color-mix(in srgb,var(--pg-text) 5%,transparent) 1px,transparent 1px) 0 0 / 22px 22px;
     color:var(--pg-text);
+    accent-color:var(--pg-accent);
     font-family:var(--pg-font-body);
+  }
+  :where(.pg-controller,.pg-workbench,.pg-guide,.pg-card,.pg-task-modal,.pg-codex-chats) ::selection {
+    background:color-mix(in srgb,var(--pg-accent) 25%,var(--pg-base)); color:var(--pg-text);
   }
   :where(.pg-controller-brand,.pg-controller-chat-head,.pg-controller-tasks,.pg-workbench,.pg-guide,.pg-card,.pg-task-modal) :is(h1,h2,h3) {
     font-family:var(--pg-font-title);
@@ -840,14 +860,14 @@ var css = instrumentCss + `
   .pg-guide p,.pg-note{font-size:12px;line-height:1.6;color:var(--pg-muted);margin:8px 0}
   .pg-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .pg-button{min-height:var(--pg-h36);font:inherit;font-size:13px;line-height:1.4;padding:6px 14px;border-radius:var(--pg-r8);border:1px solid var(--pg-line-strong);background:transparent;color:var(--pg-text);cursor:pointer}
-  .pg-button:hover:not(:disabled){background:var(--pg-hover);border-color:#353D4A}
+  .pg-button:hover:not(:disabled){background:var(--pg-hover);border-color:var(--pg-input-outline)}
   .pg-button:focus-visible,.pg-input:focus-visible,.pg-session-picker:focus-visible,.pg-split-control input:focus-visible,.pg-raw summary:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
   .pg-button:is(:disabled,[aria-disabled="true"]){background:var(--pg-hover);border-color:var(--pg-control-line);color:var(--pg-label);cursor:default}
   .pg-toggle{border:0;background:transparent;padding:3px 0;color:var(--pg-muted)}
   .pg-card h3{font-family:var(--pg-font-title);font-weight:600;font-size:14px;line-height:1.5;margin:0;overflow-wrap:anywhere}
   .pg-badge{display:inline-flex;align-items:center;gap:6px;min-height:20px;font-size:11.5px;border:1px solid var(--pg-control-line);border-radius:var(--pg-r4);padding:0 6px;color:var(--pg-muted);white-space:nowrap}
   .pg-badge:is([data-tone=running],[data-tone=result],[data-tone=evaluating],[data-tone=warning],[data-tone=scored],[data-tone=error],[data-tone=unknown])::before {content:"";width:7px;height:7px;box-sizing:border-box;border-radius:50%;background:currentColor;flex:none}
-  .pg-badge:is([data-tone=running],[data-tone=open],[data-tone=success]){color:var(--pg-accent)}
+  .pg-badge:is([data-tone=running],[data-tone=open],[data-tone=success]){color:var(--pg-success)}
   .pg-badge:is([data-tone=result],[data-tone=scored]){color:var(--pg-text)}
   .pg-badge[data-tone=scored]::before{border-radius:0}
   .pg-badge[data-tone=evaluating]{color:var(--pg-info)}
@@ -856,7 +876,7 @@ var css = instrumentCss + `
   .pg-badge[data-tone=error]::before{border:1.5px solid currentColor;background:none}
   .pg-badge[data-tone=unknown]::before{width:9px;height:9px;border:1px solid var(--pg-label);border-radius:2px;background:repeating-linear-gradient(135deg,var(--pg-label) 0 1.5px,transparent 1.5px 3.5px)}
   .pg-badge[data-tone=running]::before{animation:pg-signal-pulse 1.8s ease-out infinite}
-  @keyframes pg-signal-pulse{0%{box-shadow:0 0 0 0 rgba(198,242,78,.55)}70%,100%{box-shadow:0 0 0 6px rgba(198,242,78,0)}}
+  @keyframes pg-signal-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--pg-success) 55%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
   @media(prefers-reduced-motion:reduce){.pg-badge[data-tone=running]::before{animation:none}}
   .pg-facts{display:flex;gap:8px 16px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--pg-muted)}
   .pg-score{font-family:var(--pg-font-mono);font-size:15px;font-weight:600;margin:12px 0 8px}
@@ -874,12 +894,12 @@ var css = instrumentCss + `
   .pg-raw pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;font:inherit;font-size:12px;line-height:1.6}
   .pg-error{font-size:12px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-line}
   .pg-card footer{margin-top:10px;font-size:11px;color:var(--pg-muted)}
-  .pg-primary{background:var(--pg-accent);border-color:transparent;color:var(--pg-ink);font-weight:600}
+  .pg-primary{background:var(--pg-accent);border-color:transparent;color:var(--pg-on-accent);font-weight:600}
   .pg-primary:hover:not(:disabled):not([aria-disabled="true"]){background:var(--pg-accent-hover);border-color:transparent}
-  .pg-list-action{background:var(--pg-accent-soft);border-color:#6E8A2A;color:var(--pg-accent);font-weight:600}
-  .pg-risk{background:var(--pg-warning);border-color:transparent;color:#1A1208;font-weight:600}
-  .pg-risk:hover:not(:disabled){background:#FFC276;border-color:transparent}
-  .pg-input{box-sizing:border-box;min-height:var(--pg-h36);padding:6px 10px;font:inherit;color:var(--pg-text);color-scheme:dark;background:var(--pg-control);border:1px solid var(--pg-control-line);border-radius:var(--pg-r8)}
+  .pg-list-action{background:var(--pg-accent-soft);border-color:var(--pg-accent);color:var(--pg-accent);font-weight:600}
+  .pg-risk{background:var(--pg-warning);border-color:transparent;color:var(--pg-warning-soft);font-weight:600}
+  .pg-risk:hover:not(:disabled){background:var(--pg-warning);border-color:transparent}
+  .pg-input{box-sizing:border-box;min-height:var(--pg-h36);padding:6px 10px;font:inherit;color:var(--pg-text);background:var(--pg-control);border:1px solid var(--pg-control-line);border-radius:var(--pg-r8)}
   .pg-input:disabled{background:var(--pg-hover);color:var(--pg-label)}
   .pg-input::placeholder,.pg-codex-chats textarea::placeholder{color:var(--pg-label)}
   .pg-confirm-impact{display:flex;align-items:flex-start;gap:8px;margin:10px 0;padding:10px;border:1px solid var(--pg-warning);border-radius:8px;color:var(--pg-warning);font-size:12px;line-height:1.5}.pg-readonly{box-sizing:border-box;padding:8px 10px;border:1px solid var(--pg-line);border-radius:7px;background:var(--pg-panel);color:var(--pg-muted);font-size:12px}.pg-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
@@ -899,11 +919,11 @@ var taskModalCss = instrumentCss + `
     .pg-task-footer{flex:none;padding:16px 24px 20px;border-top:1px solid var(--pg-line)}.pg-task-footer p{margin:0 0 16px;color:var(--pg-task-secondary);font-size:12px;line-height:19px}.pg-task-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
     .pg-task-button{display:flex;align-items:center;justify-content:center;gap:8px;min-width:76px;height:var(--pg-h42);padding:0 16px;border:1px solid var(--pg-task-border);border-radius:8px;background:var(--pg-task-base);color:var(--pg-task-text);font:inherit;font-size:14px;font-weight:500;line-height:20px;white-space:nowrap;cursor:pointer}
     .pg-task-button:hover:not(:disabled){background:var(--pg-task-subtle);border-color:var(--pg-task-secondary)}
-    .pg-task-create{min-width:144px;border-color:transparent;background:var(--pg-accent);color:var(--pg-ink)}
+    .pg-task-create{min-width:144px;border-color:transparent;background:var(--pg-accent);color:var(--pg-on-accent)}
     .pg-task-create:hover:not(:disabled){background:var(--pg-accent-hover);border-color:transparent}
     .pg-task-button:disabled,.pg-task-add:disabled,.pg-task-close:disabled{cursor:default;color:var(--pg-label)}
     .pg-task-create:disabled{border-color:transparent;background:color-mix(in srgb,var(--pg-task-text) 8%,var(--pg-task-base))}
-    .pg-task-create[data-busy=true]{background:var(--pg-accent);color:var(--pg-ink)}
+    .pg-task-create[data-busy=true]{background:var(--pg-accent);color:var(--pg-on-accent)}
     .pg-task-create svg{width:15px;height:15px;animation:pg-task-spin 1s linear infinite}
     .pg-task-modal button:focus-visible,.pg-task-select:focus-visible{outline:2px solid var(--pg-task-accent);outline-offset:3px}.pg-task-select:focus-visible{border-color:var(--pg-task-accent);outline-offset:2px}
     @keyframes pg-task-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.pg-task-create svg{animation:none}}
@@ -911,7 +931,7 @@ var taskModalCss = instrumentCss + `
   `;
 
 // src/client/settings/auth.js
-var React4 = __toESM(require("react"), 1);
+var React5 = __toESM(require("react"), 1);
 
 // src/client/shared/display.js
 function statusTone(state) {
@@ -1149,6 +1169,63 @@ function accountCheckDetail({ refusedText, failedCheck, current }) {
   return refusedText || (failedCheck ? msg("暂时无法确认登录状态。请检查连接后点击“重新检测”。", "Could not verify sign-in. Check the connection and select Check again.") : current.error);
 }
 __name(accountCheckDetail, "accountCheckDetail");
+function controllerCodexAccess({ codexAccess }) {
+  const { state, busy, read, save } = codexAccess;
+  const { enabled, editable, reason, saved } = state;
+  const label2 = msg("允许主控读取外部 Codex 对话内容", "Allow the controller to read external Codex chat content");
+  const fixedLayer = reason === "config_layer_read_only";
+  const disabled = fixedLayer ? msg("已关闭", "Disabled") : msg("已关闭（默认）", "Disabled (default)");
+  const status = enabled === true ? msg("已开启", "Enabled") : enabled === false ? disabled : reason ? msg("状态暂不可用", "Status unavailable") : msg("正在读取…", "Reading status…");
+  const detail = {
+    editor_unavailable: msg("当前 DSH 无法从工作台编辑插件配置。", "This DSH host cannot edit plugin configuration from the workbench."),
+    entry_unavailable: msg("无法唯一确定当前插件的配置条目。", "The current plugin configuration entry could not be identified uniquely."),
+    editor_path_incompatible: msg(
+      "当前 DSH 版本不支持从工作台保存此路径加载的插件。",
+      "This DSH version cannot save settings from the workbench for a plugin loaded through this path."
+    ),
+    config_layer_read_only: msg("当前配置层无法写入。", "This configuration layer is read-only."),
+    user_action_required: msg("DSH 无法核实工作台的操作权限。", "DSH could not verify permission to save from the workbench."),
+    save_failed: msg("无法保存此设置。", "Could not save this setting."),
+    save_unconfirmed: msg("暂时无法确认保存结果，请刷新状态。", "Could not confirm the save. Refresh the status."),
+    refresh_after_save: msg("已保存，正在使用的值暂未确认。请刷新状态，或重新加载插件。", "Saved. Refresh the status or reload the plugin to confirm the active value."),
+    read_failed: msg("无法从 DSH 读取当前设置。", "Could not read the active setting from DSH.")
+  }[reason];
+  const fallback = fixedLayer ? msg(
+    "请在当前生效的配置层修改 allowControllerCodexChats 后重新加载插件。",
+    "Edit allowControllerCodexChats in the active configuration layer and reload the plugin."
+  ) : enabled === true ? msg(
+    "要关闭，请在当前生效的插件配置中把 allowControllerCodexChats 设为 false 后重新加载插件。",
+    "To disable access, set allowControllerCodexChats to false in the active plugin configuration and reload the plugin."
+  ) : msg(
+    "要开启，请在当前生效的插件配置中把 allowControllerCodexChats 设为 true 后重新加载插件。",
+    "To enable access, set allowControllerCodexChats to true in the active plugin configuration and reload the plugin."
+  );
+  const canRefresh = ["save_unconfirmed", "refresh_after_save"].includes(reason) || editable === void 0 && !!reason;
+  return h(
+    "div",
+    { className: "pg-settings-preference" },
+    h(
+      "div",
+      null,
+      h("span", null, label2),
+      h("small", null, msg(
+        "开启后，主控可以列出、总结并准备回复本机的外部 Codex 对话。关闭时仍可在右栏手动查看。",
+        "When enabled, the controller can list, summarize, and reply to local external Codex chats. You can still view them manually in the right sidebar when access is disabled."
+      )),
+      h("small", { "aria-live": "polite" }, busy ? msg("正在保存并重新读取状态…", "Saving and checking the active setting…") : saved ? msg("已保存并生效。", "Saved and active.") : detail ? editable === false ? detail + " " + fallback : detail : editable ? msg("保存时 DSH 会重新加载插件，工作台可能短暂重连。", "DSH reloads the plugin when saving. The workbench may briefly reconnect.") : null)
+    ),
+    h("strong", { "aria-live": "polite" }, status),
+    editable ? button(enabled ? msg("关闭", "Disable") : msg("开启", "Enable"), {
+      role: "switch",
+      "aria-label": label2,
+      "aria-checked": enabled,
+      disabled: busy,
+      onClick: /* @__PURE__ */ __name(() => save(!enabled), "onClick")
+    }) : null,
+    canRefresh ? button(msg("刷新权限状态", "Refresh access status"), { onClick: read }) : null
+  );
+}
+__name(controllerCodexAccess, "controllerCodexAccess");
 function renderSettingsAuth(props) {
   const {
     loading,
@@ -1171,6 +1248,7 @@ function renderSettingsAuth(props) {
     "section",
     { className: "pg-settings-auth", "aria-label": msg("Playground 登录状态", "Playground sign-in status") },
     accountCard(props),
+    controllerCodexAccess(props),
     checkDetail ? h("p", { className: "pg-error", role: "alert" }, checkDetail) : null,
     lastUser && !current.authenticated && !loading ? h(
       "p",
@@ -1222,6 +1300,82 @@ function renderSettingsAuth(props) {
   );
 }
 __name(renderSettingsAuth, "renderSettingsAuth");
+
+// src/client/settings/controller-codex-access.js
+var React4 = __toESM(require("react"), 1);
+function useControllerCodexAccess(active, query, update) {
+  const scope = useRequestScope([active, query, update]);
+  const [snapshot, setSnapshot] = React4.useState(null);
+  const [saving, setSaving] = React4.useState(null);
+  const state = snapshot?.scope === scope ? snapshot.state : {};
+  const show = /* @__PURE__ */ __name((next) => setSnapshot({ scope, state: next }), "show");
+  async function readSetting(signal) {
+    try {
+      const value = await query({ action: "controller_codex_access" }, signal);
+      if (typeof value?.enabled === "boolean" && typeof value.editable === "boolean") {
+        return update ? value : { enabled: value.enabled, editable: false, reason: "editor_unavailable" };
+      }
+    } catch {
+    }
+    return { reason: "read_failed" };
+  }
+  __name(readSetting, "readSetting");
+  async function read() {
+    if (!active || scope.pending("save") || scope.pending("read")) return;
+    const request = scope.begin("read");
+    if (!request) return;
+    show({});
+    const next = await readSetting(request.signal);
+    if (request.isCurrent()) {
+      request.finish();
+      show(next);
+    }
+  }
+  __name(read, "read");
+  React4.useEffect(() => {
+    read();
+  }, [scope]);
+  async function save(enabled) {
+    if (!state.editable || scope.pending("save")) return;
+    const request = scope.begin("save");
+    if (!request) return;
+    scope.abort("read");
+    setSaving(scope);
+    let result;
+    try {
+      result = await update(enabled, request.signal);
+    } catch {
+    }
+    if (!request.isCurrent()) return;
+    let next;
+    if (result?.ok === false) {
+      const current = await readSetting(request.signal);
+      const reason = result.reason || "save_failed";
+      const readOnly = ["editor_unavailable", "entry_unavailable", "editor_path_incompatible", "config_layer_read_only"].includes(reason);
+      next = {
+        enabled: current.enabled ?? state.enabled,
+        editable: current.editable ?? (readOnly ? false : void 0),
+        reason: current.editable && readOnly ? "save_failed" : current.editable === false ? current.reason ?? reason : reason
+      };
+    } else {
+      for (const delay of [0, 150, 400, 800, 1500]) {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        if (!request.isCurrent()) return;
+        next = await readSetting(request.signal);
+        if (next.enabled === enabled) break;
+      }
+      next = next.enabled === enabled ? { ...next, saved: true } : { enabled: next.enabled, reason: result?.ok ? "refresh_after_save" : "save_unconfirmed" };
+    }
+    if (request.isCurrent()) {
+      request.finish();
+      show(next);
+      setSaving(null);
+    }
+  }
+  __name(save, "save");
+  return { state, busy: saving === scope, read, save };
+}
+__name(useControllerCodexAccess, "useControllerCodexAccess");
 
 // src/client/settings/auth.js
 var TOKEN_SOURCES = /* @__PURE__ */ __name(() => ({ dsh: msg("DSH 凭据", "DSH credentials"), dsh_other: msg("DSH 凭据（来源未确认）", "DSH credentials (source unconfirmed)"), cli_file: msg("CLI 凭据文件", "CLI credentials file"), env: msg("环境变量", "Environment variable"), config: msg("插件配置", "Plugin configuration") }), "TOKEN_SOURCES");
@@ -1286,25 +1440,26 @@ function savedSwitchNote(attempt, current) {
   return msg(`已验证当前账号 ${target}。`, `Verified the current account as ${target}.`);
 }
 __name(savedSwitchNote, "savedSwitchNote");
-function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, onStatusChange, settings, active = true, diagnostics }) {
-  const [state, setState] = React4.useState(null);
-  const [checking, setChecking] = React4.useState(true);
+function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
+  const [state, setState] = React5.useState(null);
+  const [checking, setChecking] = React5.useState(true);
   const scope = useRequestScope([query]);
   const page = useRequestScope([query, active]);
-  const latest = React4.useRef({ query }).current;
-  const tokenId = React4.useId();
-  const statusRef = React4.useRef(null);
+  const codexAccess = useControllerCodexAccess(settings && active, query, setControllerCodexAccess);
+  const latest = React5.useRef({ query }).current;
+  const tokenId = React5.useId();
+  const statusRef = React5.useRef(null);
   const verifiedTime = latest.verifiedAt;
-  const [email, setEmail] = React4.useState("");
-  const [password, setPassword] = React4.useState("");
-  const [loginBusy, setLoginBusy] = React4.useState(false);
-  const [loginError, setLoginError] = React4.useState("");
-  const [loginDone, setLoginDone] = React4.useState(false);
-  const [token, setToken] = React4.useState("");
-  const [tokenBusy, setTokenBusy] = React4.useState(false);
-  const [tokenIssue, setTokenError] = React4.useState("");
+  const [email, setEmail] = React5.useState("");
+  const [password, setPassword] = React5.useState("");
+  const [loginBusy, setLoginBusy] = React5.useState(false);
+  const [loginError, setLoginError] = React5.useState("");
+  const [loginDone, setLoginDone] = React5.useState(false);
+  const [token, setToken] = React5.useState("");
+  const [tokenBusy, setTokenBusy] = React5.useState(false);
+  const [tokenIssue, setTokenError] = React5.useState("");
   const tokenError = typeof tokenIssue === "string" ? tokenIssue : tokenIssue.message;
-  const [accountSwitch, setAccountSwitch] = React4.useState(null);
+  const [accountSwitch, setAccountSwitch] = React5.useState(null);
   const editing = accountSwitch?.phase === "editing" || accountSwitch?.phase === "preview";
   const preview = accountSwitch?.phase === "preview" ? accountSwitch.expected : null;
   const firstSignIn = state?.reason === "no_token" && !latest.credential && (!state.tokenSource || state.tokenSource === "none");
@@ -1336,7 +1491,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     setToken("");
     setTokenError("");
   }, "cancelDraft");
-  React4.useLayoutEffect(() => {
+  React5.useLayoutEffect(() => {
     if (active && latest.query === query) return;
     const queryChanged = latest.query !== query;
     latest.query = query;
@@ -1351,10 +1506,10 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     setLoginError("");
     setLoginDone(false);
   }, [query, active]);
-  React4.useEffect(() => {
+  React5.useEffect(() => {
     check();
   }, [scope]);
-  React4.useEffect(() => {
+  React5.useEffect(() => {
     onStatusChange?.(!state || checking ? "checking" : state.authenticated ? "authenticated" : state.error || ["network", "unavailable"].includes(state.reason) ? "unavailable" : "unauthenticated", state?.user, state?.baseUrl, state?.cliUpdate, state?.reason);
   }, [state, checking, onStatusChange]);
   const canWrite = /* @__PURE__ */ __name(() => active && page.isCurrent() && !scope.pending("write"), "canWrite");
@@ -1469,7 +1624,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
   const switchNote = accountSwitch?.phase !== "saved" ? "" : tokenBusy || checking ? msg(`正在核实工作台是否已使用 ${accountLabel(accountSwitch.expected)}…`, `Checking whether the workbench is using ${accountLabel(accountSwitch.expected)}…`) : savedSwitchNote(accountSwitch, current);
   const badge = /* @__PURE__ */ __name((tone, label2) => h("span", { className: "pg-badge", "data-tone": tone }, label2), "badge");
   const sourceTail = sourceLabel ? msg(` 令牌来源：${sourceLabel}`, ` Token source: ${sourceLabel}`) : "";
-  const summary2 = loading ? msg("正在检查当前 DSH 是否已配置 Playground 凭据…", "Checking DSH for Playground credentials…") : current.authenticated ? h(React4.Fragment, null, badge("success", msg("已登录", "Signed in")), " ", user.name || user.email || msg("Playground 用户", "Playground user")) : refused ? h(React4.Fragment, null, badge("error", refusedBadge), sourceTail) : failedCheck ? h(React4.Fragment, null, badge("error", msg("检测失败", "Check failed")), sourceTail) : h(React4.Fragment, null, badge(current.error ? "error" : "warning", current.error ? msg("检测失败", "Check failed") : msg("未登录", "Signed out")), msg(" 公开赛题仍可浏览；查询个人提交和上传评测包需要登录。", " You can browse public challenges. Sign in to view your submissions and upload evaluation packages."));
+  const summary2 = loading ? msg("正在检查当前 DSH 是否已配置 Playground 凭据…", "Checking DSH for Playground credentials…") : current.authenticated ? h(React5.Fragment, null, badge("success", msg("已登录", "Signed in")), " ", user.name || user.email || msg("Playground 用户", "Playground user")) : refused ? h(React5.Fragment, null, badge("error", refusedBadge), sourceTail) : failedCheck ? h(React5.Fragment, null, badge("error", msg("检测失败", "Check failed")), sourceTail) : h(React5.Fragment, null, badge(current.error ? "error" : "warning", current.error ? msg("检测失败", "Check failed") : msg("未登录", "Signed out")), msg(" 公开赛题仍可浏览；查询个人提交和上传评测包需要登录。", " You can browse public challenges. Sign in to view your submissions and upload evaluation packages."));
   const clearButton = stored ? h("button", { type: "button", className: "pg-button", disabled: tokenBusy || loginBusy, onClick: removeToken }, msg("清除令牌", "Clear token")) : null;
   const tokenForm2 = h(
     "form",
@@ -1520,6 +1675,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     checking,
     loading,
     current,
+    codexAccess,
     user,
     sourceLabel,
     verifiedTime,
@@ -1577,7 +1733,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     ),
     !loading && current.cliUpdate?.warning ? h("p", { className: "pg-note pg-cli-update" }, badge("warning", msg("CLI 需更新", "CLI update needed")), " ", msg(current.cliUpdate.warning, `Playground CLI ${current.cliUpdate.current} is outdated. Version ${current.cliUpdate.latest} is available. This may affect scoring. Update using the official script at https://play.bohrium.com/install.sh. On Windows, download the .tgz linked in the script, verify its SHA-256, then run npm install -g <file>.`)) : null,
     loading ? null : current.authenticated ? h(
-      React4.Fragment,
+      React5.Fragment,
       null,
       h("p", { className: "pg-note pg-auth-identity" }, msg(`当前身份：${agent ? "Agent 账号" : "本人"}。提交会记在这个身份名下。`, `Current identity: ${agent ? "Agent account" : "Personal account"}. Submissions are attributed to this identity.`)),
       user.id != null ? h("p", { className: "pg-note" }, msg(`账号 ID：${user.id}`, `Account ID: ${user.id}`)) : null,
@@ -1594,9 +1750,9 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
         setLoginDone(false);
       }, "onClick") }, msg("切换账号", "Switch account")), clearButton) : null,
       !editing && tokenError ? h("p", { className: "pg-error", role: "alert" }, tokenError) : null,
-      fromConfig ? configNote : editing ? h(React4.Fragment, null, h("h3", null, msg("切换账号", "Switch account")), tokenForm2) : null
+      fromConfig ? configNote : editing ? h(React5.Fragment, null, h("h3", null, msg("切换账号", "Switch account")), tokenForm2) : null
     ) : h(
-      React4.Fragment,
+      React5.Fragment,
       null,
       refused ? h("p", { className: "pg-error", role: "alert" }, refusedText) : failedCheck ? h("p", { className: "pg-error", role: "alert" }, current.reason === "network" ? msg("无法连接 Playground 平台，暂时无法确认登录状态。请检查网络后点击“重新检测”。", "Could not connect to Playground to verify sign-in. Check the network and select Check again.") : msg("Playground 平台暂时无法确认登录状态，请稍后点击“重新检测”。", "Playground could not verify sign-in. Select Check again later.")) : current.error ? h("p", { className: "pg-error", role: "alert" }, current.error) : null,
       note ? h("p", { className: "pg-note pg-auth-file" }, note) : null,
@@ -1609,24 +1765,66 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
 }
 __name(AuthStatusPanel, "AuthStatusPanel");
 
-// src/client/settings/language.js
-var import_react7 = require("react");
-function LanguageMenu() {
-  usePluginLanguage();
-  const id = (0, import_react7.useId)();
-  const root = (0, import_react7.useRef)(null);
-  const trigger = (0, import_react7.useRef)(null);
-  const menu = (0, import_react7.useRef)(null);
-  const [open, setOpen] = (0, import_react7.useState)(false);
-  const preference2 = languagePreference();
-  const label2 = msg("界面语言", "Interface language");
-  const follow = msg("跟随 DSH", "Follow DSH") + " · " + (currentHostLanguage() === "en" ? "English" : "中文");
-  const options = [[null, follow], ["zh", "中文"], ["en", "English"]];
-  const selected = options.findIndex(([value]) => value === preference2);
-  (0, import_react7.useEffect)(() => {
+// src/client/settings/appearance.js
+var import_react8 = require("react");
+function appearance(kind, menu = false) {
+  const preference = getPreference(kind);
+  const follow = msg("跟随 DSH", "Follow DSH");
+  if (kind === "theme") {
+    return {
+      preference,
+      label: msg("界面主题", "Interface theme"),
+      options: [[null, follow], ["light", msg("日间", "Light")], ["dark", msg("夜间", "Dark")]]
+    };
+  }
+  const hostLabel = currentHostLanguage() === "en" ? "English" : "中文";
+  return {
+    preference,
+    label: msg("界面语言", "Interface language"),
+    options: [[null, menu ? follow + " · " + hostLabel : follow], ["zh", "中文", "zh"], ["en", "English", "en"]]
+  };
+}
+__name(appearance, "appearance");
+function preferenceIcon(kind) {
+  const svg = {
+    width: 18,
+    height: 18,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.7,
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    "aria-hidden": true
+  };
+  if (kind === "language") return h(
+    "svg",
+    svg,
+    h("path", { d: "M3 5h12M9 2v3m3 0c-.7 5.4-4.3 9.2-9 12m2-9c1.3 3.2 3.5 5.6 6.5 7.4M13 21l4.5-11L22 21m-7.4-3.5h5.8" })
+  );
+  return h(
+    "svg",
+    svg,
+    h(
+      "g",
+      { className: "pg-theme-sun" },
+      h("circle", { cx: 12, cy: 12, r: 4 }),
+      h("path", { d: "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" })
+    ),
+    h("path", { className: "pg-theme-moon", d: "M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z" })
+  );
+}
+__name(preferenceIcon, "preferenceIcon");
+function PreferenceMenu({ kind }) {
+  const { label: label2, options: options2, preference } = appearance(kind, true);
+  const id = (0, import_react8.useId)();
+  const root = (0, import_react8.useRef)(null);
+  const [open, setOpen] = (0, import_react8.useState)(false);
+  const selectedLabel = options2.find(([value]) => value === preference)[1];
+  (0, import_react8.useEffect)(() => {
     if (!open) return;
     const node = root.current;
-    menu.current?.querySelector("[aria-checked=true]")?.focus();
+    node.querySelector("[aria-checked=true]")?.focus();
     const dismissOutside = /* @__PURE__ */ __name((event) => {
       if (!node.contains(event.target)) setOpen(false);
     }, "dismissOutside");
@@ -1635,13 +1833,13 @@ function LanguageMenu() {
   }, [open]);
   function close() {
     setOpen(false);
-    trigger.current?.focus();
+    root.current?.querySelector("[aria-haspopup=menu]")?.focus();
   }
   __name(close, "close");
   return h(
     "div",
     {
-      className: "pg-language",
+      className: "pg-preference",
       ref: root,
       onBlur: /* @__PURE__ */ __name((event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
@@ -1657,7 +1855,6 @@ function LanguageMenu() {
     h("button", {
       type: "button",
       className: "pg-controller-icon",
-      ref: trigger,
       "aria-label": label2,
       "aria-describedby": open ? void 0 : id + "-tip",
       "aria-haspopup": "menu",
@@ -1670,27 +1867,12 @@ function LanguageMenu() {
           setOpen(true);
         }
       }, "onKeyDown")
-    }, h(
-      "svg",
-      {
-        width: 18,
-        height: 18,
-        viewBox: "0 0 24 24",
-        fill: "none",
-        stroke: "currentColor",
-        strokeWidth: 1.7,
-        strokeLinecap: "round",
-        strokeLinejoin: "round",
-        "aria-hidden": true
-      },
-      h("path", { d: "M3 5h12M9 2v3m3 0c-.7 5.4-4.3 9.2-9 12m2-9c1.3 3.2 3.5 5.6 6.5 7.4M13 21l4.5-11L22 21m-7.4-3.5h5.8" })
-    )),
+    }, preferenceIcon(kind)),
     open ? h("div", {
       id,
       role: "menu",
       "aria-label": label2,
-      className: "pg-language-menu",
-      ref: menu,
+      className: "pg-preference-menu",
       onKeyDown: /* @__PURE__ */ __name((event) => {
         const rows = Array.from(event.currentTarget.children);
         const index = rows.indexOf(event.target);
@@ -1700,23 +1882,47 @@ function LanguageMenu() {
           rows[target].focus();
         }
       }, "onKeyDown")
-    }, options.map(([value, text]) => h("button", {
+    }, options2.map(([value, text, lang]) => h("button", {
       key: value ?? "follow",
       type: "button",
       role: "menuitemradio",
-      "aria-checked": preference2 === value,
+      "aria-checked": preference === value,
       tabIndex: -1,
       onClick: /* @__PURE__ */ __name(() => {
-        setLanguage(value);
+        setPreference(kind, value);
         close();
       }, "onClick")
-    }, h("span", { lang: value ?? void 0 }, text), h("span", { "aria-hidden": true }, preference2 === value ? "✓" : "")))) : h("span", { className: "pg-language-tip", role: "tooltip", id: id + "-tip" }, label2 + " · " + options[selected][1])
+    }, h("span", { lang }, text), h("span", { "aria-hidden": true }, preference === value ? "✓" : "")))) : h("span", { className: "pg-preference-tip", role: "tooltip", id: id + "-tip" }, label2 + " · " + selectedLabel)
   );
 }
-__name(LanguageMenu, "LanguageMenu");
+__name(PreferenceMenu, "PreferenceMenu");
+function PreferenceSetting({ kind }) {
+  const { label: label2, options: options2, preference } = appearance(kind);
+  return h(
+    "div",
+    { className: "pg-settings-preference" },
+    h("div", null, h("span", null, label2), kind === "language" ? h(
+      "small",
+      null,
+      msg("题面正文、聊天记录和你的输入保留原文", "Challenge text, chats, and your input keep their original language")
+    ) : null),
+    h(
+      "div",
+      { className: "pg-settings-segmented", role: "group", "aria-label": label2 },
+      options2.map(([value, text, lang]) => h("button", {
+        key: value ?? "follow",
+        type: "button",
+        lang,
+        "aria-pressed": preference === value,
+        onClick: /* @__PURE__ */ __name(() => setPreference(kind, value), "onClick")
+      }, text))
+    )
+  );
+}
+__name(PreferenceSetting, "PreferenceSetting");
 
 // src/client/settings/page.js
-var React5 = __toESM(require("react"), 1);
+var React6 = __toESM(require("react"), 1);
 
 // src/client/settings/styles.js
 var sectionScrollMargin = 16;
@@ -1731,16 +1937,16 @@ var settingsCss = `
   .pg-settings-page p { margin:0 }
   .pg-settings-page .pg-button { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:36px; padding:0 12px; border-radius:var(--pg-r6); font-size:12.5px; text-decoration:none }
   .pg-settings-page .pg-primary:not(:disabled) { padding:0 14px; border-color:transparent }
-  .pg-settings-page .pg-input { min-width:0; width:100%; height:38px; padding:0 12px; background:var(--pg-ink); border-color:var(--pg-control-line); border-radius:var(--pg-r6); font:12.5px/1.55 var(--pg-font-mono) }
+  .pg-settings-page .pg-input { min-width:0; width:100%; height:38px; padding:0 12px; background:var(--pg-inset); border-color:var(--pg-control-line); border-radius:var(--pg-r6); font:12.5px/1.55 var(--pg-font-mono) }
   .pg-settings-page .pg-input::placeholder { color:var(--pg-label) }
-  .pg-settings-header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:56px; padding:0 16px; border-bottom:1px solid var(--pg-line); background:#0B0D10 }
+  .pg-settings-header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:56px; padding:0 16px; border-bottom:1px solid var(--pg-line); background:var(--pg-bar) }
   .pg-settings-header .pg-settings-back { min-height:34px; border-color:var(--pg-control-line) }
   .pg-settings-escape { margin-left:auto; color:var(--pg-label); font:11px/1.55 var(--pg-font-mono) }
   .pg-settings-scroll { flex:1; min-height:0; display:flex; overflow:auto; scrollbar-color:var(--pg-control-line) var(--pg-base) }
-  .pg-settings-nav { position:sticky; top:0; flex:0 0 221px; align-self:flex-start; min-height:100%; display:flex; flex-direction:column; gap:2px; padding:22px 12px; border-right:1px solid #1A1F27; background:#0B0D10 }
+  .pg-settings-nav { position:sticky; top:0; flex:0 0 221px; align-self:flex-start; min-height:100%; display:flex; flex-direction:column; gap:2px; padding:22px 12px; border-right:1px solid var(--pg-line); background:var(--pg-bar) }
   .pg-settings-nav button { display:flex; align-items:center; gap:10px; min-height:38px; padding:0 12px; border:0; border-radius:var(--pg-r6); background:transparent; color:var(--pg-muted); font:inherit; font-size:13.5px; text-align:start; cursor:pointer }
   .pg-settings-nav button:hover { background:var(--pg-hover); color:var(--pg-text) }
-  .pg-settings-nav button[aria-current=true] { background:#161B22; color:var(--pg-text) }
+  .pg-settings-nav button[aria-current=true] { background:var(--pg-line); color:var(--pg-text) }
   .pg-settings-dot { width:7px; height:7px; flex:none; margin-left:auto; border-radius:50%; background:currentColor }
   .pg-settings-dot[data-tone=warning] { color:var(--pg-warning) }
   .pg-settings-dot[data-tone=info] { color:var(--pg-info) }
@@ -1756,33 +1962,33 @@ var settingsCss = `
   .pg-settings-page .pg-settings-diagnostics-text { height:auto; min-height:8em; padding:8px 12px; resize:vertical }
   .pg-settings-field { display:grid; gap:6px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-account-card { display:flex; flex-wrap:wrap; align-items:center; gap:16px; padding:18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel) }
-  .pg-settings-avatar { flex:none; display:grid; place-items:center; width:48px; height:48px; border-radius:var(--pg-r10); background:var(--pg-accent-soft); border:1px solid #2E3A1E; color:var(--pg-accent); font:15px/1 var(--pg-font-mono) }
+  .pg-settings-avatar { flex:none; display:grid; place-items:center; width:48px; height:48px; border-radius:var(--pg-r10); background:var(--pg-accent-soft); border:1px solid var(--pg-accent-line); color:var(--pg-accent); font:15px/1 var(--pg-font-mono) }
   .pg-settings-account-card:not([data-status=signed-in]) .pg-settings-avatar { background:var(--pg-control); border-color:var(--pg-control-line); color:var(--pg-muted) }
   .pg-settings-account-info { flex:1 1 220px; display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-account-name { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
   .pg-settings-account-name strong { color:var(--pg-text); font-size:16px; font-weight:600 }
   .pg-settings-account-state,.pg-settings-cli-state { display:inline-flex; align-items:center; gap:5px; color:var(--pg-muted); font-size:12px }
   .pg-settings-account-state::before,.pg-settings-cli[data-tone=warning] .pg-settings-cli-state::before { content:""; width:7px; height:7px; flex:none; border-radius:50%; background:currentColor }
-  .pg-settings-account-card[data-status=signed-in] .pg-settings-account-state { color:var(--pg-accent) }
+  .pg-settings-account-card[data-status=signed-in] .pg-settings-account-state { color:var(--pg-success) }
   .pg-settings-account-card:is([data-status=invalid],[data-status=error]) .pg-settings-account-state,.pg-settings-page .pg-settings-clear { color:var(--pg-error) }
   .pg-settings-verification { color:var(--pg-label); font:11px/1.55 var(--pg-font-mono) }
   .pg-settings-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
-  .pg-settings-switch { display:grid; gap:16px; padding:18px; border:1px solid var(--pg-line); border-radius:12px; background:#0B0E12 }
+  .pg-settings-switch { display:grid; gap:16px; padding:18px; border:1px solid var(--pg-line); border-radius:12px; background:var(--pg-inset) }
   .pg-settings-switch-head { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px }
   .pg-settings-switch-note,.pg-settings-other-caption { color:var(--pg-label); font-size:12px }
   .pg-settings-steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:10px; margin:0; padding:0; list-style:none }
   .pg-settings-steps li { display:grid; gap:4px; padding:10px 12px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-panel); font-size:13px }
   .pg-settings-steps small { color:var(--pg-label); font:11px/1.55 var(--pg-font-mono) }
-  .pg-settings-steps li[data-state=done] { border-color:#2E3A1E; background:#10140B }
-  .pg-settings-steps li[data-state=done] small { color:var(--pg-accent) }
-  .pg-settings-steps li:is([data-state=active],[data-state=confirm]) { border-color:#6E8A2A }
+  .pg-settings-steps li[data-state=done] { border-color:var(--pg-success-line); background:var(--pg-success-soft) }
+  .pg-settings-steps li[data-state=done] small { color:var(--pg-success) }
+  .pg-settings-steps li:is([data-state=active],[data-state=confirm]) { border-color:var(--pg-accent) }
   .pg-settings-steps li:is([data-state=active],[data-state=confirm]) small { color:var(--pg-text) }
   .pg-settings-token-row { display:flex; gap:8px }
   .pg-settings-token-row .pg-button { flex:none; min-height:38px }
-  .pg-settings-confirm { display:flex; flex-wrap:wrap; align-items:center; gap:14px; padding:12px 14px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-ink) }
+  .pg-settings-confirm { display:flex; flex-wrap:wrap; align-items:center; gap:14px; padding:12px 14px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-inset) }
   .pg-settings-confirm strong { font-weight:600; overflow-wrap:anywhere }
   .pg-settings-confirm code { flex:1; color:var(--pg-muted); font:11.5px/1.55 var(--pg-font-mono) }
-  .pg-settings-other { margin:0; border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:#0B0E12 }
+  .pg-settings-other { margin:0; border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset) }
   .pg-settings-other summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 14px; list-style:none; cursor:pointer; font-size:13px }
   .pg-settings-other summary::-webkit-details-marker { display:none }
   .pg-settings-other summary svg { color:var(--pg-label) }
@@ -1792,20 +1998,21 @@ var settingsCss = `
   .pg-settings-other-body label { display:grid; gap:4px; width:100%; max-width:360px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-cli,.pg-settings-preference { display:flex; flex-wrap:wrap; align-items:center; gap:12px 14px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
   .pg-settings-cli .pg-button { margin-left:auto; min-height:34px }
-  .pg-settings-cli[data-tone=warning] { background:#120F09; border-color:#4A3A1A }
+  .pg-settings-cli[data-tone=warning] { background:var(--pg-warning-soft); border-color:var(--pg-warning-line) }
   .pg-settings-cli[data-tone=warning] .pg-settings-cli-state { color:var(--pg-warning); font-size:12.5px }
-  .pg-settings-cli[data-tone=warning] .pg-button { border-color:#3A2F18 }
-  .pg-settings-cli[data-tone=warning] :is(code,.pg-button) { color:#E8D7BC }
+  .pg-settings-cli[data-tone=warning] .pg-button { border-color:var(--pg-warning-line) }
+  .pg-settings-cli[data-tone=warning] :is(code,.pg-button) { color:var(--pg-warning-text) }
   .pg-settings-cli code { font:12px/1.55 var(--pg-font-mono) }
   .pg-settings-preference > :first-child { display:grid; flex:1 1 200px }
   .pg-settings-preference small { color:var(--pg-label); font-size:12px }
-  .pg-settings-segmented { display:flex; padding:2px; border:1px solid #222833; border-radius:var(--pg-r6); background:var(--pg-control) }
+  .pg-settings-segmented { display:flex; flex-wrap:wrap; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control) }
   .pg-settings-segmented button { min-height:30px; padding:0 12px; border:0; border-radius:var(--pg-r4); background:transparent; color:var(--pg-muted); font:inherit; font-size:12.5px; cursor:pointer }
-  .pg-settings-segmented button[aria-pressed=true] { background:#1E242D; color:var(--pg-text) }
+  .pg-settings-segmented button:hover { background:var(--pg-hover); color:var(--pg-text) }
+  .pg-settings-segmented button[aria-pressed=true] { background:light-dark(var(--pg-accent-soft),var(--pg-selected)); color:light-dark(var(--pg-accent),var(--pg-text)) }
   .pg-settings-notice input { appearance:none; display:grid; align-items:center; width:42px; height:24px; margin:0; border-radius:12px; background:var(--pg-control-line); cursor:pointer }
   .pg-settings-notice input::before { content:""; width:18px; height:18px; margin:0 3px; border-radius:50%; background:var(--pg-muted) }
   .pg-settings-notice input:checked { background:var(--pg-accent) }
-  .pg-settings-notice input:checked::before { justify-self:end; background:var(--pg-ink) }
+  .pg-settings-notice input:checked::before { justify-self:end; background:var(--pg-inset) }
   @media(forced-colors:active) { .pg-settings-notice input { appearance:auto } }
   @container(max-width:700px) {
     .pg-settings-scroll { flex-direction:column }
@@ -1823,15 +2030,15 @@ var releaseSettingsCss = `
   .pg-release-header,.pg-release-summary { justify-content:space-between }
   .pg-settings-release-channel { padding:4px 12px; border:1px solid var(--pg-line); border-radius:var(--pg-r6); color:var(--pg-muted); background:var(--pg-control); font-size:12.5px }
   .pg-settings-release-card { display:grid; gap:14px; padding:18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel) }
-  .pg-settings-release-card[data-tone=info] { border-color:#23364A; background:#0B1118 }
+  .pg-settings-release-card[data-tone=info] { border-color:var(--pg-info-line); background:var(--pg-info-soft) }
   .pg-release-versions { gap:16px }
   .pg-release-version { display:grid; gap:2px; font-family:var(--pg-font-mono) }
   .pg-release-version small { color:var(--pg-label); font-size:10.5px; letter-spacing:.1em }
   .pg-release-version strong { font-size:22px; font-weight:400 }
   .pg-release-arrow,.pg-settings-release-card[data-tone=info] .pg-release-target :is(small,strong) { color:var(--pg-info) }
-  .pg-release-verified { display:flex; flex-wrap:wrap; gap:8px; color:#C9DDF2; font-size:12px }
-  .pg-release-verified span { flex:1 1 170px; padding:8px 10px; border:1px solid #1B2A3A; border-radius:var(--pg-r6) }
-  .pg-release-verified span::before { content:"✓"; margin-right:8px; color:var(--pg-accent) }
+  .pg-release-verified { display:flex; flex-wrap:wrap; gap:8px; color:var(--pg-info); font-size:12px }
+  .pg-release-verified span { flex:1 1 170px; padding:8px 10px; border:1px solid var(--pg-info-line); border-radius:var(--pg-r6) }
+  .pg-release-verified span::before { content:"✓"; margin-right:8px; color:var(--pg-success) }
   .pg-release-pref { padding:12px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10); font-size:12.5px }
   .pg-release-pref label { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
   .pg-release-pref input { width:16px; height:16px; margin:0; accent-color:var(--pg-accent) }
@@ -1846,31 +2053,6 @@ var releaseSettingsCss = `
 
 // src/client/settings/page.js
 var cliGuide = "https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli";
-function LanguageSetting() {
-  const selected = languagePreference();
-  const label2 = msg("界面语言", "Interface language");
-  return h(
-    "div",
-    { className: "pg-settings-preference" },
-    h("div", null, h("span", null, label2), h(
-      "small",
-      null,
-      msg("题面正文、聊天记录和你的输入保留原文", "Challenge text, chats, and your input keep their original language")
-    )),
-    h(
-      "div",
-      { className: "pg-settings-segmented", role: "group", "aria-label": label2 },
-      [[null, msg("跟随 DSH", "Follow DSH")], ["zh", "中文"], ["en", "English"]].map(([value, label3]) => h("button", {
-        key: value ?? "follow",
-        type: "button",
-        lang: value ?? void 0,
-        "aria-pressed": selected === value,
-        onClick: /* @__PURE__ */ __name(() => setLanguage(value), "onClick")
-      }, label3))
-    )
-  );
-}
-__name(LanguageSetting, "LanguageSetting");
 function SettingsPage({
   active,
   brand,
@@ -1886,21 +2068,21 @@ function SettingsPage({
   diagnosticRelease,
   children
 }) {
-  const id = React5.useId();
-  const root = React5.useRef(null);
-  const back = React5.useRef(null);
-  const scroll = React5.useRef(null);
-  const navigationOffset = React5.useRef(null);
-  const sections = React5.useRef(/* @__PURE__ */ new Map());
-  const [selected, setSelected] = React5.useState("account");
-  const { version: version2 } = React5.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  const id = React6.useId();
+  const root = React6.useRef(null);
+  const back = React6.useRef(null);
+  const scroll = React6.useRef(null);
+  const navigationOffset = React6.useRef(null);
+  const sections = React6.useRef(/* @__PURE__ */ new Map());
+  const [selected, setSelected] = React6.useState("account");
+  const { version: version2 } = React6.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
   const cliWarning = Boolean(cliUpdate?.current && cliUpdate?.latest);
   const labels2 = {
     account: msg("账号与令牌", "Account and token"),
     cli: msg("Playground CLI", "Playground CLI"),
     api: msg("API 地址", "API address"),
-    prefs: msg("语言与提醒", "Language and alerts"),
+    prefs: msg("外观与提醒", "Appearance and alerts"),
     updates: msg("版本与更新", "Version and updates"),
     diagnostics: msg("诊断与反馈", "Diagnostics and feedback")
   };
@@ -1917,7 +2099,7 @@ function SettingsPage({
     navigationOffset.current = scroll.current?.scrollTop;
   }
   __name(revealSection, "revealSection");
-  React5.useLayoutEffect(() => {
+  React6.useLayoutEffect(() => {
     if (!active) return;
     if (releaseVisit) {
       revealSection("updates", false);
@@ -1949,7 +2131,7 @@ function SettingsPage({
     event.stopPropagation();
     onBack();
   }, "closeOnEscape");
-  React5.useEffect(() => {
+  React6.useEffect(() => {
     if (!active || !globalThis.document) return;
     const onBodyKey = /* @__PURE__ */ __name((event) => {
       if (event.target === document.body && root.current?.getClientRects().length) closeOnEscape(event);
@@ -2018,7 +2200,7 @@ function SettingsPage({
           { className: "pg-settings-content" },
           section("account", auth),
           active ? h(
-            React5.Fragment,
+            React6.Fragment,
             null,
             section(
               "cli",
@@ -2049,7 +2231,7 @@ function SettingsPage({
                 })
               )
             ),
-            section("prefs", h(LanguageSetting), notices),
+            section("prefs", h(PreferenceSetting, { kind: "language" }), h(PreferenceSetting, { kind: "theme" }), notices),
             section("updates", release),
             section("diagnostics", h(DiagnosticsPanel, {
               diagnostics,
@@ -2067,7 +2249,7 @@ function SettingsPage({
 __name(SettingsPage, "SettingsPage");
 
 // src/client/settings/releases.js
-var React6 = __toESM(require("react"), 1);
+var React7 = __toESM(require("react"), 1);
 function icon(path, size = 16) {
   return h("svg", {
     width: size,
@@ -2083,8 +2265,8 @@ function icon(path, size = 16) {
 }
 __name(icon, "icon");
 function ReleaseIndicator({ checks, active, open }) {
-  const { version: version2 } = React6.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
-  React6.useEffect(() => {
+  const { version: version2 } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  React7.useEffect(() => {
     if (!active) return;
     void checks.check();
     window.addEventListener?.("focus", checks.check);
@@ -2099,13 +2281,13 @@ function ReleaseIndicator({ checks, active, open }) {
 }
 __name(ReleaseIndicator, "ReleaseIndicator");
 function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
-  const { enabled } = React6.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
-  const heading = React6.useRef(null);
-  const [installState, setInstallState] = React6.useState("");
+  const { enabled } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  const heading = React7.useRef(null);
+  const [installState, setInstallState] = React7.useState("");
   const scope = useRequestScope([query]);
-  const [info, setInfo] = React6.useState(null);
-  const [release, setRelease] = React6.useState({ status: "loading" });
-  const [copyStatus, setCopyStatus] = React6.useState("");
+  const [info, setInfo] = React7.useState(null);
+  const [release, setRelease] = React7.useState({ status: "loading" });
+  const [copyStatus, setCopyStatus] = React7.useState("");
   const load = /* @__PURE__ */ __name(async (check) => {
     const request = scope.begin("release");
     if (!request) return;
@@ -2147,12 +2329,12 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       request.finish();
     }
   }, "load");
-  React6.useEffect(() => {
+  React7.useEffect(() => {
     if (visit) heading.current?.focus({ preventScroll: true });
     load(Boolean(visit));
     return () => scope.abort("release");
   }, [scope, visit]);
-  React6.useEffect(() => {
+  React7.useEffect(() => {
     if (release.error !== "rate_limited" || !release.resetAt) return;
     const timer = setTimeout(() => {
       if (scope.isCurrent()) setRelease({
@@ -2202,11 +2384,11 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
   const showTarget = status === "ready" && comparison === "upgrade" && target && release.compatible !== false && !info?.restartRequired && (!registrySource || registryReady);
   const visibleFailure = status === "unavailable" || status === "ready" && target && registrySource && !registryReady;
   useDisplayedDiagnostic(diagnostics, "releases", visibleFailure ? statusText : "", release);
-  React6.useLayoutEffect(() => {
+  React7.useLayoutEffect(() => {
     onDiagnosticRelease?.({ info, status });
   }, [info, status, onDiagnosticRelease]);
   const updateAvailable = status === "ready" ? isEligibleReleaseUpgrade(release) : null;
-  React6.useLayoutEffect(() => {
+  React7.useLayoutEffect(() => {
     onAvailable?.(updateAvailable);
   }, [updateAvailable, onAvailable]);
   return h(
@@ -2234,7 +2416,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
             h("strong", null, info?.currentVersion || (status === "loading" ? "…" : msg("未知", "Unknown")))
           ),
           showTarget || target && status === "unavailable" ? h(
-            React6.Fragment,
+            React7.Fragment,
             null,
             h("span", { className: "pg-release-arrow", "aria-hidden": true }, "→"),
             h("div", { className: "pg-release-version pg-release-target" }, h("small", null, showTarget ? msg("可更新至", "Available version") : msg("上次检查", "Last checked")), h("strong", null, target.version))
@@ -2335,7 +2517,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
         unknown: "Installation source unknown. Check the source in the DSH plugin manager before installing or updating."
       }[info.source] || info.sourceHint)) : null,
       installSpec ? h(
-        React6.Fragment,
+        React7.Fragment,
         null,
         h("code", { className: "pg-release-spec" }, installSpec),
         h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(async () => {
@@ -2421,12 +2603,12 @@ function controllerMessage(value) {
 __name(controllerMessage, "controllerMessage");
 
 // src/client/controller/codex-chats.js
-var React7 = __toESM(require("react"), 1);
+var React8 = __toESM(require("react"), 1);
 var codexCss = `
-  .pg-controller-external-chats { margin-top:6px; border:1px solid #1A1F27; border-radius:var(--pg-r10); background:#0A0D10; }
+  .pg-controller-external-chats { margin-top:6px; border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset); }
   .pg-controller-external-chats > summary { display:flex; align-items:center; gap:var(--pg-s8); padding:10px var(--pg-s12); border-radius:inherit; font-size:12.5px; font-weight:600; cursor:pointer; }
   .pg-controller-external-chats > summary svg { color:var(--pg-muted); }
-  .pg-controller-external-chats[open] > summary { border-bottom:1px solid #161B22; border-bottom-left-radius:0; border-bottom-right-radius:0; }
+  .pg-controller-external-chats[open] > summary { border-bottom:1px solid var(--pg-line); border-bottom-left-radius:0; border-bottom-right-radius:0; }
   .pg-codex-chats { display:grid; gap:var(--pg-s8); padding:var(--pg-s12); border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-panel); overflow-wrap:anywhere; }
   .pg-controller-external-chats .pg-codex-chats { border:0; background:transparent; }
   .pg-codex-chats h3,.pg-codex-chats p { margin:0; }
@@ -2460,10 +2642,10 @@ __name(soleChatId, "soleChatId");
 var label = /* @__PURE__ */ __name((source) => `${source.title} · ${source.threadId}`, "label");
 var verdict = /* @__PURE__ */ __name((source) => source.text || (source.result === "empty" ? msg("最近一轮暂无最终回复。", "The latest turn has no final reply yet.") : source.result === "unknown" ? msg("最近一轮结果未知。", "The outcome of the latest turn is unknown.") : ""), "verdict");
 function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
-  const [detection, setDetection] = React7.useState(null);
-  const [open, setOpen] = React7.useState(false);
-  const [hasOpened, setHasOpened] = React7.useState(false);
-  React7.useEffect(() => {
+  const [detection, setDetection] = React8.useState(null);
+  const [open, setOpen] = React8.useState(false);
+  const [hasOpened, setHasOpened] = React8.useState(false);
+  React8.useEffect(() => {
     const abort = new AbortController();
     async function detect() {
       try {
@@ -2513,24 +2695,25 @@ function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
 }
 __name(ExternalCodexChats, "ExternalCodexChats");
 function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true, visible = true, listRefresh = 0 }) {
-  const [data, setData] = React7.useState(initial || null);
-  const [selected, select] = React7.useState(null);
-  const [target, setTarget] = React7.useState("");
-  const [draft, setDraft] = React7.useState(initial?.message || "");
-  const [draftThreadId, setDraftThreadId] = React7.useState(null);
-  const [choices, setChoices] = React7.useState(initial?.kind === "choose" ? initial.rows : null);
-  const [response, setResponse] = React7.useState(null);
-  const [busy, setBusy] = React7.useState(false);
-  const [copied, setCopied] = React7.useState(false);
-  const [control] = React7.useState(() => ({ active: true, writing: false, read: null }));
-  React7.useEffect(() => {
+  const themeClass = useThemeClass("pg-codex-chats");
+  const [data, setData] = React8.useState(initial || null);
+  const [selected, select] = React8.useState(null);
+  const [target, setTarget] = React8.useState("");
+  const [draft, setDraft] = React8.useState(initial?.message || "");
+  const [draftThreadId, setDraftThreadId] = React8.useState(null);
+  const [choices, setChoices] = React8.useState(initial?.kind === "choose" ? initial.rows : null);
+  const [response, setResponse] = React8.useState(null);
+  const [busy, setBusy] = React8.useState(false);
+  const [copied, setCopied] = React8.useState(false);
+  const [control] = React8.useState(() => ({ active: true, writing: false, read: null }));
+  React8.useEffect(() => {
     control.active = true;
     return () => {
       control.active = false;
       control.read?.abort();
     };
   }, [query]);
-  React7.useEffect(() => {
+  React8.useEffect(() => {
     if (initial || listRefresh === null) return;
     void read("list");
     const abort = control.read;
@@ -2607,7 +2790,7 @@ function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true
   const hasFollowUp = rows.length > 0 || selected || !initial && (target || draft);
   return h(
     "section",
-    { className: "pg-codex-chats", "aria-label": msg("外部 Codex 对话", "External Codex chats") },
+    { className: themeClass, "aria-label": msg("外部 Codex 对话", "External Codex chats") },
     showHeading ? h("style", null, css + codexCss) : null,
     showHeading ? h("h3", null, msg("外部 Codex 对话", "External Codex chats")) : null,
     !data ? h("p", { role: "status" }, msg("正在查找本工作区对话…", "Finding chats in this workspace…")) : data.kind === "unavailable" ? h("p", { role: "status" }, reasons()[data.code] || msg("无法读取本机 Codex 对话。", "Could not read local Codex chats.")) : rows.length === 0 ? h("p", null, msg("本工作区暂无可见的 Codex 对话。", "No Codex chats are visible in this workspace.")) : null,
@@ -2713,21 +2896,20 @@ function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true
 __name(CodexChats, "CodexChats");
 
 // src/client/controller/handoff.js
-var React8 = __toESM(require("react"), 1);
+var React9 = __toESM(require("react"), 1);
 var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
 
 // src/client/controller/dialog-styles.js
 var controllerDialogCss = `
   .pg-task-modal.pg-controller-dialog {
-    --pg-dialog-bg:#0E1115; --pg-dialog-card:#0B0E12; --pg-dialog-rule:#1A1F27; --pg-dialog-selected:#6E8A2A;
     display:flex; flex-direction:column; width:min(var(--pg-dialog-width),calc(100dvw - 32px)); max-width:none;
-    max-height:calc(100dvh - var(--pg-dialog-inset)); padding:0; border:1px solid #2A313C; border-radius:var(--pg-r14);
-    background:var(--pg-dialog-bg); box-shadow:0 40px 100px rgba(0,0,0,.6); line-height:1.55;
+    max-height:calc(100dvh - var(--pg-dialog-inset)); padding:0; border:1px solid var(--pg-line-strong); border-radius:var(--pg-r14);
+    background:var(--pg-panel); box-shadow:0 40px 100px rgba(0,0,0,.6); line-height:1.55;
     font-family:var(--pg-font-title);
   }
   .pg-controller-dialog .pg-task-header {
     display:flex; align-items:center; justify-content:space-between; gap:12px; padding:18px 22px;
-    border-bottom:1px solid var(--pg-dialog-rule);
+    border-bottom:1px solid var(--pg-line);
   }
   .pg-controller-dialog .pg-task-header h2 { min-width:0; margin:0; padding:0; font-size:19px; line-height:1.55; letter-spacing:normal; overflow-wrap:anywhere }
   .pg-controller-dialog .pg-task-close {
@@ -2739,24 +2921,24 @@ var controllerDialogCss = `
   .pg-controller-dialog .pg-task-body > * { flex-shrink:0 }
   .pg-controller-dialog .pg-task-footer {
     display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:14px 22px;
-    border-color:var(--pg-dialog-rule); background:var(--pg-dialog-card); border-radius:0 0 var(--pg-r14) var(--pg-r14);
+    border-color:var(--pg-line); background:var(--pg-inset); border-radius:0 0 var(--pg-r14) var(--pg-r14);
   }
   .pg-controller-dialog .pg-task-button {
     min-width:0; height:auto; min-height:38px; padding:6px 14px; border-color:var(--pg-line-strong);
     background:transparent; font-size:13px; font-weight:400; white-space:normal; text-align:center; text-decoration:none;
   }
   .pg-controller-dialog .pg-task-button:hover:not(:disabled), .pg-controller-dialog .pg-task-close:hover:not(:disabled) {
-    background:#1B2028; border-color:#353D4A; color:var(--pg-text);
+    background:var(--pg-hover); border-color:var(--pg-input-outline); color:var(--pg-text);
   }
   .pg-controller-dialog .pg-task-create {
-    padding-inline:16px; border-color:transparent; background:var(--pg-accent); color:var(--pg-ink); font-weight:600;
+    padding-inline:16px; border-color:transparent; background:var(--pg-accent); color:var(--pg-on-accent); font-weight:600;
   }
-  .pg-controller-dialog .pg-task-create:hover:not(:disabled) { background:var(--pg-accent-hover); border-color:transparent; color:var(--pg-ink) }
+  .pg-controller-dialog .pg-task-create:hover:not(:disabled) { background:var(--pg-accent-hover); border-color:transparent; color:var(--pg-on-accent) }
   .pg-controller-dialog .pg-task-create:disabled:not([data-busy=true]) { background:var(--pg-hover); color:var(--pg-label) }
   .pg-controller-dialog a:focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px }
   .pg-controller-dialog h2[data-modal-autofocus]:focus { outline:none }
   .pg-dialog-label { font:10.5px/1.55 var(--pg-font-mono); letter-spacing:.1em; color:var(--pg-label) }
-  .pg-controller-dialog [data-tone=ready] { color:var(--pg-accent) }
+  .pg-controller-dialog [data-tone=ready] { color:var(--pg-success) }
   .pg-controller-dialog [data-tone=warning] { color:var(--pg-warning) }
   .pg-controller-dialog [data-tone=error] { color:var(--pg-error) }
   .pg-controller-dialog [data-tone=muted] { color:var(--pg-muted) }
@@ -2771,10 +2953,10 @@ var handoffCss = `
   .pg-handoff-dialog legend { padding:0 0 8px }
   .pg-handoff-target,.pg-handoff-option {
     display:flex; align-items:center; gap:14px; padding:12px 14px;
-    border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-dialog-card); line-height:1.35;
+    border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset); line-height:1.35;
   }
   .pg-handoff-icon {
-    flex:none; display:grid; place-items:center; width:36px; height:36px; border:1px solid #2E3A1E;
+    flex:none; display:grid; place-items:center; width:36px; height:36px; border:1px solid var(--pg-accent-line);
     border-radius:var(--pg-r8); background:var(--pg-accent-soft); color:var(--pg-accent);
   }
   .pg-handoff-icon svg { width:16px; height:16px; stroke-width:1.3 }
@@ -2782,12 +2964,12 @@ var handoffCss = `
   .pg-handoff-target h3 { margin:0; font-size:15px; font-weight:600 }
   .pg-handoff-target p,.pg-handoff-path { margin:0; color:var(--pg-label); font:11.5px/1.35 var(--pg-font-mono) }
   .pg-handoff-option { align-items:flex-start; gap:12px; cursor:pointer }
-  .pg-handoff-option:hover:not(:has(:disabled)) { border-color:#353D4A }
-  .pg-handoff-option[data-selected=true],.pg-handoff-option[data-selected=true]:hover { border-color:var(--pg-dialog-selected); background:#10140B }
+  .pg-handoff-option:hover:not(:has(:disabled)) { border-color:var(--pg-input-outline) }
+  .pg-handoff-option[data-selected=true],.pg-handoff-option[data-selected=true]:hover { border-color:var(--pg-accent); background:var(--pg-accent-soft) }
   .pg-handoff-option:has(:disabled) { cursor:default }
   .pg-handoff-option input { position:absolute; width:1px; height:1px; padding:0; margin:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
   .pg-handoff-option input:focus-visible + span { outline:2px solid var(--pg-accent); outline-offset:3px }
-  .pg-handoff-radio { display:grid; place-items:center; flex:none; width:16px; height:16px; margin-top:3px; border:1.5px solid #4A5361; border-radius:50% }
+  .pg-handoff-radio { display:grid; place-items:center; flex:none; width:16px; height:16px; margin-top:3px; border:1.5px solid var(--pg-input-outline); border-radius:50% }
   .pg-handoff-option[data-selected=true] .pg-handoff-radio { border-color:var(--pg-accent) }
   .pg-handoff-option[data-selected=true] .pg-handoff-radio::after { content:""; width:8px; height:8px; background:var(--pg-accent); border-radius:50% }
   .pg-handoff-option-body { display:flex; flex-direction:column; min-width:0; gap:3px }
@@ -2800,11 +2982,11 @@ var handoffCss = `
     border-radius:var(--pg-r10); background:transparent; font-size:13px;
   }
   .pg-handoff-dialog .pg-task-add svg { width:14px; height:14px }
-  .pg-handoff-checks { border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:#0A0D10; overflow:hidden }
+  .pg-handoff-checks { border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset); overflow:hidden }
   .pg-handoff-checks ol { margin:0; padding:0; list-style:none; counter-reset:pg-handoff-check }
   .pg-handoff-checks li {
-    display:flex; align-items:baseline; gap:12px; padding:9px 14px; border-bottom:1px solid #13171D;
-    color:#D3D9E1; font-size:12.5px; counter-increment:pg-handoff-check;
+    display:flex; align-items:baseline; gap:12px; padding:9px 14px; border-bottom:1px solid var(--pg-line);
+    color:var(--pg-text); font-size:12.5px; counter-increment:pg-handoff-check;
   }
   .pg-handoff-checks li::before { content:counter(pg-handoff-check,decimal-leading-zero); color:var(--pg-label) }
   .pg-handoff-checks li::before,.pg-handoff-checks li strong { font:11px/1.55 var(--pg-font-mono) }
@@ -2824,20 +3006,20 @@ var noticeCss = `
   .pg-contest-notice .pg-task-body { padding-block:16px; gap:12px; overscroll-behavior:contain }
   .pg-notice-entry {
     display:flex; flex-direction:column; gap:14px; min-width:0; padding:16px;
-    border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-dialog-card); overflow-wrap:anywhere;
+    border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset); overflow-wrap:anywhere;
   }
   .pg-notice-entry-header,.pg-notice-entry-actions,.pg-notice-groups { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px }
   .pg-notice-entry h3 { flex:1 1 auto; min-width:0; font-size:17px; font-weight:600; margin:0 }
   .pg-notice-badge { padding:2px 7px; border-radius:var(--pg-r4); background:var(--pg-control-line); font:10.5px/1.55 var(--pg-font-mono); letter-spacing:.06em }
-  .pg-notice-badge[data-kind=period] { background:var(--pg-accent); color:var(--pg-ink) }
-  .pg-notice-badge[data-kind=competition] { background:var(--pg-info); color:var(--pg-ink) }
-  .pg-notice-live { display:inline-flex; align-items:center; gap:6px; margin-inline-start:auto; font-size:12px; color:var(--pg-accent) }
+  .pg-notice-badge[data-kind=period] { background:var(--pg-accent); color:var(--pg-on-accent) }
+  .pg-notice-badge[data-kind=competition] { background:var(--pg-info-soft); color:var(--pg-info) }
+  .pg-notice-live { display:inline-flex; align-items:center; gap:6px; margin-inline-start:auto; font-size:12px; color:var(--pg-success) }
   .pg-notice-live::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; animation:pg-notice-pulse 1.8s ease-out infinite }
-  @keyframes pg-notice-pulse { from { box-shadow:0 0 0 0 rgba(198,242,78,.55) } 70%,to { box-shadow:0 0 0 6px transparent } }
+  @keyframes pg-notice-pulse { from { box-shadow:0 0 0 0 color-mix(in srgb,var(--pg-success) 55%,transparent) } 70%,to { box-shadow:0 0 0 6px transparent } }
   @media(prefers-reduced-motion:reduce) { .pg-notice-live::before { animation:none } }
   .pg-notice-schedule { display:grid; gap:6px }
-  .pg-notice-track { position:relative; height:6px; border-radius:3px; background:var(--pg-dialog-rule) }
-  .pg-notice-track span { display:block; height:100%; margin:0; border-radius:inherit; background:var(--pg-accent) }
+  .pg-notice-track { position:relative; height:6px; border-radius:3px; background:var(--pg-line) }
+  .pg-notice-track span { display:block; height:100%; margin:0; border-radius:inherit; background:var(--pg-success) }
   .pg-notice-track span::after { content:""; position:absolute; top:-4px; left:clamp(0px,var(--pg-notice-progress),calc(100% - 2px)); width:2px; height:14px; background:var(--pg-text) }
   .pg-notice-times { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 16px; font:11.5px/1.55 var(--pg-font-mono); color:var(--pg-muted) }
   .pg-notice-remaining { color:var(--pg-text) }
@@ -2848,19 +3030,19 @@ var noticeCss = `
   .pg-notice-entry :is(p,dd[data-field=reward]) { color:var(--pg-muted) }
   .pg-notice-entry p { margin:0; font-size:12.5px; white-space:pre-line }
   .pg-notice-groups { gap:6px; margin:0; padding:0; list-style:none }
-  .pg-notice-groups li { display:inline-flex; align-items:center; min-height:24px; padding:0 8px; border:1px solid #222833; border-radius:var(--pg-r4); color:var(--pg-muted); font-size:12px }
-  .pg-notice-entry-actions { gap:8px; padding-top:12px; border-top:1px solid #161B22 }
+  .pg-notice-groups li { display:inline-flex; align-items:center; min-height:24px; padding:0 8px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r4); color:var(--pg-muted); font-size:12px }
+  .pg-notice-entry-actions { gap:8px; padding-top:12px; border-top:1px solid var(--pg-line) }
   .pg-notice-entry-actions span { color:var(--pg-label); font-size:12px }
   .pg-contest-notice .pg-task-button { min-height:36px; border-radius:var(--pg-r6) }
-  .pg-contest-notice .pg-notice-coordinate { border-color:var(--pg-dialog-selected); background:var(--pg-accent-soft); color:var(--pg-accent); font-weight:600 }
-  .pg-contest-notice .pg-notice-coordinate:hover:not(:disabled) { background:#1A2210; border-color:var(--pg-dialog-selected); color:var(--pg-accent) }
+  .pg-contest-notice .pg-notice-coordinate { border-color:var(--pg-accent); background:var(--pg-accent-soft); color:var(--pg-accent); font-weight:600 }
+  .pg-contest-notice .pg-notice-coordinate:hover:not(:disabled) { background:var(--pg-accent-soft); border-color:var(--pg-accent); color:var(--pg-accent) }
   .pg-contest-notice .pg-notice-coordinate svg { width:13px; height:13px; stroke-width:1.5 }
   .pg-contest-notice .pg-task-footer { gap:10px 12px }
   .pg-contest-notice .pg-task-footer p { flex-basis:100%; margin:0; color:var(--pg-label); font-size:11.5px; line-height:1.55 }
   .pg-notice-disable { min-height:36px; padding:0 4px; margin-inline-end:auto; border:0; background:transparent; color:var(--pg-muted); font:inherit; font-size:12.5px; cursor:pointer }
   .pg-notice-disable:hover { color:var(--pg-text); text-decoration:underline }
-  .pg-contest-notice .pg-notice-ack { padding-inline:16px; border-color:var(--pg-text); background:var(--pg-text); color:var(--pg-ink); font-weight:600 }
-  .pg-contest-notice .pg-notice-ack:hover:not(:disabled) { border-color:#fff; background:#fff; color:var(--pg-ink) }
+  .pg-contest-notice .pg-notice-ack { padding-inline:16px; border-color:var(--pg-text); background:var(--pg-text); color:var(--pg-base); font-weight:600 }
+  .pg-contest-notice .pg-notice-ack:hover:not(:disabled) { border-color:var(--pg-muted); background:var(--pg-muted); color:var(--pg-base) }
 `;
 
 // src/client/controller/handoff-status.js
@@ -2922,16 +3104,17 @@ function ControllerHandoffDialog({
   action: action2,
   close
 }) {
-  const [picker] = React8.useState(() => ({ pending: false }));
-  const [adding, setAdding] = React8.useState(false);
-  const [addError, setAddError] = React8.useState("");
+  const themeClass = useThemeClass("pg-task-modal pg-controller-dialog pg-handoff-dialog");
+  const [picker] = React9.useState(() => ({ pending: false }));
+  const [adding, setAdding] = React9.useState(false);
+  const [addError, setAddError] = React9.useState("");
   const title2 = msg("交给工作区主控", "Hand off to workspace controller");
-  const groupName = React8.useId();
-  const [others, setOthers] = React8.useState(null);
-  const [platformCheck, setPlatformCheck] = React8.useState(null);
+  const groupName = React9.useId();
+  const [others, setOthers] = React9.useState(null);
+  const [platformCheck, setPlatformCheck] = React9.useState(null);
   const activeId = workspace?.workspaceId;
   const challengeId = state.challenge.id;
-  React8.useEffect(() => {
+  React9.useEffect(() => {
     setOthers(null);
     if (workspaces.phase !== "ready") return;
     const abort = new AbortController();
@@ -2942,7 +3125,7 @@ function ControllerHandoffDialog({
     }
     return () => abort.abort();
   }, [workspaces.phase, workspaces.items, activeId, inspectController, checkAttempt]);
-  React8.useEffect(() => {
+  React9.useEffect(() => {
     setPlatformCheck(null);
     const abort = new AbortController();
     void query({ action: "challenge", challengeId }, abort.signal).then((detail) => {
@@ -3004,7 +3187,7 @@ function ControllerHandoffDialog({
   ) : msg("Codex 子智能体可用性待核对。", "Codex subagent availability is unverified.");
   return h(
     import_dsh_client_ui_primitives.Modal,
-    { open: true, headless: true, backdropBlur: true, className: "pg-task-modal pg-controller-dialog pg-handoff-dialog", title: title2, onClose: dismiss },
+    { open: true, headless: true, backdropBlur: true, className: themeClass, title: title2, onClose: dismiss },
     h("style", null, taskModalCss + controllerDialogCss + handoffCss),
     h(
       "header",
@@ -3120,7 +3303,7 @@ function ControllerHandoffDialog({
 __name(ControllerHandoffDialog, "ControllerHandoffDialog");
 
 // src/client/controller/competition-notices.js
-var React9 = __toESM(require("react"), 1);
+var React10 = __toESM(require("react"), 1);
 var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
 
 // src/client/controller/competition-notice-state.js
@@ -3178,7 +3361,7 @@ function createNoticeState(saved = null) {
   };
 }
 __name(createNoticeState, "createNoticeState");
-function collectItems(items, sources2, now) {
+function collectNoticeItems(items, sources2, now) {
   const byKey = /* @__PURE__ */ new Map();
   for (const item of items) {
     if (typeof item?.key !== "string" || !item.key || !sources2.has(item.source)) continue;
@@ -3199,22 +3382,22 @@ function collectItems(items, sources2, now) {
     prior.ended ||= ended;
     prior.active ||= active;
     prior.upcoming ||= upcoming;
-    if (end !== null && (prior.endAt === null || end < prior.endAt)) {
+    if (end !== null && (prior.endAt === null || end < prior.endAt) || prior.endAt === null && !noticeScheduleDate(prior.item.endAt) && noticeScheduleDate(item.endAt)) {
       prior.item = item;
       prior.endAt = end;
     }
   }
   return byKey;
 }
-__name(collectItems, "collectItems");
-function enterNotices(state, snapshot2, time) {
+__name(collectNoticeItems, "collectNoticeItems");
+function enterNotices(state, snapshot, time) {
   const now = clockTime(time);
-  const scope = typeof snapshot2?.scope === "string" ? snapshot2.scope : "";
+  const scope = typeof snapshot?.scope === "string" ? snapshot.scope : "";
   const view = { state, scope, status: "ready", kind: "new", items: [], batchIds: [] };
   if (!state.enabled) return { ...view, status: "disabled" };
-  if (!scope || snapshot2?.ok !== true || !isStringArray(snapshot2?.sources) || !snapshot2.sources.length || !Array.isArray(snapshot2.items)) return { ...view, status: "error" };
-  const sources2 = new Set(snapshot2.sources);
-  const current = collectItems(snapshot2.items, sources2, now);
+  if (!scope || snapshot?.ok !== true || !isStringArray(snapshot?.sources) || !snapshot.sources.length || !Array.isArray(snapshot.items)) return { ...view, status: "error" };
+  const sources2 = new Set(snapshot.sources);
+  const current = collectNoticeItems(snapshot.items, sources2, now);
   const site = Object.hasOwn(state.sites, scope) ? state.sites[scope] : emptySite();
   const known = new Set(site.discovered);
   const initialized = new Set(site.initializedSources);
@@ -3421,21 +3604,36 @@ function readState(memory) {
     if (stored != null && !memory.unsaved) return createNoticeState(JSON.parse(stored));
   } catch {
   }
-  return memory.state ?? createNoticeState();
+  return memory.state.getSnapshot() ?? createNoticeState();
 }
 __name(readState, "readState");
 function saveState(memory, state) {
-  memory.state = state;
   try {
     window.localStorage.setItem(storageKey2, JSON.stringify(state));
     memory.unsaved = false;
   } catch {
     memory.unsaved = true;
   }
+  memory.state.set(state);
 }
 __name(saveState, "saveState");
-function CompetitionNoticeSetting({ memory }) {
-  const [enabled, setEnabled] = React9.useState(() => readState(memory).enabled);
+function useNoticeEnabled(memory) {
+  const subscribe = React10.useMemo(() => (listener) => {
+    const page = window;
+    const unsubscribe = memory.state.subscribe(listener);
+    const onStorage = /* @__PURE__ */ __name(({ key: key2 }) => {
+      if (key2 === storageKey2 || key2 === legacyStorageKey || key2 === null) listener();
+    }, "onStorage");
+    page.addEventListener("storage", onStorage);
+    return () => {
+      page.removeEventListener("storage", onStorage);
+      unsubscribe();
+    };
+  }, [memory]);
+  return React10.useSyncExternalStore(subscribe, () => readState(memory).enabled);
+}
+__name(useNoticeEnabled, "useNoticeEnabled");
+function CompetitionNoticeSetting({ memory, enabled }) {
   const label2 = msg("新比赛提醒", "New competition alerts");
   return h(
     "label",
@@ -3443,49 +3641,58 @@ function CompetitionNoticeSetting({ memory }) {
     h("span", null, h("span", null, label2), h(
       "small",
       null,
-      msg("进入主控时检查新比赛和新一期；偏好保存在本机", "Check for new competitions and editions when opening Controller. This preference is saved locally.")
+      msg("打开 Playground 工作台时检查新比赛和新一期；偏好保存在本机", "Check for new competitions and editions when opening the Playground workbench. This preference is saved locally.")
     )),
-    h("input", { type: "checkbox", role: "switch", "aria-label": label2, checked: enabled, onChange: /* @__PURE__ */ __name((event) => {
-      const checked = event.target.checked;
-      saveState(memory, actOnNotices(readState(memory), null, checked ? "enable" : "disable", Date.now()));
-      setEnabled(checked);
+    h("input", { type: "checkbox", role: "switch", "aria-label": label2, checked: enabled, onChange: /* @__PURE__ */ __name(({ target }) => {
+      saveState(memory, actOnNotices(readState(memory), null, target.checked ? "enable" : "disable", Date.now()));
     }, "onChange") })
   );
 }
 __name(CompetitionNoticeSetting, "CompetitionNoticeSetting");
-function CompetitionNotices({ memory, query, onCoordinate }) {
-  const [view, setView] = React9.useState(null);
-  const [now, setNow] = React9.useState(Date.now);
-  const [readingKey, setReadingKey] = React9.useState("");
-  const reading = React9.useRef(null);
-  const hintId = React9.useId();
-  React9.useEffect(() => {
-    if (!readState(memory).enabled) return;
-    const abort = new AbortController();
-    async function check() {
-      let snapshot2;
-      try {
-        snapshot2 = await query({ action: "competition_notices" }, abort.signal);
-      } catch {
-        return;
-      }
-      if (abort.signal.aborted || !snapshot2?.ok) return;
+function useCompetitionNoticeReader(query, active) {
+  const scope = useRequestScope([query, active]);
+  return React10.useMemo(() => {
+    let snapshot;
+    return (freshAfter = -Infinity) => {
+      if (snapshot?.request.isCurrent() && (snapshot.loadedAt === void 0 || snapshot.loadedAt > freshAfter)) return snapshot.promise;
+      const request = scope.begin("notices");
+      if (!request) return Promise.resolve();
+      const promise = Promise.resolve(query({ action: "competition_notices" }, request.signal)).then((value) => {
+        if (!request.isCurrent() || !value?.ok) return request.finish();
+        snapshot.loadedAt = Date.now();
+        return value;
+      }, request.finish);
+      snapshot = { request, promise };
+      return promise;
+    };
+  }, [scope]);
+}
+__name(useCompetitionNoticeReader, "useCompetitionNoticeReader");
+function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
+  const themeClass = useThemeClass("pg-task-modal pg-controller-dialog pg-contest-notice");
+  const [view, setView] = React10.useState(null);
+  const [now, setNow] = React10.useState(Date.now);
+  const [readingKey, setReadingKey] = React10.useState("");
+  const reading = React10.useRef(null);
+  const hintId = React10.useId();
+  React10.useEffect(() => {
+    let mounted = true;
+    void readNotices().then((snapshot) => {
+      if (!mounted || !snapshot?.ok) return;
       const state = readState(memory);
-      if (!state.enabled) return;
       const current = Date.now();
-      const next = enterNotices(state, snapshot2, current);
+      const next = enterNotices(state, snapshot, current);
       if (next.state !== state) saveState(memory, next.state);
       setNow(current);
       setView(next);
-    }
-    __name(check, "check");
-    void check();
+    }).catch(() => {
+    });
     return () => {
-      abort.abort();
+      mounted = false;
       reading.current?.abort();
     };
-  }, [memory, query]);
-  React9.useEffect(() => {
+  }, [memory, readNotices]);
+  React10.useEffect(() => {
     if (!view?.items.length) return;
     const boundaries = [...view.activityByKey.values()].flatMap((schedules) => schedules.flatMap(({ start, end }) => [start, end]).filter((time) => time !== null));
     let timer;
@@ -3536,7 +3743,8 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
   const count = view.items.length;
   return h(
     import_dsh_client_ui_primitives2.Modal,
-    { open: true, headless: true, backdropBlur: true, className: "pg-task-modal pg-controller-dialog pg-contest-notice", title: title2, onClose: /* @__PURE__ */ __name(() => dismiss("snooze"), "onClose") },
+    { open: true, headless: true, backdropBlur: true, className: themeClass, title: title2, onClose: /* @__PURE__ */ __name(() => {
+    }, "onClose") },
     h("style", null, taskModalCss + controllerDialogCss + noticeCss),
     h(
       "header",
@@ -3624,8 +3832,8 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
       h("button", { type: "button", className: "pg-task-button", "aria-describedby": hintId, onClick: /* @__PURE__ */ __name(() => dismiss("snooze"), "onClick") }, msg("明天再提醒", "Remind me tomorrow")),
       h("button", { type: "button", className: "pg-task-button pg-notice-ack", "aria-describedby": hintId, onClick: /* @__PURE__ */ __name(() => dismiss("acknowledge"), "onClick") }, msg("知道了", "Got it")),
       h("p", { id: hintId }, msg(
-        "「明天再提醒」在北京时间次日或之后再次打开主控时，只显示本批仍有效的比赛。「知道了」仅确认本批。两者都保留新赛期提醒，可在连接设置中重新开启已关闭的提醒。",
-        "Remind me tomorrow shows the still-valid entries the next time you open the controller tomorrow or later (Beijing time). Got it acknowledges this batch. Both keep future alerts on. Re-enable alerts in Connection settings."
+        "「明天再提醒」在北京时间次日或之后再次打开 Playground 工作台时，只显示本批仍有效的比赛。「知道了」仅确认本批。两者都保留新赛期提醒，可在连接设置中重新开启已关闭的提醒。",
+        "Remind me tomorrow shows the still-valid entries the next time you open the Playground workbench tomorrow or later (Beijing time). Got it acknowledges this batch. Both keep future alerts on. Re-enable alerts in Connection settings."
       ))
     )
   );
@@ -3633,65 +3841,123 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
 __name(CompetitionNotices, "CompetitionNotices");
 
 // src/client/controller/styles.js
+var embeddedThemeTokens = {
+  base: ["dsw-alias-bg-base"],
+  panel: ["dsw-alias-bg-layer-1", "dsw-alias-bg-module-platform", "dsw-specific-selector"],
+  "line-strong": ["dsw-alias-border-l1"],
+  "control-line": ["dsw-alias-border-l2", "dsw-alias-scrollbar-bg-l1", "dsw-alias-scrollbar-bg-l2"],
+  line: ["dsw-alias-border-l3", "dsw-alias-border-l4", "dsw-alias-separator-primary"],
+  control: [
+    "dsw-alias-button-floating-fill",
+    "dsw-alias-turn-trigger-bg",
+    "dsw-specific-bubble",
+    "dsw-specific-input-major",
+    "dsw-specific-menu"
+  ],
+  hover: [
+    "dsw-alias-button-floating-hover",
+    "dsw-alias-button-info-hover",
+    "dsw-alias-interactive-bg-hover",
+    "dsw-alias-interactive-bg-hover-solid",
+    "dsw-alias-turn-trigger-bg-hover"
+  ],
+  "info-soft": ["dsw-alias-button-info-fill", "dsw-alias-state-business-tertiary"],
+  accent: ["dsw-alias-button-primary-fill"],
+  "accent-hover": ["dsw-alias-button-primary-hover"],
+  label: ["dsw-alias-label-caption", "dsw-alias-label-tertiary", "shiki-token-comment"],
+  info: [
+    "dsw-alias-label-deep-diving",
+    "dsw-alias-label-deep-diving-shimmer",
+    "dsw-alias-state-business-primary",
+    "shiki-token-constant",
+    "shiki-token-link"
+  ],
+  muted: [
+    "dsw-alias-label-dimmed",
+    "dsw-alias-label-primary-dimmed",
+    "dsw-alias-label-secondary",
+    "dsw-alias-label-shimmer",
+    "shiki-token-punctuation"
+  ],
+  text: ["dsw-alias-label-primary", "dsw-alias-label-primary-bluish"],
+  "on-accent": ["dsw-alias-label-primary-foreground"],
+  inset: ["dsw-alias-markdown-code-block"],
+  "input-outline": ["dsw-alias-scrollbar-hover-l2"],
+  error: ["dsw-alias-state-error-primary", "shiki-token-keyword"],
+  success: ["dsw-alias-state-success-primary", "shiki-token-string", "shiki-token-string-expression"],
+  warning: ["dsw-alias-state-warn-label", "dsw-alias-state-warn-primary", "shiki-token-parameter"]
+};
+var embeddedThemeCss = Object.entries(embeddedThemeTokens).flatMap(([color, tokens]) => tokens.map((token) => `    --${token}:var(--pg-${color});`)).join("\n");
 var controllerPanelCss = `
   .pg-controller { height:100%; min-height:0; display:flex; flex-direction:column; background:var(--pg-base); }
-  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); border-bottom:1px solid var(--pg-line); background:#0B0D10; }
+  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
   .pg-controller-brand { display:flex; align-items:center; gap:10px; padding:0; border:0; color:var(--pg-text); background:transparent; cursor:pointer; }
   .pg-controller-brand:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px; }
-  .pg-controller-brand svg { color:var(--pg-accent); flex:none; }
+  .pg-controller-brand img { flex:none; }
   .pg-controller-brand strong { margin:0; font-size:15px; font-weight:600; letter-spacing:-.01em; }
   .pg-controller-brand small { font:10.5px/1.55 var(--pg-font-mono); color:var(--pg-label); border:1px solid var(--pg-control-line); border-radius:var(--pg-r4); padding:1px 5px; }
   .pg-controller-workspace { position:relative; box-sizing:border-box; display:flex; align-items:center; gap:10px; height:var(--pg-h36); min-width:min(100%, 230px); max-width:min(100%, 280px); padding:0 10px 0 12px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
-  .pg-controller-workspace:not(:has(select:disabled)):hover { background:var(--pg-hover); border-color:#353D4A; }
+  .pg-controller-workspace:not(:has(select:disabled)):hover { background:var(--pg-hover); border-color:var(--pg-input-outline); }
   .pg-controller-workspace > svg { color:var(--pg-muted); flex:none; }
   .pg-controller-workspace-text { display:grid; flex:1; min-width:0; line-height:1.2; }
   .pg-controller-workspace-text > span { font-size:13px; font-weight:500; }
   .pg-controller-workspace-text small { font:10.5px/1.2 var(--pg-font-mono); color:var(--pg-label); }
   .pg-controller-workspace-text > * { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .pg-controller-workspace select { position:absolute; inset:0; width:100%; height:100%; opacity:0; color-scheme:dark; cursor:pointer; }
+  .pg-controller-workspace select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
   .pg-controller-workspace select:disabled { cursor:default; }
   .pg-controller-workspace:has(select:disabled) { color:var(--pg-label); }
   .pg-controller-bar button { font-family:inherit; }
-  .pg-controller-account-mark { display:grid; place-items:center; width:24px; height:24px; margin-left:-4px; border-radius:5px; background:#1B2028; color:var(--pg-accent); font:10.5px/1 var(--pg-font-mono); }
-  .pg-controller :is(.pg-controller-workspace:focus-within,.pg-controller-tab:focus-visible,.pg-controller-icon:focus-visible,.pg-controller-connection:focus-visible,.pg-release-indicator:focus-visible,.pg-language-menu button:focus-visible,.pg-controller-resize:focus-visible,.pg-controller-tasks summary:focus-visible,.pg-controller-row:focus-visible) { outline:2px solid var(--pg-accent); outline-offset:-2px; }
+  .pg-controller-account-mark { display:grid; place-items:center; width:24px; height:24px; margin-left:-4px; border-radius:5px; background:var(--pg-hover); color:var(--pg-accent); font:10.5px/1 var(--pg-font-mono); }
+  .pg-controller :is(.pg-controller-workspace:focus-within,.pg-controller-tab:focus-visible,.pg-controller-icon:focus-visible,.pg-controller-connection:focus-visible,.pg-release-indicator:focus-visible,.pg-preference-menu button:focus-visible,.pg-controller-resize:focus-visible,.pg-controller-tasks summary:focus-visible,.pg-controller-row:focus-visible) { outline:2px solid var(--pg-accent); outline-offset:-2px; }
   .pg-controller-tabs { display:flex; align-self:stretch; min-height:54px; gap:2px; }
   .pg-controller-tab { padding:0 12px; border:0; border-bottom:2px solid transparent; background:transparent; color:var(--pg-muted); font-size:14px; font-weight:500; cursor:pointer; }
   .pg-controller-tab:hover,.pg-controller-tab[aria-selected=true] { color:var(--pg-text); }
   .pg-controller-tab[aria-selected=true] { border-bottom-color:var(--pg-accent); font-weight:600; }
   .pg-controller-account { display:flex; align-items:center; flex-wrap:wrap; gap:var(--pg-s8); margin-left:auto; }
-  .pg-controller-account :is(.pg-controller-icon,.pg-controller-connection,.pg-release-indicator) { box-sizing:border-box; height:var(--pg-h36); border:1px solid #222833; border-radius:var(--pg-r6); background:var(--pg-control); color:var(--pg-muted); cursor:pointer; }
-  .pg-controller-account :is(.pg-controller-icon,.pg-controller-connection,.pg-release-indicator):hover { background:#1B2028; border-color:#353D4A; color:var(--pg-text); }
-  .pg-controller-account .pg-release-indicator { display:inline-flex; align-items:center; gap:6px; padding:0 10px; font-size:12.5px; color:var(--pg-info); border-color:#23364A; background:#0F1620; white-space:nowrap; }
+  .pg-controller-account :is(.pg-controller-icon,.pg-controller-connection,.pg-release-indicator) { box-sizing:border-box; height:var(--pg-h36); border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); color:var(--pg-muted); cursor:pointer; }
+  .pg-controller-account :is(.pg-controller-icon,.pg-controller-connection,.pg-release-indicator):hover { background:var(--pg-hover); border-color:var(--pg-input-outline); color:var(--pg-text); }
+  .pg-controller-account .pg-release-indicator { display:inline-flex; align-items:center; gap:6px; padding:0 10px; font-size:12.5px; color:var(--pg-info); border-color:var(--pg-info-line); background:var(--pg-info-soft); white-space:nowrap; }
   .pg-controller-account .pg-controller-connection { display:flex; align-items:center; gap:8px; padding:0 10px; font-size:13px; color:var(--pg-text); white-space:nowrap; }
   .pg-controller-connection-dot { width:7px; height:7px; flex:none; border-radius:50%; background:var(--pg-label); }
-  .pg-controller-connection[data-status=authenticated] .pg-controller-connection-dot { background:var(--pg-accent); }
+  .pg-controller-connection[data-status=authenticated] .pg-controller-connection-dot { background:var(--pg-success); }
   .pg-controller-connection:is([data-status=unavailable],[data-status=unauthenticated]) .pg-controller-connection-dot { background:var(--pg-error); }
   .pg-controller-icon { display:grid; place-items:center; flex:none; width:var(--pg-h36); padding:0; }
   .pg-controller-account .pg-controller-icon[aria-expanded=true] { background:var(--pg-hover); }
-  .pg-language { position:relative; flex:none; }
-  .pg-language-menu,.pg-language-tip { position:absolute; z-index:20; top:calc(100% + 4px); right:0; width:max-content; max-width:calc(100vw - 16px); box-sizing:border-box; background:var(--pg-control); border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); box-shadow:0 4px 12px rgba(0,0,0,.24); }
-  .pg-language-menu { padding:var(--pg-s4); }
-  .pg-language-menu button { display:flex; align-items:center; justify-content:space-between; gap:var(--pg-s12); width:100%; min-height:var(--pg-h30); padding:4px 8px; text-align:start; border:0; border-radius:var(--pg-r4); background:transparent; color:inherit; cursor:pointer; }
-  .pg-language-menu button:hover { background:var(--pg-hover); }
-  .pg-language-tip { visibility:hidden; padding:5px 8px; font-size:12px; pointer-events:none; }
-  .pg-language:hover .pg-language-tip,.pg-language button:focus-visible + .pg-language-tip { visibility:visible; }
+  .pg-preference { position:relative; flex:none; }
+  .pg-preference-menu,.pg-preference-tip { position:absolute; z-index:20; top:calc(100% + 4px); right:0; width:max-content; max-width:calc(100vw - 16px); box-sizing:border-box; background:var(--pg-control); border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); box-shadow:0 4px 12px rgba(0,0,0,.24); }
+  .pg-preference-menu { padding:var(--pg-s4); }
+  .pg-preference-menu button { display:flex; align-items:center; justify-content:space-between; gap:var(--pg-s12); width:100%; min-height:var(--pg-h30); padding:4px 8px; text-align:start; border:0; border-radius:var(--pg-r4); background:transparent; color:inherit; cursor:pointer; }
+  .pg-preference-menu button[aria-checked=true] { color:var(--pg-accent); font-weight:600; }
+  .pg-preference-menu button:hover { background:var(--pg-hover); }
+  .pg-preference-tip { visibility:hidden; padding:5px 8px; font-size:12px; pointer-events:none; }
+  .pg-preference:hover .pg-preference-tip,.pg-preference button:focus-visible + .pg-preference-tip { visibility:visible; }
+  .pg-theme-moon { display:none; }
+  :is(.pg-controller.pg-theme-dark,body[data-ds-dark-theme] .pg-controller:not(.pg-theme-light)) .pg-theme-sun { display:none; }
+  :is(.pg-controller.pg-theme-dark,body[data-ds-dark-theme] .pg-controller:not(.pg-theme-light)) .pg-theme-moon { display:inline; }
   .pg-controller-body { flex:1; min-height:0; display:flex; position:relative; container-type:inline-size; }
   .pg-controller-chat { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--pg-grid),var(--pg-base); }
-  .pg-controller-chat-head { display:flex; flex:none; flex-wrap:wrap; align-items:center; gap:10px 14px; box-sizing:border-box; min-height:50px; padding:7px var(--pg-s24); border-bottom:1px solid #161B22; background:rgba(9,11,14,.86); }
+  .pg-controller:is(.pg-theme-light,.pg-theme-dark) :is(.pg-controller-chat,.pg-controller-markdown) {
+${embeddedThemeCss}
+    --shiki-token-function:light-dark(#6e348e,#ce9cf0);
+  }
+  .pg-controller-chat-head { display:flex; flex:none; flex-wrap:wrap; align-items:center; gap:10px 14px; box-sizing:border-box; min-height:50px; padding:7px var(--pg-s24); border-bottom:1px solid var(--pg-line); background:color-mix(in srgb,var(--pg-base) 86%,transparent); }
   .pg-controller-chat-head h2 { font-weight:600; font-size:14px; margin:0; }
-  .pg-controller-chat-head .pg-badge { height:22px; padding:0 8px; border-color:#2E3A1E; background:var(--pg-accent-soft); }
+  .pg-controller-chat-head .pg-badge { height:22px; padding:0 8px; border-color:var(--pg-success-line); background:var(--pg-success-soft); }
   .pg-controller-chat-head .pg-badge::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
   .pg-controller-session { font:11px/1.55 var(--pg-font-mono); color:var(--pg-label); }
-  .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid #222833; border-radius:var(--pg-r6); background:var(--pg-control); }
+  .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-view-switch .pg-button { min-height:28px; padding:0 12px; border:0; border-radius:var(--pg-r4); font-size:12.5px; color:var(--pg-muted); }
-  .pg-controller-view-switch .pg-button[aria-pressed=true] { background:#1E242D; color:var(--pg-text); }
+  .pg-controller-view-switch .pg-button[aria-pressed=true] { background:var(--pg-selected); color:var(--pg-text); }
   .pg-controller-placeholder { margin:auto; max-width:440px; padding:var(--pg-s24); line-height:1.6; }
   .pg-controller-resize { box-sizing:border-box; position:relative; z-index:1; flex:none; width:5px; margin-right:-5px; cursor:col-resize; touch-action:none; }
   .pg-controller-resize:hover { background:var(--pg-hover); }
-  .pg-controller-tasks { box-sizing:border-box; flex:none; min-width:0; display:flex; flex-direction:column; border-left:1px solid var(--pg-line); background:#0C0F13; }
+  .pg-controller-tasks { box-sizing:border-box; flex:none; min-width:0; display:flex; flex-direction:column; border-left:1px solid var(--pg-line); background:var(--pg-panel); }
+  .pg-controller-task-details { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; background:var(--pg-base); }
+  .pg-controller-task-details > .pg-controller-task-head { justify-content:space-between; border-bottom:1px solid var(--pg-line); }
+  .pg-controller-task-details .pg-controller-task-content { padding-top:var(--pg-s12); }
   .pg-controller-task-head { display:flex; align-items:center; gap:10px; padding:14px var(--pg-s16) 10px; }
-  .pg-controller-tasks h2 { flex:none; font-size:15px; font-weight:600; margin:0; }
-  .pg-controller-tasks .pg-controller-task-intro { margin:0; padding:0 var(--pg-s16) var(--pg-s12); font-size:12px; }
+  :is(.pg-controller-tasks,.pg-controller-task-details) h2 { flex:none; font-size:15px; font-weight:600; margin:0; }
+  .pg-controller-task-details .pg-controller-task-intro { margin:0; padding:0 var(--pg-s16) var(--pg-s12); font-size:12px; }
   .pg-controller-evidence-info { position:relative; flex:none; }
   .pg-controller-evidence-info summary { display:flex; align-items:center; gap:4px; color:var(--pg-muted); cursor:pointer; border-radius:var(--pg-r4); padding:5px 3px; font-size:11px; }
   .pg-controller-evidence-info summary:hover,.pg-controller-evidence-info[open] summary { color:var(--pg-text); }
@@ -3705,14 +3971,34 @@ var controllerPanelCss = `
   .pg-controller-task-empty li + li { margin-top:7px; }
   .pg-controller-task-empty .pg-button { min-height:30px; }
   .pg-controller-task-count { min-width:0; overflow-wrap:anywhere; color:var(--pg-label); font:11px/1.5 var(--pg-font-mono); }
-  .pg-button.pg-controller-refresh { margin-left:auto; display:grid; place-items:center; width:var(--pg-h30); min-height:var(--pg-h30); padding:0; border-color:#222833; border-radius:var(--pg-r6); color:var(--pg-muted); }
+  .pg-button.pg-controller-refresh { margin-left:auto; display:grid; place-items:center; width:var(--pg-h30); min-height:var(--pg-h30); padding:0; border-color:var(--pg-control-line); border-radius:var(--pg-r6); color:var(--pg-muted); }
   .pg-controller-task-status { display:flex; align-items:center; flex-wrap:wrap; gap:var(--pg-s8); padding:0 var(--pg-s16) 10px; color:var(--pg-label); font:10.5px/1.5 var(--pg-font-mono); }
-  .pg-controller-rule { flex:1; height:1px; background:#1A1F27; }
+  .pg-controller-rule { flex:1; height:1px; background:var(--pg-line); }
   .pg-controller-evidence { display:inline-flex; align-items:center; gap:var(--pg-s4); }
   .pg-controller-evidence::before { content:""; box-sizing:border-box; width:8px; height:8px; border:1px solid var(--pg-muted); }
   .pg-controller-evidence[data-evidence=host]::before { background:linear-gradient(135deg,var(--pg-muted) 50%,transparent 50%); }
   .pg-controller-evidence[data-evidence=none]::before { border:1px dashed var(--pg-label); }
   .pg-controller-task-content { overflow:auto; min-height:0; padding:0 10px 12px; scrollbar-width:thin; scrollbar-color:var(--pg-control-line) transparent; }
+  .pg-rail-attention,.pg-rail-section { display:grid; gap:var(--pg-s8); margin:0 4px var(--pg-s12); padding:10px 0 0; }
+  .pg-rail-attention > h2,.pg-rail-section > h2 { font-size:13px; }
+  .pg-controller-tasks .pg-rail-quiet { margin:0 4px var(--pg-s12); padding:7px 0; }
+  .pg-rail-attention > .pg-rail-quiet { margin-inline:0; }
+  .pg-rail-action { display:grid; align-items:start; gap:6px; padding:9px var(--pg-s12); border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-control); overflow-wrap:anywhere; }
+  .pg-rail-action[data-kind=material],.pg-rail-action[data-kind=quota] { border-inline-start-color:var(--pg-accent); }
+  .pg-rail-action[data-kind=failure] { border-inline-start-color:var(--pg-error); }
+  .pg-rail-action h3 { margin:0; font-size:12px; font-weight:600; }
+  .pg-controller-tasks .pg-rail-action p,.pg-controller-tasks .pg-rail-section p { margin:0; font-size:11.5px; }
+  .pg-rail-action > .pg-button { justify-self:start; }
+  .pg-rail-action .pg-actions { display:flex; flex-wrap:wrap; gap:6px; margin:0; }
+  .pg-rail-action .pg-button { min-height:27px; padding:4px 9px; font-size:11.5px; }
+  .pg-rail-material-paths { margin:0; padding-inline-start:16px; color:var(--pg-muted); font:11px/1.5 var(--pg-font-mono); }
+  .pg-rail-section { border-top:1px solid var(--pg-line); }
+  .pg-rail-section ul { display:grid; gap:5px; list-style:none; margin:0; padding:0; }
+  .pg-rail-section li { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; font-size:12px; overflow-wrap:anywhere; }
+  .pg-rail-section li small { color:var(--pg-muted); font-size:11px; }
+  .pg-rail-section .pg-rail-running-copy { display:grid; gap:2px; min-width:0; }
+  .pg-rail-section .pg-rail-running-dot { flex:none; width:6px; height:6px; border-radius:50%; background:var(--pg-success); }
+  .pg-rail-section .pg-rail-result-link { margin-inline-start:auto; min-height:22px; padding:1px 6px; }
   .pg-controller-tasks p { color:var(--pg-muted); font-size:13px; line-height:1.5; }
   .pg-controller-challenge,.pg-controller-maintenance { margin-bottom:6px; }
   .pg-controller-group { display:flex; align-items:center; gap:var(--pg-s8); padding:var(--pg-s8); border-radius:var(--pg-r6); cursor:pointer; }
@@ -3726,7 +4012,7 @@ var controllerPanelCss = `
   .pg-controller-group-label .pg-controller-group-overview { margin-top:3px; color:var(--pg-muted); }
   .pg-controller-maintenance .pg-controller-group-label { color:var(--pg-label); font-weight:400; }
   .pg-controller-group-rows { display:grid; gap:2px; padding:2px 0 6px 18px; }
-  .pg-controller-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; width:100%; padding:10px 12px; border:1px solid #1A1F27; border-radius:var(--pg-r8); background:var(--pg-control); color:var(--pg-text); text-align:left; font:inherit; cursor:pointer; }
+  .pg-controller-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; width:100%; padding:10px 12px; border:1px solid var(--pg-line); border-radius:var(--pg-r8); background:var(--pg-control); color:var(--pg-text); text-align:left; font:inherit; cursor:pointer; }
   .pg-controller-row:hover:not(:disabled) { background:var(--pg-hover); }
   .pg-controller-row:disabled { color:var(--pg-label); cursor:default; }
   .pg-controller-row strong { font-size:13.5px; line-height:1.35; font-weight:500; overflow-wrap:anywhere; }
@@ -3748,13 +4034,13 @@ var controllerPanelCss = `
   .pg-controller-detail > p { margin:0; }
   .pg-controller-result { display:grid; gap:var(--pg-s8); }
   .pg-controller-result h4 { display:flex; align-items:center; gap:var(--pg-s8); margin:0; color:var(--pg-label); font:10.5px/1.5 var(--pg-font-mono); letter-spacing:.08em; }
-  .pg-controller-result h4::after { content:""; flex:1; height:1px; background:#1A1F27; }
-  .pg-controller-markdown { min-width:0; color:#D3D9E1; overflow-wrap:anywhere; font-size:13.5px; line-height:1.55; }
+  .pg-controller-result h4::after { content:""; flex:1; height:1px; background:var(--pg-line); }
+  .pg-controller-markdown { min-width:0; color:var(--pg-text); overflow-wrap:anywhere; font-size:13.5px; line-height:1.55; }
   .pg-controller-markdown pre,.pg-controller-markdown table,.pg-controller-raw pre { max-width:100%; overflow:auto; }
   .pg-controller-markdown > pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; }
-  .pg-controller-raw { border:1px solid #1A1F27; border-radius:var(--pg-r8); background:var(--pg-ink); color:var(--pg-muted); font-size:12.5px; }
+  .pg-controller-raw { border:1px solid var(--pg-line); border-radius:var(--pg-r8); background:var(--pg-inset); color:var(--pg-muted); font-size:12.5px; }
   .pg-controller-raw summary { padding:9px var(--pg-s12); cursor:pointer; }
-  .pg-controller-raw pre { margin:0; padding:10px var(--pg-s12); border-top:1px solid #161B22; white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.55 var(--pg-font-mono); }
+  .pg-controller-raw pre { margin:0; padding:10px var(--pg-s12); border-top:1px solid var(--pg-line); white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.55 var(--pg-font-mono); }
   .pg-controller-error,.pg-controller-tasks .pg-controller-error { color:var(--pg-error); }
   @media (max-width:600px) {
     .pg-controller-bar { gap:4px 8px; padding:4px 8px; }
@@ -3770,13 +4056,13 @@ var controllerPanelCss = `
 `;
 
 // src/client/home/index.js
-var React14 = __toESM(require("react"), 1);
+var React15 = __toESM(require("react"), 1);
 
 // src/client/catalog/detail.js
-var React11 = __toESM(require("react"), 1);
+var React12 = __toESM(require("react"), 1);
 
 // src/client/shared/drawer.js
-var React10 = __toESM(require("react"), 1);
+var React11 = __toESM(require("react"), 1);
 var tabbableSelector = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
 function tabbables(container) {
   return [...container.querySelectorAll?.(tabbableSelector) || []].filter((node) => node.tabIndex !== -1 && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0));
@@ -3785,7 +4071,7 @@ __name(tabbables, "tabbables");
 var DOCUMENT_POSITION_PRECEDING = 2;
 var DOCUMENT_POSITION_FOLLOWING = 4;
 function useDrawerFocus(fallback) {
-  const [focus] = React10.useState(() => ({ opener: typeof document === "undefined" ? null : document.activeElement, dialog: null, title: null, restored: false, dismiss: /* @__PURE__ */ __name(() => {
+  const [focus] = React11.useState(() => ({ opener: typeof document === "undefined" ? null : document.activeElement, dialog: null, title: null, restored: false, dismiss: /* @__PURE__ */ __name(() => {
   }, "dismiss") }));
   focus.fallback = fallback;
   focus.restore = () => {
@@ -3794,7 +4080,7 @@ function useDrawerFocus(fallback) {
     const body = typeof document === "undefined" ? void 0 : document.body;
     [focus.opener, focus.fallback?.()].flat().find((node) => node && node !== body && node.isConnected)?.focus?.();
   };
-  React10.useEffect(() => {
+  React11.useEffect(() => {
     focus.restored = false;
     focus.title?.focus?.();
     const inForeignDialog = /* @__PURE__ */ __name((target) => {
@@ -3838,7 +4124,7 @@ var catalogCss = `
   .pg-workbench-catalog .pg-workbench-grid{align-items:stretch}
   .pg-workbench .pg-guide.pg-catalog{container-type:inline-size;display:grid;grid-template-columns:minmax(0,248px) minmax(0,1fr);margin:0;padding:0;border:0;border-radius:0;background:var(--pg-base);height:100%;min-height:0}
   .pg-catalog-sidebar,.pg-catalog-main{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--pg-line) transparent;min-width:0}
-  .pg-catalog-sidebar{padding:18px 12px;background:#0B0D10;border-right:1px solid var(--pg-line)}
+  .pg-catalog-sidebar{padding:18px 12px;background:var(--pg-bar);border-right:1px solid var(--pg-line)}
   .pg-catalog-caption{margin:0 10px 12px;font:10.5px/1.5 var(--pg-font-mono);color:var(--pg-label);letter-spacing:.08em}
   .pg-catalog-competitions{display:grid;gap:4px}
   .pg-catalog-mobile-select{display:none}
@@ -3849,7 +4135,7 @@ var catalogCss = `
   .pg-catalog-competition strong{font-size:13px;font-weight:500}
   .pg-catalog-competition small{color:var(--pg-label);font-size:11.5px}
   .pg-catalog-dot{box-sizing:border-box;width:7px;height:7px;flex:none;border:1px solid var(--pg-label);border-radius:100%}
-  .pg-catalog-dot[data-state=live]{background:var(--pg-accent);border-color:var(--pg-accent)}
+  .pg-catalog-dot[data-state=live]{background:var(--pg-success);border-color:var(--pg-success)}
   .pg-catalog-dot[data-state=upcoming]{background:var(--pg-info);border-color:var(--pg-info)}
   .pg-catalog-main{box-sizing:border-box;width:100%;max-width:1192px;margin:0 auto;padding:22px 44px 40px}
   .pg-catalog .pg-competition-info{gap:14px 24px;margin:0 0 18px;padding:18px 20px;min-height:57px;border:1px solid var(--pg-line);border-radius:12px;background:var(--pg-panel)}
@@ -3883,11 +4169,11 @@ var catalogCss = `
   .pg-catalog .pg-filter-check input{appearance:none;position:relative;width:28px;height:16px;margin:0;background:var(--pg-control-line);border-radius:999px;cursor:pointer}
   .pg-catalog .pg-filter-check input::before{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:100%;background:var(--pg-muted)}
   .pg-catalog .pg-filter-check input:checked{background:var(--pg-accent)}
-  .pg-catalog .pg-filter-check input:checked::before{left:14px;background:var(--pg-ink)}
+  .pg-catalog .pg-filter-check input:checked::before{left:14px;background:var(--pg-inset)}
   .pg-catalog .pg-filter-check input:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
   .pg-catalog .pg-catalog-groups{margin:0;gap:6px}
   .pg-catalog .pg-group-chip{min-height:30px;border-radius:var(--pg-r6);background:var(--pg-control);color:var(--pg-muted);padding:4px 11px;font-size:12.5px}
-  .pg-catalog .pg-group-chip[aria-pressed=true]{background:var(--pg-accent);color:var(--pg-ink)}
+  .pg-catalog .pg-group-chip[aria-pressed=true]{background:var(--pg-accent);color:var(--pg-on-accent)}
   .pg-catalog .pg-group-count{font-family:var(--pg-font-mono);font-size:10.5px}
   .pg-catalog-stats{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:16px 0 18px;color:var(--pg-label);font:11px/1.5 var(--pg-font-mono)}
   .pg-catalog .pg-catalog-count{margin:0;font:inherit;color:inherit}
@@ -3910,11 +4196,11 @@ var catalogCss = `
   .pg-challenge-progress-group:has(.pg-challenge-progress + .pg-challenge-progress){gap:2px;margin-block:8px 4px;padding-block:4px}
   .pg-challenge-progress-group:has(.pg-challenge-progress + .pg-challenge-progress) .pg-challenge-progress{line-height:17px}
   .pg-challenge-progress::before{content:"";width:7px;height:7px;flex:none;border-radius:50%;background:var(--pg-label)}
-  .pg-challenge-progress[data-tone=running]::before{background:var(--pg-accent)}
+  .pg-challenge-progress[data-tone=running]::before{background:var(--pg-success)}
   .pg-challenge-progress[data-tone=result]::before{background:var(--pg-text)}
   .pg-catalog .pg-challenge .pg-actions{margin-top:auto;padding-top:6px}
   .pg-catalog .pg-actions .pg-button{min-height:34px;padding:4px 12px;border-radius:var(--pg-r6);font-size:12.5px}
-  .pg-catalog .pg-badge[data-tone=open]{border-color:#2E3A1E}
+  .pg-catalog .pg-badge[data-tone=open]{border-color:var(--pg-success-line)}
   @container (max-width:1230px){
     .pg-catalog-main{padding-inline:24px}
     .pg-catalog .pg-challenge-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -3947,7 +4233,7 @@ var challengeDetailCss = `
   .pg-challenge-drawer .pg-drawer-title{font-size:24px;font-weight:600;letter-spacing:-.015em;line-height:1.3}
   .pg-detail-facts,.pg-detail-tags{display:flex;flex-wrap:wrap;gap:6px}
   .pg-detail-facts .pg-badge{min-height:22px;padding:0 8px;font-size:12px}
-  .pg-detail-facts .pg-badge[data-tone=open]{border-color:#2E3A1E}
+  .pg-detail-facts .pg-badge[data-tone=open]{border-color:var(--pg-success-line)}
   .pg-detail-tabs{display:flex;gap:2px;flex:none;margin-top:15px;padding:0 14px;overflow-x:auto;border-bottom:1px solid var(--pg-line)}
   .pg-detail-tabs .pg-button{min-height:40px;padding:0 10px;border:0;border-bottom:2px solid transparent;border-radius:0;white-space:nowrap;color:var(--pg-muted)}
   .pg-detail-tabs .pg-button[aria-selected=true]{border-color:var(--pg-accent);color:var(--pg-text);font-weight:600}
@@ -4206,15 +4492,15 @@ function challengeOverview(detail, progress2) {
 }
 __name(challengeOverview, "challengeOverview");
 function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competition, group, progress: progress2, close, focusFallback }) {
-  const [detail, setDetail] = React11.useState(null);
-  const [busy, setBusy] = React11.useState(false);
-  const [failed, setFailed] = React11.useState(false);
-  const [expanded, setExpanded] = React11.useState(false);
-  const [tab, setTab] = React11.useState("overview");
-  const [copyStatus, setCopyStatus] = React11.useState("");
-  const tabId = React11.useId();
-  const [status, setStatus] = React11.useState(null);
-  const [latest] = React11.useState(() => ({ controller: null, closed: false }));
+  const [detail, setDetail] = React12.useState(null);
+  const [busy, setBusy] = React12.useState(false);
+  const [failed, setFailed] = React12.useState(false);
+  const [expanded, setExpanded] = React12.useState(false);
+  const [tab, setTab] = React12.useState("overview");
+  const [copyStatus, setCopyStatus] = React12.useState("");
+  const tabId = React12.useId();
+  const [status, setStatus] = React12.useState(null);
+  const [latest] = React12.useState(() => ({ controller: null, closed: false }));
   const challengeId = String(challenge.id);
   const load = /* @__PURE__ */ __name(async () => {
     latest.controller?.abort();
@@ -4254,7 +4540,7 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
     close();
   }, "dismiss");
   focus.dismiss = dismiss;
-  React11.useEffect(() => {
+  React12.useEffect(() => {
     latest.closed = false;
     load();
     return () => {
@@ -4423,7 +4709,7 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
 __name(ChallengeDetailDrawer, "ChallengeDetailDrawer");
 
 // src/client/catalog/index.js
-var React13 = __toESM(require("react"), 1);
+var React14 = __toESM(require("react"), 1);
 
 // src/client/catalog/progress.js
 var samePlatform = /* @__PURE__ */ __name((base, other) => Boolean(base && other && webRootOf(base) === webRootOf(other)), "samePlatform");
@@ -4469,11 +4755,11 @@ function progressSummary(progress2, msg2) {
 __name(progressSummary, "progressSummary");
 
 // src/client/catalog/detail-progress.js
-var React12 = __toESM(require("react"), 1);
+var React13 = __toESM(require("react"), 1);
 function useChallengeDetailProgress({ detail, active = true, account, webBase, query, controllerRows, taskSessions }) {
-  const [history, setHistory] = React12.useState(null);
+  const [history, setHistory] = React13.useState(null);
   const signedIn = account != null && account !== "";
-  React12.useEffect(() => {
+  React13.useEffect(() => {
     if (!signedIn || !active || !webBase || !detail) {
       setHistory(null);
       return;
@@ -4576,27 +4862,27 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
   const target = catalogNotice?.target;
   const noticeTitle = catalogNotice && msg(catalogNotice.titleZh || catalogNotice.title, catalogNotice.title || catalogNotice.titleZh);
   const noticeCompetition = target?.competition ? `competition:${target.competition}` : target?.season ? `season:${target.season}` : "";
-  const [gatedIds] = React13.useState(() => new Set(target?.gatedChallengeId ? [target.gatedChallengeId] : []));
-  const [search, setSearch] = React13.useState("");
-  const [season, setSeason] = React13.useState(noticeCompetition || destination?.value || "");
-  const [period, setPeriod] = React13.useState(target?.period ?? destination?.period ?? "");
-  const [group, setGroup] = React13.useState(target?.group ?? "");
-  const [origin, setOrigin] = React13.useState("");
-  const [disciplineChoice, setDisciplineChoice] = React13.useState("");
-  const [otherDiscipline, setOtherDiscipline] = React13.useState("");
-  const [appliedOther, setAppliedOther] = React13.useState(null);
-  const [sort, setSort] = React13.useState("newest");
-  const [openOnly, setOpenOnly] = React13.useState(false);
-  const [competitionTable, setCompetitionTable] = React13.useState(null);
-  const [list, setList] = React13.useState(null);
-  const [facets, setFacets] = React13.useState(null);
-  const [busy, setBusy] = React13.useState("");
-  const [failure, setFailure] = React13.useState(null);
-  const [status, setStatus] = React13.useState(null);
-  const [notice, setNotice] = React13.useState(null);
-  const [latest] = React13.useState(() => ({ controller: null, metadataOnly: false, facets: null, heading: null, count: null, more: null, details: /* @__PURE__ */ new Map(), refocus: null }));
-  const [detail, setDetail] = React13.useState(null);
-  const [catalogHistory, setCatalogHistory] = React13.useState(null);
+  const [gatedIds] = React14.useState(() => new Set(target?.gatedChallengeId ? [target.gatedChallengeId] : []));
+  const [search, setSearch] = React14.useState("");
+  const [season, setSeason] = React14.useState(noticeCompetition || destination?.value || "");
+  const [period, setPeriod] = React14.useState(target?.period ?? destination?.period ?? "");
+  const [group, setGroup] = React14.useState(target?.group ?? "");
+  const [origin, setOrigin] = React14.useState("");
+  const [disciplineChoice, setDisciplineChoice] = React14.useState("");
+  const [otherDiscipline, setOtherDiscipline] = React14.useState("");
+  const [appliedOther, setAppliedOther] = React14.useState(null);
+  const [sort, setSort] = React14.useState("newest");
+  const [openOnly, setOpenOnly] = React14.useState(false);
+  const [competitionTable, setCompetitionTable] = React14.useState(null);
+  const [list, setList] = React14.useState(null);
+  const [facets, setFacets] = React14.useState(null);
+  const [busy, setBusy] = React14.useState("");
+  const [failure, setFailure] = React14.useState(null);
+  const [status, setStatus] = React14.useState(null);
+  const [notice, setNotice] = React14.useState(null);
+  const [latest] = React14.useState(() => ({ controller: null, metadataOnly: false, facets: null, heading: null, count: null, more: null, details: /* @__PURE__ */ new Map(), refocus: null }));
+  const [detail, setDetail] = React14.useState(null);
+  const [catalogHistory, setCatalogHistory] = React14.useState(null);
   const openDetail = /* @__PURE__ */ __name((item) => setDetail({ ...item }), "openDetail");
   const discipline = disciplineChoice === OTHER_DISCIPLINE ? appliedOther : disciplineChoice;
   const otherPending = discipline === null;
@@ -4683,9 +4969,9 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
       }
     }
   }, "readFirstPage");
-  const load = /* @__PURE__ */ __name((changes = {}, { discipline: nextDiscipline = discipline, ...options } = {}) => {
+  const load = /* @__PURE__ */ __name((changes = {}, { discipline: nextDiscipline = discipline, ...options2 } = {}) => {
     if (nextDiscipline === null) return;
-    return readFirstPage({ ...filters, discipline: nextDiscipline, ...changes }, options);
+    return readFirstPage({ ...filters, discipline: nextDiscipline, ...changes }, options2);
   }, "load");
   const canLoadMore = Boolean(list?.hasMore) && list.selection === listSelection(filters) && (!failure || failure.kind === "more") && !otherPending && JSON.stringify(list.input) === JSON.stringify(catalogInput(filters));
   const loadMore = /* @__PURE__ */ __name(async () => {
@@ -4726,14 +5012,14 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
     }
   }, "loadMore");
   const retry = /* @__PURE__ */ __name(() => failure?.kind === "more" ? canLoadMore ? loadMore() : load() : load(failure?.filters, { refresh: failure?.refresh }), "retry");
-  React13.useEffect(() => {
+  React14.useEffect(() => {
     load();
     return () => {
       latest.controller?.abort();
       latest.controller = null;
     };
   }, [query]);
-  React13.useEffect(() => {
+  React14.useEffect(() => {
     const ids = latest.refocus;
     if (!ids) return;
     latest.refocus = null;
@@ -4768,7 +5054,7 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
   }));
   const trackedIds = JSON.stringify(loaded.map(({ id }) => String(id)).filter((id) => tracked.has(id)));
   const signedIn = account != null && account !== "";
-  React13.useEffect(() => {
+  React14.useEffect(() => {
     if (!signedIn) {
       setCatalogHistory(null);
       return;
@@ -4783,7 +5069,7 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
     return () => abort.abort();
   }, [active, account, webBase, query, shownList, trackedIds]);
   const detailProgress = useChallengeDetailProgress({ detail, active, account, webBase, query, controllerRows, taskSessions });
-  const matchesAccount = /* @__PURE__ */ __name((snapshot2) => snapshot2 && snapshot2.account === account && snapshot2.webBase === webBase && snapshot2.query === query, "matchesAccount");
+  const matchesAccount = /* @__PURE__ */ __name((snapshot) => snapshot && snapshot.account === account && snapshot.webBase === webBase && snapshot.query === query, "matchesAccount");
   const historyById = matchesAccount(catalogHistory) ? catalogHistory.byId : void 0;
   const progressFor = /* @__PURE__ */ __name((item, history) => challengeProgress(item.id, controllerRows, taskSessions, history, webBase, account), "progressFor");
   const groupFor = /* @__PURE__ */ __name((item) => {
@@ -5367,22 +5653,22 @@ function withHistoryAttempt(item, attempt, { latest, closed }) {
 }
 __name(withHistoryAttempt, "withHistoryAttempt");
 var clock = /* @__PURE__ */ __name((time) => `${String(new Date(time).getHours()).padStart(2, "0")}:${String(new Date(time).getMinutes()).padStart(2, "0")}`, "clock");
-async function refreshAttempts(store, keys, scope) {
+async function refreshAttempts(store2, keys, scope) {
   if (!keys.length || scope.pending("attempts")) return;
   const round = scope.begin("attempts");
   if (!round) return;
-  const { query } = store;
+  const { query } = store2;
   const wanted = keys.flatMap((key2) => {
-    const receipt = store.receipts.get(key2);
+    const receipt = store2.receipts.get(key2);
     if (!receipt) return [];
     const { scope: scope2, attemptId, snapshots } = receipt;
     return [{ key: key2, input: { action: "attempt", attemptId, ...scope2 }, snapshots }];
   });
-  store.startedAt = Date.now();
-  store.publish();
+  store2.startedAt = Date.now();
+  store2.publish();
   const fresh = [];
   let next = 0;
-  const stillTracked = /* @__PURE__ */ __name(({ key: key2, snapshots }) => [...snapshots.keys()].some((id) => store.receipts.get(key2)?.snapshots.has(id)), "stillTracked");
+  const stillTracked = /* @__PURE__ */ __name(({ key: key2, snapshots }) => [...snapshots.keys()].some((id) => store2.receipts.get(key2)?.snapshots.has(id)), "stillTracked");
   const worker = /* @__PURE__ */ __name(async () => {
     while (next < wanted.length && round.isCurrent()) {
       const request = wanted[next++];
@@ -5402,8 +5688,8 @@ async function refreshAttempts(store, keys, scope) {
   if (!round.isCurrent()) return;
   round.finish();
   const updates = fresh.filter(stillTracked).map(({ key: key2, snapshots, attempt }) => {
-    const previous = store.attempts[key2];
-    const current = store.receipts.get(key2).snapshots;
+    const previous = store2.attempts[key2];
+    const current = store2.receipts.get(key2).snapshots;
     const overlays = /* @__PURE__ */ new Map();
     for (const [receiptId, receipt] of snapshots) {
       const latest = current.get(receiptId);
@@ -5416,14 +5702,14 @@ async function refreshAttempts(store, keys, scope) {
   });
   const tracked = wanted.filter(stillTracked).length;
   if (tracked) {
-    store.attempts = { ...store.attempts, ...Object.fromEntries(updates) };
-    store.failed = updates.length < tracked;
-    if (!store.failed) {
-      store.refreshedAt = Date.now();
-      store.partial = false;
-    } else if (updates.length) store.partial = true;
+    store2.attempts = { ...store2.attempts, ...Object.fromEntries(updates) };
+    store2.failed = updates.length < tracked;
+    if (!store2.failed) {
+      store2.refreshedAt = Date.now();
+      store2.partial = false;
+    } else if (updates.length) store2.partial = true;
   }
-  store.publish();
+  store2.publish();
 }
 __name(refreshAttempts, "refreshAttempts");
 
@@ -5444,19 +5730,24 @@ var homeCss = `
   .pg-home-stats > div { display:flex; flex-direction:column-reverse; gap:3px; }
   .pg-home-stats dt,.pg-home-work-facts dt { color:var(--pg-muted); font-size:12px; }
   .pg-home-stats dd { color:var(--pg-text); margin:0; font:600 clamp(13px,1.82cqw,26px)/1.15 var(--pg-font-mono); overflow-wrap:anywhere; }
+  .pg-home-stats dd .pg-home-section-status { margin:4px 0 0; }
+  .pg-home-section-status { display:flex; flex-wrap:wrap; align-items:center; gap:4px var(--pg-s8); margin-bottom:var(--pg-s8); color:var(--pg-muted); font:12px/1.4 var(--pg-font-mono); }
+  .pg-home-section-status .pg-button { min-height:24px; padding-inline:6px; }
+  .pg-home-placeholder { min-width:0; padding:var(--pg-s12) var(--pg-s16); border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-control); }
+  .pg-home-placeholder .pg-home-section-status { margin:var(--pg-s8) 0 0; }
   .pg-home-work { padding:var(--pg-s16); }
   .pg-home-work > h2 { border-bottom:1px solid var(--pg-control-line); padding-bottom:10px; margin-bottom:10px; }
   .pg-home-work-facts { display:grid; }
   .pg-home-work-facts > div { display:flex; justify-content:space-between; align-items:center; gap:10px; min-height:30px; }
   .pg-home-work-facts dd { margin:0; text-align:right; font:12px/1.45 var(--pg-font-mono); overflow-wrap:anywhere; }
   .pg-home-ready::before,.pg-home-contest-meta [data-status]::before { content:''; display:inline-block; width:7px; height:7px; margin-right:6px; border:1px solid currentColor; border-radius:50%; }
-  .pg-home-ready::before { color:var(--pg-info); background:currentColor; }
+  .pg-home-ready::before { color:light-dark(var(--pg-success),var(--pg-info)); background:currentColor; }
   .pg-home-readiness,.pg-home-contest-list,.pg-home-lists ul { margin:0; padding:0; list-style:none; }
   .pg-home-readiness { display:grid; gap:3px; margin-top:6px; }
   .pg-home-readiness li { display:grid; grid-template-columns:22px minmax(0,1fr) auto auto; align-items:center; gap:7px; min-height:38px; border-radius:var(--pg-r4); padding:3px 4px; }
   .pg-home-readiness li[data-state=next] { background:var(--pg-hover); }
   .pg-home-step { display:grid; place-items:center; width:20px; height:20px; border:1px dashed var(--pg-label); border-radius:50%; color:var(--pg-muted); font:10px var(--pg-font-mono); }
-  .pg-home-readiness [data-state=done] .pg-home-step { color:var(--pg-accent); border-style:solid; }
+  .pg-home-readiness [data-state=done] .pg-home-step { color:var(--pg-success); border-style:solid; }
   .pg-home-readiness [data-state=next] .pg-home-step { border-style:solid; color:var(--pg-text); }
   .pg-home-readiness strong { font-weight:550; font-size:12px; }
   .pg-home-readiness small { display:block; color:var(--pg-label); font-size:11px; }
@@ -5470,12 +5761,12 @@ var homeCss = `
   .pg-home-contest { display:grid; grid-template-rows:auto 1fr; align-items:start; gap:8px; padding:var(--pg-s12) var(--pg-s16); }
   .pg-home-contest h3 { overflow-wrap:anywhere; }
   .pg-home-contest-meta { display:flex; flex-wrap:wrap; gap:5px 12px; align-items:center; font:11px/1.4 var(--pg-font-mono); color:var(--pg-muted); }
-  .pg-home-contest-meta [data-status=live] { color:var(--pg-accent); }
+  .pg-home-contest-meta [data-status=live] { color:var(--pg-success); }
   .pg-home-contest-meta [data-status=live]::before { background:currentColor; }
   .pg-home-contest-progress { appearance:none; width:min(180px,100%); height:3px; border:0; border-radius:3px; background:var(--pg-control-line); }
   .pg-home-contest-progress::-webkit-progress-bar { border-radius:3px; background:var(--pg-control-line); }
-  .pg-home-contest-progress::-webkit-progress-value { border-radius:3px; background:var(--pg-accent); }
-  .pg-home-contest-progress::-moz-progress-bar { border-radius:3px; background:var(--pg-accent); }
+  .pg-home-contest-progress::-webkit-progress-value { border-radius:3px; background:var(--pg-success); }
+  .pg-home-contest-progress::-moz-progress-bar { border-radius:3px; background:var(--pg-success); }
   .pg-home-contest .pg-button { justify-self:start; align-self:end; min-height:28px; }
   .pg-home-lists { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:var(--pg-s16); }
   .pg-home-lists > section { padding:var(--pg-s12) var(--pg-s16); }
@@ -5494,6 +5785,8 @@ var homeCss = `
 
 // src/client/home/index.js
 var HOME_REFRESH_MS = 5 * 60 * 1e3;
+var HOME_SECTIONS = ["facets", "participation", "discussions", "competitions", "challenges", "feed"];
+var updateTime = new Intl.DateTimeFormat(void 0, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 var positiveCount = /* @__PURE__ */ __name((value) => Number.isSafeInteger(value) && value > 0, "positiveCount");
 var formatHomeNumber = /* @__PURE__ */ __name((value) => new Intl.NumberFormat(currentLanguage() === "zh" ? "zh-CN" : "en").format(value), "formatHomeNumber");
 var offsetTime = /[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
@@ -5535,18 +5828,109 @@ function homeAction(label2, onClick, primary = false, extra = {}) {
   return h("button", { ...extra, type: "button", className: "pg-button" + (primary ? " pg-primary" : ""), onClick }, label2);
 }
 __name(homeAction, "homeAction");
-function statsRow(stats) {
+function sectionStatus(block, retry, label2) {
+  if (block?.status === "ready") return null;
+  const updatedAt = block?.entry?.updatedAt;
+  const time = Number.isFinite(updatedAt) ? updateTime.format(updatedAt) : null;
+  const failure = block?.status === "partial" ? block.entry?.metadataStale ? msg("赛事信息暂未同步", "Some competition information could not be refreshed") : msg("有赛程未更新", "Some schedules could not be refreshed") : msg("读取失败", "Could not load");
+  return h(
+    "span",
+    { className: "pg-home-section-status" },
+    time && h("time", { dateTime: new Date(updatedAt).toISOString() }, msg("更新于 " + time, "Updated at " + time)),
+    ["failed", "partial"].includes(block?.status) ? h(
+      React15.Fragment,
+      null,
+      h("span", { role: "status" }, failure),
+      homeAction(msg("重试", "Retry"), retry, false, { "aria-label": msg("重试 " + label2, "Retry " + label2) })
+    ) : h("span", { role: "status" }, msg("加载中", "Loading"))
+  );
+}
+__name(sectionStatus, "sectionStatus");
+function statsRow(sections, refresh) {
   const fields = [
-    ["challenges", msg("开放挑战", "Open challenges")],
-    ["disciplines", msg("学科", "Disciplines")],
-    ["attempts", msg("累计尝试", "Total attempts")],
-    ["discussions", msg("讨论", "Discussions")],
-    ["knights", msg("骑士", "Knights")]
+    ["facets", "challenges", msg("开放挑战", "Open challenges")],
+    ["facets", "disciplines", msg("学科", "Disciplines")],
+    ["facets", "attempts", msg("累计尝试", "Total attempts")],
+    ["discussions", null, msg("讨论", "Discussions")],
+    ["participation", null, msg("骑士", "Knights")]
   ];
-  if (!fields.every(([name]) => positiveCount(stats?.[name]))) return null;
-  return h("dl", { className: "pg-home-stats" }, fields.map(([key2, label2]) => h("div", { key: key2 }, h("dt", null, label2), h("dd", null, formatHomeNumber(stats[key2])))));
+  return h("dl", { className: "pg-home-stats" }, fields.map(([name, key2, label2]) => {
+    const block = sections[name];
+    const data = block?.entry?.value;
+    const value = key2 ? data?.[key2] : data;
+    const count = Number.isSafeInteger(value) && value >= 0 ? formatHomeNumber(value) : null;
+    const status = !key2 || key2 === "challenges" ? sectionStatus(block, () => refresh(name), key2 ? msg("挑战统计", "Challenge statistics") : label2) : null;
+    return h(
+      "div",
+      { key: key2 ?? name },
+      h("dt", null, label2),
+      h("dd", null, count ?? "—", status)
+    );
+  }));
 }
 __name(statsRow, "statsRow");
+function useHomeSections(query) {
+  const scope = useRequestScope([query]);
+  const [home, setHome] = React15.useState(null);
+  const update = /* @__PURE__ */ __name((change) => setHome((current) => ({
+    scope,
+    sections: change(current?.scope === scope ? current.sections : {})
+  })), "update");
+  const setSection = /* @__PURE__ */ __name((name, change) => update((sections) => ({
+    ...sections,
+    [name]: change(sections[name])
+  })), "setSection");
+  async function refresh(name) {
+    const request = scope.begin(name);
+    if (!request) return;
+    setSection(name, (previous) => ({ ...previous, status: "loading" }));
+    try {
+      const result = await query({ action: "home_section", section: name }, request.signal);
+      if (!request.isCurrent()) return;
+      if (result?.value !== void 0) {
+        const { value, updatedAt, metadataStale } = result;
+        setSection(name, () => ({ status: result.ok ? "ready" : "failed", entry: { value, updatedAt, metadataStale } }));
+      } else {
+        setSection(name, (previous) => ({ ...previous, status: "failed" }));
+      }
+    } catch {
+      if (request.isCurrent()) setSection(name, (previous) => ({ ...previous, status: "failed" }));
+    } finally {
+      request.finish();
+    }
+  }
+  __name(refresh, "refresh");
+  React15.useEffect(() => {
+    const request = scope.begin("cache");
+    if (!request) return;
+    const showCached = /* @__PURE__ */ __name(async () => {
+      try {
+        const result = await query({ action: "home_cache" }, request.signal);
+        if (!request.isCurrent() || !result?.ok) return;
+        update((sections) => {
+          const next = { ...sections };
+          for (const name of HOME_SECTIONS) {
+            const entry = result.sections?.[name];
+            if (entry && !next[name]?.entry) next[name] = { ...next[name], entry };
+          }
+          return next;
+        });
+      } catch {
+      } finally {
+        request.finish();
+      }
+    }, "showCached");
+    const refreshAll = /* @__PURE__ */ __name(() => HOME_SECTIONS.forEach((name) => {
+      void refresh(name);
+    }), "refreshAll");
+    void showCached();
+    refreshAll();
+    const timer = setInterval(refreshAll, HOME_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [scope, query]);
+  return [home?.scope === scope ? home.sections : {}, refresh];
+}
+__name(useHomeSections, "useHomeSections");
 function readiness({ workspace, inspection, authStatus, actions }) {
   const codex = inspection?.codex;
   const agentReady = codex === "registered" || codex === "unavailable";
@@ -5613,7 +5997,7 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
     { className: "pg-home-work" },
     h("h2", null, msg("我的工作", "My work")),
     controllerId ? h(
-      React14.Fragment,
+      React15.Fragment,
       null,
       h(
         "dl",
@@ -5639,27 +6023,37 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
   );
 }
 __name(myWork, "myWork");
-function competitionsSection(items, now, actions) {
-  if (!items?.length) return null;
+function competitionsSection(block, now, actions, retry) {
+  const title2 = msg("进行中的比赛", "Ongoing competitions");
+  const items = block?.entry?.value;
+  const partial = block?.status === "ready" && (block.entry?.metadataStale || items?.some(({ periodsStale }) => periodsStale));
+  const status = sectionStatus(partial ? { ...block, status: "partial" } : block, retry, title2);
+  if (!items?.length) return status && h(
+    "section",
+    { className: "pg-home-competitions pg-home-placeholder", "aria-label": title2 },
+    h("strong", null, title2),
+    status
+  );
   return h(
     "section",
-    { className: "pg-home-competitions" },
+    { className: "pg-home-competitions", "aria-label": title2 },
     h(
       "header",
       { className: "pg-home-section-head" },
-      h("h2", null, msg("进行中的比赛", "Ongoing competitions")),
+      h("h2", null, title2),
       h("small", null, msg(items.length + " 场", items.length + " competitions")),
       homeAction(msg("查看全部 →", "View all →"), actions.browse)
     ),
+    status,
     h("ul", { className: "pg-home-contest-list" }, items.map((item) => {
       const period = item.periods?.find(({ slug }) => slug === startingPeriod(item));
       const schedule = period || item;
-      const status = schedule.status;
+      const status2 = schedule.status;
       const remaining = deadline(schedule, now);
       const count = period ? period.count : item.count;
       const start = noticeScheduleDate(schedule.startAt)?.ms;
       const end = noticeScheduleDate(schedule.endAt)?.ms;
-      const progress2 = status === "live" && Number.isFinite(start) && Number.isFinite(end) && start < now && now < end ? (now - start) / (end - start) : void 0;
+      const progress2 = status2 === "live" && Number.isFinite(start) && Number.isFinite(end) && start < now && now < end ? (now - start) / (end - start) : void 0;
       return h(
         "li",
         { key: item.id, className: "pg-home-contest" },
@@ -5667,7 +6061,8 @@ function competitionsSection(items, now, actions) {
         h(
           "div",
           { className: "pg-home-contest-meta" },
-          h("span", { "data-status": status }, competitionStatusText(status)),
+          h("span", { "data-status": status2 }, competitionStatusText(status2)),
+          item.periodsStale && h("span", null, msg("赛程暂未同步", "Schedule out of date")),
           remaining && h("span", null, remaining),
           positiveCount(count) && h("span", null, msg(formatHomeNumber(count) + " 道题", formatHomeNumber(count) + " challenges"))
         ),
@@ -5683,6 +6078,18 @@ function competitionsSection(items, now, actions) {
   );
 }
 __name(competitionsSection, "competitionsSection");
+function listSection(title2, block, retry, list) {
+  const status = sectionStatus(block, retry, title2);
+  if (!list && !status) return null;
+  return h(
+    "section",
+    { className: list ? void 0 : "pg-home-placeholder", "aria-label": title2 },
+    h(list ? "h2" : "strong", null, title2),
+    status,
+    list
+  );
+}
+__name(listSection, "listSection");
 function latestAttempt(result, account) {
   if (!result?.ok) return void 0;
   const when = /* @__PURE__ */ __name(({ createdAt }) => Date.parse(createdAt) || 0, "when");
@@ -5690,34 +6097,12 @@ function latestAttempt(result, account) {
 }
 __name(latestAttempt, "latestAttempt");
 function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
-  const [snapshot2, setSnapshot] = React14.useState(null);
-  const [attempt, setAttempt] = React14.useState(null);
-  const [detail, setDetail] = React14.useState(null);
-  const heading = React14.useRef(null);
-  const entries = React14.useRef(/* @__PURE__ */ new Map());
-  React14.useEffect(() => {
-    const abort = new AbortController();
-    let running = false;
-    const refresh = /* @__PURE__ */ __name(async () => {
-      if (running) return;
-      running = true;
-      try {
-        const result = await query({ action: "home" }, abort.signal);
-        if (!abort.signal.aborted) setSnapshot(result?.ok ? result : null);
-      } catch {
-        if (!abort.signal.aborted) setSnapshot(null);
-      } finally {
-        running = false;
-      }
-    }, "refresh");
-    void refresh();
-    const timer = setInterval(refresh, HOME_REFRESH_MS);
-    return () => {
-      clearInterval(timer);
-      abort.abort();
-    };
-  }, [query]);
-  React14.useEffect(() => {
+  const [sections, refresh] = useHomeSections(query);
+  const [attempt, setAttempt] = React15.useState(null);
+  const [detail, setDetail] = React15.useState(null);
+  const heading = React15.useRef(null);
+  const entries = React15.useRef(/* @__PURE__ */ new Map());
+  React15.useEffect(() => {
     setAttempt(null);
     if (!controllerId || authStatus !== "authenticated" || account == null) return;
     const abort = new AbortController();
@@ -5736,8 +6121,36 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
     account: authStatus === "authenticated" ? account : void 0
   });
   const now = Date.now();
-  const feed = snapshot2?.feed?.slice(0, 8).map((item) => ({ ...item, text: feedText(item.text) })).filter((item) => item.text);
-  const challenges = snapshot2?.challenges?.slice(0, 6);
+  const feed = sections.feed?.entry?.value?.slice(0, 8).map((item) => ({ ...item, text: feedText(item.text) })).filter((item) => item.text);
+  const challenges = sections.challenges?.entry?.value?.slice(0, 6);
+  const latestList = challenges?.length ? h("ul", { className: "pg-home-latest" }, challenges.map((item) => {
+    const title2 = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
+    return h(
+      "li",
+      { key: item.id },
+      h("button", {
+        type: "button",
+        "aria-haspopup": "dialog",
+        ref: /* @__PURE__ */ __name((node) => {
+          if (node) entries.current.set(item.id, node);
+          else entries.current.delete(item.id);
+        }, "ref"),
+        onClick: /* @__PURE__ */ __name(() => setDetail({ ...item }), "onClick")
+      }, title2),
+      positiveCount(item.attempts) ? h("span", null, msg(formatHomeNumber(item.attempts) + " 次", formatHomeNumber(item.attempts) + " attempts")) : null
+    );
+  })) : null;
+  const feedList = feed?.length ? h("ul", { className: "pg-home-feed" }, feed.map((item, index) => {
+    const when = relativeFeedTime(item.time, now);
+    return h(
+      "li",
+      { key: index },
+      h("span", null, item.text),
+      when ? h("time", { dateTime: item.time }, when) : null
+    );
+  })) : null;
+  const latestSection = listSection(msg("最新挑战", "Latest challenges"), sections.challenges, () => refresh("challenges"), latestList);
+  const feedSection = listSection(msg("实时动态", "Live activity"), sections.feed, () => refresh("feed"), feedList);
   return h(
     "main",
     { className: "pg-home", "aria-label": msg("Playground 首页", "Playground home") },
@@ -5757,7 +6170,7 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
           homeAction(msg("浏览赛题", "Browse challenges"), () => actions.browse(), true),
           homeAction(controllerId ? msg("继续主控对话", "Continue controller chat") : msg("创建主控", "Set up a controller"), actions.controller)
         ),
-        statsRow(snapshot2?.stats)
+        statsRow(sections, refresh)
       ),
       myWork({
         workspace,
@@ -5769,47 +6182,8 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
         actions
       })
     ),
-    competitionsSection(snapshot2?.competitions, now, actions),
-    challenges?.length || feed?.length ? h(
-      "div",
-      { className: "pg-home-lists" },
-      challenges?.length ? h(
-        "section",
-        null,
-        h("h2", null, msg("最新挑战", "Latest challenges")),
-        h("ul", { className: "pg-home-latest" }, challenges.map((item) => {
-          const title2 = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
-          return h(
-            "li",
-            { key: item.id },
-            h("button", {
-              type: "button",
-              "aria-haspopup": "dialog",
-              ref: /* @__PURE__ */ __name((node) => {
-                if (node) entries.current.set(item.id, node);
-                else entries.current.delete(item.id);
-              }, "ref"),
-              onClick: /* @__PURE__ */ __name(() => setDetail({ ...item }), "onClick")
-            }, title2),
-            positiveCount(item.attempts) ? h("span", null, msg(formatHomeNumber(item.attempts) + " 次", formatHomeNumber(item.attempts) + " attempts")) : null
-          );
-        }))
-      ) : null,
-      feed?.length ? h(
-        "section",
-        null,
-        h("h2", null, msg("实时动态", "Live activity")),
-        h("ul", { className: "pg-home-feed" }, feed.map((item, index) => {
-          const when = relativeFeedTime(item.time, now);
-          return h(
-            "li",
-            { key: index },
-            h("span", null, item.text),
-            when ? h("time", { dateTime: item.time }, when) : null
-          );
-        }))
-      ) : null
-    ) : null,
+    competitionsSection(sections.competitions, now, actions, () => refresh("competitions")),
+    latestSection || feedSection ? h("div", { className: "pg-home-lists" }, latestSection, feedSection) : null,
     detail ? h(ChallengeDetailDrawer, {
       key: detail.id,
       challenge: detail,
@@ -5825,13 +6199,17 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
 __name(HomePanel, "HomePanel");
 
 // src/client/tasks/sessions.js
-function playgroundTaskSessions(catalog) {
-  return catalog.ids.map((id) => catalog.byId[id]).filter((session) => session && !session.parentId && (session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith("Playground · ")));
+function playgroundTaskSessions(catalog, controllerTasks) {
+  return catalog.ids.map((id) => catalog.byId[id]).filter((session) => {
+    if (!session) return false;
+    if (session.parentId) return controllerTasks?.get(session.id)?.parentSessionId === session.parentId;
+    return session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith("Playground · ");
+  });
 }
 __name(playgroundTaskSessions, "playgroundTaskSessions");
 
 // src/client/authoring/index.js
-var React16 = __toESM(require("react"), 1);
+var React17 = __toESM(require("react"), 1);
 
 // lib/authoring-metadata.js
 var isRecord = /* @__PURE__ */ __name((value) => value !== null && typeof value === "object" && !Array.isArray(value), "isRecord");
@@ -5845,7 +6223,7 @@ function validPreflightMetadata(value) {
 __name(validPreflightMetadata, "validPreflightMetadata");
 
 // src/client/authoring/upload.js
-var React15 = __toESM(require("react"), 1);
+var React16 = __toESM(require("react"), 1);
 var title = /* @__PURE__ */ __name(() => msg("上传到平台", "Upload to Playground"), "title");
 var visibilityLabel = /* @__PURE__ */ __name((value) => value === "public" ? msg("公开", "Public") : msg("私有", "Private"), "visibilityLabel");
 var shortKey = /* @__PURE__ */ __name((key2) => key2.length > 27 ? `${key2.slice(0, 20)}…${key2.slice(-6)}` : key2, "shortKey");
@@ -5884,7 +6262,7 @@ function packageFacts(value) {
     [msg("上传端点", "Upload endpoint"), h("code", null, value.endpoint)],
     [msg("可见性", "Visibility"), visibilityLabel(value.visibility)],
     [msg("包摘要", "Package digest"), h(
-      React15.Fragment,
+      React16.Fragment,
       null,
       `ZIP · ${value.sizeBytes.toLocaleString()} B`,
       h("code", { className: "pg-author-upload-sha" }, value.sha256)
@@ -5981,12 +6359,12 @@ __name(mergeOperations, "mergeOperations");
 function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, accountIdentityMissing, warnings, expirePreview }) {
   const scope = useRequestScope([authoring, workspaceId, draft?.id, draft?.directory]);
   const bound = /* @__PURE__ */ __name(() => ({ workspaceId, draftId: draft?.id, taskDir: draft?.directory || "" }), "bound");
-  const [confirmation, setConfirmation] = React15.useState(null);
-  const [operations, setOperations] = React15.useState([]);
-  const [error, setError] = React15.useState("");
-  const [busy, setBusy] = React15.useState("");
-  const held = React15.useRef(null);
-  const operationUpdates = React15.useRef(0);
+  const [confirmation, setConfirmation] = React16.useState(null);
+  const [operations, setOperations] = React16.useState([]);
+  const [error, setError] = React16.useState("");
+  const [busy, setBusy] = React16.useState("");
+  const held = React16.useRef(null);
+  const operationUpdates = React16.useRef(0);
   const canRefresh = Boolean(workspaceId && authoring && accountVerified);
   const refresh = /* @__PURE__ */ __name(async () => {
     if (!canRefresh) return;
@@ -6006,7 +6384,7 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, ac
       operation.finish();
     }
   }, "refresh");
-  React15.useEffect(() => {
+  React16.useEffect(() => {
     return () => {
       const request = held.current;
       held.current = null;
@@ -6014,7 +6392,7 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, ac
       });
     };
   }, []);
-  React15.useEffect(() => {
+  React16.useEffect(() => {
     if (!canRefresh) return;
     void refresh();
     const timer = setInterval(() => {
@@ -6099,7 +6477,7 @@ function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, ac
       { className: "pg-author-upload-card", "aria-label": title() },
       h("h2", null, title()),
       confirmation ? h(
-        React15.Fragment,
+        React16.Fragment,
         null,
         packageFacts(confirmation),
         warnings ? h("p", null, msg(
@@ -6150,7 +6528,7 @@ var authoringCss = `
   .pg-author-draft{padding:10px 12px;color:inherit;background:transparent;border:1px solid transparent;border-radius:8px;text-align:start;cursor:pointer;overflow-wrap:anywhere}
   .pg-author-draft:hover,.pg-author-draft[aria-current]{background:var(--pg-hover);border-color:var(--pg-line)}
   .pg-author-core{align-self:start;display:flex;flex-direction:column;gap:18px;width:100%;max-width:900px;justify-self:center;min-width:0;padding:22px 28px 36px}
-  .pg-author-banner{margin:0;padding:10px 14px;border:1px solid #39516a;border-radius:8px;background:color-mix(in srgb,#7cc0ff 9%,var(--pg-base));font-size:12.5px;line-height:1.5}
+  .pg-author-banner{margin:0;padding:10px 14px;border:1px solid var(--pg-info-line);border-radius:8px;background:color-mix(in srgb,var(--pg-info) 9%,var(--pg-base));font-size:12.5px;line-height:1.5}
   .pg-author-heading{display:grid;gap:4px}
   .pg-author-heading h1{margin:0;font-size:24px;line-height:1.3;font-weight:600;letter-spacing:-.015em;overflow-wrap:anywhere}
   .pg-author-heading p{margin:0;font-size:13px;color:var(--pg-muted)}
@@ -6165,15 +6543,15 @@ var authoringCss = `
   .pg-author-card h2,.pg-author-meta h2{margin:0;font-size:15px;font-weight:600}
   .pg-author-card header button{margin-inline-start:auto}
   .pg-author-note,.pg-author-error{margin:0;padding:11px 15px;color:var(--pg-muted);font-size:12px}
-  .pg-author-error{border-radius:8px;background:var(--pg-danger-soft,#302222);color:var(--pg-error)}
+  .pg-author-error{border-radius:8px;background:color-mix(in srgb,var(--pg-error) 12%,var(--pg-base));color:var(--pg-error)}
   .pg-author-findings{margin:0;padding:0;list-style:none}
   .pg-author-findings li{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,auto);align-items:start;gap:10px;padding:11px 15px;font-size:13px;line-height:1.4}
   .pg-author-findings li+li{border-top:1px solid var(--pg-line)}
   .pg-author-finding-copy{display:grid;gap:3px;overflow-wrap:anywhere}
   .pg-author-finding-copy small{font-size:12px;color:var(--pg-muted)}
   .pg-author-findings code{max-width:160px}
-  .pg-author-severity{margin-top:1px;padding:2px 5px;border-radius:4px;background:#ffb04a22;color:var(--pg-warning);font-size:10px;font-weight:600}
-  .pg-author-severity[data-severity="error"]{background:#ff747422;color:var(--pg-error)}
+  .pg-author-severity{margin-top:1px;padding:2px 5px;border-radius:4px;background:var(--pg-warning-soft);color:var(--pg-warning);font-size:10px;font-weight:600}
+  .pg-author-severity[data-severity="error"]{background:color-mix(in srgb,var(--pg-error) 12%,var(--pg-base));color:var(--pg-error)}
   .pg-author-facts,.pg-author-counts,.pg-author-meta dl{margin:0}
   .pg-author-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;padding:12px 15px 10px;font-size:12px}
   .pg-author dd{margin:0;overflow-wrap:anywhere}
@@ -6291,7 +6669,7 @@ function Preview({ result, prepare, enabled }) {
       archive ? button2(msg("重新打包", "Package again"), prepare, !enabled) : null
     ),
     archive ? h(
-      React16.Fragment,
+      React17.Fragment,
       null,
       h(
         "dl",
@@ -6316,19 +6694,19 @@ __name(Preview, "Preview");
 function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory, accountVerified, uploadAccount, accountIdentityMissing }) {
   usePluginLanguage();
   const scope = useRequestScope([workspaceId]);
-  const [session] = React16.useState(() => {
+  const [session] = React17.useState(() => {
     const drafts = memory?.workspaces;
     if (!workspaceId || !drafts) return emptyDrafts();
     const saved = drafts.get(workspaceId) || emptyDrafts();
     drafts.set(workspaceId, saved);
     return saved;
   });
-  const [selected, setSelected] = React16.useState(session.selected);
-  const [result, setResult] = React16.useState(null);
-  const [state, setState] = React16.useState("");
-  const [picking, setPicking] = React16.useState(false);
-  const [error, setError] = React16.useState("");
-  const [, redraw] = React16.useState(0);
+  const [selected, setSelected] = React17.useState(session.selected);
+  const [result, setResult] = React17.useState(null);
+  const [state, setState] = React17.useState("");
+  const [picking, setPicking] = React17.useState(false);
+  const [error, setError] = React17.useState("");
+  const [, redraw] = React17.useState(0);
   const draft = session.items.find(({ id }) => id === selected);
   function select(next) {
     scope.abort("draft");
@@ -6372,7 +6750,7 @@ function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory, a
     }
   }
   __name(request, "request");
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     if (draft?.hasPreview) void request("preview");
   }, [selected]);
   const chooseDirectory = /* @__PURE__ */ __name(async () => {
@@ -6568,6 +6946,1615 @@ function taskRowTime(row, language, now = Date.now()) {
   return { ...stamp, label: language === "en" ? `Created ${stamp.label}` : `创建于 ${stamp.label}` };
 }
 __name(taskRowTime, "taskRowTime");
+function taskRunningTime(row, language, now = Date.now()) {
+  const since = row.mode !== "external" && row.state === "running" && asDate(row.activeSince);
+  if (!since || since.getTime() > now) return taskRowTime(row, language, now);
+  const seconds = Math.floor((now - since.getTime()) / 1e3);
+  const duration = [Math.floor(seconds / 60), String(seconds % 60).padStart(2, "0")].join(":");
+  return {
+    dateTime: since.toISOString(),
+    title: since.toLocaleString(language),
+    duration
+  };
+}
+__name(taskRunningTime, "taskRunningTime");
+
+// src/client/controller/right-rail.js
+var React21 = __toESM(require("react"), 1);
+
+// src/client/tasks/submit-evidence.js
+var needsQuotaDecision = /* @__PURE__ */ __name((request) => request?.status === "awaiting_user" && request.policy?.askFirst !== false, "needsQuotaDecision");
+function submissionStatus(item, bundleMissing) {
+  const progress2 = receiptProgress(item, void 0, { bundleMissing });
+  if (item?.bundleNotReceived && !progress2.scoreIsFinal) return { key: "missing", tone: "warning", shape: "dot", label: msg("未收到评测包，需重新提交", "Bundle missing. Submit again.") };
+  if (progress2.stage === "failed") return { key: "failed", tone: "error", shape: "ring", label: msg("未通过", "Failed") };
+  if (progress2.scoreIsFinal) return { key: "final", tone: "scored", shape: "square", label: progress2.stage === "finalLate" ? msg("赛后评分完成", "Late score finalized") : msg("评分完成", "Scored") };
+  if (!platformReceivedBundle(item) && item?.submissionState === "created") return { key: "created", tone: "warning", shape: "striped", label: msg("已创建，上传未确认", "Created. Upload unconfirmed.") };
+  if (progress2.stage === "evaluating") return { key: "evaluating", tone: "evaluating", shape: "dot", label: msg("评测中", "Evaluating") };
+  return { key: bundleMissing || progress2.stage === "incomplete" || item?.scoringState?.actionNeeded ? "attention" : "other", tone: progress2.badgeTone, label: progress2.badgeText };
+}
+__name(submissionStatus, "submissionStatus");
+function submissionTotals(items, { counts, scoringTotals, partial, nextCursor } = {}, now = /* @__PURE__ */ new Date()) {
+  const date = beijingDate(now);
+  if (!items || partial) return { date };
+  const statuses = items.map(({ attempt, bundleMissing }) => submissionStatus(attempt, bundleMissing).key);
+  return {
+    date,
+    total: counts?.lifetime ?? (nextCursor ? void 0 : items.length),
+    today: counts?.partialReasons?.includes("time_unknown") ? void 0 : counts?.date === date ? counts.total : nextCursor || items.some(({ attempt }) => !beijingDate(attempt.createdAt)) ? void 0 : items.filter(({ attempt }) => beijingDate(attempt.createdAt) === date).length,
+    final: scoringTotals?.final ?? (nextCursor ? void 0 : statuses.filter((key2) => key2 === "final").length),
+    attention: scoringTotals?.attention ?? (nextCursor ? void 0 : items.filter(({ attempt, bundleMissing }) => submissionNeedsAttention(attempt, bundleMissing)).length)
+  };
+}
+__name(submissionTotals, "submissionTotals");
+function lifecycle(session, state, request, receipt) {
+  const attemptId = receiptAttemptId(receipt);
+  const previousId = attemptNumber(request?.latestAttemptId);
+  const waitingForNewId = request?.requestId && (request.status === "awaiting_user" || previousId === attemptId);
+  const currentId = attemptNumber(request?.attemptId) ?? (waitingForNewId ? void 0 : attemptId);
+  const evidence = currentId === attemptId && currentId ? receipt : void 0;
+  const evaluated = platformReceivedBundle(evidence) || evidence?.bundleNotReceived === true;
+  const complete = evaluated && (attemptScore(evidence).scoreIsFinal || evidence?.bundleNotReceived === true || attemptScore(evidence).failed) || Boolean(evidence && attemptScore(evidence).failed);
+  const agentEvidence = session.running || request?.reportedBy === "agent" || Boolean(receipt?.agentReport);
+  const requesting = needsQuotaDecision(request) || ["dispatching", "dispatched", "unknown", "not_created"].includes(request?.status);
+  return [
+    { reached: Boolean(state?.task), time: session.createdAt, source: "host" },
+    { reached: agentEvidence, time: receipt?.agentReport?.at, source: session.running ? "host" : "agent" },
+    { reached: Boolean(request?.requestId), current: requesting, time: request?.requestedAt ?? request?.dispatchedAt, source: "host" },
+    { reached: Boolean(currentId), time: evidence?.createdAt ?? evidence?.trackedAt, source: evidence?.createdAt ? "platform" : "host" },
+    { reached: evaluated, time: evidence?.scoringQueue?.workerReceivedAt, source: "platform" },
+    { reached: complete, time: evidence?.updatedAt, source: "platform" }
+  ];
+}
+__name(lifecycle, "lifecycle");
+function compareFinalScores(first, second) {
+  const a = attemptScore(first);
+  const b = attemptScore(second);
+  if (first?.challengeId !== second?.challengeId || !Number.isFinite(a.finalScore) || !Number.isFinite(b.finalScore)) return void 0;
+  return a.finalScore - b.finalScore;
+}
+__name(compareFinalScores, "compareFinalScores");
+function scoreDimensions(attempt) {
+  if (attempt?.scorecardTruncated) return [];
+  let dimensions;
+  try {
+    dimensions = JSON.parse(attempt?.scorecard ?? "null")?.dimensions;
+  } catch {
+    return [];
+  }
+  if (!dimensions || typeof dimensions !== "object" || Array.isArray(dimensions)) return [];
+  return Object.entries(dimensions).filter(([label2, score]) => label2.trim() && Number.isFinite(score));
+}
+__name(scoreDimensions, "scoreDimensions");
+var sortSubmissionRows = /* @__PURE__ */ __name((a, b) => (parsePlatformTime(b.createdAt) || 0) - (parsePlatformTime(a.createdAt) || 0) || b.id - a.id, "sortSubmissionRows");
+function attributedAttempt(state, attempt) {
+  const scope = taskAttemptScope(state);
+  return !scope.conflict && scope.challengeId === attempt.challengeId && taskAttemptIds(state).includes(attempt.id) && (!scope.baseUrl || !attempt.baseUrl || scope.baseUrl === attempt.baseUrl);
+}
+__name(attributedAttempt, "attributedAttempt");
+
+// src/client/tasks/workflow.js
+var React20 = __toESM(require("react"), 1);
+
+// src/client/cards/tool.js
+var React19 = __toESM(require("react"), 1);
+
+// src/client/tasks/start.js
+var React18 = __toESM(require("react"), 1);
+var import_dsh_client_ui_primitives3 = require("@deepseek-ai/dsh-client-ui-primitives");
+function StartTaskButton({ id, title: title2, mode = "participate", sessionId, requestTask, disabled = false, primary = false }) {
+  return h(
+    "button",
+    { type: "button", className: primary ? "pg-button pg-primary" : "pg-button pg-list-action", disabled, onClick: /* @__PURE__ */ __name(() => requestTask({ id: String(id), title: title2 || String(id), mode, sessionId }), "onClick") },
+    primary ? h(
+      "svg",
+      { width: 10, height: 10, viewBox: "0 0 10 10", "aria-hidden": true },
+      h("path", { d: "M2 1v8l6-4z", fill: "currentColor" })
+    ) : null,
+    mode === "author" ? msg(`开始出题任务 · ${title2 || id}`, `Start authoring task · ${title2 || id}`) : msg(`开始参赛任务 · ${title2 || id}`, `Start participation task · ${title2 || id}`)
+  );
+}
+__name(StartTaskButton, "StartTaskButton");
+function TaskStartOverlay(props) {
+  usePluginLanguage();
+  const request = props.useTaskRequest((value) => value);
+  return request ? h(TaskStartDialog, { key: request.kind === "controller" ? "controller" : `${request.sessionId}:${request.id}:${request.mode}`, ...props, request }) : null;
+}
+__name(TaskStartOverlay, "TaskStartOverlay");
+function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorkspace, run, openTask, inspectController, openController, openControllerChat }) {
+  const themeClass = useThemeClass("pg-task-modal");
+  const workspaces = useWorkspaces((value) => value);
+  const [selectedId, setSelectedId] = React18.useState("");
+  const [busy, setBusy] = React18.useState(false);
+  const [adding, setAdding] = React18.useState(false);
+  const [error, setError] = React18.useState("");
+  const [recovery, setRecovery] = React18.useState(null);
+  const [inspection, setInspection] = React18.useState(null);
+  const controller = request.kind === "controller";
+  const workspace = workspaces.items.find((item) => item.workspaceId === selectedId);
+  const inspectId = controller && workspaces.phase === "ready" ? workspace?.workspaceId : void 0;
+  const snapshot = inspectId && inspection?.workspaceId === inspectId ? inspection.snapshot : null;
+  const checking = Boolean(inspectId && !snapshot);
+  React18.useEffect(() => {
+    if (!inspectId) return;
+    const abort = new AbortController();
+    inspectController({ workspaceId: inspectId }, abort.signal).catch((failure) => ({ kind: "blocked", reason: failure.message })).then((value) => {
+      if (!abort.signal.aborted) setInspection({ workspaceId: inspectId, snapshot: value });
+    });
+    return () => abort.abort();
+  }, [inspectId, inspectController]);
+  const archived = snapshot?.archived;
+  const needsInitialization = snapshot?.kind === "absent" || snapshot?.kind === "incomplete";
+  const createLabel = controller ? snapshot?.kind === "absent" ? msg("创建主控对话", "Create controller chat") : snapshot?.kind === "incomplete" ? msg("初始化主控对话", "Initialize controller chat") : msg("打开主控对话", "Open controller chat") : request.mode === "author" ? msg("创建出题任务", "Create authoring task") : msg("创建参赛任务", "Create participation task");
+  const actionLabel = recovery ? msg("打开任务对话", "Open task chat") : createLabel;
+  const title2 = controller ? msg("打开工作区主控", "Open workspace controller") : actionLabel;
+  const controllerError = snapshot?.kind === "blocked" ? blockedReason(snapshot) : archived ? msg("主控对话已归档。请先在 DSH 中取消归档。", "The controller chat is archived. Unarchive it in DSH first.") : "";
+  const listError = workspaces.state === "error" ? msg(`无法读取 DSH 工作区列表${workspaces.error?.message ? `：${workspaces.error.message}` : ""}。请重启 DSH 后重试。`, `Could not load DSH workspaces${workspaces.error?.message ? `: ${workspaces.error.message}` : ""}. Restart DSH and try again.`) : "";
+  const loading = workspaces.phase !== "ready" && !listError;
+  const hint = listError || (loading ? msg("正在读取 DSH 工作区列表…", "Loading DSH workspaces…") : workspaces.items.length ? msg("选择已有工作区，或添加一个专用目录。", "Select an existing workspace or add a dedicated folder.") : msg("还没有工作区，请先添加。", "Add a workspace to get started."));
+  const actionError = recovery ? [recovery.message, error].filter(Boolean).join(" ") : error || controllerError;
+  const unavailable = busy || adding || !recovery && (!workspace || workspaces.phase !== "ready" || controller && (!snapshot || Boolean(controllerError)));
+  const confirm = /* @__PURE__ */ __name(async () => {
+    if (unavailable) return;
+    setBusy(true);
+    setError("");
+    if (recovery) {
+      try {
+        await openTask(recovery.sessionId);
+        closeTaskStart();
+      } catch {
+        setError(msg("无法打开任务对话，请重试。", "Could not open the task chat. Try again."));
+        setBusy(false);
+      }
+      return;
+    }
+    if (controller) {
+      try {
+        const result = await openController({ workspaceId: workspace.workspaceId, createIfMissing: needsInitialization });
+        if (result.kind !== "opened") {
+          setError(blockedReason(result));
+          if (result.code === "controller_init_failed" || result.code === "controller_init_required") setInspection({ workspaceId: inspectId, snapshot: { kind: "incomplete", codex: snapshot.codex } });
+          if (result.code === "controller_attach_failed") setInspection({ workspaceId: inspectId, snapshot: result });
+        } else {
+          setInspection({ workspaceId: inspectId, snapshot: { kind: "existing", codex: snapshot.codex } });
+          await openControllerChat(result.sessionId, workspace.workspaceId);
+          closeTaskStart();
+          return;
+        }
+      } catch (failure) {
+        setError(controllerMessage(failure.message || "无法打开主控对话，请重试。"));
+      }
+      setBusy(false);
+      return;
+    }
+    let created;
+    try {
+      const result = await run(request.sessionId, { action: "start", challenge_id: request.id, mode: request.mode, workspace_id: workspace.workspaceId });
+      if (result.ok && result.sessionId) created = result.sessionId;
+      else {
+        const message2 = result.error?.message || msg("任务创建失败", "Could not create the task");
+        if (typeof result.sessionId === "string" && result.sessionId) setRecovery({ sessionId: result.sessionId, message: message2 });
+        else setError(message2);
+      }
+    } catch (failure) {
+      setError(failure.message);
+    }
+    if (!created) {
+      setBusy(false);
+      return;
+    }
+    closeTaskStart();
+    Promise.resolve(openTask(created)).catch((failure) => console.warn("Playground: failed to open the new task conversation", failure));
+  }, "confirm");
+  return h(
+    import_dsh_client_ui_primitives3.Modal,
+    {
+      open: true,
+      headless: true,
+      backdropBlur: false,
+      className: themeClass,
+      title: title2,
+      onClose: /* @__PURE__ */ __name(() => {
+        if (!busy && !adding) closeTaskStart();
+      }, "onClose")
+    },
+    h("style", null, taskModalCss),
+    h(
+      "header",
+      { className: "pg-task-header" },
+      h("h2", null, title2),
+      recovery ? null : h("p", { className: "pg-task-subtitle" }, controller ? msg("选择要协调工作的 DSH 工作区。", "Select the DSH workspace for the controller.") : msg("选择任务文件的存放工作区", "Choose a workspace for the task files")),
+      h(
+        "button",
+        { type: "button", className: "pg-task-close", "aria-label": controller ? msg("关闭工作区主控", "Close workspace controller") : recovery ? msg("关闭", "Close") : msg("取消创建任务", "Cancel task creation"), disabled: busy || adding, onClick: closeTaskStart },
+        h("svg", { viewBox: "0 0 24 24", "aria-hidden": true }, h("path", { d: "m6 6 12 12M18 6 6 18" }))
+      )
+    ),
+    h(
+      "div",
+      { className: "pg-task-body", "aria-busy": busy || adding || loading || checking },
+      controller ? null : h(
+        "section",
+        { className: "pg-task-summary", "aria-label": msg("目标赛题", "Target challenge") },
+        h(
+          "div",
+          { className: "pg-task-summary-top" },
+          h("h3", { className: "pg-task-title", title: request.title }, request.title),
+          h("span", { className: "pg-task-mode" }, request.mode === "author" ? msg("出题", "Author") : msg("参赛", "Participate"))
+        ),
+        h("p", { className: "pg-task-id" }, request.id)
+      ),
+      recovery ? h("p", { className: "pg-task-error", role: "alert" }, actionError) : h(
+        "div",
+        { className: "pg-task-field" },
+        h("label", { htmlFor: "pg-task-workspace" }, msg("目标工作区", "Workspace")),
+        h(
+          "div",
+          { className: "pg-task-select-wrap" },
+          h("svg", { viewBox: "0 0 24 24", "aria-hidden": true }, h("path", { d: "M3 7.5h6l2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18" })),
+          h(
+            "select",
+            {
+              id: "pg-task-workspace",
+              className: "pg-task-select",
+              "aria-invalid": Boolean(actionError),
+              "aria-describedby": `${workspace ? "pg-task-path" : "pg-task-hint"}${actionError ? " pg-task-error" : ""}`,
+              "data-empty": !workspace,
+              "data-modal-autofocus": true,
+              value: workspace ? selectedId : "",
+              disabled: workspaces.phase !== "ready" || busy || adding,
+              onChange: /* @__PURE__ */ __name((event) => {
+                setSelectedId(event.target.value);
+                setError("");
+                setInspection(null);
+              }, "onChange")
+            },
+            h("option", { value: "" }, msg("请选择工作区", "Select a workspace")),
+            workspaceOptions(workspaces.items)
+          ),
+          h("svg", { className: "pg-task-chevron", viewBox: "0 0 24 24", "aria-hidden": true }, h("path", { d: "m6 9 6 6 6-6" }))
+        ),
+        workspace ? h("p", { id: "pg-task-path", className: "pg-task-path" }, workspace.path) : h("p", { id: "pg-task-hint", className: listError ? "pg-task-error" : "pg-task-hint", role: listError ? "alert" : loading ? "status" : void 0 }, hint),
+        checking ? h("p", { className: "pg-task-hint", role: "status" }, msg("正在核对工作区的主控对话…", "Checking the workspace controller chat…")) : null,
+        actionError ? h("p", { id: "pg-task-error", className: "pg-task-error", role: "alert" }, actionError) : null,
+        needsInitialization ? h("p", { className: "pg-task-hint" }, msg("初始化会请当前 DSH 模型确认主控角色。", "Initialization asks the current DSH model to confirm its controller role.")) : null,
+        snapshot?.codex ? h("p", { className: "pg-task-hint" }, snapshot.codex === "registered" ? msg("已检测到 Codex 子智能体。Codex 不可用时，主控可以改用 DSH 子智能体。", "Codex subagents are available. The controller can use DSH subagents if Codex becomes unavailable.") : msg("未启用 Codex 时，主控可将工作交给 DSH 子智能体，在独立对话中执行。", "When Codex is disabled, the controller can delegate work to DSH subagents in separate chats.")) : null,
+        h("button", { type: "button", className: "pg-task-add", disabled: busy || adding, onClick: /* @__PURE__ */ __name(async () => {
+          setAdding(true);
+          setError("");
+          try {
+            const created = await addTaskWorkspace();
+            if (created) setSelectedId(created.workspaceId);
+          } catch (failure) {
+            setError(failure.message);
+          } finally {
+            setAdding(false);
+          }
+        }, "onClick") }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": true }, h("path", { d: "M12 5v14M5 12h14" })), adding ? msg("正在选择目录…", "Choosing folder…") : msg("添加工作区…", "Add workspace…"))
+      )
+    ),
+    h(
+      "footer",
+      { className: "pg-task-footer" },
+      recovery ? null : h("p", null, controller ? msg("主控派发任务并汇总结果。赛题提交在独立参赛对话中完成。", "The controller assigns tasks and collects results. Submit challenges from their separate participation chats.") : msg("将在所选目录创建独立对话并读写任务文件。", "A separate chat will use the selected directory to read and write task files.")),
+      h(
+        "div",
+        { className: "pg-task-actions" },
+        h("button", { type: "button", className: "pg-task-button", disabled: busy || adding, onClick: closeTaskStart }, msg("取消", "Cancel")),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "pg-task-button pg-task-create",
+            "data-busy": busy,
+            disabled: unavailable,
+            onClick: confirm
+          },
+          busy ? h("svg", { viewBox: "0 0 24 24", "aria-hidden": true }, h("path", { d: "M21 12a9 9 0 1 1-9-9" })) : null,
+          busy ? controller || recovery ? msg("正在打开…", "Opening…") : msg("正在创建…", "Creating…") : actionLabel
+        )
+      )
+    )
+  );
+}
+__name(TaskStartDialog, "TaskStartDialog");
+function blockedReason({ reason, sessionIds }) {
+  const message2 = controllerMessage(reason);
+  return sessionIds?.length ? message2 + msg(` 对话编号：${sessionIds.join("、")}`, ` Chat IDs: ${sessionIds.join(", ")}`) : message2;
+}
+__name(blockedReason, "blockedReason");
+
+// src/client/cards/tool.js
+var challengeCardCss = `
+  .pg-card.pg-tool-challenge { padding:0; border-color:var(--pg-control-line); background:var(--pg-control); overflow:hidden; }
+  .pg-tool-challenge-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:12px 16px; border-bottom:1px solid var(--pg-line); background:var(--pg-panel); }
+  .pg-tool-challenge-id { color:var(--pg-label); font:11px/1.55 var(--pg-font-mono); letter-spacing:.06em; overflow-wrap:anywhere; }
+  .pg-tool-challenge-meta [data-tone=open] { border-color:var(--pg-success-line); }
+  .pg-tool-challenge-body { display:grid; gap:var(--pg-s16); padding:var(--pg-s16); }
+  .pg-tool-challenge-body h3 { font-size:19px; letter-spacing:-.01em; }
+  .pg-tool-challenge-facts,.pg-tool-challenge-actions { display:flex; flex-wrap:wrap; align-items:center; gap:var(--pg-s8); }
+  .pg-tool-challenge-facts { color:var(--pg-muted); font-size:13px; }
+  .pg-tool-challenge-actions .pg-primary { display:inline-flex; align-items:center; gap:var(--pg-s8); }
+  .pg-tool-challenge .pg-raw { margin:0; }
+  .pg-tool-challenge .pg-raw > summary { display:inline-flex; align-items:center; margin-bottom:var(--pg-s4); }
+  .pg-tool-challenge footer { margin:0; color:var(--pg-label); font:10.5px/1.55 var(--pg-font-mono); }
+`;
+function challengeToolCard(data, text, t, sessionId, requestTask, themeClass) {
+  const title2 = msg(data.titleZh || data.title, data.title || data.titleZh) || data.id;
+  const facts2 = [data.origin && t(`origins.${data.origin}`), data.discipline && t(`disciplines.${data.discipline}`)].filter(Boolean);
+  return h(
+    "section",
+    { className: themeClass + " pg-tool-challenge", "aria-label": t("tools.playground_get_challenge") },
+    h("style", null, css + challengeCardCss),
+    h(
+      "div",
+      { className: "pg-tool-challenge-meta" },
+      h("span", { className: "pg-tool-challenge-id" }, "CHALLENGE · ", data.id),
+      data.status ? h("span", { className: "pg-badge", "data-tone": statusTone(data.status) }, stateLabel(data.status, t)) : null
+    ),
+    h(
+      "div",
+      { className: "pg-tool-challenge-body" },
+      h("h3", null, title2),
+      facts2.length ? h("div", { className: "pg-tool-challenge-facts" }, facts2.join(" · ")) : null,
+      requestTask ? h(
+        "div",
+        { className: "pg-tool-challenge-actions" },
+        h(StartTaskButton, { id: data.id, title: data.title || data.titleZh, sessionId, requestTask, primary: true })
+      ) : null,
+      text || data.content && !data.contentGated ? h(
+        "details",
+        { className: "pg-raw" },
+        h("summary", { className: "pg-button" }, data.contentGated ? t("raw") : msg("查看题面", "View challenge statement")),
+        h("pre", null, text || data.content)
+      ) : null,
+      h("footer", null, t("snapshot"))
+    )
+  );
+}
+__name(challengeToolCard, "challengeToolCard");
+function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, requestTask, openTask, openControllerChat, openWorkbench, codexChats }) {
+  const themeClass = useThemeClass("pg-card");
+  const language = usePluginLanguage();
+  const t = getPreference("language") ? zhText : hostText || zhText;
+  const external = phase === "result" && block.meta?.codexChats;
+  if (external && external.sessionId === sessionId) return h(CodexChats, { key: `${sessionId}:${block.id || ""}`, initial: external, workspaceId: external.workspaceId, sessionId, query: codexChats });
+  const data = phase === "result" ? block.meta?.playground : void 0;
+  const text = phase === "result" ? (block.content ?? []).filter((item) => item.type === "text").map((item) => item.text).join("\n") : "";
+  const approvedSubmit = toolName === "playground_submit";
+  const isAttempt = toolName.includes("attempt") || approvedSubmit;
+  const failed = phase === "result" && (block.isError || data?.ok === false);
+  const state = data?.scoringState?.state || data?.status || data?.bundleStatus;
+  const receipt = approvedSubmit && data?.workflow?.kind === "receipt" ? data.workflow.receipt : void 0;
+  const receiptId = receipt?.attemptId ?? data?.attemptId;
+  const receiptState = receipt?.scoringState?.state || data?.scoringState?.state || receipt?.status || data?.status;
+  if (toolName === "playground_get_challenge" && data?.ok && !failed && data.id !== void 0) {
+    return challengeToolCard(data, text, t, sessionId, requestTask, themeClass);
+  }
+  const receiptLine = approvedSubmit && receiptId !== void 0 ? `${t("progress.attempt")} #${receiptId} · ${receiptState ? stateLabel(receiptState, t) : t("awaitingScore")}` : "";
+  return h(
+    "section",
+    { className: themeClass, "aria-label": t(`tools.${toolName}`) },
+    h("style", null, css),
+    h(
+      "div",
+      { className: "pg-head" },
+      h("h3", null, data?.title || t(`tools.${toolName}`)),
+      h(
+        "span",
+        { className: "pg-badge", "data-tone": failed ? "error" : data?.scoringState?.scoreIsFinal ? "scored" : phase === "start" ? "running" : statusTone(state) },
+        failed ? t("failed") : phase === "preparing" ? t("preparing") : phase === "start" ? t(approvedSubmit ? "approving" : toolName === "playground_submit_attempt" ? "uploading" : "running") : state ? stateLabel(state, t) : t("loaded")
+      )
+    ),
+    failed ? h("p", { className: "pg-error", role: "alert" }, data?.error?.message || block.error?.message || text || t("failed")) : null,
+    receiptLine ? h("p", { className: "pg-note pg-receipt", role: "status" }, receiptLine) : null,
+    phase === "result" && data?.ok && requestTask && toolName === "playground_list_challenges" ? h(
+      "div",
+      { className: "pg-actions" },
+      ...(data.items || [data]).map((item) => h(StartTaskButton, { key: item.id, id: item.id, title: item.title, sessionId, requestTask }))
+    ) : null,
+    data?.sessionId && (toolName === "playground_open_controller" ? openControllerChat : openTask) ? h(
+      "button",
+      { className: "pg-button", onClick: /* @__PURE__ */ __name(() => toolName === "playground_open_controller" ? openControllerChat(data.sessionId, data.workspaceId || "") : openTask(data.sessionId), "onClick") },
+      toolName === "playground_open_controller" ? msg("打开主控对话", "Open controller chat") : msg("打开任务对话", "Open task chat")
+    ) : null,
+    data?.status === "awaiting_confirmation" && openWorkbench ? h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => openWorkbench(sessionId), "onClick") }, msg("打开工作台", "Open workbench")) : null,
+    data ? h(
+      React19.Fragment,
+      null,
+      h(
+        "div",
+        { className: "pg-facts" },
+        data.attemptId !== void 0 || data.id !== void 0 ? h("span", null, `${t(isAttempt ? "submissionId" : "id")}: ${data.attemptId ?? data.id}`) : null,
+        data.challengeId ? h("span", null, `${t("challenge")}: ${data.challengeId}`) : null,
+        data.bundleStatus ? h("span", null, `${t("bundle")}: ${stateLabel(data.bundleStatus, t)}`) : null,
+        data.traceCount !== void 0 ? h("span", null, `${t("trace")}: ${data.traceCount}`) : null,
+        data.endAt ? h("span", null, `${t("deadline")}: ${new Date(data.endAt).toLocaleString(language)}`) : null,
+        data.challengeCount !== void 0 ? h("span", null, `${t("challengeCount")}: ${data.challengeCount}`) : null,
+        data.completionThreshold !== void 0 ? h("span", null, `${t("threshold")}: ${data.completionThreshold}`) : null,
+        data.total !== void 0 ? h("span", null, `${t("total")}: ${data.total}`) : null
+      ),
+      isAttempt && !data.items && data.ok && scoreLabel(data, t) ? h("div", { className: "pg-score" }, scoreLabel(data, t)) : null,
+      data.items ? h("ul", { className: "pg-list" }, data.items.length ? data.items.map((item) => h(
+        "li",
+        { key: item.id, className: "pg-row" },
+        h(
+          "div",
+          { className: "pg-row-main" },
+          item.title || String(item.id),
+          h(
+            "div",
+            { className: "pg-row-sub" },
+            `${t("id")}: ${item.id}`,
+            item.endAt ? ` · ${new Date(item.endAt).toLocaleString(language)}` : "",
+            isAttempt && scoreLabel(item, t) ? h("div", null, scoreLabel(item, t)) : null
+          )
+        ),
+        h(
+          "span",
+          { className: "pg-badge", "data-tone": item.scoringState?.scoreIsFinal ? "scored" : statusTone(item.scoringState?.state || item.status) },
+          stateLabel(item.scoringState?.state || item.status, t)
+        )
+      )) : h("li", { className: "pg-note" }, t("empty"))) : null,
+      data.hasMore ? h("p", { className: "pg-note" }, t("more")) : null,
+      data.metrics?.length ? h(
+        React19.Fragment,
+        null,
+        h("p", { className: "pg-note" }, t("metricTitle")),
+        h("dl", { className: "pg-metrics" }, data.metrics.map((item) => h(
+          "div",
+          { key: item.label, className: "pg-metric" },
+          h("dt", null, Object.hasOwn(locales.en.metrics, item.label) ? t(`metrics.${item.label}`) : item.label),
+          h("dd", null, String(item.score))
+        ))),
+        h("p", { className: "pg-note" }, t("metricHint"))
+      ) : null,
+      data.violations?.length ? h("ul", { className: "pg-error" }, data.violations.slice(0, 5).map((item, index) => h("li", { key: index }, item.message || item.rule))) : null,
+      // The checked bundle: a material check carries its summary, a failed confirmation the one it checked.
+      bundleSummaryLine(data.bundleSummary || data.diagnosis?.bundle || data.workflow?.prepared?.bundleSummary) ? h("p", { className: "pg-note pg-bundle-summary" }, bundleSummaryLine(data.bundleSummary || data.diagnosis?.bundle || data.workflow?.prepared?.bundleSummary)) : null,
+      typeof data.bundleWarning === "string" ? h("p", { className: "pg-note pg-bundle-warning", role: "status" }, h("span", { className: "pg-badge", "data-tone": "warning" }, msg("评测包未改动", "Bundle unchanged")), " ", data.bundleWarning) : null,
+      submissionCountsLine(data.submissionCounts) ? h("p", { className: "pg-note pg-submission-counts" }, submissionCountsLine(data.submissionCounts)) : null,
+      isAttempt && (data.attemptId ?? data.id) ? h("p", { className: "pg-note" }, `${t("nextAttempt")} ${data.attemptId ?? data.id}`) : null
+    ) : null,
+    phase === "result" && text ? h("details", { className: "pg-raw", open: !data }, h("summary", null, t("raw")), h("pre", null, text)) : null,
+    phase === "result" ? h("footer", null, t("snapshot")) : h("p", { className: "pg-note", role: "status" }, t("snapshot"))
+  );
+}
+__name(PlaygroundToolCard, "PlaygroundToolCard");
+
+// src/client/tasks/workflow.js
+var noSubscription = /* @__PURE__ */ __name(() => () => {
+}, "noSubscription");
+var submissionVersion = /* @__PURE__ */ __name((request) => JSON.stringify([request?.requestId, request?.status]), "submissionVersion");
+var activeSubmissionStatuses = ["dispatching", "dispatched", "created", "unknown"];
+var cancellableStatuses = ["awaiting_user", ...activeSubmissionStatuses];
+function submissionBelongsTo(request, account, platform, workspaceId) {
+  return request?.expectedAccount?.id != null && account != null && String(request.expectedAccount.id) === String(account) && (!request.workspaceId || request.workspaceId === workspaceId) && (!request.baseUrl || webRootOf(request.baseUrl) === platform);
+}
+__name(submissionBelongsTo, "submissionBelongsTo");
+function MaterialPermissions({ sessionId, request, materials, resume, disabled, inline, owner, activeView, materialChanges, railTitle, reportAttention }) {
+  const revision = React20.useSyncExternalStore(
+    materialChanges?.subscribe ?? noSubscription,
+    () => materialChanges?.revision(sessionId) ?? 0
+  );
+  const rail = railTitle !== void 0;
+  const scope = useRequestScope([sessionId, rail ? void 0 : request?.requestId, rail ? void 0 : request?.operation, materials, owner]);
+  const [status, setStatus] = React20.useState({});
+  const latestRevision = /* @__PURE__ */ __name(() => materialChanges?.revision(sessionId) ?? 0, "latestRevision");
+  const { snapshot, error, explicitError } = status.scope === scope && (rail || status.revision === revision) ? status : {};
+  const hasRequests = Boolean(snapshot?.requests.length);
+  const visibleError = !rail || hasRequests || explicitError ? error : void 0;
+  const view = useRequestScope([scope, JSON.stringify(snapshot?.requests.map(({ requestId }) => requestId))]);
+  const controls = useRequestScope([view, disabled]);
+  const [selection, setSelection] = React20.useState({});
+  const choices = selection.scope === scope ? selection.choices : {};
+  useAttentionPresence(reportAttention, hasRequests);
+  const choose = /* @__PURE__ */ __name((requestId, change) => {
+    if (!controls.isCurrent() || disabled || scope.pending("action")) return;
+    setSelection((previous) => {
+      const choices2 = previous.scope === scope ? previous.choices : {};
+      return { scope, choices: { ...choices2, [requestId]: { ...choices2[requestId], ...change } } };
+    });
+  }, "choose");
+  const defaults = { scope: "operation", recursive: false };
+  const [busyScope, setBusyScope] = React20.useState(null);
+  const busy = busyScope === scope;
+  const setError = /* @__PURE__ */ __name((error2, at = latestRevision(), explicitError2 = false) => setStatus((previous) => ({
+    scope,
+    revision: at,
+    snapshot: previous.scope === scope && (rail || previous.revision === at) ? previous.snapshot : void 0,
+    error: error2,
+    explicitError: explicitError2
+  })), "setError");
+  const hint = rail ? request?.requestId : void 0;
+  const reading = React20.useRef(null);
+  const latestRead = React20.useRef(null);
+  const refresh = /* @__PURE__ */ __name((explicit = false) => {
+    if (activeView === false) return;
+    const at = latestRevision();
+    const currentRead = reading.current;
+    if (scope.pending("status") && currentRead?.scope === scope && (rail || currentRead.at === at)) {
+      currentRead.explicit ||= explicit;
+      return currentRead.done;
+    }
+    const read = scope.begin("status");
+    if (!read) return;
+    const flight = { scope, at, explicit, done: void 0 };
+    reading.current = flight;
+    const isCurrent = /* @__PURE__ */ __name(() => read.isCurrent() && at === latestRevision() && hint === latestRead.current?.hint, "isCurrent");
+    const run = /* @__PURE__ */ __name(async () => {
+      try {
+        const value = await materials({ action: "status", sessionId });
+        if (!isCurrent()) return;
+        if (value.ok === false) throw new Error(value.error.message);
+        const requests = !rail && request?.operation ? value.requests.filter((item) => item.operation !== request.operation || item.requestId === request.requestId) : value.requests;
+        setStatus({ scope, revision: at, snapshot: { ...value, requests } });
+      } catch (failure) {
+        if (isCurrent()) setError(failure.message, at, flight.explicit);
+      } finally {
+        const finishedCurrent = read.isCurrent();
+        read.finish();
+        if (reading.current === flight) {
+          reading.current = null;
+          const latest = latestRead.current;
+          if (finishedCurrent && latest?.scope === scope && (latest.hint !== hint || at !== latestRevision())) {
+            await latest.refresh(flight.explicit);
+          }
+        }
+      }
+    }, "run");
+    flight.done = run();
+    return flight.done;
+  }, "refresh");
+  React20.useLayoutEffect(() => {
+    latestRead.current = { scope, hint, refresh };
+  });
+  const requestHint = React20.useRef(null);
+  React20.useEffect(() => {
+    const hintChanged = requestHint.current !== hint;
+    requestHint.current = hint;
+    if (!snapshot || status.revision !== revision || hintChanged) void refresh();
+  }, [scope, activeView, revision, hint]);
+  const act = /* @__PURE__ */ __name(async (input) => {
+    if (!controls.isCurrent() || disabled || scope.pending("action") || revision !== latestRevision()) return;
+    const action2 = scope.begin("action");
+    if (!action2) return;
+    const isCurrent = /* @__PURE__ */ __name(() => action2.isCurrent() && view.isCurrent(), "isCurrent");
+    scope.abort("status");
+    setBusyScope(scope);
+    setError("");
+    let changed = false;
+    try {
+      const result = await materials({ ...input, sessionId });
+      if (result.ok === false) {
+        if (input.action === "revoke" && result.error.code === "identity_unknown") {
+          materialChanges?.publish(sessionId);
+          if (isCurrent()) await refresh(true);
+        }
+        throw new Error(result.error.message);
+      }
+      changed = true;
+      if (railTitle && !isCurrent()) return;
+      let continuation;
+      if (input.action === "authorize") {
+        if (result.input?.material_request_id !== input.requestId) throw new Error(msg("材料请求已变化，请刷新权限。", "The material request changed. Refresh access."));
+        continuation = await resume(result.input, isCurrent);
+      }
+      if (isCurrent()) {
+        materialChanges?.publish(sessionId);
+        if (rail && input.requestId) setStatus((previous) => ({
+          scope,
+          revision: latestRevision(),
+          snapshot: {
+            ...previous.snapshot,
+            requests: (previous.snapshot?.requests || []).filter(({ requestId }) => requestId !== input.requestId)
+          }
+        }));
+        changed = false;
+        await refresh(true);
+        if (rail && action2.isCurrent() && continuation?.ok === false && continuation.error) setError(continuation.error.message, latestRevision(), true);
+      }
+    } catch (failure) {
+      if (isCurrent()) setError(failure.message, latestRevision(), true);
+    } finally {
+      const finishedCurrent = action2.isCurrent();
+      action2.finish();
+      if (finishedCurrent) setBusyScope(null);
+      if (changed) materialChanges?.publish(sessionId);
+    }
+  }, "act");
+  const refreshFromView = /* @__PURE__ */ __name(() => view.isCurrent() && !scope.pending("action") ? refresh(true) : void 0, "refreshFromView");
+  const deny = /* @__PURE__ */ __name((item) => h("button", {
+    type: "button",
+    className: "pg-button",
+    disabled: disabled || busy,
+    onClick: /* @__PURE__ */ __name(() => act({ action: "deny", requestId: item.requestId }), "onClick")
+  }, msg("拒绝本次请求", "Deny this request")), "deny");
+  const scopeText = /* @__PURE__ */ __name((item) => msg(`${item.kind === "directory" ? `目录（${item.recursive ? "含子目录" : "仅直接文件"}）` : "文件"}：${item.path}`, `${item.kind === "directory" ? `Directory (${item.recursive ? "including subfolders" : "direct files only"})` : "File"}: ${item.path}`), "scopeText");
+  const resumeHandoffLabel = msg("继续交接", "Resume handoff");
+  if (railTitle) return h(
+    React20.Fragment,
+    null,
+    ...(snapshot?.requests || []).map((item) => h(
+      "article",
+      { key: item.requestId, className: "pg-rail-action", "data-kind": "material" },
+      h("h3", null, msg("材料授权", "Material access"), " · ", railTitle),
+      h("p", null, item.resumable ? msg("这些材料已授权，可以继续交接。", "These materials are approved. You can resume the handoff.") : item.operation === "submit" ? msg("允许引用下列工作区外材料并继续提交请求。", "Allow the materials outside the workspace below and continue the submission request.") : msg("允许记录下列工作区外材料的引用。", "Allow the references below to materials outside the workspace.")),
+      h("ul", { className: "pg-rail-material-paths" }, item.scopes.map((entry) => h("li", { key: entry.path }, scopeText(entry)))),
+      h(
+        "div",
+        { className: "pg-actions" },
+        h("button", {
+          type: "button",
+          className: "pg-button pg-primary",
+          disabled: disabled || busy,
+          onClick: /* @__PURE__ */ __name(() => act({ action: "authorize", requestId: item.requestId, ...defaults }), "onClick")
+        }, item.resumable ? resumeHandoffLabel : msg("允许", "Allow")),
+        deny(item)
+      ),
+      item.resumable ? null : h("p", null, msg("授权范围为所列路径，仅限本次操作。", "Access covers the listed paths for this operation only."))
+    )),
+    visibleError ? h(
+      "p",
+      { className: "pg-error pg-rail-action", role: "alert" },
+      visibleError,
+      h("button", { type: "button", className: "pg-button", disabled: busy, onClick: refreshFromView }, msg("刷新权限", "Refresh access"))
+    ) : null
+  );
+  if (inline) return h(
+    "aside",
+    { className: "pg-submit-access", "aria-label": msg("外部材料权限", "External material permissions") },
+    h(
+      "header",
+      null,
+      h("h2", null, h("span", { className: "pg-submit-lock", "aria-hidden": true }), msg("外部材料权限", "External material permissions")),
+      snapshot?.requests.length ? h("span", { className: "pg-submit-pending" }, msg(`${snapshot.requests.length} 待处理`, `${snapshot.requests.length} pending`)) : null
+    ),
+    ...(snapshot?.requests || []).map((item) => {
+      const choice = { ...defaults, ...choices[item.requestId] };
+      return h(
+        "div",
+        { key: item.requestId, className: "pg-submit-access-card" },
+        h("p", null, item.resumable ? msg("这些材料已授权，可以继续交接。", "These materials are approved. You can resume the handoff.") : msg("Agent 请求引用工作区外的材料", "The Agent requests materials outside the workspace")),
+        ...item.scopes.map((entry) => h(
+          "div",
+          { key: entry.path, className: "pg-submit-path" },
+          h("code", null, entry.path),
+          h(
+            "small",
+            null,
+            entry.kind === "directory" ? msg("目录", "Directory") : msg("文件", "File"),
+            " · ",
+            item.operation === "submit" ? msg("用途：提交材料引用", "Purpose: submission materials") : msg("用途：记录材料引用", "Purpose: record material references")
+          )
+        )),
+        item.resumable ? null : h(
+          "fieldset",
+          { disabled: disabled || busy },
+          h("legend", null, msg("允许范围", "Allow access for")),
+          [
+            ["operation", msg("仅本次操作允许", "This operation only"), msg("默认 · 只用于这一次交接", "Default · This handoff only")],
+            ["task", msg("本次任务内允许", "This task"), msg("按路径和用途限定", "Limited to these paths and this purpose")]
+          ].map(([value, label2, hint2]) => h(
+            "label",
+            { key: value, className: "pg-submit-radio", "data-selected": value === choice.scope },
+            h("input", { type: "radio", name: `material-scope-${item.requestId}`, checked: choice.scope === value, onChange: /* @__PURE__ */ __name(() => choose(item.requestId, { scope: value }), "onChange") }),
+            h("span", null, label2, h("small", null, hint2))
+          )),
+          item.scopes.some((entry) => entry.kind === "directory") ? h(
+            "label",
+            { className: "pg-submit-recursive" },
+            h("input", { type: "checkbox", checked: choice.recursive, onChange: /* @__PURE__ */ __name((event) => choose(item.requestId, { recursive: event.target.checked }), "onChange") }),
+            msg("目录授权包含子目录", "Include subfolders in directory access")
+          ) : null
+        ),
+        h("p", null, msg("平台提交仍需单独请求。任务结束、切换工作区或宿主重启后授权失效。", "Submitting to the platform requires a separate request. Access expires when the task ends, the workspace changes, or the host restarts.")),
+        h(
+          "div",
+          { className: "pg-actions" },
+          h(
+            "button",
+            {
+              type: "button",
+              className: "pg-button pg-primary",
+              disabled: disabled || busy,
+              onClick: /* @__PURE__ */ __name(() => act({ action: "authorize", requestId: item.requestId, ...choice }), "onClick")
+            },
+            item.resumable ? resumeHandoffLabel : item.operation === "submit" ? msg("允许引用并继续交接", "Allow references and resume handoff") : msg("允许引用并继续记录", "Allow references and resume recording")
+          ),
+          deny(item)
+        )
+      );
+    }),
+    snapshot?.grants.length ? h(
+      "section",
+      { className: "pg-submit-grants" },
+      h("small", null, msg("本次任务已允许的范围", "Access granted for this task")),
+      ...snapshot.grants.map((entry, index) => h(
+        "div",
+        { key: `${entry.path}:${index}`, className: "pg-submit-path" },
+        h("code", null, entry.path),
+        h("small", null, entry.kind !== "directory" ? msg("文件", "File") : entry.recursive ? msg("目录 · 包含子目录", "Directory · Includes subfolders") : msg("目录 · 仅直接文件", "Directory · Direct files only"))
+      )),
+      h(
+        "button",
+        { type: "button", className: "pg-submit-link pg-submit-revoke", disabled: disabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") },
+        msg("撤销本任务全部材料授权", "Revoke all material access for this task")
+      )
+    ) : null,
+    snapshot && !snapshot.requests.length && !snapshot.grants.length ? h("p", null, msg("没有待授权的外部材料或任务级授权。", "No pending external materials or task grants.")) : null,
+    error ? h("p", { className: "pg-error", role: "alert" }, error, snapshot?.requests.length ? null : h("button", {
+      type: "button",
+      className: "pg-submit-link",
+      disabled: busy,
+      onClick: refreshFromView
+    }, msg("刷新权限", "Refresh access"))) : null,
+    snapshot?.requests.length ? h(
+      "footer",
+      null,
+      h(
+        "div",
+        null,
+        h("small", null, msg("结果未知时", "When the outcome is unknown")),
+        h("button", { type: "button", className: "pg-submit-link", disabled: busy, onClick: refreshFromView }, msg("刷新权限", "Refresh access"))
+      ),
+      h("p", null, msg("先核对已有提交，再决定是否新建。取消生成无法撤回已发生的服务器写入。", "Check existing submissions before creating another. Stopping generation cannot undo completed server writes."))
+    ) : null
+  );
+  return h(
+    "section",
+    { className: "pg-confirm", "aria-label": msg("外部材料权限", "External material permissions") },
+    h("h4", null, msg("外部材料权限", "External material permissions")),
+    h("p", { className: "pg-note" }, msg("仅用于当前任务所列比赛材料引用和后续读取。此授权不代表同意提交；平台提交仍需单独请求。任务结束、工作区切换或宿主重启后失效。", "Access covers the listed material references and subsequent reads for this task. Submitting to the platform requires a separate request. Access expires when the task ends, the workspace changes, or the host restarts.")),
+    ...(snapshot?.requests || []).map((item) => h(
+      "div",
+      { key: item.requestId, className: "pg-form" },
+      h("p", { className: "pg-note" }, item.resumable ? msg("这些材料已授权，可以继续交接。", "These materials are approved. You can resume the handoff.") : item.operation === "submit" ? msg("为已请求的提交传递材料引用。授权后继续交接，配额例外仍需答复。", "Pass material references for the requested submission. Granting access resumes the handoff. Quota exceptions still require your response.") : msg("记录材料引用。授权后继续记录，不会上传。", "Record material references. Granting access resumes recording without uploading files.")),
+      ...item.scopes.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
+      item.resumable ? null : h("label", { className: "pg-field" }, msg("允许范围", "Allow access for"), h(
+        "select",
+        { value: choices[item.requestId]?.scope ?? defaults.scope, disabled: disabled || busy, onChange: /* @__PURE__ */ __name((event) => choose(item.requestId, { scope: event.target.value }), "onChange") },
+        h("option", { value: "operation" }, msg("仅本次操作允许", "This operation only")),
+        h("option", { value: "task" }, msg("本次任务内允许", "This task"))
+      )),
+      !item.resumable && item.scopes.some((entry) => entry.kind === "directory") ? h(
+        "label",
+        { className: "pg-field" },
+        h("input", { type: "checkbox", checked: choices[item.requestId]?.recursive ?? defaults.recursive, disabled: disabled || busy, onChange: /* @__PURE__ */ __name((event) => choose(item.requestId, { recursive: event.target.checked }), "onChange") }),
+        msg("目录授权包含子目录", "Include subfolders in directory access")
+      ) : null,
+      h(
+        "div",
+        { className: "pg-actions" },
+        h(
+          "button",
+          {
+            className: "pg-button pg-primary",
+            disabled: disabled || busy,
+            onClick: /* @__PURE__ */ __name(() => act({ action: "authorize", requestId: item.requestId, ...defaults, ...choices[item.requestId] }), "onClick")
+          },
+          item.resumable ? resumeHandoffLabel : item.operation === "submit" ? msg("允许引用并继续交接", "Allow references and resume handoff") : msg("允许引用并继续记录", "Allow references and resume recording")
+        ),
+        deny(item)
+      )
+    )),
+    snapshot?.grants?.length ? h(
+      React20.Fragment,
+      null,
+      h("p", { className: "pg-note" }, msg("本次任务已允许的范围", "Access granted for this task")),
+      ...snapshot.grants.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
+      h("button", { className: "pg-button", disabled: disabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") }, msg("撤销本任务全部材料授权", "Revoke all material access for this task"))
+    ) : null,
+    snapshot && !snapshot.requests.length && !snapshot.grants.length ? h("p", { className: "pg-note" }, msg("没有待授权的外部材料，也没有任务级授权。", "No external materials await approval and this task has no active grants.")) : null,
+    h("button", { className: "pg-button", disabled: busy, onClick: refreshFromView }, msg("刷新材料权限", "Refresh permissions")),
+    error ? h("p", { className: "pg-error", role: "alert" }, error) : null
+  );
+}
+__name(MaterialPermissions, "MaterialPermissions");
+function useAttentionPresence(report, present) {
+  React20.useLayoutEffect(() => {
+    if (!report || !present) return;
+    report(true);
+    return () => report(false);
+  }, [report, present]);
+}
+__name(useAttentionPresence, "useAttentionPresence");
+function TaskWorkflow({
+  sessionId,
+  state,
+  cwd,
+  workspaceId,
+  expectedWorkspaceId,
+  running,
+  allowed,
+  run,
+  submission,
+  materials,
+  t,
+  inline,
+  renderInline,
+  account,
+  platformBase,
+  authorizationScope,
+  activeView = true,
+  diagnostics,
+  suppressError,
+  materialChanges,
+  submissionChanges,
+  rail,
+  refreshProjections,
+  completionScope,
+  reportAttention
+}) {
+  const task = state?.task;
+  const receipt = state?.receipt;
+  const progress2 = receiptProgress(receipt, t, { running });
+  const platform = webRootOf(platformBase);
+  const taskPlatform = webRootOf(task?.baseUrl);
+  const taskInScope = (!platform || !taskPlatform || platform === taskPlatform) && (!expectedWorkspaceId || workspaceId === expectedWorkspaceId);
+  const context = [account == null ? null : String(account), platform || taskPlatform, workspaceId, sessionId, task?.challengeId, task?.mode];
+  const identity = useRequestScope([...context, taskPlatform, cwd, activeView, rail && authorizationScope]);
+  const submissionKey = JSON.stringify(context);
+  const projectedVersion = submissionVersion(state?.submission);
+  const readShared = /* @__PURE__ */ __name(() => {
+    const change = submissionChanges?.getSnapshot().get(submissionKey);
+    return change && (change.version === projectedVersion || change.previous.has(projectedVersion)) ? change : void 0;
+  }, "readShared");
+  const shared = React20.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, readShared);
+  const sharedIsCurrent = /* @__PURE__ */ __name(() => readShared() === shared, "sharedIsCurrent");
+  const projection = JSON.stringify([state?.submission, state?.materialAccess]);
+  const operation = useRequestScope([identity, projection, allowed, run, submission]);
+  const materialFields = JSON.stringify(state?.materials);
+  const [draft, setDraft] = React20.useState({});
+  const files = draft.identity === identity && draft.revision === materialFields ? draft.files : state?.materials || {};
+  const [local, setLocal] = React20.useState({});
+  const current = local.operation === operation ? local : {};
+  const { busy, error, submissionFailure } = current;
+  useDisplayedDiagnostic(diagnostics, "submission", activeView && !suppressError && submissionFailure ? error : "", current);
+  const currentRequest = shared?.previous.has(projectedVersion) ? shared.request : current.request ?? state?.submission;
+  const ownsRequest = taskInScope && submissionBelongsTo(currentRequest, account, platform, workspaceId);
+  const request = currentRequest?.expectedAccount?.id != null && !ownsRequest ? void 0 : currentRequest;
+  const showQuota = Boolean(ownsRequest && request.requestId && needsQuotaDecision(request));
+  const active = activeSubmissionStatuses.includes(currentRequest?.status);
+  const pendingQuota = currentRequest?.status === "awaiting_user";
+  const legacyRecovery = taskInScope && request?.expectedAccount?.id == null && !request?.workspaceId && !request?.baseUrl && request?.status !== "awaiting_user";
+  const canCancel = Boolean(request?.requestId && (ownsRequest || legacyRecovery) && cancellableStatuses.includes(request.status));
+  const committed = React20.useRef(null);
+  React20.useLayoutEffect(() => {
+    committed.current = { submissionKey, requestId: state?.submission?.requestId };
+  }, [submissionKey, state?.submission?.requestId]);
+  const accessRequest = current.accessRequest ?? state?.materialAccess;
+  const [accessVisibility, setAccessVisibility] = React20.useState({});
+  const showAccess = accessVisibility.operation === operation ? accessVisibility.visible : Boolean(accessRequest);
+  const controlsScope = useRequestScope([
+    operation,
+    running,
+    request?.requestId,
+    request?.status,
+    accessRequest?.requestId,
+    JSON.stringify(files)
+  ]);
+  const resumeIdentity = React20.useMemo(() => ({}), [
+    authorizationScope,
+    sessionId,
+    task?.challengeId,
+    task?.baseUrl,
+    task?.mode,
+    workspaceId,
+    cwd,
+    account,
+    platform,
+    allowed,
+    run,
+    submission,
+    materials,
+    request?.requestId,
+    request?.status,
+    accessRequest?.requestId,
+    accessRequest?.operation
+  ]);
+  const currentResume = React20.useRef(null);
+  React20.useLayoutEffect(() => {
+    currentResume.current = resumeIdentity;
+  }, [resumeIdentity]);
+  const permissionsOwner = useRequestScope([identity, resumeIdentity]);
+  const setFiles = /* @__PURE__ */ __name((files2) => {
+    if (controlsScope.isCurrent() && !operation.pending("action")) setDraft({ identity, revision: materialFields, files: files2 });
+  }, "setFiles");
+  const update = /* @__PURE__ */ __name((fields) => setLocal((previous) => ({ ...previous.operation === operation ? previous : {}, operation, ...fields })), "update");
+  const execute = /* @__PURE__ */ __name(async (input, isCurrent, canPublish = isCurrent) => {
+    const sharedAtStart = submissionChanges?.getSnapshot().get(submissionKey);
+    const initialProjectedId = state?.submission?.requestId;
+    const submits = ["request", "confirm_quota"].includes(input.action);
+    const mutatesSubmission = submits || input.action === "cancel";
+    try {
+      const result = mutatesSubmission ? await submission({ ...input, sessionId }) : await run(sessionId, input);
+      const materialRequest = result.workflow?.kind === "material-access" ? result.workflow.request : void 0;
+      if (!sharedIsCurrent() || input.requestId && result.submission && result.submission.requestId !== input.requestId) {
+        if (isCurrent()) update({ busy: false });
+        return;
+      }
+      if (isCurrent()) {
+        update({
+          busy: false,
+          submissionFailure: result.ok === false && submits,
+          error: result.ok === false ? result.error?.message || result.note || msg("操作未完成", "Operation did not finish") : "",
+          ...result.submission ? { request: result.submission } : {},
+          ...materialRequest ? { accessRequest: materialRequest } : {}
+        });
+        if (materialRequest) setAccessVisibility({ operation, visible: true });
+      }
+      if (!mutatesSubmission || !canPublish() || result.ok === false && !result.submission && !materialRequest) return result;
+      const { submissionKey: currentKey, requestId: projectedId } = committed.current;
+      const resultId = result.submission?.requestId;
+      if (currentKey === submissionKey && projectedId !== initialProjectedId && projectedId !== resultId) return;
+      if (submissionChanges?.getSnapshot().get(submissionKey) !== sharedAtStart) return;
+      const version2 = submissionVersion(result.submission);
+      if (submissionChanges && resultId && version2 !== submissionVersion(request)) {
+        const previous = new Set(shared?.previous);
+        previous.add(projectedVersion);
+        previous.add(submissionVersion(request));
+        if (submits && ["dispatched", "not_created", "unknown"].includes(result.submission.status)) {
+          previous.add(submissionVersion({ requestId: resultId, status: "dispatching" }));
+        }
+        previous.delete(version2);
+        const changes = new Map(submissionChanges.getSnapshot());
+        changes.set(submissionKey, { previous, version: version2, request: result.submission });
+        submissionChanges.set(changes);
+      }
+      if (refreshProjections) void refreshProjections(sessionId).catch(() => {
+      });
+      return result;
+    } catch (failure) {
+      if (isCurrent()) update(sharedIsCurrent() ? { busy: false, error: failure.message, submissionFailure: submits } : { busy: false });
+      return { ok: false, error: { message: failure.message } };
+    }
+  }, "execute");
+  const act = /* @__PURE__ */ __name(async (input) => {
+    if (!activeView || !allowed || !taskInScope || running && input.action !== "cancel" || !controlsScope.isCurrent() || !sharedIsCurrent() || operation.pending("action")) return;
+    if (input.action === "request" && (active || pendingQuota)) return;
+    if (input.action === "confirm_quota" && (!showQuota || input.requestId !== request.requestId)) return;
+    if (input.action === "cancel" && (!canCancel || input.requestId !== request.requestId)) return;
+    const action2 = operation.begin("action");
+    if (!action2) return;
+    update({ busy: true, error: "", submissionFailure: false });
+    try {
+      await execute(input, action2.isCurrent, completionScope?.isCurrent ?? action2.isCurrent);
+    } finally {
+      action2.finish();
+    }
+  }, "act");
+  const resume = /* @__PURE__ */ __name(async (input, permissionIsCurrent) => {
+    const ownsResume = /* @__PURE__ */ __name(() => currentResume.current === resumeIdentity && (authorizationScope ?? permissionsOwner).isCurrent(), "ownsResume");
+    if (!allowed || !taskInScope || !ownsResume() || !sharedIsCurrent() || operation.pending("action")) return;
+    const action2 = permissionIsCurrent() ? operation.begin("action") : void 0;
+    const isCurrent = /* @__PURE__ */ __name(() => Boolean(action2?.isCurrent() && permissionIsCurrent()), "isCurrent");
+    const canPublish = /* @__PURE__ */ __name(() => completionScope?.isCurrent() ?? (ownsResume() && (isCurrent() || !rail && authorizationScope && !identity.isCurrent())), "canPublish");
+    try {
+      return await execute(input, isCurrent, canPublish);
+    } finally {
+      action2?.finish();
+    }
+  }, "resume");
+  const disabled = busy || running || !allowed || !taskInScope || !activeView;
+  const [snoozed, setSnoozed] = React20.useState(null);
+  const later = snoozed?.identity === identity && snoozed.requestId === request?.requestId;
+  useAttentionPresence(rail === "quota" ? reportAttention : void 0, Boolean(showQuota || error));
+  const permissions = /* @__PURE__ */ __name((inline2, railTitle) => h(MaterialPermissions, {
+    sessionId,
+    request: accessRequest,
+    materials,
+    resume,
+    disabled,
+    inline: inline2,
+    owner: railTitle === void 0 ? permissionsOwner : identity,
+    activeView,
+    materialChanges,
+    railTitle,
+    reportAttention
+  }), "permissions");
+  if (rail === "material") return materials && taskInScope ? permissions(false, task.title || task.challengeId) : null;
+  if (rail === "quota") {
+    if (!showQuota) {
+      return error ? h("p", { className: "pg-error pg-rail-action", role: "alert" }, error) : null;
+    }
+    const counts = request.counts?.scope === "current_account" ? request.counts : void 0;
+    const limit = (request.limits ?? counts?.limits ?? submissionLimitsOf(state, task.challengeId))?.find((entry) => entry.period === "day" && Number.isSafeInteger(entry.limit))?.limit;
+    return h(
+      "article",
+      { className: "pg-rail-action", "data-kind": "quota" },
+      h("h3", null, msg("待确认的提交", "Submission awaiting confirmation"), " · ", task.title || task.challengeId),
+      h("p", null, msg("今天已占名额", "Quota used today"), " ", counts?.counted ?? "—", " / ", limit ?? "—"),
+      h("p", null, msg("本题累计提交", "Challenge submissions"), " ", counts?.lifetime ?? "—"),
+      later ? h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => {
+        if (controlsScope.isCurrent()) setSnoozed(null);
+      }, "onClick") }, msg("查看提交确认", "Review submission")) : h(
+        "div",
+        { className: "pg-actions" },
+        h("button", {
+          type: "button",
+          className: "pg-button pg-risk",
+          disabled,
+          onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick")
+        }, msg("确认提交", "Confirm submission")),
+        h("button", {
+          type: "button",
+          className: "pg-button",
+          disabled: busy || !allowed,
+          onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick")
+        }, msg("取消本次请求", "Cancel this request")),
+        h("button", {
+          type: "button",
+          className: "pg-button",
+          disabled: busy,
+          onClick: /* @__PURE__ */ __name(() => {
+            if (controlsScope.isCurrent()) setSnoozed({ identity, requestId: request.requestId });
+          }, "onClick")
+        }, msg("稍后", "Later"))
+      ),
+      error ? h("p", { className: "pg-error", role: "alert" }, error) : null
+    );
+  }
+  const stages2 = {
+    awaiting_user: msg("等待配额答复，尚未派发", "Awaiting your quota decision before dispatch"),
+    dispatching: msg("正在交接", "Handing off"),
+    dispatched: msg("已派发给 Agent，尚未取得新编号", "Sent to the Agent. Awaiting a submission ID."),
+    not_created: msg("未创建新提交", "No new submission created"),
+    created: msg("已创建，上传状态未确认", "Created. Upload unconfirmed."),
+    uploaded: msg("Agent 报告已上传", "Agent reports a successful upload"),
+    upload_failed: msg("已创建，Agent 报告上传失败", "Created. Agent reports an upload failure."),
+    unknown: msg("结果未知，先核对已有提交", "Outcome unknown. Check existing submissions first."),
+    running: msg("平台已接收，处理中", "Received by the platform and processing"),
+    final: msg("平台已返回最终结果", "Final result received")
+  };
+  if (inline) {
+    const risk = showQuota;
+    const counts = request?.counts;
+    const limit = (request?.limits || counts?.limits)?.find((entry) => entry.period === "day" && Number.isSafeInteger(entry.limit));
+    const lastScore = receiptProgress(receipt);
+    const today = counts?.date?.slice(5).replace("-", ".");
+    const countText = counts?.scope === "current_account" && Number.isSafeInteger(counts.total) && today && !counts.partial ? msg(
+      `当前账号今天（北京时间 ${today}）已提交 ${counts.total} 次${counts.counted == null ? "" : `，其中占名额 ${counts.counted} 次`}。`,
+      `Today (Beijing time, ${today}) the current account submitted ${counts.total} times${counts.counted == null ? "" : `, with ${counts.counted} counted toward quota`}.`
+    ) : submissionCountsLine(counts);
+    const riskText = msg("继续可能消耗提交名额。", "Continuing may use a submission slot.");
+    const announcement = msg("提交会交给本任务的 Agent，按官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent uses the official CLI or API, then links the submission ID and tracks the result.");
+    const referenceFields = h(
+      "details",
+      { className: "pg-submit-references" },
+      h(
+        "summary",
+        null,
+        msg("材料引用（可选）", "Material references (optional)"),
+        h("small", null, msg("仅传递路径，不读取内容或检查格式", "Only paths are passed. Contents and formats are unchecked."))
+      ),
+      h("div", null, ...[
+        ["bundle_path", msg("评测包路径", "Evaluation bundle path")],
+        ["trace_path", msg("执行轨迹路径", "Execution trace path")],
+        ["outputs_path", msg("产物目录", "Output directory")],
+        ["manifest_path", msg("Manifest 路径", "Manifest path")]
+      ].map(([key2, label2]) => h("label", { key: key2 }, label2, h("input", {
+        className: "pg-input",
+        value: files[key2] || "",
+        disabled: disabled || active || risk,
+        onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
+      }))))
+    );
+    const cancel = canCancel ? h("button", {
+      type: "button",
+      className: "pg-button",
+      disabled: busy || !allowed,
+      onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick")
+    }, msg("取消本次请求", "Cancel this request")) : null;
+    const controls = task?.mode === "author" ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation")) : task && (risk ? h(
+      "section",
+      { className: "pg-submit-risk", "aria-label": msg("本次提交有配额风险", "Submission quota risk") },
+      h("header", null, h("span", { "aria-hidden": true }, "⚠"), h(
+        "div",
+        null,
+        h("h2", null, msg("本次提交有配额风险", "Submission quota risk")),
+        h("p", null, [countText, limit?.source === "statement" ? msg(`题面写明每人每天最多 ${limit.limit} 次。`, `The statement allows at most ${limit.limit} submissions per account per day.`) : "", riskText].filter(Boolean).join(" ")),
+        h(
+          "small",
+          null,
+          msg("来源", "Source"),
+          " · ",
+          (request.policy?.reasons || []).map((reason) => ({
+            statement_limit: msg("题面写明", "Challenge statement"),
+            quota_used_today: msg("当前账号提交记录", "Account submission history"),
+            platform_limit: msg("平台曾返回 HTTP 429", "Platform returned HTTP 429")
+          })[reason]).filter(Boolean).join(" · ") || "—",
+          limit?.source === "statement" && limit.excerpt ? msg(`（原文：${limit.excerpt}）`, ` (“${limit.excerpt}”)`) : null
+        )
+      )),
+      h("dl", null, [
+        [msg("今天已占名额", "Quota used today"), counts?.counted == null ? "—" : limit ? `${counts.counted} / ${limit.limit}` : counts.counted],
+        [msg("本题累计提交", "Challenge submissions"), counts?.scope === "current_account" ? counts.lifetime ?? "—" : "—"],
+        [msg("上次最终分", "Last final score") + (lastScore.scoreIsFinal && receipt?.attemptId ? ` · #${receipt.attemptId}` : ""), lastScore.score ?? "—"]
+      ].map(([label2, value]) => h("div", { key: label2 }, h("dd", null, value), h("dt", null, label2)))),
+      referenceFields,
+      h(
+        "div",
+        { className: "pg-submit-risk-actions" },
+        h("button", { type: "button", className: "pg-button pg-risk", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue")),
+        cancel,
+        h("small", null, announcement)
+      )
+    ) : h(
+      "section",
+      { className: "pg-submit-request" },
+      referenceFields,
+      h(
+        "div",
+        { className: "pg-actions" },
+        h("button", { type: "button", className: "pg-button pg-primary", disabled: disabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
+        cancel,
+        h("p", { className: "pg-note" }, stages2[request?.status] || announcement)
+      ),
+      request?.message ? h("p", { className: "pg-note" }, request.message) : null
+    ));
+    return renderInline({ state, request, controls, error, allowed, permissions: task && materials && taskInScope ? permissions(true) : null });
+  }
+  return h(
+    "section",
+    { className: "pg-guide pg-workflow", "aria-label": msg("Playground 任务", "Playground task") },
+    h("style", null, css + ".pg-form{display:grid;gap:8px;margin-top:10px}.pg-field{display:grid;gap:4px;font-size:12px}.pg-input{width:100%}.pg-confirm{margin-top:10px;padding-top:10px;border-top:1px solid var(--pg-line)}.pg-path{overflow-wrap:anywhere;white-space:pre-line}.pg-advanced{margin-top:10px}"),
+    h("h3", { className: "pg-brand" }, task ? `Playground · ${task.title}` : msg("Playground · 开始任务", "Playground · Start task")),
+    task ? h("p", { className: "pg-note pg-path" }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
+    task && materials && taskInScope ? h(
+      React20.Fragment,
+      null,
+      h("button", { className: "pg-button", "aria-expanded": showAccess, onClick: /* @__PURE__ */ __name(() => {
+        if (controlsScope.isCurrent()) setAccessVisibility({ operation, visible: !showAccess });
+      }, "onClick") }, msg("外部材料权限", "External material permissions")),
+      showAccess ? permissions(false) : null
+    ) : null,
+    task?.mode === "author" ? h(
+      React20.Fragment,
+      null,
+      h("p", { className: "pg-note" }, msg("出题模式目前只支持本地准备。", "Authoring mode currently supports local preparation only.")),
+      h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation"))
+    ) : null,
+    task && task.mode !== "author" ? h(
+      React20.Fragment,
+      null,
+      h("p", { className: "pg-note" }, msg("提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.")),
+      h(
+        "details",
+        { className: "pg-advanced" },
+        h("summary", null, msg("材料引用（可选）", "Material references (optional)")),
+        h("div", { className: "pg-form" }, ...[["outputs_path", msg("产物目录", "Output directory")], ["bundle_path", msg("评测包路径", "Evaluation bundle path")], ["trace_path", msg("执行轨迹路径", "Execution trace path")], ["manifest_path", msg("Manifest 路径", "Manifest path")]].map(([key2, label2]) => h("label", { key: key2, className: "pg-field" }, label2, h("input", {
+          className: "pg-input",
+          value: files[key2] || "",
+          disabled: disabled || active,
+          onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
+        })))),
+        h("p", { className: "pg-note" }, msg("仅传递路径，不读取内容或检查格式。留空时由 Agent 根据任务上下文处理，外部材料需先授权。", "Only paths are passed. The plugin does not read files or check their format. Leave the fields blank to use the task context. External materials require permission."))
+      ),
+      h(
+        "div",
+        { className: "pg-actions" },
+        h("button", { className: "pg-button pg-primary", disabled: disabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
+        receipt?.attemptId ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "results" }), "onClick") }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null
+      )
+    ) : null,
+    request ? h(
+      "div",
+      { className: "pg-confirm", role: "status" },
+      h("p", { className: "pg-note" }, request.status === "not_created" && request.recovery ? msg("已解除交接状态，服务器结果待核对", "Handoff cleared. The server outcome still needs verification.") : stages2[request.status] || request.status),
+      request.policy?.announcement ? h("p", { className: "pg-note" }, request.policy.announcement) : null,
+      submissionCountsLine(request.counts) ? h("p", { className: "pg-note" }, submissionCountsLine(request.counts)) : null,
+      request.message ? h("p", { className: "pg-note" }, request.reportedBy === "agent" ? msg(`Agent 报告：${request.message}`, `Agent report: ${request.message}`) : request.message) : null,
+      showQuota ? h(
+        React20.Fragment,
+        null,
+        h(
+          "p",
+          { className: "pg-confirm-impact" },
+          h("span", { className: "pg-badge", "data-tone": "warning" }, msg("等待你答复", "Waiting for your reply")),
+          msg(`${request.policy?.reasonText || "本次提交有配额风险"}。继续可能消耗提交名额。`, `${request.policy?.reasonText || "This submission may count against your quota"}. Continuing may use a submission slot.`)
+        ),
+        h(
+          "div",
+          { className: "pg-actions" },
+          h("button", { className: "pg-button pg-risk", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue"))
+        )
+      ) : null,
+      canCancel ? h("button", { className: "pg-button", disabled: busy || !allowed, onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick") }, msg("取消本次请求", "Cancel this request")) : null
+    ) : null,
+    receipt ? h(
+      "details",
+      { className: "pg-raw" },
+      h("summary", null, `${t("progress.attempt")} #${receipt.attemptId ?? "—"} · ${progress2.badgeText} · ${progress2.stageText} · ${progress2.scoreText}`),
+      h(PlaygroundToolCard, { phase: "result", block: { meta: { playground: receipt } }, toolName: "playground_get_attempt", t })
+    ) : null,
+    error ? h("p", { className: "pg-error", role: "alert" }, error) : null,
+    running ? h("p", { className: "pg-note" }, msg("此会话正在执行任务。取消生成不能撤回已经发生的服务器写入。", "This chat is running a task. Stopping generation cannot undo completed server writes.")) : null,
+    !allowed ? h("p", { className: "pg-note" }, msg("当前连接没有此会话的操作权限。", "This connection cannot perform actions in this chat.")) : null
+  );
+}
+__name(TaskWorkflow, "TaskWorkflow");
+function SelectedTask({ session, projection, attempts, useSessionAccess, refreshProjections, ...props }) {
+  const allowed = useSessionAccess(session.id, "commands/execute");
+  const scope = useRequestScope([session.id, props.account, props.activeView, refreshProjections]);
+  const [failure, setFailure] = React20.useState({});
+  const error = failure.scope === scope ? failure.message : "";
+  React20.useEffect(() => {
+    if (props.activeView === false) return;
+    const read = scope.begin("projection");
+    if (!read) return;
+    const refresh = /* @__PURE__ */ __name(async () => {
+      try {
+        await refreshProjections(session.id);
+      } catch (error2) {
+        if (read.isCurrent()) setFailure({ scope, message: error2.message });
+      }
+    }, "refresh");
+    void refresh();
+    return () => read.finish();
+  }, [scope]);
+  if (error || projection?.state === "error" || projection?.state === "migration-required") {
+    return h("p", { className: "pg-error", role: "alert" }, error || projection.error?.message || msg("请先在 DSH 中打开此会话，完成会话迁移后再继续。", "Open this chat in DSH to complete its migration before continuing."));
+  }
+  if (projection?.state !== "ready") return h("p", { className: "pg-note", role: "status" }, msg("正在读取任务状态…", "Loading task status…"));
+  const task = projection.values.playgroundTask;
+  const receipt = withLatestAttempt(task, attempts, session.id);
+  return h(TaskWorkflow, {
+    ...props,
+    sessionId: session.id,
+    state: receipt === task?.receipt ? task : { ...task, receipt },
+    cwd: projection.values.workingDirectory || session.cwd || task?.task?.cwd,
+    workspaceId: props.workspaceId ?? session.workspaceId,
+    running: session.running,
+    allowed,
+    refreshProjections
+  });
+}
+__name(SelectedTask, "SelectedTask");
+
+// src/client/controller/right-rail.js
+function challengeName(row) {
+  const { challenge } = row;
+  return msg(challenge?.titleZh || challenge?.title, challenge?.title || challenge?.titleZh) || challenge?.id || row.label || msg("未命名任务", "Untitled task");
+}
+__name(challengeName, "challengeName");
+function controllerWorkflowTasks(rows, sessions, archivedIds) {
+  return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
+    if (mode === "external" || category === "maintenance" || archivedIds?.includes(childId)) return [];
+    const projection = sessions.projectionsBySession?.[childId];
+    if (projection && projection.state !== "ready") return [];
+    const info = sessions.byId[childId];
+    const values = projection?.values ?? info?.projectionValues;
+    const state = values?.playgroundTask;
+    if (!state?.task || challenge && (String(state.task.challengeId) !== String(challenge.id) || state.task.baseUrl && challenge.baseUrl && webRootOf(state.task.baseUrl) !== webRootOf(challenge.baseUrl))) return [];
+    return [{ session: {
+      ...info,
+      id: childId,
+      cwd: values.workingDirectory ?? info?.cwd,
+      running: info?.running || rowState === "running"
+    }, state, mode }];
+  });
+}
+__name(controllerWorkflowTasks, "controllerWorkflowTasks");
+function RailTaskAction({
+  section,
+  session,
+  state,
+  useSessionAccess,
+  workspaceId,
+  controllerId,
+  selectedTask,
+  account,
+  platformBase,
+  run,
+  submission,
+  materials,
+  materialChanges,
+  submissionChanges,
+  refreshProjections,
+  completionScope,
+  report,
+  t
+}) {
+  const allowed = useSessionAccess(session.id, "commands/execute");
+  const reportAttention = React21.useMemo(
+    () => report && ((present) => report(`${section}:${session.id}`, present)),
+    [report, section, session.id]
+  );
+  const { task } = state;
+  const cwd = session.cwd || task.cwd;
+  const authorizationScope = useRequestScope([
+    workspaceId,
+    controllerId,
+    selectedTask,
+    session.id,
+    session.workspaceId,
+    cwd,
+    account,
+    platformBase,
+    allowed,
+    task.challengeId,
+    task.baseUrl,
+    task.mode
+  ]);
+  if (!allowed) return null;
+  return h(TaskWorkflow, {
+    sessionId: session.id,
+    state,
+    cwd,
+    workspaceId: session.workspaceId ?? workspaceId,
+    expectedWorkspaceId: workspaceId,
+    running: session.running,
+    allowed,
+    run,
+    submission,
+    materials,
+    materialChanges,
+    submissionChanges,
+    refreshProjections,
+    account,
+    platformBase,
+    authorizationScope,
+    completionScope,
+    reportAttention,
+    t,
+    rail: section
+  });
+}
+__name(RailTaskAction, "RailTaskAction");
+function ControllerAttention({
+  tasks,
+  failures,
+  useSessionAccess,
+  workspaceId,
+  controllerId,
+  selectedTask,
+  account,
+  platformBase,
+  run,
+  submission,
+  materials,
+  materialChanges,
+  submissionChanges,
+  refreshProjections,
+  openConversation,
+  completionScope
+}) {
+  const language = usePluginLanguage();
+  const [shown, setShown] = React21.useState(() => /* @__PURE__ */ new Set());
+  const report = React21.useMemo(() => (key2, present) => {
+    setShown((previous) => {
+      if (previous.has(key2) === present) return previous;
+      const next = new Set(previous);
+      if (present) next.add(key2);
+      else next.delete(key2);
+      return next;
+    });
+  }, []);
+  const actions = /* @__PURE__ */ __name((section, entries) => typeof useSessionAccess === "function" ? entries.map(({ session, state }) => h(RailTaskAction, {
+    key: `${section}:${session.id}`,
+    section,
+    session,
+    state,
+    useSessionAccess,
+    workspaceId,
+    controllerId,
+    selectedTask,
+    account,
+    platformBase,
+    run,
+    submission,
+    materials,
+    materialChanges,
+    submissionChanges,
+    refreshProjections,
+    completionScope,
+    report
+  })) : [], "actions");
+  const material = materials ? actions("material", tasks) : [];
+  const quota = submission && account != null ? actions("quota", tasks) : [];
+  const cards = failures.map(({ row, reason }) => {
+    const time = taskRowTime(row, language);
+    const openable = row.mode === "continuable" || row.mode === "one-shot";
+    return h(
+      "article",
+      { key: row.childId, className: "pg-rail-action", "data-kind": "failure" },
+      h("h3", null, msg("任务失败", "Task failed"), " · ", challengeName(row)),
+      h("p", null, reason, time ? h(
+        "time",
+        { dateTime: time.dateTime },
+        " · ",
+        msg(`创建于 ${time.title}`, `Created ${time.title}`)
+      ) : null),
+      openable ? h("button", {
+        type: "button",
+        className: "pg-button",
+        onClick: /* @__PURE__ */ __name(() => openConversation(row), "onClick")
+      }, msg("打开对话", "Open chat")) : null
+    );
+  });
+  const empty = h("p", { className: "pg-rail-quiet" }, msg("没有需要你处理的事", "Nothing needs your attention"));
+  if (!material.length && !quota.length && !cards.length) return empty;
+  const hasAttention = Boolean(shown.size || cards.length);
+  return h(
+    "section",
+    { className: "pg-rail-attention", "data-rail-section": "attention" },
+    hasAttention ? h("h2", null, msg("等你处理", "Needs your attention")) : empty,
+    material,
+    quota,
+    cards
+  );
+}
+__name(ControllerAttention, "ControllerAttention");
+function activityLine({ phase, toolName }) {
+  const label2 = {
+    running: msg("运行中", "Running"),
+    idle: msg("暂时空闲", "Idle"),
+    "tool-running": msg("正在调用工具", "Calling tool"),
+    "tool-result": msg("工具已返回", "Tool returned")
+  }[phase];
+  return label2 && h("small", { className: "pg-rail-tool" }, label2, toolName ? ` · ${toolName}` : null);
+}
+__name(activityLine, "activityLine");
+function controllerRunning(rows, language) {
+  const running = rows.filter(({ state }) => state === "running");
+  return running.length ? h(
+    "section",
+    { className: "pg-rail-section", "data-rail-section": "running" },
+    h("h2", null, msg("正在跑", "Running")),
+    h("ul", null, running.map((row) => {
+      const time = taskRunningTime(row, language);
+      const timeLabel2 = time?.duration ? msg(`本轮用时 ${time.duration}`, `Current run ${time.duration}`) : time?.label;
+      const provider = taskProvider(row.provider, language);
+      return h(
+        "li",
+        { key: row.childId },
+        h("span", { className: "pg-rail-running-dot", "aria-hidden": true }),
+        h(
+          "div",
+          { className: "pg-rail-running-copy" },
+          h("strong", null, row.label || challengeName(row)),
+          provider || time ? h(
+            "small",
+            null,
+            provider,
+            provider && time ? " · " : null,
+            time ? h("time", { dateTime: time.dateTime, title: time.title }, timeLabel2) : null
+          ) : null,
+          row.activity ? activityLine(row.activity) : null
+        )
+      );
+    }))
+  ) : null;
+}
+__name(controllerRunning, "controllerRunning");
+function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, pollRevision, projectionState }) {
+  const allowed = useSessionAccess(sessionId, "commands/execute");
+  const scope = useRequestScope([allowed, sessionId, refreshProjections]);
+  const [failure, setFailure] = React21.useState(null);
+  const attempt = React21.useRef(null);
+  React21.useEffect(() => {
+    if (!allowed || scope.pending("projection") && attempt.current === taskRetry) return;
+    const read = scope.begin("projection");
+    if (!read) return;
+    attempt.current = taskRetry;
+    const refresh = /* @__PURE__ */ __name(async () => {
+      try {
+        await refreshProjections(sessionId);
+        if (read.isCurrent()) setFailure(null);
+      } catch {
+        if (read.isCurrent()) setFailure(scope);
+      } finally {
+        read.finish();
+      }
+    }, "refresh");
+    void refresh();
+  }, [scope, taskRetry, pollRevision]);
+  return allowed && (failure === scope || projectionState === "error") ? h("p", { className: "pg-error", role: "status" }, msg("无法读取任务状态。可点击“刷新任务”重试。", "Could not load task status. Select Refresh tasks to retry.")) : null;
+}
+__name(RailProjectionReader, "RailProjectionReader");
+var noSubscription2 = /* @__PURE__ */ __name(() => () => {
+}, "noSubscription");
+function ControllerRailResults({ account, platformBase, query, refresh, taskRevision, submissionChanges }) {
+  const language = usePluginLanguage();
+  const root = webRootOf(platformBase);
+  const verified = (typeof account === "string" || typeof account === "number") && Boolean(String(account).trim()) && Boolean(root);
+  const submissionRevision = React21.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription2, () => JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version: version2 }) => request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && webRootOf(request.baseUrl) === root ? [version2] : [])));
+  const identity = useRequestScope([account, root, query]);
+  const scope = useRequestScope([identity, refresh, taskRevision, submissionRevision]);
+  const [snapshot, setSnapshot] = React21.useState(null);
+  React21.useEffect(() => {
+    if (!verified || !query) return;
+    const read = scope.begin("results");
+    if (!read) return;
+    void query({ action: "my_attempts", allChallenges: true, limit: 4 }, read.signal).then((value) => {
+      if (!read.isCurrent() || !value?.ok || webRootOf(value.baseUrl) !== root || !Array.isArray(value.items)) return;
+      const items = value.items.filter(({ authorId, challengeId, id }) => authorId != null && String(authorId) === String(account) && challengeId && Number.isSafeInteger(id));
+      setSnapshot({ identity, items: items.sort(sortSubmissionRows).slice(0, 4) });
+    }).catch(() => {
+    }).finally(read.finish);
+  }, [scope]);
+  if (!verified || snapshot?.identity !== identity) return null;
+  return h(
+    "section",
+    { className: "pg-rail-section", "data-rail-section": "results" },
+    h("h2", null, msg("最近结果", "Recent results")),
+    snapshot.items.length ? h("ul", null, snapshot.items.map((item) => {
+      const title2 = item.challengeTitle || item.challengeId;
+      const score = attemptScore(item);
+      const time = calendarTime(item.createdAt, language);
+      return h(
+        "li",
+        { key: item.id, className: "pg-rail-result" },
+        h("strong", null, title2),
+        h(
+          "small",
+          null,
+          score.finalScore ?? score.referenceScore ?? "—",
+          " · ",
+          score.scoreIsFinal ? msg("最终分", "Final score") : submissionStatus(item).label,
+          time ? h("time", { dateTime: time.dateTime, title: time.title }, " · ", time.label) : null
+        ),
+        openWebButton(taskWebUrl({ challengeId: item.challengeId }, root), title2, { label: "↗", className: "pg-rail-result-link" })
+      );
+    })) : h("p", null, msg("暂无提交记录。", "No submissions yet."))
+  );
+}
+__name(ControllerRailResults, "ControllerRailResults");
+var scheduleRefreshMs = 6e4;
+function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevision }) {
+  const language = usePluginLanguage();
+  const root = webRootOf(platformBase);
+  const [tick, setTick] = React21.useState(0);
+  const identity = React21.useMemo(() => ({}), [root, readNotices]);
+  const revision = JSON.stringify([refresh, taskRevision, tick]);
+  const scope = useRequestScope([identity, revision]);
+  const lastRevision = React21.useRef(revision);
+  const [snapshot, setSnapshot] = React21.useState(null);
+  React21.useEffect(() => {
+    if (!readNotices) return;
+    const read = scope.begin("schedule");
+    if (!read) return;
+    const freshAfter = lastRevision.current === revision ? Date.now() - scheduleRefreshMs : Infinity;
+    lastRevision.current = revision;
+    void readNotices(freshAfter).then((value) => {
+      if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || !Array.isArray(value.sources) || root && webRootOf(value.scope) !== root) return;
+      setSnapshot({ identity, items: value.items, sources: new Set(value.sources) });
+    }).catch(() => {
+    }).finally(read.finish);
+  }, [scope]);
+  React21.useEffect(() => {
+    if (!readNotices) return;
+    const timer = setInterval(() => setTick((previous) => previous + 1), scheduleRefreshMs);
+    return () => clearInterval(timer);
+  }, [identity]);
+  if (snapshot?.identity !== identity) return null;
+  const now = Date.now();
+  const merged = collectNoticeItems(snapshot.items, snapshot.sources, now);
+  const active = [...merged.values()].flatMap(({ item, ended, schedules }) => {
+    const end = noticeScheduleDate(item.endAt);
+    if (!end || ended) return [];
+    const ongoing = schedules.some(({ item: item2, start, end: end2 }) => (start === null || start <= now) && noticeIsActive(item2, now, start, end2));
+    return ongoing ? [{ item, end }] : [];
+  });
+  const withActiveRounds = new Set(active.map(({ item }) => item.parentKey).filter(Boolean));
+  const deadlines = active.filter(({ item }) => !withActiveRounds.has(item.key)).sort((a, b) => (a.end.ms ?? Infinity) - (b.end.ms ?? Infinity));
+  return deadlines.length ? h(
+    "section",
+    { className: "pg-rail-section", "data-rail-section": "schedule" },
+    h("h2", null, msg("比赛节奏", "Competition deadlines")),
+    h("ul", null, deadlines.map(({ item, end }) => {
+      const time = end.ms === null ? { dateTime: item.endAt, title: item.endAt } : calendarTime(end.ms, language);
+      return h(
+        "li",
+        { key: item.key },
+        h("strong", null, msg(item.titleZh || item.title, item.title || item.titleZh)),
+        h("small", null, msg("截止 ", "Deadline "), h("time", { dateTime: time.dateTime }, time.title))
+      );
+    }))
+  ) : null;
+}
+__name(ControllerRailSchedule, "ControllerRailSchedule");
 
 // src/client/controller/index.js
 function lineIcon(path, size = 16, viewBox = "0 0 16 16") {
@@ -6588,12 +8575,7 @@ function controllerBrand(onClick, label2 = msg("Playground 首页", "Playground 
   return h(
     "button",
     { type: "button", className: "pg-controller-brand", onClick, "aria-label": label2 },
-    h(
-      "svg",
-      { width: 26, height: 26, viewBox: "0 0 26 26", fill: "none", "aria-hidden": true },
-      h("rect", { x: 1, y: 1, width: 24, height: 24, rx: 6, stroke: "currentColor", strokeWidth: 1.5 }),
-      h("path", { d: "M5 13.5c2.1 0 2.1-6.5 4.2-6.5s2.1 12 4.3 12 2.1-8.5 4.2-8.5c1.3 0 1.9 3 3.3 3", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" })
-    ),
+    h(PlaygroundIcon, { size: 26 }),
     h("strong", null, "Playground"),
     h("small", null, "DSH")
   );
@@ -6709,14 +8691,14 @@ function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useCo
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory((value) => value);
   const viewRequest = useStore?.((value) => value.viewRequest);
-  const [traceSessionId, setTraceSessionId] = React17.useState(null);
+  const [traceSessionId, setTraceSessionId] = React22.useState(null);
   const showViewSwitch = trajectoryAvailable && canSwitchView;
-  React17.useEffect(() => {
+  React22.useEffect(() => {
     if (showViewSwitch && viewRequest?.view === TRAJECTORY_VIEW_ID) setTraceSessionId(sessionId);
   }, [sessionId, showViewSwitch, viewRequest]);
   const view = showViewSwitch && traceSessionId === sessionId ? trajectoryView : chatView;
   return h(
-    React17.Fragment,
+    React22.Fragment,
     null,
     controllerHeader(sessionId, showViewSwitch ? h(
       "div",
@@ -6735,30 +8717,34 @@ function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useCo
 __name(ControllerSessionContent, "ControllerSessionContent");
 var PRIMARY_TABS = ["home", "controller", "catalog", "submissions", "author"];
 function ControllerPanel(props) {
+  const themeClass = useThemeClass("pg-controller");
   const language = usePluginLanguage();
+  const workbenchActive = props.usePanelInfo?.((info) => info.activePanelId === "playground") ?? true;
+  const readNotices = useCompetitionNoticeReader(props.query, workbenchActive);
+  const noticeEnabled = useNoticeEnabled(props.noticeMemory);
   const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
   const sessions = useSessions((value) => value);
   const controllerTarget = useControllerTarget((value) => value);
   const selectedSession = sessions.ids.map((id) => sessions.byId[id]).find((item) => (item?.retainedBy?.mainView ?? 0) > 0);
   const selectedMarker = selectedSession?.projectionValues?.playgroundController;
-  const [workspaceId, setWorkspaceId] = React17.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : "") || "");
-  const [inspection, setInspection] = React17.useState(null);
-  const [expectedId, setExpectedId] = React17.useState("");
-  const [busy, setBusy] = React17.useState(false);
-  const [errorMessage, setError] = React17.useState("");
-  const [view, updateView] = React17.useState(() => props.controllerSelection.view || "home");
+  const [workspaceId, setWorkspaceId] = React22.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : "") || "");
+  const [inspection, setInspection] = React22.useState(null);
+  const [expectedId, setExpectedId] = React22.useState("");
+  const [busy, setBusy] = React22.useState(false);
+  const [errorMessage, setError] = React22.useState("");
+  const [view, updateView] = React22.useState(() => props.controllerSelection.view || "home");
   const setView = /* @__PURE__ */ __name((next) => {
     props.controllerSelection.view = next;
     updateView(next);
   }, "setView");
-  const [authorWorkspaceId, setAuthorWorkspaceId] = React17.useState(() => props.authoringMemory?.workspaceId || "");
+  const [authorWorkspaceId, setAuthorWorkspaceId] = React22.useState(() => props.authoringMemory?.workspaceId || "");
   const authoringView = view === "author";
-  const [releaseVisit, setReleaseVisit] = React17.useState(0);
-  const [releaseAvailable, setReleaseAvailable] = React17.useState(null);
-  const connectionButton = React17.useRef(null);
-  const settingsOpener = React17.useRef(null);
-  const restoreSettingsFocus = React17.useRef(false);
+  const [releaseVisit, setReleaseVisit] = React22.useState(0);
+  const [releaseAvailable, setReleaseAvailable] = React22.useState(null);
+  const connectionButton = React22.useRef(null);
+  const settingsOpener = React22.useRef(null);
+  const restoreSettingsFocus = React22.useRef(false);
   const openSettings = /* @__PURE__ */ __name((event) => {
     if (view !== "settings") {
       props.controllerSelection.settingsReturnView = view;
@@ -6773,7 +8759,7 @@ function ControllerPanel(props) {
     const previous = props.controllerSelection.settingsReturnView;
     setView(PRIMARY_TABS.includes(previous) ? previous : "home");
   }, "closeSettings");
-  React17.useLayoutEffect(() => {
+  React22.useLayoutEffect(() => {
     if (view === "settings" || !restoreSettingsFocus.current) return;
     restoreSettingsFocus.current = false;
     const opener = settingsOpener.current;
@@ -6782,10 +8768,10 @@ function ControllerPanel(props) {
     settingsOpener.current = null;
   }, [view]);
   const error = controllerMessage(errorMessage);
-  const [dispatchState, setDispatchState] = React17.useState(null);
-  const [catalogNotice, setCatalogNotice] = React17.useState(null);
-  const [catalogDestination, setCatalogDestination] = React17.useState(null);
-  const workspacePicker = React17.useRef(null);
+  const [dispatchState, setDispatchState] = React22.useState(null);
+  const [catalogNotice, setCatalogNotice] = React22.useState(null);
+  const [catalogDestination, setCatalogDestination] = React22.useState(null);
+  const workspacePicker = React22.useRef(null);
   const selectTab = /* @__PURE__ */ __name((tab) => {
     if (tab === "catalog" && view !== "catalog") setCatalogNotice(null);
     if (tab === "author" && !authorWorkspaceId) {
@@ -6800,15 +8786,15 @@ function ControllerPanel(props) {
     setCatalogDestination((previous) => ({ ...destination, visit: (previous?.visit ?? 0) + 1 }));
     setView("catalog");
   }, "browse");
-  const [dispatchControls] = React17.useState(() => ({ busy: false }));
-  const [authStatus, setAuthStatus] = React17.useState("checking");
-  const [accountName, setAccountName] = React17.useState("");
-  const [accountId, setAccountId] = React17.useState(void 0);
-  const [uploadAccount, setUploadAccount] = React17.useState(void 0);
-  const [configuredBase, setConfiguredBase] = React17.useState("");
-  const [authReason, setAuthReason] = React17.useState("");
-  const [cliUpdate, setCliUpdate] = React17.useState(null);
-  const [updateAuthStatus] = React17.useState(() => (status, user, baseUrl, update, reason) => {
+  const [dispatchControls] = React22.useState(() => ({ busy: false }));
+  const [authStatus, setAuthStatus] = React22.useState("checking");
+  const [accountName, setAccountName] = React22.useState("");
+  const [accountId, setAccountId] = React22.useState(void 0);
+  const [uploadAccount, setUploadAccount] = React22.useState(void 0);
+  const [configuredBase, setConfiguredBase] = React22.useState("");
+  const [authReason, setAuthReason] = React22.useState("");
+  const [cliUpdate, setCliUpdate] = React22.useState(null);
+  const [updateAuthStatus] = React22.useState(() => (status, user, baseUrl, update, reason) => {
     setAuthStatus(status);
     if (status === "checking") return;
     setAuthReason(reason);
@@ -6818,22 +8804,23 @@ function ControllerPanel(props) {
     setConfiguredBase(baseUrl || "");
     setCliUpdate(update);
   });
-  const [diagnosticRelease, setDiagnosticRelease] = React17.useState(null);
-  const [visited] = React17.useState(() => /* @__PURE__ */ new Set());
+  const [diagnosticRelease, setDiagnosticRelease] = React22.useState(null);
+  const [visited] = React22.useState(() => /* @__PURE__ */ new Set());
   if (view === "catalog" || view === "submissions") visited.add(view);
-  const [preferences] = React17.useState(() => {
+  const [preferences] = React22.useState(() => {
     try {
       return JSON.parse(window.localStorage?.getItem("playground.controller.pane") || "{}");
     } catch {
       return {};
     }
   });
-  const [showTasks, setShowTasks] = React17.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.("(max-width: 600px)").matches);
-  const [taskWidth, setTaskWidth] = React17.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
-  const [selectedTask, setSelectedTask] = React17.useState("");
-  const [groupOpen, setGroupOpen] = React17.useState(() => /* @__PURE__ */ new Map());
-  const [taskActionStatus, setTaskActionStatus] = React17.useState("");
-  const [pane] = React17.useState(() => ({ toggle: null, body: null, heading: null, back: null, rows: /* @__PURE__ */ new Map(), focus: "", drag: null }));
+  const [showTasks, setShowTasks] = React22.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.("(max-width: 600px)").matches);
+  const [taskWidth, setTaskWidth] = React22.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
+  const [selectedTask, setSelectedTask] = React22.useState("");
+  const [taskDetailsOpen, setTaskDetailsOpen] = React22.useState(false);
+  const [groupOpen, setGroupOpen] = React22.useState(() => /* @__PURE__ */ new Map());
+  const [taskActionStatus, setTaskActionStatus] = React22.useState("");
+  const [pane] = React22.useState(() => ({ toggle: null, body: null, heading: null, back: null, rows: /* @__PURE__ */ new Map(), focus: "", drag: null, details: null, detailsToggle: null }));
   const savePane = /* @__PURE__ */ __name((change) => {
     Object.assign(preferences, change);
     try {
@@ -6853,17 +8840,19 @@ function ControllerPanel(props) {
     savePane({ open: !showTasks });
     setShowTasks(!showTasks);
   }, "toggleTasks");
-  React17.useEffect(() => {
+  React22.useEffect(() => {
     if (pane.focus === "heading") pane.heading?.focus();
     else if (pane.focus === "back") pane.back?.focus();
+    else if (pane.focus === "details") pane.details?.focus();
+    else if (pane.focus === "details-toggle") pane.detailsToggle?.focus();
     else if (pane.focus) pane.rows.get(pane.focus)?.focus();
     pane.focus = "";
-  }, [selectedTask, showTasks]);
-  const [taskSnapshot, setTaskSnapshot] = React17.useState(null);
-  const [includeChallengeId, setIncludeChallengeId] = React17.useState("");
+  }, [selectedTask, showTasks, taskDetailsOpen]);
+  const [taskSnapshot, setTaskSnapshot] = React22.useState(null);
+  const [includeChallengeId, setIncludeChallengeId] = React22.useState("");
   const tasks = taskSnapshot?.workspaceId === workspaceId && taskSnapshot.sessionId === expectedId ? taskSnapshot.value : null;
-  const [retry, setRetry] = React17.useState(0);
-  const [taskRetry, setTaskRetry] = React17.useState(0);
+  const [retry, setRetry] = React22.useState(0);
+  const [taskRetry, setTaskRetry] = React22.useState(0);
   const selectWorkspace = /* @__PURE__ */ __name((id) => {
     if (id === workspaceId) return;
     props.controllerSelection.workspaceId = id;
@@ -6872,20 +8861,21 @@ function ControllerPanel(props) {
     setInspection(null);
     setError("");
     setSelectedTask("");
+    setTaskDetailsOpen(false);
     setTaskSnapshot(null);
     setIncludeChallengeId("");
     setGroupOpen(/* @__PURE__ */ new Map());
     setWorkspaceId(id);
   }, "selectWorkspace");
   const targetWorkspaceId = controllerTarget && (controllerTarget.workspaceId || workspaces.items.find((item) => item.sessionIds?.includes(controllerTarget.sessionId))?.workspaceId);
-  React17.useEffect(() => {
+  React22.useEffect(() => {
     if (!targetWorkspaceId) return;
     setView("controller");
     if (targetWorkspaceId !== workspaceId) selectWorkspace(targetWorkspaceId);
     else if (controllerTarget.sessionId !== expectedId) setRetry(retry + 1);
     props.clearControllerTarget(controllerTarget);
   }, [controllerTarget, targetWorkspaceId]);
-  React17.useEffect(() => {
+  React22.useEffect(() => {
     const media = window.matchMedia?.("(max-width: 600px)");
     if (!media) return;
     const changed = /* @__PURE__ */ __name((event) => {
@@ -6895,13 +8885,13 @@ function ControllerPanel(props) {
     media.addEventListener("change", changed);
     return () => media.removeEventListener("change", changed);
   }, []);
-  React17.useEffect(() => {
+  React22.useEffect(() => {
     if (!workspaceId && selectedMarker?.sessionId === selectedSession?.id && selectedMarker?.workspaceId) {
       props.controllerSelection.workspaceId = selectedMarker.workspaceId;
       setWorkspaceId(selectedMarker.workspaceId);
     }
   }, [workspaceId, selectedSession?.id, selectedMarker?.workspaceId]);
-  React17.useEffect(() => {
+  React22.useEffect(() => {
     setExpectedId("");
     setInspection(null);
     setError("");
@@ -6925,10 +8915,10 @@ function ControllerPanel(props) {
     });
     return () => abort.abort();
   }, [workspaceId, retry]);
-  React17.useEffect(() => {
+  React22.useEffect(() => {
     setTaskSnapshot(null);
   }, [workspaceId, expectedId]);
-  React17.useEffect(() => {
+  React22.useEffect(() => {
     if (authoringView || !workspaceId || !expectedId || !controllerTasks) return;
     const abort = new AbortController();
     let inFlight = false;
@@ -7007,7 +8997,8 @@ function ControllerPanel(props) {
         }
         setIncludeChallengeId(state.challenge.id);
         setTaskSnapshot({ workspaceId: state.workspaceId, sessionId: state.sessionId, value, updatedAt: Date.now() });
-        setShowTasks(true);
+        setTaskDetailsOpen(true);
+        if (!(pane.body?.clientWidth <= 720)) setShowTasks(true);
         setSelectedTask(state.childIds.length === 1 ? state.childIds[0] : "");
         setGroupOpen(/* @__PURE__ */ new Map());
       }
@@ -7157,14 +9148,14 @@ function ControllerPanel(props) {
   }
   const handoffBase = showHandoffDialog && webRootOf(dispatchState.context?.webBase || configuredBase);
   const handoffChallengeId = showHandoffDialog && handoffWorkspace ? dispatchState.challenge.id : "";
-  const [handoffTasks, setHandoffTasks] = React17.useState(null);
-  React17.useEffect(() => {
+  const [handoffTasks, setHandoffTasks] = React22.useState(null);
+  React22.useEffect(() => {
     setHandoffTasks(null);
     if (!handoffChallengeId || !handoffBase || !selectedController || !controllerTasks) return;
     const abort = new AbortController();
-    void controllerTasks({ workspaceId, sessionId: selectedController, includeChallengeId: handoffChallengeId }, abort.signal).then((snapshot2) => {
-      if (abort.signal.aborted || snapshot2?.kind !== "ready") return;
-      const count = snapshot2.rows?.filter(({ challenge }) => challenge?.id === handoffChallengeId && webRootOf(challenge.baseUrl) === handoffBase).length;
+    void controllerTasks({ workspaceId, sessionId: selectedController, includeChallengeId: handoffChallengeId }, abort.signal).then((snapshot) => {
+      if (abort.signal.aborted || snapshot?.kind !== "ready") return;
+      const count = snapshot.rows?.filter(({ challenge }) => challenge?.id === handoffChallengeId && webRootOf(challenge.baseUrl) === handoffBase).length;
       setHandoffTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, base: handoffBase, retry, count });
     }).catch(() => {
     });
@@ -7192,6 +9183,62 @@ function ControllerPanel(props) {
   const taskCount = (tasks?.rows?.length ?? 0) - maintenance.length;
   const controllerRows = tasks?.kind === "ready" ? tasks.rows : void 0;
   const taskRows = controllerRows?.filter(({ category }) => category !== "maintenance");
+  const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds);
+  const controllerTaskAddresses = new Map(workflowTasks.filter(({ mode }) => mode === "continuable" || mode === "one-shot").map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
+  const taskAccount = authStatus === "authenticated" ? accountId : void 0;
+  const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
+  const taskRevision = JSON.stringify([
+    Math.floor((taskSnapshot?.updatedAt ?? 0) / 3e4),
+    taskRows?.map(({ childId, state, challenge, liveEnd }) => [childId, state, challenge?.id, challenge?.baseUrl, liveEnd?.stopReason]),
+    workflowTasks.map(({ session, state }) => [session.id, state.attemptIds, state.receipt, state.submission?.status])
+  ]);
+  const taskActions = {
+    workspaceId,
+    controllerId: expectedId,
+    selectedTask,
+    account: taskAccount,
+    platformBase: configuredBase,
+    useSessionAccess: props.useSessionAccess,
+    run: props.run,
+    submission: props.submission,
+    materials: props.materials,
+    materialChanges: props.materialChanges,
+    submissionChanges: props.submissionChanges,
+    refreshProjections: props.refreshProjections,
+    completionScope
+  };
+  const detailWorkflow = workflowTasks.find(({ session }) => session.id === row?.childId);
+  const projectionReader = /* @__PURE__ */ __name((item) => {
+    if (!item || !taskActions.useSessionAccess || !taskActions.refreshProjections || item.mode === "external" || item.category === "maintenance" || workspaces.archivedSessionIds?.includes(item.childId)) return null;
+    const { childId } = item;
+    const projection = sessions.projectionsBySession?.[childId];
+    const state = projection?.state;
+    if (projection && state !== "idle" && state !== "error") return null;
+    return h(RailProjectionReader, {
+      key: childId,
+      sessionId: childId,
+      useSessionAccess: taskActions.useSessionAccess,
+      refreshProjections: taskActions.refreshProjections,
+      taskRetry,
+      pollRevision: taskSnapshot?.updatedAt,
+      projectionState: state
+    });
+  }, "projectionReader");
+  const failureRows = (taskRows || []).filter((item) => taskTone(item) === "error").map((item) => ({
+    row: item,
+    reason: taskState(item)
+  }));
+  const failureOpenScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, view]);
+  const [failureOpen, setFailureOpen] = React22.useState(null);
+  const openFailedTask = /* @__PURE__ */ __name(async (item) => {
+    if (!failureOpenScope.isCurrent()) return;
+    setFailureOpen(null);
+    try {
+      await openTask({ parentSessionId: expectedId, childSessionId: item.childId, mode: item.mode });
+    } catch {
+      if (failureOpenScope.isCurrent()) setFailureOpen(failureOpenScope);
+    }
+  }, "openFailedTask");
   const homeTaskSessions = view === "home" ? playgroundTaskSessions(sessions).filter(({ id }) => !workspaces.archivedSessionIds?.includes(id)) : void 0;
   const childAddress = expectedId && (row?.mode === "continuable" || row?.mode === "one-shot") ? { parentSessionId: expectedId, childSessionId: row.childId, mode: row.mode } : null;
   const evidenceLabels = {
@@ -7277,6 +9324,7 @@ function ControllerPanel(props) {
   const controllerChecking = msg("正在核对主控对话…", "Checking controller chat…");
   const archivedController = msg("主控对话已归档，请先取消归档。", "The controller chat is archived. Unarchive it to continue.");
   const emptyTaskRail = tasks?.kind === "ready" && !tasks.rows.length || !expectedId && (workspaceId ? inspection?.kind === "absent" : workspaces.phase === "ready" && workspaces.state !== "error");
+  const showOnboarding = emptyTaskRail || Boolean(controllerRows && !taskCount);
   let taskRailStatus;
   if (!expectedId && !emptyTaskRail) {
     if (!workspaceId) {
@@ -7294,11 +9342,135 @@ function ControllerPanel(props) {
     }
   }
   const activeWorkspace = authoringView ? workspaces.items.find((item) => item.workspaceId === authorWorkspaceId) : selectedWorkspace;
+  const showTaskDetails = view === "controller" && (taskDetailsOpen || Boolean(row));
+  const toggleTaskDetails = /* @__PURE__ */ __name(() => {
+    if (showTaskDetails) {
+      pane.focus = "details-toggle";
+      setSelectedTask("");
+      setTaskDetailsOpen(false);
+    } else {
+      pane.focus = "details";
+      setTaskDetailsOpen(true);
+      if (pane.body?.clientWidth <= 720) setShowTasks(false);
+    }
+  }, "toggleTaskDetails");
+  const refreshTaskList = /* @__PURE__ */ __name(() => setTaskRetry((previous) => previous + 1), "refreshTaskList");
+  const taskDetails = showTaskDetails ? h(
+    "section",
+    {
+      id: "pg-controller-task-details",
+      className: "pg-controller-task-details",
+      "aria-labelledby": "pg-controller-task-details-title"
+    },
+    h(
+      "header",
+      { className: "pg-controller-task-head" },
+      h("h2", { id: "pg-controller-task-details-title", tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
+        pane.details = node;
+      }, "ref") }, msg("任务详情", "Task details")),
+      h("button", {
+        type: "button",
+        className: "pg-button pg-controller-refresh",
+        disabled: !expectedId,
+        "aria-label": msg("刷新任务", "Refresh tasks"),
+        onClick: refreshTaskList
+      }, lineIcon("M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75", 14)),
+      h("button", { type: "button", className: "pg-button", onClick: toggleTaskDetails }, msg("返回主控对话", "Back to controller chat"))
+    ),
+    tasks?.kind === "ready" ? h(
+      "div",
+      { className: "pg-controller-task-content" },
+      h("p", { className: "pg-controller-task-intro" }, msg(
+        "按赛题查看主控派给 Codex 或 DSH 子智能体的任务与结果。",
+        "Browse the tasks assigned to Codex or DSH subagents and their results by challenge."
+      )),
+      h(
+        "div",
+        { className: "pg-controller-task-status" },
+        h("span", null, msg("状态更新于 ", "Updated "), taskTime(calendarTime(taskSnapshot.updatedAt, language))),
+        h("span", { className: "pg-controller-rule", "aria-hidden": true })
+      ),
+      row ? h(
+        "div",
+        { className: "pg-controller-detail" },
+        h("button", { className: "pg-button pg-controller-back", ref: /* @__PURE__ */ __name((node) => {
+          pane.back = node;
+        }, "ref"), onClick: /* @__PURE__ */ __name(() => {
+          pane.focus = row.childId;
+          setSelectedTask("");
+        }, "onClick") }, msg("返回任务", "Back to tasks")),
+        h(
+          "div",
+          { className: "pg-controller-detail-title" },
+          h("p", { className: "pg-controller-detail-context" }, row.challenge ? [
+            msg(row.challenge.titleZh || row.challenge.title, row.challenge.title || row.challenge.titleZh),
+            challengeSubtitle(row.challenge, configuredBase)
+          ].filter(Boolean).join(" · ") : row.category === "maintenance" ? msg("后台维护", "Background maintenance") : msg("没有对上赛题的任务", "Tasks without a challenge link")),
+          h("h3", null, row.label || msg("未命名任务", "Untitled task")),
+          h(
+            "div",
+            { className: "pg-controller-detail-meta" },
+            stateBadge(row),
+            evidenceMark(detailEvidence, evidenceLabels[detailEvidence], evidenceDescriptions[detailEvidence]),
+            detailProvider ? h("span", { className: "pg-controller-detail-provider" }, detailProvider) : null,
+            detailTime
+          )
+        ),
+        projectionReader(row),
+        detailWorkflow && taskActions.useSessionAccess ? h(RailTaskAction, { key: detailWorkflow.session.id, ...taskActions, ...detailWorkflow, t: props.t }) : null,
+        childAddress ? h("button", { className: "pg-button pg-controller-back", onClick: /* @__PURE__ */ __name(async () => {
+          setTaskActionStatus("");
+          try {
+            await openTask(childAddress);
+          } catch {
+            setTaskActionStatus("无法打开子智能体对话，请重试。");
+          }
+        }, "onClick") }, msg("打开子智能体对话", "Open subagent chat")) : null,
+        row.state === "unknown" ? h("p", null, msg("未收到结果通知，也未观察到本次运行记录。可能发生在重启后，这不表示任务失败。", "No result notification or current run record is available. This can happen after a restart even if the task succeeded.")) : null,
+        row.liveEnd ? h("p", null, msg(`${row.state === "running" ? "上次" : "本次"}运行结束：${stopReasonLabels()[row.liveEnd.stopReason]?.detail || row.liveEnd.stopReason || "未知"}`, `${row.state === "running" ? "Previous" : "Current"} run ended: ${stopReasonLabels()[row.liveEnd.stopReason]?.detail || row.liveEnd.stopReason || "Unknown"}`)) : null,
+        row.state === "settled" && row.terminalText ? h("p", null, msg(`当前执行状态未知。已收到历史结果通知，不能作为本次运行已结束或比赛测评成功的依据。${typeof row.noticeStopReason === "string" ? `历史通知的结束原因：${stopReasonLabels()[row.noticeStopReason]?.detail || row.noticeStopReason}` : ""}`, `Current run status is unknown. A previous result notification does not confirm that this run ended or that the challenge evaluation succeeded.${typeof row.noticeStopReason === "string" ? ` Previous stop reason: ${stopReasonLabels()[row.noticeStopReason]?.detail || row.noticeStopReason}` : ""}`)) : null,
+        row.state === "running" && row.terminalText ? h("p", null, msg("正在运行。已收到的通知属于历史结果，不能作为本次运行已结束的依据。", "Running. The available notification belongs to an earlier run.")) : null,
+        output ? h(
+          "section",
+          { className: "pg-controller-result" },
+          h("h4", null, msg("返回结果", "Result")),
+          h("div", { className: "pg-controller-markdown" }, typeof renderFactorySlot === "function" ? renderFactorySlot("conversation.chat.reasoning.content", { text: output, running: false }, { fallback: h("pre", null, output) }) : h("pre", null, output)),
+          h("button", { className: "pg-button pg-controller-back", onClick: /* @__PURE__ */ __name(async () => {
+            try {
+              await navigator.clipboard.writeText(output);
+              setTaskActionStatus("已复制结果");
+            } catch {
+              setTaskActionStatus("无法复制，请选择文本后复制。");
+            }
+          }, "onClick") }, msg("复制结果", "Copy result"))
+        ) : null,
+        taskActionStatus ? h("p", { role: "status" }, controllerMessage(taskActionStatus)) : null,
+        row.terminalText ? h("details", { className: "pg-controller-raw" }, h("summary", null, row.state !== "ended" ? msg("历史原始通知", "Original notification from an earlier run") : msg("原始通知", "Original notification")), h("pre", null, row.terminalText)) : null
+      ) : h(
+        React22.Fragment,
+        null,
+        [...challengeGroups].map(([key2, group]) => taskGroup(
+          key2,
+          group.rows,
+          msg(group.challenge.titleZh || group.challenge.title, group.challenge.title || group.challenge.titleZh) || group.challenge.id,
+          challengeSubtitle(group.challenge, configuredBase),
+          true
+        )),
+        unassociated.length ? taskGroup(
+          "unassociated",
+          unassociated,
+          msg("没有对上赛题的任务", "Tasks without a challenge link"),
+          msg("主控派活时没登记是哪道题", "The controller did not record a challenge for these tasks")
+        ) : null,
+        maintenance.length ? taskGroup("maintenance", maintenance, msg("后台维护", "Background maintenance"), null, false, "pg-controller-maintenance") : null
+      )
+    ) : h("p", { className: "pg-note", role: "status" }, tasks?.kind === "unavailable" ? msg("无法读取任务。", "Could not load tasks.") : msg("正在读取任务…", "Loading tasks…"))
+  ) : null;
   return h(
     "div",
-    { className: "pg-controller" },
+    { className: themeClass },
     h("style", null, css + controllerPanelCss + codexCss),
-    view === "controller" ? h(CompetitionNotices, { query: props.query, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
+    workbenchActive && noticeEnabled ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h(
       "header",
       { className: "pg-controller-bar", style: view === "settings" ? { display: "none" } : void 0 },
@@ -7366,7 +9538,8 @@ function ControllerPanel(props) {
         "div",
         { className: "pg-controller-account" },
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === "controller", open: showVersion }),
-        h(LanguageMenu),
+        h(PreferenceMenu, { kind: "language" }),
+        h(PreferenceMenu, { kind: "theme" }),
         h(
           "button",
           { className: "pg-controller-connection", ref: connectionButton, title: msg("连接设置", "Connection settings"), "data-status": authStatus, onClick: openSettings },
@@ -7374,6 +9547,16 @@ function ControllerPanel(props) {
           h("span", { className: "pg-controller-connection-dot", "aria-hidden": true }),
           { checking: msg("检查中…", "Checking…"), authenticated: msg("已登录", "Signed in"), unauthenticated: msg("未登录", "Signed out"), unavailable: msg("检测失败", "Check failed") }[authStatus]
         ),
+        view === "controller" && expectedId && (showTaskDetails || tasks?.rows?.length > 0) ? h("button", {
+          type: "button",
+          className: "pg-button",
+          ref: /* @__PURE__ */ __name((node) => {
+            pane.detailsToggle = node;
+          }, "ref"),
+          "aria-controls": showTaskDetails ? "pg-controller-task-details" : void 0,
+          "aria-expanded": showTaskDetails,
+          onClick: toggleTaskDetails
+        }, msg("任务详情", "Task details")) : null,
         view === "controller" ? h(
           "button",
           { className: "pg-controller-icon", ref: /* @__PURE__ */ __name((node) => {
@@ -7411,9 +9594,10 @@ function ControllerPanel(props) {
           focusWorkspace: /* @__PURE__ */ __name(() => workspacePicker.current?.focus(), "focusWorkspace")
         }
       }) : null,
+      taskDetails,
       h(
         "main",
-        { className: "pg-controller-chat", style: { display: view === "controller" ? "flex" : "none" } },
+        { className: "pg-controller-chat", style: { display: view === "controller" && !showTaskDetails ? "flex" : "none" } },
         !expectedId ? controllerHeader() : null,
         !workspaceId ? h("div", { className: "pg-controller-placeholder", role: workspaces.state === "error" ? "alert" : void 0 }, workspaces.state === "error" ? workspaceLoadError : workspaces.phase !== "ready" ? workspaceLoading : msg("选择工作区以打开或创建主控对话。", "Choose a workspace to open or create a controller chat."), error ? h("p", { className: "pg-controller-error", role: "alert" }, error) : null) : !expectedId && workspaceId && error && !inspection ? h("div", { className: "pg-controller-placeholder", role: "alert" }, error, h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setRetry(retry + 1), "onClick") }, msg("重试", "Retry"))) : !expectedId && workspaceId && !inspection ? h("div", { className: "pg-controller-placeholder", role: "status" }, controllerChecking) : !expectedId && workspaceId && inspection ? h(
           "div",
@@ -7456,7 +9640,7 @@ function ControllerPanel(props) {
           diagnosticRelease
         },
         h(AuthStatusPanel, { ...props, settings: true, active: view === "settings", onStatusChange: updateAuthStatus }),
-        view === "settings" ? h(CompetitionNoticeSetting, { memory: props.noticeMemory }) : null,
+        view === "settings" ? h(CompetitionNoticeSetting, { memory: props.noticeMemory, enabled: noticeEnabled }) : null,
         view === "settings" ? h(ReleaseStatusPanel, {
           query: props.query,
           checks: props.releaseChecks,
@@ -7467,7 +9651,7 @@ function ControllerPanel(props) {
           onDiagnosticRelease: setDiagnosticRelease
         }) : null
       ),
-      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? { account: authStatus === "authenticated" ? accountId : void 0, accountName, platformBase: configuredBase } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: authStatus === "authenticated" ? accountId : void 0 } : {} })) : null),
+      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? { account: taskAccount, accountName, platformBase: configuredBase, controllerTaskAddresses } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {} })) : null),
       authoringView ? h(AuthoringPanel, {
         key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : "",
@@ -7479,7 +9663,7 @@ function ControllerPanel(props) {
         accountIdentityMissing: authStatus === "authenticated" && !uploadAccount
       }) : null,
       view === "controller" && showTasks ? h(
-        React17.Fragment,
+        React22.Fragment,
         null,
         h("div", {
           className: "pg-controller-resize",
@@ -7537,7 +9721,7 @@ function ControllerPanel(props) {
                 className: "pg-button pg-controller-refresh",
                 disabled: !expectedId,
                 "aria-label": msg("刷新任务", "Refresh tasks"),
-                onClick: /* @__PURE__ */ __name(() => setTaskRetry(taskRetry + 1), "onClick")
+                onClick: refreshTaskList
               },
               lineIcon("M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75", 14)
             ),
@@ -7553,103 +9737,33 @@ function ControllerPanel(props) {
               )))
             )
           ),
-          h("p", { className: "pg-controller-task-intro" }, msg(
-            "主控把题拆成子任务，交给 Codex 或 DSH 子智能体去做；这里看每个子任务做到哪、结果回来没有。提交评测不在这里。",
-            "The controller assigns subtasks to Codex or DSH subagents. Follow their progress and results here. Evaluation is under Submissions."
-          )),
-          tasks?.kind === "ready" ? h(
-            "div",
-            { className: "pg-controller-task-status" },
-            h("span", null, msg("状态更新于 ", "Updated "), taskTime(calendarTime(taskSnapshot.updatedAt, language))),
-            h("span", { className: "pg-controller-rule", "aria-hidden": true })
-          ) : null,
           h(
             "div",
             { className: "pg-controller-task-content" },
-            taskRailStatus ?? (emptyTaskRail ? h(
-              "div",
+            controllerRows || emptyTaskRail ? h(ControllerAttention, { ...taskActions, tasks: workflowTasks, failures: failureRows, openConversation: openFailedTask }) : null,
+            failureOpen && failureOpen === failureOpenScope ? h(
+              "p",
+              { className: "pg-error", role: "alert" },
+              msg("无法打开子智能体对话，请重试。", "Could not open the subagent chat. Try again.")
+            ) : null,
+            showOnboarding ? h(
+              "section",
               { className: "pg-controller-task-empty" },
-              h("h3", null, msg("还没有派出的任务", "No dispatched tasks yet")),
+              h("h3", null, msg("从这里开始", "Start here")),
               h(
                 "ol",
                 null,
-                h("li", null, msg("在「赛题」选一道题，点「交给主控」", "Choose a challenge and select “Hand off to controller.”")),
-                h("li", null, msg("在对话里说：「把这道题交给 Codex，先读题列验证计划」", "In the chat, say “Give this challenge to Codex. Read it and draft a validation plan first.”")),
-                h("li", null, msg("主控派出的子任务会按赛题出现在这里", "The assigned subtasks appear here by challenge."))
+                h("li", null, msg("在「赛题」选一道题，点「交给主控」。", "Choose a challenge and select “Hand off to controller.”")),
+                h("li", null, msg("让主控把任务派给智能体。", "Ask the controller to assign the work to an agent.")),
+                h("li", null, msg("回到这里确认提交、查看分数。", "Return here to confirm submissions and check scores."))
               ),
-              h("button", { type: "button", className: "pg-button pg-primary", onClick: /* @__PURE__ */ __name(() => browse(), "onClick") }, msg("去选题", "Choose a challenge"))
-            ) : !tasks ? h("p", { role: "status" }, msg("正在读取任务…", "Loading tasks…")) : tasks.kind !== "ready" ? h("p", { role: "alert" }, msg("无法读取任务。", "Could not load tasks."), h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setTaskRetry(taskRetry + 1), "onClick") }, msg("重试", "Retry"))) : row ? h(
-              "div",
-              { className: "pg-controller-detail" },
-              h("button", { className: "pg-button pg-controller-back", ref: /* @__PURE__ */ __name((node) => {
-                pane.back = node;
-              }, "ref"), onClick: /* @__PURE__ */ __name(() => {
-                pane.focus = row.childId;
-                setSelectedTask("");
-              }, "onClick") }, msg("返回任务", "Back to tasks")),
-              h(
-                "div",
-                { className: "pg-controller-detail-title" },
-                h("p", { className: "pg-controller-detail-context" }, row.challenge ? [
-                  msg(row.challenge.titleZh || row.challenge.title, row.challenge.title || row.challenge.titleZh),
-                  challengeSubtitle(row.challenge, configuredBase)
-                ].filter(Boolean).join(" · ") : row.category === "maintenance" ? msg("后台维护", "Background maintenance") : msg("没有对上赛题的任务", "Tasks without a challenge link")),
-                h("h3", null, row.label || msg("未命名任务", "Untitled task")),
-                h(
-                  "div",
-                  { className: "pg-controller-detail-meta" },
-                  stateBadge(row),
-                  evidenceMark(detailEvidence, evidenceLabels[detailEvidence], evidenceDescriptions[detailEvidence]),
-                  detailProvider ? h("span", { className: "pg-controller-detail-provider" }, detailProvider) : null,
-                  detailTime
-                )
-              ),
-              childAddress ? h("button", { className: "pg-button pg-controller-back", onClick: /* @__PURE__ */ __name(async () => {
-                setTaskActionStatus("");
-                try {
-                  await openTask(childAddress);
-                } catch {
-                  setTaskActionStatus("无法打开子智能体对话，请重试。");
-                }
-              }, "onClick") }, msg("打开子智能体对话", "Open subagent chat")) : null,
-              row.state === "unknown" ? h("p", null, msg("未收到结果通知，也未观察到本次运行记录。可能发生在重启后，这不表示任务失败。", "No result notification or current run record is available. This can happen after a restart even if the task succeeded.")) : null,
-              row.liveEnd ? h("p", null, msg(`${row.state === "running" ? "上次" : "本次"}运行结束：${stopReasonLabels()[row.liveEnd.stopReason]?.detail || row.liveEnd.stopReason || "未知"}`, `${row.state === "running" ? "Previous" : "Current"} run ended: ${stopReasonLabels()[row.liveEnd.stopReason]?.detail || row.liveEnd.stopReason || "Unknown"}`)) : null,
-              row.state === "settled" && row.terminalText ? h("p", null, msg(`当前执行状态未知。已收到历史结果通知，不能作为本次运行已结束或比赛测评成功的依据。${typeof row.noticeStopReason === "string" ? `历史通知的结束原因：${stopReasonLabels()[row.noticeStopReason]?.detail || row.noticeStopReason}` : ""}`, `Current run status is unknown. A previous result notification does not confirm that this run ended or that the challenge evaluation succeeded.${typeof row.noticeStopReason === "string" ? ` Previous stop reason: ${stopReasonLabels()[row.noticeStopReason]?.detail || row.noticeStopReason}` : ""}`)) : null,
-              row.state === "running" && row.terminalText ? h("p", null, msg("正在运行。已收到的通知属于历史结果，不能作为本次运行已结束的依据。", "Running. The available notification belongs to an earlier run.")) : null,
-              output ? h(
-                "section",
-                { className: "pg-controller-result" },
-                h("h4", null, msg("返回结果", "Result")),
-                h("div", { className: "pg-controller-markdown" }, typeof renderFactorySlot === "function" ? renderFactorySlot("conversation.chat.reasoning.content", { text: output, running: false }, { fallback: h("pre", null, output) }) : h("pre", null, output)),
-                h("button", { className: "pg-button pg-controller-back", onClick: /* @__PURE__ */ __name(async () => {
-                  try {
-                    await navigator.clipboard.writeText(output);
-                    setTaskActionStatus("已复制结果");
-                  } catch {
-                    setTaskActionStatus("无法复制，请选择文本后复制。");
-                  }
-                }, "onClick") }, msg("复制结果", "Copy result"))
-              ) : null,
-              taskActionStatus ? h("p", { role: "status" }, controllerMessage(taskActionStatus)) : null,
-              row.terminalText ? h("details", { className: "pg-controller-raw" }, h("summary", null, row.state !== "ended" ? msg("历史原始通知", "Original notification from an earlier run") : msg("原始通知", "Original notification")), h("pre", null, row.terminalText)) : null
-            ) : h(
-              React17.Fragment,
-              null,
-              [...challengeGroups].map(([key2, group]) => taskGroup(
-                key2,
-                group.rows,
-                msg(group.challenge.titleZh || group.challenge.title, group.challenge.title || group.challenge.titleZh) || group.challenge.id,
-                challengeSubtitle(group.challenge, configuredBase),
-                true
-              )),
-              unassociated.length ? taskGroup(
-                "unassociated",
-                unassociated,
-                msg("没有对上赛题的任务", "Tasks without a challenge link"),
-                msg("主控派活时没登记是哪道题", "The controller did not record a challenge for these tasks")
-              ) : null,
-              maintenance.length ? taskGroup("maintenance", maintenance, msg("后台维护", "Background maintenance"), null, false, "pg-controller-maintenance") : null
-            )),
+              h("button", { type: "button", className: "pg-button pg-primary", onClick: /* @__PURE__ */ __name(() => browse(), "onClick") }, msg("浏览赛题", "Browse challenges"))
+            ) : null,
+            controllerRunning(taskRows || [], language),
+            h(ControllerRailResults, { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision, submissionChanges: props.submissionChanges }),
+            h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
+            taskRailStatus ?? (emptyTaskRail || tasks?.kind === "ready" ? null : !tasks ? h("p", { role: "status" }, msg("正在读取任务…", "Loading tasks…")) : h("p", { role: "alert" }, msg("无法读取任务。", "Could not load tasks."), h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setTaskRetry(taskRetry + 1), "onClick") }, msg("重试", "Retry")))),
+            taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item)),
             expectedId && props.codexChats ? h(ExternalCodexChats, {
               key: `${workspaceId}:${expectedId}`,
               workspaceId,
@@ -7685,988 +9799,13 @@ function ControllerPanel(props) {
 __name(ControllerPanel, "ControllerPanel");
 
 // src/client/workbench.js
-var React23 = __toESM(require("react"), 1);
+var React25 = __toESM(require("react"), 1);
 
 // src/client/tasks/submit-page.js
-var React22 = __toESM(require("react"), 1);
+var React24 = __toESM(require("react"), 1);
 
 // src/client/tasks/list.js
-var React21 = __toESM(require("react"), 1);
-
-// src/client/tasks/workflow.js
-var React20 = __toESM(require("react"), 1);
-
-// src/client/tasks/submit-evidence.js
-var needsQuotaDecision = /* @__PURE__ */ __name((request) => request?.status === "awaiting_user" && request.policy?.askFirst !== false, "needsQuotaDecision");
-function submissionStatus(item, bundleMissing) {
-  const progress2 = receiptProgress(item, void 0, { bundleMissing });
-  if (item?.bundleNotReceived && !progress2.scoreIsFinal) return { key: "missing", tone: "warning", shape: "dot", label: msg("未收到评测包，需重新提交", "Bundle missing. Submit again.") };
-  if (progress2.stage === "failed") return { key: "failed", tone: "error", shape: "ring", label: msg("未通过", "Failed") };
-  if (progress2.scoreIsFinal) return { key: "final", tone: "scored", shape: "square", label: progress2.stage === "finalLate" ? msg("赛后评分完成", "Late score finalized") : msg("评分完成", "Scored") };
-  if (!platformReceivedBundle(item) && item?.submissionState === "created") return { key: "created", tone: "warning", shape: "striped", label: msg("已创建，上传未确认", "Created. Upload unconfirmed.") };
-  if (progress2.stage === "evaluating") return { key: "evaluating", tone: "evaluating", shape: "dot", label: msg("评测中", "Evaluating") };
-  return { key: bundleMissing || progress2.stage === "incomplete" || item?.scoringState?.actionNeeded ? "attention" : "other", tone: progress2.badgeTone, label: progress2.badgeText };
-}
-__name(submissionStatus, "submissionStatus");
-function submissionTotals(items, { counts, scoringTotals, partial, nextCursor } = {}, now = /* @__PURE__ */ new Date()) {
-  const date = beijingDate(now);
-  if (!items || partial) return { date };
-  const statuses = items.map(({ attempt, bundleMissing }) => submissionStatus(attempt, bundleMissing).key);
-  return {
-    date,
-    total: counts?.lifetime ?? (nextCursor ? void 0 : items.length),
-    today: counts?.partialReasons?.includes("time_unknown") ? void 0 : counts?.date === date ? counts.total : nextCursor || items.some(({ attempt }) => !beijingDate(attempt.createdAt)) ? void 0 : items.filter(({ attempt }) => beijingDate(attempt.createdAt) === date).length,
-    final: scoringTotals?.final ?? (nextCursor ? void 0 : statuses.filter((key2) => key2 === "final").length),
-    attention: scoringTotals?.attention ?? (nextCursor ? void 0 : items.filter(({ attempt, bundleMissing }) => submissionNeedsAttention(attempt, bundleMissing)).length)
-  };
-}
-__name(submissionTotals, "submissionTotals");
-function lifecycle(session, state, request, receipt) {
-  const attemptId = receiptAttemptId(receipt);
-  const previousId = attemptNumber(request?.latestAttemptId);
-  const waitingForNewId = request?.requestId && (request.status === "awaiting_user" || previousId === attemptId);
-  const currentId = attemptNumber(request?.attemptId) ?? (waitingForNewId ? void 0 : attemptId);
-  const evidence = currentId === attemptId && currentId ? receipt : void 0;
-  const evaluated = platformReceivedBundle(evidence) || evidence?.bundleNotReceived === true;
-  const complete = evaluated && (attemptScore(evidence).scoreIsFinal || evidence?.bundleNotReceived === true || attemptScore(evidence).failed) || Boolean(evidence && attemptScore(evidence).failed);
-  const agentEvidence = session.running || request?.reportedBy === "agent" || Boolean(receipt?.agentReport);
-  const requesting = needsQuotaDecision(request) || ["dispatching", "dispatched", "unknown", "not_created"].includes(request?.status);
-  return [
-    { reached: Boolean(state?.task), time: session.createdAt, source: "host" },
-    { reached: agentEvidence, time: receipt?.agentReport?.at, source: session.running ? "host" : "agent" },
-    { reached: Boolean(request?.requestId), current: requesting, time: request?.requestedAt ?? request?.dispatchedAt, source: "host" },
-    { reached: Boolean(currentId), time: evidence?.createdAt ?? evidence?.trackedAt, source: evidence?.createdAt ? "platform" : "host" },
-    { reached: evaluated, time: evidence?.scoringQueue?.workerReceivedAt, source: "platform" },
-    { reached: complete, time: evidence?.updatedAt, source: "platform" }
-  ];
-}
-__name(lifecycle, "lifecycle");
-function compareFinalScores(first, second) {
-  const a = attemptScore(first);
-  const b = attemptScore(second);
-  if (first?.challengeId !== second?.challengeId || !Number.isFinite(a.finalScore) || !Number.isFinite(b.finalScore)) return void 0;
-  return a.finalScore - b.finalScore;
-}
-__name(compareFinalScores, "compareFinalScores");
-function scoreDimensions(attempt) {
-  if (attempt?.scorecardTruncated) return [];
-  let dimensions;
-  try {
-    dimensions = JSON.parse(attempt?.scorecard ?? "null")?.dimensions;
-  } catch {
-    return [];
-  }
-  if (!dimensions || typeof dimensions !== "object" || Array.isArray(dimensions)) return [];
-  return Object.entries(dimensions).filter(([label2, score]) => label2.trim() && Number.isFinite(score));
-}
-__name(scoreDimensions, "scoreDimensions");
-var sortSubmissionRows = /* @__PURE__ */ __name((a, b) => (parsePlatformTime(b.createdAt) || 0) - (parsePlatformTime(a.createdAt) || 0) || b.id - a.id, "sortSubmissionRows");
-function attributedAttempt(state, attempt) {
-  const scope = taskAttemptScope(state);
-  return !scope.conflict && scope.challengeId === attempt.challengeId && taskAttemptIds(state).includes(attempt.id) && (!scope.baseUrl || !attempt.baseUrl || scope.baseUrl === attempt.baseUrl);
-}
-__name(attributedAttempt, "attributedAttempt");
-
-// src/client/cards/tool.js
-var React19 = __toESM(require("react"), 1);
-
-// src/client/tasks/start.js
-var React18 = __toESM(require("react"), 1);
-var import_dsh_client_ui_primitives3 = require("@deepseek-ai/dsh-client-ui-primitives");
-function StartTaskButton({ id, title: title2, mode = "participate", sessionId, requestTask, disabled = false, primary = false }) {
-  return h(
-    "button",
-    { type: "button", className: primary ? "pg-button pg-primary" : "pg-button pg-list-action", disabled, onClick: /* @__PURE__ */ __name(() => requestTask({ id: String(id), title: title2 || String(id), mode, sessionId }), "onClick") },
-    primary ? h(
-      "svg",
-      { width: 10, height: 10, viewBox: "0 0 10 10", "aria-hidden": true },
-      h("path", { d: "M2 1v8l6-4z", fill: "currentColor" })
-    ) : null,
-    mode === "author" ? msg(`开始出题任务 · ${title2 || id}`, `Start authoring task · ${title2 || id}`) : msg(`开始参赛任务 · ${title2 || id}`, `Start participation task · ${title2 || id}`)
-  );
-}
-__name(StartTaskButton, "StartTaskButton");
-function TaskStartOverlay(props) {
-  usePluginLanguage();
-  const request = props.useTaskRequest((value) => value);
-  return request ? h(TaskStartDialog, { key: request.kind === "controller" ? "controller" : `${request.sessionId}:${request.id}:${request.mode}`, ...props, request }) : null;
-}
-__name(TaskStartOverlay, "TaskStartOverlay");
-function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorkspace, run, openTask, inspectController, openController, openControllerChat }) {
-  const workspaces = useWorkspaces((value) => value);
-  const [selectedId, setSelectedId] = React18.useState("");
-  const [busy, setBusy] = React18.useState(false);
-  const [adding, setAdding] = React18.useState(false);
-  const [error, setError] = React18.useState("");
-  const [recovery, setRecovery] = React18.useState(null);
-  const [inspection, setInspection] = React18.useState(null);
-  const controller = request.kind === "controller";
-  const workspace = workspaces.items.find((item) => item.workspaceId === selectedId);
-  const inspectId = controller && workspaces.phase === "ready" ? workspace?.workspaceId : void 0;
-  const snapshot2 = inspectId && inspection?.workspaceId === inspectId ? inspection.snapshot : null;
-  const checking = Boolean(inspectId && !snapshot2);
-  React18.useEffect(() => {
-    if (!inspectId) return;
-    const abort = new AbortController();
-    inspectController({ workspaceId: inspectId }, abort.signal).catch((failure) => ({ kind: "blocked", reason: failure.message })).then((value) => {
-      if (!abort.signal.aborted) setInspection({ workspaceId: inspectId, snapshot: value });
-    });
-    return () => abort.abort();
-  }, [inspectId, inspectController]);
-  const archived = snapshot2?.archived;
-  const needsInitialization = snapshot2?.kind === "absent" || snapshot2?.kind === "incomplete";
-  const createLabel = controller ? snapshot2?.kind === "absent" ? msg("创建主控对话", "Create controller chat") : snapshot2?.kind === "incomplete" ? msg("初始化主控对话", "Initialize controller chat") : msg("打开主控对话", "Open controller chat") : request.mode === "author" ? msg("创建出题任务", "Create authoring task") : msg("创建参赛任务", "Create participation task");
-  const actionLabel = recovery ? msg("打开任务对话", "Open task chat") : createLabel;
-  const title2 = controller ? msg("打开工作区主控", "Open workspace controller") : actionLabel;
-  const controllerError = snapshot2?.kind === "blocked" ? blockedReason(snapshot2) : archived ? msg("主控对话已归档。请先在 DSH 中取消归档。", "The controller chat is archived. Unarchive it in DSH first.") : "";
-  const listError = workspaces.state === "error" ? msg(`无法读取 DSH 工作区列表${workspaces.error?.message ? `：${workspaces.error.message}` : ""}。请重启 DSH 后重试。`, `Could not load DSH workspaces${workspaces.error?.message ? `: ${workspaces.error.message}` : ""}. Restart DSH and try again.`) : "";
-  const loading = workspaces.phase !== "ready" && !listError;
-  const hint = listError || (loading ? msg("正在读取 DSH 工作区列表…", "Loading DSH workspaces…") : workspaces.items.length ? msg("选择已有工作区，或添加一个专用目录。", "Select an existing workspace or add a dedicated folder.") : msg("还没有工作区，请先添加。", "Add a workspace to get started."));
-  const actionError = recovery ? [recovery.message, error].filter(Boolean).join(" ") : error || controllerError;
-  const unavailable = busy || adding || !recovery && (!workspace || workspaces.phase !== "ready" || controller && (!snapshot2 || Boolean(controllerError)));
-  const confirm = /* @__PURE__ */ __name(async () => {
-    if (unavailable) return;
-    setBusy(true);
-    setError("");
-    if (recovery) {
-      try {
-        await openTask(recovery.sessionId);
-        closeTaskStart();
-      } catch {
-        setError(msg("无法打开任务对话，请重试。", "Could not open the task chat. Try again."));
-        setBusy(false);
-      }
-      return;
-    }
-    if (controller) {
-      try {
-        const result = await openController({ workspaceId: workspace.workspaceId, createIfMissing: needsInitialization });
-        if (result.kind !== "opened") {
-          setError(blockedReason(result));
-          if (result.code === "controller_init_failed" || result.code === "controller_init_required") setInspection({ workspaceId: inspectId, snapshot: { kind: "incomplete", codex: snapshot2.codex } });
-          if (result.code === "controller_attach_failed") setInspection({ workspaceId: inspectId, snapshot: result });
-        } else {
-          setInspection({ workspaceId: inspectId, snapshot: { kind: "existing", codex: snapshot2.codex } });
-          await openControllerChat(result.sessionId, workspace.workspaceId);
-          closeTaskStart();
-          return;
-        }
-      } catch (failure) {
-        setError(controllerMessage(failure.message || "无法打开主控对话，请重试。"));
-      }
-      setBusy(false);
-      return;
-    }
-    let created;
-    try {
-      const result = await run(request.sessionId, { action: "start", challenge_id: request.id, mode: request.mode, workspace_id: workspace.workspaceId });
-      if (result.ok && result.sessionId) created = result.sessionId;
-      else {
-        const message2 = result.error?.message || msg("任务创建失败", "Could not create the task");
-        if (typeof result.sessionId === "string" && result.sessionId) setRecovery({ sessionId: result.sessionId, message: message2 });
-        else setError(message2);
-      }
-    } catch (failure) {
-      setError(failure.message);
-    }
-    if (!created) {
-      setBusy(false);
-      return;
-    }
-    closeTaskStart();
-    Promise.resolve(openTask(created)).catch((failure) => console.warn("Playground: failed to open the new task conversation", failure));
-  }, "confirm");
-  return h(
-    import_dsh_client_ui_primitives3.Modal,
-    {
-      open: true,
-      headless: true,
-      backdropBlur: false,
-      className: "pg-task-modal",
-      title: title2,
-      onClose: /* @__PURE__ */ __name(() => {
-        if (!busy && !adding) closeTaskStart();
-      }, "onClose")
-    },
-    h("style", null, taskModalCss),
-    h(
-      "header",
-      { className: "pg-task-header" },
-      h("h2", null, title2),
-      recovery ? null : h("p", { className: "pg-task-subtitle" }, controller ? msg("选择要协调工作的 DSH 工作区。", "Select the DSH workspace for the controller.") : msg("选择任务文件的存放工作区", "Choose a workspace for the task files")),
-      h(
-        "button",
-        { type: "button", className: "pg-task-close", "aria-label": controller ? msg("关闭工作区主控", "Close workspace controller") : recovery ? msg("关闭", "Close") : msg("取消创建任务", "Cancel task creation"), disabled: busy || adding, onClick: closeTaskStart },
-        h("svg", { viewBox: "0 0 24 24", "aria-hidden": true }, h("path", { d: "m6 6 12 12M18 6 6 18" }))
-      )
-    ),
-    h(
-      "div",
-      { className: "pg-task-body", "aria-busy": busy || adding || loading || checking },
-      controller ? null : h(
-        "section",
-        { className: "pg-task-summary", "aria-label": msg("目标赛题", "Target challenge") },
-        h(
-          "div",
-          { className: "pg-task-summary-top" },
-          h("h3", { className: "pg-task-title", title: request.title }, request.title),
-          h("span", { className: "pg-task-mode" }, request.mode === "author" ? msg("出题", "Author") : msg("参赛", "Participate"))
-        ),
-        h("p", { className: "pg-task-id" }, request.id)
-      ),
-      recovery ? h("p", { className: "pg-task-error", role: "alert" }, actionError) : h(
-        "div",
-        { className: "pg-task-field" },
-        h("label", { htmlFor: "pg-task-workspace" }, msg("目标工作区", "Workspace")),
-        h(
-          "div",
-          { className: "pg-task-select-wrap" },
-          h("svg", { viewBox: "0 0 24 24", "aria-hidden": true }, h("path", { d: "M3 7.5h6l2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18" })),
-          h(
-            "select",
-            {
-              id: "pg-task-workspace",
-              className: "pg-task-select",
-              "aria-invalid": Boolean(actionError),
-              "aria-describedby": `${workspace ? "pg-task-path" : "pg-task-hint"}${actionError ? " pg-task-error" : ""}`,
-              "data-empty": !workspace,
-              "data-modal-autofocus": true,
-              value: workspace ? selectedId : "",
-              disabled: workspaces.phase !== "ready" || busy || adding,
-              onChange: /* @__PURE__ */ __name((event) => {
-                setSelectedId(event.target.value);
-                setError("");
-                setInspection(null);
-              }, "onChange")
-            },
-            h("option", { value: "" }, msg("请选择工作区", "Select a workspace")),
-            workspaceOptions(workspaces.items)
-          ),
-          h("svg", { className: "pg-task-chevron", viewBox: "0 0 24 24", "aria-hidden": true }, h("path", { d: "m6 9 6 6 6-6" }))
-        ),
-        workspace ? h("p", { id: "pg-task-path", className: "pg-task-path" }, workspace.path) : h("p", { id: "pg-task-hint", className: listError ? "pg-task-error" : "pg-task-hint", role: listError ? "alert" : loading ? "status" : void 0 }, hint),
-        checking ? h("p", { className: "pg-task-hint", role: "status" }, msg("正在核对工作区的主控对话…", "Checking the workspace controller chat…")) : null,
-        actionError ? h("p", { id: "pg-task-error", className: "pg-task-error", role: "alert" }, actionError) : null,
-        needsInitialization ? h("p", { className: "pg-task-hint" }, msg("初始化会请当前 DSH 模型确认主控角色。", "Initialization asks the current DSH model to confirm its controller role.")) : null,
-        snapshot2?.codex ? h("p", { className: "pg-task-hint" }, snapshot2.codex === "registered" ? msg("已检测到 Codex 子智能体。Codex 不可用时，主控可以改用 DSH 子智能体。", "Codex subagents are available. The controller can use DSH subagents if Codex becomes unavailable.") : msg("未启用 Codex 时，主控可将工作交给 DSH 子智能体，在独立对话中执行。", "When Codex is disabled, the controller can delegate work to DSH subagents in separate chats.")) : null,
-        h("button", { type: "button", className: "pg-task-add", disabled: busy || adding, onClick: /* @__PURE__ */ __name(async () => {
-          setAdding(true);
-          setError("");
-          try {
-            const created = await addTaskWorkspace();
-            if (created) setSelectedId(created.workspaceId);
-          } catch (failure) {
-            setError(failure.message);
-          } finally {
-            setAdding(false);
-          }
-        }, "onClick") }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": true }, h("path", { d: "M12 5v14M5 12h14" })), adding ? msg("正在选择目录…", "Choosing folder…") : msg("添加工作区…", "Add workspace…"))
-      )
-    ),
-    h(
-      "footer",
-      { className: "pg-task-footer" },
-      recovery ? null : h("p", null, controller ? msg("主控派发任务并汇总结果。赛题提交在独立参赛对话中完成。", "The controller assigns tasks and collects results. Submit challenges from their separate participation chats.") : msg("将在所选目录创建独立对话并读写任务文件。", "A separate chat will use the selected directory to read and write task files.")),
-      h(
-        "div",
-        { className: "pg-task-actions" },
-        h("button", { type: "button", className: "pg-task-button", disabled: busy || adding, onClick: closeTaskStart }, msg("取消", "Cancel")),
-        h(
-          "button",
-          {
-            type: "button",
-            className: "pg-task-button pg-task-create",
-            "data-busy": busy,
-            disabled: unavailable,
-            onClick: confirm
-          },
-          busy ? h("svg", { viewBox: "0 0 24 24", "aria-hidden": true }, h("path", { d: "M21 12a9 9 0 1 1-9-9" })) : null,
-          busy ? controller || recovery ? msg("正在打开…", "Opening…") : msg("正在创建…", "Creating…") : actionLabel
-        )
-      )
-    )
-  );
-}
-__name(TaskStartDialog, "TaskStartDialog");
-function blockedReason({ reason, sessionIds }) {
-  const message2 = controllerMessage(reason);
-  return sessionIds?.length ? message2 + msg(` 对话编号：${sessionIds.join("、")}`, ` Chat IDs: ${sessionIds.join(", ")}`) : message2;
-}
-__name(blockedReason, "blockedReason");
-
-// src/client/cards/tool.js
-var challengeCardCss = `
-  .pg-card.pg-tool-challenge { padding:0; border-color:var(--pg-control-line); background:var(--pg-control); overflow:hidden; }
-  .pg-tool-challenge-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:12px 16px; border-bottom:1px solid #1C2129; background:#0C0F13; }
-  .pg-tool-challenge-id { color:var(--pg-label); font:11px/1.55 var(--pg-font-mono); letter-spacing:.06em; overflow-wrap:anywhere; }
-  .pg-tool-challenge-meta [data-tone=open] { border-color:#2E3A1E; }
-  .pg-tool-challenge-body { display:grid; gap:var(--pg-s16); padding:var(--pg-s16); }
-  .pg-tool-challenge-body h3 { font-size:19px; letter-spacing:-.01em; }
-  .pg-tool-challenge-facts,.pg-tool-challenge-actions { display:flex; flex-wrap:wrap; align-items:center; gap:var(--pg-s8); }
-  .pg-tool-challenge-facts { color:var(--pg-muted); font-size:13px; }
-  .pg-tool-challenge-actions .pg-primary { display:inline-flex; align-items:center; gap:var(--pg-s8); }
-  .pg-tool-challenge .pg-raw { margin:0; }
-  .pg-tool-challenge .pg-raw > summary { display:inline-flex; align-items:center; margin-bottom:var(--pg-s4); }
-  .pg-tool-challenge footer { margin:0; color:var(--pg-label); font:10.5px/1.55 var(--pg-font-mono); }
-`;
-function challengeToolCard(data, text, t, sessionId, requestTask) {
-  const title2 = msg(data.titleZh || data.title, data.title || data.titleZh) || data.id;
-  const facts2 = [data.origin && t(`origins.${data.origin}`), data.discipline && t(`disciplines.${data.discipline}`)].filter(Boolean);
-  return h(
-    "section",
-    { className: "pg-card pg-tool-challenge", "aria-label": t("tools.playground_get_challenge") },
-    h("style", null, css + challengeCardCss),
-    h(
-      "div",
-      { className: "pg-tool-challenge-meta" },
-      h("span", { className: "pg-tool-challenge-id" }, "CHALLENGE · ", data.id),
-      data.status ? h("span", { className: "pg-badge", "data-tone": statusTone(data.status) }, stateLabel(data.status, t)) : null
-    ),
-    h(
-      "div",
-      { className: "pg-tool-challenge-body" },
-      h("h3", null, title2),
-      facts2.length ? h("div", { className: "pg-tool-challenge-facts" }, facts2.join(" · ")) : null,
-      requestTask ? h(
-        "div",
-        { className: "pg-tool-challenge-actions" },
-        h(StartTaskButton, { id: data.id, title: data.title || data.titleZh, sessionId, requestTask, primary: true })
-      ) : null,
-      text || data.content && !data.contentGated ? h(
-        "details",
-        { className: "pg-raw" },
-        h("summary", { className: "pg-button" }, data.contentGated ? t("raw") : msg("查看题面", "View challenge statement")),
-        h("pre", null, text || data.content)
-      ) : null,
-      h("footer", null, t("snapshot"))
-    )
-  );
-}
-__name(challengeToolCard, "challengeToolCard");
-function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, requestTask, openTask, openControllerChat, openWorkbench, codexChats }) {
-  const language = usePluginLanguage();
-  const t = languagePreference() ? zhText : hostText || zhText;
-  const external = phase === "result" && block.meta?.codexChats;
-  if (external && external.sessionId === sessionId) return h(CodexChats, { key: `${sessionId}:${block.id || ""}`, initial: external, workspaceId: external.workspaceId, sessionId, query: codexChats });
-  const data = phase === "result" ? block.meta?.playground : void 0;
-  const text = phase === "result" ? (block.content ?? []).filter((item) => item.type === "text").map((item) => item.text).join("\n") : "";
-  const approvedSubmit = toolName === "playground_submit";
-  const isAttempt = toolName.includes("attempt") || approvedSubmit;
-  const failed = phase === "result" && (block.isError || data?.ok === false);
-  const state = data?.scoringState?.state || data?.status || data?.bundleStatus;
-  const receipt = approvedSubmit && data?.workflow?.kind === "receipt" ? data.workflow.receipt : void 0;
-  const receiptId = receipt?.attemptId ?? data?.attemptId;
-  const receiptState = receipt?.scoringState?.state || data?.scoringState?.state || receipt?.status || data?.status;
-  if (toolName === "playground_get_challenge" && data?.ok && !failed && data.id !== void 0) {
-    return challengeToolCard(data, text, t, sessionId, requestTask);
-  }
-  const receiptLine = approvedSubmit && receiptId !== void 0 ? `${t("progress.attempt")} #${receiptId} · ${receiptState ? stateLabel(receiptState, t) : t("awaitingScore")}` : "";
-  return h(
-    "section",
-    { className: "pg-card", "aria-label": t(`tools.${toolName}`) },
-    h("style", null, css),
-    h(
-      "div",
-      { className: "pg-head" },
-      h("h3", null, data?.title || t(`tools.${toolName}`)),
-      h(
-        "span",
-        { className: "pg-badge", "data-tone": failed ? "error" : data?.scoringState?.scoreIsFinal ? "scored" : phase === "start" ? "running" : statusTone(state) },
-        failed ? t("failed") : phase === "preparing" ? t("preparing") : phase === "start" ? t(approvedSubmit ? "approving" : toolName === "playground_submit_attempt" ? "uploading" : "running") : state ? stateLabel(state, t) : t("loaded")
-      )
-    ),
-    failed ? h("p", { className: "pg-error", role: "alert" }, data?.error?.message || block.error?.message || text || t("failed")) : null,
-    receiptLine ? h("p", { className: "pg-note pg-receipt", role: "status" }, receiptLine) : null,
-    phase === "result" && data?.ok && requestTask && toolName === "playground_list_challenges" ? h(
-      "div",
-      { className: "pg-actions" },
-      ...(data.items || [data]).map((item) => h(StartTaskButton, { key: item.id, id: item.id, title: item.title, sessionId, requestTask }))
-    ) : null,
-    data?.sessionId && (toolName === "playground_open_controller" ? openControllerChat : openTask) ? h(
-      "button",
-      { className: "pg-button", onClick: /* @__PURE__ */ __name(() => toolName === "playground_open_controller" ? openControllerChat(data.sessionId, data.workspaceId || "") : openTask(data.sessionId), "onClick") },
-      toolName === "playground_open_controller" ? msg("打开主控对话", "Open controller chat") : msg("打开任务对话", "Open task chat")
-    ) : null,
-    data?.status === "awaiting_confirmation" && openWorkbench ? h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => openWorkbench(sessionId), "onClick") }, msg("打开工作台", "Open workbench")) : null,
-    data ? h(
-      React19.Fragment,
-      null,
-      h(
-        "div",
-        { className: "pg-facts" },
-        data.attemptId !== void 0 || data.id !== void 0 ? h("span", null, `${t(isAttempt ? "submissionId" : "id")}: ${data.attemptId ?? data.id}`) : null,
-        data.challengeId ? h("span", null, `${t("challenge")}: ${data.challengeId}`) : null,
-        data.bundleStatus ? h("span", null, `${t("bundle")}: ${stateLabel(data.bundleStatus, t)}`) : null,
-        data.traceCount !== void 0 ? h("span", null, `${t("trace")}: ${data.traceCount}`) : null,
-        data.endAt ? h("span", null, `${t("deadline")}: ${new Date(data.endAt).toLocaleString(language)}`) : null,
-        data.challengeCount !== void 0 ? h("span", null, `${t("challengeCount")}: ${data.challengeCount}`) : null,
-        data.completionThreshold !== void 0 ? h("span", null, `${t("threshold")}: ${data.completionThreshold}`) : null,
-        data.total !== void 0 ? h("span", null, `${t("total")}: ${data.total}`) : null
-      ),
-      isAttempt && !data.items && data.ok && scoreLabel(data, t) ? h("div", { className: "pg-score" }, scoreLabel(data, t)) : null,
-      data.items ? h("ul", { className: "pg-list" }, data.items.length ? data.items.map((item) => h(
-        "li",
-        { key: item.id, className: "pg-row" },
-        h(
-          "div",
-          { className: "pg-row-main" },
-          item.title || String(item.id),
-          h(
-            "div",
-            { className: "pg-row-sub" },
-            `${t("id")}: ${item.id}`,
-            item.endAt ? ` · ${new Date(item.endAt).toLocaleString(language)}` : "",
-            isAttempt && scoreLabel(item, t) ? h("div", null, scoreLabel(item, t)) : null
-          )
-        ),
-        h(
-          "span",
-          { className: "pg-badge", "data-tone": item.scoringState?.scoreIsFinal ? "scored" : statusTone(item.scoringState?.state || item.status) },
-          stateLabel(item.scoringState?.state || item.status, t)
-        )
-      )) : h("li", { className: "pg-note" }, t("empty"))) : null,
-      data.hasMore ? h("p", { className: "pg-note" }, t("more")) : null,
-      data.metrics?.length ? h(
-        React19.Fragment,
-        null,
-        h("p", { className: "pg-note" }, t("metricTitle")),
-        h("dl", { className: "pg-metrics" }, data.metrics.map((item) => h(
-          "div",
-          { key: item.label, className: "pg-metric" },
-          h("dt", null, Object.hasOwn(locales.en.metrics, item.label) ? t(`metrics.${item.label}`) : item.label),
-          h("dd", null, String(item.score))
-        ))),
-        h("p", { className: "pg-note" }, t("metricHint"))
-      ) : null,
-      data.violations?.length ? h("ul", { className: "pg-error" }, data.violations.slice(0, 5).map((item, index) => h("li", { key: index }, item.message || item.rule))) : null,
-      // The checked bundle: a material check carries its summary, a failed confirmation the one it checked.
-      bundleSummaryLine(data.bundleSummary || data.diagnosis?.bundle || data.workflow?.prepared?.bundleSummary) ? h("p", { className: "pg-note pg-bundle-summary" }, bundleSummaryLine(data.bundleSummary || data.diagnosis?.bundle || data.workflow?.prepared?.bundleSummary)) : null,
-      typeof data.bundleWarning === "string" ? h("p", { className: "pg-note pg-bundle-warning", role: "status" }, h("span", { className: "pg-badge", "data-tone": "warning" }, msg("评测包未改动", "Bundle unchanged")), " ", data.bundleWarning) : null,
-      submissionCountsLine(data.submissionCounts) ? h("p", { className: "pg-note pg-submission-counts" }, submissionCountsLine(data.submissionCounts)) : null,
-      isAttempt && (data.attemptId ?? data.id) ? h("p", { className: "pg-note" }, `${t("nextAttempt")} ${data.attemptId ?? data.id}`) : null
-    ) : null,
-    phase === "result" && text ? h("details", { className: "pg-raw", open: !data }, h("summary", null, t("raw")), h("pre", null, text)) : null,
-    phase === "result" ? h("footer", null, t("snapshot")) : h("p", { className: "pg-note", role: "status" }, t("snapshot"))
-  );
-}
-__name(PlaygroundToolCard, "PlaygroundToolCard");
-
-// src/client/tasks/workflow.js
-function MaterialPermissions({ sessionId, request, materials, resume, disabled, inline, owner, activeView }) {
-  const scope = useRequestScope([sessionId, request?.requestId, request?.operation, materials, owner]);
-  const [status, setStatus] = React20.useState({});
-  const { snapshot: snapshot2, error } = status.scope === scope ? status : {};
-  const view = useRequestScope([scope, JSON.stringify(snapshot2?.requests.map(({ requestId }) => requestId))]);
-  const controls = useRequestScope([view, disabled]);
-  const [selection, setSelection] = React20.useState({});
-  const choices = selection.scope === scope ? selection.choices : {};
-  const choose = /* @__PURE__ */ __name((requestId, change) => {
-    if (!controls.isCurrent() || disabled || scope.pending("action")) return;
-    setSelection((previous) => {
-      const choices2 = previous.scope === scope ? previous.choices : {};
-      return { scope, choices: { ...choices2, [requestId]: { ...choices2[requestId], ...change } } };
-    });
-  }, "choose");
-  const defaults = { scope: "operation", recursive: false };
-  const [busyView, setBusyView] = React20.useState(null);
-  const busy = busyView === view;
-  const setError = /* @__PURE__ */ __name((error2) => setStatus((previous) => ({
-    scope,
-    snapshot: previous.scope === scope ? previous.snapshot : void 0,
-    error: error2
-  })), "setError");
-  const refresh = /* @__PURE__ */ __name(async () => {
-    if (activeView === false) return;
-    const read = scope.begin("status");
-    if (!read) return;
-    try {
-      const value = await materials({ action: "status", sessionId });
-      if (!read.isCurrent()) return;
-      if (value.ok === false) throw new Error(value.error.message);
-      const requests = request?.operation ? value.requests.filter((item) => item.operation !== request.operation || item.requestId === request.requestId) : value.requests;
-      setStatus({ scope, snapshot: { ...value, requests } });
-    } catch (failure) {
-      if (read.isCurrent()) setError(failure.message);
-    } finally {
-      read.finish();
-    }
-  }, "refresh");
-  React20.useEffect(() => {
-    void refresh();
-    return () => {
-      scope.abort("status");
-      scope.abort("action");
-    };
-  }, [scope]);
-  const act = /* @__PURE__ */ __name(async (input) => {
-    if (!controls.isCurrent() || disabled || scope.pending("action")) return;
-    const action2 = scope.begin("action");
-    if (!action2) return;
-    const isCurrent = /* @__PURE__ */ __name(() => action2.isCurrent() && view.isCurrent(), "isCurrent");
-    scope.abort("status");
-    setBusyView(view);
-    setError("");
-    try {
-      const result = await materials({ ...input, sessionId });
-      if (result.ok === false) throw new Error(result.error.message);
-      if (input.action === "authorize") {
-        if (result.input?.material_request_id !== input.requestId) throw new Error(msg("材料请求已变化，请刷新权限。", "The material request changed. Refresh access."));
-        await resume(result.input, isCurrent);
-      }
-      if (isCurrent()) await refresh();
-    } catch (failure) {
-      if (isCurrent()) setError(failure.message);
-    } finally {
-      if (isCurrent()) setBusyView(null);
-      action2.finish();
-    }
-  }, "act");
-  const refreshFromView = /* @__PURE__ */ __name(() => view.isCurrent() && !scope.pending("action") ? refresh() : void 0, "refreshFromView");
-  const scopeText = /* @__PURE__ */ __name((item) => msg(`${item.kind === "directory" ? `目录（${item.recursive ? "含子目录" : "仅直接文件"}）` : "文件"}：${item.path}`, `${item.kind === "directory" ? `Directory (${item.recursive ? "including subfolders" : "direct files only"})` : "File"}: ${item.path}`), "scopeText");
-  if (inline) return h(
-    "aside",
-    { className: "pg-submit-access", "aria-label": msg("外部材料权限", "External material permissions") },
-    h(
-      "header",
-      null,
-      h("h2", null, h("span", { className: "pg-submit-lock", "aria-hidden": true }), msg("外部材料权限", "External material permissions")),
-      snapshot2?.requests.length ? h("span", { className: "pg-submit-pending" }, msg(`${snapshot2.requests.length} 待授权`, `${snapshot2.requests.length} pending`)) : null
-    ),
-    ...(snapshot2?.requests || []).map((item) => {
-      const choice = { ...defaults, ...choices[item.requestId] };
-      return h(
-        "div",
-        { key: item.requestId, className: "pg-submit-access-card" },
-        h("p", null, msg("Agent 请求引用工作区外的材料", "The Agent requests materials outside the workspace")),
-        ...item.scopes.map((entry) => h(
-          "div",
-          { key: entry.path, className: "pg-submit-path" },
-          h("code", null, entry.path),
-          h(
-            "small",
-            null,
-            entry.kind === "directory" ? msg("目录", "Directory") : msg("文件", "File"),
-            " · ",
-            item.operation === "submit" ? msg("用途：提交材料引用", "Purpose: submission materials") : msg("用途：记录材料引用", "Purpose: record material references")
-          )
-        )),
-        h(
-          "fieldset",
-          { disabled: disabled || busy },
-          h("legend", null, msg("允许范围", "Allow access for")),
-          [
-            ["operation", msg("仅本次操作允许", "This operation only"), msg("默认 · 只用于这一次交接", "Default · This handoff only")],
-            ["task", msg("本次任务内允许", "This task"), msg("按路径和用途限定", "Limited to these paths and this purpose")]
-          ].map(([value, label2, hint]) => h(
-            "label",
-            { key: value, className: "pg-submit-radio", "data-selected": value === choice.scope },
-            h("input", { type: "radio", name: `material-scope-${item.requestId}`, checked: choice.scope === value, onChange: /* @__PURE__ */ __name(() => choose(item.requestId, { scope: value }), "onChange") }),
-            h("span", null, label2, h("small", null, hint))
-          )),
-          item.scopes.some((entry) => entry.kind === "directory") ? h(
-            "label",
-            { className: "pg-submit-recursive" },
-            h("input", { type: "checkbox", checked: choice.recursive, onChange: /* @__PURE__ */ __name((event) => choose(item.requestId, { recursive: event.target.checked }), "onChange") }),
-            msg("目录授权包含子目录", "Include subfolders in directory access")
-          ) : null
-        ),
-        h("p", null, msg("平台提交仍需单独请求。任务结束、切换工作区或宿主重启后授权失效。", "Submitting to the platform requires a separate request. Access expires when the task ends, the workspace changes, or the host restarts.")),
-        h(
-          "button",
-          {
-            type: "button",
-            className: "pg-button pg-primary",
-            disabled: disabled || busy,
-            onClick: /* @__PURE__ */ __name(() => act({ action: "authorize", requestId: item.requestId, ...choice }), "onClick")
-          },
-          item.operation === "submit" ? msg("允许引用并继续交接", "Allow references and resume handoff") : msg("允许引用并继续记录", "Allow references and resume recording")
-        )
-      );
-    }),
-    snapshot2?.grants.length ? h(
-      "section",
-      { className: "pg-submit-grants" },
-      h("small", null, msg("本次任务已允许的范围", "Access granted for this task")),
-      ...snapshot2.grants.map((entry, index) => h(
-        "div",
-        { key: `${entry.path}:${index}`, className: "pg-submit-path" },
-        h("code", null, entry.path),
-        h("small", null, entry.kind !== "directory" ? msg("文件", "File") : entry.recursive ? msg("目录 · 包含子目录", "Directory · Includes subfolders") : msg("目录 · 仅直接文件", "Directory · Direct files only"))
-      )),
-      h(
-        "button",
-        { type: "button", className: "pg-submit-link pg-submit-revoke", disabled: disabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") },
-        msg("撤销本任务全部材料授权", "Revoke all material access for this task")
-      )
-    ) : null,
-    snapshot2 && !snapshot2.requests.length && !snapshot2.grants.length ? h("p", null, msg("没有待授权的外部材料或任务级授权。", "No pending external materials or task grants.")) : null,
-    error ? h("p", { className: "pg-error", role: "alert" }, error, snapshot2?.requests.length ? null : h("button", {
-      type: "button",
-      className: "pg-submit-link",
-      disabled: busy,
-      onClick: refreshFromView
-    }, msg("刷新权限", "Refresh access"))) : null,
-    snapshot2?.requests.length ? h(
-      "footer",
-      null,
-      h(
-        "div",
-        null,
-        h("small", null, msg("结果未知时", "When the outcome is unknown")),
-        h("button", { type: "button", className: "pg-submit-link", disabled: busy, onClick: refreshFromView }, msg("刷新权限", "Refresh access"))
-      ),
-      h("p", null, msg("先核对已有提交，再决定是否新建。取消生成无法撤回已发生的服务器写入。", "Check existing submissions before creating another. Stopping generation cannot undo completed server writes."))
-    ) : null
-  );
-  return h(
-    "section",
-    { className: "pg-confirm", "aria-label": msg("外部材料权限", "External material permissions") },
-    h("h4", null, msg("外部材料权限", "External material permissions")),
-    h("p", { className: "pg-note" }, msg("仅用于当前任务所列比赛材料引用和后续读取。此授权不代表同意提交；平台提交仍需单独请求。任务结束、工作区切换或宿主重启后失效。", "Access covers the listed material references and subsequent reads for this task. Submitting to the platform requires a separate request. Access expires when the task ends, the workspace changes, or the host restarts.")),
-    ...(snapshot2?.requests || []).map((item) => h(
-      "div",
-      { key: item.requestId, className: "pg-form" },
-      h("p", { className: "pg-note" }, item.operation === "submit" ? msg("为已请求的提交传递材料引用。授权后继续交接，配额例外仍需答复。", "Pass material references for the requested submission. Granting access resumes the handoff. Quota exceptions still require your response.") : msg("记录材料引用。授权后继续记录，不会上传。", "Record material references. Granting access resumes recording without uploading files.")),
-      ...item.scopes.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
-      h("label", { className: "pg-field" }, msg("允许范围", "Allow access for"), h(
-        "select",
-        { value: choices[item.requestId]?.scope ?? defaults.scope, disabled: disabled || busy, onChange: /* @__PURE__ */ __name((event) => choose(item.requestId, { scope: event.target.value }), "onChange") },
-        h("option", { value: "operation" }, msg("仅本次操作允许", "This operation only")),
-        h("option", { value: "task" }, msg("本次任务内允许", "This task"))
-      )),
-      item.scopes.some((entry) => entry.kind === "directory") ? h(
-        "label",
-        { className: "pg-field" },
-        h("input", { type: "checkbox", checked: choices[item.requestId]?.recursive ?? defaults.recursive, disabled: disabled || busy, onChange: /* @__PURE__ */ __name((event) => choose(item.requestId, { recursive: event.target.checked }), "onChange") }),
-        msg("目录授权包含子目录", "Include subfolders in directory access")
-      ) : null,
-      h("button", {
-        className: "pg-button pg-primary",
-        disabled: disabled || busy,
-        onClick: /* @__PURE__ */ __name(() => act({ action: "authorize", requestId: item.requestId, ...defaults, ...choices[item.requestId] }), "onClick")
-      }, item.operation === "submit" ? msg("允许引用并继续交接", "Allow references and resume handoff") : msg("允许引用并继续记录", "Allow references and resume recording"))
-    )),
-    snapshot2?.grants?.length ? h(
-      React20.Fragment,
-      null,
-      h("p", { className: "pg-note" }, msg("本次任务已允许的范围", "Access granted for this task")),
-      ...snapshot2.grants.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
-      h("button", { className: "pg-button", disabled: disabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") }, msg("撤销本任务全部材料授权", "Revoke all material access for this task"))
-    ) : null,
-    snapshot2 && !snapshot2.requests.length && !snapshot2.grants.length ? h("p", { className: "pg-note" }, msg("没有待授权的外部材料，也没有任务级授权。", "No external materials await approval and this task has no active grants.")) : null,
-    h("button", { className: "pg-button", disabled: busy, onClick: refreshFromView }, msg("刷新材料权限", "Refresh permissions")),
-    error ? h("p", { className: "pg-error", role: "alert" }, error) : null
-  );
-}
-__name(MaterialPermissions, "MaterialPermissions");
-function TaskWorkflow({ sessionId, state, cwd, running, allowed, run, submission, materials, t, inline, renderInline, account, authorizationScope, activeView = true, diagnostics, suppressError }) {
-  const task = state?.task;
-  const receipt = state?.receipt;
-  const progress2 = receiptProgress(receipt, t, { running });
-  const identity = useRequestScope([sessionId, task?.challengeId, task?.baseUrl, task?.mode, cwd, account, activeView]);
-  const projection = JSON.stringify([state?.submission, state?.materialAccess]);
-  const operation = useRequestScope([identity, projection, allowed, run, submission]);
-  const materialFields = JSON.stringify(state?.materials);
-  const [draft, setDraft] = React20.useState({});
-  const files = draft.identity === identity && draft.revision === materialFields ? draft.files : state?.materials || {};
-  const [local, setLocal] = React20.useState({});
-  const current = local.operation === operation ? local : {};
-  const { busy, error, submissionFailure } = current;
-  useDisplayedDiagnostic(diagnostics, "submission", activeView && !suppressError && submissionFailure ? error : "", current);
-  const request = current.request ?? state?.submission;
-  const accessRequest = current.accessRequest ?? state?.materialAccess;
-  const [accessVisibility, setAccessVisibility] = React20.useState({});
-  const showAccess = accessVisibility.operation === operation ? accessVisibility.visible : Boolean(accessRequest);
-  const controlsScope = useRequestScope([
-    operation,
-    running,
-    request?.requestId,
-    request?.status,
-    accessRequest?.requestId,
-    JSON.stringify(files)
-  ]);
-  const resumeIdentity = React20.useMemo(() => ({}), [
-    authorizationScope,
-    sessionId,
-    task?.challengeId,
-    task?.baseUrl,
-    task?.mode,
-    cwd,
-    account,
-    allowed,
-    run,
-    submission,
-    materials,
-    request?.requestId,
-    request?.status,
-    accessRequest?.requestId,
-    accessRequest?.operation
-  ]);
-  const currentResume = React20.useRef(null);
-  React20.useLayoutEffect(() => {
-    currentResume.current = resumeIdentity;
-  }, [resumeIdentity]);
-  const permissionsOwner = useRequestScope([identity, resumeIdentity]);
-  const setFiles = /* @__PURE__ */ __name((files2) => {
-    if (controlsScope.isCurrent() && !operation.pending("action")) setDraft({ identity, revision: materialFields, files: files2 });
-  }, "setFiles");
-  const update = /* @__PURE__ */ __name((fields) => setLocal((previous) => ({ ...previous.operation === operation ? previous : {}, operation, ...fields })), "update");
-  const execute = /* @__PURE__ */ __name(async (input, isCurrent) => {
-    const submits = ["request", "confirm_quota"].includes(input.action);
-    try {
-      const result = submits || input.action === "cancel" ? await submission({ ...input, sessionId }) : await run(sessionId, input);
-      if (!isCurrent()) return;
-      update({
-        busy: false,
-        submissionFailure: result.ok === false && submits,
-        error: result.ok === false ? result.error?.message || result.note || msg("操作未完成", "Operation did not finish") : "",
-        ...result.submission ? { request: result.submission } : {},
-        ...result.workflow?.kind === "material-access" ? { accessRequest: result.workflow.request } : {}
-      });
-      if (result.workflow?.kind === "material-access") setAccessVisibility({ operation, visible: true });
-    } catch (failure) {
-      if (isCurrent()) update({ busy: false, error: failure.message, submissionFailure: submits });
-    }
-  }, "execute");
-  const act = /* @__PURE__ */ __name(async (input) => {
-    if (!activeView || !allowed || running && input.action !== "cancel" || !controlsScope.isCurrent() || operation.pending("action")) return;
-    const action2 = operation.begin("action");
-    if (!action2) return;
-    update({ busy: true, error: "", submissionFailure: false });
-    try {
-      await execute(input, action2.isCurrent);
-    } finally {
-      action2.finish();
-    }
-  }, "act");
-  const resume = /* @__PURE__ */ __name(async (input, permissionIsCurrent) => {
-    if (!allowed || currentResume.current !== resumeIdentity || !(authorizationScope ?? permissionsOwner).isCurrent() || operation.pending("action")) return;
-    const action2 = permissionIsCurrent() ? operation.begin("action") : void 0;
-    try {
-      await execute(input, () => Boolean(action2?.isCurrent() && permissionIsCurrent()));
-    } finally {
-      action2?.finish();
-    }
-  }, "resume");
-  const disabled = busy || running || !allowed || !activeView;
-  const active = ["dispatching", "dispatched", "created", "unknown"].includes(request?.status);
-  const canCancel = ["awaiting_user", "dispatching", "dispatched", "created", "unknown"].includes(request?.status);
-  const stages2 = {
-    awaiting_user: msg("等待配额答复，尚未派发", "Awaiting your quota decision before dispatch"),
-    dispatching: msg("正在交接", "Handing off"),
-    dispatched: msg("已派发给 Agent，尚未取得新编号", "Sent to the Agent. Awaiting a submission ID."),
-    not_created: msg("未创建新提交", "No new submission created"),
-    created: msg("已创建，上传状态未确认", "Created. Upload unconfirmed."),
-    uploaded: msg("Agent 报告已上传", "Agent reports a successful upload"),
-    upload_failed: msg("已创建，Agent 报告上传失败", "Created. Agent reports an upload failure."),
-    unknown: msg("结果未知，先核对已有提交", "Outcome unknown. Check existing submissions first."),
-    running: msg("平台已接收，处理中", "Received by the platform and processing"),
-    final: msg("平台已返回最终结果", "Final result received")
-  };
-  if (inline) {
-    const risk = needsQuotaDecision(request);
-    const counts = request?.counts;
-    const limit = (request?.limits || counts?.limits)?.find((entry) => entry.period === "day" && Number.isSafeInteger(entry.limit));
-    const lastScore = receiptProgress(receipt);
-    const today = counts?.date?.slice(5).replace("-", ".");
-    const countText = counts?.scope === "current_account" && Number.isSafeInteger(counts.total) && today && !counts.partial ? msg(
-      `当前账号今天（北京时间 ${today}）已提交 ${counts.total} 次${counts.counted == null ? "" : `，其中占名额 ${counts.counted} 次`}。`,
-      `Today (Beijing time, ${today}) the current account submitted ${counts.total} times${counts.counted == null ? "" : `, with ${counts.counted} counted toward quota`}.`
-    ) : submissionCountsLine(counts);
-    const riskText = msg("继续可能消耗提交名额。", "Continuing may use a submission slot.");
-    const announcement = msg("提交会交给本任务的 Agent，按官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent uses the official CLI or API, then links the submission ID and tracks the result.");
-    const referenceFields = h(
-      "details",
-      { className: "pg-submit-references" },
-      h(
-        "summary",
-        null,
-        msg("材料引用（可选）", "Material references (optional)"),
-        h("small", null, msg("仅传递路径，不读取内容或检查格式", "Only paths are passed. Contents and formats are unchecked."))
-      ),
-      h("div", null, ...[
-        ["bundle_path", msg("评测包路径", "Evaluation bundle path")],
-        ["trace_path", msg("执行轨迹路径", "Execution trace path")],
-        ["outputs_path", msg("产物目录", "Output directory")],
-        ["manifest_path", msg("Manifest 路径", "Manifest path")]
-      ].map(([key2, label2]) => h("label", { key: key2 }, label2, h("input", {
-        className: "pg-input",
-        value: files[key2] || "",
-        disabled: disabled || active || risk,
-        onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
-      }))))
-    );
-    const cancel = canCancel ? h("button", {
-      type: "button",
-      className: "pg-button",
-      disabled: busy || !allowed,
-      onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick")
-    }, msg("取消本次请求", "Cancel this request")) : null;
-    const controls = task?.mode === "author" ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation")) : task && (risk ? h(
-      "section",
-      { className: "pg-submit-risk", "aria-label": msg("本次提交有配额风险", "Submission quota risk") },
-      h("header", null, h("span", { "aria-hidden": true }, "⚠"), h(
-        "div",
-        null,
-        h("h2", null, msg("本次提交有配额风险", "Submission quota risk")),
-        h("p", null, [countText, limit?.source === "statement" ? msg(`题面写明每人每天最多 ${limit.limit} 次。`, `The statement allows at most ${limit.limit} submissions per account per day.`) : "", riskText].filter(Boolean).join(" ")),
-        h(
-          "small",
-          null,
-          msg("来源", "Source"),
-          " · ",
-          (request.policy?.reasons || []).map((reason) => ({
-            statement_limit: msg("题面写明", "Challenge statement"),
-            quota_used_today: msg("当前账号提交记录", "Account submission history"),
-            platform_limit: msg("平台曾返回 HTTP 429", "Platform returned HTTP 429")
-          })[reason]).filter(Boolean).join(" · ") || "—",
-          limit?.source === "statement" && limit.excerpt ? msg(`（原文：${limit.excerpt}）`, ` (“${limit.excerpt}”)`) : null
-        )
-      )),
-      h("dl", null, [
-        [msg("今天已占名额", "Quota used today"), counts?.counted == null ? "—" : limit ? `${counts.counted} / ${limit.limit}` : counts.counted],
-        [msg("本题累计提交", "Challenge submissions"), counts?.scope === "current_account" ? counts.lifetime ?? "—" : "—"],
-        [msg("上次最终分", "Last final score") + (lastScore.scoreIsFinal && receipt?.attemptId ? ` · #${receipt.attemptId}` : ""), lastScore.score ?? "—"]
-      ].map(([label2, value]) => h("div", { key: label2 }, h("dd", null, value), h("dt", null, label2)))),
-      referenceFields,
-      h(
-        "div",
-        { className: "pg-submit-risk-actions" },
-        h("button", { type: "button", className: "pg-button pg-risk", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue")),
-        cancel,
-        h("small", null, announcement)
-      )
-    ) : h(
-      "section",
-      { className: "pg-submit-request" },
-      referenceFields,
-      h(
-        "div",
-        { className: "pg-actions" },
-        h("button", { type: "button", className: "pg-button pg-primary", disabled: disabled || active, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
-        cancel,
-        h("p", { className: "pg-note" }, stages2[request?.status] || announcement)
-      ),
-      request?.message ? h("p", { className: "pg-note" }, request.message) : null
-    ));
-    return renderInline({ state, request, controls, error, allowed, permissions: task && materials ? h(MaterialPermissions, { sessionId, request: accessRequest, materials, resume, disabled, inline: true, owner: permissionsOwner, activeView }) : null });
-  }
-  return h(
-    "section",
-    { className: "pg-guide pg-workflow", "aria-label": msg("Playground 任务", "Playground task") },
-    h("style", null, css + ".pg-form{display:grid;gap:8px;margin-top:10px}.pg-field{display:grid;gap:4px;font-size:12px}.pg-input{width:100%}.pg-confirm{margin-top:10px;padding-top:10px;border-top:1px solid var(--pg-line)}.pg-path{overflow-wrap:anywhere;white-space:pre-line}.pg-advanced{margin-top:10px}"),
-    h("h3", { className: "pg-brand" }, task ? `Playground · ${task.title}` : msg("Playground · 开始任务", "Playground · Start task")),
-    task ? h("p", { className: "pg-note pg-path" }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
-    task && materials ? h(
-      React20.Fragment,
-      null,
-      h("button", { className: "pg-button", "aria-expanded": showAccess, onClick: /* @__PURE__ */ __name(() => {
-        if (controlsScope.isCurrent()) setAccessVisibility({ operation, visible: !showAccess });
-      }, "onClick") }, msg("外部材料权限", "External material permissions")),
-      showAccess ? h(MaterialPermissions, { sessionId, request: accessRequest, materials, resume, disabled, owner: permissionsOwner, activeView }) : null
-    ) : null,
-    task?.mode === "author" ? h(
-      React20.Fragment,
-      null,
-      h("p", { className: "pg-note" }, msg("出题模式目前只支持本地准备。", "Authoring mode currently supports local preparation only.")),
-      h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation"))
-    ) : null,
-    task && task.mode !== "author" ? h(
-      React20.Fragment,
-      null,
-      h("p", { className: "pg-note" }, msg("提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.")),
-      h(
-        "details",
-        { className: "pg-advanced" },
-        h("summary", null, msg("材料引用（可选）", "Material references (optional)")),
-        h("div", { className: "pg-form" }, ...[["outputs_path", msg("产物目录", "Output directory")], ["bundle_path", msg("评测包路径", "Evaluation bundle path")], ["trace_path", msg("执行轨迹路径", "Execution trace path")], ["manifest_path", msg("Manifest 路径", "Manifest path")]].map(([key2, label2]) => h("label", { key: key2, className: "pg-field" }, label2, h("input", {
-          className: "pg-input",
-          value: files[key2] || "",
-          disabled: disabled || active,
-          onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
-        })))),
-        h("p", { className: "pg-note" }, msg("仅传递路径，不读取内容或检查格式。留空时由 Agent 根据任务上下文处理，外部材料需先授权。", "Only paths are passed. The plugin does not read files or check their format. Leave the fields blank to use the task context. External materials require permission."))
-      ),
-      h(
-        "div",
-        { className: "pg-actions" },
-        h("button", { className: "pg-button pg-primary", disabled: disabled || active || request?.status === "awaiting_user", onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
-        receipt?.attemptId ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "results" }), "onClick") }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null
-      )
-    ) : null,
-    request ? h(
-      "div",
-      { className: "pg-confirm", role: "status" },
-      h("p", { className: "pg-note" }, request.status === "not_created" && request.recovery ? msg("已解除交接状态，服务器结果待核对", "Handoff cleared. The server outcome still needs verification.") : stages2[request.status] || request.status),
-      request.policy?.announcement ? h("p", { className: "pg-note" }, request.policy.announcement) : null,
-      submissionCountsLine(request.counts) ? h("p", { className: "pg-note" }, submissionCountsLine(request.counts)) : null,
-      request.message ? h("p", { className: "pg-note" }, request.reportedBy === "agent" ? msg(`Agent 报告：${request.message}`, `Agent report: ${request.message}`) : request.message) : null,
-      request.status === "awaiting_user" ? h(
-        React20.Fragment,
-        null,
-        h(
-          "p",
-          { className: "pg-confirm-impact" },
-          h("span", { className: "pg-badge", "data-tone": "warning" }, msg("等待你答复", "Waiting for your reply")),
-          msg(`${request.policy?.reasonText || "本次提交有配额风险"}。继续可能消耗提交名额。`, `${request.policy?.reasonText || "This submission may count against your quota"}. Continuing may use a submission slot.`)
-        ),
-        h(
-          "div",
-          { className: "pg-actions" },
-          h("button", { className: "pg-button pg-risk", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue"))
-        )
-      ) : null,
-      canCancel ? h("button", { className: "pg-button", disabled: busy || !allowed, onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick") }, msg("取消本次请求", "Cancel this request")) : null
-    ) : null,
-    receipt ? h(
-      "details",
-      { className: "pg-raw" },
-      h("summary", null, `${t("progress.attempt")} #${receipt.attemptId ?? "—"} · ${progress2.badgeText} · ${progress2.stageText} · ${progress2.scoreText}`),
-      h(PlaygroundToolCard, { phase: "result", block: { meta: { playground: receipt } }, toolName: "playground_get_attempt", t })
-    ) : null,
-    error ? h("p", { className: "pg-error", role: "alert" }, error) : null,
-    running ? h("p", { className: "pg-note" }, msg("此会话正在执行任务。取消生成不能撤回已经发生的服务器写入。", "This chat is running a task. Stopping generation cannot undo completed server writes.")) : null,
-    !allowed ? h("p", { className: "pg-note" }, msg("当前连接没有此会话的操作权限。", "This connection cannot perform actions in this chat.")) : null
-  );
-}
-__name(TaskWorkflow, "TaskWorkflow");
-function SelectedTask({ session, projection, attempts, useSessionAccess, refreshProjections, ...props }) {
-  const allowed = useSessionAccess(session.id, "commands/execute");
-  const scope = useRequestScope([session.id, props.account, props.activeView, refreshProjections]);
-  const [failure, setFailure] = React20.useState({});
-  const error = failure.scope === scope ? failure.message : "";
-  React20.useEffect(() => {
-    if (props.activeView === false) return;
-    const read = scope.begin("projection");
-    if (!read) return;
-    const refresh = /* @__PURE__ */ __name(async () => {
-      try {
-        await refreshProjections(session.id);
-      } catch (error2) {
-        if (read.isCurrent()) setFailure({ scope, message: error2.message });
-      }
-    }, "refresh");
-    void refresh();
-    return () => read.finish();
-  }, [scope]);
-  if (error || projection?.state === "error" || projection?.state === "migration-required") {
-    return h("p", { className: "pg-error", role: "alert" }, error || projection.error?.message || msg("请先在 DSH 中打开此会话，完成会话迁移后再继续。", "Open this chat in DSH to complete its migration before continuing."));
-  }
-  if (projection?.state !== "ready") return h("p", { className: "pg-note", role: "status" }, msg("正在读取任务状态…", "Loading task status…"));
-  const task = projection.values.playgroundTask;
-  const receipt = withLatestAttempt(task, attempts, session.id);
-  return h(TaskWorkflow, {
-    ...props,
-    sessionId: session.id,
-    state: receipt === task?.receipt ? task : { ...task, receipt },
-    cwd: projection.values.workingDirectory || session.cwd,
-    running: session.running,
-    allowed
-  });
-}
-__name(SelectedTask, "SelectedTask");
-
-// src/client/tasks/list.js
+var React23 = __toESM(require("react"), 1);
 function TaskSummaryRow({ session, attempts, selected, onSelect, onOpen, selectRef }) {
   const state = session.projectionValues?.playgroundTask || {};
   const task = state.task;
@@ -8708,13 +9847,13 @@ function taskAttemptIds2(state) {
 __name(taskAttemptIds2, "taskAttemptIds");
 function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], limits, attempts, query, t }) {
   const scope = useRequestScope([baseUrl, challengeId, query]);
-  const [history, setHistory] = React21.useState({ items: [], nextCursor: null, loaded: false });
-  const [overview, setOverview] = React21.useState({ counts: void 0, partial: "" });
-  const [busy, setBusy] = React21.useState(false);
-  const [error, setError] = React21.useState("");
-  const [signedOut, setSignedOut] = React21.useState(false);
-  const [status, setStatus] = React21.useState(null);
-  const [latest] = React21.useState(() => ({ list: null, heading: null, refocus: false }));
+  const [history, setHistory] = React23.useState({ items: [], nextCursor: null, loaded: false });
+  const [overview, setOverview] = React23.useState({ counts: void 0, partial: "" });
+  const [busy, setBusy] = React23.useState(false);
+  const [error, setError] = React23.useState("");
+  const [signedOut, setSignedOut] = React23.useState(false);
+  const [status, setStatus] = React23.useState(null);
+  const [latest] = React23.useState(() => ({ list: null, heading: null, refocus: false }));
   const refocusHeading = /* @__PURE__ */ __name(() => {
     if (latest.refocus) {
       latest.refocus = false;
@@ -8769,7 +9908,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
       read.finish();
     }
   }, "load");
-  React21.useEffect(() => {
+  React23.useEffect(() => {
     load();
     return () => scope.abort("history");
   }, [scope]);
@@ -8980,30 +10119,30 @@ var submitCss = `
   .pg-submit-page .pg-submit-kicker,.pg-submit-page time,.pg-submit-page code { font:11px/1.5 var(--pg-font-mono); color:var(--pg-label); }
   .pg-submit-page time { white-space:nowrap; }
   .pg-submit-page .pg-button { border-radius:6px; padding-inline:12px; }
-  .pg-submit-bar { min-height:48px; display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; padding:6px 20px; background:var(--pg-ink); border-bottom:1px solid #161B22; }
-  .pg-submit-tabs { display:flex; padding:2px; gap:2px; border:1px solid #222833; border-radius:6px; background:var(--pg-control); }
+  .pg-submit-bar { min-height:48px; display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; padding:6px 20px; background:var(--pg-inset); border-bottom:1px solid var(--pg-line); }
+  .pg-submit-tabs { display:flex; padding:2px; gap:2px; border:1px solid var(--pg-control-line); border-radius:6px; background:var(--pg-control); }
   .pg-submit-tabs .pg-button { display:flex; align-items:center; gap:6px; min-height:28px; padding:0 12px; font-size:12.5px; border:0; border-radius:4px; color:var(--pg-muted); }
-  .pg-submit-tabs .pg-button[aria-pressed=true] { background:#1E242D; color:var(--pg-text); }
+  .pg-submit-tabs .pg-button[aria-pressed=true] { background:var(--pg-selected); color:var(--pg-text); }
   .pg-submit-account { margin-inline-start:auto; }
   .pg-submit-filters { display:flex; flex-wrap:wrap; gap:16px; margin-inline-start:auto; }
   .pg-submit-filters label { display:flex; align-items:center; padding:0 9px; gap:6px; min-height:32px; border:1px solid var(--pg-control-line); border-radius:6px; background:var(--pg-control); color:var(--pg-muted); }
-  .pg-submit-filters select { max-width:145px; width:100%; border:0; font:inherit; color:var(--pg-text); background:var(--pg-control); color-scheme:dark; }
+  .pg-submit-filters select { max-width:145px; width:100%; border:0; font:inherit; color:var(--pg-text); background:var(--pg-control); }
   .pg-submit-filters label:first-child { width:198px; }
   .pg-submit-filters label { white-space:nowrap; }
   .pg-submit-filters label:last-child { width:122px; }
   .pg-submit-task-grid { flex:1; display:grid; grid-template-columns:minmax(215px,300px) minmax(0,1fr) minmax(270px,340px); min-height:0; }
-  .pg-submit-rail,.pg-submit-access { min-width:0; background:#0B0D10; overflow:auto; scrollbar-width:thin; }
-  .pg-submit-rail { padding:14px 10px; border-inline-end:1px solid #1A1F27; }
+  .pg-submit-rail,.pg-submit-access { min-width:0; background:var(--pg-bar); overflow:auto; scrollbar-width:thin; }
+  .pg-submit-rail { padding:14px 10px; border-inline-end:1px solid var(--pg-line); }
   .pg-submit-task { width:100%; display:grid; min-width:0; text-align:start; gap:8px; margin:0 0 7px; padding:11px 12px 13px; border:1px solid transparent; border-radius:8px; background:transparent; font:inherit; color:inherit; cursor:pointer; }
   .pg-submit-task:is(:hover,[aria-pressed=true]) { background:var(--pg-hover); border-color:var(--pg-control-line); }
   .pg-submit-task strong { font-size:13.5px; font-weight:500; overflow-wrap:anywhere; }
   .pg-submit-ticks { display:grid; grid-template-columns:repeat(6,1fr); gap:3px; }
   .pg-submit-ticks i { display:block; height:4px; border-radius:1px; background:var(--pg-control-line); }
-  .pg-submit-ticks i[data-stage=done] { background:var(--pg-accent); }
+  .pg-submit-ticks i[data-stage=done] { background:var(--pg-success); }
   .pg-submit-ticks i[data-stage=current] { background:var(--pg-warning); }
   .pg-submit-rail-meta { display:flex; justify-content:space-between; gap:8px; font-size:11.5px; color:var(--pg-muted); }
   .pg-submit-rail-meta [data-tone=warning] { color:var(--pg-warning); }
-  .pg-submit-rail-meta [data-tone=active] { color:var(--pg-accent); }
+  .pg-submit-rail-meta [data-tone=active] { color:var(--pg-success); }
   .pg-submit-rail-meta [data-tone=evaluating] { color:var(--pg-info); }
   .pg-submit-rail-meta small { font:10px/1.5 var(--pg-font-mono); color:var(--pg-label); text-align:end; }
   .pg-submit-rail .pg-archived-toggle { padding:6px 12px; background:none; border:0; color:var(--pg-label); font:inherit; cursor:pointer; }
@@ -9016,7 +10155,7 @@ var submitCss = `
   .pg-submit-task-header p { color:var(--pg-muted); font-size:12.5px; overflow-wrap:anywhere; }
   .pg-submit-task-actions { display:flex; align-items:start; gap:8px; flex-wrap:wrap; }
   .pg-submit-task-actions .pg-archive { margin:0; display:grid; }
-  .pg-submit-lifecycle { position:relative; padding:18px 18px 18px; border:1px solid #222833; border-radius:12px; background:var(--pg-panel); }
+  .pg-submit-lifecycle { position:relative; padding:18px 18px 18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel); }
   .pg-submit-lifecycle::before,.pg-submit-lifecycle::after { position:absolute; content:''; width:12px; height:12px; border:solid var(--pg-accent); pointer-events:none; }
   .pg-submit-lifecycle::before { inset:-1px auto auto -1px; border-width:2px 0 0 2px; border-top-left-radius:12px; }
   .pg-submit-lifecycle::after { inset:auto -1px -1px auto; border-width:0 2px 2px 0; border-bottom-right-radius:12px; }
@@ -9035,21 +10174,22 @@ var submitCss = `
   .pg-submit-node span { display:grid; place-items:center; width:22px; height:22px; flex:none; border:1px solid currentColor; border-radius:50%; color:var(--pg-accent); font:10px var(--pg-font-mono); }
   [data-stage=current] > .pg-submit-node span { color:var(--pg-warning); }
   [data-stage=pending] > .pg-submit-node span { color:var(--pg-label); border-style:dashed; }
-  .pg-submit-lifecycle li:not(:last-child) .pg-submit-node::after { content:''; flex:1; height:2px; margin:0 6px; background:var(--pg-accent); }
+  .pg-submit-lifecycle li[data-stage=done] .pg-submit-node span { color:var(--pg-success); }
+  .pg-submit-lifecycle li:not(:last-child) .pg-submit-node::after { content:''; flex:1; height:2px; margin:0 6px; background:var(--pg-success); }
   .pg-submit-lifecycle li[data-stage=current] .pg-submit-node::after,.pg-submit-lifecycle li[data-stage=pending] .pg-submit-node::after { background:repeating-linear-gradient(90deg,var(--pg-line-strong) 0 4px,transparent 4px 8px); }
-  .pg-submit-risk { display:grid; gap:14px; padding:18px; border:1px solid #4A3A1A; border-radius:12px; background:#120F09; color:#E8D7BC; }
+  .pg-submit-risk { display:grid; gap:14px; padding:18px; border:1px solid var(--pg-warning-line); border-radius:12px; background:var(--pg-warning-soft); color:var(--pg-warning-text); }
   .pg-submit-risk header { display:flex; gap:12px; }
   .pg-submit-risk header small { display:block; margin-top:3px; }
   .pg-submit-risk header > span { color:var(--pg-warning); font-size:20px; line-height:1.2; }
-  .pg-submit-risk h2 { color:#FFD9A0; font-size:16px; margin-bottom:4px; }
+  .pg-submit-risk h2 { color:var(--pg-warning); font-size:16px; margin-bottom:4px; }
   .pg-submit-risk p { font-size:13.5px; }
-  .pg-submit-risk small,.pg-submit-risk dt { color:#B9A27F; }
-  .pg-submit-risk dl { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1px; border:1px solid #2F2614; border-radius:8px; background:#2F2614; overflow:hidden; }
-  .pg-submit-risk dl div { display:grid; gap:4px; background:#15110A; padding:11px 12px; }
+  .pg-submit-risk small,.pg-submit-risk dt { color:var(--pg-warning-text); }
+  .pg-submit-risk dl { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1px; border:1px solid var(--pg-warning-line); border-radius:8px; background:var(--pg-warning-line); overflow:hidden; }
+  .pg-submit-risk dl div { display:grid; gap:4px; background:var(--pg-warning-soft); padding:11px 12px; }
   .pg-submit-risk dd { font:18px/1.3 var(--pg-font-mono); color:var(--pg-text); }
   .pg-submit-risk dt { font-size:11px; }
   .pg-submit-references { border:1px solid var(--pg-line); border-radius:8px; }
-  .pg-submit-risk .pg-submit-references { border-color:#2F2614; }
+  .pg-submit-risk .pg-submit-references { border-color:var(--pg-warning-line); }
   .pg-submit-references summary { padding:10px 12px; cursor:pointer; }
   .pg-submit-references summary small { margin-inline-start:12px; }
   .pg-submit-references > div { padding:4px 12px 12px; display:grid; grid-template-columns:repeat(auto-fit,minmax(185px,1fr)); gap:8px; }
@@ -9057,7 +10197,7 @@ var submitCss = `
   .pg-submit-references input { min-width:0; }
   .pg-submit-risk-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
   .pg-submit-risk-actions small { flex:1 1 220px; }
-  .pg-submit-risk-actions .pg-button { min-height:38px; padding-inline:14px; border-color:#3A2F18; }
+  .pg-submit-risk-actions .pg-button { min-height:38px; padding-inline:14px; border-color:var(--pg-warning-line); }
   .pg-submit-risk-actions .pg-risk { padding-inline:16px; }
   .pg-submit-link { padding:0; background:none; border:0; color:var(--pg-accent); cursor:pointer; font:inherit; }
   .pg-submit-link:hover { text-decoration:underline; }
@@ -9070,28 +10210,28 @@ var submitCss = `
   .pg-submit-history-row time { margin-inline-start:auto; }
   .pg-submit-history-row strong { font:500 18px var(--pg-font-mono); }
   .pg-submit-history-row button { color:var(--pg-text); font:12.5px var(--pg-font-mono); }
-  .pg-submit-access { display:flex; flex-direction:column; gap:14px; padding:18px 16px; border-inline-start:1px solid #1A1F27; }
+  .pg-submit-access { display:flex; flex-direction:column; gap:14px; padding:18px 16px; border-inline-start:1px solid var(--pg-line); }
   .pg-submit-access header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
   .pg-submit-access header h2 { display:flex; align-items:center; gap:10px; }
   .pg-submit-lock { display:inline-block; position:relative; width:11px; height:8px; border:1.5px solid currentColor; border-radius:2px; margin-top:3px; }
   .pg-submit-lock::before { content:''; position:absolute; width:7px; height:6px; inset:-6px 0 auto 0; margin:auto; border:1.5px solid currentColor; border-bottom:0; border-radius:6px 6px 0 0; }
   .pg-submit-access p { font-size:12px; color:var(--pg-muted); }
   .pg-submit-access-card,.pg-submit-grants { display:grid; gap:10px; }
-  .pg-submit-access-card { padding:13px; border:1px solid #2A313C; border-radius:10px; background:var(--pg-control); }
+  .pg-submit-access-card { padding:13px; border:1px solid var(--pg-line-strong); border-radius:10px; background:var(--pg-control); }
   .pg-submit-access-card > button,.pg-submit-access > button,.pg-submit-grants > button { justify-self:start; align-self:start; }
-  .pg-submit-pending { padding:1px 6px; border-radius:3px; background:var(--pg-warning); color:var(--pg-ink); font:11px/1.5 var(--pg-font-mono); }
-  .pg-submit-path { display:grid; gap:4px; padding:9px 10px; border:1px solid var(--pg-line); border-radius:6px; background:var(--pg-ink); }
+  .pg-submit-pending { padding:1px 6px; border-radius:3px; background:var(--pg-warning); color:var(--pg-on-accent); font:11px/1.5 var(--pg-font-mono); }
+  .pg-submit-path { display:grid; gap:4px; padding:9px 10px; border:1px solid var(--pg-line); border-radius:6px; background:var(--pg-inset); }
   .pg-submit-path code { color:var(--pg-text); font-size:12px; overflow-wrap:anywhere; }
   .pg-submit-path small { color:var(--pg-label); }
   .pg-submit-access fieldset { display:grid; gap:6px; margin:0; padding:0; border:0; }
   .pg-submit-access legend { color:var(--pg-muted); font-size:12px; padding:0 0 6px; }
   .pg-submit-radio { display:flex; align-items:flex-start; gap:9px; padding:9px; border:1px solid var(--pg-line); border-radius:8px; }
-  .pg-submit-radio[data-selected=true] { background:var(--pg-accent-soft); border-color:#657D27; }
+  .pg-submit-radio[data-selected=true] { background:var(--pg-accent-soft); border-color:var(--pg-accent); }
   .pg-submit-radio small { display:block; color:var(--pg-label); }
   .pg-submit-page input:is([type=radio],[type=checkbox]) { accent-color:var(--pg-accent); }
   .pg-submit-recursive { font-size:11px; color:var(--pg-muted); }
   .pg-submit-revoke { color:var(--pg-error); font-size:12px; }
-  .pg-submit-access footer { margin-top:auto; padding-top:12px; border-top:1px solid #1A1F27; }
+  .pg-submit-access footer { margin-top:auto; padding-top:12px; border-top:1px solid var(--pg-line); }
   .pg-submit-access footer > div { display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; gap:6px; }
   .pg-submit-access footer button { font-size:11px; }
   .pg-submit-access footer small { color:var(--pg-label); }
@@ -9106,7 +10246,7 @@ var submitCss = `
   .pg-submit-totals > div:last-child dd { color:var(--pg-warning); }
   .pg-submit-scoring-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(295px,400px); gap:18px; align-items:start; margin-top:18px; }
   .pg-submit-table-card,.pg-submit-scorecard { min-width:0; border:1px solid var(--pg-line); border-radius:12px; background:var(--pg-panel); overflow:hidden; }
-  .pg-submit-table-card header { padding:12px 16px; border-bottom:1px solid #161B22; }
+  .pg-submit-table-card header { padding:12px 16px; border-bottom:1px solid var(--pg-line); }
   .pg-submit-table-card header .pg-submit-kicker { white-space:nowrap; }
   .pg-submit-table-card > p { padding:8px 16px; }
   .pg-submit-table-scroll { overflow:auto; scrollbar-width:thin; }
@@ -9117,12 +10257,12 @@ var submitCss = `
   .pg-submit-table-card :is(td,th):nth-child(2) { min-width:82px; }
   .pg-submit-table-card :is(td,th):nth-child(4) { min-width:183px; }
   .pg-submit-table-card th { height:36px; color:var(--pg-label); font-size:11px; font-weight:400; }
-  .pg-submit-table-card td { height:48px; border-bottom:1px solid #161B22; overflow-wrap:anywhere; }
+  .pg-submit-table-card td { height:48px; border-bottom:1px solid var(--pg-line); overflow-wrap:anywhere; }
   .pg-submit-table-card td:nth-child(5) { font-size:12px; color:var(--pg-muted); }
   .pg-submit-table-card td:last-child { font:16px var(--pg-font-mono); }
   .pg-submit-reference-score { color:var(--pg-info); }
-  .pg-submit-table-card td input { appearance:none; display:grid; place-items:center; width:18px; height:18px; margin:0; border:1px solid #495568; border-radius:4px; cursor:pointer; }
-  .pg-submit-table-card td input:checked { background:var(--pg-accent); border-color:var(--pg-accent); color:var(--pg-ink); }
+  .pg-submit-table-card td input { appearance:none; display:grid; place-items:center; width:18px; height:18px; margin:0; border:1px solid var(--pg-input-outline); border-radius:4px; cursor:pointer; }
+  .pg-submit-table-card td input:checked { background:var(--pg-accent); border-color:var(--pg-accent); color:var(--pg-on-accent); }
   .pg-submit-table-card td input:checked::after { content:'✓'; font-size:11px; }
   .pg-submit-table-card td button { color:var(--pg-text); font:12.5px var(--pg-font-mono); }
   .pg-submit-table-card tr[data-selected=true] { background:var(--pg-hover); }
@@ -9134,12 +10274,12 @@ var submitCss = `
   .pg-submit-scorecard header { display:flex; justify-content:space-between; align-items:start; gap:12px; }
   .pg-submit-scorecard header > div:last-child { display:grid; text-align:end; }
   .pg-submit-scorecard header strong { font:40px/1.1 var(--pg-font-mono); letter-spacing:-.03em; }
-  .pg-submit-compared { display:flex; flex-wrap:wrap; gap:8px 12px; padding:11px 12px; margin:14px 0; border:1px solid #222833; border-radius:8px; background:var(--pg-ink); font:12px var(--pg-font-mono); }
+  .pg-submit-compared { display:flex; flex-wrap:wrap; gap:8px 12px; padding:11px 12px; margin:14px 0; border:1px solid var(--pg-control-line); border-radius:8px; background:var(--pg-inset); font:12px var(--pg-font-mono); }
   .pg-submit-compared span::before { content:''; display:inline-block; width:10px; height:4px; margin-inline-end:5px; background:var(--pg-accent); vertical-align:middle; }
   .pg-submit-compared span:nth-child(2) { color:var(--pg-muted); }
   .pg-submit-compared span:nth-child(2)::before { background:var(--pg-label); }
   .pg-submit-compared strong { margin-inline-start:auto; color:var(--pg-accent); font-weight:500; }
-  .pg-submit-scorecard dl { margin-top:14px; padding-top:12px; border-top:1px solid #161B22; display:grid; gap:5px; }
+  .pg-submit-scorecard dl { margin-top:14px; padding-top:12px; border-top:1px solid var(--pg-line); display:grid; gap:5px; }
   .pg-submit-scorecard dl > div { display:grid; grid-template-columns:80px minmax(0,1fr); gap:12px; }
   .pg-submit-scorecard dt { color:var(--pg-label); }
   .pg-submit-scorecard dd { overflow-wrap:anywhere; }
@@ -9192,7 +10332,7 @@ var description = /* @__PURE__ */ __name(() => msg("按时间从新到旧 · 包
 function useHistory(query, active, context, limit) {
   const { account, challengeId, baseUrl, stamp, sessionId } = context;
   const scope = useRequestScope([query, active, account, sessionId, challengeId, baseUrl, stamp, limit]);
-  const [data, setData] = React22.useState({});
+  const [data, setData] = React24.useState({});
   const current = data.scope === scope ? data : {};
   const load = /* @__PURE__ */ __name(async (cursor) => {
     if (!query || !active) return;
@@ -9232,7 +10372,7 @@ function useHistory(query, active, context, limit) {
       read.finish();
     }
   }, "load");
-  React22.useEffect(() => {
+  React24.useEffect(() => {
     void load();
     return () => scope.abort("history");
   }, [scope]);
@@ -9327,7 +10467,7 @@ function Lifecycle({ session, state, request }) {
 __name(Lifecycle, "Lifecycle");
 function HistoryNotice({ history }) {
   return h(
-    React22.Fragment,
+    React24.Fragment,
     null,
     history.error ? h("p", { className: "pg-error", role: "alert" }, history.error, " ", button3(msg("重试", "Retry"), history.reload)) : null,
     history.partial ? h("p", { className: "pg-note", role: "status" }, msg("平台记录不完整，仅显示可核实的提交。", "Platform history is incomplete. Showing verified submissions.")) : null,
@@ -9384,7 +10524,7 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
       const [label2, tone] = steps[2].current && state.submission?.status === "awaiting_user" ? [msg("等待配额答复", "Waiting for quota decision"), "warning"] : session.running ? [msg("Agent 执行中", "Agent running"), "active"] : state?.submission?.status === "unknown" ? [msg("状态未知 · 先核对已有提交", "Unknown · Reconcile existing attempts"), "neutral"] : status.key === "evaluating" && platformReceivedBundle(receipt) ? [msg("评测中 · 平台已接收", "Evaluating · Received"), status.tone] : [status.label, status.tone];
       return button3(
         h(
-          React22.Fragment,
+          React24.Fragment,
           null,
           h("strong", null, titleOf(session, state?.task)),
           h(
@@ -9399,7 +10539,7 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
       );
     }),
     archive && archivedTasks.length ? h(
-      React22.Fragment,
+      React24.Fragment,
       null,
       button3(msg(`已归档 ${archivedTasks.length} 个`, `Archived (${archivedTasks.length})`), () => setShowArchived(!showArchived), {
         className: "pg-archived-toggle",
@@ -9419,7 +10559,7 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
   const context = [task?.competitionName, task?.periodName, task?.categoryName].filter(Boolean);
   const meta = [session.modelName || session.modelId, task?.cwd || session.cwd || workspaceOf(session, task)?.path].filter(Boolean);
   return h(
-    React22.Fragment,
+    React24.Fragment,
     null,
     h(
       "article",
@@ -9465,7 +10605,7 @@ __name(TaskPane, "TaskPane");
 function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id]);
-  const [detail, setDetail] = React22.useState({});
+  const [detail, setDetail] = React24.useState({});
   const load = /* @__PURE__ */ __name(async (refresh = false) => {
     if (!query || !active) return;
     const read = scope.begin("detail");
@@ -9492,7 +10632,7 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
       read.finish();
     }
   }, "load");
-  React22.useEffect(() => {
+  React24.useEffect(() => {
     void load();
     return () => scope.abort("detail");
   }, [scope]);
@@ -9554,7 +10694,7 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
 __name(Scorecard, "Scorecard");
 function ScoringPane({ history, account, challenge, status, query, attempts, tasks, openTask, active, picked, setPicked, compare, setCompare }) {
   const scope = useRequestScope([account, query, active]);
-  const [updates, setUpdates] = React22.useState({});
+  const [updates, setUpdates] = React24.useState({});
   const observedRow = /* @__PURE__ */ __name((item) => {
     const row = relatedRow(item, tasks, attempts);
     const update = updates.scope === scope ? updates.items[rowKey(item)] : void 0;
@@ -9692,21 +10832,23 @@ function SubmitPage({
   openError,
   openConversation,
   archiveError,
-  store,
+  store: store2,
   useSessionAccess,
   refreshProjections,
   query,
   run,
   submission,
   materials,
+  materialChanges,
+  submissionChanges,
   t,
   taskFeedback,
   diagnostics
 }) {
-  const [view, setView] = React22.useState("tasks");
-  const [picked, setPicked] = React22.useState(null);
-  const [comparison, setComparison] = React22.useState({});
-  const [filtersByAccount, setFilters] = React22.useState({});
+  const [view, setView] = React24.useState("tasks");
+  const [picked, setPicked] = React24.useState(null);
+  const [comparison, setComparison] = React24.useState({});
+  const [filtersByAccount, setFilters] = React24.useState({});
   const accountScope = useRequestScope([account, query]);
   const scoreActive = active && view === "scores";
   const taskActive = active && view === "tasks";
@@ -9717,9 +10859,13 @@ function SubmitPage({
   const projection = projections?.[selected];
   const state = projection?.state === "ready" ? projection.values?.playgroundTask || {} : stateOf(session) || {};
   const archived = archivedTasks.some(({ id }) => id === selected);
+  const { challenge: activeChallenge = "", status: activeStatus = "" } = filtersByAccount.scope === accountScope ? filtersByAccount : {};
+  const tasks = [...taskSessions, ...archivedTasks];
+  const workspaceOf = /* @__PURE__ */ __name((item, task) => workspaces?.find((workspace) => item.workspaceId && workspace.workspaceId === item.workspaceId || workspace.sessionIds?.includes(item.id) || (item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)), "workspaceOf");
+  const workspaceId = session?.workspaceId ?? (session && workspaceOf(session, state.task)?.workspaceId);
   const authorizationScope = useRequestScope([
     session?.id,
-    session?.workspaceId,
+    workspaceId,
     account,
     platformBase,
     archived,
@@ -9737,9 +10883,7 @@ function SubmitPage({
     submission,
     materials
   ]);
-  const { challenge: activeChallenge = "", status: activeStatus = "" } = filtersByAccount.scope === accountScope ? filtersByAccount : {};
-  const tasks = [...taskSessions, ...archivedTasks];
-  const workspaceOf = /* @__PURE__ */ __name((item, task) => workspaces?.find((workspace) => item.workspaceId && workspace.workspaceId === item.workspaceId || workspace.sessionIds?.includes(item.id) || (item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)), "workspaceOf");
+  const completionScope = useRequestScope([account, platformBase, submission]);
   const openScore = /* @__PURE__ */ __name((attempt) => {
     if (!taskActive || !viewScope.isCurrent()) return;
     setPicked({ scope: accountScope, attempt });
@@ -9759,8 +10903,8 @@ function SubmitPage({
   const toggleArchiveList = /* @__PURE__ */ __name((next) => {
     if (taskActive && viewScope.isCurrent()) setShowArchived(next);
   }, "toggleArchiveList");
-  const taskArchive = archive && { ...archive, busy: feedback.archiveBusy, change: /* @__PURE__ */ __name((id, next, options) => {
-    if (taskActive && viewScope.isCurrent()) return archive.change(id, next, { ...options, owner: viewScope });
+  const taskArchive = archive && { ...archive, busy: feedback.archiveBusy, change: /* @__PURE__ */ __name((id, next, options2) => {
+    if (taskActive && viewScope.isCurrent()) return archive.change(id, next, { ...options2, owner: viewScope });
   }, "change") };
   const openTaskConversation = /* @__PURE__ */ __name((id) => {
     if (taskActive && viewScope.isCurrent()) return openConversation(id, viewScope);
@@ -9775,30 +10919,35 @@ function SubmitPage({
     openError: feedback.openError,
     workspaceOf,
     nav,
-    history: { query, account, active: taskActive, tasks, attempts: store.attempts, openScore }
+    history: { query, account, active: taskActive, tasks, attempts: store2.attempts, openScore }
   }), "pane");
   const taskPane = session ? h(
     "div",
     { className: "pg-submit-task-grid" },
-    h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
+    h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store2.attempts, workspaceOf, nav, refInto }),
     archived || projection?.state !== "ready" ? h(
-      React22.Fragment,
+      React24.Fragment,
       null,
       pane({ state, request: state.submission }),
-      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, t, account, authorizationScope, activeView: taskActive }) : null
+      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store2.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null
     ) : h(SelectedTask, {
       key: session.id,
       session,
       projection,
       useSessionAccess,
       refreshProjections,
-      attempts: store.attempts,
+      attempts: store2.attempts,
       run,
       submission,
       materials,
+      materialChanges,
+      submissionChanges,
       t,
       account,
+      platformBase,
+      workspaceId,
       authorizationScope,
+      completionScope,
       activeView: taskActive,
       inline: true,
       renderInline: pane,
@@ -9808,7 +10957,7 @@ function SubmitPage({
   ) : h(
     "div",
     { className: "pg-submit-task-grid" },
-    h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
+    h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store2.attempts, workspaceOf, nav, refInto }),
     h("p", { className: "pg-note pg-submit-empty", tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
       nav.heading = node;
     }, "ref") }, msg("暂无参赛任务。", "No participation tasks yet."))
@@ -9853,17 +11002,17 @@ function SubmitPage({
       h(
         "div",
         { role: "group", "aria-label": msg("提交视图", "Submission view"), className: "pg-submit-tabs" },
-        button3(h(React22.Fragment, null, msg("参赛任务", "Participation tasks"), h("small", null, taskSessions.length)), () => {
+        button3(h(React24.Fragment, null, msg("参赛任务", "Participation tasks"), h("small", null, taskSessions.length)), () => {
           if (active && viewScope.isCurrent()) setView("tasks");
         }, { "aria-pressed": view === "tasks" }),
         button3(msg("提交记录与评分", "Submissions and scores"), () => {
           if (active && viewScope.isCurrent()) setView("scores");
         }, { "aria-pressed": view === "scores" })
       ),
-      accountName || store.refreshedAt ? h(
+      accountName || store2.refreshedAt ? h(
         "span",
         { className: "pg-submit-kicker pg-submit-account" },
-        [accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : "", store.refreshedAt ? msg(`状态更新于 ${clock(store.refreshedAt)}`, `Updated at ${clock(store.refreshedAt)}`) : ""].filter(Boolean).join(" · ")
+        [accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : "", store2.refreshedAt ? msg(`状态更新于 ${clock(store2.refreshedAt)}`, `Updated at ${clock(store2.refreshedAt)}`) : ""].filter(Boolean).join(" · ")
       ) : null,
       filters
     ),
@@ -9874,7 +11023,7 @@ function SubmitPage({
       challenge: activeChallenge,
       status: activeStatus,
       query,
-      attempts: store.attempts,
+      attempts: store2.attempts,
       tasks,
       active: scoreActive,
       openTask,
@@ -9888,35 +11037,35 @@ function SubmitPage({
 __name(SubmitPage, "SubmitPage");
 
 // src/client/workbench.js
-function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
+function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
   const catalog = useSessions((state) => state);
   const workspaceSnapshot = typeof useWorkspaces === "function" ? useWorkspaces((value) => value) : void 0;
   const archivedIds = workspaceSnapshot?.archivedSessionIds;
   const archiveAvailable = Array.isArray(archivedIds);
   const archivedSet = new Set(archiveAvailable ? archivedIds : []);
-  const allTaskSessions = playgroundTaskSessions(catalog);
+  const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses);
   const taskSessions = allTaskSessions.filter((session2) => !archivedSet.has(session2.id));
   const archivedTasks = allTaskSessions.filter((session2) => archivedSet.has(session2.id));
-  const [selected, setSelected] = React23.useState(() => taskSessions.find((session2) => (session2.retainedBy?.mainView ?? 0) > 0)?.id || taskSessions[0]?.id || "");
-  const [showArchived, setShowArchived] = React23.useState(false);
-  const [archiveStatus, setArchiveStatus] = React23.useState({});
+  const [selected, setSelected] = React25.useState(() => taskSessions.find((session2) => (session2.retainedBy?.mainView ?? 0) > 0)?.id || taskSessions[0]?.id || "");
+  const [showArchived, setShowArchived] = React25.useState(false);
+  const [archiveStatus, setArchiveStatus] = React25.useState({});
   const clearArchiveError = /* @__PURE__ */ __name(() => setArchiveStatus((previous) => ({ ...previous, error: void 0 })), "clearArchiveError");
-  const [split, setSplit] = React23.useState(50);
-  const [notice, setNotice] = React23.useState({});
+  const [split, setSplit] = React25.useState(50);
+  const [notice, setNotice] = React25.useState({});
   const setAnnouncement = /* @__PURE__ */ __name((text, owner) => setNotice({ text, owner, scope: actions }), "setAnnouncement");
-  const [drawerOpen, setDrawerOpen] = React23.useState(false);
-  const [nav] = React23.useState(() => ({ rows: /* @__PURE__ */ new Map(), archived: /* @__PURE__ */ new Map(), toggle: null, heading: null, restored: null }));
+  const [drawerOpen, setDrawerOpen] = React25.useState(false);
+  const [nav] = React25.useState(() => ({ rows: /* @__PURE__ */ new Map(), archived: /* @__PURE__ */ new Map(), toggle: null, heading: null, restored: null }));
   const refInto = /* @__PURE__ */ __name((map, id) => (node) => {
     if (node) map.set(id, node);
     else map.delete(id);
   }, "refInto");
-  const [webBase, setWebBase] = React23.useState("");
-  const [openFailure, setOpenFailure] = React23.useState({});
+  const [webBase, setWebBase] = React25.useState("");
+  const [openFailure, setOpenFailure] = React25.useState({});
   const clearOpenError = /* @__PURE__ */ __name(() => setOpenFailure({}), "clearOpenError");
-  const [, setVersion] = React23.useState(0);
+  const [, setVersion] = React25.useState(0);
   const polling = useRequestScope([active, section, account, query]);
-  const store = React23.useMemo(() => {
+  const store2 = React25.useMemo(() => {
     const holder = {
       attempts: {},
       refreshedAt: void 0,
@@ -9943,30 +11092,30 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     if (!key2) continue;
     if (!receipts.has(key2)) receipts.set(key2, { scope, attemptId, snapshots: /* @__PURE__ */ new Map() });
     receipts.get(key2).snapshots.set(receiptKey(item.id, receipt), receipt);
-    if (receiptPending(withLatestAttempt(state, store.attempts, item.id))) pendingKeys.add(key2);
+    if (receiptPending(withLatestAttempt(state, store2.attempts, item.id))) pendingKeys.add(key2);
   }
   const anyPending = pendingKeys.size > 0;
-  React23.useLayoutEffect(() => {
-    store.query = query;
-    store.taskKeys = [...receipts.keys()];
-    store.pendingKeys = [...pendingKeys];
-    store.receipts = receipts;
+  React25.useLayoutEffect(() => {
+    store2.query = query;
+    store2.taskKeys = [...receipts.keys()];
+    store2.pendingKeys = [...pendingKeys];
+    store2.receipts = receipts;
   });
-  const refresh = /* @__PURE__ */ __name((keys) => refreshAttempts(store, keys, polling), "refresh");
+  const refresh = /* @__PURE__ */ __name((keys) => refreshAttempts(store2, keys, polling), "refresh");
   const pageVisible = /* @__PURE__ */ __name(() => typeof document === "undefined" || document.visibilityState !== "hidden", "pageVisible");
-  React23.useEffect(() => {
-    if (active && pageVisible() && section !== "catalog") refresh(store.pendingKeys);
+  React25.useEffect(() => {
+    if (active && pageVisible() && section !== "catalog") refresh(store2.pendingKeys);
     return () => polling.abort("attempts");
   }, [polling]);
-  React23.useEffect(() => {
+  React25.useEffect(() => {
     if (!active || section === "catalog" || !anyPending) return void 0;
     const tick = /* @__PURE__ */ __name(() => {
-      if (pageVisible()) refresh(store.pendingKeys);
+      if (pageVisible()) refresh(store2.pendingKeys);
     }, "tick");
     const onVisibility = /* @__PURE__ */ __name(() => {
-      if (store.startedAt === void 0 || Date.now() - store.startedAt >= visibleRefreshGapMs) tick();
+      if (store2.startedAt === void 0 || Date.now() - store2.startedAt >= visibleRefreshGapMs) tick();
     }, "onVisibility");
-    if (store.startedAt === void 0) tick();
+    if (store2.startedAt === void 0) tick();
     const timer = setInterval(tick, attemptRefreshMs);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
     return () => {
@@ -9975,13 +11124,13 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     };
   }, [polling, anyPending]);
   const refreshing = polling.pending("attempts");
-  React23.useEffect(() => {
+  React25.useEffect(() => {
     if (selected && !allTaskSessions.some((session2) => session2.id === selected)) {
       setSelected(taskSessions[0]?.id || "");
       setDrawerOpen(false);
     } else if (!drawerOpen && archivedSet.has(selected)) setSelected(taskSessions[0]?.id || "");
   }, [selected, drawerOpen, allTaskSessions.map((session2) => session2.id).join(","), archivedTasks.map((session2) => session2.id).join(",")]);
-  React23.useEffect(() => {
+  React25.useEffect(() => {
     const pending = nav.restored;
     if (!pending) return;
     if (!isVisible(pending)) {
@@ -10054,7 +11203,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     clearOpenError();
     try {
       await Promise.resolve();
-      if (isCurrent()) await openTask(id);
+      if (isCurrent()) await openTask(controllerTaskAddresses?.get(id) ?? id);
     } catch (failure) {
       if (!isCurrent()) return;
       console.warn("Playground: failed to open the task conversation", failure);
@@ -10096,7 +11245,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       archiveError: archiveStatus.scope === actions && archiveStatus.owner === owner ? archiveStatus.error ?? noArchiveError : noArchiveError,
       archiveBusy: archiveStatus.scope === actions && archiveStatus.owner === owner ? archiveStatus.busy : ""
     }), "taskFeedback"),
-    store,
+    store: store2,
     useSessionAccess,
     refreshProjections,
     run,
@@ -10164,21 +11313,21 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
                 type: "button",
                 className: "pg-button pg-refresh",
                 disabled: refreshing || !receipts.size,
-                onClick: /* @__PURE__ */ __name(() => refresh(store.taskKeys), "onClick")
+                onClick: /* @__PURE__ */ __name(() => refresh(store2.taskKeys), "onClick")
               }, refreshing ? msg("正在刷新…", "Refreshing…") : msg("刷新", "Refresh")) : null
             )
           ),
-          store.failed ? h(
+          store2.failed ? h(
             "p",
             { className: "pg-note pg-refresh-status pg-error", role: "status" },
-            store.partial ? msg("刷新失败，部分任务显示的不是最新状态", "Refresh failed. Some task statuses may be out of date.") : store.refreshedAt ? msg(`刷新失败，显示的是 ${clock(store.refreshedAt)} 的状态`, `Refresh failed. Showing statuses from ${clock(store.refreshedAt)}.`) : msg("刷新失败，显示的是任务记录中的状态", "Refresh failed. Showing the statuses saved in the task records.")
-          ) : store.refreshedAt ? h("p", { className: "pg-note pg-refresh-status" }, msg(`状态更新于 ${clock(store.refreshedAt)}`, `Status updated at ${clock(store.refreshedAt)}`)) : null,
+            store2.partial ? msg("刷新失败，部分任务显示的不是最新状态", "Refresh failed. Some task statuses may be out of date.") : store2.refreshedAt ? msg(`刷新失败，显示的是 ${clock(store2.refreshedAt)} 的状态`, `Refresh failed. Showing statuses from ${clock(store2.refreshedAt)}.`) : msg("刷新失败，显示的是任务记录中的状态", "Refresh failed. Showing the statuses saved in the task records.")
+          ) : store2.refreshedAt ? h("p", { className: "pg-note pg-refresh-status" }, msg(`状态更新于 ${clock(store2.refreshedAt)}`, `Status updated at ${clock(store2.refreshedAt)}`)) : null,
           // Visible copy of the navigation failure; the live region above already announces it.
           openError ? h("p", { className: "pg-note pg-error pg-open-error", role: "none" }, openError) : null,
           taskSessions.length ? h(
             "div",
             { className: "pg-task-list", role: "list", "aria-label": msg("Playground 任务列表", "Playground task list") },
-            taskSessions.map((item) => h(TaskSummaryRow, { key: item.id, session: item, attempts: store.attempts, selected: item.id === selected, onSelect: /* @__PURE__ */ __name(() => {
+            taskSessions.map((item) => h(TaskSummaryRow, { key: item.id, session: item, attempts: store2.attempts, selected: item.id === selected, onSelect: /* @__PURE__ */ __name(() => {
               setSelected(item.id);
               setDrawerOpen(true);
               clearArchiveError();
@@ -10216,7 +11365,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         projection: catalog.projectionsBySession[session.id],
         close: closeDrawer,
         focusFallback: /* @__PURE__ */ __name(() => [nav.rows.get(session.id), nav.heading], "focusFallback"),
-        attempts: store.attempts,
+        attempts: store2.attempts,
         useSessionAccess,
         refreshProjections,
         openTask,
@@ -10224,6 +11373,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         run,
         query,
         webBase,
+        account,
         archive: archive && { ...archive, archived: archivedSet.has(session.id), error: archiveError.id === session.id ? archiveError.message : "" },
         ...props
       }) : null,
@@ -10251,6 +11401,7 @@ function commandFact(value) {
 }
 __name(commandFact, "commandFact");
 function PlaygroundCommandCard({ node, sessionId, openTask, openWorkbench }) {
+  const themeClass = useThemeClass("pg-card");
   usePluginLanguage();
   let result;
   let input;
@@ -10330,7 +11481,7 @@ function PlaygroundCommandCard({ node, sessionId, openTask, openWorkbench }) {
   }[result.error?.code] || diagnosedMessage(result) || safeMessage(result.error?.message ?? plainText) || msg("操作未完成或已中断。请检查工作台中的状态后重试。", "The operation did not finish. Check its status in the workbench before retrying.") : !node.outcome ? msg("此记录尚无完成结果；若任务已停止，请回到工作台核对状态。", "No result has been recorded. If the task has stopped, check its status in the workbench.") : auth ? auth.authenticated ? msg("Playground 身份已确认。", "Playground account verified.") : msg("尚未登录；公开赛题仍可浏览。", "Signed out. You can still browse public challenges.") : catalog ? msg(`共 ${competitionCount} 个比赛、${challengeCount} 道赛题。`, `Competitions: ${competitionCount}. Challenges: ${challengeCount}.`) : workflow?.prepared ? msg("历史材料目录信息。旧检查卡已退役，不表示本次材料已检查或归档安全验证通过。", "This historical material list comes from a retired check. It does not verify the current materials or archive safety.") : hasReceipt && attemptId !== void 0 ? msg(`提交 #${attemptId} · ${evaluationState || "评测状态待查询"}`, `Submission #${attemptId} · ${evaluationState || "Evaluation status pending"}`) : typeof result.sessionId === "string" ? msg("已创建独立任务对话。", "A separate task chat has been created.") : commandFact(workflow?.task?.title) || msg("可展开查看已保存的操作摘要；未提供的详情不可用。", "Expand the details to view the saved command summary.");
   return h(
     "section",
-    { className: "pg-card" },
+    { className: themeClass },
     h("style", null, css),
     h("div", { className: "pg-head" }, h("strong", null, label2), h("span", { className: "pg-badge", "data-tone": failed ? "error" : !node.outcome || auth?.authenticated === false ? "warning" : "neutral" }, status)),
     h("p", { className: failed ? "pg-error" : "pg-note", role: failed ? "alert" : "status" }, summary2),
@@ -10340,11 +11491,12 @@ function PlaygroundCommandCard({ node, sessionId, openTask, openWorkbench }) {
 }
 __name(PlaygroundCommandCard, "PlaygroundCommandCard");
 function ControllerWelcome({ node }) {
+  const themeClass = useThemeClass("pg-card");
   usePluginLanguage();
   const ready = node.outcome?.kind === "success";
   return h(
     "section",
-    { className: "pg-card" },
+    { className: themeClass },
     h("style", null, css),
     h("h3", null, msg("Playground 工作区主控", "Playground workspace controller")),
     h("p", { className: "pg-note" }, ready ? msg("在下方输入你要协调的工作。试试「请让 Codex 只读检查这个工作区的 README，并告诉我怎么运行测试」。", "Describe the work to coordinate below. Try “Ask Codex to read the workspace README and tell me how to run the tests.”") : msg("请从 Playground 工作台打开或创建工作区主控。", "Open or create a workspace controller from the Playground workbench."))
@@ -10353,14 +11505,6 @@ function ControllerWelcome({ node }) {
 __name(ControllerWelcome, "ControllerWelcome");
 
 // src/client/dsh.js
-function PlaygroundPanelIcon({ size = 20 }) {
-  return h(
-    "svg",
-    { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.7, "aria-hidden": true },
-    h("path", { d: "M8 3h8M10 3v6l-6 10a1.3 1.3 0 0 0 1.1 2h13.8a1.3 1.3 0 0 0 1.1-2L14 9V3M7 15h10" })
-  );
-}
-__name(PlaygroundPanelIcon, "PlaygroundPanelIcon");
 async function changeArchive(uiWorkspace, method, sessionId) {
   const verb = method === "archiveSession" ? msg("归档", "archive") : msg("取消归档", "unarchive");
   if (typeof uiWorkspace?.[method] !== "function") return { ok: false, message: msg(`当前 DSH 版本不支持${verb}对话。`, `This version of DSH cannot ${verb} conversations.`) };
@@ -10379,12 +11523,24 @@ var plugin = {
   inject: ["slots", "locale", "remote", "remote.commands", "remote.credentials", "connection", "uiWorkspace", "workspaces", "layout", "sessions", "configForms"],
   apply(ctx) {
     ctx.effect(() => followHostLocale(ctx.locale));
-    const taskRequest = (0, import_dsh_client_store.createSnapshotStore)(null);
-    const controllerTarget = (0, import_dsh_client_store.createSnapshotStore)(null);
+    const taskRequest = (0, import_dsh_client_store2.createSnapshotStore)(null);
+    const panelInfo = ctx.layout?.panelInfo;
+    const controllerTarget = (0, import_dsh_client_store2.createSnapshotStore)(null);
+    const submissionChanges = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
+    const materialRevisions = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
+    const materialChanges = {
+      subscribe: /* @__PURE__ */ __name((listener) => materialRevisions.subscribe(listener), "subscribe"),
+      revision: /* @__PURE__ */ __name((sessionId) => materialRevisions.getSnapshot().get(sessionId) ?? 0, "revision"),
+      publish(sessionId) {
+        const next = new Map(materialRevisions.getSnapshot());
+        next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
+        materialRevisions.set(next);
+      }
+    };
     const controllerSelection = { workspaceId: "", sessionId: "" };
     const developerTools = ctx.configForms?.developerTools?.enabled;
     const controllerTrajectory = {
-      getSnapshot: /* @__PURE__ */ __name(() => developerTools?.getSnapshot() === true && ctx.slots.entries("conversation.view").some(({ options }) => options.id === TRAJECTORY_VIEW_ID), "getSnapshot"),
+      getSnapshot: /* @__PURE__ */ __name(() => developerTools?.getSnapshot() === true && ctx.slots.entries("conversation.view").some(({ options: options2 }) => options2.id === TRAJECTORY_VIEW_ID), "getSnapshot"),
       subscribe(listener) {
         const disposeDeveloperTools = developerTools?.subscribe(listener);
         const disposeView = ctx.slots.subscribe("conversation.view", listener);
@@ -10421,7 +11577,7 @@ var plugin = {
       authoringMemory: { workspaceId: "", workspaces: /* @__PURE__ */ new Map() },
       pickAuthorDirectory: /* @__PURE__ */ __name(() => ctx.uiWorkspace.pickDirectory(), "pickAuthorDirectory"),
       authoring: /* @__PURE__ */ __name((input, signal) => requestHost("authoring", input, signal), "authoring"),
-      noticeMemory: {},
+      noticeMemory: { state: (0, import_dsh_client_store2.createSnapshotStore)(null) },
       clearControllerTarget: /* @__PURE__ */ __name((target) => {
         if (controllerTarget.getSnapshot() === target) controllerTarget.set(null);
       }, "clearControllerTarget"),
@@ -10455,8 +11611,11 @@ var plugin = {
         ctx.layout.selectPanel("playground");
       }, "openWorkbench"),
       refreshProjections: /* @__PURE__ */ __name((sessionId) => ctx.sessions.refreshProjections(sessionId), "refreshProjections"),
+      materialChanges,
+      submissionChanges,
       query,
       releaseChecks,
+      setControllerCodexAccess: /* @__PURE__ */ __name((enabled, signal) => requestHost("setControllerCodexAccess", { enabled }, signal), "setControllerCodexAccess"),
       installRelease: /* @__PURE__ */ __name((version2) => requestHost("installRelease", { version: version2 }), "installRelease"),
       materials: /* @__PURE__ */ __name((input) => requestHost("materials", input), "materials"),
       submission: /* @__PURE__ */ __name((input) => requestHost("submission", input), "submission"),
@@ -10516,7 +11675,7 @@ var plugin = {
       name: "main",
       key: "playground",
       locale: "playground",
-      inject: /* @__PURE__ */ __name(() => ({ ...actions, hooks: { controllerTarget } }), "inject"),
+      inject: /* @__PURE__ */ __name(() => ({ ...actions, hooks: { controllerTarget, ...panelInfo && { panelInfo } } }), "inject"),
       children: { "playground.controller.session": { kind: "single", scope: "session-maybe" }, "playground.library": { kind: "single", scope: "root" } }
     }, ControllerPanel));
     ctx.slots.inject("playground.library", () => ctx.slots.register({ name: "playground.library", locale: "playground", inject: /* @__PURE__ */ __name(() => actions, "inject") }, PlaygroundWorkbench));
@@ -10525,10 +11684,10 @@ var plugin = {
       children: { "playground.controller.content": { kind: "single", scope: "session" } }
     }, ControllerSession));
     ctx.slots.inject("conversation.view", () => ctx.slots.inject("playground.controller.content", () => {
-      const store = ctx.slots.entries("conversation.session").find((entry) => entry.children?.["conversation.view"])?.store;
+      const store2 = ctx.slots.entries("conversation.session").find((entry) => entry.children?.["conversation.view"])?.store;
       return ctx.slots.register({
         name: "playground.controller.content",
-        store: typeof store === "object" ? store : void 0,
+        store: typeof store2 === "object" ? store2 : void 0,
         inject: /* @__PURE__ */ __name(() => ({ hooks: { controllerTrajectory } }), "inject")
       }, ControllerSessionContent);
     }));
@@ -10538,7 +11697,7 @@ var plugin = {
       order: 20,
       label: /* @__PURE__ */ __name(() => "Playground", "label"),
       locale: "playground"
-    }, PlaygroundPanelIcon));
+    }, PlaygroundIcon));
     ctx.slots.inject("shell.overlay", () => ctx.slots.register({
       name: "shell.overlay",
       id: "playground.task-start",

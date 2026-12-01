@@ -9,7 +9,7 @@ import { controllerCommand, controllerProjection, controllerNoticesProjection, c
 import { createPlaygroundCli } from './lib/cli.js';
 import { createAuthoring } from './lib/authoring.js';
 import { createPlaygroundClient } from './lib/api.js';
-import { normalizeSettings, createTokenResolver } from './lib/host/settings.js';
+import { normalizeSettings, createTokenResolver, controllerCodexConfig } from './lib/host/settings.js';
 import { presentationMeta, promptFailure } from './lib/host/views.js';
 import { registerReadOnlyTools, registerTaskTools } from './lib/host/tools.js';
 
@@ -20,6 +20,7 @@ export const inject = ['tools'];
 
 export function apply(ctx, config) {
   const settings = normalizeSettings(config);
+  const { allowControllerCodexChats } = settings;
   const pluginManager = () => {
     try {
       const manager = ctx.get?.('pluginManager');
@@ -77,11 +78,14 @@ export function apply(ctx, config) {
       if (ref === 'PLAYGROUND_TOKEN') authoring.invalidateUploadConfirmations();
     });
     scope.effect?.(() => () => { void authoring.dispose(); });
-    scope.inject(['typert'], (queryScope) => registerWorkbenchQueries(queryScope, workflow, controller, releaseQuery, installRelease, client, { authoring }));
+    scope.inject(['typert'], (queryScope) =>
+      registerWorkbenchQueries(queryScope, workflow, controller, releaseQuery, installRelease, client, {
+        authoring, allowControllerCodexChats, resolveControllerCodexConfig: () => controllerCodexConfig(ctx),
+      }));
     scope.inject(['systemPrompt'], (promptScope) => {
       promptScope.systemPrompt.context({ name: 'playground-controller:current',
         order: promptScope.systemPrompt.getContextOrder('WORKING_DIRECTORY') + 1,
-        required: true, interpolate: false, text: ({ agent }) => controller.context(agent) });
+        required: true, interpolate: false, text: ({ agent }) => controller.context(agent, allowControllerCodexChats) });
       promptScope.systemPrompt.context({ name: 'playground-task:current',
         order: promptScope.systemPrompt.getContextOrder('WORKING_DIRECTORY') + 1,
         required: true, interpolate: false,
@@ -100,6 +104,6 @@ export function apply(ctx, config) {
       handler: (inv) => workflow.command(inv).catch((error) => ({ kind: 'error', text: error.message })) });
     scope.commands.register({ name: controllerCommand, description: 'Initialize the workspace controller from Playground Workbench.',
       handler: controller.initialize });
-    registerTaskTools(scope, workflow, controller);
+    registerTaskTools(scope, workflow, controller, allowControllerCodexChats);
   });
 }

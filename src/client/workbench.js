@@ -1,4 +1,4 @@
-import { msg, usePluginLanguage } from './shared/language.js';
+import { msg, usePluginLanguage } from './shared/preferences.js';
 import * as React from 'react';
 import { attemptKey, attemptRefreshMs, clock, noArchiveError, receiptAttemptId, receiptKey, receiptPending, refreshAttempts, taskAttemptScope, unarchiveFocusMs, visibleRefreshGapMs, withLatestAttempt } from './tasks/attempts.js';
 import { h } from './shared/react.js';
@@ -10,7 +10,7 @@ import { CatalogPanel } from './catalog/index.js';
 import { playgroundTaskSessions } from './tasks/sessions.js';
 import { ArchivedTaskRow, TaskDetailDrawer, TaskSummaryRow } from './tasks/list.js';
 
-function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
+function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
   const catalog = useSessions((state) => state);
   // DSH's archive set lives on the workspace list snapshot. Without it nothing counts as archived and
@@ -19,7 +19,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const archivedIds = workspaceSnapshot?.archivedSessionIds;
   const archiveAvailable = Array.isArray(archivedIds);
   const archivedSet = new Set(archiveAvailable ? archivedIds : []);
-  const allTaskSessions = playgroundTaskSessions(catalog);
+  const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses);
   // Everything below counts, refreshes and selects by default from the tasks that are not archived.
   const taskSessions = allTaskSessions.filter((session) => !archivedSet.has(session.id));
   const archivedTasks = allTaskSessions.filter((session) => archivedSet.has(session.id));
@@ -173,7 +173,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     try {
       // Let a caller close its drawer before navigation, and validate again after yielding.
       await Promise.resolve();
-      if (isCurrent()) await openTask(id);
+      if (isCurrent()) await openTask(controllerTaskAddresses?.get(id) ?? id);
     } catch (failure) {
       if (!isCurrent()) return;
       console.warn('Playground: failed to open the task conversation', failure);
@@ -235,7 +235,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       // The drawer gives focus back to the row that opened it. When that node is gone it tries the task's current
       // row (archive then 撤销 in the drawer remounts the row as a new node), then, for a task archived in the
       // drawer, the 任务总览 heading.
-      drawerOpen && session ? h(TaskDetailDrawer, { session, projection: catalog.projectionsBySession[session.id], close: closeDrawer, focusFallback: () => [nav.rows.get(session.id), nav.heading], attempts: store.attempts, useSessionAccess, refreshProjections, openTask, openConversation, run, query, webBase,
+      drawerOpen && session ? h(TaskDetailDrawer, { session, projection: catalog.projectionsBySession[session.id], close: closeDrawer, focusFallback: () => [nav.rows.get(session.id), nav.heading], attempts: store.attempts, useSessionAccess, refreshProjections, openTask, openConversation, run, query, webBase, account,
         archive: archive && { ...archive, archived: archivedSet.has(session.id), error: archiveError.id === session.id ? archiveError.message : '' }, ...props }) : null,
       section === 'submissions' ? null : h('details', { className: 'pg-help' }, h('summary', null, msg('如何使用', 'How to use the workbench')),
         h('ol', null,

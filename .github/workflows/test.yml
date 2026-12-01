@@ -19,7 +19,8 @@ jobs:
   test:
     name: ${{ matrix.os }} / Node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
-    # The suite finishes in under a minute; fail a hung run instead of holding it for 6 hours.
+    # The suite takes under a minute on Linux and macOS and about two minutes on Windows, where the
+    # CLI tests launch the Job Object supervisor. Fail a hung run instead of holding it for 6 hours.
     timeout-minutes: 10
     env:
       # Keep the suite offline: the plugin's apply() uses this base URL when no baseUrl is

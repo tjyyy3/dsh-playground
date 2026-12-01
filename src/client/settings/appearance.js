@@ -1,0 +1,83 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { currentHostLanguage, getPreference, msg, setPreference } from '../shared/preferences.js';
+import { h } from '../shared/react.js';
+
+function appearance(kind, menu = false) {
+  const preference = getPreference(kind);
+  const follow = msg('跟随 DSH', 'Follow DSH');
+  if (kind === 'theme') {
+    return { preference, label: msg('界面主题', 'Interface theme'),
+      options: [[null, follow], ['light', msg('日间', 'Light')], ['dark', msg('夜间', 'Dark')]] };
+  }
+  const hostLabel = currentHostLanguage() === 'en' ? 'English' : '中文';
+  return { preference, label: msg('界面语言', 'Interface language'),
+    options: [[null, menu ? follow + ' · ' + hostLabel : follow], ['zh', '中文', 'zh'], ['en', 'English', 'en']] };
+}
+
+function preferenceIcon(kind) {
+  const svg = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7,
+    strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
+  if (kind === 'language') return h('svg', svg,
+    h('path', { d: 'M3 5h12M9 2v3m3 0c-.7 5.4-4.3 9.2-9 12m2-9c1.3 3.2 3.5 5.6 6.5 7.4M13 21l4.5-11L22 21m-7.4-3.5h5.8' }));
+  return h('svg', svg,
+    h('g', { className: 'pg-theme-sun' }, h('circle', { cx: 12, cy: 12, r: 4 }),
+      h('path', { d: 'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5' })),
+    h('path', { className: 'pg-theme-moon', d: 'M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z' }));
+}
+
+export function PreferenceMenu({ kind }) {
+  const { label, options, preference } = appearance(kind, true);
+  const id = useId();
+  const root = useRef(null);
+  const [open, setOpen] = useState(false);
+  const selectedLabel = options.find(([value]) => value === preference)[1];
+
+  useEffect(() => {
+    if (!open) return;
+    const node = root.current;
+    node.querySelector('[aria-checked=true]')?.focus();
+    const dismissOutside = (event) => { if (!node.contains(event.target)) setOpen(false); };
+    node.ownerDocument.addEventListener('pointerdown', dismissOutside, true);
+    return () => node.ownerDocument.removeEventListener('pointerdown', dismissOutside, true);
+  }, [open]);
+
+  function close() {
+    setOpen(false);
+    root.current?.querySelector('[aria-haspopup=menu]')?.focus();
+  }
+
+  return h('div', { className: 'pg-preference', ref: root,
+    onBlur: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); },
+    onKeyDown: (event) => {
+      if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+    },
+  },
+  h('button', { type: 'button', className: 'pg-controller-icon',
+    'aria-label': label, 'aria-describedby': open ? undefined : id + '-tip', 'aria-haspopup': 'menu',
+    'aria-expanded': open, 'aria-controls': open ? id : undefined,
+    onClick: () => setOpen(!open), onKeyDown: (event) => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); }
+    },
+  }, preferenceIcon(kind)),
+  open ? h('div', { id, role: 'menu', 'aria-label': label, className: 'pg-preference-menu',
+    onKeyDown: (event) => {
+      const rows = Array.from(event.currentTarget.children);
+      const index = rows.indexOf(event.target);
+      const target = { ArrowDown: (index + 1) % rows.length, ArrowUp: (index + rows.length - 1) % rows.length, Home: 0, End: rows.length - 1 }[event.key];
+      if (target !== undefined) { event.preventDefault(); rows[target].focus(); }
+    },
+  }, options.map(([value, text, lang]) => h('button', { key: value ?? 'follow', type: 'button', role: 'menuitemradio',
+    'aria-checked': preference === value, tabIndex: -1, onClick: () => { setPreference(kind, value); close(); },
+  }, h('span', { lang }, text), h('span', { 'aria-hidden': true }, preference === value ? '✓' : ''))))
+    : h('span', { className: 'pg-preference-tip', role: 'tooltip', id: id + '-tip' }, label + ' · ' + selectedLabel));
+}
+
+export function PreferenceSetting({ kind }) {
+  const { label, options, preference } = appearance(kind);
+  return h('div', { className: 'pg-settings-preference' },
+    h('div', null, h('span', null, label), kind === 'language' ? h('small', null,
+      msg('题面正文、聊天记录和你的输入保留原文', 'Challenge text, chats, and your input keep their original language')) : null),
+    h('div', { className: 'pg-settings-segmented', role: 'group', 'aria-label': label },
+      options.map(([value, text, lang]) => h('button', { key: value ?? 'follow', type: 'button', lang,
+        'aria-pressed': preference === value, onClick: () => setPreference(kind, value) }, text))));
+}

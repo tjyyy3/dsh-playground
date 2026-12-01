@@ -12,7 +12,7 @@ export const authoringCss = `
   .pg-author-draft{padding:10px 12px;color:inherit;background:transparent;border:1px solid transparent;border-radius:8px;text-align:start;cursor:pointer;overflow-wrap:anywhere}
   .pg-author-draft:hover,.pg-author-draft[aria-current]{background:var(--pg-hover);border-color:var(--pg-line)}
   .pg-author-core{align-self:start;display:flex;flex-direction:column;gap:18px;width:100%;max-width:900px;justify-self:center;min-width:0;padding:22px 28px 36px}
-  .pg-author-banner{margin:0;padding:10px 14px;border:1px solid #39516a;border-radius:8px;background:color-mix(in srgb,#7cc0ff 9%,var(--pg-base));font-size:12.5px;line-height:1.5}
+  .pg-author-banner{margin:0;padding:10px 14px;border:1px solid var(--pg-info-line);border-radius:8px;background:color-mix(in srgb,var(--pg-info) 9%,var(--pg-base));font-size:12.5px;line-height:1.5}
   .pg-author-heading{display:grid;gap:4px}
   .pg-author-heading h1{margin:0;font-size:24px;line-height:1.3;font-weight:600;letter-spacing:-.015em;overflow-wrap:anywhere}
   .pg-author-heading p{margin:0;font-size:13px;color:var(--pg-muted)}
@@ -27,15 +27,15 @@ export const authoringCss = `
   .pg-author-card h2,.pg-author-meta h2{margin:0;font-size:15px;font-weight:600}
   .pg-author-card header button{margin-inline-start:auto}
   .pg-author-note,.pg-author-error{margin:0;padding:11px 15px;color:var(--pg-muted);font-size:12px}
-  .pg-author-error{border-radius:8px;background:var(--pg-danger-soft,#302222);color:var(--pg-error)}
+  .pg-author-error{border-radius:8px;background:color-mix(in srgb,var(--pg-error) 12%,var(--pg-base));color:var(--pg-error)}
   .pg-author-findings{margin:0;padding:0;list-style:none}
   .pg-author-findings li{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,auto);align-items:start;gap:10px;padding:11px 15px;font-size:13px;line-height:1.4}
   .pg-author-findings li+li{border-top:1px solid var(--pg-line)}
   .pg-author-finding-copy{display:grid;gap:3px;overflow-wrap:anywhere}
   .pg-author-finding-copy small{font-size:12px;color:var(--pg-muted)}
   .pg-author-findings code{max-width:160px}
-  .pg-author-severity{margin-top:1px;padding:2px 5px;border-radius:4px;background:#ffb04a22;color:var(--pg-warning);font-size:10px;font-weight:600}
-  .pg-author-severity[data-severity="error"]{background:#ff747422;color:var(--pg-error)}
+  .pg-author-severity{margin-top:1px;padding:2px 5px;border-radius:4px;background:var(--pg-warning-soft);color:var(--pg-warning);font-size:10px;font-weight:600}
+  .pg-author-severity[data-severity="error"]{background:color-mix(in srgb,var(--pg-error) 12%,var(--pg-base));color:var(--pg-error)}
   .pg-author-facts,.pg-author-counts,.pg-author-meta dl{margin:0}
   .pg-author-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;padding:12px 15px 10px;font-size:12px}
   .pg-author dd{margin:0;overflow-wrap:anywhere}

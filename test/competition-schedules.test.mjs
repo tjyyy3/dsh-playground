@@ -228,11 +228,13 @@ const unavailableSchedules = {
   [pku]: unavailable,
 };
 
-function fixture() {
+// Most tests change a bundle under the same entry URL, so they retry a failed decode at once.
+function fixture({ decodeRetryMs = 0 } = {}) {
   const files = new Map([[pageUrl.pathname, page(firstEntry)], [firstEntry, firstBundle]]);
   const requests = [];
   const reader = createCompetitionSchedulesReader({
     baseUrl: pageUrl.origin,
+    decodeRetryMs,
     async readText(url, { signal }) {
       requests.push(url.href);
       signal.throwIfAborted();
@@ -536,6 +538,135 @@ test('keeps the whole PKU schedule stale when either table fails and refreshes t
   assert.deepEqual(await reader.read(), nextSchedules);
 });
 
+test('does not download an undecodable entry again until the retry delay passes, but reads a new entry at once', async (t) => {
+  let now = Date.parse('2026-11-30T12:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const { reader, files, requests } = fixture({ decodeRetryMs: 60_000 });
+  const bundleUrl = (entry) => new URL(entry, pageUrl).href;
+  await reader.read();
+  files.set(pageUrl.pathname, page(nextEntry));
+  files.set(nextEntry, bohrBundle(true).replace('slug: "2"', 'slug: "1"') + facilitiesBundle(true) + pkuBundle(true));
+  const bohrStale = { ...nextSchedules, [bohrProduct]: { periods: fourPeriods, stale: true } };
+  assert.deepEqual(await reader.read(), bohrStale);
+  requests.length = 0;
+  now += 59_000;
+  assert.deepEqual(await reader.read(), bohrStale);
+  assert.deepEqual(requests, [pageUrl.href]);
+
+  now += 1_000;
+  files.set(nextEntry, nextBundle);
+  assert.deepEqual(await reader.read(), nextSchedules);
+  assert.deepEqual(requests, [pageUrl.href, pageUrl.href, bundleUrl(nextEntry)]);
+
+  requests.length = 0;
+  const thirdEntry = '/assets/index-Third123.js';
+  files.set(nextEntry, 'const broken = [');
+  files.set(pageUrl.pathname, page(thirdEntry));
+  files.set(thirdEntry, 'const broken = [');
+  const allStale = Object.fromEntries(Object.entries(nextSchedules).map(([id, value]) => [id, { ...value, stale: true }]));
+  assert.deepEqual(await reader.read(), allStale);
+  assert.deepEqual(await reader.read(), allStale);
+  assert.deepEqual(requests, [pageUrl.href, bundleUrl(thirdEntry), pageUrl.href]);
+  files.set(pageUrl.pathname, page(firstEntry));
+  assert.deepEqual(await reader.read(), firstSchedules);
+});
+
+test('all failed tables in one script retry in one download when the delay expires', async (t) => {
+  let now = Date.parse('2026-11-30T12:00:00Z');
+  // Time moves while individual tables are decoded and between consecutive readers.
+  t.mock.method(Date, 'now', () => now++);
+  const { reader, files, requests } = fixture({ decodeRetryMs: 300_000 });
+  files.set(firstEntry, 'const unrelated = 1;');
+  await reader.read({ includeOverview: true });
+  const script = new URL(firstEntry, pageUrl).href;
+  assert.equal(requests.filter((url) => url === script).length, 1);
+  files.set(firstEntry, firstBundle);
+  now = Date.parse('2026-11-30T12:00:00Z') + 300_000;
+  for (let i = 0; i < 12; i++) await reader.read({ includeOverview: true });
+  assert.equal(requests.filter((url) => url === script).length, 2);
+  assert.deepEqual(await reader.read(), firstSchedules);
+});
+
+test('backs off each malformed bundle separately and retries missing bundles immediately', async (t) => {
+  let now = Date.parse('2026-11-30T12:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const { reader, files, requests } = fixture({ decodeRetryMs: 60_000 });
+  files.set(firstEntry, 'const broken = [');
+  assert.deepEqual(await reader.read(), unavailableSchedules);
+
+  now += 30_000;
+  files.set(pageUrl.pathname, page(nextEntry));
+  assert.deepEqual(await reader.read(), unavailableSchedules);
+  files.set(nextEntry, 'const alsoBroken = [');
+  assert.deepEqual(await reader.read(), unavailableSchedules);
+  assert.deepEqual(requests, [firstEntry, nextEntry, nextEntry].flatMap((entry) =>
+    [pageUrl.href, new URL(entry, pageUrl).href]));
+
+  requests.length = 0;
+  files.set(pageUrl.pathname, page(firstEntry));
+  files.set(firstEntry, firstBundle);
+  assert.deepEqual(await reader.read(), unavailableSchedules);
+  assert.deepEqual(requests, [pageUrl.href]);
+
+  now += 30_000;
+  assert.deepEqual(await reader.read(), firstSchedules);
+  files.set(pageUrl.pathname, page(nextEntry));
+  files.set(nextEntry, nextBundle);
+  assert.deepEqual(await reader.read(), Object.fromEntries(Object.entries(firstSchedules).map(([id, value]) =>
+    [id, { ...value, stale: true }])));
+  assert.deepEqual(requests, [pageUrl.href, pageUrl.href, new URL(firstEntry, pageUrl).href, pageUrl.href]);
+
+  now += 30_000;
+  assert.deepEqual(await reader.read(), nextSchedules);
+});
+
+test('reuses an entry’s successful tables when returning during its failed table’s backoff', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-30T12:00:00Z'));
+  const { reader, files, requests } = fixture({ decodeRetryMs: 60_000 });
+  const read = () => reader.read({ includeOverview: true });
+  files.set(firstEntry, facilitiesBundle() + pkuBundle() + overviewSource(
+    '{id: "entry-a", track: "lab", title: "Entry A", description: "", enterTarget: "questions/entry-a"},',
+  ));
+  const { overview: firstOverview, ...first } = await read();
+  assert.deepEqual(first, { ...firstSchedules, [bohrProduct]: unavailable });
+  assert.equal(firstOverview.at(-1).id, 'entry-a');
+
+  files.set(pageUrl.pathname, page(nextEntry));
+  files.set(nextEntry, facilitiesBundle(true) + pkuBundle(true) + overviewSource());
+  const { overview: nextOverview, ...next } = await read();
+  assert.deepEqual(next, { ...nextSchedules, [bohrProduct]: unavailable });
+  assert.equal(nextOverview.some(({ id }) => id === 'entry-a'), false);
+
+  requests.length = 0;
+  files.set(pageUrl.pathname, page(firstEntry));
+  files.set(firstEntry, firstBundle + overviewSource());
+  assert.deepEqual(await read(), { ...first, overview: firstOverview });
+  assert.deepEqual(requests, [pageUrl.href]);
+});
+
+test('backs off overview decoding for an earlier entry and retains its schedule snapshots', async (t) => {
+  let now = Date.parse('2026-11-30T12:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const { reader, files, requests } = fixture({ decodeRetryMs: 60_000 });
+  const read = () => reader.read({ includeOverview: true });
+  assert.deepEqual(await read(), firstSchedules);
+  files.set(pageUrl.pathname, page(nextEntry));
+  files.set(nextEntry, nextBundle);
+  assert.deepEqual(await read(), nextSchedules);
+
+  requests.length = 0;
+  files.set(pageUrl.pathname, page(firstEntry));
+  files.set(firstEntry, firstBundle + overviewSource());
+  assert.deepEqual(await read(), firstSchedules);
+  assert.deepEqual(requests, [pageUrl.href]);
+
+  now += 60_000;
+  const { overview, ...schedules } = await read();
+  assert.deepEqual(schedules, firstSchedules);
+  assert.ok(overview.some(({ id }) => id === bohrProduct));
+  assert.deepEqual(requests, [pageUrl.href, pageUrl.href, new URL(firstEntry, pageUrl).href]);
+});
+
 test('loads on a cold cache-only read and returns the available schedules', async () => {
   const { reader, files, requests } = fixture();
   files.set(firstEntry, facilitiesBundle());
@@ -724,7 +855,9 @@ test('keeps each challenge once in a period and in a group, while one challenge 
   assert.deepEqual(groupCounts(page, bohrProduct, '4').slice(0, 2), [['search', 11], ['reading', 15]]);
   reads.length = 0;
   assert.equal((await query({ competition: bohrProduct, period: '4' })).challenges.total, 77);
-  assert.equal(reads.length, 77);
+  // The group's cards are kept, so the whole period reads only the others.
+  assert.equal(reads.length, 77 - search.length);
+  assert.ok(search.every((id) => !reads.includes(id)));
 });
 
 test('a fresh schedule whose grouping cannot be read answers group_not_available and still lists the whole period', async () => {

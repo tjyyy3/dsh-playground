@@ -41,3 +41,12 @@ export function taskRowTime(row, language, now = Date.now()) {
   if (!stamp) return null;
   return { ...stamp, label: language === 'en' ? `Created ${stamp.label}` : `创建于 ${stamp.label}` };
 }
+
+export function taskRunningTime(row, language, now = Date.now()) {
+  const since = row.mode !== 'external' && row.state === 'running' && asDate(row.activeSince);
+  if (!since || since.getTime() > now) return taskRowTime(row, language, now);
+  const seconds = Math.floor((now - since.getTime()) / 1000);
+  const duration = [Math.floor(seconds / 60), String(seconds % 60).padStart(2, '0')].join(':');
+  return { dateTime: since.toISOString(), title: since.toLocaleString(language),
+    duration };
+}
