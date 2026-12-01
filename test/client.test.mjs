@@ -9876,6 +9876,17 @@ test('[submit-page] shows explicitly supplied numeric dimensions and ignores nar
   assert.doesNotMatch(text(dimensions), /note/);
 });
 
+test('[scores] the full drawer shows every dimension while the compact tool card shows eight', async (t) => {
+  const f = await submitFixture(t);
+  const metrics = Array.from({ length: 10 }, (_, i) => ({ label: `metric_${i + 1}`, score: i + 1 }));
+  const attempt = { ...submitFinal, scorecard: JSON.stringify(Object.fromEntries(metrics.map(({ label, score }) => [label, score]))) };
+  const view = f.renderElement(f.openScores(), { history: { items: [submitFinal] }, query: async () => attempt });
+  const drawer = await f.mount(f.component(view, 'Scorecard'));
+  const dimensions = f.find(drawer, (node) => node.props?.className === 'pg-submit-dimensions');
+  assert.deepEqual(findAll(dimensions, (node) => node.type === 'li').map((row) => text(row).replace(/\s+/g, ' ')), metrics.map(({ label, score }) => `${label} ${score}`));
+  assert.deepEqual(presentationMeta({}, { ok: true, ...attempt }).playground.metrics, metrics.slice(0, 8));
+});
+
 test('[scores] detail and tool card replay the same scale and numeric dimensions', async (t) => {
   const f = await submitFixture(t);
   const tool = f.registrations.get('playground_get_attempt').Component;
@@ -10175,10 +10186,11 @@ test('[score feedback] only the open detail receives bounded plain text and the 
 });
 
 test('[score feedback] switching readers or signing out invalidates detail for the same attempt immediately', async (t) => {
-  const summary = { ...submitFinal, id: 130696 };
+  const summary = { ...submitFinal, id: 130696, updatedAt: '2026-11-27T00:02:00Z' };
   const visible = { ...summary, scoringDetails: { summary: 'Reader A only', admin_set: true } };
   const info = '比赛进行中，其他选手的提交内容暂不可见；赛季结束后公开。';
-  const hidden = normalizeAttempt({ ...visible, scoringDetails: { ...visible.scoringDetails, redacted: true, info } }, { includeScoringDetails: true });
+  const hidden = normalizeAttempt({ ...visible, updatedAt: '2026-11-27T00:00:00Z', scoringState: { state: 'final', displayScore: 20, scoreIsFinal: true },
+    scoringDetails: { ...visible.scoringDetails, redacted: true, info } }, { includeScoringDetails: true });
   assert.deepEqual(hidden.scoringDetails, { redacted: true, info });
   const old = deferred(), newer = deferred(), anonymous = deferred();
   const replies = [visible, old.promise, newer.promise, visible, anonymous.promise];
@@ -10202,7 +10214,7 @@ test('[score feedback] switching readers or signing out invalidates detail for t
   assert.equal(signals[1].aborted, true);
   newer.resolve(hidden);
   await settle();
-  assert.match(text(render('B')), /评测细节暂不可见.*比赛进行中/);
+  assert.match(text(render('B')), /71\.5.*评测细节暂不可见.*比赛进行中/);
   const writes = f.stateWrites.length;
   old.resolve(visible);
   await pending;

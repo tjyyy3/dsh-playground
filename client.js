@@ -4440,7 +4440,7 @@ function scoreDimensions(attempt) {
   }
   if (!card || typeof card !== "object" || Array.isArray(card)) return [];
   const dimensions = card.dimensions && typeof card.dimensions === "object" && !Array.isArray(card.dimensions) ? card.dimensions : card;
-  return Object.entries(dimensions).filter(([label2, score]) => label2.trim() && Number.isFinite(score)).slice(0, 8);
+  return Object.entries(dimensions).filter(([label2, score]) => label2.trim() && Number.isFinite(score));
 }
 __name(scoreDimensions, "scoreDimensions");
 function taskAttemptIds(state) {
@@ -10486,7 +10486,7 @@ function Scorecard({ row, compared, account, query, active, openTask, onRefresh,
       }
       if (Number(value2?.id) !== attempt.id || String(value2.challengeId) !== attempt.challengeId || attempt.baseUrl && value2.baseUrl && value2.baseUrl !== attempt.baseUrl) throw new Error();
       if (olderDetail(attempt, value2)) {
-        setDetail({ scope, error: msg("评分详情尚未更新，当前显示历史摘要。", "Score details are behind the current history summary.") });
+        setDetail(value2.scoringDetails?.redacted === true ? { scope, redaction: { redacted: true, info: value2.scoringDetails.info } } : { scope, error: msg("评分详情尚未更新，当前显示历史摘要。", "Score details are behind the current history summary.") });
         return;
       }
       setDetail({ scope, attempt: value2 });
@@ -10503,7 +10503,7 @@ function Scorecard({ row, compared, account, query, active, openTask, onRefresh,
   }, [scope]);
   const current = detail.scope === scope ? detail : {};
   const fresh = current.attempt && !olderDetail(attempt, current.attempt) ? current.attempt : void 0;
-  const feedback = fresh?.scoringDetails;
+  const feedback = current.redaction || fresh?.scoringDetails;
   const value = fresh ? { ...attempt, ...fresh } : attempt;
   const delta = compareFinalScores(value, compared?.attempt);
   const { finalScore, referenceScore, scoring } = attemptScore(value);
