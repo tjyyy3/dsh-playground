@@ -571,6 +571,22 @@ test('does not download an undecodable entry again until the retry delay passes,
   assert.deepEqual(await reader.read(), firstSchedules);
 });
 
+test('all failed tables in one script retry in one download when the delay expires', async (t) => {
+  let now = Date.parse('2026-11-30T12:00:00Z');
+  // Time moves while individual tables are decoded and between consecutive readers.
+  t.mock.method(Date, 'now', () => now++);
+  const { reader, files, requests } = fixture({ decodeRetryMs: 300_000 });
+  files.set(firstEntry, 'const unrelated = 1;');
+  await reader.read({ includeOverview: true });
+  const script = new URL(firstEntry, pageUrl).href;
+  assert.equal(requests.filter((url) => url === script).length, 1);
+  files.set(firstEntry, firstBundle);
+  now = Date.parse('2026-11-30T12:00:00Z') + 300_000;
+  for (let i = 0; i < 12; i++) await reader.read({ includeOverview: true });
+  assert.equal(requests.filter((url) => url === script).length, 2);
+  assert.deepEqual(await reader.read(), firstSchedules);
+});
+
 test('backs off each malformed bundle separately and retries missing bundles immediately', async (t) => {
   let now = Date.parse('2026-11-30T12:00:00Z');
   t.mock.method(Date, 'now', () => now);
