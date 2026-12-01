@@ -220,7 +220,9 @@ function Scorecard({ row, compared, account, query, active, openTask, onRefresh 
       if (Number(value?.id) !== attempt.id || String(value.challengeId) !== attempt.challengeId
         || (attempt.baseUrl && value.baseUrl && value.baseUrl !== attempt.baseUrl)) throw new Error();
       if (olderDetail(attempt, value)) {
-        setDetail({ scope, error: msg('评分详情尚未更新，当前显示历史摘要。', 'Score details are behind the current history summary.') });
+        setDetail(value.scoringDetails?.redacted === true
+          ? { scope, redaction: { redacted: true, info: value.scoringDetails.info } }
+          : { scope, error: msg('评分详情尚未更新，当前显示历史摘要。', 'Score details are behind the current history summary.') });
         return;
       }
       setDetail({ scope, attempt: value });
@@ -235,7 +237,7 @@ function Scorecard({ row, compared, account, query, active, openTask, onRefresh 
   }, [scope]);
   const current = detail.scope === scope ? detail : {};
   const fresh = current.attempt && !olderDetail(attempt, current.attempt) ? current.attempt : undefined;
-  const feedback = fresh?.scoringDetails;
+  const feedback = current.redaction || fresh?.scoringDetails;
   const value = fresh ? { ...attempt, ...fresh } : attempt;
   const delta = compareFinalScores(value, compared?.attempt);
   const { finalScore, referenceScore, scoring } = attemptScore(value);
