@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { attemptScore, compareAttemptRevisions, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, submissionNeedsAttention } from '../../../lib/task/evidence.js';
+import { attemptScore, compareAttemptRevisions, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, scoreDimensions, submissionNeedsAttention } from '../../../lib/task/evidence.js';
+import { metricLabel } from '../shared/locale.js';
 import { msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
@@ -8,7 +9,7 @@ import { safeMessage } from '../shared/errors.js';
 import { attemptKey, clock, receiptAttemptId, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
 import { SelectedTask } from './workflow.js';
-import { attributedAttempt, compareFinalScores, lifecycle, scoreDimensions, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
+import { attributedAttempt, compareFinalScores, lifecycle, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
 import { submitCss } from './submit-styles.js';
 
 const stages = () => [
@@ -22,7 +23,6 @@ const displayTime = (value) => {
   return Number.isFinite(time) ? briefTime.format(time).replace('/', '.').replace(', ', ' ') : '—';
 };
 const titleOf = (session, task) => task?.title || session?.displayTitle?.replace(/^Playground · /, '') || msg('Playground 任务', 'Playground task');
-const scoreText = (score) => Number.isFinite(score) ? Number.isInteger(score) ? score.toFixed(1) : String(score) : '—';
 const stateOf = (session) => session?.projectionValues?.playgroundTask;
 const rowKey = ({ id, challengeId, baseUrl }) => JSON.stringify([challengeId, id, baseUrl]);
 const button = (label, onClick, props) => h('button', { type: 'button', className: 'pg-button', onClick, ...props }, label);
@@ -69,7 +69,7 @@ function observationOf(attempt) {
   const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(attempt);
   return JSON.stringify([attempt.updatedAt, attempt.scoringQueue?.workerReceivedAt ?? attempt.lastWorkerReceivedAt,
     attempt.status, attempt.bundleStatus, attempt.bundleNotReceived, attempt.submissionState, scoring.state, scoring.workerStatus,
-    scoreIsFinal, finalScore, referenceScore, attempt.scorecard, attempt.scorecardTruncated]);
+    scoreIsFinal, finalScore, referenceScore, scoring.scoreMax, attempt.scorecard, attempt.scorecardTruncated]);
 }
 
 function olderDetail(summary, detail) {
@@ -147,7 +147,7 @@ function TaskHistory({ scope, attemptId, stamp, sessionId, account, query, activ
     ...rows.map((row) => h('div', { key: rowKey(row.attempt), className: 'pg-submit-history-row' },
       button(`#${row.attempt.id}`, () => pick(row.attempt), { className: 'pg-submit-link' }),
       statusBadge(row), h('span', null, relationOf(row)), h('time', null, displayTime(row.attempt.createdAt)),
-      h('strong', null, scoreText(attemptScore(row.attempt).finalScore)))),
+      h('strong', null, formatAttemptScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax)))),
     history.nextCursor ? button(msg('加载更多', 'Load more'), history.loadMore, { disabled: history.busy }) : null);
 }
 
@@ -229,6 +229,7 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
   }, [scope]);
   const value = detail.scope === scope && detail.attempt && !olderDetail(attempt, detail.attempt) ? { ...attempt, ...detail.attempt } : attempt;
   const delta = compareFinalScores(value, compared?.attempt);
+  const { finalScore, referenceScore, scoring } = attemptScore(value);
   const dimensions = scoreDimensions(value);
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
@@ -238,12 +239,13 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
     h('header', null, h('div', null,
       h('span', { className: 'pg-submit-kicker' }, 'SCORECARD', compared ? msg(' · 对比 2 次提交', ' · Comparing 2 submissions') : ''),
       h('h2', null, value.challengeTitle || attempt.challengeTitle || attempt.challengeId)),
-      h('div', null, h('strong', null, scoreText(attemptScore(value).finalScore)), h('small', null, msg('最终分数', 'Final score')))),
+      h('div', null, h('strong', null, formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax)),
+        h('small', null, referenceScore !== undefined ? msg('参考分（未确认最终）', 'Reference score (not final)') : msg('最终分数', 'Final score')))),
     compared ? h('div', { className: 'pg-submit-compared' }, h('span', null, `# ${attempt.id}`), h('span', null, `# ${compared.attempt.id}`),
       h('strong', null, msg('总分', 'Total'), ' ', delta === undefined ? '—' : `${delta >= 0 ? '+' : ''}${Number(delta.toFixed(3))}`)) : null,
     dimensions.length ? h('ul', { className: 'pg-submit-dimensions', 'aria-label': msg('分维度评分', 'Score dimensions') },
-      dimensions.map(([label, score]) => h('li', { key: label }, h('span', null, label),
-        score >= 0 && score <= 1 ? h('meter', { min: 0, max: 1, value: score, 'aria-label': label }) : null, h('strong', null, score)))) : null,
+      dimensions.map(([label, score]) => h('li', { key: label }, h('span', null, metricLabel(label)),
+        score >= 0 && score <= 1 ? h('meter', { min: 0, max: 1, value: score, 'aria-label': metricLabel(label) }) : null, h('strong', null, score)))) : null,
     h('dl', null, ...[
       [msg('平台状态', 'Platform status'), status],
       [msg('评测包', 'Evaluation bundle'), missing ? msg('未收到', 'Missing') : received ? msg('已接收', 'Received') : '—'],
@@ -319,7 +321,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
               h('td', null, attempt.challengeTitle || attempt.challengeId), h('td', null, statusBadge(row)),
               h('td', null, relationOf(row)), h('td', null, h('time', null, displayTime(attempt.createdAt))),
               h('td', { className: scoring.referenceScore !== undefined ? 'pg-submit-reference-score' : undefined },
-                scoreText(scoring.finalScore ?? scoring.referenceScore)));
+                formatAttemptScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)));
           })))),
         loaded?.length && !filtered.length ? h('p', { className: 'pg-note' }, msg('已加载记录中没有匹配的提交。', 'No matching submissions in the loaded history.')) : null,
         history.nextCursor ? h('footer', null, button(msg('加载更多', 'Load more'), history.loadMore, { disabled: history.busy })) : null),

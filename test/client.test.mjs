@@ -3,7 +3,8 @@ import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createPlaygroundClient } from '../lib/api.js';
+import { createPlaygroundClient, normalizeAttempt } from '../lib/api.js';
+import { presentationMeta } from '../lib/host/views.js';
 import { readCompetitionNotices } from '../lib/competition-notices.js';
 import { createControllerHandoff } from '../lib/controller/handoff.js';
 import { controllerKey } from '../lib/controller/projection.js';
@@ -9033,15 +9034,16 @@ async function homeFixture(t, reply = homeReply, extra = {}) {
     renderSlot: (name, input) => { calls.push([name, input]); return null; }, ...extra };
   const render = () => f.render(Component, props);
   const home = () => f.find(render(), (node) => node.type?.name === 'HomePanel');
-  const mount = async () => {
+  const mount = async (overrides = {}) => {
     const element = home();
     assert.ok(element, 'home is mounted');
+    const mountedProps = { ...element.props, ...overrides };
     f.effects.length = 0;
-    f.render(element.type, element.props);
+    f.render(element.type, mountedProps);
     const cleanups = f.effects.splice(0).map((effect) => effect());
     t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
     await settle();
-    return f.render(element.type, element.props);
+    return f.render(element.type, mountedProps);
   };
   return { f, props, Component, calls, render, home, mount };
 }
@@ -9153,6 +9155,21 @@ test('[home] keeps entry points and all five readiness steps available when all 
   assert.equal(findAll(readiness, (node) => node.type === 'li').length, 5);
   buttonLabeled(page.f, tree, '创建主控').props.onClick();
   assert.ok(page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '主控').props['aria-selected']);
+});
+
+test('[scores] initialized Home shows the exact scale from current-account history', async (t) => {
+  const { createSubmissionOverview } = await import('../lib/submission/overview.js');
+  const account = 'reader';
+  const overview = createSubmissionOverview({
+    getCurrentUser: async () => ({ authenticated: true, user: { id: account } }),
+    getUserSubmissions: async () => [{ attemptId: 130696, authorId: account, challengeId: 'fixture',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 63.3333, scoreMax: 150 } }],
+  });
+  const page = await homeFixture(t, undefined, { query: async (input) => input.action === 'my_attempts_summary'
+    ? { ok: true, ...await overview.historySummary({}) } : homeSectionReply(homeReply, input) });
+  const tree = await page.mount({ controllerId: 'controller', workspace: { title: 'Fixture' },
+    authStatus: 'authenticated', account });
+  assert.match(text(tree), /最近提交 #130696 · 63\.3333 \/ 150/);
 });
 
 test('[home] shows a zero statistic alongside available counts and suppresses zero attempt counts', async (t) => {
@@ -9788,18 +9805,18 @@ for (const switchPlatform of [false, true]) {
     earlier.resolve({ ...first, challengeTitle: 'Old detail', authorName: 'Old submitter',
       scorecard: '{"dimensions":{"oldAccuracy":0.9}}', scoringState: { ...first.scoringState, displayScore: 99 } });
     await settle();
-    assert.match(text(renderScore(first)), /Old detail.*99\.0.*oldAccuracy.*Old submitter/);
+    assert.match(text(renderScore(first)), /Old detail.*99.*oldAccuracy.*Old submitter/);
 
     renderScore(next);
     await settle();
     const pending = text(renderScore(next));
-    assert.match(pending, /New summary.*63\.0/);
-    assert.doesNotMatch(pending, /Old detail|99\.0|oldAccuracy|Old submitter/);
+    assert.match(pending, /New summary.*63\b/);
+    assert.doesNotMatch(pending, /Old detail|\b99\b|oldAccuracy|Old submitter/);
     assert.deepEqual(inputs.map(({ attemptId, baseUrl }) => [attemptId, baseUrl]), [[first.id, first.baseUrl], [next.id, next.baseUrl]]);
 
     later.resolve({ ...next, challengeTitle: 'New detail' });
     await settle();
-    assert.match(text(renderScore(next)), /New detail.*63\.0/);
+    assert.match(text(renderScore(next)), /New detail.*63\b/);
     cleanup?.();
   });
 }
@@ -9809,9 +9826,41 @@ test('[submit-page] shows explicitly supplied numeric dimensions and ignores nar
   const view = f.renderElement(f.openScores(), { history: { items: [{ ...submitFinal, scorecard: '{"dimensions":{"accuracy":0,"trace":0.8,"note":"text"}}' }] } });
   const card = f.renderElement(f.component(view, 'Scorecard'));
   const dimensions = f.find(card, (node) => node.props?.className === 'pg-submit-dimensions');
-  assert.match(text(dimensions), /accuracy.*0.*trace.*0.8/);
+  assert.match(text(dimensions), /准确率.*0.*trace.*0.8/);
   assert.equal(findAll(dimensions, (node) => node.type === 'meter').length, 2);
   assert.doesNotMatch(text(dimensions), /note/);
+});
+
+test('[scores] detail and tool card replay the same scale and numeric dimensions', async (t) => {
+  const f = await submitFixture(t);
+  const tool = f.registrations.get('playground_get_attempt').Component;
+  const metrics = { executability: 0.5, packaging: 0.83, trace_quality: 1, custom: 17, note: 'text' };
+  const pane = f.openScores();
+  for (const [scorecard, truncated] of [[metrics, false], [{ dimensions: metrics }, false], [metrics, true]]) {
+    const value = normalizeAttempt({ id: 130696, challengeId: 'fixture',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 63.3333, scoreMax: 150 }, scorecard, scorecardTruncated: truncated });
+    const view = f.renderElement(pane, { history: { items: [{ ...value, scorecard: undefined }] }, query: async () => value });
+    const card = await f.mount(f.component(view, 'Scorecard'));
+    const snapshot = f.render(tool, { phase: 'result', toolName: 'playground_get_attempt', block: { meta: presentationMeta({}, { ok: true, ...value }) } });
+    for (const tree of [card, snapshot]) {
+      assert.match(text(tree), /63\.3333 \/ 150/);
+      if (truncated) assert.doesNotMatch(text(tree), /可执行性|包装完整性|轨迹质量|custom/);
+      else assert.match(text(tree), /可执行性\s+0\.5.*包装完整性\s+0\.83.*轨迹质量\s+1.*custom\s+17/);
+    }
+  }
+  for (const [displayScore, scoreMax, scoreIsFinal, expected] of [
+    [63.3333, undefined, true, '63.3333'], [103, 100, true, '103'], [0, true, true, '0'],
+    [12, 150, false, '12 / 150'], [12, -1, false, '12'],
+  ]) {
+    const item = normalizeAttempt({ id: 1, challengeId: 'fixture', scoringState: { state: scoreIsFinal ? 'final' : 'provisional',
+      scoreIsFinal, displayScore, scoreMax } });
+    const view = f.renderElement(pane, { history: { items: [item] } });
+    const card = f.renderElement(f.component(view, 'Scorecard'));
+    assert.equal(text(f.find(card, (node) => node.type === 'strong')), expected);
+    const snapshot = f.render(tool, { phase: 'result', toolName: 'playground_get_attempt', block: { meta: presentationMeta({}, { ok: true, ...item }) } });
+    assert.equal(text(f.find(snapshot, (node) => node.props?.className === 'pg-score')),
+      (scoreIsFinal ? '最终分数: ' : '参考分（未确认最终）: ') + expected);
+  }
 });
 
 function renderWithEffects(f, element, render = f.renderElement) {
@@ -10063,7 +10112,7 @@ test('[submit-race] ignores detail for A arriving after the user selects B', asy
   old.resolve({ ...a, authorName: 'Submitter A' });
   await settle();
   const result = text(view.update(card(b).props));
-  assert.match(result, /Submission B.*63\.0.*Submitter B/);
+  assert.match(result, /Submission B.*63\b.*Submitter B/);
   assert.doesNotMatch(result, /Submission A|Submitter A|71\.5/);
   assert.equal(f.stateWrites.length, writes);
   view.unmount();
