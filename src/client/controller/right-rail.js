@@ -112,17 +112,22 @@ export function RailProjectionReader({ sessionId, useSessionAccess, refreshProje
   const scope = useRequestScope([allowed, sessionId, refreshProjections]);
   const [failure, setFailure] = React.useState(null);
   const attempt = React.useRef(null);
+  // After a read that succeeded, a projection that is still missing or idle is read again only on Refresh
+  // tasks or a new scope, not on every 4 s controller poll. A failed read, or one DSH reports as an error,
+  // is retried on the next poll.
+  const succeeded = React.useRef(null);
   React.useEffect(() => {
     if (!allowed || (scope.pending('projection') && attempt.current === taskRetry)) return;
+    if (projectionState !== 'error' && succeeded.current?.scope === scope && succeeded.current.taskRetry === taskRetry) return;
     const read = scope.begin('projection');
     if (!read) return;
     attempt.current = taskRetry;
     const refresh = async () => {
       try {
         await refreshProjections(sessionId);
-        if (read.isCurrent()) setFailure(null);
+        if (read.isCurrent()) { setFailure(null); succeeded.current = { scope, taskRetry }; }
       } catch {
-        if (read.isCurrent()) setFailure(scope);
+        if (read.isCurrent()) { setFailure(scope); succeeded.current = null; }
       } finally {
         read.finish();
       }

@@ -11516,6 +11516,66 @@ const review146Ready = (submission) => ({ state: 'ready', values: { workingDirec
   task: { challengeId: railChallenge.id, title: railChallenge.title, cwd: '/workspace', baseUrl: railBase }, submission,
 } } });
 
+test('[controller-poll] tasks poll every 4 s on the controller tab, every 30 s on other tabs, and not while hidden', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 30, 12) });
+  const page = fakeDocument(t);
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  let reads = 0;
+  const props = { controllerSelection: { view: 'controller', workspaceId: 'ws', showTasks: true }, useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }] }),
+    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null, openControllerChat: async () => {},
+    inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }),
+    controllerTasks: async () => { reads += 1; return { kind: 'ready', rows: [] }; } };
+  const view = renderWithEffects(f, { type: Main, props }, (element, next) => f.render(element.type, { ...element.props, ...next }));
+  const step = async (ms = 0) => { if (ms) t.mock.timers.tick(ms); await settle(); view.update({}); await settle(); };
+  await step();
+  await step();
+  assert.equal(reads, 1);
+  await step(4000);
+  assert.equal(reads, 2);
+  f.find(view.update({}), (node) => node.props?.role === 'tab' && text(node) === '首页').props.onClick();
+  await step();
+  assert.equal(reads, 3, 'leaving the controller tab reads once at the new rate');
+  await step(4000);
+  assert.equal(reads, 3);
+  await step(26000);
+  assert.equal(reads, 4);
+  page.setVisibility('hidden');
+  await step(30000);
+  assert.equal(reads, 4, 'a hidden page skips the round');
+  page.setVisibility('visible');
+  await step();
+  assert.equal(reads, 5, 'showing the page reads at once');
+  view.unmount();
+});
+
+test('[controller-poll] a projection read that succeeded is not repeated on every poll while the projection stays idle', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 29, 12) });
+  const child = { childId: railSession, mode: 'continuable', challenge: railChallenge };
+  const f = await codexSidebarFixture(t, undefined, { taskRows: [child] });
+  let reads = 0;
+  Object.assign(f.props, { useSessionAccess: () => true,
+    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: { [railSession]: { state: 'idle' } } }),
+    refreshProjections: async () => { reads += 1; } });
+  const reader = () => f.f.find(f.sidebar(), (node) => node.type?.name === 'RailProjectionReader');
+  const view = renderWithEffects({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, reader());
+  view.update({});
+  await settle();
+  assert.equal(reads, 1);
+  for (let poll = 0; poll < 3; poll += 1) {
+    t.mock.timers.tick(4000);
+    await settle();
+    view.update(reader().props);
+    await settle();
+  }
+  assert.equal(reads, 1);
+  view.update({ ...reader().props, taskRetry: reader().props.taskRetry + 1 });
+  await settle();
+  assert.equal(reads, 2, 'Refresh tasks reads it again');
+  view.unmount();
+});
+
 test('[review-146] task detail blocks another account from confirming or cancelling a quota request', async (t) => {
   const panel = await rightRailFixture(t);
   const calls = [];

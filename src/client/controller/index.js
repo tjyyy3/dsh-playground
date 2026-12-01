@@ -296,22 +296,33 @@ function ControllerPanel(props) {
     return () => abort.abort();
   }, [workspaceId, retry]);
   React.useEffect(() => { setTaskSnapshot(null); }, [workspaceId, expectedId]);
+  // The task list refreshes every 4 s on the controller tab and every 30 s on the other tabs, which only show
+  // summaries of it. Entering the controller tab refreshes at once. A hidden page skips the rounds and
+  // refreshes as soon as it is shown again.
+  const fastTaskPoll = view === 'controller';
   React.useEffect(() => {
     if (authoringView || !workspaceId || !expectedId || !controllerTasks) return;
     const abort = new AbortController();
     let inFlight = false;
+    const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const refresh = () => {
-      if (inFlight) return;
+      if (inFlight || hidden()) return;
       inFlight = true;
       void controllerTasks({ workspaceId, sessionId: expectedId, ...(includeChallengeId && { includeChallengeId }) }, abort.signal)
         .then((value) => { if (!abort.signal.aborted) setTaskSnapshot({ workspaceId, sessionId: expectedId, value, updatedAt: Date.now() }); })
         .catch(() => { if (!abort.signal.aborted) setTaskSnapshot({ workspaceId, sessionId: expectedId, value: { kind: 'unavailable' } }); })
         .finally(() => { inFlight = false; });
     };
+    const shown = () => { if (!hidden()) refresh(); };
     void refresh();
-    const timer = setInterval(refresh, 4000);
-    return () => { abort.abort(); clearInterval(timer); };
-  }, [workspaceId, expectedId, controllerTasks, taskRetry, includeChallengeId, authoringView]);
+    const timer = setInterval(refresh, fastTaskPoll ? 4000 : 30000);
+    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', shown);
+    return () => {
+      abort.abort();
+      clearInterval(timer);
+      if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', shown);
+    };
+  }, [workspaceId, expectedId, controllerTasks, taskRetry, includeChallengeId, authoringView, fastTaskPoll]);
   const selectController = (sessionId) => {
     setInspection({ kind: 'existing', sessionId, archived: false });
     props.controllerSelection.sessionId = sessionId;

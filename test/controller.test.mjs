@@ -294,6 +294,35 @@ for (const history of ['complete', 'missing', 'truncated', 'wrong-session', 'dif
   });
 }
 
+test('inspect reads workspace projections a few at a time and still reports the first blocking session in order', async (t) => {
+  const f = await fixture(t);
+  for (let index = 0; index < 20; index += 1) f.put('one', `task-${index}`, f.snapshot(null, f.task));
+  const read = f.ctx.sessionController.projections;
+  let active = 0;
+  let peak = 0;
+  const reads = [];
+  f.ctx.sessionController.projections = async (request, signal) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    reads.push(request.sessionId);
+    try {
+      await new Promise((resolve) => setImmediate(resolve));
+      return await read.call(f.ctx.sessionController, request, signal);
+    } finally { active -= 1; }
+  };
+  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'absent', codex: 'registered' });
+  assert.equal(reads.length, 20);
+  assert.ok(peak > 1 && peak <= 8, `at most 8 reads at once, got ${peak}`);
+  // With two blocking sessions, the earlier one in workspace order is reported, as with one-by-one reads.
+  f.disk.set('task-15', null);
+  f.disk.set('task-3', { kind: 'migration-required' });
+  const blocked = await f.controller.inspect({ workspaceId: 'one' });
+  assert.deepEqual([blocked.code, blocked.sessionIds], ['migration_required', ['task-3']]);
+  const aborted = new AbortController();
+  aborted.abort(new Error('stop'));
+  await assert.rejects(() => f.controller.inspect({ workspaceId: 'one' }, aborted.signal), /stop/);
+});
+
 test('explicit concurrent creation writes one native session and cold reopening keeps its id', async (t) => {
   const f = await fixture(t);
   f.put('one', 'challenge', f.snapshot(null, f.task));

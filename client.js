@@ -8099,17 +8099,25 @@ function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections,
   const scope = useRequestScope([allowed, sessionId, refreshProjections]);
   const [failure, setFailure] = React20.useState(null);
   const attempt = React20.useRef(null);
+  const succeeded = React20.useRef(null);
   React20.useEffect(() => {
     if (!allowed || scope.pending("projection") && attempt.current === taskRetry) return;
+    if (projectionState !== "error" && succeeded.current?.scope === scope && succeeded.current.taskRetry === taskRetry) return;
     const read = scope.begin("projection");
     if (!read) return;
     attempt.current = taskRetry;
     const refresh = /* @__PURE__ */ __name(async () => {
       try {
         await refreshProjections(sessionId);
-        if (read.isCurrent()) setFailure(null);
+        if (read.isCurrent()) {
+          setFailure(null);
+          succeeded.current = { scope, taskRetry };
+        }
       } catch {
-        if (read.isCurrent()) setFailure(scope);
+        if (read.isCurrent()) {
+          setFailure(scope);
+          succeeded.current = null;
+        }
       } finally {
         read.finish();
       }
@@ -8582,12 +8590,14 @@ function ControllerPanel(props) {
   React21.useEffect(() => {
     setTaskSnapshot(null);
   }, [workspaceId, expectedId]);
+  const fastTaskPoll = view === "controller";
   React21.useEffect(() => {
     if (authoringView || !workspaceId || !expectedId || !controllerTasks) return;
     const abort = new AbortController();
     let inFlight = false;
+    const hidden = /* @__PURE__ */ __name(() => typeof document !== "undefined" && document.visibilityState === "hidden", "hidden");
     const refresh = /* @__PURE__ */ __name(() => {
-      if (inFlight) return;
+      if (inFlight || hidden()) return;
       inFlight = true;
       void controllerTasks({ workspaceId, sessionId: expectedId, ...includeChallengeId && { includeChallengeId } }, abort.signal).then((value) => {
         if (!abort.signal.aborted) setTaskSnapshot({ workspaceId, sessionId: expectedId, value, updatedAt: Date.now() });
@@ -8597,13 +8607,18 @@ function ControllerPanel(props) {
         inFlight = false;
       });
     }, "refresh");
+    const shown = /* @__PURE__ */ __name(() => {
+      if (!hidden()) refresh();
+    }, "shown");
     void refresh();
-    const timer = setInterval(refresh, 4e3);
+    const timer = setInterval(refresh, fastTaskPoll ? 4e3 : 3e4);
+    if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", shown);
     return () => {
       abort.abort();
       clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", shown);
     };
-  }, [workspaceId, expectedId, controllerTasks, taskRetry, includeChallengeId, authoringView]);
+  }, [workspaceId, expectedId, controllerTasks, taskRetry, includeChallengeId, authoringView, fastTaskPoll]);
   const selectController = /* @__PURE__ */ __name((sessionId) => {
     setInspection({ kind: "existing", sessionId, archived: false });
     props.controllerSelection.sessionId = sessionId;
