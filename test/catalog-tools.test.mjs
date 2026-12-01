@@ -364,20 +364,6 @@ test('fixed-id pages reuse kept cards, and a refresh, an expired card or another
   assert.deepEqual(reads.slice(9), ['A', 'B', 'C', 'D']);
 });
 
-test('the workbench catalog refresh reads every fixed-id card again', async () => {
-  const period = { ...WEEKLY.periods[0], challengeIds: ['A', 'B'], groups: [] };
-  const reads = [];
-  const { catalog } = createCatalog({ client: { baseUrl: 'https://play.example.test/api',
-    getCompetitionSchedules: async () => ({ 'bohr-product': { periods: [period] } }), listCompetitions: async () => ({ items: [] }),
-    getChallenge: async (id) => { reads.push(id); return { id, title: id }; } } });
-  const args = { competition: 'bohr-product', period: '4' };
-  await catalog(args, exec);
-  await catalog(args, exec);
-  assert.deepEqual(reads, ['A', 'B']);
-  await catalog({ ...args, refresh: true }, exec);
-  assert.deepEqual(reads, ['A', 'B', 'A', 'B']);
-});
-
 const fixedArgs = { competition: 'bohr-product', period: '4' };
 
 function fixedCatalogClient(challengeIds, getChallenge) {
@@ -389,6 +375,17 @@ function fixedCatalogClient(challengeIds, getChallenge) {
     getChallenge,
   };
 }
+
+test('the workbench catalog refresh reads every fixed-id card again', async () => {
+  const reads = [];
+  const client = fixedCatalogClient(['A', 'B'], async (id) => { reads.push(id); return { id, title: id }; });
+  const { catalog } = createCatalog({ client });
+  await catalog(fixedArgs, exec);
+  await catalog(fixedArgs, exec);
+  assert.deepEqual(reads, ['A', 'B']);
+  await catalog({ ...fixedArgs, refresh: true }, exec);
+  assert.deepEqual(reads, ['A', 'B', 'A', 'B']);
+});
 
 test('fixed-id card requests use the account read before the credentials switch', async () => {
   let token = 'first-token';
@@ -464,6 +461,33 @@ for (const outcome of ['successful', 'failed', 'cancelled']) {
       outcome === 'successful' ? 'newer result' : 'retry');
   });
 }
+
+test('a successful ordinary read stays cached when a later ordinary read is cancelled', async () => {
+  const first = Promise.withResolvers();
+  const firstStarted = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const secondStarted = Promise.withResolvers();
+  let reads = 0;
+  const client = fixedCatalogClient(['A'], async (id) => {
+    reads += 1;
+    if (reads === 1) { firstStarted.resolve(); return first.promise; }
+    if (reads === 2) { secondStarted.resolve(); return second.promise; }
+    return { id, title: 'retry' };
+  });
+  const { catalog } = createCatalog({ client });
+  const older = catalog(fixedArgs, exec);
+  await firstStarted.promise;
+  const caller = new AbortController();
+  const newer = catalog(fixedArgs, { signal: caller.signal });
+  await secondStarted.promise;
+
+  first.resolve({ id: 'A', title: 'older result' });
+  assert.equal((await older).challenges.items[0].title, 'older result');
+  caller.abort(new Error('cancelled'));
+  await assert.rejects(newer, /cancelled/);
+  second.resolve({ id: 'A', title: 'cancelled result' });
+  assert.equal((await catalog(fixedArgs, exec)).challenges.items[0].title, 'older result');
+});
 
 test('a slower credential lookup cannot let an older failed refresh invalidate a newer card', async () => {
   const slowToken = Promise.withResolvers();
