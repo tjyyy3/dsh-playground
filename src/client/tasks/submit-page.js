@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { attemptScore, compareAttemptRevisions, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, submissionNeedsAttention } from '../../../lib/task/evidence.js';
+import { attemptScore, compareAttemptRevisions, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, scoreDimensions, submissionNeedsAttention } from '../../../lib/task/evidence.js';
+import { metricLabel } from '../shared/locale.js';
 import { msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
@@ -8,7 +9,7 @@ import { safeMessage } from '../shared/errors.js';
 import { attemptKey, clock, receiptAttemptId, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
 import { SelectedTask } from './workflow.js';
-import { attributedAttempt, compareFinalScores, lifecycle, scoreDimensions, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
+import { attributedAttempt, compareFinalScores, lifecycle, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
 import { submitCss } from './submit-styles.js';
 
 const stages = () => [
@@ -22,7 +23,6 @@ const displayTime = (value) => {
   return Number.isFinite(time) ? briefTime.format(time).replace('/', '.').replace(', ', ' ') : '—';
 };
 const titleOf = (session, task) => task?.title || session?.displayTitle?.replace(/^Playground · /, '') || msg('Playground 任务', 'Playground task');
-const scoreText = (score) => Number.isFinite(score) ? Number.isInteger(score) ? score.toFixed(1) : String(score) : '—';
 const stateOf = (session) => session?.projectionValues?.playgroundTask;
 const rowKey = ({ id, challengeId, baseUrl }) => JSON.stringify([challengeId, id, baseUrl]);
 const button = (label, onClick, props) => h('button', { type: 'button', className: 'pg-button', onClick, ...props }, label);
@@ -69,7 +69,7 @@ function observationOf(attempt) {
   const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(attempt);
   return JSON.stringify([attempt.updatedAt, attempt.scoringQueue?.workerReceivedAt ?? attempt.lastWorkerReceivedAt,
     attempt.status, attempt.bundleStatus, attempt.bundleNotReceived, attempt.submissionState, scoring.state, scoring.workerStatus,
-    scoreIsFinal, finalScore, referenceScore, attempt.scorecard, attempt.scorecardTruncated]);
+    scoreIsFinal, finalScore, referenceScore, scoring.scoreMax]);
 }
 
 function olderDetail(summary, detail) {
@@ -92,11 +92,7 @@ function relatedRow(item, tasks, attempts) {
   const observed = latest ? receipt : scope && attempts?.[attemptKey(scope, item.id)]?.attempt;
   const row = withHistoryAttempt(item, observed, { latest, closed: state?.bundleClosedIds?.includes(item.id) });
   const attempt = { ...row, submissionState: row.submissionState ?? observed?.submissionState,
-    identity: row.identity ?? observed?.identity, scorecard: row.scorecard, scorecardTruncated: row.scorecardTruncated };
-  if (observed && !olderDetail(attempt, observed)) {
-    attempt.scorecard ??= observed.scorecard;
-    attempt.scorecardTruncated ??= observed.scorecardTruncated;
-  }
+    identity: row.identity ?? observed?.identity };
   return { attempt, observation: observationOf(attempt), session, bundleMissing: taskBundleMissingIds(state).includes(item.id) };
 }
 
@@ -147,7 +143,7 @@ function TaskHistory({ scope, attemptId, stamp, sessionId, account, query, activ
     ...rows.map((row) => h('div', { key: rowKey(row.attempt), className: 'pg-submit-history-row' },
       button(`#${row.attempt.id}`, () => pick(row.attempt), { className: 'pg-submit-link' }),
       statusBadge(row), h('span', null, relationOf(row)), h('time', null, displayTime(row.attempt.createdAt)),
-      h('strong', null, scoreText(attemptScore(row.attempt).finalScore)))),
+      h('strong', null, formatAttemptScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax)))),
     history.nextCursor ? button(msg('加载更多', 'Load more'), history.loadMore, { disabled: history.busy }) : null);
 }
 
@@ -198,38 +194,54 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
       h('p', null, msg('暂无可显示的材料权限。', 'No material permissions available.'))));
 }
 
-function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
+function detailReadError(error) {
+  if (error?.status === 401 || error?.code === 'authentication_required') return msg('请登录后查看评分详情。', 'Sign in to view score details.');
+  if ([403, 404].includes(error?.status) || ['forbidden', 'not_found'].includes(error?.code)) return msg('无法查看这次提交的评分详情。', 'Score details are unavailable for this submission.');
+  return msg('评分详情读取失败。', 'Could not load score details.');
+}
+
+function Scorecard({ row, compared, account, query, active, openTask, onRefresh }) {
   const attempt = row.attempt;
-  const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id]);
+  const scope = useRequestScope([account, rowKey(attempt), row.observation, active, query, row.session?.id]);
   const [detail, setDetail] = React.useState({});
   const load = async (refresh = false) => {
     if (!query || !active) return;
     const read = scope.begin('detail');
     if (!read) return;
-    setDetail((previous) => ({ scope, attempt: previous.scope === scope ? previous.attempt : undefined, busy: true }));
+    setDetail({ scope, busy: true });
     try {
-      const value = await query({ action: 'attempt', attemptId: attempt.id, challengeId: attempt.challengeId,
+      const value = await query({ action: 'attempt', includeScoringDetails: true, attemptId: attempt.id, challengeId: attempt.challengeId,
         ...(attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}) }, read.signal);
       if (!read.isCurrent()) return;
-      if (value?.ok === false || Number(value?.id) !== attempt.id || String(value.challengeId) !== attempt.challengeId
+      if (value?.ok === false) {
+        setDetail({ scope, error: detailReadError(value.error) });
+        return;
+      }
+      if (Number(value?.id) !== attempt.id || String(value.challengeId) !== attempt.challengeId
         || (attempt.baseUrl && value.baseUrl && value.baseUrl !== attempt.baseUrl)) throw new Error();
       if (olderDetail(attempt, value)) {
-        setDetail({ scope });
+        setDetail(value.scoringDetails?.redacted === true
+          ? { scope, redaction: { redacted: true, info: value.scoringDetails.info } }
+          : { scope, error: msg('评分详情尚未更新，当前显示历史摘要。', 'Score details are behind the current history summary.') });
         return;
       }
       setDetail({ scope, attempt: value });
-      if (refresh) onRefresh({ ...attempt, ...value, baseUrl: attempt.baseUrl });
-    } catch {
-      if (read.isCurrent()) setDetail({ scope, error: msg('评分详情读取失败。', 'Could not load score details.') });
+      if (refresh) onRefresh({ ...attempt, ...refreshedAttemptFields(attempt, value, compareAttemptRevisions(attempt, value)) });
+    } catch (error) {
+      if (read.isCurrent()) setDetail({ scope, error: detailReadError(error) });
     } finally { read.finish(); }
   };
   React.useEffect(() => {
     void load();
     return () => scope.abort('detail');
   }, [scope]);
-  const value = detail.scope === scope && detail.attempt && !olderDetail(attempt, detail.attempt) ? { ...attempt, ...detail.attempt } : attempt;
+  const current = detail.scope === scope ? detail : {};
+  const fresh = current.attempt && !olderDetail(attempt, current.attempt) ? current.attempt : undefined;
+  const feedback = current.redaction || fresh?.scoringDetails;
+  const value = fresh ? { ...attempt, ...fresh } : attempt;
   const delta = compareFinalScores(value, compared?.attempt);
-  const dimensions = scoreDimensions(value);
+  const { finalScore, referenceScore, scoring } = attemptScore(value);
+  const dimensions = scoreDimensions(fresh);
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
   const received = platformReceivedBundle(value);
@@ -238,20 +250,29 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
     h('header', null, h('div', null,
       h('span', { className: 'pg-submit-kicker' }, 'SCORECARD', compared ? msg(' · 对比 2 次提交', ' · Comparing 2 submissions') : ''),
       h('h2', null, value.challengeTitle || attempt.challengeTitle || attempt.challengeId)),
-      h('div', null, h('strong', null, scoreText(attemptScore(value).finalScore)), h('small', null, msg('最终分数', 'Final score')))),
+      h('div', null, h('strong', null, formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax)),
+        h('small', null, referenceScore !== undefined ? msg('参考分（未确认最终）', 'Reference score (not final)') : msg('最终分数', 'Final score')),
+        feedback?.redacted !== true && feedback?.admin_set === true ? h('small', null, msg('主办方手动设定', 'Set manually by the organizer')) : null)),
     compared ? h('div', { className: 'pg-submit-compared' }, h('span', null, `# ${attempt.id}`), h('span', null, `# ${compared.attempt.id}`),
       h('strong', null, msg('总分', 'Total'), ' ', delta === undefined ? '—' : `${delta >= 0 ? '+' : ''}${Number(delta.toFixed(3))}`)) : null,
     dimensions.length ? h('ul', { className: 'pg-submit-dimensions', 'aria-label': msg('分维度评分', 'Score dimensions') },
-      dimensions.map(([label, score]) => h('li', { key: label }, h('span', null, label),
-        score >= 0 && score <= 1 ? h('meter', { min: 0, max: 1, value: score, 'aria-label': label }) : null, h('strong', null, score)))) : null,
+      dimensions.map(([label, score]) => h('li', { key: label }, h('span', null, metricLabel(label)),
+        score >= 0 && score <= 1 ? h('meter', { min: 0, max: 1, value: score, 'aria-label': metricLabel(label) }) : null, h('strong', null, score)))) : null,
     h('dl', null, ...[
       [msg('平台状态', 'Platform status'), status],
       [msg('评测包', 'Evaluation bundle'), missing ? msg('未收到', 'Missing') : received ? msg('已接收', 'Received') : '—'],
       [msg('提交者', 'Submitter'), value.authorName || relationOf(row)],
     ].map(([name, fact]) => h('div', { key: name }, h('dt', null, name), h('dd', null, fact)))),
-    detail.scope === scope && detail.error ? h('p', { className: 'pg-error', role: 'alert' }, detail.error) : null,
+    current.error ? h('p', { className: 'pg-error', role: 'alert' }, current.error)
+      : h('div', { className: 'pg-submit-feedback' },
+        feedback?.redacted === true ? h('strong', null, msg('评测细节暂不可见', 'Evaluation details are currently hidden'))
+          : feedback?.summary ? h(React.Fragment, null, h('strong', null, msg('平台评分说明', 'Platform scoring explanation')), h('p', null, feedback.summary)) : null,
+        feedback?.info ? h('p', null, feedback.info) : null,
+        !feedback?.redacted && !feedback?.summary && !feedback?.info ? h('p', { className: 'pg-note' },
+          fresh ? msg('当前记录暂无可见评分说明', 'No visible scoring explanation for this record.')
+            : current.busy ? msg('正在读取评分详情…', 'Loading score details…') : msg('当前仅显示提交摘要。', 'Showing the submission summary.')) : null),
     h('div', { className: 'pg-actions' },
-      button(msg('刷新结果', 'Refresh result'), () => load(true), { disabled: detail.scope === scope && detail.busy }),
+      button(msg('刷新结果', 'Refresh result'), () => load(true), { disabled: current.busy }),
       row.session ? button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); }) : null));
 }
 
@@ -319,11 +340,11 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
               h('td', null, attempt.challengeTitle || attempt.challengeId), h('td', null, statusBadge(row)),
               h('td', null, relationOf(row)), h('td', null, h('time', null, displayTime(attempt.createdAt))),
               h('td', { className: scoring.referenceScore !== undefined ? 'pg-submit-reference-score' : undefined },
-                scoreText(scoring.finalScore ?? scoring.referenceScore)));
+                formatAttemptScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)));
           })))),
         loaded?.length && !filtered.length ? h('p', { className: 'pg-note' }, msg('已加载记录中没有匹配的提交。', 'No matching submissions in the loaded history.')) : null,
         history.nextCursor ? h('footer', null, button(msg('加载更多', 'Load more'), history.loadMore, { disabled: history.busy })) : null),
-      focused ? h(Scorecard, { row: focused, compared, query, active, openTask,
+      focused ? h(Scorecard, { row: focused, compared, account, query, active, openTask,
         onRefresh: (value) => {
           if (!scope.isCurrent()) return;
           setUpdates((previous) => ({ scope, items: { ...(previous.scope === scope ? previous.items : {}),

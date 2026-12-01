@@ -1,7 +1,7 @@
 import { getPreference, msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import { CodexChats } from '../controller/codex-chats.js';
 import * as React from 'react';
-import { locales, stateLabel, zhText } from '../shared/locale.js';
+import { metricLabel, stateLabel, zhText } from '../shared/locale.js';
 import { h } from '../shared/react.js';
 import { css } from '../shared/styles.js';
 import { statusTone } from '../shared/display.js';
@@ -99,7 +99,7 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
       data.metrics?.length ? h(React.Fragment, null,
         h('p', { className: 'pg-note' }, t('metricTitle')),
         h('dl', { className: 'pg-metrics' }, data.metrics.map((item) => h('div', { key: item.label, className: 'pg-metric' },
-          h('dt', null, Object.hasOwn(locales.en.metrics, item.label) ? t(`metrics.${item.label}`) : item.label),
+          h('dt', null, metricLabel(item.label, t)),
           h('dd', null, String(item.score))))),
         h('p', { className: 'pg-note' }, t('metricHint'))) : null,
       data.violations?.length ? h('ul', { className: 'pg-error' }, data.violations.slice(0, 5).map((item, index) => h('li', { key: index }, item.message || item.rule))) : null,

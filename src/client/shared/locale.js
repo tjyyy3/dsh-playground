@@ -79,5 +79,7 @@ function stateLabel(state, t) {
 
 const zhText = (key) => key.split('.').reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key;
 
+export const metricLabel = (label, t = zhText) => Object.hasOwn(locales.en.metrics, label) ? t(`metrics.${label}`) : label;
+
 export { locales, stateLabel, zhText };
 
