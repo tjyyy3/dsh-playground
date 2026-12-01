@@ -123,6 +123,8 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
             h('p', null, [challengeId, state.context?.competition, state.context?.period].filter(Boolean).join(' · '))))),
       h('fieldset', { className: 'pg-handoff-section', 'aria-describedby': message ? groupName + '-status' : undefined },
         h('legend', { className: 'pg-dialog-label' }, msg('目标工作区', 'Target workspace')),
+        h('p', { className: 'pg-note' }, msg('交接时会请助手在所选工作区的赛题专用子目录中工作。首次参赛可先添加一个专用工作区。',
+          'Handoff asks the assistant to work in a challenge-specific subdirectory of the selected workspace. If this is your first challenge, you can add a dedicated workspace here.')),
         workspaces.items.map((item) => {
           const checked = item.workspaceId === activeId;
           const status = controllerStatus(item);

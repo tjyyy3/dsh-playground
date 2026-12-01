@@ -187,7 +187,24 @@ const plugin = {
       // Its owner has registered the shared Session store by the time it declares conversation.view.
       const store = ctx.slots.entries('conversation.session').find((entry) => entry.children?.['conversation.view'])?.store;
       return ctx.slots.register({ name: 'playground.controller.content', store: typeof store === 'object' ? store : undefined,
-        inject: () => ({ hooks: { controllerTrajectory } }) }, ControllerSessionContent);
+        inject: (sessionId) => {
+          const binding = ctx.sessions?.binding?.(sessionId);
+          return {
+            hooks: { controllerTrajectory },
+            initializeDraft(expectedId, prompt) {
+              if (!binding || binding.sessionId !== sessionId || expectedId !== sessionId
+                || controllerSelection.sessionId !== sessionId || ctx.sessions.binding(sessionId) !== binding
+                || !(ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView > 0)) return 'stale';
+              const input = ctx.get?.('conversation')?.input;
+              if (typeof input?.requestDraftInitialization !== 'function') return 'blocked';
+              try {
+                return input.requestDraftInitialization(binding, { prompt, whenDraftExists: 'keep' });
+              } catch {
+                return 'blocked';
+              }
+            },
+          };
+        } }, ControllerSessionContent);
     }));
     ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
       name: 'sidebar.panellist', id: 'playground', order: 20, label: () => 'Playground', locale: 'playground',

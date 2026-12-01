@@ -3226,6 +3226,10 @@ function ControllerHandoffDialog({
         "fieldset",
         { className: "pg-handoff-section", "aria-describedby": message2 ? groupName + "-status" : void 0 },
         h("legend", { className: "pg-dialog-label" }, msg("目标工作区", "Target workspace")),
+        h("p", { className: "pg-note" }, msg(
+          "交接时会请助手在所选工作区的赛题专用子目录中工作。首次参赛可先添加一个专用工作区。",
+          "Handoff asks the assistant to work in a challenge-specific subdirectory of the selected workspace. If this is your first challenge, you can add a dedicated workspace here."
+        )),
         workspaces.items.map((item) => {
           const checked = item.workspaceId === activeId;
           const status = controllerStatus(item);
@@ -3301,6 +3305,75 @@ function ControllerHandoffDialog({
   );
 }
 __name(ControllerHandoffDialog, "ControllerHandoffDialog");
+
+// src/client/controller/starters.js
+var import_react14 = require("react");
+function ControllerStarters({ expectedId, initializeDraft }) {
+  const [feedback, setFeedback] = (0, import_react14.useState)(null);
+  const suggestions = [
+    [
+      msg("读懂赛题", "Explain the challenge"),
+      msg("请用通俗的话讲讲赛题［题号］在研究什么、要交什么。", "In plain language, what is challenge [challenge ID] investigating, and what do I need to submit?")
+    ],
+    [
+      msg("先审计划", "Review the plan first"),
+      msg("请先为赛题［题号］列出假设、方法和验证计划。等我确认后再派工或改文件。", "For challenge [challenge ID], outline the assumptions, methods and validation plan. Wait for my confirmation before assigning work or changing files.")
+    ],
+    [
+      msg("补充专业判断", "Add domain insight"),
+      msg("我想补充一个专业判断：……。它适用于……，可以用……检验。", "My hypothesis is [hypothesis]. It applies under [conditions] and could be tested using [method].")
+    ],
+    [
+      msg("复核结果", "Review results"),
+      msg("请复核目前的结果，列出可疑之处和证据。先把意见给我，等我确认后再改动。", "Review the current results and list any questionable findings with their evidence. Report back and wait for my confirmation before making changes.")
+    ],
+    [
+      msg("了解进度", "Check progress"),
+      msg("这道题进行到哪一步了？哪些结论已核实，哪里需要我决定？", "How far along is this challenge? Which conclusions have been verified, and what decisions do you need from me?")
+    ]
+  ];
+  const selection = feedback?.initializeDraft === initializeDraft ? feedback : null;
+  const fallback = selection && selection.result !== "applied";
+  const status = {
+    applied: msg("已填入草稿，可编辑后发送。", "Draft filled. Edit it before sending."),
+    preserved: msg("已保留原草稿。", "Your existing draft was kept."),
+    stale: msg("主控对话已切换，请手动复制建议。", "The controller chat changed. Copy the suggestion to use it."),
+    blocked: msg("输入框暂时无法预填，请手动复制建议。", "The composer is unavailable. Copy the suggestion to use it.")
+  };
+  return h(
+    "div",
+    { className: "pg-controller-starters" },
+    h(
+      "div",
+      { className: "pg-starter-options", role: "group", "aria-label": msg("起步语句", "Conversation starters") },
+      suggestions.map(([label2, prompt]) => h("button", {
+        key: label2,
+        type: "button",
+        className: "pg-button",
+        title: prompt,
+        onClick: /* @__PURE__ */ __name(() => setFeedback({ initializeDraft, prompt, result: initializeDraft(expectedId, prompt) }), "onClick")
+      }, label2))
+    ),
+    h("span", { role: "status" }, selection && status[selection.result]),
+    fallback && h(
+      "div",
+      { className: "pg-starter-copy" },
+      h("span", null, selection.prompt),
+      h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(async () => {
+        let copied;
+        try {
+          await navigator.clipboard.writeText(selection.prompt);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+        setFeedback((current) => current === selection ? { ...selection, copied } : current);
+      }, "onClick") }, msg("复制建议", "Copy suggestion")),
+      h("span", { role: "status" }, selection.copied === true ? msg("已复制。", "Copied.") : selection.copied === false ? msg("请选中建议文字复制。", "Select the suggestion text and copy it.") : null)
+    )
+  );
+}
+__name(ControllerStarters, "ControllerStarters");
 
 // src/client/controller/competition-notices.js
 var React10 = __toESM(require("react"), 1);
@@ -3948,6 +4021,11 @@ ${embeddedThemeCss}
   .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-view-switch .pg-button { min-height:28px; padding:0 12px; border:0; border-radius:var(--pg-r4); font-size:12.5px; color:var(--pg-muted); }
   .pg-controller-view-switch .pg-button[aria-pressed=true] { background:var(--pg-selected); color:var(--pg-text); }
+  .pg-controller-starters { flex:0 1 auto; overflow:auto; padding:6px var(--pg-s12); border-top:1px solid var(--pg-line); color:var(--pg-muted); font-size:12px; }
+  .pg-starter-options,.pg-starter-copy { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
+  .pg-controller-starters .pg-button { min-height:28px; padding:2px 8px; }
+  .pg-starter-copy { margin-top:4px; }
+  .pg-starter-copy > span:first-child { user-select:text; color:var(--pg-text); }
   .pg-controller-placeholder { margin:auto; max-width:440px; padding:var(--pg-s24); line-height:1.6; }
   .pg-controller-resize { box-sizing:border-box; position:relative; z-index:1; flex:none; width:5px; margin-right:-5px; cursor:col-resize; touch-action:none; }
   .pg-controller-resize:hover { background:var(--pg-hover); }
@@ -8347,13 +8425,14 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
   const settling = shellPhase === "blank" && session.openState === "loading" && blank !== true || session.subagent?.address.mode === "continuable" && session.subagent.parentAvailable === void 0;
   const hero = shellPhase === "blank" && (session.openState === "open" || blank === true);
   return renderSlot("playground.controller.content", {
+    expectedId,
     phase: settling ? "settling" : hero ? "hero" : "active",
     hero,
     canSwitchView: shellPhase === "active" && !settling
   });
 }
 __name(ControllerSession, "ControllerSession");
-function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useControllerTrajectory, useStore, renderFactorySlot }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, canSwitchView, useControllerTrajectory, useStore, renderFactorySlot }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory((value) => value);
   const viewRequest = useStore?.((value) => value.viewRequest);
@@ -8377,7 +8456,8 @@ function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useCo
         onClick: /* @__PURE__ */ __name(() => setTraceSessionId(item === trajectoryView ? sessionId : null), "onClick")
       }, item.label()))
     ) : null),
-    renderFactorySlot("conversation.content", { variant: "embedded", phase, hero }, { slots: view.slots })
+    renderFactorySlot("conversation.content", { variant: "embedded", phase, hero }, { slots: view.slots }),
+    view === chatView && phase !== "settling" && sessionId === expectedId ? h(ControllerStarters, { key: sessionId, expectedId, initializeDraft }) : null
   );
 }
 __name(ControllerSessionContent, "ControllerSessionContent");
@@ -11160,7 +11240,7 @@ function ControllerWelcome({ node }) {
     { className: themeClass },
     h("style", null, css),
     h("h3", null, msg("Playground 工作区主控", "Playground workspace controller")),
-    h("p", { className: "pg-note" }, ready ? msg("在下方输入你要协调的工作。试试「请让 Codex 只读检查这个工作区的 README，并告诉我怎么运行测试」。", "Describe the work to coordinate below. Try “Ask Codex to read the workspace README and tell me how to run the tests.”") : msg("请从 Playground 工作台打开或创建工作区主控。", "Open or create a workspace controller from the Playground workbench."))
+    h("p", { className: "pg-note" }, ready ? msg("可以先和主控讨论题意、补充专业判断或审阅验证计划，再决定是否派工。", "Discuss the challenge, add domain insight or review a validation plan with the controller before deciding whether to assign work.") : msg("请从 Playground 工作台打开或创建工作区主控。", "Open or create a workspace controller from the Playground workbench."))
   );
 }
 __name(ControllerWelcome, "ControllerWelcome");
@@ -11349,7 +11429,22 @@ var plugin = {
       return ctx.slots.register({
         name: "playground.controller.content",
         store: typeof store2 === "object" ? store2 : void 0,
-        inject: /* @__PURE__ */ __name(() => ({ hooks: { controllerTrajectory } }), "inject")
+        inject: /* @__PURE__ */ __name((sessionId) => {
+          const binding = ctx.sessions?.binding?.(sessionId);
+          return {
+            hooks: { controllerTrajectory },
+            initializeDraft(expectedId, prompt) {
+              if (!binding || binding.sessionId !== sessionId || expectedId !== sessionId || controllerSelection.sessionId !== sessionId || ctx.sessions.binding(sessionId) !== binding || !(ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView > 0)) return "stale";
+              const input = ctx.get?.("conversation")?.input;
+              if (typeof input?.requestDraftInitialization !== "function") return "blocked";
+              try {
+                return input.requestDraftInitialization(binding, { prompt, whenDraftExists: "keep" });
+              } catch {
+                return "blocked";
+              }
+            }
+          };
+        }, "inject")
       }, ControllerSessionContent);
     }));
     ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({

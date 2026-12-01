@@ -1300,11 +1300,11 @@ test('the controller dialog inspects the selected workspace and opens native cha
   assert.deepEqual(calls.at(-2), ['native', 'controller']);
 });
 
-test('the native controller welcome offers a task the user can type without starting an agent turn', async (t) => {
+test('the native controller welcome invites discussion before assigning work', async (t) => {
   const { registrations, render } = await clientFixture(t);
   const { Component } = registrations.get('playground-controller');
   const tree = render(Component, { node: { outcome: { kind: 'success' } } });
-  assert.match(text(tree), /在下方输入.*让 Codex 只读检查/);
+  assert.match(text(tree), /讨论题意.*审阅验证计划.*决定是否派工/);
 });
 
 test('workbench reads, re-entry, search, filters and source-session changes never execute a command', async (t) => {
@@ -6868,9 +6868,74 @@ test('the scoped controller renderer mounts native content only for the verified
   assert.equal(calls.length, 0);
   assert.equal(text(render(child, { ...props, sessionId: 'controller' })).trim(), 'native');
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], ['playground.controller.content', { phase: 'active', hero: false, canSwitchView: true }]);
+  assert.deepEqual(calls[0], ['playground.controller.content', { expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true }]);
   assert.notEqual(render(child, { ...props, sessionId: 'controller', useSession: (select) => select({ openState: 'error' }) }), 'native');
   assert.equal(calls.length, 1);
+});
+
+test('starter clicks resolve the captured native binding against the current controller and main view', async (t) => {
+  const bindings = new Map(['A', 'B'].map((sessionId) => [sessionId, { sessionId }]));
+  let mainView = 'A';
+  const requests = [];
+  let input = { requestDraftInitialization(binding, options) { requests.push([binding, options]); return 'applied'; } };
+  const f = await clientFixture(t, {
+    sessions: { binding: (id) => bindings.get(id), list: { getSnapshot: () => ({ byId: { [mainView]: { retainedBy: { mainView: 1 } } } }) } },
+    get: (name) => { assert.equal(name, 'conversation'); return { input }; },
+  });
+  const selection = f.registrations.get('main').definition.inject().controllerSelection;
+  selection.sessionId = 'A';
+  const { inject } = f.registrations.get('playground.controller.content').definition;
+  const a = inject('A');
+  const b = inject('B');
+  assert.deepEqual(requests, []);
+  assert.equal(a.initializeDraft('A', 'plan'), 'applied');
+  assert.equal(a.initializeDraft('B', 'plan'), 'stale');
+  selection.sessionId = 'B';
+  assert.equal(a.initializeDraft('A', 'plan'), 'stale');
+  assert.equal(b.initializeDraft('B', 'plan'), 'stale');
+  mainView = 'B';
+  assert.equal(b.initializeDraft('B', 'review'), 'applied');
+  assert.deepEqual(requests, [[bindings.get('A'), { prompt: 'plan', whenDraftExists: 'keep' }],
+    [bindings.get('B'), { prompt: 'review', whenDraftExists: 'keep' }]]);
+  input = undefined;
+  assert.equal(b.initializeDraft('B', 'review'), 'blocked');
+  bindings.set('B', { sessionId: 'B' });
+  assert.equal(b.initializeDraft('B', 'review'), 'stale');
+  bindings.delete('B');
+  assert.equal(b.initializeDraft('B', 'review'), 'stale');
+  assert.equal(requests.length, 2);
+});
+
+test('controller starters only fill on selection and offer the selected text to copy on fallback', async (t) => {
+  const f = await clientFixture(t, {}, { localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null } });
+  const { Component } = f.registrations.get('playground.controller.content');
+  let result = 'applied';
+  const requests = [];
+  const props = { sessionId: 'A', expectedId: 'A', phase: 'hero', useControllerTrajectory: () => false, renderFactorySlot: () => null,
+    initializeDraft(id, prompt) { requests.push([id, prompt]); return result; } };
+  const element = f.find(f.render(Component, props), (node) => node.type?.name === 'ControllerStarters');
+  const render = () => f.render(element.type, element.props);
+  const click = (label) => f.find(render(), buttonLabelled(label)).props.onClick();
+  assert.equal(findAll(render(), (node) => node.type === 'button').length, 5);
+  assert.deepEqual(requests, []);
+  click('Review the plan first');
+  const prompt = requests[0][1];
+  assert.match(prompt, /\[challenge ID\].*Wait for my confirmation/);
+  assert.match(text(render()), /Edit it before sending/);
+  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  const copied = [];
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: async (value) => copied.push(value) } }));
+  for (const fallback of ['preserved', 'blocked', 'stale']) {
+    result = fallback;
+    click('Review the plan first');
+    assert.ok(text(render()).includes(prompt));
+    assert.ok(f.find(render(), buttonLabelled('Copy suggestion')));
+  }
+  assert.deepEqual(copied, []);
+  await click('Copy suggestion');
+  assert.deepEqual(copied, [prompt]);
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every(([id]) => id === 'A'));
 });
 
 test('controller trajectory availability follows developer tools and registered views and disposes both subscriptions', async (t) => {
@@ -6926,7 +6991,7 @@ test('the embedded controller starts in chat and can switch to and from the nati
       inspect: (id) => { nativeViewRequest = { view: 'trajectory', focus: id }; } } };
   };
   const props = {
-    sessionId: 'controller', phase: 'active', hero: false, canSwitchView: true,
+    sessionId: 'controller', expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true,
     useControllerTrajectory: (select) => select(trajectory?.getSnapshot()),
     useStore: (select) => select({ view: 'trajectory', viewRequest: nativeViewRequest }),
     renderFactorySlot: (name, _input, options) => {
@@ -6935,21 +7000,27 @@ test('the embedded controller starts in chat and can switch to and from the nati
     },
   };
   const renderedView = (tree) => f.find(tree, (node) => node.type === 'native-view').props.view;
+  const starters = (tree) => f.find(tree, (node) => node.type?.name === 'ControllerStarters');
   const switcher = (tree) => f.find(tree, (node) => node.props?.['aria-label'] === '主控视图');
   const button = (tree, label) => f.find(switcher(tree), (node) => node.type === 'button' && text(node) === label);
   let tree = f.render(Component, props);
+  assert.ok(starters(tree));
+  assert.equal(starters(f.render(Component, { ...props, phase: 'settling' })), undefined);
+  assert.equal(starters(f.render(Component, { ...props, expectedId: 'other' })), undefined);
   assert.equal(renderedView(tree), 'chat');
   assert.equal(button(tree, '对话').props['aria-pressed'], true);
 
   button(tree, '轨迹').props.onClick();
   tree = f.render(Component, props);
   assert.equal(renderedView(tree), 'trajectory');
+  assert.equal(starters(tree), undefined);
   assert.equal(button(tree, '轨迹').props['aria-pressed'], true);
   assert.equal(renderedView(f.render(Component, { ...props, sessionId: 'second' })), 'chat');
 
   button(tree, '对话').props.onClick();
   tree = f.render(Component, props);
   assert.equal(renderedView(tree), 'chat');
+  assert.ok(starters(tree));
   f.effects.length = 0;
   f.find(tree, (node) => node.type === 'native-view').props.inspect('tool-call-123');
   f.render(Component, props);
@@ -7181,6 +7252,7 @@ test('coordinate participation in a fresh install offers workspace registration 
     pickDirectory: async () => '/chosen-for-contest', query: noticeQuery(singleNotice), dispatch: admittedController });
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   assert.match(text(h.modal()), /还没有工作区/);
+  assert.match(text(h.modal()), /助手在所选工作区的赛题专用子目录中工作.*首次参赛可先添加一个专用工作区/);
   assert.equal(h.modalButton('确认交给主控'), undefined);
   await h.modalButton('添加工作区…').props.onClick();
   await h.refresh();
