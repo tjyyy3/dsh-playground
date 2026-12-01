@@ -250,6 +250,29 @@ test('first workbench entry checks alerts on Home without a workspace and the co
   assert.equal(reads, 3);
 });
 
+test('the controller rail retries a failed competition notice read in the same workbench visit', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-30T12:00:00+08:00'));
+  for (const [name, fail] of [
+    ['unsuccessful response', () => ({ ok: false })],
+    ['rejected request', () => Promise.reject(new Error('competition notices unavailable'))],
+  ]) {
+    await t.test(name, async (t) => {
+      let reads = 0;
+      const h = await workbenchNoticeFixture(t, ({ action }) => {
+        assert.equal(action, 'competition_notices');
+        return ++reads === 1 ? fail() : workbenchNoticeSnapshot('本周比赛');
+      });
+      h.enter();
+      assert.equal(await h.modal(), null);
+      assert.equal(reads, 1);
+
+      h.selectTab('主控');
+      assert.match(text(await h.schedule()), /比赛节奏.*本周比赛/);
+      assert.equal(reads, 2);
+    });
+  }
+});
+
 test('the controller rail refreshes an expired workbench snapshot on entry', async (t) => {
   let now = Date.parse('2026-11-30T12:00:00+08:00');
   t.mock.method(Date, 'now', () => now);
