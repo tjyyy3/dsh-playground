@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { chmod, copyFile, link, mkdir, mkdtemp, readFile, rm, rmdir, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 import { compareVersions, createPlaygroundCli, displayCredentialsPath, parseCliUpdate } from '../lib/cli.js';
 import { windowsJobLaunch } from '../lib/windows-process.js';
 
@@ -58,18 +59,17 @@ const TRICKY = ['DSH Playground plugin', 'a & b', 'a | b', 'a ^ b', '%PATH%', 's
   'C:\\dir with space\\', '(paren) ok', '!PATH!', 'a < b > c'];
 const loginArgv = (value) => ['auth', 'login', '--email', value];
 async function expectArgv(cli, values, { drop = 0, cwd } = {}) {
-  for (const value of values) assert.deepEqual(await cli.authLogin(value, 'synthetic-password', { cwd }), loginArgv(value).slice(drop));
+  for (const value of values) {
+    const argv = await cli.authLogin(value, 'synthetic-password', { cwd });
+    assert.deepEqual(argv, loginArgv(value).slice(drop), JSON.stringify(value));
+  }
 }
-// On Windows every login launch goes through the Job Object supervisor, and each one costs nearly a second
-// (starting PowerShell plus compiling the helper). The per-value loops therefore start the planned command directly,
-// as an uncontained CLI call does, and make one supervised launch with all the values joined into one
-// argument (trailing backslash last). The supervisor's own quoting is checked value by value, in a single
-// launch, by "the Job Object supervisor passes every argument unchanged".
+// Pass the first value through the Windows Job Object supervisor. Start the
+// remaining commands directly to avoid recompiling the helper for each value.
 const uncontained = async (launch) => launch;
-const joinedValue = (values) => [...values.filter((value) => !value.endsWith('\\')), ...values.filter((value) => value.endsWith('\\'))].join(' ');
-async function expectArgvEach(command, values, { drop = 0, cwd } = {}) {
-  await expectArgv(createPlaygroundCli({ command, launchWindowsJob: uncontained }), values, { drop, cwd });
-  await expectArgv(createPlaygroundCli({ command }), [joinedValue(values)], { drop, cwd });
+async function expectArgvEach(command, [supervisedValue, ...otherValues], options) {
+  await expectArgv(createPlaygroundCli({ command }), [supervisedValue], options);
+  await expectArgv(createPlaygroundCli({ command, launchWindowsJob: uncontained }), otherValues, options);
 }
 
 const npmShim = (entry) => [
@@ -88,10 +88,7 @@ const pnpmShim = (entry) => [
 
 test('CLI receives every argument unchanged, including spaces, shell characters and Chinese', async () => {
   const command = await fakeCli(join(root, 'direct', 'fake-cli.mjs'));
-  await expectArgvEach(command, TRICKY);
-  const cli = createPlaygroundCli({ command });
-  const email = 'name+tag&x@example.test';
-  assert.deepEqual(await cli.authLogin(email, 'synthetic-password'), ['auth', 'login', '--email', email]);
+  await expectArgvEach(command, ['name+tag&x@example.test', ...TRICKY]);
 });
 
 test('Windows: the Job Object supervisor passes every argument unchanged', { skip: process.platform !== 'win32' }, async () => {
@@ -99,13 +96,11 @@ test('Windows: the Job Object supervisor passes every argument unchanged', { ski
   const values = [...TRICKY, '', 'trailing \\\\', '\\"quoted\\"'];
   const launch = await windowsJobLaunch({ file: process.execPath, args: [script, ...values] });
   try {
-    const stdout = await new Promise((resolve, reject) => {
-      const child = spawn(launch.file, launch.args, { env: { ...process.env, ...launch.env }, windowsHide: true });
-      let output = '';
-      child.stdout.setEncoding('utf8');
-      child.stdout.on('data', (chunk) => { output += chunk; });
-      child.on('error', reject);
-      child.on('close', (code) => (code === 0 ? resolve(output) : reject(new Error(`supervisor exited with ${code}`))));
+    const { stdout } = await promisify(execFile)(launch.file, launch.args, {
+      env: { ...process.env, ...launch.env },
+      windowsHide: true,
+      timeout: 10000,
+      killSignal: 'SIGKILL',
     });
     assert.deepEqual(JSON.parse(stdout), values);
     assert.equal(launch.notStarted(), false);
@@ -560,13 +555,10 @@ test('Windows: an unrecognized shim falls back to cmd and still passes safe argu
   await fakeCli(join(bin, 'entry'));
   await writeFile(join(bin, 'fakeother.cmd'), '@node "%~dp0entry" %*\r\n');
   const command = join(bin, 'fakeother.cmd');
-  await expectArgvEach(command, ['DSH Playground plugin', '中文 参数', '(paren) ok', 'C:\\dir with space\\', 'C:\\a\\b']);
-  const cli = createPlaygroundCli({ command, launchWindowsJob: uncontained });
-  assert.deepEqual(await cli.authLogin('name+tag@example.test', 'synthetic-password'), ['auth', 'login', '--email', 'name+tag@example.test']);
-  for (const value of ['', ',', ';', '=', 'a,b;c=d', ' , ; = ']) {
-    assert.deepEqual(await cli.authLogin(value, 'synthetic-password'),
-      ['auth', 'login', '--email', value], JSON.stringify(value));
-  }
+  await expectArgvEach(command, [
+    '', 'DSH Playground plugin', '中文 参数', '(paren) ok', 'C:\\dir with space\\', 'C:\\a\\b',
+    'name+tag@example.test', ',', ';', '=', 'a,b;c=d', ' , ; = ',
+  ]);
 });
 
 test('Windows: the cmd fallback refuses arguments cmd would interpret', { skip: process.platform !== 'win32' }, async () => {
