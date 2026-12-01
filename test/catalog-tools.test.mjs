@@ -376,6 +376,14 @@ function fixedCatalogClient(challengeIds, getChallenge) {
   };
 }
 
+test('an empty fixed-id page can be read without credentials', async () => {
+  const client = fixedCatalogClient([]);
+  client.currentToken = async () => { throw new Error('credentials unavailable'); };
+  const { catalog } = createCatalog({ client });
+  const result = await catalog({ ...fixedArgs, page: 2 }, exec);
+  assert.deepEqual(result.challenges.items, []);
+});
+
 test('the workbench catalog refresh reads every fixed-id card again', async () => {
   const reads = [];
   const client = fixedCatalogClient(['A', 'B'], async (id) => { reads.push(id); return { id, title: id }; });
