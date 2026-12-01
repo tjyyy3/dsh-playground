@@ -405,6 +405,14 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
   const stages = { awaiting_user: msg('等待配额答复，尚未派发', 'Awaiting your quota decision before dispatch'), dispatching: msg('正在交接', 'Handing off'), dispatched: msg('已派发给 Agent，尚未取得新编号', 'Sent to the Agent. Awaiting a submission ID.'),
     not_created: msg('未创建新提交', 'No new submission created'), created: msg('已创建，上传状态未确认', 'Created. Upload unconfirmed.'), uploaded: msg('Agent 报告已上传', 'Agent reports a successful upload'), upload_failed: msg('已创建，Agent 报告上传失败', 'Created. Agent reports an upload failure.'),
     unknown: msg('结果未知，先核对已有提交', 'Outcome unknown. Check existing submissions first.'), running: msg('平台已接收，处理中', 'Received by the platform and processing'), final: msg('平台已返回最终结果', 'Final result received') };
+  const materialReferenceInputs = (readOnly, className) => [
+    ['outputs_path', msg('产物目录', 'Output directory'), msg('解题输出所在的文件夹。', 'The folder containing the solution outputs.')],
+    ['bundle_path', msg('评测包路径', 'Evaluation bundle path'), msg('已准备好的评测文件包。', 'The file packaged for evaluation.')],
+    ['trace_path', msg('执行轨迹路径', 'Execution trace path'), msg('已有的解题过程记录。', 'The existing record of the work performed.')],
+    ['manifest_path', msg('Manifest 路径', 'Manifest path'), msg('列出提交材料的清单文件。', 'The manifest listing the submission materials.')],
+  ].map(([key, label, description]) => h('label', { key, className }, label,
+    h('input', { className: 'pg-input', value: files[key] || '', disabled: readOnly,
+      onChange: (event) => setFiles({ ...files, [key]: event.target.value }) }), h('small', null, description)));
   if (inline) {
     const risk = showQuota;
     const counts = request?.counts;
@@ -420,13 +428,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     const referenceFields = h('details', { className: 'pg-submit-references' },
       h('summary', null, msg('材料引用（可选）', 'Material references (optional)'),
         h('small', null, msg('通常可以留空，由助手按题面处理。要指定已有文件的位置时再展开。', 'Usually you can leave these blank. Expand to specify the location of existing files.'))),
-      h('div', null, ...[
-        ['bundle_path', msg('评测包路径', 'Evaluation bundle path'), msg('已准备好的评测文件包。', 'The file packaged for evaluation.')],
-        ['trace_path', msg('执行轨迹路径', 'Execution trace path'), msg('已有的解题过程记录。', 'The existing record of the work performed.')],
-        ['outputs_path', msg('产物目录', 'Output directory'), msg('解题输出所在的文件夹。', 'The folder containing the solution outputs.')],
-        ['manifest_path', msg('Manifest 路径', 'Manifest path'), msg('列出提交材料的清单文件。', 'The manifest listing the submission materials.')],
-      ].map(([key, label, description]) => h('label', { key }, label, h('input', { className: 'pg-input', value: files[key] || '', disabled: disabled || active || risk,
-        onChange: (event) => setFiles({ ...files, [key]: event.target.value }) }), h('small', null, description)))),
+      h('div', null, ...materialReferenceInputs(disabled || active || risk)),
       h('p', { className: 'pg-note' }, msg('必需材料与格式以题面为准。这里只传递路径，不读取内容或检查格式。', 'The statement specifies the required materials and formats. Only paths are passed. Contents and formats are unchecked.')));
     const cancel = canCancel ? h('button', { type: 'button', className: 'pg-button', disabled: busy || !allowed,
       onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request')) : null;
@@ -472,9 +474,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     task && task.mode !== 'author' ? h(React.Fragment, null,
       h('p', { className: 'pg-note' }, msg('提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。', 'The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.')),
       h('details', { className: 'pg-advanced' }, h('summary', null, msg('材料引用（可选）', 'Material references (optional)')),
-        h('div', { className: 'pg-form' }, ...[['outputs_path', msg('产物目录', 'Output directory')], ['bundle_path', msg('评测包路径', 'Evaluation bundle path')], ['trace_path', msg('执行轨迹路径', 'Execution trace path')], ['manifest_path', msg('Manifest 路径', 'Manifest path')]].map(([key, label]) =>
-          h('label', { key, className: 'pg-field' }, label, h('input', { className: 'pg-input', value: files[key] || '', disabled: disabled || active,
-            onChange: (event) => setFiles({ ...files, [key]: event.target.value }) })))),
+        h('div', { className: 'pg-form' }, ...materialReferenceInputs(disabled || active, 'pg-field')),
         h('p', { className: 'pg-note' }, msg('仅传递路径，不读取内容或检查格式。留空时由 Agent 根据任务上下文处理，外部材料需先授权。', 'Only paths are passed. The plugin does not read files or check their format. Leave the fields blank to use the task context. External materials require permission.'))),
       h('div', { className: 'pg-actions' },
         h('button', { className: 'pg-button pg-primary', disabled: disabled || active || pendingQuota, onClick: () => act({ action: 'request', ...files }) }, msg('提交', 'Submit')),

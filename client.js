@@ -7680,6 +7680,23 @@ function TaskWorkflow({
     running: msg("平台已接收，处理中", "Received by the platform and processing"),
     final: msg("平台已返回最终结果", "Final result received")
   };
+  const materialReferenceInputs = /* @__PURE__ */ __name((readOnly, className) => [
+    ["outputs_path", msg("产物目录", "Output directory"), msg("解题输出所在的文件夹。", "The folder containing the solution outputs.")],
+    ["bundle_path", msg("评测包路径", "Evaluation bundle path"), msg("已准备好的评测文件包。", "The file packaged for evaluation.")],
+    ["trace_path", msg("执行轨迹路径", "Execution trace path"), msg("已有的解题过程记录。", "The existing record of the work performed.")],
+    ["manifest_path", msg("Manifest 路径", "Manifest path"), msg("列出提交材料的清单文件。", "The manifest listing the submission materials.")]
+  ].map(([key2, label2, description2]) => h(
+    "label",
+    { key: key2, className },
+    label2,
+    h("input", {
+      className: "pg-input",
+      value: files[key2] || "",
+      disabled: readOnly,
+      onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
+    }),
+    h("small", null, description2)
+  )), "materialReferenceInputs");
   if (inline) {
     const risk = showQuota;
     const counts = request?.counts;
@@ -7701,17 +7718,7 @@ function TaskWorkflow({
         msg("材料引用（可选）", "Material references (optional)"),
         h("small", null, msg("通常可以留空，由助手按题面处理。要指定已有文件的位置时再展开。", "Usually you can leave these blank. Expand to specify the location of existing files."))
       ),
-      h("div", null, ...[
-        ["bundle_path", msg("评测包路径", "Evaluation bundle path"), msg("已准备好的评测文件包。", "The file packaged for evaluation.")],
-        ["trace_path", msg("执行轨迹路径", "Execution trace path"), msg("已有的解题过程记录。", "The existing record of the work performed.")],
-        ["outputs_path", msg("产物目录", "Output directory"), msg("解题输出所在的文件夹。", "The folder containing the solution outputs.")],
-        ["manifest_path", msg("Manifest 路径", "Manifest path"), msg("列出提交材料的清单文件。", "The manifest listing the submission materials.")]
-      ].map(([key2, label2, description2]) => h("label", { key: key2 }, label2, h("input", {
-        className: "pg-input",
-        value: files[key2] || "",
-        disabled: disabled || active || risk,
-        onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
-      }), h("small", null, description2)))),
+      h("div", null, ...materialReferenceInputs(disabled || active || risk)),
       h("p", { className: "pg-note" }, msg("必需材料与格式以题面为准。这里只传递路径，不读取内容或检查格式。", "The statement specifies the required materials and formats. Only paths are passed. Contents and formats are unchecked."))
     );
     const cancel = canCancel ? h("button", {
@@ -7805,12 +7812,7 @@ function TaskWorkflow({
         "details",
         { className: "pg-advanced" },
         h("summary", null, msg("材料引用（可选）", "Material references (optional)")),
-        h("div", { className: "pg-form" }, ...[["outputs_path", msg("产物目录", "Output directory")], ["bundle_path", msg("评测包路径", "Evaluation bundle path")], ["trace_path", msg("执行轨迹路径", "Execution trace path")], ["manifest_path", msg("Manifest 路径", "Manifest path")]].map(([key2, label2]) => h("label", { key: key2, className: "pg-field" }, label2, h("input", {
-          className: "pg-input",
-          value: files[key2] || "",
-          disabled: disabled || active,
-          onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
-        })))),
+        h("div", { className: "pg-form" }, ...materialReferenceInputs(disabled || active, "pg-field")),
         h("p", { className: "pg-note" }, msg("仅传递路径，不读取内容或检查格式。留空时由 Agent 根据任务上下文处理，外部材料需先授权。", "Only paths are passed. The plugin does not read files or check their format. Leave the fields blank to use the task context. External materials require permission."))
       ),
       h(
@@ -10026,11 +10028,13 @@ function useHistory(query, active, context, limit) {
         ...cursor ? { cursor } : {}
       }, read.signal);
       if (!read.isCurrent()) return;
-      if (result?.error?.code === "account_changed") {
-        setData({ scope, busy: false, error: msg("账号已更改，请在连接设置中重新检测。", "The account changed. Check sign-in again in Connection settings.") });
+      const errorCode = result?.error?.code;
+      if (errorCode === "account_changed" || errorCode === "authentication_required") {
+        const error = errorCode === "authentication_required" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : msg("账号已更改，请在连接设置中重新检测。", "The account changed. Check sign-in again in Connection settings.");
+        setData({ scope, busy: false, errorCode, error });
         return;
       }
-      if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(result?.error?.code === "authentication_required" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : safeMessage(result?.error?.message));
+      if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(safeMessage(result?.error?.message));
       const byKey = new Map((cursor ? current.items : []).map((item) => [rowKey(item), item]));
       for (const item of result.items) {
         if (!item || !Number.isSafeInteger(item.id)) continue;
@@ -10253,8 +10257,9 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
   if (showSubmissionCounts) {
     if (authStatus === "checking") countText = msg("正在核对当前账号…", "Checking the current account…");
     else if (authStatus === "unavailable" || authStatus === "authenticated" && account == null) countText = msg("暂时无法确认账号，请在连接设置中重新检测。", "Could not verify the account. Check sign-in again in Connection settings.");
-    else if (account == null) countText = msg("登录后可查看本题提交次数。", "Sign in to see your submission count for this challenge.");
+    else if (account == null || history.errorCode === "authentication_required") countText = msg("登录后可查看本题提交次数。", "Sign in to see your submission count for this challenge.");
     else if (conflict || !scope.challengeId) countText = msg("无法核对本题或平台，提交次数不可用。", "Cannot verify the challenge or platform for this count.");
+    else if (history.errorCode === "account_changed") countText = history.error;
     else if (history.error) countText = msg("本题提交次数读取失败。可在本题提交历史中重试。", "Could not load the submission count. Retry in challenge history.");
     else if (counts?.scope === "current_account" && counts.date) countText = submissionCountsLine(counts, submissionLimitsOf(state, scope.challengeId), { datedChallenge: true });
     else if (query && active && !history.items) countText = msg("正在读取本题提交次数…", "Loading the submission count for this challenge…");

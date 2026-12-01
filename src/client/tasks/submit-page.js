@@ -43,12 +43,14 @@ function useHistory(query, active, context, limit) {
       const result = await query({ action: 'my_attempts', limit, ...(challengeId ? { challengeId } : { allChallenges: true }),
         ...(account != null && challengeId ? { expectedAccountId: String(account) } : {}), ...(baseUrl ? { baseUrl } : {}), ...(cursor ? { cursor } : {}) }, read.signal);
       if (!read.isCurrent()) return;
-      if (result?.error?.code === 'account_changed') {
-        setData({ scope, busy: false, error: msg('账号已更改，请在连接设置中重新检测。', 'The account changed. Check sign-in again in Connection settings.') });
+      const errorCode = result?.error?.code;
+      if (errorCode === 'account_changed' || errorCode === 'authentication_required') {
+        const error = errorCode === 'authentication_required' ? msg('登录后可查看提交历史。', 'Sign in to view submissions.')
+          : msg('账号已更改，请在连接设置中重新检测。', 'The account changed. Check sign-in again in Connection settings.');
+        setData({ scope, busy: false, errorCode, error });
         return;
       }
-      if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(result?.error?.code === 'authentication_required'
-        ? msg('登录后可查看提交历史。', 'Sign in to view submissions.') : safeMessage(result?.error?.message));
+      if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(safeMessage(result?.error?.message));
       const byKey = new Map((cursor ? current.items : []).map((item) => [rowKey(item), item]));
       for (const item of result.items) {
         if (!item || !Number.isSafeInteger(item.id)) continue;
@@ -190,8 +192,9 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
   if (showSubmissionCounts) {
     if (authStatus === 'checking') countText = msg('正在核对当前账号…', 'Checking the current account…');
     else if (authStatus === 'unavailable' || (authStatus === 'authenticated' && account == null)) countText = msg('暂时无法确认账号，请在连接设置中重新检测。', 'Could not verify the account. Check sign-in again in Connection settings.');
-    else if (account == null) countText = msg('登录后可查看本题提交次数。', 'Sign in to see your submission count for this challenge.');
+    else if (account == null || history.errorCode === 'authentication_required') countText = msg('登录后可查看本题提交次数。', 'Sign in to see your submission count for this challenge.');
     else if (conflict || !scope.challengeId) countText = msg('无法核对本题或平台，提交次数不可用。', 'Cannot verify the challenge or platform for this count.');
+    else if (history.errorCode === 'account_changed') countText = history.error;
     else if (history.error) countText = msg('本题提交次数读取失败。可在本题提交历史中重试。', 'Could not load the submission count. Retry in challenge history.');
     else if (counts?.scope === 'current_account' && counts.date) countText = submissionCountsLine(counts, submissionLimitsOf(state, scope.challengeId), { datedChallenge: true });
     else if (query && active && !history.items) countText = msg('正在读取本题提交次数…', 'Loading the submission count for this challenge…');

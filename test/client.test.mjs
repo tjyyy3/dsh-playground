@@ -9589,6 +9589,10 @@ test('[submit-page] incomplete counts never claim zero and a late read cannot cr
   const tree = view.update(next);
   assert.match(text(tree), /本题已核实 0 次，占名额次数未知（记录可能不完整）/);
   assert.doesNotMatch(text(tree), /已提交 0 次|9 次/);
+  const expired = { history: { ...pane.props.history, query: async () => ({ ok: false, error: { code: 'authentication_required' } }) } };
+  view.update(expired);
+  await settle();
+  assert.match(text(view.update(expired)), /登录后可查看本题提交次数/);
   const signedOut = view.update({ history: { ...pane.props.history, account: undefined } });
   assert.match(text(signedOut), /登录后可查看本题提交次数/);
   for (const [authStatus, message] of [['checking', /正在核对当前账号/], ['unavailable', /连接设置中重新检测/]]) {
