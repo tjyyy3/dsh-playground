@@ -1,4 +1,4 @@
-import { currentLanguage } from './language.js';
+import { currentLanguage } from './preferences.js';
 
 const locales = {
   zh: {

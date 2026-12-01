@@ -1,4 +1,4 @@
-import { msg } from '../shared/language.js';
+import { msg } from '../shared/preferences.js';
 import { webRootOf } from '../shared/display.js';
 import * as React from 'react';
 import { h } from '../shared/react.js';

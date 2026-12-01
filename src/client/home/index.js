@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { currentLanguage, msg } from '../shared/language.js';
+import { currentLanguage, msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';

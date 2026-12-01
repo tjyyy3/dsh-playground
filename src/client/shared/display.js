@@ -1,4 +1,4 @@
-import { msg } from './language.js';
+import { msg } from './preferences.js';
 import { h } from './react.js';
 import { webRootOf } from './web-address.js';
 

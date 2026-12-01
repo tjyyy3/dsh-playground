@@ -1,4 +1,4 @@
-import { msg } from '../shared/language.js';
+import { msg } from '../shared/preferences.js';
 
 const controllerMessages = new Map([
   ['赛事所属平台已变更，请重新打开赛事提醒。', 'The competition platform has changed. Reopen the competition alert.'],

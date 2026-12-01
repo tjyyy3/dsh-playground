@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { validPreflightMetadata } from '../../../lib/authoring-metadata.js';
 import { h } from '../shared/react.js';
-import { msg, usePluginLanguage } from '../shared/language.js';
+import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { authoringCss } from './styles.js';
 

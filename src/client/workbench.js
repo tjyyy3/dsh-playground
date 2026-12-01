@@ -1,4 +1,4 @@
-import { msg, usePluginLanguage } from './shared/language.js';
+import { msg, usePluginLanguage } from './shared/preferences.js';
 import * as React from 'react';
 import { attemptKey, attemptRefreshMs, clock, noArchiveError, receiptAttemptId, receiptKey, receiptPending, refreshAttempts, taskAttemptScope, unarchiveFocusMs, visibleRefreshGapMs, withLatestAttempt } from './tasks/attempts.js';
 import { h } from './shared/react.js';

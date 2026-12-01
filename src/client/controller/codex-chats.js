@@ -1,13 +1,13 @@
-import { msg } from '../shared/language.js';
+import { msg, useThemeClass } from '../shared/preferences.js';
 import * as React from 'react';
 import { h } from '../shared/react.js';
 import { css } from '../shared/styles.js';
 
 export const codexCss = `
-  .pg-controller-external-chats { margin-top:6px; border:1px solid #1A1F27; border-radius:var(--pg-r10); background:#0A0D10; }
+  .pg-controller-external-chats { margin-top:6px; border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset); }
   .pg-controller-external-chats > summary { display:flex; align-items:center; gap:var(--pg-s8); padding:10px var(--pg-s12); border-radius:inherit; font-size:12.5px; font-weight:600; cursor:pointer; }
   .pg-controller-external-chats > summary svg { color:var(--pg-muted); }
-  .pg-controller-external-chats[open] > summary { border-bottom:1px solid #161B22; border-bottom-left-radius:0; border-bottom-right-radius:0; }
+  .pg-controller-external-chats[open] > summary { border-bottom:1px solid var(--pg-line); border-bottom-left-radius:0; border-bottom-right-radius:0; }
   .pg-codex-chats { display:grid; gap:var(--pg-s8); padding:var(--pg-s12); border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-panel); overflow-wrap:anywhere; }
   .pg-controller-external-chats .pg-codex-chats { border:0; background:transparent; }
   .pg-codex-chats h3,.pg-codex-chats p { margin:0; }
@@ -77,6 +77,7 @@ export function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
 }
 
 export function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true, visible = true, listRefresh = 0 }) {
+  const themeClass = useThemeClass('pg-codex-chats');
   const [data, setData] = React.useState(initial || null);
   const [selected, select] = React.useState(null);
   const [target, setTarget] = React.useState('');
@@ -151,7 +152,7 @@ export function CodexChats({ workspaceId, sessionId, query, initial, showHeading
   if (!visible) return null;
   const rows = data?.rows || [];
   const hasFollowUp = rows.length > 0 || selected || (!initial && (target || draft));
-  return h('section', { className: 'pg-codex-chats', 'aria-label': msg('外部 Codex 对话', 'External Codex chats') },
+  return h('section', { className: themeClass, 'aria-label': msg('外部 Codex 对话', 'External Codex chats') },
     showHeading ? h('style', null, css + codexCss) : null,
     showHeading ? h('h3', null, msg('外部 Codex 对话', 'External Codex chats')) : null,
     !data ? h('p', { role: 'status' }, msg('正在查找本工作区对话…', 'Finding chats in this workspace…')) :

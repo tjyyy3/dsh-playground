@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { cleanDetail } from '../../../lib/redaction.js';
-import { currentLanguage, msg } from '../shared/language.js';
+import { currentLanguage, msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { webRootOf } from '../shared/web-address.js';
