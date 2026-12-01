@@ -8,6 +8,7 @@ const result = await build({
   absWorkingDir: root,
   entryPoints: ['src/client/index.js'],
   bundle: true,
+  loader: { '.svg': 'dataurl' },
   write: false,
   format: 'cjs',
   platform: 'browser',
