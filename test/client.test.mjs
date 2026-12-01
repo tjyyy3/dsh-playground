@@ -10154,9 +10154,12 @@ async function settingsPageFixture(t, { version = null, cliUpdate, configuredBas
   open();
   const getPage = () => f.find(root(), (node) => node.type?.name === 'SettingsPage');
   const page = getPage();
+  const reportCliUpdate = (update) => f.find(getPage(), (node) => node.type?.name === 'AuthStatusPanel')
+    .props.onStatusChange('unauthenticated', undefined, configuredBase, update);
+  if (cliUpdate) reportCliUpdate(cliUpdate);
   const checks = { subscribe: () => () => {}, getSnapshot: () => ({ version }) };
-  return { f, main, props, root, page, connection, open, getPage,
-    render: () => f.render(page.type, { ...getPage().props, checks, cliUpdate, configuredBase }) };
+  return { f, main, props, root, page, connection, open, getPage, reportCliUpdate,
+    render: () => f.render(page.type, { ...getPage().props, checks, configuredBase }) };
 }
 
 for (const authFailure of [false, true]) {
@@ -10425,6 +10428,27 @@ test('[onboarding] the CLI runs on click and Home and settings reuse its result 
   }
   h.f.unmount(h.main.Component);
   assert.match(text(section()), /无法解析 CLI 版本号/);
+});
+
+test('[onboarding] settings follow the order of manual CLI checks and changed Host advisories', async (t) => {
+  const h = await settingsPageFixture(t);
+  const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
+  const advisory = { current: '2.0.0', latest: '2.0.1' };
+  let version = '1.0.0';
+  const reads = [];
+  h.props.query = async (input) => { reads.push(input); return { status: 'runnable', version }; };
+  const probe = () => h.f.find(section(), (node) => node.type === 'button').props.onClick();
+  await probe();
+  assert.match(text(section()), /可运行.*1\.0\.0/);
+  h.reportCliUpdate(advisory);
+  assert.match(text(section()), /CLI 需更新.*2\.0\.0.*2\.0\.1/);
+  assert.doesNotMatch(text(section()), /1\.0\.0/);
+  version = '2.0.1';
+  await probe();
+  h.reportCliUpdate({ ...advisory });
+  assert.match(text(section()), /可运行.*2\.0\.1/);
+  assert.doesNotMatch(text(section()), /CLI 需更新/);
+  assert.deepEqual(reads, [{ action: 'cli_version' }, { action: 'cli_version' }]);
 });
 
 test('[onboarding] offline help is reachable from all tabs, copies the fixed feedback address and focuses diagnostics', async (t) => {

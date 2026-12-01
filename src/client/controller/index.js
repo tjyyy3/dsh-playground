@@ -221,8 +221,9 @@ function ControllerPanel(props) {
   const [accountId, setAccountId] = React.useState(undefined);
   const [configuredBase, setConfiguredBase] = React.useState('');
   const [authReason, setAuthReason] = React.useState('');
-  const [cliUpdate, setCliUpdate] = React.useState(null);
-  const [cliResult, setCliResult] = React.useState(() => props.controllerSelection.cliResult);
+  const selection = props.controllerSelection;
+  const [cliUpdate, setCliUpdate] = React.useState(() => selection.cliUpdate);
+  const [cliResult, setCliResult] = React.useState(() => selection.cliResult);
   const cliScope = useRequestScope([props.query]);
   const checkCli = async () => {
     if (cliScope.pending('version')) return;
@@ -236,8 +237,8 @@ function ControllerPanel(props) {
       result = { status: 'failed' };
     }
     if (request.isCurrent()) {
-      props.controllerSelection.cliResult = result;
-      setCliResult(result);
+      selection.cliResult = { ...result, updateAtCheck: selection.cliUpdate };
+      setCliResult(selection.cliResult);
     }
     request.finish();
   };
@@ -248,7 +249,11 @@ function ControllerPanel(props) {
     setAccountName(status === 'authenticated' ? user?.name || user?.email || '' : '');
     setAccountId(status === 'authenticated' ? user?.id : undefined);
     setConfiguredBase(baseUrl || '');
-    setCliUpdate(update);
+    // Auth can replay its cached advisory. Keep its identity until the reported versions change.
+    if (selection.cliUpdate?.current !== update?.current || selection.cliUpdate?.latest !== update?.latest) {
+      selection.cliUpdate = update;
+      setCliUpdate(update);
+    }
   });
   const [diagnosticRelease, setDiagnosticRelease] = React.useState(null);
   const [visited] = React.useState(() => new Set());

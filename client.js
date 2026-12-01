@@ -2187,7 +2187,9 @@ function SettingsPage({
   const [selected, setSelected] = React7.useState("account");
   const { version: version2 } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
-  const cliWarning = cliUpdate?.current && cliUpdate?.latest && (!cliResult || cliResult.version === cliUpdate.current);
+  const matchingVersion = cliResult?.version === cliUpdate?.current;
+  const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== "checking" && (matchingVersion || cliUpdate !== cliResult?.updateAtCheck);
+  const showCliResult = !cliResult || !cliWarning || matchingVersion;
   const labels2 = {
     account: msg("账号与令牌", "Account and token"),
     cli: msg("Playground CLI", "Playground CLI"),
@@ -2319,7 +2321,7 @@ function SettingsPage({
               h(
                 "div",
                 { className: "pg-settings-cli", "data-tone": cliWarning ? "warning" : void 0 },
-                h("span", { className: "pg-settings-cli-state", role: "status" }, cliStatus(cliResult)),
+                showCliResult ? h("span", { className: "pg-settings-cli-state", role: "status" }, cliStatus(cliResult)) : null,
                 cliWarning ? h(
                   "span",
                   null,
@@ -2330,7 +2332,7 @@ function SettingsPage({
                 h(
                   "button",
                   { type: "button", className: "pg-button", onClick: checkCli, disabled: cliResult?.status === "checking" },
-                  cliResult && !["checking", "runnable", "not_found"].includes(cliResult.status) ? msg("重试", "Retry") : msg("检测本机 CLI", "Check local CLI")
+                  showCliResult && cliResult && !["checking", "runnable", "not_found"].includes(cliResult.status) ? msg("重试", "Retry") : msg("检测本机 CLI", "Check local CLI")
                 ),
                 h(
                   "a",
@@ -8616,8 +8618,9 @@ function ControllerPanel(props) {
   const [accountId, setAccountId] = React22.useState(void 0);
   const [configuredBase, setConfiguredBase] = React22.useState("");
   const [authReason, setAuthReason] = React22.useState("");
-  const [cliUpdate, setCliUpdate] = React22.useState(null);
-  const [cliResult, setCliResult] = React22.useState(() => props.controllerSelection.cliResult);
+  const selection = props.controllerSelection;
+  const [cliUpdate, setCliUpdate] = React22.useState(() => selection.cliUpdate);
+  const [cliResult, setCliResult] = React22.useState(() => selection.cliResult);
   const cliScope = useRequestScope([props.query]);
   const checkCli = /* @__PURE__ */ __name(async () => {
     if (cliScope.pending("version")) return;
@@ -8631,8 +8634,8 @@ function ControllerPanel(props) {
       result = { status: "failed" };
     }
     if (request.isCurrent()) {
-      props.controllerSelection.cliResult = result;
-      setCliResult(result);
+      selection.cliResult = { ...result, updateAtCheck: selection.cliUpdate };
+      setCliResult(selection.cliResult);
     }
     request.finish();
   }, "checkCli");
@@ -8643,7 +8646,10 @@ function ControllerPanel(props) {
     setAccountName(status === "authenticated" ? user?.name || user?.email || "" : "");
     setAccountId(status === "authenticated" ? user?.id : void 0);
     setConfiguredBase(baseUrl || "");
-    setCliUpdate(update);
+    if (selection.cliUpdate?.current !== update?.current || selection.cliUpdate?.latest !== update?.latest) {
+      selection.cliUpdate = update;
+      setCliUpdate(update);
+    }
   });
   const [diagnosticRelease, setDiagnosticRelease] = React22.useState(null);
   const [visited] = React22.useState(() => /* @__PURE__ */ new Set());

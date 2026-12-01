@@ -19,8 +19,10 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
   const [selected, setSelected] = React.useState('account');
   const { version } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
-  const cliWarning = cliUpdate?.current && cliUpdate?.latest
-    && (!cliResult || cliResult.version === cliUpdate.current);
+  const matchingVersion = cliResult?.version === cliUpdate?.current;
+  const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== 'checking'
+    && (matchingVersion || cliUpdate !== cliResult?.updateAtCheck);
+  const showCliResult = !cliResult || !cliWarning || matchingVersion;
   const labels = {
     account: msg('账号与令牌', 'Account and token'),
     cli: msg('Playground CLI', 'Playground CLI'),
@@ -114,11 +116,11 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
         active ? h(React.Fragment, null,
           section('cli',
             h('div', { className: 'pg-settings-cli', 'data-tone': cliWarning ? 'warning' : undefined },
-              h('span', { className: 'pg-settings-cli-state', role: 'status' }, cliStatus(cliResult)),
+              showCliResult ? h('span', { className: 'pg-settings-cli-state', role: 'status' }, cliStatus(cliResult)) : null,
               cliWarning ? h('span', null, msg('CLI 需更新', 'CLI update needed'), ' ',
                 h('code', null, cliUpdate.current, ' → ', cliUpdate.latest)) : null,
               h('button', { type: 'button', className: 'pg-button', onClick: checkCli, disabled: cliResult?.status === 'checking' },
-                cliResult && !['checking', 'runnable', 'not_found'].includes(cliResult.status)
+                showCliResult && cliResult && !['checking', 'runnable', 'not_found'].includes(cliResult.status)
                   ? msg('重试', 'Retry') : msg('检测本机 CLI', 'Check local CLI')),
               h('a', { className: 'pg-button', href: cliGuide, target: '_blank', rel: 'noopener noreferrer' },
                 msg('查看安装或更新说明', 'Installation and update instructions'))),

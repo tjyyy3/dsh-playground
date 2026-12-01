@@ -8,6 +8,7 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 import { compareVersions, createPlaygroundCli, displayCredentialsPath, parseCliUpdate } from '../lib/cli.js';
 import { windowsJobLaunch } from '../lib/windows-process.js';
+import { normalizeSettings } from '../lib/host/settings.js';
 
 // Polling and watchdogs must keep real time while CLI deadlines are mocked.
 const realSetTimeout = setTimeout;
@@ -895,6 +896,32 @@ test('[onboarding] local CLI checks return version facts and classify failures w
   assert.deepEqual(await slow.checkVersion(), { status: 'timeout' });
   await withEnv({ PATH: root }, async () => {
     assert.deepEqual(await createPlaygroundCli({ command }).checkVersion(), { status: 'node_missing' });
+  });
+});
+
+test('[onboarding] configured CLI timeouts produce valid millisecond deadlines', async () => {
+  for (const [input, expected] of [[1200.5, 1200], ['1200.5', 1200], ['3000', 3000], [0.5, 1],
+    [2 ** 31, 2147483647], [0, 120000], [-1, 120000], [Infinity, 120000], ['invalid', 120000]]) {
+    assert.equal(normalizeSettings({ cliTimeoutMs: input }).cliTimeoutMs, expected);
+  }
+  const command = await fakeCli(join(root, 'probe', 'version.mjs'), "console.log('2.0.0');");
+  const { cliTimeoutMs } = normalizeSettings({ cliTimeoutMs: 1200.5 });
+  assert.deepEqual(await createPlaygroundCli({ command, timeoutMs: cliTimeoutMs }).checkVersion(), { status: 'runnable', version: '2.0.0' });
+});
+
+test('[onboarding] Windows cmd wrappers identify missing Node across localized diagnostics', { skip: process.platform !== 'win32' }, async () => {
+  const command = join(root, 'probe.cmd');
+  const cli = createPlaygroundCli({ command });
+  await withEnv({ PATH: root }, async () => {
+    for (const [line, status] of [
+      ['node --version', 'node_missing'],
+      ["echo 'node.exe' 不是内部或外部命令，也不是可运行的程序 1>&2", 'node_missing'],
+      ['other-missing-command --version', 'failed'],
+      ['echo node configuration failed 1>&2', 'failed'],
+    ]) {
+      await writeFile(command, `@echo off\r\n${line}\r\nexit /b 1\r\n`);
+      assert.deepEqual(await cli.checkVersion(), { status }, line);
+    }
   });
 });
 
