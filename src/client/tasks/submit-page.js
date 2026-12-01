@@ -5,7 +5,8 @@ import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { css } from '../shared/styles.js';
 import { safeMessage } from '../shared/errors.js';
-import { attemptKey, clock, receiptAttemptId, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
+import { webRootOf } from '../shared/web-address.js';
+import { attemptKey, clock, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
 import { SelectedTask } from './workflow.js';
 import { attributedAttempt, compareFinalScores, lifecycle, scoreDimensions, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
@@ -134,9 +135,7 @@ function HistoryNotice({ history }) {
     history.items?.length === 0 ? h('p', { className: 'pg-note' }, msg('暂无提交记录。', 'No submissions yet.')) : null);
 }
 
-function TaskHistory({ scope, attemptId, stamp, sessionId, account, query, active, tasks, attempts, openScore }) {
-  const history = useHistory(query, active && Boolean(scope.challengeId) && !scope.conflict,
-    { account, challengeId: scope.challengeId, baseUrl: scope.baseUrl, stamp, sessionId }, 20);
+function TaskHistory({ history, attemptId, active, tasks, attempts, openScore }) {
   const pick = (attempt) => { if (active && history.isCurrent()) openScore(attempt); };
   const rows = (history.items || []).map((item) => relatedRow(item, tasks, attempts));
   const recent = rows.find(({ attempt }) => attempt.id === attemptId) || rows[0];
@@ -175,8 +174,24 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
         h(ArchivedTaskRow, { key: session.id, session, archive, buttonRef: refInto(nav.archived, session.id) }))) : null) : null);
 }
 
-function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, permissions, error, allowed, history, nav, archived }) {
+function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, showSubmissionCounts, permissions, error, allowed, history: historyOptions, platformBase, nav, archived }) {
   const task = state.task;
+  const scope = taskAttemptScope(state);
+  const { query, account, active } = historyOptions;
+  const conflict = scope.conflict || (scope.baseUrl && platformBase && webRootOf(scope.baseUrl) !== webRootOf(platformBase));
+  const history = useHistory(query, active && Boolean(scope.challengeId) && !conflict,
+    { account, challengeId: scope.challengeId, baseUrl: scope.baseUrl || platformBase, sessionId: session.id,
+      stamp: state.receipt?.trackedAt ?? state.receipt?.confirmedAt }, 20);
+  const counts = history.counts;
+  let countText;
+  if (showSubmissionCounts) {
+    if (account == null) countText = msg('登录后可查看本题提交次数。', 'Sign in to see your submission count for this challenge.');
+    else if (conflict || !scope.challengeId) countText = msg('无法核对本题或平台，提交次数不可用。', 'Cannot verify the challenge or platform for this count.');
+    else if (history.error) countText = msg('本题提交次数读取失败。可在本题提交历史中重试。', 'Could not load the submission count. Retry in challenge history.');
+    else if (counts?.scope === 'current_account' && counts.date) countText = submissionCountsLine(counts, submissionLimitsOf(state, scope.challengeId), { datedChallenge: true });
+    else if (query && active && !history.items) countText = msg('正在读取本题提交次数…', 'Loading the submission count for this challenge…');
+    countText ??= msg('本题提交次数暂不可用。', 'The submission count for this challenge is unavailable.');
+  }
   const context = [task?.competitionName, task?.periodName, task?.categoryName].filter(Boolean);
   const meta = [session.modelName || session.modelId, task?.cwd || session.cwd || workspaceOf(session, task)?.path].filter(Boolean);
   return h(React.Fragment, null,
@@ -191,8 +206,9 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
         openError || error ? h('p', { className: 'pg-error', role: 'alert' }, openError || error) : null,
         h(Lifecycle, { session, state, request }),
         controls,
+        countText ? h('p', { className: 'pg-note pg-submission-counts' }, countText) : null,
         allowed === false ? h('p', { className: 'pg-note' }, msg('当前连接没有此会话的操作权限。', 'This connection cannot perform actions in this chat.')) : null,
-        h(TaskHistory, { ...history, sessionId: session.id, scope: taskAttemptScope(state), stamp: state.receipt?.trackedAt ?? state.receipt?.confirmedAt, attemptId: receiptAttemptId(state.receipt) }))),
+        h(TaskHistory, { ...historyOptions, history, attemptId: receiptAttemptId(state.receipt) }))),
     permissions || h('aside', { className: 'pg-submit-access', 'aria-label': msg('外部材料权限', 'External material permissions') },
       h('h2', null, msg('外部材料权限', 'External material permissions')),
       h('p', null, msg('暂无可显示的材料权限。', 'No material permissions available.'))));
@@ -375,7 +391,7 @@ export function SubmitPage({ active, account, accountName, platformBase, taskSes
     if (taskActive && viewScope.isCurrent()) return openConversation(id, viewScope);
   };
   const pane = (data) => h(TaskPane, { ...data, session, archived, archive: taskArchive, archiveError: feedback.archiveError, openConversation: openTaskConversation, openError: feedback.openError, workspaceOf, nav,
-    history: { query, account, active: taskActive, tasks, attempts: store.attempts, openScore } });
+    platformBase, history: { query, account, active: taskActive, tasks, attempts: store.attempts, openScore } });
   const taskPane = session ? h('div', { className: 'pg-submit-task-grid' },
     h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
     archived || projection?.state !== 'ready'

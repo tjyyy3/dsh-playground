@@ -5493,7 +5493,7 @@ function submissionLimitsOf(state, challengeId) {
   return state.submissionLimits.filter((item) => item?.challengeId === String(challengeId));
 }
 __name(submissionLimitsOf, "submissionLimitsOf");
-function submissionCountsLine(counts, limits) {
+function submissionCountsLine(counts, limits, { datedChallenge = false } = {}) {
   if (!counts || typeof counts !== "object" || !Number.isInteger(counts.total)) return void 0;
   const period = { day: msg("每天", " per day"), total: msg("每人", " per person") };
   const known = (Array.isArray(limits) ? limits : Array.isArray(counts.limits) ? counts.limits : []).filter((item) => item && Number.isSafeInteger(item.limit) || item?.source === "platform").map((item) => item.source === "statement" ? msg(
@@ -5504,6 +5504,13 @@ function submissionCountsLine(counts, limits) {
   if (counts.scope === "current_account") {
     const history = counts.partialReasons?.includes("history_incomplete");
     const today = history || counts.partialReasons?.includes("time_unknown");
+    if (datedChallenge) {
+      const quotaUnknown = today || counts.partialReasons?.includes("quota_unknown") || counts.counted == null;
+      return msg(
+        `当前账号在北京时间 ${counts.date} 为本题${today ? "已核实" : "已提交"} ${counts.total} 次，${quotaUnknown ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（记录可能不完整）" : ""}。${known.join("。")}`,
+        `On ${counts.date} (Beijing time), ${counts.total} ${today ? "verified submissions" : "submissions"} for this challenge by the current account. ${quotaUnknown ? "Quota usage unknown." : `${counts.counted} counted toward quota.`}${today ? " Records may be incomplete." : ""}${known.length ? " " + known.join(". ") + "." : ""}`
+      );
+    }
     return msg(
       `当前账号累计${history ? "已核实 " : " "}${counts.lifetime} 次；今天（北京时间 ${counts.date}）${today ? "已核实" : "已提交"} ${counts.total} 次，${counts.counted == null ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（数据不完整）" : ""}。${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
       `Current account, lifetime submissions${history ? " verified" : ""}: ${counts.lifetime}. Today (Beijing time, ${counts.date}): ${counts.total}${today ? " verified" : " submitted"}. ${counts.counted == null ? "Quota usage unknown" : `Counted against quota: ${counts.counted}`}.${today ? " Data is incomplete." : ""} ${limitText}`
@@ -7692,19 +7699,20 @@ function TaskWorkflow({
         "summary",
         null,
         msg("材料引用（可选）", "Material references (optional)"),
-        h("small", null, msg("仅传递路径，不读取内容或检查格式", "Only paths are passed. Contents and formats are unchecked."))
+        h("small", null, msg("通常可以留空，由助手按题面处理。要指定已有文件的位置时再展开。", "Usually you can leave these blank. Expand to specify the location of existing files."))
       ),
       h("div", null, ...[
-        ["bundle_path", msg("评测包路径", "Evaluation bundle path")],
-        ["trace_path", msg("执行轨迹路径", "Execution trace path")],
-        ["outputs_path", msg("产物目录", "Output directory")],
-        ["manifest_path", msg("Manifest 路径", "Manifest path")]
-      ].map(([key2, label2]) => h("label", { key: key2 }, label2, h("input", {
+        ["bundle_path", msg("评测包路径", "Evaluation bundle path"), msg("已准备好的评测文件包。", "The file packaged for evaluation.")],
+        ["trace_path", msg("执行轨迹路径", "Execution trace path"), msg("已有的解题过程记录。", "The existing record of the work performed.")],
+        ["outputs_path", msg("产物目录", "Output directory"), msg("解题输出所在的文件夹。", "The folder containing the solution outputs.")],
+        ["manifest_path", msg("Manifest 路径", "Manifest path"), msg("列出提交材料的清单文件。", "The manifest listing the submission materials.")]
+      ].map(([key2, label2, description2]) => h("label", { key: key2 }, label2, h("input", {
         className: "pg-input",
         value: files[key2] || "",
         disabled: disabled || active || risk,
         onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
-      }))))
+      }), h("small", null, description2)))),
+      h("p", { className: "pg-note" }, msg("必需材料与格式以题面为准。这里只传递路径，不读取内容或检查格式。", "The statement specifies the required materials and formats. Only paths are passed. Contents and formats are unchecked."))
     );
     const cancel = canCancel ? h("button", {
       type: "button",
@@ -7759,7 +7767,15 @@ function TaskWorkflow({
       ),
       request?.message ? h("p", { className: "pg-note" }, request.message) : null
     ));
-    return renderInline({ state, request, controls, error, allowed, permissions: task && materials && taskInScope ? permissions(true) : null });
+    return renderInline({
+      state,
+      request,
+      controls,
+      error,
+      allowed,
+      showSubmissionCounts: Boolean(task && task.mode !== "author" && !risk),
+      permissions: task && materials && taskInScope ? permissions(true) : null
+    });
   }
   return h(
     "section",
@@ -10137,13 +10153,7 @@ function HistoryNotice({ history }) {
   );
 }
 __name(HistoryNotice, "HistoryNotice");
-function TaskHistory({ scope, attemptId, stamp, sessionId, account, query, active, tasks, attempts, openScore }) {
-  const history = useHistory(
-    query,
-    active && Boolean(scope.challengeId) && !scope.conflict,
-    { account, challengeId: scope.challengeId, baseUrl: scope.baseUrl, stamp, sessionId },
-    20
-  );
+function TaskHistory({ history, attemptId, active, tasks, attempts, openScore }) {
   const pick = /* @__PURE__ */ __name((attempt) => {
     if (active && history.isCurrent()) openScore(attempt);
   }, "pick");
@@ -10215,8 +10225,33 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
   );
 }
 __name(TaskRail, "TaskRail");
-function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, permissions, error, allowed, history, nav, archived }) {
+function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, showSubmissionCounts, permissions, error, allowed, history: historyOptions, platformBase, nav, archived }) {
   const task = state.task;
+  const scope = taskAttemptScope(state);
+  const { query, account, active } = historyOptions;
+  const conflict = scope.conflict || scope.baseUrl && platformBase && webRootOf(scope.baseUrl) !== webRootOf(platformBase);
+  const history = useHistory(
+    query,
+    active && Boolean(scope.challengeId) && !conflict,
+    {
+      account,
+      challengeId: scope.challengeId,
+      baseUrl: scope.baseUrl || platformBase,
+      sessionId: session.id,
+      stamp: state.receipt?.trackedAt ?? state.receipt?.confirmedAt
+    },
+    20
+  );
+  const counts = history.counts;
+  let countText;
+  if (showSubmissionCounts) {
+    if (account == null) countText = msg("登录后可查看本题提交次数。", "Sign in to see your submission count for this challenge.");
+    else if (conflict || !scope.challengeId) countText = msg("无法核对本题或平台，提交次数不可用。", "Cannot verify the challenge or platform for this count.");
+    else if (history.error) countText = msg("本题提交次数读取失败。可在本题提交历史中重试。", "Could not load the submission count. Retry in challenge history.");
+    else if (counts?.scope === "current_account" && counts.date) countText = submissionCountsLine(counts, submissionLimitsOf(state, scope.challengeId), { datedChallenge: true });
+    else if (query && active && !history.items) countText = msg("正在读取本题提交次数…", "Loading the submission count for this challenge…");
+    countText ??= msg("本题提交次数暂不可用。", "The submission count for this challenge is unavailable.");
+  }
   const context = [task?.competitionName, task?.periodName, task?.categoryName].filter(Boolean);
   const meta = [session.modelName || session.modelId, task?.cwd || session.cwd || workspaceOf(session, task)?.path].filter(Boolean);
   return h(
@@ -10250,8 +10285,9 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
         openError || error ? h("p", { className: "pg-error", role: "alert" }, openError || error) : null,
         h(Lifecycle, { session, state, request }),
         controls,
+        countText ? h("p", { className: "pg-note pg-submission-counts" }, countText) : null,
         allowed === false ? h("p", { className: "pg-note" }, msg("当前连接没有此会话的操作权限。", "This connection cannot perform actions in this chat.")) : null,
-        h(TaskHistory, { ...history, sessionId: session.id, scope: taskAttemptScope(state), stamp: state.receipt?.trackedAt ?? state.receipt?.confirmedAt, attemptId: receiptAttemptId(state.receipt) })
+        h(TaskHistory, { ...historyOptions, history, attemptId: receiptAttemptId(state.receipt) })
       )
     ),
     permissions || h(
@@ -10580,6 +10616,7 @@ function SubmitPage({
     openError: feedback.openError,
     workspaceOf,
     nav,
+    platformBase,
     history: { query, account, active: taskActive, tasks, attempts: store2.attempts, openScore }
   }), "pane");
   const taskPane = session ? h(

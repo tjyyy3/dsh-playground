@@ -9549,6 +9549,51 @@ async function submitFixture(t, { state = submitTaskState, query, submission, ma
   return { ...f, renderElement: render, component, btn, page, task, workflow, openScores, session };
 }
 
+test('[submit-page] the count beside Submit shares one dated challenge history read and its pagination', async (t) => {
+  const requests = [];
+  const first = deferred();
+  const counts = { scope: 'current_account', date: '2026-11-30', lifetime: 23, total: 2, counted: null, partialReasons: ['quota_unknown'] };
+  const f = await submitFixture(t, { account: 'account-a', query: async (input) => {
+    requests.push(input);
+    if (!input.cursor) return first.promise;
+    return { ok: true, items: [], submissionCounts: counts };
+  } });
+  const pane = f.renderElement(f.workflow());
+  const view = renderWithEffects(f, pane);
+  assert.match(text(view.update({})), /正在读取本题提交次数/);
+  assert.deepEqual(requests, [{ action: 'my_attempts', challengeId: 'fixture', limit: 20 }]);
+  first.resolve({ ok: true, items: [], nextCursor: 'next', submissionCounts: counts });
+  await settle();
+  const tree = view.update({});
+  assert.match(text(tree), /2026-11-30 为本题已提交 2 次，占名额次数未知/);
+  assert.doesNotMatch(text(tree), /今天/);
+  const history = f.renderElement(f.component(tree, 'TaskHistory'));
+  await f.btn(history, '加载更多').props.onClick();
+  assert.match(text(view.update({})), /本题已提交 2 次/);
+  assert.deepEqual(requests.map(({ challengeId, cursor }) => [challengeId, cursor]), [['fixture', undefined], ['fixture', 'next']]);
+  view.unmount();
+});
+
+test('[submit-page] incomplete counts never claim zero and a late read cannot cross accounts', async (t) => {
+  const second = deferred();
+  const first = deferred();
+  const f = await submitFixture(t, { account: 'account-a', query: () => first.promise });
+  const pane = f.renderElement(f.workflow());
+  const view = renderWithEffects(f, pane);
+  view.update({});
+  const next = { history: { ...pane.props.history, account: 'account-b', query: () => second.promise } };
+  view.update(next);
+  first.resolve({ ok: true, items: [], submissionCounts: { scope: 'current_account', date: '2026-12-01', total: 9, counted: 9 } });
+  second.resolve({ ok: true, items: [], submissionCounts: { scope: 'current_account', date: '2026-12-01', total: 0, counted: null, partialReasons: ['time_unknown'] } });
+  await settle();
+  const tree = view.update(next);
+  assert.match(text(tree), /本题已核实 0 次，占名额次数未知（记录可能不完整）/);
+  assert.doesNotMatch(text(tree), /已提交 0 次|9 次/);
+  const signedOut = view.update({ history: { ...pane.props.history, account: undefined } });
+  assert.match(text(signedOut), /登录后可查看本题提交次数/);
+  view.unmount();
+});
+
 test('[submit-page] lifecycle uses evidence for the current request and excludes an older receipt', async (t) => {
   const f = await submitFixture(t, { state: { ...submitTaskState, submission: submitRisk, receipt: { ...submitFinal, attemptId: 21 } } });
   const pane = f.renderElement(f.renderElement(f.workflow()));
