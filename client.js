@@ -9331,7 +9331,7 @@ function ControllerPanel(props) {
           onDiagnosticRelease: setDiagnosticRelease
         }) : null
       ),
-      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? { account: taskAccount, accountName, platformBase: configuredBase, controllerTaskAddresses } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {} })) : null),
+      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? { account: taskAccount, accountName, authStatus, platformBase: configuredBase, controllerTaskAddresses } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {} })) : null),
       authoringView ? h(AuthoringPanel, {
         key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : "",
@@ -10007,8 +10007,8 @@ var button3 = /* @__PURE__ */ __name((label2, onClick, props) => h("button", { t
 var historyContext = /* @__PURE__ */ __name(() => msg("当前账号 · 包括在终端或其他工具中完成的提交", "Current account · Includes submissions made in the terminal and other tools"), "historyContext");
 var description = /* @__PURE__ */ __name(() => msg("按时间从新到旧 · 包括在终端和其他工具中完成的提交", "Newest first · Includes submissions made in the terminal and other tools"), "description");
 function useHistory(query, active, context, limit) {
-  const { account, challengeId, baseUrl, stamp, sessionId } = context;
-  const scope = useRequestScope([query, active, account, sessionId, challengeId, baseUrl, stamp, limit]);
+  const { account, challengeId, baseUrl, platformBase, stamp, sessionId } = context;
+  const scope = useRequestScope([query, active, account, sessionId, challengeId, baseUrl, platformBase, stamp, limit]);
   const [data, setData] = React23.useState({});
   const current = data.scope === scope ? data : {};
   const load = /* @__PURE__ */ __name(async (cursor) => {
@@ -10021,10 +10021,15 @@ function useHistory(query, active, context, limit) {
         action: "my_attempts",
         limit,
         ...challengeId ? { challengeId } : { allChallenges: true },
+        ...account != null && challengeId ? { expectedAccountId: String(account) } : {},
         ...baseUrl ? { baseUrl } : {},
         ...cursor ? { cursor } : {}
       }, read.signal);
       if (!read.isCurrent()) return;
+      if (result?.error?.code === "account_changed") {
+        setData({ scope, busy: false, error: msg("账号已更改，请在连接设置中重新检测。", "The account changed. Check sign-in again in Connection settings.") });
+        return;
+      }
       if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(result?.error?.code === "authentication_required" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : safeMessage(result?.error?.message));
       const byKey = new Map((cursor ? current.items : []).map((item) => [rowKey(item), item]));
       for (const item of result.items) {
@@ -10228,13 +10233,14 @@ __name(TaskRail, "TaskRail");
 function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, showSubmissionCounts, permissions, error, allowed, history: historyOptions, platformBase, nav, archived }) {
   const task = state.task;
   const scope = taskAttemptScope(state);
-  const { query, account, active } = historyOptions;
-  const conflict = scope.conflict || scope.baseUrl && platformBase && webRootOf(scope.baseUrl) !== webRootOf(platformBase);
+  const { query, account, authStatus, active } = historyOptions;
+  const conflict = scope.conflict || scope.baseUrl && platformBase && scope.baseUrl !== platformBase;
   const history = useHistory(
     query,
     active && Boolean(scope.challengeId) && !conflict,
     {
       account,
+      platformBase,
       challengeId: scope.challengeId,
       baseUrl: scope.baseUrl || platformBase,
       sessionId: session.id,
@@ -10245,7 +10251,9 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
   const counts = history.counts;
   let countText;
   if (showSubmissionCounts) {
-    if (account == null) countText = msg("登录后可查看本题提交次数。", "Sign in to see your submission count for this challenge.");
+    if (authStatus === "checking") countText = msg("正在核对当前账号…", "Checking the current account…");
+    else if (authStatus === "unavailable" || authStatus === "authenticated" && account == null) countText = msg("暂时无法确认账号，请在连接设置中重新检测。", "Could not verify the account. Check sign-in again in Connection settings.");
+    else if (account == null) countText = msg("登录后可查看本题提交次数。", "Sign in to see your submission count for this challenge.");
     else if (conflict || !scope.challengeId) countText = msg("无法核对本题或平台，提交次数不可用。", "Cannot verify the challenge or platform for this count.");
     else if (history.error) countText = msg("本题提交次数读取失败。可在本题提交历史中重试。", "Could not load the submission count. Retry in challenge history.");
     else if (counts?.scope === "current_account" && counts.date) countText = submissionCountsLine(counts, submissionLimitsOf(state, scope.challengeId), { datedChallenge: true });
@@ -10512,6 +10520,7 @@ function SubmitPage({
   active,
   account,
   accountName,
+  authStatus,
   platformBase,
   taskSessions,
   archivedTasks,
@@ -10617,7 +10626,7 @@ function SubmitPage({
     workspaceOf,
     nav,
     platformBase,
-    history: { query, account, active: taskActive, tasks, attempts: store2.attempts, openScore }
+    history: { query, account, authStatus, active: taskActive, tasks, attempts: store2.attempts, openScore }
   }), "pane");
   const taskPane = session ? h(
     "div",

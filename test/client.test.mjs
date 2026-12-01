@@ -9561,7 +9561,7 @@ test('[submit-page] the count beside Submit shares one dated challenge history r
   const pane = f.renderElement(f.workflow());
   const view = renderWithEffects(f, pane);
   assert.match(text(view.update({})), /正在读取本题提交次数/);
-  assert.deepEqual(requests, [{ action: 'my_attempts', challengeId: 'fixture', limit: 20 }]);
+  assert.deepEqual(requests, [{ action: 'my_attempts', challengeId: 'fixture', expectedAccountId: 'account-a', limit: 20 }]);
   first.resolve({ ok: true, items: [], nextCursor: 'next', submissionCounts: counts });
   await settle();
   const tree = view.update({});
@@ -9591,6 +9591,11 @@ test('[submit-page] incomplete counts never claim zero and a late read cannot cr
   assert.doesNotMatch(text(tree), /已提交 0 次|9 次/);
   const signedOut = view.update({ history: { ...pane.props.history, account: undefined } });
   assert.match(text(signedOut), /登录后可查看本题提交次数/);
+  for (const [authStatus, message] of [['checking', /正在核对当前账号/], ['unavailable', /连接设置中重新检测/]]) {
+    assert.match(text(view.update({ history: { ...pane.props.history, account: undefined, authStatus } })), message);
+  }
+  const scopedTask = { ...pane.props.state, task: { ...pane.props.state.task, baseUrl: 'https://example.test/api' } };
+  assert.match(text(view.update({ state: scopedTask, platformBase: 'https://example.test/API' })), /无法核对本题或平台/);
   view.unmount();
 });
 

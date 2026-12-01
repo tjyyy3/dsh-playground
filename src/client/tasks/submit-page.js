@@ -5,7 +5,6 @@ import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { css } from '../shared/styles.js';
 import { safeMessage } from '../shared/errors.js';
-import { webRootOf } from '../shared/web-address.js';
 import { attemptKey, clock, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
 import { SelectedTask } from './workflow.js';
@@ -31,8 +30,8 @@ const historyContext = () => msg('当前账号 · 包括在终端或其他工具
 const description = () => msg('按时间从新到旧 · 包括在终端和其他工具中完成的提交', 'Newest first · Includes submissions made in the terminal and other tools');
 
 function useHistory(query, active, context, limit) {
-  const { account, challengeId, baseUrl, stamp, sessionId } = context;
-  const scope = useRequestScope([query, active, account, sessionId, challengeId, baseUrl, stamp, limit]);
+  const { account, challengeId, baseUrl, platformBase, stamp, sessionId } = context;
+  const scope = useRequestScope([query, active, account, sessionId, challengeId, baseUrl, platformBase, stamp, limit]);
   const [data, setData] = React.useState({});
   const current = data.scope === scope ? data : {};
   const load = async (cursor) => {
@@ -42,8 +41,12 @@ function useHistory(query, active, context, limit) {
     setData({ ...current, scope, busy: true, error: '' });
     try {
       const result = await query({ action: 'my_attempts', limit, ...(challengeId ? { challengeId } : { allChallenges: true }),
-        ...(baseUrl ? { baseUrl } : {}), ...(cursor ? { cursor } : {}) }, read.signal);
+        ...(account != null && challengeId ? { expectedAccountId: String(account) } : {}), ...(baseUrl ? { baseUrl } : {}), ...(cursor ? { cursor } : {}) }, read.signal);
       if (!read.isCurrent()) return;
+      if (result?.error?.code === 'account_changed') {
+        setData({ scope, busy: false, error: msg('账号已更改，请在连接设置中重新检测。', 'The account changed. Check sign-in again in Connection settings.') });
+        return;
+      }
       if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(result?.error?.code === 'authentication_required'
         ? msg('登录后可查看提交历史。', 'Sign in to view submissions.') : safeMessage(result?.error?.message));
       const byKey = new Map((cursor ? current.items : []).map((item) => [rowKey(item), item]));
@@ -177,15 +180,17 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
 function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, showSubmissionCounts, permissions, error, allowed, history: historyOptions, platformBase, nav, archived }) {
   const task = state.task;
   const scope = taskAttemptScope(state);
-  const { query, account, active } = historyOptions;
-  const conflict = scope.conflict || (scope.baseUrl && platformBase && webRootOf(scope.baseUrl) !== webRootOf(platformBase));
+  const { query, account, authStatus, active } = historyOptions;
+  const conflict = scope.conflict || (scope.baseUrl && platformBase && scope.baseUrl !== platformBase);
   const history = useHistory(query, active && Boolean(scope.challengeId) && !conflict,
-    { account, challengeId: scope.challengeId, baseUrl: scope.baseUrl || platformBase, sessionId: session.id,
+    { account, platformBase, challengeId: scope.challengeId, baseUrl: scope.baseUrl || platformBase, sessionId: session.id,
       stamp: state.receipt?.trackedAt ?? state.receipt?.confirmedAt }, 20);
   const counts = history.counts;
   let countText;
   if (showSubmissionCounts) {
-    if (account == null) countText = msg('登录后可查看本题提交次数。', 'Sign in to see your submission count for this challenge.');
+    if (authStatus === 'checking') countText = msg('正在核对当前账号…', 'Checking the current account…');
+    else if (authStatus === 'unavailable' || (authStatus === 'authenticated' && account == null)) countText = msg('暂时无法确认账号，请在连接设置中重新检测。', 'Could not verify the account. Check sign-in again in Connection settings.');
+    else if (account == null) countText = msg('登录后可查看本题提交次数。', 'Sign in to see your submission count for this challenge.');
     else if (conflict || !scope.challengeId) countText = msg('无法核对本题或平台，提交次数不可用。', 'Cannot verify the challenge or platform for this count.');
     else if (history.error) countText = msg('本题提交次数读取失败。可在本题提交历史中重试。', 'Could not load the submission count. Retry in challenge history.');
     else if (counts?.scope === 'current_account' && counts.date) countText = submissionCountsLine(counts, submissionLimitsOf(state, scope.challengeId), { datedChallenge: true });
@@ -347,7 +352,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
         } }) : null));
 }
 
-export function SubmitPage({ active, account, accountName, platformBase, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
+export function SubmitPage({ active, account, accountName, authStatus, platformBase, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
   refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics }) {
   const [view, setView] = React.useState('tasks');
@@ -391,7 +396,7 @@ export function SubmitPage({ active, account, accountName, platformBase, taskSes
     if (taskActive && viewScope.isCurrent()) return openConversation(id, viewScope);
   };
   const pane = (data) => h(TaskPane, { ...data, session, archived, archive: taskArchive, archiveError: feedback.archiveError, openConversation: openTaskConversation, openError: feedback.openError, workspaceOf, nav,
-    platformBase, history: { query, account, active: taskActive, tasks, attempts: store.attempts, openScore } });
+    platformBase, history: { query, account, authStatus, active: taskActive, tasks, attempts: store.attempts, openScore } });
   const taskPane = session ? h('div', { className: 'pg-submit-task-grid' },
     h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
     archived || projection?.state !== 'ready'
