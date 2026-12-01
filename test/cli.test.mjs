@@ -60,6 +60,17 @@ const loginArgv = (value) => ['auth', 'login', '--email', value];
 async function expectArgv(cli, values, { drop = 0, cwd } = {}) {
   for (const value of values) assert.deepEqual(await cli.authLogin(value, 'synthetic-password', { cwd }), loginArgv(value).slice(drop));
 }
+// On Windows every login launch goes through the Job Object supervisor, and each one costs nearly a second
+// (starting PowerShell plus compiling the helper). The per-value loops therefore start the planned command directly,
+// as an uncontained CLI call does, and make one supervised launch with all the values joined into one
+// argument (trailing backslash last). The supervisor's own quoting is checked value by value, in a single
+// launch, by "the Job Object supervisor passes every argument unchanged".
+const uncontained = async (launch) => launch;
+const joinedValue = (values) => [...values.filter((value) => !value.endsWith('\\')), ...values.filter((value) => value.endsWith('\\'))].join(' ');
+async function expectArgvEach(command, values, { drop = 0, cwd } = {}) {
+  await expectArgv(createPlaygroundCli({ command, launchWindowsJob: uncontained }), values, { drop, cwd });
+  await expectArgv(createPlaygroundCli({ command }), [joinedValue(values)], { drop, cwd });
+}
 
 const npmShim = (entry) => [
   '@ECHO off', 'GOTO start', ':find_dp0', 'SET dp0=%~dp0', 'EXIT /b', ':start', 'SETLOCAL', 'CALL :find_dp0', '',
@@ -76,10 +87,32 @@ const pnpmShim = (entry) => [
 ].join('\r\n');
 
 test('CLI receives every argument unchanged, including spaces, shell characters and Chinese', async () => {
-  const cli = createPlaygroundCli({ command: await fakeCli(join(root, 'direct', 'fake-cli.mjs')) });
-  await expectArgv(cli, TRICKY);
+  const command = await fakeCli(join(root, 'direct', 'fake-cli.mjs'));
+  await expectArgvEach(command, TRICKY);
+  const cli = createPlaygroundCli({ command });
   const email = 'name+tag&x@example.test';
   assert.deepEqual(await cli.authLogin(email, 'synthetic-password'), ['auth', 'login', '--email', email]);
+});
+
+test('Windows: the Job Object supervisor passes every argument unchanged', { skip: process.platform !== 'win32' }, async () => {
+  const script = await fakeCli(join(root, 'supervised', 'argv.mjs'));
+  const values = [...TRICKY, '', 'trailing \\\\', '\\"quoted\\"'];
+  const launch = await windowsJobLaunch({ file: process.execPath, args: [script, ...values] });
+  try {
+    const stdout = await new Promise((resolve, reject) => {
+      const child = spawn(launch.file, launch.args, { env: { ...process.env, ...launch.env }, windowsHide: true });
+      let output = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => { output += chunk; });
+      child.on('error', reject);
+      child.on('close', (code) => (code === 0 ? resolve(output) : reject(new Error(`supervisor exited with ${code}`))));
+    });
+    assert.deepEqual(JSON.parse(stdout), values);
+    assert.equal(launch.notStarted(), false);
+    assert.equal(launch.exitCode(), 0);
+  } finally {
+    await launch.dispose();
+  }
 });
 
 test('an argument with & does not run another command', async () => {
@@ -473,7 +506,7 @@ test('Windows: npm shim on PATH in a directory with Chinese and spaces runs its 
   const bin = join(root, '全局 npm', 'bin');
   await fakeCli(join(bin, 'node_modules', '@fake', 'cli', 'dist', 'index.js'));
   await writeFile(join(bin, 'fakeplayground.cmd'), npmShim('node_modules\\@fake\\cli\\dist\\index.js'));
-  await withPath(bin, () => expectArgv(createPlaygroundCli({ command: 'fakeplayground' }), TRICKY));
+  await withPath(bin, () => expectArgvEach('fakeplayground', TRICKY));
 });
 
 test('Windows: pnpm shim with a parent-relative entry runs its JS entry', { skip: process.platform !== 'win32' }, async () => {
@@ -482,7 +515,7 @@ test('Windows: pnpm shim with a parent-relative entry runs its JS entry', { skip
   const shim = join(home, 'bin', 'fakepnpm.cmd');
   await mkdir(dirname(shim), { recursive: true });
   await writeFile(shim, pnpmShim('@fake\\cli\\dist\\index.mjs'));
-  await expectArgv(createPlaygroundCli({ command: shim }), TRICKY);
+  await expectArgvEach(shim, TRICKY);
 });
 
 test('Windows: a shim directory node.exe is preferred over PATH node', { skip: process.platform !== 'win32' }, async () => {
@@ -498,7 +531,7 @@ test('Windows: an npm shim saved as .bat runs its JS entry', { skip: process.pla
   const bin = join(root, 'bat 目录');
   await fakeCli(join(bin, 'node_modules', '@fake', 'cli', 'dist', 'index.js'));
   await writeFile(join(bin, 'fakebat.bat'), npmShim('node_modules\\@fake\\cli\\dist\\index.js'));
-  await expectArgv(createPlaygroundCli({ command: join(bin, 'fakebat.bat') }), TRICKY);
+  await expectArgvEach(join(bin, 'fakebat.bat'), TRICKY);
 });
 
 test('Windows: a wrapper that adds its own arguments is not parsed as a shim', { skip: process.platform !== 'win32' }, async () => {
@@ -519,15 +552,16 @@ test('Windows: an .exe found on PATH is started directly', { skip: process.platf
   // The renamed node runs ./auth from cwd, so argv starts after the subcommand.
   const cwd = join(root, 'exe 工作区');
   await fakeCli(join(cwd, 'auth'));
-  await withPath(bin, () => expectArgv(createPlaygroundCli({ command: 'fakeexe' }), TRICKY, { drop: 1, cwd }));
+  await withPath(bin, () => expectArgvEach('fakeexe', TRICKY, { drop: 1, cwd }));
 });
 
 test('Windows: an unrecognized shim falls back to cmd and still passes safe arguments unchanged', { skip: process.platform !== 'win32' }, async () => {
   const bin = join(root, '未知 shim (x)');
   await fakeCli(join(bin, 'entry'));
   await writeFile(join(bin, 'fakeother.cmd'), '@node "%~dp0entry" %*\r\n');
-  const cli = createPlaygroundCli({ command: join(bin, 'fakeother.cmd') });
-  await expectArgv(cli, ['DSH Playground plugin', '中文 参数', '(paren) ok', 'C:\\dir with space\\', 'C:\\a\\b']);
+  const command = join(bin, 'fakeother.cmd');
+  await expectArgvEach(command, ['DSH Playground plugin', '中文 参数', '(paren) ok', 'C:\\dir with space\\', 'C:\\a\\b']);
+  const cli = createPlaygroundCli({ command, launchWindowsJob: uncontained });
   assert.deepEqual(await cli.authLogin('name+tag@example.test', 'synthetic-password'), ['auth', 'login', '--email', 'name+tag@example.test']);
   for (const value of ['', ',', ';', '=', 'a,b;c=d', ' , ; = ']) {
     assert.deepEqual(await cli.authLogin(value, 'synthetic-password'),
