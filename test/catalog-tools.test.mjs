@@ -542,6 +542,108 @@ test('a late credential lookup for the previous account cannot switch the card c
   assert.deepEqual(reads, [['B', 'new-account'], ['A', 'old-account']]);
 });
 
+function deferCredentialLookups(client, fallbackToken) {
+  const lookups = Array.from({ length: 2 }, () => ({
+    started: Promise.withResolvers(), result: Promise.withResolvers(),
+  }));
+  const pending = [...lookups];
+  client.currentToken = async () => {
+    const lookup = pending.shift();
+    if (!lookup) return fallbackToken;
+    lookup.started.resolve();
+    return lookup.result.promise;
+  };
+  return lookups;
+}
+
+for (const newerFirst of [false, true]) {
+  test(`an overlapping credential lookup ${newerFirst ? 'preserves' : 'invalidates'} the cached card for the previous account`, async () => {
+    const reads = [];
+    const client = fixedCatalogClient(['challenge'], async (id, { token }) => {
+      reads.push(token);
+      return { id, title: token };
+    });
+    client.currentToken = async () => 'account-a';
+    const { catalog } = createCatalog({ client });
+    const title = async () => (await catalog(fixedArgs, exec)).challenges.items[0].title;
+    assert.equal(await title(), 'account-a');
+
+    const [first, second] = deferCredentialLookups(client, 'account-a');
+    const older = title();
+    await first.started.promise;
+    const newer = title();
+    await second.started.promise;
+    const outcomes = [[first, 'account-b', older], [second, 'account-a', newer]];
+    if (newerFirst) outcomes.reverse();
+    for (const [lookup, token, result] of outcomes) {
+      lookup.result.resolve(token);
+      assert.equal(await result, token);
+    }
+    assert.equal(await title(), 'account-a');
+    assert.deepEqual(reads, newerFirst ? ['account-a', 'account-b'] : ['account-a', 'account-b', 'account-a']);
+  });
+
+  test(`overlapping lookups for a new account cache distinct cards when ${newerFirst ? 'the newer lookup resolves first' : 'the older lookup resolves first'}`, async () => {
+    const ids = ['first'];
+    const reads = [];
+    const client = fixedCatalogClient(ids, async (id, { token }) => {
+      reads.push([id, token]);
+      return { id, title: `${id}: ${token}` };
+    });
+    client.currentToken = async () => 'account-a';
+    const { catalog } = createCatalog({ client });
+    const titles = async () => (await catalog(fixedArgs, exec)).challenges.items.map(({ title }) => title);
+    assert.deepEqual(await titles(), ['first: account-a']);
+
+    const [first, second] = deferCredentialLookups(client, 'account-b');
+    const older = titles();
+    await first.started.promise;
+    ids[0] = 'second';
+    const newer = titles();
+    await second.started.promise;
+    const outcomes = [[first, 'first', older], [second, 'second', newer]];
+    if (newerFirst) outcomes.reverse();
+    for (const [lookup, id, result] of outcomes) {
+      lookup.result.resolve('account-b');
+      assert.deepEqual(await result, [`${id}: account-b`]);
+    }
+    ids.push('first');
+    assert.deepEqual(await titles(), ['second: account-b', 'first: account-b']);
+    assert.deepEqual(reads, [['first', 'account-a'], ...outcomes.map(([, id]) => [id, 'account-b'])]);
+  });
+}
+
+test('returning to an earlier account cannot cache its still-pending card response', async () => {
+  const firstResponse = Promise.withResolvers();
+  const firstStarted = Promise.withResolvers();
+  const ids = ['first'];
+  let token = 'account-a';
+  let reads = 0;
+  const client = fixedCatalogClient(ids, async (id) => {
+    reads += 1;
+    if (reads === 1) {
+      firstStarted.resolve();
+      return firstResponse.promise;
+    }
+    return { id, title: `read ${reads}` };
+  });
+  client.currentToken = async () => token;
+  const { catalog } = createCatalog({ client });
+  const title = async () => (await catalog(fixedArgs, exec)).challenges.items[0].title;
+
+  const older = title();
+  await firstStarted.promise;
+  ids[0] = 'second';
+  token = 'account-b';
+  assert.equal(await title(), 'read 2');
+  token = 'account-a';
+  assert.equal(await title(), 'read 3');
+  firstResponse.resolve({ id: 'first', title: 'old account response' });
+  assert.equal(await older, 'old account response');
+  ids[0] = 'first';
+  assert.equal(await title(), 'read 4');
+});
+
 test('cancelling a refresh during credential lookup prevents a prior response from refilling the card', async () => {
   const first = Promise.withResolvers();
   const firstStarted = Promise.withResolvers();
