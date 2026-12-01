@@ -171,39 +171,44 @@ export function ControllerRailResults({ account, platformBase, query, refresh, t
     })) : h('p', null, msg('暂无提交记录。', 'No submissions yet.')));
 }
 
-export function ControllerRailSchedule({ platformBase, query, refresh, taskRevision }) {
+const scheduleRefreshMs = 60_000;
+
+export function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevision }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
-  const [now, setNow] = React.useState(Date.now);
-  const identity = useRequestScope([root, query]);
-  const scope = useRequestScope([identity, refresh, taskRevision, Math.floor(now / 60000)]);
+  const [tick, setTick] = React.useState(0);
+  const identity = React.useMemo(() => ({}), [root, readNotices]);
+  const revision = JSON.stringify([refresh, taskRevision, tick]);
+  const scope = useRequestScope([identity, revision]);
+  const lastRevision = React.useRef(revision);
   const [snapshot, setSnapshot] = React.useState(null);
   React.useEffect(() => {
-    if (!query) return;
+    if (!readNotices) return;
     const read = scope.begin('schedule');
     if (!read) return;
-    void query({ action: 'competition_notices' }, read.signal).then((value) => {
+    const freshAfter = lastRevision.current === revision ? Date.now() - scheduleRefreshMs : Infinity;
+    lastRevision.current = revision;
+    void readNotices(freshAfter).then((value) => {
       if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || !Array.isArray(value.sources)
         || (root && webRootOf(value.scope) !== root)) return;
-      setNow(Date.now());
       setSnapshot({ identity, items: value.items, sources: new Set(value.sources) });
     }).catch(() => {}).finally(read.finish);
   }, [scope]);
   React.useEffect(() => {
-    if (!query) return;
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    if (!readNotices) return;
+    const timer = setInterval(() => setTick((previous) => previous + 1), scheduleRefreshMs);
     return () => clearInterval(timer);
   }, [identity]);
   if (snapshot?.identity !== identity) return null;
+  const now = Date.now();
   const merged = collectNoticeItems(snapshot.items, snapshot.sources, now);
-  const active = [];
-  for (const { item, ended, schedules } of merged.values()) {
+  const active = [...merged.values()].flatMap(({ item, ended, schedules }) => {
     const end = noticeScheduleDate(item.endAt);
-    if (end && !ended && schedules.some(({ item, start, end }) =>
-      (start === null || start <= now) && noticeIsActive(item, now, start, end))) {
-      active.push({ item, end });
-    }
-  }
+    if (!end || ended) return [];
+    const ongoing = schedules.some(({ item, start, end }) =>
+      (start === null || start <= now) && noticeIsActive(item, now, start, end));
+    return ongoing ? [{ item, end }] : [];
+  });
   const withActiveRounds = new Set(active.map(({ item }) => item.parentKey).filter(Boolean));
   const deadlines = active.filter(({ item }) => !withActiveRounds.has(item.key))
     .sort((a, b) => (a.end.ms ?? Infinity) - (b.end.ms ?? Infinity));

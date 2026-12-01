@@ -12,7 +12,7 @@ import { ReleaseStatusPanel, ReleaseIndicator } from '../settings/releases.js';
 import { controllerMessage } from './messages.js';
 import { codexCss, ExternalCodexChats } from './codex-chats.js';
 import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
-import { CompetitionNotices, CompetitionNoticeSetting } from './competition-notices.js';
+import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader, useNoticeEnabled } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
 import { HomePanel } from '../home/index.js';
 import { playgroundTaskSessions } from '../tasks/sessions.js';
@@ -142,6 +142,9 @@ const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'author'];
 
 function ControllerPanel(props) {
   const language = usePluginLanguage();
+  const workbenchActive = props.usePanelInfo?.((info) => info.activePanelId === 'playground') ?? true;
+  const readNotices = useCompetitionNoticeReader(props.query, workbenchActive);
+  const noticeEnabled = useNoticeEnabled(props.noticeMemory);
   const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
   const sessions = useSessions((value) => value);
@@ -708,7 +711,7 @@ function ControllerPanel(props) {
       : h('p', { className: 'pg-note', role: 'status' }, tasks?.kind === 'unavailable'
         ? msg('无法读取任务。', 'Could not load tasks.') : msg('正在读取任务…', 'Loading tasks…'))) : null;
   return h('div', { className: 'pg-controller' }, h('style', null, css + controllerPanelCss + codexCss),
-    view === 'controller' ? h(CompetitionNotices, { query: props.query, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
+    workbenchActive && noticeEnabled ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h('header', { className: 'pg-controller-bar', style: view === 'settings' ? { display: 'none' } : undefined }, controllerBrand(() => selectTab('home')),
       h('div', { className: 'pg-controller-workspace' },
         lineIcon('M1.75 4.25c0-.83.67-1.5 1.5-1.5h3l1.5 1.75h5c.83 0 1.5.67 1.5 1.5v6c0 .83-.67 1.5-1.5 1.5h-9.5c-.83 0-1.5-.67-1.5-1.5v-7.75Z'),
@@ -773,7 +776,7 @@ function ControllerPanel(props) {
         checks: props.releaseChecks, configuredBase, authStatus, authReason, cliUpdate, releaseAvailable, releaseVisit,
         diagnostics: props.diagnostics, diagnosticRelease },
         h(AuthStatusPanel, { ...props, settings: true, active: view === 'settings', onStatusChange: updateAuthStatus }),
-        view === 'settings' ? h(CompetitionNoticeSetting, { memory: props.noticeMemory }) : null,
+        view === 'settings' ? h(CompetitionNoticeSetting, { memory: props.noticeMemory, enabled: noticeEnabled }) : null,
         view === 'settings' ? h(ReleaseStatusPanel, { query: props.query, checks: props.releaseChecks,
           installRelease: props.installRelease, visit: releaseVisit, onAvailable: setReleaseAvailable,
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
@@ -811,7 +814,7 @@ function ControllerPanel(props) {
               h('button', { type: 'button', className: 'pg-button pg-primary', onClick: () => browse() }, msg('浏览赛题', 'Browse challenges'))) : null,
             controllerRunning(taskRows || [], language),
             h(ControllerRailResults, { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision, submissionChanges: props.submissionChanges }),
-            h(ControllerRailSchedule, { platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision }),
+            h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
             taskRailStatus ?? (emptyTaskRail || tasks?.kind === 'ready' ? null
               : !tasks ? h('p', { role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
               : h('p', { role: 'alert' }, msg('无法读取任务。', 'Could not load tasks.'), h('button', { className: 'pg-button', onClick: () => setTaskRetry(taskRetry + 1) }, msg('重试', 'Retry')))),

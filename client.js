@@ -3566,21 +3566,36 @@ function readState(memory) {
     if (stored != null && !memory.unsaved) return createNoticeState(JSON.parse(stored));
   } catch {
   }
-  return memory.state ?? createNoticeState();
+  return memory.state.getSnapshot() ?? createNoticeState();
 }
 __name(readState, "readState");
 function saveState(memory, state) {
-  memory.state = state;
   try {
     window.localStorage.setItem(storageKey2, JSON.stringify(state));
     memory.unsaved = false;
   } catch {
     memory.unsaved = true;
   }
+  memory.state.set(state);
 }
 __name(saveState, "saveState");
-function CompetitionNoticeSetting({ memory }) {
-  const [enabled, setEnabled] = React10.useState(() => readState(memory).enabled);
+function useNoticeEnabled(memory) {
+  const subscribe2 = React10.useMemo(() => (listener) => {
+    const page = window;
+    const unsubscribe = memory.state.subscribe(listener);
+    const onStorage = /* @__PURE__ */ __name(({ key: key2 }) => {
+      if (key2 === storageKey2 || key2 === legacyStorageKey || key2 === null) listener();
+    }, "onStorage");
+    page.addEventListener("storage", onStorage);
+    return () => {
+      page.removeEventListener("storage", onStorage);
+      unsubscribe();
+    };
+  }, [memory]);
+  return React10.useSyncExternalStore(subscribe2, () => readState(memory).enabled);
+}
+__name(useNoticeEnabled, "useNoticeEnabled");
+function CompetitionNoticeSetting({ memory, enabled }) {
   const label2 = msg("新比赛提醒", "New competition alerts");
   return h(
     "label",
@@ -3588,48 +3603,56 @@ function CompetitionNoticeSetting({ memory }) {
     h("span", null, h("span", null, label2), h(
       "small",
       null,
-      msg("进入主控时检查新比赛和新一期；偏好保存在本机", "Check for new competitions and editions when opening Controller. This preference is saved locally.")
+      msg("打开 Playground 工作台时检查新比赛和新一期；偏好保存在本机", "Check for new competitions and editions when opening the Playground workbench. This preference is saved locally.")
     )),
-    h("input", { type: "checkbox", role: "switch", "aria-label": label2, checked: enabled, onChange: /* @__PURE__ */ __name((event) => {
-      const checked = event.target.checked;
-      saveState(memory, actOnNotices(readState(memory), null, checked ? "enable" : "disable", Date.now()));
-      setEnabled(checked);
+    h("input", { type: "checkbox", role: "switch", "aria-label": label2, checked: enabled, onChange: /* @__PURE__ */ __name(({ target }) => {
+      saveState(memory, actOnNotices(readState(memory), null, target.checked ? "enable" : "disable", Date.now()));
     }, "onChange") })
   );
 }
 __name(CompetitionNoticeSetting, "CompetitionNoticeSetting");
-function CompetitionNotices({ memory, query, onCoordinate }) {
+function useCompetitionNoticeReader(query, active) {
+  const scope = useRequestScope([query, active]);
+  return React10.useMemo(() => {
+    let snapshot2;
+    return (freshAfter = -Infinity) => {
+      if (snapshot2?.request.isCurrent() && (snapshot2.loadedAt === void 0 || snapshot2.loadedAt > freshAfter)) return snapshot2.promise;
+      const request = scope.begin("notices");
+      if (!request) return Promise.resolve();
+      const promise = Promise.resolve(query({ action: "competition_notices" }, request.signal)).then((value) => {
+        if (!request.isCurrent() || !value?.ok) return request.finish();
+        snapshot2.loadedAt = Date.now();
+        return value;
+      }, request.finish);
+      snapshot2 = { request, promise };
+      return promise;
+    };
+  }, [scope]);
+}
+__name(useCompetitionNoticeReader, "useCompetitionNoticeReader");
+function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
   const [view, setView] = React10.useState(null);
   const [now, setNow] = React10.useState(Date.now);
   const [readingKey, setReadingKey] = React10.useState("");
   const reading = React10.useRef(null);
   const hintId = React10.useId();
   React10.useEffect(() => {
-    if (!readState(memory).enabled) return;
-    const abort = new AbortController();
-    async function check() {
-      let snapshot2;
-      try {
-        snapshot2 = await query({ action: "competition_notices" }, abort.signal);
-      } catch {
-        return;
-      }
-      if (abort.signal.aborted || !snapshot2?.ok) return;
+    let mounted = true;
+    void readNotices().then((snapshot2) => {
+      if (!mounted || !snapshot2?.ok) return;
       const state = readState(memory);
-      if (!state.enabled) return;
       const current = Date.now();
       const next = enterNotices(state, snapshot2, current);
       if (next.state !== state) saveState(memory, next.state);
       setNow(current);
       setView(next);
-    }
-    __name(check, "check");
-    void check();
+    }).catch(() => {
+    });
     return () => {
-      abort.abort();
+      mounted = false;
       reading.current?.abort();
     };
-  }, [memory, query]);
+  }, [memory, readNotices]);
   React10.useEffect(() => {
     if (!view?.items.length) return;
     const boundaries = [...view.activityByKey.values()].flatMap((schedules) => schedules.flatMap(({ start, end }) => [start, end]).filter((time) => time !== null));
@@ -3770,8 +3793,8 @@ function CompetitionNotices({ memory, query, onCoordinate }) {
       h("button", { type: "button", className: "pg-task-button", "aria-describedby": hintId, onClick: /* @__PURE__ */ __name(() => dismiss("snooze"), "onClick") }, msg("明天再提醒", "Remind me tomorrow")),
       h("button", { type: "button", className: "pg-task-button pg-notice-ack", "aria-describedby": hintId, onClick: /* @__PURE__ */ __name(() => dismiss("acknowledge"), "onClick") }, msg("知道了", "Got it")),
       h("p", { id: hintId }, msg(
-        "「明天再提醒」在北京时间次日或之后再次打开主控时，只显示本批仍有效的比赛。「知道了」仅确认本批。两者都保留新赛期提醒，可在连接设置中重新开启已关闭的提醒。",
-        "Remind me tomorrow shows the still-valid entries the next time you open the controller tomorrow or later (Beijing time). Got it acknowledges this batch. Both keep future alerts on. Re-enable alerts in Connection settings."
+        "「明天再提醒」在北京时间次日或之后再次打开 Playground 工作台时，只显示本批仍有效的比赛。「知道了」仅确认本批。两者都保留新赛期提醒，可在连接设置中重新开启已关闭的提醒。",
+        "Remind me tomorrow shows the still-valid entries the next time you open the Playground workbench tomorrow or later (Beijing time). Got it acknowledges this batch. Both keep future alerts on. Re-enable alerts in Connection settings."
       ))
     )
   );
@@ -8048,38 +8071,42 @@ function ControllerRailResults({ account, platformBase, query, refresh, taskRevi
   );
 }
 __name(ControllerRailResults, "ControllerRailResults");
-function ControllerRailSchedule({ platformBase, query, refresh, taskRevision }) {
+var scheduleRefreshMs = 6e4;
+function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevision }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
-  const [now, setNow] = React20.useState(Date.now);
-  const identity = useRequestScope([root, query]);
-  const scope = useRequestScope([identity, refresh, taskRevision, Math.floor(now / 6e4)]);
+  const [tick, setTick] = React20.useState(0);
+  const identity = React20.useMemo(() => ({}), [root, readNotices]);
+  const revision = JSON.stringify([refresh, taskRevision, tick]);
+  const scope = useRequestScope([identity, revision]);
+  const lastRevision = React20.useRef(revision);
   const [snapshot2, setSnapshot] = React20.useState(null);
   React20.useEffect(() => {
-    if (!query) return;
+    if (!readNotices) return;
     const read = scope.begin("schedule");
     if (!read) return;
-    void query({ action: "competition_notices" }, read.signal).then((value) => {
+    const freshAfter = lastRevision.current === revision ? Date.now() - scheduleRefreshMs : Infinity;
+    lastRevision.current = revision;
+    void readNotices(freshAfter).then((value) => {
       if (!read.isCurrent() || !value?.ok || !Array.isArray(value.items) || !Array.isArray(value.sources) || root && webRootOf(value.scope) !== root) return;
-      setNow(Date.now());
       setSnapshot({ identity, items: value.items, sources: new Set(value.sources) });
     }).catch(() => {
     }).finally(read.finish);
   }, [scope]);
   React20.useEffect(() => {
-    if (!query) return;
-    const timer = setInterval(() => setNow(Date.now()), 6e4);
+    if (!readNotices) return;
+    const timer = setInterval(() => setTick((previous) => previous + 1), scheduleRefreshMs);
     return () => clearInterval(timer);
   }, [identity]);
   if (snapshot2?.identity !== identity) return null;
+  const now = Date.now();
   const merged = collectNoticeItems(snapshot2.items, snapshot2.sources, now);
-  const active = [];
-  for (const { item, ended, schedules } of merged.values()) {
+  const active = [...merged.values()].flatMap(({ item, ended, schedules }) => {
     const end = noticeScheduleDate(item.endAt);
-    if (end && !ended && schedules.some(({ item: item2, start, end: end2 }) => (start === null || start <= now) && noticeIsActive(item2, now, start, end2))) {
-      active.push({ item, end });
-    }
-  }
+    if (!end || ended) return [];
+    const ongoing = schedules.some(({ item: item2, start, end: end2 }) => (start === null || start <= now) && noticeIsActive(item2, now, start, end2));
+    return ongoing ? [{ item, end }] : [];
+  });
   const withActiveRounds = new Set(active.map(({ item }) => item.parentKey).filter(Boolean));
   const deadlines = active.filter(({ item }) => !withActiveRounds.has(item.key)).sort((a, b) => (a.end.ms ?? Infinity) - (b.end.ms ?? Infinity));
   return deadlines.length ? h(
@@ -8261,6 +8288,9 @@ __name(ControllerSessionContent, "ControllerSessionContent");
 var PRIMARY_TABS = ["home", "controller", "catalog", "submissions", "author"];
 function ControllerPanel(props) {
   const language = usePluginLanguage();
+  const workbenchActive = props.usePanelInfo?.((info) => info.activePanelId === "playground") ?? true;
+  const readNotices = useCompetitionNoticeReader(props.query, workbenchActive);
+  const noticeEnabled = useNoticeEnabled(props.noticeMemory);
   const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
   const sessions = useSessions((value) => value);
@@ -9007,7 +9037,7 @@ function ControllerPanel(props) {
     "div",
     { className: "pg-controller" },
     h("style", null, css + controllerPanelCss + codexCss),
-    view === "controller" ? h(CompetitionNotices, { query: props.query, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
+    workbenchActive && noticeEnabled ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h(
       "header",
       { className: "pg-controller-bar", style: view === "settings" ? { display: "none" } : void 0 },
@@ -9176,7 +9206,7 @@ function ControllerPanel(props) {
           diagnosticRelease
         },
         h(AuthStatusPanel, { ...props, settings: true, active: view === "settings", onStatusChange: updateAuthStatus }),
-        view === "settings" ? h(CompetitionNoticeSetting, { memory: props.noticeMemory }) : null,
+        view === "settings" ? h(CompetitionNoticeSetting, { memory: props.noticeMemory, enabled: noticeEnabled }) : null,
         view === "settings" ? h(ReleaseStatusPanel, {
           query: props.query,
           checks: props.releaseChecks,
@@ -9294,7 +9324,7 @@ function ControllerPanel(props) {
             ) : null,
             controllerRunning(taskRows || [], language),
             h(ControllerRailResults, { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision, submissionChanges: props.submissionChanges }),
-            h(ControllerRailSchedule, { platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision }),
+            h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
             taskRailStatus ?? (emptyTaskRail || tasks?.kind === "ready" ? null : !tasks ? h("p", { role: "status" }, msg("正在读取任务…", "Loading tasks…")) : h("p", { role: "alert" }, msg("无法读取任务。", "Could not load tasks."), h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setTaskRetry(taskRetry + 1), "onClick") }, msg("重试", "Retry")))),
             taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item)),
             expectedId && props.codexChats ? h(ExternalCodexChats, {
@@ -11054,6 +11084,7 @@ var plugin = {
   apply(ctx) {
     ctx.effect(() => followHostLocale(ctx.locale));
     const taskRequest = (0, import_dsh_client_store.createSnapshotStore)(null);
+    const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = (0, import_dsh_client_store.createSnapshotStore)(null);
     const submissionChanges = (0, import_dsh_client_store.createSnapshotStore)(/* @__PURE__ */ new Map());
     const materialRevisions = (0, import_dsh_client_store.createSnapshotStore)(/* @__PURE__ */ new Map());
@@ -11106,7 +11137,7 @@ var plugin = {
       authoringMemory: { workspaceId: "", workspaces: /* @__PURE__ */ new Map() },
       pickAuthorDirectory: /* @__PURE__ */ __name(() => ctx.uiWorkspace.pickDirectory(), "pickAuthorDirectory"),
       authoring: /* @__PURE__ */ __name((input, signal) => requestHost("authoring", input, signal), "authoring"),
-      noticeMemory: {},
+      noticeMemory: { state: (0, import_dsh_client_store.createSnapshotStore)(null) },
       clearControllerTarget: /* @__PURE__ */ __name((target) => {
         if (controllerTarget.getSnapshot() === target) controllerTarget.set(null);
       }, "clearControllerTarget"),
@@ -11204,7 +11235,7 @@ var plugin = {
       name: "main",
       key: "playground",
       locale: "playground",
-      inject: /* @__PURE__ */ __name(() => ({ ...actions, hooks: { controllerTarget } }), "inject"),
+      inject: /* @__PURE__ */ __name(() => ({ ...actions, hooks: { controllerTarget, ...panelInfo && { panelInfo } } }), "inject"),
       children: { "playground.controller.session": { kind: "single", scope: "session-maybe" }, "playground.library": { kind: "single", scope: "root" } }
     }, ControllerPanel));
     ctx.slots.inject("playground.library", () => ctx.slots.register({ name: "playground.library", locale: "playground", inject: /* @__PURE__ */ __name(() => actions, "inject") }, PlaygroundWorkbench));
