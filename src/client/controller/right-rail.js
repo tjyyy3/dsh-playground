@@ -15,11 +15,12 @@ function challengeName(row) {
     || challenge?.id || row.label || msg('未命名任务', 'Untitled task');
 }
 
-export function controllerWorkflowTasks(rows, sessions, archivedIds) {
+export function controllerWorkflowTasks(rows, sessions, archivedIds, { allowListValues = false } = {}) {
   return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
     if (mode === 'external' || category === 'maintenance' || archivedIds?.includes(childId)) return [];
     const projection = sessions.projectionsBySession?.[childId];
-    if (projection && projection.state !== 'ready') return [];
+    if (projection && projection.state !== 'ready'
+      && !(allowListValues && (projection.state === 'idle' || projection.state === 'loading'))) return [];
     const info = sessions.byId[childId];
     const values = projection?.values ?? info?.projectionValues;
     const state = values?.playgroundTask;
@@ -107,28 +108,27 @@ export function controllerRunning(rows, language) {
     }))) : null;
 }
 
-export function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, pollRevision, projectionState }) {
+export function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, childRevision, projectionState }) {
   const allowed = useSessionAccess(sessionId, 'commands/execute');
-  const scope = useRequestScope([allowed, sessionId, refreshProjections]);
+  const scope = useRequestScope([allowed, sessionId, refreshProjections, childRevision, taskRetry]);
   const [failure, setFailure] = React.useState(null);
-  const attempt = React.useRef(null);
+  const attempted = React.useRef(null);
+  const needsRead = !projectionState || ['idle', 'error', 'ready'].includes(projectionState);
+  React.useEffect(() => () => { attempted.current = null; }, [scope]);
   React.useEffect(() => {
-    if (!allowed || (scope.pending('projection') && attempt.current === taskRetry)) return;
+    if (!allowed || !needsRead || attempted.current === scope) return;
     const read = scope.begin('projection');
     if (!read) return;
-    attempt.current = taskRetry;
+    // DSH may publish loading and then idle/error during this read. Wait for a new
+    // child revision or an explicit retry before trying the same projection again.
+    attempted.current = scope;
     const refresh = async () => {
-      try {
-        await refreshProjections(sessionId);
-        if (read.isCurrent()) setFailure(null);
-      } catch {
-        if (read.isCurrent()) setFailure(scope);
-      } finally {
-        read.finish();
-      }
+      try { await refreshProjections(sessionId); }
+      catch { if (read.isCurrent()) setFailure(scope); }
+      finally { read.finish(); }
     };
     void refresh();
-  }, [scope, taskRetry, pollRevision]);
+  }, [scope, needsRead]);
   return allowed && (failure === scope || projectionState === 'error') ?
     h('p', { className: 'pg-error', role: 'status' }, msg('无法读取任务状态。可点击“刷新任务”重试。', 'Could not load task status. Select Refresh tasks to retry.')) : null;
 }

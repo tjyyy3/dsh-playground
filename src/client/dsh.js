@@ -37,6 +37,7 @@ const plugin = {
     const taskRequest = createSnapshotStore(null);
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = createSnapshotStore(null);
+    const controllerTaskChanges = createSnapshotStore(undefined);
     const submissionChanges = createSnapshotStore(new Map());
     const materialRevisions = createSnapshotStore(new Map());
     const materialChanges = {
@@ -80,6 +81,7 @@ const plugin = {
     ctx.effect(() => () => releaseChecks.cancel());
     const actions = {
       controllerSelection,
+      controllerTaskChanges,
       diagnostics: createDiagnostics(),
       authoringMemory: { workspaceId: '', workspaces: new Map() },
       pickAuthorDirectory: () => ctx.uiWorkspace.pickDirectory(),
@@ -103,6 +105,7 @@ const plugin = {
       promoteController: (input) => requestHost('promoteController', input),
       codexChats: (input, signal) => requestHost('codexChats', input, signal),
       controllerTasks: (input, signal) => requestHost('controllerTasks', input, signal),
+      controllerChallengeTasks: (input, signal) => requestHost('controllerChallengeTasks', input, signal),
       dispatchChallenge: (input, signal) => requestHost('dispatchChallenge', input, signal),
       inspectController: (input, signal) => requestHost('inspectController', input, signal),
       openController: (input) => requestHost('openController', input),
@@ -167,6 +170,13 @@ const plugin = {
         catch { throw new Error(msg('无法清除 DSH 凭据存储中的令牌，请重试。', 'Could not remove the token from DSH. Please try again.')); }
       },
     };
+    ctx.effect(() => {
+      const { list } = ctx.sessions;
+      const refresh = () => controllerTaskChanges.set(list.getSnapshot());
+      const dispose = list.subscribe(refresh);
+      refresh();
+      return dispose;
+    });
     ctx.effect(() => ctx.locale.register('playground', Object.fromEntries(
       Object.entries(locales).map(([language, messages]) => [language, Object.fromEntries(
         Object.entries(messages).flatMap(([key, value]) => typeof value === 'string'

@@ -164,28 +164,45 @@ test('competition handoff reopens an explicitly linked challenge and retries the
   const f = await fixture(t);
   const { workspaceId, sessionId, challengeId } = handoff;
   f.put(workspaceId, sessionId, f.snapshot({ workspaceId, sessionId }));
-  const children = [{ id: 'linked-child', mode: 'external', createdAt: 1 }];
+  const children = [{ id: 'linked-child', mode: 'continuable', createdAt: 1 }];
+  const historyReads = [];
   const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { listChildren: async () => children } : previous(name);
+  const services = (name) => name === 'subagents' ? { listChildren: async () => children } : previous(name);
+  f.ctx.get = services;
   const { agent } = await f.ctx.sessionController.resolveAgent(sessionId);
   const { association } = await f.controller.linkTask({ child_id: 'linked-child', challenge_id: challengeId }, { agent, signal: new AbortController().signal });
+  // Use fresh classification state so the earlier link does not satisfy the lookup's history read.
+  const controller = createController(f.ctx, (name) => name === 'sessionQuery'
+    ? { readSession: async (id) => { historyReads.push(id); } } : services(name), f.client);
   const entry = f.live.get(sessionId);
   entry.marker = controllerProjection.apply(entry.marker, { seq: 5, type: 'tool/result', data: { meta: { playgroundControllerAssociation: association } } });
+  const associate = (childId, challenge, seq) => {
+    children.push({ id: childId, mode: 'continuable', createdAt: seq });
+    entry.marker = controllerProjection.apply(entry.marker, { seq, type: 'tool/result', data: {
+      meta: { playgroundControllerAssociation: { ...association, childId, challenge } },
+    } });
+  };
+  associate('web-alias', { ...association.challenge, baseUrl: 'https://playground.example.test/' }, 6);
+  associate('other-platform', { ...association.challenge, baseUrl: 'https://other.example.test/api' }, 7);
   await f.ctx.get('sessions').flush(agent.session);
-  children.push(...Array.from({ length: 102 }, (_, index) => ({ id: 'newer-' + index, mode: 'external', createdAt: 10 + index })));
+  children.push(...Array.from({ length: 102 }, (_, index) => ({ id: 'newer-' + index, mode: 'continuable', createdAt: 10 + index })));
   const notice = { scope: 'https://playground.example.test', key: 'period-9' };
-  const linked = await f.controller.dispatch({ ...handoff, notice });
+  const linked = await controller.dispatch({ ...handoff, notice });
   assert.equal(linked.kind, 'linked');
   assert.equal(linked.childId, 'linked-child');
-  const focused = await f.controller.tasks({ workspaceId, sessionId, includeChallengeId: challengeId });
+  const challengeRows = await controller.challengeTasks({ workspaceId, sessionId, challengeId, webBase: notice.scope });
+  assert.deepEqual(challengeRows.rows.map(({ childId }) => childId), ['linked-child', 'web-alias']);
+  assert.deepEqual(historyReads, ['linked-child', 'web-alias'], 'explicit lookup classifies only associated children');
+  const focused = await controller.tasks({ workspaceId, sessionId, includeChallengeId: challengeId });
   assert.deepEqual(focused.linkedChildIds, ['linked-child']);
   assert.ok(focused.rows.some((row) => row.childId === 'linked-child'));
-  assert.equal((await f.controller.tasks({ workspaceId, sessionId })).rows.length, 100);
+  assert.equal((await controller.tasks({ workspaceId, sessionId })).rows.length, 100);
+  assert.equal(historyReads.filter((id) => id.startsWith('newer-')).length, 100);
   f.options.challengeGated = true;
-  assert.equal((await f.controller.dispatch({ ...handoff, notice })).code, 'content_gated');
+  assert.equal((await controller.dispatch({ ...handoff, notice })).code, 'content_gated');
   f.options.challengeGated = false;
   children.shift();
-  assert.equal((await f.controller.dispatch({ ...handoff, notice })).code, 'linked_task_unavailable');
+  assert.equal((await controller.dispatch({ ...handoff, notice })).code, 'linked_task_unavailable');
   assert.equal(f.disk.get(sessionId).values.playgroundController.taskChallenges['linked-child'].id, challengeId);
   assert.deepEqual(f.promptRequests, []);
   const readsBeforeWrongPlatform = f.challengeReads.length;
@@ -273,6 +290,8 @@ for (const history of ['complete', 'missing', 'truncated', 'wrong-session', 'dif
       const focused = await f.controller.tasks({ ...marker, includeChallengeId: challengeId });
       assert.equal(focused.rows.find((row) => row.childId === 'child-0')?.challenge.id, challengeId);
       assert.deepEqual(focused.linkedChildIds, ['child-0', 'child-100']);
+      const found = await f.controller.challengeTasks({ ...marker, challengeId });
+      assert.deepEqual(found.rows.map(({ childId }) => childId), ['child-0', 'child-100']);
       assert.equal((await f.controller.dispatch({ ...input, challengeId: 'other-0' })).kind, 'accepted');
       assert.equal(f.promptRequests.length, 1);
       assert.equal(reads.length, 1);
@@ -293,6 +312,62 @@ for (const history of ['complete', 'missing', 'truncated', 'wrong-session', 'dif
     assert.ok(reads.length && reads.every((id) => id === sessionId));
   });
 }
+
+test('inspect reads workspace projections a few at a time and still reports the first blocking session in order', async (t) => {
+  const f = await fixture(t);
+  for (let index = 0; index < 20; index += 1) f.put('one', `task-${index}`, f.snapshot(null, f.task));
+  const read = f.ctx.sessionController.projections;
+  let active = 0;
+  let peak = 0;
+  const reads = [];
+  f.ctx.sessionController.projections = async (request, signal) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    reads.push(request.sessionId);
+    try {
+      await new Promise((resolve) => setImmediate(resolve));
+      return await read.call(f.ctx.sessionController, request, signal);
+    } finally { active -= 1; }
+  };
+  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'absent', codex: 'registered' });
+  assert.equal(reads.length, 20);
+  assert.ok(peak > 1 && peak <= 8, `at most 8 reads at once, got ${peak}`);
+  // With two blocking sessions, the earlier one in workspace order is reported, as with one-by-one reads.
+  f.disk.set('task-15', null);
+  f.disk.set('task-3', { kind: 'migration-required' });
+  const blocked = await f.controller.inspect({ workspaceId: 'one' });
+  assert.deepEqual([blocked.code, blocked.sessionIds], ['migration_required', ['task-3']]);
+  const aborted = new AbortController();
+  aborted.abort(new Error('stop'));
+  await assert.rejects(() => f.controller.inspect({ workspaceId: 'one' }, aborted.signal), /stop/);
+});
+
+test('inspect returns the first confirmed blocker while later speculative reads are still pending', async (t) => {
+  const f = await fixture(t);
+  for (let i = 0; i < 30; i++) f.put('one', String(i), f.snapshot(null, f.task));
+  const first = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const later = Promise.withResolvers();
+  const signals = [];
+  f.ctx.sessionController.projections = async ({ sessionId }, signal) => {
+    signals.push(signal);
+    if (sessionId === '0') return first.promise;
+    if (sessionId === '1') { started.resolve(); return { kind: 'migration-required' }; }
+    return later.promise;
+  };
+  try {
+    const result = f.controller.inspect({ workspaceId: 'one' });
+    await started.promise;
+    const pending = Symbol();
+    const nextTurn = () => new Promise((resolve) => setImmediate(() => resolve(pending)));
+    assert.equal(await Promise.race([result, nextTurn()]), pending);
+    first.resolve(null);
+    const blocked = await Promise.race([result, nextTurn()]);
+    assert.deepEqual([blocked.code, blocked.sessionIds], ['projection_unavailable', ['0']]);
+    assert.ok(signals.length <= 8);
+    assert.ok(signals.every((signal) => signal.aborted), 'the remaining speculative reads are cancelled');
+  } finally { later.resolve(null); }
+});
 
 test('explicit concurrent creation writes one native session and cold reopening keeps its id', async (t) => {
   const f = await fixture(t);
@@ -976,8 +1051,13 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   const hooks = new Map();
   f.ctx.on = (name, callback) => hooks.set(name, callback);
   let since = 1000;
+  let taskState = { attemptIds: [] };
   const project = f.ctx.sessionProjections.stateOf;
   f.ctx.sessionProjections.stateOf = (session, key) => {
+    if (key === 'playgroundTask' && session === native.session) {
+      if (!taskState) throw new Error('Child task projection is unavailable');
+      return taskState;
+    }
     if (key !== 'subagentTiming') return project(session, key);
     if (since === undefined) throw new Error('Projection unavailable on this Host');
     return { active: { since } };
@@ -995,6 +1075,16 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   assert.equal(row.activeSince, 1000);
   assert.equal(externalRow.activity, undefined);
   assert.equal(externalRow.activeSince, undefined);
+  assert.equal(row.attemptCount, undefined);
+  taskState.attemptIds.push(321);
+  assert.equal((await read()).rows[0].attemptCount, 1);
+  taskState = { receipt: { attemptId: 321 } };
+  assert.equal((await read()).rows[0].attemptCount, 1, 'legacy receipt-only states count as one attempt');
+  taskState = undefined;
+  const partial = await read();
+  assert.equal(partial.kind, 'ready');
+  assert.deepEqual(partial.rows.map((item) => item.childId), [native.id, external.id]);
+  assert.equal(partial.rows[0].attemptCount, undefined);
   emit(native.session, { type: 'tool/result', data: { meta: { playgroundToolName: 'playground_task', output: 'private output' } } });
   [row] = (await read()).rows;
   assert.deepEqual(row.activity, { phase: 'tool-result', toolName: 'playground_task' });
