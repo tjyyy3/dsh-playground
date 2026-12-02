@@ -174,12 +174,12 @@ function projectionFeedFixture() {
   let pending = false;
   let publishing = false;
   const notify = () => {
+    pending = false;
     if (publishing || listeners.size === 0) {
       value = rebuild();
       return;
     }
     publishing = true;
-    pending = false;
     value = rebuild();
     for (const listener of listeners) listener();
     publishing = false;
@@ -8755,8 +8755,9 @@ async function codexSidebarFixture(t, codexChats, { browser, taskRows, inspectCo
   };
   render(); runEffects(); await settle();
   render(); runEffects((effect) => effect.deps?.[2] === props.controllerTasks); await settle();
+  let taskEvents = 0;
   const notifyTasks = async () => {
-    props.controllerTaskChanges.set(props.controllerTaskChanges.getSnapshot() + 1);
+    props.controllerTaskChanges.set(++taskEvents);
     await settle();
     // Own every synchronous main-render effect. Retain the task subscription
     // across data completions, as React does for unchanged effect inputs.
@@ -11679,6 +11680,7 @@ test('[controller-poll] only the visible controller polls; cold library tabs use
 test('[controller-poll] DSH projection changes drive visible reads and changes during a request coalesce', async (t) => {
   const page = fakeDocument(t);
   const feed = projectionFeedFixture(t);
+  feed.apply({ type: 'projection', sessionId: 'controller', key: 'subagentCatalog', value: [{ id: 'child' }], seq: 1 });
   const f = await clientFixture(t, { sessions: { list: feed.list } });
   f.installEffects?.();
   const Main = f.registrations.get('main').Component;
@@ -11702,6 +11704,9 @@ test('[controller-poll] DSH projection changes drive visible reads and changes d
   await settle();
   view.update({});
   assert.equal(reads, 1, 'entry reads immediately after inspection');
+  feed.apply({ type: 'projection', sessionId: 'unrelated', key: 'playgroundTask', value: { attemptIds: [500] }, seq: 1 });
+  await settle();
+  assert.equal(reads, 1, 'an unrelated session does not consume another Host read');
   feed.apply({ type: 'projection', sessionId: 'child', key: 'playgroundTask', value: {}, seq: 1 });
   feed.apply({ type: 'projection', sessionId: 'child', key: 'playgroundTask', value: { attemptIds: [321] }, seq: 2 });
   await settle();

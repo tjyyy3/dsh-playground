@@ -37,7 +37,7 @@ const plugin = {
     const taskRequest = createSnapshotStore(null);
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = createSnapshotStore(null);
-    const controllerTaskChanges = createSnapshotStore(0);
+    const controllerTaskChanges = createSnapshotStore(ctx.sessions.list.getSnapshot?.());
     const submissionChanges = createSnapshotStore(new Map());
     const materialRevisions = createSnapshotStore(new Map());
     const materialChanges = {
@@ -171,7 +171,7 @@ const plugin = {
     };
     ctx.effect(() => {
       const disposeProjections = ctx.sessions.list.subscribe(() => {
-        controllerTaskChanges.set(controllerTaskChanges.getSnapshot() + 1);
+        controllerTaskChanges.set(ctx.sessions.list.getSnapshot());
       });
       return disposeProjections;
     });

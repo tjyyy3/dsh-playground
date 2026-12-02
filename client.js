@@ -8620,7 +8620,45 @@ function ControllerPanel(props) {
         }
       }
     }, "refresh");
-    const stop = props.controllerTaskChanges?.subscribe(refresh);
+    const changes = props.controllerTaskChanges;
+    const revisionOf = /* @__PURE__ */ __name((snapshot) => {
+      if (!snapshot || typeof snapshot !== "object") return snapshot;
+      const { byId, phase, projectionsBySession } = snapshot;
+      const projection = /* @__PURE__ */ __name((id) => projectionsBySession?.[id]?.values ?? byId?.[id]?.projectionValues, "projection");
+      const parent = projection(expectedId);
+      const children = parent?.subagentCatalog ?? [];
+      const saved = props.controllerSelection.taskSnapshot;
+      const rows = saved?.workspaceId === workspaceId && saved.sessionId === expectedId ? saved.value.rows : [];
+      const taskIds = /* @__PURE__ */ new Set([
+        ...children.map(({ id }) => id),
+        ...(rows ?? []).map(({ childId }) => childId)
+      ]);
+      return JSON.stringify([
+        phase,
+        parent?.subagentCatalog,
+        parent?.playgroundController,
+        parent?.playgroundControllerNotices,
+        byId?.[expectedId]?.workspaceId,
+        [...taskIds].map((id) => {
+          const child = projection(id);
+          return [
+            id,
+            byId?.[id]?.running,
+            byId?.[id]?.updatedAt,
+            child?.subagentTiming,
+            child?.turnOutline,
+            taskAttemptIds(child?.playgroundTask)
+          ];
+        })
+      ]);
+    }, "revisionOf");
+    let observed = changes?.getSnapshot();
+    const stop = changes?.subscribe(() => {
+      const next = changes.getSnapshot();
+      const changed = revisionOf(next) !== revisionOf(observed);
+      observed = next;
+      if (changed) void refresh();
+    });
     if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", refresh);
     void refresh();
     return () => {
@@ -8879,7 +8917,7 @@ function ControllerPanel(props) {
   const taskRows = controllerRows?.filter(({ category }) => category !== "maintenance");
   const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds);
   const catalogRows = expectedId && marker?.sessionId === expectedId && marker.workspaceId === workspaceId ? parentValues.subagentCatalog?.map(({ id, mode }) => ({ childId: id, mode, challenge: marker.taskChallenges?.[id] })) : void 0;
-  const addressTasks = catalogRows ? controllerWorkflowTasks(catalogRows, sessions, workspaces.archivedSessionIds) : workflowTasks;
+  const addressTasks = controllerRows || !catalogRows ? workflowTasks : controllerWorkflowTasks(catalogRows, sessions, workspaces.archivedSessionIds);
   const controllerTaskAddresses = new Map(addressTasks.filter(({ mode }) => mode === "continuable" || mode === "one-shot").map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
   const taskAccount = authStatus === "authenticated" ? accountId : void 0;
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
@@ -11233,7 +11271,7 @@ var plugin = {
     const taskRequest = (0, import_dsh_client_store2.createSnapshotStore)(null);
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = (0, import_dsh_client_store2.createSnapshotStore)(null);
-    const controllerTaskChanges = (0, import_dsh_client_store2.createSnapshotStore)(0);
+    const controllerTaskChanges = (0, import_dsh_client_store2.createSnapshotStore)(ctx.sessions.list.getSnapshot?.());
     const submissionChanges = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
     const materialRevisions = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
     const materialChanges = {
@@ -11377,7 +11415,7 @@ var plugin = {
     };
     ctx.effect(() => {
       const disposeProjections = ctx.sessions.list.subscribe(() => {
-        controllerTaskChanges.set(controllerTaskChanges.getSnapshot() + 1);
+        controllerTaskChanges.set(ctx.sessions.list.getSnapshot());
       });
       return disposeProjections;
     });
