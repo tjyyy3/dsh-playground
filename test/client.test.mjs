@@ -112,7 +112,7 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
   plugin.apply({ effect: (register) => {
     if (effectRegistrations.includes(register)) disposers.push(register());
     else effectRegistrations.push(register);
-  }, sessions: { list: { subscribe: () => () => {} }, ...services.sessions }, ...services, slots: {
+  }, sessions: { list: { getSnapshot: () => undefined, subscribe: () => () => {} }, ...services.sessions }, ...services, slots: {
     inject: (_name, fn) => { const result = fn(); if (result?.next) [...result]; },
     register: (definition, Component) => { registrations.set(definition.name === 'main' ? 'main' : definition.id || definition.key || definition.name, { definition, Component }); },
     entries: () => [],

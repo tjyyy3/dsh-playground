@@ -11274,7 +11274,7 @@ var plugin = {
     const taskRequest = (0, import_dsh_client_store2.createSnapshotStore)(null);
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = (0, import_dsh_client_store2.createSnapshotStore)(null);
-    const controllerTaskChanges = (0, import_dsh_client_store2.createSnapshotStore)(ctx.sessions.list.getSnapshot?.());
+    const controllerTaskChanges = (0, import_dsh_client_store2.createSnapshotStore)(void 0);
     const submissionChanges = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
     const materialRevisions = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
     const materialChanges = {
@@ -11417,10 +11417,11 @@ var plugin = {
       }, "clearToken")
     };
     ctx.effect(() => {
-      const disposeProjections = ctx.sessions.list.subscribe(() => {
-        controllerTaskChanges.set(ctx.sessions.list.getSnapshot());
-      });
-      return disposeProjections;
+      const { list } = ctx.sessions;
+      const refresh = /* @__PURE__ */ __name(() => controllerTaskChanges.set(list.getSnapshot()), "refresh");
+      const dispose = list.subscribe(refresh);
+      refresh();
+      return dispose;
     });
     ctx.effect(() => ctx.locale.register("playground", Object.fromEntries(
       Object.entries(locales).map(([language, messages]) => [language, Object.fromEntries(

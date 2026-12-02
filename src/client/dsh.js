@@ -37,7 +37,7 @@ const plugin = {
     const taskRequest = createSnapshotStore(null);
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = createSnapshotStore(null);
-    const controllerTaskChanges = createSnapshotStore(ctx.sessions.list.getSnapshot?.());
+    const controllerTaskChanges = createSnapshotStore(undefined);
     const submissionChanges = createSnapshotStore(new Map());
     const materialRevisions = createSnapshotStore(new Map());
     const materialChanges = {
@@ -170,10 +170,11 @@ const plugin = {
       },
     };
     ctx.effect(() => {
-      const disposeProjections = ctx.sessions.list.subscribe(() => {
-        controllerTaskChanges.set(ctx.sessions.list.getSnapshot());
-      });
-      return disposeProjections;
+      const { list } = ctx.sessions;
+      const refresh = () => controllerTaskChanges.set(list.getSnapshot());
+      const dispose = list.subscribe(refresh);
+      refresh();
+      return dispose;
     });
     ctx.effect(() => ctx.locale.register('playground', Object.fromEntries(
       Object.entries(locales).map(([language, messages]) => [language, Object.fromEntries(
