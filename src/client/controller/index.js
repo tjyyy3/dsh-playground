@@ -306,35 +306,40 @@ function ControllerPanel(props) {
     return () => abort.abort();
   }, [workspaceId, retry]);
   React.useEffect(() => { setTaskSnapshot(null); }, [workspaceId, expectedId]);
-  const pollTasks = workbenchActive && view === 'controller';
-  const taskReadScope = useRequestScope([workspaceId, expectedId, controllerTasks, includeChallengeId, workbenchActive, view]);
-  const readTasks = async () => {
-    if (!workbenchActive || !workspaceId || !expectedId || !controllerTasks || taskReadScope.pending('tasks')
-      || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
-    const read = taskReadScope.begin('tasks');
-    if (!read) return;
-    try {
-      const value = await controllerTasks({ workspaceId, sessionId: expectedId, ...(includeChallengeId && { includeChallengeId }) }, read.signal);
-      if (read.isCurrent()) {
-        const snapshot = { workspaceId, sessionId: expectedId, value, updatedAt: Date.now() };
-        if (value?.kind === 'ready') props.controllerSelection.taskSnapshot = snapshot;
-        setTaskSnapshot(snapshot);
-      }
-    } catch {
-      if (read.isCurrent()) setTaskSnapshot({ workspaceId, sessionId: expectedId, value: { kind: 'unavailable' } });
-    } finally { read.finish(); }
-  };
+  const tasksVisible = workbenchActive && view === 'controller';
+  const taskReadScope = useRequestScope([workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskRetry]);
   React.useEffect(() => {
-    if (!pollTasks || !workspaceId || !expectedId || !controllerTasks) return;
-    void readTasks();
-    const timer = setInterval(readTasks, 4000);
-    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', readTasks);
-    return () => {
-      taskReadScope.abort('tasks');
-      clearInterval(timer);
-      if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', readTasks);
+    if (!tasksVisible || !workspaceId || !expectedId || !controllerTasks) return;
+    let queued = false;
+    const refresh = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (taskReadScope.pending('tasks')) { queued = true; return; }
+      const read = taskReadScope.begin('tasks');
+      if (!read) return;
+      try {
+        const value = await controllerTasks({ workspaceId, sessionId: expectedId, ...(includeChallengeId && { includeChallengeId }) }, read.signal);
+        if (read.isCurrent()) {
+          const snapshot = { workspaceId, sessionId: expectedId, value, updatedAt: Date.now() };
+          if (value?.kind === 'ready') props.controllerSelection.taskSnapshot = snapshot;
+          setTaskSnapshot(snapshot);
+        }
+      } catch {
+        if (read.isCurrent()) setTaskSnapshot({ workspaceId, sessionId: expectedId, value: { kind: 'unavailable' } });
+      } finally {
+        const current = read.isCurrent();
+        read.finish();
+        if (current && queued) { queued = false; void refresh(); }
+      }
     };
-  }, [workspaceId, expectedId, controllerTasks, taskRetry, taskReadScope, pollTasks]);
+    const stop = props.controllerTaskChanges?.subscribe(refresh);
+    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', refresh);
+    void refresh();
+    return () => {
+      stop?.();
+      taskReadScope.abort('tasks');
+      if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', refresh);
+    };
+  }, [workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskReadScope, props.controllerTaskChanges, props.controllerSelection]);
   const selectController = (sessionId) => {
     setInspection({ kind: 'existing', sessionId, archived: false });
     props.controllerSelection.sessionId = sessionId;
@@ -548,7 +553,8 @@ function ControllerPanel(props) {
   const taskCount = (tasks?.rows?.length ?? 0) - maintenance.length;
   const controllerRows = tasks?.kind === 'ready' ? tasks.rows : view !== 'controller' ? cachedTasks?.value.rows : undefined;
   const controllerProjection = sessions.projectionsBySession?.[expectedId];
-  const marker = (controllerProjection?.state === 'ready' ? controllerProjection.values : sessions.byId[expectedId]?.projectionValues)?.playgroundController;
+  const parentValues = controllerProjection?.state === 'ready' ? controllerProjection.values : sessions.byId[expectedId]?.projectionValues;
+  const marker = parentValues?.playgroundController;
   const knownLinks = !controllerRows && expectedId && marker?.sessionId === expectedId && marker.workspaceId === workspaceId
     ? Object.entries(marker.taskChallenges ?? {}).map(([childId, challenge]) => ({ childId, challenge, state: 'unknown' })) : undefined;
   // A saved challenge link can identify local work before the first list read. It carries
@@ -556,7 +562,12 @@ function ControllerPanel(props) {
   const progressRows = controllerRows ?? knownLinks;
   const taskRows = controllerRows?.filter(({ category }) => category !== 'maintenance');
   const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds);
-  const controllerTaskAddresses = new Map(workflowTasks
+  // listChildren reads the parent's subagentCatalog. Its mode and direct-parent membership
+  // also identify native children before the controller tab has ever loaded its task list.
+  const catalogRows = expectedId && marker?.sessionId === expectedId && marker.workspaceId === workspaceId
+    ? parentValues.subagentCatalog?.map(({ id, mode }) => ({ childId: id, mode, challenge: marker.taskChallenges?.[id] })) : undefined;
+  const addressTasks = catalogRows ? controllerWorkflowTasks(catalogRows, sessions, workspaces.archivedSessionIds) : workflowTasks;
+  const controllerTaskAddresses = new Map(addressTasks
     .filter(({ mode }) => mode === 'continuable' || mode === 'one-shot')
     .map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
   const taskAccount = authStatus === 'authenticated' ? accountId : undefined;
@@ -768,9 +779,7 @@ function ControllerPanel(props) {
         [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')], ['author', msg('出题', 'Author')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, title))),
       h('div', { className: 'pg-controller-account' },
         expectedId && ['home', 'catalog', 'submissions'].includes(view) ? h('div', { className: 'pg-controller-workspace-text' },
-          h('small', null, tasks?.kind === 'unavailable' ? msg('主控任务刷新失败', 'Controller task refresh failed')
-            : controllerRows ? msg('主控任务 · 缓存', 'Controller tasks · saved') : msg('主控任务状态未知', 'Controller task status unknown')),
-          h('button', { className: 'pg-button', onClick: readTasks }, msg('刷新主控任务', 'Refresh controller tasks'))) : null,
+          h('small', null, controllerRows ? msg('主控任务 · 缓存', 'Controller tasks · saved') : msg('主控任务状态未知', 'Controller task status unknown'))) : null,
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === 'controller', open: showVersion }), h(PreferenceMenu, { kind: 'language' }), h(PreferenceMenu, { kind: 'theme' }),
         h('button', { className: 'pg-controller-connection', ref: connectionButton, title: msg('连接设置', 'Connection settings'), 'data-status': authStatus, onClick: openSettings },
           accountName ? h('span', { className: 'pg-controller-account-mark', title: accountName, 'aria-hidden': true }, Array.from(accountName).slice(0, 2).join('').toLocaleUpperCase()) : null,
@@ -817,7 +826,7 @@ function ControllerPanel(props) {
         view === 'settings' ? h(ReleaseStatusPanel, { query: props.query, checks: props.releaseChecks,
           installRelease: props.installRelease, visit: releaseVisit, onAvailable: setReleaseAvailable,
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
-      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: taskAccount, accountName, platformBase: configuredBase, controllerTaskAddresses } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows: progressRows, account: taskAccount } : {}) })) : null),
+      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, account: taskAccount, controllerTaskAddresses, ...(section === 'submissions' ? { accountName, platformBase: configuredBase } : { handoff, catalogDestination, controllerRows: progressRows }) })) : null),
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
         authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory }) : null,
@@ -866,4 +875,3 @@ function ControllerPanel(props) {
 }
 
 export { ControllerPanel, ControllerSession, ControllerSessionContent, TRAJECTORY_VIEW_ID };
-

@@ -1032,10 +1032,13 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   const hooks = new Map();
   f.ctx.on = (name, callback) => hooks.set(name, callback);
   let since = 1000;
-  const attemptIds = [];
+  let taskState = { attemptIds: [] };
   const project = f.ctx.sessionProjections.stateOf;
   f.ctx.sessionProjections.stateOf = (session, key) => {
-    if (key === 'playgroundTask' && session === native.session) return { attemptIds };
+    if (key === 'playgroundTask' && session === native.session) {
+      if (!taskState) throw new Error('Child task projection is unavailable');
+      return taskState;
+    }
     if (key !== 'subagentTiming') return project(session, key);
     if (since === undefined) throw new Error('Projection unavailable on this Host');
     return { active: { since } };
@@ -1054,8 +1057,15 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   assert.equal(externalRow.activity, undefined);
   assert.equal(externalRow.activeSince, undefined);
   assert.equal(row.attemptCount, undefined);
-  attemptIds.push(321);
+  taskState.attemptIds.push(321);
   assert.equal((await read()).rows[0].attemptCount, 1);
+  taskState = { receipt: { attemptId: 321 } };
+  assert.equal((await read()).rows[0].attemptCount, 1, 'legacy receipt-only states count as one attempt');
+  taskState = undefined;
+  const partial = await read();
+  assert.equal(partial.kind, 'ready');
+  assert.deepEqual(partial.rows.map((item) => item.childId), [native.id, external.id]);
+  assert.equal(partial.rows[0].attemptCount, undefined);
   emit(native.session, { type: 'tool/result', data: { meta: { playgroundToolName: 'playground_task', output: 'private output' } } });
   [row] = (await read()).rows;
   assert.deepEqual(row.activity, { phase: 'tool-result', toolName: 'playground_task' });

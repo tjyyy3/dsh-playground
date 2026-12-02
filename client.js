@@ -6200,7 +6200,8 @@ __name(HomePanel, "HomePanel");
 
 // src/client/tasks/sessions.js
 function playgroundTaskSessions(catalog, controllerTasks) {
-  return catalog.ids.map((id) => catalog.byId[id]).filter((session) => {
+  const ids = controllerTasks?.size ? [.../* @__PURE__ */ new Set([...catalog.ids, ...controllerTasks.keys()])] : catalog.ids;
+  return ids.map((id) => catalog.byId[id]).filter((session) => {
     if (!session) return false;
     if (session.parentId) return controllerTasks?.get(session.id)?.parentSessionId === session.parentId;
     return session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith("Playground · ");
@@ -8588,36 +8589,46 @@ function ControllerPanel(props) {
   React21.useEffect(() => {
     setTaskSnapshot(null);
   }, [workspaceId, expectedId]);
-  const pollTasks = workbenchActive && view === "controller";
-  const taskReadScope = useRequestScope([workspaceId, expectedId, controllerTasks, includeChallengeId, workbenchActive, view]);
-  const readTasks = /* @__PURE__ */ __name(async () => {
-    if (!workbenchActive || !workspaceId || !expectedId || !controllerTasks || taskReadScope.pending("tasks") || typeof document !== "undefined" && document.visibilityState === "hidden") return;
-    const read = taskReadScope.begin("tasks");
-    if (!read) return;
-    try {
-      const value = await controllerTasks({ workspaceId, sessionId: expectedId, ...includeChallengeId && { includeChallengeId } }, read.signal);
-      if (read.isCurrent()) {
-        const snapshot = { workspaceId, sessionId: expectedId, value, updatedAt: Date.now() };
-        if (value?.kind === "ready") props.controllerSelection.taskSnapshot = snapshot;
-        setTaskSnapshot(snapshot);
-      }
-    } catch {
-      if (read.isCurrent()) setTaskSnapshot({ workspaceId, sessionId: expectedId, value: { kind: "unavailable" } });
-    } finally {
-      read.finish();
-    }
-  }, "readTasks");
+  const tasksVisible = workbenchActive && view === "controller";
+  const taskReadScope = useRequestScope([workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskRetry]);
   React21.useEffect(() => {
-    if (!pollTasks || !workspaceId || !expectedId || !controllerTasks) return;
-    void readTasks();
-    const timer = setInterval(readTasks, 4e3);
-    if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", readTasks);
+    if (!tasksVisible || !workspaceId || !expectedId || !controllerTasks) return;
+    let queued = false;
+    const refresh = /* @__PURE__ */ __name(async () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (taskReadScope.pending("tasks")) {
+        queued = true;
+        return;
+      }
+      const read = taskReadScope.begin("tasks");
+      if (!read) return;
+      try {
+        const value = await controllerTasks({ workspaceId, sessionId: expectedId, ...includeChallengeId && { includeChallengeId } }, read.signal);
+        if (read.isCurrent()) {
+          const snapshot = { workspaceId, sessionId: expectedId, value, updatedAt: Date.now() };
+          if (value?.kind === "ready") props.controllerSelection.taskSnapshot = snapshot;
+          setTaskSnapshot(snapshot);
+        }
+      } catch {
+        if (read.isCurrent()) setTaskSnapshot({ workspaceId, sessionId: expectedId, value: { kind: "unavailable" } });
+      } finally {
+        const current = read.isCurrent();
+        read.finish();
+        if (current && queued) {
+          queued = false;
+          void refresh();
+        }
+      }
+    }, "refresh");
+    const stop = props.controllerTaskChanges?.subscribe(refresh);
+    if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", refresh);
+    void refresh();
     return () => {
+      stop?.();
       taskReadScope.abort("tasks");
-      clearInterval(timer);
-      if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", readTasks);
+      if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", refresh);
     };
-  }, [workspaceId, expectedId, controllerTasks, taskRetry, taskReadScope, pollTasks]);
+  }, [workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskReadScope, props.controllerTaskChanges, props.controllerSelection]);
   const selectController = /* @__PURE__ */ __name((sessionId) => {
     setInspection({ kind: "existing", sessionId, archived: false });
     props.controllerSelection.sessionId = sessionId;
@@ -8861,12 +8872,15 @@ function ControllerPanel(props) {
   const taskCount = (tasks?.rows?.length ?? 0) - maintenance.length;
   const controllerRows = tasks?.kind === "ready" ? tasks.rows : view !== "controller" ? cachedTasks?.value.rows : void 0;
   const controllerProjection = sessions.projectionsBySession?.[expectedId];
-  const marker = (controllerProjection?.state === "ready" ? controllerProjection.values : sessions.byId[expectedId]?.projectionValues)?.playgroundController;
+  const parentValues = controllerProjection?.state === "ready" ? controllerProjection.values : sessions.byId[expectedId]?.projectionValues;
+  const marker = parentValues?.playgroundController;
   const knownLinks = !controllerRows && expectedId && marker?.sessionId === expectedId && marker.workspaceId === workspaceId ? Object.entries(marker.taskChallenges ?? {}).map(([childId, challenge]) => ({ childId, challenge, state: "unknown" })) : void 0;
   const progressRows = controllerRows ?? knownLinks;
   const taskRows = controllerRows?.filter(({ category }) => category !== "maintenance");
   const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds);
-  const controllerTaskAddresses = new Map(workflowTasks.filter(({ mode }) => mode === "continuable" || mode === "one-shot").map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
+  const catalogRows = expectedId && marker?.sessionId === expectedId && marker.workspaceId === workspaceId ? parentValues.subagentCatalog?.map(({ id, mode }) => ({ childId: id, mode, challenge: marker.taskChallenges?.[id] })) : void 0;
+  const addressTasks = catalogRows ? controllerWorkflowTasks(catalogRows, sessions, workspaces.archivedSessionIds) : workflowTasks;
+  const controllerTaskAddresses = new Map(addressTasks.filter(({ mode }) => mode === "continuable" || mode === "one-shot").map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
   const taskAccount = authStatus === "authenticated" ? accountId : void 0;
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
   const taskRevision = JSON.stringify([
@@ -9231,8 +9245,7 @@ function ControllerPanel(props) {
         expectedId && ["home", "catalog", "submissions"].includes(view) ? h(
           "div",
           { className: "pg-controller-workspace-text" },
-          h("small", null, tasks?.kind === "unavailable" ? msg("主控任务刷新失败", "Controller task refresh failed") : controllerRows ? msg("主控任务 · 缓存", "Controller tasks · saved") : msg("主控任务状态未知", "Controller task status unknown")),
-          h("button", { className: "pg-button", onClick: readTasks }, msg("刷新主控任务", "Refresh controller tasks"))
+          h("small", null, controllerRows ? msg("主控任务 · 缓存", "Controller tasks · saved") : msg("主控任务状态未知", "Controller task status unknown"))
         ) : null,
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === "controller", open: showVersion }),
         h(PreferenceMenu, { kind: "language" }),
@@ -9348,7 +9361,7 @@ function ControllerPanel(props) {
           onDiagnosticRelease: setDiagnosticRelease
         }) : null
       ),
-      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? { account: taskAccount, accountName, platformBase: configuredBase, controllerTaskAddresses } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows: progressRows, account: taskAccount } : {} })) : null),
+      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, account: taskAccount, controllerTaskAddresses, ...section === "submissions" ? { accountName, platformBase: configuredBase } : { handoff, catalogDestination, controllerRows: progressRows } })) : null),
       authoringView ? h(AuthoringPanel, {
         key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : "",
@@ -11220,6 +11233,7 @@ var plugin = {
     const taskRequest = (0, import_dsh_client_store2.createSnapshotStore)(null);
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = (0, import_dsh_client_store2.createSnapshotStore)(null);
+    const controllerTaskChanges = (0, import_dsh_client_store2.createSnapshotStore)(0);
     const submissionChanges = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
     const materialRevisions = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
     const materialChanges = {
@@ -11267,6 +11281,7 @@ var plugin = {
     ctx.effect(() => () => releaseChecks.cancel());
     const actions = {
       controllerSelection,
+      controllerTaskChanges,
       diagnostics: createDiagnostics(),
       authoringMemory: { workspaceId: "", workspaces: /* @__PURE__ */ new Map() },
       pickAuthorDirectory: /* @__PURE__ */ __name(() => ctx.uiWorkspace.pickDirectory(), "pickAuthorDirectory"),
@@ -11360,6 +11375,12 @@ var plugin = {
         }
       }, "clearToken")
     };
+    ctx.effect(() => {
+      const disposeProjections = ctx.sessions.list.subscribe(() => {
+        controllerTaskChanges.set(controllerTaskChanges.getSnapshot() + 1);
+      });
+      return disposeProjections;
+    });
     ctx.effect(() => ctx.locale.register("playground", Object.fromEntries(
       Object.entries(locales).map(([language, messages]) => [language, Object.fromEntries(
         Object.entries(messages).flatMap(([key2, value]) => typeof value === "string" ? [[key2, value]] : Object.entries(value).map(([childKey, text]) => [`${key2}.${childKey}`, text]))

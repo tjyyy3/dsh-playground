@@ -37,6 +37,7 @@ const plugin = {
     const taskRequest = createSnapshotStore(null);
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = createSnapshotStore(null);
+    const controllerTaskChanges = createSnapshotStore(0);
     const submissionChanges = createSnapshotStore(new Map());
     const materialRevisions = createSnapshotStore(new Map());
     const materialChanges = {
@@ -80,6 +81,7 @@ const plugin = {
     ctx.effect(() => () => releaseChecks.cancel());
     const actions = {
       controllerSelection,
+      controllerTaskChanges,
       diagnostics: createDiagnostics(),
       authoringMemory: { workspaceId: '', workspaces: new Map() },
       pickAuthorDirectory: () => ctx.uiWorkspace.pickDirectory(),
@@ -167,6 +169,12 @@ const plugin = {
         catch { throw new Error(msg('无法清除 DSH 凭据存储中的令牌，请重试。', 'Could not remove the token from DSH. Please try again.')); }
       },
     };
+    ctx.effect(() => {
+      const disposeProjections = ctx.sessions.list.subscribe(() => {
+        controllerTaskChanges.set(controllerTaskChanges.getSnapshot() + 1);
+      });
+      return disposeProjections;
+    });
     ctx.effect(() => ctx.locale.register('playground', Object.fromEntries(
       Object.entries(locales).map(([language, messages]) => [language, Object.fromEntries(
         Object.entries(messages).flatMap(([key, value]) => typeof value === 'string'
