@@ -136,16 +136,20 @@ export function RailProjectionReader({ sessionId, useSessionAccess, refreshProje
 
 const noSubscription = () => () => {};
 
-export function ControllerResultsReader({ account, platformBase, query, refresh, taskRevision, submissionChanges, onResults }) {
+export function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, taskRevision, submissionChanges, onResults }) {
+  const initialRefresh = React.useRef(refresh);
+  const [activated, setActivated] = React.useState(false);
+  const enabled = activated || railVisible || refresh !== initialRefresh.current;
+  React.useEffect(() => { if (enabled) setActivated(true); }, [enabled]);
   const root = webRootOf(platformBase);
   const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(root);
   const submissionRevision = React.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, () =>
     JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version }) =>
       request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && webRootOf(request.baseUrl) === root ? [version] : [])));
   const identity = useRequestScope([account, root, query]);
-  const scope = useRequestScope([identity, refresh, taskRevision, submissionRevision]);
+  const scope = useRequestScope([identity, enabled, refresh, taskRevision, submissionRevision]);
   React.useEffect(() => {
-    if (!verified || !query) return;
+    if (!enabled || !verified || !query) return;
     const read = scope.begin('results');
     if (!read) return;
     void query({ action: 'my_attempts', allChallenges: true, limit: 4 }, read.signal)

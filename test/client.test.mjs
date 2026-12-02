@@ -11985,7 +11985,149 @@ test('[task-nav] challenge progress uses host runs and verified platform milesto
   assert.doesNotMatch(text(cards()[0]), /#21|最终分/);
   f.find(panel.render(), (n) => n.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
   assert.match(text(cards()[0]), /已提交 · 3\/4.*#22/);
+  assert.equal(f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader').props.railVisible, false);
+  buttonLabeled(f, panel.taskDetails(), '返回主控对话').props.onClick();
   assert.equal(f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader'), undefined);
+});
+
+test('[task-nav] expanding a rail card preserves the rail and restores keyboard focus to its child row', async (t) => {
+  const rows = ['first', 'second'].map((childId) => ({ childId, mode: 'continuable', state: 'running', challenge: railChallenge }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const card = () => f.find(panel.sidebar(), (n) => n.props?.className === 'pg-challenge-card');
+  const group = () => f.find(card(), (n) => n.type === 'details' && n.props.className === 'pg-controller-challenge');
+  const details = () => f.find(panel.render(), (n) => n.props?.id === 'pg-controller-task-details');
+  const row = (tree, id) => f.find(tree, (n) => n.props?.className === 'pg-controller-row' && n.props.key === id);
+  f.find(panel.render(), (n) => n.props?.className === 'pg-controller-body').props.ref({ clientWidth: 1100 });
+  assert.equal(details(), undefined);
+  assert.equal(group().props.open, false);
+  assert.equal(group().props.children[0].type, 'summary');
+  group().props.onToggle({ currentTarget: { open: true } });
+  assert.equal(group().props.open, true);
+  assert.ok(row(group(), 'first'));
+  assert.equal(details(), undefined);
+  row(group(), 'second').props.onClick();
+  assert.match(text(details()), /返回任务/);
+  assert.ok(card());
+  buttonLabeled(f, details(), '返回任务').props.onClick();
+  assert.equal(group().props.open, true);
+  const focused = [];
+  row(details(), 'second').props.ref({ focus: () => focused.push('details') });
+  row(group(), 'second').props.ref({ focus: () => focused.push('rail') });
+  f.effects.find((effect) => effect.deps?.length === 3 && effect.deps[0] === '' && effect.deps[2] === true)();
+  assert.deepEqual(focused, ['rail']);
+});
+
+test('[task-nav] details alone reads account results only after an explicit refresh', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'linked', mode: 'continuable',
+    state: 'running', challenge: railChallenge }] });
+  const { f } = panel;
+  const reads = [];
+  panel.props.query = async (input) => {
+    reads.push(input);
+    return { ok: true, baseUrl: railBase, items: [], milestones: [{ ...submitFinal, challengeId: railChallenge.id, authorId: railAccount }] };
+  };
+  const readers = () => findAll(panel.render(), (n) => n.type?.name === 'ControllerResultsReader');
+  f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  f.find(panel.render(), (n) => n.props?.className === 'pg-controller-body').props.ref({ clientWidth: 600 });
+  f.find(panel.render(), (n) => n.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
+  assert.equal(readers().length, 0);
+  assert.match(text(panel.taskDetails()), /在做 · 2\/4/);
+  assert.equal(panel.sidebar(), undefined);
+  assert.equal(readers().length, 1);
+  const view = renderWithEffects(f, readers()[0], (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => view.unmount());
+  view.update(readers()[0].props);
+  await settle();
+  assert.deepEqual(reads, []);
+  f.find(panel.taskDetails(), (n) => n.props?.['aria-label'] === '刷新任务').props.onClick();
+  view.update(readers()[0].props);
+  await settle();
+  assert.deepEqual(reads, [{ action: 'my_attempts', allChallenges: true, limit: 4 }]);
+  assert.match(text(panel.taskDetails()), /已出分 · 4\/4/);
+  f.find(panel.render(), (n) => n.props?.['aria-label'] === '显示任务侧栏').props.onClick();
+  assert.equal(readers().length, 1);
+  view.update(readers()[0].props);
+  await settle();
+  assert.equal(reads.length, 1);
+});
+
+test('[task-nav] a verified unbound child opens read-only history and returns to its exact native chat', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const challenge = { ...railChallenge, title: 'Linked challenge' };
+  const rows = ['bound', 'linked', 'decoy'].map((childId) => ({
+    childId, label: childId, mode: 'continuable', state: 'running', challenge,
+  }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: () => rows });
+  const { f } = panel;
+  const opened = [], reads = [];
+  const attempt = { ...submitFinal, id: 21, challengeId: challenge.id, authorId: railAccount };
+  const catalog = { ids: ['bound', 'decoy'], byId: Object.fromEntries(rows.map(({ childId }) =>
+    [childId, { id: childId, parentId: 'controller', workspaceId: 'ws' }])), projectionsBySession: {} };
+  catalog.byId.bound.projectionValues = { playgroundTask: {
+    task: { challengeId: challenge.id, baseUrl: railBase }, attemptIds: [21],
+  } };
+  catalog.byId.linked.projectionValues = { playgroundTask: { attemptIds: [21] } };
+  const fail = () => assert.fail('read-only history attempted a task action');
+  Object.assign(panel.props, {
+    useSessions: (select) => select(catalog), renderSlot: (type, props) => ({ type, props }),
+    openTask: (address) => opened.push(address), dispatchChallenge: fail, submission: fail, run: fail, materials: fail,
+  });
+  f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  const library = f.registrations.get('playground.library');
+  const render = (node) => f.render(node.type, node.props);
+  const component = (tree, name) => f.find(tree, (n) => n.type?.name === name);
+  const page = () => {
+    const slot = f.find(panel.render(), (n) => n.type === 'playground.library' && n.props.section === 'submissions');
+    return f.render(library.Component, { ...library.definition.inject(), ...slot.props,
+      useSessions: panel.props.useSessions, openTask: panel.props.openTask, useSessionAccess: fail, refreshProjections: fail,
+      useWorkspaces: (select) => select({ archivedSessionIds: [] }), archiveTask: fail, unarchiveTask: fail,
+      run: fail, submission: fail, materials: fail, query: async (input) => {
+        reads.push(input);
+        if (input.action === 'attempt') return { ...attempt, baseUrl: railBase };
+        assert.equal(input.action, 'my_attempts');
+        return { ok: true, baseUrl: railBase, items: [attempt, { ...attempt, id: 22, challengeId: 'other' }] };
+      },
+    });
+  };
+  f.find(panel.taskDetails(), (n) => n.props?.className === 'pg-controller-row' && n.props.key === 'linked').props.onClick();
+  buttonLabeled(f, panel.taskDetails(), '查看提交记录').props.onClick();
+  const submit = page();
+  assert.equal(submit.props.selected, 'linked');
+  const tree = render(submit);
+  assert.equal(component(tree, 'SelectedTask'), undefined);
+  assert.equal(component(tree, 'TaskPane'), undefined);
+  const rail = render(component(tree, 'TaskRail'));
+  assert.match(text(f.find(rail, (n) => n.props?.['aria-current'] === 'true')), /linked.*只读提交历史/);
+  const pane = component(tree, 'LinkedTaskPane');
+  const content = render(pane);
+  assert.match(text(content), /linked.*Linked challenge/);
+  assert.deepEqual(findAll(content, (n) => n.type === 'button').map(text), ['打开任务对话']);
+  const history = component(content, 'TaskHistory');
+  const loaded = await f.mount(history);
+  const historyRows = findAll(loaded, (n) => n.props?.className === 'pg-submit-history-row');
+  assert.equal(historyRows.length, 1);
+  assert.match(text(historyRows[0]), /#21.*71\.5/);
+  assert.doesNotMatch(text(historyRows[0]), /本对话/);
+  buttonLabeled(f, loaded, '#21').props.onClick();
+  const score = await f.mount(component(render(pane), 'Scorecard'));
+  assert.match(text(score), /71\.5/);
+  assert.doesNotMatch(text(score), /打开参赛任务/);
+  assert.deepEqual(reads, [
+    { action: 'my_attempts', limit: 20, challengeId: challenge.id, baseUrl: railBase },
+    { action: 'attempt', attemptId: 21, challengeId: challenge.id, baseUrl: railBase },
+  ]);
+  const open = buttonLabeled(f, render(pane), '打开任务对话');
+  await open.props.onClick();
+  assert.deepEqual(opened, [{ parentSessionId: 'controller', childSessionId: 'linked', mode: 'continuable' }]);
+  rows[1].challenge = { ...challenge, id: 'different' };
+  t.mock.timers.tick(4000);
+  await settle();
+  const lost = page();
+  assert.equal(lost.props.selected, 'bound');
+  assert.match(text(render(lost)), /参赛任务已不可见/);
+  await open.props.onClick();
+  assert.equal(opened.length, 1);
 });
 
 test('[task-nav] current child directory, copy denial and current-run timing', async (t) => {

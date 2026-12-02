@@ -7,10 +7,10 @@ import { css } from './shared/styles.js';
 import { SubmitPage } from './tasks/submit-page.js';
 import { AuthStatusPanel } from './settings/auth.js';
 import { CatalogPanel } from './catalog/index.js';
-import { matchesControllerTask, playgroundTaskSessions } from './tasks/sessions.js';
+import { matchesControllerTask, matchesLinkedControllerTask, playgroundTaskSessions } from './tasks/sessions.js';
 import { ArchivedTaskRow, TaskDetailDrawer, TaskSummaryRow } from './tasks/list.js';
 
-function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, submissionDestination, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
+function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, submissionDestination, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
   const catalog = useSessions((state) => state);
   // DSH's archive set lives on the workspace list snapshot. Without it nothing counts as archived and
@@ -29,7 +29,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const newDestination = active && submissionDestination && submissionDestination !== navigation.received ? submissionDestination : null;
   const matchesDestination = (target) => {
     return target.account === account && target.baseUrl === props.platformBase
-      && (!target.address || matchesControllerTask(target, catalog, controllerTaskAddresses, archivedIds));
+      && (!target.address || (target.linked ? matchesLinkedControllerTask(target, catalog, controllerTaskLinks, archivedIds)
+        : matchesControllerTask(target, catalog, controllerTaskAddresses, archivedIds)));
   };
   const unavailable = msg('参赛任务已不可见，或父子对话地址已变更。请重新选择任务。', 'The task is unavailable or its child chat address changed. Select a task again.');
   const destination = newDestination ?? navigation.target;
@@ -137,9 +138,10 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   });
   const selectedSession = (drawerOpen ? allTaskSessions : taskSessions).find((item) => item.id === selected) ?? taskSessions[0];
   const session = destination && !lostTarget ? catalog.byId[destination.address?.childSessionId] : selectedSession;
-  const currentAddress = session && controllerTaskAddresses?.get(session.id);
+  const linkedDestination = destination?.linked && !lostTarget ? destination : undefined;
+  const currentAddress = linkedDestination?.address ?? (session && controllerTaskAddresses?.get(session.id));
   const actions = useRequestScope([active, section, account, section === 'submissions' ? session?.id : undefined,
-    currentAddress?.parentSessionId, currentAddress?.mode, session?.parentId]);
+    currentAddress?.parentSessionId, currentAddress?.mode, session?.parentId, linkedDestination]);
   const isVisible = (entry) => entry.scope === actions && (!entry.owner || entry.owner.isCurrent());
   const archiveBusy = isVisible(archiveStatus) ? archiveStatus.busy : '';
   const archiveError = isVisible(archiveStatus) ? archiveStatus.error ?? noArchiveError : noArchiveError;
@@ -193,9 +195,10 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       // Let a caller close its drawer before navigation, and validate again after yielding.
       await Promise.resolve();
       if (!isCurrent()) return;
-      const address = controllerTaskAddresses?.get(id);
+      const address = linkedDestination?.address ?? controllerTaskAddresses?.get(id);
       const item = catalog.byId[id];
-      if (!item || archivedSet.has(id) || (item.parentId || address) && (!address || address.parentSessionId !== item.parentId)) {
+      if (!item || archivedSet.has(id) || (item.parentId || address) && (!address || address.parentSessionId !== item.parentId)
+        || linkedDestination && (address.childSessionId !== id || !matchesDestination(linkedDestination))) {
         setOpenFailure({ scope: actions, owner, message: unavailable });
         return;
       }
@@ -210,6 +213,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   };
   if (section === 'submissions') return h(SubmitPage, {
     active, account, accountName, destination, destinationError: lostTarget ? unavailable : '',
+    linkedTask: linkedDestination && controllerTaskLinks.get(linkedDestination.address.childSessionId),
     workspaces: workspaceSnapshot?.items, taskSessions, archivedTasks, archive,
     byId: catalog.byId, projections: catalog.projectionsBySession, selected: session?.id, select: (id) => {
       if (lostTarget || destination?.address?.childSessionId !== id) setNavigation({ received: navigation.received });

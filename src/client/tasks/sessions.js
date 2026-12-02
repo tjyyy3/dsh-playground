@@ -8,13 +8,29 @@ export function playgroundTaskSessions(catalog, controllerTasks) {
 }
 
 export function matchesControllerTask(target, catalog, addresses, archivedIds) {
-  const { childSessionId: id, parentSessionId, mode } = target.address;
-  const current = addresses?.get(id);
+  const id = target.address.childSessionId;
   const session = catalog.byId[id];
   const projection = catalog.projectionsBySession?.[id];
   const values = projection ? projection.state === 'ready' && projection.values : session?.projectionValues;
   const task = values?.playgroundTask?.task;
-  return Boolean(task && !archivedIds?.includes(id) && session?.parentId === parentSessionId
-    && current?.parentSessionId === parentSessionId && current.mode === mode && (!session.workspaceId || session.workspaceId === target.workspaceId)
+  return Boolean(task && matchesAddress(target, session, addresses?.get(id), archivedIds)
     && target.baseUrl && task.baseUrl === target.baseUrl && String(task.challengeId) === target.challengeId);
+}
+
+export function matchesLinkedControllerTask(target, catalog, links, archivedIds) {
+  const id = target.address.childSessionId;
+  const session = catalog.byId[id];
+  const projection = catalog.projectionsBySession?.[id];
+  const values = projection?.state === 'ready' ? projection.values : session?.projectionValues;
+  const link = links?.get(id);
+  return Boolean(link && !values?.playgroundTask?.task && link.workspaceId === target.workspaceId
+    && target.baseUrl && link.challenge.baseUrl === target.baseUrl && link.challenge.id === target.challengeId
+    && matchesAddress(target, session, link.address, archivedIds));
+}
+
+function matchesAddress(target, session, current, archivedIds) {
+  const { childSessionId, parentSessionId, mode } = target.address;
+  return parentSessionId && !archivedIds?.includes(childSessionId) && session?.parentId === parentSessionId
+    && current?.parentSessionId === parentSessionId && current.childSessionId === childSessionId && current.mode === mode
+    && (!session.workspaceId || session.workspaceId === target.workspaceId);
 }

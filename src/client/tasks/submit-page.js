@@ -154,8 +154,13 @@ function TaskHistory({ scope, attemptId, stamp, sessionId, account, query, activ
     history.nextCursor ? button(msg('加载更多', 'Load more'), history.loadMore, { disabled: history.busy }) : null);
 }
 
-function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, archive, selected, select, attempts, workspaceOf, nav, refInto }) {
+const linkedTitle = (session, link) => link.label || titleOf(session);
+const readOnlyLabel = () => msg('只读提交历史', 'Read-only submission history');
+
+function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, archive, selected, select, attempts, workspaceOf, nav, refInto, linkedTitle }) {
   return h('nav', { className: 'pg-submit-rail', 'aria-label': msg('参赛任务', 'Participation tasks') },
+    linkedTitle ? h('div', { className: 'pg-submit-task', 'aria-current': 'true' },
+      h('strong', null, linkedTitle), h('small', null, readOnlyLabel())) : null,
     ...taskSessions.map((session) => {
       const state = stateOf(session);
       const receipt = withLatestAttempt(state, attempts, session.id);
@@ -201,7 +206,22 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
       h('p', null, msg('暂无可显示的材料权限。', 'No material permissions available.'))));
 }
 
-function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
+function LinkedTaskPane({ session, link, openConversation, openError, query, account, active, nav }) {
+  const [picked, setPicked] = React.useState(null);
+  const { id: challengeId, baseUrl, title, titleZh } = link.challenge;
+  return h('article', { className: 'pg-submit-task-detail' },
+    h('div', { className: 'pg-submit-task-inner' },
+      h('header', { className: 'pg-submit-task-header' },
+        h('div', null, h('small', { className: 'pg-submit-kicker' }, readOnlyLabel()),
+          h('h1', { tabIndex: -1, ref: (node) => { nav.heading = node; } }, linkedTitle(session, link)),
+          h('p', null, msg(titleZh || title, title || titleZh) || challengeId)),
+        button(msg('打开任务对话', 'Open task chat'), () => openConversation(session.id))),
+      openError ? h('p', { className: 'pg-error', role: 'alert' }, openError) : null,
+      h(TaskHistory, { sessionId: session.id, scope: { challengeId, baseUrl }, query, account, active, tasks: [], openScore: setPicked }),
+      picked ? h(Scorecard, { row: relatedRow(picked, []), query, active, onRefresh: setPicked }) : null));
+}
+
+function Scorecard({ row, compared, query, active, openTask, onRefresh, headingRef }) {
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id]);
   const [detail, setDetail] = React.useState({});
@@ -240,7 +260,7 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
   return h('aside', { className: 'pg-submit-scorecard', 'aria-label': msg('评分详情', 'Scorecard') },
     h('header', null, h('div', null,
       h('span', { className: 'pg-submit-kicker' }, 'SCORECARD', compared ? msg(' · 对比 2 次提交', ' · Comparing 2 submissions') : ''),
-      h('h2', null, value.challengeTitle || attempt.challengeTitle || attempt.challengeId)),
+      h('h2', { tabIndex: headingRef ? -1 : undefined, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId)),
       h('div', null, h('strong', null, scoreText(attemptScore(value).finalScore)), h('small', null, msg('最终分数', 'Final score')))),
     compared ? h('div', { className: 'pg-submit-compared' }, h('span', null, `# ${attempt.id}`), h('span', null, `# ${compared.attempt.id}`),
       h('strong', null, msg('总分', 'Total'), ' ', delta === undefined ? '—' : `${delta >= 0 ? '+' : ''}${Number(delta.toFixed(3))}`)) : null,
@@ -258,7 +278,7 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
       row.session ? button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); }) : null));
 }
 
-function ScoringPane({ history, account, challenge, status, query, attempts, tasks, openTask, active, picked, setPicked, compare, setCompare }) {
+function ScoringPane({ history, account, challenge, status, query, attempts, tasks, openTask, active, picked, setPicked, compare, setCompare, headingRef }) {
   const scope = useRequestScope([account, query, active]);
   const [updates, setUpdates] = React.useState({});
   const observedRow = (item) => {
@@ -326,7 +346,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
           })))),
         loaded?.length && !filtered.length ? h('p', { className: 'pg-note' }, msg('已加载记录中没有匹配的提交。', 'No matching submissions in the loaded history.')) : null,
         history.nextCursor ? h('footer', null, button(msg('加载更多', 'Load more'), history.loadMore, { disabled: history.busy })) : null),
-      focused ? h(Scorecard, { row: focused, compared, query, active, openTask,
+      focused ? h(Scorecard, { row: focused, compared, query, active, openTask, headingRef,
         onRefresh: (value) => {
           if (!scope.isCurrent()) return;
           setUpdates((previous) => ({ scope, items: { ...(previous.scope === scope ? previous.items : {}),
@@ -334,7 +354,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
         } }) : null));
 }
 
-export function SubmitPage({ active, account, accountName, platformBase, destination, destinationError, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
+export function SubmitPage({ active, account, accountName, platformBase, destination, destinationError, linkedTask, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
   refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics }) {
   const [tab, setTab] = React.useState({ view: 'tasks' });
@@ -345,17 +365,23 @@ export function SubmitPage({ active, account, accountName, platformBase, destina
   const [picked, setPicked] = React.useState(null);
   const [comparison, setComparison] = React.useState({});
   const [filtersByAccount, setFilters] = React.useState({});
+  const scoreHeading = React.useRef(null);
+  const destinationAlert = React.useRef(null);
   const accountScope = useRequestScope([account, query]);
   React.useLayoutEffect(() => {
     if (!arrived) return;
+    if (active && tab.destination !== destination) {
+      const heading = failed ? destinationAlert.current : view === 'scores' ? scoreHeading.current : nav.heading;
+      heading?.focus();
+    }
     setView(view);
     setPicked({ scope: accountScope, attempt: failed ? undefined : destination.attempt });
     setComparison({ scope: accountScope, keys: [] });
     setFilters({ scope: accountScope, challenge: destination.challengeId });
-  }, [destination, arrived, failed]);
+  }, [destination, arrived, failed, active, view]);
   const scoreActive = active && view === 'scores';
   const taskActive = active && view === 'tasks';
-  const viewScope = useRequestScope([active, account, view, selected]);
+  const viewScope = useRequestScope([active, account, view, selected, linkedTask && destination]);
   const feedback = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
   const history = useHistory(query, scoreActive, { account }, 6);
   const session = byId[selected];
@@ -391,17 +417,24 @@ export function SubmitPage({ active, account, accountName, platformBase, destina
   };
   const pane = (data) => h(TaskPane, { ...data, session, archived, archive: taskArchive, archiveError: feedback.archiveError, openConversation: openTaskConversation, openError: feedback.openError, workspaceOf, nav,
     history: { query, account, active: taskActive, tasks, attempts: store.attempts, openScore } });
-  const taskPane = session ? h('div', { className: 'pg-submit-task-grid' },
-    h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
-    archived || projection?.state !== 'ready'
-      ? h(React.Fragment, null, pane({ state, request: state.submission }),
-        !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null)
-      : h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive,
-        inline: true, renderInline: pane, diagnostics, suppressError: Boolean(feedback.openError) }))
-    : h('div', { className: 'pg-submit-task-grid' },
-      h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
-      failed ? null : h('p', { className: 'pg-note pg-submit-empty', tabIndex: -1, ref: (node) => { nav.heading = node; } },
-        taskSessions.length ? msg('请选择参赛任务。', 'Select a participation task.') : msg('暂无参赛任务。', 'No participation tasks yet.')));
+  let taskContent;
+  if (linkedTask) {
+    taskContent = h(LinkedTaskPane, { key: JSON.stringify([selected, account, linkedTask.challenge.id, linkedTask.challenge.baseUrl]), session,
+      link: linkedTask, openConversation: openTaskConversation, openError: feedback.openError, query, account, active: taskActive, nav });
+  } else if (session && (archived || projection?.state !== 'ready')) {
+    taskContent = h(React.Fragment, null, pane({ state, request: state.submission }),
+      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null);
+  } else if (session) {
+    taskContent = h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive,
+      inline: true, renderInline: pane, diagnostics, suppressError: Boolean(feedback.openError) });
+  } else if (!failed) {
+    taskContent = h('p', { className: 'pg-note pg-submit-empty', tabIndex: -1, ref: (node) => { nav.heading = node; } },
+      taskSessions.length ? msg('请选择参赛任务。', 'Select a participation task.') : msg('暂无参赛任务。', 'No participation tasks yet.'));
+  }
+  const taskPane = h('div', { className: 'pg-submit-task-grid', 'data-linked-history': linkedTask ? true : undefined },
+    h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: linkedTask ? undefined : taskArchive,
+      selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto, linkedTitle: linkedTask && linkedTitle(session, linkedTask) }),
+    taskContent);
   const challengeOptions = history.challenges || [...new Map((history.items || []).map(({ challengeId, challengeTitle }) => [challengeId, challengeTitle])).entries()];
   const filters = view === 'scores' ? h('div', { className: 'pg-submit-filters' },
     h('label', null, msg('赛题', 'Challenge'), h('select', { value: activeChallenge, onChange: (event) => { if (scoreActive && viewScope.isCurrent()) setFilters({ scope: accountScope, challenge: event.target.value, status: activeStatus }); } },
@@ -421,9 +454,10 @@ export function SubmitPage({ active, account, accountName, platformBase, destina
       accountName || store.refreshedAt ? h('span', { className: 'pg-submit-kicker pg-submit-account' },
         [accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : '', store.refreshedAt ? msg(`状态更新于 ${clock(store.refreshedAt)}`, `Updated at ${clock(store.refreshedAt)}`) : ''].filter(Boolean).join(' · ')) : null,
       filters),
-    destinationError ? h('p', { role: 'alert', className: 'pg-error' }, destinationError) : null,
+    destinationError ? h('p', { role: 'alert', className: 'pg-error', tabIndex: -1, ref: destinationAlert }, destinationError) : null,
     view === 'tasks' ? taskPane : h(ScoringPane, { key: account ?? '', account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, active: scoreActive,
-      openTask, picked: picked?.scope === accountScope ? picked.attempt : undefined, setPicked: (attempt) => setPicked({ scope: accountScope, attempt }),
-      compare: comparison.scope === accountScope ? comparison.keys : [], setCompare: (change) =>
+      openTask, headingRef: scoreHeading, picked: arrived ? destination.attempt : picked?.scope === accountScope ? picked.attempt : undefined,
+      setPicked: (attempt) => setPicked({ scope: accountScope, attempt }),
+      compare: !arrived && comparison.scope === accountScope ? comparison.keys : [], setCompare: (change) =>
         setComparison((previous) => ({ scope: accountScope, keys: typeof change === 'function' ? change(previous.scope === accountScope ? previous.keys : []) : change })) }));
 }
