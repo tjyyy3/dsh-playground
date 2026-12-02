@@ -264,7 +264,11 @@ test('analysis guides the user to an archived native parent without sending', as
   f.subagents.listChildren = () => assert.fail('an archived child or parent cannot require a native catalog read');
   const input = { operation: 'analyze', sessionId: 'child', attemptId: 7 };
   f.ctx.workspaceRegistry.archivedSessionIds.push('controller');
-  assert.deepEqual(await f.send(input), { kind: 'blocked', code: 'parent_archived' });
+  for (const mode of ['one-shot', undefined, 'continuable']) {
+    f.child.mode = mode;
+    assert.deepEqual(await f.send(input),
+      { kind: 'blocked', code: mode === 'continuable' ? 'parent_archived' : 'child_mode_unverified' });
+  }
   f.ctx.workspaceRegistry.archivedSessionIds.splice(0, 1, 'child');
   assert.deepEqual(await f.send(input), { kind: 'blocked', code: 'target_changed' });
   assert.equal(f.deliveries.length, 0);
