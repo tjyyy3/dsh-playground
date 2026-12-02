@@ -7060,6 +7060,7 @@ test('a native task opens its separate conversation while an external result sta
 });
 
 async function controllerHandoffHarness(t, { workspaceId = '', inspections = {}, dispatch, navigate, pickDirectory, query, controllerTasks,
+  followupRpc, useSessionAccess,
   workspaceItems = [{ workspaceId: 'one', title: 'One', sessionIds: ['main-one'] }, { workspaceId: 'two', title: 'Two', sessionIds: ['main-two'] }],
 } = {}) {
   const calls = [];
@@ -7076,6 +7077,7 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
       return { ok: true, value: query ? await query(input) : { competitions: { items: [] }, challenges: { items: [challengeCard] } } };
     }
     calls.push([endpoint, input]);
+    if (endpoint === 'playgroundQueries/followup' && followupRpc) return followupRpc(input);
     return { ok: true, value: await dispatch(input) };
   } } } });
   const main = f.registrations.get('main');
@@ -7085,6 +7087,7 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
   const props = { ...actions, usePanelInfo: (select) => select(actions.hooks.panelInfo.getSnapshot()),
     useControllerTarget: (select) => select(actions.hooks.controllerTarget.getSnapshot()),
     useWorkspaces: (select) => select({ phase: 'ready', items: workspaceItems }),
+    useSessionAccess,
     useSessions: (select) => select({ ids: [selectedSession.id], byId: { [selectedSession.id]: selectedSession } }),
     inspectController: async ({ workspaceId }) => inspections[workspaceId],
     openController: async (input) => { calls.push(['initialize', input]); return { kind: 'opened', sessionId: input.expectedSessionId || 'new-controller' }; },
@@ -7235,6 +7238,62 @@ test('[explain] a failed open after acceptance retries only the confirmed contro
   assert.deepEqual(h.calls.map(([name, input]) => [name, input.sessionId || input]), [
     ['playgroundQueries/followup', 'main-two'], ['open', 'main-two'], ['open', 'main-two'],
   ]);
+});
+
+test('[explain] structured gateway refusals allow copying and open only the readable controller', async (t) => {
+  for (const [code, canView, message] of [
+    ['gateway/method-unavailable', true, '当前 DSH 无法发送此问题，可复制问题。'],
+    ['remote-access/denied', false, '当前连接没有发送此问题的权限，可复制问题。'],
+    ['gateway/internal', true, '接收回执不明，请先查看原对话。'],
+    ['transport', true, '接收回执不明，请先查看原对话。'],
+  ]) {
+    const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one'), two: existingController('main-two') },
+      followupRpc: () => {
+        if (code === 'transport') throw Error('connection dropped');
+        return { ok: false, error: { code, message: 'raw failure' } };
+      },
+      useSessionAccess: (sessionId, action) => {
+        assert.equal(action, 'session/follow');
+        return canView && sessionId === 'main-two';
+      } });
+    h.f.find(h.view(), node => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'reader' }, noticeScope);
+    h.catalog().props.handoff.explain(challengeCard);
+    h.chooseModalWorkspace('two');
+    await h.refresh();
+    const action = h.f.find(h.modal(), node => node.type?.name === 'FollowupAction');
+    const render = () => h.f.render(action.type, action.props);
+    const send = buttonLabeled(h.f, render(), '确认讲解').props.onClick;
+    await send();
+    assert.match(text(render()), new RegExp(message));
+    assert.doesNotMatch(text(render()), /raw failure/);
+    assert.equal(Boolean(h.f.find(render(), buttonLabelled('复制问题'))), ['gateway/method-unavailable', 'remote-access/denied'].includes(code));
+    const open = h.f.find(render(), buttonLabelled('打开原对话'));
+    assert.equal(Boolean(open), code === 'gateway/method-unavailable');
+    await open?.props.onClick();
+    await send();
+    assert.deepEqual(h.calls.map(([name, input]) => [name, input.sessionId || input]),
+      [['playgroundQueries/followup', 'main-two'], ...(open ? [['open', 'main-two']] : [])]);
+  }
+});
+
+test('[explain] the native chat turn tail labels only the persisted explanation turn after return', async (t) => {
+  const document = fakeDocument(t);
+  const f = await clientFixture(t);
+  const entry = f.registrations.get('playground.explanation');
+  assert.equal(entry.definition.name, 'conversation.chat.turnTail');
+  const turn = { turn: 9, status: 'closed' };
+  const snapshot = { locations: { getTurn: id => id === 9 ? ['explain', 'response'] : ['ordinary'] },
+    nodes: new Map([
+      ['explain', { kind: 'user', data: { source: { kind: 'user', rpcId: 'playground-explain:confirmed-id' } } }],
+      ['response', { kind: 'assistant-step', data: {} }],
+      ['ordinary', { kind: 'user', data: { source: { kind: 'user', rpcId: 'ordinary-id' } } }],
+    ]) };
+  const useChat = select => select(snapshot);
+  assert.equal(text(f.render(entry.Component, { turn, useChat })), 'AI 讲解，以官方题面为准');
+  f.unmount(entry.Component);
+  assert.equal(f.render(entry.Component, { turn: { ...turn, turn: 10 }, useChat }), null);
+  document.documentElement = { lang: 'en-US' };
+  assert.equal(text(f.render(entry.Component, { turn, useChat })), 'AI explanation. Refer to the official statement.');
 });
 
 test('[review-136] a restricted statement cannot initialize a controller or dispatch a challenge', async (t) => {
@@ -9865,10 +9924,11 @@ test('[followup] a refused child question can be copied and reopened, an uncerta
   const state = { ...submitTaskState, task: { ...submitTaskState.task, mode: 'participate', baseUrl } };
   const f = await submitFixture(t, { state, workspaceId: 'ws', account: 'user', platformBase: baseUrl });
   const address = { parentSessionId: 'parent', childSessionId: f.session.id, mode: 'continuable' };
-  for (const [kind, reason] of [['blocked', '该子会话无法续聊，可复制问题。'], ['unknown', '接收回执不明，请先查看原对话。']]) {
+  for (const [kind, code, reason] of [['blocked', 'child_not_resumable', '该子会话无法续聊，可复制问题。'],
+    ['unknown', undefined, '接收回执不明，请先查看原对话。']]) {
     let sends = 0;
     const opens = [];
-    const followup = async () => { sends++; return { kind, reason, address: { kind: 'subagent', ...address } }; };
+    const followup = async () => { sends++; return { kind, code, address: { kind: 'subagent', ...address } }; };
     const workflow = f.renderElement(f.workflow(), { followup, openOriginal: target => opens.push(target) });
     const action = f.component(workflow.props.controls, 'FollowupAction');
     const render = () => f.renderElement(action);
@@ -9881,6 +9941,29 @@ test('[followup] a refused child question can be copied and reopened, an uncerta
     await click();
     assert.deepEqual(opens, [address]);
     assert.equal(sends, 1);
+  }
+});
+
+test('[followup] refusal copy follows the language and ignores raw Host text and unrecognized codes', async (t) => {
+  const document = fakeDocument(t);
+  const baseUrl = 'https://platform.example/api';
+  const state = { ...submitTaskState, task: { ...submitTaskState.task, mode: 'participate', baseUrl } };
+  const f = await submitFixture(t, { state, workspaceId: 'ws', account: 'user', platformBase: baseUrl });
+  for (const [code, zh, en] of [
+    ['child_delivery_unavailable', '子会话当前无法接收排队问题，可复制问题。', 'The child chat cannot queue questions right now. You can copy the question.'],
+    ['toString', '无法发送问题，可复制问题。', 'Could not send the question. You can copy it.'],
+  ]) {
+    document.documentElement = { lang: 'zh-CN' };
+    const followup = async () => ({ kind: 'blocked', code, reason: '不可显示的宿主内容' });
+    const workflow = f.renderElement(f.workflow(), { followup });
+    const action = f.component(workflow.props.controls, 'FollowupAction');
+    const render = () => f.renderElement(action);
+    await f.btn(render(), '请助手对照题面核对').props.onClick();
+    assert.equal(text(f.find(render(), node => node.props?.role === 'status')), zh);
+    document.documentElement = { lang: 'en-US' };
+    assert.equal(text(f.find(render(), node => node.props?.role === 'status')), en);
+    assert.ok(f.btn(render(), 'Copy question'));
+    assert.equal(f.btn(render(), 'Open original chat'), undefined);
   }
 });
 

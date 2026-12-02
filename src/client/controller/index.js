@@ -506,7 +506,7 @@ function ControllerPanel(props) {
       handoffMessage = msg(`将向工作区「${selectedWorkspace.title || workspaceId}」的主控 ${selectedController} 提问。`,
         `Ask controller ${selectedController} in workspace “${selectedWorkspace.title || workspaceId}”.`);
       explainControl = h(FollowupAction, { operation: 'explain', sessionId: selectedController, workspaceId, challengeId: dispatchState.challenge.id,
-        baseUrl: configuredBase, account: explainAccount, followup: props.followup, autoOpen: true,
+        baseUrl: configuredBase, account: explainAccount, followup: props.followup, useSessionAccess: props.useSessionAccess, autoOpen: true,
         open: async id => {
           await openControllerChat(id);
           if (explainIdentity.isCurrent()) { selectController(id); setDispatchState(null); setView('controller'); }

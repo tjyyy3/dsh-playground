@@ -2,6 +2,7 @@ import { msg, useThemeClass } from '../shared/preferences.js';
 import * as React from 'react';
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives';
 import { h } from '../shared/react.js';
+import { explanationLabel } from '../shared/followup.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { taskModalCss } from '../shared/styles.js';
 import { controllerDialogCss, handoffCss } from './dialog-styles.js';
@@ -144,7 +145,7 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
         h('ol', null, checks.map(([label, result, tone]) => h('li', { key: label }, label, h('strong', { 'data-tone': tone }, result)))),
         message ? h('p', { id: groupName + '-status', 'data-tone': failed ? 'error' : undefined, role: failed ? 'alert' : 'status' }, message) : null),
       h('p', { className: 'pg-handoff-codex' },
-        h('svg', { viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: 'M2.5 4.5 6 8l-3.5 3.5M8 12h5.5' })), state.explain ? msg('AI 讲解，以官方题面为准', 'AI explanation. Refer to the official statement.') : codexHint)),
+        h('svg', { viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: 'M2.5 4.5 6 8l-3.5 3.5M8 12h5.5' })), state.explain ? explanationLabel() : codexHint)),
     h('footer', { className: 'pg-task-footer' },
       h('p', null, msg('提交评测需在参赛任务中另行请求。', 'Request evaluation separately in the participation task.')),
       h('button', { type: 'button', className: 'pg-task-button', disabled: busy || adding, onClick: dismiss }, accepted ? msg('关闭', 'Close') : msg('取消', 'Cancel')),

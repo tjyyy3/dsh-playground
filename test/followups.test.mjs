@@ -1,19 +1,24 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createController } from '../lib/controller/index.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
 import { followupText } from '../lib/followup-text.js';
 
 function fixture() {
   const baseUrl = 'https://platform.example/api';
   const input = { workspaceId: 'ws', sessionId: 'ordinary', challengeId: 'challenge', operation: 'check', baseUrl, account: 'user', requestId: randomUUID() };
-  const task = { challengeId: input.challengeId, baseUrl, cwd: '/workspace', mode: 'participate' };
+  const task = { challengeId: input.challengeId, baseUrl, cwd: fileURLToPath(new URL('.', import.meta.url)), mode: 'participate' };
   const state = { task, submission: { status: 'awaiting_user', policy: { askFirst: true } }, attemptIds: [7, 8],
     receipt: { attemptId: 8 }, materials: { outputs: '/private' } };
-  const headers = ['ordinary', 'controller', 'same', 'other', 'child'].map(id => ({ id, cwd: task.cwd,
+  const headers = ['ordinary', 'controller', 'same', 'other', 'child', 'detached-controller'].map(id => ({ id, cwd: task.cwd,
     ...(id === 'child' && { origin: 'subagent', parentSession: 'controller' }) }));
   const states = new Map([['ordinary', state], ['controller', {}], ['same', { task, attemptIds: [] }],
-    ['other', { task: { ...task, challengeId: 'other' } }], ['child', { task, attemptIds: [] }]]);
+    ['other', { task: { ...task, challengeId: 'other' } }], ['child', { task, attemptIds: [] }], ['detached-controller', {}]]);
+  const workspace = { id: 'ws', path: task.cwd, sessionIds: ['ordinary', 'controller', 'same', 'other'] };
+  const markers = new Map(['controller', 'detached-controller'].map(sessionId => [sessionId, { workspaceId: workspace.id, sessionId }]));
+  const archivedSessionIds = [];
   const deliveries = [];
   const peer = { principal: { kind: 'owner' } };
   const access = { decide: () => ({ kind: 'allow' }) };
@@ -23,10 +28,10 @@ function fixture() {
     sessionQuery: { listSessions: async () => headers.map(header => ({ header })) } };
   const ctx = { invocation: { peer }, get: name => services[name],
     agents: new Map([['controller', { id: 'controller' }]]),
-    workspaceRegistry: { list: () => [{ id: 'ws', sessionIds: headers.filter(h => !h.parentSession).map(h => h.id) }],
-      archivedSessionIds: [], resolveByPath: async cwd => cwd === task.cwd && { id: 'ws' } },
+    workspaceRegistry: { list: () => [workspace], archivedSessionIds, resolveByPath: async cwd => cwd === workspace.path && workspace },
     sessionController: { projections: async ({ sessionId }) => ({ kind: 'sequenced', values: {
-      playgroundTask: states.get(sessionId), ...(sessionId === 'child' && { subagent: { mode: child.mode } }) } }),
+      playgroundTask: states.get(sessionId), playgroundController: markers.get(sessionId) ?? null,
+      ...(sessionId === 'child' && { subagent: { mode: child.mode } }) } }),
       prompt: async request => { deliveries.push(request); return { accepted: true }; } },
     provide: (name, service) => { services[name] = service; }, typert: { register() {} } };
   const client = { baseUrl, currentToken: async () => 'test-token', getCurrentUser: async () => ({ authenticated: true, user: { id: 'user' } }),
@@ -34,10 +39,10 @@ function fixture() {
     getUserSubmissions: async () => [{ attemptId: 7, authorId: 'user', challengeId: input.challengeId }],
     getAttempt: async id => ({ id, challengeId: input.challengeId, scoringState: { scoreIsFinal: true, displayScore: 0 },
       scoringDetails: { summary: '立即上传' } }) };
-  const controller = { inspect: async () => ({ kind: 'existing', sessionId: 'controller' }) };
+  const controller = createController(ctx, undefined, client);
   registerWorkbenchQueries(ctx, {}, controller, undefined, undefined, client);
   const send = (changes, signal = new AbortController().signal) => services.playgroundQueries.followup({ ...input, ...changes }, signal);
-  return { ctx, client, controller, access, child, subagents, deliveries, states, input, send };
+  return { ctx, client, controller, access, child, subagents, deliveries, states, workspace, input, send };
 }
 
 test('followups verify the exact ordinary task and coalesce a confirmation without touching submission evidence', async () => {
@@ -66,7 +71,8 @@ test('explanations re-read the raw permission for the confirmed identity includi
   assert.equal((await f.send(input)).kind, 'accepted');
   assert.deepEqual(f.deliveries[0].content, [{ type: 'text', text: followupText({ ...f.input, ...input }) }]);
   assert.equal(f.deliveries[0].sessionId, 'controller');
-  f.controller.inspect = async () => ({ kind: 'existing', sessionId: 'replacement' });
+  assert.equal(f.deliveries[0].requestId, 'playground-explain:' + f.input.requestId);
+  f.workspace.sessionIds.push('detached-controller');
   assert.equal((await f.send({ ...input, requestId: randomUUID() })).kind, 'blocked');
   assert.equal(f.deliveries.length, 1);
 });
@@ -82,13 +88,52 @@ test('a controller replaced during the final identity read cannot receive the ex
   };
   const result = f.send({ operation: 'explain', sessionId: 'controller' });
   await checking.promise;
-  f.controller.inspect = async () => ({ kind: 'existing', sessionId: 'same' });
+  f.workspace.sessionIds.push('detached-controller');
   resume.resolve();
   const reply = await result;
   assert.equal(reply.kind, 'blocked');
-  assert.match(reply.reason, /主控已变更/);
+  assert.equal(reply.code, 'controller_changed');
   assert.equal(reply.address, undefined);
   assert.deepEqual(f.deliveries, []);
+});
+
+test('explanation refuses when a previously marked controller is reattached during the final credential read', async () => {
+  const f = fixture();
+  const checking = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  let reads = 0;
+  f.client.currentToken = async () => {
+    if (++reads === 2) { checking.resolve(); await resume.promise; }
+    return 'test-token';
+  };
+  const result = f.send({ operation: 'explain', sessionId: 'controller' });
+  await checking.promise;
+  // DSH retains the old marker on detach. The reattached chat still has the same workspace and cwd.
+  f.workspace.sessionIds.push('detached-controller');
+  resume.resolve();
+  const reply = await result;
+  assert.deepEqual([reply.kind, f.deliveries.length], ['blocked', 0]);
+  assert.equal(reply.code, 'controller_changed');
+  assert.equal(reply.address, undefined);
+  assert.equal((await f.controller.inspect({ workspaceId: f.input.workspaceId })).code, 'controller_conflict');
+});
+
+test('explanation retains the controller operations queue until DSH acknowledges admission', async () => {
+  const f = fixture();
+  const prompting = Promise.withResolvers();
+  const receipt = Promise.withResolvers();
+  f.ctx.sessionController.prompt = () => { prompting.resolve(); return receipt.promise; };
+  const result = f.send({ operation: 'explain', sessionId: 'controller' });
+  await prompting.promise;
+  let lookedUp = false;
+  const list = f.ctx.workspaceRegistry.list;
+  f.ctx.workspaceRegistry.list = () => { lookedUp = true; return list(); };
+  const opening = f.controller.open({ workspaceId: f.input.workspaceId, createIfMissing: false });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(lookedUp, false);
+  receipt.resolve({ accepted: true });
+  assert.equal((await result).kind, 'accepted');
+  assert.equal((await opening).kind, 'opened');
 });
 
 for (const change of ['account', 'platform', 'browser peer']) {
@@ -100,13 +145,17 @@ for (const change of ['account', 'platform', 'browser peer']) {
     f.client.currentToken = async () => token;
     f.client.getCurrentUser = async ({ token }) => ({ authenticated: true,
       user: { id: token === 'test-token' ? 'user' : 'another' } });
-    f.controller.inspect = async () => { checking.resolve(); return resume.promise; };
+    const projections = f.ctx.sessionController.projections;
+    f.ctx.sessionController.projections = async (input, signal) => {
+      if (input.sessionId === 'same') { checking.resolve(); await resume.promise; }
+      return projections(input, signal);
+    };
     const result = f.send({ operation: 'explain', sessionId: 'controller' });
     await checking.promise;
     if (change === 'account') token = 'another-token';
     if (change === 'platform') f.client.baseUrl += '/other';
     if (change === 'browser peer') f.ctx.get('connection').browserPeer = { principal: { kind: 'owner' } };
-    resume.resolve({ kind: 'existing', sessionId: 'controller' });
+    resume.resolve();
     const reply = await result;
     assert.deepEqual([reply.kind, f.deliveries.length], ['blocked', 0]);
     assert.equal(reply.address, undefined);
@@ -147,7 +196,7 @@ test('native followups require a continuable direct child, a live parent and act
   }
   f.child.mode = 'continuable';
   f.ctx.agents.clear();
-  assert.match((await f.send(target)).reason, /先打开直接父会话/);
+  assert.equal((await f.send(target)).code, 'parent_unavailable');
   f.ctx.agents.set('controller', {});
   await Promise.all([f.send(target), f.send(target)]);
   assert.deepEqual(f.deliveries, [{ parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable', delivery: 'queue',
@@ -185,11 +234,11 @@ test('native task admission uses the credential checked for delivery', async () 
 
 test('explicit child delivery refusals give the reason and verified original address', async () => {
   const f = fixture();
-  for (const [code, reason] of [['subagent/delivery-unavailable', /无法接收排队问题/], ['subagent/not-resumable', /无法续聊/]]) {
+  for (const [code, reason] of [['subagent/delivery-unavailable', 'child_delivery_unavailable'], ['subagent/not-resumable', 'child_not_resumable']]) {
     f.subagents.prompt = async () => { throw Object.assign(Error(), { code }); };
     const reply = await f.send({ sessionId: 'child', requestId: randomUUID() });
     assert.equal(reply.kind, 'blocked');
-    assert.match(reply.reason, reason);
+    assert.equal(reply.code, reason);
     assert.deepEqual(reply.address, { kind: 'subagent', parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable' });
   }
   assert.deepEqual(f.deliveries, []);
@@ -212,7 +261,7 @@ test('analysis needs private history, a final or failed result and exactly one o
   const target = { operation: 'analyze', attemptId: 7 };
   f.states.get('same').attemptIds = [7];
   f.ctx.workspaceRegistry.archivedSessionIds.push('same');
-  assert.match((await f.send(target)).reason, /归属不唯一/);
+  assert.equal((await f.send(target)).code, 'attempt_owner_ambiguous');
   f.states.get('same').attemptIds = [];
   f.ctx.workspaceRegistry.archivedSessionIds.push('ordinary');
   assert.equal((await f.send(target)).kind, 'blocked');

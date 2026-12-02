@@ -110,6 +110,7 @@ function usePluginLanguage() {
 __name(usePluginLanguage, "usePluginLanguage");
 
 // src/client/shared/errors.js
+var rpcUnavailable = /* @__PURE__ */ __name((code) => /^gateway\/(invocation|definition|service|method)-unavailable$/.test(code), "rpcUnavailable");
 function queryFailure(error) {
   const code = typeof error?.code === "string" ? error.code : "";
   if (code === "transport") return msg("无法连接 DSH 服务，请检查连接后重试。", "Cannot connect to DSH. Check your connection and try again.");
@@ -118,7 +119,7 @@ function queryFailure(error) {
     const detail = safeMessage(error.message);
     return msg(`Playground 平台请求失败${detail ? `：${detail}` : ""}。请稍后重试。`, `Playground request failed${detail ? `: ${detail}` : ""}. Try again later.`);
   }
-  if (/^gateway\/(invocation|definition|service|method)-unavailable$/.test(code)) {
+  if (rpcUnavailable(code)) {
     return msg("Playground 查询服务未加载。请重启 DSH；若仍失败，当前 DSH 版本可能不支持插件查询通道。", "The Playground query service is unavailable. Restart DSH. If the problem persists, your DSH version may not support plugin queries.");
   }
   return msg(`Playground 查询失败${code ? `（${code}）` : ""}，请重试。`, `Playground query failed${code ? ` (${code})` : ""}. Try again.`);
@@ -136,8 +137,190 @@ function diagnosedMessage(result) {
 }
 __name(diagnosedMessage, "diagnosedMessage");
 
-// src/client/settings/diagnostics.js
+// src/client/shared/followup.js
 var React3 = __toESM(require("react"), 1);
+
+// lib/followup-text.js
+var explanationRequestPrefix = "playground-explain:";
+function followupText({ operation, challengeId, attemptId }) {
+  if (operation === "explain") return `请读取赛题 ${challengeId}，用非专业也能听懂的话讲讲：它在科学上问什么、要交什么、怎么评分、需要哪些准备。区分题面要求和你的建议，没有依据的写"未知"。只讲解，不派工，不改文件，不提交。`;
+  if (operation === "check") return "请按本题当前题面列出要交什么。逐项写出已有的文件、能确认的缺项和暂时无法核实的部分。只在已允许的范围内核对，并在本对话里回复。不要改文件、打包、创建提交或上传。";
+  if (operation === "analyze") return `请读取本任务提交 #${attemptId} 的可见评测结果，先用通俗的话解释分数和原因，指出证据不足之处，再提出可验证的修改计划。只在本对话里回复，等我确认后再改。不要提交、重评、重传或 fork。`;
+}
+__name(followupText, "followupText");
+
+// src/client/shared/request-scope.js
+var React2 = __toESM(require("react"), 1);
+function useRequestScope(dependencies) {
+  const scope = React2.useMemo(() => {
+    const requests = /* @__PURE__ */ new Map();
+    const scope2 = {
+      mounted: false,
+      isCurrent: /* @__PURE__ */ __name(() => scope2.mounted, "isCurrent"),
+      pending: /* @__PURE__ */ __name((channel) => requests.has(channel), "pending"),
+      abort: /* @__PURE__ */ __name((channel) => {
+        requests.get(channel)?.abort();
+        requests.delete(channel);
+      }, "abort"),
+      begin(channel) {
+        if (!scope2.isCurrent()) return;
+        scope2.abort(channel);
+        const controller = new AbortController();
+        requests.set(channel, controller);
+        return {
+          signal: controller.signal,
+          isCurrent: /* @__PURE__ */ __name(() => scope2.isCurrent() && requests.get(channel) === controller, "isCurrent"),
+          finish: /* @__PURE__ */ __name(() => {
+            if (requests.get(channel) === controller) scope2.abort(channel);
+          }, "finish")
+        };
+      },
+      close() {
+        scope2.mounted = false;
+        for (const channel of requests.keys()) scope2.abort(channel);
+      }
+    };
+    return scope2;
+  }, dependencies);
+  React2.useLayoutEffect(() => {
+    scope.mounted = true;
+    return () => scope.close();
+  }, [scope]);
+  return scope;
+}
+__name(useRequestScope, "useRequestScope");
+
+// src/client/shared/followup.js
+var reasons = {
+  identity_changed: ["账号或平台已变化，请在当前身份下重新确认。", "The account or platform changed. Confirm again with your current account and platform."],
+  target_unverified: ["无法核实原对话的归属，请查看工作区和任务记录。", "Could not verify which chat owns this request. Check the workspace and task records."],
+  attempt_owner_ambiguous: ["提交编号的任务归属不唯一，请先核对任务记录。", "More than one task claims this submission ID. Check the task records first."],
+  child_mode_unverified: ["该子会话无法确认可续聊，请复制问题。", "Could not verify that this child chat can be resumed. You can copy the question."],
+  statement_unverified: ["无法核实当前身份可查看官方题面，请重新打开赛题。", "Could not verify access to the official statement. Reopen the challenge."],
+  attempt_history_unverified: ["当前账号的提交历史无法核实这条记录。", "Could not verify this submission in the current account’s history."],
+  attempt_result_unverified: ["无法核实这次提交的最终成绩或失败状态。", "Could not verify a final score or failure for this submission."],
+  controller_changed: ["所选主控已变更或不可用，请重新确认。", "The selected controller changed or is unavailable. Confirm the controller again."],
+  peer_unverified: ["无法核实工作台用户操作。", "Could not verify this Workbench action."],
+  target_changed: ["原对话已归档或离开工作区。", "The original chat was archived or left the workspace."],
+  send_unavailable: ["缺少向原对话发送问题的能力或权限，可复制问题。", "Messaging the original chat is unavailable or denied. You can copy the question."],
+  parent_unavailable: ["请先打开直接父会话，再向原子会话提问。", "Open the direct parent chat before asking the child chat."],
+  request_conflict: ["此请求编号已用于另一项操作。", "This request ID is already in use for another action."],
+  prompt_refused: ["DSH 拒收了问题，可复制问题。", "DSH refused the question. You can copy it."],
+  child_delivery_unavailable: ["子会话当前无法接收排队问题，可复制问题。", "The child chat cannot queue questions right now. You can copy the question."],
+  child_not_resumable: ["该子会话无法续聊，可复制问题。", "This child chat cannot be resumed. You can copy the question."],
+  verification_failed: ["无法核实当前身份、题面或目标对话，请重新核对。", "Could not verify the account, challenge statement or target chat. Check them and try again."],
+  request_unavailable: ["无法核实账号、工作区或发送能力，可复制问题。", "Could not verify the account, workspace or messaging capability. You can copy the question."],
+  rpc_unavailable: ["当前 DSH 无法发送此问题，可复制问题。", "This DSH installation cannot send the question. You can copy it."],
+  rpc_denied: ["当前连接没有发送此问题的权限，可复制问题。", "This connection cannot send the question. You can copy it."]
+};
+function deliveryStatus({ kind, code }) {
+  if (kind === "accepted") return msg("问题已排队。", "Question queued.");
+  if (kind === "blocked") return Object.hasOwn(reasons, code) ? msg(...reasons[code]) : msg("无法发送问题，可复制问题。", "Could not send the question. You can copy it.");
+  return msg("接收回执不明，请先查看原对话。", "Delivery is uncertain. Check the original chat first.");
+}
+__name(deliveryStatus, "deliveryStatus");
+var explanationLabel = /* @__PURE__ */ __name(() => msg("AI 讲解，以官方题面为准", "AI explanation. Refer to the official statement."), "explanationLabel");
+function ExplanationTurnLabel({ turn, useChat }) {
+  usePluginLanguage();
+  const explained = useChat((snapshot) => snapshot.locations.getTurn(turn.turn).some((key2) => {
+    const node = snapshot.nodes.get(key2);
+    return (node?.kind === "user" || node?.kind === "steering") && node.data.source?.kind === "user" && node.data.source.rpcId?.startsWith(explanationRequestPrefix);
+  }));
+  return explained ? h("small", null, explanationLabel()) : null;
+}
+__name(ExplanationTurnLabel, "ExplanationTurnLabel");
+function FollowupAction({
+  operation,
+  sessionId,
+  workspaceId,
+  challengeId,
+  attemptId,
+  baseUrl,
+  account,
+  active = true,
+  followup,
+  open,
+  useSessionAccess,
+  label: label2,
+  autoOpen = false
+}) {
+  usePluginLanguage();
+  const canOpenSelectedController = useSessionAccess?.(sessionId, "session/follow") === true;
+  const scope = useRequestScope([operation, sessionId, workspaceId, challengeId, attemptId, baseUrl, account, active, followup]);
+  const [state, setState] = React3.useState({});
+  const result = state.scope === scope ? state : {};
+  const rpcRefused = result.kind === "blocked" && (result.code === "rpc_unavailable" || result.code === "rpc_denied");
+  const address = result.address ?? (rpcRefused && operation === "explain" && canOpenSelectedController ? { kind: "session", sessionId } : void 0);
+  const text = followupText({ operation, challengeId, attemptId });
+  const openOriginal = /* @__PURE__ */ __name(async (address2) => {
+    if (!scope.isCurrent() || !active || !address2 || !open) return;
+    try {
+      await open(address2.kind === "session" ? address2.sessionId : {
+        parentSessionId: address2.parentSessionId,
+        childSessionId: address2.childSessionId,
+        mode: address2.mode
+      });
+    } catch {
+      if (scope.isCurrent()) setState((previous) => ({ ...previous, note: msg("无法打开原对话，请再试一次。", "Could not open the original chat. Try opening it again.") }));
+    }
+  }, "openOriginal");
+  const send = /* @__PURE__ */ __name(async () => {
+    if (!active || !scope.isCurrent() || scope.pending("send")) return;
+    const request = scope.begin("send");
+    setState({ scope, busy: true });
+    const input = {
+      operation,
+      requestId: crypto.randomUUID(),
+      workspaceId,
+      sessionId,
+      baseUrl,
+      account: account == null ? null : String(account),
+      challengeId,
+      ...attemptId && { attemptId }
+    };
+    let response;
+    if (!followup || !baseUrl || !workspaceId || operation !== "explain" && account == null) {
+      response = { kind: "blocked", code: "request_unavailable" };
+    } else {
+      try {
+        response = await followup(input, request.signal);
+      } catch {
+        response = { kind: "unknown" };
+      }
+    }
+    if (!request.isCurrent()) return;
+    setState({ scope, done: true, ...response });
+    if (response?.kind === "accepted" && autoOpen) await openOriginal(response.address);
+  }, "send");
+  return h(
+    "div",
+    { className: "pg-actions" },
+    !result.done ? h("button", { className: "pg-button", type: "button", disabled: !active || result.busy, onClick: send }, label2) : null,
+    result.done ? h("span", { role: "status" }, deliveryStatus(result)) : null,
+    result.done && result.kind === "blocked" ? h("button", {
+      className: "pg-button",
+      type: "button",
+      onClick: /* @__PURE__ */ __name(async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          if (scope.isCurrent()) setState((previous) => ({ ...previous, note: msg("已复制问题。", "Question copied.") }));
+        } catch {
+          if (scope.isCurrent()) setState((previous) => ({ ...previous, note: text }));
+        }
+      }, "onClick")
+    }, msg("复制问题", "Copy question")) : null,
+    address && open ? h(
+      "button",
+      { className: "pg-button", type: "button", onClick: /* @__PURE__ */ __name(() => openOriginal(address), "onClick") },
+      msg("打开原对话", "Open original chat")
+    ) : null,
+    result.note ? h("span", { role: "status" }, result.note) : null
+  );
+}
+__name(FollowupAction, "FollowupAction");
+
+// src/client/settings/diagnostics.js
+var React4 = __toESM(require("react"), 1);
 
 // lib/redaction.js
 var DETAIL_CHARS = 200;
@@ -228,47 +411,6 @@ function cleanDetail(value) {
 }
 __name(cleanDetail, "cleanDetail");
 
-// src/client/shared/request-scope.js
-var React2 = __toESM(require("react"), 1);
-function useRequestScope(dependencies) {
-  const scope = React2.useMemo(() => {
-    const requests = /* @__PURE__ */ new Map();
-    const scope2 = {
-      mounted: false,
-      isCurrent: /* @__PURE__ */ __name(() => scope2.mounted, "isCurrent"),
-      pending: /* @__PURE__ */ __name((channel) => requests.has(channel), "pending"),
-      abort: /* @__PURE__ */ __name((channel) => {
-        requests.get(channel)?.abort();
-        requests.delete(channel);
-      }, "abort"),
-      begin(channel) {
-        if (!scope2.isCurrent()) return;
-        scope2.abort(channel);
-        const controller = new AbortController();
-        requests.set(channel, controller);
-        return {
-          signal: controller.signal,
-          isCurrent: /* @__PURE__ */ __name(() => scope2.isCurrent() && requests.get(channel) === controller, "isCurrent"),
-          finish: /* @__PURE__ */ __name(() => {
-            if (requests.get(channel) === controller) scope2.abort(channel);
-          }, "finish")
-        };
-      },
-      close() {
-        scope2.mounted = false;
-        for (const channel of requests.keys()) scope2.abort(channel);
-      }
-    };
-    return scope2;
-  }, dependencies);
-  React2.useLayoutEffect(() => {
-    scope.mounted = true;
-    return () => scope.close();
-  }, [scope]);
-  return scope;
-}
-__name(useRequestScope, "useRequestScope");
-
 // src/client/shared/web-address.js
 function webRootOf(apiBase) {
   let root = String(apiBase || "");
@@ -321,8 +463,8 @@ function createDiagnostics() {
 }
 __name(createDiagnostics, "createDiagnostics");
 function useDisplayedDiagnostic(diagnostics, source, description2, event) {
-  const seen = React3.useMemo(() => /* @__PURE__ */ new WeakSet(), [diagnostics]);
-  React3.useLayoutEffect(() => {
+  const seen = React4.useMemo(() => /* @__PURE__ */ new WeakSet(), [diagnostics]);
+  React4.useLayoutEffect(() => {
     if (!description2 || !diagnostics || seen.has(event)) return;
     seen.add(event);
     diagnostics.recordDetail(source, description2);
@@ -381,7 +523,7 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
 __name(summary, "summary");
 function DiagnosticsPanel(props) {
   const scope = useRequestScope([]);
-  const [copyResult, setCopyResult] = React3.useState(null);
+  const [copyResult, setCopyResult] = React4.useState(null);
   const copy = /* @__PURE__ */ __name(async () => {
     const request = scope.begin("copy");
     if (!request) return;
@@ -399,7 +541,7 @@ function DiagnosticsPanel(props) {
   }, "copy");
   const label2 = msg("诊断信息", "Diagnostics");
   return h(
-    React3.Fragment,
+    React4.Fragment,
     null,
     h(
       "div",
@@ -932,7 +1074,7 @@ var taskModalCss = instrumentCss + `
   `;
 
 // src/client/settings/auth.js
-var React5 = __toESM(require("react"), 1);
+var React6 = __toESM(require("react"), 1);
 
 // src/client/shared/display.js
 function statusTone(state) {
@@ -1303,11 +1445,11 @@ function renderSettingsAuth(props) {
 __name(renderSettingsAuth, "renderSettingsAuth");
 
 // src/client/settings/controller-codex-access.js
-var React4 = __toESM(require("react"), 1);
+var React5 = __toESM(require("react"), 1);
 function useControllerCodexAccess(active, query, update) {
   const scope = useRequestScope([active, query, update]);
-  const [snapshot, setSnapshot] = React4.useState(null);
-  const [saving, setSaving] = React4.useState(null);
+  const [snapshot, setSnapshot] = React5.useState(null);
+  const [saving, setSaving] = React5.useState(null);
   const state = snapshot?.scope === scope ? snapshot.state : {};
   const show = /* @__PURE__ */ __name((next) => setSnapshot({ scope, state: next }), "show");
   async function readSetting(signal) {
@@ -1333,7 +1475,7 @@ function useControllerCodexAccess(active, query, update) {
     }
   }
   __name(read, "read");
-  React4.useEffect(() => {
+  React5.useEffect(() => {
     read();
   }, [scope]);
   async function save(enabled) {
@@ -1442,25 +1584,25 @@ function savedSwitchNote(attempt, current) {
 }
 __name(savedSwitchNote, "savedSwitchNote");
 function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
-  const [state, setState] = React5.useState(null);
-  const [checking, setChecking] = React5.useState(true);
+  const [state, setState] = React6.useState(null);
+  const [checking, setChecking] = React6.useState(true);
   const scope = useRequestScope([query]);
   const page = useRequestScope([query, active]);
   const codexAccess = useControllerCodexAccess(settings && active, query, setControllerCodexAccess);
-  const latest = React5.useRef({ query }).current;
-  const tokenId = React5.useId();
-  const statusRef = React5.useRef(null);
+  const latest = React6.useRef({ query }).current;
+  const tokenId = React6.useId();
+  const statusRef = React6.useRef(null);
   const verifiedTime = latest.verifiedAt;
-  const [email, setEmail] = React5.useState("");
-  const [password, setPassword] = React5.useState("");
-  const [loginBusy, setLoginBusy] = React5.useState(false);
-  const [loginError, setLoginError] = React5.useState("");
-  const [loginDone, setLoginDone] = React5.useState(false);
-  const [token, setToken] = React5.useState("");
-  const [tokenBusy, setTokenBusy] = React5.useState(false);
-  const [tokenIssue, setTokenError] = React5.useState("");
+  const [email, setEmail] = React6.useState("");
+  const [password, setPassword] = React6.useState("");
+  const [loginBusy, setLoginBusy] = React6.useState(false);
+  const [loginError, setLoginError] = React6.useState("");
+  const [loginDone, setLoginDone] = React6.useState(false);
+  const [token, setToken] = React6.useState("");
+  const [tokenBusy, setTokenBusy] = React6.useState(false);
+  const [tokenIssue, setTokenError] = React6.useState("");
   const tokenError = typeof tokenIssue === "string" ? tokenIssue : tokenIssue.message;
-  const [accountSwitch, setAccountSwitch] = React5.useState(null);
+  const [accountSwitch, setAccountSwitch] = React6.useState(null);
   const editing = accountSwitch?.phase === "editing" || accountSwitch?.phase === "preview";
   const preview = accountSwitch?.phase === "preview" ? accountSwitch.expected : null;
   const firstSignIn = state?.reason === "no_token" && !latest.credential && (!state.tokenSource || state.tokenSource === "none");
@@ -1492,7 +1634,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     setToken("");
     setTokenError("");
   }, "cancelDraft");
-  React5.useLayoutEffect(() => {
+  React6.useLayoutEffect(() => {
     if (active && latest.query === query) return;
     const queryChanged = latest.query !== query;
     latest.query = query;
@@ -1507,10 +1649,10 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     setLoginError("");
     setLoginDone(false);
   }, [query, active]);
-  React5.useEffect(() => {
+  React6.useEffect(() => {
     check();
   }, [scope]);
-  React5.useEffect(() => {
+  React6.useEffect(() => {
     onStatusChange?.(!state || checking ? "checking" : state.authenticated ? "authenticated" : state.error || ["network", "unavailable"].includes(state.reason) ? "unavailable" : "unauthenticated", state?.user, state?.baseUrl, state?.cliUpdate, state?.reason);
   }, [state, checking, onStatusChange]);
   const canWrite = /* @__PURE__ */ __name(() => active && page.isCurrent() && !scope.pending("write"), "canWrite");
@@ -1625,7 +1767,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
   const switchNote = accountSwitch?.phase !== "saved" ? "" : tokenBusy || checking ? msg(`正在核实工作台是否已使用 ${accountLabel(accountSwitch.expected)}…`, `Checking whether the workbench is using ${accountLabel(accountSwitch.expected)}…`) : savedSwitchNote(accountSwitch, current);
   const badge = /* @__PURE__ */ __name((tone, label2) => h("span", { className: "pg-badge", "data-tone": tone }, label2), "badge");
   const sourceTail = sourceLabel ? msg(` 令牌来源：${sourceLabel}`, ` Token source: ${sourceLabel}`) : "";
-  const summary2 = loading ? msg("正在检查当前 DSH 是否已配置 Playground 凭据…", "Checking DSH for Playground credentials…") : current.authenticated ? h(React5.Fragment, null, badge("success", msg("已登录", "Signed in")), " ", user.name || user.email || msg("Playground 用户", "Playground user")) : refused ? h(React5.Fragment, null, badge("error", refusedBadge), sourceTail) : failedCheck ? h(React5.Fragment, null, badge("error", msg("检测失败", "Check failed")), sourceTail) : h(React5.Fragment, null, badge(current.error ? "error" : "warning", current.error ? msg("检测失败", "Check failed") : msg("未登录", "Signed out")), msg(" 公开赛题仍可浏览；查询个人提交和上传评测包需要登录。", " You can browse public challenges. Sign in to view your submissions and upload evaluation packages."));
+  const summary2 = loading ? msg("正在检查当前 DSH 是否已配置 Playground 凭据…", "Checking DSH for Playground credentials…") : current.authenticated ? h(React6.Fragment, null, badge("success", msg("已登录", "Signed in")), " ", user.name || user.email || msg("Playground 用户", "Playground user")) : refused ? h(React6.Fragment, null, badge("error", refusedBadge), sourceTail) : failedCheck ? h(React6.Fragment, null, badge("error", msg("检测失败", "Check failed")), sourceTail) : h(React6.Fragment, null, badge(current.error ? "error" : "warning", current.error ? msg("检测失败", "Check failed") : msg("未登录", "Signed out")), msg(" 公开赛题仍可浏览；查询个人提交和上传评测包需要登录。", " You can browse public challenges. Sign in to view your submissions and upload evaluation packages."));
   const clearButton = stored ? h("button", { type: "button", className: "pg-button", disabled: tokenBusy || loginBusy, onClick: removeToken }, msg("清除令牌", "Clear token")) : null;
   const tokenForm2 = h(
     "form",
@@ -1734,7 +1876,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     ),
     !loading && current.cliUpdate?.warning ? h("p", { className: "pg-note pg-cli-update" }, badge("warning", msg("CLI 需更新", "CLI update needed")), " ", msg(current.cliUpdate.warning, `Playground CLI ${current.cliUpdate.current} is outdated. Version ${current.cliUpdate.latest} is available. This may affect scoring. Update using the official script at https://play.bohrium.com/install.sh. On Windows, download the .tgz linked in the script, verify its SHA-256, then run npm install -g <file>.`)) : null,
     loading ? null : current.authenticated ? h(
-      React5.Fragment,
+      React6.Fragment,
       null,
       h("p", { className: "pg-note pg-auth-identity" }, msg(`当前身份：${agent ? "Agent 账号" : "本人"}。提交会记在这个身份名下。`, `Current identity: ${agent ? "Agent account" : "Personal account"}. Submissions are attributed to this identity.`)),
       user.id != null ? h("p", { className: "pg-note" }, msg(`账号 ID：${user.id}`, `Account ID: ${user.id}`)) : null,
@@ -1751,9 +1893,9 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
         setLoginDone(false);
       }, "onClick") }, msg("切换账号", "Switch account")), clearButton) : null,
       !editing && tokenError ? h("p", { className: "pg-error", role: "alert" }, tokenError) : null,
-      fromConfig ? configNote : editing ? h(React5.Fragment, null, h("h3", null, msg("切换账号", "Switch account")), tokenForm2) : null
+      fromConfig ? configNote : editing ? h(React6.Fragment, null, h("h3", null, msg("切换账号", "Switch account")), tokenForm2) : null
     ) : h(
-      React5.Fragment,
+      React6.Fragment,
       null,
       refused ? h("p", { className: "pg-error", role: "alert" }, refusedText) : failedCheck ? h("p", { className: "pg-error", role: "alert" }, current.reason === "network" ? msg("无法连接 Playground 平台，暂时无法确认登录状态。请检查网络后点击“重新检测”。", "Could not connect to Playground to verify sign-in. Check the network and select Check again.") : msg("Playground 平台暂时无法确认登录状态，请稍后点击“重新检测”。", "Playground could not verify sign-in. Select Check again later.")) : current.error ? h("p", { className: "pg-error", role: "alert" }, current.error) : null,
       note ? h("p", { className: "pg-note pg-auth-file" }, note) : null,
@@ -1767,7 +1909,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
 __name(AuthStatusPanel, "AuthStatusPanel");
 
 // src/client/settings/appearance.js
-var import_react8 = require("react");
+var import_react9 = require("react");
 function appearance(kind, menu = false) {
   const preference = getPreference(kind);
   const follow = msg("跟随 DSH", "Follow DSH");
@@ -1818,11 +1960,11 @@ function preferenceIcon(kind) {
 __name(preferenceIcon, "preferenceIcon");
 function PreferenceMenu({ kind }) {
   const { label: label2, options: options2, preference } = appearance(kind, true);
-  const id = (0, import_react8.useId)();
-  const root = (0, import_react8.useRef)(null);
-  const [open, setOpen] = (0, import_react8.useState)(false);
+  const id = (0, import_react9.useId)();
+  const root = (0, import_react9.useRef)(null);
+  const [open, setOpen] = (0, import_react9.useState)(false);
   const selectedLabel = options2.find(([value]) => value === preference)[1];
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     if (!open) return;
     const node = root.current;
     node.querySelector("[aria-checked=true]")?.focus();
@@ -1923,7 +2065,7 @@ function PreferenceSetting({ kind }) {
 __name(PreferenceSetting, "PreferenceSetting");
 
 // src/client/settings/page.js
-var React6 = __toESM(require("react"), 1);
+var React7 = __toESM(require("react"), 1);
 
 // src/client/settings/styles.js
 var sectionScrollMargin = 16;
@@ -2069,14 +2211,14 @@ function SettingsPage({
   diagnosticRelease,
   children
 }) {
-  const id = React6.useId();
-  const root = React6.useRef(null);
-  const back = React6.useRef(null);
-  const scroll = React6.useRef(null);
-  const navigationOffset = React6.useRef(null);
-  const sections = React6.useRef(/* @__PURE__ */ new Map());
-  const [selected, setSelected] = React6.useState("account");
-  const { version: version2 } = React6.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  const id = React7.useId();
+  const root = React7.useRef(null);
+  const back = React7.useRef(null);
+  const scroll = React7.useRef(null);
+  const navigationOffset = React7.useRef(null);
+  const sections = React7.useRef(/* @__PURE__ */ new Map());
+  const [selected, setSelected] = React7.useState("account");
+  const { version: version2 } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
   const cliWarning = Boolean(cliUpdate?.current && cliUpdate?.latest);
   const labels2 = {
@@ -2100,7 +2242,7 @@ function SettingsPage({
     navigationOffset.current = scroll.current?.scrollTop;
   }
   __name(revealSection, "revealSection");
-  React6.useLayoutEffect(() => {
+  React7.useLayoutEffect(() => {
     if (!active) return;
     if (releaseVisit) {
       revealSection("updates", false);
@@ -2132,7 +2274,7 @@ function SettingsPage({
     event.stopPropagation();
     onBack();
   }, "closeOnEscape");
-  React6.useEffect(() => {
+  React7.useEffect(() => {
     if (!active || !globalThis.document) return;
     const onBodyKey = /* @__PURE__ */ __name((event) => {
       if (event.target === document.body && root.current?.getClientRects().length) closeOnEscape(event);
@@ -2201,7 +2343,7 @@ function SettingsPage({
           { className: "pg-settings-content" },
           section("account", auth),
           active ? h(
-            React6.Fragment,
+            React7.Fragment,
             null,
             section(
               "cli",
@@ -2250,7 +2392,7 @@ function SettingsPage({
 __name(SettingsPage, "SettingsPage");
 
 // src/client/settings/releases.js
-var React7 = __toESM(require("react"), 1);
+var React8 = __toESM(require("react"), 1);
 function icon(path, size = 16) {
   return h("svg", {
     width: size,
@@ -2266,8 +2408,8 @@ function icon(path, size = 16) {
 }
 __name(icon, "icon");
 function ReleaseIndicator({ checks, active, open }) {
-  const { version: version2 } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
-  React7.useEffect(() => {
+  const { version: version2 } = React8.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  React8.useEffect(() => {
     if (!active) return;
     void checks.check();
     window.addEventListener?.("focus", checks.check);
@@ -2282,13 +2424,13 @@ function ReleaseIndicator({ checks, active, open }) {
 }
 __name(ReleaseIndicator, "ReleaseIndicator");
 function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
-  const { enabled } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
-  const heading = React7.useRef(null);
-  const [installState, setInstallState] = React7.useState("");
+  const { enabled } = React8.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  const heading = React8.useRef(null);
+  const [installState, setInstallState] = React8.useState("");
   const scope = useRequestScope([query]);
-  const [info, setInfo] = React7.useState(null);
-  const [release, setRelease] = React7.useState({ status: "loading" });
-  const [copyStatus, setCopyStatus] = React7.useState("");
+  const [info, setInfo] = React8.useState(null);
+  const [release, setRelease] = React8.useState({ status: "loading" });
+  const [copyStatus, setCopyStatus] = React8.useState("");
   const load = /* @__PURE__ */ __name(async (check) => {
     const request = scope.begin("release");
     if (!request) return;
@@ -2330,12 +2472,12 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       request.finish();
     }
   }, "load");
-  React7.useEffect(() => {
+  React8.useEffect(() => {
     if (visit) heading.current?.focus({ preventScroll: true });
     load(Boolean(visit));
     return () => scope.abort("release");
   }, [scope, visit]);
-  React7.useEffect(() => {
+  React8.useEffect(() => {
     if (release.error !== "rate_limited" || !release.resetAt) return;
     const timer = setTimeout(() => {
       if (scope.isCurrent()) setRelease({
@@ -2385,11 +2527,11 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
   const showTarget = status === "ready" && comparison === "upgrade" && target && release.compatible !== false && !info?.restartRequired && (!registrySource || registryReady);
   const visibleFailure = status === "unavailable" || status === "ready" && target && registrySource && !registryReady;
   useDisplayedDiagnostic(diagnostics, "releases", visibleFailure ? statusText : "", release);
-  React7.useLayoutEffect(() => {
+  React8.useLayoutEffect(() => {
     onDiagnosticRelease?.({ info, status });
   }, [info, status, onDiagnosticRelease]);
   const updateAvailable = status === "ready" ? isEligibleReleaseUpgrade(release) : null;
-  React7.useLayoutEffect(() => {
+  React8.useLayoutEffect(() => {
     onAvailable?.(updateAvailable);
   }, [updateAvailable, onAvailable]);
   return h(
@@ -2417,7 +2559,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
             h("strong", null, info?.currentVersion || (status === "loading" ? "…" : msg("未知", "Unknown")))
           ),
           showTarget || target && status === "unavailable" ? h(
-            React7.Fragment,
+            React8.Fragment,
             null,
             h("span", { className: "pg-release-arrow", "aria-hidden": true }, "→"),
             h("div", { className: "pg-release-version pg-release-target" }, h("small", null, showTarget ? msg("可更新至", "Available version") : msg("上次检查", "Last checked")), h("strong", null, target.version))
@@ -2518,7 +2660,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
         unknown: "Installation source unknown. Check the source in the DSH plugin manager before installing or updating."
       }[info.source] || info.sourceHint)) : null,
       installSpec ? h(
-        React7.Fragment,
+        React8.Fragment,
         null,
         h("code", { className: "pg-release-spec" }, installSpec),
         h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(async () => {
@@ -2604,7 +2746,7 @@ function controllerMessage(value) {
 __name(controllerMessage, "controllerMessage");
 
 // src/client/controller/codex-chats.js
-var React8 = __toESM(require("react"), 1);
+var React9 = __toESM(require("react"), 1);
 var codexCss = `
   .pg-controller-external-chats { margin-top:6px; border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset); }
   .pg-controller-external-chats > summary { display:flex; align-items:center; gap:var(--pg-s8); padding:10px var(--pg-s12); border-radius:inherit; font-size:12.5px; font-weight:600; cursor:pointer; }
@@ -2620,7 +2762,7 @@ var codexCss = `
   .pg-codex-chats .pg-controller-row span { color:var(--pg-label); font:10.5px/1.4 var(--pg-font-mono); }
   .pg-codex-chats .pg-button { justify-self:start; }
 `;
-var reasons = /* @__PURE__ */ __name(() => ({
+var reasons2 = /* @__PURE__ */ __name(() => ({
   controller_changed: msg("主控或工作区已变更，请重新打开。", "The controller or workspace changed. Reopen it to continue."),
   target_missing: msg("找不到此对话，请刷新并核对编号。", "Chat not found. Refresh and check the ID."),
   target_changed: msg("目标会话已变更，请重新选择。", "The target chat changed. Select it again."),
@@ -2643,10 +2785,10 @@ __name(soleChatId, "soleChatId");
 var label = /* @__PURE__ */ __name((source) => `${source.title} · ${source.threadId}`, "label");
 var verdict = /* @__PURE__ */ __name((source) => source.text || (source.result === "empty" ? msg("最近一轮暂无最终回复。", "The latest turn has no final reply yet.") : source.result === "unknown" ? msg("最近一轮结果未知。", "The outcome of the latest turn is unknown.") : ""), "verdict");
 function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
-  const [detection, setDetection] = React8.useState(null);
-  const [open, setOpen] = React8.useState(false);
-  const [hasOpened, setHasOpened] = React8.useState(false);
-  React8.useEffect(() => {
+  const [detection, setDetection] = React9.useState(null);
+  const [open, setOpen] = React9.useState(false);
+  const [hasOpened, setHasOpened] = React9.useState(false);
+  React9.useEffect(() => {
     const abort = new AbortController();
     async function detect() {
       try {
@@ -2697,24 +2839,24 @@ function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
 __name(ExternalCodexChats, "ExternalCodexChats");
 function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true, visible = true, listRefresh = 0 }) {
   const themeClass = useThemeClass("pg-codex-chats");
-  const [data, setData] = React8.useState(initial || null);
-  const [selected, select] = React8.useState(null);
-  const [target, setTarget] = React8.useState("");
-  const [draft, setDraft] = React8.useState(initial?.message || "");
-  const [draftThreadId, setDraftThreadId] = React8.useState(null);
-  const [choices, setChoices] = React8.useState(initial?.kind === "choose" ? initial.rows : null);
-  const [response, setResponse] = React8.useState(null);
-  const [busy, setBusy] = React8.useState(false);
-  const [copied, setCopied] = React8.useState(false);
-  const [control] = React8.useState(() => ({ active: true, writing: false, read: null }));
-  React8.useEffect(() => {
+  const [data, setData] = React9.useState(initial || null);
+  const [selected, select] = React9.useState(null);
+  const [target, setTarget] = React9.useState("");
+  const [draft, setDraft] = React9.useState(initial?.message || "");
+  const [draftThreadId, setDraftThreadId] = React9.useState(null);
+  const [choices, setChoices] = React9.useState(initial?.kind === "choose" ? initial.rows : null);
+  const [response, setResponse] = React9.useState(null);
+  const [busy, setBusy] = React9.useState(false);
+  const [copied, setCopied] = React9.useState(false);
+  const [control] = React9.useState(() => ({ active: true, writing: false, read: null }));
+  React9.useEffect(() => {
     control.active = true;
     return () => {
       control.active = false;
       control.read?.abort();
     };
   }, [query]);
-  React8.useEffect(() => {
+  React9.useEffect(() => {
     if (initial || listRefresh === null) return;
     void read("list");
     const abort = control.read;
@@ -2794,7 +2936,7 @@ function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true
     { className: themeClass, "aria-label": msg("外部 Codex 对话", "External Codex chats") },
     showHeading ? h("style", null, css + codexCss) : null,
     showHeading ? h("h3", null, msg("外部 Codex 对话", "External Codex chats")) : null,
-    !data ? h("p", { role: "status" }, msg("正在查找本工作区对话…", "Finding chats in this workspace…")) : data.kind === "unavailable" ? h("p", { role: "status" }, reasons()[data.code] || msg("无法读取本机 Codex 对话。", "Could not read local Codex chats.")) : rows.length === 0 ? h("p", null, msg("本工作区暂无可见的 Codex 对话。", "No Codex chats are visible in this workspace.")) : null,
+    !data ? h("p", { role: "status" }, msg("正在查找本工作区对话…", "Finding chats in this workspace…")) : data.kind === "unavailable" ? h("p", { role: "status" }, reasons2()[data.code] || msg("无法读取本机 Codex 对话。", "Could not read local Codex chats.")) : rows.length === 0 ? h("p", null, msg("本工作区暂无可见的 Codex 对话。", "No Codex chats are visible in this workspace.")) : null,
     rows.map((source) => h(
       "div",
       { key: source.threadId },
@@ -2881,7 +3023,7 @@ function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true
       h(
         "p",
         { style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } },
-        response.kind === "sent" ? response.text || msg("暂无最终回复。", "No final reply yet.") : response.kind === "unknown" && response.code === "interaction_required" ? msg("该轮需要权限或用户输入，请在原 Codex 会话查看。", "This turn needs permission or input. Open the original Codex chat.") : response.kind === "unknown" ? msg("发送结果待核实。请先在原 Codex 会话查看该轮，再决定是否重新发送。", "Delivery is unconfirmed. Check the turn in the original Codex chat before resending.") : reasons()[response.code] || msg("无法连接可接收追问的本机 Codex 服务。请在原会话继续。", "Could not connect to a local Codex service that accepts follow-ups. Continue in the original chat.")
+        response.kind === "sent" ? response.text || msg("暂无最终回复。", "No final reply yet.") : response.kind === "unknown" && response.code === "interaction_required" ? msg("该轮需要权限或用户输入，请在原 Codex 会话查看。", "This turn needs permission or input. Open the original Codex chat.") : response.kind === "unknown" ? msg("发送结果待核实。请先在原 Codex 会话查看该轮，再决定是否重新发送。", "Delivery is unconfirmed. Check the turn in the original Codex chat before resending.") : reasons2()[response.code] || msg("无法连接可接收追问的本机 Codex 服务。请在原会话继续。", "Could not connect to a local Codex service that accepts follow-ups. Continue in the original chat.")
       ),
       response.kind === "unavailable" && draft ? h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(async () => {
         try {
@@ -2895,103 +3037,6 @@ function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true
   );
 }
 __name(CodexChats, "CodexChats");
-
-// src/client/shared/followup.js
-var React9 = __toESM(require("react"), 1);
-
-// lib/followup-text.js
-function followupText({ operation, challengeId, attemptId }) {
-  if (operation === "explain") return `请读取赛题 ${challengeId}，用非专业也能听懂的话讲讲：它在科学上问什么、要交什么、怎么评分、需要哪些准备。区分题面要求和你的建议，没有依据的写"未知"。只讲解，不派工，不改文件，不提交。`;
-  if (operation === "check") return "请按本题当前题面列出要交什么。逐项写出已有的文件、能确认的缺项和暂时无法核实的部分。只在已允许的范围内核对，并在本对话里回复。不要改文件、打包、创建提交或上传。";
-  if (operation === "analyze") return `请读取本任务提交 #${attemptId} 的可见评测结果，先用通俗的话解释分数和原因，指出证据不足之处，再提出可验证的修改计划。只在本对话里回复，等我确认后再改。不要提交、重评、重传或 fork。`;
-}
-__name(followupText, "followupText");
-
-// src/client/shared/followup.js
-function FollowupAction({
-  operation,
-  sessionId,
-  workspaceId,
-  challengeId,
-  attemptId,
-  baseUrl,
-  account,
-  active = true,
-  followup,
-  open,
-  label: label2,
-  autoOpen = false
-}) {
-  const scope = useRequestScope([operation, sessionId, workspaceId, challengeId, attemptId, baseUrl, account, active, followup]);
-  const [state, setState] = React9.useState({});
-  const result = state.scope === scope ? state : {};
-  const text = followupText({ operation, challengeId, attemptId });
-  const openOriginal = /* @__PURE__ */ __name(async (address) => {
-    if (!scope.isCurrent() || !active || !address || !open) return;
-    try {
-      await open(address.kind === "session" ? address.sessionId : {
-        parentSessionId: address.parentSessionId,
-        childSessionId: address.childSessionId,
-        mode: address.mode
-      });
-    } catch {
-      if (scope.isCurrent()) setState((previous) => ({ ...previous, note: msg("无法打开原对话，请再试一次。", "Could not open the original chat. Try opening it again.") }));
-    }
-  }, "openOriginal");
-  const send = /* @__PURE__ */ __name(async () => {
-    if (!active || !scope.isCurrent() || scope.pending("send")) return;
-    const request = scope.begin("send");
-    setState({ scope, busy: true });
-    const input = {
-      operation,
-      requestId: crypto.randomUUID(),
-      workspaceId,
-      sessionId,
-      baseUrl,
-      account: account == null ? null : String(account),
-      challengeId,
-      ...attemptId && { attemptId }
-    };
-    let response;
-    if (!followup || !baseUrl || !workspaceId || operation !== "explain" && account == null) {
-      response = { reason: msg("无法核实账号、工作区或发送能力，可复制问题。", "Could not verify the account, workspace or messaging capability. Copy the question instead.") };
-    } else {
-      try {
-        response = await followup(input, request.signal);
-      } catch {
-        response = { kind: "unknown" };
-      }
-    }
-    if (!request.isCurrent()) return;
-    setState({ scope, done: true, ...response });
-    if (response?.kind === "accepted" && autoOpen) await openOriginal(response.address);
-  }, "send");
-  return h(
-    "div",
-    { className: "pg-actions" },
-    !result.done ? h("button", { className: "pg-button", type: "button", disabled: !active || result.busy, onClick: send }, label2) : null,
-    result.done ? h("span", { role: "status" }, result.kind === "accepted" ? msg("问题已排队。", "Question queued.") : result.reason || msg("接收回执不明，请先查看原对话。", "Delivery is uncertain. Check the original chat first.")) : null,
-    result.done && result.kind !== "accepted" && result.kind !== "unknown" ? h("button", {
-      className: "pg-button",
-      type: "button",
-      onClick: /* @__PURE__ */ __name(async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          if (scope.isCurrent()) setState((previous) => ({ ...previous, note: msg("已复制问题。", "Question copied.") }));
-        } catch {
-          if (scope.isCurrent()) setState((previous) => ({ ...previous, note: text }));
-        }
-      }, "onClick")
-    }, msg("复制问题", "Copy question")) : null,
-    result.address && open ? h(
-      "button",
-      { className: "pg-button", type: "button", onClick: /* @__PURE__ */ __name(() => openOriginal(result.address), "onClick") },
-      msg("打开原对话", "Open original chat")
-    ) : null,
-    result.note ? h("span", { role: "status" }, result.note) : null
-  );
-}
-__name(FollowupAction, "FollowupAction");
 
 // src/client/controller/handoff.js
 var React10 = __toESM(require("react"), 1);
@@ -3375,7 +3420,7 @@ function ControllerHandoffDialog({
         "p",
         { className: "pg-handoff-codex" },
         h("svg", { viewBox: "0 0 16 16", "aria-hidden": true }, h("path", { d: "M2.5 4.5 6 8l-3.5 3.5M8 12h5.5" })),
-        state.explain ? msg("AI 讲解，以官方题面为准", "AI explanation. Refer to the official statement.") : codexHint
+        state.explain ? explanationLabel() : codexHint
       )
     ),
     h(
@@ -8977,6 +9022,7 @@ function ControllerPanel(props) {
         baseUrl: configuredBase,
         account: explainAccount,
         followup: props.followup,
+        useSessionAccess: props.useSessionAccess,
         autoOpen: true,
         open: /* @__PURE__ */ __name(async (id) => {
           await openControllerChat(id);
@@ -11468,6 +11514,11 @@ var plugin = {
     const requestHost = /* @__PURE__ */ __name(async (method, input, signal) => {
       const result = await ctx.connection.rpc.call("/api", `playgroundQueries/${method}`, { args: { input } }, signal).catch(() => ({ ok: false, error: { code: "transport" } }));
       if (result.ok) return result.value;
+      if (method === "followup") {
+        const code = result.error?.code;
+        if (rpcUnavailable(code)) return { kind: "blocked", code: "rpc_unavailable" };
+        if (code === "remote-access/denied") return { kind: "blocked", code: "rpc_denied" };
+      }
       throw new Error(queryFailure(result.error));
     }, "requestHost");
     const query = /* @__PURE__ */ __name((input, signal) => requestHost("query", input, signal), "query");
@@ -11630,6 +11681,10 @@ var plugin = {
       }
       yield ctx.slots.register({ name: "conversation.chat.commandview", key: "playground-controller" }, ControllerWelcome);
     });
+    ctx.slots.inject("conversation.chat.turnTail", () => ctx.slots.register({
+      name: "conversation.chat.turnTail",
+      id: "playground.explanation"
+    }, ExplanationTurnLabel));
   }
 };
     return module.exports.plugin;
