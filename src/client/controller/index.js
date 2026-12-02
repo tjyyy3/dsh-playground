@@ -586,10 +586,13 @@ function ControllerPanel(props) {
   const progressRows = controllerRows ?? knownLinks;
   const taskRows = controllerRows?.filter(({ category }) => category !== 'maintenance');
   const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds);
-  // listChildren reads the parent's subagentCatalog. Its mode and direct-parent membership
-  // also identify native children before the controller tab has ever loaded its task list.
+  // Before the Host classifies the children, only a saved challenge link
+  // identifies a participation task in the native catalog.
   const catalogRows = expectedId && marker?.sessionId === expectedId && marker.workspaceId === workspaceId
-    ? parentValues.subagentCatalog?.map(({ id, mode }) => ({ childId: id, mode, challenge: marker.taskChallenges?.[id] })) : undefined;
+    ? parentValues.subagentCatalog?.flatMap(({ id, mode }) => {
+      const challenge = marker.taskChallenges?.[id];
+      return challenge ? [{ childId: id, mode, challenge }] : [];
+    }) : undefined;
   const addressTasks = controllerRows || !catalogRows ? workflowTasks
     : controllerWorkflowTasks(catalogRows, sessions, workspaces.archivedSessionIds);
   const controllerTaskAddresses = new Map(addressTasks

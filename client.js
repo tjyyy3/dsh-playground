@@ -8916,7 +8916,10 @@ function ControllerPanel(props) {
   const progressRows = controllerRows ?? knownLinks;
   const taskRows = controllerRows?.filter(({ category }) => category !== "maintenance");
   const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds);
-  const catalogRows = expectedId && marker?.sessionId === expectedId && marker.workspaceId === workspaceId ? parentValues.subagentCatalog?.map(({ id, mode }) => ({ childId: id, mode, challenge: marker.taskChallenges?.[id] })) : void 0;
+  const catalogRows = expectedId && marker?.sessionId === expectedId && marker.workspaceId === workspaceId ? parentValues.subagentCatalog?.flatMap(({ id, mode }) => {
+    const challenge = marker.taskChallenges?.[id];
+    return challenge ? [{ childId: id, mode, challenge }] : [];
+  }) : void 0;
   const addressTasks = controllerRows || !catalogRows ? workflowTasks : controllerWorkflowTasks(catalogRows, sessions, workspaces.archivedSessionIds);
   const controllerTaskAddresses = new Map(addressTasks.filter(({ mode }) => mode === "continuable" || mode === "one-shot").map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
   const taskAccount = authStatus === "authenticated" ? accountId : void 0;

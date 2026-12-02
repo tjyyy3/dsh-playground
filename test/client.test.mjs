@@ -11596,13 +11596,15 @@ test('[controller-poll] only the visible controller polls; cold library tabs use
   const Main = f.registrations.get('main').Component;
   let reads = 0;
   let activePanelId = 'playground';
-  const rows = [{ childId: 'child', mode: 'continuable', state: 'running', challenge: railChallenge }];
+  const rows = [{ childId: 'child', mode: 'continuable', state: 'running', challenge: railChallenge },
+    { childId: 'maintenance', mode: 'continuable', state: 'settled', category: 'maintenance' }];
+  const maintenance = { id: 'maintenance', parentId: 'controller', projectionValues: review146Ready(undefined).values };
   const child = { id: 'child', parentId: 'controller', projectionValues: review146Ready(undefined).values };
   const props = { controllerSelection: { view: 'home', workspaceId: 'ws', showTasks: true }, useControllerTarget: (select) => select(null),
     usePanelInfo: (select) => select({ activePanelId }),
     useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }] }),
-    useSessions: (select) => select({ ids: ['controller'], byId: { child, controller: { id: 'controller', projectionValues: {
-      subagentCatalog: [{ id: 'child', mode: 'continuable' }],
+    useSessions: (select) => select({ ids: ['controller'], byId: { child, maintenance, controller: { id: 'controller', projectionValues: {
+      subagentCatalog: [{ id: 'child', mode: 'continuable' }, { id: 'maintenance', mode: 'continuable' }],
       playgroundController: { workspaceId: 'ws', sessionId: 'controller', taskChallenges: { child: railChallenge } },
     } } } }), renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }), openControllerChat: async () => {},
     inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }),
@@ -11629,6 +11631,7 @@ test('[controller-poll] only the visible controller polls; cold library tabs use
       const section = label === '提交' ? 'submissions' : 'catalog';
       const slot = f.find(view.update({}), (node) => node.props?.data?.section === section);
       assert.deepEqual(slot.props.data.controllerTaskAddresses.get('child'), address);
+      assert.equal(slot.props.data.controllerTaskAddresses.has('maintenance'), false);
       if (section === 'submissions') {
         const library = f.registrations.get('playground.library');
         const rendered = f.render(library.Component, { ...library.definition.inject(), ...props, ...slot.props.data });
@@ -11673,6 +11676,7 @@ test('[controller-poll] only the visible controller polls; cold library tabs use
   const submit = f.find(view.update({}), (node) => node.props?.data?.section === 'submissions');
   assert.deepEqual(submit.props.data.controllerTaskAddresses.get('child'),
     { parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable' });
+  assert.equal(submit.props.data.controllerTaskAddresses.has('maintenance'), false);
   assert.equal(reads, 3, 'a remounted Submit needs no controller task read');
   view.unmount();
 });
