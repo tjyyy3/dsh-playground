@@ -357,7 +357,7 @@ function ScoringPane({ history, analysisFor, account, challenge, status, query, 
         } }) : null));
 }
 
-export function SubmitPage({ active, account, accountName, platformBase, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
+export function SubmitPage({ active, account, accountName, platformBase, taskSessions, archivedTasks, archivedSessionIds, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
   refreshProjections, query, run, submission, materials, followup, openOriginal, materialChanges, submissionChanges, t, taskFeedback, diagnostics }) {
   const [view, setView] = React.useState('tasks');
@@ -379,15 +379,21 @@ export function SubmitPage({ active, account, accountName, platformBase, taskSes
   const workspaceOf = (item, task) => workspaces?.find((workspace) => (item.workspaceId && workspace.workspaceId === item.workspaceId)
     || workspace.sessionIds?.includes(item.id) || ((item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)));
   const analysisFor = (attempt) => {
-    const owners = tasks.filter(task => attributedAttempt(stateOf(task), attempt));
+    const historyOnly = { reason: msg('仅可查看历史记录。', 'This result is available as history only.') };
+    if (!platformBase || attempt.baseUrl !== platformBase || account == null || String(attempt.authorId) !== String(account)) return historyOnly;
+    const owners = Object.values(byId).flatMap(owner => {
+      const projection = projections?.[owner?.id];
+      const evidence = projection?.state === 'ready' ? projection.values?.playgroundTask : stateOf(owner);
+      return attributedAttempt(evidence, attempt) ? [{ owner, task: evidence.task }] : [];
+    });
     if (owners.length > 1) return { reason: msg('提交编号的任务归属不唯一。', 'Several tasks record this submission.') };
-    const owner = owners[0];
-    const task = stateOf(owner)?.task;
-    if (!owner || task?.mode !== 'participate' || archivedTasks.some(item => item.id === owner.id)
-      || !platformBase || attempt.baseUrl !== platformBase || task.baseUrl !== platformBase || account == null || String(attempt.authorId) !== String(account)) {
-      return { reason: msg('仅可查看历史记录。', 'This result is available as history only.') };
-    }
-    return { workspaceId: owner.workspaceId ?? workspaceOf(owner, task)?.workspaceId, sessionId: owner.id, account, baseUrl: platformBase, followup, open: openOriginal };
+    const { owner, task } = owners[0] ?? {};
+    const parent = byId[owner?.parentId];
+    if (task?.mode !== 'participate' || task.baseUrl !== platformBase
+      || archivedSessionIds?.includes(owner.id) || (parent && archivedSessionIds?.includes(parent.id))
+      || archivedTasks.some(item => item.id === owner.id)) return historyOnly;
+    const workspaceId = owner.workspaceId ?? workspaceOf(owner, task)?.workspaceId ?? (parent && workspaceOf(parent)?.workspaceId);
+    return { workspaceId, sessionId: owner.id, account, baseUrl: platformBase, followup, open: openOriginal };
   };
   const workspaceId = session?.workspaceId ?? (session && workspaceOf(session, state.task)?.workspaceId);
   // This scope outlives the task pane when the user opens scores or leaves Submit.

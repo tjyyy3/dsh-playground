@@ -183,7 +183,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     } finally { action.finish(); }
   };
   if (section === 'submissions') return h(SubmitPage, {
-    active, account, accountName, openOriginal: openTask, workspaces: workspaceSnapshot?.items, taskSessions, archivedTasks, archive,
+    active, account, accountName, openOriginal: openTask, workspaces: workspaceSnapshot?.items, taskSessions, archivedTasks, archivedSessionIds: archivedIds, archive,
     byId: catalog.byId, projections: catalog.projectionsBySession, selected: session?.id, select: (id) => { setSelected(id); setDrawerOpen(archivedSet.has(id)); clearOpenError(); clearArchiveError(); },
     showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation,
     archiveError, taskFeedback: (owner) => ({

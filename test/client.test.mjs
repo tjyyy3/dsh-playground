@@ -10040,6 +10040,34 @@ test('[followup] selected score offers analysis only for an attributable termina
   assert.equal(f.component(score({ ...earlier, id: 10 }), 'FollowupAction'), undefined);
 });
 
+test('[followup] account results find the original native task across workspaces', async (t) => {
+  const baseUrl = 'https://platform.example/api';
+  const f = await submitFixture(t, { workspaceId: 'ws-a', account: 'user', platformBase: baseUrl });
+  const state = { task: { ...submitTaskState.task, mode: 'participate', baseUrl }, attemptIds: [20] };
+  const parent = { id: 'parent-b' };
+  const child = { id: 'child-b', parentId: parent.id };
+  const attempt = { ...submitOlder, baseUrl, authorId: 'user' };
+  const byId = { ...f.page.props.byId, [parent.id]: parent, [child.id]: child };
+  const projections = { ...f.page.props.projections, [child.id]: { state: 'ready', values: { playgroundTask: state } } };
+  const workspaces = [{ workspaceId: 'ws-a', sessionIds: [f.session.id] }, { workspaceId: 'ws-b', sessionIds: [parent.id] }];
+  f.openScores();
+  const score = (changes) => {
+    const page = f.renderElement(f.page, { byId, projections, workspaces, ...changes });
+    const results = f.renderElement(f.component(page, 'ScoringPane'), { history: { items: [attempt] } });
+    return f.renderElement(f.component(results, 'Scorecard'));
+  };
+  const action = f.component(score(), 'FollowupAction');
+  assert.equal(action.props.sessionId, child.id);
+  assert.equal(action.props.workspaceId, 'ws-b');
+  assert.equal(action.props.attemptId, 20);
+  const archived = score({ archivedSessionIds: [child.id] });
+  assert.equal(f.component(archived, 'FollowupAction'), undefined);
+  const duplicate = { ...child, id: 'archived-duplicate', projectionValues: { playgroundTask: state } };
+  const ambiguous = score({ byId: { ...byId, [duplicate.id]: duplicate }, archivedSessionIds: [duplicate.id] });
+  assert.equal(f.component(ambiguous, 'FollowupAction'), undefined);
+  assert.match(text(ambiguous), /提交编号的任务归属不唯一/);
+});
+
 test('[submit-page] compares two explicit final scores and omits dimensions without a scorecard', async (t) => {
   const f = await submitFixture(t);
   const pane = f.renderElement(f.openScores(), { history: { items: [submitFinal, submitOlder] },
