@@ -3,6 +3,7 @@ import { validPreflightMetadata } from '../../../lib/authoring-metadata.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { useRequestScope } from '../shared/request-scope.js';
+import { UploadPanel } from './upload.js';
 import { authoringCss } from './styles.js';
 
 const emptyDrafts = () => ({ items: [], selected: '' });
@@ -15,12 +16,12 @@ function message(error) {
     directory_outside_workspace: msg('请选择所选工作区内的题目目录。', 'Choose a task directory inside the selected workspace.'),
     directory_missing: msg('无法打开题目目录，请重新选择。', 'Choose an accessible task directory.'),
     unsafe_source: msg('题目目录包含符号链接、特殊文件或非法路径。', 'The task directory contains a symlink, special file or invalid path.'),
-    unsafe_storage: msg('Host 私有准备目录不可用。', 'The Host’s private preparation directory is unavailable.'),
+    unsafe_storage: msg('Host 准备目录不可用。', 'The Host preparation directory is unavailable.'),
     source_changed: msg('复制期间源目录有变化，请重试。', 'The source directory changed during copying. Try again.'),
     cli_not_found: msg('找不到 Playground CLI，请安装或检查工作台中的 CLI 路径。', 'Playground CLI was not found. Install it or check the workbench CLI path.'),
     cli_launch_failed: msg('无法启动 Playground CLI，请检查工作台中的 CLI 路径和权限。', 'Could not start Playground CLI. Check the workbench CLI path and permissions.'),
     cli_response: msg('预检响应格式无效。请检查 Playground CLI 版本后重试。', 'The preflight response is invalid. Check your Playground CLI version and try again.'),
-    package_mismatch: msg('打包产物与封存快照不一致，请重新准备。', 'The package differs from the sealed snapshot. Prepare it again.'),
+    package_mismatch: msg('打包产物与本地准备副本不一致，请重新准备。', 'The package differs from the local preparation copy. Prepare it again.'),
     prepare_again: msg('打包预览已失效，请重新准备。', 'The package preview expired. Prepare it again.'),
     user_action_required: msg('请在 DSH 工作台内重新准备。', 'Prepare the task again in the DSH workbench.'),
     superseded: msg('此准备已被更新的操作替代。', 'A newer preparation replaced this request.'),
@@ -40,7 +41,7 @@ function Preflight({ report, state, prepare, enabled }) {
       summary ? h('span', { className: 'pg-author-mono' },
         msg(`${summary.errors} 错误 · ${summary.warnings} 警告`, `${summary.errors} errors · ${summary.warnings} warnings`)) : null,
       report || state === 'busy' ? button(msg('重新预检', 'Run preflight again'), prepare, !enabled) : null),
-    state === 'busy' ? h('p', { className: 'pg-author-note', role: 'status' }, msg('正在创建快照并预检…', 'Capturing the snapshot and running preflight…'))
+    state === 'busy' ? h('p', { className: 'pg-author-note', role: 'status' }, msg('正在复制题目目录并预检…', 'Copying the task directory and running preflight…'))
       : !report ? h('p', { className: 'pg-author-note' }, msg('选择题目目录后运行预检。', 'Choose a task directory and run preflight.'))
       : findings.length === 0 ? h('p', { className: 'pg-author-note' }, msg('预检通过。', 'Preflight passed.'))
       : h('ul', { className: 'pg-author-findings' }, findings.map((finding, index) =>
@@ -60,8 +61,8 @@ function Preview({ result, prepare, enabled }) {
       archive ? button(msg('重新打包', 'Package again'), prepare, !enabled) : null),
     archive ? h(React.Fragment, null,
       h('dl', { className: 'pg-author-facts' },
-        h('dt', null, msg('快照来源', 'Snapshot source')), h('dd', null, h('code', null, result.source)),
-        h('dt', null, msg('快照时间', 'Snapshot time')), h('dd', null, h('time', { dateTime: result.snapshotAt }, new Date(result.snapshotAt).toLocaleString())),
+        h('dt', null, msg('源目录', 'Source directory')), h('dd', null, h('code', null, result.source)),
+        h('dt', null, msg('复制时间', 'Copy time')), h('dd', null, h('time', { dateTime: result.snapshotAt }, new Date(result.snapshotAt).toLocaleString())),
         h('dt', null, 'SHA-256'), h('dd', null, h('code', { title: archive.sha256 }, `${archive.sha256.slice(0, 12)}…${archive.sha256.slice(-4)}`))),
       h('dl', { className: 'pg-author-counts' }, [
         [msg('Agent 可见', 'Agent-visible'), archive.counts.agent],
@@ -72,7 +73,7 @@ function Preview({ result, prepare, enabled }) {
       : h('p', { className: 'pg-author-note' }, msg('预检通过后生成打包预览。', 'A package preview appears after preflight passes.')));
 }
 
-export function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory }) {
+export function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory, accountVerified, uploadAccount, accountIdentityMissing }) {
   usePluginLanguage();
   const scope = useRequestScope([workspaceId]);
   const [session] = React.useState(() => {
@@ -215,5 +216,14 @@ export function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirec
         [msg('评测检查', 'Grading checks'), metadata.checks || undefined],
         [msg('评测主张', 'Grading claims'), metadata.claims || undefined],
       ].filter(([, value]) => value !== undefined).map(([name, value]) =>
-        h('div', { key: name }, h('dt', null, name), h('dd', null, value)))) : null));
+        h('div', { key: name }, h('dt', null, name), h('dd', null, value)))) : null,
+      h(UploadPanel, {
+        key: JSON.stringify([draft?.id, draft?.directory, draft?.name, result?.snapshotAt, accountVerified, uploadAccount]),
+        authoring, workspaceId, draft, ready: Boolean(result?.archive), uploadAvailable: result?.uploadAvailable === true, accountVerified, accountIdentityMissing, warnings: report?.summary.warnings,
+        expirePreview: () => {
+          if (draft) draft.hasPreview = false;
+          setResult(null);
+          setError('prepare_again');
+        },
+      })));
 }

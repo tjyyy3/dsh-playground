@@ -978,3 +978,15 @@ test('[authoring-local] restricts local authoring to the admitted browser and ex
   assert.equal((await service.authoring(schema.parse({ ...input, action: 'preview' }), requestSignal)).status, 'ready');
   assert.deepEqual(calls, ['prepare', 'preview']);
 });
+
+test('[review-147] rejects public plans at the Host before invoking Authoring', () => {
+  let invocations;
+  const ctx = { provide() {}, typert: { register: (value) => { invocations = value.invocations; } } };
+  registerWorkbenchQueries(ctx, {}, {}, undefined, undefined, undefined, { authoring: { plan() {
+    assert.fail('the private-only request codec should reject public before invoking the service');
+  } } });
+  const schema = invocations.find(({ method }) => method === 'authoring').parameters[0].codec.create();
+  const input = { action: 'plan', workspaceId: 'workspace', draftId: crypto.randomUUID(), taskDir: '/work/task' };
+  assert.equal(schema.safeParse({ ...input, visibility: 'private' }).success, true);
+  assert.equal(schema.safeParse({ ...input, visibility: 'public' }).success, false);
+});

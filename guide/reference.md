@@ -77,8 +77,11 @@ Legacy check-card records can remain in history. They are historical directory
 information, not evidence that the current material passed validation. They
 cannot submit or provide a material selection for the new request.
 
-Author mode supports local preparation only. The **切回参赛** action preserves
-receipts. Task creation always requires an explicitly named registered workspace.
+Author mode supports local preflight, package previews and read-only receipt
+reconciliation. The current DSH integration leaves formal uploads disabled.
+Formal uploads require a verified fixed snapshot, an isolated upload path, and
+verified Worker deduplication. The **切回参赛** action preserves receipts. Task
+creation always requires an explicitly named registered workspace.
 
 ## Global workbench and chat visualization
 
@@ -891,6 +894,13 @@ with one. Configure the final HTTPS API endpoint.
 API bases containing a username or password are refused with `invalid_config`.
 Use a Playground token for authentication. Query strings and fragments are
 discarded during normalization. Invalid-base errors do not echo the input.
+
+For Author uploads with a Worker override, set `PLAYGROUND_WORKER_SITE_BASE`
+to the matching Playground site root or API base and
+`PLAYGROUND_WORKER_API_BASE` to that deployment's Worker base URL in the Host
+environment. A custom Playground site requires both settings. Only the default
+Playground site can use the CLI's built-in Worker target. Remote upload
+endpoints require HTTPS.
 
 Every API response body has an 8 MiB byte budget, including challenge details,
 paged lists, identity checks, submission records, and scorecards. The client counts decoded body bytes as it reads the stream, including

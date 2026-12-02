@@ -10809,7 +10809,10 @@ async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
   };
   click('新建出题任务');
   await click('选择题目目录');
-  return { f, render, click, report, async revisit() {
+  return { f, render, click, report, setAuthUser(user) {
+    const auth = f.find(top(), (node) => node.type?.name === 'AuthStatusPanel' && node.props.onStatusChange);
+    auth.props.onStatusChange('authenticated', user);
+  }, async revisit() {
     const previous = view();
     tab('首页');
     assert.equal(f.find(top(), (node) => node.type === previous.type), undefined);
@@ -10872,7 +10875,7 @@ test('[review-142] keeps preflight running on picker cancel or same directory an
   assert.equal(signal.aborted, false);
   await click('更换题目目录');
   assert.equal(signal.aborted, false);
-  assert.match(text(report()), /正在创建快照并预检/);
+  assert.match(text(report()), /正在复制题目目录并预检/);
   await click('更换题目目录');
   assert.equal(signal.aborted, true);
   request.resolve(authoringReviewFailure);
@@ -10977,6 +10980,247 @@ test('[review-142c] shows the Forge output diagnosis for a blank file and blocks
     assert.doesNotMatch(text(render()), /预检响应格式无效/);
   }
   assert.equal(packageCalls, 0);
+});
+
+test('[authoring-upload] confirmation disables insecure endpoints and renders the successful receipt', async (t) => {
+  const inputs = [];
+  const sha256 = 'a'.repeat(64);
+  const taskDir = '/workspace/task';
+  const details = { site: 'https://site.invalid/api', maxSends: 3, accountName: 'Fixture author', sizeBytes: 500, timeout: 20 * 60 * 1000,
+    visibility: 'private', sha256, idempotencyKey: 'task-package:fixture-idempotency-key' };
+  let secure = false;
+  const expected = { status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', uploadAvailable: true,
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] },
+    archive: { sizeBytes: details.sizeBytes, sha256, counts: { agent: 2, runtime: 1, hidden: 2 } } };
+  const { f, click, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => taskDir,
+    authoring: async (input) => {
+      inputs.push(input.action);
+      if (input.action === 'prepare') return expected;
+      if (input.action === 'refreshDetails') return { status: 'readable', challengeId: '42',
+        reviewStatus: 'pending', visibility: 'private', challengeUrl: 'https://site.invalid/challenge/42' };
+      if (input.action === 'uploadStatus') return { operations: [] };
+      const endpoint = (secure ? 'https:' : 'http:') + '//worker.invalid/api/task-packages';
+      if (input.action === 'plan') return { status: 'confirm_upload', confirmationId: 'new-confirmation', canUpload: secure, ...details, endpoint };
+      if (input.action === 'confirm') return { status: 'received', id: 'upload-fixture', ...details, endpoint,
+        startedAt: '2026-11-29T01:00:00Z', receipt: { challengeId: '42', challengeUrl: 'https://site.invalid/challenge/42' } };
+      return { status: 'cancelled' };
+    },
+  });
+  await click('开始预检');
+  const upload = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  const local = f.render(upload.type, { ...upload.props, accountVerified: true, uploadAvailable: false });
+  assert.match(text(local), /只读回执核对/);
+  assert.equal(buttonLabeled(f, local, '核对上传信息'), undefined);
+  const right = (accountVerified) => f.render(upload.type, { ...upload.props, accountVerified });
+  assert.match(text(right(false)), /核实 Playground 账号/);
+  assert.equal(f.find(right(false), (node) => node.type === 'section' && node.props['aria-label'] === '上传到平台'), undefined);
+  await buttonLabeled(f, right(true), '核对上传信息').props.onClick();
+  assert.ok(buttonLabeled(f, right(true), '确认上传').props.disabled);
+  assert.match(text(right(true)), /完整题包含隐藏评测材料/);
+  assert.doesNotMatch(inputs.join(' '), /confirm/);
+  buttonLabeled(f, right(true), '取消').props.onClick();
+  secure = true;
+  await buttonLabeled(f, right(true), '核对上传信息').props.onClick();
+  assert.match(text(right(true)), /https:\/\/site\.invalid\/api/);
+  assert.match(text(right(true)), /https:\/\/worker\.invalid\/api\/task-packages/);
+  assert.match(text(right(true)), /最多发送次数 3/);
+  const submit = buttonLabeled(f, right(true), '确认上传');
+  assert.equal(submit.props.disabled, false);
+  await submit.props.onClick();
+  const receipt = f.find(right(true), (node) => node.type?.name === 'Receipt');
+  const displayed = f.render(receipt.type, receipt.props);
+  assert.match(text(displayed), /题包已接收/);
+  assert.match(text(displayed), /赛题编号 42/);
+  assert.equal(f.find(displayed, (node) => node.type === 'a'), undefined);
+  await f.mount(receipt);
+  await buttonLabeled(f, f.render(receipt.type, receipt.props), '核对赛题详情').props.onClick();
+  const checked = f.render(receipt.type, receipt.props);
+  assert.match(text(checked), /详情可查看/);
+  assert.equal(f.find(checked, (node) => node.type === 'a').props.href, 'https://site.invalid/challenge/42');
+  assert.equal(inputs.filter((action) => action === 'confirm').length, 1);
+});
+
+
+test('[upload-review] a delayed first confirmation cannot replace a second window’s receipt', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const firstConfirmation = Promise.withResolvers();
+  const taskDir = '/workspace/task';
+  const archive = { sizeBytes: 500, sha256: 'a'.repeat(64), counts: { agent: 2, runtime: 1, hidden: 2 } };
+  const ready = { status: 'ready', uploadAvailable: true, source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', archive,
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] } };
+  const details = { ...archive, accountName: 'Fixture author', timeout: 20 * 60 * 1000, visibility: 'private',
+    endpoint: 'https://worker.invalid/api/task-packages', idempotencyKey: 'task-package:fixture-idempotency-key' };
+  const unknown = { ...details, id: 'shared-operation', attempt: 1, status: 'unknown', startedAt: '2026-11-29T01:01:00Z' };
+  const received = { ...unknown, attempt: 2, status: 'received', startedAt: '2026-11-29T01:02:00Z',
+    receipt: { challengeId: '42', challengeUrl: 'https://site.invalid/challenge/42' } };
+  let latest = unknown;
+  let firstList = [{ ...unknown, status: 'uploading' }];
+  async function workbench(onConfirm, list) {
+    const { f, click, render, setAuthUser } = await authoringReviewFixture(t, {
+      pickAuthorDirectory: async () => taskDir,
+      authoring: async (input) => {
+        if (input.action === 'prepare') return ready;
+        if (input.action === 'uploadStatus') return { operations: list() };
+        if (input.action === 'plan') return { ...details, status: 'confirm_upload', confirmationId: 'confirmation', canUpload: true };
+        if (input.action === 'confirm') return onConfirm();
+        return { status: 'cancelled' };
+      },
+    });
+    setAuthUser({ id: 17 });
+    await click('开始预检');
+    const panel = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+    t.after(() => f.unmount(panel.type));
+    await f.mount(panel);
+    const view = () => f.render(panel.type, panel.props);
+    return {
+      click(label) {
+        const tree = view();
+        const receipt = f.find(tree, (node) => node.type?.name === 'Receipt');
+        const button = buttonLabeled(f, tree, label) ?? buttonLabeled(f, f.render(receipt.type, receipt.props), label);
+        return button.props.onClick();
+      },
+      operation: () => f.find(view(), (node) => node.type?.name === 'Receipt')?.props.operation,
+    };
+  }
+
+  const first = await workbench(() => firstConfirmation.promise, () => firstList);
+  await first.click('核对上传信息');
+  const late = first.click('确认上传');
+  const second = await workbench(() => { latest = received; return latest; }, () => [latest]);
+  await second.click('核对上传信息');
+  await second.click('确认上传');
+  firstList = [latest];
+  // The first window refreshes while its confirmation RPC is still pending.
+  await first.click('刷新');
+  assert.equal(first.operation().status, 'received');
+  firstConfirmation.resolve(unknown);
+  await late;
+  assert.equal(first.operation().status, 'received');
+  firstList = [{ ...unknown, status: 'uploading' }];
+  await first.click('刷新');
+  assert.equal(first.operation().status, 'received');
+});
+
+test('[upload-review] the Author page accepts email-only accounts and explains name-only accounts', async (t) => {
+  const { f, render, setAuthUser } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => '/workspace/task',
+    authoring: async () => ({}),
+  });
+  const panel = () => f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  setAuthUser({ email: 'Fixture@Example.invalid' });
+  assert.equal(panel().props.accountVerified, true);
+  setAuthUser({ name: 'Fixture author' });
+  const { type, props } = panel();
+  assert.equal(props.accountVerified, false);
+  assert.match(text(f.render(type, props)), /用户编号或邮箱/);
+});
+
+test('[review-147] shows private visibility without a selector and refreshes a second window from empty history', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const taskDir = '/workspace/task';
+  const archive = { sizeBytes: 500, sha256: 'a'.repeat(64), counts: { agent: 2, runtime: 1, hidden: 2 } };
+  const ready = { status: 'ready', uploadAvailable: true, source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', archive,
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] } };
+  const details = { ...archive, accountName: 'Fixture author', timeout: 20 * 60 * 1000, visibility: 'private',
+    endpoint: 'https://worker.invalid/api/task-packages', idempotencyKey: 'task-package:fixture-idempotency-key' };
+  let latest;
+  let calls = 0;
+  async function workbench() {
+    const { f, click, render, setAuthUser } = await authoringReviewFixture(t, {
+      pickAuthorDirectory: async () => taskDir,
+      authoring: async (input) => {
+        if (input.action === 'prepare') return ready;
+        if (input.action === 'uploadStatus') return { operations: latest ? [latest] : [] };
+        if (input.action === 'plan') {
+          assert.equal(input.visibility, 'private');
+          return { ...details, status: 'confirm_upload', confirmationId: 'confirmation', canUpload: true };
+        }
+        if (input.action === 'confirm') {
+          calls++;
+          return latest = { ...details, id: 'shared-operation', attempt: 1, status: 'received',
+            startedAt: '2026-11-29T01:01:00Z', receipt: { challengeId: '42' } };
+        }
+        return { status: 'cancelled' };
+      },
+    });
+    setAuthUser({ id: 17 });
+    await click('开始预检');
+    const panel = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+    t.after(() => f.unmount(panel.type));
+    await f.mount(panel);
+    const view = () => f.render(panel.type, panel.props);
+    return { f, view, button: (label) => buttonLabeled(f, view(), label),
+      receipt: () => f.find(view(), (node) => node.type?.name === 'Receipt')?.props.operation };
+  }
+
+  const windowB = await workbench();
+  const windowA = await workbench();
+  assert.equal(windowB.receipt(), undefined);
+  assert.ok(windowB.button('刷新'), 'manual refresh remains available when upload history is empty');
+  await windowA.button('核对上传信息').props.onClick();
+  const confirmation = windowA.view();
+  const facts = windowA.f.find(confirmation, (node) => node.type === 'dl');
+  assert.match(text(facts), /可见性 私有/);
+  const selector = windowA.f.find(facts, (node) => node.type === 'select');
+  await windowA.button('确认上传').props.onClick();
+  assert.equal(calls, 1);
+  assert.equal(windowB.receipt(), undefined);
+  t.mock.timers.tick(10_000);
+  await settle();
+  assert.equal(windowB.receipt()?.receipt.challengeId, '42');
+  assert.equal(selector, undefined);
+});
+
+
+test('[review-147] replaces a cached legacy receipt and explains when the original ZIP is gone', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const previous = { id: 'legacy-operation', attempt: 1, status: 'received', accountName: 'Fixture author',
+    endpoint: 'https://worker.invalid/api/task-packages', visibility: 'private', sha256: 'a'.repeat(64), sizeBytes: 500,
+    idempotencyKey: 'task-package:fixture-key', timeout: 20 * 60 * 1000, startedAt: '2026-11-29T01:00:00Z',
+    receipt: { challengeId: '42' } };
+  let item = previous;
+  const { f, render, setAuthUser } = await authoringReviewFixture(t, {
+    authoring: async () => ({ operations: [item] }),
+  });
+  setAuthUser({ id: 17 });
+  const panel = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  t.after(() => f.unmount(panel.type));
+  await f.mount(panel);
+  const view = () => f.render(panel.type, panel.props);
+  const receipt = () => {
+    const node = f.find(view(), (node) => node.type?.name === 'Receipt');
+    return text(f.render(node.type, node.props));
+  };
+  const refresh = () => buttonLabeled(f, view(), '刷新').props.onClick();
+  assert.match(receipt(), /题包已接收/);
+  item = { ...previous, status: 'unknown', receipt: undefined, receiptUnverified: true, packageRetained: false };
+  await refresh();
+  assert.match(receipt(), /结果待核对/);
+  assert.match(receipt(), /重新准备并核对题包/);
+  assert.doesNotMatch(receipt(), /赛题编号|原题包与幂等键已保留/);
+  item = previous;
+  await refresh();
+  assert.match(receipt(), /结果待核对/);
+});
+
+test('[review-147d] explains a storage check failure separately from a lost ZIP', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const operation = { id: 'unresolved-operation', attempt: 1, status: 'unknown', accountName: 'Fixture author',
+    endpoint: 'https://worker.invalid/api/task-packages', visibility: 'private', sha256: 'a'.repeat(64), sizeBytes: 500,
+    idempotencyKey: 'task-package:fixture-key', timeout: 20 * 60 * 1000, startedAt: '2026-11-29T01:00:00Z',
+    retentionCheckFailed: true };
+  const { f, render, setAuthUser } = await authoringReviewFixture(t, {
+    authoring: async () => ({ operations: [operation] }),
+  });
+  setAuthUser({ id: 17 });
+  const panel = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  t.after(() => f.unmount(panel.type));
+  await f.mount(panel);
+  const receipt = f.find(f.render(panel.type, panel.props), (node) => node.type?.name === 'Receipt');
+  const message = text(f.render(receipt.type, receipt.props));
+  assert.match(message, /结果待核对.*暂时无法检查 Host 上的原题包/);
+  assert.doesNotMatch(message, /原题包已不可用|原题包与幂等键已保留/);
 });
 
 const railAccount = 'rail-account';

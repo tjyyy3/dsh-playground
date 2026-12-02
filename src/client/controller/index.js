@@ -17,6 +17,7 @@ import { controllerPanelCss } from './styles.js';
 import { HomePanel } from '../home/index.js';
 import { playgroundTaskSessions } from '../tasks/sessions.js';
 import { AuthoringPanel } from '../authoring/index.js';
+import { uploadAccountIdentity } from '../../../lib/authoring-account.js';
 import { taskEvidence } from './task-evidence.js';
 import { calendarTime, challengeSubtitle, taskProvider, taskRowTime } from './task-presentation.js';
 import { ControllerAttention, ControllerRailResults, ControllerRailSchedule, RailProjectionReader, RailTaskAction, controllerRunning, controllerWorkflowTasks } from './right-rail.js';
@@ -214,6 +215,7 @@ function ControllerPanel(props) {
   const [authStatus, setAuthStatus] = React.useState('checking');
   const [accountName, setAccountName] = React.useState('');
   const [accountId, setAccountId] = React.useState(undefined);
+  const [uploadAccount, setUploadAccount] = React.useState(undefined);
   const [configuredBase, setConfiguredBase] = React.useState('');
   const [authReason, setAuthReason] = React.useState('');
   const [cliUpdate, setCliUpdate] = React.useState(null);
@@ -223,6 +225,7 @@ function ControllerPanel(props) {
     setAuthReason(reason);
     setAccountName(status === 'authenticated' ? user?.name || user?.email || '' : '');
     setAccountId(status === 'authenticated' ? user?.id : undefined);
+    setUploadAccount(status === 'authenticated' ? uploadAccountIdentity(user) : undefined);
     setConfiguredBase(baseUrl || '');
     setCliUpdate(update);
   });
@@ -782,9 +785,11 @@ function ControllerPanel(props) {
           installRelease: props.installRelease, visit: releaseVisit, onAvailable: setReleaseAvailable,
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
       ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: taskAccount, accountName, platformBase: configuredBase, controllerTaskAddresses } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {}) })) : null),
-      authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
+      authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace), configuredBase]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
-        authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory }) : null,
+        authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory,
+        accountVerified: authStatus === 'authenticated' && Boolean(uploadAccount), uploadAccount,
+        accountIdentityMissing: authStatus === 'authenticated' && !uploadAccount }) : null,
       view === 'controller' && showTasks ? h(React.Fragment, null,
         h('div', { className: 'pg-controller-resize', role: 'separator', tabIndex: 0, 'aria-label': msg('调整任务侧栏宽度', 'Resize task sidebar'), 'aria-orientation': 'vertical', 'aria-valuemin': 300, 'aria-valuemax': 520, 'aria-valuenow': taskWidth,
           onKeyDown: (event) => { const next = { ArrowLeft: taskWidth + 10, ArrowRight: taskWidth - 10, Home: 300, End: 520 }[event.key]; if (next !== undefined) { event.preventDefault(); resize(next); } },
