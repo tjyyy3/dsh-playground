@@ -6,7 +6,7 @@ import { cp, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, r
 import { syncBuiltinESMExports } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, join, win32 } from 'node:path';
+import { basename, dirname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32 } from 'node:zlib';
 import test from 'node:test';
@@ -19,6 +19,28 @@ const modules = async () => ({
   ...(await import('../lib/authoring.js')),
   ...(await import('../lib/cli.js')),
 });
+
+async function withWindowsRenameDeniedOnce(t, matchesSource, operation) {
+  if (process.platform !== 'win32') return operation();
+  const rename = fs.renameSync;
+  let denied = false;
+  const simulatedRename = t.mock.method(fs, 'renameSync', (source, target) => {
+    if (!denied && matchesSource(source)) {
+      denied = true;
+      throw Object.assign(new Error('Temporary Windows rename failure'), { code: 'EPERM' });
+    }
+    return rename(source, target);
+  });
+  syncBuiltinESMExports();
+  try {
+    const result = await operation();
+    assert.equal(denied, true);
+    return result;
+  } finally {
+    simulatedRename.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
 
 function archive(files) {
   const local = [], central = [];
@@ -943,15 +965,18 @@ test(`${uploadTag} recovers durable status by workspace and filters out credenti
     worker_response: { challenge_id: 42, package_sha256: digest(bytes), echoed: account.token }, sourceQuestionId: account.token,
   }) });
   await f.invoke('prepare');
-  const result = await f.confirm(await f.plan());
+  const plan = await f.plan();
+  const journal = join(f.dataDir, 'uploads');
+  const result = await withWindowsRenameDeniedOnce(t, (source) => source.endsWith('.tmp')
+    && dirname(source) === journal, () => f.confirm(plan));
   assert.equal(result.status, 'received');
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
   await f.service.dispose();
   const restarted = f.open();
   const status = await restarted.invoke('uploadStatus');
   assert.deepEqual(status.operations, [result]);
   assert.equal(JSON.stringify(status).includes(account.token), false);
   assert.equal(status.operations[0].receipt.sourceQuestionId, undefined);
-  const journal = join(f.dataDir, 'uploads');
   for (const name of await readdir(journal)) {
     assert.equal((await readFile(join(journal, name), 'utf8')).includes(account.token), false);
   }
@@ -1062,28 +1087,7 @@ test('[upload-review] reclaims a pin left before the journal record was publishe
   const { identity, parentIdentity } = JSON.parse(await readFile(join(folder, 'owner.json'), 'utf8'));
   uploadJournal(await realpath(f.dataDir)).pin({ folder, identity, parentIdentity });
   assert.ok((await lstat(join(folder, 'uploads', 'pinned'))).isFile());
-  let denied = false;
-  let simulatedRename;
-  if (process.platform === 'win32') {
-    const rename = fs.renameSync;
-    simulatedRename = t.mock.method(fs, 'renameSync', (source, target) => {
-      if (source === folder && !denied) {
-        denied = true;
-        throw Object.assign(new Error('Temporary directory lock'), { code: 'EPERM' });
-      }
-      return rename(source, target);
-    });
-    syncBuiltinESMExports();
-  }
-  try {
-    await f.service.dispose();
-  } finally {
-    if (simulatedRename) {
-      simulatedRename.mock.restore();
-      syncBuiltinESMExports();
-    }
-  }
-  if (simulatedRename) assert.equal(denied, true);
+  await withWindowsRenameDeniedOnce(t, (source) => source === folder, () => f.service.dispose());
   await assert.rejects(lstat(folder), { code: 'ENOENT' });
   assert.deepEqual((await f.open().invoke('uploadStatus')).operations, []);
 });
