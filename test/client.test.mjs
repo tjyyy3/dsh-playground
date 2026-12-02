@@ -11003,7 +11003,7 @@ async function rightRailFixture(t, { rows, state, materials, submission, query, 
   const access = () => true;
   const workflowProps = { session, state: workflowState(), useSessionAccess: access, workspaceId: 'ws', controllerId: 'controller',
     account, platformBase: railBase, materials, submission, run, materialChanges, submissionChanges, refreshProjections };
-  const attentionTree = () => render(attention, { ...workflowProps, tasks: [{ session, state: workflowState() }] });
+  const attentionTree = () => render(attention, { ...workflowProps, tasks: [{ session: { ...session, running: rows?.[0]?.state === 'running' }, state: workflowState() }] });
   const workflow = (section) => {
     const node = f.find(attentionTree(), (item) => item.type?.name === 'RailTaskAction' && item.props.section === section);
     return node && component(render(node), 'TaskWorkflow');
@@ -11024,6 +11024,57 @@ test('[right-rail] puts attention ahead of running work, results and the schedul
   const children = content.props.children.flat(Infinity).filter(Boolean);
   assert.deepEqual(children.slice(0, 4).map(({ type, props }) => type.name ?? props['data-rail-section']),
     ['ControllerAttention', 'running', 'ControllerRailResults', 'ControllerRailSchedule']);
+});
+
+test('[review-144] running child rows keep their label and show the linked challenge', async (t) => {
+  const f = await rightRailFixture(t, { rows: [{ childId: 'running', label: 'Rail child', state: 'running', provider: 'spawn', challenge: railChallenge }] });
+  const running = f.f.find(f.rail, (node) => node.props?.['data-rail-section'] === 'running');
+  assert.match(text(running), /Rail child/);
+  assert.match(text(running), /Rail challenge/);
+});
+
+for (const decision of ['allow', 'deny']) test(`[review-144] running native children permit material ${decision} and continuation`, async (t) => {
+  const calls = [];
+  const materials = async (input) => {
+    calls.push(input);
+    return input.action === 'status' ? racePermissions(railMaterial) : raceTicket(railMaterial);
+  };
+  const submission = async (input) => { calls.push(input); return { ok: true }; };
+  const f = await rightRailFixture(t, {
+    rows: [{ childId: railSession, mode: 'continuable', provider: 'spawn', state: 'running', challenge: railChallenge }],
+    state: () => ({ materialAccess: railMaterial }), materials, submission,
+  });
+  assert.equal(f.workflow('material').props.running, true);
+  const view = renderWithEffects({ ...f.f, renderElement: f.renderElement }, f.permissions());
+  t.after(() => view.unmount());
+  view.update({});
+  await settle();
+  const allow = f.button(view.update({}), '允许');
+  const deny = f.button(view.update({}), '拒绝本次请求');
+  assert.equal(allow.props.disabled, false);
+  assert.equal(deny.props.disabled, false);
+  await (decision === 'allow' ? allow : deny).props.onClick();
+  assert.deepEqual(calls.filter(({ action }) => action !== 'status'), decision === 'allow' ? [
+    { action: 'authorize', requestId: railMaterial.requestId, scope: 'operation', recursive: false, sessionId: railSession },
+    { action: 'request', material_request_id: railMaterial.requestId, sessionId: railSession },
+  ] : [{ action: 'deny', requestId: railMaterial.requestId, sessionId: railSession }]);
+});
+
+test('[review-144] running native children allow only the matching quota confirmation', async (t) => {
+  const calls = [];
+  const submission = async (input) => {
+    calls.push(input);
+    return { ok: true, submission: { ...railQuota, status: 'dispatched' } };
+  };
+  const f = await rightRailFixture(t, {
+    rows: [{ childId: railSession, mode: 'continuable', provider: 'spawn', state: 'running', challenge: railChallenge }],
+    state: () => ({ submission: railQuota }), submission,
+  });
+  const card = f.renderElement(f.workflow('quota'));
+  const confirm = f.button(card, '确认提交');
+  assert.equal(confirm.props.disabled, false);
+  await confirm.props.onClick();
+  assert.deepEqual(calls, [{ action: 'confirm_quota', requestId: railQuota.requestId, sessionId: railSession }]);
 });
 
 test('[right-rail] renders only the quiet line when no action is required', async (t) => {

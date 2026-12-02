@@ -350,7 +350,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     }
   };
   const act = async (input) => {
-    if (!activeView || !allowed || !taskInScope || (running && input.action !== 'cancel') || !controlsScope.isCurrent()
+    if (!activeView || !allowed || !taskInScope || (running && !['cancel', 'confirm_quota'].includes(input.action)) || !controlsScope.isCurrent()
       || !sharedIsCurrent() || operation.pending('action')) return;
     if (input.action === 'request' && (active || pendingQuota)) return;
     if (input.action === 'confirm_quota' && (!showQuota || input.requestId !== request.requestId)) return;
@@ -372,12 +372,15 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     try { return await execute(input, isCurrent, canPublish); }
     finally { action?.finish(); }
   };
-  const disabled = busy || running || !allowed || !taskInScope || !activeView;
+  const disabled = busy || !allowed || !taskInScope || !activeView;
+  const taskControlDisabled = disabled || running;
+  const pendingActionDisabled = (pending) => disabled || (running && pending !== request);
   const [snoozed, setSnoozed] = React.useState(null);
   const later = snoozed?.identity === identity && snoozed.requestId === request?.requestId;
   useAttentionPresence(rail === 'quota' ? reportAttention : undefined, Boolean(showQuota || error));
+  const permissionDisabled = busy || !allowed || !taskInScope || !activeView;
   const permissions = (inline, railTitle) => h(MaterialPermissions, {
-    sessionId, request: accessRequest, materials, resume, disabled, inline, owner: railTitle === undefined ? permissionsOwner : identity, activeView, materialChanges, railTitle, reportAttention,
+    sessionId, request: accessRequest, materials, resume, disabled: permissionDisabled, inline, owner: railTitle === undefined ? permissionsOwner : identity, activeView, materialChanges, railTitle, reportAttention,
   });
   if (rail === 'material') return materials && taskInScope ? permissions(false, task.title || task.challengeId) : null;
   if (rail === 'quota') {
@@ -394,7 +397,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
       later ? h('button', { type: 'button', className: 'pg-button', onClick: () => {
         if (controlsScope.isCurrent()) setSnoozed(null);
       } }, msg('查看提交确认', 'Review submission')) : h('div', { className: 'pg-actions' },
-        h('button', { type: 'button', className: 'pg-button pg-risk', disabled,
+        h('button', { type: 'button', className: 'pg-button pg-risk', disabled: pendingActionDisabled(request),
           onClick: () => act({ action: 'confirm_quota', requestId: request.requestId }) }, msg('确认提交', 'Confirm submission')),
         h('button', { type: 'button', className: 'pg-button', disabled: busy || !allowed,
           onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request')),
@@ -422,11 +425,11 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         h('small', null, msg('仅传递路径，不读取内容或检查格式', 'Only paths are passed. Contents and formats are unchecked.'))),
       h('div', null, ...[['bundle_path', msg('评测包路径', 'Evaluation bundle path')], ['trace_path', msg('执行轨迹路径', 'Execution trace path')],
         ['outputs_path', msg('产物目录', 'Output directory')], ['manifest_path', msg('Manifest 路径', 'Manifest path')]].map(([key, label]) =>
-          h('label', { key }, label, h('input', { className: 'pg-input', value: files[key] || '', disabled: disabled || active || risk,
+      h('label', { key }, label, h('input', { className: 'pg-input', value: files[key] || '', disabled: taskControlDisabled || active || risk,
             onChange: (event) => setFiles({ ...files, [key]: event.target.value }) })))));
     const cancel = canCancel ? h('button', { type: 'button', className: 'pg-button', disabled: busy || !allowed,
       onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request')) : null;
-    const controls = task?.mode === 'author' ? h('button', { className: 'pg-button', disabled, onClick: () => act({ action: 'mode', mode: 'participate' }) }, msg('切回参赛', 'Switch to participation'))
+    const controls = task?.mode === 'author' ? h('button', { className: 'pg-button', disabled: taskControlDisabled, onClick: () => act({ action: 'mode', mode: 'participate' }) }, msg('切回参赛', 'Switch to participation'))
       : task && (risk ? h('section', { className: 'pg-submit-risk', 'aria-label': msg('本次提交有配额风险', 'Submission quota risk') },
         h('header', null, h('span', { 'aria-hidden': true }, '⚠'), h('div', null,
           h('h2', null, msg('本次提交有配额风险', 'Submission quota risk')),
@@ -445,11 +448,11 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         ].map(([label, value]) => h('div', { key: label }, h('dd', null, value), h('dt', null, label)))),
         referenceFields,
         h('div', { className: 'pg-submit-risk-actions' },
-          h('button', { type: 'button', className: 'pg-button pg-risk', disabled, onClick: () => act({ action: 'confirm_quota', requestId: request.requestId }) }, msg('知悉配额风险，继续本次提交', 'Accept quota risk and continue')),
+          h('button', { type: 'button', className: 'pg-button pg-risk', disabled: pendingActionDisabled(request), onClick: () => act({ action: 'confirm_quota', requestId: request.requestId }) }, msg('知悉配额风险，继续本次提交', 'Accept quota risk and continue')),
           cancel, h('small', null, announcement)))
         : h('section', { className: 'pg-submit-request' }, referenceFields,
           h('div', { className: 'pg-actions' },
-            h('button', { type: 'button', className: 'pg-button pg-primary', disabled: disabled || active || pendingQuota, onClick: () => act({ action: 'request', ...files }) }, msg('提交', 'Submit')),
+            h('button', { type: 'button', className: 'pg-button pg-primary', disabled: taskControlDisabled || active || pendingQuota, onClick: () => act({ action: 'request', ...files }) }, msg('提交', 'Submit')),
             cancel, h('p', { className: 'pg-note' }, stages[request?.status] || announcement)),
           request?.message ? h('p', { className: 'pg-note' }, request.message) : null));
     return renderInline({ state, request, controls, error, allowed, permissions: task && materials && taskInScope ? permissions(true) : null });
@@ -463,12 +466,12 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
       showAccess ? permissions(false) : null) : null,
     task?.mode === 'author' ? h(React.Fragment, null,
       h('p', { className: 'pg-note' }, msg('出题模式目前只支持本地准备。', 'Authoring mode currently supports local preparation only.')),
-      h('button', { className: 'pg-button', disabled, onClick: () => act({ action: 'mode', mode: 'participate' }) }, msg('切回参赛', 'Switch to participation'))) : null,
+      h('button', { className: 'pg-button', disabled: taskControlDisabled, onClick: () => act({ action: 'mode', mode: 'participate' }) }, msg('切回参赛', 'Switch to participation'))) : null,
     task && task.mode !== 'author' ? h(React.Fragment, null,
       h('p', { className: 'pg-note' }, msg('提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。', 'The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.')),
       h('details', { className: 'pg-advanced' }, h('summary', null, msg('材料引用（可选）', 'Material references (optional)')),
         h('div', { className: 'pg-form' }, ...[['outputs_path', msg('产物目录', 'Output directory')], ['bundle_path', msg('评测包路径', 'Evaluation bundle path')], ['trace_path', msg('执行轨迹路径', 'Execution trace path')], ['manifest_path', msg('Manifest 路径', 'Manifest path')]].map(([key, label]) =>
-          h('label', { key, className: 'pg-field' }, label, h('input', { className: 'pg-input', value: files[key] || '', disabled: disabled || active,
+          h('label', { key, className: 'pg-field' }, label, h('input', { className: 'pg-input', value: files[key] || '', disabled: taskControlDisabled || active,
             onChange: (event) => setFiles({ ...files, [key]: event.target.value }) })))),
         h('p', { className: 'pg-note' }, msg('仅传递路径，不读取内容或检查格式。留空时由 Agent 根据任务上下文处理，外部材料需先授权。', 'Only paths are passed. The plugin does not read files or check their format. Leave the fields blank to use the task context. External materials require permission.'))),
       h('div', { className: 'pg-actions' },

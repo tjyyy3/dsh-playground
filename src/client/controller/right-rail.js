@@ -98,9 +98,11 @@ export function controllerRunning(rows, language) {
       const time = taskRunningTime(row, language);
       const timeLabel = time?.duration ? msg(`本轮用时 ${time.duration}`, `Current run ${time.duration}`) : time?.label;
       const provider = taskProvider(row.provider, language);
+      const challenge = row.label && row.challenge ? challengeName(row) : undefined;
       return h('li', { key: row.childId },
         h('span', { className: 'pg-rail-running-dot', 'aria-hidden': true }),
         h('div', { className: 'pg-rail-running-copy' }, h('strong', null, row.label || challengeName(row)),
+          challenge ? h('small', null, challenge) : null,
           provider || time ? h('small', null, provider, provider && time ? ' · ' : null,
             time ? h('time', { dateTime: time.dateTime, title: time.title }, timeLabel) : null) : null,
           row.activity ? activityLine(row.activity) : null));
