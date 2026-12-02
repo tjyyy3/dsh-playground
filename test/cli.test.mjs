@@ -133,7 +133,7 @@ writeFileSync(${JSON.stringify(marker)}, 'started'); console.log('[]');`),
 
 test('a missing CLI is still reported as before', async () => {
   const command = `playground-missing-${process.pid}`;
-  const cli = createPlaygroundCli({ command });
+  const cli = createPlaygroundCli({ command, baseUrl: 'http://offline.invalid' });
   await assert.rejects(() => cli.authLogin('demo', 'synthetic-password', {}),
     (error) => error.code === (process.platform === 'win32' ? 'cli_not_found' : 'ENOENT') && error.started === false
       && (process.platform !== 'win32' || !error.message.includes(command)));
@@ -910,12 +910,14 @@ test('[onboarding] configured CLI timeouts produce valid millisecond deadlines',
 });
 
 test('[onboarding] Windows cmd wrappers identify missing Node across localized diagnostics', { skip: process.platform !== 'win32' }, async () => {
-  const command = join(root, 'probe.cmd');
-  const cli = createPlaygroundCli({ command });
-  await withEnv({ PATH: root }, async () => {
+  const wrapperRoot = await mkdtemp(join(process.cwd(), '.cli-probe-'));
+  const command = join(wrapperRoot, 'probe.cmd');
+  const cli = createPlaygroundCli({ command, baseUrl: 'http://offline.invalid' });
+  await withEnv({ PATH: wrapperRoot }, async () => {
     for (const [line, status] of [
       ['node --version', 'node_missing'],
       ["echo 'node.exe' 不是内部或外部命令，也不是可运行的程序 1>&2", 'node_missing'],
+      ['echo ""node.exe"" 不是内部或外部命令，也不是可运行的程序 1>&2', 'node_missing'],
       ['other-missing-command --version', 'failed'],
       ['echo node configuration failed 1>&2', 'failed'],
     ]) {
