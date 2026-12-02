@@ -150,10 +150,10 @@ ${embeddedThemeCss}
   .pg-challenge-card .pg-challenge-primary { right:36px; }
   .pg-challenge-info p { margin:4px 0; }
   .pg-challenge-info .pg-challenge-receipt { display:none; }
-  .pg-challenge-card[data-compact] .pg-controller-group { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 8px; min-height:54px; box-sizing:border-box; padding:4px 24px 4px 4px; }
+  .pg-challenge-card[data-compact] .pg-controller-group { display:grid; grid-template-columns:auto minmax(0,1fr); align-content:start; gap:4px 8px; min-height:64px; box-sizing:border-box; padding:4px 24px 4px 4px; }
   .pg-challenge-card[data-compact] .pg-controller-group-label small { padding-inline-end:110px; }
   .pg-challenge-card[data-compact] .pg-challenge-stage { grid-column:2; }
-  .pg-challenge-card[data-compact] .pg-challenge-primary { top:30px; }
+  .pg-challenge-card[data-compact] .pg-challenge-primary { top:34px; }
   .pg-challenge-card[data-compact] .pg-challenge-info summary { display:grid; place-items:center; top:8px; right:8px; width:24px; height:36px; }
   .pg-challenge-progress { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:12px; }
   .pg-challenge-progress ol { display:flex; flex:1; gap:4px; margin:4px 0; padding:0; list-style:none; }

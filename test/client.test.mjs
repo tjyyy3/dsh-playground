@@ -8583,8 +8583,9 @@ test('controller groups use platform and challenge ids while retaining every chi
   await f.mount(auth);
   f.effects.at(-1)();
   buttonLabeled(f, render(), '任务详情').props.onClick();
-  let tree = render();
-  const groups = findAll(tree, (node) => node.props?.className === 'pg-controller-challenge');
+  const detailTree = () => f.find(render(), (node) => node.props?.id === 'pg-controller-task-details');
+  const detailsGroups = () => findAll(detailTree(), (node) => node.props?.className === 'pg-controller-challenge');
+  const groups = detailsGroups();
   assert.equal(groups.length, 4);
   const children = (group) => findAll(group, (node) => node.props?.className === 'pg-controller-row').map((node) => node.props.key);
   assert.deepEqual(groups.map(children), [['first', 'second'], ['different-id'], ['different-platform'], ['legacy']]);
@@ -8593,19 +8594,18 @@ test('controller groups use platform and challenge ids while retaining every chi
   assert.match(text(groups[1]), /challenge-b/);
   assert.match(text(groups[2]), /https:\/\/two\.example\.test/);
   assert.match(text(groups[3]), /没有对上赛题的任务.*主控派活时没登记是哪道题/);
-  const maintenance = f.find(tree, (node) => node.props?.className === 'pg-controller-maintenance');
+  const maintenance = f.find(detailTree(), (node) => node.props?.className === 'pg-controller-maintenance');
   assert.match(text(maintenance), /后台维护.*1.*Maintenance task/);
   assert.equal(groups[3].props.open, false);
   assert.equal(maintenance.props.open, false);
   const sources = (node) => findAll(node, (child) => child.props?.['data-evidence']).map((child) => child.props['data-evidence']);
   assert.deepEqual(groups.map(sources), [['host', 'report'], ['none'], ['none'], ['report']]);
-  assert.deepEqual(findAll(tree, (node) => node.props?.className === 'pg-controller-row').map((node) => node.props.key).sort(), rows.map((row) => row.childId).sort());
-  groups[0].props.onToggle({ currentTarget: { open: false } });
-  assert.equal(findAll(render(), (node) => node.props?.className === 'pg-controller-challenge')[0].props.open, false);
-  findAll(render(), (node) => node.props?.className === 'pg-controller-challenge')[0].props.onToggle({ currentTarget: { open: true } });
-  assert.equal(findAll(render(), (node) => node.props?.className === 'pg-controller-challenge')[0].props.open, true);
+  assert.deepEqual(findAll(detailTree(), (node) => node.props?.className === 'pg-controller-row').map((node) => node.props.key).sort(), rows.map((row) => row.childId).sort());
+  assert.equal(groups[0].props.open, false);
+  groups[0].props.onToggle({ currentTarget: { open: true } });
+  assert.equal(detailsGroups()[0].props.open, true);
   const button = (label) => f.find(render(), (node) => node.type === 'button' && text(node) === label);
-  const task = (id) => f.find(render(), (node) => node.props?.className === 'pg-controller-row' && node.props.key === id);
+  const task = (id) => f.find(detailTree(), (node) => node.props?.className === 'pg-controller-row' && node.props.key === id);
   task('first').props.onClick();
   assert.match(text(render()), /First result/);
   assert.doesNotMatch(text(render()), /Second result/);
@@ -8617,7 +8617,7 @@ test('controller groups use platform and challenge ids while retaining every chi
   assert.match(text(render()), /当前执行状态未知.*历史通知的结束原因：出错/);
   assert.equal(button('打开子智能体对话'), undefined);
   button('返回任务').props.onClick();
-  findAll(render(), (node) => node.props?.className === 'pg-controller-challenge')[3].props.onToggle({ currentTarget: { open: true } });
+  detailsGroups()[3].props.onToggle({ currentTarget: { open: true } });
   task('legacy').props.onClick();
   assert.match(text(render()), /没有对上赛题的任务.*Legacy result/);
   button('返回任务').props.onClick();
@@ -8632,7 +8632,7 @@ test('controller groups use platform and challenge ids while retaining every chi
   render(); f.effects.splice(0).filter((effect) => effect.deps?.[2] === props.controllerTasks).forEach((effect) => cleanups.push(effect())); await settle();
   assert.equal(reads.length, readsBefore + 1);
   assert.deepEqual(reads.at(-1), { workspaceId: 'one', sessionId: 'controller' });
-  assert.deepEqual(findAll(render(), (node) => node.props?.className === 'pg-controller-challenge').map(children), [['first', 'second'], ['different-id'], ['different-platform'], ['legacy']]);
+  assert.deepEqual(detailsGroups().map(children), [['first', 'second'], ['different-id'], ['different-platform'], ['legacy']]);
 });
 
 test('workspace selection hides old controller tasks immediately and ignores a late read', async (t) => {
@@ -11320,7 +11320,9 @@ test('[right-rail] guides a new workspace to the challenge catalog', async (t) =
 test('[right-rail-r2] opens the grouped task list in task details outside the rail', async (t) => {
   const { f, rail, render, button } = await rightRailFixture(t);
   assert.equal(f.find(rail, (node) => node.props?.['data-rail-section'] === 'all'), undefined);
-  assert.doesNotMatch(text(rail), /Rail child/);
+  const disclosure = f.find(rail, (node) => node.type === 'details' && node.props?.className === 'pg-controller-challenge');
+  assert.equal(disclosure.props.open, false);
+  assert.match(text(disclosure.props.children[0]), /Rail challenge/);
   button(render(), '任务详情').props.onClick();
   const details = f.find(render(), (node) => node.props?.id === 'pg-controller-task-details');
   assert.match(text(details), /Rail challenge.*Rail child/);
