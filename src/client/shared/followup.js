@@ -17,6 +17,7 @@ const reasons = {
   target_changed: ['原对话已归档或离开工作区。', 'The original chat was archived or left the workspace.'],
   send_unavailable: ['缺少向原对话发送问题的能力或权限，可复制问题。', 'Messaging the original chat is unavailable or denied. You can copy the question.'],
   parent_unavailable: ['请先打开直接父会话，再向原子会话提问。', 'Open the direct parent chat before asking the child chat.'],
+  parent_archived: ['父会话或其上级已归档，请先恢复并打开直接父会话。', 'A parent chat is archived. Restore it, then open the direct parent chat.'],
   request_conflict: ['此请求编号已用于另一项操作。', 'This request ID is already in use for another action.'],
   prompt_refused: ['DSH 拒收了问题，可复制问题。', 'DSH refused the question. You can copy it.'],
   child_delivery_unavailable: ['子会话当前无法接收排队问题，可复制问题。', 'The child chat cannot queue questions right now. You can copy the question.'],

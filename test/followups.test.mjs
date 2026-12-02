@@ -256,6 +256,20 @@ test('uncertain receipts retain the original request even when native delivery h
   assert.equal((await f.send({ requestId: randomUUID() })).kind, 'unknown');
 });
 
+test('analysis guides the user to an archived native parent without sending', async () => {
+  const f = fixture();
+  f.states.get('ordinary').attemptIds = [];
+  f.states.get('child').attemptIds = [7];
+  f.ctx.agents.clear();
+  f.subagents.listChildren = () => assert.fail('an archived child or parent cannot require a native catalog read');
+  const input = { operation: 'analyze', sessionId: 'child', attemptId: 7 };
+  f.ctx.workspaceRegistry.archivedSessionIds.push('controller');
+  assert.deepEqual(await f.send(input), { kind: 'blocked', code: 'parent_archived' });
+  f.ctx.workspaceRegistry.archivedSessionIds.splice(0, 1, 'child');
+  assert.deepEqual(await f.send(input), { kind: 'blocked', code: 'target_changed' });
+  assert.equal(f.deliveries.length, 0);
+});
+
 test('analysis needs private history, a final or failed result and exactly one owner including archived tasks', async () => {
   const f = fixture();
   const target = { operation: 'analyze', attemptId: 7 };

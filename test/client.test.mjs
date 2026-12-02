@@ -10006,6 +10006,7 @@ test('[followup] refusal copy follows the language and ignores raw Host text and
   const f = await submitFixture(t, { state, workspaceId: 'ws', account: 'user', platformBase: baseUrl });
   for (const [code, zh, en] of [
     ['child_delivery_unavailable', '子会话当前无法接收排队问题，可复制问题。', 'The child chat cannot queue questions right now. You can copy the question.'],
+    ['parent_archived', '父会话或其上级已归档，请先恢复并打开直接父会话。', 'A parent chat is archived. Restore it, then open the direct parent chat.'],
     ['toString', '无法发送问题，可复制问题。', 'Could not send the question. You can copy it.'],
   ]) {
     document.documentElement = { lang: 'zh-CN' };
