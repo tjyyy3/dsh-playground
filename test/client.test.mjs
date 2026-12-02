@@ -11831,6 +11831,7 @@ test('[task-nav] exact child round trip, scoped attribution, and a disappearing 
   assert.match(text(panel.taskDetails()), /无法核对参赛任务或父子对话地址/);
   assert.equal(page().props.selected, 'b');
   byId.a2.parentId = 'controller';
+  catalog.ids = ['b', 'a1'];
   click(panel.taskDetails(), '查看提交记录');
   const taskPage = page();
   assert.equal(taskPage.props.selected, 'a2');
@@ -11856,34 +11857,37 @@ test('[task-nav] exact child round trip, scoped attribution, and a disappearing 
   click(panel.taskDetails(), '查看提交记录');
   page();
   const staleOpen = buttonLabeled(f, render(child(render(page()), 'TaskPane')), '打开任务对话');
-  catalog.ids = ['b', 'a1'];
+  const retainedChild = byId.a2;
+  delete byId.a2;
   const lost = page();
-  assert.equal(lost.props.selected, undefined);
+  assert.equal(lost.props.selected, 'b');
   assert.match(text(render(lost)), /参赛任务已不可见/);
   await staleOpen.props.onClick();
   assert.equal(opened.length, 1);
 
   const selectFromRail = (tree, id) => f.find(render(child(tree, 'TaskRail')), (n) => n.props?.key === id).props.onClick();
   selectFromRail(render(lost), 'b');
+  byId.a2 = retainedChild;
   catalog.ids.push('a2');
-  const previousOpen = buttonLabeled(f, render(child(render(page()), 'TaskPane')), '打开任务对话');
+  assert.equal(page().props.selected, 'b');
   tab('主控');
   click(panel.taskDetails(), '查看提交记录');
   // The controller accepted A2, but Submissions first sees a catalog without it.
   catalog.ids = ['b', 'a1'];
+  delete byId.a2;
   for (const ids of [['b', 'a1'], ['a1', 'b'], ['b', 'a1', 'a2']]) {
     catalog.ids = ids;
+    if (ids.includes('a2')) byId.a2 = retainedChild;
     const failed = page();
-    assert.equal(failed.props.selected, undefined);
+    assert.equal(failed.props.selected, 'b');
     const tree = render(failed);
     assert.match(text(tree), /参赛任务已不可见/);
-    assert.equal(child(tree, 'SelectedTask'), undefined);
-    assert.equal(child(tree, 'TaskPane'), undefined);
     assert.equal(child(tree, 'ScoringPane'), undefined);
-    assert.equal(findAll(render(child(tree, 'TaskRail')), (n) => n.props?.['aria-pressed'] === true).length, 0);
+    assert.equal(f.find(render(child(tree, 'TaskRail')), (n) => n.props?.['aria-pressed'] === true).props.key, 'b');
   }
-  await previousOpen.props.onClick();
   assert.equal(opened.length, 1);
+  await click(render(child(render(page()), 'TaskPane')), '打开任务对话');
+  assert.deepEqual(opened[1], { parentSessionId: 'controller', childSessionId: 'b', mode: 'continuable' });
   selectFromRail(render(page()), 'a1');
   assert.equal(page().props.selected, 'a1');
   assert.doesNotMatch(text(render(page())), /参赛任务已不可见/);
@@ -11895,7 +11899,8 @@ for (const order of [['a1', 'a2'], ['a2', 'a1']]) {
     const rows = order.map((childId) => ({ childId, challenge, mode: 'continuable', state: 'ended' }));
     const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
     const { f } = panel;
-    const state = { task: { challengeId: 'a', baseUrl: railBase }, attemptIds: [7] };
+    const state = { task: { challengeId: 'a', baseUrl: railBase }, attemptIds: [7],
+      receipt: { attemptId: 7, authorId: railAccount } };
     const byId = Object.fromEntries(order.map((id) => [id, { id, parentId: 'controller', projectionValues: { playgroundTask: state } }]));
     const catalog = { ids: [...order], byId };
     Object.assign(panel.props, { useSessions: (select) => select(catalog), renderSlot: (type, props) => ({ type, props }) });
@@ -11944,7 +11949,7 @@ test('[task-nav] challenge progress uses host runs and verified platform milesto
   assert.match(text(cards()[0]), /Agent 自述/);
   assert.match(text(cards()[1]), /待核实/);
   state.attemptIds = [21];
-  state.receipt = { attemptId: 21, challengeId: 'a', baseUrl: railBase, scoringState: { state: 'evaluating' } };
+  state.receipt = { attemptId: 21, challengeId: 'a', baseUrl: railBase, authorId: railAccount, scoringState: { state: 'evaluating' } };
   assert.match(text(cards()[0]), /已提交 · 3\/4/);
   assert.equal(findAll(cards()[0], (n) => n.props?.className === 'pg-controller-row').length, 2);
   const reader = f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader');
@@ -11957,6 +11962,15 @@ test('[task-nav] challenge progress uses host runs and verified platform milesto
   assert.match(text(cards()[1]), /待核实/);
   panel.refresh();
   assert.match(text(cards()[0]), /最终分 0/);
+  state.receipt.scoringState = { state: 'final', scoreIsFinal: true, displayScore: 86 };
+  f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'next-account' }, railBase);
+  assert.match(text(cards()[0]), /在做 · 2\/4/);
+  assert.doesNotMatch(text(cards()[0]), /#21|最终分/);
+  const nextReader = f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader');
+  await f.mount({ ...nextReader, props: { ...nextReader.props, query: async () => ({ ok: true, baseUrl: railBase, items: [],
+    milestones: [{ id: 22, challengeId: 'a', authorId: 'next-account', status: 'scoring', scoringState: { state: 'evaluating' } }] }) } });
+  assert.match(text(cards()[0]), /已提交 · 3\/4.*#22/);
+  assert.doesNotMatch(text(cards()[0]), /#21|最终分/);
 });
 
 test('[task-nav] current child directory, copy denial and current-run timing', async (t) => {

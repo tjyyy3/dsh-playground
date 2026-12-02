@@ -6229,7 +6229,8 @@ __name(HomePanel, "HomePanel");
 
 // src/client/tasks/sessions.js
 function playgroundTaskSessions(catalog, controllerTasks) {
-  return catalog.ids.map((id) => catalog.byId[id]).filter((session) => {
+  const ids = /* @__PURE__ */ new Set([...catalog.ids, ...controllerTasks?.keys() ?? []]);
+  return [...ids].map((id) => catalog.byId[id]).filter((session) => {
     if (!session) return false;
     if (session.parentId) return controllerTasks?.get(session.id)?.parentSessionId === session.parentId;
     return session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith("Playground · ");
@@ -6243,7 +6244,7 @@ function matchesControllerTask(target, catalog, addresses, archivedIds) {
   const projection = catalog.projectionsBySession?.[id];
   const values = projection ? projection.state === "ready" && projection.values : session?.projectionValues;
   const task = values?.playgroundTask?.task;
-  return Boolean(task && catalog.ids.includes(id) && !archivedIds?.includes(id) && session?.parentId === parentSessionId && current?.parentSessionId === parentSessionId && current.mode === mode && (!session.workspaceId || session.workspaceId === target.workspaceId) && target.baseUrl && task.baseUrl === target.baseUrl && String(task.challengeId) === target.challengeId);
+  return Boolean(task && !archivedIds?.includes(id) && session?.parentId === parentSessionId && current?.parentSessionId === parentSessionId && current.mode === mode && (!session.workspaceId || session.workspaceId === target.workspaceId) && target.baseUrl && task.baseUrl === target.baseUrl && String(task.challengeId) === target.challengeId);
 }
 __name(matchesControllerTask, "matchesControllerTask");
 
@@ -6693,7 +6694,7 @@ function uniqueAttemptOwner(tasks, attempt, stateOf2) {
 __name(uniqueAttemptOwner, "uniqueAttemptOwner");
 
 // src/client/controller/challenge-progress.js
-function challengeProgress2(challenge, rows, workflows, ownerStates, platformAttempt) {
+function challengeProgress2(challenge, rows, workflows, ownerStates, account, platformAttempt) {
   const ownerRow = /* @__PURE__ */ __name((attempt) => {
     const id = uniqueAttemptOwner([...ownerStates.keys()], attempt, (id2) => ownerStates.get(id2));
     return rows.find((row) => row.childId === id);
@@ -6701,18 +6702,17 @@ function challengeProgress2(challenge, rows, workflows, ownerStates, platformAtt
   const candidates = [];
   for (const row of rows) {
     const state = workflows.get(row.childId);
+    const receipt = state?.receipt;
+    const id = receiptAttemptId(receipt);
+    if (!id || id === platformAttempt?.id || !receiptBelongsTo(receipt, account)) continue;
     const scope = taskAttemptScope(state);
     if (!challenge.baseUrl || scope.baseUrl !== challenge.baseUrl || scope.challengeId !== challenge.id) continue;
-    for (const id of taskAttemptIds(state)) {
-      if (id === platformAttempt?.id) continue;
-      const receipt = receiptAttemptId(state.receipt) === id ? state.receipt : void 0;
-      candidates.push({ ...receipt, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
-    }
+    candidates.push({ ...receipt, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
   }
   if (platformAttempt) {
     const row = ownerRow(platformAttempt);
     const receipt = workflows.get(row?.childId)?.receipt;
-    const merged = receiptAttemptId(receipt) === platformAttempt.id ? withHistoryAttempt(platformAttempt, receipt, { latest: true }) : platformAttempt;
+    const merged = receiptAttemptId(receipt) === platformAttempt.id && receiptBelongsTo(receipt, account) ? withHistoryAttempt(platformAttempt, receipt, { latest: true }) : platformAttempt;
     candidates.unshift(merged);
   }
   candidates.sort((a, b) => Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore)) || sortSubmissionRows(a, b));
@@ -6735,6 +6735,10 @@ function challengeProgress2(challenge, rows, workflows, ownerStates, platformAtt
   return { stage: active ? 2 : 0, row: rows.find(currentReply) ?? active ?? rows[0] };
 }
 __name(challengeProgress2, "challengeProgress");
+function receiptBelongsTo(receipt, account) {
+  return account != null && receipt?.authorId != null && String(receipt.authorId) === String(account);
+}
+__name(receiptBelongsTo, "receiptBelongsTo");
 
 // src/client/controller/task-help.js
 function taskHelp() {
@@ -9142,6 +9146,7 @@ function ControllerPanel(props) {
       rows,
       workflowById,
       ownerStates,
+      challenge.baseUrl === configuredBase ? taskAccount : void 0,
       challenge.baseUrl === configuredBase ? milestonesByChallenge.get(challenge.id) : void 0
     );
     const openGroup = /* @__PURE__ */ __name(() => {
@@ -11001,9 +11006,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const [navigation, setNavigation] = React24.useState({});
   const newDestination = active && submissionDestination && submissionDestination !== navigation.received ? submissionDestination : null;
   const matchesDestination = /* @__PURE__ */ __name((target) => {
-    if (target.account !== account) return false;
-    if (!target.address) return target.baseUrl === props.platformBase;
-    return matchesControllerTask(target, catalog, controllerTaskAddresses, archivedIds);
+    return target.account === account && target.baseUrl === props.platformBase && (!target.address || matchesControllerTask(target, catalog, controllerTaskAddresses, archivedIds));
   }, "matchesDestination");
   const unavailable = msg("参赛任务已不可见，或父子对话地址已变更。请重新选择任务。", "The task is unavailable or its child chat address changed. Select a task again.");
   const destination = newDestination ?? navigation.target;
@@ -11011,8 +11014,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   React24.useLayoutEffect(() => {
     if (newDestination || lostTarget && !navigation.failed) {
       setNavigation({ received: destination, target: destination, failed: lostTarget });
-      setSelected(lostTarget ? "" : destination.address?.childSessionId ?? "");
-      setDrawerOpen(false);
+      if (!lostTarget) setDrawerOpen(false);
     }
   }, [newDestination, destination, lostTarget, navigation.failed]);
   const [showArchived, setShowArchived] = React24.useState(false);
@@ -11114,7 +11116,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     if (active2 && active2 !== document.body && active2.isConnected !== false) return;
     [nav.rows.get(pending.id), nav.archived.get(pending.next), nav.archived.get(pending.previous), nav.toggle, nav.heading].find(Boolean)?.focus?.();
   });
-  const session = destination ? !lostTarget && destination.address ? catalog.byId[destination.address.childSessionId] : void 0 : (archivedSet.has(selected) && !drawerOpen ? void 0 : catalog.byId[selected]) || taskSessions[0];
+  const selectedSession = (drawerOpen ? allTaskSessions : taskSessions).find((item) => item.id === selected) ?? taskSessions[0];
+  const session = destination && !lostTarget ? catalog.byId[destination.address?.childSessionId] : selectedSession;
   const currentAddress = session && controllerTaskAddresses?.get(session.id);
   const actions = useRequestScope([
     active,

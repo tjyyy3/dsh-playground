@@ -1,10 +1,10 @@
-import { attemptScore, taskAttemptIds, taskAttemptScope } from '../../../lib/task/evidence.js';
+import { attemptScore, taskAttemptScope } from '../../../lib/task/evidence.js';
 import { msg } from '../shared/preferences.js';
 import { receiptAttemptId, withHistoryAttempt } from '../tasks/attempts.js';
 import { sortSubmissionRows, submissionStatus, uniqueAttemptOwner } from '../tasks/submit-evidence.js';
 import { currentReply, taskEvidence } from './task-evidence.js';
 
-export function challengeProgress(challenge, rows, workflows, ownerStates, platformAttempt) {
+export function challengeProgress(challenge, rows, workflows, ownerStates, account, platformAttempt) {
   const ownerRow = (attempt) => {
     const id = uniqueAttemptOwner([...ownerStates.keys()], attempt, (id) => ownerStates.get(id));
     return rows.find((row) => row.childId === id);
@@ -12,18 +12,18 @@ export function challengeProgress(challenge, rows, workflows, ownerStates, platf
   const candidates = [];
   for (const row of rows) {
     const state = workflows.get(row.childId);
+    const receipt = state?.receipt;
+    const id = receiptAttemptId(receipt);
+    if (!id || id === platformAttempt?.id || !receiptBelongsTo(receipt, account)) continue;
     const scope = taskAttemptScope(state);
     if (!challenge.baseUrl || scope.baseUrl !== challenge.baseUrl || scope.challengeId !== challenge.id) continue;
-    for (const id of taskAttemptIds(state)) {
-      if (id === platformAttempt?.id) continue;
-      const receipt = receiptAttemptId(state.receipt) === id ? state.receipt : undefined;
-      candidates.push({ ...receipt, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
-    }
+    candidates.push({ ...receipt, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
   }
   if (platformAttempt) {
     const row = ownerRow(platformAttempt);
     const receipt = workflows.get(row?.childId)?.receipt;
-    const merged = receiptAttemptId(receipt) === platformAttempt.id ? withHistoryAttempt(platformAttempt, receipt, { latest: true }) : platformAttempt;
+    const merged = receiptAttemptId(receipt) === platformAttempt.id && receiptBelongsTo(receipt, account)
+      ? withHistoryAttempt(platformAttempt, receipt, { latest: true }) : platformAttempt;
     candidates.unshift(merged);
   }
   candidates.sort((a, b) => Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore))
@@ -42,4 +42,8 @@ export function challengeProgress(challenge, rows, workflows, ownerStates, platf
   }
   const active = rows.find((row) => taskEvidence(row) === 'host');
   return { stage: active ? 2 : 0, row: rows.find(currentReply) ?? active ?? rows[0] };
+}
+
+function receiptBelongsTo(receipt, account) {
+  return account != null && receipt?.authorId != null && String(receipt.authorId) === String(account);
 }

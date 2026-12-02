@@ -654,6 +654,7 @@ function ControllerPanel(props) {
   const taskGroup = (key, rows, title, subtitle, initiallyOpen = false, className = 'pg-controller-challenge', challenge, compact = false) => {
     const open = groupOpen.get(key) ?? (initiallyOpen && !challenge);
     const progress = challenge && challengeProgress(challenge, rows, workflowById, ownerStates,
+      challenge.baseUrl === configuredBase ? taskAccount : undefined,
       challenge.baseUrl === configuredBase ? milestonesByChallenge.get(challenge.id) : undefined);
     const openGroup = () => {
       setSelectedTask('');

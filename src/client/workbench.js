@@ -28,9 +28,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const [navigation, setNavigation] = React.useState({});
   const newDestination = active && submissionDestination && submissionDestination !== navigation.received ? submissionDestination : null;
   const matchesDestination = (target) => {
-    if (target.account !== account) return false;
-    if (!target.address) return target.baseUrl === props.platformBase;
-    return matchesControllerTask(target, catalog, controllerTaskAddresses, archivedIds);
+    return target.account === account && target.baseUrl === props.platformBase
+      && (!target.address || matchesControllerTask(target, catalog, controllerTaskAddresses, archivedIds));
   };
   const unavailable = msg('参赛任务已不可见，或父子对话地址已变更。请重新选择任务。', 'The task is unavailable or its child chat address changed. Select a task again.');
   const destination = newDestination ?? navigation.target;
@@ -38,8 +37,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   React.useLayoutEffect(() => {
     if (newDestination || (lostTarget && !navigation.failed)) {
       setNavigation({ received: destination, target: destination, failed: lostTarget });
-      setSelected(lostTarget ? '' : destination.address?.childSessionId ?? '');
-      setDrawerOpen(false);
+      if (!lostTarget) setDrawerOpen(false);
     }
   }, [newDestination, destination, lostTarget, navigation.failed]);
   const [showArchived, setShowArchived] = React.useState(false);
@@ -137,8 +135,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     if (active && active !== document.body && active.isConnected !== false) return;
     [nav.rows.get(pending.id), nav.archived.get(pending.next), nav.archived.get(pending.previous), nav.toggle, nav.heading].find(Boolean)?.focus?.();
   });
-  const session = destination ? (!lostTarget && destination.address ? catalog.byId[destination.address.childSessionId] : undefined)
-    : (archivedSet.has(selected) && !drawerOpen ? undefined : catalog.byId[selected]) || taskSessions[0];
+  const selectedSession = (drawerOpen ? allTaskSessions : taskSessions).find((item) => item.id === selected) ?? taskSessions[0];
+  const session = destination && !lostTarget ? catalog.byId[destination.address?.childSessionId] : selectedSession;
   const currentAddress = session && controllerTaskAddresses?.get(session.id);
   const actions = useRequestScope([active, section, account, section === 'submissions' ? session?.id : undefined,
     currentAddress?.parentSessionId, currentAddress?.mode, session?.parentId]);
