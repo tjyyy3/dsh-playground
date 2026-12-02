@@ -248,6 +248,7 @@ function FollowupAction({
   const canOpenSelectedController = useSessionAccess?.(sessionId, "session/follow") === true;
   const scope = useRequestScope([operation, sessionId, workspaceId, challengeId, attemptId, baseUrl, account, active, followup]);
   const [state, setState] = React3.useState({});
+  const senderFocus = React3.useRef(null);
   const result = state.scope === scope ? state : {};
   const rpcRefused = result.kind === "blocked" && (result.code === "rpc_unavailable" || result.code === "rpc_denied");
   const address = result.address ?? (rpcRefused && operation === "explain" && canOpenSelectedController ? { kind: "session", sessionId } : void 0);
@@ -264,9 +265,11 @@ function FollowupAction({
       if (scope.isCurrent()) setState((previous) => ({ ...previous, note: msg("无法打开原对话，请再试一次。", "Could not open the original chat. Try opening it again.") }));
     }
   }, "openOriginal");
-  const send = /* @__PURE__ */ __name(async () => {
+  const send = /* @__PURE__ */ __name(async (event) => {
     if (!active || !scope.isCurrent() || scope.pending("send")) return;
     const request = scope.begin("send");
+    const trigger = event?.currentTarget;
+    senderFocus.current = trigger && typeof document !== "undefined" && document.activeElement === trigger ? { scope, trigger } : null;
     setState({ scope, busy: true });
     const input = {
       operation,
@@ -292,11 +295,17 @@ function FollowupAction({
     setState({ scope, done: true, ...response });
     if (response?.kind === "accepted" && autoOpen) await openOriginal(response.address);
   }, "send");
+  const focusStatus = /* @__PURE__ */ __name((node) => {
+    if (!node || senderFocus.current?.scope !== scope) return;
+    const { trigger } = senderFocus.current;
+    senderFocus.current = null;
+    if (document.activeElement === trigger || document.activeElement === document.body) node.focus();
+  }, "focusStatus");
   return h(
     "div",
     { className: "pg-actions" },
     !result.done ? h("button", { className: "pg-button", type: "button", disabled: !active || result.busy, onClick: send }, label2) : null,
-    result.done ? h("span", { role: "status" }, deliveryStatus(result)) : null,
+    result.done ? h("span", { role: "status", tabIndex: -1, ref: focusStatus }, deliveryStatus(result)) : null,
     result.done && result.kind === "blocked" ? h("button", {
       className: "pg-button",
       type: "button",

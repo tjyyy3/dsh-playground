@@ -7265,6 +7265,36 @@ test('[explain] statement verification cannot survive an account or platform cha
   }
 });
 
+test('[explain] delivery status receives keyboard focus only if the user stays on the trigger', async (t) => {
+  const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') } });
+  h.f.find(h.view(), node => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'reader' }, noticeScope);
+  h.catalog().props.handoff.explain(challengeCard);
+  h.chooseModalWorkspace('one');
+  await h.refresh();
+  const action = h.f.find(h.modal(), node => node.type?.name === 'FollowupAction');
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  t.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else delete globalThis.document;
+  });
+  for (const [kind, userMoved] of [['blocked', false], ['unknown', true]]) {
+    const reply = deferred();
+    const followup = () => reply.promise;
+    const view = () => h.f.render(action.type, { ...action.props, followup });
+    const trigger = {}, body = {};
+    const document = { activeElement: trigger, body };
+    Object.defineProperty(globalThis, 'document', { value: document, configurable: true });
+    const send = buttonLabeled(h.f, view(), '确认讲解').props.onClick({ currentTarget: trigger });
+    document.activeElement = userMoved ? {} : body;
+    reply.resolve({ kind });
+    await send;
+    const status = h.f.find(view(), node => node.props?.role === 'status');
+    const focus = t.mock.fn();
+    status.props.ref({ focus });
+    assert.equal(focus.mock.callCount(), userMoved ? 0 : 1);
+  }
+});
+
 test('[explain] structured gateway refusals allow copying and open only the readable controller', async (t) => {
   for (const [code, canView, message] of [
     ['gateway/method-unavailable', true, '当前 DSH 无法发送此问题，可复制问题。'],

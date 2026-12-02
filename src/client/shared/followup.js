@@ -52,6 +52,7 @@ export function FollowupAction({ operation, sessionId, workspaceId, challengeId,
   const canOpenSelectedController = useSessionAccess?.(sessionId, 'session/follow') === true;
   const scope = useRequestScope([operation, sessionId, workspaceId, challengeId, attemptId, baseUrl, account, active, followup]);
   const [state, setState] = React.useState({});
+  const senderFocus = React.useRef(null);
   const result = state.scope === scope ? state : {};
   const rpcRefused = result.kind === 'blocked' && (result.code === 'rpc_unavailable' || result.code === 'rpc_denied');
   const address = result.address ?? (rpcRefused && operation === 'explain' && canOpenSelectedController ? { kind: 'session', sessionId } : undefined);
@@ -65,9 +66,12 @@ export function FollowupAction({ operation, sessionId, workspaceId, challengeId,
       if (scope.isCurrent()) setState(previous => ({ ...previous, note: msg('无法打开原对话，请再试一次。', 'Could not open the original chat. Try opening it again.') }));
     }
   };
-  const send = async () => {
+  const send = async (event) => {
     if (!active || !scope.isCurrent() || scope.pending('send')) return;
     const request = scope.begin('send');
+    const trigger = event?.currentTarget;
+    senderFocus.current = trigger && typeof document !== 'undefined' && document.activeElement === trigger
+      ? { scope, trigger } : null;
     // Keep this confirmation consumed until its target unmounts or changes.
     setState({ scope, busy: true });
     const input = { operation, requestId: crypto.randomUUID(), workspaceId, sessionId, baseUrl,
@@ -83,9 +87,15 @@ export function FollowupAction({ operation, sessionId, workspaceId, challengeId,
     setState({ scope, done: true, ...response });
     if (response?.kind === 'accepted' && autoOpen) await openOriginal(response.address);
   };
+  const focusStatus = (node) => {
+    if (!node || senderFocus.current?.scope !== scope) return;
+    const { trigger } = senderFocus.current;
+    senderFocus.current = null;
+    if (document.activeElement === trigger || document.activeElement === document.body) node.focus();
+  };
   return h('div', { className: 'pg-actions' },
     !result.done ? h('button', { className: 'pg-button', type: 'button', disabled: !active || result.busy, onClick: send }, label) : null,
-    result.done ? h('span', { role: 'status' }, deliveryStatus(result)) : null,
+    result.done ? h('span', { role: 'status', tabIndex: -1, ref: focusStatus }, deliveryStatus(result)) : null,
     result.done && result.kind === 'blocked' ? h('button', { className: 'pg-button', type: 'button',
       onClick: async () => {
         try { await navigator.clipboard.writeText(text); if (scope.isCurrent()) setState(previous => ({ ...previous, note: msg('已复制问题。', 'Question copied.') })); }
