@@ -1985,6 +1985,52 @@ test('[140] receipt refresh uses the original site, workspace and pinned account
   assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry', 'upload']);
 });
 
+test('[140] keeps site-less v1 receipts with a canonical site link in scoped history', async (t) => {
+  const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
+  const f = await uploadExample(t);
+  const site = 'https://site.invalid/api';
+  const worker = 'https://worker.invalid/api';
+  const receipt = { challengeId: '42', challengeUrl: 'https://site.invalid/challenge/42' };
+  const legacy = { version: 1, id: digest('original operation'), attempt: 1, status: 'received', receipt,
+    workspaceId: f.input.workspaceId, draftId: f.input.draftId, accountId: String(account.id), accountName: account.name,
+    startedAt: '2026-11-29T01:00:00Z', endpoint: worker + '/task-packages', visibility: 'private',
+    sha256: digest('fixture package'), sizeBytes: 15, idempotencyKey: 'task-package:legacy' };
+  await mkdir(f.dataDir, { mode: 0o700 });
+  const root = await realpath(f.dataDir);
+  const journal = uploadJournal(root);
+  journal.write(legacy);
+  journal.write({ ...legacy, id: digest('no link'), receipt: { challengeId: '42' } });
+  journal.write({ ...legacy, id: digest('wrong challenge link'),
+    receipt: { ...receipt, challengeUrl: 'https://site.invalid/challenge/43' } });
+  journal.write({ ...legacy, id: digest('explicit different site'), site: 'https://other.invalid/api' });
+
+  const reads = [];
+  const reader = f.open({ uploadCli: undefined, readClient: { baseUrl: site,
+    async getChallenge(id) { reads.push(id); } } });
+  const history = await reader.invoke('uploadStatus');
+  assert.deepEqual(history.operations.map(({ id }) => id), [legacy.id]);
+  const [operation] = history.operations;
+  assert.equal(operation.status, 'unknown');
+  assert.equal(operation.receiptUnverified, true);
+  assert.equal(operation.receipt, undefined);
+  assert.equal(operation.site, undefined);
+  assert.equal(operation.idempotencyKey, legacy.idempotencyKey);
+  assert.equal(operation.packageRetained, false);
+  assert.deepEqual(await reader.invoke('refreshDetails', { operationId: legacy.id, attempt: 1 }),
+    { status: 'unavailable', error: 'details_unverified' });
+  assert.equal((await reader.invoke('plan', { operationId: legacy.id, visibility: 'private' })).error, 'confirm_again');
+  assert.equal((await reader.invoke('confirm', { confirmationId: crypto.randomUUID() })).error, 'local_preparation_only');
+
+  assert.deepEqual(await f.open({ site: worker, uploadCli: undefined }).invoke('uploadStatus'), { operations: [] });
+  f.workspaces.push({ id: 'unrelated', path: f.workspace });
+  assert.deepEqual(await reader.invoke('uploadStatus', { workspaceId: 'unrelated' }), { operations: [] });
+  f.setAccount({ ...account, id: 18 });
+  assert.deepEqual(await reader.invoke('uploadStatus'), { operations: [] });
+  assert.deepEqual(reads, []);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(JSON.parse(await readFile(join(root, 'uploads', `${legacy.id}.1.json`), 'utf8')), legacy);
+});
+
 test('[140] source-only Worker receipt needs one exact author-list match before reading detail', async (t) => {
   const { createPlaygroundClient } = await import('../lib/api.js');
   const source = 'worker-task-source';
