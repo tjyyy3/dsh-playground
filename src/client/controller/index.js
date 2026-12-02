@@ -497,11 +497,11 @@ function ControllerPanel(props) {
       if (error) handoffAction = { label: msg('重新核对', 'Check again'), run: () => setRetry(retry + 1) };
     }
   }
+  const explainCurrent = Boolean(dispatchState?.identity === explainIdentity && explainAccount !== undefined && configuredBase && workbenchActive);
   let explainControl;
   if (showHandoffDialog && dispatchState.explain) {
     handoffAction = undefined;
-    const current = dispatchState.identity === explainIdentity && explainAccount !== undefined && configuredBase && workbenchActive;
-    if (!current) handoffMessage = msg('请在当前账号和平台重新打开赛题详情。', 'Reopen the challenge for the current account and platform.');
+    if (!explainCurrent) handoffMessage = msg('请在当前账号和平台重新打开赛题详情。', 'Reopen the challenge for the current account and platform.');
     else if (!handoffBusy && selectedController) {
       handoffMessage = msg(`将向工作区「${selectedWorkspace.title || workspaceId}」的主控 ${selectedController} 提问。`,
         `Ask controller ${selectedController} in workspace “${selectedWorkspace.title || workspaceId}”.`);
@@ -861,7 +861,8 @@ function ControllerPanel(props) {
               workspaceId, sessionId: expectedId, query: props.codexChats, refresh: taskRetry }) : null))) : null),
     showHandoffDialog ? h(ControllerHandoffDialog, { state: dispatchState, workspaces, workspace: handoffWorkspace, busy: handoffBusy,
       inspection: handoffWorkspace ? inspection : null, inspectionFailed: Boolean(error), inspectController, query: props.query, checkAttempt: retry, taskCount: handoffTaskCount,
-      selectWorkspace: selectHandoffWorkspace, addTaskWorkspace: props.addTaskWorkspace, explainControl, message: handoffMessage, action: handoffAction,
+      selectWorkspace: selectHandoffWorkspace, addTaskWorkspace: props.addTaskWorkspace, explainControl,
+      checkStatement: !dispatchState.explain || explainCurrent, message: handoffMessage, action: handoffAction,
       close: () => { if (!dispatchControls.busy) setDispatchState(null); } }) : null);
 
 }

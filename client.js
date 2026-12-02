@@ -3240,6 +3240,7 @@ function ControllerHandoffDialog({
   taskCount,
   query,
   checkAttempt,
+  checkStatement,
   busy,
   selectWorkspace,
   addTaskWorkspace,
@@ -3258,7 +3259,15 @@ function ControllerHandoffDialog({
   const [platformCheck, setPlatformCheck] = React10.useState(null);
   const activeId = workspace?.workspaceId;
   const challengeId = state.challenge.id;
-  const statementScope = useRequestScope([challengeId, query, checkAttempt, state.identity, state.explain && activeId]);
+  const statementScope = useRequestScope([
+    challengeId,
+    query,
+    checkAttempt,
+    checkStatement,
+    state.identity,
+    state.explain && activeId,
+    state.explain && inspection?.sessionId
+  ]);
   React10.useEffect(() => {
     setOthers(null);
     if (workspaces.phase !== "ready") return;
@@ -3272,6 +3281,7 @@ function ControllerHandoffDialog({
   }, [workspaces.phase, workspaces.items, activeId, inspectController, checkAttempt]);
   React10.useEffect(() => {
     setPlatformCheck(null);
+    if (!checkStatement || !query) return;
     const read = statementScope.begin("statement");
     void query({ action: "challenge", challengeId }, read.signal).then((detail) => {
       if (!read.isCurrent()) return;
@@ -3321,7 +3331,7 @@ function ControllerHandoffDialog({
   const checks = [
     [msg("读取 DSH 工作区", "Read DSH workspace"), ...workspaceCheck],
     [msg("核对主控对话", "Verify controller chat"), selected?.check ?? msg("等待选择", "Choose a workspace"), selected?.tone ?? "muted"],
-    [msg("向平台核实赛题", "Verify challenge on Playground"), ...platformResult[platformKind] ?? [msg("核实中", "Checking"), "muted"]]
+    [msg("向平台核实赛题", "Verify challenge on Playground"), ...platformResult[platformKind] ?? [checkStatement ? msg("核实中", "Checking") : msg("需要重新核实", "Verify again"), "muted"]]
   ];
   const codexHint = inspection?.codex === "registered" ? msg(
     "已检测到 Codex 子智能体。Codex 不可用时，主控可以改用 DSH 子智能体，在独立对话中执行。",
@@ -9004,11 +9014,11 @@ function ControllerPanel(props) {
       if (error) handoffAction = { label: msg("重新核对", "Check again"), run: /* @__PURE__ */ __name(() => setRetry(retry + 1), "run") };
     }
   }
+  const explainCurrent = Boolean(dispatchState?.identity === explainIdentity && explainAccount !== void 0 && configuredBase && workbenchActive);
   let explainControl;
   if (showHandoffDialog && dispatchState.explain) {
     handoffAction = void 0;
-    const current = dispatchState.identity === explainIdentity && explainAccount !== void 0 && configuredBase && workbenchActive;
-    if (!current) handoffMessage = msg("请在当前账号和平台重新打开赛题详情。", "Reopen the challenge for the current account and platform.");
+    if (!explainCurrent) handoffMessage = msg("请在当前账号和平台重新打开赛题详情。", "Reopen the challenge for the current account and platform.");
     else if (!handoffBusy && selectedController) {
       handoffMessage = msg(
         `将向工作区「${selectedWorkspace.title || workspaceId}」的主控 ${selectedController} 提问。`,
@@ -9697,6 +9707,7 @@ function ControllerPanel(props) {
       selectWorkspace: selectHandoffWorkspace,
       addTaskWorkspace: props.addTaskWorkspace,
       explainControl,
+      checkStatement: !dispatchState.explain || explainCurrent,
       message: handoffMessage,
       action: handoffAction,
       close: /* @__PURE__ */ __name(() => {

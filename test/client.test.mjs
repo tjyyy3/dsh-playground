@@ -7240,6 +7240,31 @@ test('[explain] a failed open after acceptance retries only the confirmed contro
   ]);
 });
 
+test('[explain] statement verification cannot survive an account or platform change', async (t) => {
+  for (const [account, base] of [['other-reader', noticeScope], ['reader', 'https://other.example']]) {
+    const late = deferred();
+    let requested = false;
+    const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
+      query: (input) => {
+        if (input.action === 'challenge') { requested = true; return late.promise; }
+        return { competitions: { items: [] }, challenges: { items: [challengeCard] } };
+      } });
+    const auth = () => h.f.find(h.view(), node => node.type?.name === 'AuthStatusPanel').props.onStatusChange;
+    auth()('authenticated', { id: 'reader' }, noticeScope);
+    h.catalog().props.handoff.explain(challengeCard);
+    h.chooseModalWorkspace('one');
+    await h.refresh();
+    await h.checkStatement();
+    assert.equal(requested, true);
+    auth()('authenticated', { id: account }, base);
+    assert.match(text(h.modal()), /请在当前账号和平台重新打开赛题详情/);
+    late.resolve({ ok: true, id: challengeCard.id, contentGated: false });
+    await settle();
+    assert.doesNotMatch(text(h.modal()), /可查看题面/);
+    assert.equal(h.f.find(h.modal(), node => node.type?.name === 'FollowupAction'), undefined);
+  }
+});
+
 test('[explain] structured gateway refusals allow copying and open only the readable controller', async (t) => {
   for (const [code, canView, message] of [
     ['gateway/method-unavailable', true, '当前 DSH 无法发送此问题，可复制问题。'],

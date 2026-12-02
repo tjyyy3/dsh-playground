@@ -23,7 +23,7 @@ function noticeHandoffCopy(inspection, workspace, notice) {
 }
 
 function ControllerHandoffDialog({ state, workspaces, workspace, inspection, inspectionFailed, inspectController,
-  taskCount, query, checkAttempt, busy, selectWorkspace, addTaskWorkspace, explainControl, message, action, close }) {
+  taskCount, query, checkAttempt, checkStatement, busy, selectWorkspace, addTaskWorkspace, explainControl, message, action, close }) {
   const themeClass = useThemeClass('pg-task-modal pg-controller-dialog pg-handoff-dialog');
   const [picker] = React.useState(() => ({ pending: false }));
   const [adding, setAdding] = React.useState(false);
@@ -34,7 +34,8 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
   const [platformCheck, setPlatformCheck] = React.useState(null);
   const activeId = workspace?.workspaceId;
   const challengeId = state.challenge.id;
-  const statementScope = useRequestScope([challengeId, query, checkAttempt, state.identity, state.explain && activeId]);
+  const statementScope = useRequestScope([challengeId, query, checkAttempt, checkStatement, state.identity,
+    state.explain && activeId, state.explain && inspection?.sessionId]);
 
   React.useEffect(() => {
     setOthers(null);
@@ -50,6 +51,7 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
 
   React.useEffect(() => {
     setPlatformCheck(null);
+    if (!checkStatement || !query) return;
     const read = statementScope.begin('statement');
     void query({ action: 'challenge', challengeId }, read.signal).then((detail) => {
       if (!read.isCurrent()) return;
@@ -100,7 +102,8 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
   const checks = [
     [msg('读取 DSH 工作区', 'Read DSH workspace'), ...workspaceCheck],
     [msg('核对主控对话', 'Verify controller chat'), selected?.check ?? msg('等待选择', 'Choose a workspace'), selected?.tone ?? 'muted'],
-    [msg('向平台核实赛题', 'Verify challenge on Playground'), ...(platformResult[platformKind] ?? [msg('核实中', 'Checking'), 'muted'])],
+    [msg('向平台核实赛题', 'Verify challenge on Playground'), ...(platformResult[platformKind]
+      ?? [checkStatement ? msg('核实中', 'Checking') : msg('需要重新核实', 'Verify again'), 'muted'])],
   ];
   const codexHint = inspection?.codex === 'registered'
     ? msg('已检测到 Codex 子智能体。Codex 不可用时，主控可以改用 DSH 子智能体，在独立对话中执行。',
