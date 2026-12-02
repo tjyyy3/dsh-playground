@@ -683,6 +683,7 @@ function ControllerPanel(props) {
         else {
           setTaskActionStatus('');
           pane.focus = 'back';
+          setGroupOpen((groups) => new Map(groups).set(key, true));
           setTaskDetailsOpen(true);
           setSelectedTask(progress.row.childId);
           if (compact && pane.body?.clientWidth <= 720) setShowTasks(false);
@@ -807,7 +808,7 @@ function ControllerPanel(props) {
       : h('p', { className: 'pg-note', role: 'status' }, tasks?.kind === 'unavailable'
         ? msg('无法读取任务。', 'Could not load tasks.') : msg('正在读取任务…', 'Loading tasks…'))) : null;
   return h('div', { className: themeClass }, h('style', null, css + controllerPanelCss + codexCss),
-    view === 'controller' && (showTasks || showTaskDetails) ? h(ControllerResultsReader, resultsProps) : null,
+    view === 'controller' && showTasks ? h(ControllerResultsReader, resultsProps) : null,
     workbenchActive && noticeEnabled ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h('header', { className: 'pg-controller-bar', style: view === 'settings' ? { display: 'none' } : undefined }, controllerBrand(() => selectTab('home')),
       h('div', { className: 'pg-controller-workspace' },

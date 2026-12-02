@@ -11948,6 +11948,18 @@ test('[task-nav] challenge progress uses host runs and verified platform milesto
   assert.match(text(cards()[0]), /在做 · 2\/4/);
   assert.match(text(cards()[0]), /Agent 自述/);
   assert.match(text(cards()[1]), /待核实/);
+  const disclosure = (card) => f.find(card, (n) => n.type === 'details' && n.props.className === 'pg-controller-challenge');
+  assert.equal(disclosure(cards()[0]).props.open, false);
+  buttonLabeled(f, panel.taskDetails(), '返回主控对话').props.onClick();
+  const compactCard = f.find(panel.sidebar(), (n) => n.props?.['data-compact']);
+  buttonLabeled(f, compactCard, '查看结果').props.onClick();
+  buttonLabeled(f, panel.taskDetails(), '返回任务').props.onClick();
+  assert.equal(disclosure(cards()[0]).props.open, true);
+  const targetRow = f.find(disclosure(cards()[0]), (n) => n.props?.key === 'one');
+  let focused = false;
+  targetRow.props.ref({ focus: () => { focused = true; } });
+  f.effects.find((effect) => effect.deps?.length === 3 && effect.deps[0] === '' && effect.deps[2] === true)();
+  assert.equal(focused, true);
   state.attemptIds = [21];
   state.receipt = { attemptId: 21, challengeId: 'a', baseUrl: railBase, authorId: railAccount, scoringState: { state: 'evaluating' } };
   assert.match(text(cards()[0]), /已提交 · 3\/4/);
@@ -11971,6 +11983,9 @@ test('[task-nav] challenge progress uses host runs and verified platform milesto
     milestones: [{ id: 22, challengeId: 'a', authorId: 'next-account', status: 'scoring', scoringState: { state: 'evaluating' } }] }) } });
   assert.match(text(cards()[0]), /已提交 · 3\/4.*#22/);
   assert.doesNotMatch(text(cards()[0]), /#21|最终分/);
+  f.find(panel.render(), (n) => n.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
+  assert.match(text(cards()[0]), /已提交 · 3\/4.*#22/);
+  assert.equal(f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader'), undefined);
 });
 
 test('[task-nav] current child directory, copy denial and current-run timing', async (t) => {

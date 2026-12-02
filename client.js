@@ -4015,10 +4015,8 @@ ${embeddedThemeCss}
   .pg-challenge-card[data-compact] { display:grid; grid-template-columns:minmax(0,1fr) auto 24px; column-gap:8px; align-items:center; }
   .pg-challenge-card[data-compact] .pg-controller-group { min-width:0; padding:4px; border:0; background:transparent; color:inherit; font:inherit; text-align:start; }
   .pg-challenge-card[data-compact] .pg-challenge-primary { position:static; }
-  .pg-challenge-card[data-compact] .pg-challenge-info { grid-column:1/-1; }
+  .pg-challenge-card[data-compact] .pg-challenge-info,.pg-challenge-card[data-compact] .pg-challenge-progress { grid-column:1/-1; }
   .pg-challenge-card[data-compact] .pg-challenge-info summary { display:grid; place-items:center; top:8px; right:8px; width:24px; height:36px; }
-  .pg-challenge-card[data-compact] .pg-controller-group-label small,.pg-challenge-card[data-compact] .pg-challenge-progress { display:none; }
-  .pg-challenge-card[data-compact] .pg-challenge-receipt { display:block; }
   .pg-challenge-progress { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:12px; }
   .pg-challenge-progress ol { display:flex; flex:1; gap:4px; margin:4px 0; padding:0; list-style:none; }
   .pg-challenge-progress li { flex:1; padding-block:4px; border-top:2px solid var(--pg-line); color:var(--pg-muted); }
@@ -9189,6 +9187,7 @@ function ControllerPanel(props) {
         else {
           setTaskActionStatus("");
           pane.focus = "back";
+          setGroupOpen((groups) => new Map(groups).set(key2, true));
           setTaskDetailsOpen(true);
           setSelectedTask(progress.row.childId);
           if (compact && pane.body?.clientWidth <= 720) setShowTasks(false);
@@ -9403,7 +9402,7 @@ function ControllerPanel(props) {
     "div",
     { className: themeClass },
     h("style", null, css + controllerPanelCss + codexCss),
-    view === "controller" && (showTasks || showTaskDetails) ? h(ControllerResultsReader, resultsProps) : null,
+    view === "controller" && showTasks ? h(ControllerResultsReader, resultsProps) : null,
     workbenchActive && noticeEnabled ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h(
       "header",
