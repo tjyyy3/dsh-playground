@@ -308,7 +308,7 @@ export function HomePanel({ query, account, authStatus, workspace, inspection, c
         latest: authStatus === 'authenticated' && attempt?.account === account ? attempt?.value : undefined, actions })),
     competitionsSection(sections.competitions, now, actions, () => refresh('competitions')),
     latestSection || feedSection ? h('div', { className: 'pg-home-lists' }, latestSection, feedSection) : null,
-    detail ? h(ChallengeDetailDrawer, { key: detail.id, challenge: detail, query, handoff, requestTask,
+    detail ? h(ChallengeDetailDrawer, { key: JSON.stringify([detail.id, authStatus, account, webBase]), challenge: detail, query, handoff, requestTask,
       progress: detailProgress,
       close: () => setDetail(null), focusFallback: () => [entries.current.get(detail.id), heading.current] }) : null);
 }

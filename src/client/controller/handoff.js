@@ -2,6 +2,8 @@ import { msg, useThemeClass } from '../shared/preferences.js';
 import * as React from 'react';
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives';
 import { h } from '../shared/react.js';
+import { explanationLabel } from '../shared/followup.js';
+import { useRequestScope } from '../shared/request-scope.js';
 import { taskModalCss } from '../shared/styles.js';
 import { controllerDialogCss, handoffCss } from './dialog-styles.js';
 import { workspaceControllerStatus } from './handoff-status.js';
@@ -21,17 +23,19 @@ function noticeHandoffCopy(inspection, workspace, notice) {
 }
 
 function ControllerHandoffDialog({ state, workspaces, workspace, inspection, inspectionFailed, inspectController,
-  taskCount, query, checkAttempt, busy, selectWorkspace, addTaskWorkspace, message, action, close }) {
+  taskCount, query, checkAttempt, checkStatement, busy, selectWorkspace, addTaskWorkspace, explainControl, message, action, close }) {
   const themeClass = useThemeClass('pg-task-modal pg-controller-dialog pg-handoff-dialog');
   const [picker] = React.useState(() => ({ pending: false }));
   const [adding, setAdding] = React.useState(false);
   const [addError, setAddError] = React.useState('');
-  const title = msg('交给工作区主控', 'Hand off to workspace controller');
+  const title = state.explain ? msg('让 AI 讲解这道题', 'Ask AI to explain this challenge') : msg('交给工作区主控', 'Hand off to workspace controller');
   const groupName = React.useId();
   const [others, setOthers] = React.useState(null);
   const [platformCheck, setPlatformCheck] = React.useState(null);
   const activeId = workspace?.workspaceId;
   const challengeId = state.challenge.id;
+  const statementScope = useRequestScope([challengeId, query, checkAttempt, checkStatement, state.identity,
+    state.explain && activeId, state.explain && inspection?.sessionId]);
 
   React.useEffect(() => {
     setOthers(null);
@@ -47,16 +51,17 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
 
   React.useEffect(() => {
     setPlatformCheck(null);
-    const abort = new AbortController();
-    void query({ action: 'challenge', challengeId }, abort.signal).then((detail) => {
-      if (abort.signal.aborted) return;
+    if (!checkStatement || !query) return;
+    const read = statementScope.begin('statement');
+    void query({ action: 'challenge', challengeId }, read.signal).then((detail) => {
+      if (!read.isCurrent()) return;
       const checked = detail?.ok && String(detail.id) === challengeId && typeof detail.contentGated === 'boolean';
-      setPlatformCheck({ challengeId, query, checkAttempt, kind: checked ? detail.contentGated ? 'gated' : 'readable' : 'unavailable' });
+      setPlatformCheck({ scope: statementScope, kind: checked ? detail.contentGated ? 'gated' : 'readable' : 'unavailable' });
     }).catch(() => {
-      if (!abort.signal.aborted) setPlatformCheck({ challengeId, query, checkAttempt, kind: 'unavailable' });
+      if (read.isCurrent()) setPlatformCheck({ scope: statementScope, kind: 'unavailable' });
     });
-    return () => abort.abort();
-  }, [challengeId, query, checkAttempt]);
+    return () => statementScope.abort('statement');
+  }, [statementScope]);
   const accepted = state.phase === 'accepted' || state.phase === 'opening';
   const canAdd = workspaces.phase === 'ready' && !accepted;
   const canSelect = canAdd && workspaces.items.length > 0 && !busy && !adding;
@@ -86,9 +91,8 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
     ? [msg('无法读取', 'Unavailable'), 'error']
     : workspace ? [msg('已注册', 'Registered'), 'ready'] : [msg('等待选择', 'Choose a workspace'), 'muted'];
   const selected = workspace && controllerStatus(workspace);
-  const platformKind = platformCheck?.challengeId === challengeId && platformCheck.query === query &&
-    platformCheck.checkAttempt === checkAttempt ? platformCheck.kind : null;
-  const actionDisabled = busy || adding || Boolean(action?.handoff &&
+  const platformKind = platformCheck?.scope === statementScope ? platformCheck.kind : null;
+  const actionDisabled = busy || adding || Boolean(action?.requiresReadableStatement && platformKind !== 'readable') || Boolean(action?.handoff &&
     (platformKind === 'gated' || (action.initializes && !platformKind)));
   const platformResult = {
     readable: [msg('可查看题面', 'Statement available'), 'ready'],
@@ -98,7 +102,8 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
   const checks = [
     [msg('读取 DSH 工作区', 'Read DSH workspace'), ...workspaceCheck],
     [msg('核对主控对话', 'Verify controller chat'), selected?.check ?? msg('等待选择', 'Choose a workspace'), selected?.tone ?? 'muted'],
-    [msg('向平台核实赛题', 'Verify challenge on Playground'), ...(platformResult[platformKind] ?? [msg('核实中', 'Checking'), 'muted'])],
+    [msg('向平台核实赛题', 'Verify challenge on Playground'), ...(platformResult[platformKind]
+      ?? [checkStatement ? msg('核实中', 'Checking') : msg('需要重新核实', 'Verify again'), 'muted'])],
   ];
   const codexHint = inspection?.codex === 'registered'
     ? msg('已检测到 Codex 子智能体。Codex 不可用时，主控可以改用 DSH 子智能体，在独立对话中执行。',
@@ -143,12 +148,13 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
         h('ol', null, checks.map(([label, result, tone]) => h('li', { key: label }, label, h('strong', { 'data-tone': tone }, result)))),
         message ? h('p', { id: groupName + '-status', 'data-tone': failed ? 'error' : undefined, role: failed ? 'alert' : 'status' }, message) : null),
       h('p', { className: 'pg-handoff-codex' },
-        h('svg', { viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: 'M2.5 4.5 6 8l-3.5 3.5M8 12h5.5' })), codexHint)),
+        h('svg', { viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: 'M2.5 4.5 6 8l-3.5 3.5M8 12h5.5' })), state.explain ? explanationLabel() : codexHint)),
     h('footer', { className: 'pg-task-footer' },
       h('p', null, msg('提交评测需在参赛任务中另行请求。', 'Request evaluation separately in the participation task.')),
       h('button', { type: 'button', className: 'pg-task-button', disabled: busy || adding, onClick: dismiss }, accepted ? msg('关闭', 'Close') : msg('取消', 'Cancel')),
+      explainControl,
       action || busy ? h('button', { type: 'button', className: 'pg-task-button pg-task-create', disabled: actionDisabled, 'data-busy': busy,
-        onClick: () => { if (!actionDisabled) return action?.run(); } },
+        onClick: () => { if (!actionDisabled && statementScope.isCurrent()) return action?.run(); } },
         busy ? h('svg', { viewBox: '0 0 24 24', 'aria-hidden': true }, h('path', { d: 'M21 12a9 9 0 1 1-9-9' })) : null,
         busy ? state.phase === 'opening' ? msg('正在打开…', 'Opening…') : state.phase === 'initializing' ? msg('正在初始化…', 'Setting up…') : msg('正在交接…', 'Handing off…') : action.label) : null));
 }

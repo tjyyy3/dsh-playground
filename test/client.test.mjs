@@ -7060,6 +7060,7 @@ test('a native task opens its separate conversation while an external result sta
 });
 
 async function controllerHandoffHarness(t, { workspaceId = '', inspections = {}, dispatch, navigate, pickDirectory, query, controllerTasks,
+  followupRpc, useSessionAccess,
   workspaceItems = [{ workspaceId: 'one', title: 'One', sessionIds: ['main-one'] }, { workspaceId: 'two', title: 'Two', sessionIds: ['main-two'] }],
 } = {}) {
   const calls = [];
@@ -7076,6 +7077,7 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
       return { ok: true, value: query ? await query(input) : { competitions: { items: [] }, challenges: { items: [challengeCard] } } };
     }
     calls.push([endpoint, input]);
+    if (endpoint === 'playgroundQueries/followup' && followupRpc) return followupRpc(input);
     return { ok: true, value: await dispatch(input) };
   } } } });
   const main = f.registrations.get('main');
@@ -7085,6 +7087,7 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
   const props = { ...actions, usePanelInfo: (select) => select(actions.hooks.panelInfo.getSnapshot()),
     useControllerTarget: (select) => select(actions.hooks.controllerTarget.getSnapshot()),
     useWorkspaces: (select) => select({ phase: 'ready', items: workspaceItems }),
+    useSessionAccess,
     useSessions: (select) => select({ ids: [selectedSession.id], byId: { [selectedSession.id]: selectedSession } }),
     inspectController: async ({ workspaceId }) => inspections[workspaceId],
     openController: async (input) => { calls.push(['initialize', input]); return { kind: 'opened', sessionId: input.expectedSessionId || 'new-controller' }; },
@@ -7165,6 +7168,188 @@ function noticeQuery(target, { detail = challengeCard, reads = [], key = 'editio
   };
 }
 const singleNotice = { kind: 'challenge', challengeId: challengeCard.id, title: challengeCard.id, competition: 'bohr-product', period: '5' };
+
+test('[explain] initializing a controller requires a newly verified accessible statement', async (t) => {
+  for (const result of ['gated', 'missing', 'wrong', 'error', 'readable']) {
+    const detail = deferred();
+    const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: { kind: 'absent' } },
+      query: input => input.action === 'challenge' ? detail.promise : noticeQuery(singleNotice)(input) });
+    h.f.find(h.view(), node => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'reader' }, noticeScope);
+    h.catalog().props.handoff.explain(challengeCard);
+    await h.checkStatement();
+    const initialize = () => h.modalButton('初始化主控');
+    assert.equal(initialize().props.disabled, true);
+    await initialize().props.onClick();
+    assert.deepEqual(h.calls, []);
+    if (result === 'error') detail.reject(Error('unavailable'));
+    else detail.resolve({ ok: true, id: result === 'wrong' ? 'other' : challengeCard.id,
+      ...(result !== 'missing' && { contentGated: result === 'gated' }) });
+    await settle();
+    assert.equal(initialize().props.disabled, result !== 'readable', result);
+    await initialize().props.onClick();
+    assert.deepEqual(h.calls, result === 'readable' ? [['initialize', { workspaceId: 'one', createIfMissing: true, expectedSessionId: null }]] : []);
+  }
+});
+
+test('[explain] cancelling the Home explanation then entering Controller opens the selected workspace controller', async (t) => {
+  fakeDocument(t);
+  const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one'), two: existingController('main-two') },
+    query: input => input.action.startsWith('home_') ? homeSectionReply({ ...homeReply, challenges: [challengeCard] }, input)
+      : input.action === 'challenge' ? challengeDetail({ contentGated: false }) : noticeQuery(singleNotice)(input) });
+  buttonLabeled(h.f, h.view(), '首页').props.onClick();
+  h.f.find(h.view(), node => node.type?.name === 'AuthStatusPanel').props.onStatusChange('unauthenticated', undefined, noticeScope, undefined, 'no_token');
+  const home = h.f.find(h.view(), node => node.type?.name === 'HomePanel');
+  const homeView = renderWithEffects(h.f, home, element => h.f.render(element.type, element.props));
+  t.after(() => homeView.unmount());
+  homeView.update();
+  await settle();
+  buttonLabeled(h.f, homeView.update(), challengeCard.titleZh).props.onClick();
+  const drawer = h.f.find(h.f.render(home.type, home.props), node => node.type?.name === 'ChallengeDetailDrawer');
+  const explain = buttonLabeled(h.f, await h.f.mount(drawer), '让 AI 讲解这道题');
+  assert.equal(explain.props.disabled, false);
+  explain.props.onClick();
+  h.chooseModalWorkspace('two');
+  await h.refresh();
+  assert.match(text(h.modal()), /main-two/);
+  h.modalButton('取消').props.onClick();
+  assert.deepEqual(h.calls, []);
+  buttonLabeled(h.f, h.view(), '主控').props.onClick();
+  await h.refresh();
+  assert.deepEqual(h.calls, [['open', 'main-two']]);
+});
+
+test('[explain] a failed open after acceptance retries only the confirmed controller', async (t) => {
+  let openAttempts = 0;
+  const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one'), two: existingController('main-two') },
+    navigate: id => { if (id === 'main-two' && ++openAttempts === 1) throw Error('unavailable'); },
+    dispatch: input => ({ kind: 'accepted', address: { kind: 'session', sessionId: input.sessionId } }) });
+  h.f.find(h.view(), node => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'reader' }, noticeScope);
+  h.catalog().props.handoff.explain(challengeCard);
+  h.chooseModalWorkspace('two');
+  await h.refresh();
+  const action = h.f.find(h.modal(), node => node.type?.name === 'FollowupAction');
+  const render = () => h.f.render(action.type, action.props);
+  const confirm = buttonLabeled(h.f, render(), '确认讲解').props.onClick;
+  await confirm();
+  await confirm();
+  assert.match(text(render()), /问题已排队.*无法打开原对话/);
+  await buttonLabeled(h.f, render(), '打开原对话').props.onClick();
+  assert.equal(h.modal(), undefined);
+  assert.deepEqual(h.calls.map(([name, input]) => [name, input.sessionId || input]), [
+    ['playgroundQueries/followup', 'main-two'], ['open', 'main-two'], ['open', 'main-two'],
+  ]);
+});
+
+test('[explain] statement verification cannot survive an account or platform change', async (t) => {
+  for (const [account, base] of [['other-reader', noticeScope], ['reader', 'https://other.example']]) {
+    const late = deferred();
+    let requested = false;
+    const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
+      query: (input) => {
+        if (input.action === 'challenge') { requested = true; return late.promise; }
+        return { competitions: { items: [] }, challenges: { items: [challengeCard] } };
+      } });
+    const auth = () => h.f.find(h.view(), node => node.type?.name === 'AuthStatusPanel').props.onStatusChange;
+    auth()('authenticated', { id: 'reader' }, noticeScope);
+    h.catalog().props.handoff.explain(challengeCard);
+    h.chooseModalWorkspace('one');
+    await h.refresh();
+    await h.checkStatement();
+    assert.equal(requested, true);
+    auth()('authenticated', { id: account }, base);
+    assert.match(text(h.modal()), /请在当前账号和平台重新打开赛题详情/);
+    late.resolve({ ok: true, id: challengeCard.id, contentGated: false });
+    await settle();
+    assert.doesNotMatch(text(h.modal()), /可查看题面/);
+    assert.equal(h.f.find(h.modal(), node => node.type?.name === 'FollowupAction'), undefined);
+  }
+});
+
+test('[explain] delivery status receives keyboard focus only if the user stays on the trigger', async (t) => {
+  const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') } });
+  h.f.find(h.view(), node => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'reader' }, noticeScope);
+  h.catalog().props.handoff.explain(challengeCard);
+  h.chooseModalWorkspace('one');
+  await h.refresh();
+  const action = h.f.find(h.modal(), node => node.type?.name === 'FollowupAction');
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  t.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else delete globalThis.document;
+  });
+  for (const [kind, userMoved] of [['blocked', false], ['unknown', true]]) {
+    const reply = deferred();
+    const followup = () => reply.promise;
+    const view = () => h.f.render(action.type, { ...action.props, followup });
+    const trigger = {}, body = {};
+    const document = { activeElement: trigger, body };
+    Object.defineProperty(globalThis, 'document', { value: document, configurable: true });
+    const send = buttonLabeled(h.f, view(), '确认讲解').props.onClick({ currentTarget: trigger });
+    document.activeElement = userMoved ? {} : body;
+    reply.resolve({ kind });
+    await send;
+    const status = h.f.find(view(), node => node.props?.role === 'status');
+    const focus = t.mock.fn();
+    status.props.ref({ focus });
+    assert.equal(focus.mock.callCount(), userMoved ? 0 : 1);
+  }
+});
+
+test('[explain] structured gateway refusals allow copying and open only the readable controller', async (t) => {
+  for (const [code, canView, message] of [
+    ['gateway/method-unavailable', true, '当前 DSH 无法发送此问题，可复制问题。'],
+    ['remote-access/denied', false, '当前连接没有发送此问题的权限，可复制问题。'],
+    ['gateway/internal', true, '接收回执不明，请先查看原对话。'],
+    ['transport', true, '接收回执不明，请先查看原对话。'],
+  ]) {
+    const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one'), two: existingController('main-two') },
+      followupRpc: () => {
+        if (code === 'transport') throw Error('connection dropped');
+        return { ok: false, error: { code, message: 'raw failure' } };
+      },
+      useSessionAccess: (sessionId, action) => {
+        assert.equal(action, 'session/follow');
+        return canView && sessionId === 'main-two';
+      } });
+    h.f.find(h.view(), node => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'reader' }, noticeScope);
+    h.catalog().props.handoff.explain(challengeCard);
+    h.chooseModalWorkspace('two');
+    await h.refresh();
+    const action = h.f.find(h.modal(), node => node.type?.name === 'FollowupAction');
+    const render = () => h.f.render(action.type, action.props);
+    const send = buttonLabeled(h.f, render(), '确认讲解').props.onClick;
+    await send();
+    assert.match(text(render()), new RegExp(message));
+    assert.doesNotMatch(text(render()), /raw failure/);
+    assert.equal(Boolean(h.f.find(render(), buttonLabelled('复制问题'))), ['gateway/method-unavailable', 'remote-access/denied'].includes(code));
+    const open = h.f.find(render(), buttonLabelled('打开原对话'));
+    assert.equal(Boolean(open), code === 'gateway/method-unavailable');
+    await open?.props.onClick();
+    await send();
+    assert.deepEqual(h.calls.map(([name, input]) => [name, input.sessionId || input]),
+      [['playgroundQueries/followup', 'main-two'], ...(open ? [['open', 'main-two']] : [])]);
+  }
+});
+
+test('[explain] the native chat turn tail labels only the persisted explanation turn after return', async (t) => {
+  const document = fakeDocument(t);
+  const f = await clientFixture(t);
+  const entry = f.registrations.get('playground.explanation');
+  assert.equal(entry.definition.name, 'conversation.chat.turnTail');
+  const turn = { turn: 9, status: 'closed' };
+  const snapshot = { locations: { getTurn: id => id === 9 ? ['explain', 'response'] : ['ordinary'] },
+    nodes: new Map([
+      ['explain', { kind: 'user', data: { source: { kind: 'user', rpcId: 'playground-explain:confirmed-id' } } }],
+      ['response', { kind: 'assistant-step', data: {} }],
+      ['ordinary', { kind: 'user', data: { source: { kind: 'user', rpcId: 'ordinary-id' } } }],
+    ]) };
+  const useChat = select => select(snapshot);
+  assert.equal(text(f.render(entry.Component, { turn, useChat })), 'AI 讲解，以官方题面为准');
+  f.unmount(entry.Component);
+  assert.equal(f.render(entry.Component, { turn: { ...turn, turn: 10 }, useChat }), null);
+  document.documentElement = { lang: 'en-US' };
+  assert.equal(text(f.render(entry.Component, { turn, useChat })), 'AI explanation. Refer to the official statement.');
+});
 
 test('[review-136] a restricted statement cannot initialize a controller or dispatch a challenge', async (t) => {
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: { kind: 'absent' } },
@@ -9761,6 +9946,132 @@ test('[submit-page] computes four totals on the Beijing day boundary and leaves 
   const totals = (history) => findAll(f.renderElement(pane, { history }), (node) => node.type === 'dd').map(text);
   assert.deepEqual(totals({}), ['—', '—', '—', '—']);
   assert.deepEqual(totals({ items: [submitFinal, submitOlder, { ...submitOlder, id: 19, scoringState: undefined, status: 'failed', bundleNotReceived: true }] }), ['3', '1', '2', '1']);
+});
+
+test('[followup] material checks queue once while running and a stale task cannot send', async (t) => {
+  const baseUrl = 'https://platform.example/api';
+  const state = { ...submitTaskState, task: { ...submitTaskState.task, mode: 'participate', baseUrl } };
+  const f = await submitFixture(t, { state, workspaceId: 'ws', account: 'user', platformBase: baseUrl });
+  const pending = deferred();
+  const calls = [];
+  const followup = (input, signal) => { calls.push({ input, signal }); return pending.promise; };
+  const workflow = f.renderElement(f.workflow(), { followup, running: true, allowed: false });
+  const action = f.component(workflow.props.controls, 'FollowupAction');
+  const mounted = renderWithEffects(f, action);
+  const click = f.btn(mounted.update({}), '请助手对照题面核对').props.onClick;
+  const waiting = click();
+  await click();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(Object.keys(calls[0].input).sort(), ['account', 'baseUrl', 'challengeId', 'operation', 'requestId', 'sessionId', 'workspaceId']);
+  assert.equal(calls[0].input.sessionId, f.session.id);
+  const next = { sessionId: 'next' };
+  mounted.update(next);
+  assert.equal(calls[0].signal.aborted, true);
+  await click();
+  pending.resolve({ kind: 'accepted' });
+  await waiting;
+  assert.doesNotMatch(text(mounted.update(next)), /问题已排队/);
+  assert.equal(calls.length, 1);
+});
+
+test('[followup] a refused child question can be copied and reopened, an uncertain delivery can only be inspected', async (t) => {
+  const baseUrl = 'https://platform.example/api';
+  const state = { ...submitTaskState, task: { ...submitTaskState.task, mode: 'participate', baseUrl } };
+  const f = await submitFixture(t, { state, workspaceId: 'ws', account: 'user', platformBase: baseUrl });
+  const address = { parentSessionId: 'parent', childSessionId: f.session.id, mode: 'continuable' };
+  for (const [kind, code, reason] of [['blocked', 'child_not_resumable', '该子会话无法续聊，可复制问题。'],
+    ['unknown', undefined, '接收回执不明，请先查看原对话。']]) {
+    let sends = 0;
+    const opens = [];
+    const followup = async () => { sends++; return { kind, code, address: { kind: 'subagent', ...address } }; };
+    const workflow = f.renderElement(f.workflow(), { followup, openOriginal: target => opens.push(target) });
+    const action = f.component(workflow.props.controls, 'FollowupAction');
+    const render = () => f.renderElement(action);
+    const click = f.btn(render(), '请助手对照题面核对').props.onClick;
+    await click();
+    assert.ok(text(render()).includes(reason));
+    assert.equal(Boolean(f.btn(render(), '复制问题')), kind === 'blocked');
+    assert.equal(f.btn(render(), '请助手对照题面核对'), undefined);
+    await f.btn(render(), '打开原对话').props.onClick();
+    await click();
+    assert.deepEqual(opens, [address]);
+    assert.equal(sends, 1);
+  }
+});
+
+test('[followup] refusal copy follows the language and ignores raw Host text and unrecognized codes', async (t) => {
+  const document = fakeDocument(t);
+  const baseUrl = 'https://platform.example/api';
+  const state = { ...submitTaskState, task: { ...submitTaskState.task, mode: 'participate', baseUrl } };
+  const f = await submitFixture(t, { state, workspaceId: 'ws', account: 'user', platformBase: baseUrl });
+  for (const [code, zh, en] of [
+    ['child_delivery_unavailable', '子会话当前无法接收排队问题，可复制问题。', 'The child chat cannot queue questions right now. You can copy the question.'],
+    ['parent_archived', '父会话或其上级已归档，请先恢复并打开直接父会话。', 'A parent chat is archived. Restore it, then open the direct parent chat.'],
+    ['toString', '无法发送问题，可复制问题。', 'Could not send the question. You can copy it.'],
+  ]) {
+    document.documentElement = { lang: 'zh-CN' };
+    const followup = async () => ({ kind: 'blocked', code, reason: '不可显示的宿主内容' });
+    const workflow = f.renderElement(f.workflow(), { followup });
+    const action = f.component(workflow.props.controls, 'FollowupAction');
+    const render = () => f.renderElement(action);
+    await f.btn(render(), '请助手对照题面核对').props.onClick();
+    assert.equal(text(f.find(render(), node => node.props?.role === 'status')), zh);
+    document.documentElement = { lang: 'en-US' };
+    assert.equal(text(f.find(render(), node => node.props?.role === 'status')), en);
+    assert.ok(f.btn(render(), 'Copy question'));
+    assert.equal(f.btn(render(), 'Open original chat'), undefined);
+  }
+});
+
+test('[followup] selected score offers analysis only for an attributable terminal attempt', async (t) => {
+  const baseUrl = 'https://platform.example/api';
+  const state = { ...submitTaskState, task: { ...submitTaskState.task, mode: 'participate', baseUrl }, attemptIds: [20, 21] };
+  const f = await submitFixture(t, { state, workspaceId: 'ws', account: 'user', platformBase: baseUrl });
+  const pane = f.openScores();
+  const score = attempt => {
+    const table = f.renderElement(pane, { history: { items: [attempt] } });
+    return f.renderElement(f.component(table, 'Scorecard'));
+  };
+  const earlier = { ...submitOlder, baseUrl, authorId: 'user' };
+  const action = f.component(score(earlier), 'FollowupAction');
+  assert.equal(action.props.attemptId, 20);
+  assert.equal(action.props.sessionId, f.session.id);
+  assert.equal(action.props.workspaceId, 'ws');
+  assert.equal(f.component(score({ ...earlier, status: 'evaluating', scoringState: { scoreIsFinal: false } }), 'FollowupAction'), undefined);
+  assert.equal(f.component(score({ ...earlier, id: 10 }), 'FollowupAction'), undefined);
+});
+
+test('[followup] account results find the original native task across workspaces', async (t) => {
+  const baseUrl = 'https://platform.example/api';
+  const f = await submitFixture(t, { workspaceId: 'ws-a', account: 'user', platformBase: baseUrl });
+  const state = { task: { ...submitTaskState.task, mode: 'participate', baseUrl }, attemptIds: [20] };
+  const parent = { id: 'parent-b' };
+  const child = { id: 'child-b', parentId: parent.id };
+  const attempt = { ...submitOlder, baseUrl, authorId: 'user' };
+  const byId = { ...f.page.props.byId, [parent.id]: parent, [child.id]: child };
+  const projections = { ...f.page.props.projections, [child.id]: { state: 'ready', values: { playgroundTask: state } } };
+  const workspaces = [{ workspaceId: 'ws-a', sessionIds: [f.session.id] }, { workspaceId: 'ws-b', sessionIds: [parent.id] }];
+  f.openScores();
+  const score = (changes) => {
+    const page = f.renderElement(f.page, { byId, projections, workspaces, ...changes });
+    const results = f.renderElement(f.component(page, 'ScoringPane'), { history: { items: [attempt] } });
+    return f.renderElement(f.component(results, 'Scorecard'));
+  };
+  const action = f.component(score(), 'FollowupAction');
+  assert.equal(action.props.sessionId, child.id);
+  assert.equal(action.props.workspaceId, 'ws-b');
+  assert.equal(action.props.attemptId, 20);
+  const archived = score({ archivedSessionIds: [child.id] });
+  assert.equal(f.component(archived, 'FollowupAction'), undefined);
+  const activeFork = score({
+    byId: { ...byId, [child.id]: { ...child, workspaceId: 'ws-b' } },
+    archivedSessionIds: [parent.id],
+  });
+  assert.equal(f.component(activeFork, 'FollowupAction').props.sessionId, child.id);
+  const duplicate = { ...child, id: 'archived-duplicate', projectionValues: { playgroundTask: state } };
+  const ambiguous = score({ byId: { ...byId, [duplicate.id]: duplicate }, archivedSessionIds: [duplicate.id] });
+  assert.equal(f.component(ambiguous, 'FollowupAction'), undefined);
+  assert.match(text(ambiguous), /提交编号的任务归属不唯一/);
 });
 
 test('[submit-page] compares two explicit final scores and omits dimensions without a scorecard', async (t) => {

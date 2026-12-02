@@ -183,7 +183,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     } finally { action.finish(); }
   };
   if (section === 'submissions') return h(SubmitPage, {
-    active, account, accountName, workspaces: workspaceSnapshot?.items, taskSessions, archivedTasks, archive,
+    active, account, accountName, openOriginal: openTask, workspaces: workspaceSnapshot?.items, taskSessions, archivedTasks, archivedSessionIds: archivedIds, archive,
     byId: catalog.byId, projections: catalog.projectionsBySession, selected: session?.id, select: (id) => { setSelected(id); setDrawerOpen(archivedSet.has(id)); clearOpenError(); clearArchiveError(); },
     showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation,
     archiveError, taskFeedback: (owner) => ({
@@ -235,7 +235,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       // The drawer gives focus back to the row that opened it. When that node is gone it tries the task's current
       // row (archive then 撤销 in the drawer remounts the row as a new node), then, for a task archived in the
       // drawer, the 任务总览 heading.
-      drawerOpen && session ? h(TaskDetailDrawer, { session, projection: catalog.projectionsBySession[session.id], close: closeDrawer, focusFallback: () => [nav.rows.get(session.id), nav.heading], attempts: store.attempts, useSessionAccess, refreshProjections, openTask, openConversation, run, query, webBase, account,
+      drawerOpen && session ? h(TaskDetailDrawer, { session, projection: catalog.projectionsBySession[session.id], close: closeDrawer, focusFallback: () => [nav.rows.get(session.id), nav.heading], attempts: store.attempts, useSessionAccess, refreshProjections, openTask, openConversation, run, query, webBase, account, followup: props.followup, openOriginal: openTask,
         archive: archive && { ...archive, archived: archivedSet.has(session.id), error: archiveError.id === session.id ? archiveError.message : '' }, ...props }) : null,
       section === 'submissions' ? null : h('details', { className: 'pg-help' }, h('summary', null, msg('如何使用', 'How to use the workbench')),
         h('ol', null,

@@ -1,5 +1,7 @@
 import { msg } from './preferences.js';
 
+const rpcUnavailable = (code) => /^gateway\/(invocation|definition|service|method)-unavailable$/.test(code);
+
 // Gateway codes come from the DSH API gateway; a business throw reaches the Client as gateway/internal.
 function queryFailure(error) {
   const code = typeof error?.code === 'string' ? error.code : '';
@@ -9,7 +11,7 @@ function queryFailure(error) {
     const detail = safeMessage(error.message);
     return msg(`Playground 平台请求失败${detail ? `：${detail}` : ''}。请稍后重试。`, `Playground request failed${detail ? `: ${detail}` : ''}. Try again later.`);
   }
-  if (/^gateway\/(invocation|definition|service|method)-unavailable$/.test(code)) {
+  if (rpcUnavailable(code)) {
     return msg('Playground 查询服务未加载。请重启 DSH；若仍失败，当前 DSH 版本可能不支持插件查询通道。', 'The Playground query service is unavailable. Restart DSH. If the problem persists, your DSH version may not support plugin queries.');
   }
   return msg(`Playground 查询失败${code ? `（${code}）` : ''}，请重试。`, `Playground query failed${code ? ` (${code})` : ''}. Try again.`);
@@ -34,5 +36,5 @@ function diagnosedMessage(result) {
   return result.error.message.trim().slice(0, 2000);
 }
 
-export { diagnosedMessage, queryFailure, safeMessage };
+export { diagnosedMessage, queryFailure, rpcUnavailable, safeMessage };
 

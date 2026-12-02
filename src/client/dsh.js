@@ -1,7 +1,8 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store';
 import { PlaygroundIcon } from './shared/brand-icon.js';
 import { followHostLocale, msg } from './shared/preferences.js';
-import { queryFailure, safeMessage } from './shared/errors.js';
+import { queryFailure, rpcUnavailable, safeMessage } from './shared/errors.js';
+import { ExplanationTurnLabel } from './shared/followup.js';
 import { createDiagnostics } from './settings/diagnostics.js';
 import { createReleaseChecks } from './settings/release-checks.js';
 import { locales } from './shared/locale.js';
@@ -63,6 +64,12 @@ const plugin = {
       const result = await ctx.connection.rpc.call('/api', `playgroundQueries/${method}`, { args: { input } }, signal)
         .catch(() => ({ ok: false, error: { code: 'transport' } }));
       if (result.ok) return result.value;
+      if (method === 'followup') {
+        const code = result.error?.code;
+        // These gateway errors happen before the Host method is invoked.
+        if (rpcUnavailable(code)) return { kind: 'blocked', code: 'rpc_unavailable' };
+        if (code === 'remote-access/denied') return { kind: 'blocked', code: 'rpc_denied' };
+      }
       throw new Error(queryFailure(result.error));
     };
     const query = (input, signal) => requestHost('query', input, signal);
@@ -104,6 +111,7 @@ const plugin = {
       codexChats: (input, signal) => requestHost('codexChats', input, signal),
       controllerTasks: (input, signal) => requestHost('controllerTasks', input, signal),
       dispatchChallenge: (input, signal) => requestHost('dispatchChallenge', input, signal),
+      followup: (input, signal) => requestHost('followup', input, signal),
       inspectController: (input, signal) => requestHost('inspectController', input, signal),
       openController: (input) => requestHost('openController', input),
       // DSH's own archive, the one its sidebar uses. Running work is refused by the host, never stopped
@@ -206,6 +214,9 @@ const plugin = {
       }
       yield ctx.slots.register({ name: 'conversation.chat.commandview', key: 'playground-controller' }, ControllerWelcome);
     });
+    ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+      name: 'conversation.chat.turnTail', id: 'playground.explanation',
+    }, ExplanationTurnLabel));
   },
 };
 
