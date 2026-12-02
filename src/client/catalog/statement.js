@@ -7,7 +7,8 @@ const slot = 'conversation.chat.reasoning.content';
 // Check the actual string sent to the factory, independently of the link parser. GFM can
 // linkify text (including decoded entities), and DSH recognizes HTTP(S) inside inline code.
 function needsIsolation(text) {
-  return /<|@|&(?:#|[a-z]\w*;)|https?:|www\.|!\[|\][(:]/i.test(text.replace(/[\\\t\r\n ]/g, ''));
+  return /<[a-z!?/]/i.test(text) ||
+    /@|&(?:#|[a-z]\w*;)|https?:|www\.|!\[|\][(:]/i.test(text.replace(/[\\\t\r\n ]/g, ''));
 }
 
 function literalBlock(value, language = '') {
@@ -26,11 +27,11 @@ function referenceKey(label) {
 function blockMarkdown(source, block, definitions) {
   const original = source.slice(block.from, block.to);
   if (block.name === 'LinkReference') return '';
-  if (block.name === 'FencedCode') {
+  if (block.name === 'FencedCode' || block.name === 'CodeBlock') {
     const info = block.getChild('CodeInfo');
     const language = info && source.slice(info.from, info.to);
-    const code = block.getChild('CodeText');
-    return literalBlock(code ? source.slice(code.from, code.to) : '', /^[\w+-]+$/.test(language || '') ? language : '');
+    const code = block.getChildren('CodeText').map(node => source.slice(node.from, node.to)).join('');
+    return literalBlock(code, /^[\w+-]+$/.test(language || '') ? language : '');
   }
   if (!needsIsolation(original) && !original.includes(']')) return original;
   let cursor = block.from;
@@ -67,7 +68,7 @@ export function renderStatementBody(content, renderFactorySlot) {
     const parts = [];
     let offset = 0;
     for (let block = root.firstChild; block; block = block.nextSibling) {
-      const end = block.nextSibling ? block.nextSibling.from : content.length;
+      const end = block.nextSibling ? content.lastIndexOf('\n', block.nextSibling.from - 1) + 1 : content.length;
       // Give each isolated factory its original slice as fallback, including blank lines.
       const markdown = blockMarkdown(content, block, definitions);
       const source = content.slice(offset, end);

@@ -3519,17 +3519,18 @@ test('statement formatting removes destinations and isolates literal examples be
   };
   const h = await challengeDrawerHarness(t, factory);
   h.open();
-  const table = '| Item | Score |\n|-|-|\n| Skill | 5 |';
+  const table = '| Item | Score |\n|-|-|\n| Error < 5 | $x < y$ |';
+  const displayMath = '$$\nx < y\n$$';
   const code = '![example](https://images.example.test/demo.png)\n~~~';
-  const content = [table, '- first\n- second', '$x_i$ and $y^2$', '$$\nx^2+y^2\n$$',
+  const content = [table, '- first\n- second', '$x_i$ and $y^2$', displayMath,
     '![figure](https://images.example.test/plot.png) · [paper](./paper.pdf)',
     '![ref][image] · [notes][file]', '[image]: https://images.example.test/ref.png', '[file]: file:///notes',
-    'www.example.test', 'https://external.example.test', '`https://code.example.test`', '<img src="literal.png">',
+    'www.example.test', 'https://external.example.test', '    example\n      second line', '`https://code.example.test`', '<img src="literal.png">',
     '```txt\n' + code + '\n```'].join('\n\n');
   await h.respond(0, challengeDetail({ content }));
   const tree = selectChallengeTab(h, '题面全文');
-  assert.deepEqual(inputs.filter(Boolean), [table, '- first\n- second', '$x_i$ and $y^2$', '$$\nx^2+y^2\n$$',
-    'figure · paper', 'ref · notes', '~~~~txt\n' + code + '\n~~~~']);
+  assert.deepEqual(inputs.filter(Boolean), [table, '- first\n- second', '$x_i$ and $y^2$', displayMath,
+    'figure · paper', 'ref · notes', '~~~\nexample\n  second line\n~~~', '~~~~txt\n' + code + '\n~~~~']);
   const literal = findAll(tree, (n) => n.type === 'pre').map(text).join('');
   for (const example of ['www.example.test', 'https://external.example.test', '`https://code.example.test`', '<img src="literal.png">']) {
     assert.ok(literal.includes(example));

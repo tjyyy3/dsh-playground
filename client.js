@@ -8544,7 +8544,7 @@ var Emoji = {
 var grammar = parser.configure(GFM);
 var slot = "conversation.chat.reasoning.content";
 function needsIsolation(text) {
-  return /<|@|&(?:#|[a-z]\w*;)|https?:|www\.|!\[|\][(:]/i.test(text.replace(/[\\\t\r\n ]/g, ""));
+  return /<[a-z!?/]/i.test(text) || /@|&(?:#|[a-z]\w*;)|https?:|www\.|!\[|\][(:]/i.test(text.replace(/[\\\t\r\n ]/g, ""));
 }
 __name(needsIsolation, "needsIsolation");
 function literalBlock(value, language = "") {
@@ -8562,11 +8562,11 @@ __name(referenceKey, "referenceKey");
 function blockMarkdown(source, block, definitions) {
   const original = source.slice(block.from, block.to);
   if (block.name === "LinkReference") return "";
-  if (block.name === "FencedCode") {
+  if (block.name === "FencedCode" || block.name === "CodeBlock") {
     const info = block.getChild("CodeInfo");
     const language = info && source.slice(info.from, info.to);
-    const code = block.getChild("CodeText");
-    return literalBlock(code ? source.slice(code.from, code.to) : "", /^[\w+-]+$/.test(language || "") ? language : "");
+    const code = block.getChildren("CodeText").map((node) => source.slice(node.from, node.to)).join("");
+    return literalBlock(code, /^[\w+-]+$/.test(language || "") ? language : "");
   }
   if (!needsIsolation(original) && !original.includes("]")) return original;
   let cursor = block.from;
@@ -8603,7 +8603,7 @@ function renderStatementBody(content2, renderFactorySlot) {
     const parts = [];
     let offset = 0;
     for (let block = root.firstChild; block; block = block.nextSibling) {
-      const end = block.nextSibling ? block.nextSibling.from : content2.length;
+      const end = block.nextSibling ? content2.lastIndexOf("\n", block.nextSibling.from - 1) + 1 : content2.length;
       const markdown = blockMarkdown(content2, block, definitions);
       const source = content2.slice(offset, end);
       parts.push(h("div", { key: block.from }, markdown === void 0 ? plain(source) : render(markdown, source)));
