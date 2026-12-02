@@ -763,8 +763,9 @@ async function uploadExample(t, { identifyUploadAccount, endpoint = 'https://wor
       return uploaded(options, bytes);
     };
   }
-  const open = () => {
-    const service = f.makeService({ identifyUploadAccount: identifyUploadAccount ?? (async () => currentAccount), site: 'https://site.invalid/api' });
+  const open = (options = {}) => {
+    const service = f.makeService({ uploadCli: f.cli, identifyUploadAccount: identifyUploadAccount ?? (async () => currentAccount),
+      site: 'https://site.invalid/api', ...options });
     const invoke = (action, params, peerSignal) => service[action]({ ...f.input, ...params }, undefined, peerSignal);
     return { service, invoke };
   };
@@ -781,7 +782,7 @@ function uploaded(options, bytes, extra = {}) {
     package_sha256: digest(bytes), package_bytes: bytes.length, visibility: options.visibility,
     idempotency_key: options.idempotencyKey, challenge_id: 42, challenge_url: 'https://site.invalid/challenge/42',
     sourceQuestionId: 'source-1',
-    worker_response: { challenge_id: 42, package_sha256: digest(bytes) },
+    worker_response: { challenge_id: 42, packageSha256: digest(bytes), package_sha256: digest(bytes) },
     ...extra,
   };
 }
@@ -1146,6 +1147,10 @@ test('[review-147] verifies the Worker receipt identity and package digest befor
     { id: 42, body: () => ({ challenge_id: 42 }), status: 'unknown' },
     { id: 42, body: () => ({ challenge_id: 42, package_sha256: '0'.repeat(64) }), status: 'unknown' },
     { id: 42, body: (sha) => ({ challenge_id: 42, package_sha256: sha }), status: 'received' },
+    { id: 42, body: (sha) => ({ challenge: { id: 42 }, packageSha256: sha }), status: 'received' },
+    { id: 42, body: (sha) => ({ task: { challengeId: '42' }, package_sha256: sha }), status: 'received' },
+    { id: 42, body: (sha) => ({ challenge: { id: 43 }, packageSha256: sha }), status: 'unknown' },
+    { id: 42, body: (sha) => ({ challengeId: 42, packageSha256: sha, package_sha256: '0'.repeat(64) }), status: 'unknown' },
   ];
   for (const { id, body, status } of cases) {
     const f = await uploadExample(t, { upload: (options, bytes) => uploaded(options, bytes, {
@@ -1199,7 +1204,7 @@ test('[review-147] reopens old received records as unconfirmed and preserves any
       const run = { folder, identity, parentIdentity };
       const journal = uploadJournal(await realpath(f.dataDir));
       journal.pin(run);
-      journal.write({ version: 1, id, attempt: 1, pid: process.pid, status: 'received', receipt,
+      journal.write({ version: 1, site: plan.site, id, attempt: 1, pid: process.pid, status: 'received', receipt,
         workspaceId: f.input.workspaceId, draftId: f.input.draftId, accountId: '17', accountName: account.name,
         startedAt: '2026-11-29T01:00:00Z', endpoint: plan.endpoint, visibility: plan.visibility,
         sha256: ready.archive.sha256, sizeBytes: ready.archive.sizeBytes, idempotencyKey: plan.idempotencyKey,
@@ -1366,7 +1371,7 @@ async function unverifiedPinnedPackage(t, version) {
   const id = digest(JSON.stringify(['17', endpoint, sha256, visibility, idempotencyKey]));
   const journal = uploadJournal(await realpath(f.dataDir));
   journal.pin(run);
-  journal.write({ version, id, attempt: 1, status: 'received', receipt: { challengeId: '42' },
+  journal.write({ version, site: 'https://site.invalid/api', id, attempt: 1, status: 'received', receipt: { challengeId: '42' },
     workspaceId: f.input.workspaceId, draftId: f.input.draftId, accountId: '17', accountName: account.name,
     startedAt: new Date().toISOString(), endpoint, visibility, sha256, sizeBytes, idempotencyKey,
     ...(version === 2 ? { run } : {}) });
@@ -1897,4 +1902,157 @@ test('[review-147c] binds a custom site and Worker through dry-run, confirmation
   assert.equal(f.calls.at(-2).target + '/task-packages', plan.endpoint);
   assert.equal(f.calls.at(-1).endpoint, plan.endpoint);
   assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
+});
+
+test('[140] production composition keeps an ordinary directory local even with a working CLI and verified login', async (t) => {
+  const f = await uploadExample(t);
+  const production = f.open({ uploadCli: undefined });
+  const ready = await production.invoke('prepare');
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.uploadAvailable, false);
+  assert.deepEqual(await production.invoke('preview'), ready);
+  assert.equal((await production.invoke('plan', { visibility: 'private' })).error, 'local_preparation_only');
+  assert.equal((await production.invoke('confirm', { confirmationId: crypto.randomUUID() })).error, 'local_preparation_only');
+  assert.deepEqual(f.calls, []);
+});
+
+test('[140] rejects a Worker receipt with mismatched digest spellings', async (t) => {
+  const f = await uploadExample(t, { upload: (options, bytes) => uploaded(options, bytes, {
+    worker_response: { challengeId: 42, packageSha256: digest(bytes), package_sha256: '0'.repeat(64) },
+  }) });
+  await f.invoke('prepare');
+  const result = await f.confirm(await f.plan());
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.receipt, undefined);
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
+});
+
+test('[140] receipt refresh uses the original site, workspace and pinned account token with explicit readable evidence', async (t) => {
+  const { createPlaygroundClient } = await import('../lib/api.js');
+  const f = await uploadExample(t);
+  const site = 'https://site.invalid/api';
+  let body = { id: '42', contentGated: false, content: 'Fixture statement', visibility: 'private', reviewStatus: 'pending' };
+  let onRead;
+  const reads = [];
+  const client = (baseUrl) => createPlaygroundClient({ baseUrl, fetchImpl: async (url, options) => {
+    reads.push([String(url), options.method, options.headers.authorization]);
+    onRead?.();
+    return body ? Response.json(body) : new Response(null, { status: 403 });
+  } });
+  await f.invoke('prepare');
+  const received = await f.confirm(await f.plan());
+  await f.service.dispose();
+  const reader = f.open({ uploadCli: undefined, readClient: client(site) });
+  const lookup = { operationId: received.id, attempt: received.attempt };
+  const refresh = () => reader.invoke('refreshDetails', lookup);
+  const wrongSite = 'https://other.invalid/api';
+  const elsewhere = f.open({ uploadCli: undefined, site: wrongSite, readClient: client(wrongSite) });
+  assert.deepEqual((await elsewhere.invoke('uploadStatus')).operations, []);
+  assert.equal((await elsewhere.invoke('refreshDetails', lookup)).status, 'unavailable');
+  f.workspaces.push({ id: 'unrelated', path: f.workspace });
+  assert.equal((await reader.invoke('refreshDetails', { ...lookup, workspaceId: 'unrelated' })).status, 'unavailable');
+  assert.equal((await reader.invoke('refreshDetails', { ...lookup, attempt: 2 })).status, 'unavailable');
+  f.setAccount({ ...account, id: 18 });
+  assert.equal((await refresh()).status, 'unavailable');
+  assert.deepEqual(reads, []);
+  f.setAccount(account);
+  assert.deepEqual(await refresh(), { status: 'readable', challengeId: '42', challengeUrl: 'https://site.invalid/challenge/42',
+    visibility: 'private', reviewStatus: 'pending' });
+  assert.deepEqual(reads, [[site + '/challenges/42', 'GET', 'Bearer ' + account.token]]);
+  for (body of [{ id: '43', contentGated: false, content: 'Wrong ID' }, { id: '42', content: 'Unspecified gate' }, { id: '42', contentGated: true, content: 'Restricted' },
+    { id: '42', contentGated: false, hasContent: true, content: ' ' }, null]) {
+    assert.equal((await refresh()).error, 'details_unverified');
+    assert.equal((await reader.invoke('uploadStatus')).operations[0].status, 'received');
+  }
+  body = { id: '42', contentGated: false, content: 'Fixture statement' };
+  onRead = () => f.setAccount({ ...account, id: 18 });
+  assert.equal((await refresh()).status, 'unavailable');
+  onRead = undefined;
+  f.setAccount(account);
+  const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
+  const journal = uploadJournal(await realpath(f.dataDir));
+  const [{ site: originalSite, ...legacy }] = journal.read(received.id);
+  assert.equal(originalSite, site);
+  journal.write(legacy);
+  assert.equal((await refresh()).status, 'readable');
+  assert.deepEqual((await elsewhere.invoke('uploadStatus')).operations, []);
+  const before = reads.length;
+  delete legacy.receipt.challengeUrl;
+  journal.write(legacy);
+  assert.equal((await refresh()).status, 'unavailable');
+  assert.deepEqual((await reader.invoke('uploadStatus')).operations, []);
+  assert.equal(reads.length, before);
+  assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry', 'upload']);
+});
+
+test('[140] source-only Worker receipt needs one exact author-list match before reading detail', async (t) => {
+  const { createPlaygroundClient } = await import('../lib/api.js');
+  const source = 'worker-task-source';
+  const f = await uploadExample(t, { upload: (options, bytes) => uploaded(options, bytes, {
+    challenge_id: null, sourceQuestionId: source, worker_response: { sourceQuestionId: source, packageSha256: digest(bytes) },
+  }) });
+  await f.invoke('prepare');
+  const received = await f.confirm(await f.plan());
+  assert.equal(received.status, 'received');
+  assert.deepEqual(received.receipt, { sourceQuestionId: source });
+  const pages = [ [{ id: 'wrong', sourceQuestionId: source + '-old' }], [{ id: 'target', sourceQuestionId: source }] ];
+  const paths = [];
+  const site = 'https://site.invalid/api';
+  const readClient = createPlaygroundClient({ baseUrl: site, fetchImpl: async (url, options) => {
+    assert.equal(options.method, 'GET');
+    assert.equal(options.headers.authorization, 'Bearer ' + account.token);
+    paths.push(url.pathname);
+    if (url.pathname === '/api/challenges/target') return Response.json({ id: 'target', contentGated: false, content: 'Readable' });
+    assert.equal(url.pathname, '/api/users/me/challenges');
+    const page = Number(url.searchParams.get('page'));
+    return Response.json({ page, hasMore: page < pages.length, items: pages[page - 1] });
+  } });
+  const reader = f.open({ readClient, uploadCli: undefined });
+  const refresh = () => reader.invoke('refreshDetails', { operationId: received.id, attempt: received.attempt });
+  assert.equal((await refresh()).challengeId, 'target');
+  assert.deepEqual(paths.splice(0), ['/api/users/me/challenges', '/api/users/me/challenges', '/api/challenges/target']);
+  pages[0].push({ id: 'also-matches', sourceQuestionId: source });
+  assert.equal((await refresh()).error, 'details_unverified');
+  assert.ok(paths.every((path) => path === '/api/users/me/challenges'));
+});
+
+test('[140] only the initiating confirmation can stop its running invocation and its unknown key survives restart', async (t) => {
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const f = await uploadExample(t, { upload: async (options, bytes) => {
+    started.resolve(options.signal);
+    await finish.promise;
+    return uploaded(options, bytes);
+  } });
+  const peer = new AbortController().signal;
+  const other = new AbortController().signal;
+  await f.invoke('prepare', {}, peer);
+  const plan = await f.plan('private', {}, peer);
+  const result = f.confirm(plan, peer);
+  try {
+    const signal = await started.promise;
+    const request = { confirmationId: plan.confirmationId };
+    for (const params of [{ ...request, draftId: 'another' }, { ...request, workspaceId: 'another' },
+      { ...request, taskDir: 'another' }, { confirmationId: crypto.randomUUID() }]) {
+      assert.equal((await f.invoke('stopUpload', params, peer)).status, 'unavailable');
+    }
+    assert.equal((await f.invoke('stopUpload', request, other)).status, 'unavailable');
+    f.setAccount({ ...account, id: 18 });
+    assert.equal((await f.invoke('stopUpload', request, peer)).status, 'unavailable');
+    assert.equal((await f.invoke('cancelUpload', request, peer)).status, 'uploading');
+    assert.equal(signal.aborted, false);
+    f.setAccount(account);
+    assert.equal((await f.invoke('stopUpload', request, peer)).status, 'stopping');
+    assert.equal(signal.aborted, true);
+    assert.equal((await f.invoke('uploadStatus')).operations[0].status, 'uploading');
+  } finally { finish.resolve(); }
+  const stopped = await result;
+  assert.equal(stopped.status, 'unknown');
+  assert.equal(stopped.packageRetained, true);
+  await f.service.dispose();
+  const reader = f.open({ uploadCli: undefined });
+  const [saved] = (await reader.invoke('uploadStatus')).operations;
+  assert.equal(saved.status, 'unknown');
+  assert.equal(saved.idempotencyKey, plan.idempotencyKey);
+  assert.deepEqual(f.calls.map(({ kind }) => kind), ['dry', 'upload']);
 });

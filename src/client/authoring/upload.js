@@ -18,9 +18,11 @@ function errorText(code) {
     account_required: msg('请在连接设置中核实 Playground 账号。', 'Verify your Playground account in Connection settings.'),
     account_identity_missing: msg('当前账号缺少用户编号或邮箱，无法核实上传身份。请在连接设置中切换到有用户编号或邮箱的账号。',
       'This account needs a user ID or email to verify uploads. In Connection settings, switch to an account with a user ID or email.'),
+    local_preparation_only: msg('当前宿主支持本地预检、打包预览和只读回执核对。正式上传需要经验证的固定快照和隔离宿主。',
+      'This host supports local preflight, package previews and read-only receipt checks. Formal uploads require a verified fixed snapshot and isolated host.'),
     confirm_again: msg('确认已失效。请检查当前账号和上传设置，再次核对。', 'Review the current account and upload settings, then open confirmation again.'),
     insecure_endpoint: msg('完整题包含隐藏评测材料，需要 HTTPS 上传端点。', 'Complete packages include hidden grading files and require an HTTPS upload endpoint.'),
-    upload_record_failed: msg('无法读写 Host 的上传记录，请检查私有目录。', 'Could not access the Host upload record. Check the private storage directory.'),
+    upload_record_failed: msg('无法读写 Host 的上传记录，请检查准备目录。', 'Could not access the Host upload record. Check the preparation directory.'),
     upload_worker_not_configured: msg('请为当前 Playground 站点配置匹配的上传端点。', 'Configure an upload endpoint for the current Playground site.'),
     upload_plan_failed: msg('无法生成确认信息。请检查 CLI、题包大小和上传端点。', 'Could not prepare confirmation. Check the CLI, package size and upload endpoint.'),
   }[code] || msg('暂时无法核对上传。请刷新状态。', 'Could not check the upload. Refresh its status.');
@@ -38,11 +40,13 @@ function facts(rows) {
 function packageFacts(value) {
   return facts([
     [msg('账号', 'Account'), value.accountName],
-    [msg('上传端点', 'Upload endpoint'), h('code', null, value.endpoint)],
+    [msg('站点', 'Playground site'), value.site],
+    [msg('Worker 上传端点', 'Worker upload endpoint'), h('code', null, value.endpoint)],
     [msg('可见性', 'Visibility'), visibilityLabel(value.visibility)],
     [msg('包摘要', 'Package digest'), h(React.Fragment, null, `ZIP · ${value.sizeBytes.toLocaleString()} B`,
       h('code', { className: 'pg-author-upload-sha' }, value.sha256))],
     [msg('幂等键', 'Idempotency key'), h('code', { title: value.idempotencyKey }, shortKey(value.idempotencyKey))],
+    [msg('最多发送次数', 'Maximum sends per confirmation'), value.maxSends],
     [msg('上传总时限', 'Upload time limit'), msg(`${value.timeout / 60000} 分钟`, `${value.timeout / 60000} minutes`)],
   ]);
 }
@@ -61,7 +65,20 @@ function refusal(status) {
   return `${reason} (HTTP ${status})`;
 }
 
-function Receipt({ operation }) {
+function Receipt({ operation, workspaceId, authoring }) {
+  const scope = useRequestScope([authoring, workspaceId, operation.id, operation.attempt]);
+  const [details, setDetails] = React.useState(null);
+  const check = async () => {
+    const request = scope.begin('details');
+    if (!request) return;
+    setDetails({ status: 'checking' });
+    try {
+      const value = await authoring({ action: 'refreshDetails', workspaceId, operationId: operation.id, attempt: operation.attempt }, request.signal);
+      if (request.isCurrent()) setDetails(value);
+    } catch {
+      if (request.isCurrent()) setDetails({ status: 'unavailable' });
+    } finally { request.finish(); }
+  };
   const { receipt, status, startedAt } = operation;
   const timestamp = new Date(startedAt).toLocaleString();
   return h('article', { className: 'pg-author-upload-record' },
@@ -72,10 +89,16 @@ function Receipt({ operation }) {
       [msg('赛题编号', 'Challenge ID'), receipt.challengeId],
       [msg('来源题目编号', 'Source question ID'), receipt.sourceQuestionId],
       [msg('平台处理', 'Platform processing'), receipt.wenyon === 'pending' ? msg('等待处理', 'Pending') : null],
-      [msg('赛题链接', 'Challenge link'), receipt.challengeUrl && h('a', { href: receipt.challengeUrl, target: '_blank', rel: 'noopener noreferrer' },
-        msg('在 Playground 查看', 'View in Playground'))],
     ]) : null,
-    status === 'received' ? h('p', null, msg('赛题详情和发布状态请以平台为准。', 'Check Playground for challenge details and publication status.')) : null,
+    status === 'received' ? h(React.Fragment, null,
+      action(msg('核对赛题详情', 'Check challenge details'), check, { disabled: details?.status === 'checking' }),
+      details?.status === 'readable' ? facts([
+        [msg('详情可查看', 'Details readable'), h('a', { href: details.challengeUrl, target: '_blank', rel: 'noopener noreferrer' },
+          msg(`在 Playground 查看 · ${details.challengeId}`, `View in Playground · ${details.challengeId}`))],
+        [msg('审核状态', 'Review status'), details.reviewStatus],
+        [msg('平台可见范围', 'Platform visibility'), details.visibility],
+      ]) : details?.status === 'unavailable' ? h('p', null, msg('尚未核实同题号的可读题面。已保留接收回执。',
+        'Readable challenge details could not be verified. The Worker receipt is retained.')) : null) : null,
     status === 'rejected' ? h('p', null, refusal(operation.httpStatus), ' ',
       msg('修正后请重新核对同一份题包并确认上传。', 'After resolving the issue, review the same package and confirm again.')) : null,
     status === 'unknown' ? h('p', null, retentionText(operation)) : null);
@@ -87,8 +110,8 @@ function retentionText({ packageRetained }) {
       'The original ZIP is unavailable. Check this upload in Playground, then prepare and review the package again.');
   }
   if (packageRetained !== true) {
-    return msg('暂时无法检查 Host 上的原题包。请检查私有目录或刷新状态，并在 Playground 核对这笔上传。',
-      'Could not check the original ZIP on the Host. Check private storage or refresh, and review this upload in Playground.');
+    return msg('暂时无法检查 Host 上的原题包。请检查准备目录或刷新状态，并在 Playground 核对这笔上传。',
+      'Could not check the original ZIP on the Host. Check the preparation directory or refresh, and review this upload in Playground.');
   }
   return msg('当前接口无法核对该笔上传。原题包与幂等键已保留，请在 Playground 核对。',
     'This upload cannot be verified through the current interface. The original ZIP and key are retained. Check its status in Playground.');
@@ -112,7 +135,7 @@ function mergeOperations(before, updates, replace = false) {
   return operations.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
-export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerified, accountIdentityMissing, warnings, expirePreview }) {
+export function UploadPanel({ authoring, workspaceId, draft, ready, uploadAvailable, accountVerified, accountIdentityMissing, warnings, expirePreview }) {
   const scope = useRequestScope([authoring, workspaceId, draft?.id, draft?.directory]);
   const bound = () => ({ workspaceId, draftId: draft?.id, taskDir: draft?.directory || '' });
   const [confirmation, setConfirmation] = React.useState(null);
@@ -218,8 +241,22 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerif
     }
   }
 
-  const showConfirmation = accountVerified && ready;
+  async function stop() {
+    const request = held.current;
+    if (!request || busy !== 'upload') return;
+    const operation = scope.begin('stop');
+    if (!operation) return;
+    try {
+      const value = await authoring({ ...request, action: 'stopUpload' }, operation.signal);
+      if (operation.isCurrent() && held.current === request && value.error) setError(value.error);
+    } catch {
+      if (operation.isCurrent() && held.current === request) setError('upload_status_failed');
+    } finally { operation.finish(); }
+  }
+
+  const showConfirmation = accountVerified && ready && uploadAvailable;
   const notes = [
+    ready && !uploadAvailable && errorText('local_preparation_only'),
     !ready && msg('请先生成有效的打包预览。', 'Prepare a valid package preview first.'),
     !accountVerified && errorText(accountIdentityMissing ? 'account_identity_missing' : 'account_required'),
   ].filter(Boolean);
@@ -228,13 +265,16 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerif
       h('h2', null, title()),
       confirmation ? h(React.Fragment, null,
         packageFacts(confirmation),
+        h('p', null, msg('完整 ZIP 包含隐藏评测材料。网络错误或可重试响应会使同一次 CLI 调用沿用原包和幂等键重发。',
+          'The ZIP includes hidden grading files. On a network error or retryable response, the same CLI call resends the original ZIP with the same key.')),
         warnings ? h('p', null, msg(`此题包有 ${warnings} 条预检警告，请核对。`,
           `Review the ${warnings} preflight warnings for this package.`)) : null,
         !confirmation.canUpload ? h('p', { className: 'pg-author-upload-alert', role: 'alert' },
           msg('完整题包含隐藏评测材料，不能明文传输。请平台提供 HTTPS 上传端点。',
             'Complete packages contain hidden grading files. The platform must provide an HTTPS upload endpoint.')) : null,
         h('div', { className: 'pg-author-actions' },
-          action(msg('取消', 'Cancel'), clear, { disabled: Boolean(busy) }),
+          busy === 'upload' ? action(msg('请求停止上传', 'Request upload stop'), stop)
+            : action(msg('取消', 'Cancel'), clear, { disabled: Boolean(busy) }),
           action(msg('确认上传', 'Confirm upload'), submit, { primary: true, disabled: !confirmation.canUpload || Boolean(busy) })))
         : action(msg('核对上传信息', 'Review upload'), () => open(), { primary: true, disabled: Boolean(busy) })) : null,
     notes.length && !confirmation ? h('p', null, notes.join(' ')) : null,
@@ -242,5 +282,5 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, accountVerif
     error ? h('p', { className: 'pg-author-upload-alert', role: 'alert' }, errorText(error)) : null,
     canRefresh ? h('section', { className: 'pg-author-upload-history', 'aria-label': msg('上传记录', 'Upload history') },
       h('header', null, h('h2', null, msg('上传记录', 'Upload history')), action(msg('刷新', 'Refresh'), refresh)),
-      operations.map((item) => h(Receipt, { key: item.id, operation: item }))) : null);
+      operations.map((item) => h(Receipt, { key: JSON.stringify([item.id, item.attempt]), operation: item, workspaceId, authoring }))) : null);
 }

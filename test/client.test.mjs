@@ -10875,7 +10875,7 @@ test('[review-142] keeps preflight running on picker cancel or same directory an
   assert.equal(signal.aborted, false);
   await click('更换题目目录');
   assert.equal(signal.aborted, false);
-  assert.match(text(report()), /正在创建快照并预检/);
+  assert.match(text(report()), /正在复制题目目录并预检/);
   await click('更换题目目录');
   assert.equal(signal.aborted, true);
   request.resolve(authoringReviewFailure);
@@ -10986,10 +10986,10 @@ test('[authoring-upload] confirmation disables insecure endpoints and renders th
   const inputs = [];
   const sha256 = 'a'.repeat(64);
   const taskDir = '/workspace/task';
-  const details = { accountName: 'Fixture author', sizeBytes: 500, timeout: 20 * 60 * 1000,
+  const details = { site: 'https://site.invalid/api', maxSends: 3, accountName: 'Fixture author', sizeBytes: 500, timeout: 20 * 60 * 1000,
     visibility: 'private', sha256, idempotencyKey: 'task-package:fixture-idempotency-key' };
   let secure = false;
-  const expected = { status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z',
+  const expected = { status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', uploadAvailable: true,
     preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] },
     archive: { sizeBytes: details.sizeBytes, sha256, counts: { agent: 2, runtime: 1, hidden: 2 } } };
   const { f, click, render } = await authoringReviewFixture(t, {
@@ -10997,6 +10997,8 @@ test('[authoring-upload] confirmation disables insecure endpoints and renders th
     authoring: async (input) => {
       inputs.push(input.action);
       if (input.action === 'prepare') return expected;
+      if (input.action === 'refreshDetails') return { status: 'readable', challengeId: '42',
+        reviewStatus: 'pending', visibility: 'private', challengeUrl: 'https://site.invalid/challenge/42' };
       if (input.action === 'uploadStatus') return { operations: [] };
       const endpoint = (secure ? 'https:' : 'http:') + '//worker.invalid/api/task-packages';
       if (input.action === 'plan') return { status: 'confirm_upload', confirmationId: 'new-confirmation', canUpload: secure, ...details, endpoint };
@@ -11007,6 +11009,9 @@ test('[authoring-upload] confirmation disables insecure endpoints and renders th
   });
   await click('开始预检');
   const upload = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  const local = f.render(upload.type, { ...upload.props, accountVerified: true, uploadAvailable: false });
+  assert.match(text(local), /只读回执核对/);
+  assert.equal(buttonLabeled(f, local, '核对上传信息'), undefined);
   const right = (accountVerified) => f.render(upload.type, { ...upload.props, accountVerified });
   assert.match(text(right(false)), /核实 Playground 账号/);
   assert.equal(f.find(right(false), (node) => node.type === 'section' && node.props['aria-label'] === '上传到平台'), undefined);
@@ -11017,6 +11022,9 @@ test('[authoring-upload] confirmation disables insecure endpoints and renders th
   buttonLabeled(f, right(true), '取消').props.onClick();
   secure = true;
   await buttonLabeled(f, right(true), '核对上传信息').props.onClick();
+  assert.match(text(right(true)), /https:\/\/site\.invalid\/api/);
+  assert.match(text(right(true)), /https:\/\/worker\.invalid\/api\/task-packages/);
+  assert.match(text(right(true)), /最多发送次数 3/);
   const submit = buttonLabeled(f, right(true), '确认上传');
   assert.equal(submit.props.disabled, false);
   await submit.props.onClick();
@@ -11024,7 +11032,12 @@ test('[authoring-upload] confirmation disables insecure endpoints and renders th
   const displayed = f.render(receipt.type, receipt.props);
   assert.match(text(displayed), /题包已接收/);
   assert.match(text(displayed), /赛题编号 42/);
-  assert.equal(f.find(displayed, (node) => node.type === 'a').props.href, 'https://site.invalid/challenge/42');
+  assert.equal(f.find(displayed, (node) => node.type === 'a'), undefined);
+  await f.mount(receipt);
+  await buttonLabeled(f, f.render(receipt.type, receipt.props), '核对赛题详情').props.onClick();
+  const checked = f.render(receipt.type, receipt.props);
+  assert.match(text(checked), /详情可查看/);
+  assert.equal(f.find(checked, (node) => node.type === 'a').props.href, 'https://site.invalid/challenge/42');
   assert.equal(inputs.filter((action) => action === 'confirm').length, 1);
 });
 
@@ -11034,7 +11047,7 @@ test('[upload-review] a delayed first confirmation cannot replace a second windo
   const firstConfirmation = Promise.withResolvers();
   const taskDir = '/workspace/task';
   const archive = { sizeBytes: 500, sha256: 'a'.repeat(64), counts: { agent: 2, runtime: 1, hidden: 2 } };
-  const ready = { status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', archive,
+  const ready = { status: 'ready', uploadAvailable: true, source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', archive,
     preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] } };
   const details = { ...archive, accountName: 'Fixture author', timeout: 20 * 60 * 1000, visibility: 'private',
     endpoint: 'https://worker.invalid/api/task-packages', idempotencyKey: 'task-package:fixture-idempotency-key' };
@@ -11107,7 +11120,7 @@ test('[review-147] shows private visibility without a selector and refreshes a s
   t.mock.timers.enable({ apis: ['setInterval'] });
   const taskDir = '/workspace/task';
   const archive = { sizeBytes: 500, sha256: 'a'.repeat(64), counts: { agent: 2, runtime: 1, hidden: 2 } };
-  const ready = { status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', archive,
+  const ready = { status: 'ready', uploadAvailable: true, source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', archive,
     preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] } };
   const details = { ...archive, accountName: 'Fixture author', timeout: 20 * 60 * 1000, visibility: 'private',
     endpoint: 'https://worker.invalid/api/task-packages', idempotencyKey: 'task-package:fixture-idempotency-key' };

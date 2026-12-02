@@ -78,6 +78,12 @@ Host 使用 PATH 中的 `codex`，Windows 使用 `codex.exe`。Windows 的 PATH 
 
 Playground 主控面板默认显示对话。DSH 开启开发者工具并提供轨迹视图时，可以在主控内容区上方切换 **对话** 和 **轨迹**。从工具记录打开轨迹会定位到对应的调用。
 
+## 准备 Harbor 题包
+
+在「出题」中选择已注册工作区内的一份单题目录。未登录也可以运行本地预检、查看打包预览。当前 DSH 宿主仅支持本地准备。正式上传需要固定的输入快照、经过验证的宿主存储隔离，以及线上 Worker 的去重和回执保留契约。
+
+登录上传时的站点和账号，可以核对已有的 Worker 回执。「核对赛题详情」检查返回的题号与可读题面。如果详情受限或上传结果未知，工作台保留原操作供后续核对。
+
 ## 查看提交和评分
 
 在 **提交** 页查看已关联的任务、提交历史和评分。浏览公开赛题通常可以直接开始。查看个人提交或提交评测前，打开右上角的 **连接设置**，[登录 Playground](guide/reference.md#log-in-with-an-api-token)。需要 CLI 的题目可安装 [Playground CLI](guide/reference.md#install-or-update-the-playground-cli)。

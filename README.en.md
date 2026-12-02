@@ -72,6 +72,12 @@ The controller receives instructions to link a delegated task to its challenge. 
 
 Each workspace has one controller. To reuse an ordinary chat, choose **Use this chat as the controller** in its workspace. The controller opens in **Chat** by default. When DSH developer tools provide a trajectory view, select **Trajectory** above the chat to inspect it. Opening a trajectory from a tool record takes you to that call.
 
+## Prepare a Harbor task
+
+In **Author**, choose a single task directory in a registered workspace. Local preflight and package preview work while signed out. Current DSH hosts support local preparation only. Formal upload requires a fixed source snapshot, verified storage isolation from editors and Agents, and a deployed Worker contract for deduplication and receipt retention.
+
+Sign in to the original site and account to check a saved Worker receipt. **Check challenge details** verifies the returned ID and readable challenge text. If access is restricted or the result is unknown, the workbench retains the original operation for reconciliation.
+
 ## Check submissions and scores
 
 Open **Submissions** for linked tasks, submission history and scores. You can usually browse public challenges immediately. Before viewing personal submissions or requesting evaluation, open **Connection settings** in the top right and sign in. Some challenges also require the Playground CLI. [Sign in with an API token](guide/reference.md#log-in-with-an-api-token) · [Install the Playground CLI](guide/reference.md#install-or-update-the-playground-cli)
