@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { renameSync } from 'node:fs';
+import fs, { renameSync } from 'node:fs';
 import { cp, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join, win32 } from 'node:path';
@@ -1061,7 +1062,28 @@ test('[upload-review] reclaims a pin left before the journal record was publishe
   const { identity, parentIdentity } = JSON.parse(await readFile(join(folder, 'owner.json'), 'utf8'));
   uploadJournal(await realpath(f.dataDir)).pin({ folder, identity, parentIdentity });
   assert.ok((await lstat(join(folder, 'uploads', 'pinned'))).isFile());
-  await f.service.dispose();
+  let denied = false;
+  let simulatedRename;
+  if (process.platform === 'win32') {
+    const rename = fs.renameSync;
+    simulatedRename = t.mock.method(fs, 'renameSync', (source, target) => {
+      if (source === folder && !denied) {
+        denied = true;
+        throw Object.assign(new Error('Temporary directory lock'), { code: 'EPERM' });
+      }
+      return rename(source, target);
+    });
+    syncBuiltinESMExports();
+  }
+  try {
+    await f.service.dispose();
+  } finally {
+    if (simulatedRename) {
+      simulatedRename.mock.restore();
+      syncBuiltinESMExports();
+    }
+  }
+  if (simulatedRename) assert.equal(denied, true);
   await assert.rejects(lstat(folder), { code: 'ENOENT' });
   assert.deepEqual((await f.open().invoke('uploadStatus')).operations, []);
 });
