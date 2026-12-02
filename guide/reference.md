@@ -77,9 +77,11 @@ Legacy check-card records can remain in history. They are historical directory
 information, not evidence that the current material passed validation. They
 cannot submit or provide a material selection for the new request.
 
-Author mode supports local preparation and confirmed private package uploads.
-The **切回参赛** action preserves receipts. Task creation always requires an
-explicitly named registered workspace.
+Author mode supports local preflight, package previews and read-only receipt
+reconciliation. The current DSH integration leaves formal uploads disabled.
+Formal uploads require a verified fixed snapshot, an isolated upload path, and
+verified Worker deduplication. The **切回参赛** action preserves receipts. Task
+creation always requires an explicitly named registered workspace.
 
 ## Global workbench and chat visualization
 

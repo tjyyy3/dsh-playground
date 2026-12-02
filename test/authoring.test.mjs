@@ -125,7 +125,7 @@ test(`${tag} CLI wrappers use exact local arguments and a credential-free enviro
   assert.equal(typeof createPlaygroundCli().taskPreflight, 'function');
   const dir = await mkdtemp(join(await realpath(tmpdir()), 'dsh-cli-local-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const script = join(dir, 'fake-cli.js');
+  const script = join(dir, 'fake-cli.cjs');
   await writeFile(script, `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
@@ -303,7 +303,7 @@ test(`${tag} prepares a task in a home workspace and refuses storage collisions`
 test(`${tag} reports the missing CLI when it vanishes between preflight and packaging`, async (t) => {
   const f = await example(t);
   const { createPlaygroundCli } = await modules();
-  const script = join(f.root, 'ephemeral-cli.js');
+  const script = join(f.root, 'ephemeral-cli.cjs');
   const { report } = await inspect(f.taskDir, 0);
   await writeFile(script, `#!/usr/bin/env node
 require('node:fs').unlinkSync(__filename);
