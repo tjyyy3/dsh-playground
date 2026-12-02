@@ -7885,11 +7885,11 @@ function challengeName(row) {
   return msg(challenge?.titleZh || challenge?.title, challenge?.title || challenge?.titleZh) || challenge?.id || row.label || msg("未命名任务", "Untitled task");
 }
 __name(challengeName, "challengeName");
-function controllerWorkflowTasks(rows, sessions, archivedIds) {
+function controllerWorkflowTasks(rows, sessions, archivedIds, { allowListValues = false } = {}) {
   return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
     if (mode === "external" || category === "maintenance" || archivedIds?.includes(childId)) return [];
     const projection = sessions.projectionsBySession?.[childId];
-    if (projection && projection.state !== "ready") return [];
+    if (projection && projection.state !== "ready" && !(allowListValues && (projection.state === "idle" || projection.state === "loading"))) return [];
     const info = sessions.byId[childId];
     const values = projection?.values ?? info?.projectionValues;
     const state = values?.playgroundTask;
@@ -8392,7 +8392,7 @@ function ControllerPanel(props) {
   const workbenchActive = props.usePanelInfo?.((info) => info.activePanelId === "playground") ?? true;
   const readNotices = useCompetitionNoticeReader(props.query, workbenchActive);
   const noticeEnabled = useNoticeEnabled(props.noticeMemory);
-  const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, dispatchChallenge } = props;
+  const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, controllerChallengeTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
   const sessions = useSessions((value) => value);
   const controllerTarget = useControllerTarget((value) => value);
@@ -8587,7 +8587,7 @@ function ControllerPanel(props) {
     return () => abort.abort();
   }, [workspaceId, retry]);
   React21.useEffect(() => {
-    setTaskSnapshot(null);
+    setTaskSnapshot((current) => current?.workspaceId === workspaceId && current.sessionId === expectedId ? current : null);
   }, [workspaceId, expectedId]);
   const tasksVisible = workbenchActive && view === "controller";
   const taskReadScope = useRequestScope([workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskRetry]);
@@ -8717,7 +8717,7 @@ function ControllerPanel(props) {
       await openControllerChat(state.sessionId);
       selectController(state.sessionId);
       if (state.linked) {
-        const value = await controllerTasks?.({ workspaceId: state.workspaceId, sessionId: state.sessionId, includeChallengeId: state.challenge.id }).catch(() => void 0);
+        const value = await controllerChallengeTasks?.({ workspaceId: state.workspaceId, sessionId: state.sessionId, challengeId: state.challenge.id }).catch(() => void 0);
         if (value?.kind !== "ready" || value.missingLinkedChildren || !value.linkedChildIds?.length || !state.childIds.every((id) => value.linkedChildIds.includes(id))) {
           setDispatchState({ ...state, phase: "error", code: "linked_task_unavailable" });
           return;
@@ -8878,16 +8878,15 @@ function ControllerPanel(props) {
   const [handoffTasks, setHandoffTasks] = React21.useState(null);
   React21.useEffect(() => {
     setHandoffTasks(null);
-    if (!handoffChallengeId || !handoffBase || !selectedController || !controllerTasks) return;
+    if (!handoffChallengeId || !handoffBase || !selectedController || !controllerChallengeTasks) return;
     const abort = new AbortController();
-    void controllerTasks({ workspaceId, sessionId: selectedController, includeChallengeId: handoffChallengeId }, abort.signal).then((snapshot) => {
+    void controllerChallengeTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, webBase: handoffBase }, abort.signal).then((snapshot) => {
       if (abort.signal.aborted || snapshot?.kind !== "ready") return;
-      const count = snapshot.rows?.filter(({ challenge }) => challenge?.id === handoffChallengeId && webRootOf(challenge.baseUrl) === handoffBase).length;
-      setHandoffTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, base: handoffBase, retry, count });
+      setHandoffTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, base: handoffBase, retry, count: snapshot.rows.length });
     }).catch(() => {
     });
     return () => abort.abort();
-  }, [workspaceId, selectedController, handoffChallengeId, handoffBase, retry, controllerTasks]);
+  }, [workspaceId, selectedController, handoffChallengeId, handoffBase, retry, controllerChallengeTasks]);
   const handoffTaskCount = handoffTasks?.workspaceId === workspaceId && handoffTasks.sessionId === selectedController && handoffTasks.challengeId === handoffChallengeId && handoffTasks.base === handoffBase && handoffTasks.retry === retry ? handoffTasks.count : void 0;
   const row = tasks?.rows?.find((item) => item.childId === selectedTask);
   const challengeGroups = /* @__PURE__ */ new Map();
@@ -8916,11 +8915,16 @@ function ControllerPanel(props) {
   const progressRows = controllerRows ?? knownLinks;
   const taskRows = controllerRows?.filter(({ category }) => category !== "maintenance");
   const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds);
+  const classifiedRows = new Map(cachedTasks?.value.rows.map((row2) => [row2.childId, row2]));
+  for (const row2 of controllerRows ?? []) classifiedRows.set(row2.childId, row2);
+  const addressTasks = controllerWorkflowTasks([...classifiedRows.values()], sessions, workspaces.archivedSessionIds);
+  const addressedChildIds = new Set(addressTasks.map(({ session }) => session.id));
   const catalogRows = expectedId && marker?.sessionId === expectedId && marker.workspaceId === workspaceId ? parentValues.subagentCatalog?.flatMap(({ id, mode }) => {
     const challenge = marker.taskChallenges?.[id];
-    return challenge ? [{ childId: id, mode, challenge }] : [];
+    const nativeChild = sessions.byId[id]?.parentId === expectedId && (mode === "continuable" || mode === "one-shot");
+    return challenge && nativeChild && !addressedChildIds.has(id) && classifiedRows.get(id)?.category !== "maintenance" ? [{ childId: id, mode, challenge }] : [];
   }) : void 0;
-  const addressTasks = controllerRows || !catalogRows ? workflowTasks : controllerWorkflowTasks(catalogRows, sessions, workspaces.archivedSessionIds);
+  addressTasks.push(...controllerWorkflowTasks(catalogRows, sessions, workspaces.archivedSessionIds, { allowListValues: true }));
   const controllerTaskAddresses = new Map(addressTasks.filter(({ mode }) => mode === "continuable" || mode === "one-shot").map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
   const taskAccount = authStatus === "authenticated" ? accountId : void 0;
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
@@ -11348,6 +11352,7 @@ var plugin = {
       promoteController: /* @__PURE__ */ __name((input) => requestHost("promoteController", input), "promoteController"),
       codexChats: /* @__PURE__ */ __name((input, signal) => requestHost("codexChats", input, signal), "codexChats"),
       controllerTasks: /* @__PURE__ */ __name((input, signal) => requestHost("controllerTasks", input, signal), "controllerTasks"),
+      controllerChallengeTasks: /* @__PURE__ */ __name((input, signal) => requestHost("controllerChallengeTasks", input, signal), "controllerChallengeTasks"),
       dispatchChallenge: /* @__PURE__ */ __name((input, signal) => requestHost("dispatchChallenge", input, signal), "dispatchChallenge"),
       inspectController: /* @__PURE__ */ __name((input, signal) => requestHost("inspectController", input, signal), "inspectController"),
       openController: /* @__PURE__ */ __name((input) => requestHost("openController", input), "openController"),

@@ -15,11 +15,12 @@ function challengeName(row) {
     || challenge?.id || row.label || msg('未命名任务', 'Untitled task');
 }
 
-export function controllerWorkflowTasks(rows, sessions, archivedIds) {
+export function controllerWorkflowTasks(rows, sessions, archivedIds, { allowListValues = false } = {}) {
   return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
     if (mode === 'external' || category === 'maintenance' || archivedIds?.includes(childId)) return [];
     const projection = sessions.projectionsBySession?.[childId];
-    if (projection && projection.state !== 'ready') return [];
+    if (projection && projection.state !== 'ready'
+      && !(allowListValues && (projection.state === 'idle' || projection.state === 'loading'))) return [];
     const info = sessions.byId[childId];
     const values = projection?.values ?? info?.projectionValues;
     const state = values?.playgroundTask;

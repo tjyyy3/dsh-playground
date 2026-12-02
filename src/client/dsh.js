@@ -105,6 +105,7 @@ const plugin = {
       promoteController: (input) => requestHost('promoteController', input),
       codexChats: (input, signal) => requestHost('codexChats', input, signal),
       controllerTasks: (input, signal) => requestHost('controllerTasks', input, signal),
+      controllerChallengeTasks: (input, signal) => requestHost('controllerChallengeTasks', input, signal),
       dispatchChallenge: (input, signal) => requestHost('dispatchChallenge', input, signal),
       inspectController: (input, signal) => requestHost('inspectController', input, signal),
       openController: (input) => requestHost('openController', input),

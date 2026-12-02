@@ -147,7 +147,7 @@ function ControllerPanel(props) {
   const workbenchActive = props.usePanelInfo?.((info) => info.activePanelId === 'playground') ?? true;
   const readNotices = useCompetitionNoticeReader(props.query, workbenchActive);
   const noticeEnabled = useNoticeEnabled(props.noticeMemory);
-  const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, dispatchChallenge } = props;
+  const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, controllerChallengeTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
   const sessions = useSessions((value) => value);
   const controllerTarget = useControllerTarget((value) => value);
@@ -305,7 +305,9 @@ function ControllerPanel(props) {
     }).catch((failure) => { if (!abort.signal.aborted) setError(failure.message); });
     return () => abort.abort();
   }, [workspaceId, retry]);
-  React.useEffect(() => { setTaskSnapshot(null); }, [workspaceId, expectedId]);
+  React.useEffect(() => {
+    setTaskSnapshot((current) => current?.workspaceId === workspaceId && current.sessionId === expectedId ? current : null);
+  }, [workspaceId, expectedId]);
   const tasksVisible = workbenchActive && view === 'controller';
   const taskReadScope = useRequestScope([workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskRetry]);
   React.useEffect(() => {
@@ -405,7 +407,7 @@ function ControllerPanel(props) {
       await openControllerChat(state.sessionId);
       selectController(state.sessionId);
       if (state.linked) {
-        const value = await controllerTasks?.({ workspaceId: state.workspaceId, sessionId: state.sessionId, includeChallengeId: state.challenge.id }).catch(() => undefined);
+        const value = await controllerChallengeTasks?.({ workspaceId: state.workspaceId, sessionId: state.sessionId, challengeId: state.challenge.id }).catch(() => undefined);
         if (value?.kind !== 'ready' || value.missingLinkedChildren || !value.linkedChildIds?.length || !state.childIds.every((id) => value.linkedChildIds.includes(id))) {
           setDispatchState({ ...state, phase: 'error', code: 'linked_task_unavailable' });
           return;
@@ -548,17 +550,15 @@ function ControllerPanel(props) {
   const [handoffTasks, setHandoffTasks] = React.useState(null);
   React.useEffect(() => {
     setHandoffTasks(null);
-    if (!handoffChallengeId || !handoffBase || !selectedController || !controllerTasks) return;
+    if (!handoffChallengeId || !handoffBase || !selectedController || !controllerChallengeTasks) return;
     const abort = new AbortController();
-    void controllerTasks({ workspaceId, sessionId: selectedController, includeChallengeId: handoffChallengeId }, abort.signal)
+    void controllerChallengeTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, webBase: handoffBase }, abort.signal)
       .then((snapshot) => {
         if (abort.signal.aborted || snapshot?.kind !== 'ready') return;
-        const count = snapshot.rows?.filter(({ challenge }) =>
-          challenge?.id === handoffChallengeId && webRootOf(challenge.baseUrl) === handoffBase).length;
-        setHandoffTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, base: handoffBase, retry, count });
+        setHandoffTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, base: handoffBase, retry, count: snapshot.rows.length });
       }).catch(() => {});
     return () => abort.abort();
-  }, [workspaceId, selectedController, handoffChallengeId, handoffBase, retry, controllerTasks]);
+  }, [workspaceId, selectedController, handoffChallengeId, handoffBase, retry, controllerChallengeTasks]);
   const handoffTaskCount = handoffTasks?.workspaceId === workspaceId && handoffTasks.sessionId === selectedController &&
     handoffTasks.challengeId === handoffChallengeId && handoffTasks.base === handoffBase && handoffTasks.retry === retry
     ? handoffTasks.count : undefined;
@@ -586,15 +586,20 @@ function ControllerPanel(props) {
   const progressRows = controllerRows ?? knownLinks;
   const taskRows = controllerRows?.filter(({ category }) => category !== 'maintenance');
   const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds);
-  // Before the Host classifies the children, only a saved challenge link
-  // identifies a participation task in the native catalog.
+  const classifiedRows = new Map(cachedTasks?.value.rows.map((row) => [row.childId, row]));
+  for (const row of controllerRows ?? []) classifiedRows.set(row.childId, row);
+  const addressTasks = controllerWorkflowTasks([...classifiedRows.values()], sessions, workspaces.archivedSessionIds);
+  const addressedChildIds = new Set(addressTasks.map(({ session }) => session.id));
+  // The native list can have task values before an explicit projection load marks them ready.
+  // A current challenge link and native catalog entry can supply an address in that case.
   const catalogRows = expectedId && marker?.sessionId === expectedId && marker.workspaceId === workspaceId
     ? parentValues.subagentCatalog?.flatMap(({ id, mode }) => {
       const challenge = marker.taskChallenges?.[id];
-      return challenge ? [{ childId: id, mode, challenge }] : [];
+      const nativeChild = sessions.byId[id]?.parentId === expectedId && (mode === 'continuable' || mode === 'one-shot');
+      return challenge && nativeChild && !addressedChildIds.has(id) && classifiedRows.get(id)?.category !== 'maintenance'
+        ? [{ childId: id, mode, challenge }] : [];
     }) : undefined;
-  const addressTasks = controllerRows || !catalogRows ? workflowTasks
-    : controllerWorkflowTasks(catalogRows, sessions, workspaces.archivedSessionIds);
+  addressTasks.push(...controllerWorkflowTasks(catalogRows, sessions, workspaces.archivedSessionIds, { allowListValues: true }));
   const controllerTaskAddresses = new Map(addressTasks
     .filter(({ mode }) => mode === 'continuable' || mode === 'one-shot')
     .map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));

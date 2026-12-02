@@ -164,28 +164,45 @@ test('competition handoff reopens an explicitly linked challenge and retries the
   const f = await fixture(t);
   const { workspaceId, sessionId, challengeId } = handoff;
   f.put(workspaceId, sessionId, f.snapshot({ workspaceId, sessionId }));
-  const children = [{ id: 'linked-child', mode: 'external', createdAt: 1 }];
+  const children = [{ id: 'linked-child', mode: 'continuable', createdAt: 1 }];
+  const historyReads = [];
   const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { listChildren: async () => children } : previous(name);
+  const services = (name) => name === 'subagents' ? { listChildren: async () => children } : previous(name);
+  f.ctx.get = services;
   const { agent } = await f.ctx.sessionController.resolveAgent(sessionId);
   const { association } = await f.controller.linkTask({ child_id: 'linked-child', challenge_id: challengeId }, { agent, signal: new AbortController().signal });
+  // Use fresh classification state so the earlier link does not satisfy the lookup's history read.
+  const controller = createController(f.ctx, (name) => name === 'sessionQuery'
+    ? { readSession: async (id) => { historyReads.push(id); } } : services(name), f.client);
   const entry = f.live.get(sessionId);
   entry.marker = controllerProjection.apply(entry.marker, { seq: 5, type: 'tool/result', data: { meta: { playgroundControllerAssociation: association } } });
+  const associate = (childId, challenge, seq) => {
+    children.push({ id: childId, mode: 'continuable', createdAt: seq });
+    entry.marker = controllerProjection.apply(entry.marker, { seq, type: 'tool/result', data: {
+      meta: { playgroundControllerAssociation: { ...association, childId, challenge } },
+    } });
+  };
+  associate('web-alias', { ...association.challenge, baseUrl: 'https://playground.example.test/' }, 6);
+  associate('other-platform', { ...association.challenge, baseUrl: 'https://other.example.test/api' }, 7);
   await f.ctx.get('sessions').flush(agent.session);
-  children.push(...Array.from({ length: 102 }, (_, index) => ({ id: 'newer-' + index, mode: 'external', createdAt: 10 + index })));
+  children.push(...Array.from({ length: 102 }, (_, index) => ({ id: 'newer-' + index, mode: 'continuable', createdAt: 10 + index })));
   const notice = { scope: 'https://playground.example.test', key: 'period-9' };
-  const linked = await f.controller.dispatch({ ...handoff, notice });
+  const linked = await controller.dispatch({ ...handoff, notice });
   assert.equal(linked.kind, 'linked');
   assert.equal(linked.childId, 'linked-child');
-  const focused = await f.controller.tasks({ workspaceId, sessionId, includeChallengeId: challengeId });
+  const challengeRows = await controller.challengeTasks({ workspaceId, sessionId, challengeId, webBase: notice.scope });
+  assert.deepEqual(challengeRows.rows.map(({ childId }) => childId), ['linked-child', 'web-alias']);
+  assert.deepEqual(historyReads, ['linked-child', 'web-alias'], 'explicit lookup classifies only associated children');
+  const focused = await controller.tasks({ workspaceId, sessionId, includeChallengeId: challengeId });
   assert.deepEqual(focused.linkedChildIds, ['linked-child']);
   assert.ok(focused.rows.some((row) => row.childId === 'linked-child'));
-  assert.equal((await f.controller.tasks({ workspaceId, sessionId })).rows.length, 100);
+  assert.equal((await controller.tasks({ workspaceId, sessionId })).rows.length, 100);
+  assert.equal(historyReads.filter((id) => id.startsWith('newer-')).length, 100);
   f.options.challengeGated = true;
-  assert.equal((await f.controller.dispatch({ ...handoff, notice })).code, 'content_gated');
+  assert.equal((await controller.dispatch({ ...handoff, notice })).code, 'content_gated');
   f.options.challengeGated = false;
   children.shift();
-  assert.equal((await f.controller.dispatch({ ...handoff, notice })).code, 'linked_task_unavailable');
+  assert.equal((await controller.dispatch({ ...handoff, notice })).code, 'linked_task_unavailable');
   assert.equal(f.disk.get(sessionId).values.playgroundController.taskChallenges['linked-child'].id, challengeId);
   assert.deepEqual(f.promptRequests, []);
   const readsBeforeWrongPlatform = f.challengeReads.length;
@@ -273,6 +290,8 @@ for (const history of ['complete', 'missing', 'truncated', 'wrong-session', 'dif
       const focused = await f.controller.tasks({ ...marker, includeChallengeId: challengeId });
       assert.equal(focused.rows.find((row) => row.childId === 'child-0')?.challenge.id, challengeId);
       assert.deepEqual(focused.linkedChildIds, ['child-0', 'child-100']);
+      const found = await f.controller.challengeTasks({ ...marker, challengeId });
+      assert.deepEqual(found.rows.map(({ childId }) => childId), ['child-0', 'child-100']);
       assert.equal((await f.controller.dispatch({ ...input, challengeId: 'other-0' })).kind, 'accepted');
       assert.equal(f.promptRequests.length, 1);
       assert.equal(reads.length, 1);
