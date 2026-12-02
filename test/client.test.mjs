@@ -10062,6 +10062,11 @@ test('[followup] account results find the original native task across workspaces
   assert.equal(action.props.attemptId, 20);
   const archived = score({ archivedSessionIds: [child.id] });
   assert.equal(f.component(archived, 'FollowupAction'), undefined);
+  const activeFork = score({
+    byId: { ...byId, [child.id]: { ...child, workspaceId: 'ws-b' } },
+    archivedSessionIds: [parent.id],
+  });
+  assert.equal(f.component(activeFork, 'FollowupAction').props.sessionId, child.id);
   const duplicate = { ...child, id: 'archived-duplicate', projectionValues: { playgroundTask: state } };
   const ambiguous = score({ byId: { ...byId, [duplicate.id]: duplicate }, archivedSessionIds: [duplicate.id] });
   assert.equal(f.component(ambiguous, 'FollowupAction'), undefined);

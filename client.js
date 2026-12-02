@@ -10839,7 +10839,7 @@ function SubmitPage({
     if (owners.length > 1) return { reason: msg("提交编号的任务归属不唯一。", "Several tasks record this submission.") };
     const { owner, task } = owners[0] ?? {};
     const parent = byId[owner?.parentId];
-    if (task?.mode !== "participate" || task.baseUrl !== platformBase || archivedSessionIds?.includes(owner.id) || parent && archivedSessionIds?.includes(parent.id) || archivedTasks.some((item) => item.id === owner.id)) return historyOnly;
+    if (task?.mode !== "participate" || task.baseUrl !== platformBase || archivedSessionIds?.includes(owner.id) || archivedTasks.some((item) => item.id === owner.id)) return historyOnly;
     const workspaceId2 = owner.workspaceId ?? workspaceOf(owner, task)?.workspaceId ?? (parent && workspaceOf(parent)?.workspaceId);
     return { workspaceId: workspaceId2, sessionId: owner.id, account, baseUrl: platformBase, followup, open: openOriginal };
   }, "analysisFor");

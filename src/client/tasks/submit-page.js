@@ -390,7 +390,7 @@ export function SubmitPage({ active, account, accountName, platformBase, taskSes
     const { owner, task } = owners[0] ?? {};
     const parent = byId[owner?.parentId];
     if (task?.mode !== 'participate' || task.baseUrl !== platformBase
-      || archivedSessionIds?.includes(owner.id) || (parent && archivedSessionIds?.includes(parent.id))
+      || archivedSessionIds?.includes(owner.id)
       || archivedTasks.some(item => item.id === owner.id)) return historyOnly;
     const workspaceId = owner.workspaceId ?? workspaceOf(owner, task)?.workspaceId ?? (parent && workspaceOf(parent)?.workspaceId);
     return { workspaceId, sessionId: owner.id, account, baseUrl: platformBase, followup, open: openOriginal };
