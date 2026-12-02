@@ -91,6 +91,28 @@ test('a controller replaced during the final identity read cannot receive the ex
   assert.deepEqual(f.deliveries, []);
 });
 
+for (const change of ['account', 'platform', 'browser peer']) {
+  test(`an explanation cannot queue after the ${change} changes during controller lookup`, async () => {
+    const f = fixture();
+    const checking = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    let token = 'test-token';
+    f.client.currentToken = async () => token;
+    f.client.getCurrentUser = async ({ token }) => ({ authenticated: true,
+      user: { id: token === 'test-token' ? 'user' : 'another' } });
+    f.controller.inspect = async () => { checking.resolve(); return resume.promise; };
+    const result = f.send({ operation: 'explain', sessionId: 'controller' });
+    await checking.promise;
+    if (change === 'account') token = 'another-token';
+    if (change === 'platform') f.client.baseUrl += '/other';
+    if (change === 'browser peer') f.ctx.get('connection').browserPeer = { principal: { kind: 'owner' } };
+    resume.resolve({ kind: 'existing', sessionId: 'controller' });
+    const reply = await result;
+    assert.deepEqual([reply.kind, f.deliveries.length], ['blocked', 0]);
+    assert.equal(reply.address, undefined);
+  });
+}
+
 test('a late platform read cannot survive a change of identity, platform or selected target', async () => {
   for (const change of ['account', 'platform', 'selection']) {
     const f = fixture();
@@ -141,6 +163,24 @@ test('native followups require a continuable direct child, a live parent and act
   f.ctx.invocation.peer = { principal: { kind: 'owner' } };
   assert.equal((await f.send(target)).kind, 'blocked');
   assert.equal(f.deliveries.length, 1);
+});
+
+test('native task admission uses the credential checked for delivery', async () => {
+  const f = fixture();
+  let token = 'test-token';
+  f.client.currentToken = async () => token;
+  f.access.decide = ({ action }) => {
+    if (action === 'subagents/prompt') queueMicrotask(() => { token = 'another-token'; });
+    return { kind: 'allow' };
+  };
+  const prompt = f.subagents.prompt;
+  const tokensAtAdmission = [];
+  f.subagents.prompt = (...args) => {
+    tokensAtAdmission.push(token);
+    return prompt(...args);
+  };
+  assert.equal((await f.send({ sessionId: 'child' })).kind, 'accepted');
+  assert.deepEqual(tokensAtAdmission, ['test-token']);
 });
 
 test('explicit child delivery refusals give the reason and verified original address', async () => {
