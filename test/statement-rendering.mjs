@@ -53,3 +53,12 @@ test('an isolated URL preserves the following indented code and literal fallback
   assert.equal(result.querySelector('a, img, b'), null);
   assert.equal(render(content, (_slot, _input, { fallback }) => fallback).textContent, content);
 });
+
+test('a grading table keeps formulas and turns reference links into text', () => {
+  const statement = '| Formula | Reference |\n| --- | --- |\n| $x < y$ | [rubric](https://example.test/rubric) |';
+  const result = render(statement);
+  const cells = result.querySelectorAll('tbody td');
+  assert.equal(cells[0]?.querySelector('.katex annotation')?.textContent, 'x < y');
+  assert.equal(cells[1]?.textContent, 'rubric');
+  assert.equal(result.querySelector('a, pre.pg-statement'), null);
+});

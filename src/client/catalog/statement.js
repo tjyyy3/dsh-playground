@@ -36,8 +36,11 @@ function blockMarkdown(source, block, definitions) {
   if (!needsIsolation(original) && !original.includes(']')) return original;
   let cursor = block.from;
   let output = '';
-  if (!/\$|\\[([]/.test(original)) {
+  const ambiguousInline = /\$|\\[([]/;
+  // GFM parses table cells independently, so math in one cell needn't protect the others.
+  if (block.name === 'Table' || !ambiguousInline.test(original)) {
     block.cursor().iterate((node) => {
+      if (node.name === 'TableCell' && ambiguousInline.test(source.slice(node.from, node.to))) return false;
       if (node.name !== 'Link' && node.name !== 'Image') return;
       const [open, close, destination] = node.node.getChildren('LinkMark');
       if (!open || !close) return;

@@ -9279,10 +9279,10 @@ test('Home and Catalog restore Escape focus after reading the formatted XRD stat
       const { f } = page;
       const dom = focusDom(t);
       const library = f.registrations.get('playground.library');
-      const panel = entry === 'home' ? page.home() : f.find(f.render(library.Component, {
+      const panel = entry === 'catalog' ? f.find(f.render(library.Component, {
         ...page.props, libraryOnly: true, section: 'catalog',
-      }), (node) => node.type?.name === 'CatalogPanel');
-      const owner = () => f.render(panel.type, panel.props);
+      }), (node) => node.type?.name === 'CatalogPanel') : undefined;
+      const owner = entry === 'home' ? () => page.renderHome() : () => f.render(panel.type, panel.props);
       const initial = entry === 'home' ? await page.mount() : await f.mount(panel);
       const heading = dom.node('heading');
       const headingRef = f.find(initial, (n) => n.type === (entry === 'home' ? 'h1' : 'h2')).props.ref;
