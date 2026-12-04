@@ -54,8 +54,8 @@ function deadline(schedule, now) {
     : (hours < 24 ? msg('约剩 ' + hours + ' 小时', '~' + hours + ' h left') : msg('剩 ' + days + ' 天', days + ' d left'));
 }
 
-function homeAction(label, onClick, primary = false, extra = {}) {
-  return h('button', { ...extra, type: 'button', className: 'pg-button' + (primary ? ' pg-primary' : ''), onClick }, label);
+function homeAction(label, onClick, primary = false) {
+  return h('button', { type: 'button', className: 'pg-button' + (primary ? ' pg-primary' : ''), onClick }, label);
 }
 
 function sectionStatus(block) {
@@ -93,7 +93,7 @@ function statsRow(sections) {
   }));
 }
 
-function useHomeSections(query) {
+export function useHomeSections(query) {
   const scope = useRequestScope([query]);
   const [home, setHome] = React.useState(null);
   const [manualScope, setManualScope] = React.useState(null);
@@ -142,6 +142,7 @@ function useHomeSections(query) {
   }
 
   React.useEffect(() => {
+    if (!query) return;
     const request = scope.begin('cache');
     if (!request) return;
     const showCached = async () => {
@@ -270,8 +271,7 @@ function latestAttempt(result, account) {
       ? item : latest, undefined);
 }
 
-export function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
-  const [sections, refreshHome, refreshing] = useHomeSections(query);
+export function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
   const heading = React.useRef(null);
@@ -310,10 +310,7 @@ export function HomePanel({ query, account, authStatus, workspace, inspection, c
     h('style', null, homeCss),
     h('div', { className: 'pg-home-top' },
       h('section', { className: 'pg-home-hero' },
-        h('div', { className: 'pg-home-intro-row' },
-          h('p', { className: 'pg-home-kicker' }, msg('OPEN AGENTIC SCIENCE PLATFORM', 'OPEN AGENTIC SCIENCE PLATFORM')),
-          homeAction(refreshing ? msg('刷新中…', 'Refreshing…') : msg('刷新首页', 'Refresh home'), refreshHome, false,
-            { 'aria-disabled': refreshing, 'aria-busy': refreshing })),
+        h('p', { className: 'pg-home-kicker' }, msg('OPEN AGENTIC SCIENCE PLATFORM', 'OPEN AGENTIC SCIENCE PLATFORM')),
         h('h1', { tabIndex: -1, ref: heading }, msg('从一道题直击科研现场', 'Start with a real research challenge')),
         h('p', { className: 'pg-home-tagline' }, msg('碳基硅基各显本领。', 'A place for people and agents to do science.')),
         h('div', { className: 'pg-home-actions' }, homeAction(msg('浏览赛题', 'Browse challenges'), () => actions.browse(), true),

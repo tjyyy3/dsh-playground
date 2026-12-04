@@ -15,7 +15,7 @@ import { codexCss, ExternalCodexChats } from './codex-chats.js';
 import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
 import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader, useNoticeEnabled } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
-import { HomePanel } from '../home/index.js';
+import { HomePanel, useHomeSections } from '../home/index.js';
 import { playgroundTaskSessions } from '../tasks/sessions.js';
 import { AuthoringPanel } from '../authoring/index.js';
 import { taskEvidence } from './task-evidence.js';
@@ -27,6 +27,8 @@ function lineIcon(path, size = 16, viewBox = '0 0 16 16') {
   return h('svg', { width: size, height: size, viewBox, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3,
     strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: path }));
 }
+
+const refreshIcon = (size) => lineIcon('M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75', size);
 
 function controllerBrand(onClick, label = msg('Playground 首页', 'Playground home')) {
   return h('button', { type: 'button', className: 'pg-controller-brand', onClick, 'aria-label': label },
@@ -159,6 +161,9 @@ function ControllerPanel(props) {
   const [busy, setBusy] = React.useState(false);
   const [errorMessage, setError] = React.useState('');
   const [view, updateView] = React.useState(() => props.controllerSelection.view || 'home');
+  const homeView = view === 'home';
+  const [homeSections, refreshHome, refreshingHome] = useHomeSections(homeView ? props.query : null);
+  const homeRefreshLabelId = React.useId();
   const setView = (next) => {
     props.controllerSelection.view = next;
     updateView(next);
@@ -596,7 +601,7 @@ function ControllerPanel(props) {
       if (failureOpenScope.isCurrent()) setFailureOpen(failureOpenScope);
     }
   };
-  const homeTaskSessions = view === 'home' ? playgroundTaskSessions(sessions).filter(({ id }) => !workspaces.archivedSessionIds?.includes(id)) : undefined;
+  const homeTaskSessions = homeView ? playgroundTaskSessions(sessions).filter(({ id }) => !workspaces.archivedSessionIds?.includes(id)) : undefined;
   const childAddress = expectedId && (row?.mode === 'continuable' || row?.mode === 'one-shot')
     ? { parentSessionId: expectedId, childSessionId: row.childId, mode: row.mode } : null;
   const evidenceLabels = {
@@ -687,7 +692,7 @@ function ControllerPanel(props) {
     h('header', { className: 'pg-controller-task-head' },
       h('h2', { id: 'pg-controller-task-details-title', tabIndex: -1, ref: (node) => { pane.details = node; } }, msg('任务详情', 'Task details')),
       h('button', { type: 'button', className: 'pg-button pg-controller-refresh', disabled: !expectedId,
-        'aria-label': msg('刷新任务', 'Refresh tasks'), onClick: refreshTaskList }, lineIcon('M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75', 14)),
+        'aria-label': msg('刷新任务', 'Refresh tasks'), onClick: refreshTaskList }, refreshIcon(14)),
       h('button', { type: 'button', className: 'pg-button', onClick: toggleTaskDetails }, msg('返回主控对话', 'Back to controller chat'))),
     tasks?.kind === 'ready' ? h('div', { className: 'pg-controller-task-content' },
       h('p', { className: 'pg-controller-task-intro' }, msg(
@@ -764,6 +769,10 @@ function ControllerPanel(props) {
       h('nav', { className: 'pg-controller-tabs', role: 'tablist', 'aria-label': msg('Playground 导航', 'Playground navigation'), onKeyDown: (event) => { const ids = PRIMARY_TABS; const index = Math.max(0, ids.indexOf(view)); if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length; selectTab(ids[next]); event.currentTarget.querySelectorAll('[role=tab]')[next]?.focus(); } },
         [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')], ['author', msg('出题', 'Author')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, title))),
       h('div', { className: 'pg-controller-account' },
+        homeView ? h('div', { className: 'pg-preference pg-overview-refresh' },
+          h('button', { type: 'button', className: 'pg-controller-icon', 'aria-labelledby': homeRefreshLabelId,
+            'aria-disabled': refreshingHome, 'aria-busy': refreshingHome, onClick: refreshHome }, refreshIcon(18)),
+          h('span', { id: homeRefreshLabelId, className: 'pg-preference-tip', role: 'tooltip' }, msg('刷新平台概览', 'Refresh overview'))) : null,
         h('button', { type: 'button', className: 'pg-button', 'aria-haspopup': 'dialog',
           onClick: () => setHelpOpen(true) }, msg('帮助', 'Help')),
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === 'controller', open: showVersion }), h(PreferenceMenu, { kind: 'language' }), h(PreferenceMenu, { kind: 'theme' }),
@@ -777,7 +786,7 @@ function ControllerPanel(props) {
         view === 'controller' ? h('button', { className: 'pg-controller-icon', ref: (node) => { pane.toggle = node; }, title: showTasks ? msg('隐藏任务侧栏', 'Hide task sidebar') : msg('显示任务侧栏', 'Show task sidebar'), 'aria-label': showTasks ? msg('隐藏任务侧栏', 'Hide task sidebar') : msg('显示任务侧栏', 'Show task sidebar'), 'aria-expanded': showTasks, 'aria-controls': 'pg-controller-tasks', onClick: toggleTasks },
           h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true }, h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }), h('path', { d: 'M15 4v16' }))) : null)),
     h('div', { className: 'pg-controller-body', ref: (node) => { pane.body = node; } },
-      view === 'home' ? h(HomePanel, { query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
+      homeView ? h(HomePanel, { sections: homeSections, query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
         inspection, controllerId: homeController, taskRows, controllerRows, taskSessions: homeTaskSessions, webBase: configuredBase,
         requestTask: props.requestTask,
         handoff: { state: dispatchState, start: (challenge) => startHandoff(challenge, undefined, { webBase: configuredBase }) },
@@ -828,7 +837,7 @@ function ControllerPanel(props) {
               msg(`${taskCount} 个 · ${challengeGroups.size} 道赛题`, `${taskCount} tasks · ${challengeGroups.size} challenges`)) : null,
             h('button', { type: 'button', className: 'pg-button pg-controller-refresh', disabled: !expectedId,
               'aria-label': msg('刷新任务', 'Refresh tasks'), onClick: refreshTaskList },
-              lineIcon('M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75', 14)),
+              refreshIcon(14)),
             h('details', { className: 'pg-controller-evidence-info' },
               h('summary', null, h('span', { 'aria-hidden': true }, 'ⓘ'), msg('状态从哪来', 'Status sources')),
               h('ul', null, Object.entries(evidenceLabels).map(([kind, label]) => h('li', { key: kind },
