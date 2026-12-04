@@ -9173,7 +9173,8 @@ test('[home] keeps entry points and all five readiness steps available when all 
   const page = await homeFixture(t, Error('offline'));
   const tree = await page.mount();
   assert.match(text(tree), /浏览赛题.*创建主控.*我的工作.*准备就绪检查/);
-  assert.match(text(tree), /浏览赛题.*读公开题面无需登录.*验证标准.*检查结果.*主控负责读题和分派.*子智能体在所选目录执行.*由你向该题任务明确提出提交/);
+  assert.match(text(tree), /从一道题直击科研现场 碳基硅基各显本领。 浏览赛题.*浏览公开赛题无需登录/);
+  assert.doesNotMatch(text(tree), /补充假设和验证标准/);
   assert.ok(buttonLabeled(page.f, tree, '浏览赛题'));
   assert.match(text(tree), /进行中的比赛.*读取失败.*最新挑战.*读取失败.*实时动态.*读取失败/);
   assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '重试').length, 6);
@@ -10158,8 +10159,23 @@ async function settingsPageFixture(t, { version = null, cliUpdate, configuredBas
     .props.onStatusChange('unauthenticated', undefined, configuredBase, update);
   if (cliUpdate) reportCliUpdate(cliUpdate);
   const checks = { subscribe: () => () => {}, getSnapshot: () => ({ version }) };
-  return { f, main, props, root, page, connection, open, getPage, reportCliUpdate,
-    render: () => f.render(page.type, { ...getPage().props, checks, configuredBase }) };
+  let cliType;
+  const render = () => {
+    const tree = f.render(page.type, { ...getPage().props, checks, configuredBase });
+    if (cliType && !f.find(tree, (node) => node.type === cliType)) {
+      f.unmount(cliType);
+      cliType = undefined;
+    }
+    return tree;
+  };
+  const renderCli = () => {
+    const cli = f.find(render(), (node) => node.type?.name === 'CliSettings');
+    cliType = cli.type;
+    return f.render(cli.type, cli.props);
+  };
+  const checkLocalCli = () => f.find(renderCli(), (node) =>
+    buttonLabelled('检测本机 CLI')(node) || buttonLabelled('重试')(node)).props.onClick();
+  return { f, main, props, root, page, connection, open, getPage, reportCliUpdate, render, renderCli, checkLocalCli };
 }
 
 for (const authFailure of [false, true]) {
@@ -10390,7 +10406,7 @@ test('[settings-page] switch steps advance to confirmation and cancellation keep
 test('[settings-page] CLI advisory uses the reported versions and the API address is read-only', async (t) => {
   const h = await settingsPageFixture(t, { cliUpdate: { current: '0.5.0', latest: '0.6.0' }, configuredBase: 'https://example.test/api' });
   const tree = h.render();
-  assert.match(text(tree), /Playground CLI.*CLI 需更新.*0\.5\.0.*0\.6\.0.*查看安装或更新说明/);
+  assert.match(text(h.renderCli()), /CLI 需更新.*0\.5\.0.*0\.6\.0.*查看安装或更新说明/);
   const input = h.f.find(tree, (node) => node.type === 'input' && node.props.type === 'url');
   assert.equal(input.props.readOnly, true);
   assert.equal(input.props.value, 'https://example.test/api');
@@ -10401,7 +10417,7 @@ test('[onboarding] the CLI runs on click and Home and settings reuse its result 
   const reads = [];
   let result;
   h.props.query = async (input) => { reads.push(input); return result; };
-  const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
+  const section = h.renderCli;
   assert.match(text(section()), /CLI 需更新.*1\.0\.0.*1\.0\.1/);
   assert.doesNotMatch(text(section()), /尚未手动检测/);
   assert.deepEqual(reads, []);
@@ -10415,7 +10431,7 @@ test('[onboarding] the CLI runs on click and Home and settings reuse its result 
   ]) {
     result = response;
     const before = reads.length;
-    await h.f.find(section(), (node) => node.type === 'button').props.onClick();
+    await h.checkLocalCli();
     assert.match(text(section()), label);
     assert.equal(text(section()).includes('CLI 需更新'), warning);
     if (response.status === 'not_found') assert.ok(h.f.find(section(), (node) => node.type === 'a' && node.props.href.endsWith('#install-or-update-the-playground-cli')));
@@ -10439,8 +10455,10 @@ test('[onboarding] copying the upgrade request leaves execution in the user’s 
     await delayed;
   } } }));
   const h = await settingsPageFixture(t);
-  const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
-  const copy = () => h.f.find(section(), buttonLabelled('复制升级请求'));
+  const section = h.renderCli;
+  const guide = () => h.f.find(section(), (node) => node.props?.className === 'pg-settings-cli-guide');
+  const copy = () => h.f.find(guide(), buttonLabelled('复制请求'));
+  const copyStatus = () => h.f.find(guide(), (node) => node.props?.role === 'status');
   const guidance = /粘贴到助手对话.*按本机安装方式拟定方案.*等你确认后再执行/;
   h.props.query = () => assert.fail('Copying the request must not call the Host');
   assert.match(text(section()), /尚未手动检测/);
@@ -10449,9 +10467,12 @@ test('[onboarding] copying the upgrade request leaves execution in the user’s 
 
   h.reportCliUpdate({ current: '1.0.0', latest: '1.0.1' });
   assert.match(text(section()), /1\.0\.1.*想请助手升级/);
+  assert.ok(guide());
+  const actions = h.f.find(section(), (node) => node.props?.className === 'pg-settings-cli-actions');
+  assert.equal(findAll(actions, (node) => node.type === 'button').length, 1);
   const descriptionId = copy().props['aria-describedby'];
   assert.ok(descriptionId);
-  const description = h.f.find(section(), (node) => node.type === 'p' && node.props.id === descriptionId);
+  const description = h.f.find(guide(), (node) => node.props?.id === descriptionId);
   assert.match(text(description), guidance);
   const liveStatus = h.f.find(section(), (node) => node.props?.role === 'status');
   assert.doesNotMatch(text(liveStatus), guidance);
@@ -10461,19 +10482,19 @@ test('[onboarding] copying the upgrade request leaves execution in the user’s 
   assert.match(copied, /等我确认后再升级/);
   assert.match(copied, /playground --version/);
   assert.match(copied, /guide\/reference\.md#install-or-update-the-playground-cli/);
-  assert.match(text(h.f.find(section(), (node) => node.props?.role === 'status')), /升级请求已复制。/);
+  assert.match(text(copyStatus()), /已复制.*✓/);
 
   denied = true;
   await copy().props.onClick();
   assert.match(text(section()), /无法复制，可打开安装或更新说明/);
-  assert.doesNotMatch(text(section()), /升级请求已复制/);
+  assert.doesNotMatch(text(section()), /已复制/);
 
   denied = false;
   await copy().props.onClick();
   h.getPage().props.onBack();
   h.render();
   h.open();
-  assert.doesNotMatch(text(section()), /升级请求已复制/);
+  assert.doesNotMatch(text(section()), /已复制/);
 
   const pending = deferred();
   delayed = pending.promise;
@@ -10483,10 +10504,10 @@ test('[onboarding] copying the upgrade request leaves execution in the user’s 
   h.open();
   pending.resolve();
   await previous;
-  assert.doesNotMatch(text(section()), /升级请求已复制/);
+  assert.doesNotMatch(text(section()), /已复制/);
 
   h.props.query = async () => ({ status: 'runnable', version: '1.0.1' });
-  await h.f.find(section(), buttonLabelled('检测本机 CLI')).props.onClick();
+  await h.checkLocalCli();
   assert.match(text(section()), /可运行.*1\.0\.1/);
   assert.doesNotMatch(text(section()), guidance);
   assert.equal(copy(), undefined);
@@ -10494,12 +10515,12 @@ test('[onboarding] copying the upgrade request leaves execution in the user’s 
 
 test('[onboarding] settings follow the order of manual CLI checks and changed Host advisories', async (t) => {
   const h = await settingsPageFixture(t);
-  const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
+  const section = h.renderCli;
   const advisory = { current: '2.0.0', latest: '2.0.1' };
   let version = '1.0.0';
   const reads = [];
   h.props.query = async (input) => { reads.push(input); return { status: 'runnable', version }; };
-  const probe = () => h.f.find(section(), (node) => node.type === 'button').props.onClick();
+  const probe = h.checkLocalCli;
   await probe();
   assert.match(text(section()), /可运行.*1\.0\.0/);
   h.reportCliUpdate(advisory);
@@ -10525,27 +10546,26 @@ test('[onboarding] a pending CLI check leaves the current advisory and copy resu
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: () => clipboard.promise } }));
   const h = await settingsPageFixture(t, { cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
   h.props.query = () => probe.promise;
-  const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
-  const click = (label) => h.f.find(section(), buttonLabelled(label)).props.onClick();
-  const copying = click('复制升级请求');
-  const checking = click('检测本机 CLI');
-  assert.match(text(section()), /正在检测.*CLI 需更新.*复制升级请求/);
+  const section = h.renderCli;
+  const copying = h.f.find(section(), buttonLabelled('复制请求')).props.onClick();
+  const checking = h.checkLocalCli();
+  assert.match(text(section()), /正在检测.*CLI 需更新.*复制请求/);
   clipboard.resolve();
   await copying;
-  assert.match(text(section()), /升级请求已复制/);
+  assert.match(text(section()), /再执行。.*已复制/);
   probe.resolve({ status: 'runnable', version: '1.0.0' });
   await checking;
-  assert.match(text(section()), /可运行.*CLI 需更新.*升级请求已复制/);
+  assert.match(text(section()), /可运行.*CLI 需更新.*已复制/);
 });
 
 for (const result of [{ status: 'runnable', version: '1.0.0' }, { status: 'timeout' }]) {
   test(`[onboarding] a newer advisory survives an in-flight manual probe that reports ${result.status}`, async (t) => {
     const h = await settingsPageFixture(t, { cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
-    const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
+    const section = h.renderCli;
     const response = deferred();
     h.props.query = () => response.promise;
 
-    const checking = h.f.find(section(), buttonLabelled('检测本机 CLI')).props.onClick();
+    const checking = h.checkLocalCli();
     h.reportCliUpdate({ current: '2.0.0', latest: '2.0.1' });
     response.resolve(result);
     await checking;
@@ -10557,10 +10577,10 @@ for (const result of [{ status: 'runnable', version: '1.0.0' }, { status: 'timeo
 
 test('[onboarding] a delayed cached advisory does not warn when its target version is already installed', async (t) => {
   const h = await settingsPageFixture(t);
-  const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
+  const section = h.renderCli;
   h.props.query = async () => ({ status: 'runnable', version: '2.0.1' });
 
-  await h.f.find(section(), buttonLabelled('检测本机 CLI')).props.onClick();
+  await h.checkLocalCli();
   h.reportCliUpdate({ current: '2.0.0', latest: '2.0.1' });
 
   assert.match(text(section()), /可运行.*2\.0\.1/);
@@ -10570,12 +10590,12 @@ test('[onboarding] a delayed cached advisory does not warn when its target versi
 for (const version of ['2.0.1', '2.0.2']) {
   test(`[onboarding] settings distinguish cached and freshly rechecked warnings after detecting ${version}`, async (t) => {
     const h = await settingsPageFixture(t);
-    const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
+    const section = h.renderCli;
     const advisory = { current: '2.0.0', latest: '2.0.1', observedAt: 10 };
     const response = deferred();
     h.props.query = () => response.promise;
 
-    const checking = h.f.find(section(), buttonLabelled('检测本机 CLI')).props.onClick();
+    const checking = h.checkLocalCli();
     h.reportCliUpdate(advisory);
     response.resolve({ status: 'runnable', version, observedAt: 20 });
     await checking;
@@ -10616,6 +10636,7 @@ test('[onboarding] help keeps the current task and copies feedback only when ope
     }
     h.f.find(h.root(), buttonLabelled('帮助')).props.onClick();
     assert.equal(findAll(help(), (node) => node.type === 'li').length, 4);
+    assert.match(text(help()), /补充假设和验证标准.*主控负责读题和分派.*子智能体在所选工作区执行.*向该题任务明确提出提交/);
     assert.match(text(help()), /卡住了.*跑偏了.*想停下/);
     assert.equal(h.f.find(h.root(), buttonLabelled(tab)).props['aria-selected'], true);
     if (tab !== '提交') help().props.onClose();

@@ -10,6 +10,7 @@ const helpCss = `
   .pg-help-dialog .pg-task-body{display:block;padding-block:16px 20px;font-size:13px;line-height:1.55}
   .pg-help-dialog a{color:var(--pg-accent-strong);text-underline-offset:.18em}
   .pg-help-dialog :is(a,summary,input):focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
+  .pg-help-dialog .pg-help-workflow{margin:0 0 10px}
   .pg-help-dialog .pg-help-steps{margin:0 0 12px;padding-inline-start:22px}
   .pg-help-dialog .pg-help-steps li+li{margin-block-start:6px}
   .pg-help-dialog .pg-help-steps li::marker{color:var(--pg-muted)}
@@ -59,6 +60,9 @@ export function HelpDialog({ close }) {
       h('button', { type: 'button', className: 'pg-task-close', onClick: close, 'aria-label': msg('关闭帮助', 'Close help') }, '×')),
     h('div', { className: 'pg-task-body' },
       feedback.fallback,
+      h('p', { className: 'pg-help-workflow' }, msg(
+        '你选题、补充假设和验证标准，并检查结果。主控负责读题和分派，子智能体在所选工作区执行。需要评测时，由你向该题任务明确提出提交。',
+        'You choose the challenge, supply hypotheses and validation criteria, and check the results. The controller reads the challenge and assigns work. Subagents work in the selected workspace. When you want an evaluation, ask that challenge’s task to submit.')),
       usageSteps(), taskFaq(),
       h('p', { className: 'pg-help-docs' },
         h('a', { ...externalLink, href: repository + '/blob/main/README.md#让主控处理一道题' }, msg('README 使用指南', 'README usage guide')),

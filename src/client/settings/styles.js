@@ -79,6 +79,9 @@ export const settingsCss = `
   .pg-settings-cli-reading { flex:1 1 216px }
   .pg-settings-cli-manual { color:var(--pg-muted); font-size:12.5px }
   .pg-settings-cli-guide { color:var(--pg-warning-text); font-size:12.5px }
+  .pg-settings-cli-copy { padding:0; border:0; background:transparent; color:inherit; font:inherit; font-weight:600; text-decoration:underline; text-underline-offset:.18em; cursor:pointer }
+  .pg-settings-cli-copy:focus-visible { outline:2px solid var(--pg-warning); outline-offset:2px; border-radius:2px }
+  .pg-settings-cli-copy-status:not(:empty) { margin-inline-start:.5em; font-weight:600 }
   .pg-settings-cli-actions { display:flex; flex-wrap:wrap; gap:8px }
   .pg-settings-cli .pg-button { min-height:34px }
   .pg-settings-cli[data-tone=warning] { background:var(--pg-warning-soft); border-color:var(--pg-warning-line) }

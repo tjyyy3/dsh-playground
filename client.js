@@ -1028,6 +1028,7 @@ var helpCss = `
   .pg-help-dialog .pg-task-body{display:block;padding-block:16px 20px;font-size:13px;line-height:1.55}
   .pg-help-dialog a{color:var(--pg-accent-strong);text-underline-offset:.18em}
   .pg-help-dialog :is(a,summary,input):focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
+  .pg-help-dialog .pg-help-workflow{margin:0 0 10px}
   .pg-help-dialog .pg-help-steps{margin:0 0 12px;padding-inline-start:22px}
   .pg-help-dialog .pg-help-steps li+li{margin-block-start:6px}
   .pg-help-dialog .pg-help-steps li::marker{color:var(--pg-muted)}
@@ -1113,6 +1114,10 @@ function HelpDialog({ close }) {
       "div",
       { className: "pg-task-body" },
       feedback2.fallback,
+      h("p", { className: "pg-help-workflow" }, msg(
+        "你选题、补充假设和验证标准，并检查结果。主控负责读题和分派，子智能体在所选工作区执行。需要评测时，由你向该题任务明确提出提交。",
+        "You choose the challenge, supply hypotheses and validation criteria, and check the results. The controller reads the challenge and assigns work. Subagents work in the selected workspace. When you want an evaluation, ask that challenge’s task to submit."
+      )),
       usageSteps(),
       taskFaq(),
       h(
@@ -2121,6 +2126,8 @@ __name(PreferenceSetting, "PreferenceSetting");
 var React7 = __toESM(require("react"), 1);
 
 // src/client/settings/cli.js
+var import_react12 = require("react");
+var cliGuide = "https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli";
 function cliStatus(result) {
   switch (result?.status) {
     case void 0:
@@ -2142,6 +2149,100 @@ function cliStatus(result) {
   }
 }
 __name(cliStatus, "cliStatus");
+function visibleCliAdvisory(advisory, result) {
+  if (!advisory?.current || !advisory.latest) return null;
+  const lastResult = result?.status === "checking" ? result.previous : result;
+  const matchingVersion = lastResult?.version === advisory.current;
+  const canCompareObservations = Number.isFinite(lastResult?.observedAt) && Number.isFinite(advisory.observedAt);
+  const newerAdvisory = canCompareObservations ? advisory.observedAt > lastResult.observedAt : advisory !== lastResult?.updateAtCheck && lastResult?.version !== advisory.latest;
+  return matchingVersion || newerAdvisory ? advisory : null;
+}
+__name(visibleCliAdvisory, "visibleCliAdvisory");
+function CliSettings({ advisory, result, check }) {
+  const descriptionId = (0, import_react12.useId)();
+  const scope = useRequestScope([advisory]);
+  const [copyResult, setCopyResult] = (0, import_react12.useState)(null);
+  const copy = /* @__PURE__ */ __name(async () => {
+    const operation = scope.begin("copy");
+    if (!operation) return;
+    setCopyResult(null);
+    const request = msg(
+      "请帮我升级本机的 Playground CLI。先确认正在使用的 CLI 路径、版本和安装方式，参考官方安装或更新说明。执行前列出拟执行的命令和会修改的位置，等我确认后再升级。完成后用 playground --version 核对版本。\n",
+      "Help me upgrade the local Playground CLI. Identify the CLI path in use, its version, and how it was installed. Follow the official installation or update instructions. Show me the proposed commands and what they will change, then wait for my confirmation. After upgrading, verify with playground --version.\n"
+    );
+    try {
+      await navigator.clipboard.writeText(request + cliGuide);
+      if (operation.isCurrent()) setCopyResult({ scope, copied: true });
+    } catch {
+      if (operation.isCurrent()) setCopyResult({ scope, copied: false });
+    } finally {
+      operation.finish();
+    }
+  }, "copy");
+  return h(
+    import_react12.Fragment,
+    null,
+    h(
+      "div",
+      { className: "pg-settings-cli", "data-tone": advisory ? "warning" : void 0 },
+      h(
+        "div",
+        { className: "pg-settings-cli-reading" },
+        h(
+          "div",
+          { className: "pg-settings-cli-status", role: "status" },
+          result || !advisory ? h(
+            "p",
+            { className: "pg-settings-cli-manual" },
+            result && result.status !== "checking" ? msg("上次手动检测 · ", "Last manual check · ") : "",
+            cliStatus(result)
+          ) : null,
+          advisory ? h(
+            "p",
+            { className: "pg-settings-cli-state" },
+            msg("更新提示 · CLI 需更新", "Update advisory · CLI update needed"),
+            " ",
+            h("code", null, advisory.current, " → ", advisory.latest)
+          ) : null
+        ),
+        advisory ? h(
+          "p",
+          { className: "pg-settings-cli-guide" },
+          msg("想请助手升级？", "Want help upgrading? "),
+          h(
+            "button",
+            { type: "button", className: "pg-settings-cli-copy", onClick: copy, "aria-describedby": descriptionId },
+            msg("复制请求", "Copy the request")
+          ),
+          h("span", { id: descriptionId }, msg(
+            "并粘贴到助手对话。助手会按本机安装方式拟定方案，等你确认后再执行。",
+            " and paste it into an assistant chat. The assistant will propose a plan based on your CLI installation and wait for your confirmation."
+          )),
+          h("span", { className: "pg-settings-cli-copy-status", role: "status" }, copyResult?.scope === scope ? copyResult.copied ? h(import_react12.Fragment, null, msg("已复制", "Copied"), h("span", { "aria-hidden": true }, " ✓")) : msg("无法复制，可打开安装或更新说明。", "Could not copy. Open the installation and update instructions.") : null)
+        ) : null
+      ),
+      h(
+        "div",
+        { className: "pg-settings-cli-actions" },
+        h(
+          "button",
+          { type: "button", className: "pg-button", onClick: check, disabled: result?.status === "checking" },
+          result && !["checking", "runnable", "not_found"].includes(result.status) ? msg("重试", "Retry") : msg("检测本机 CLI", "Check local CLI")
+        ),
+        h(
+          "a",
+          { className: "pg-button", href: cliGuide, target: "_blank", rel: "noopener noreferrer" },
+          msg("查看安装或更新说明", "Installation and update instructions")
+        )
+      )
+    ),
+    h("p", { className: "pg-note" }, msg(
+      "浏览公开赛题和用 API 令牌登录都不需要 CLI。这里保存的令牌只供 DSH 使用。插件配置和 DSH 均未提供令牌时，工作台可使用 CLI 已登录的凭据。",
+      "Browsing public challenges and signing in with an API token work without the CLI. Tokens saved here are for DSH. When neither the plugin configuration nor DSH supplies a token, the workbench can use the CLI login."
+    ))
+  );
+}
+__name(CliSettings, "CliSettings");
 
 // src/client/settings/styles.js
 var sectionScrollMargin = 16;
@@ -2224,6 +2325,9 @@ var settingsCss = `
   .pg-settings-cli-reading { flex:1 1 216px }
   .pg-settings-cli-manual { color:var(--pg-muted); font-size:12.5px }
   .pg-settings-cli-guide { color:var(--pg-warning-text); font-size:12.5px }
+  .pg-settings-cli-copy { padding:0; border:0; background:transparent; color:inherit; font:inherit; font-weight:600; text-decoration:underline; text-underline-offset:.18em; cursor:pointer }
+  .pg-settings-cli-copy:focus-visible { outline:2px solid var(--pg-warning); outline-offset:2px; border-radius:2px }
+  .pg-settings-cli-copy-status:not(:empty) { margin-inline-start:.5em; font-weight:600 }
   .pg-settings-cli-actions { display:flex; flex-wrap:wrap; gap:8px }
   .pg-settings-cli .pg-button { min-height:34px }
   .pg-settings-cli[data-tone=warning] { background:var(--pg-warning-soft); border-color:var(--pg-warning-line) }
@@ -2280,7 +2384,6 @@ var releaseSettingsCss = `
 `;
 
 // src/client/settings/page.js
-var cliGuide = "https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli";
 function SettingsPage({
   active,
   brand,
@@ -2305,33 +2408,9 @@ function SettingsPage({
   const navigationOffset = React7.useRef(null);
   const sections = React7.useRef(/* @__PURE__ */ new Map());
   const [selected, setSelected] = React7.useState("account");
-  const [upgradeCopy, setUpgradeCopy] = React7.useState(null);
   const { version: version2 } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
-  const lastCliResult = cliResult?.status === "checking" ? cliResult.previous : cliResult;
-  const matchingVersion = lastCliResult?.version === cliUpdate?.current;
-  const canCompareObservations = Number.isFinite(lastCliResult?.observedAt) && Number.isFinite(cliUpdate?.observedAt);
-  const newerAdvisory = canCompareObservations ? cliUpdate.observedAt > lastCliResult.observedAt : cliUpdate !== lastCliResult?.updateAtCheck && lastCliResult?.version !== cliUpdate?.latest;
-  const cliWarning = cliUpdate?.current && cliUpdate?.latest && (matchingVersion || newerAdvisory);
-  const upgradeGuideId = id + "-cli-upgrade-guide";
-  const upgradeScope = useRequestScope([active, cliWarning ? cliUpdate : null]);
-  const copyUpgradeRequest = /* @__PURE__ */ __name(async () => {
-    const operation = upgradeScope.begin("copy");
-    if (!operation) return;
-    setUpgradeCopy(null);
-    const request = msg(
-      "请帮我升级本机的 Playground CLI。先确认正在使用的 CLI 路径、版本和安装方式，参考官方安装或更新说明。执行前列出拟执行的命令和会修改的位置，等我确认后再升级。完成后用 playground --version 核对版本。\n",
-      "Help me upgrade the local Playground CLI. Identify the CLI path in use, its version, and how it was installed. Follow the official installation or update instructions. Show me the proposed commands and what they will change, then wait for my confirmation. After upgrading, verify with playground --version.\n"
-    );
-    try {
-      await navigator.clipboard.writeText(request + cliGuide);
-      if (operation.isCurrent()) setUpgradeCopy({ scope: upgradeScope, copied: true });
-    } catch {
-      if (operation.isCurrent()) setUpgradeCopy({ scope: upgradeScope, copied: false });
-    } finally {
-      operation.finish();
-    }
-  }, "copyUpgradeRequest");
+  const cliAdvisory = visibleCliAdvisory(cliUpdate, cliResult);
   const labels2 = {
     account: msg("账号与令牌", "Account and token"),
     cli: msg("Playground CLI", "Playground CLI"),
@@ -2341,7 +2420,7 @@ function SettingsPage({
     diagnostics: msg("诊断与反馈", "Diagnostics and feedback")
   };
   const attention = {
-    cli: cliWarning ? ["warning", msg("CLI 需更新", "CLI update needed")] : null,
+    cli: cliAdvisory ? ["warning", msg("CLI 需更新", "CLI update needed")] : null,
     updates: releaseAvailable ?? version2 ? ["info", msg("有新版本", "Update available")] : null
   };
   function revealSection(key2, focus) {
@@ -2456,67 +2535,7 @@ function SettingsPage({
           active ? h(
             React7.Fragment,
             null,
-            section(
-              "cli",
-              h(
-                "div",
-                { className: "pg-settings-cli", "data-tone": cliWarning ? "warning" : void 0 },
-                h(
-                  "div",
-                  { className: "pg-settings-cli-reading" },
-                  h(
-                    "div",
-                    { className: "pg-settings-cli-status", role: "status" },
-                    cliResult || !cliWarning ? h(
-                      "p",
-                      { className: "pg-settings-cli-manual" },
-                      cliResult && cliResult.status !== "checking" ? msg("上次手动检测 · ", "Last manual check · ") : "",
-                      cliStatus(cliResult)
-                    ) : null,
-                    cliWarning ? h(
-                      "p",
-                      { className: "pg-settings-cli-state" },
-                      msg("更新提示 · CLI 需更新", "Update advisory · CLI update needed"),
-                      " ",
-                      h("code", null, cliUpdate.current, " → ", cliUpdate.latest)
-                    ) : null,
-                    cliWarning && upgradeCopy?.scope === upgradeScope ? h(
-                      "p",
-                      { className: "pg-settings-cli-manual" },
-                      upgradeCopy.copied ? msg("升级请求已复制。", "Upgrade request copied.") : msg("无法复制，可打开安装或更新说明。", "Could not copy. Open the installation and update instructions.")
-                    ) : null
-                  ),
-                  cliWarning ? h("p", { id: upgradeGuideId, className: "pg-settings-cli-guide" }, msg(
-                    "想请助手升级？复制请求并粘贴到助手对话。助手会按本机安装方式拟定方案，等你确认后再执行。",
-                    "Want help upgrading? Copy the request, then paste it into an assistant chat. The assistant will propose a plan based on how your CLI was installed and wait for your confirmation before proceeding."
-                  )) : null
-                ),
-                h(
-                  "div",
-                  { className: "pg-settings-cli-actions" },
-                  h(
-                    "button",
-                    { type: "button", className: "pg-button", onClick: checkCli, disabled: cliResult?.status === "checking" },
-                    cliResult && !["checking", "runnable", "not_found"].includes(cliResult.status) ? msg("重试", "Retry") : msg("检测本机 CLI", "Check local CLI")
-                  ),
-                  cliWarning ? h("button", {
-                    type: "button",
-                    className: "pg-button",
-                    onClick: copyUpgradeRequest,
-                    "aria-describedby": upgradeGuideId
-                  }, msg("复制升级请求", "Copy upgrade request")) : null,
-                  h(
-                    "a",
-                    { className: "pg-button", href: cliGuide, target: "_blank", rel: "noopener noreferrer" },
-                    msg("查看安装或更新说明", "Installation and update instructions")
-                  )
-                )
-              ),
-              h("p", { className: "pg-note" }, msg(
-                "浏览公开赛题和用 API 令牌登录都不需要 CLI。这里保存的令牌只供 DSH 使用。插件配置和 DSH 均未提供令牌时，工作台可使用 CLI 已登录的凭据。",
-                "Browsing public challenges and signing in with an API token work without the CLI. Tokens saved here are for DSH. When neither the plugin configuration nor DSH supplies a token, the workbench can use the CLI login."
-              ))
-            ),
+            section("cli", h(CliSettings, { advisory: cliAdvisory, result: cliResult, check: checkCli })),
             section(
               "api",
               h(
@@ -6039,6 +6058,7 @@ var homeCss = `
   .pg-home-hero h1 { margin-top:10px; font-size:clamp(26px,3.15cqw,46px); line-height:1.15; letter-spacing:-.035em; }
   .pg-home .pg-home-tagline { margin-top:8px; color:var(--pg-muted); font-size:clamp(14px,1.45cqw,20px); line-height:1.45; }
   .pg-home-actions { display:flex; gap:var(--pg-s8); flex-wrap:wrap; margin-top:var(--pg-s16); }
+  .pg-home .pg-home-browse-hint { margin-top:var(--pg-s8); }
   .pg-home .pg-home-stats { width:100%; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; border-top:1px solid var(--pg-control-line); padding-top:var(--pg-s16); margin-top:var(--pg-s24); }
   .pg-home-stats > div { display:flex; flex-direction:column-reverse; gap:3px; }
   .pg-home-stats dt,.pg-home-work-facts dt { color:var(--pg-muted); font-size:12px; }
@@ -6477,20 +6497,14 @@ function HomePanel({ query, account, authStatus, workspace, inspection, cliResul
         { className: "pg-home-hero" },
         h("p", { className: "pg-home-kicker" }, msg("OPEN AGENTIC SCIENCE PLATFORM", "OPEN AGENTIC SCIENCE PLATFORM")),
         h("h1", { tabIndex: -1, ref: heading }, msg("从一道题直击科研现场", "Start with a real research challenge")),
-        h("p", { className: "pg-home-tagline" }, msg(
-          "第一次来，可以先点「浏览赛题」，读公开题面无需登录。",
-          "New here? Select “Browse challenges” to read a public challenge without signing in."
-        )),
-        h("p", null, msg(
-          "你选题、补充假设和验证标准，并检查结果。主控负责读题和分派，子智能体在所选目录执行。需要评测时，由你向该题任务明确提出提交。",
-          "You choose the challenge, supply hypotheses and validation criteria, and check the results. The controller reads the challenge and assigns work. Subagents do the work in the selected folder. When you want an evaluation, ask that challenge’s task to submit."
-        )),
+        h("p", { className: "pg-home-tagline" }, msg("碳基硅基各显本领。", "A place for people and agents to do science.")),
         h(
           "div",
           { className: "pg-home-actions" },
           homeAction(msg("浏览赛题", "Browse challenges"), () => actions.browse(), true),
           homeAction(controllerId ? msg("继续主控对话", "Continue controller chat") : msg("创建主控", "Set up a controller"), actions.controller)
         ),
+        h("p", { className: "pg-note pg-home-browse-hint" }, msg("浏览公开赛题无需登录。", "Browse public challenges without signing in.")),
         statsRow(sections, refresh)
       ),
       myWork({
