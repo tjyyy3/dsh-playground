@@ -23,16 +23,14 @@ function starterSuggestions() {
 export function ControllerStarterScope({ sessionId, enabled, initializeDraft, children }) {
   const identity = useMemo(() => ({}), [sessionId, enabled, initializeDraft]);
   const [previews, setPreviews] = useState([]);
-  const [draft, setDraft] = useState(null);
   const preview = previews.findLast((item) => item.identity === identity);
-  const value = enabled ? { sessionId, identity, initializeDraft, preview, setPreviews, draft, setDraft } : null;
+  const value = enabled ? { sessionId, identity, initializeDraft, preview, setPreviews } : null;
   return h(StarterScope.Provider, { value }, children);
 }
 
 export function ControllerStarterPreview({ sessionId }) {
   const scope = useContext(StarterScope);
-  const active = Boolean(scope && scope.sessionId === sessionId && scope.draft?.identity === scope.identity);
-  const hasDraft = active && scope.draft.hasDraft;
+  const active = Boolean(scope && scope.sessionId === sessionId);
   const preview = active && scope.preview;
   const ref = useRef(null);
   useLayoutEffect(() => {
@@ -54,10 +52,10 @@ export function ControllerStarterPreview({ sessionId }) {
       overlay.style.width = Math.max(0, bounds.width - left - right) + 'px';
       overlay.style.fontSize = style.fontSize;
       overlay.style.lineHeight = style.lineHeight;
-      const top = hasDraft ? viewport.getBoundingClientRect().bottom : bounds.top + paddingTop;
-      overlay.style.top = (top - origin.top) + 'px';
+      overlay.style.top = (viewport.getBoundingClientRect().top + paddingTop - origin.top) + 'px';
       // Reserve enough space for any starter before hover, so the dock and toolbar stay put.
-      card.style.setProperty('--pg-starter-preview-space', (overlay.offsetHeight + (hasDraft ? 0 : paddingTop)) + 'px');
+      card.style.setProperty('--pg-starter-preview-space', (overlay.offsetHeight + paddingTop) + 'px');
+      overlay.dataset.positioned = '';
     };
     place();
     const observer = new browser.ResizeObserver(place);
@@ -67,10 +65,11 @@ export function ControllerStarterPreview({ sessionId }) {
     observer.observe(overlay);
     return () => {
       observer.disconnect();
+      delete overlay.dataset.positioned;
       card.style.removeProperty('--pg-starter-preview-space');
     };
-  }, [active, hasDraft]);
-  return active ? h('span', { ref, className: 'pg-starter-preview', 'data-has-draft': hasDraft,
+  }, [active]);
+  return active ? h('span', { ref, className: 'pg-starter-preview',
     'data-previewing': Boolean(preview), 'aria-hidden': true },
     starterSuggestions().map(([label, prompt]) => h('span', { key: label, 'data-visible': preview?.label === label }, prompt))) : null;
 }
@@ -80,13 +79,8 @@ export function ControllerStarterDock({ sessionId, input }) {
   const requestScope = useRequestScope([scope?.identity, sessionId]);
   const [feedback, setFeedback] = useState(null);
   const dock = useRef(null);
-  const hasDraft = Boolean(input?.draft || input?.occurrences?.length || input?.attachmentIds?.length);
   const matchesSession = Boolean(scope && scope.sessionId === sessionId);
   const previewing = matchesSession && Boolean(scope.preview);
-  useLayoutEffect(() => {
-    if (!matchesSession) return;
-    scope.setDraft({ identity: scope.identity, hasDraft });
-  }, [scope?.identity, matchesSession, hasDraft]);
   useLayoutEffect(() => {
     const seat = dock.current?.closest('[data-composer-seat]');
     if (!previewing || !seat) return;
@@ -97,15 +91,25 @@ export function ControllerStarterDock({ sessionId, input }) {
       event.preventDefault();
       scope.setPreviews([]);
     };
+    const revealDraft = (event) => {
+      if (event.target?.closest?.('[data-composer-input]')) scope.setPreviews([]);
+    };
     seat.addEventListener('keydown', dismiss, true);
-    return () => seat.removeEventListener('keydown', dismiss, true);
+    seat.addEventListener('beforeinput', revealDraft, true);
+    return () => {
+      seat.removeEventListener('keydown', dismiss, true);
+      seat.removeEventListener('beforeinput', revealDraft, true);
+    };
   }, [scope?.identity, previewing]);
   if (!matchesSession) return null;
   const selection = feedback?.identity === scope.identity ? feedback : null;
-  const fallback = selection && !['applied', 'appended'].includes(selection.result);
+  const fallback = selection && !['applied', 'appended', 'replaced', 'unchanged'].includes(selection.result);
   const offerCopy = fallback || selection?.copyAvailable;
+  const filled = msg('已填入草稿，可编辑后发送。', 'Draft filled. Edit it before sending.');
   const status = {
-    applied: msg('已填入草稿，可编辑后发送。', 'Draft filled. Edit it before sending.'),
+    applied: filled,
+    replaced: filled,
+    unchanged: msg('已保留当前草稿。', 'Current draft kept.'),
     appended: msg('已在原草稿末尾追加建议。', 'Suggestion appended to your draft.'),
     preserved: msg('已保留原草稿。', 'Your existing draft was kept.'),
     stale: msg('主控对话已切换。', 'The controller chat changed.'),
@@ -128,7 +132,7 @@ export function ControllerStarterDock({ sessionId, input }) {
       request.finish();
     }
   };
-  return h('div', { ref: dock, className: 'pg-controller-starters' },
+  return h('div', { className: 'pg-starter-seat' }, h('div', { ref: dock, className: 'pg-controller-starters' },
     h('div', { className: 'pg-starter-options', role: 'group', 'aria-label': msg('起步语句', 'Conversation starters') },
       starterSuggestions().map(([label, prompt]) => h('button', { key: label, type: 'button', className: 'pg-starter-button', 'aria-description': prompt,
         onPointerEnter: (event) => { if (event.pointerType !== 'touch') showPreview(label, 'pointer'); },
@@ -139,7 +143,7 @@ export function ControllerStarterDock({ sessionId, input }) {
           requestScope.abort('copy');
           scope.setPreviews([]);
           const result = scope.initializeDraft(sessionId, prompt);
-          const copyAvailable = hasDraft || result === 'appended';
+          const copyAvailable = result === 'appended' || (result === 'applied' && Boolean(input?.attachmentIds?.length));
           setFeedback({ identity: scope.identity, prompt, result, copyAvailable });
         } }, label))),
     h('span', { className: fallback ? undefined : 'pg-sr-only', role: 'status' }, selection && status[selection.result]),
@@ -147,5 +151,5 @@ export function ControllerStarterDock({ sessionId, input }) {
       h('button', { type: 'button', className: 'pg-starter-button pg-starter-copy-button', onClick: copySuggestion }, msg('复制建议', 'Copy suggestion')),
       h('span', { role: 'status' }, selection.copied === true ? msg('已复制。', 'Copied.')
         : selection.copied === false ? msg('请选中建议文字复制。', 'Select the suggestion text and copy it.') : null),
-      selection.copied === false ? h('span', { className: 'pg-starter-copy-text' }, selection.prompt) : null));
+      selection.copied === false ? h('span', { className: 'pg-starter-copy-text' }, selection.prompt) : null)));
 }

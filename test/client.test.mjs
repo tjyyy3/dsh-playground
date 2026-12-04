@@ -7067,8 +7067,11 @@ test('controller starters only fill on selection and can copy without altering t
   assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
   click('Review results');
   assert.match(requests.at(-1)[1], /\[challenge ID\].*Wait for my confirmation/i);
+  input = { draft: requests.at(-1)[1] };
+  result = 'replaced';
   click('Check progress');
   assert.match(requests.at(-1)[1], /\[challenge ID\].*conclusions/);
+  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
   const copied = [];
   let denied = false;
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
@@ -7121,15 +7124,21 @@ test('starter switches replace an untouched preset and append after personal edi
   const select = f.registrations.get('playground.controller.content').definition.inject('A').initializeDraft;
   assert.equal(select('A', 'first preset'), 'applied');
   assert.equal(snapshot.draft, 'first preset');
-  assert.equal(select('A', 'second preset'), 'applied');
+  const firstPreset = snapshot;
+  assert.equal(select('A', 'first preset'), 'unchanged');
+  assert.equal(snapshot, firstPreset);
+  assert.equal(select('A', 'second preset'), 'replaced');
   assert.equal(snapshot.draft, 'second preset');
   snapshot = { ...snapshot, draft: 'my own edited draft', draftRev: snapshot.draftRev + 1 };
   assert.equal(select('A', 'third preset'), 'appended');
   assert.equal(snapshot.draft, 'my own edited draft\n\nthird preset');
+  const appended = snapshot;
+  assert.equal(select('A', 'third preset'), 'unchanged');
+  assert.equal(snapshot, appended);
   assert.deepEqual(snapshot.attachmentIds, ['native-image']);
   snapshot = { ...snapshot, phase: 'submitting' };
   assert.equal(select('A', 'not applied'), 'blocked');
-  assert.equal(focused, 3);
+  assert.equal(focused, 5);
 });
 
 test('controller trajectory availability follows developer tools and registered views and disposes both subscriptions', async (t) => {

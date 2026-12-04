@@ -242,23 +242,30 @@ const plugin = {
                 const composer = input.for?.(binding.ctx);
                 const before = composer?.state?.getSnapshot?.();
                 const starter = appliedStarters.get(binding);
-                const replaceStarter = starter && before?.phase === 'plain' && before.occurrences.length === 0
-                  && before.draft === starter.text && before.draftRev === starter.draftRev;
+                const currentStarter = starter && before?.phase === 'plain'
+                  && before.draft === starter.text && before.draftRev === starter.draftRev ? starter : null;
+                const repeated = currentStarter?.prompt === prompt;
+                const replaceStarter = currentStarter?.onlyPreset;
                 const hasText = before && (before.draft !== '' || before.occurrences.length > 0);
                 const whenDraftExists = replaceStarter ? 'replace'
                   : hasText || before?.attachmentIds.length > 0 ? 'append' : 'keep';
-                const result = input.requestDraftInitialization(binding, { prompt, whenDraftExists });
+                const result = repeated ? 'applied' : input.requestDraftInitialization(binding, { prompt, whenDraftExists });
                 if (result !== 'applied') return result;
 
                 const appended = whenDraftExists === 'append' && hasText;
                 const after = composer?.state?.getSnapshot?.();
-                if (!appended && after?.phase === 'plain' && after.draft === prompt && after.occurrences.length === 0) {
-                  appliedStarters.set(binding, { text: after.draft, draftRev: after.draftRev });
-                } else {
-                  appliedStarters.delete(binding);
+                if (!repeated) {
+                  if (after?.phase === 'plain') {
+                    appliedStarters.set(binding, { prompt, text: after.draft, draftRev: after.draftRev,
+                      onlyPreset: !appended && after.draft === prompt && after.occurrences.length === 0 });
+                  } else {
+                    appliedStarters.delete(binding);
+                  }
                 }
                 // Focus is best effort after the draft has already been applied.
                 try { composer?.focus?.(); } catch {}
+                if (repeated) return 'unchanged';
+                if (replaceStarter) return 'replaced';
                 return appended ? 'appended' : 'applied';
               } catch {
                 return 'blocked';
