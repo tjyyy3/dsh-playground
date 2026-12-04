@@ -54,7 +54,7 @@ try {
   const dependencies = new Set();
   const plugin = registration.factory((name) => {
     dependencies.add(name);
-    if (name === 'react') return { createElement() {} };
+    if (name === 'react') return { createElement() {}, createContext() { return { Provider() {} }; } };
     if (name === '@deepseek-ai/dsh-client-ui-primitives') return { Modal() {} };
     if (name === '@deepseek-ai/dsh-client-store') return { createSnapshotStore() {} };
     assert.fail(`Unexpected Client dependency ${name}.`);
