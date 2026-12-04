@@ -66,6 +66,5 @@ export const homeCss = `
   .pg-home-feed li > span { color:var(--pg-muted); }
   @container (max-width:820px) { .pg-home-top { grid-template-columns:minmax(0,1fr); } }
   @container (max-width:620px) { .pg-home-lists { grid-auto-flow:row; } }
-  @container (max-width:480px) { .pg-home .pg-home-stats { grid-template-columns:repeat(3,minmax(0,1fr)); } }
   @container (max-width:345px) { .pg-home-step-status { display:none; } }
 `;
