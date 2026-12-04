@@ -11326,6 +11326,14 @@ function HomePanel({ sections, query, account, authStatus, workspace, inspection
 __name(HomePanel, "HomePanel");
 
 // src/client/tasks/sessions.js
+function controllerNativeAddresses(rows, catalog, archivedIds, controllerId, workspaceId) {
+  return new Map(rows?.flatMap(({ childId, mode }) => {
+    const child = catalog.byId[childId];
+    if (!controllerId || !child || child.id !== childId || child.parentId !== controllerId || child.workspaceId && child.workspaceId !== workspaceId || archivedIds?.includes(childId) || mode !== "continuable" && mode !== "one-shot") return [];
+    return [[childId, { parentSessionId: controllerId, childSessionId: childId, mode }]];
+  }));
+}
+__name(controllerNativeAddresses, "controllerNativeAddresses");
 function playgroundTaskSessions(catalog, controllerAddresses, controllerLinks) {
   const ids = /* @__PURE__ */ new Set([...catalog.ids, ...controllerAddresses?.keys() ?? []]);
   return [...ids].map((id) => catalog.byId[id]).filter((session) => {
@@ -11333,8 +11341,8 @@ function playgroundTaskSessions(catalog, controllerAddresses, controllerLinks) {
     if (!session.parentId) return session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith("Playground · ");
     if (controllerAddresses?.get(session.id)?.parentSessionId !== session.parentId) return false;
     const projection = catalog.projectionsBySession?.[session.id];
-    if (projection && projection.state !== "ready") return false;
-    const task = (projection ? projection.values : session.projectionValues)?.playgroundTask?.task;
+    const values = projection?.state === "ready" ? projection.values : session.projectionValues;
+    const task = values?.playgroundTask?.task;
     const challenge = controllerLinks?.get(session.id)?.challenge;
     return task && (!challenge || String(task.challengeId) === String(challenge.id) && (!task.baseUrl || !challenge.baseUrl || webRootOf(task.baseUrl) === webRootOf(challenge.baseUrl)));
   });
@@ -14249,11 +14257,7 @@ function ControllerPanel(props) {
   const controllerRows = tasks?.kind === "ready" ? tasks.rows : void 0;
   const taskRows = controllerRows?.filter(({ category }) => category !== "maintenance");
   const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds, expectedId);
-  const controllerTaskAddresses = new Map(taskRows?.flatMap(({ childId, mode }) => {
-    const child = sessions.byId[childId];
-    if (!expectedId || !child || child.id !== childId || child.parentId !== expectedId || child.workspaceId && child.workspaceId !== workspaceId || workspaces.archivedSessionIds?.includes(childId) || mode !== "continuable" && mode !== "one-shot") return [];
-    return [[childId, { parentSessionId: expectedId, childSessionId: childId, mode }]];
-  }));
+  const controllerTaskAddresses = controllerNativeAddresses(taskRows, sessions, workspaces.archivedSessionIds, expectedId, workspaceId);
   const controllerTaskLinks = new Map(taskRows?.flatMap(({ childId, mode, challenge, label: label2 }) => challenge && (mode === "continuable" || mode === "one-shot") ? [[childId, { address: { parentSessionId: expectedId, childSessionId: childId, mode }, challenge, workspaceId, label: label2 }]] : []));
   const taskAccount = authStatus === "authenticated" ? accountId : void 0;
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);

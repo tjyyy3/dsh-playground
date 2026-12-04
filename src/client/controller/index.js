@@ -17,7 +17,7 @@ import { ControllerStarterScope } from './starters.js';
 import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader, useNoticeEnabled } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
 import { HomePanel, useHomeSections } from '../home/index.js';
-import { knownTaskStates, playgroundTaskSessions, resolveControllerDestination } from '../tasks/sessions.js';
+import { controllerNativeAddresses, knownTaskStates, playgroundTaskSessions, resolveControllerDestination } from '../tasks/sessions.js';
 import { AuthoringPanel } from '../authoring/index.js';
 import { currentReply, taskEvidence } from './task-evidence.js';
 import { challengeProgress } from './challenge-progress.js';
@@ -597,13 +597,7 @@ function ControllerPanel(props) {
   const controllerRows = tasks?.kind === 'ready' ? tasks.rows : undefined;
   const taskRows = controllerRows?.filter(({ category }) => category !== 'maintenance');
   const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds, expectedId);
-  const controllerTaskAddresses = new Map(taskRows?.flatMap(({ childId, mode }) => {
-    const child = sessions.byId[childId];
-    if (!expectedId || !child || child.id !== childId || child.parentId !== expectedId
-      || (child.workspaceId && child.workspaceId !== workspaceId) || workspaces.archivedSessionIds?.includes(childId)
-      || (mode !== 'continuable' && mode !== 'one-shot')) return [];
-    return [[childId, { parentSessionId: expectedId, childSessionId: childId, mode }]];
-  }));
+  const controllerTaskAddresses = controllerNativeAddresses(taskRows, sessions, workspaces.archivedSessionIds, expectedId, workspaceId);
   const controllerTaskLinks = new Map(taskRows?.flatMap(({ childId, mode, challenge, label }) =>
     challenge && (mode === 'continuable' || mode === 'one-shot')
       ? [[childId, { address: { parentSessionId: expectedId, childSessionId: childId, mode }, challenge, workspaceId, label }]]

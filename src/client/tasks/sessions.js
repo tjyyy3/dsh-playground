@@ -1,5 +1,15 @@
 import { webRootOf } from '../shared/web-address.js';
 
+export function controllerNativeAddresses(rows, catalog, archivedIds, controllerId, workspaceId) {
+  return new Map(rows?.flatMap(({ childId, mode }) => {
+    const child = catalog.byId[childId];
+    if (!controllerId || !child || child.id !== childId || child.parentId !== controllerId
+      || (child.workspaceId && child.workspaceId !== workspaceId) || archivedIds?.includes(childId)
+      || (mode !== 'continuable' && mode !== 'one-shot')) return [];
+    return [[childId, { parentSessionId: controllerId, childSessionId: childId, mode }]];
+  }));
+}
+
 export function playgroundTaskSessions(catalog, controllerAddresses, controllerLinks) {
   const ids = new Set([...catalog.ids, ...controllerAddresses?.keys() ?? []]);
   return [...ids].map((id) => catalog.byId[id]).filter((session) => {
@@ -7,8 +17,8 @@ export function playgroundTaskSessions(catalog, controllerAddresses, controllerL
     if (!session.parentId) return session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith('Playground · ');
     if (controllerAddresses?.get(session.id)?.parentSessionId !== session.parentId) return false;
     const projection = catalog.projectionsBySession?.[session.id];
-    if (projection && projection.state !== 'ready') return false;
-    const task = (projection ? projection.values : session.projectionValues)?.playgroundTask?.task;
+    const values = projection?.state === 'ready' ? projection.values : session.projectionValues;
+    const task = values?.playgroundTask?.task;
     const challenge = controllerLinks?.get(session.id)?.challenge;
     return task && (!challenge || (String(task.challengeId) === String(challenge.id)
       && (!task.baseUrl || !challenge.baseUrl || webRootOf(task.baseUrl) === webRootOf(challenge.baseUrl))));
