@@ -12787,7 +12787,8 @@ test('[task-nav] exact child round trip, scoped attribution, and a disappearing 
   assert.equal(restored.props.selected, 'a2');
   const restoredTree = render(restored);
   assert.match(text(restoredTree), /参赛任务已不可见/);
-  assert.equal(child(restoredTree, 'TaskPane').props.session.id, 'a2');
+  const restoredWorkflow = render(child(restoredTree, 'SelectedTask'));
+  assert.equal(child(render(restoredWorkflow), 'TaskPane').props.session.id, 'a2');
   delete catalog.projectionsBySession.a2;
   byId.a1 = retainedFirst;
   tab('主控');
