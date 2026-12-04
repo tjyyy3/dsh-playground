@@ -11840,7 +11840,7 @@ __name(uniqueAttemptOwner, "uniqueAttemptOwner");
 // src/client/controller/challenge-progress.js
 var sortChallengeAttempts = /* @__PURE__ */ __name((a, b) => Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore)) || sortSubmissionRows(a, b), "sortChallengeAttempts");
 function challengeProgress2(challenge, rows, receiptStates, ownerStates, account, platformAttempts = [], observations) {
-  const active = rows.find((row) => taskEvidence(row) === "host");
+  const active = rows.find((row) => ownerStates.get(row.childId)?.task?.mode !== "author" && taskEvidence(row) === "host");
   const milestones = active ? ["working"] : [];
   const ownerRow = /* @__PURE__ */ __name((attempt) => {
     const id = uniqueAttemptOwner(ownerStates, attempt);
@@ -11856,7 +11856,7 @@ function challengeProgress2(challenge, rows, receiptStates, ownerStates, account
     const scope = taskAttemptScope(state);
     if (!challenge.baseUrl || scope.baseUrl !== challenge.baseUrl || scope.challengeId !== challenge.id) continue;
     const before = receipts.get(id);
-    const order = before && (compareAttemptRevisions(before, receipt) ?? (compareAttemptRevisions(receipt, before) === -1 ? 1 : void 0));
+    const order = before ? Math.sign((compareAttemptRevisions(before, receipt) ?? 0) - (compareAttemptRevisions(receipt, before) ?? 0)) : 0;
     if (!before || order === 1 || order !== -1 && Number.isFinite(attemptScore(receipt).finalScore) && !Number.isFinite(attemptScore(before).finalScore)) {
       receipts.set(id, receipt);
     }

@@ -9,7 +9,7 @@ const sortChallengeAttempts = (a, b) =>
   || sortSubmissionRows(a, b);
 
 export function challengeProgress(challenge, rows, receiptStates, ownerStates, account, platformAttempts = [], observations) {
-  const active = rows.find((row) => taskEvidence(row) === 'host');
+  const active = rows.find((row) => ownerStates.get(row.childId)?.task?.mode !== 'author' && taskEvidence(row) === 'host');
   const milestones = active ? ['working'] : [];
   const ownerRow = (attempt) => {
     const id = uniqueAttemptOwner(ownerStates, attempt);
@@ -25,8 +25,9 @@ export function challengeProgress(challenge, rows, receiptStates, ownerStates, a
     const scope = taskAttemptScope(state);
     if (!challenge.baseUrl || scope.baseUrl !== challenge.baseUrl || scope.challengeId !== challenge.id) continue;
     const before = receipts.get(id);
-    const order = before && (compareAttemptRevisions(before, receipt)
-      ?? (compareAttemptRevisions(receipt, before) === -1 ? 1 : undefined));
+    // A missing row timestamp can make only one direction establish an order.
+    const order = before ? Math.sign((compareAttemptRevisions(before, receipt) ?? 0)
+      - (compareAttemptRevisions(receipt, before) ?? 0)) : 0;
     if (!before || order === 1 || (order !== -1 && Number.isFinite(attemptScore(receipt).finalScore)
       && !Number.isFinite(attemptScore(before).finalScore))) {
       receipts.set(id, receipt);

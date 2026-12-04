@@ -13073,7 +13073,7 @@ test('[task-nav] a failed task read does not claim the selected child is missing
 });
 
 test('[task-nav] excludes author-mode children with cached or ready projections', async (t) => {
-  const row = { childId: 'linked', mode: 'continuable', state: 'unknown', challenge: railChallenge };
+  const row = { childId: 'linked', mode: 'continuable', state: 'running', challenge: railChallenge };
   const panel = await codexSidebarFixture(t, undefined, { taskRows: [row] });
   const { f } = panel;
   const state = (mode) => ({ playgroundTask: { task: { challengeId: railChallenge.id, baseUrl: railBase, mode } } });
@@ -13081,6 +13081,7 @@ test('[task-nav] excludes author-mode children with cached or ready projections'
   const catalog = { ids: ['linked'], byId: { linked }, projectionsBySession: {} };
   const useSessions = (select) => select(catalog);
   Object.assign(panel.props, { useSessions, renderSlot: (type, props) => ({ type, props }) });
+  assert.equal(f.find(panel.sidebar(), (node) => node.props?.['aria-label'] === '赛题进度'), undefined);
   f.find(panel.render(), (node) => node.props?.role === 'tab' && text(node) === '提交').props.onClick();
   const library = f.registrations.get('playground.library');
   const visibleTasks = () => {
@@ -13522,7 +13523,8 @@ for (const ordered of [['newer', 'older'], ['older', 'newer']]) {
       } },
     }]));
     panel.props.useSessions = (select) => select({ ids: ordered, byId });
-    panel.props.query = async () => ({ ok: true, baseUrl: railBase, items: [], attemptEvidence: [observed] });
+    let attemptEvidence = [observed];
+    panel.props.query = async () => ({ ok: true, baseUrl: railBase, items: [], attemptEvidence });
     f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
     const reader = f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader');
     const view = renderWithEffects(f, reader, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
@@ -13540,5 +13542,13 @@ for (const ordered of [['newer', 'older'], ['older', 'newer']]) {
     const dated = f.find(panel.sidebar(), (node) => node.props?.className === 'pg-challenge-card');
     assert.match(text(dated), /评测中/);
     assert.doesNotMatch(text(dated), /最终分 71\.5/);
+    newer.lastWorkerReceivedAt = older.lastWorkerReceivedAt = '2026-11-26T12:30:00Z';
+    attemptEvidence = [];
+    panel.refresh();
+    view.update(f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader').props);
+    await settle();
+    const sameWorker = f.find(panel.sidebar(), (node) => node.props?.className === 'pg-challenge-card');
+    assert.match(text(sameWorker), /评测中/);
+    assert.doesNotMatch(text(sameWorker), /最终分 71\.5/);
   });
 }
