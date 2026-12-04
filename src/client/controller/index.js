@@ -5,6 +5,7 @@ import { h } from '../shared/react.js';
 import { workspaceOptions } from '../shared/workspaces.js';
 import { webRootOf } from '../shared/web-address.js';
 import { css } from '../shared/styles.js';
+import { HelpDialog, taskFaq } from '../shared/help.js';
 import { AuthStatusPanel } from '../settings/auth.js';
 import { PreferenceMenu } from '../settings/appearance.js';
 import { SettingsPage } from '../settings/page.js';
@@ -12,9 +13,10 @@ import { ReleaseStatusPanel, ReleaseIndicator } from '../settings/releases.js';
 import { controllerMessage } from './messages.js';
 import { codexCss, ExternalCodexChats } from './codex-chats.js';
 import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
+import { ControllerStarterScope } from './starters.js';
 import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader, useNoticeEnabled } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
-import { HomePanel } from '../home/index.js';
+import { HomePanel, useHomeSections } from '../home/index.js';
 import { playgroundTaskSessions } from '../tasks/sessions.js';
 import { AuthoringPanel } from '../authoring/index.js';
 import { taskEvidence } from './task-evidence.js';
@@ -26,6 +28,8 @@ function lineIcon(path, size = 16, viewBox = '0 0 16 16') {
   return h('svg', { width: size, height: size, viewBox, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3,
     strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: path }));
 }
+
+const refreshIcon = (size) => lineIcon('M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75', size);
 
 function controllerBrand(onClick, label = msg('Playground 首页', 'Playground home')) {
   return h('button', { type: 'button', className: 'pg-controller-brand', onClick, 'aria-label': label },
@@ -117,11 +121,11 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
   const settling = shellPhase === 'blank' && session.openState === 'loading' && blank !== true
     || session.subagent?.address.mode === 'continuable' && session.subagent.parentAvailable === undefined;
   const hero = shellPhase === 'blank' && (session.openState === 'open' || blank === true);
-  return renderSlot('playground.controller.content', { phase: settling ? 'settling' : hero ? 'hero' : 'active', hero,
+  return renderSlot('playground.controller.content', { expectedId, phase: settling ? 'settling' : hero ? 'hero' : 'active', hero,
     canSwitchView: shellPhase === 'active' && !settling });
 }
 
-function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useControllerTrajectory, useStore, renderFactorySlot }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, canSwitchView, useControllerTrajectory, useStore, renderFactorySlot }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory((value) => value);
   const viewRequest = useStore?.((value) => value.viewRequest);
@@ -135,7 +139,9 @@ function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useCo
     controllerHeader(sessionId, showViewSwitch ? h('div', { className: 'pg-controller-view-switch', role: 'group', 'aria-label': msg('主控视图', 'Controller view') },
       controllerViews.map((item) => h('button', { key: item.id, className: 'pg-button', type: 'button', 'aria-pressed': view === item,
         onClick: () => setTraceSessionId(item === trajectoryView ? sessionId : null) }, item.label()))) : null),
-    renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, { slots: view.slots }));
+    h(ControllerStarterScope, { sessionId, initializeDraft,
+      enabled: view === chatView && phase !== 'settling' && sessionId === expectedId },
+    renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, { slots: view.slots })));
 }
 
 const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'author'];
@@ -158,6 +164,9 @@ function ControllerPanel(props) {
   const [busy, setBusy] = React.useState(false);
   const [errorMessage, setError] = React.useState('');
   const [view, updateView] = React.useState(() => props.controllerSelection.view || 'home');
+  const homeView = view === 'home';
+  const [homeSections, refreshHome, refreshingHome] = useHomeSections(homeView ? props.query : null);
+  const homeRefreshLabelId = React.useId();
   const setView = (next) => {
     props.controllerSelection.view = next;
     updateView(next);
@@ -165,6 +174,7 @@ function ControllerPanel(props) {
   const [authorWorkspaceId, setAuthorWorkspaceId] = React.useState(() => props.authoringMemory?.workspaceId || '');
   const authoringView = view === 'author';
   const [releaseVisit, setReleaseVisit] = React.useState(0);
+  const [helpOpen, setHelpOpen] = React.useState(false);
   const [releaseAvailable, setReleaseAvailable] = React.useState(null);
   const connectionButton = React.useRef(null);
   const settingsOpener = React.useRef(null);
@@ -216,7 +226,28 @@ function ControllerPanel(props) {
   const [accountId, setAccountId] = React.useState(undefined);
   const [configuredBase, setConfiguredBase] = React.useState('');
   const [authReason, setAuthReason] = React.useState('');
-  const [cliUpdate, setCliUpdate] = React.useState(null);
+  const selection = props.controllerSelection;
+  const [cliUpdate, setCliUpdate] = React.useState(() => selection.cliUpdate);
+  const [cliResult, setCliResult] = React.useState(() => selection.cliResult);
+  const cliScope = useRequestScope([props.query]);
+  const checkCli = async () => {
+    if (cliScope.pending('version')) return;
+    const request = cliScope.begin('version');
+    if (!request) return;
+    const updateAtCheck = selection.cliUpdate;
+    setCliResult({ status: 'checking', previous: selection.cliResult });
+    let result;
+    try {
+      result = await props.query({ action: 'cli_version' }, request.signal);
+    } catch {
+      result = { status: 'failed' };
+    }
+    if (request.isCurrent()) {
+      selection.cliResult = { ...result, updateAtCheck };
+      setCliResult(selection.cliResult);
+    }
+    request.finish();
+  };
   const [updateAuthStatus] = React.useState(() => (status, user, baseUrl, update, reason) => {
     setAuthStatus(status);
     if (status === 'checking') return;
@@ -224,7 +255,12 @@ function ControllerPanel(props) {
     setAccountName(status === 'authenticated' ? user?.name || user?.email || '' : '');
     setAccountId(status === 'authenticated' ? user?.id : undefined);
     setConfiguredBase(baseUrl || '');
-    setCliUpdate(update);
+    // A cache replay keeps its identity. Rechecking the same version pair is new evidence.
+    if (selection.cliUpdate?.current !== update?.current || selection.cliUpdate?.latest !== update?.latest
+      || selection.cliUpdate?.observedAt !== update?.observedAt) {
+      selection.cliUpdate = update;
+      setCliUpdate(update);
+    }
   });
   const [diagnosticRelease, setDiagnosticRelease] = React.useState(null);
   const [visited] = React.useState(() => new Set());
@@ -250,6 +286,7 @@ function ControllerPanel(props) {
   const [taskRetry, setTaskRetry] = React.useState(0);
   const selectWorkspace = (id) => {
     if (id === workspaceId) return;
+    props.retainControllerDraft?.(expectedId);
     props.controllerSelection.workspaceId = id;
     props.controllerSelection.sessionId = '';
     setExpectedId('');
@@ -568,7 +605,7 @@ function ControllerPanel(props) {
       if (failureOpenScope.isCurrent()) setFailureOpen(failureOpenScope);
     }
   };
-  const homeTaskSessions = view === 'home' ? playgroundTaskSessions(sessions).filter(({ id }) => !workspaces.archivedSessionIds?.includes(id)) : undefined;
+  const homeTaskSessions = homeView ? playgroundTaskSessions(sessions).filter(({ id }) => !workspaces.archivedSessionIds?.includes(id)) : undefined;
   const childAddress = expectedId && (row?.mode === 'continuable' || row?.mode === 'one-shot')
     ? { parentSessionId: expectedId, childSessionId: row.childId, mode: row.mode } : null;
   const evidenceLabels = {
@@ -659,7 +696,7 @@ function ControllerPanel(props) {
     h('header', { className: 'pg-controller-task-head' },
       h('h2', { id: 'pg-controller-task-details-title', tabIndex: -1, ref: (node) => { pane.details = node; } }, msg('任务详情', 'Task details')),
       h('button', { type: 'button', className: 'pg-button pg-controller-refresh', disabled: !expectedId,
-        'aria-label': msg('刷新任务', 'Refresh tasks'), onClick: refreshTaskList }, lineIcon('M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75', 14)),
+        'aria-label': msg('刷新任务', 'Refresh tasks'), onClick: refreshTaskList }, refreshIcon(14)),
       h('button', { type: 'button', className: 'pg-button', onClick: toggleTaskDetails }, msg('返回主控对话', 'Back to controller chat'))),
     tasks?.kind === 'ready' ? h('div', { className: 'pg-controller-task-content' },
       h('p', { className: 'pg-controller-task-intro' }, msg(
@@ -701,7 +738,8 @@ function ControllerPanel(props) {
             catch { setTaskActionStatus('无法复制，请选择文本后复制。'); }
           } }, msg('复制结果', 'Copy result'))) : null,
         taskActionStatus ? h('p', { role: 'status' }, controllerMessage(taskActionStatus)) : null,
-        row.terminalText ? h('details', { className: 'pg-controller-raw' }, h('summary', null, row.state !== 'ended' ? msg('历史原始通知', 'Original notification from an earlier run') : msg('原始通知', 'Original notification')), h('pre', null, row.terminalText)) : null)
+        row.terminalText ? h('details', { className: 'pg-controller-raw' }, h('summary', null, row.state !== 'ended' ? msg('历史原始通知', 'Original notification from an earlier run') : msg('原始通知', 'Original notification')), h('pre', null, row.terminalText)) : null,
+        taskFaq())
       : h(React.Fragment, null,
         [...challengeGroups].map(([key, group]) => taskGroup(key, group.rows,
           msg(group.challenge.titleZh || group.challenge.title, group.challenge.title || group.challenge.titleZh) || group.challenge.id,
@@ -735,6 +773,12 @@ function ControllerPanel(props) {
       h('nav', { className: 'pg-controller-tabs', role: 'tablist', 'aria-label': msg('Playground 导航', 'Playground navigation'), onKeyDown: (event) => { const ids = PRIMARY_TABS; const index = Math.max(0, ids.indexOf(view)); if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length; selectTab(ids[next]); event.currentTarget.querySelectorAll('[role=tab]')[next]?.focus(); } },
         [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')], ['author', msg('出题', 'Author')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, title))),
       h('div', { className: 'pg-controller-account' },
+        homeView ? h('div', { className: 'pg-preference pg-overview-refresh' },
+          h('button', { type: 'button', className: 'pg-controller-icon', 'aria-labelledby': homeRefreshLabelId,
+            'aria-disabled': refreshingHome, 'aria-busy': refreshingHome, onClick: refreshHome }, refreshIcon(18)),
+          h('span', { id: homeRefreshLabelId, className: 'pg-preference-tip', role: 'tooltip' }, msg('刷新平台概览', 'Refresh overview'))) : null,
+        h('button', { type: 'button', className: 'pg-button', 'aria-haspopup': 'dialog',
+          onClick: () => setHelpOpen(true) }, msg('帮助', 'Help')),
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === 'controller', open: showVersion }), h(PreferenceMenu, { kind: 'language' }), h(PreferenceMenu, { kind: 'theme' }),
         h('button', { className: 'pg-controller-connection', ref: connectionButton, title: msg('连接设置', 'Connection settings'), 'data-status': authStatus, onClick: openSettings },
           accountName ? h('span', { className: 'pg-controller-account-mark', title: accountName, 'aria-hidden': true }, Array.from(accountName).slice(0, 2).join('').toLocaleUpperCase()) : null,
@@ -746,7 +790,7 @@ function ControllerPanel(props) {
         view === 'controller' ? h('button', { className: 'pg-controller-icon', ref: (node) => { pane.toggle = node; }, title: showTasks ? msg('隐藏任务侧栏', 'Hide task sidebar') : msg('显示任务侧栏', 'Show task sidebar'), 'aria-label': showTasks ? msg('隐藏任务侧栏', 'Hide task sidebar') : msg('显示任务侧栏', 'Show task sidebar'), 'aria-expanded': showTasks, 'aria-controls': 'pg-controller-tasks', onClick: toggleTasks },
           h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true }, h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }), h('path', { d: 'M15 4v16' }))) : null)),
     h('div', { className: 'pg-controller-body', ref: (node) => { pane.body = node; } },
-      view === 'home' ? h(HomePanel, { query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
+      homeView ? h(HomePanel, { sections: homeSections, renderFactorySlot, query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
         inspection, controllerId: homeController, taskRows, controllerRows, taskSessions: homeTaskSessions, webBase: configuredBase,
         requestTask: props.requestTask,
         handoff: { state: dispatchState, start: (challenge) => startHandoff(challenge, undefined, { webBase: configuredBase }) },
@@ -774,14 +818,14 @@ function ControllerPanel(props) {
           error ? h('p', { className: 'pg-controller-error', role: 'alert' }, error) : null)
           : renderSlot('playground.controller.session', { expectedId })),
       h(SettingsPage, { active: view === 'settings', brand: controllerBrand(closeSettings, msg('返回工作台', 'Back to workbench')), onBack: closeSettings,
-        checks: props.releaseChecks, configuredBase, authStatus, authReason, cliUpdate, releaseAvailable, releaseVisit,
+        checks: props.releaseChecks, configuredBase, authStatus, authReason, cliUpdate, cliResult, checkCli, releaseAvailable, releaseVisit,
         diagnostics: props.diagnostics, diagnosticRelease },
         h(AuthStatusPanel, { ...props, settings: true, active: view === 'settings', onStatusChange: updateAuthStatus }),
         view === 'settings' ? h(CompetitionNoticeSetting, { memory: props.noticeMemory, enabled: noticeEnabled }) : null,
         view === 'settings' ? h(ReleaseStatusPanel, { query: props.query, checks: props.releaseChecks,
           installRelease: props.installRelease, visit: releaseVisit, onAvailable: setReleaseAvailable,
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
-      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: taskAccount, accountName, platformBase: configuredBase, controllerTaskAddresses } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {}) })) : null),
+      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: taskAccount, accountName, authStatus, platformBase: configuredBase, controllerTaskAddresses } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {}) })) : null),
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
         authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory }) : null,
@@ -797,7 +841,7 @@ function ControllerPanel(props) {
               msg(`${taskCount} 个 · ${challengeGroups.size} 道赛题`, `${taskCount} tasks · ${challengeGroups.size} challenges`)) : null,
             h('button', { type: 'button', className: 'pg-button pg-controller-refresh', disabled: !expectedId,
               'aria-label': msg('刷新任务', 'Refresh tasks'), onClick: refreshTaskList },
-              lineIcon('M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75', 14)),
+              refreshIcon(14)),
             h('details', { className: 'pg-controller-evidence-info' },
               h('summary', null, h('span', { 'aria-hidden': true }, 'ⓘ'), msg('状态从哪来', 'Status sources')),
               h('ul', null, Object.entries(evidenceLabels).map(([kind, label]) => h('li', { key: kind },
@@ -822,6 +866,7 @@ function ControllerPanel(props) {
             taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item)),
             expectedId && props.codexChats ? h(ExternalCodexChats, { key: `${workspaceId}:${expectedId}`,
               workspaceId, sessionId: expectedId, query: props.codexChats, refresh: taskRetry }) : null))) : null),
+    helpOpen ? h(HelpDialog, { close: () => setHelpOpen(false) }) : null,
     showHandoffDialog ? h(ControllerHandoffDialog, { state: dispatchState, workspaces, workspace: handoffWorkspace, busy: handoffBusy,
       inspection: handoffWorkspace ? inspection : null, inspectionFailed: Boolean(error), inspectController, query: props.query, checkAttempt: retry, taskCount: handoffTaskCount,
       selectWorkspace: selectHandoffWorkspace, addTaskWorkspace: props.addTaskWorkspace, message: handoffMessage, action: handoffAction,
