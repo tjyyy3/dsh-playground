@@ -239,6 +239,11 @@ function useAttentionPresence(report, present) {
   }, [report, present]);
 }
 
+function materialHint() {
+  return msg('执行轨迹是 AI 完成任务的过程记录，Manifest 是材料清单文件。提交哪些材料以该题当前题面为准。',
+    'An execution trace records the steps the AI took. A manifest lists the materials. The current challenge statement specifies what to submit.');
+}
+
 function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId, running, allowed, run, submission, materials, t, inline, renderInline,
   account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, materialChanges, submissionChanges, rail, refreshProjections, completionScope, reportAttention }) {
   const task = state?.task;
@@ -420,6 +425,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     const referenceFields = h('details', { className: 'pg-submit-references' },
       h('summary', null, msg('材料引用（可选）', 'Material references (optional)'),
         h('small', null, msg('仅传递路径，不读取内容或检查格式', 'Only paths are passed. Contents and formats are unchecked.'))),
+      h('p', { className: 'pg-note' }, materialHint()),
       h('div', null, ...[['bundle_path', msg('评测包路径', 'Evaluation bundle path')], ['trace_path', msg('执行轨迹路径', 'Execution trace path')],
         ['outputs_path', msg('产物目录', 'Output directory')], ['manifest_path', msg('Manifest 路径', 'Manifest path')]].map(([key, label]) =>
           h('label', { key }, label, h('input', { className: 'pg-input', value: files[key] || '', disabled: disabled || active || risk,
@@ -467,6 +473,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     task && task.mode !== 'author' ? h(React.Fragment, null,
       h('p', { className: 'pg-note' }, msg('提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。', 'The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.')),
       h('details', { className: 'pg-advanced' }, h('summary', null, msg('材料引用（可选）', 'Material references (optional)')),
+        h('p', { className: 'pg-note' }, materialHint()),
         h('div', { className: 'pg-form' }, ...[['outputs_path', msg('产物目录', 'Output directory')], ['bundle_path', msg('评测包路径', 'Evaluation bundle path')], ['trace_path', msg('执行轨迹路径', 'Execution trace path')], ['manifest_path', msg('Manifest 路径', 'Manifest path')]].map(([key, label]) =>
           h('label', { key, className: 'pg-field' }, label, h('input', { className: 'pg-input', value: files[key] || '', disabled: disabled || active,
             onChange: (event) => setFiles({ ...files, [key]: event.target.value }) })))),
@@ -522,4 +529,3 @@ function SelectedTask({ session, projection, attempts, useSessionAccess, refresh
 }
 
 export { SelectedTask, TaskWorkflow };
-

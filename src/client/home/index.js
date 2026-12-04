@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { currentLanguage, msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
+import { subagentCheck } from '../shared/subagent-check.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';
 import { competitionName, competitionStatusText, competitionValue, periodName, startingPeriod } from '../catalog/index.js';
@@ -155,18 +156,15 @@ function useHomeSections(query) {
 }
 
 function readiness({ workspace, inspection, authStatus, actions }) {
-  const codex = inspection?.codex;
-  const agentReady = codex === 'registered' || codex === 'unavailable';
+  const agent = subagentCheck(workspace, inspection);
   const signedIn = authStatus === 'authenticated';
   const steps = [
     [true, msg('插件已加载', 'Plugin loaded'), msg('Playground 工作台已就绪', 'Playground Workbench is ready'),
       msg('查看版本', 'View version'), actions.versions],
-    [agentReady, msg('子智能体可用', 'Subagents available'), codex === 'registered'
-      ? msg('已检测到 Codex 子智能体', 'Codex subagent detected') : codex === 'unavailable'
-        ? msg('可使用 DSH 子智能体', 'DSH subagents are available') : msg('选择工作区后检查', 'Select a workspace to check'),
-      msg('检查子智能体', 'Check subagents'), workspace ? actions.recheck : actions.focusWorkspace],
+    [agent.ready, msg('子智能体检查', 'Subagent check'), agent.detail,
+      msg('检查子智能体', 'Check subagents'), workspace ? actions.recheck : actions.focusWorkspace, agent.status],
     [Boolean(workspace), msg('选择工作区', 'Choose a workspace'),
-      workspace?.title || msg('选择已有 DSH 工作区，或添加一个专用目录', 'Choose a DSH workspace or add a folder'),
+      [workspace?.title, msg('在 DSH 中登记、用于存放比赛文件的文件夹。', 'A folder registered in DSH for your competition files.')].filter(Boolean).join(' · '),
       msg('选择工作区', 'Choose workspace'), actions.focusWorkspace],
     [false, msg('创建主控对话', 'Create a controller chat'),
       msg('主控会在选定工作区协调赛题工作', 'The controller coordinates challenges in your workspace'),
@@ -177,11 +175,11 @@ function readiness({ workspace, inspection, authStatus, actions }) {
   ];
   const next = steps.findIndex(([done], index) => !done && index > 1);
   return h('div', null, h('h3', null, msg('准备就绪检查', 'Readiness check')),
-    h('ol', { className: 'pg-home-readiness' }, steps.map(([done, title, detail, label, run], index) =>
+    h('ol', { className: 'pg-home-readiness' }, steps.map(([done, title, detail, label, run, status], index) =>
       h('li', { key: index, 'data-state': done ? 'done' : index === next ? 'next' : 'todo' },
         h('span', { className: 'pg-home-step', 'aria-hidden': true }, done ? '✓' : String(index + 1).padStart(2, '0')),
         h('div', null, h('strong', null, title), h('small', null, detail)),
-        h('span', { className: 'pg-home-step-status' }, done ? msg('就绪', 'Ready') : msg('待完成', 'Pending')),
+        h('span', { className: 'pg-home-step-status' }, status ?? (done ? msg('就绪', 'Ready') : msg('待完成', 'Pending'))),
         homeAction(label, run)))));
 }
 
@@ -301,6 +299,7 @@ export function HomePanel({ query, account, authStatus, workspace, inspection, c
         h('p', { className: 'pg-home-tagline' }, msg('碳基硅基各显本领。', 'A place for people and agents to do science.')),
         h('div', { className: 'pg-home-actions' }, homeAction(msg('浏览赛题', 'Browse challenges'), () => actions.browse(), true),
           homeAction(controllerId ? msg('继续主控对话', 'Continue controller chat') : msg('创建主控', 'Set up a controller'), actions.controller)),
+        h('p', { className: 'pg-note pg-home-browse-hint' }, msg('浏览公开赛题无需登录。', 'Browse public challenges without signing in.')),
         statsRow(sections, refresh)),
       myWork({ workspace, inspection, controllerId, taskRows, authStatus,
         latest: authStatus === 'authenticated' && attempt?.account === account ? attempt?.value : undefined, actions })),

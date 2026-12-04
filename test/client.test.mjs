@@ -1266,7 +1266,7 @@ test('the controller dialog inspects the selected workspace and opens native cha
   }
   let { dialog, tree } = await inspectSelected();
   assert.match(text(tree), /\/workspace-b/);
-  assert.match(text(tree), /DSH 子智能体.*独立对话/);
+  assert.match(text(tree), /能否改用 DSH 子智能体.*主控所用的 DSH 模式/);
   assert.match(text(tree), /初始化会请当前 DSH 模型确认主控角色/);
   assert.deepEqual(calls, [['/api', 'playgroundQueries/inspectController', { workspaceId: 'b' }]]);
   await button(tree, '创建主控对话').props.onClick();
@@ -7146,6 +7146,32 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
 }
 
 const existingController = (sessionId) => ({ kind: 'existing', sessionId, archived: false });
+
+test('[onboarding] Home and handoff report the same workspace-scoped provider check', async (t) => {
+  const h = await controllerHandoffHarness(t);
+  h.cardButton().props.onClick();
+  const dialog = h.f.find(h.view(), (node) => node.type?.name === 'ControllerHandoffDialog');
+  h.modal().props.onClose();
+  h.f.find(h.view(), buttonLabelled('首页')).props.onClick();
+  const home = h.f.find(h.view(), (node) => node.type?.name === 'HomePanel');
+  const workspace = { workspaceId: 'one', title: 'One' };
+  for (const [selected, codex, status, detail] of [
+    [workspace, 'registered', '就绪', /已检测到 Codex 提供方/],
+    [workspace, 'unavailable', '待核实', /取决于主控所用的 DSH 模式/],
+    [workspace, undefined, '待完成', /尚无检查结果/],
+    [undefined, 'registered', '待完成', /选择工作区后检查/],
+  ]) {
+    const inputs = { workspace: selected, inspection: codex && { kind: 'absent', codex } };
+    const tree = h.f.render(home.type, { ...home.props, ...inputs });
+    const row = h.f.find(tree, (node) => node.type === 'li' && text(node).includes('子智能体检查'));
+    assert.match(text(row), detail);
+    assert.equal(text(h.f.find(row, (node) => node.props?.className === 'pg-home-step-status')), status);
+    const modal = h.f.render(dialog.type, { ...dialog.props, ...inputs });
+    const hint = h.f.find(modal, (node) => node.props?.className === 'pg-handoff-codex');
+    assert.equal(text(hint).trim(), text(h.f.find(row, (node) => node.type === 'small')).trim());
+  }
+  assert.deepEqual(h.calls, []);
+});
 const admittedController = ({ sessionId, notice }) => ({ kind: 'accepted', sessionId, ...(notice && { noticeKey: notice.key }) });
 
 const noticeScope = 'https://play.example';
@@ -9147,6 +9173,9 @@ test('[home] keeps entry points and all five readiness steps available when all 
   const page = await homeFixture(t, Error('offline'));
   const tree = await page.mount();
   assert.match(text(tree), /浏览赛题.*创建主控.*我的工作.*准备就绪检查/);
+  assert.match(text(tree), /从一道题直击科研现场 碳基硅基各显本领。 浏览赛题.*浏览公开赛题无需登录/);
+  assert.doesNotMatch(text(tree), /补充假设和验证标准/);
+  assert.ok(buttonLabeled(page.f, tree, '浏览赛题'));
   assert.match(text(tree), /进行中的比赛.*读取失败.*最新挑战.*读取失败.*实时动态.*读取失败/);
   assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '重试').length, 6);
   const readiness = page.f.find(tree, (node) => node.props?.className === 'pg-home-readiness');
@@ -10126,9 +10155,27 @@ async function settingsPageFixture(t, { version = null, cliUpdate, configuredBas
   open();
   const getPage = () => f.find(root(), (node) => node.type?.name === 'SettingsPage');
   const page = getPage();
+  const reportCliUpdate = (update) => f.find(getPage(), (node) => node.type?.name === 'AuthStatusPanel')
+    .props.onStatusChange('unauthenticated', undefined, configuredBase, update);
+  if (cliUpdate) reportCliUpdate(cliUpdate);
   const checks = { subscribe: () => () => {}, getSnapshot: () => ({ version }) };
-  return { f, main, props, root, page, connection, open, getPage,
-    render: () => f.render(page.type, { ...getPage().props, checks, cliUpdate, configuredBase }) };
+  let cliType;
+  const render = () => {
+    const tree = f.render(page.type, { ...getPage().props, checks, configuredBase });
+    if (cliType && !f.find(tree, (node) => node.type === cliType)) {
+      f.unmount(cliType);
+      cliType = undefined;
+    }
+    return tree;
+  };
+  const renderCli = () => {
+    const cli = f.find(render(), (node) => node.type?.name === 'CliSettings');
+    cliType = cli.type;
+    return f.render(cli.type, cli.props);
+  };
+  const checkLocalCli = () => f.find(renderCli(), (node) =>
+    buttonLabelled('检测本机 CLI')(node) || buttonLabelled('重试')(node)).props.onClick();
+  return { f, main, props, root, page, connection, open, getPage, reportCliUpdate, render, renderCli, checkLocalCli };
 }
 
 for (const authFailure of [false, true]) {
@@ -10359,10 +10406,291 @@ test('[settings-page] switch steps advance to confirmation and cancellation keep
 test('[settings-page] CLI advisory uses the reported versions and the API address is read-only', async (t) => {
   const h = await settingsPageFixture(t, { cliUpdate: { current: '0.5.0', latest: '0.6.0' }, configuredBase: 'https://example.test/api' });
   const tree = h.render();
-  assert.match(text(tree), /Playground CLI.*CLI 需更新.*0\.5\.0.*0\.6\.0.*查看安装或更新说明/);
+  assert.match(text(h.renderCli()), /CLI 需更新.*0\.5\.0.*0\.6\.0.*查看安装或更新说明/);
   const input = h.f.find(tree, (node) => node.type === 'input' && node.props.type === 'url');
   assert.equal(input.props.readOnly, true);
   assert.equal(input.props.value, 'https://example.test/api');
+});
+
+test('[onboarding] the CLI runs on click and its result stays in settings across tab changes', async (t) => {
+  const h = await settingsPageFixture(t, { view: 'home', cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
+  const reads = [];
+  let result;
+  h.props.query = async (input) => { reads.push(input); return result; };
+  const section = h.renderCli;
+  assert.match(text(section()), /CLI 需更新.*1\.0\.0.*1\.0\.1/);
+  assert.doesNotMatch(text(section()), /尚未手动检测/);
+  assert.deepEqual(reads, []);
+  for (const [response, label, warning] of [
+    [{ status: 'runnable', version: '1.0.0' }, /可运行.*1\.0\.0/, true],
+    [{ status: 'runnable', version: '1.0.1' }, /可运行.*1\.0\.1/, false],
+    [{ status: 'not_found' }, /未找到/, false],
+    [{ status: 'node_missing' }, /缺少 Node.js/, false],
+    [{ status: 'timeout' }, /检测超时/, false],
+    [{ status: 'invalid_version' }, /无法解析 CLI 版本号/, false],
+  ]) {
+    result = response;
+    const before = reads.length;
+    await h.checkLocalCli();
+    assert.match(text(section()), label);
+    assert.equal(text(section()).includes('CLI 需更新'), warning);
+    if (response.status === 'not_found') assert.ok(h.f.find(section(), (node) => node.type === 'a' && node.props.href.endsWith('#install-or-update-the-playground-cli')));
+    if (['node_missing', 'timeout', 'invalid_version'].includes(response.status)) assert.ok(h.f.find(section(), buttonLabelled('重试')));
+    h.getPage().props.onBack();
+    const home = h.f.find(h.root(), (node) => node.type?.name === 'HomePanel');
+    assert.doesNotMatch(text(h.f.render(home.type, home.props)), /本机 CLI（可选）|尚未手动检测/);
+    h.open();
+    assert.match(text(section()), label);
+    assert.deepEqual(reads.slice(before), [{ action: 'cli_version' }]);
+  }
+  h.f.unmount(h.main.Component);
+  assert.match(text(section()), /无法解析 CLI 版本号/);
+});
+
+test('[onboarding] copying the upgrade request leaves execution in the user’s hands', async (t) => {
+  let copied, denied = false, delayed;
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
+    if (denied) throw Error('clipboard denied');
+    copied = value;
+    await delayed;
+  } } }));
+  const h = await settingsPageFixture(t);
+  const section = h.renderCli;
+  const guide = () => h.f.find(section(), (node) => node.props?.className === 'pg-settings-cli-guide');
+  const copy = () => h.f.find(guide(), buttonLabelled('复制请求'));
+  const copyStatus = () => h.f.find(guide(), (node) => node.props?.role === 'status');
+  const guidance = /粘贴到助手对话.*按本机安装方式拟定方案.*等你确认后再执行/;
+  h.props.query = () => assert.fail('Copying the request must not call the Host');
+  assert.match(text(section()), /尚未手动检测/);
+  assert.doesNotMatch(text(section()), guidance);
+  assert.equal(copy(), undefined);
+
+  h.reportCliUpdate({ current: '1.0.0', latest: '1.0.1' });
+  assert.match(text(section()), /1\.0\.1.*想请助手升级/);
+  assert.ok(guide());
+  const actions = h.f.find(section(), (node) => node.props?.className === 'pg-settings-cli-actions');
+  assert.equal(findAll(actions, (node) => node.type === 'button').length, 1);
+  const descriptionId = copy().props['aria-describedby'];
+  assert.ok(descriptionId);
+  const description = h.f.find(guide(), (node) => node.props?.id === descriptionId);
+  assert.match(text(description), guidance);
+  const liveStatus = h.f.find(section(), (node) => node.props?.role === 'status');
+  assert.doesNotMatch(text(liveStatus), guidance);
+  assert.equal(copied, undefined);
+  await copy().props.onClick();
+  assert.match(copied, /CLI 路径、版本和安装方式/);
+  assert.match(copied, /等我确认后再升级/);
+  assert.match(copied, /playground --version/);
+  assert.match(copied, /guide\/reference\.md#install-or-update-the-playground-cli/);
+  assert.match(text(copyStatus()), /已复制.*✓/);
+
+  denied = true;
+  await copy().props.onClick();
+  assert.match(text(section()), /无法复制，可打开安装或更新说明/);
+  assert.doesNotMatch(text(section()), /已复制/);
+
+  denied = false;
+  await copy().props.onClick();
+  h.getPage().props.onBack();
+  h.render();
+  h.open();
+  assert.doesNotMatch(text(section()), /已复制/);
+
+  const pending = deferred();
+  delayed = pending.promise;
+  const previous = copy().props.onClick();
+  h.getPage().props.onBack();
+  h.render();
+  h.open();
+  pending.resolve();
+  await previous;
+  assert.doesNotMatch(text(section()), /已复制/);
+
+  h.props.query = async () => ({ status: 'runnable', version: '1.0.1' });
+  await h.checkLocalCli();
+  assert.match(text(section()), /可运行.*1\.0\.1/);
+  assert.doesNotMatch(text(section()), guidance);
+  assert.equal(copy(), undefined);
+});
+
+test('[onboarding] settings follow the order of manual CLI checks and changed Host advisories', async (t) => {
+  const h = await settingsPageFixture(t);
+  const section = h.renderCli;
+  const advisory = { current: '2.0.0', latest: '2.0.1' };
+  let version = '1.0.0';
+  const reads = [];
+  h.props.query = async (input) => { reads.push(input); return { status: 'runnable', version }; };
+  const probe = h.checkLocalCli;
+  await probe();
+  assert.match(text(section()), /可运行.*1\.0\.0/);
+  h.reportCliUpdate(advisory);
+  assert.match(text(section()), /CLI 需更新.*2\.0\.0.*2\.0\.1/);
+  assert.match(text(section()), /上次手动检测.*可运行.*1\.0\.0/);
+  version = '2.0.1';
+  await probe();
+  h.reportCliUpdate({ ...advisory });
+  assert.match(text(section()), /可运行.*2\.0\.1/);
+  assert.doesNotMatch(text(section()), /CLI 需更新/);
+  assert.deepEqual(reads, [{ action: 'cli_version' }, { action: 'cli_version' }]);
+  h.props.query = async () => ({ status: 'timeout' });
+  await probe();
+  h.reportCliUpdate({ current: '3.0.0', latest: '3.0.1' });
+  assert.match(text(section()), /检测超时/);
+  assert.match(text(section()), /CLI 需更新.*3\.0\.0.*3\.0\.1/);
+  assert.ok(h.f.find(section(), buttonLabelled('重试')));
+});
+
+test('[onboarding] a pending CLI check leaves the current advisory and copy result visible', async (t) => {
+  const clipboard = deferred();
+  const probe = deferred();
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: () => clipboard.promise } }));
+  const h = await settingsPageFixture(t, { cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
+  h.props.query = () => probe.promise;
+  const section = h.renderCli;
+  const copying = h.f.find(section(), buttonLabelled('复制请求')).props.onClick();
+  const checking = h.checkLocalCli();
+  assert.match(text(section()), /正在检测.*CLI 需更新.*复制请求/);
+  clipboard.resolve();
+  await copying;
+  assert.match(text(section()), /再执行。.*已复制/);
+  probe.resolve({ status: 'runnable', version: '1.0.0' });
+  await checking;
+  assert.match(text(section()), /可运行.*CLI 需更新.*已复制/);
+});
+
+for (const result of [{ status: 'runnable', version: '1.0.0' }, { status: 'timeout' }]) {
+  test(`[onboarding] a newer advisory survives an in-flight manual probe that reports ${result.status}`, async (t) => {
+    const h = await settingsPageFixture(t, { cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
+    const section = h.renderCli;
+    const response = deferred();
+    h.props.query = () => response.promise;
+
+    const checking = h.checkLocalCli();
+    h.reportCliUpdate({ current: '2.0.0', latest: '2.0.1' });
+    response.resolve(result);
+    await checking;
+
+    assert.match(text(section()), result.status === 'runnable' ? /可运行.*1\.0\.0/ : /检测超时/);
+    assert.match(text(section()), /CLI 需更新.*2\.0\.0.*2\.0\.1/);
+  });
+}
+
+test('[onboarding] a delayed cached advisory does not warn when its target version is already installed', async (t) => {
+  const h = await settingsPageFixture(t);
+  const section = h.renderCli;
+  h.props.query = async () => ({ status: 'runnable', version: '2.0.1' });
+
+  await h.checkLocalCli();
+  h.reportCliUpdate({ current: '2.0.0', latest: '2.0.1' });
+
+  assert.match(text(section()), /可运行.*2\.0\.1/);
+  assert.doesNotMatch(text(section()), /CLI 需更新/);
+});
+
+for (const version of ['2.0.1', '2.0.2']) {
+  test(`[onboarding] settings distinguish cached and freshly rechecked warnings after detecting ${version}`, async (t) => {
+    const h = await settingsPageFixture(t);
+    const section = h.renderCli;
+    const advisory = { current: '2.0.0', latest: '2.0.1', observedAt: 10 };
+    const response = deferred();
+    h.props.query = () => response.promise;
+
+    const checking = h.checkLocalCli();
+    h.reportCliUpdate(advisory);
+    response.resolve({ status: 'runnable', version, observedAt: 20 });
+    await checking;
+    assert.doesNotMatch(text(section()), /CLI 需更新/);
+
+    h.reportCliUpdate({ ...advisory, observedAt: 30 });
+    assert.match(text(section()), /CLI 需更新.*2\.0\.0.*2\.0\.1/);
+  });
+}
+
+test('[onboarding] help keeps the current task and copies feedback only when opening fails', async (t) => {
+  let copied, denied = false, delayed;
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
+    if (denied) throw Error('denied');
+    copied = value;
+    await delayed;
+  } } }));
+  const h = await settingsPageFixture(t);
+  const library = h.f.registrations.get('playground.library');
+  const sessions = ['first', 'second'].map((id) => ({ ...submitSession(submitTaskState), id }));
+  h.props.useSessions = (select) => select({ ids: sessions.map(({ id }) => id),
+    byId: Object.fromEntries(sessions.map((session) => [session.id, session])), projectionsBySession: {} });
+  h.props.renderSlot = (name, props) => name === 'playground.library' ? { type: library.Component, props } : null;
+  const submissionPage = () => {
+    const slot = h.f.find(h.root(), (node) => node.type === library.Component && node.props.section === 'submissions');
+    return h.f.render(slot.type, { ...h.props, ...slot.props });
+  };
+  h.getPage().props.onBack();
+  const help = () => {
+    const element = h.f.find(h.root(), (node) => node.type?.name === 'HelpDialog');
+    return h.f.render(element.type, element.props);
+  };
+  for (const tab of ['首页', '主控', '赛题', '出题', '提交']) {
+    h.f.find(h.root(), buttonLabelled(tab)).props.onClick();
+    if (tab === '提交') {
+      assert.equal(submissionPage().props.selected, 'first');
+      submissionPage().props.select('second');
+    }
+    h.f.find(h.root(), buttonLabelled('帮助')).props.onClick();
+    assert.equal(findAll(help(), (node) => node.type === 'li').length, 4);
+    assert.match(text(help()), /补充假设和验证标准.*主控负责读题和分派.*子智能体在所选工作区执行.*向该题任务明确提出提交/);
+    assert.match(text(help()), /卡住了.*跑偏了.*想停下/);
+    assert.equal(h.f.find(h.root(), buttonLabelled(tab)).props['aria-selected'], true);
+    if (tab !== '提交') help().props.onClose();
+  }
+  const links = findAll(help(), (node) => node.type === 'a').map((node) => node.props.href);
+  const address = 'https://github.com/tjyyy3/dsh-playground/issues';
+  assert.deepEqual(links.map((url) => new URL(url).pathname), [
+    '/tjyyy3/dsh-playground/issues', '/tjyyy3/dsh-playground/blob/main/README.md', '/tjyyy3/dsh-playground/blob/main/guide/material-access.md',
+  ]);
+  const feedback = () => h.f.find(help(), (node) => node.type === 'a' && node.props.href === address);
+  const event = () => ({ button: 0, preventDefault() {} });
+  const input = () => h.f.find(help(), (node) => node.type === 'input' && node.props.readOnly);
+  assert.equal(input(), undefined);
+  assert.equal(h.f.find(help(), buttonLabelled('查看诊断信息')), undefined);
+  let opened;
+  const popup = { opener: {}, document: { createElement: () => ({ click() { opened = [this.href, this.rel]; } }) } };
+  globalThis.window.open = () => popup;
+  await feedback().props.onClick(event());
+  assert.deepEqual(opened, [address, 'noreferrer']);
+  assert.equal(popup.opener, null);
+  assert.equal(copied, undefined);
+
+  globalThis.window.open = () => null;
+  await feedback().props.onClick(event());
+  assert.equal(copied, address);
+  assert.match(text(help()), /已复制反馈地址/);
+  assert.equal(input(), undefined);
+  denied = true;
+  await feedback().props.onClick(event());
+  assert.match(text(help()), /手动复制/);
+  assert.equal(input().props.value, address);
+
+  const pending = deferred();
+  delayed = pending.promise;
+  denied = false;
+  const previous = feedback().props.onClick(event());
+  await feedback().props.onClick({ ...event(), ctrlKey: true,
+    preventDefault() { assert.fail('Modified activation must preserve browser behavior'); } });
+  pending.reject(Error('late failure'));
+  await previous;
+  assert.doesNotMatch(text(help()), /无法打开链接/);
+  assert.equal(input(), undefined);
+  delayed = undefined;
+
+  globalThis.window.location = { protocol: 'dsh-app:', hostname: 'app' };
+  copied = undefined;
+  denied = false;
+  await feedback().props.onClick({ ...event(), preventDefault() { throw Error('Desktop uses native navigation'); } });
+  assert.equal(copied, undefined);
+  assert.equal(feedback().props.onContextMenu, undefined);
+  assert.equal(input(), undefined);
+  help().props.onClose();
+  assert.equal(h.f.find(h.root(), buttonLabelled('提交')).props['aria-selected'], true);
+  assert.equal(submissionPage().props.selected, 'second');
 });
 
 test('[settings-page] version card distinguishes checking, available and failed results', async (t) => {
@@ -10588,7 +10916,8 @@ test('[settings-diagnostics] handles unavailable environment and release fields'
   const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } },
     browserPlatform: 'corrupt platform field', configuredBase: '', authStatus: 'checking' });
   await h.copy();
-  assert.match(copied, /系统：未提供\n.*\n插件运行版本：读取中\n磁盘上已安装版本：读取中/s);
+  assert.match(copied, /系统：未提供\nDSH 版本：未提供，请手动补充/);
+  assert.doesNotMatch(copied, /插件运行版本|磁盘上已安装版本/);
   assert.match(copied, /API 地址：未提供\n登录状态：检测中\n最近错误：无/);
 });
 
@@ -10644,13 +10973,32 @@ test('[settings-diagnostics] exposes an accessible final navigation item and foc
   assert.deepEqual(events, [{ preventScroll: true }, { block: 'start', behavior: 'instant' }]);
 });
 
+test('[settings-diagnostics] puts the issue link with the diagnostics copy action', async (t) => {
+  const clipboard = [];
+  const h = await diagnosticsFixture(t, { clipboard: { async writeText(value) { clipboard.push(value); } } });
+  const actions = h.f.find(h.panel(), (node) => node.props?.className === 'pg-settings-diagnostics-actions');
+  assert.ok(h.f.find(actions, buttonLabelled('复制诊断信息')));
+  const feedback = h.f.find(actions, (node) => node.type === 'a');
+  assert.match(text(feedback), /反馈问题/);
+  assert.equal(feedback.props.href, 'https://github.com/tjyyy3/dsh-playground/issues');
+  await h.copy();
+  globalThis.window.open = () => null;
+  await feedback.props.onClick({ button: 0, preventDefault() {} });
+  assert.equal(clipboard.length, 1);
+  assert.match(clipboard[0], /最近错误/);
+  assert.match(text(h.panel()), /无法打开链接/);
+  const address = h.f.find(h.panel(), (node) => node.type === 'input' && node.props['aria-label'] === '反馈地址');
+  assert.equal(address.props.readOnly, true);
+  assert.equal(address.props.value, feedback.props.href);
+});
+
 test('[settings-diagnostics] announces clipboard success and renders the same read-only text on failure', async (t) => {
   let copied, fail;
   const h = await diagnosticsFixture(t, { clipboard: { async writeText(value) {
     copied = value;
     if (fail) throw new Error('clipboard denied');
   } } });
-  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status');
+  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status' && text(node) === '已复制诊断信息');
   await h.copy();
   assert.equal(text(status()), '已复制诊断信息');
   fail = true;
@@ -10669,7 +11017,7 @@ test('[settings-diagnostics] ignores the previous copy and completion after unmo
   await h.copy();
   first.reject(new Error('late'));
   await previous;
-  assert.equal(text(h.f.find(h.panel(), (node) => node.props?.role === 'status')), '已复制诊断信息');
+  assert.match(text(h.panel()), /已复制诊断信息/);
   assert.equal(h.f.find(h.panel(), (node) => node.type === 'textarea'), undefined);
 
   const latest = h.copy();
