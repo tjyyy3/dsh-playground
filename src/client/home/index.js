@@ -2,7 +2,6 @@ import * as React from 'react';
 import { currentLanguage, msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { subagentCheck } from '../shared/subagent-check.js';
-import { cliStatus } from '../settings/cli.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';
 import { competitionName, competitionStatusText, competitionValue, periodName, startingPeriod } from '../catalog/index.js';
@@ -184,7 +183,7 @@ function readiness({ workspace, inspection, authStatus, actions }) {
         homeAction(label, run)))));
 }
 
-function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, cliResult, actions }) {
+function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions }) {
   const running = taskRows?.filter((row) => row.state === 'running').length;
   const score = latest ? receiptProgress(latest).score : undefined;
   const fact = (label, value) => h('div', null, h('dt', null, label), h('dd', null, value));
@@ -199,8 +198,7 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
           '#' + latest.id + (Number.isFinite(score) ? ' · ' + formatHomeNumber(score) : ''))),
       h('div', { className: 'pg-home-actions' }, homeAction(msg('打开主控', 'Open controller'), actions.controller),
         homeAction(msg('看提交', 'View submissions'), actions.submissions)))
-      : readiness({ workspace, inspection, authStatus, actions }),
-    h('p', { className: 'pg-note' }, msg('本机 CLI（可选）', 'Local CLI (optional)'), ' · ', cliStatus(cliResult)));
+      : readiness({ workspace, inspection, authStatus, actions }));
 }
 
 function competitionsSection(block, now, actions, retry) {
@@ -256,7 +254,7 @@ function latestAttempt(result, account) {
       ? item : latest, undefined);
 }
 
-export function HomePanel({ query, account, authStatus, workspace, inspection, cliResult, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
+export function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
   const [sections, refresh] = useHomeSections(query);
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
@@ -303,7 +301,7 @@ export function HomePanel({ query, account, authStatus, workspace, inspection, c
           homeAction(controllerId ? msg('继续主控对话', 'Continue controller chat') : msg('创建主控', 'Set up a controller'), actions.controller)),
         h('p', { className: 'pg-note pg-home-browse-hint' }, msg('浏览公开赛题无需登录。', 'Browse public challenges without signing in.')),
         statsRow(sections, refresh)),
-      myWork({ workspace, inspection, controllerId, taskRows, authStatus, cliResult,
+      myWork({ workspace, inspection, controllerId, taskRows, authStatus,
         latest: authStatus === 'authenticated' && attempt?.account === account ? attempt?.value : undefined, actions })),
     competitionsSection(sections.competitions, now, actions, () => refresh('competitions')),
     latestSection || feedSection ? h('div', { className: 'pg-home-lists' }, latestSection, feedSection) : null,

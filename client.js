@@ -6320,7 +6320,7 @@ function readiness({ workspace, inspection, authStatus, actions }) {
   );
 }
 __name(readiness, "readiness");
-function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, cliResult, actions }) {
+function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions }) {
   const running = taskRows?.filter((row) => row.state === "running").length;
   const score = latest ? receiptProgress(latest).score : void 0;
   const fact = /* @__PURE__ */ __name((label2, value) => h("div", null, h("dt", null, label2), h("dd", null, value)), "fact");
@@ -6351,8 +6351,7 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
         homeAction(msg("打开主控", "Open controller"), actions.controller),
         homeAction(msg("看提交", "View submissions"), actions.submissions)
       )
-    ) : readiness({ workspace, inspection, authStatus, actions }),
-    h("p", { className: "pg-note" }, msg("本机 CLI（可选）", "Local CLI (optional)"), " · ", cliStatus(cliResult))
+    ) : readiness({ workspace, inspection, authStatus, actions })
   );
 }
 __name(myWork, "myWork");
@@ -6429,7 +6428,7 @@ function latestAttempt(result, account) {
   return Object.values(result.byId ?? {}).flatMap(({ items }) => items ?? []).filter((item) => positiveCount(item?.id) && (item.authorId == null || String(item.authorId) === String(account))).reduce((latest, item) => !latest || when(item) > when(latest) || when(item) === when(latest) && item.id > latest.id ? item : latest, void 0);
 }
 __name(latestAttempt, "latestAttempt");
-function HomePanel({ query, account, authStatus, workspace, inspection, cliResult, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
+function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
   const [sections, refresh] = useHomeSections(query);
   const [attempt, setAttempt] = React16.useState(null);
   const [detail, setDetail] = React16.useState(null);
@@ -6512,7 +6511,6 @@ function HomePanel({ query, account, authStatus, workspace, inspection, cliResul
         controllerId,
         taskRows,
         authStatus,
-        cliResult,
         latest: authStatus === "authenticated" && attempt?.account === account ? attempt?.value : void 0,
         actions
       })
@@ -9617,7 +9615,6 @@ function ControllerPanel(props) {
         account: accountId,
         workspace: selectedWorkspace,
         inspection,
-        cliResult,
         controllerId: homeController,
         taskRows,
         controllerRows,

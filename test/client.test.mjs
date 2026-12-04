@@ -10412,7 +10412,7 @@ test('[settings-page] CLI advisory uses the reported versions and the API addres
   assert.equal(input.props.value, 'https://example.test/api');
 });
 
-test('[onboarding] the CLI runs on click and Home and settings reuse its result across tab changes', async (t) => {
+test('[onboarding] the CLI runs on click and its result stays in settings across tab changes', async (t) => {
   const h = await settingsPageFixture(t, { view: 'home', cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
   const reads = [];
   let result;
@@ -10438,7 +10438,7 @@ test('[onboarding] the CLI runs on click and Home and settings reuse its result 
     if (['node_missing', 'timeout', 'invalid_version'].includes(response.status)) assert.ok(h.f.find(section(), buttonLabelled('重试')));
     h.getPage().props.onBack();
     const home = h.f.find(h.root(), (node) => node.type?.name === 'HomePanel');
-    assert.match(text(h.f.render(home.type, home.props)), label);
+    assert.doesNotMatch(text(h.f.render(home.type, home.props)), /本机 CLI（可选）|尚未手动检测/);
     h.open();
     assert.match(text(section()), label);
     assert.deepEqual(reads.slice(before), [{ action: 'cli_version' }]);

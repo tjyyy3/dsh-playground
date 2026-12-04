@@ -778,7 +778,7 @@ function ControllerPanel(props) {
           h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true }, h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }), h('path', { d: 'M15 4v16' }))) : null)),
     h('div', { className: 'pg-controller-body', ref: (node) => { pane.body = node; } },
       view === 'home' ? h(HomePanel, { query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
-        inspection, cliResult, controllerId: homeController, taskRows, controllerRows, taskSessions: homeTaskSessions, webBase: configuredBase,
+        inspection, controllerId: homeController, taskRows, controllerRows, taskSessions: homeTaskSessions, webBase: configuredBase,
         requestTask: props.requestTask,
         handoff: { state: dispatchState, start: (challenge) => startHandoff(challenge, undefined, { webBase: configuredBase }) },
         actions: { browse, controller: showController, submissions: () => selectTab('submissions'),

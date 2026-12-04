@@ -5,7 +5,7 @@ import { useRequestScope } from '../shared/request-scope.js';
 
 const cliGuide = 'https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli';
 
-export function cliStatus(result) {
+function cliStatus(result) {
   switch (result?.status) {
     case undefined: return msg('尚未手动检测', 'No manual check yet');
     case 'checking': return msg('正在检测…', 'Checking…');
