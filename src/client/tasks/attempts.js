@@ -39,7 +39,7 @@ function submissionCountsLine(counts, limits, { datedChallenge = false } = {}) {
     const history = counts.partialReasons?.includes('history_incomplete');
     const today = history || counts.partialReasons?.includes('time_unknown');
     if (datedChallenge) {
-      const quotaUnknown = today || counts.partialReasons?.includes('quota_unknown') || counts.counted == null;
+      const quotaUnknown = counts.counted == null;
       return msg(`当前账号在北京时间 ${counts.date} 为本题${today ? '已核实' : '已提交'} ${counts.total} 次，${quotaUnknown ? '占名额次数未知' : `其中占名额 ${counts.counted} 次`}${today ? '（记录可能不完整）' : ''}。${known.join('。')}`,
         `On ${counts.date} (Beijing time), ${counts.total} ${today ? 'verified submissions' : 'submissions'} for this challenge by the current account. ${quotaUnknown ? 'Quota usage unknown.' : `${counts.counted} counted toward quota.`}${today ? ' Records may be incomplete.' : ''}${known.length ? ' ' + known.join('. ') + '.' : ''}`);
     }

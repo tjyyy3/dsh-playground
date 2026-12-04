@@ -427,9 +427,9 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     const announcement = msg('提交会交给本任务的 Agent，按官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。', 'The task Agent uses the official CLI or API, then links the submission ID and tracks the result.');
     const referenceFields = h('details', { className: 'pg-submit-references' },
       h('summary', null, msg('材料引用（可选）', 'Material references (optional)'),
-        h('small', null, msg('通常可以留空，由助手按题面处理。要指定已有文件的位置时再展开。', 'Usually you can leave these blank. Expand to specify the location of existing files.'))),
+        h('small', null, msg('通常可以留空，由助手按题面处理。要指定已有文件的位置时再展开。', 'Usually you can leave these blank. The assistant follows the challenge instructions. Expand to specify the location of existing files.'))),
       h('div', null, ...materialReferenceInputs(disabled || active || risk)),
-      h('p', { className: 'pg-note' }, msg('必需材料与格式以题面为准。这里只传递路径，不读取内容或检查格式。', 'The statement specifies the required materials and formats. Only paths are passed. Contents and formats are unchecked.')));
+      h('p', { className: 'pg-note' }, msg('必需材料与格式以题面为准。留空不代表材料已经齐全。这里只传递路径，不读取内容或检查格式。', 'The statement specifies the required materials and formats. Leaving these blank does not confirm the materials are complete. Only paths are passed. Contents and formats are unchecked.')));
     const cancel = canCancel ? h('button', { type: 'button', className: 'pg-button', disabled: busy || !allowed,
       onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request')) : null;
     const controls = task?.mode === 'author' ? h('button', { className: 'pg-button', disabled, onClick: () => act({ action: 'mode', mode: 'participate' }) }, msg('切回参赛', 'Switch to participation'))

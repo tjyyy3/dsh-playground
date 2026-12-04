@@ -5505,7 +5505,7 @@ function submissionCountsLine(counts, limits, { datedChallenge = false } = {}) {
     const history = counts.partialReasons?.includes("history_incomplete");
     const today = history || counts.partialReasons?.includes("time_unknown");
     if (datedChallenge) {
-      const quotaUnknown = today || counts.partialReasons?.includes("quota_unknown") || counts.counted == null;
+      const quotaUnknown = counts.counted == null;
       return msg(
         `当前账号在北京时间 ${counts.date} 为本题${today ? "已核实" : "已提交"} ${counts.total} 次，${quotaUnknown ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（记录可能不完整）" : ""}。${known.join("。")}`,
         `On ${counts.date} (Beijing time), ${counts.total} ${today ? "verified submissions" : "submissions"} for this challenge by the current account. ${quotaUnknown ? "Quota usage unknown." : `${counts.counted} counted toward quota.`}${today ? " Records may be incomplete." : ""}${known.length ? " " + known.join(". ") + "." : ""}`
@@ -7716,10 +7716,10 @@ function TaskWorkflow({
         "summary",
         null,
         msg("材料引用（可选）", "Material references (optional)"),
-        h("small", null, msg("通常可以留空，由助手按题面处理。要指定已有文件的位置时再展开。", "Usually you can leave these blank. Expand to specify the location of existing files."))
+        h("small", null, msg("通常可以留空，由助手按题面处理。要指定已有文件的位置时再展开。", "Usually you can leave these blank. The assistant follows the challenge instructions. Expand to specify the location of existing files."))
       ),
       h("div", null, ...materialReferenceInputs(disabled || active || risk)),
-      h("p", { className: "pg-note" }, msg("必需材料与格式以题面为准。这里只传递路径，不读取内容或检查格式。", "The statement specifies the required materials and formats. Only paths are passed. Contents and formats are unchecked."))
+      h("p", { className: "pg-note" }, msg("必需材料与格式以题面为准。留空不代表材料已经齐全。这里只传递路径，不读取内容或检查格式。", "The statement specifies the required materials and formats. Leaving these blank does not confirm the materials are complete. Only paths are passed. Contents and formats are unchecked."))
     );
     const cancel = canCancel ? h("button", {
       type: "button",
@@ -10017,7 +10017,7 @@ function useHistory(query, active, context, limit) {
     if (!query || !active) return;
     const read = scope.begin("history");
     if (!read) return;
-    setData({ ...current, scope, busy: true, error: "" });
+    setData({ ...current, scope, busy: true, errorCode: void 0, error: "" });
     try {
       const result = await query({
         action: "my_attempts",
@@ -10029,6 +10029,10 @@ function useHistory(query, active, context, limit) {
       }, read.signal);
       if (!read.isCurrent()) return;
       const errorCode = result?.error?.code;
+      if (errorCode === "platform_changed") {
+        setData({ scope, busy: false, errorCode, error: msg("任务平台已更改，请在连接设置中核对平台。", "The task platform changed. Check the platform in Connection settings.") });
+        return;
+      }
       if (errorCode === "account_changed" || errorCode === "authentication_required") {
         const error = errorCode === "authentication_required" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : msg("账号已更改，请在连接设置中重新检测。", "The account changed. Check sign-in again in Connection settings.");
         setData({ scope, busy: false, errorCode, error });
@@ -10053,7 +10057,7 @@ function useHistory(query, active, context, limit) {
         partial: result.partial
       });
     } catch (failure) {
-      if (read.isCurrent()) setData({ ...current, scope, busy: false, error: failure?.message || msg("提交历史读取失败。", "Could not load submission history.") });
+      if (read.isCurrent()) setData({ ...current, scope, busy: false, errorCode: void 0, error: failure?.message || msg("提交历史读取失败。", "Could not load submission history.") });
     } finally {
       read.finish();
     }
@@ -10155,7 +10159,7 @@ function HistoryNotice({ history }) {
   return h(
     React23.Fragment,
     null,
-    history.error ? h("p", { className: "pg-error", role: "alert" }, history.error, " ", button3(msg("重试", "Retry"), history.reload)) : null,
+    history.error ? h("p", { className: "pg-error", role: "alert" }, history.error, history.errorCode === "platform_changed" ? null : button3(msg("重试", "Retry"), history.reload)) : null,
     history.partial ? h("p", { className: "pg-note", role: "status" }, msg("平台记录不完整，仅显示可核实的提交。", "Platform history is incomplete. Showing verified submissions.")) : null,
     history.busy && !history.items ? h("p", { className: "pg-note", role: "status" }, msg("正在读取提交历史…", "Loading submission history…")) : null,
     history.items?.length === 0 ? h("p", { className: "pg-note" }, msg("暂无提交记录。", "No submissions yet.")) : null
@@ -10239,9 +10243,10 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
   const scope = taskAttemptScope(state);
   const { query, account, authStatus, active } = historyOptions;
   const conflict = scope.conflict || scope.baseUrl && platformBase && scope.baseUrl !== platformBase;
+  const verified = account != null && authStatus === "authenticated";
   const history = useHistory(
     query,
-    active && Boolean(scope.challengeId) && !conflict,
+    active && verified && Boolean(scope.challengeId) && !conflict,
     {
       account,
       platformBase,
@@ -10259,8 +10264,9 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
     else if (authStatus === "unavailable" || authStatus === "authenticated" && account == null) countText = msg("暂时无法确认账号，请在连接设置中重新检测。", "Could not verify the account. Check sign-in again in Connection settings.");
     else if (account == null || history.errorCode === "authentication_required") countText = msg("登录后可查看本题提交次数。", "Sign in to see your submission count for this challenge.");
     else if (conflict || !scope.challengeId) countText = msg("无法核对本题或平台，提交次数不可用。", "Cannot verify the challenge or platform for this count.");
-    else if (history.errorCode === "account_changed") countText = history.error;
+    else if (history.errorCode === "account_changed" || history.errorCode === "platform_changed") countText = history.error;
     else if (history.error) countText = msg("本题提交次数读取失败。可在本题提交历史中重试。", "Could not load the submission count. Retry in challenge history.");
+    else if (history.busy && history.items) countText = msg("正在刷新本题提交次数…", "Refreshing the submission count…");
     else if (counts?.scope === "current_account" && counts.date) countText = submissionCountsLine(counts, submissionLimitsOf(state, scope.challengeId), { datedChallenge: true });
     else if (query && active && !history.items) countText = msg("正在读取本题提交次数…", "Loading the submission count for this challenge…");
     countText ??= msg("本题提交次数暂不可用。", "The submission count for this challenge is unavailable.");

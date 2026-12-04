@@ -9534,6 +9534,7 @@ async function submitFixture(t, { state = submitTaskState, query, submission, ma
   const tree = f.render(main.Component, { ...main.definition.inject(), section: 'submissions', active: true, libraryOnly: true,
     useSessions: (select) => select({ ids: [session.id], byId: { [session.id]: session }, projectionsBySession: { [session.id]: projection } }),
     useSessionAccess: () => true, refreshProjections, query, submission, materials, account, platformBase,
+    authStatus: account == null ? 'unauthenticated' : 'authenticated',
     ...(materialChanges && { materialChanges }) });
   const page = f.find(tree, (node) => node.type?.name === 'SubmitPage');
   assert.ok(page, 'the Submit tab renders the Instrument submission page');
@@ -9577,15 +9578,22 @@ test('[submit-page] the count beside Submit shares one dated challenge history r
 test('[submit-page] incomplete counts never claim zero and a late read cannot cross accounts', async (t) => {
   const second = deferred();
   const first = deferred();
-  const f = await submitFixture(t, { account: 'account-a', query: () => first.promise });
+  const requests = [];
+  const f = await submitFixture(t, { account: 'account-a', query: (input) => {
+    requests.push(input.expectedAccountId);
+    return input.expectedAccountId === 'account-a' ? first.promise : second.promise;
+  } });
   const pane = f.renderElement(f.workflow());
   const view = renderWithEffects(f, pane);
   view.update({});
-  const next = { history: { ...pane.props.history, account: 'account-b', query: () => second.promise } };
+  const next = { history: { ...pane.props.history, account: 'account-b' } };
   view.update(next);
-  first.resolve({ ok: true, items: [], submissionCounts: { scope: 'current_account', date: '2026-12-01', total: 9, counted: 9 } });
   second.resolve({ ok: true, items: [], submissionCounts: { scope: 'current_account', date: '2026-12-01', total: 0, counted: null, partialReasons: ['time_unknown'] } });
   await settle();
+  assert.match(text(view.update(next)), /本题已核实 0 次/);
+  first.resolve({ ok: true, items: [], submissionCounts: { scope: 'current_account', date: '2026-12-01', total: 9, counted: 9 } });
+  await settle();
+  assert.deepEqual(requests, ['account-a', 'account-b']);
   const tree = view.update(next);
   assert.match(text(tree), /本题已核实 0 次，占名额次数未知（记录可能不完整）/);
   assert.doesNotMatch(text(tree), /已提交 0 次|9 次/);
@@ -9593,13 +9601,64 @@ test('[submit-page] incomplete counts never claim zero and a late read cannot cr
   view.update(expired);
   await settle();
   assert.match(text(view.update(expired)), /登录后可查看本题提交次数/);
-  const signedOut = view.update({ history: { ...pane.props.history, account: undefined } });
+  const signedOut = view.update({ history: { ...pane.props.history, authStatus: 'unauthenticated', account: undefined } });
   assert.match(text(signedOut), /登录后可查看本题提交次数/);
   for (const [authStatus, message] of [['checking', /正在核对当前账号/], ['unavailable', /连接设置中重新检测/]]) {
     assert.match(text(view.update({ history: { ...pane.props.history, account: undefined, authStatus } })), message);
   }
   const scopedTask = { ...pane.props.state, task: { ...pane.props.state.task, baseUrl: 'https://example.test/api' } };
   assert.match(text(view.update({ state: scopedTask, platformBase: 'https://example.test/API' })), /无法核对本题或平台/);
+  view.unmount();
+});
+
+test('[submit-page] history waits for identity and reports the latest retry outcome', async (t) => {
+  const replies = [
+    { error: { code: 'authentication_required' } },
+    { error: { code: 'network_error', message: '读取失败' } },
+    { error: { code: 'platform_changed' } },
+  ];
+  const accounts = [];
+  const f = await submitFixture(t, { account: 'account-a', query: async (input) => {
+    accounts.push(input.expectedAccountId);
+    return { ok: false, ...replies.shift() };
+  } });
+  const pane = f.renderElement(f.workflow());
+  const view = renderWithEffects(f, pane);
+  for (const authStatus of ['checking', 'unavailable', 'unauthenticated']) {
+    view.update({ history: { ...pane.props.history, authStatus, account: undefined } });
+  }
+  assert.deepEqual(accounts, []);
+  view.update({});
+  await settle();
+  let tree = view.update({});
+  assert.match(text(tree), /登录后可查看本题提交次数/);
+  const history = () => f.component(tree, 'TaskHistory').props.history;
+  await history().reload();
+  tree = view.update({});
+  assert.match(text(tree), /本题提交次数读取失败/);
+  await history().reload();
+  tree = view.update({});
+  assert.match(text(tree), /核对平台/);
+  assert.deepEqual(accounts, ['account-a', 'account-a', 'account-a']);
+  view.unmount();
+});
+
+test('[submit-page] retry after a failed history page shows the count refreshing', async (t) => {
+  const refresh = deferred();
+  const counts = { scope: 'current_account', date: '2026-12-04', total: 2, counted: 1 };
+  const replies = [{ ok: true, items: [], nextCursor: 'next', submissionCounts: counts },
+    { ok: false, error: { message: '网络异常' } }, refresh.promise];
+  const f = await submitFixture(t, { account: 'account-a', query: async () => replies.shift() });
+  const view = renderWithEffects(f, f.renderElement(f.workflow()));
+  const history = () => f.component(view.update({}), 'TaskHistory').props.history;
+  view.update({});
+  await settle();
+  await history().loadMore();
+  const done = history().reload();
+  assert.match(text(view.update({})), /正在刷新本题提交次数/);
+  refresh.resolve({ ok: true, items: [], submissionCounts: { ...counts, total: 3 } });
+  await done;
+  assert.match(text(view.update({})), /本题已提交 3 次/);
   view.unmount();
 });
 
