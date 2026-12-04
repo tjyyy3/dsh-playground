@@ -250,8 +250,9 @@ function ControllerPanel(props) {
     setAccountName(status === 'authenticated' ? user?.name || user?.email || '' : '');
     setAccountId(status === 'authenticated' ? user?.id : undefined);
     setConfiguredBase(baseUrl || '');
-    // Auth can replay its cached advisory. Keep its identity until the reported versions change.
-    if (selection.cliUpdate?.current !== update?.current || selection.cliUpdate?.latest !== update?.latest) {
+    // A cache replay keeps its identity. Rechecking the same version pair is new evidence.
+    if (selection.cliUpdate?.current !== update?.current || selection.cliUpdate?.latest !== update?.latest
+      || selection.cliUpdate?.observedAt !== update?.observedAt) {
       selection.cliUpdate = update;
       setCliUpdate(update);
     }

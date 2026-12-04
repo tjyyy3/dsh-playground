@@ -931,6 +931,31 @@ test('[onboarding] Windows cmd wrappers identify missing Node across localized d
   });
 });
 
+test('[onboarding] cached advisories retain their version observation until a successful recheck', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+  const { cli, set } = await statefulCli('advisory-observation');
+  const showEvidence = { includeObservation: true };
+  const cached = await cli.updateStatus(showEvidence);
+  assert.equal(cached.current, OUTDATED.current);
+  await set(UP_TO_DATE.current, UP_TO_DATE);
+  const installed = await cli.checkVersion(undefined, showEvidence);
+  assert.equal(installed.version, UP_TO_DATE.current);
+  assert.ok(cached.observedAt < installed.observedAt);
+  assert.deepEqual(await cli.updateStatus(showEvidence), cached);
+
+  await set(OUTDATED.current, OUTDATED, true);
+  t.mock.timers.tick(31_000);
+  assert.deepEqual(await cli.updateStatus(showEvidence), cached);
+
+  await set(OUTDATED.current, OUTDATED);
+  t.mock.timers.tick(31_000);
+  const rechecked = await cli.updateStatus(showEvidence);
+  assert.equal(rechecked.current, cached.current);
+  assert.equal(rechecked.latest, cached.latest);
+  assert.ok(rechecked.observedAt > installed.observedAt);
+  assert.deepEqual(await cli.updateStatus(), { current: cached.current, latest: cached.latest });
+});
+
 test('updateStatus: a warning ends when the CLI is updated, and each result keeps its own lifetime', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
   const { log, set, cli } = await statefulCli('positive');

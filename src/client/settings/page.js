@@ -20,9 +20,11 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
   const { version } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
   const matchingVersion = cliResult?.version === cliUpdate?.current;
-  const verifiedLatest = cliResult?.version === cliUpdate?.latest;
-  const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== 'checking' && !verifiedLatest
-    && (matchingVersion || cliUpdate !== cliResult?.updateAtCheck);
+  const canCompareObservations = Number.isFinite(cliResult?.observedAt) && Number.isFinite(cliUpdate?.observedAt);
+  const newerAdvisory = canCompareObservations ? cliUpdate.observedAt > cliResult.observedAt
+    : cliUpdate !== cliResult?.updateAtCheck && cliResult?.version !== cliUpdate?.latest;
+  const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== 'checking'
+    && (matchingVersion || newerAdvisory);
   const labels = {
     account: msg('账号与令牌', 'Account and token'),
     cli: msg('Playground CLI', 'Playground CLI'),

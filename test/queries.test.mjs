@@ -95,7 +95,10 @@ test('[onboarding] the local CLI query accepts no commands and runs independentl
   const ctx = { provide: (_, value) => { service = value; }, typert: { register: (descriptor) => { invocations = descriptor.invocations; } },
     get: () => ({ browserPeer: peer }), invocation: { peer: {} } };
   registerWorkbenchQueries(ctx, {}, {}, undefined, undefined, undefined, { cli: {
-    checkVersion: (signal) => { calls.push(signal); return { status: 'runnable', version: '1.2.3' }; },
+    checkVersion: (signal, options) => {
+      calls.push({ signal, options });
+      return { status: 'runnable', version: '1.2.3', observedAt: 42 };
+    },
   } });
   const schema = invocations.find(({ method }) => method === 'query').parameters[0].codec.create();
   assert.equal(schema.safeParse({ action: 'cli_version', command: 'custom' }).success, false);
@@ -103,8 +106,8 @@ test('[onboarding] the local CLI query accepts no commands and runs independentl
   assert.deepEqual(await service.query(input), { status: 'failed' });
   ctx.invocation.peer = peer;
   const signal = new AbortController().signal;
-  assert.deepEqual(await service.query(input, signal), { status: 'runnable', version: '1.2.3' });
-  assert.deepEqual(calls, [signal]);
+  assert.deepEqual(await service.query(input, signal), { status: 'runnable', version: '1.2.3', observedAt: 42 });
+  assert.deepEqual(calls, [{ signal, options: { includeObservation: true } }]);
 });
 
 test('only the admitted browser peer can request a DSH-managed update', async () => {

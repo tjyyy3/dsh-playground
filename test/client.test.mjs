@@ -10486,6 +10486,25 @@ test('[onboarding] a delayed cached advisory does not warn when its target versi
   assert.doesNotMatch(text(section()), /CLI 需更新/);
 });
 
+for (const version of ['2.0.1', '2.0.2']) {
+  test(`[onboarding] settings distinguish cached and freshly rechecked warnings after detecting ${version}`, async (t) => {
+    const h = await settingsPageFixture(t);
+    const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
+    const advisory = { current: '2.0.0', latest: '2.0.1', observedAt: 10 };
+    const response = deferred();
+    h.props.query = () => response.promise;
+
+    const checking = h.f.find(section(), buttonLabelled('检测本机 CLI')).props.onClick();
+    h.reportCliUpdate(advisory);
+    response.resolve({ status: 'runnable', version, observedAt: 20 });
+    await checking;
+    assert.doesNotMatch(text(section()), /CLI 需更新/);
+
+    h.reportCliUpdate({ ...advisory, observedAt: 30 });
+    assert.match(text(section()), /CLI 需更新.*2\.0\.0.*2\.0\.1/);
+  });
+}
+
 test('[onboarding] offline help is reachable from all tabs, copies the fixed feedback address and focuses diagnostics', async (t) => {
   let copied, denied = false;
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {

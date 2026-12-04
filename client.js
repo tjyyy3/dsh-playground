@@ -2188,8 +2188,9 @@ function SettingsPage({
   const { version: version2 } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
   const matchingVersion = cliResult?.version === cliUpdate?.current;
-  const verifiedLatest = cliResult?.version === cliUpdate?.latest;
-  const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== "checking" && !verifiedLatest && (matchingVersion || cliUpdate !== cliResult?.updateAtCheck);
+  const canCompareObservations = Number.isFinite(cliResult?.observedAt) && Number.isFinite(cliUpdate?.observedAt);
+  const newerAdvisory = canCompareObservations ? cliUpdate.observedAt > cliResult.observedAt : cliUpdate !== cliResult?.updateAtCheck && cliResult?.version !== cliUpdate?.latest;
+  const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== "checking" && (matchingVersion || newerAdvisory);
   const labels2 = {
     account: msg("账号与令牌", "Account and token"),
     cli: msg("Playground CLI", "Playground CLI"),
@@ -8652,7 +8653,7 @@ function ControllerPanel(props) {
     setAccountName(status === "authenticated" ? user?.name || user?.email || "" : "");
     setAccountId(status === "authenticated" ? user?.id : void 0);
     setConfiguredBase(baseUrl || "");
-    if (selection.cliUpdate?.current !== update?.current || selection.cliUpdate?.latest !== update?.latest) {
+    if (selection.cliUpdate?.current !== update?.current || selection.cliUpdate?.latest !== update?.latest || selection.cliUpdate?.observedAt !== update?.observedAt) {
       selection.cliUpdate = update;
       setCliUpdate(update);
     }
