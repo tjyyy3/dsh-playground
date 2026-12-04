@@ -6893,19 +6893,84 @@ test('switching controllers retains the native owner of unsent attachments until
       return { state: { getSnapshot: () => ({ attachmentIds }), subscribe(fn) { notify = fn; return () => { notify = undefined; }; } } };
     } } }),
   });
-  const { retainAttachmentDraft } = f.registrations.get('main').definition.inject();
-  retainAttachmentDraft('A');
+  const { retainControllerDraft } = f.registrations.get('main').definition.inject();
+  retainControllerDraft('A');
   assert.equal(held, 0);
   attachmentIds = ['native-image'];
-  retainAttachmentDraft('A');
-  retainAttachmentDraft('A');
-  retainAttachmentDraft('different');
+  retainControllerDraft('A');
+  retainControllerDraft('A');
+  retainControllerDraft('different');
   assert.equal(held, 1);
   attachmentIds = [];
   notify();
   assert.equal(held, 0);
   assert.equal(notify, undefined);
 });
+
+for (const outcome of ['failure', 'success']) {
+  test(`switching workspaces preserves the native attachment send through ${outcome}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const binding = { sessionId: 'A', ctx: {} };
+    const attachment = 'native-image';
+    const listeners = new Set();
+    let attachmentIds = [attachment];
+    let pending = false;
+    let mainView = true;
+    let retained = 0;
+    let disposed = false;
+    const publish = () => { for (const notify of listeners) notify(); };
+    const disposeIfUnowned = () => { if (!mainView && !retained) disposed = true; };
+    const f = await clientFixture(t, {
+      sessions: {
+        binding: (id) => id === 'A' && !disposed ? binding : undefined,
+        list: { getSnapshot: () => ({ byId: { A: { retainedBy: { mainView: Number(mainView) } } } }) },
+        retain(id) {
+          assert.equal(id, 'A');
+          retained++;
+          return { ready: Promise.resolve(binding), release() { retained--; disposeIfUnowned(); } };
+        },
+      },
+      get: () => ({ input: {
+        for: () => ({ state: {
+          getSnapshot: () => ({ attachmentIds, phase: 'plain' }),
+          subscribe(notify) { listeners.add(notify); return () => listeners.delete(notify); },
+        } }),
+        requestDraftInitialization(target, options) {
+          assert.equal(target, binding);
+          assert.equal(options.prompt, undefined);
+          assert.notEqual(options.whenDraftExists, 'replace');
+          return pending ? 'blocked' : 'preserved';
+        },
+      } }),
+      uiWorkspace: { async openSession(id) { mainView = id === 'A'; disposeIfUnowned(); } },
+      layout: { selectPanel() {} },
+    });
+    const actions = f.registrations.get('main').definition.inject();
+    actions.controllerSelection.sessionId = 'A';
+
+    pending = true;
+    attachmentIds = [];
+    publish();
+    await actions.openControllerChat('B', 'other-workspace');
+    pending = false;
+    if (outcome === 'failure') {
+      if (!disposed) {
+        attachmentIds = [attachment];
+        publish();
+      }
+      await actions.openControllerChat('A', 'original-workspace');
+      assert.deepEqual(attachmentIds, [attachment]);
+      attachmentIds = [];
+      publish();
+    } else {
+      assert.equal(disposed, false, 'the send must survive leaving the workspace');
+      t.mock.timers.tick(1000);
+      assert.equal(disposed, true, 'success can settle without publishing another draft event');
+    }
+    assert.equal(retained, 0);
+    assert.equal(listeners.size, 0);
+  });
+}
 
 test('starter clicks resolve the captured native binding against the current controller and main view', async (t) => {
   const bindings = new Map(['A', 'B'].map((sessionId) => [sessionId, { sessionId }]));
@@ -6957,6 +7022,10 @@ test('controller starters only fill on selection and offer the selected text to 
   assert.match(prompt, /\[challenge ID\].*Wait for my confirmation/);
   assert.match(text(render()), /Edit it before sending/);
   assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  click('Review results');
+  assert.match(requests.at(-1)[1], /\[challenge ID\].*Wait for my confirmation/i);
+  click('Check progress');
+  assert.match(requests.at(-1)[1], /\[challenge ID\].*conclusions/);
   const copied = [];
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: async (value) => copied.push(value) } }));
   for (const fallback of ['preserved', 'blocked', 'stale']) {
@@ -6968,7 +7037,7 @@ test('controller starters only fill on selection and offer the selected text to 
   assert.deepEqual(copied, []);
   await click('Copy suggestion');
   assert.deepEqual(copied, [prompt]);
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 6);
   assert.ok(requests.every(([id]) => id === 'A'));
 });
 

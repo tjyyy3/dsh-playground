@@ -12,9 +12,9 @@ export function ControllerStarters({ expectedId, initializeDraft }) {
     [msg('补充专业判断', 'Add domain insight'),
       msg('我想补充一个专业判断：……。它适用于……，可以用……检验。', 'My hypothesis is [hypothesis]. It applies under [conditions] and could be tested using [method].')],
     [msg('复核结果', 'Review results'),
-      msg('请复核目前的结果，列出可疑之处和证据。先把意见给我，等我确认后再改动。', 'Review the current results and list any questionable findings with their evidence. Report back and wait for my confirmation before making changes.')],
+      msg('请复核赛题［题号］目前的结果，列出可疑之处和证据。先把意见给我，等我确认后再改动。', 'Review the current results for challenge [challenge ID] and list any questionable findings with their evidence. Report back and wait for my confirmation before making changes.')],
     [msg('了解进度', 'Check progress'),
-      msg('这道题进行到哪一步了？哪些结论已核实，哪里需要我决定？', 'How far along is this challenge? Which conclusions have been verified, and what decisions do you need from me?')],
+      msg('赛题［题号］进行到哪一步了？哪些结论已核实，哪里需要我决定？', 'How far along is challenge [challenge ID]? Which conclusions have been verified, and what decisions do you need from me?')],
   ];
   const selection = feedback?.initializeDraft === initializeDraft ? feedback : null;
   const fallback = selection && selection.result !== 'applied';

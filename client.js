@@ -3656,11 +3656,11 @@ function ControllerStarters({ expectedId, initializeDraft }) {
     ],
     [
       msg("复核结果", "Review results"),
-      msg("请复核目前的结果，列出可疑之处和证据。先把意见给我，等我确认后再改动。", "Review the current results and list any questionable findings with their evidence. Report back and wait for my confirmation before making changes.")
+      msg("请复核赛题［题号］目前的结果，列出可疑之处和证据。先把意见给我，等我确认后再改动。", "Review the current results for challenge [challenge ID] and list any questionable findings with their evidence. Report back and wait for my confirmation before making changes.")
     ],
     [
       msg("了解进度", "Check progress"),
-      msg("这道题进行到哪一步了？哪些结论已核实，哪里需要我决定？", "How far along is this challenge? Which conclusions have been verified, and what decisions do you need from me?")
+      msg("赛题［题号］进行到哪一步了？哪些结论已核实，哪里需要我决定？", "How far along is challenge [challenge ID]? Which conclusions have been verified, and what decisions do you need from me?")
     ]
   ];
   const selection = feedback2?.initializeDraft === initializeDraft ? feedback2 : null;
@@ -8966,7 +8966,7 @@ function ControllerPanel(props) {
   const [taskRetry, setTaskRetry] = React22.useState(0);
   const selectWorkspace = /* @__PURE__ */ __name((id) => {
     if (id === workspaceId) return;
-    props.retainAttachmentDraft?.(expectedId);
+    props.retainControllerDraft?.(expectedId);
     props.controllerSelection.workspaceId = id;
     props.controllerSelection.sessionId = "";
     setExpectedId("");
@@ -11650,31 +11650,52 @@ var plugin = {
       }
     };
     const controllerSelection = { workspaceId: "", sessionId: "" };
-    const attachmentDrafts = /* @__PURE__ */ new Map();
+    const controllerDrafts = /* @__PURE__ */ new Map();
     ctx.effect(() => () => {
-      for (const release of attachmentDrafts.values()) release();
+      for (const release of controllerDrafts.values()) release();
     });
-    function retainAttachmentDraft(sessionId) {
-      if (!sessionId || attachmentDrafts.has(sessionId) || !ctx.sessions?.retain) return;
+    function retainControllerDraft(sessionId) {
+      if (!sessionId || controllerDrafts.has(sessionId) || !ctx.sessions?.retain) return;
       const binding = ctx.sessions.binding?.(sessionId);
       if (!binding || !ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView) return;
-      const input = ctx.get?.("conversation")?.input?.for?.(binding.ctx);
-      if (!input?.state.getSnapshot().attachmentIds.length) return;
-      const ref = ctx.sessions.retain(sessionId, { source: "playgroundAttachmentDraft" });
-      const unsubscribe = input.state.subscribe(() => {
-        if (!input.state.getSnapshot().attachmentIds.length) release();
-      });
+      const resolver = ctx.get?.("conversation")?.input;
+      const input = resolver?.for?.(binding.ctx);
+      const hasAttachments = /* @__PURE__ */ __name(() => input.state.getSnapshot().attachmentIds.length > 0, "hasAttachments");
+      const submissionPending = /* @__PURE__ */ __name(() => {
+        try {
+          return resolver.requestDraftInitialization?.(binding, { whenDraftExists: "keep" }) === "blocked";
+        } catch {
+          return false;
+        }
+      }, "submissionPending");
+      if (!input || !hasAttachments() && !submissionPending()) return;
+      const ref = ctx.sessions.retain(sessionId, { source: "playgroundControllerDraft" });
+      let timer;
+      const unsubscribe = input.state.subscribe(update);
+      function update() {
+        clearTimeout(timer);
+        if (ctx.sessions.binding(sessionId) !== binding) {
+          release();
+          return;
+        }
+        if (hasAttachments()) return;
+        if (submissionPending()) timer = setTimeout(update, 250);
+        else release();
+      }
+      __name(update, "update");
       function release() {
-        if (attachmentDrafts.get(sessionId) !== release) return;
-        attachmentDrafts.delete(sessionId);
+        if (controllerDrafts.get(sessionId) !== release) return;
+        controllerDrafts.delete(sessionId);
+        clearTimeout(timer);
         unsubscribe();
         ref.release();
       }
       __name(release, "release");
-      attachmentDrafts.set(sessionId, release);
+      controllerDrafts.set(sessionId, release);
       void ref.ready.catch(release);
+      update();
     }
-    __name(retainAttachmentDraft, "retainAttachmentDraft");
+    __name(retainControllerDraft, "retainControllerDraft");
     const developerTools = ctx.configForms?.developerTools?.enabled;
     const controllerTrajectory = {
       getSnapshot: /* @__PURE__ */ __name(() => developerTools?.getSnapshot() === true && ctx.slots.entries("conversation.view").some(({ options: options2 }) => options2.id === TRAJECTORY_VIEW_ID), "getSnapshot"),
@@ -11710,7 +11731,7 @@ var plugin = {
     ctx.effect(() => () => releaseChecks.cancel());
     const actions = {
       controllerSelection,
-      retainAttachmentDraft,
+      retainControllerDraft,
       diagnostics: createDiagnostics(),
       authoringMemory: { workspaceId: "", workspaces: /* @__PURE__ */ new Map() },
       pickAuthorDirectory: /* @__PURE__ */ __name(() => ctx.uiWorkspace.pickDirectory(), "pickAuthorDirectory"),
@@ -11727,7 +11748,7 @@ var plugin = {
       }, "addTaskWorkspace"),
       openTask: /* @__PURE__ */ __name((sessionId) => ctx.uiWorkspace.openSession(sessionId), "openTask"),
       openControllerChat: /* @__PURE__ */ __name((sessionId, workspaceId) => {
-        if (sessionId !== controllerSelection.sessionId) retainAttachmentDraft(controllerSelection.sessionId);
+        if (sessionId !== controllerSelection.sessionId) retainControllerDraft(controllerSelection.sessionId);
         if (workspaceId) controllerSelection.workspaceId = workspaceId;
         if (workspaceId !== void 0) controllerTarget.set({ workspaceId, sessionId });
         const opened = ctx.uiWorkspace.openSession(sessionId);

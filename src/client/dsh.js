@@ -49,26 +49,43 @@ const plugin = {
       },
     };
     const controllerSelection = { workspaceId: '', sessionId: '' };
-    const attachmentDrafts = new Map();
-    ctx.effect(() => () => { for (const release of attachmentDrafts.values()) release(); });
-    function retainAttachmentDraft(sessionId) {
-      if (!sessionId || attachmentDrafts.has(sessionId) || !ctx.sessions?.retain) return;
+    const controllerDrafts = new Map();
+    ctx.effect(() => () => { for (const release of controllerDrafts.values()) release(); });
+    function retainControllerDraft(sessionId) {
+      if (!sessionId || controllerDrafts.has(sessionId) || !ctx.sessions?.retain) return;
       const binding = ctx.sessions.binding?.(sessionId);
       if (!binding || !ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView) return;
-      const input = ctx.get?.('conversation')?.input?.for?.(binding.ctx);
-      if (!input?.state.getSnapshot().attachmentIds.length) return;
-      const ref = ctx.sessions.retain(sessionId, { source: 'playgroundAttachmentDraft' });
-      const unsubscribe = input.state.subscribe(() => {
-        if (!input.state.getSnapshot().attachmentIds.length) release();
-      });
+      const resolver = ctx.get?.('conversation')?.input;
+      const input = resolver?.for?.(binding.ctx);
+      const hasAttachments = () => input.state.getSnapshot().attachmentIds.length > 0;
+      const submissionPending = () => {
+        // An attachment-only send clears the rail without changing the visible input phase.
+        // An initialization request without a prompt checks admission without editing the draft.
+        try { return resolver.requestDraftInitialization?.(binding, { whenDraftExists: 'keep' }) === 'blocked'; }
+        catch { return false; }
+      };
+      if (!input || (!hasAttachments() && !submissionPending())) return;
+      const ref = ctx.sessions.retain(sessionId, { source: 'playgroundControllerDraft' });
+      let timer;
+      const unsubscribe = input.state.subscribe(update);
+      function update() {
+        clearTimeout(timer);
+        if (ctx.sessions.binding(sessionId) !== binding) { release(); return; }
+        if (hasAttachments()) return;
+        // A successful attachment-only send can settle without another input snapshot.
+        if (submissionPending()) timer = setTimeout(update, 250);
+        else release();
+      }
       function release() {
-        if (attachmentDrafts.get(sessionId) !== release) return;
-        attachmentDrafts.delete(sessionId);
+        if (controllerDrafts.get(sessionId) !== release) return;
+        controllerDrafts.delete(sessionId);
+        clearTimeout(timer);
         unsubscribe();
         ref.release();
       }
-      attachmentDrafts.set(sessionId, release);
+      controllerDrafts.set(sessionId, release);
       void ref.ready.catch(release);
+      update();
     }
     const developerTools = ctx.configForms?.developerTools?.enabled;
     const controllerTrajectory = {
@@ -100,7 +117,7 @@ const plugin = {
     const releaseChecks = createReleaseChecks(query, () => globalThis.window?.localStorage);
     ctx.effect(() => () => releaseChecks.cancel());
     const actions = {
-      controllerSelection, retainAttachmentDraft,
+      controllerSelection, retainControllerDraft,
       diagnostics: createDiagnostics(),
       authoringMemory: { workspaceId: '', workspaces: new Map() },
       pickAuthorDirectory: () => ctx.uiWorkspace.pickDirectory(),
@@ -115,7 +132,7 @@ const plugin = {
       },
       openTask: (sessionId) => ctx.uiWorkspace.openSession(sessionId),
       openControllerChat: (sessionId, workspaceId) => {
-        if (sessionId !== controllerSelection.sessionId) retainAttachmentDraft(controllerSelection.sessionId);
+        if (sessionId !== controllerSelection.sessionId) retainControllerDraft(controllerSelection.sessionId);
         if (workspaceId) controllerSelection.workspaceId = workspaceId;
         if (workspaceId !== undefined) controllerTarget.set({ workspaceId, sessionId });
         const opened = ctx.uiWorkspace.openSession(sessionId);
