@@ -32,13 +32,15 @@ function render(content, factory = (slot, { text, running }) => {
 }
 
 test('statement comparisons render as table cells and TeX with the DSH factory', () => {
-  const table = '| Rule | Formula |\n| --- | --- |\n| Error < 5 | $x < y$ |';
-  const display = '$$\nx < y\n$$';
-  for (const suffix of ['', '\n\nhttps://example.test']) {
-    const cells = render(table + suffix).querySelectorAll('tbody td');
-    assert.equal(cells[0]?.textContent, 'Error < 5');
-    assert.equal(cells[1]?.querySelector('.katex annotation')?.textContent, 'x < y');
-    assert.equal(render(display + suffix).querySelector('.katex-display annotation')?.textContent, 'x < y');
+  for (const comparison of ['x < y', 'x<y']) {
+    const table = '| Rule | Formula |\n| --- | --- |\n| Error < 5 | $' + comparison + '$ |';
+    const display = '$$\n' + comparison + '\n$$';
+    for (const suffix of ['', '\n\nhttps://example.test']) {
+      const cells = render(table + suffix).querySelectorAll('tbody td');
+      assert.equal(cells[0]?.textContent, 'Error < 5', comparison);
+      assert.equal(cells[1]?.querySelector('.katex annotation')?.textContent, comparison);
+      assert.equal(render(display + suffix).querySelector('.katex-display annotation')?.textContent, comparison);
+    }
   }
 });
 

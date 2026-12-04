@@ -4,11 +4,19 @@ import { h } from '../shared/react.js';
 const grammar = parser.configure(GFM);
 const slot = 'conversation.chat.reasoning.content';
 
-// Check the actual string sent to the factory, independently of the link parser. GFM can
-// linkify text (including decoded entities), and DSH recognizes HTTP(S) inside inline code.
+const htmlNodes = new Set(['HTMLBlock', 'HTMLTag', 'CommentBlock', 'Comment', 'ProcessingInstructionBlock', 'ProcessingInstruction']);
+
 function needsIsolation(text) {
-  return /<[a-z!?/]/i.test(text) ||
-    /@|&(?:#|[a-z]\w*;)|https?:|www\.|!\[|\][(:]/i.test(text.replace(/[\\\t\r\n ]/g, ''));
+  // GFM can linkify decoded entities, and DSH recognizes HTTP(S) inside inline code.
+  if (/@|&(?:#|[a-z]\w*;)|https?:|www\.|!\[|\][(:]/i.test(text.replace(/[\\\t\r\n ]/g, ''))) return true;
+  if (!/<[a-z!?/]/i.test(text)) return false;
+
+  // A comparison such as x<y starts like a tag but has no HTML node.
+  const syntax = grammar.parse(text).cursor();
+  do {
+    if (htmlNodes.has(syntax.name)) return true;
+  } while (syntax.next());
+  return false;
 }
 
 function literalBlock(value, language = '') {

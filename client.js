@@ -8876,8 +8876,15 @@ var Emoji = {
 // src/client/catalog/statement.js
 var grammar = parser.configure(GFM);
 var slot = "conversation.chat.reasoning.content";
+var htmlNodes = /* @__PURE__ */ new Set(["HTMLBlock", "HTMLTag", "CommentBlock", "Comment", "ProcessingInstructionBlock", "ProcessingInstruction"]);
 function needsIsolation(text) {
-  return /<[a-z!?/]/i.test(text) || /@|&(?:#|[a-z]\w*;)|https?:|www\.|!\[|\][(:]/i.test(text.replace(/[\\\t\r\n ]/g, ""));
+  if (/@|&(?:#|[a-z]\w*;)|https?:|www\.|!\[|\][(:]/i.test(text.replace(/[\\\t\r\n ]/g, ""))) return true;
+  if (!/<[a-z!?/]/i.test(text)) return false;
+  const syntax = grammar.parse(text).cursor();
+  do {
+    if (htmlNodes.has(syntax.name)) return true;
+  } while (syntax.next());
+  return false;
 }
 __name(needsIsolation, "needsIsolation");
 function literalBlock(value, language = "") {

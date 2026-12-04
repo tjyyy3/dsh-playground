@@ -52,5 +52,5 @@ jobs:
       - name: Test statements with the DSH renderer
         if: matrix.os == 'ubuntu-latest' && matrix.node == 24
         run: |
-          npm install --prefix test/fixtures/statement-renderer --ignore-scripts --no-audit --no-fund --package-lock=false
+          npm ci --prefix test/fixtures/statement-renderer --ignore-scripts --no-audit --no-fund
           npm run test:statement-rendering
