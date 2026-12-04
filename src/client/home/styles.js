@@ -17,7 +17,6 @@ export const homeCss = `
   .pg-home-stats dd { color:var(--pg-text); margin:0; font:600 clamp(13px,1.82cqw,26px)/1.15 var(--pg-font-mono); overflow-wrap:anywhere; }
   .pg-home-stats dd .pg-home-section-status { margin:4px 0 0; }
   .pg-home-section-status { display:flex; flex-wrap:wrap; align-items:center; gap:4px var(--pg-s8); margin-bottom:var(--pg-s8); color:var(--pg-muted); font:12px/1.4 var(--pg-font-mono); }
-  .pg-home-section-status .pg-button { min-height:24px; padding-inline:6px; }
   .pg-home-placeholder { min-width:0; padding:var(--pg-s12) var(--pg-s16); border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-control); }
   .pg-home-placeholder .pg-home-section-status { margin:var(--pg-s8) 0 0; }
   .pg-home-work { padding:var(--pg-s16); }

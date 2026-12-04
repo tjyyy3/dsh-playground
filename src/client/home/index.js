@@ -54,11 +54,11 @@ function deadline(schedule, now) {
     : (hours < 24 ? msg('约剩 ' + hours + ' 小时', '~' + hours + ' h left') : msg('剩 ' + days + ' 天', days + ' d left'));
 }
 
-function homeAction(label, onClick, primary = false, extra = {}) {
-  return h('button', { ...extra, type: 'button', className: 'pg-button' + (primary ? ' pg-primary' : ''), onClick }, label);
+function homeAction(label, onClick, primary = false) {
+  return h('button', { type: 'button', className: 'pg-button' + (primary ? ' pg-primary' : ''), onClick }, label);
 }
 
-function sectionStatus(block, retry, label) {
+function sectionStatus(block) {
   if (block?.status === 'ready') return null;
   const updatedAt = block?.entry?.updatedAt;
   const time = Number.isFinite(updatedAt) ? updateTime.format(updatedAt) : null;
@@ -69,12 +69,11 @@ function sectionStatus(block, retry, label) {
   return h('span', { className: 'pg-home-section-status' },
     time && h('time', { dateTime: new Date(updatedAt).toISOString() }, msg('更新于 ' + time, 'Updated at ' + time)),
     ['failed', 'partial'].includes(block?.status)
-      ? h(React.Fragment, null, h('span', { role: 'status' }, failure),
-        homeAction(msg('重试', 'Retry'), retry, false, { 'aria-label': msg('重试 ' + label, 'Retry ' + label) }))
+      ? h('span', { role: 'status' }, failure)
       : h('span', { role: 'status' }, msg('加载中', 'Loading')));
 }
 
-function statsRow(sections, refresh) {
+function statsRow(sections) {
   const fields = [
     ['facets', 'challenges', msg('开放挑战', 'Open challenges')],
     ['facets', 'disciplines', msg('学科', 'Disciplines')],
@@ -88,15 +87,16 @@ function statsRow(sections, refresh) {
     const value = key ? data?.[key] : data;
     const count = Number.isSafeInteger(value) && value >= 0 ? formatHomeNumber(value) : null;
     const status = !key || key === 'challenges'
-      ? sectionStatus(block, () => refresh(name), key ? msg('挑战统计', 'Challenge statistics') : label) : null;
+      ? sectionStatus(block) : null;
     return h('div', { key: key ?? name }, h('dt', null, label),
       h('dd', null, count ?? '—', status));
   }));
 }
 
-function useHomeSections(query) {
+export function useHomeSections(query) {
   const scope = useRequestScope([query]);
   const [home, setHome] = React.useState(null);
+  const [manualScope, setManualScope] = React.useState(null);
   const update = (change) => setHome((current) => ({
     scope, sections: change(current?.scope === scope ? current.sections : {}),
   }));
@@ -124,7 +124,25 @@ function useHomeSections(query) {
     }
   }
 
+  const refreshAll = () => Promise.all(HOME_SECTIONS.map(refresh));
+
+  async function refreshHome() {
+    if (scope.pending('manual-refresh')) return;
+    const request = scope.begin('manual-refresh');
+    if (!request) return;
+    setManualScope(scope);
+    try {
+      await refreshAll();
+    } finally {
+      if (request.isCurrent()) {
+        request.finish();
+        setManualScope(null);
+      }
+    }
+  }
+
   React.useEffect(() => {
+    if (!query) return;
     const request = scope.begin('cache');
     if (!request) return;
     const showCached = async () => {
@@ -139,20 +157,19 @@ function useHomeSections(query) {
           }
           return next;
         });
-      } catch {
-        // Each live section has its own failure state and retry.
-      } finally {
+      } catch {} finally {
         request.finish();
       }
     };
-    const refreshAll = () => HOME_SECTIONS.forEach((name) => { void refresh(name); });
     void showCached();
-    refreshAll();
-    const timer = setInterval(refreshAll, HOME_REFRESH_MS);
+    void refreshAll();
+    const timer = setInterval(() => {
+      if (!scope.pending('manual-refresh')) void refreshAll();
+    }, HOME_REFRESH_MS);
     return () => clearInterval(timer);
   }, [scope, query]);
 
-  return [home?.scope === scope ? home.sections : {}, refresh];
+  return [home?.scope === scope ? home.sections : {}, refreshHome, manualScope === scope];
 }
 
 function readiness({ workspace, inspection, authStatus, actions }) {
@@ -201,12 +218,12 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
       : readiness({ workspace, inspection, authStatus, actions }));
 }
 
-function competitionsSection(block, now, actions, retry) {
+function competitionsSection(block, now, actions) {
   const title = msg('进行中的比赛', 'Ongoing competitions');
   const items = block?.entry?.value;
   const partial = block?.status === 'ready'
     && (block.entry?.metadataStale || items?.some(({ periodsStale }) => periodsStale));
-  const status = sectionStatus(partial ? { ...block, status: 'partial' } : block, retry, title);
+  const status = sectionStatus(partial ? { ...block, status: 'partial' } : block);
   if (!items?.length) return status && h('section', { className: 'pg-home-competitions pg-home-placeholder', 'aria-label': title },
     h('strong', null, title), status);
   return h('section', { className: 'pg-home-competitions', 'aria-label': title },
@@ -238,8 +255,8 @@ function competitionsSection(block, now, actions, retry) {
     })));
 }
 
-function listSection(title, block, retry, list) {
-  const status = sectionStatus(block, retry, title);
+function listSection(title, block, list) {
+  const status = sectionStatus(block);
   if (!list && !status) return null;
   return h('section', { className: list ? undefined : 'pg-home-placeholder', 'aria-label': title },
     h(list ? 'h2' : 'strong', null, title), status, list);
@@ -254,8 +271,7 @@ function latestAttempt(result, account) {
       ? item : latest, undefined);
 }
 
-export function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
-  const [sections, refresh] = useHomeSections(query);
+export function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
   const heading = React.useRef(null);
@@ -288,8 +304,8 @@ export function HomePanel({ query, account, authStatus, workspace, inspection, c
     return h('li', { key: index }, h('span', null, item.text),
       when ? h('time', { dateTime: item.time }, when) : null);
   })) : null;
-  const latestSection = listSection(msg('最新挑战', 'Latest challenges'), sections.challenges, () => refresh('challenges'), latestList);
-  const feedSection = listSection(msg('实时动态', 'Live activity'), sections.feed, () => refresh('feed'), feedList);
+  const latestSection = listSection(msg('最新挑战', 'Latest challenges'), sections.challenges, latestList);
+  const feedSection = listSection(msg('实时动态', 'Live activity'), sections.feed, feedList);
   return h('main', { className: 'pg-home', 'aria-label': msg('Playground 首页', 'Playground home') },
     h('style', null, homeCss),
     h('div', { className: 'pg-home-top' },
@@ -300,10 +316,10 @@ export function HomePanel({ query, account, authStatus, workspace, inspection, c
         h('div', { className: 'pg-home-actions' }, homeAction(msg('浏览赛题', 'Browse challenges'), () => actions.browse(), true),
           homeAction(controllerId ? msg('继续主控对话', 'Continue controller chat') : msg('创建主控', 'Set up a controller'), actions.controller)),
         h('p', { className: 'pg-note pg-home-browse-hint' }, msg('浏览公开赛题无需登录。', 'Browse public challenges without signing in.')),
-        statsRow(sections, refresh)),
+        statsRow(sections)),
       myWork({ workspace, inspection, controllerId, taskRows, authStatus,
         latest: authStatus === 'authenticated' && attempt?.account === account ? attempt?.value : undefined, actions })),
-    competitionsSection(sections.competitions, now, actions, () => refresh('competitions')),
+    competitionsSection(sections.competitions, now, actions),
     latestSection || feedSection ? h('div', { className: 'pg-home-lists' }, latestSection, feedSection) : null,
     detail ? h(ChallengeDetailDrawer, { key: detail.id, challenge: detail, query, handoff, requestTask,
       progress: detailProgress,

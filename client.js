@@ -4262,6 +4262,8 @@ var controllerPanelCss = `
   .pg-preference-menu button:hover { background:var(--pg-hover); }
   .pg-preference-tip { visibility:hidden; padding:5px 8px; font-size:12px; pointer-events:none; }
   .pg-preference:hover .pg-preference-tip,.pg-preference button:focus-visible + .pg-preference-tip { visibility:visible; }
+  .pg-overview-refresh .pg-preference-tip { left:0; right:auto; }
+  .pg-controller-account .pg-controller-icon[aria-disabled=true] { color:var(--pg-label); cursor:default; }
   .pg-theme-moon { display:none; }
   :is(.pg-controller.pg-theme-dark,body[data-ds-dark-theme] .pg-controller:not(.pg-theme-light)) .pg-theme-sun { display:none; }
   :is(.pg-controller.pg-theme-dark,body[data-ds-dark-theme] .pg-controller:not(.pg-theme-light)) .pg-theme-moon { display:inline; }
@@ -6071,7 +6073,6 @@ var homeCss = `
   .pg-home-stats dd { color:var(--pg-text); margin:0; font:600 clamp(13px,1.82cqw,26px)/1.15 var(--pg-font-mono); overflow-wrap:anywhere; }
   .pg-home-stats dd .pg-home-section-status { margin:4px 0 0; }
   .pg-home-section-status { display:flex; flex-wrap:wrap; align-items:center; gap:4px var(--pg-s8); margin-bottom:var(--pg-s8); color:var(--pg-muted); font:12px/1.4 var(--pg-font-mono); }
-  .pg-home-section-status .pg-button { min-height:24px; padding-inline:6px; }
   .pg-home-placeholder { min-width:0; padding:var(--pg-s12) var(--pg-s16); border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-control); }
   .pg-home-placeholder .pg-home-section-status { margin:var(--pg-s8) 0 0; }
   .pg-home-work { padding:var(--pg-s16); }
@@ -6163,11 +6164,11 @@ function deadline(schedule, now) {
   return status === "upcoming" ? hours < 24 ? msg("约 " + hours + " 小时后开始", "Starts in ~" + hours + " h") : msg(days + " 天后开始", "Starts in " + days + " d") : hours < 24 ? msg("约剩 " + hours + " 小时", "~" + hours + " h left") : msg("剩 " + days + " 天", days + " d left");
 }
 __name(deadline, "deadline");
-function homeAction(label2, onClick, primary = false, extra = {}) {
-  return h("button", { ...extra, type: "button", className: "pg-button" + (primary ? " pg-primary" : ""), onClick }, label2);
+function homeAction(label2, onClick, primary = false) {
+  return h("button", { type: "button", className: "pg-button" + (primary ? " pg-primary" : ""), onClick }, label2);
 }
 __name(homeAction, "homeAction");
-function sectionStatus(block, retry, label2) {
+function sectionStatus(block) {
   if (block?.status === "ready") return null;
   const updatedAt = block?.entry?.updatedAt;
   const time = Number.isFinite(updatedAt) ? updateTime.format(updatedAt) : null;
@@ -6176,16 +6177,11 @@ function sectionStatus(block, retry, label2) {
     "span",
     { className: "pg-home-section-status" },
     time && h("time", { dateTime: new Date(updatedAt).toISOString() }, msg("更新于 " + time, "Updated at " + time)),
-    ["failed", "partial"].includes(block?.status) ? h(
-      React16.Fragment,
-      null,
-      h("span", { role: "status" }, failure),
-      homeAction(msg("重试", "Retry"), retry, false, { "aria-label": msg("重试 " + label2, "Retry " + label2) })
-    ) : h("span", { role: "status" }, msg("加载中", "Loading"))
+    ["failed", "partial"].includes(block?.status) ? h("span", { role: "status" }, failure) : h("span", { role: "status" }, msg("加载中", "Loading"))
   );
 }
 __name(sectionStatus, "sectionStatus");
-function statsRow(sections, refresh) {
+function statsRow(sections) {
   const fields = [
     ["facets", "challenges", msg("开放挑战", "Open challenges")],
     ["facets", "disciplines", msg("学科", "Disciplines")],
@@ -6198,7 +6194,7 @@ function statsRow(sections, refresh) {
     const data = block?.entry?.value;
     const value = key2 ? data?.[key2] : data;
     const count = Number.isSafeInteger(value) && value >= 0 ? formatHomeNumber(value) : null;
-    const status = !key2 || key2 === "challenges" ? sectionStatus(block, () => refresh(name), key2 ? msg("挑战统计", "Challenge statistics") : label2) : null;
+    const status = !key2 || key2 === "challenges" ? sectionStatus(block) : null;
     return h(
       "div",
       { key: key2 ?? name },
@@ -6211,6 +6207,7 @@ __name(statsRow, "statsRow");
 function useHomeSections(query) {
   const scope = useRequestScope([query]);
   const [home, setHome] = React16.useState(null);
+  const [manualScope, setManualScope] = React16.useState(null);
   const update = /* @__PURE__ */ __name((change) => setHome((current) => ({
     scope,
     sections: change(current?.scope === scope ? current.sections : {})
@@ -6239,7 +6236,24 @@ function useHomeSections(query) {
     }
   }
   __name(refresh, "refresh");
+  const refreshAll = /* @__PURE__ */ __name(() => Promise.all(HOME_SECTIONS.map(refresh)), "refreshAll");
+  async function refreshHome() {
+    if (scope.pending("manual-refresh")) return;
+    const request = scope.begin("manual-refresh");
+    if (!request) return;
+    setManualScope(scope);
+    try {
+      await refreshAll();
+    } finally {
+      if (request.isCurrent()) {
+        request.finish();
+        setManualScope(null);
+      }
+    }
+  }
+  __name(refreshHome, "refreshHome");
   React16.useEffect(() => {
+    if (!query) return;
     const request = scope.begin("cache");
     if (!request) return;
     const showCached = /* @__PURE__ */ __name(async () => {
@@ -6259,15 +6273,14 @@ function useHomeSections(query) {
         request.finish();
       }
     }, "showCached");
-    const refreshAll = /* @__PURE__ */ __name(() => HOME_SECTIONS.forEach((name) => {
-      void refresh(name);
-    }), "refreshAll");
     void showCached();
-    refreshAll();
-    const timer = setInterval(refreshAll, HOME_REFRESH_MS);
+    void refreshAll();
+    const timer = setInterval(() => {
+      if (!scope.pending("manual-refresh")) void refreshAll();
+    }, HOME_REFRESH_MS);
     return () => clearInterval(timer);
   }, [scope, query]);
-  return [home?.scope === scope ? home.sections : {}, refresh];
+  return [home?.scope === scope ? home.sections : {}, refreshHome, manualScope === scope];
 }
 __name(useHomeSections, "useHomeSections");
 function readiness({ workspace, inspection, authStatus, actions }) {
@@ -6362,11 +6375,11 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
   );
 }
 __name(myWork, "myWork");
-function competitionsSection(block, now, actions, retry) {
+function competitionsSection(block, now, actions) {
   const title = msg("进行中的比赛", "Ongoing competitions");
   const items = block?.entry?.value;
   const partial = block?.status === "ready" && (block.entry?.metadataStale || items?.some(({ periodsStale }) => periodsStale));
-  const status = sectionStatus(partial ? { ...block, status: "partial" } : block, retry, title);
+  const status = sectionStatus(partial ? { ...block, status: "partial" } : block);
   if (!items?.length) return status && h(
     "section",
     { className: "pg-home-competitions pg-home-placeholder", "aria-label": title },
@@ -6417,8 +6430,8 @@ function competitionsSection(block, now, actions, retry) {
   );
 }
 __name(competitionsSection, "competitionsSection");
-function listSection(title, block, retry, list) {
-  const status = sectionStatus(block, retry, title);
+function listSection(title, block, list) {
+  const status = sectionStatus(block);
   if (!list && !status) return null;
   return h(
     "section",
@@ -6435,8 +6448,7 @@ function latestAttempt(result, account) {
   return Object.values(result.byId ?? {}).flatMap(({ items }) => items ?? []).filter((item) => positiveCount(item?.id) && (item.authorId == null || String(item.authorId) === String(account))).reduce((latest, item) => !latest || when(item) > when(latest) || when(item) === when(latest) && item.id > latest.id ? item : latest, void 0);
 }
 __name(latestAttempt, "latestAttempt");
-function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
-  const [sections, refresh] = useHomeSections(query);
+function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
   const [attempt, setAttempt] = React16.useState(null);
   const [detail, setDetail] = React16.useState(null);
   const heading = React16.useRef(null);
@@ -6488,8 +6500,8 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
       when ? h("time", { dateTime: item.time }, when) : null
     );
   })) : null;
-  const latestSection = listSection(msg("最新挑战", "Latest challenges"), sections.challenges, () => refresh("challenges"), latestList);
-  const feedSection = listSection(msg("实时动态", "Live activity"), sections.feed, () => refresh("feed"), feedList);
+  const latestSection = listSection(msg("最新挑战", "Latest challenges"), sections.challenges, latestList);
+  const feedSection = listSection(msg("实时动态", "Live activity"), sections.feed, feedList);
   return h(
     "main",
     { className: "pg-home", "aria-label": msg("Playground 首页", "Playground home") },
@@ -6510,7 +6522,7 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
           homeAction(controllerId ? msg("继续主控对话", "Continue controller chat") : msg("创建主控", "Set up a controller"), actions.controller)
         ),
         h("p", { className: "pg-note pg-home-browse-hint" }, msg("浏览公开赛题无需登录。", "Browse public challenges without signing in.")),
-        statsRow(sections, refresh)
+        statsRow(sections)
       ),
       myWork({
         workspace,
@@ -6522,7 +6534,7 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
         actions
       })
     ),
-    competitionsSection(sections.competitions, now, actions, () => refresh("competitions")),
+    competitionsSection(sections.competitions, now, actions),
     latestSection || feedSection ? h("div", { className: "pg-home-lists" }, latestSection, feedSection) : null,
     detail ? h(ChallengeDetailDrawer, {
       key: detail.id,
@@ -8585,6 +8597,7 @@ function lineIcon(path, size = 16, viewBox = "0 0 16 16") {
   }, h("path", { d: path }));
 }
 __name(lineIcon, "lineIcon");
+var refreshIcon = /* @__PURE__ */ __name((size) => lineIcon("M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75", size), "refreshIcon");
 function controllerBrand(onClick, label2 = msg("Playground 首页", "Playground home")) {
   return h(
     "button",
@@ -8748,6 +8761,9 @@ function ControllerPanel(props) {
   const [busy, setBusy] = React22.useState(false);
   const [errorMessage, setError] = React22.useState("");
   const [view, updateView] = React22.useState(() => props.controllerSelection.view || "home");
+  const homeView = view === "home";
+  const [homeSections, refreshHome, refreshingHome] = useHomeSections(homeView ? props.query : null);
+  const homeRefreshLabelId = React22.useId();
   const setView = /* @__PURE__ */ __name((next) => {
     props.controllerSelection.view = next;
     updateView(next);
@@ -9276,7 +9292,7 @@ function ControllerPanel(props) {
       if (failureOpenScope.isCurrent()) setFailureOpen(failureOpenScope);
     }
   }, "openFailedTask");
-  const homeTaskSessions = view === "home" ? playgroundTaskSessions(sessions).filter(({ id }) => !workspaces.archivedSessionIds?.includes(id)) : void 0;
+  const homeTaskSessions = homeView ? playgroundTaskSessions(sessions).filter(({ id }) => !workspaces.archivedSessionIds?.includes(id)) : void 0;
   const childAddress = expectedId && (row?.mode === "continuable" || row?.mode === "one-shot") ? { parentSessionId: expectedId, childSessionId: row.childId, mode: row.mode } : null;
   const evidenceLabels = {
     host: msg("宿主记录", "Host record"),
@@ -9411,7 +9427,7 @@ function ControllerPanel(props) {
         disabled: !expectedId,
         "aria-label": msg("刷新任务", "Refresh tasks"),
         onClick: refreshTaskList
-      }, lineIcon("M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75", 14)),
+      }, refreshIcon(14)),
       h("button", { type: "button", className: "pg-button", onClick: toggleTaskDetails }, msg("返回主控对话", "Back to controller chat"))
     ),
     tasks?.kind === "ready" ? h(
@@ -9575,6 +9591,19 @@ function ControllerPanel(props) {
       h(
         "div",
         { className: "pg-controller-account" },
+        homeView ? h(
+          "div",
+          { className: "pg-preference pg-overview-refresh" },
+          h("button", {
+            type: "button",
+            className: "pg-controller-icon",
+            "aria-labelledby": homeRefreshLabelId,
+            "aria-disabled": refreshingHome,
+            "aria-busy": refreshingHome,
+            onClick: refreshHome
+          }, refreshIcon(18)),
+          h("span", { id: homeRefreshLabelId, className: "pg-preference-tip", role: "tooltip" }, msg("刷新平台概览", "Refresh overview"))
+        ) : null,
         h("button", {
           type: "button",
           className: "pg-button",
@@ -9615,7 +9644,8 @@ function ControllerPanel(props) {
       { className: "pg-controller-body", ref: /* @__PURE__ */ __name((node) => {
         pane.body = node;
       }, "ref") },
-      view === "home" ? h(HomePanel, {
+      homeView ? h(HomePanel, {
+        sections: homeSections,
         query: props.query,
         authStatus,
         account: accountId,
@@ -9766,7 +9796,7 @@ function ControllerPanel(props) {
                 "aria-label": msg("刷新任务", "Refresh tasks"),
                 onClick: refreshTaskList
               },
-              lineIcon("M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75", 14)
+              refreshIcon(14)
             ),
             h(
               "details",
