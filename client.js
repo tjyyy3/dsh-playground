@@ -4494,9 +4494,6 @@ ${embeddedThemeCss}
     min-height:max(52px, var(--pg-starter-preview-space, 0px));
   }
   .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned][data-previewing=true]) :is([data-composer-input], [data-composer-placeholder]) { opacity:0; }
-  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned][data-previewing=true]):has([data-composer-input]:focus) {
-    outline:2px solid var(--pg-accent); outline-offset:2px;
-  }
   .pg-starter-copy-button { padding-inline:4px; background:transparent; color:var(--pg-muted); text-decoration:underline; text-underline-offset:2px; }
   .pg-controller-placeholder { margin:auto; max-width:440px; padding:var(--pg-s24); line-height:1.6; }
   .pg-controller-resize { box-sizing:border-box; position:relative; z-index:1; flex:none; width:5px; margin-right:-5px; cursor:col-resize; touch-action:none; }
