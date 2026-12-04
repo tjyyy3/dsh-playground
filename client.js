@@ -279,24 +279,11 @@ function useFeedbackLink({ copyOnOpenFailure = true } = {}) {
   const scope = useRequestScope([]);
   const [status, setStatus] = React3.useState(null);
   const desktop = window.location?.protocol === "dsh-app:" && window.location.hostname === "app";
-  const copyFeedback = /* @__PURE__ */ __name(async (openingFailed) => {
-    const request = scope.begin("copy");
-    if (!request) return;
-    setStatus(null);
-    try {
-      await navigator.clipboard.writeText(feedback);
-      if (request.isCurrent()) setStatus({ copied: true, openingFailed });
-    } catch {
-      if (request.isCurrent()) setStatus({ copied: false, openingFailed });
-    } finally {
-      request.finish();
-    }
-  }, "copyFeedback");
   const openFeedback = /* @__PURE__ */ __name(async (event) => {
-    if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.defaultPrevented || ![0, 1].includes(event.button)) return;
     scope.abort("copy");
     setStatus(null);
-    if (desktop) return;
+    if (desktop || event.button === 1 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     let popup;
     try {
@@ -312,8 +299,20 @@ function useFeedbackLink({ copyOnOpenFailure = true } = {}) {
     } catch {
       popup?.close();
     }
-    if (copyOnOpenFailure) await copyFeedback(true);
-    else setStatus({ copied: false, openingFailed: true });
+    if (!copyOnOpenFailure) {
+      setStatus("manual");
+      return;
+    }
+    const request = scope.begin("copy");
+    if (!request) return;
+    try {
+      await navigator.clipboard.writeText(feedback);
+      if (request.isCurrent()) setStatus("copied");
+    } catch {
+      if (request.isCurrent()) setStatus("manual");
+    } finally {
+      request.finish();
+    }
   }, "openFeedback");
   return {
     link: h(
@@ -324,11 +323,7 @@ function useFeedbackLink({ copyOnOpenFailure = true } = {}) {
         target: "_blank",
         rel: "noopener noreferrer",
         onClick: openFeedback,
-        title: desktop ? msg("在浏览器打开。右键可复制地址。", "Open in the browser. Right-click to copy the address.") : void 0,
-        onContextMenu: desktop ? (event) => {
-          event.preventDefault();
-          return copyFeedback(false);
-        } : void 0
+        onAuxClick: openFeedback
       },
       msg("反馈问题", "Report an issue"),
       h("span", { "aria-hidden": true }, " ↗")
@@ -339,10 +334,10 @@ function useFeedbackLink({ copyOnOpenFailure = true } = {}) {
       h(
         "div",
         { className: "pg-feedback-status", role: "status" },
-        status?.openingFailed ? msg("无法打开链接。", "Could not open the link. ") : null,
-        status ? status.copied ? msg("已复制反馈地址。", "Feedback address copied.") : msg("请选择下方地址手动复制。", "Select the address below to copy it.") : null
+        status ? msg("无法打开链接。", "Could not open the link. ") : null,
+        status ? status === "copied" ? msg("已复制反馈地址。", "Feedback address copied.") : msg("请选择下方地址手动复制。", "Select the address below to copy it.") : null
       ),
-      status && !status.copied && h("input", {
+      status === "manual" && h("input", {
         className: "pg-input pg-feedback-address",
         readOnly: true,
         value: feedback,
@@ -2505,8 +2500,8 @@ function SettingsPage({
                 )
               ),
               h("p", { className: "pg-note" }, msg(
-                "浏览公开赛题和用 API 令牌登录都不需要 CLI。工作台保存的令牌供 DSH 使用。CLI 已登录时，工作台也可读取它的凭据。",
-                "Browsing public challenges and signing in with an API token work without the CLI. Tokens saved here are stored by DSH. The workbench can also read credentials from a signed-in CLI."
+                "浏览公开赛题和用 API 令牌登录都不需要 CLI。这里保存的令牌只供 DSH 使用。插件配置和 DSH 均未提供令牌时，工作台可使用 CLI 已登录的凭据。",
+                "Browsing public challenges and signing in with an API token work without the CLI. Tokens saved here are for DSH. When neither the plugin configuration nor DSH supplies a token, the workbench can use the CLI login."
               ))
             ),
             section(

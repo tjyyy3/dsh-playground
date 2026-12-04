@@ -10617,8 +10617,8 @@ test('[onboarding] help keeps the current task and copies feedback only when ope
   delayed = pending.promise;
   denied = false;
   const previous = feedback().props.onClick(event());
-  globalThis.window.open = () => popup;
-  await feedback().props.onClick(event());
+  await feedback().props.onClick({ ...event(), ctrlKey: true,
+    preventDefault() { assert.fail('Modified activation must preserve browser behavior'); } });
   pending.reject(Error('late failure'));
   await previous;
   assert.doesNotMatch(text(help()), /无法打开链接/);
@@ -10630,8 +10630,7 @@ test('[onboarding] help keeps the current task and copies feedback only when ope
   denied = false;
   await feedback().props.onClick({ ...event(), preventDefault() { throw Error('Desktop uses native navigation'); } });
   assert.equal(copied, undefined);
-  await feedback().props.onContextMenu(event());
-  assert.equal(copied, address);
+  assert.equal(feedback().props.onContextMenu, undefined);
   assert.equal(input(), undefined);
   help().props.onClose();
   assert.equal(h.f.find(h.root(), buttonLabelled('提交')).props['aria-selected'], true);
