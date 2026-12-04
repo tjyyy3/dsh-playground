@@ -15,7 +15,7 @@ export function controllerTaskProjection(catalog, id, challenge, includeCached) 
   if (projection && projection.state !== 'ready' && !includeCached) return;
   const values = projection?.state === 'ready' ? projection.values : catalog.byId[id]?.projectionValues;
   const task = values?.playgroundTask?.task;
-  if (task && (!challenge || (String(task.challengeId) === String(challenge.id)
+  if (task && (!task.mode || task.mode === 'participate') && (!challenge || (String(task.challengeId) === String(challenge.id)
     && (!task.baseUrl || !challenge.baseUrl || webRootOf(task.baseUrl) === webRootOf(challenge.baseUrl))))) return values;
 }
 

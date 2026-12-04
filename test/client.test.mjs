@@ -13072,6 +13072,32 @@ test('[task-nav] a failed task read does not claim the selected child is missing
   assert.match(text(panel.taskDetails()), /所选子任务已不可见/);
 });
 
+test('[task-nav] excludes author-mode children with cached or ready projections', async (t) => {
+  const row = { childId: 'linked', mode: 'continuable', state: 'unknown', challenge: railChallenge };
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [row] });
+  const { f } = panel;
+  const state = (mode) => ({ playgroundTask: { task: { challengeId: railChallenge.id, baseUrl: railBase, mode } } });
+  const linked = { id: 'linked', parentId: 'controller', projectionValues: state('author') };
+  const catalog = { ids: ['linked'], byId: { linked }, projectionsBySession: {} };
+  const useSessions = (select) => select(catalog);
+  Object.assign(panel.props, { useSessions, renderSlot: (type, props) => ({ type, props }) });
+  f.find(panel.render(), (node) => node.props?.role === 'tab' && text(node) === '提交').props.onClick();
+  const library = f.registrations.get('playground.library');
+  const visibleTasks = () => {
+    const slot = f.find(panel.render(), (node) => node.type === 'playground.library' && node.props.section === 'submissions');
+    return f.render(library.Component, { ...library.definition.inject(), ...slot.props, useSessions, useWorkspaces: panel.props.useWorkspaces })
+      .props.taskSessions.map(({ id }) => id);
+  };
+  for (const status of ['loading', 'error']) {
+    catalog.projectionsBySession.linked = { state: status };
+    assert.deepEqual(visibleTasks(), []);
+  }
+  linked.projectionValues = state('participate');
+  assert.deepEqual(visibleTasks(), ['linked']);
+  catalog.projectionsBySession.linked = { state: 'ready', values: state('author') };
+  assert.deepEqual(visibleTasks(), []);
+});
+
 test('[task-nav] a partial history refresh keeps the last verified score', async (t) => {
   const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'linked', mode: 'continuable',
     state: 'unknown', challenge: railChallenge }] });
