@@ -36,8 +36,15 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
   let hooks;
   let cursor;
   let layoutEffects;
+  const contexts = new Map();
   const sameDeps = (a, b) => Boolean(a && b) && a.length === b.length && a.every((dep, index) => Object.is(dep, b[index]));
   const React = {
+    createContext(initial) {
+      const context = { Provider: Symbol('provider'), value: initial };
+      contexts.set(context.Provider, context);
+      return context;
+    },
+    useContext: (context) => context.value,
     useId: () => 'fixture-id',
     useRef: (initial) => {
       const index = cursor++;
@@ -124,6 +131,13 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
     layoutEffects.forEach((effect) => effect());
     return tree;
   }
+  function renderScoped(provider, Component, props) {
+    const context = contexts.get(provider.type);
+    const previous = context.value;
+    context.value = provider.props.value;
+    try { return render(Component, props); }
+    finally { context.value = previous; }
+  }
   const unmount = (Component) => {
     states.get(Component)?.forEach((slot) => slot?.cleanup?.());
     states.delete(Component);
@@ -145,7 +159,7 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
     await settle();
     return render(element.type, element.props);
   }
-  return { plugin, registrations, find, render, unmount, effects, workbench, mount, stateWrites };
+  return { plugin, registrations, find, render, renderScoped, unmount, effects, workbench, mount, stateWrites };
 }
 
 async function workbenchNoticeFixture(t, query, { view, workspaces = [], browser, onStoreChange } = {}) {
@@ -7012,12 +7026,29 @@ test('controller starters only fill on selection and offer the selected text to 
   const requests = [];
   const props = { sessionId: 'A', expectedId: 'A', phase: 'hero', useControllerTrajectory: () => false, renderFactorySlot: () => null,
     initializeDraft(id, prompt) { requests.push([id, prompt]); return result; } };
-  const element = f.find(f.render(Component, props), (node) => node.type?.name === 'ControllerStarters');
-  const render = () => f.render(element.type, element.props);
-  const click = (label) => f.find(render(), buttonLabelled(label)).props.onClick();
+  const element = f.find(f.render(Component, props), (node) => node.type?.name === 'ControllerStarterScope');
+  const provider = () => f.render(element.type, element.props);
+  const dock = f.registrations.get('playground.controller.starters').Component;
+  const preview = f.registrations.get('playground.controller.starter-preview').Component;
+  const render = () => f.renderScoped(provider(), dock, { sessionId: 'A', input: { draft: '' } });
+  const renderPreview = (sessionId = 'A') => f.renderScoped(provider(), preview, { sessionId });
+  const button = (label) => f.find(render(), buttonLabelled(label));
+  const click = (label) => button(label).props.onClick();
   assert.equal(findAll(render(), (node) => node.type === 'button').length, 5);
   assert.deepEqual(requests, []);
+  assert.equal(f.render(dock, { sessionId: 'A' }), null);
+  assert.equal(f.renderScoped(provider(), dock, { sessionId: 'B' }), null);
+  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
+  assert.match(text(renderPreview()), /\[challenge ID\]/);
+  assert.equal(renderPreview().props['aria-hidden'], true);
+  assert.equal(renderPreview('B'), null);
+  assert.deepEqual(requests, []);
+  button('Review results').props.onPointerLeave();
+  assert.equal(renderPreview(), null);
+  button('Review the plan first').props.onFocus({ currentTarget: { matches: () => true } });
+  assert.match(text(renderPreview()), /validation plan/);
   click('Review the plan first');
+  assert.equal(renderPreview(), null);
   const prompt = requests[0][1];
   assert.match(prompt, /\[challenge ID\].*Wait for my confirmation/);
   assert.match(text(render()), /Edit it before sending/);
@@ -7027,18 +7058,56 @@ test('controller starters only fill on selection and offer the selected text to 
   click('Check progress');
   assert.match(requests.at(-1)[1], /\[challenge ID\].*conclusions/);
   const copied = [];
-  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: async (value) => copied.push(value) } }));
+  let denied = false;
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
+    if (denied) throw Error('denied');
+    copied.push(value);
+  } } }));
   for (const fallback of ['preserved', 'blocked', 'stale']) {
     result = fallback;
     click('Review the plan first');
-    assert.ok(text(render()).includes(prompt));
     assert.ok(f.find(render(), buttonLabelled('Copy suggestion')));
   }
   assert.deepEqual(copied, []);
   await click('Copy suggestion');
   assert.deepEqual(copied, [prompt]);
+  denied = true;
+  await click('Copy suggestion');
+  assert.ok(text(render()).includes(prompt));
   assert.equal(requests.length, 6);
   assert.ok(requests.every(([id]) => id === 'A'));
+});
+
+test('starter switches replace an untouched preset and append after personal edits with attachments', async (t) => {
+  const binding = { sessionId: 'A', ctx: {} };
+  let snapshot = { draft: '', draftRev: 0, phase: 'plain', attachmentIds: ['native-image'], occurrences: [] };
+  let focused = 0;
+  const f = await clientFixture(t, {
+    sessions: { binding: () => binding, list: { getSnapshot: () => ({ byId: { A: { retainedBy: { mainView: 1 } } } }) } },
+    get: () => ({ input: {
+      for: () => ({ state: { getSnapshot: () => snapshot }, focus: () => { focused++; } }),
+      requestDraftInitialization(target, { prompt, whenDraftExists }) {
+        assert.equal(target, binding);
+        if (snapshot.phase !== 'plain') return 'blocked';
+        const draft = whenDraftExists === 'append' && snapshot.draft ? snapshot.draft + '\n\n' + prompt : prompt;
+        snapshot = { ...snapshot, draft, draftRev: snapshot.draftRev + 1 };
+        return 'applied';
+      },
+    } }),
+  });
+  f.registrations.get('main').definition.inject().controllerSelection.sessionId = 'A';
+  const select = f.registrations.get('playground.controller.content').definition.inject('A').initializeDraft;
+  assert.equal(select('A', 'first preset'), 'applied');
+  assert.equal(snapshot.draft, 'first preset');
+  assert.equal(select('A', 'second preset'), 'applied');
+  assert.equal(snapshot.draft, 'second preset');
+  snapshot = { ...snapshot, draft: 'my own edited draft', draftRev: snapshot.draftRev + 1 };
+  assert.equal(select('A', 'third preset'), 'appended');
+  assert.equal(snapshot.draft, 'my own edited draft\n\nthird preset');
+  assert.deepEqual(snapshot.attachmentIds, ['native-image']);
+  snapshot = { ...snapshot, phase: 'submitting' };
+  assert.equal(select('A', 'not applied'), 'blocked');
+  assert.equal(focused, 3);
 });
 
 test('controller trajectory availability follows developer tools and registered views and disposes both subscriptions', async (t) => {
@@ -7103,7 +7172,7 @@ test('the embedded controller starts in chat and can switch to and from the nati
     },
   };
   const renderedView = (tree) => f.find(tree, (node) => node.type === 'native-view').props.view;
-  const starters = (tree) => f.find(tree, (node) => node.type?.name === 'ControllerStarters');
+  const starters = (tree) => f.find(tree, (node) => node.type?.name === 'ControllerStarterScope').props.enabled || undefined;
   const switcher = (tree) => f.find(tree, (node) => node.props?.['aria-label'] === '主控视图');
   const button = (tree, label) => f.find(switcher(tree), (node) => node.type === 'button' && text(node) === label);
   let tree = f.render(Component, props);

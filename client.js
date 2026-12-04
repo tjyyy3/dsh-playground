@@ -3639,8 +3639,63 @@ __name(ControllerHandoffDialog, "ControllerHandoffDialog");
 
 // src/client/controller/starters.js
 var import_react18 = require("react");
-function ControllerStarters({ expectedId, initializeDraft }) {
+var StarterScope = (0, import_react18.createContext)(null);
+function ControllerStarterScope({ sessionId, enabled, initializeDraft, children }) {
+  const identity = (0, import_react18.useMemo)(() => ({}), [sessionId, enabled, initializeDraft]);
+  const [preview, setPreview] = (0, import_react18.useState)(null);
+  const value = enabled ? { sessionId, identity, initializeDraft, preview, setPreview } : null;
+  return h(StarterScope.Provider, { value }, children);
+}
+__name(ControllerStarterScope, "ControllerStarterScope");
+function ControllerStarterPreview({ sessionId }) {
+  const scope = (0, import_react18.useContext)(StarterScope);
+  const preview = scope && scope.sessionId === sessionId && scope.preview?.identity === scope.identity ? scope.preview : null;
+  const ref = (0, import_react18.useRef)(null);
+  (0, import_react18.useLayoutEffect)(() => {
+    const overlay = ref.current;
+    const card = overlay?.closest("[data-composer-card]");
+    const anchor = overlay?.closest("[data-composer-overlay]");
+    const editor = card?.querySelector("[data-composer-input]");
+    const viewport = editor?.closest("[data-input-scroll]");
+    if (!anchor || !editor?.isContentEditable || !viewport) return;
+    const browser = overlay.ownerDocument.defaultView;
+    const place = /* @__PURE__ */ __name(() => {
+      const origin = anchor.getBoundingClientRect();
+      const bounds = editor.getBoundingClientRect();
+      const windowBounds = viewport.getBoundingClientRect();
+      const style = browser.getComputedStyle(editor);
+      const left = Number.parseFloat(style.paddingLeft) || 0;
+      const right = Number.parseFloat(style.paddingRight) || 0;
+      const top = preview.hasDraft ? windowBounds.bottom + 2 : bounds.top + (Number.parseFloat(style.paddingTop) || 0);
+      overlay.style.left = bounds.left - origin.left + left + "px";
+      overlay.style.top = top - origin.top + "px";
+      overlay.style.width = Math.max(0, bounds.width - left - right) + "px";
+      overlay.style.fontSize = style.fontSize;
+      overlay.style.lineHeight = style.lineHeight;
+      overlay.dataset.positioned = "";
+    }, "place");
+    place();
+    const observer = new browser.ResizeObserver(place);
+    observer.observe(card);
+    observer.observe(viewport);
+    return () => {
+      observer.disconnect();
+      delete overlay.dataset.positioned;
+    };
+  }, [preview]);
+  return preview ? h("span", { ref, className: "pg-starter-preview", "data-has-draft": preview.hasDraft, "aria-hidden": true }, preview.prompt) : null;
+}
+__name(ControllerStarterPreview, "ControllerStarterPreview");
+function ControllerStarterDock({ sessionId, input }) {
+  const scope = (0, import_react18.useContext)(StarterScope);
+  const requestScope = useRequestScope([scope?.identity, sessionId]);
   const [feedback2, setFeedback] = (0, import_react18.useState)(null);
+  const hasDraft = Boolean(input?.draft);
+  (0, import_react18.useLayoutEffect)(() => {
+    if (!scope || scope.sessionId !== sessionId) return;
+    scope.setPreview((current) => current?.identity === scope.identity && current.hasDraft !== hasDraft ? { ...current, hasDraft } : current);
+  }, [scope?.identity, sessionId, hasDraft]);
+  if (!scope || scope.sessionId !== sessionId) return null;
   const suggestions = [
     [
       msg("读懂赛题", "Explain the challenge"),
@@ -3663,14 +3718,35 @@ function ControllerStarters({ expectedId, initializeDraft }) {
       msg("赛题［题号］进行到哪一步了？哪些结论已核实，哪里需要我决定？", "How far along is challenge [challenge ID]? Which conclusions have been verified, and what decisions do you need from me?")
     ]
   ];
-  const selection = feedback2?.initializeDraft === initializeDraft ? feedback2 : null;
-  const fallback = selection && selection.result !== "applied";
+  const selection = feedback2?.identity === scope.identity ? feedback2 : null;
+  const fallback = selection && !["applied", "appended"].includes(selection.result);
   const status = {
     applied: msg("已填入草稿，可编辑后发送。", "Draft filled. Edit it before sending."),
+    appended: msg("已在原草稿末尾追加建议。", "Suggestion appended to your draft."),
     preserved: msg("已保留原草稿。", "Your existing draft was kept."),
-    stale: msg("主控对话已切换，请手动复制建议。", "The controller chat changed. Copy the suggestion to use it."),
-    blocked: msg("输入框暂时无法预填，请手动复制建议。", "The composer is unavailable. Copy the suggestion to use it.")
+    stale: msg("主控对话已切换。", "The controller chat changed."),
+    blocked: msg("输入框暂时无法预填。", "The composer is temporarily unavailable.")
   };
+  const showPreview = /* @__PURE__ */ __name((label2, prompt, source) => scope.setPreview({
+    identity: scope.identity,
+    label: label2,
+    prompt,
+    source,
+    hasDraft
+  }), "showPreview");
+  const hidePreview = /* @__PURE__ */ __name((label2, source) => scope.setPreview((current) => current?.identity === scope.identity && current.label === label2 && current.source === source ? null : current), "hidePreview");
+  const copySuggestion = /* @__PURE__ */ __name(async () => {
+    const request = requestScope.begin("copy");
+    if (!request) return;
+    try {
+      await navigator.clipboard.writeText(selection.prompt);
+      if (request.isCurrent()) setFeedback((current) => current === selection ? { ...selection, copied: true } : current);
+    } catch {
+      if (request.isCurrent()) setFeedback((current) => current === selection ? { ...selection, copied: false } : current);
+    } finally {
+      request.finish();
+    }
+  }, "copySuggestion");
   return h(
     "div",
     { className: "pg-controller-starters" },
@@ -3680,31 +3756,37 @@ function ControllerStarters({ expectedId, initializeDraft }) {
       suggestions.map(([label2, prompt]) => h("button", {
         key: label2,
         type: "button",
-        className: "pg-button",
-        title: prompt,
-        onClick: /* @__PURE__ */ __name(() => setFeedback({ initializeDraft, prompt, result: initializeDraft(expectedId, prompt) }), "onClick")
+        className: "pg-starter-button",
+        "aria-description": prompt,
+        onPointerEnter: /* @__PURE__ */ __name((event) => {
+          if (event.pointerType !== "touch") showPreview(label2, prompt, "pointer");
+        }, "onPointerEnter"),
+        onPointerLeave: /* @__PURE__ */ __name(() => hidePreview(label2, "pointer"), "onPointerLeave"),
+        onFocus: /* @__PURE__ */ __name((event) => {
+          if (event.currentTarget.matches(":focus-visible")) showPreview(label2, prompt, "keyboard");
+        }, "onFocus"),
+        onBlur: /* @__PURE__ */ __name(() => hidePreview(label2, "keyboard"), "onBlur"),
+        onKeyDown: /* @__PURE__ */ __name((event) => {
+          if (event.key === "Escape") scope.setPreview(null);
+        }, "onKeyDown"),
+        onClick: /* @__PURE__ */ __name(() => {
+          requestScope.abort("copy");
+          scope.setPreview(null);
+          setFeedback({ identity: scope.identity, prompt, result: scope.initializeDraft(sessionId, prompt) });
+        }, "onClick")
       }, label2))
     ),
-    h("span", { role: "status" }, selection && status[selection.result]),
+    h("span", { className: fallback ? void 0 : "pg-starter-announcement", role: "status" }, selection && status[selection.result]),
     fallback && h(
       "div",
       { className: "pg-starter-copy" },
-      h("span", null, selection.prompt),
-      h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(async () => {
-        let copied;
-        try {
-          await navigator.clipboard.writeText(selection.prompt);
-          copied = true;
-        } catch {
-          copied = false;
-        }
-        setFeedback((current) => current === selection ? { ...selection, copied } : current);
-      }, "onClick") }, msg("复制建议", "Copy suggestion")),
-      h("span", { role: "status" }, selection.copied === true ? msg("已复制。", "Copied.") : selection.copied === false ? msg("请选中建议文字复制。", "Select the suggestion text and copy it.") : null)
+      h("button", { type: "button", className: "pg-starter-button", onClick: copySuggestion }, msg("复制建议", "Copy suggestion")),
+      h("span", { role: "status" }, selection.copied === true ? msg("已复制。", "Copied.") : selection.copied === false ? msg("请选中建议文字复制。", "Select the suggestion text and copy it.") : null),
+      selection.copied === false ? h("span", { className: "pg-starter-copy-text" }, selection.prompt) : null
     )
   );
 }
-__name(ControllerStarters, "ControllerStarters");
+__name(ControllerStarterDock, "ControllerStarterDock");
 
 // src/client/controller/competition-notices.js
 var React11 = __toESM(require("react"), 1);
@@ -4352,9 +4434,17 @@ ${embeddedThemeCss}
   .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-view-switch .pg-button { min-height:28px; padding:0 12px; border:0; border-radius:var(--pg-r4); font-size:12.5px; color:var(--pg-muted); }
   .pg-controller-view-switch .pg-button[aria-pressed=true] { background:var(--pg-selected); color:var(--pg-text); }
-  .pg-controller-starters { flex:0 1 auto; overflow:auto; padding:6px var(--pg-s12); border-top:1px solid var(--pg-line); color:var(--pg-muted); font-size:12px; }
-  .pg-starter-options,.pg-starter-copy { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
-  .pg-controller-starters .pg-button { min-height:28px; padding:2px 8px; }
+  .pg-controller-starters { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; padding-inline:var(--dsh-composer-side-clearance, 0); color:var(--pg-muted); font-size:12px; }
+  .pg-starter-options,.pg-starter-copy { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+  .pg-starter-button { min-height:30px; padding:4px 10px; border:0; border-radius:var(--pg-r8); background:var(--pg-panel); color:var(--pg-text); font:inherit; cursor:pointer; }
+  .pg-starter-button:is(:hover,:focus-visible) { background:var(--pg-hover); color:var(--pg-accent-strong); }
+  .pg-starter-button:focus-visible { outline:2px solid var(--pg-accent); outline-offset:1px; }
+  .pg-starter-announcement { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .pg-starter-copy-text { flex-basis:100%; user-select:text; }
+  .pg-starter-preview { position:absolute; z-index:1; visibility:hidden; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; pointer-events:none; color:var(--pg-muted); }
+  .pg-starter-preview[data-positioned] { visibility:visible; }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned][data-has-draft=false]) [data-composer-placeholder] { visibility:hidden; }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned][data-has-draft=true]) > [data-input-scroll] { margin-block-end:26px; }
   .pg-starter-copy { margin-top:4px; }
   .pg-starter-copy > span:first-child { user-select:text; color:var(--pg-text); }
   .pg-controller-placeholder { margin:auto; max-width:440px; padding:var(--pg-s24); line-height:1.6; }
@@ -8798,8 +8888,15 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
         onClick: /* @__PURE__ */ __name(() => setTraceSessionId(item === trajectoryView ? sessionId : null), "onClick")
       }, item.label()))
     ) : null),
-    renderFactorySlot("conversation.content", { variant: "embedded", phase, hero }, { slots: view.slots }),
-    view === chatView && phase !== "settling" && sessionId === expectedId ? h(ControllerStarters, { key: sessionId, expectedId, initializeDraft }) : null
+    h(
+      ControllerStarterScope,
+      {
+        sessionId,
+        initializeDraft,
+        enabled: view === chatView && phase !== "settling" && sessionId === expectedId
+      },
+      renderFactorySlot("conversation.content", { variant: "embedded", phase, hero }, { slots: view.slots })
+    )
   );
 }
 __name(ControllerSessionContent, "ControllerSessionContent");
@@ -11651,6 +11748,7 @@ var plugin = {
     };
     const controllerSelection = { workspaceId: "", sessionId: "" };
     const controllerDrafts = /* @__PURE__ */ new Map();
+    const appliedStarters = /* @__PURE__ */ new WeakMap();
     ctx.effect(() => () => {
       for (const release of controllerDrafts.values()) release();
     });
@@ -11857,7 +11955,26 @@ var plugin = {
               const input = ctx.get?.("conversation")?.input;
               if (typeof input?.requestDraftInitialization !== "function") return "blocked";
               try {
-                return input.requestDraftInitialization(binding, { prompt, whenDraftExists: "keep" });
+                const composer = input.for?.(binding.ctx);
+                const before = composer?.state?.getSnapshot?.();
+                const starter = appliedStarters.get(binding);
+                const replaceStarter = starter && before?.phase === "plain" && before.occurrences.length === 0 && before.draft === starter.text && before.draftRev === starter.draftRev;
+                const hasText = before && (before.draft !== "" || before.occurrences.length > 0);
+                const whenDraftExists = replaceStarter ? "replace" : hasText || before?.attachmentIds.length > 0 ? "append" : "keep";
+                const result = input.requestDraftInitialization(binding, { prompt, whenDraftExists });
+                if (result !== "applied") return result;
+                const appended = whenDraftExists === "append" && hasText;
+                const after = composer?.state?.getSnapshot?.();
+                if (!appended && after?.phase === "plain" && after.draft === prompt && after.occurrences.length === 0) {
+                  appliedStarters.set(binding, { text: after.draft, draftRev: after.draftRev });
+                } else {
+                  appliedStarters.delete(binding);
+                }
+                try {
+                  composer?.focus?.();
+                } catch {
+                }
+                return appended ? "appended" : "applied";
               } catch {
                 return "blocked";
               }
@@ -11866,6 +11983,14 @@ var plugin = {
         }, "inject")
       }, ControllerSessionContent);
     }));
+    ctx.slots.inject("conversation.input.dock", () => ctx.slots.register({
+      name: "conversation.input.dock",
+      id: "playground.controller.starters"
+    }, ControllerStarterDock));
+    ctx.slots.inject("conversation.input.overlay", () => ctx.slots.register({
+      name: "conversation.input.overlay",
+      id: "playground.controller.starter-preview"
+    }, ControllerStarterPreview));
     ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
       name: "sidebar.panellist",
       id: "playground",

@@ -6,6 +6,7 @@ import { createDiagnostics } from './settings/diagnostics.js';
 import { createReleaseChecks } from './settings/release-checks.js';
 import { locales } from './shared/locale.js';
 import { ControllerPanel, ControllerSession, ControllerSessionContent, TRAJECTORY_VIEW_ID } from './controller/index.js';
+import { ControllerStarterDock, ControllerStarterPreview } from './controller/starters.js';
 import { PlaygroundWorkbench } from './workbench.js';
 import { TaskStartOverlay } from './tasks/start.js';
 import { PlaygroundToolCard } from './cards/tool.js';
@@ -50,6 +51,7 @@ const plugin = {
     };
     const controllerSelection = { workspaceId: '', sessionId: '' };
     const controllerDrafts = new Map();
+    const appliedStarters = new WeakMap();
     ctx.effect(() => () => { for (const release of controllerDrafts.values()) release(); });
     function retainControllerDraft(sessionId) {
       if (!sessionId || controllerDrafts.has(sessionId) || !ctx.sessions?.retain) return;
@@ -237,7 +239,27 @@ const plugin = {
               const input = ctx.get?.('conversation')?.input;
               if (typeof input?.requestDraftInitialization !== 'function') return 'blocked';
               try {
-                return input.requestDraftInitialization(binding, { prompt, whenDraftExists: 'keep' });
+                const composer = input.for?.(binding.ctx);
+                const before = composer?.state?.getSnapshot?.();
+                const starter = appliedStarters.get(binding);
+                const replaceStarter = starter && before?.phase === 'plain' && before.occurrences.length === 0
+                  && before.draft === starter.text && before.draftRev === starter.draftRev;
+                const hasText = before && (before.draft !== '' || before.occurrences.length > 0);
+                const whenDraftExists = replaceStarter ? 'replace'
+                  : hasText || before?.attachmentIds.length > 0 ? 'append' : 'keep';
+                const result = input.requestDraftInitialization(binding, { prompt, whenDraftExists });
+                if (result !== 'applied') return result;
+
+                const appended = whenDraftExists === 'append' && hasText;
+                const after = composer?.state?.getSnapshot?.();
+                if (!appended && after?.phase === 'plain' && after.draft === prompt && after.occurrences.length === 0) {
+                  appliedStarters.set(binding, { text: after.draft, draftRev: after.draftRev });
+                } else {
+                  appliedStarters.delete(binding);
+                }
+                // Focus is best effort after the draft has already been applied.
+                try { composer?.focus?.(); } catch {}
+                return appended ? 'appended' : 'applied';
               } catch {
                 return 'blocked';
               }
@@ -245,6 +267,12 @@ const plugin = {
           };
         } }, ControllerSessionContent);
     }));
+    ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+      name: 'conversation.input.dock', id: 'playground.controller.starters',
+    }, ControllerStarterDock));
+    ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
+      name: 'conversation.input.overlay', id: 'playground.controller.starter-preview',
+    }, ControllerStarterPreview));
     ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
       name: 'sidebar.panellist', id: 'playground', order: 20, label: () => 'Playground', locale: 'playground',
     }, PlaygroundIcon));

@@ -88,9 +88,17 @@ ${embeddedThemeCss}
   .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-view-switch .pg-button { min-height:28px; padding:0 12px; border:0; border-radius:var(--pg-r4); font-size:12.5px; color:var(--pg-muted); }
   .pg-controller-view-switch .pg-button[aria-pressed=true] { background:var(--pg-selected); color:var(--pg-text); }
-  .pg-controller-starters { flex:0 1 auto; overflow:auto; padding:6px var(--pg-s12); border-top:1px solid var(--pg-line); color:var(--pg-muted); font-size:12px; }
-  .pg-starter-options,.pg-starter-copy { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
-  .pg-controller-starters .pg-button { min-height:28px; padding:2px 8px; }
+  .pg-controller-starters { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; padding-inline:var(--dsh-composer-side-clearance, 0); color:var(--pg-muted); font-size:12px; }
+  .pg-starter-options,.pg-starter-copy { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+  .pg-starter-button { min-height:30px; padding:4px 10px; border:0; border-radius:var(--pg-r8); background:var(--pg-panel); color:var(--pg-text); font:inherit; cursor:pointer; }
+  .pg-starter-button:is(:hover,:focus-visible) { background:var(--pg-hover); color:var(--pg-accent-strong); }
+  .pg-starter-button:focus-visible { outline:2px solid var(--pg-accent); outline-offset:1px; }
+  .pg-starter-announcement { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .pg-starter-copy-text { flex-basis:100%; user-select:text; }
+  .pg-starter-preview { position:absolute; z-index:1; visibility:hidden; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; pointer-events:none; color:var(--pg-muted); }
+  .pg-starter-preview[data-positioned] { visibility:visible; }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned][data-has-draft=false]) [data-composer-placeholder] { visibility:hidden; }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned][data-has-draft=true]) > [data-input-scroll] { margin-block-end:26px; }
   .pg-starter-copy { margin-top:4px; }
   .pg-starter-copy > span:first-child { user-select:text; color:var(--pg-text); }
   .pg-controller-placeholder { margin:auto; max-width:440px; padding:var(--pg-s24); line-height:1.6; }

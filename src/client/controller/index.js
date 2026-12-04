@@ -13,7 +13,7 @@ import { ReleaseStatusPanel, ReleaseIndicator } from '../settings/releases.js';
 import { controllerMessage } from './messages.js';
 import { codexCss, ExternalCodexChats } from './codex-chats.js';
 import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
-import { ControllerStarters } from './starters.js';
+import { ControllerStarterScope } from './starters.js';
 import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader, useNoticeEnabled } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
 import { HomePanel } from '../home/index.js';
@@ -137,9 +137,9 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
     controllerHeader(sessionId, showViewSwitch ? h('div', { className: 'pg-controller-view-switch', role: 'group', 'aria-label': msg('主控视图', 'Controller view') },
       controllerViews.map((item) => h('button', { key: item.id, className: 'pg-button', type: 'button', 'aria-pressed': view === item,
         onClick: () => setTraceSessionId(item === trajectoryView ? sessionId : null) }, item.label()))) : null),
-    renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, { slots: view.slots }),
-    view === chatView && phase !== 'settling' && sessionId === expectedId
-      ? h(ControllerStarters, { key: sessionId, expectedId, initializeDraft }) : null);
+    h(ControllerStarterScope, { sessionId, initializeDraft,
+      enabled: view === chatView && phase !== 'settling' && sessionId === expectedId },
+    renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, { slots: view.slots })));
 }
 
 const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'author'];
