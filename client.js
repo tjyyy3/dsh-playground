@@ -3656,41 +3656,46 @@ function ControllerStarterPreview({ sessionId }) {
     const card = overlay?.closest("[data-composer-card]");
     const anchor = overlay?.closest("[data-composer-overlay]");
     const editor = card?.querySelector("[data-composer-input]");
-    const viewport = editor?.closest("[data-input-scroll]");
-    if (!anchor || !editor?.isContentEditable || !viewport) return;
+    const dock = card?.closest("[data-composer-seat]")?.querySelector(".pg-controller-starters");
+    if (!anchor || !editor?.isContentEditable || !dock) return;
     const browser = overlay.ownerDocument.defaultView;
     const place = /* @__PURE__ */ __name(() => {
       const origin = anchor.getBoundingClientRect();
       const bounds = editor.getBoundingClientRect();
-      const windowBounds = viewport.getBoundingClientRect();
       const style = browser.getComputedStyle(editor);
       const left = Number.parseFloat(style.paddingLeft) || 0;
       const right = Number.parseFloat(style.paddingRight) || 0;
-      const top = preview.hasDraft ? windowBounds.bottom + 2 : bounds.top + (Number.parseFloat(style.paddingTop) || 0);
+      const paddingTop = Number.parseFloat(style.paddingTop) || 0;
       overlay.style.left = bounds.left - origin.left + left + "px";
-      overlay.style.top = top - origin.top + "px";
       overlay.style.width = Math.max(0, bounds.width - left - right) + "px";
       overlay.style.fontSize = style.fontSize;
       overlay.style.lineHeight = style.lineHeight;
-      overlay.dataset.positioned = "";
+      overlay.dataset.positioned = "inline";
+      if (preview.hasDraft || overlay.offsetHeight > editor.clientHeight - paddingTop) {
+        overlay.dataset.positioned = "above";
+        overlay.style.top = dock.getBoundingClientRect().top - origin.top - overlay.offsetHeight - 6 + "px";
+      } else {
+        overlay.style.top = bounds.top - origin.top + paddingTop + "px";
+      }
     }, "place");
     place();
     const observer = new browser.ResizeObserver(place);
     observer.observe(card);
-    observer.observe(viewport);
+    observer.observe(editor);
+    observer.observe(dock);
     return () => {
       observer.disconnect();
       delete overlay.dataset.positioned;
     };
   }, [preview]);
-  return preview ? h("span", { ref, className: "pg-starter-preview", "data-has-draft": preview.hasDraft, "aria-hidden": true }, preview.prompt) : null;
+  return preview ? h("span", { ref, className: "pg-starter-preview", "aria-hidden": true }, preview.prompt) : null;
 }
 __name(ControllerStarterPreview, "ControllerStarterPreview");
 function ControllerStarterDock({ sessionId, input }) {
   const scope = (0, import_react18.useContext)(StarterScope);
   const requestScope = useRequestScope([scope?.identity, sessionId]);
   const [feedback2, setFeedback] = (0, import_react18.useState)(null);
-  const hasDraft = Boolean(input?.draft);
+  const hasDraft = Boolean(input?.draft || input?.occurrences?.length);
   (0, import_react18.useLayoutEffect)(() => {
     if (!scope || scope.sessionId !== sessionId) return;
     scope.setPreview((current) => current?.identity === scope.identity && current.hasDraft !== hasDraft ? { ...current, hasDraft } : current);
@@ -3720,6 +3725,7 @@ function ControllerStarterDock({ sessionId, input }) {
   ];
   const selection = feedback2?.identity === scope.identity ? feedback2 : null;
   const fallback = selection && !["applied", "appended"].includes(selection.result);
+  const offerCopy = fallback || selection?.copyAvailable;
   const status = {
     applied: msg("已填入草稿，可编辑后发送。", "Draft filled. Edit it before sending."),
     appended: msg("已在原草稿末尾追加建议。", "Suggestion appended to your draft."),
@@ -3772,15 +3778,17 @@ function ControllerStarterDock({ sessionId, input }) {
         onClick: /* @__PURE__ */ __name(() => {
           requestScope.abort("copy");
           scope.setPreview(null);
-          setFeedback({ identity: scope.identity, prompt, result: scope.initializeDraft(sessionId, prompt) });
+          const result = scope.initializeDraft(sessionId, prompt);
+          const copyAvailable = hasDraft || Boolean(input?.attachmentIds?.length) || result === "appended";
+          setFeedback({ identity: scope.identity, prompt, result, copyAvailable });
         }, "onClick")
       }, label2))
     ),
     h("span", { className: fallback ? void 0 : "pg-starter-announcement", role: "status" }, selection && status[selection.result]),
-    fallback && h(
+    offerCopy && h(
       "div",
       { className: "pg-starter-copy" },
-      h("button", { type: "button", className: "pg-starter-button", onClick: copySuggestion }, msg("复制建议", "Copy suggestion")),
+      h("button", { type: "button", className: "pg-starter-button pg-starter-copy-button", onClick: copySuggestion }, msg("复制建议", "Copy suggestion")),
       h("span", { role: "status" }, selection.copied === true ? msg("已复制。", "Copied.") : selection.copied === false ? msg("请选中建议文字复制。", "Select the suggestion text and copy it.") : null),
       selection.copied === false ? h("span", { className: "pg-starter-copy-text" }, selection.prompt) : null
     )
@@ -4441,12 +4449,12 @@ ${embeddedThemeCss}
   .pg-starter-button:focus-visible { outline:2px solid var(--pg-accent); outline-offset:1px; }
   .pg-starter-announcement { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
   .pg-starter-copy-text { flex-basis:100%; user-select:text; }
-  .pg-starter-preview { position:absolute; z-index:1; visibility:hidden; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; pointer-events:none; color:var(--pg-muted); }
+  .pg-controller [data-composer-seat]:has(.pg-controller-starters) [data-composer-input] { min-height:max(52px, 3lh); }
+  .pg-starter-preview { position:absolute; z-index:1; visibility:hidden; overflow-wrap:anywhere; pointer-events:none; color:var(--pg-muted); }
   .pg-starter-preview[data-positioned] { visibility:visible; }
-  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned][data-has-draft=false]) [data-composer-placeholder] { visibility:hidden; }
-  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned][data-has-draft=true]) > [data-input-scroll] { margin-block-end:26px; }
-  .pg-starter-copy { margin-top:4px; }
-  .pg-starter-copy > span:first-child { user-select:text; color:var(--pg-text); }
+  .pg-starter-preview[data-positioned=above] { box-sizing:border-box; padding:6px 8px; border:1px solid var(--pg-line); border-radius:var(--pg-r8); background:var(--pg-panel); }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned=inline]) [data-composer-placeholder] { visibility:hidden; }
+  .pg-starter-copy-button { padding-inline:4px; background:transparent; color:var(--pg-muted); text-decoration:underline; text-underline-offset:2px; }
   .pg-controller-placeholder { margin:auto; max-width:440px; padding:var(--pg-s24); line-height:1.6; }
   .pg-controller-resize { box-sizing:border-box; position:relative; z-index:1; flex:none; width:5px; margin-right:-5px; cursor:col-resize; touch-action:none; }
   .pg-controller-resize:hover { background:var(--pg-hover); }

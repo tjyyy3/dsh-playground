@@ -21,38 +21,44 @@ export function ControllerStarterPreview({ sessionId }) {
     const card = overlay?.closest('[data-composer-card]');
     const anchor = overlay?.closest('[data-composer-overlay]');
     const editor = card?.querySelector('[data-composer-input]');
-    const viewport = editor?.closest('[data-input-scroll]');
-    if (!anchor || !editor?.isContentEditable || !viewport) return;
+    const dock = card?.closest('[data-composer-seat]')?.querySelector('.pg-controller-starters');
+    if (!anchor || !editor?.isContentEditable || !dock) return;
     const browser = overlay.ownerDocument.defaultView;
     const place = () => {
       const origin = anchor.getBoundingClientRect();
       const bounds = editor.getBoundingClientRect();
-      const windowBounds = viewport.getBoundingClientRect();
       const style = browser.getComputedStyle(editor);
       const left = Number.parseFloat(style.paddingLeft) || 0;
       const right = Number.parseFloat(style.paddingRight) || 0;
-      const top = preview.hasDraft ? windowBounds.bottom + 2 : bounds.top + (Number.parseFloat(style.paddingTop) || 0);
+      const paddingTop = Number.parseFloat(style.paddingTop) || 0;
       overlay.style.left = (bounds.left - origin.left + left) + 'px';
-      overlay.style.top = (top - origin.top) + 'px';
       overlay.style.width = Math.max(0, bounds.width - left - right) + 'px';
       overlay.style.fontSize = style.fontSize;
       overlay.style.lineHeight = style.lineHeight;
-      overlay.dataset.positioned = '';
+      overlay.dataset.positioned = 'inline';
+      if (preview.hasDraft || overlay.offsetHeight > editor.clientHeight - paddingTop) {
+        // A preview that doesn't fit the editor floats above the starters without moving the dock.
+        overlay.dataset.positioned = 'above';
+        overlay.style.top = (dock.getBoundingClientRect().top - origin.top - overlay.offsetHeight - 6) + 'px';
+      } else {
+        overlay.style.top = (bounds.top - origin.top + paddingTop) + 'px';
+      }
     };
     place();
     const observer = new browser.ResizeObserver(place);
     observer.observe(card);
-    observer.observe(viewport);
+    observer.observe(editor);
+    observer.observe(dock);
     return () => { observer.disconnect(); delete overlay.dataset.positioned; };
   }, [preview]);
-  return preview ? h('span', { ref, className: 'pg-starter-preview', 'data-has-draft': preview.hasDraft, 'aria-hidden': true }, preview.prompt) : null;
+  return preview ? h('span', { ref, className: 'pg-starter-preview', 'aria-hidden': true }, preview.prompt) : null;
 }
 
 export function ControllerStarterDock({ sessionId, input }) {
   const scope = useContext(StarterScope);
   const requestScope = useRequestScope([scope?.identity, sessionId]);
   const [feedback, setFeedback] = useState(null);
-  const hasDraft = Boolean(input?.draft);
+  const hasDraft = Boolean(input?.draft || input?.occurrences?.length);
   useLayoutEffect(() => {
     if (!scope || scope.sessionId !== sessionId) return;
     scope.setPreview((current) => current?.identity === scope.identity && current.hasDraft !== hasDraft
@@ -73,6 +79,7 @@ export function ControllerStarterDock({ sessionId, input }) {
   ];
   const selection = feedback?.identity === scope.identity ? feedback : null;
   const fallback = selection && !['applied', 'appended'].includes(selection.result);
+  const offerCopy = fallback || selection?.copyAvailable;
   const status = {
     applied: msg('已填入草稿，可编辑后发送。', 'Draft filled. Edit it before sending.'),
     appended: msg('已在原草稿末尾追加建议。', 'Suggestion appended to your draft.'),
@@ -108,11 +115,13 @@ export function ControllerStarterDock({ sessionId, input }) {
         onClick: () => {
           requestScope.abort('copy');
           scope.setPreview(null);
-          setFeedback({ identity: scope.identity, prompt, result: scope.initializeDraft(sessionId, prompt) });
+          const result = scope.initializeDraft(sessionId, prompt);
+          const copyAvailable = hasDraft || Boolean(input?.attachmentIds?.length) || result === 'appended';
+          setFeedback({ identity: scope.identity, prompt, result, copyAvailable });
         } }, label))),
     h('span', { className: fallback ? undefined : 'pg-starter-announcement', role: 'status' }, selection && status[selection.result]),
-    fallback && h('div', { className: 'pg-starter-copy' },
-      h('button', { type: 'button', className: 'pg-starter-button', onClick: copySuggestion }, msg('复制建议', 'Copy suggestion')),
+    offerCopy && h('div', { className: 'pg-starter-copy' },
+      h('button', { type: 'button', className: 'pg-starter-button pg-starter-copy-button', onClick: copySuggestion }, msg('复制建议', 'Copy suggestion')),
       h('span', { role: 'status' }, selection.copied === true ? msg('已复制。', 'Copied.')
         : selection.copied === false ? msg('请选中建议文字复制。', 'Select the suggestion text and copy it.') : null),
       selection.copied === false ? h('span', { className: 'pg-starter-copy-text' }, selection.prompt) : null));

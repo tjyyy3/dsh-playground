@@ -7019,7 +7019,7 @@ test('starter clicks resolve the captured native binding against the current con
   assert.equal(requests.length, 2);
 });
 
-test('controller starters only fill on selection and offer the selected text to copy on fallback', async (t) => {
+test('controller starters only fill on selection and can copy without altering the draft', async (t) => {
   const f = await clientFixture(t, {}, { localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null } });
   const { Component } = f.registrations.get('playground.controller.content');
   let result = 'applied';
@@ -7030,7 +7030,8 @@ test('controller starters only fill on selection and offer the selected text to 
   const provider = () => f.render(element.type, element.props);
   const dock = f.registrations.get('playground.controller.starters').Component;
   const preview = f.registrations.get('playground.controller.starter-preview').Component;
-  const render = () => f.renderScoped(provider(), dock, { sessionId: 'A', input: { draft: '' } });
+  let input = { draft: '' };
+  const render = () => f.renderScoped(provider(), dock, { sessionId: 'A', input });
   const renderPreview = (sessionId = 'A') => f.renderScoped(provider(), preview, { sessionId });
   const button = (label) => f.find(render(), buttonLabelled(label));
   const click = (label) => button(label).props.onClick();
@@ -7063,6 +7064,16 @@ test('controller starters only fill on selection and offer the selected text to 
     if (denied) throw Error('denied');
     copied.push(value);
   } } }));
+  input = { draft: 'User text' };
+  result = 'appended';
+  click('Review the plan first');
+  await click('Copy suggestion');
+  input = { draft: '', attachmentIds: ['image'] };
+  result = 'applied';
+  click('Review the plan first');
+  await click('Copy suggestion');
+  assert.deepEqual(copied, [prompt, prompt]);
+  copied.length = 0;
   for (const fallback of ['preserved', 'blocked', 'stale']) {
     result = fallback;
     click('Review the plan first');
@@ -7074,7 +7085,7 @@ test('controller starters only fill on selection and offer the selected text to 
   denied = true;
   await click('Copy suggestion');
   assert.ok(text(render()).includes(prompt));
-  assert.equal(requests.length, 6);
+  assert.equal(requests.length, 8);
   assert.ok(requests.every(([id]) => id === 'A'));
 });
 
