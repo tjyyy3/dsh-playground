@@ -401,6 +401,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   const [filtersByAccount, setFilters] = React.useState({});
   const scoreHeading = React.useRef(null);
   const destinationAlert = React.useRef(null);
+  const [projectionAlert, setProjectionAlert] = React.useState(null);
   const destinationFocus = React.useRef({});
   const accountScope = useRequestScope([account, query]);
   React.useLayoutEffect(() => {
@@ -414,8 +415,11 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
       focus.done = true;
       return;
     }
-    const heading = failed ? destinationAlert.current : view === 'scores' ? scoreHeading.current : nav.heading;
-    if ((pending && !failed) || !heading) {
+    let target;
+    if (failed) target = destinationAlert.current;
+    else if (pending) target = projectionAlert?.isConnected ? projectionAlert : null;
+    else target = view === 'scores' ? scoreHeading.current : nav.heading;
+    if (!target) {
       if (typeof document === 'undefined') return;
       const preserveUserFocus = (event) => {
         if (event.target !== document.body && event.target !== focus.source) focus.done = true;
@@ -424,7 +428,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
       return () => document.removeEventListener?.('focusin', preserveUserFocus, true);
     }
     focus.done = true;
-    heading.focus();
+    target.focus();
   });
   React.useLayoutEffect(() => {
     if (!arrived) return;
@@ -474,7 +478,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   let taskContent;
   if (pending) {
     taskContent = resolution.readProjection && session && useSessionAccess && refreshProjections
-      ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, account, activeView: taskActive })
+      ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, account, activeView: taskActive, projectionAlertRef: setProjectionAlert })
       : h('p', { role: 'status', className: 'pg-note' }, msg('正在读取任务状态…', 'Loading task status…'));
   } else if (linkedTask) {
     taskContent = h(LinkedTaskPane, { key: JSON.stringify([selected, account, linkedTask.challenge.id, linkedTask.challenge.baseUrl]), session,

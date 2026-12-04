@@ -507,7 +507,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     !allowed ? h('p', { className: 'pg-note' }, msg('当前连接没有此会话的操作权限。', 'This connection cannot perform actions in this chat.')) : null);
 }
 
-function SelectedTask({ session, projection, attempts, useSessionAccess, refreshProjections, ...props }) {
+function SelectedTask({ session, projection, attempts, useSessionAccess, refreshProjections, projectionAlertRef, ...props }) {
   const allowed = useSessionAccess(session.id, 'commands/execute');
   const scope = useRequestScope([session.id, props.account, props.activeView, refreshProjections]);
   const [failure, setFailure] = React.useState({});
@@ -524,7 +524,8 @@ function SelectedTask({ session, projection, attempts, useSessionAccess, refresh
     return () => read.finish();
   }, [scope]);
   if (error || projection?.state === 'error' || projection?.state === 'migration-required') {
-    return h('p', { className: 'pg-error', role: 'alert' }, error || projection.error?.message || msg('请先在 DSH 中打开此会话，完成会话迁移后再继续。', 'Open this chat in DSH to complete its migration before continuing.'));
+    return h('p', { className: 'pg-error', role: 'alert', tabIndex: projectionAlertRef ? -1 : undefined, ref: projectionAlertRef },
+      error || projection.error?.message || msg('请先在 DSH 中打开此会话，完成会话迁移后再继续。', 'Open this chat in DSH to complete its migration before continuing.'));
   }
   if (projection?.state !== 'ready') return h('p', { className: 'pg-note', role: 'status' }, msg('正在读取任务状态…', 'Loading task status…'));
   const task = projection.values.playgroundTask;

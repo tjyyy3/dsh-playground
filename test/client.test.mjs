@@ -12971,6 +12971,11 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
     state: 'unknown', challenge: railChallenge }] });
   const { f } = panel;
   const scored = { ...submitFinal, challengeId: railChallenge.id, authorId: railAccount };
+  const linked = { id: 'linked', parentId: 'controller', projectionValues: { playgroundTask: {
+    task: { challengeId: railChallenge.id, baseUrl: railBase },
+    receipt: { ...scored, attemptId: scored.id },
+  } } };
+  panel.props.useSessions = (select) => select({ ids: ['linked'], byId: { linked } });
   const response = (milestones, partial) => ({
     ok: true, baseUrl: railBase, items: milestones, milestones,
     ...(partial && { partial: { reasons: ['history_incomplete'] } }),
@@ -13008,6 +13013,14 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
   assert.doesNotMatch(text(card()), /最终分 71\.5/);
   assert.match(text(card()), /#27/);
 
+  result = response([unscored], true);
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.doesNotMatch(text(card()), /最终分 71\.5/);
+  assert.match(text(card()), /#27/);
+
+  delete linked.projectionValues.playgroundTask.receipt;
   result = response([scored]);
   panel.refresh();
   view.update(reader().props);
@@ -13054,6 +13067,39 @@ test('[task-nav] details alone reads account results only after an explicit refr
   view.update(readers()[0].props);
   await settle();
   assert.equal(reads.length, 1);
+});
+
+test('[task-nav] switching to the wide list stops automatic account history reads', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'linked', mode: 'continuable',
+    state: 'running', challenge: railChallenge }] });
+  const { f } = panel;
+  const reads = [];
+  panel.props.query = async (input) => {
+    reads.push(input);
+    return { ok: true, baseUrl: railBase, items: [], milestones: [] };
+  };
+  const authAs = (id) => f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel')
+    .props.onStatusChange('authenticated', { id }, railBase);
+  const reader = () => f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader');
+  authAs(railAccount);
+  const view = renderWithEffects(f, reader(), (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => view.unmount());
+  view.update(reader().props);
+  await settle();
+  assert.equal(reads.length, 1);
+
+  buttonLabeled(f, panel.sidebar(), '查看全部任务').props.onClick();
+  view.update(reader().props);
+  authAs('another-account');
+  view.update({ ...reader().props, taskRevision: 'next-task-update' });
+  await settle();
+  assert.equal(reads.length, 1);
+
+  f.find(panel.taskDetails(), (n) => n.props?.['aria-label'] === '刷新任务').props.onClick();
+  view.update(reader().props);
+  await settle();
+  assert.equal(reads.length, 2);
+  assert.ok(reads.every(({ action }) => action === 'my_attempts'));
 });
 
 test('[task-nav] a verified unbound child opens read-only history and returns to its exact native chat', async (t) => {

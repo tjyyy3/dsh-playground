@@ -6,6 +6,7 @@ import { openWebButton, taskWebUrl, webRootOf } from '../shared/display.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
+import { sortChallengeAttempts } from './challenge-progress.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
 import { calendarTime, taskProvider, taskRowTime, taskRunningTime } from './task-presentation.js';
 
@@ -136,34 +137,45 @@ export function RailProjectionReader({ sessionId, useSessionAccess, refreshProje
 
 const noSubscription = () => () => {};
 
-export function mergeControllerResults(previous, current) {
-  if (!current.partial || !previous || previous.account !== current.account || previous.baseUrl !== current.baseUrl) return current;
+export function mergeControllerResults(previous, current, receiptIds) {
   const fresh = new Map([...current.milestones, ...current.items].map((item) => [item.id, item]));
-  const retainedScores = previous.milestones.filter((item) => !fresh.has(item.id) && Number.isFinite(attemptScore(item).finalScore));
-  const attempts = [...fresh.values(), ...retainedScores].sort((a, b) =>
-    Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore)) || sortSubmissionRows(a, b));
+  if (current.partial && previous?.account === current.account && previous.baseUrl === current.baseUrl) {
+    for (const item of previous.milestones) {
+      if (!fresh.has(item.id) && Number.isFinite(attemptScore(item).finalScore)) fresh.set(item.id, item);
+    }
+    // Keep the last platform observation of a local receipt when a partial page omits its attempt.
+    for (const item of previous.observations) {
+      if (!fresh.has(item.id) && receiptIds.has(item.id)) fresh.set(item.id, item);
+    }
+  }
+  const observations = [...fresh.values()];
+  const attempts = observations.slice().sort(sortChallengeAttempts);
   const milestones = new Map();
   for (const attempt of attempts) {
     if (!milestones.has(attempt.challengeId)) milestones.set(attempt.challengeId, attempt);
   }
-  return { ...current, milestones: [...milestones.values()] };
+  return { ...current, observations, milestones: [...milestones.values()] };
 }
 
 export function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, taskRevision, submissionChanges, onResults }) {
-  const initialRefresh = React.useRef(refresh);
-  const [activated, setActivated] = React.useState(false);
-  const enabled = activated || railVisible || refresh !== initialRefresh.current;
-  React.useEffect(() => { if (enabled) setActivated(true); }, [enabled]);
+  const handledRefresh = React.useRef(refresh);
+  const lastRead = React.useRef(null);
   const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(webRootOf(platformBase));
   const submissionRevision = React.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, () =>
     JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version }) =>
       request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && request.baseUrl === platformBase ? [version] : [])));
   const identity = useRequestScope([account, platformBase, query]);
-  const scope = useRequestScope([identity, enabled, refresh, taskRevision, submissionRevision]);
+  const scope = useRequestScope([identity, railVisible, refresh,
+    railVisible ? taskRevision : null, railVisible ? submissionRevision : null]);
   React.useEffect(() => {
-    if (!enabled || !verified || !query) return;
+    const explicit = refresh !== handledRefresh.current;
+    handledRefresh.current = refresh;
+    if ((!railVisible && !explicit) || !verified || !query) return;
+    const prior = lastRead.current;
+    if (!explicit && prior?.identity === identity && prior.taskRevision === taskRevision && prior.submissionRevision === submissionRevision) return;
     const read = scope.begin('results');
     if (!read) return;
+    lastRead.current = null;
     void query({ action: 'my_attempts', allChallenges: true, limit: 4 }, read.signal)
       .then((value) => {
         if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
@@ -171,6 +183,7 @@ export function ControllerResultsReader({ account, platformBase, query, refresh,
           && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl);
         const items = value.items.filter(verifiedAttempt);
         const milestones = (value.milestones ?? items).filter(verifiedAttempt);
+        lastRead.current = { identity, taskRevision, submissionRevision };
         onResults({ account, baseUrl: value.baseUrl, items: items.sort(sortSubmissionRows).slice(0, 4),
           milestones, partial: Boolean(value.partial) });
       }).catch(() => {}).finally(read.finish);

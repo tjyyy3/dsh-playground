@@ -7284,31 +7284,28 @@ function uniqueAttemptOwner(owners, attempt) {
 __name(uniqueAttemptOwner, "uniqueAttemptOwner");
 
 // src/client/controller/challenge-progress.js
-function challengeProgress2(challenge, rows, workflows, ownerStates, account, platformAttempt) {
+var sortChallengeAttempts = /* @__PURE__ */ __name((a, b) => Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore)) || sortSubmissionRows(a, b), "sortChallengeAttempts");
+function challengeProgress2(challenge, rows, workflows, ownerStates, account, platformAttempts = []) {
   const active = rows.find((row) => taskEvidence(row) === "host");
   const milestones = active ? ["working"] : [];
   const ownerRow = /* @__PURE__ */ __name((attempt) => {
     const id = uniqueAttemptOwner(ownerStates, attempt);
     return workflows.has(id) ? rows.find((row) => row.childId === id) : void 0;
   }, "ownerRow");
-  const candidates = [];
+  const candidates = new Map(platformAttempts.map((attempt) => [attempt.id, attempt]));
   for (const row of rows) {
     const state = workflows.get(row.childId);
     const receipt = state?.receipt;
     const id = receiptAttemptId(receipt);
-    if (!id || id === platformAttempt?.id || !receiptBelongsTo(receipt, account)) continue;
+    if (!id || !receiptBelongsTo(receipt, account)) continue;
     const scope = taskAttemptScope(state);
     if (!challenge.baseUrl || scope.baseUrl !== challenge.baseUrl || scope.challengeId !== challenge.id) continue;
-    candidates.push({ ...receipt, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
+    const observed = candidates.get(id);
+    if (!observed || compareAttemptRevisions(observed, receipt) === 1) {
+      candidates.set(id, { ...receipt, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
+    }
   }
-  if (platformAttempt) {
-    const row = ownerRow(platformAttempt);
-    const receipt = workflows.get(row?.childId)?.receipt;
-    const merged = receiptAttemptId(receipt) === platformAttempt.id && receiptBelongsTo(receipt, account) ? withHistoryAttempt(platformAttempt, receipt, { latest: true }) : platformAttempt;
-    candidates.unshift(merged);
-  }
-  candidates.sort((a, b) => Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore)) || sortSubmissionRows(a, b));
-  const best = candidates[0];
+  const [best] = [...candidates.values()].sort(sortChallengeAttempts);
   if (best) {
     const row = ownerRow(best);
     const score = attemptScore(best);
@@ -8562,7 +8559,7 @@ function TaskWorkflow({
   );
 }
 __name(TaskWorkflow, "TaskWorkflow");
-function SelectedTask({ session, projection, attempts, useSessionAccess, refreshProjections, ...props }) {
+function SelectedTask({ session, projection, attempts, useSessionAccess, refreshProjections, projectionAlertRef, ...props }) {
   const allowed = useSessionAccess(session.id, "commands/execute");
   const scope = useRequestScope([session.id, props.account, props.activeView, refreshProjections]);
   const [failure, setFailure] = React20.useState({});
@@ -8582,7 +8579,11 @@ function SelectedTask({ session, projection, attempts, useSessionAccess, refresh
     return () => read.finish();
   }, [scope]);
   if (error || projection?.state === "error" || projection?.state === "migration-required") {
-    return h("p", { className: "pg-error", role: "alert" }, error || projection.error?.message || msg("请先在 DSH 中打开此会话，完成会话迁移后再继续。", "Open this chat in DSH to complete its migration before continuing."));
+    return h(
+      "p",
+      { className: "pg-error", role: "alert", tabIndex: projectionAlertRef ? -1 : void 0, ref: projectionAlertRef },
+      error || projection.error?.message || msg("请先在 DSH 中打开此会话，完成会话迁移后再继续。", "Open this chat in DSH to complete its migration before continuing.")
+    );
   }
   if (projection?.state !== "ready") return h("p", { className: "pg-note", role: "status" }, msg("正在读取任务状态…", "Loading task status…"));
   const task = projection.values.playgroundTask;
@@ -8845,38 +8846,53 @@ function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections,
 __name(RailProjectionReader, "RailProjectionReader");
 var noSubscription2 = /* @__PURE__ */ __name(() => () => {
 }, "noSubscription");
-function mergeControllerResults(previous, current) {
-  if (!current.partial || !previous || previous.account !== current.account || previous.baseUrl !== current.baseUrl) return current;
+function mergeControllerResults(previous, current, receiptIds) {
   const fresh = new Map([...current.milestones, ...current.items].map((item) => [item.id, item]));
-  const retainedScores = previous.milestones.filter((item) => !fresh.has(item.id) && Number.isFinite(attemptScore(item).finalScore));
-  const attempts = [...fresh.values(), ...retainedScores].sort((a, b) => Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore)) || sortSubmissionRows(a, b));
+  if (current.partial && previous?.account === current.account && previous.baseUrl === current.baseUrl) {
+    for (const item of previous.milestones) {
+      if (!fresh.has(item.id) && Number.isFinite(attemptScore(item).finalScore)) fresh.set(item.id, item);
+    }
+    for (const item of previous.observations) {
+      if (!fresh.has(item.id) && receiptIds.has(item.id)) fresh.set(item.id, item);
+    }
+  }
+  const observations = [...fresh.values()];
+  const attempts = observations.slice().sort(sortChallengeAttempts);
   const milestones = /* @__PURE__ */ new Map();
   for (const attempt of attempts) {
     if (!milestones.has(attempt.challengeId)) milestones.set(attempt.challengeId, attempt);
   }
-  return { ...current, milestones: [...milestones.values()] };
+  return { ...current, observations, milestones: [...milestones.values()] };
 }
 __name(mergeControllerResults, "mergeControllerResults");
 function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, taskRevision, submissionChanges, onResults }) {
-  const initialRefresh = React21.useRef(refresh);
-  const [activated, setActivated] = React21.useState(false);
-  const enabled = activated || railVisible || refresh !== initialRefresh.current;
-  React21.useEffect(() => {
-    if (enabled) setActivated(true);
-  }, [enabled]);
+  const handledRefresh = React21.useRef(refresh);
+  const lastRead = React21.useRef(null);
   const verified = (typeof account === "string" || typeof account === "number") && Boolean(String(account).trim()) && Boolean(webRootOf(platformBase));
   const submissionRevision = React21.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription2, () => JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version: version2 }) => request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && request.baseUrl === platformBase ? [version2] : [])));
   const identity = useRequestScope([account, platformBase, query]);
-  const scope = useRequestScope([identity, enabled, refresh, taskRevision, submissionRevision]);
+  const scope = useRequestScope([
+    identity,
+    railVisible,
+    refresh,
+    railVisible ? taskRevision : null,
+    railVisible ? submissionRevision : null
+  ]);
   React21.useEffect(() => {
-    if (!enabled || !verified || !query) return;
+    const explicit = refresh !== handledRefresh.current;
+    handledRefresh.current = refresh;
+    if (!railVisible && !explicit || !verified || !query) return;
+    const prior = lastRead.current;
+    if (!explicit && prior?.identity === identity && prior.taskRevision === taskRevision && prior.submissionRevision === submissionRevision) return;
     const read = scope.begin("results");
     if (!read) return;
+    lastRead.current = null;
     void query({ action: "my_attempts", allChallenges: true, limit: 4 }, read.signal).then((value) => {
       if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
       const verifiedAttempt = /* @__PURE__ */ __name((item) => item.authorId != null && String(item.authorId) === String(account) && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl), "verifiedAttempt");
       const items = value.items.filter(verifiedAttempt);
       const milestones = (value.milestones ?? items).filter(verifiedAttempt);
+      lastRead.current = { identity, taskRevision, submissionRevision };
       onResults({
         account,
         baseUrl: value.baseUrl,
@@ -9706,7 +9722,11 @@ function ControllerPanel(props) {
   const ownerStates = challengeGroups.size ? knownTaskStates(sessions, workspaces.archivedSessionIds) : /* @__PURE__ */ new Map();
   for (const [id, state] of workflowById) ownerStates.set(id, state);
   const accountResults = resultsSnapshot?.account === taskAccount && resultsSnapshot?.baseUrl === configuredBase ? resultsSnapshot : null;
-  const milestonesByChallenge = new Map(accountResults?.milestones.map((item) => [item.challengeId, { ...item, baseUrl: accountResults.baseUrl }]));
+  const attemptsByChallenge = /* @__PURE__ */ new Map();
+  for (const item of accountResults?.observations ?? []) {
+    if (!attemptsByChallenge.has(item.challengeId)) attemptsByChallenge.set(item.challengeId, []);
+    attemptsByChallenge.get(item.challengeId).push({ ...item, baseUrl: accountResults.baseUrl });
+  }
   const navigation = React22.useRef(null);
   React22.useLayoutEffect(() => {
     navigation.current = {
@@ -9861,7 +9881,7 @@ function ControllerPanel(props) {
       workflowById,
       ownerStates,
       challenge.baseUrl === configuredBase ? taskAccount : void 0,
-      challenge.baseUrl === configuredBase ? milestonesByChallenge.get(challenge.id) : void 0
+      challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : void 0
     );
     const heading = groupHeading(title, rows, subtitle, initiallyOpen);
     const details = h(
@@ -10038,7 +10058,10 @@ function ControllerPanel(props) {
     railVisible,
     taskRevision,
     submissionChanges: props.submissionChanges,
-    onResults: /* @__PURE__ */ __name((snapshot) => setResultsSnapshot((previous) => mergeControllerResults(previous, snapshot)), "onResults")
+    onResults: /* @__PURE__ */ __name((snapshot) => {
+      const receiptIds = new Set(workflowTasks.map(({ state }) => receiptAttemptId(state.receipt)));
+      setResultsSnapshot((previous) => mergeControllerResults(previous, snapshot, receiptIds));
+    }, "onResults")
   };
   const taskDetails = showTaskDetails ? h(
     "section",
@@ -11704,6 +11727,7 @@ function SubmitPage({
   const [filtersByAccount, setFilters] = React24.useState({});
   const scoreHeading = React24.useRef(null);
   const destinationAlert = React24.useRef(null);
+  const [projectionAlert, setProjectionAlert] = React24.useState(null);
   const destinationFocus = React24.useRef({});
   const accountScope = useRequestScope([account, query]);
   React24.useLayoutEffect(() => {
@@ -11717,8 +11741,11 @@ function SubmitPage({
       focus.done = true;
       return;
     }
-    const heading = failed ? destinationAlert.current : view === "scores" ? scoreHeading.current : nav.heading;
-    if (pending && !failed || !heading) {
+    let target;
+    if (failed) target = destinationAlert.current;
+    else if (pending) target = projectionAlert?.isConnected ? projectionAlert : null;
+    else target = view === "scores" ? scoreHeading.current : nav.heading;
+    if (!target) {
       if (typeof document === "undefined") return;
       const preserveUserFocus = /* @__PURE__ */ __name((event) => {
         if (event.target !== document.body && event.target !== focus.source) focus.done = true;
@@ -11727,7 +11754,7 @@ function SubmitPage({
       return () => document.removeEventListener?.("focusin", preserveUserFocus, true);
     }
     focus.done = true;
-    heading.focus();
+    target.focus();
   });
   React24.useLayoutEffect(() => {
     if (!arrived) return;
@@ -11812,7 +11839,7 @@ function SubmitPage({
   }), "pane");
   let taskContent;
   if (pending) {
-    taskContent = resolution.readProjection && session && useSessionAccess && refreshProjections ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, account, activeView: taskActive }) : h("p", { role: "status", className: "pg-note" }, msg("正在读取任务状态…", "Loading task status…"));
+    taskContent = resolution.readProjection && session && useSessionAccess && refreshProjections ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, account, activeView: taskActive, projectionAlertRef: setProjectionAlert }) : h("p", { role: "status", className: "pg-note" }, msg("正在读取任务状态…", "Loading task status…"));
   } else if (linkedTask) {
     taskContent = h(LinkedTaskPane, {
       key: JSON.stringify([selected, account, linkedTask.challenge.id, linkedTask.challenge.baseUrl]),
