@@ -986,7 +986,7 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   const emit = hooks.get('session/event');
   assert.equal(typeof emit, 'function');
   const read = () => controller.tasks({ workspaceId: 'one', sessionId });
-  controller.observeStart({ id: native.id, runId: 'first', provider: 'dsh' });
+  controller.observeStart({ id: native.id, runId: 'first', provider: 'spawn' });
   emit(native.session, { type: 'turn/start' });
   emit(native.session, { type: 'tool/call', data: { input: { command: 'private invocation' } } });
   emit(external.session, { type: 'tool/result', data: { meta: { playgroundToolName: 'playground_task' } } });
@@ -1006,7 +1006,7 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   controller.observeEnd({ id: native.id, runId: 'first', stopReason: 'completed' });
   since = 2000;
   native.status = 'running';
-  controller.observeStart({ id: native.id, runId: 'second', provider: 'dsh' });
+  controller.observeStart({ id: native.id, runId: 'second', provider: 'spawn' });
   emit(native.session, { type: 'turn/start' });
   [row] = (await read()).rows;
   assert.equal(row.activeSince, 2000);
@@ -1015,6 +1015,26 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   [row] = (await read()).rows;
   assert.equal(row.activeSince, undefined);
   assert.equal(row.createdAt, 100);
+});
+
+test('[review-144] running spawn activity is accepted before native child enumeration', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const native = { id: 'native', session: { id: 'native' }, status: 'running' };
+  f.ctx.agents.get = (id) => id === native.id ? native : undefined;
+  f.ctx.get = (key) => key === 'subagents' ? { listChildren: async () => [
+    { id: native.id, mode: 'continuable', createdAt: 100 },
+  ] } : undefined;
+  const hooks = new Map();
+  f.ctx.on = (name, callback) => hooks.set(name, callback);
+  f.ctx.sessionProjections.stateOf = (_session, key) => key === 'subagentTiming' ? { active: { since: 1000 } } : undefined;
+  const controller = createController(f.ctx, undefined, f.client);
+  controller.observeStart({ id: native.id, runId: 'first', provider: 'spawn' });
+  hooks.get('session/event')(native.session, { type: 'turn/start' });
+  const [row] = (await controller.tasks({ workspaceId: 'one', sessionId })).rows;
+  assert.equal(row.provider, 'spawn');
+  assert.equal(row.activeSince, 1000);
+  assert.deepEqual(row.activity, { phase: 'running' });
 });
 
 test('[review-146] independent DSH agent status events update only native child activity', async (t) => {

@@ -16,7 +16,7 @@ async function fixture(t, { content = 'Submit using the official API.', counts =
   const cwd = join(root, 'workspace');
   await mkdir(cwd);
   for (const path of ['bundle.zip', 'trace.json', 'manifest.json']) await writeFile(join(cwd, path), 'invalid material content, never load me');
-  const agent = { id: 'task', session: { id: 'task' } };
+  const agent = { id: 'task', session: { id: 'task' }, status: 'running' };
   let state = { ...workflowProjection.init(), task: { challengeId: 'challenge-a', title: 'A', cwd, mode: 'participate', baseUrl: 'http://127.0.0.1:1/api' } };
   const calls = [];
   const hooks = new Map();

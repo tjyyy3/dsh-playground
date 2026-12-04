@@ -12190,7 +12190,7 @@ function submissionBelongsTo(request, account, platform, workspaceId) {
   return request?.expectedAccount?.id != null && account != null && String(request.expectedAccount.id) === String(account) && (!request.workspaceId || request.workspaceId === workspaceId) && (!request.baseUrl || webRootOf(request.baseUrl) === platform);
 }
 __name(submissionBelongsTo, "submissionBelongsTo");
-function MaterialPermissions({ sessionId, request, materials, resume, disabled, inline, owner, activeView, materialChanges, railTitle, reportAttention }) {
+function MaterialPermissions({ sessionId, request, materials, resume, disabled, revokeDisabled, inline, owner, activeView, materialChanges, railTitle, reportAttention }) {
   const revision = React20.useSyncExternalStore(
     materialChanges?.subscribe ?? noSubscription,
     () => materialChanges?.revision(sessionId) ?? 0
@@ -12274,7 +12274,8 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     if (!snapshot || status.revision !== revision || hintChanged) void refresh();
   }, [scope, activeView, revision, hint]);
   const act = /* @__PURE__ */ __name(async (input) => {
-    if (!controls.isCurrent() || disabled || scope.pending("action") || revision !== latestRevision()) return;
+    const actionDisabled = input.action === "revoke" ? revokeDisabled : disabled;
+    if (actionDisabled || !controls.isCurrent() || scope.pending("action") || revision !== latestRevision()) return;
     const action = scope.begin("action");
     if (!action) return;
     const isCurrent = /* @__PURE__ */ __name(() => action.isCurrent() && view.isCurrent(), "isCurrent");
@@ -12436,7 +12437,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
       )),
       h(
         "button",
-        { type: "button", className: "pg-submit-link pg-submit-revoke", disabled: disabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") },
+        { type: "button", className: "pg-submit-link pg-submit-revoke", disabled: revokeDisabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") },
         msg("撤销本任务全部材料授权", "Revoke all material access for this task")
       )
     ) : null,
@@ -12501,7 +12502,7 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
       null,
       h("p", { className: "pg-note" }, msg("本次任务已允许的范围", "Access granted for this task")),
       ...snapshot.grants.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
-      h("button", { className: "pg-button", disabled: disabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") }, msg("撤销本任务全部材料授权", "Revoke all material access for this task"))
+      h("button", { className: "pg-button", disabled: revokeDisabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") }, msg("撤销本任务全部材料授权", "Revoke all material access for this task"))
     ) : null,
     snapshot && !snapshot.requests.length && !snapshot.grants.length ? h("p", { className: "pg-note" }, msg("没有待授权的外部材料，也没有任务级授权。", "No external materials await approval and this task has no active grants.")) : null,
     h("button", { className: "pg-button", disabled: busy, onClick: refreshFromView }, msg("刷新材料权限", "Refresh permissions")),
@@ -12669,8 +12670,11 @@ function TaskWorkflow({
       return { ok: false, error: { message: failure.message } };
     }
   }, "execute");
+  const decisionDisabled = busy || !allowed || !taskInScope || !activeView;
+  const taskControlDisabled = decisionDisabled || running;
   const act = /* @__PURE__ */ __name(async (input) => {
-    if (!activeView || !allowed || !taskInScope || running && input.action !== "cancel" || !controlsScope.isCurrent() || !sharedIsCurrent() || operation.pending("action")) return;
+    const actionDisabled = ["cancel", "confirm_quota"].includes(input.action) ? decisionDisabled : taskControlDisabled;
+    if (actionDisabled || !controlsScope.isCurrent() || !sharedIsCurrent() || operation.pending("action")) return;
     if (input.action === "request" && (active || pendingQuota)) return;
     if (input.action === "confirm_quota" && (!showQuota || input.requestId !== request.requestId)) return;
     if (input.action === "cancel" && (!canCancel || input.requestId !== request.requestId)) return;
@@ -12695,7 +12699,6 @@ function TaskWorkflow({
       action?.finish();
     }
   }, "resume");
-  const disabled = busy || running || !allowed || !taskInScope || !activeView;
   const [snoozed, setSnoozed] = React20.useState(null);
   const later = snoozed?.identity === identity && snoozed.requestId === request?.requestId;
   useAttentionPresence(rail === "quota" ? reportAttention : void 0, Boolean(showQuota || error));
@@ -12704,7 +12707,8 @@ function TaskWorkflow({
     request: accessRequest,
     materials,
     resume,
-    disabled,
+    disabled: decisionDisabled,
+    revokeDisabled: taskControlDisabled,
     inline: inline2,
     owner: railTitle === void 0 ? permissionsOwner : identity,
     activeView,
@@ -12733,13 +12737,13 @@ function TaskWorkflow({
         h("button", {
           type: "button",
           className: "pg-button pg-risk",
-          disabled,
+          disabled: decisionDisabled,
           onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick")
         }, msg("确认提交", "Confirm submission")),
         h("button", {
           type: "button",
           className: "pg-button",
-          disabled: busy || !allowed,
+          disabled: decisionDisabled,
           onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick")
         }, msg("取消本次请求", "Cancel this request")),
         h("button", {
@@ -12807,14 +12811,14 @@ function TaskWorkflow({
     ) : submissionCountsLine(counts);
     const riskText = msg("继续可能消耗提交名额。", "Continuing may use a submission slot.");
     const announcement = msg("提交会交给本任务的 Agent，按官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent uses the official CLI or API, then links the submission ID and tracks the result.");
-    const referenceFields = materialReferences(disabled || active || risk);
+    const referenceFields = materialReferences(taskControlDisabled || active || risk);
     const cancel = canCancel ? h("button", {
       type: "button",
       className: "pg-button",
-      disabled: busy || !allowed,
+      disabled: decisionDisabled,
       onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick")
     }, msg("取消本次请求", "Cancel this request")) : null;
-    const controls = task?.mode === "author" ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation")) : task && (risk ? h(
+    const controls = task?.mode === "author" ? h("button", { className: "pg-button", disabled: taskControlDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation")) : task && (risk ? h(
       "section",
       { className: "pg-submit-risk", "aria-label": msg("本次提交有配额风险", "Submission quota risk") },
       h("header", null, h("span", { "aria-hidden": true }, "⚠"), h(
@@ -12844,7 +12848,7 @@ function TaskWorkflow({
       h(
         "div",
         { className: "pg-submit-risk-actions" },
-        h("button", { type: "button", className: "pg-button pg-risk", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue")),
+        h("button", { type: "button", className: "pg-button pg-risk", disabled: decisionDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue")),
         cancel,
         h("small", null, announcement)
       )
@@ -12855,7 +12859,7 @@ function TaskWorkflow({
       h(
         "div",
         { className: "pg-actions" },
-        h("button", { type: "button", className: "pg-button pg-primary", disabled: disabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
+        h("button", { type: "button", className: "pg-button pg-primary", disabled: taskControlDisabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
         cancel,
         h("p", { className: "pg-note" }, stages2[request?.status] || announcement)
       ),
@@ -12889,18 +12893,18 @@ function TaskWorkflow({
       React20.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("出题模式目前只支持本地准备。", "Authoring mode currently supports local preparation only.")),
-      h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation"))
+      h("button", { className: "pg-button", disabled: taskControlDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation"))
     ) : null,
     task && task.mode !== "author" ? h(
       React20.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.")),
-      materialReferences(disabled || active),
+      materialReferences(taskControlDisabled || active),
       h(
         "div",
         { className: "pg-actions" },
-        h("button", { className: "pg-button pg-primary", disabled: disabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
-        receipt?.attemptId ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "results" }), "onClick") }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null
+        h("button", { className: "pg-button pg-primary", disabled: taskControlDisabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
+        receipt?.attemptId ? h("button", { className: "pg-button", disabled: taskControlDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "results" }), "onClick") }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null
       ),
       historyCount && !showQuota ? h("p", { className: "pg-note pg-submission-counts" }, historyCount) : null
     ) : null,
@@ -12923,10 +12927,10 @@ function TaskWorkflow({
         h(
           "div",
           { className: "pg-actions" },
-          h("button", { className: "pg-button pg-risk", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue"))
+          h("button", { className: "pg-button pg-risk", disabled: decisionDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue"))
         )
       ) : null,
-      canCancel ? h("button", { className: "pg-button", disabled: busy || !allowed, onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick") }, msg("取消本次请求", "Cancel this request")) : null
+      canCancel ? h("button", { className: "pg-button", disabled: decisionDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick") }, msg("取消本次请求", "Cancel this request")) : null
     ) : null,
     receipt ? h(
       "details",
@@ -13172,6 +13176,7 @@ function controllerRunning(rows, language) {
       const time = taskRunningTime(row, language);
       const timeLabel2 = time?.duration ? msg(`本轮用时 ${time.duration}`, `Current run ${time.duration}`) : time?.label;
       const provider = taskProvider(row.provider, language);
+      const challenge = row.label && row.challenge ? challengeName(row) : void 0;
       return h(
         "li",
         { key: row.childId },
@@ -13180,6 +13185,7 @@ function controllerRunning(rows, language) {
           "div",
           { className: "pg-rail-running-copy" },
           h("strong", null, row.label || challengeName(row)),
+          challenge ? h("small", null, challenge) : null,
           provider || time ? h(
             "small",
             null,
