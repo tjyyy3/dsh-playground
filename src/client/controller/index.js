@@ -13,6 +13,7 @@ import { ReleaseStatusPanel, ReleaseIndicator } from '../settings/releases.js';
 import { controllerMessage } from './messages.js';
 import { codexCss, ExternalCodexChats } from './codex-chats.js';
 import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
+import { ControllerStarterScope } from './starters.js';
 import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader, useNoticeEnabled } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
 import { HomePanel, useHomeSections } from '../home/index.js';
@@ -127,11 +128,11 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
   const settling = shellPhase === 'blank' && session.openState === 'loading' && blank !== true
     || session.subagent?.address.mode === 'continuable' && session.subagent.parentAvailable === undefined;
   const hero = shellPhase === 'blank' && (session.openState === 'open' || blank === true);
-  return renderSlot('playground.controller.content', { phase: settling ? 'settling' : hero ? 'hero' : 'active', hero,
+  return renderSlot('playground.controller.content', { expectedId, phase: settling ? 'settling' : hero ? 'hero' : 'active', hero,
     canSwitchView: shellPhase === 'active' && !settling });
 }
 
-function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useControllerTrajectory, useStore, renderFactorySlot }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, canSwitchView, useControllerTrajectory, useStore, renderFactorySlot }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory((value) => value);
   const viewRequest = useStore?.((value) => value.viewRequest);
@@ -145,7 +146,9 @@ function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useCo
     controllerHeader(sessionId, showViewSwitch ? h('div', { className: 'pg-controller-view-switch', role: 'group', 'aria-label': msg('主控视图', 'Controller view') },
       controllerViews.map((item) => h('button', { key: item.id, className: 'pg-button', type: 'button', 'aria-pressed': view === item,
         onClick: () => setTraceSessionId(item === trajectoryView ? sessionId : null) }, item.label()))) : null),
-    renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, { slots: view.slots }));
+    h(ControllerStarterScope, { sessionId, initializeDraft,
+      enabled: view === chatView && phase !== 'settling' && sessionId === expectedId },
+    renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, { slots: view.slots })));
 }
 
 const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'author'];
@@ -300,6 +303,7 @@ function ControllerPanel(props) {
   const [taskRetry, setTaskRetry] = React.useState(0);
   const selectWorkspace = (id) => {
     if (id === workspaceId) return;
+    props.retainControllerDraft?.(expectedId);
     props.controllerSelection.workspaceId = id;
     props.controllerSelection.sessionId = '';
     setExpectedId('');

@@ -90,6 +90,21 @@ ${embeddedThemeCss}
   .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-view-switch .pg-button { min-height:28px; padding:0 12px; border:0; border-radius:var(--pg-r4); font-size:12.5px; color:var(--pg-muted); }
   .pg-controller-view-switch .pg-button[aria-pressed=true] { background:var(--pg-selected); color:var(--pg-text); }
+  .pg-starter-seat { padding-inline:var(--dsh-composer-side-clearance, 0); }
+  .pg-controller-starters { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; max-width:var(--dsh-composer-card-max-width, 100%); margin-inline:auto; color:var(--pg-muted); font-size:12px; }
+  .pg-starter-options,.pg-starter-copy { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+  .pg-starter-button { min-height:30px; padding:4px 10px; border:0; border-radius:var(--pg-r8); background:var(--pg-panel); color:var(--pg-text); font:inherit; cursor:pointer; }
+  .pg-starter-button:is(:hover,:focus-visible) { background:var(--pg-hover); color:var(--pg-accent-strong); }
+  .pg-starter-button:focus-visible { outline:2px solid var(--pg-accent); outline-offset:1px; }
+  .pg-starter-copy-text { flex-basis:100%; user-select:text; }
+  .pg-starter-preview { position:absolute; display:grid; overflow-wrap:anywhere; pointer-events:none; color:var(--pg-muted); }
+  .pg-starter-preview > span { grid-area:1/1; visibility:hidden; }
+  .pg-starter-preview[data-positioned] > [data-visible=true] { visibility:visible; }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview) [data-composer-input] {
+    min-height:max(52px, var(--pg-starter-preview-space, 0px));
+  }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned][data-previewing=true]) :is([data-composer-input], [data-composer-placeholder]) { opacity:0; }
+  .pg-starter-copy-button { padding-inline:4px; background:transparent; color:var(--pg-muted); text-decoration:underline; text-underline-offset:2px; }
   .pg-controller-placeholder { margin:auto; max-width:440px; padding:var(--pg-s24); line-height:1.6; }
   .pg-controller-resize { box-sizing:border-box; position:relative; z-index:1; flex:none; width:5px; margin-right:-5px; cursor:col-resize; touch-action:none; }
   .pg-controller-resize:hover { background:var(--pg-hover); }
