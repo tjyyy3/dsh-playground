@@ -9029,6 +9029,7 @@ test('sending to the sole displayed Codex chat uses its ID even if another chat 
     expectedThreadId: original.threadId, message: 'Follow up here' });
 });
 
+
 const homeReply = {
   ok: true, stats: { challenges: 41, disciplines: 7, attempts: 321, discussions: 12, knights: 19 },
   competitions: [{ id: 'season:field-trial', kind: 'season', season: 'field-trial', nameZh: '野外测量练习赛',
@@ -9177,7 +9178,8 @@ test('[home] keeps entry points and all five readiness steps available when all 
   assert.doesNotMatch(text(tree), /补充假设和验证标准/);
   assert.ok(buttonLabeled(page.f, tree, '浏览赛题'));
   assert.match(text(tree), /进行中的比赛.*读取失败.*最新挑战.*读取失败.*实时动态.*读取失败/);
-  assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '重试').length, 6);
+  assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '重试').length, 0);
+  assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '刷新首页').length, 1);
   const readiness = page.f.find(tree, (node) => node.props?.className === 'pg-home-readiness');
   assert.equal(findAll(readiness, (node) => node.type === 'li').length, 5);
   buttonLabeled(page.f, tree, '创建主控').props.onClick();
@@ -9277,7 +9279,7 @@ test('[review-145] Home refresh displays the newly published period, keeps it on
   await settle();
   const reconciled = renderHome();
   assert.doesNotMatch(text(reconciled), /模型部署赛/);
-  assert.match(text(reconciled), /读取失败.*重试/);
+  assert.match(text(reconciled), /读取失败/);
   assert.equal(page.f.find(reconciled, (node) => node.type === 'time')?.props.dateTime,
     new Date(otherView.updatedAt).toISOString());
   buttonLabeled(page.f, reconciled, '看赛题').props.onClick();
@@ -9295,7 +9297,7 @@ test('[review-145] Home refresh displays the newly published period, keeps it on
   assert.equal(reads[0].period, '2');
 });
 
-test('[review-145c] marks only the stale Home card and retries the competitions section', async (t) => {
+test('[review-145c] marks only the stale Home card and clears it on Home refresh', async (t) => {
   const stale = { id: 'scientific-facilities', nameZh: '赛程暂缓的比赛', status: 'live', periodsStale: true,
     periods: [{ slug: '1', labelZh: '第一期', status: 'live' }], defaultPeriod: '1' };
   const fresh = { id: 'bohr-product', nameZh: '赛程已更新的比赛', status: 'live',
@@ -9315,14 +9317,14 @@ test('[review-145c] marks only the stale Home card and retries the competitions 
 
   competitions = [{ ...stale, periodsStale: false }, fresh];
   const before = calls.length;
-  buttonLabeled(page.f, tree, '重试').props.onClick();
+  buttonLabeled(page.f, tree, '刷新首页').props.onClick();
   await settle();
-  assert.deepEqual(calls.slice(before), ['competitions']);
+  assert.deepEqual(calls.slice(before), homeSections);
   const home = page.home();
   assert.doesNotMatch(text(page.f.render(home.type, home.props)), /赛程暂未同步/);
 });
 
-test('[review-145c] offers a competition-only retry when Home uses cached competition metadata', async (t) => {
+test('[review-145c] keeps cached competition metadata until Home refresh succeeds', async (t) => {
   const calls = [];
   let metadataStale = true;
   const page = await homeFixture(t, undefined, { query: async (input) => {
@@ -9337,9 +9339,9 @@ test('[review-145c] offers a competition-only retry when Home uses cached compet
 
   metadataStale = false;
   const before = calls.length;
-  buttonLabeled(page.f, tree, '重试').props.onClick();
+  buttonLabeled(page.f, tree, '刷新首页').props.onClick();
   await settle();
-  assert.deepEqual(calls.slice(before), ['competitions']);
+  assert.deepEqual(calls.slice(before), homeSections);
   const home = page.home();
   assert.doesNotMatch(text(page.f.render(home.type, home.props)), /赛事信息暂未同步/);
 });
@@ -9365,24 +9367,31 @@ test('[home-progressive] a pending participation count leaves the other stats an
   for (const content of ['野外测量练习赛', '比较虚构地图', '样例研究员']) assert.ok(text(tree).includes(content));
 });
 
-test('[home-progressive] a failed block can be retried without rereading other blocks', async (t) => {
+test('[home-progressive] one Home refresh reloads all public sections and recovers a failed block', async (t) => {
   const calls = [];
+  const feedResponse = Promise.withResolvers();
   const page = await homeFixture(t, undefined, { query: async (input) => {
     calls.push(input.section ?? input.action);
-    if (input.section === 'feed' && calls.filter((section) => section === 'feed').length === 1) {
-      return { ok: false };
-    }
+    if (input.section === 'feed') return calls.filter((section) => section === 'feed').length === 1
+      ? { ok: false } : feedResponse.promise;
     return homeSectionReply(homeReply, input);
   } });
   const tree = await page.mount();
   assert.match(text(tree), /读取失败/);
   assert.match(text(tree), /比较虚构地图/);
   const before = calls.length;
-  buttonLabeled(page.f, tree, '重试').props.onClick();
+  buttonLabeled(page.f, tree, '刷新首页').props.onClick();
   await settle();
-  assert.deepEqual(calls.slice(before), ['feed']);
+  assert.deepEqual(calls.slice(before), homeSections);
   const element = page.home();
-  assert.match(text(page.f.render(element.type, element.props)), /样例研究员/);
+  const during = page.f.render(element.type, element.props);
+  assert.equal(buttonLabeled(page.f, during, '刷新中…').props.disabled, true);
+  assert.match(text(during), /比较虚构地图/);
+  feedResponse.resolve(homeSectionReply(homeReply, { section: 'feed' }));
+  await settle();
+  const after = page.f.render(element.type, element.props);
+  assert.equal(buttonLabeled(page.f, after, '刷新首页').props.disabled, false);
+  assert.match(text(after), /样例研究员/);
 });
 
 test('[home-progressive] reopening shows the Host timestamp and cached rows while a new read runs', async (t) => {
