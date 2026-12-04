@@ -32,8 +32,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const unavailable = msg('参赛任务已不可见，或父子对话地址已变更。请重新选择任务。', 'The task is unavailable or its child chat address changed. Select a task again.');
   const destination = newDestination ?? navigation.target;
   const bound = !newDestination && navigation.bound;
-  const resolveDestination = (target) => {
-    if ((!newDestination && navigation.failed) || (target.address && controllerWorkspaceId && target.workspaceId !== controllerWorkspaceId)) {
+  const resolveDestination = (target, requireBinding) => {
+    if (target.address && controllerWorkspaceId && target.workspaceId !== controllerWorkspaceId) {
       return { kind: 'unavailable' };
     }
     const checkingAuth = authStatus === 'checking' || authStatus === 'unavailable';
@@ -42,17 +42,32 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     if (accountMismatch || platformMismatch) return { kind: 'unavailable' };
     if (checkingAuth) return { kind: 'pending' };
     return target.address
-      ? resolveControllerDestination(bound ? { ...target, requireBinding: true } : target, catalog, controllerTaskAddresses, controllerTaskLinks, archivedIds, controllerRowsPending)
+      ? resolveControllerDestination(requireBinding ? { ...target, requireBinding: true } : target, catalog, controllerTaskAddresses, controllerTaskLinks, archivedIds, controllerRowsPending)
       : { kind: 'bound' };
   };
-  const resolution = destination && resolveDestination(destination);
-  const lostTarget = resolution?.kind === 'unavailable';
-  const destinationBound = Boolean(bound || (destination?.address && resolution.kind === 'bound'));
+  const destinationResolution = destination && (!newDestination && navigation.failed
+    ? { kind: 'unavailable' } : resolveDestination(destination, bound));
+  const lostTarget = destinationResolution?.kind === 'unavailable';
+  const destinationBound = Boolean(bound || (destination?.address && destinationResolution.kind === 'bound'));
+  const previous = navigation.verifiedTask;
+  const previousResolution = lostTarget && previous && previous.kind !== 'unavailable'
+    ? previous.target === destination || previous.target.workspaceId !== controllerWorkspaceId
+      ? destinationResolution : resolveDestination(previous.target, previous.kind === 'bound')
+    : undefined;
+  const restorePrevious = previousResolution?.kind === 'bound' || previousResolution?.kind === 'linked';
+  const visibleDestination = restorePrevious ? previous.target : lostTarget ? undefined : destination;
+  const resolution = restorePrevious ? previousResolution : destinationResolution;
+  const remember = active && section === 'submissions' && visibleDestination?.address && !visibleDestination.attempt
+    && (resolution.kind === 'bound' || resolution.kind === 'linked')
+    && (previous?.target !== visibleDestination || previous.kind !== resolution.kind);
+  const previousLost = previousResolution?.kind === 'unavailable';
   React.useLayoutEffect(() => {
-    if (newDestination || (lostTarget && !navigation.failed) || destinationBound && !bound) {
-      setNavigation({ received: destination, target: destination, failed: lostTarget, bound: destinationBound });
+    if (newDestination || (lostTarget && !navigation.failed) || (destinationBound && !bound) || remember || previousLost) {
+      setNavigation({ received: destination, target: destination, failed: lostTarget, bound: destinationBound,
+        verifiedTask: remember ? { target: visibleDestination, kind: resolution.kind }
+          : previousLost ? { ...previous, kind: 'unavailable' } : previous });
     }
-  }, [newDestination, destination, lostTarget, navigation.failed, destinationBound, bound]);
+  }, [newDestination, destination, lostTarget, navigation.failed, destinationBound, bound, remember, previousLost, previous, visibleDestination, resolution?.kind]);
   const [showArchived, setShowArchived] = React.useState(false);
   // Id of the conversation whose archive change is in flight, and the last failure with the conversation
   // it belongs to: a drawer shows only its own task's failure.
@@ -149,12 +164,14 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     if (active && active !== document.body && active.isConnected !== false) return;
     [nav.rows.get(pending.id), nav.archived.get(pending.next), nav.archived.get(pending.previous), nav.toggle, nav.heading].find(Boolean)?.focus?.();
   });
-  const selectedSession = (drawerOpen ? allTaskSessions : taskSessions).find((item) => item.id === selected) ?? taskSessions[0];
-  const session = destination && !lostTarget ? catalog.byId[destination.address?.childSessionId] : selectedSession;
-  const verifiedAddress = resolution?.kind === 'bound' || resolution?.kind === 'linked' ? destination.address : undefined;
+  const fallbackTasks = lostTarget ? taskSessions.filter(({ id }) => id !== destination.address?.childSessionId
+    && id !== previous?.target.address.childSessionId) : taskSessions;
+  const selectedSession = (!lostTarget && drawerOpen ? allTaskSessions : fallbackTasks).find((item) => item.id === selected) ?? fallbackTasks[0];
+  const session = visibleDestination ? catalog.byId[visibleDestination.address?.childSessionId] : selectedSession;
+  const verifiedAddress = resolution?.kind === 'bound' || resolution?.kind === 'linked' ? visibleDestination.address : undefined;
   const currentAddress = verifiedAddress ?? (session && controllerTaskAddresses?.get(session.id));
   const actions = useRequestScope([active, section, account, section === 'submissions' ? session?.id : undefined,
-    currentAddress?.parentSessionId, currentAddress?.mode, session?.parentId, destination, resolution?.kind]);
+    currentAddress?.parentSessionId, currentAddress?.mode, session?.parentId, destination, visibleDestination, resolution?.kind]);
   const isVisible = (entry) => entry.scope === actions && (!entry.owner || entry.owner.isCurrent());
   const archiveBusy = isVisible(archiveStatus) ? archiveStatus.busy : '';
   const archiveError = isVisible(archiveStatus) ? archiveStatus.error ?? noArchiveError : noArchiveError;
@@ -211,7 +228,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       const address = verifiedAddress ?? controllerTaskAddresses?.get(id);
       const item = catalog.byId[id];
       if (!item || archivedSet.has(id) || archivedSet.has(item.parentId) || (item.parentId || address) && (!address || address.parentSessionId !== item.parentId)
-        || resolution?.kind === 'pending' || verifiedAddress && (address.childSessionId !== id || resolveDestination(destination).kind !== resolution.kind)) {
+        || resolution?.kind === 'pending' || verifiedAddress && (address.childSessionId !== id
+          || resolveDestination(visibleDestination, resolution.kind === 'bound').kind !== resolution.kind)) {
         setOpenFailure({ scope: actions, owner, message: unavailable });
         return;
       }

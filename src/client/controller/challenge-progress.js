@@ -5,6 +5,8 @@ import { sortSubmissionRows, submissionStatus, uniqueAttemptOwner } from '../tas
 import { currentReply, taskEvidence } from './task-evidence.js';
 
 export function challengeProgress(challenge, rows, workflows, ownerStates, account, platformAttempt) {
+  const active = rows.find((row) => taskEvidence(row) === 'host');
+  const milestones = active ? ['working'] : [];
   const ownerRow = (attempt) => {
     const id = uniqueAttemptOwner(ownerStates, attempt);
     return workflows.has(id) ? rows.find((row) => row.childId === id) : undefined;
@@ -33,15 +35,17 @@ export function challengeProgress(challenge, rows, workflows, ownerStates, accou
     const row = ownerRow(best);
     const score = attemptScore(best);
     const status = submissionStatus(best);
-    const stage = Number.isFinite(score.finalScore) ? 4 : 3;
+    milestones.push('submitted');
+    if (Number.isFinite(score.finalScore)) {
+      milestones.push('scored');
+      return { row, attempt: best, milestones, detail: msg(`#${best.id} · 最终分 ${score.finalScore}`, `#${best.id} · Final score ${score.finalScore}`) };
+    }
     const label = { failed: msg('失败', 'Failed'), missing: msg('未收到评测包', 'Bundle missing'), created: msg('上传待核实', 'Upload unconfirmed'),
       evaluating: msg('评测中', 'Evaluating') }[status.key] || msg('状态未知', 'Status unknown');
-    const detail = stage === 4 ? msg(`最终分 ${score.finalScore}`, `Final score ${score.finalScore}`)
-      : score.referenceScore != null ? msg(`参考分 ${score.referenceScore}`, `Provisional score ${score.referenceScore}`) : label;
-    return { row, attempt: best, stage, detail: `#${best.id} · ${detail}` };
+    const reference = score.referenceScore == null ? null : msg(`参考分 ${score.referenceScore}`, `Provisional score ${score.referenceScore}`);
+    return { row, attempt: best, milestones, detail: [`#${best.id}`, label, reference].filter(Boolean).join(' · ') };
   }
-  const active = rows.find((row) => taskEvidence(row) === 'host');
-  return { stage: active ? 2 : 0, row: rows.find(currentReply) ?? active ?? rows[0] };
+  return { milestones, row: rows.find(currentReply) ?? active ?? rows[0] };
 }
 
 function receiptBelongsTo(receipt, account) {

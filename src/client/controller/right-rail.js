@@ -136,17 +136,29 @@ export function RailProjectionReader({ sessionId, useSessionAccess, refreshProje
 
 const noSubscription = () => () => {};
 
+export function mergeControllerResults(previous, current) {
+  if (!current.partial || !previous || previous.account !== current.account || previous.baseUrl !== current.baseUrl) return current;
+  const mergeAttempts = (older, newer) => [...new Map([...older, ...newer].map((item) => [item.id, item])).values()];
+  const items = mergeAttempts(previous.items, current.items).sort(sortSubmissionRows).slice(0, 4);
+  const attempts = mergeAttempts(previous.milestones, current.milestones).sort((a, b) =>
+    Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore)) || sortSubmissionRows(a, b));
+  const milestones = new Map();
+  for (const attempt of attempts) {
+    if (!milestones.has(attempt.challengeId)) milestones.set(attempt.challengeId, attempt);
+  }
+  return { ...current, items, milestones: [...milestones.values()] };
+}
+
 export function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, taskRevision, submissionChanges, onResults }) {
   const initialRefresh = React.useRef(refresh);
   const [activated, setActivated] = React.useState(false);
   const enabled = activated || railVisible || refresh !== initialRefresh.current;
   React.useEffect(() => { if (enabled) setActivated(true); }, [enabled]);
-  const root = webRootOf(platformBase);
-  const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(root);
+  const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(webRootOf(platformBase));
   const submissionRevision = React.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, () =>
     JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version }) =>
-      request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && webRootOf(request.baseUrl) === root ? [version] : [])));
-  const identity = useRequestScope([account, root, query]);
+      request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && request.baseUrl === platformBase ? [version] : [])));
+  const identity = useRequestScope([account, platformBase, query]);
   const scope = useRequestScope([identity, enabled, refresh, taskRevision, submissionRevision]);
   React.useEffect(() => {
     if (!enabled || !verified || !query) return;
@@ -154,12 +166,13 @@ export function ControllerResultsReader({ account, platformBase, query, refresh,
     if (!read) return;
     void query({ action: 'my_attempts', allChallenges: true, limit: 4 }, read.signal)
       .then((value) => {
-        if (!read.isCurrent() || !value?.ok || webRootOf(value.baseUrl) !== root || !Array.isArray(value.items)) return;
+        if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
         const items = value.items.filter(({ authorId, challengeId, id }) => authorId != null
           && String(authorId) === String(account) && challengeId && Number.isSafeInteger(id));
         const milestones = (value.milestones ?? items).filter((item) => item.authorId != null && String(item.authorId) === String(account)
           && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl));
-        onResults({ account, baseUrl: value.baseUrl, items: items.sort(sortSubmissionRows).slice(0, 4), milestones });
+        onResults({ account, baseUrl: value.baseUrl, items: items.sort(sortSubmissionRows).slice(0, 4),
+          milestones, partial: Boolean(value.partial) });
       }).catch(() => {}).finally(read.finish);
   }, [scope]);
   return null;

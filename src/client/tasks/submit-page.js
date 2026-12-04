@@ -401,13 +401,27 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   const [filtersByAccount, setFilters] = React.useState({});
   const scoreHeading = React.useRef(null);
   const destinationAlert = React.useRef(null);
+  const destinationFocus = React.useRef({});
   const accountScope = useRequestScope([account, query]);
   React.useLayoutEffect(() => {
-    if (!arrived) return;
-    if (active && tab.destination !== destination) {
-      const heading = failed ? destinationAlert.current : view === 'scores' ? scoreHeading.current : nav.heading;
-      heading?.focus();
+    const focused = typeof document === 'undefined' ? null : document.activeElement;
+    if (destinationFocus.current.destination !== destination) {
+      destinationFocus.current = { destination, source: focused };
     }
+    const focus = destinationFocus.current;
+    if (!destination || focus.done) return;
+    if (!active || (focused && focused !== document.body && focused !== focus.source)) {
+      focus.done = true;
+      return;
+    }
+    if (pending) return;
+    const heading = failed ? destinationAlert.current : view === 'scores' ? scoreHeading.current : nav.heading;
+    if (!heading) return;
+    focus.done = true;
+    heading.focus();
+  });
+  React.useLayoutEffect(() => {
+    if (!arrived) return;
     setView(view);
     setPicked({ scope: accountScope, attempt: failed || pending ? undefined : destination.attempt });
     setComparison({ scope: accountScope, keys: [] });
