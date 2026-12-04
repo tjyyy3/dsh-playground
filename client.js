@@ -11809,7 +11809,7 @@ __name(uniqueAttemptOwner, "uniqueAttemptOwner");
 
 // src/client/controller/challenge-progress.js
 var sortChallengeAttempts = /* @__PURE__ */ __name((a, b) => Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore)) || sortSubmissionRows(a, b), "sortChallengeAttempts");
-function challengeProgress2(challenge, rows, workflows, ownerStates, account, platformAttempts = []) {
+function challengeProgress2(challenge, rows, workflows, ownerStates, account, platformAttempts = [], observations) {
   const active = rows.find((row) => taskEvidence(row) === "host");
   const milestones = active ? ["working"] : [];
   const ownerRow = /* @__PURE__ */ __name((attempt) => {
@@ -11824,10 +11824,9 @@ function challengeProgress2(challenge, rows, workflows, ownerStates, account, pl
     if (!id || !receiptBelongsTo(receipt, account)) continue;
     const scope = taskAttemptScope(state);
     if (!challenge.baseUrl || scope.baseUrl !== challenge.baseUrl || scope.challengeId !== challenge.id) continue;
-    const observed = candidates.get(id);
-    if (!observed || compareAttemptRevisions(observed, receipt) === 1) {
-      candidates.set(id, { ...receipt, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
-    }
+    const observed = observations?.get(id);
+    const latest = observed?.challengeId === challenge.id && compareAttemptRevisions(observed, receipt) !== 1 ? observed : receipt;
+    candidates.set(id, { ...latest, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
   }
   const [best] = [...candidates.values()].sort(sortChallengeAttempts);
   if (best) {
@@ -13087,7 +13086,11 @@ function SelectedTask({ session, projection, attempts, useSessionAccess, refresh
   const allowed = useSessionAccess(session.id, "commands/execute");
   const scope = useRequestScope([session.id, props.account, props.activeView, refreshProjections]);
   const [failure, setFailure] = React20.useState({});
-  const error = failure.scope === scope ? failure.message : "";
+  const ready = projection?.state === "ready";
+  const error = !ready && failure.scope === scope ? failure.message : "";
+  React20.useEffect(() => {
+    if (ready && failure.scope === scope) setFailure({});
+  }, [ready, failure, scope]);
   React20.useEffect(() => {
     if (props.activeView === false) return;
     const read = scope.begin("projection");
@@ -13109,7 +13112,7 @@ function SelectedTask({ session, projection, attempts, useSessionAccess, refresh
       error || projection.error?.message || msg("请先在 DSH 中打开此会话，完成会话迁移后再继续。", "Open this chat in DSH to complete its migration before continuing.")
     );
   }
-  if (projection?.state !== "ready") return h("p", { className: "pg-note", role: "status" }, msg("正在读取任务状态…", "Loading task status…"));
+  if (!ready) return h("p", { className: "pg-note", role: "status" }, msg("正在读取任务状态…", "Loading task status…"));
   const task = projection.values.playgroundTask;
   const receipt = withLatestAttempt(task, attempts, session.id);
   return h(TaskWorkflow, {
@@ -13370,23 +13373,13 @@ function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections,
 __name(RailProjectionReader, "RailProjectionReader");
 var noSubscription2 = /* @__PURE__ */ __name(() => () => {
 }, "noSubscription");
-function mergeControllerResults(previous, current, receiptIds) {
+function mergeControllerResults(previous, current) {
   const fresh = new Map([...current.milestones, ...current.items].map((item) => [item.id, item]));
-  if (current.partial && previous?.account === current.account && previous.baseUrl === current.baseUrl) {
-    for (const item of previous.milestones) {
-      if (!fresh.has(item.id) && Number.isFinite(attemptScore(item).finalScore)) fresh.set(item.id, item);
-    }
-    for (const item of previous.observations) {
-      if (!fresh.has(item.id) && receiptIds.has(item.id)) fresh.set(item.id, item);
-    }
-  }
-  const observations = [...fresh.values()];
-  const attempts = observations.slice().sort(sortChallengeAttempts);
-  const milestones = /* @__PURE__ */ new Map();
-  for (const attempt of attempts) {
-    if (!milestones.has(attempt.challengeId)) milestones.set(attempt.challengeId, attempt);
-  }
-  return { ...current, observations, milestones: [...milestones.values()] };
+  const sameScope = previous?.account === current.account && previous?.baseUrl === current.baseUrl;
+  const observations = new Map(current.partial && sameScope ? previous.observations : []);
+  for (const [id, item] of fresh) observations.set(id, item);
+  const candidates = [...observations.values()].filter((item) => fresh.has(item.id) || Number.isFinite(attemptScore(item).finalScore));
+  return { ...current, candidates, observations };
 }
 __name(mergeControllerResults, "mergeControllerResults");
 function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, taskRevision, submissionChanges, onResults }) {
@@ -13411,7 +13404,7 @@ function ControllerResultsReader({ account, platformBase, query, refresh, railVi
     const read = scope.begin("results");
     if (!read) return;
     lastRead.current = null;
-    void query({ action: "my_attempts", allChallenges: true, limit: 4 }, read.signal).then((value) => {
+    void query({ action: "my_attempts", allChallenges: true, limit: 4, expectedAccountId: String(account), baseUrl: platformBase }, read.signal).then((value) => {
       if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
       const verifiedAttempt = /* @__PURE__ */ __name((item) => item.authorId != null && String(item.authorId) === String(account) && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl), "verifiedAttempt");
       const items = value.items.filter(verifiedAttempt);
@@ -14247,7 +14240,7 @@ function ControllerPanel(props) {
   for (const [id, state] of workflowById) ownerStates.set(id, state);
   const accountResults = resultsSnapshot?.account === taskAccount && resultsSnapshot?.baseUrl === configuredBase ? resultsSnapshot : null;
   const attemptsByChallenge = /* @__PURE__ */ new Map();
-  for (const item of accountResults?.observations ?? []) {
+  for (const item of accountResults?.candidates ?? []) {
     if (!attemptsByChallenge.has(item.challengeId)) attemptsByChallenge.set(item.challengeId, []);
     attemptsByChallenge.get(item.challengeId).push({ ...item, baseUrl: accountResults.baseUrl });
   }
@@ -14405,7 +14398,8 @@ function ControllerPanel(props) {
       workflowById,
       ownerStates,
       challenge.baseUrl === configuredBase ? taskAccount : void 0,
-      challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : void 0
+      challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : void 0,
+      challenge.baseUrl === configuredBase ? accountResults?.observations : void 0
     );
     const heading2 = groupHeading(title, rows, subtitle, initiallyOpen);
     const details = h(
@@ -14582,10 +14576,7 @@ function ControllerPanel(props) {
     railVisible,
     taskRevision,
     submissionChanges: props.submissionChanges,
-    onResults: /* @__PURE__ */ __name((snapshot) => {
-      const receiptIds = new Set(workflowTasks.map(({ state }) => receiptAttemptId(state.receipt)));
-      setResultsSnapshot((previous) => mergeControllerResults(previous, snapshot, receiptIds));
-    }, "onResults")
+    onResults: /* @__PURE__ */ __name((snapshot) => setResultsSnapshot((previous) => mergeControllerResults(previous, snapshot)), "onResults")
   };
   const taskDetails = showTaskDetails ? h(
     "section",

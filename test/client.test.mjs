@@ -12215,7 +12215,7 @@ test('[right-rail] shows recent results only for a verified account and filters 
   assert.deepEqual(calls, []);
   const verified = await rightRailFixture(t, { query });
   verified.results(); verified.runEffects(); await settle();
-  assert.deepEqual(calls, [{ action: 'my_attempts', allChallenges: true, limit: 4 }]);
+  assert.deepEqual(calls, [{ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: railAccount, baseUrl: railBase }]);
   assert.match(text(verified.results()), /最终分.*71\.5|71\.5.*最终分/);
   assert.doesNotMatch(text(verified.results()), /Foreign result/);
 });
@@ -12881,14 +12881,18 @@ test('[task-nav] exact child round trip, scoped attribution, and a disappearing 
   catalog.projectionsBySession.a2 = { state: 'idle' };
   const recovering = page();
   assert.equal(recovering.props.selected, 'a2');
-  assert.equal(child(render(recovering), 'SelectedTask').props.session.id, 'a2');
+  const projectionReader = child(render(recovering), 'SelectedTask');
+  assert.equal(projectionReader.props.session.id, 'a2');
   assert.equal(child(render(recovering), 'TaskPane'), undefined);
+  const refreshProjections = async () => { throw new Error('Projection temporarily unavailable'); };
+  const failedDetail = await f.mount({ ...projectionReader, props: { ...projectionReader.props, refreshProjections } });
+  assert.match(text(failedDetail), /Projection temporarily unavailable/);
   catalog.projectionsBySession.a2 = { state: 'ready', values: byId.a2.projectionValues };
   const restored = page();
   assert.equal(restored.props.selected, 'a2');
   const restoredTree = render(restored);
   assert.match(text(restoredTree), /参赛任务已不可见/);
-  const restoredWorkflow = render(child(restoredTree, 'SelectedTask'));
+  const restoredWorkflow = render(child(restoredTree, 'SelectedTask'), { refreshProjections });
   assert.equal(child(render(restoredWorkflow), 'TaskPane').props.session.id, 'a2');
   delete catalog.projectionsBySession.a2;
   byId.a1 = retainedFirst;
@@ -13076,7 +13080,8 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
     task: { challengeId: railChallenge.id, baseUrl: railBase },
     receipt: { ...scored, attemptId: scored.id },
   } } };
-  panel.props.useSessions = (select) => select({ ids: ['linked'], byId: { linked } });
+  const catalog = { ids: ['linked'], byId: { linked }, projectionsBySession: {} };
+  panel.props.useSessions = (select) => select(catalog);
   const response = (milestones, partial) => ({
     ok: true, baseUrl: railBase, items: milestones, milestones,
     ...(partial && { partial: { reasons: ['history_incomplete'] } }),
@@ -13114,12 +13119,35 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
   assert.doesNotMatch(text(card()), /最终分 71\.5/);
   assert.match(text(card()), /#27/);
 
+  catalog.projectionsBySession.linked = { state: 'loading' };
+  result = response([unscored], true);
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  delete catalog.projectionsBySession.linked;
   result = response([unscored], true);
   panel.refresh();
   view.update(reader().props);
   await settle();
   assert.doesNotMatch(text(card()), /最终分 71\.5/);
   assert.match(text(card()), /#27/);
+
+  const otherScore = { ...submitOlder, challengeId: railChallenge.id, authorId: railAccount };
+  result = { ...response([scored]), items: [scored, otherScore] };
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.match(text(card()), /最终分 71\.5/);
+  result = response([], true);
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.match(text(card()), /最终分 71\.5/);
+  result = response([{ ...unscored, id: scored.id }], true);
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.match(text(card()), /#20.*最终分 63/);
 
   delete linked.projectionValues.playgroundTask.receipt;
   result = response([scored]);
@@ -13160,7 +13188,7 @@ test('[task-nav] details alone reads account results only after an explicit refr
   f.find(panel.taskDetails(), (n) => n.props?.['aria-label'] === '刷新任务').props.onClick();
   view.update(readers()[0].props);
   await settle();
-  assert.deepEqual(reads, [{ action: 'my_attempts', allChallenges: true, limit: 4 }]);
+  assert.deepEqual(reads, [{ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: railAccount, baseUrl: railBase }]);
   assert.match(text(panel.taskDetails()), /已出分/);
   buttonLabeled(f, panel.taskDetails(), '返回主控对话').props.onClick();
   assert.ok(panel.sidebar());
@@ -13200,7 +13228,8 @@ test('[task-nav] switching to the wide list stops automatic account history read
   view.update(reader().props);
   await settle();
   assert.equal(reads.length, 2);
-  assert.ok(reads.every(({ action }) => action === 'my_attempts'));
+  assert.deepEqual(reads.map(({ expectedAccountId, baseUrl }) => [expectedAccountId, baseUrl]),
+    [[railAccount, railBase], ['another-account', railBase]]);
 });
 
 test('[task-nav] a verified unbound child opens read-only history and returns to its exact native chat', async (t) => {

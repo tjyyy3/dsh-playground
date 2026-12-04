@@ -511,7 +511,11 @@ function SelectedTask({ session, projection, attempts, useSessionAccess, refresh
   const allowed = useSessionAccess(session.id, 'commands/execute');
   const scope = useRequestScope([session.id, props.account, props.activeView, refreshProjections]);
   const [failure, setFailure] = React.useState({});
-  const error = failure.scope === scope ? failure.message : '';
+  const ready = projection?.state === 'ready';
+  const error = !ready && failure.scope === scope ? failure.message : '';
+  React.useEffect(() => {
+    if (ready && failure.scope === scope) setFailure({});
+  }, [ready, failure, scope]);
   React.useEffect(() => {
     if (props.activeView === false) return;
     const read = scope.begin('projection');
@@ -527,7 +531,7 @@ function SelectedTask({ session, projection, attempts, useSessionAccess, refresh
     return h('p', { className: 'pg-error', role: 'alert', tabIndex: projectionAlertRef ? -1 : undefined, ref: projectionAlertRef },
       error || projection.error?.message || msg('请先在 DSH 中打开此会话，完成会话迁移后再继续。', 'Open this chat in DSH to complete its migration before continuing.'));
   }
-  if (projection?.state !== 'ready') return h('p', { className: 'pg-note', role: 'status' }, msg('正在读取任务状态…', 'Loading task status…'));
+  if (!ready) return h('p', { className: 'pg-note', role: 'status' }, msg('正在读取任务状态…', 'Loading task status…'));
   const task = projection.values.playgroundTask;
   const receipt = withLatestAttempt(task, attempts, session.id);
   return h(TaskWorkflow, { ...props, sessionId: session.id, state: receipt === task?.receipt ? task : { ...task, receipt },

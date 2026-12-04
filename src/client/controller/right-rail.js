@@ -6,7 +6,6 @@ import { openWebButton, taskWebUrl, webRootOf } from '../shared/display.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
-import { sortChallengeAttempts } from './challenge-progress.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
 import { calendarTime, taskProvider, taskRowTime, taskRunningTime } from './task-presentation.js';
 
@@ -137,24 +136,13 @@ export function RailProjectionReader({ sessionId, useSessionAccess, refreshProje
 
 const noSubscription = () => () => {};
 
-export function mergeControllerResults(previous, current, receiptIds) {
+export function mergeControllerResults(previous, current) {
   const fresh = new Map([...current.milestones, ...current.items].map((item) => [item.id, item]));
-  if (current.partial && previous?.account === current.account && previous.baseUrl === current.baseUrl) {
-    for (const item of previous.milestones) {
-      if (!fresh.has(item.id) && Number.isFinite(attemptScore(item).finalScore)) fresh.set(item.id, item);
-    }
-    // Keep the last platform observation of a local receipt when a partial page omits its attempt.
-    for (const item of previous.observations) {
-      if (!fresh.has(item.id) && receiptIds.has(item.id)) fresh.set(item.id, item);
-    }
-  }
-  const observations = [...fresh.values()];
-  const attempts = observations.slice().sort(sortChallengeAttempts);
-  const milestones = new Map();
-  for (const attempt of attempts) {
-    if (!milestones.has(attempt.challengeId)) milestones.set(attempt.challengeId, attempt);
-  }
-  return { ...current, observations, milestones: [...milestones.values()] };
+  const sameScope = previous?.account === current.account && previous?.baseUrl === current.baseUrl;
+  const observations = new Map(current.partial && sameScope ? previous.observations : []);
+  for (const [id, item] of fresh) observations.set(id, item);
+  const candidates = [...observations.values()].filter((item) => fresh.has(item.id) || Number.isFinite(attemptScore(item).finalScore));
+  return { ...current, candidates, observations };
 }
 
 export function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, taskRevision, submissionChanges, onResults }) {
@@ -176,7 +164,7 @@ export function ControllerResultsReader({ account, platformBase, query, refresh,
     const read = scope.begin('results');
     if (!read) return;
     lastRead.current = null;
-    void query({ action: 'my_attempts', allChallenges: true, limit: 4 }, read.signal)
+    void query({ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: String(account), baseUrl: platformBase }, read.signal)
       .then((value) => {
         if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
         const verifiedAttempt = (item) => item.authorId != null && String(item.authorId) === String(account)

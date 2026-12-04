@@ -18,7 +18,6 @@ import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReade
 import { controllerPanelCss } from './styles.js';
 import { HomePanel, useHomeSections } from '../home/index.js';
 import { knownTaskStates, playgroundTaskSessions, resolveControllerDestination } from '../tasks/sessions.js';
-import { receiptAttemptId } from '../tasks/attempts.js';
 import { AuthoringPanel } from '../authoring/index.js';
 import { currentReply, taskEvidence } from './task-evidence.js';
 import { challengeProgress } from './challenge-progress.js';
@@ -624,7 +623,7 @@ function ControllerPanel(props) {
   for (const [id, state] of workflowById) ownerStates.set(id, state);
   const accountResults = resultsSnapshot?.account === taskAccount && resultsSnapshot?.baseUrl === configuredBase ? resultsSnapshot : null;
   const attemptsByChallenge = new Map();
-  for (const item of accountResults?.observations ?? []) {
+  for (const item of accountResults?.candidates ?? []) {
     if (!attemptsByChallenge.has(item.challengeId)) attemptsByChallenge.set(item.challengeId, []);
     attemptsByChallenge.get(item.challengeId).push({ ...item, baseUrl: accountResults.baseUrl });
   }
@@ -736,7 +735,8 @@ function ControllerPanel(props) {
     const open = groupOpen.get(key) ?? (initiallyOpen && !challenge);
     const progress = challenge && challengeProgress(challenge, rows, workflowById, ownerStates,
       challenge.baseUrl === configuredBase ? taskAccount : undefined,
-      challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : undefined);
+      challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : undefined,
+      challenge.baseUrl === configuredBase ? accountResults?.observations : undefined);
     const heading = groupHeading(title, rows, subtitle, initiallyOpen);
     const details = h('details', { key, className, open,
       onToggle: (event) => {
@@ -846,10 +846,7 @@ function ControllerPanel(props) {
       ? msg('无法读取任务。', 'Could not load tasks.') : msg('正在读取任务…', 'Loading tasks…'));
   const resultsProps = { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, railVisible,
     taskRevision, submissionChanges: props.submissionChanges,
-    onResults: (snapshot) => {
-      const receiptIds = new Set(workflowTasks.map(({ state }) => receiptAttemptId(state.receipt)));
-      setResultsSnapshot((previous) => mergeControllerResults(previous, snapshot, receiptIds));
-    } };
+    onResults: (snapshot) => setResultsSnapshot((previous) => mergeControllerResults(previous, snapshot)) };
   const taskDetails = showTaskDetails ? h('section', { id: 'pg-controller-task-details', className: 'pg-controller-task-details',
     'aria-labelledby': 'pg-controller-task-details-title' },
     h('header', { className: 'pg-controller-task-head' },

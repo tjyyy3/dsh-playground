@@ -4,11 +4,11 @@ import { receiptAttemptId } from '../tasks/attempts.js';
 import { sortSubmissionRows, submissionStatus, uniqueAttemptOwner } from '../tasks/submit-evidence.js';
 import { currentReply, taskEvidence } from './task-evidence.js';
 
-export const sortChallengeAttempts = (a, b) =>
+const sortChallengeAttempts = (a, b) =>
   Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore))
   || sortSubmissionRows(a, b);
 
-export function challengeProgress(challenge, rows, workflows, ownerStates, account, platformAttempts = []) {
+export function challengeProgress(challenge, rows, workflows, ownerStates, account, platformAttempts = [], observations) {
   const active = rows.find((row) => taskEvidence(row) === 'host');
   const milestones = active ? ['working'] : [];
   const ownerRow = (attempt) => {
@@ -23,10 +23,9 @@ export function challengeProgress(challenge, rows, workflows, ownerStates, accou
     if (!id || !receiptBelongsTo(receipt, account)) continue;
     const scope = taskAttemptScope(state);
     if (!challenge.baseUrl || scope.baseUrl !== challenge.baseUrl || scope.challengeId !== challenge.id) continue;
-    const observed = candidates.get(id);
-    if (!observed || compareAttemptRevisions(observed, receipt) === 1) {
-      candidates.set(id, { ...receipt, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
-    }
+    const observed = observations?.get(id);
+    const latest = observed?.challengeId === challenge.id && compareAttemptRevisions(observed, receipt) !== 1 ? observed : receipt;
+    candidates.set(id, { ...latest, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
   }
   const [best] = [...candidates.values()].sort(sortChallengeAttempts);
   if (best) {
