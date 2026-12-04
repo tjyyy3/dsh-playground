@@ -167,8 +167,6 @@ function ControllerPanel(props) {
   const authoringView = view === 'author';
   const [releaseVisit, setReleaseVisit] = React.useState(0);
   const [helpOpen, setHelpOpen] = React.useState(false);
-  const [initialSection, setInitialSection] = React.useState(null);
-  const helpButton = React.useRef(null);
   const [releaseAvailable, setReleaseAvailable] = React.useState(null);
   const connectionButton = React.useRef(null);
   const settingsOpener = React.useRef(null);
@@ -182,7 +180,6 @@ function ControllerPanel(props) {
   };
   const closeSettings = () => {
     restoreSettingsFocus.current = true;
-    setInitialSection(null);
     setReleaseVisit(0);
     setReleaseAvailable(null);
     const previous = props.controllerSelection.settingsReturnView;
@@ -767,7 +764,7 @@ function ControllerPanel(props) {
       h('nav', { className: 'pg-controller-tabs', role: 'tablist', 'aria-label': msg('Playground 导航', 'Playground navigation'), onKeyDown: (event) => { const ids = PRIMARY_TABS; const index = Math.max(0, ids.indexOf(view)); if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length; selectTab(ids[next]); event.currentTarget.querySelectorAll('[role=tab]')[next]?.focus(); } },
         [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')], ['author', msg('出题', 'Author')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, title))),
       h('div', { className: 'pg-controller-account' },
-        h('button', { type: 'button', className: 'pg-button', 'aria-haspopup': 'dialog', ref: helpButton,
+        h('button', { type: 'button', className: 'pg-button', 'aria-haspopup': 'dialog',
           onClick: () => setHelpOpen(true) }, msg('帮助', 'Help')),
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === 'controller', open: showVersion }), h(PreferenceMenu, { kind: 'language' }), h(PreferenceMenu, { kind: 'theme' }),
         h('button', { className: 'pg-controller-connection', ref: connectionButton, title: msg('连接设置', 'Connection settings'), 'data-status': authStatus, onClick: openSettings },
@@ -808,7 +805,7 @@ function ControllerPanel(props) {
           error ? h('p', { className: 'pg-controller-error', role: 'alert' }, error) : null)
           : renderSlot('playground.controller.session', { expectedId })),
       h(SettingsPage, { active: view === 'settings', brand: controllerBrand(closeSettings, msg('返回工作台', 'Back to workbench')), onBack: closeSettings,
-        checks: props.releaseChecks, configuredBase, authStatus, authReason, cliUpdate, cliResult, checkCli, initialSection, releaseAvailable, releaseVisit,
+        checks: props.releaseChecks, configuredBase, authStatus, authReason, cliUpdate, cliResult, checkCli, releaseAvailable, releaseVisit,
         diagnostics: props.diagnostics, diagnosticRelease },
         h(AuthStatusPanel, { ...props, settings: true, active: view === 'settings', onStatusChange: updateAuthStatus }),
         view === 'settings' ? h(CompetitionNoticeSetting, { memory: props.noticeMemory, enabled: noticeEnabled }) : null,
@@ -856,11 +853,7 @@ function ControllerPanel(props) {
             taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item)),
             expectedId && props.codexChats ? h(ExternalCodexChats, { key: `${workspaceId}:${expectedId}`,
               workspaceId, sessionId: expectedId, query: props.codexChats, refresh: taskRetry }) : null))) : null),
-    helpOpen ? h(HelpDialog, { close: () => setHelpOpen(false), showDiagnostics: () => {
-      setHelpOpen(false);
-      setInitialSection('diagnostics');
-      openSettings({ currentTarget: helpButton.current });
-    } }) : null,
+    helpOpen ? h(HelpDialog, { close: () => setHelpOpen(false) }) : null,
     showHandoffDialog ? h(ControllerHandoffDialog, { state: dispatchState, workspaces, workspace: handoffWorkspace, busy: handoffBusy,
       inspection: handoffWorkspace ? inspection : null, inspectionFailed: Boolean(error), inspectController, query: props.query, checkAttempt: retry, taskCount: handoffTaskCount,
       selectWorkspace: selectHandoffWorkspace, addTaskWorkspace: props.addTaskWorkspace, message: handoffMessage, action: handoffAction,

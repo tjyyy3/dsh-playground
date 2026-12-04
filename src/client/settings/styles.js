@@ -30,9 +30,13 @@ export const settingsCss = `
   .pg-settings-section:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px }
   .pg-settings-section[data-section=account],.pg-settings-auth { display:grid; gap:14px }
   .pg-settings-section:is([data-section=api],[data-section=diagnostics]) { gap:10px }
-  .pg-settings-diagnostics { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
+  .pg-settings-diagnostics { padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
+  .pg-settings-diagnostics-row,.pg-settings-diagnostics-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px }
   .pg-settings-diagnostics p { flex:1 1 260px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-diagnostics .pg-button { min-height:34px; border-color:var(--pg-control-line) }
+  .pg-settings-diagnostics .pg-feedback-link { color:var(--pg-accent-strong); text-underline-offset:.18em }
+  .pg-settings-diagnostics .pg-feedback-status:not(:empty) { margin-block-start:8px; color:var(--pg-muted); font-size:12.5px }
+  .pg-settings-diagnostics .pg-feedback-address { width:100%; margin-block-start:6px; user-select:text }
   .pg-settings-page .pg-settings-diagnostics-text { height:auto; min-height:8em; padding:8px 12px; resize:vertical }
   .pg-settings-field { display:grid; gap:6px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-account-card { display:flex; flex-wrap:wrap; align-items:center; gap:16px; padding:18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel) }
@@ -71,7 +75,10 @@ export const settingsCss = `
   .pg-settings-other-body form { display:grid; gap:8px; justify-items:start }
   .pg-settings-other-body label { display:grid; gap:4px; width:100%; max-width:360px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-cli,.pg-settings-preference { display:flex; flex-wrap:wrap; align-items:center; gap:12px 14px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
-  .pg-settings-cli .pg-button { margin-left:auto; min-height:34px }
+  .pg-settings-cli-reading { display:grid; gap:4px; flex:1 1 216px; min-width:0 }
+  .pg-settings-cli-manual { color:var(--pg-muted); font-size:12.5px }
+  .pg-settings-cli-actions { display:flex; flex-wrap:wrap; gap:8px }
+  .pg-settings-cli .pg-button { min-height:34px }
   .pg-settings-cli[data-tone=warning] { background:var(--pg-warning-soft); border-color:var(--pg-warning-line) }
   .pg-settings-cli[data-tone=warning] .pg-settings-cli-state { color:var(--pg-warning); font-size:12.5px }
   .pg-settings-cli[data-tone=warning] .pg-button { border-color:var(--pg-warning-line) }

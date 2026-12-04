@@ -10402,7 +10402,8 @@ test('[onboarding] the CLI runs on click and Home and settings reuse its result 
   let result;
   h.props.query = async (input) => { reads.push(input); return result; };
   const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
-  assert.match(text(section()), /未检测/);
+  assert.match(text(section()), /CLI 需更新.*1\.0\.0.*1\.0\.1/);
+  assert.doesNotMatch(text(section()), /尚未手动检测/);
   assert.deepEqual(reads, []);
   for (const [response, label, warning] of [
     [{ status: 'runnable', version: '1.0.0' }, /可运行.*1\.0\.0/, true],
@@ -10428,6 +10429,33 @@ test('[onboarding] the CLI runs on click and Home and settings reuse its result 
   }
   h.f.unmount(h.main.Component);
   assert.match(text(section()), /无法解析 CLI 版本号/);
+});
+
+test('[onboarding] copying the upgrade request leaves execution in the user’s hands', async (t) => {
+  let copied, denied = false;
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
+    if (denied) throw Error('clipboard denied');
+    copied = value;
+  } } }));
+  const h = await settingsPageFixture(t);
+  const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
+  const copy = () => h.f.find(section(), buttonLabelled('复制升级说明'));
+  h.props.query = () => assert.fail('Copying the request must not call the Host');
+  assert.match(text(section()), /尚未手动检测/);
+  assert.equal(copy(), undefined);
+
+  h.reportCliUpdate({ current: '1.0.0', latest: '1.0.1' });
+  await copy().props.onClick();
+  assert.match(copied, /CLI 路径、版本和安装方式/);
+  assert.match(copied, /等我确认后再升级/);
+  assert.match(copied, /playground --version/);
+  assert.match(copied, /guide\/reference\.md#install-or-update-the-playground-cli/);
+  assert.match(text(section()), /已复制，可粘贴给助手/);
+
+  denied = true;
+  await copy().props.onClick();
+  assert.match(text(section()), /无法复制，可打开安装或更新说明/);
+  assert.doesNotMatch(text(section()), /已复制，可粘贴给助手/);
 });
 
 test('[onboarding] settings follow the order of manual CLI checks and changed Host advisories', async (t) => {
@@ -10505,14 +10533,13 @@ for (const version of ['2.0.1', '2.0.2']) {
   });
 }
 
-test('[onboarding] offline help is reachable from all tabs, copies the fixed feedback address and focuses diagnostics', async (t) => {
+test('[onboarding] help keeps the current task and copies feedback only when opening fails', async (t) => {
   let copied, denied = false;
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
     if (denied) throw Error('denied');
     copied = value;
   } } }));
   const h = await settingsPageFixture(t);
-  const diagnostic = h.f.find(h.render(), (node) => node.props?.['data-section'] === 'diagnostics');
   const library = h.f.registrations.get('playground.library');
   const sessions = ['first', 'second'].map((id) => ({ ...submitSession(submitTaskState), id }));
   h.props.useSessions = (select) => select({ ids: sessions.map(({ id }) => id),
@@ -10522,8 +10549,6 @@ test('[onboarding] offline help is reachable from all tabs, copies the fixed fee
     const slot = h.f.find(h.root(), (node) => node.type === library.Component && node.props.section === 'submissions');
     return h.f.render(slot.type, { ...h.props, ...slot.props });
   };
-  const focus = [];
-  diagnostic.props.ref({ focus: () => focus.push('focus'), scrollIntoView: () => focus.push('scroll') });
   h.getPage().props.onBack();
   const help = () => {
     const element = h.f.find(h.root(), (node) => node.type?.name === 'HelpDialog');
@@ -10544,20 +10569,39 @@ test('[onboarding] offline help is reachable from all tabs, copies the fixed fee
   const links = findAll(help(), (node) => node.type === 'a').map((node) => node.props.href);
   const address = 'https://github.com/tjyyy3/dsh-playground/issues';
   assert.deepEqual(links.map((url) => new URL(url).pathname), [
-    '/tjyyy3/dsh-playground/blob/main/README.md', '/tjyyy3/dsh-playground/blob/main/guide/material-access.md', '/tjyyy3/dsh-playground/issues',
+    '/tjyyy3/dsh-playground/issues', '/tjyyy3/dsh-playground/blob/main/README.md', '/tjyyy3/dsh-playground/blob/main/guide/material-access.md',
   ]);
-  await h.f.find(help(), buttonLabelled('复制反馈地址')).props.onClick();
+  const feedback = () => h.f.find(help(), (node) => node.type === 'a' && node.props.href === address);
+  const event = () => ({ button: 0, preventDefault() {} });
+  const input = () => h.f.find(help(), (node) => node.type === 'input' && node.props.readOnly);
+  assert.equal(input(), undefined);
+  assert.equal(h.f.find(help(), buttonLabelled('查看诊断信息')), undefined);
+  let opened;
+  const popup = { opener: {}, document: { createElement: () => ({ click() { opened = [this.href, this.rel]; } }) } };
+  globalThis.window.open = () => popup;
+  await feedback().props.onClick(event());
+  assert.deepEqual(opened, [address, 'noreferrer']);
+  assert.equal(popup.opener, null);
+  assert.equal(copied, undefined);
+
+  globalThis.window.open = () => null;
+  await feedback().props.onClick(event());
   assert.equal(copied, address);
+  assert.match(text(help()), /已复制反馈地址/);
+  assert.equal(input(), undefined);
   denied = true;
-  await h.f.find(help(), buttonLabelled('复制反馈地址')).props.onClick();
+  await feedback().props.onClick(event());
   assert.match(text(help()), /手动复制/);
-  assert.equal(h.f.find(help(), (node) => node.type === 'input' && node.props.readOnly).props.value, address);
-  h.render();
-  h.f.find(help(), buttonLabelled('查看诊断信息')).props.onClick();
-  h.render();
-  assert.deepEqual(focus, ['focus', 'scroll']);
-  assert.equal(h.f.find(h.render(), buttonLabelled('诊断与反馈')).props['aria-current'], 'true');
-  h.getPage().props.onBack();
+  assert.equal(input().props.value, address);
+  globalThis.window.location = { protocol: 'dsh-app:', hostname: 'app' };
+  copied = undefined;
+  denied = false;
+  await feedback().props.onClick({ ...event(), preventDefault() { throw Error('Desktop uses native navigation'); } });
+  assert.equal(copied, undefined);
+  await feedback().props.onContextMenu(event());
+  assert.equal(copied, address);
+  assert.equal(input(), undefined);
+  help().props.onClose();
   assert.equal(h.f.find(h.root(), buttonLabelled('提交')).props['aria-selected'], true);
   assert.equal(submissionPage().props.selected, 'second');
 });
@@ -10842,13 +10886,22 @@ test('[settings-diagnostics] exposes an accessible final navigation item and foc
   assert.deepEqual(events, [{ preventScroll: true }, { block: 'start', behavior: 'instant' }]);
 });
 
+test('[settings-diagnostics] puts the issue link with the diagnostics copy action', async (t) => {
+  const h = await diagnosticsFixture(t);
+  const actions = h.f.find(h.panel(), (node) => node.props?.className === 'pg-settings-diagnostics-actions');
+  assert.ok(h.f.find(actions, buttonLabelled('复制诊断信息')));
+  const feedback = h.f.find(actions, (node) => node.type === 'a');
+  assert.match(text(feedback), /反馈问题/);
+  assert.equal(feedback.props.href, 'https://github.com/tjyyy3/dsh-playground/issues');
+});
+
 test('[settings-diagnostics] announces clipboard success and renders the same read-only text on failure', async (t) => {
   let copied, fail;
   const h = await diagnosticsFixture(t, { clipboard: { async writeText(value) {
     copied = value;
     if (fail) throw new Error('clipboard denied');
   } } });
-  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status');
+  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status' && text(node) === '已复制诊断信息');
   await h.copy();
   assert.equal(text(status()), '已复制诊断信息');
   fail = true;
@@ -10867,7 +10920,7 @@ test('[settings-diagnostics] ignores the previous copy and completion after unmo
   await h.copy();
   first.reject(new Error('late'));
   await previous;
-  assert.equal(text(h.f.find(h.panel(), (node) => node.props?.role === 'status')), '已复制诊断信息');
+  assert.match(text(h.panel()), /已复制诊断信息/);
   assert.equal(h.f.find(h.panel(), (node) => node.type === 'textarea'), undefined);
 
   const latest = h.copy();

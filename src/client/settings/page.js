@@ -8,7 +8,7 @@ import { settingsCss, releaseSettingsCss, sectionScrollMargin } from './styles.j
 
 const cliGuide = 'https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli';
 
-export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResult, checkCli, initialSection, configuredBase, authStatus, authReason, releaseAvailable, releaseVisit,
+export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResult, checkCli, configuredBase, authStatus, authReason, releaseAvailable, releaseVisit,
   diagnostics, diagnosticRelease, children }) {
   const id = React.useId();
   const root = React.useRef(null);
@@ -17,6 +17,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
   const navigationOffset = React.useRef(null);
   const sections = React.useRef(new Map());
   const [selected, setSelected] = React.useState('account');
+  const [upgradeCopy, setUpgradeCopy] = React.useState(null);
   const { version } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
   const matchingVersion = cliResult?.version === cliUpdate?.current;
@@ -25,6 +26,17 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
     : cliUpdate !== cliResult?.updateAtCheck && cliResult?.version !== cliUpdate?.latest;
   const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== 'checking'
     && (matchingVersion || newerAdvisory);
+  const copyUpgradeRequest = async () => {
+    const request = msg(
+      '请帮我升级本机的 Playground CLI。先确认正在使用的 CLI 路径、版本和安装方式，参考官方安装或更新说明。执行前列出拟执行的命令和会修改的位置，等我确认后再升级。完成后用 playground --version 核对版本。\n',
+      'Help me upgrade the local Playground CLI. Identify the CLI path in use, its version, and how it was installed. Follow the official installation or update instructions. Show me the proposed commands and what they will change, then wait for my confirmation. After upgrading, verify with playground --version.\n');
+    try {
+      await navigator.clipboard.writeText(request + cliGuide);
+      setUpgradeCopy({ advisory: cliUpdate, copied: true });
+    } catch {
+      setUpgradeCopy({ advisory: cliUpdate, copied: false });
+    }
+  };
   const labels = {
     account: msg('账号与令牌', 'Account and token'),
     cli: msg('Playground CLI', 'Playground CLI'),
@@ -47,9 +59,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
   }
   React.useLayoutEffect(() => {
     if (!active) return;
-    if (initialSection) {
-      revealSection(initialSection, true);
-    } else if (releaseVisit) {
+    if (releaseVisit) {
       revealSection('updates', false);
     } else {
       if (scroll.current) scroll.current.scrollTop = 0;
@@ -57,7 +67,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
       setSelected('account');
       back.current?.focus({ preventScroll: true });
     }
-  }, [active, releaseVisit, initialSection]);
+  }, [active, releaseVisit]);
   const selectVisibleSection = ({ currentTarget }) => {
     const { scrollTop, clientHeight, scrollHeight } = currentTarget;
     // Keep a clicked section selected when its heading cannot reach the top.
@@ -118,16 +128,25 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
         active ? h(React.Fragment, null,
           section('cli',
             h('div', { className: 'pg-settings-cli', 'data-tone': cliWarning ? 'warning' : undefined },
-              h('span', { className: 'pg-settings-cli-state', role: 'status' },
-                cliResult && cliResult.status !== 'checking' ? msg('上次手动检测 · ', 'Last manual check · ') : '', cliStatus(cliResult)),
-              cliWarning ? h('span', null, msg('更新提示 · CLI 需更新', 'Update advisory · CLI update needed'), ' ',
-                h('code', null, cliUpdate.current, ' → ', cliUpdate.latest)) : null,
-              h('button', { type: 'button', className: 'pg-button', onClick: checkCli, disabled: cliResult?.status === 'checking' },
-                cliResult && !['checking', 'runnable', 'not_found'].includes(cliResult.status)
-                  ? msg('重试', 'Retry') : msg('检测本机 CLI', 'Check local CLI')),
-              h('a', { className: 'pg-button', href: cliGuide, target: '_blank', rel: 'noopener noreferrer' },
-                msg('查看安装或更新说明', 'Installation and update instructions'))),
-            h('p', { className: 'pg-note' }, msg('浏览公开赛题和用 API 令牌登录都不需要 CLI。', 'Browsing public challenges and signing in with an API token work without the CLI.')),
+              h('div', { className: 'pg-settings-cli-reading', role: 'status' },
+                cliResult || !cliWarning ? h('p', { className: 'pg-settings-cli-manual' },
+                  cliResult && cliResult.status !== 'checking' ? msg('上次手动检测 · ', 'Last manual check · ') : '', cliStatus(cliResult)) : null,
+                cliWarning ? h('p', { className: 'pg-settings-cli-state' },
+                  msg('更新提示 · CLI 需更新', 'Update advisory · CLI update needed'), ' ',
+                  h('code', null, cliUpdate.current, ' → ', cliUpdate.latest)) : null,
+                cliWarning && upgradeCopy?.advisory === cliUpdate ? h('p', { className: 'pg-settings-cli-manual' },
+                  upgradeCopy.copied ? msg('已复制，可粘贴给助手。', 'Copied. Paste it into an assistant chat.')
+                    : msg('无法复制，可打开安装或更新说明。', 'Could not copy. Open the installation and update instructions.')) : null),
+              h('div', { className: 'pg-settings-cli-actions' },
+                h('button', { type: 'button', className: 'pg-button', onClick: checkCli, disabled: cliResult?.status === 'checking' },
+                  cliResult && !['checking', 'runnable', 'not_found'].includes(cliResult.status)
+                    ? msg('重试', 'Retry') : msg('检测本机 CLI', 'Check local CLI')),
+                cliWarning ? h('button', { type: 'button', className: 'pg-button', onClick: copyUpgradeRequest },
+                  msg('复制升级说明', 'Copy upgrade request')) : null,
+                h('a', { className: 'pg-button', href: cliGuide, target: '_blank', rel: 'noopener noreferrer' },
+                  msg('查看安装或更新说明', 'Installation and update instructions')))),
+            h('p', { className: 'pg-note' }, msg('浏览公开赛题和用 API 令牌登录都不需要 CLI。工作台保存的令牌供 DSH 使用。CLI 已登录时，工作台也可读取它的凭据。',
+              'Browsing public challenges and signing in with an API token work without the CLI. Tokens saved here are stored by DSH. The workbench can also read credentials from a signed-in CLI.')),
           ),
           section('api',
             h('label', { className: 'pg-settings-field' },

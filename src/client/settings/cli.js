@@ -2,7 +2,7 @@ import { msg } from '../shared/preferences.js';
 
 export function cliStatus(result) {
   switch (result?.status) {
-    case undefined: return msg('未检测', 'Not checked');
+    case undefined: return msg('尚未手动检测', 'No manual check yet');
     case 'checking': return msg('正在检测…', 'Checking…');
     case 'runnable': return msg('可运行', 'Runnable') + ' · ' + result.version;
     case 'not_found': return msg('未找到 Playground CLI', 'Playground CLI not found');

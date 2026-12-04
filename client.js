@@ -137,7 +137,7 @@ function diagnosedMessage(result) {
 __name(diagnosedMessage, "diagnosedMessage");
 
 // src/client/settings/diagnostics.js
-var React3 = __toESM(require("react"), 1);
+var React4 = __toESM(require("react"), 1);
 
 // lib/redaction.js
 var DETAIL_CHARS = 200;
@@ -228,10 +228,84 @@ function cleanDetail(value) {
 }
 __name(cleanDetail, "cleanDetail");
 
-// src/client/shared/request-scope.js
+// src/client/shared/feedback.js
 var React2 = __toESM(require("react"), 1);
+var repository = "https://github.com/tjyyy3/dsh-playground";
+var feedback = repository + "/issues";
+function useFeedbackLink() {
+  const [status, setStatus] = React2.useState(null);
+  const desktop = window.location?.protocol === "dsh-app:" && window.location.hostname === "app";
+  const copyFeedback = /* @__PURE__ */ __name(async (openingFailed) => {
+    try {
+      await navigator.clipboard.writeText(feedback);
+      setStatus({ copied: true, openingFailed });
+    } catch {
+      setStatus({ copied: false, openingFailed });
+    }
+  }, "copyFeedback");
+  const openFeedback = /* @__PURE__ */ __name(async (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (desktop) return;
+    event.preventDefault();
+    let popup;
+    try {
+      popup = window.open("about:blank", "_blank");
+      if (popup && !popup.closed) {
+        popup.opener = null;
+        const link = popup.document.createElement("a");
+        link.href = feedback;
+        link.rel = "noreferrer";
+        link.click();
+        setStatus(null);
+        return;
+      }
+    } catch {
+      popup?.close();
+    }
+    await copyFeedback(true);
+  }, "openFeedback");
+  return {
+    link: h(
+      "a",
+      {
+        className: "pg-feedback-link",
+        href: feedback,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        onClick: openFeedback,
+        title: desktop ? msg("在浏览器打开。右键可复制地址。", "Open in the browser. Right-click to copy the address.") : void 0,
+        onContextMenu: desktop ? (event) => {
+          event.preventDefault();
+          return copyFeedback(false);
+        } : void 0
+      },
+      msg("反馈问题", "Report an issue"),
+      h("span", { "aria-hidden": true }, " ↗")
+    ),
+    fallback: h(
+      React2.Fragment,
+      null,
+      h(
+        "div",
+        { className: "pg-feedback-status", role: "status" },
+        status?.openingFailed ? msg("无法打开链接。", "Could not open the link. ") : null,
+        status ? status.copied ? msg("已复制反馈地址。", "Feedback address copied.") : msg("请选择下方地址手动复制。", "Select the address below to copy it.") : null
+      ),
+      status && !status.copied && h("input", {
+        className: "pg-input pg-feedback-address",
+        readOnly: true,
+        value: feedback,
+        "aria-label": msg("反馈地址", "Feedback address")
+      })
+    )
+  };
+}
+__name(useFeedbackLink, "useFeedbackLink");
+
+// src/client/shared/request-scope.js
+var React3 = __toESM(require("react"), 1);
 function useRequestScope(dependencies) {
-  const scope = React2.useMemo(() => {
+  const scope = React3.useMemo(() => {
     const requests = /* @__PURE__ */ new Map();
     const scope2 = {
       mounted: false,
@@ -261,7 +335,7 @@ function useRequestScope(dependencies) {
     };
     return scope2;
   }, dependencies);
-  React2.useLayoutEffect(() => {
+  React3.useLayoutEffect(() => {
     scope.mounted = true;
     return () => scope.close();
   }, [scope]);
@@ -321,8 +395,8 @@ function createDiagnostics() {
 }
 __name(createDiagnostics, "createDiagnostics");
 function useDisplayedDiagnostic(diagnostics, source, description2, event) {
-  const seen = React3.useMemo(() => /* @__PURE__ */ new WeakSet(), [diagnostics]);
-  React3.useLayoutEffect(() => {
+  const seen = React4.useMemo(() => /* @__PURE__ */ new WeakSet(), [diagnostics]);
+  React4.useLayoutEffect(() => {
     if (!description2 || !diagnostics || seen.has(event)) return;
     seen.add(event);
     diagnostics.recordDetail(source, description2);
@@ -381,7 +455,8 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
 __name(summary, "summary");
 function DiagnosticsPanel(props) {
   const scope = useRequestScope([]);
-  const [copyResult, setCopyResult] = React3.useState(null);
+  const [copyResult, setCopyResult] = React4.useState(null);
+  const feedback2 = useFeedbackLink();
   const copy = /* @__PURE__ */ __name(async () => {
     const request = scope.begin("copy");
     if (!request) return;
@@ -399,16 +474,26 @@ function DiagnosticsPanel(props) {
   }, "copy");
   const label2 = msg("诊断信息", "Diagnostics");
   return h(
-    React3.Fragment,
+    React4.Fragment,
     null,
     h(
       "div",
       { className: "pg-settings-diagnostics" },
-      h("p", null, msg(
-        "复制一份不含令牌的环境摘要（系统、DSH 与插件版本、安装来源、最近错误），附在 GitHub Issue 或试用群反馈里。",
-        "Copy a token-free environment summary (system, DSH and plugin versions, install source, and recent errors) for a GitHub issue or feedback in the trial group."
-      )),
-      h("button", { type: "button", className: "pg-button", onClick: copy }, msg("复制诊断信息", "Copy diagnostics"))
+      h(
+        "div",
+        { className: "pg-settings-diagnostics-row" },
+        h("p", null, msg(
+          "复制一份不含令牌的环境摘要（系统、DSH 与插件版本、安装来源、最近错误），附在 GitHub Issue 或试用群反馈里。",
+          "Copy a token-free environment summary (system, DSH and plugin versions, install source, and recent errors) for a GitHub issue or feedback in the trial group."
+        )),
+        h(
+          "div",
+          { className: "pg-settings-diagnostics-actions" },
+          h("button", { type: "button", className: "pg-button", onClick: copy }, msg("复制诊断信息", "Copy diagnostics")),
+          feedback2.link
+        )
+      ),
+      feedback2.fallback
     ),
     copyResult?.copied ? h("p", { className: "pg-note", role: "status" }, msg("已复制诊断信息", "Diagnostics copied")) : null,
     copyResult?.value ? h(
@@ -931,18 +1016,57 @@ var taskModalCss = instrumentCss + `
   `;
 
 // src/client/shared/help.js
-var React4 = __toESM(require("react"), 1);
 var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
-var repository = "https://github.com/tjyyy3/dsh-playground";
-var feedback = repository + "/issues";
+var helpCss = `
+  .pg-help-dialog .pg-task-header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding-inline-end:64px}
+  .pg-help-dialog .pg-task-header h2{padding:0}
+  .pg-help-dialog .pg-task-body{display:block;padding-block:16px 20px;font-size:13px;line-height:1.55}
+  .pg-help-dialog a{color:var(--pg-accent-strong);text-underline-offset:.18em}
+  .pg-help-dialog :is(a,summary,input):focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
+  .pg-help-dialog .pg-help-steps{margin:0 0 12px;padding-inline-start:22px}
+  .pg-help-dialog .pg-help-steps li+li{margin-block-start:6px}
+  .pg-help-dialog .pg-help-steps li::marker{color:var(--pg-muted)}
+  .pg-help-dialog summary{width:fit-content;cursor:pointer;font-weight:600}
+  .pg-help-dialog dl{margin:6px 0 0;padding-inline-start:18px}
+  .pg-help-dialog dt{font-weight:600}
+  .pg-help-dialog dd{margin:0 0 6px;color:var(--pg-muted)}
+  .pg-help-dialog .pg-help-docs{display:flex;flex-wrap:wrap;gap:4px 16px;margin:12px 0 0;padding-top:10px;border-top:1px solid var(--pg-line)}
+  .pg-help-dialog .pg-feedback-status{color:var(--pg-muted)}
+  .pg-help-dialog .pg-feedback-status:not(:empty){margin-bottom:8px}
+  .pg-help-dialog .pg-feedback-address{width:100%;margin-bottom:12px;user-select:text}
+`;
 function usageSteps() {
   return h(
     "ol",
-    null,
-    h("li", null, msg("在「赛题」浏览比赛，读完题面后点「交给主控」。", "Browse Challenges, read a challenge statement, and select “Hand off to controller”.")),
-    h("li", null, msg("首次交接时选择工作区并确认，主控会在该工作区协调赛题工作。", "On the first handoff, choose and confirm a workspace. The controller coordinates work there.")),
-    h("li", null, msg("检查方案后，在该题的任务详情点击「提交」。该任务的 Agent 会按官方要求执行并记录提交编号。", "After checking your solution, select “Submit” in that challenge’s task details. Its agent follows the official requirements and records the submission ID.")),
-    h("li", null, msg("在「提交」的「提交记录与评分」查看结果和指标。排队中的提交仍在等待评分。", "Open Submissions and select “Submissions and scores” for results and metrics. Queued submissions are waiting for a score."))
+    { className: "pg-help-steps" },
+    h(
+      "li",
+      null,
+      h("strong", null, msg("选赛题", "Choose a challenge")),
+      " ",
+      msg("在「赛题」浏览比赛，读完题面后点「交给主控」。", "Browse Challenges, read a challenge statement, and select “Hand off to controller”.")
+    ),
+    h(
+      "li",
+      null,
+      h("strong", null, msg("选工作区", "Choose a workspace")),
+      " ",
+      msg("首次交接时选择工作区并确认，主控会在该工作区协调赛题工作。", "On the first handoff, choose and confirm a workspace. The controller coordinates work there.")
+    ),
+    h(
+      "li",
+      null,
+      h("strong", null, msg("提交方案", "Submit your solution")),
+      " ",
+      msg("检查方案后，在该题的任务详情点击「提交」。该任务的 Agent 会按官方要求执行并记录提交编号。", "After checking your solution, select “Submit” in that challenge’s task details. Its agent follows the official requirements and records the submission ID.")
+    ),
+    h(
+      "li",
+      null,
+      h("strong", null, msg("查评分", "Check your score")),
+      " ",
+      msg("在「提交」的「提交记录与评分」查看结果和指标。排队中的提交仍在等待评分。", "Open Submissions and select “Submissions and scores” for results and metrics. Queued submissions are waiting for a score.")
+    )
   );
 }
 __name(usageSteps, "usageSteps");
@@ -964,52 +1088,35 @@ function taskFaq() {
   );
 }
 __name(taskFaq, "taskFaq");
-function HelpDialog({ close, showDiagnostics }) {
-  const themeClass = useThemeClass("pg-task-modal");
-  const [copied, setCopied] = React4.useState(null);
+function HelpDialog({ close }) {
+  const themeClass = useThemeClass("pg-task-modal pg-help-dialog");
+  const feedback2 = useFeedbackLink();
   const title = msg("帮助", "Help");
-  const link = /* @__PURE__ */ __name((href, label2) => h("a", { href, target: "_blank", rel: "noopener noreferrer" }, label2), "link");
+  const externalLink = { target: "_blank", rel: "noopener noreferrer" };
   return h(
     import_dsh_client_ui_primitives.Modal,
     { open: true, headless: true, backdropBlur: true, className: themeClass, title, onClose: close },
-    h("style", null, taskModalCss),
+    h("style", null, taskModalCss + helpCss),
     h(
       "header",
       { className: "pg-task-header" },
       h("h2", { tabIndex: -1, "data-modal-autofocus": true }, title),
+      feedback2.link,
       h("button", { type: "button", className: "pg-task-close", onClick: close, "aria-label": msg("关闭帮助", "Close help") }, "×")
     ),
     h(
       "div",
       { className: "pg-task-body" },
-      h("h3", null, msg("如何使用", "How to use the workbench")),
+      feedback2.fallback,
       usageSteps(),
       taskFaq(),
       h(
         "p",
-        null,
-        link(repository + "/blob/main/README.md#让主控处理一道题", msg("README 使用指南", "README usage guide")),
-        " · ",
-        link(repository + "/blob/main/guide/material-access.md", msg("材料访问说明", "Material access guide"))
-      ),
-      h("h3", null, msg("反馈", "Feedback")),
-      link(feedback, "GitHub Issues"),
-      h("input", { className: "pg-input", readOnly: true, value: feedback, "aria-label": msg("反馈地址", "Feedback address") }),
-      h("button", { type: "button", className: "pg-task-button", onClick: /* @__PURE__ */ __name(async () => {
-        try {
-          await navigator.clipboard.writeText(feedback);
-          setCopied(true);
-        } catch {
-          setCopied(false);
-        }
-      }, "onClick") }, msg("复制反馈地址", "Copy feedback address")),
-      copied !== null && h("p", { role: "status" }, copied ? msg("已复制反馈地址", "Feedback address copied") : msg("请选择上方地址手动复制。", "Select the address above and copy it manually."))
-    ),
-    h("footer", { className: "pg-task-footer" }, h(
-      "button",
-      { type: "button", className: "pg-task-button", onClick: showDiagnostics },
-      msg("查看诊断信息", "View diagnostics")
-    ))
+        { className: "pg-help-docs" },
+        h("a", { ...externalLink, href: repository + "/blob/main/README.md#让主控处理一道题" }, msg("README 使用指南", "README usage guide")),
+        h("a", { ...externalLink, href: repository + "/blob/main/guide/material-access.md" }, msg("材料访问说明", "Material access guide"))
+      )
+    )
   );
 }
 __name(HelpDialog, "HelpDialog");
@@ -1850,7 +1957,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
 __name(AuthStatusPanel, "AuthStatusPanel");
 
 // src/client/settings/appearance.js
-var import_react9 = require("react");
+var import_react10 = require("react");
 function appearance(kind, menu = false) {
   const preference = getPreference(kind);
   const follow = msg("跟随 DSH", "Follow DSH");
@@ -1901,11 +2008,11 @@ function preferenceIcon(kind) {
 __name(preferenceIcon, "preferenceIcon");
 function PreferenceMenu({ kind }) {
   const { label: label2, options: options2, preference } = appearance(kind, true);
-  const id = (0, import_react9.useId)();
-  const root = (0, import_react9.useRef)(null);
-  const [open, setOpen] = (0, import_react9.useState)(false);
+  const id = (0, import_react10.useId)();
+  const root = (0, import_react10.useRef)(null);
+  const [open, setOpen] = (0, import_react10.useState)(false);
   const selectedLabel = options2.find(([value]) => value === preference)[1];
-  (0, import_react9.useEffect)(() => {
+  (0, import_react10.useEffect)(() => {
     if (!open) return;
     const node = root.current;
     node.querySelector("[aria-checked=true]")?.focus();
@@ -2012,7 +2119,7 @@ var React7 = __toESM(require("react"), 1);
 function cliStatus(result) {
   switch (result?.status) {
     case void 0:
-      return msg("未检测", "Not checked");
+      return msg("尚未手动检测", "No manual check yet");
     case "checking":
       return msg("正在检测…", "Checking…");
     case "runnable":
@@ -2063,9 +2170,13 @@ var settingsCss = `
   .pg-settings-section:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px }
   .pg-settings-section[data-section=account],.pg-settings-auth { display:grid; gap:14px }
   .pg-settings-section:is([data-section=api],[data-section=diagnostics]) { gap:10px }
-  .pg-settings-diagnostics { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
+  .pg-settings-diagnostics { padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
+  .pg-settings-diagnostics-row,.pg-settings-diagnostics-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px }
   .pg-settings-diagnostics p { flex:1 1 260px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-diagnostics .pg-button { min-height:34px; border-color:var(--pg-control-line) }
+  .pg-settings-diagnostics .pg-feedback-link { color:var(--pg-accent-strong); text-underline-offset:.18em }
+  .pg-settings-diagnostics .pg-feedback-status:not(:empty) { margin-block-start:8px; color:var(--pg-muted); font-size:12.5px }
+  .pg-settings-diagnostics .pg-feedback-address { width:100%; margin-block-start:6px; user-select:text }
   .pg-settings-page .pg-settings-diagnostics-text { height:auto; min-height:8em; padding:8px 12px; resize:vertical }
   .pg-settings-field { display:grid; gap:6px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-account-card { display:flex; flex-wrap:wrap; align-items:center; gap:16px; padding:18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel) }
@@ -2104,7 +2215,10 @@ var settingsCss = `
   .pg-settings-other-body form { display:grid; gap:8px; justify-items:start }
   .pg-settings-other-body label { display:grid; gap:4px; width:100%; max-width:360px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-cli,.pg-settings-preference { display:flex; flex-wrap:wrap; align-items:center; gap:12px 14px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
-  .pg-settings-cli .pg-button { margin-left:auto; min-height:34px }
+  .pg-settings-cli-reading { display:grid; gap:4px; flex:1 1 216px; min-width:0 }
+  .pg-settings-cli-manual { color:var(--pg-muted); font-size:12.5px }
+  .pg-settings-cli-actions { display:flex; flex-wrap:wrap; gap:8px }
+  .pg-settings-cli .pg-button { min-height:34px }
   .pg-settings-cli[data-tone=warning] { background:var(--pg-warning-soft); border-color:var(--pg-warning-line) }
   .pg-settings-cli[data-tone=warning] .pg-settings-cli-state { color:var(--pg-warning); font-size:12.5px }
   .pg-settings-cli[data-tone=warning] .pg-button { border-color:var(--pg-warning-line) }
@@ -2168,7 +2282,6 @@ function SettingsPage({
   cliUpdate,
   cliResult,
   checkCli,
-  initialSection,
   configuredBase,
   authStatus,
   authReason,
@@ -2185,12 +2298,25 @@ function SettingsPage({
   const navigationOffset = React7.useRef(null);
   const sections = React7.useRef(/* @__PURE__ */ new Map());
   const [selected, setSelected] = React7.useState("account");
+  const [upgradeCopy, setUpgradeCopy] = React7.useState(null);
   const { version: version2 } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
   const matchingVersion = cliResult?.version === cliUpdate?.current;
   const canCompareObservations = Number.isFinite(cliResult?.observedAt) && Number.isFinite(cliUpdate?.observedAt);
   const newerAdvisory = canCompareObservations ? cliUpdate.observedAt > cliResult.observedAt : cliUpdate !== cliResult?.updateAtCheck && cliResult?.version !== cliUpdate?.latest;
   const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== "checking" && (matchingVersion || newerAdvisory);
+  const copyUpgradeRequest = /* @__PURE__ */ __name(async () => {
+    const request = msg(
+      "请帮我升级本机的 Playground CLI。先确认正在使用的 CLI 路径、版本和安装方式，参考官方安装或更新说明。执行前列出拟执行的命令和会修改的位置，等我确认后再升级。完成后用 playground --version 核对版本。\n",
+      "Help me upgrade the local Playground CLI. Identify the CLI path in use, its version, and how it was installed. Follow the official installation or update instructions. Show me the proposed commands and what they will change, then wait for my confirmation. After upgrading, verify with playground --version.\n"
+    );
+    try {
+      await navigator.clipboard.writeText(request + cliGuide);
+      setUpgradeCopy({ advisory: cliUpdate, copied: true });
+    } catch {
+      setUpgradeCopy({ advisory: cliUpdate, copied: false });
+    }
+  }, "copyUpgradeRequest");
   const labels2 = {
     account: msg("账号与令牌", "Account and token"),
     cli: msg("Playground CLI", "Playground CLI"),
@@ -2214,9 +2340,7 @@ function SettingsPage({
   __name(revealSection, "revealSection");
   React7.useLayoutEffect(() => {
     if (!active) return;
-    if (initialSection) {
-      revealSection(initialSection, true);
-    } else if (releaseVisit) {
+    if (releaseVisit) {
       revealSection("updates", false);
     } else {
       if (scroll.current) scroll.current.scrollTop = 0;
@@ -2224,7 +2348,7 @@ function SettingsPage({
       setSelected("account");
       back.current?.focus({ preventScroll: true });
     }
-  }, [active, releaseVisit, initialSection]);
+  }, [active, releaseVisit]);
   const selectVisibleSection = /* @__PURE__ */ __name(({ currentTarget }) => {
     const { scrollTop, clientHeight, scrollHeight } = currentTarget;
     if (navigationOffset.current === scrollTop) return;
@@ -2323,30 +2447,51 @@ function SettingsPage({
                 "div",
                 { className: "pg-settings-cli", "data-tone": cliWarning ? "warning" : void 0 },
                 h(
-                  "span",
-                  { className: "pg-settings-cli-state", role: "status" },
-                  cliResult && cliResult.status !== "checking" ? msg("上次手动检测 · ", "Last manual check · ") : "",
-                  cliStatus(cliResult)
+                  "div",
+                  { className: "pg-settings-cli-reading", role: "status" },
+                  cliResult || !cliWarning ? h(
+                    "p",
+                    { className: "pg-settings-cli-manual" },
+                    cliResult && cliResult.status !== "checking" ? msg("上次手动检测 · ", "Last manual check · ") : "",
+                    cliStatus(cliResult)
+                  ) : null,
+                  cliWarning ? h(
+                    "p",
+                    { className: "pg-settings-cli-state" },
+                    msg("更新提示 · CLI 需更新", "Update advisory · CLI update needed"),
+                    " ",
+                    h("code", null, cliUpdate.current, " → ", cliUpdate.latest)
+                  ) : null,
+                  cliWarning && upgradeCopy?.advisory === cliUpdate ? h(
+                    "p",
+                    { className: "pg-settings-cli-manual" },
+                    upgradeCopy.copied ? msg("已复制，可粘贴给助手。", "Copied. Paste it into an assistant chat.") : msg("无法复制，可打开安装或更新说明。", "Could not copy. Open the installation and update instructions.")
+                  ) : null
                 ),
-                cliWarning ? h(
-                  "span",
-                  null,
-                  msg("更新提示 · CLI 需更新", "Update advisory · CLI update needed"),
-                  " ",
-                  h("code", null, cliUpdate.current, " → ", cliUpdate.latest)
-                ) : null,
                 h(
-                  "button",
-                  { type: "button", className: "pg-button", onClick: checkCli, disabled: cliResult?.status === "checking" },
-                  cliResult && !["checking", "runnable", "not_found"].includes(cliResult.status) ? msg("重试", "Retry") : msg("检测本机 CLI", "Check local CLI")
-                ),
-                h(
-                  "a",
-                  { className: "pg-button", href: cliGuide, target: "_blank", rel: "noopener noreferrer" },
-                  msg("查看安装或更新说明", "Installation and update instructions")
+                  "div",
+                  { className: "pg-settings-cli-actions" },
+                  h(
+                    "button",
+                    { type: "button", className: "pg-button", onClick: checkCli, disabled: cliResult?.status === "checking" },
+                    cliResult && !["checking", "runnable", "not_found"].includes(cliResult.status) ? msg("重试", "Retry") : msg("检测本机 CLI", "Check local CLI")
+                  ),
+                  cliWarning ? h(
+                    "button",
+                    { type: "button", className: "pg-button", onClick: copyUpgradeRequest },
+                    msg("复制升级说明", "Copy upgrade request")
+                  ) : null,
+                  h(
+                    "a",
+                    { className: "pg-button", href: cliGuide, target: "_blank", rel: "noopener noreferrer" },
+                    msg("查看安装或更新说明", "Installation and update instructions")
+                  )
                 )
               ),
-              h("p", { className: "pg-note" }, msg("浏览公开赛题和用 API 令牌登录都不需要 CLI。", "Browsing public challenges and signing in with an API token work without the CLI."))
+              h("p", { className: "pg-note" }, msg(
+                "浏览公开赛题和用 API 令牌登录都不需要 CLI。工作台保存的令牌供 DSH 使用。CLI 已登录时，工作台也可读取它的凭据。",
+                "Browsing public challenges and signing in with an API token work without the CLI. Tokens saved here are stored by DSH. The workbench can also read credentials from a signed-in CLI."
+              ))
             ),
             section(
               "api",
@@ -8570,8 +8715,6 @@ function ControllerPanel(props) {
   const authoringView = view === "author";
   const [releaseVisit, setReleaseVisit] = React22.useState(0);
   const [helpOpen, setHelpOpen] = React22.useState(false);
-  const [initialSection, setInitialSection] = React22.useState(null);
-  const helpButton = React22.useRef(null);
   const [releaseAvailable, setReleaseAvailable] = React22.useState(null);
   const connectionButton = React22.useRef(null);
   const settingsOpener = React22.useRef(null);
@@ -8585,7 +8728,6 @@ function ControllerPanel(props) {
   }, "openSettings");
   const closeSettings = /* @__PURE__ */ __name(() => {
     restoreSettingsFocus.current = true;
-    setInitialSection(null);
     setReleaseVisit(0);
     setReleaseAvailable(null);
     const previous = props.controllerSelection.settingsReturnView;
@@ -9396,7 +9538,6 @@ function ControllerPanel(props) {
           type: "button",
           className: "pg-button",
           "aria-haspopup": "dialog",
-          ref: helpButton,
           onClick: /* @__PURE__ */ __name(() => setHelpOpen(true), "onClick")
         }, msg("帮助", "Help")),
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === "controller", open: showVersion }),
@@ -9499,7 +9640,6 @@ function ControllerPanel(props) {
           cliUpdate,
           cliResult,
           checkCli,
-          initialSection,
           releaseAvailable,
           releaseVisit,
           diagnostics: props.diagnostics,
@@ -9638,11 +9778,7 @@ function ControllerPanel(props) {
         )
       ) : null
     ),
-    helpOpen ? h(HelpDialog, { close: /* @__PURE__ */ __name(() => setHelpOpen(false), "close"), showDiagnostics: /* @__PURE__ */ __name(() => {
-      setHelpOpen(false);
-      setInitialSection("diagnostics");
-      openSettings({ currentTarget: helpButton.current });
-    }, "showDiagnostics") }) : null,
+    helpOpen ? h(HelpDialog, { close: /* @__PURE__ */ __name(() => setHelpOpen(false), "close") }) : null,
     showHandoffDialog ? h(ControllerHandoffDialog, {
       state: dispatchState,
       workspaces,
