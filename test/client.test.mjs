@@ -13543,12 +13543,13 @@ for (const ordered of [['newer', 'older'], ['older', 'newer']]) {
     assert.match(text(dated), /评测中/);
     assert.doesNotMatch(text(dated), /最终分 71\.5/);
     newer.lastWorkerReceivedAt = older.lastWorkerReceivedAt = '2026-11-26T12:30:00Z';
+    newer.attemptId = older.attemptId = 900;
     attemptEvidence = [];
     panel.refresh();
     view.update(f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader').props);
     await settle();
     const sameWorker = f.find(panel.sidebar(), (node) => node.props?.className === 'pg-challenge-card');
-    assert.match(text(sameWorker), /评测中/);
+    assert.match(text(sameWorker), /#900.*评测中/);
     assert.doesNotMatch(text(sameWorker), /最终分 71\.5/);
   });
 }
