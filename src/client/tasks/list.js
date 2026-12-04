@@ -44,11 +44,9 @@ function taskAttemptIds(state) {
 // `attempts` is the workbench store of refreshed submissions; it is only read here, never polled.
 // `bundleMissingIds` are the submissions whose bundle this task's receipts say never arrived.
 // `closedIds` are the task's submissions its receipts or the store show closed as "bundle missing".
-function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], limits, attempts, query, t }) {
-  const scope = useRequestScope([baseUrl, challengeId, query]);
+function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], account, overview, setOverview, historyCount, attempts, query, t }) {
+  const scope = useRequestScope([baseUrl, challengeId, account, query]);
   const [history, setHistory] = React.useState({ items: [], nextCursor: null, loaded: false });
-  // The first page's counts and partial reason (lib/workflow.js myAttempts).
-  const [overview, setOverview] = React.useState({ counts: undefined, partial: '' });
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
   const [signedOut, setSignedOut] = React.useState(false);
@@ -62,9 +60,11 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
   const load = async (cursor) => {
     const read = scope.begin('history');
     if (!read) return;
+    if (!cursor) setOverview({});
     setBusy(true); setStatus(['正在读取提交历史…', 'Loading submission history…']);
     try {
-      const result = await query({ action: 'my_attempts', challengeId, ...(baseUrl ? { baseUrl } : {}), limit: 50, ...(cursor ? { cursor } : {}) }, read.signal);
+      const result = await query({ action: 'my_attempts', challengeId, ...(baseUrl ? { baseUrl } : {}),
+        ...(account != null ? { expectedAccountId: String(account) } : {}), limit: 50, ...(cursor ? { cursor } : {}) }, read.signal);
       if (!read.isCurrent()) return;
       if (result?.ok === false) {
         if (result.error?.code === 'authentication_required') {
@@ -116,7 +116,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
     h('p', { className: 'pg-sr-only', role: 'status', 'aria-live': 'polite' }, status && msg(...status)),
     h('h3', { className: 'pg-brand', tabIndex: -1, ref: (node) => { latest.heading = node; } }, msg('提交历史', 'Submission history')),
     h('p', { className: 'pg-note' }, msg('当前账号在这道题上的提交，按时间从新到旧排列，包括在终端或其他工具中完成的提交。', 'Submissions by this account for this challenge, newest first, including submissions made from the terminal or other tools.')),
-    submissionCountsLine(overview.counts, limits) ? h('p', { className: 'pg-note pg-submission-counts' }, submissionCountsLine(overview.counts, limits)) : null,
+    historyCount ? h('p', { className: 'pg-note pg-submission-counts' }, historyCount) : null,
     overview.partial ? h('p', { className: 'pg-note pg-history-partial', role: 'status' }, overview.partial) : null,
     signedOut ? h('p', { className: 'pg-note' }, msg('登录后可查看提交历史。关闭任务详情后，在“Playground 连接状态”中登录。', 'Close task details and sign in under Playground connection status to view submission history.')) : null,
     error ? h('p', { className: 'pg-error', role: 'alert' }, error) : null,
@@ -207,6 +207,14 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
   ])].filter((id) => Number.isSafeInteger(id) && id > 0);
   const openWeb = openWebButton(taskWebUrl(current.task?.challengeId ? current.task : state.task, webBase), title);
   const archived = Boolean(archive?.archived);
+  // A newly confirmed or tracked submission reloads page one, including re-uploads under the same id.
+  const historyKey = JSON.stringify([session.id, scope.baseUrl, historyChallenge, props.account, attemptIds.at(-1),
+    current.receipt?.confirmedAt ?? current.receipt?.trackedAt]);
+  const [snapshot, setSnapshot] = React.useState({});
+  const overview = snapshot.key === historyKey && snapshot.query === query ? snapshot.overview : {};
+  const historyCount = historyChallenge && query
+    ? submissionCountsLine(overview.counts, submissionLimitsOf(current, historyChallenge)) : undefined;
+  const countBySubmit = !archived && projection?.state === 'ready' && current.task && current.task.mode !== 'author';
   return h('div', { className: 'pg-drawer-backdrop', onMouseDown: dismiss },
     h('aside', { className: 'pg-drawer', role: 'dialog', 'aria-modal': true, 'aria-label': msg(`${title} 任务详情`, `Task details: ${title}`), onMouseDown: (event) => event.stopPropagation(), ref: (node) => { focus.dialog = node; } },
       h('div', { className: 'pg-drawer-header' },
@@ -224,14 +232,12 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
       // An archived task is read-only here: its state and history, without the check and confirm controls,
       // which would act on a conversation DSH has archived.
       archived ? h('p', { className: 'pg-note pg-archived-note' }, msg('此任务已归档。DSH 不会打开已归档的对话；撤销后才能向任务 Agent 请求提交。', 'This task is archived. Unarchive it to open the chat in DSH and ask its Agent to submit.'))
-        : h(SelectedTask, { key: session.id, session, projection, ...props }),
-      // The newest attributed id and the receipt's confirmation stamp are part of the key: a submission
-      // confirmed in this drawer, including a re-upload under the same id, remounts the list and reloads
-      // page one. "查询结果" keeps the stamp, so a results query does not remount it or drop loaded pages.
+        : h(SelectedTask, { key: session.id, session, projection, ...props, historyCount: countBySubmit ? historyCount : undefined }),
       historyChallenge && query ? h(AttemptHistory, {
-        key: JSON.stringify([session.id, scope.baseUrl, historyChallenge, attemptIds.at(-1), current.receipt?.confirmedAt ?? current.receipt?.trackedAt]),
+        key: historyKey, account: props.account, overview, setOverview: (value) => setSnapshot({ key: historyKey, query, overview: value }),
+        historyCount: countBySubmit ? undefined : historyCount,
         baseUrl: scope.baseUrl, challengeId: historyChallenge, receipt: latestReceipt, attemptIds, bundleMissingIds: taskBundleMissingIds(current), closedIds,
-        limits: submissionLimitsOf(current, historyChallenge), attempts: props.attempts, query, t: props.t,
+        attempts: props.attempts, query, t: props.t,
       }) : null));
 }
 
