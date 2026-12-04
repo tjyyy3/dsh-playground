@@ -11334,17 +11334,22 @@ function controllerNativeAddresses(rows, catalog, archivedIds, controllerId, wor
   }));
 }
 __name(controllerNativeAddresses, "controllerNativeAddresses");
+function controllerTaskProjection(catalog, id, challenge, includeCached) {
+  const projection = catalog.projectionsBySession?.[id];
+  if (projection && projection.state !== "ready" && !includeCached) return;
+  const values = projection?.state === "ready" ? projection.values : catalog.byId[id]?.projectionValues;
+  const task = values?.playgroundTask?.task;
+  if (task && (!challenge || String(task.challengeId) === String(challenge.id) && (!task.baseUrl || !challenge.baseUrl || webRootOf(task.baseUrl) === webRootOf(challenge.baseUrl)))) return values;
+}
+__name(controllerTaskProjection, "controllerTaskProjection");
 function playgroundTaskSessions(catalog, controllerAddresses, controllerLinks) {
   const ids = /* @__PURE__ */ new Set([...catalog.ids, ...controllerAddresses?.keys() ?? []]);
   return [...ids].map((id) => catalog.byId[id]).filter((session) => {
     if (!session) return false;
     if (!session.parentId) return session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith("Playground · ");
     if (controllerAddresses?.get(session.id)?.parentSessionId !== session.parentId) return false;
-    const projection = catalog.projectionsBySession?.[session.id];
-    const values = projection?.state === "ready" ? projection.values : session.projectionValues;
-    const task = values?.playgroundTask?.task;
     const challenge = controllerLinks?.get(session.id)?.challenge;
-    return task && (!challenge || String(task.challengeId) === String(challenge.id) && (!task.baseUrl || !challenge.baseUrl || webRootOf(task.baseUrl) === webRootOf(challenge.baseUrl)));
+    return Boolean(controllerTaskProjection(catalog, session.id, challenge, true));
   });
 }
 __name(playgroundTaskSessions, "playgroundTaskSessions");
@@ -11851,7 +11856,7 @@ function challengeProgress2(challenge, rows, receiptStates, ownerStates, account
     const scope = taskAttemptScope(state);
     if (!challenge.baseUrl || scope.baseUrl !== challenge.baseUrl || scope.challengeId !== challenge.id) continue;
     const before = receipts.get(id);
-    const order = before && compareAttemptRevisions(before, receipt);
+    const order = before && (compareAttemptRevisions(before, receipt) ?? (compareAttemptRevisions(receipt, before) === -1 ? 1 : void 0));
     if (!before || order === 1 || order !== -1 && Number.isFinite(attemptScore(receipt).finalScore) && !Number.isFinite(attemptScore(before).finalScore)) {
       receipts.set(id, receipt);
     }
@@ -13170,19 +13175,16 @@ __name(challengeName, "challengeName");
 function controllerWorkflowTasks(rows, sessions, archivedIds, controllerId, includeCached = false) {
   return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
     if (mode === "external" || category === "maintenance" || archivedIds?.includes(childId)) return [];
-    const projection = sessions.projectionsBySession?.[childId];
-    if (projection && projection.state !== "ready" && !includeCached) return [];
     const info = sessions.byId[childId];
     if (info?.parentId && info.parentId !== controllerId) return [];
-    const values = (projection?.state === "ready" ? projection.values : void 0) ?? info?.projectionValues;
-    const state = values?.playgroundTask;
-    if (!state?.task || challenge && (String(state.task.challengeId) !== String(challenge.id) || state.task.baseUrl && challenge.baseUrl && webRootOf(state.task.baseUrl) !== webRootOf(challenge.baseUrl))) return [];
+    const values = controllerTaskProjection(sessions, childId, challenge, includeCached);
+    if (!values) return [];
     return [{ session: {
       ...info,
       id: childId,
       cwd: values.workingDirectory ?? info?.cwd,
       running: info?.running || rowState === "running"
-    }, state, mode }];
+    }, state: values.playgroundTask, mode }];
   });
 }
 __name(controllerWorkflowTasks, "controllerWorkflowTasks");
@@ -13410,13 +13412,17 @@ function mergeControllerResults(previous, current) {
   const fresh = new Map([...current.evidence, ...current.items].map((item) => [item.id, item]));
   const sameScope = previous?.account === current.account && previous?.baseUrl === current.baseUrl;
   const prior = sameScope ? previous.observations : void 0;
-  const observations = new Map(current.partial ? prior : []);
+  const observations = new Map(prior);
   for (const [id, item] of fresh) {
     const before = prior?.get(id);
-    observations.set(id, before && compareAttemptRevisions(before, item) === -1 ? before : item);
+    const latest = !before ? item : compareAttemptRevisions(before, item) === -1 ? before : { ...item, ...refreshedAttemptFields(before, item, 1) };
+    observations.set(id, latest);
   }
   const items = current.items.map(({ id }) => observations.get(id));
-  const candidates = [...observations.values()].filter((item) => fresh.has(item.id) || Number.isFinite(attemptScore(item).finalScore));
+  const candidates = [...fresh.keys()].map((id) => observations.get(id));
+  if (current.partial && sameScope) {
+    candidates.push(...previous.candidates.filter((item) => !fresh.has(item.id) && Number.isFinite(attemptScore(item).finalScore)));
+  }
   return { ...current, items, candidates, observations };
 }
 __name(mergeControllerResults, "mergeControllerResults");

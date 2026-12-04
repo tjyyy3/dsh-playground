@@ -13170,6 +13170,23 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
   await settle();
   assert.doesNotMatch(text(card()), /最终分 71\.5/);
   assert.match(text(card()), /#27/);
+
+  const evaluating = { ...unscored, id: 90, updatedAt: '2026-11-26T17:01:00Z', lastWorkerReceivedAt: '2026-11-26T17:14:00Z' };
+  const olderJob = { ...evaluating, lastWorkerReceivedAt: '2026-11-26T17:08:00Z' };
+  const publish = async (rows, partial) => {
+    result = response(rows, partial);
+    panel.refresh();
+    view.update(reader().props);
+    await settle();
+  };
+  await publish([evaluating]);
+  await publish([{ ...scored, id: 90, updatedAt: evaluating.updatedAt }]);
+  await publish([olderJob], true);
+  assert.match(text(card()), /#90.*最终分 71\.5/);
+  await publish([]);
+  assert.doesNotMatch(text(card()), /#90/);
+  await publish([olderJob], true);
+  assert.match(text(card()), /#90.*最终分 71\.5/);
 });
 
 test('[task-nav] details alone reads account results only after an explicit refresh', async (t) => {
@@ -13491,5 +13508,11 @@ for (const ordered of [['newer', 'older'], ['older', 'newer']]) {
     older.updatedAt = newer.updatedAt;
     const tied = f.find(panel.sidebar(), (node) => node.props?.className === 'pg-challenge-card');
     assert.match(text(tied), /最终分 71\.5/);
+    newer.updatedAt = undefined;
+    older.status = 'scoring';
+    older.scoringState = { state: 'evaluating' };
+    const dated = f.find(panel.sidebar(), (node) => node.props?.className === 'pg-challenge-card');
+    assert.match(text(dated), /评测中/);
+    assert.doesNotMatch(text(dated), /最终分 71\.5/);
   });
 }

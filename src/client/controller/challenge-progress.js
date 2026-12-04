@@ -25,7 +25,8 @@ export function challengeProgress(challenge, rows, receiptStates, ownerStates, a
     const scope = taskAttemptScope(state);
     if (!challenge.baseUrl || scope.baseUrl !== challenge.baseUrl || scope.challengeId !== challenge.id) continue;
     const before = receipts.get(id);
-    const order = before && compareAttemptRevisions(before, receipt);
+    const order = before && (compareAttemptRevisions(before, receipt)
+      ?? (compareAttemptRevisions(receipt, before) === -1 ? 1 : undefined));
     if (!before || order === 1 || (order !== -1 && Number.isFinite(attemptScore(receipt).finalScore)
       && !Number.isFinite(attemptScore(before).finalScore))) {
       receipts.set(id, receipt);

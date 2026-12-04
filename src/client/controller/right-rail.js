@@ -1,9 +1,10 @@
 import * as React from 'react';
-import { attemptScore, compareAttemptRevisions } from '../../../lib/task/evidence.js';
+import { attemptScore, compareAttemptRevisions, refreshedAttemptFields } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { openWebButton, taskWebUrl, webRootOf } from '../shared/display.js';
 import { useRequestScope } from '../shared/request-scope.js';
+import { controllerTaskProjection } from '../tasks/sessions.js';
 import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
@@ -18,16 +19,12 @@ function challengeName(row) {
 export function controllerWorkflowTasks(rows, sessions, archivedIds, controllerId, includeCached = false) {
   return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
     if (mode === 'external' || category === 'maintenance' || archivedIds?.includes(childId)) return [];
-    const projection = sessions.projectionsBySession?.[childId];
-    if (projection && projection.state !== 'ready' && !includeCached) return [];
     const info = sessions.byId[childId];
     if (info?.parentId && info.parentId !== controllerId) return [];
-    const values = (projection?.state === 'ready' ? projection.values : undefined) ?? info?.projectionValues;
-    const state = values?.playgroundTask;
-    if (!state?.task || (challenge && (String(state.task.challengeId) !== String(challenge.id)
-      || (state.task.baseUrl && challenge.baseUrl && webRootOf(state.task.baseUrl) !== webRootOf(challenge.baseUrl))))) return [];
+    const values = controllerTaskProjection(sessions, childId, challenge, includeCached);
+    if (!values) return [];
     return [{ session: { ...info, id: childId, cwd: values.workingDirectory ?? info?.cwd,
-      running: info?.running || rowState === 'running' }, state, mode }];
+      running: info?.running || rowState === 'running' }, state: values.playgroundTask, mode }];
   });
 }
 
@@ -140,13 +137,18 @@ export function mergeControllerResults(previous, current) {
   const fresh = new Map([...current.evidence, ...current.items].map((item) => [item.id, item]));
   const sameScope = previous?.account === current.account && previous?.baseUrl === current.baseUrl;
   const prior = sameScope ? previous.observations : undefined;
-  const observations = new Map(current.partial ? prior : []);
+  const observations = new Map(prior);
   for (const [id, item] of fresh) {
     const before = prior?.get(id);
-    observations.set(id, before && compareAttemptRevisions(before, item) === -1 ? before : item);
+    const latest = !before ? item : compareAttemptRevisions(before, item) === -1 ? before
+      : { ...item, ...refreshedAttemptFields(before, item, 1) };
+    observations.set(id, latest);
   }
   const items = current.items.map(({ id }) => observations.get(id));
-  const candidates = [...observations.values()].filter((item) => fresh.has(item.id) || Number.isFinite(attemptScore(item).finalScore));
+  const candidates = [...fresh.keys()].map((id) => observations.get(id));
+  if (current.partial && sameScope) {
+    candidates.push(...previous.candidates.filter((item) => !fresh.has(item.id) && Number.isFinite(attemptScore(item).finalScore)));
+  }
   return { ...current, items, candidates, observations };
 }
 
