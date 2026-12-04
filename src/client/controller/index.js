@@ -16,7 +16,7 @@ import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
 import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader, useNoticeEnabled } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
 import { HomePanel, useHomeSections } from '../home/index.js';
-import { playgroundTaskSessions, resolveControllerDestination } from '../tasks/sessions.js';
+import { knownTaskStates, playgroundTaskSessions, resolveControllerDestination } from '../tasks/sessions.js';
 import { AuthoringPanel } from '../authoring/index.js';
 import { currentReply, taskEvidence } from './task-evidence.js';
 import { challengeProgress } from './challenge-progress.js';
@@ -598,29 +598,22 @@ function ControllerPanel(props) {
     refreshProjections: props.refreshProjections, completionScope,
   };
   const workflowById = new Map(workflowTasks.map(({ session, state }) => [session.id, state]));
-  const ownerStates = new Map(workflowById);
-  if (challengeGroups.size) {
-    const knownSessions = new Set([...sessions.ids, ...workspaces.archivedSessionIds ?? [], ...Object.keys(sessions.projectionsBySession ?? {})]);
-    for (const session of Object.values(sessions.byId)) {
-      if (session?.parentId) knownSessions.add(session.id);
-    }
-    for (const id of knownSessions) {
-      if (ownerStates.has(id)) continue;
-      const projection = sessions.projectionsBySession?.[id];
-      const values = projection?.state === 'ready' ? projection.values : sessions.byId[id]?.projectionValues;
-      if (values?.playgroundTask) ownerStates.set(id, values.playgroundTask);
-    }
-  }
+  const ownerStates = challengeGroups.size ? knownTaskStates(sessions, workspaces.archivedSessionIds) : new Map();
+  for (const [id, state] of workflowById) ownerStates.set(id, state);
   const accountResults = resultsSnapshot?.account === taskAccount && resultsSnapshot?.baseUrl === configuredBase ? resultsSnapshot : null;
   const milestonesByChallenge = new Map(accountResults?.milestones.map((item) =>
     [item.challengeId, { ...item, baseUrl: accountResults.baseUrl }]));
   const navigation = React.useRef(null);
   React.useLayoutEffect(() => { navigation.current = { sessions, controllerTaskAddresses, controllerTaskLinks, view, workspaceId, expectedId,
-    archived: workspaces.archivedSessionIds, taskAccount, configuredBase, rowsPending: tasks?.kind !== 'ready' }; });
+    archived: workspaces.archivedSessionIds, taskAccount, configuredBase, authStatus, rowsPending: tasks?.kind !== 'ready' }; });
   const showHistory = (item, challenge, attempt) => {
     const latest = navigation.current;
     if (latest.view !== 'controller' || latest.expectedId !== expectedId || latest.workspaceId !== workspaceId
       || latest.taskAccount !== taskAccount || latest.configuredBase !== configuredBase) return;
+    if (latest.authStatus === 'checking' || latest.authStatus === 'unavailable') {
+      setTaskActionStatus(msg('正在核对连接身份，请稍后再查看提交记录。', 'Wait for the sign-in check before opening submission history.'));
+      return;
+    }
     const address = item && { parentSessionId: expectedId, childSessionId: item.childId, mode: item.mode };
     const target = { address, challengeId: challenge.id, baseUrl: challenge.baseUrl, attempt, account: taskAccount, workspaceId };
     const destination = address && resolveControllerDestination(target, latest.sessions, latest.controllerTaskAddresses,

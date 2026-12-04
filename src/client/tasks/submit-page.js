@@ -95,9 +95,9 @@ function olderDetail(summary, detail) {
   return !after.scoreIsFinal && !after.failed && detail.bundleNotReceived !== true && !keepsWorkerProgress(summary, detail);
 }
 
-function relatedRow(item, tasks, attempts, sessionId) {
-  const owner = uniqueAttemptOwner(tasks, item, stateOf);
-  const session = !sessionId || owner?.id === sessionId ? owner : undefined;
+function relatedRow(item, tasks, attempts, owners, sessionId) {
+  const owner = uniqueAttemptOwner(owners, item);
+  const session = !sessionId || owner === sessionId ? tasks.find((task) => task.id === owner) : undefined;
   const state = stateOf(session);
   const receipt = withLatestAttempt(state, attempts, session?.id);
   const latest = receiptAttemptId(receipt) === item.id;
@@ -147,9 +147,9 @@ function HistoryNotice({ history }) {
     history.items?.length === 0 ? h('p', { className: 'pg-note' }, msg('暂无提交记录。', 'No submissions yet.')) : null);
 }
 
-function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, openScore }) {
+function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, owners, openScore }) {
   const pick = (attempt) => { if (active && history.isCurrent()) openScore(attempt); };
-  const rows = (history.items || []).map((item) => relatedRow(item, tasks, attempts, sessionId));
+  const rows = (history.items || []).map((item) => relatedRow(item, tasks, attempts, owners, sessionId));
   const recent = rows.find(({ attempt }) => attempt.id === attemptId) || rows[0];
   return h('section', { className: 'pg-submit-task-history', 'aria-label': msg('本题提交历史', 'Challenge submission history') },
     h('header', null, h('h2', null, msg('本题提交历史', 'Challenge submission history')), h('small', null, historyContext()),
@@ -310,11 +310,11 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh, headingR
       row.session ? button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); }) : null));
 }
 
-function ScoringPane({ history, account, challenge, status, query, attempts, tasks, openTask, active, picked, setPicked, compare, setCompare, headingRef }) {
+function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef }) {
   const scope = useRequestScope([account, query, active]);
   const [updates, setUpdates] = React.useState({});
   const observedRow = (item) => {
-    const row = relatedRow(item, tasks, attempts);
+    const row = relatedRow(item, tasks, attempts, owners);
     const update = updates.scope === scope ? updates.items[rowKey(item)] : undefined;
     return update?.observation === row.observation ? { ...row, attempt: update.attempt } : row;
   };
@@ -386,7 +386,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
         } }) : null));
 }
 
-export function SubmitPage({ active, account, accountName, authStatus, platformBase, destination, resolution, destinationError, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
+export function SubmitPage({ active, account, accountName, authStatus, platformBase, destination, resolution, destinationError, owners, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
   refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics }) {
   const [tab, setTab] = React.useState({ view: 'tasks' });
@@ -429,7 +429,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
     || workspace.sessionIds?.includes(item.id) || ((item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)));
   const workspaceId = session?.workspaceId ?? (session && workspaceOf(session, state.task)?.workspaceId);
   // This scope outlives the task pane when the user opens scores or leaves Submit.
-  const authorizationScope = useRequestScope([session?.id, workspaceId, account, platformBase, archived,
+  const authorizationScope = useRequestScope([session?.id, workspaceId, account, platformBase, archived, destination, resolution?.kind,
     projection?.state, projection?.values?.workingDirectory || session?.cwd, state.task?.challengeId, state.task?.baseUrl,
     state.task?.mode, state.task?.cwd, state.submission?.requestId, state.submission?.status,
     state.materialAccess?.requestId, state.materialAccess?.operation, run, submission, materials]);
@@ -450,7 +450,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
     if (taskActive && viewScope.isCurrent()) return openConversation(id, viewScope);
   };
   const pane = (data) => h(TaskPane, { ...data, session, archived, archive: taskArchive, archiveError: feedback.archiveError, openConversation: openTaskConversation, openError: feedback.openError, workspaceOf, nav,
-    platformBase, history: { query, account, authStatus, active: taskActive, tasks, attempts: store.attempts, openScore } });
+    platformBase, history: { query, account, authStatus, active: taskActive, tasks, attempts: store.attempts, owners, openScore } });
   let taskContent;
   if (pending) {
     taskContent = resolution.readProjection && session && useSessionAccess && refreshProjections
@@ -493,7 +493,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
         [accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : '', store.refreshedAt ? msg(`状态更新于 ${clock(store.refreshedAt)}`, `Updated at ${clock(store.refreshedAt)}`) : ''].filter(Boolean).join(' · ')) : null,
       filters),
     destinationError ? h('p', { role: 'alert', className: 'pg-error', tabIndex: -1, ref: destinationAlert }, destinationError) : null,
-    view === 'tasks' ? taskPane : h(ScoringPane, { key: account ?? '', account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, active: scoreActive,
+    view === 'tasks' ? taskPane : h(ScoringPane, { key: account ?? '', account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, owners, active: scoreActive,
       openTask, headingRef: scoreHeading, picked: arrived ? destination.attempt : picked?.scope === accountScope ? picked.attempt : undefined,
       setPicked: (attempt) => setPicked({ scope: accountScope, attempt }),
       compare: !arrived && comparison.scope === accountScope ? comparison.keys : [], setCompare: (change) =>

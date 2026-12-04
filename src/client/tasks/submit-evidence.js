@@ -74,7 +74,12 @@ function attributedAttempt(state, attempt) {
     && Boolean(scope.baseUrl) && scope.baseUrl === attempt.baseUrl;
 }
 
-export function uniqueAttemptOwner(tasks, attempt, stateOf) {
-  const matches = tasks.filter((task) => attributedAttempt(stateOf(task), attempt));
-  return matches.length === 1 ? matches[0] : undefined;
+export function uniqueAttemptOwner(owners, attempt) {
+  let owner;
+  for (const [id, state] of owners ?? []) {
+    if (!attributedAttempt(state, attempt)) continue;
+    if (owner !== undefined) return undefined;
+    owner = id;
+  }
+  return owner;
 }

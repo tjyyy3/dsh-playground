@@ -10084,6 +10084,7 @@ for (const [identity, change] of [
   ['account', { account: 'account-b' }],
   ['platform', { platformBase: 'https://other.example.test' }],
   ['task', { selected: undefined }],
+  ['task verification', { resolution: { kind: 'pending' } }],
 ]) {
   test(`[review-138] a pending material authorization cannot resume after changing the ${identity}`, async (t) => {
     const request = raceMaterial('original-material-request');
@@ -12297,6 +12298,30 @@ test('[review-146c] the rail displays a material continuation conflict and retai
   assert.ok(panel.button(panel.renderElement(panel.workflow('quota')), '确认提交'));
 });
 
+test('[task-nav] pauses attempt polling until a pending destination has a verified account', async (t) => {
+  const f = await clientFixture(t);
+  const registered = f.registrations.get('playground.library');
+  const session = submitSession({ task: { challengeId: 'fixture', baseUrl: railBase },
+    receipt: { attemptId: 81, authorId: railAccount, baseUrl: railBase, scoringState: { state: 'evaluating' } } });
+  const reads = [];
+  const view = renderWithEffects(f, { type: registered.Component, props: { ...registered.definition.inject(),
+    section: 'submissions', active: true, libraryOnly: true, platformBase: railBase,
+    submissionDestination: { account: railAccount, baseUrl: railBase, challengeId: 'fixture' },
+    useSessions: (select) => select({ ids: [session.id], byId: { [session.id]: session } }),
+    query: async (input) => {
+      reads.push(input);
+      return { id: 81, challengeId: 'fixture', baseUrl: railBase, authorId: railAccount, scoringState: { state: 'evaluating' } };
+    },
+  } }, (node, props) => f.render(node.type, { ...node.props, ...props }));
+  t.after(() => view.unmount());
+  view.update({ authStatus: 'checking' });
+  await settle();
+  assert.deepEqual(reads, []);
+  view.update({ authStatus: 'authenticated', account: railAccount });
+  await settle();
+  assert.deepEqual(reads, [{ action: 'attempt', attemptId: 81, challengeId: 'fixture', baseUrl: railBase }]);
+});
+
 test('[task-nav] exact child round trip, scoped attribution, and a disappearing destination', async (t) => {
   const challenge = { id: 'a', title: 'Same title', baseUrl: railBase };
   const rows = ['a1', 'a2', 'b'].map((id) => ({
@@ -12340,6 +12365,12 @@ test('[task-nav] exact child round trip, scoped attribution, and a disappearing 
   tab('主控');
   const selectSecond = () => f.find(panel.taskDetails(), (n) => n.props?.className === 'pg-controller-row' && n.props.key === 'a2').props.onClick();
   selectSecond();
+  const auth = f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange;
+  auth('checking', undefined, railBase);
+  click(panel.taskDetails(), '查看提交记录');
+  assert.match(text(panel.taskDetails()), /正在核对连接身份/);
+  assert.equal(page().props.submissionDestination, undefined);
+  auth('authenticated', { id: railAccount }, railBase);
   const oldLink = buttonLabeled(f, panel.taskDetails(), '查看提交记录');
   byId.a2.parentId = 'another-controller';
   panel.render();
@@ -12422,6 +12453,14 @@ test('[task-nav] exact child round trip, scoped attribution, and a disappearing 
   selectFromRail(render(page()), 'a1');
   assert.equal(page().props.selected, 'a1');
   assert.doesNotMatch(text(render(page())), /参赛任务已不可见/);
+  tab('主控');
+  click(panel.taskDetails(), '查看提交记录');
+  assert.equal(page().props.selected, 'a2');
+  const useWorkspaces = panel.props.useWorkspaces;
+  panel.props.useWorkspaces = (select) => useWorkspaces((workspace) => select({ ...workspace, archivedSessionIds: ['controller'] }));
+  const archived = page();
+  assert.equal(archived.props.selected, 'a1');
+  assert.match(text(render(archived)), /参赛任务已不可见/);
 });
 
 for (const order of [['a1', 'a2'], ['a2', 'a1']]) {
@@ -12783,8 +12822,17 @@ for (const parentId of ['controller', 'other-controller']) {
     const card = () => f.find(panel.sidebar(), (n) => n.props?.className === 'pg-challenge-card');
     assert.match(text(card()), /已出分 · 4\/4.*最终分 25/);
     buttonLabeled(f, card(), '查看分数').props.onClick();
-    const target = f.find(panel.render(), (n) => n.type === 'playground.library' && n.props.section === 'submissions').props.submissionDestination;
-    assert.equal(target.address, undefined);
-    assert.equal(target.attempt.id, 7);
+    const slot = f.find(panel.render(), (n) => n.type === 'playground.library' && n.props.section === 'submissions');
+    assert.equal(slot.props.submissionDestination.address, undefined);
+    assert.equal(slot.props.submissionDestination.attempt.id, 7);
+    const library = f.registrations.get('playground.library');
+    const submission = f.render(library.Component, { ...library.definition.inject(), ...slot.props,
+      useSessions: panel.props.useSessions, useWorkspaces: panel.props.useWorkspaces });
+    const render = (element) => f.render(element.type, element.props);
+    const scoring = f.find(render(submission), (n) => n.type?.name === 'ScoringPane');
+    const scorecard = f.find(render(scoring), (n) => n.type?.name === 'Scorecard');
+    const score = render(scorecard);
+    assert.match(text(score), /25/);
+    assert.equal(buttonLabeled(f, score, '打开参赛任务'), undefined);
   });
 }

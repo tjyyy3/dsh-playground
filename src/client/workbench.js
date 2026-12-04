@@ -8,7 +8,7 @@ import { css } from './shared/styles.js';
 import { SubmitPage } from './tasks/submit-page.js';
 import { AuthStatusPanel } from './settings/auth.js';
 import { CatalogPanel } from './catalog/index.js';
-import { resolveControllerDestination, playgroundTaskSessions } from './tasks/sessions.js';
+import { knownTaskStates, resolveControllerDestination, playgroundTaskSessions } from './tasks/sessions.js';
 import { ArchivedTaskRow, TaskDetailDrawer, TaskSummaryRow } from './tasks/list.js';
 
 function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, controllerRowsPending, controllerWorkspaceId, submissionDestination, account, accountName, authStatus, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
@@ -72,7 +72,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   // Latest platform state of each task's submission. Mutable holder plus a version counter: it lives
   // in memory only and never reaches a session projection, so refreshing writes no conversation record.
   const [, setVersion] = React.useState(0);
-  const polling = useRequestScope([active, section, account, query]);
+  const shouldPoll = active && section !== 'catalog' && resolution?.kind !== 'pending';
+  const polling = useRequestScope([shouldPoll, section, account, query]);
   const store = React.useMemo(() => {
     const holder = { attempts: {}, refreshedAt: undefined, failed: false, partial: false, startedAt: undefined,
       version: 0, query: null, pendingKeys: [], taskKeys: [], receipts: new Map() };
@@ -101,14 +102,14 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   // Opening the workbench reads the pending submissions once. A mount that follows a cleanup, as in
   // StrictMode, starts over.
   React.useEffect(() => {
-    if (active && pageVisible() && section !== 'catalog') refresh(store.pendingKeys);
+    if (shouldPoll && pageVisible()) refresh(store.pendingKeys);
     return () => polling.abort('attempts');
   }, [polling]);
   // While any submission is unscored: every two minutes, and when the page becomes visible again unless a
   // round began in the last 30 seconds. It depends on whether anything is pending, not on which ids, so a
   // task finishing neither requests again nor resets the timer. The ids are read when a round starts.
   React.useEffect(() => {
-    if (!active || section === 'catalog' || !anyPending) return undefined;
+    if (!shouldPoll || !anyPending) return undefined;
     const tick = () => { if (pageVisible()) refresh(store.pendingKeys); };
     const onVisibility = () => { if (store.startedAt === undefined || Date.now() - store.startedAt >= visibleRefreshGapMs) tick(); };
     // Pending submissions that appear before any round has run (a list that loaded after mounting).
@@ -223,7 +224,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     } finally { action.finish(); }
   };
   if (section === 'submissions') return h(SubmitPage, {
-    active, account, accountName, authStatus, destination, resolution, destinationError: lostTarget ? unavailable : '',
+    active, account, accountName, authStatus, destination, resolution, owners: knownTaskStates(catalog, archivedIds), destinationError: lostTarget ? unavailable : '',
     workspaces: workspaceSnapshot?.items, taskSessions, archivedTasks, archive,
     byId: catalog.byId, projections: catalog.projectionsBySession, selected: session?.id, select: (id) => {
       if (lostTarget || destination?.address?.childSessionId !== id) setNavigation({ received: navigation.received });

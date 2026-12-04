@@ -6594,7 +6594,7 @@ function resolveControllerDestination(target, catalog, addresses, links, archive
   const link = links?.get(childSessionId);
   const matchesAddress = /* @__PURE__ */ __name((current) => current?.parentSessionId === parentSessionId && current.childSessionId === childSessionId && current.mode === mode, "matchesAddress");
   const unavailable = { kind: "unavailable" };
-  if (!childSessionId || !parentSessionId || !target.workspaceId || !target.baseUrl || mode !== "continuable" && mode !== "one-shot" || archivedIds?.includes(childSessionId) || session && (session.id !== childSessionId || session.parentId !== parentSessionId || session.workspaceId && session.workspaceId !== target.workspaceId) || address && !matchesAddress(address) || link && (!matchesAddress(link.address) || link.workspaceId !== target.workspaceId || link.challenge.baseUrl !== target.baseUrl || link.challenge.id !== target.challengeId)) return unavailable;
+  if (!childSessionId || !parentSessionId || !target.workspaceId || !target.baseUrl || mode !== "continuable" && mode !== "one-shot" || archivedIds?.includes(childSessionId) || archivedIds?.includes(parentSessionId) || session && (session.id !== childSessionId || session.parentId !== parentSessionId || session.workspaceId && session.workspaceId !== target.workspaceId) || address && !matchesAddress(address) || link && (!matchesAddress(link.address) || link.workspaceId !== target.workspaceId || link.challenge.baseUrl !== target.baseUrl || link.challenge.id !== target.challengeId)) return unavailable;
   if (!session || !address && !link) return rowsPending ? { kind: "pending" } : unavailable;
   const projection = catalog.projectionsBySession?.[childSessionId];
   if (projection ? projection.state !== "ready" : !session.projectionValues) return { kind: "pending", readProjection: true };
@@ -6606,6 +6606,20 @@ function resolveControllerDestination(target, catalog, addresses, links, archive
   return link && !target.attempt && !target.requireBinding ? { kind: "linked", link } : unavailable;
 }
 __name(resolveControllerDestination, "resolveControllerDestination");
+function knownTaskStates(catalog, archivedIds) {
+  const ids = /* @__PURE__ */ new Set([...catalog.ids, ...archivedIds ?? [], ...Object.keys(catalog.projectionsBySession ?? {})]);
+  for (const session of Object.values(catalog.byId)) {
+    if (session?.parentId) ids.add(session.id);
+  }
+  const owners = /* @__PURE__ */ new Map();
+  for (const id of ids) {
+    const projection = catalog.projectionsBySession?.[id];
+    const values = projection?.state === "ready" ? projection.values : catalog.byId[id]?.projectionValues;
+    if (values?.playgroundTask) owners.set(id, values.playgroundTask);
+  }
+  return owners;
+}
+__name(knownTaskStates, "knownTaskStates");
 
 // src/client/authoring/index.js
 var React17 = __toESM(require("react"), 1);
@@ -7046,16 +7060,21 @@ function attributedAttempt(state, attempt) {
   return !scope.conflict && scope.challengeId === attempt.challengeId && taskAttemptIds(state).includes(attempt.id) && Boolean(scope.baseUrl) && scope.baseUrl === attempt.baseUrl;
 }
 __name(attributedAttempt, "attributedAttempt");
-function uniqueAttemptOwner(tasks, attempt, stateOf2) {
-  const matches = tasks.filter((task) => attributedAttempt(stateOf2(task), attempt));
-  return matches.length === 1 ? matches[0] : void 0;
+function uniqueAttemptOwner(owners, attempt) {
+  let owner;
+  for (const [id, state] of owners ?? []) {
+    if (!attributedAttempt(state, attempt)) continue;
+    if (owner !== void 0) return void 0;
+    owner = id;
+  }
+  return owner;
 }
 __name(uniqueAttemptOwner, "uniqueAttemptOwner");
 
 // src/client/controller/challenge-progress.js
 function challengeProgress2(challenge, rows, workflows, ownerStates, account, platformAttempt) {
   const ownerRow = /* @__PURE__ */ __name((attempt) => {
-    const id = uniqueAttemptOwner([...ownerStates.keys()], attempt, (id2) => ownerStates.get(id2));
+    const id = uniqueAttemptOwner(ownerStates, attempt);
     return workflows.has(id) ? rows.find((row) => row.childId === id) : void 0;
   }, "ownerRow");
   const candidates = [];
@@ -9412,19 +9431,8 @@ function ControllerPanel(props) {
     completionScope
   };
   const workflowById = new Map(workflowTasks.map(({ session, state }) => [session.id, state]));
-  const ownerStates = new Map(workflowById);
-  if (challengeGroups.size) {
-    const knownSessions = /* @__PURE__ */ new Set([...sessions.ids, ...workspaces.archivedSessionIds ?? [], ...Object.keys(sessions.projectionsBySession ?? {})]);
-    for (const session of Object.values(sessions.byId)) {
-      if (session?.parentId) knownSessions.add(session.id);
-    }
-    for (const id of knownSessions) {
-      if (ownerStates.has(id)) continue;
-      const projection = sessions.projectionsBySession?.[id];
-      const values = projection?.state === "ready" ? projection.values : sessions.byId[id]?.projectionValues;
-      if (values?.playgroundTask) ownerStates.set(id, values.playgroundTask);
-    }
-  }
+  const ownerStates = challengeGroups.size ? knownTaskStates(sessions, workspaces.archivedSessionIds) : /* @__PURE__ */ new Map();
+  for (const [id, state] of workflowById) ownerStates.set(id, state);
   const accountResults = resultsSnapshot?.account === taskAccount && resultsSnapshot?.baseUrl === configuredBase ? resultsSnapshot : null;
   const milestonesByChallenge = new Map(accountResults?.milestones.map((item) => [item.challengeId, { ...item, baseUrl: accountResults.baseUrl }]));
   const navigation = React22.useRef(null);
@@ -9439,12 +9447,17 @@ function ControllerPanel(props) {
       archived: workspaces.archivedSessionIds,
       taskAccount,
       configuredBase,
+      authStatus,
       rowsPending: tasks?.kind !== "ready"
     };
   });
   const showHistory = /* @__PURE__ */ __name((item, challenge, attempt) => {
     const latest = navigation.current;
     if (latest.view !== "controller" || latest.expectedId !== expectedId || latest.workspaceId !== workspaceId || latest.taskAccount !== taskAccount || latest.configuredBase !== configuredBase) return;
+    if (latest.authStatus === "checking" || latest.authStatus === "unavailable") {
+      setTaskActionStatus(msg("正在核对连接身份，请稍后再查看提交记录。", "Wait for the sign-in check before opening submission history."));
+      return;
+    }
     const address = item && { parentSessionId: expectedId, childSessionId: item.childId, mode: item.mode };
     const target = { address, challengeId: challenge.id, baseUrl: challenge.baseUrl, attempt, account: taskAccount, workspaceId };
     const destination = address && resolveControllerDestination(
@@ -10839,9 +10852,9 @@ function olderDetail(summary2, detail) {
   return !after.scoreIsFinal && !after.failed && detail.bundleNotReceived !== true && !keepsWorkerProgress(summary2, detail);
 }
 __name(olderDetail, "olderDetail");
-function relatedRow(item, tasks, attempts, sessionId) {
-  const owner = uniqueAttemptOwner(tasks, item, stateOf);
-  const session = !sessionId || owner?.id === sessionId ? owner : void 0;
+function relatedRow(item, tasks, attempts, owners, sessionId) {
+  const owner = uniqueAttemptOwner(owners, item);
+  const session = !sessionId || owner === sessionId ? tasks.find((task) => task.id === owner) : void 0;
   const state = stateOf(session);
   const receipt = withLatestAttempt(state, attempts, session?.id);
   const latest = receiptAttemptId(receipt) === item.id;
@@ -10907,11 +10920,11 @@ function HistoryNotice({ history }) {
   );
 }
 __name(HistoryNotice, "HistoryNotice");
-function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, openScore }) {
+function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, owners, openScore }) {
   const pick = /* @__PURE__ */ __name((attempt) => {
     if (active && history.isCurrent()) openScore(attempt);
   }, "pick");
-  const rows = (history.items || []).map((item) => relatedRow(item, tasks, attempts, sessionId));
+  const rows = (history.items || []).map((item) => relatedRow(item, tasks, attempts, owners, sessionId));
   const recent = rows.find(({ attempt }) => attempt.id === attemptId) || rows[0];
   return h(
     "section",
@@ -11193,11 +11206,11 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh, headingR
   );
 }
 __name(Scorecard, "Scorecard");
-function ScoringPane({ history, account, challenge, status, query, attempts, tasks, openTask, active, picked, setPicked, compare, setCompare, headingRef }) {
+function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef }) {
   const scope = useRequestScope([account, query, active]);
   const [updates, setUpdates] = React24.useState({});
   const observedRow = /* @__PURE__ */ __name((item) => {
-    const row = relatedRow(item, tasks, attempts);
+    const row = relatedRow(item, tasks, attempts, owners);
     const update = updates.scope === scope ? updates.items[rowKey(item)] : void 0;
     return update?.observation === row.observation ? { ...row, attempt: update.attempt } : row;
   }, "observedRow");
@@ -11322,6 +11335,7 @@ function SubmitPage({
   destination,
   resolution,
   destinationError,
+  owners,
   taskSessions,
   archivedTasks,
   workspaces,
@@ -11394,6 +11408,8 @@ function SubmitPage({
     account,
     platformBase,
     archived,
+    destination,
+    resolution?.kind,
     projection?.state,
     projection?.values?.workingDirectory || session?.cwd,
     state.task?.challengeId,
@@ -11445,7 +11461,7 @@ function SubmitPage({
     workspaceOf,
     nav,
     platformBase,
-    history: { query, account, authStatus, active: taskActive, tasks, attempts: store2.attempts, openScore }
+    history: { query, account, authStatus, active: taskActive, tasks, attempts: store2.attempts, owners, openScore }
   }), "pane");
   let taskContent;
   if (pending) {
@@ -11587,6 +11603,7 @@ function SubmitPage({
       query,
       attempts: store2.attempts,
       tasks,
+      owners,
       active: scoreActive,
       openTask,
       headingRef: scoreHeading,
@@ -11651,7 +11668,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const [openFailure, setOpenFailure] = React25.useState({});
   const clearOpenError = /* @__PURE__ */ __name(() => setOpenFailure({}), "clearOpenError");
   const [, setVersion] = React25.useState(0);
-  const polling = useRequestScope([active, section, account, query]);
+  const shouldPoll = active && section !== "catalog" && resolution?.kind !== "pending";
+  const polling = useRequestScope([shouldPoll, section, account, query]);
   const store2 = React25.useMemo(() => {
     const holder = {
       attempts: {},
@@ -11691,11 +11709,11 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const refresh = /* @__PURE__ */ __name((keys) => refreshAttempts(store2, keys, polling), "refresh");
   const pageVisible = /* @__PURE__ */ __name(() => typeof document === "undefined" || document.visibilityState !== "hidden", "pageVisible");
   React25.useEffect(() => {
-    if (active && pageVisible() && section !== "catalog") refresh(store2.pendingKeys);
+    if (shouldPoll && pageVisible()) refresh(store2.pendingKeys);
     return () => polling.abort("attempts");
   }, [polling]);
   React25.useEffect(() => {
-    if (!active || section === "catalog" || !anyPending) return void 0;
+    if (!shouldPoll || !anyPending) return void 0;
     const tick = /* @__PURE__ */ __name(() => {
       if (pageVisible()) refresh(store2.pendingKeys);
     }, "tick");
@@ -11829,6 +11847,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     authStatus,
     destination,
     resolution,
+    owners: knownTaskStates(catalog, archivedIds),
     destinationError: lostTarget ? unavailable : "",
     workspaces: workspaceSnapshot?.items,
     taskSessions,

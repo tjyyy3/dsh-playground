@@ -6,7 +6,7 @@ import { currentReply, taskEvidence } from './task-evidence.js';
 
 export function challengeProgress(challenge, rows, workflows, ownerStates, account, platformAttempt) {
   const ownerRow = (attempt) => {
-    const id = uniqueAttemptOwner([...ownerStates.keys()], attempt, (id) => ownerStates.get(id));
+    const id = uniqueAttemptOwner(ownerStates, attempt);
     return workflows.has(id) ? rows.find((row) => row.childId === id) : undefined;
   };
   const candidates = [];
