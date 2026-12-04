@@ -8,24 +8,33 @@ const sortChallengeAttempts = (a, b) =>
   Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore))
   || sortSubmissionRows(a, b);
 
-export function challengeProgress(challenge, rows, workflows, ownerStates, account, platformAttempts = [], observations) {
+export function challengeProgress(challenge, rows, receiptStates, ownerStates, account, platformAttempts = [], observations) {
   const active = rows.find((row) => taskEvidence(row) === 'host');
   const milestones = active ? ['working'] : [];
   const ownerRow = (attempt) => {
     const id = uniqueAttemptOwner(ownerStates, attempt);
-    return workflows.has(id) ? rows.find((row) => row.childId === id) : undefined;
+    return receiptStates.has(id) ? rows.find((row) => row.childId === id) : undefined;
   };
   const candidates = new Map(platformAttempts.map((attempt) => [attempt.id, attempt]));
+  const receipts = new Map();
   for (const row of rows) {
-    const state = workflows.get(row.childId);
+    const state = receiptStates.get(row.childId);
     const receipt = state?.receipt;
     const id = receiptAttemptId(receipt);
     if (!id || !receiptBelongsTo(receipt, account)) continue;
     const scope = taskAttemptScope(state);
     if (!challenge.baseUrl || scope.baseUrl !== challenge.baseUrl || scope.challengeId !== challenge.id) continue;
+    const before = receipts.get(id);
+    const order = before && compareAttemptRevisions(before, receipt);
+    if (!before || order === 1 || (order !== -1 && Number.isFinite(attemptScore(receipt).finalScore)
+      && !Number.isFinite(attemptScore(before).finalScore))) {
+      receipts.set(id, receipt);
+    }
+  }
+  for (const [id, receipt] of receipts) {
     const observed = candidates.get(id) ?? observations?.get(id);
     const latest = observed?.challengeId === challenge.id && compareAttemptRevisions(observed, receipt) !== 1 ? observed : receipt;
-    candidates.set(id, { ...latest, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
+    candidates.set(id, { ...latest, challengeId: challenge.id, baseUrl: challenge.baseUrl, id });
   }
   const [best] = [...candidates.values()].sort(sortChallengeAttempts);
   if (best) {

@@ -11326,12 +11326,17 @@ function HomePanel({ sections, query, account, authStatus, workspace, inspection
 __name(HomePanel, "HomePanel");
 
 // src/client/tasks/sessions.js
-function playgroundTaskSessions(catalog, controllerTasks) {
-  const ids = /* @__PURE__ */ new Set([...catalog.ids, ...controllerTasks?.keys() ?? []]);
+function playgroundTaskSessions(catalog, controllerAddresses, controllerLinks) {
+  const ids = /* @__PURE__ */ new Set([...catalog.ids, ...controllerAddresses?.keys() ?? []]);
   return [...ids].map((id) => catalog.byId[id]).filter((session) => {
     if (!session) return false;
-    if (session.parentId) return controllerTasks?.get(session.id)?.parentSessionId === session.parentId;
-    return session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith("Playground · ");
+    if (!session.parentId) return session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith("Playground · ");
+    if (controllerAddresses?.get(session.id)?.parentSessionId !== session.parentId) return false;
+    const projection = catalog.projectionsBySession?.[session.id];
+    if (projection && projection.state !== "ready") return false;
+    const task = (projection ? projection.values : session.projectionValues)?.playgroundTask?.task;
+    const challenge = controllerLinks?.get(session.id)?.challenge;
+    return task && (!challenge || String(task.challengeId) === String(challenge.id) && (!task.baseUrl || !challenge.baseUrl || webRootOf(task.baseUrl) === webRootOf(challenge.baseUrl)));
   });
 }
 __name(playgroundTaskSessions, "playgroundTaskSessions");
@@ -11821,24 +11826,32 @@ __name(uniqueAttemptOwner, "uniqueAttemptOwner");
 
 // src/client/controller/challenge-progress.js
 var sortChallengeAttempts = /* @__PURE__ */ __name((a, b) => Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore)) || sortSubmissionRows(a, b), "sortChallengeAttempts");
-function challengeProgress2(challenge, rows, workflows, ownerStates, account, platformAttempts = [], observations) {
+function challengeProgress2(challenge, rows, receiptStates, ownerStates, account, platformAttempts = [], observations) {
   const active = rows.find((row) => taskEvidence(row) === "host");
   const milestones = active ? ["working"] : [];
   const ownerRow = /* @__PURE__ */ __name((attempt) => {
     const id = uniqueAttemptOwner(ownerStates, attempt);
-    return workflows.has(id) ? rows.find((row) => row.childId === id) : void 0;
+    return receiptStates.has(id) ? rows.find((row) => row.childId === id) : void 0;
   }, "ownerRow");
   const candidates = new Map(platformAttempts.map((attempt) => [attempt.id, attempt]));
+  const receipts = /* @__PURE__ */ new Map();
   for (const row of rows) {
-    const state = workflows.get(row.childId);
+    const state = receiptStates.get(row.childId);
     const receipt = state?.receipt;
     const id = receiptAttemptId(receipt);
     if (!id || !receiptBelongsTo(receipt, account)) continue;
     const scope = taskAttemptScope(state);
     if (!challenge.baseUrl || scope.baseUrl !== challenge.baseUrl || scope.challengeId !== challenge.id) continue;
+    const before = receipts.get(id);
+    const order = before && compareAttemptRevisions(before, receipt);
+    if (!before || order === 1 || order !== -1 && Number.isFinite(attemptScore(receipt).finalScore) && !Number.isFinite(attemptScore(before).finalScore)) {
+      receipts.set(id, receipt);
+    }
+  }
+  for (const [id, receipt] of receipts) {
     const observed = candidates.get(id) ?? observations?.get(id);
     const latest = observed?.challengeId === challenge.id && compareAttemptRevisions(observed, receipt) !== 1 ? observed : receipt;
-    candidates.set(id, { ...latest, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
+    candidates.set(id, { ...latest, challengeId: challenge.id, baseUrl: challenge.baseUrl, id });
   }
   const [best] = [...candidates.values()].sort(sortChallengeAttempts);
   if (best) {
@@ -13146,14 +13159,14 @@ function challengeName(row) {
   return msg(challenge?.titleZh || challenge?.title, challenge?.title || challenge?.titleZh) || challenge?.id || row.label || msg("未命名任务", "Untitled task");
 }
 __name(challengeName, "challengeName");
-function controllerWorkflowTasks(rows, sessions, archivedIds, controllerId) {
+function controllerWorkflowTasks(rows, sessions, archivedIds, controllerId, includeCached = false) {
   return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
     if (mode === "external" || category === "maintenance" || archivedIds?.includes(childId)) return [];
     const projection = sessions.projectionsBySession?.[childId];
-    if (projection && projection.state !== "ready") return [];
+    if (projection && projection.state !== "ready" && !includeCached) return [];
     const info = sessions.byId[childId];
     if (info?.parentId && info.parentId !== controllerId) return [];
-    const values = projection?.values ?? info?.projectionValues;
+    const values = (projection?.state === "ready" ? projection.values : void 0) ?? info?.projectionValues;
     const state = values?.playgroundTask;
     if (!state?.task || challenge && (String(state.task.challengeId) !== String(challenge.id) || state.task.baseUrl && challenge.baseUrl && webRootOf(state.task.baseUrl) !== webRootOf(challenge.baseUrl))) return [];
     return [{ session: {
@@ -13388,10 +13401,15 @@ var noSubscription2 = /* @__PURE__ */ __name(() => () => {
 function mergeControllerResults(previous, current) {
   const fresh = new Map([...current.evidence, ...current.items].map((item) => [item.id, item]));
   const sameScope = previous?.account === current.account && previous?.baseUrl === current.baseUrl;
-  const observations = new Map(current.partial && sameScope ? previous.observations : []);
-  for (const [id, item] of fresh) observations.set(id, item);
+  const prior = sameScope ? previous.observations : void 0;
+  const observations = new Map(current.partial ? prior : []);
+  for (const [id, item] of fresh) {
+    const before = prior?.get(id);
+    observations.set(id, before && compareAttemptRevisions(before, item) === -1 ? before : item);
+  }
+  const items = current.items.map(({ id }) => observations.get(id));
   const candidates = [...observations.values()].filter((item) => fresh.has(item.id) || Number.isFinite(attemptScore(item).finalScore));
-  return { ...current, candidates, observations };
+  return { ...current, items, candidates, observations };
 }
 __name(mergeControllerResults, "mergeControllerResults");
 function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, taskRevision, submissionChanges, onResults }) {
@@ -14231,7 +14249,11 @@ function ControllerPanel(props) {
   const controllerRows = tasks?.kind === "ready" ? tasks.rows : void 0;
   const taskRows = controllerRows?.filter(({ category }) => category !== "maintenance");
   const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds, expectedId);
-  const controllerTaskAddresses = new Map(workflowTasks.filter(({ mode }) => mode === "continuable" || mode === "one-shot").map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
+  const controllerTaskAddresses = new Map(taskRows?.flatMap(({ childId, mode }) => {
+    const child = sessions.byId[childId];
+    if (!expectedId || !child || child.id !== childId || child.parentId !== expectedId || child.workspaceId && child.workspaceId !== workspaceId || workspaces.archivedSessionIds?.includes(childId) || mode !== "continuable" && mode !== "one-shot") return [];
+    return [[childId, { parentSessionId: expectedId, childSessionId: childId, mode }]];
+  }));
   const controllerTaskLinks = new Map(taskRows?.flatMap(({ childId, mode, challenge, label: label2 }) => challenge && (mode === "continuable" || mode === "one-shot") ? [[childId, { address: { parentSessionId: expectedId, childSessionId: childId, mode }, challenge, workspaceId, label: label2 }]] : []));
   const taskAccount = authStatus === "authenticated" ? accountId : void 0;
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
@@ -14255,6 +14277,7 @@ function ControllerPanel(props) {
     completionScope
   };
   const workflowById = new Map(workflowTasks.map(({ session, state }) => [session.id, state]));
+  const receiptStates = new Map(controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds, expectedId, true).map(({ session, state }) => [session.id, state]));
   const ownerStates = challengeGroups.size ? knownTaskStates(sessions, workspaces.archivedSessionIds) : /* @__PURE__ */ new Map();
   for (const [id, state] of workflowById) ownerStates.set(id, state);
   const accountResults = resultsSnapshot?.account === taskAccount && resultsSnapshot?.baseUrl === configuredBase ? resultsSnapshot : null;
@@ -14414,7 +14437,7 @@ function ControllerPanel(props) {
     const progress = challenge && challengeProgress2(
       challenge,
       rows,
-      workflowById,
+      receiptStates,
       ownerStates,
       challenge.baseUrl === configuredBase ? taskAccount : void 0,
       challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : void 0,
@@ -16542,7 +16565,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const archivedIds = workspaceSnapshot?.archivedSessionIds;
   const archiveAvailable = Array.isArray(archivedIds);
   const archivedSet = new Set(archiveAvailable ? archivedIds : []);
-  const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses).filter((session2) => !archivedSet.has(session2.parentId));
+  const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses, controllerTaskLinks).filter((session2) => !archivedSet.has(session2.parentId));
   const taskSessions = allTaskSessions.filter((session2) => !archivedSet.has(session2.id));
   const archivedTasks = allTaskSessions.filter((session2) => archivedSet.has(session2.id));
   const [selected, setSelected] = React25.useState(() => taskSessions.find((session2) => (session2.retainedBy?.mainView ?? 0) > 0)?.id || taskSessions[0]?.id || "");

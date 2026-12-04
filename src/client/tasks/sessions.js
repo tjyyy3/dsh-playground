@@ -1,9 +1,17 @@
-export function playgroundTaskSessions(catalog, controllerTasks) {
-  const ids = new Set([...catalog.ids, ...controllerTasks?.keys() ?? []]);
+import { webRootOf } from '../shared/web-address.js';
+
+export function playgroundTaskSessions(catalog, controllerAddresses, controllerLinks) {
+  const ids = new Set([...catalog.ids, ...controllerAddresses?.keys() ?? []]);
   return [...ids].map((id) => catalog.byId[id]).filter((session) => {
     if (!session) return false;
-    if (session.parentId) return controllerTasks?.get(session.id)?.parentSessionId === session.parentId;
-    return session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith('Playground · ');
+    if (!session.parentId) return session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith('Playground · ');
+    if (controllerAddresses?.get(session.id)?.parentSessionId !== session.parentId) return false;
+    const projection = catalog.projectionsBySession?.[session.id];
+    if (projection && projection.state !== 'ready') return false;
+    const task = (projection ? projection.values : session.projectionValues)?.playgroundTask?.task;
+    const challenge = controllerLinks?.get(session.id)?.challenge;
+    return task && (!challenge || (String(task.challengeId) === String(challenge.id)
+      && (!task.baseUrl || !challenge.baseUrl || webRootOf(task.baseUrl) === webRootOf(challenge.baseUrl))));
   });
 }
 

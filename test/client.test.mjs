@@ -13076,7 +13076,7 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
   const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'linked', mode: 'continuable',
     state: 'unknown', challenge: railChallenge }] });
   const { f } = panel;
-  const scored = { ...submitFinal, challengeId: railChallenge.id, authorId: railAccount };
+  const scored = { ...submitFinal, challengeId: railChallenge.id, authorId: railAccount, updatedAt: '2026-11-26T17:00:00Z' };
   const linked = { id: 'linked', parentId: 'controller', projectionValues: { playgroundTask: {
     task: { challengeId: railChallenge.id, baseUrl: railBase },
     receipt: { ...scored, attemptId: scored.id },
@@ -13105,6 +13105,14 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
   assert.doesNotMatch(text(milestones), /未开始|在做|\/4/);
 
   const unscored = { ...scored, id: 27, status: 'scoring', scoringState: { state: 'evaluating' } };
+  result = response([{ ...unscored, id: scored.id, updatedAt: '2026-11-26T16:30:00Z' }], true);
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.match(text(card()), /最终分 71\.5/);
+  const recentResults = f.find(panel.sidebar(), (node) => node.type?.name === 'ControllerRailResults');
+  assert.match(text(f.render(recentResults.type, recentResults.props)), /71\.5/);
+
   result = response([unscored], true);
   panel.refresh();
   view.update(reader().props);
@@ -13399,7 +13407,8 @@ test('[progress ownership] an Agent receipt advances only its verifying account'
     scoringState: { state: 'evaluating' } };
   const state = { task: { challengeId: challenge.id, baseUrl: railBase }, receipt, attemptIds: [9] };
   const byId = { active: { id: 'active', parentId: 'controller', projectionValues: { playgroundTask: state } } };
-  panel.props.useSessions = (select) => select({ ids: ['active'], byId });
+  const catalog = { ids: ['active'], byId, projectionsBySession: {} };
+  panel.props.useSessions = (select) => select(catalog);
   const authAs = (id) => f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel')
     .props.onStatusChange('authenticated', { id }, railBase);
   const card = () => f.find(panel.sidebar(), (n) => n.props?.className === 'pg-challenge-card');
@@ -13410,6 +13419,10 @@ test('[progress ownership] an Agent receipt advances only its verifying account'
   receipt.scoringState = { state: 'final', scoreIsFinal: true, displayScore: 0 };
   assert.match(text(card()), /已出分.*最终分 0/);
   assert.equal((text(card()).match(/最终分 0/g) ?? []).length, 1);
+  for (const state of ['idle', 'error']) {
+    catalog.projectionsBySession.active = { state };
+    assert.match(text(card()), /已出分.*最终分 0/);
+  }
   authAs('different-account');
   assert.match(text(card()), /在做/);
   assert.doesNotMatch(text(card()), /#9|最终分 0/);
@@ -13475,5 +13488,8 @@ for (const ordered of [['newer', 'older'], ['older', 'newer']]) {
     await settle();
     const card = f.find(panel.sidebar(), (node) => node.props?.className === 'pg-challenge-card');
     assert.match(text(card), /最终分 71\.5/);
+    older.updatedAt = newer.updatedAt;
+    const tied = f.find(panel.sidebar(), (node) => node.props?.className === 'pg-challenge-card');
+    assert.match(text(tied), /最终分 71\.5/);
   });
 }

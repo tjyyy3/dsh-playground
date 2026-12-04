@@ -20,7 +20,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const archivedIds = workspaceSnapshot?.archivedSessionIds;
   const archiveAvailable = Array.isArray(archivedIds);
   const archivedSet = new Set(archiveAvailable ? archivedIds : []);
-  const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses)
+  const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses, controllerTaskLinks)
     .filter((session) => !archivedSet.has(session.parentId));
   // Everything below counts, refreshes and selects by default from the tasks that are not archived.
   const taskSessions = allTaskSessions.filter((session) => !archivedSet.has(session.id));

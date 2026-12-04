@@ -597,9 +597,13 @@ function ControllerPanel(props) {
   const controllerRows = tasks?.kind === 'ready' ? tasks.rows : undefined;
   const taskRows = controllerRows?.filter(({ category }) => category !== 'maintenance');
   const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds, expectedId);
-  const controllerTaskAddresses = new Map(workflowTasks
-    .filter(({ mode }) => mode === 'continuable' || mode === 'one-shot')
-    .map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
+  const controllerTaskAddresses = new Map(taskRows?.flatMap(({ childId, mode }) => {
+    const child = sessions.byId[childId];
+    if (!expectedId || !child || child.id !== childId || child.parentId !== expectedId
+      || (child.workspaceId && child.workspaceId !== workspaceId) || workspaces.archivedSessionIds?.includes(childId)
+      || (mode !== 'continuable' && mode !== 'one-shot')) return [];
+    return [[childId, { parentSessionId: expectedId, childSessionId: childId, mode }]];
+  }));
   const controllerTaskLinks = new Map(taskRows?.flatMap(({ childId, mode, challenge, label }) =>
     challenge && (mode === 'continuable' || mode === 'one-shot')
       ? [[childId, { address: { parentSessionId: expectedId, childSessionId: childId, mode }, challenge, workspaceId, label }]]
@@ -619,6 +623,8 @@ function ControllerPanel(props) {
     refreshProjections: props.refreshProjections, completionScope,
   };
   const workflowById = new Map(workflowTasks.map(({ session, state }) => [session.id, state]));
+  const receiptStates = new Map(controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds, expectedId, true)
+    .map(({ session, state }) => [session.id, state]));
   const ownerStates = challengeGroups.size ? knownTaskStates(sessions, workspaces.archivedSessionIds) : new Map();
   for (const [id, state] of workflowById) ownerStates.set(id, state);
   const accountResults = resultsSnapshot?.account === taskAccount && resultsSnapshot?.baseUrl === configuredBase ? resultsSnapshot : null;
@@ -733,7 +739,7 @@ function ControllerPanel(props) {
   const output = row && currentReply(row);
   const taskGroup = (key, rows, title, subtitle, initiallyOpen = false, className = 'pg-controller-challenge', challenge, compact = false) => {
     const open = groupOpen.get(key) ?? (initiallyOpen && !challenge);
-    const progress = challenge && challengeProgress(challenge, rows, workflowById, ownerStates,
+    const progress = challenge && challengeProgress(challenge, rows, receiptStates, ownerStates,
       challenge.baseUrl === configuredBase ? taskAccount : undefined,
       challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : undefined,
       challenge.baseUrl === configuredBase ? accountResults?.observations : undefined);

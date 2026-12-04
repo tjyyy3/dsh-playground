@@ -968,6 +968,8 @@ test('[submit-page] reads account-wide pages and scoring totals without changing
   assert.equal(first.milestones.find(({ challengeId }) => challengeId === 'alpha').scoringState.displayScore, 71.5);
   assert.deepEqual(first.milestones.map(({ authorId }) => authorId), ['member', 'member', 'member']);
   assert.equal(first.items[1].bundleNotReceived, true);
+  assert.equal(first.attemptEvidence, undefined);
+  assert.equal(query.safeParse({ ...input, baseUrl: client.baseUrl }).success, false);
   const next = await service.query(query.parse({ ...input, cursor: first.nextCursor }), signal);
   assert.deepEqual(next.items.map(({ id }) => id), [1]);
   assert.equal(next.nextCursor, null);
@@ -1000,6 +1002,8 @@ test('controller history includes verified revisions outside the recent page', a
   assert.equal(reads, 0);
   const first = await read();
   assert.deepEqual(first.items.map(({ id }) => id), [6, 5, 4, 3]);
+  assert.deepEqual(Object.keys(first).sort(), ['attemptEvidence', 'baseUrl', 'items', 'ok']);
+  assert.deepEqual(first.items, first.attemptEvidence.slice(0, 4));
   assert.deepEqual(first.attemptEvidence.filter(({ id }) => id < 3)
     .map(({ id, scoringState }) => [id, scoringState.displayScore]), [[2, 0], [1, 61]]);
   assert.ok(first.attemptEvidence.every(({ authorId }) => authorId === 'member'));
