@@ -9367,11 +9367,16 @@ test('[home-progressive] a pending participation count leaves the other stats an
   for (const content of ['野外测量练习赛', '比较虚构地图', '样例研究员']) assert.ok(text(tree).includes(content));
 });
 
-test('[home-progressive] one Home refresh reloads all public sections and recovers a failed block', async (t) => {
+test('[home-progressive] one Home refresh reloads all public sections and recovers a failed block while background reads are pending', async (t) => {
   const calls = [];
+  let backgroundSignal;
   const feedResponse = Promise.withResolvers();
-  const page = await homeFixture(t, undefined, { query: async (input) => {
+  const page = await homeFixture(t, undefined, { query: async (input, signal) => {
     calls.push(input.section ?? input.action);
+    if (input.section === 'participation' && !backgroundSignal) {
+      backgroundSignal = signal;
+      return new Promise(() => {});
+    }
     if (input.section === 'feed') return calls.filter((section) => section === 'feed').length === 1
       ? { ok: false } : feedResponse.promise;
     return homeSectionReply(homeReply, input);
@@ -9380,17 +9385,24 @@ test('[home-progressive] one Home refresh reloads all public sections and recove
   assert.match(text(tree), /读取失败/);
   assert.match(text(tree), /比较虚构地图/);
   const before = calls.length;
-  buttonLabeled(page.f, tree, '刷新首页').props.onClick();
+  const refresh = buttonLabeled(page.f, tree, '刷新首页');
+  assert.equal(refresh.props['aria-disabled'], false);
+  const refreshed = refresh.props.onClick();
   await settle();
+  assert.equal(backgroundSignal.aborted, true);
   assert.deepEqual(calls.slice(before), homeSections);
   const element = page.home();
   const during = page.f.render(element.type, element.props);
-  assert.equal(buttonLabeled(page.f, during, '刷新中…').props.disabled, true);
+  const busy = buttonLabeled(page.f, during, '刷新中…');
+  assert.equal(busy.props['aria-disabled'], true);
+  assert.equal(busy.props.disabled, undefined);
+  await busy.props.onClick();
+  assert.deepEqual(calls.slice(before), homeSections);
   assert.match(text(during), /比较虚构地图/);
   feedResponse.resolve(homeSectionReply(homeReply, { section: 'feed' }));
-  await settle();
+  await refreshed;
   const after = page.f.render(element.type, element.props);
-  assert.equal(buttonLabeled(page.f, after, '刷新首页').props.disabled, false);
+  assert.equal(buttonLabeled(page.f, after, '刷新首页').props['aria-disabled'], false);
   assert.match(text(after), /样例研究员/);
 });
 

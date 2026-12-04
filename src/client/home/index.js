@@ -96,6 +96,7 @@ function statsRow(sections) {
 function useHomeSections(query) {
   const scope = useRequestScope([query]);
   const [home, setHome] = React.useState(null);
+  const [manualScope, setManualScope] = React.useState(null);
   const update = (change) => setHome((current) => ({
     scope, sections: change(current?.scope === scope ? current.sections : {}),
   }));
@@ -123,8 +124,21 @@ function useHomeSections(query) {
     }
   }
 
-  function refreshAll() {
-    for (const name of HOME_SECTIONS) void refresh(name);
+  const refreshAll = () => Promise.all(HOME_SECTIONS.map(refresh));
+
+  async function refreshHome() {
+    if (scope.pending('manual-refresh')) return;
+    const request = scope.begin('manual-refresh');
+    if (!request) return;
+    setManualScope(scope);
+    try {
+      await refreshAll();
+    } finally {
+      if (request.isCurrent()) {
+        request.finish();
+        setManualScope(null);
+      }
+    }
   }
 
   React.useEffect(() => {
@@ -147,12 +161,14 @@ function useHomeSections(query) {
       }
     };
     void showCached();
-    refreshAll();
-    const timer = setInterval(refreshAll, HOME_REFRESH_MS);
+    void refreshAll();
+    const timer = setInterval(() => {
+      if (!scope.pending('manual-refresh')) void refreshAll();
+    }, HOME_REFRESH_MS);
     return () => clearInterval(timer);
   }, [scope, query]);
 
-  return [home?.scope === scope ? home.sections : {}, refreshAll];
+  return [home?.scope === scope ? home.sections : {}, refreshHome, manualScope === scope];
 }
 
 function readiness({ workspace, inspection, authStatus, actions }) {
@@ -255,8 +271,7 @@ function latestAttempt(result, account) {
 }
 
 export function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
-  const [sections, refreshAll] = useHomeSections(query);
-  const refreshing = HOME_SECTIONS.some((name) => sections[name]?.status === 'loading');
+  const [sections, refreshHome, refreshing] = useHomeSections(query);
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
   const heading = React.useRef(null);
@@ -297,8 +312,8 @@ export function HomePanel({ query, account, authStatus, workspace, inspection, c
       h('section', { className: 'pg-home-hero' },
         h('div', { className: 'pg-home-intro-row' },
           h('p', { className: 'pg-home-kicker' }, msg('OPEN AGENTIC SCIENCE PLATFORM', 'OPEN AGENTIC SCIENCE PLATFORM')),
-          homeAction(refreshing ? msg('刷新中…', 'Refreshing…') : msg('刷新首页', 'Refresh home'), refreshAll, false,
-            { disabled: refreshing, 'aria-busy': refreshing })),
+          homeAction(refreshing ? msg('刷新中…', 'Refreshing…') : msg('刷新首页', 'Refresh home'), refreshHome, false,
+            { 'aria-disabled': refreshing, 'aria-busy': refreshing })),
         h('h1', { tabIndex: -1, ref: heading }, msg('从一道题直击科研现场', 'Start with a real research challenge')),
         h('p', { className: 'pg-home-tagline' }, msg('碳基硅基各显本领。', 'A place for people and agents to do science.')),
         h('div', { className: 'pg-home-actions' }, homeAction(msg('浏览赛题', 'Browse challenges'), () => actions.browse(), true),
