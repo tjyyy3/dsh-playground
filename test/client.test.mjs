@@ -10457,6 +10457,35 @@ test('[onboarding] settings follow the order of manual CLI checks and changed Ho
   assert.ok(h.f.find(section(), buttonLabelled('重试')));
 });
 
+for (const result of [{ status: 'runnable', version: '1.0.0' }, { status: 'timeout' }]) {
+  test(`[onboarding] a newer advisory survives an in-flight manual probe that reports ${result.status}`, async (t) => {
+    const h = await settingsPageFixture(t, { cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
+    const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
+    const response = deferred();
+    h.props.query = () => response.promise;
+
+    const checking = h.f.find(section(), buttonLabelled('检测本机 CLI')).props.onClick();
+    h.reportCliUpdate({ current: '2.0.0', latest: '2.0.1' });
+    response.resolve(result);
+    await checking;
+
+    assert.match(text(section()), result.status === 'runnable' ? /可运行.*1\.0\.0/ : /检测超时/);
+    assert.match(text(section()), /CLI 需更新.*2\.0\.0.*2\.0\.1/);
+  });
+}
+
+test('[onboarding] a delayed cached advisory does not warn when its target version is already installed', async (t) => {
+  const h = await settingsPageFixture(t);
+  const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
+  h.props.query = async () => ({ status: 'runnable', version: '2.0.1' });
+
+  await h.f.find(section(), buttonLabelled('检测本机 CLI')).props.onClick();
+  h.reportCliUpdate({ current: '2.0.0', latest: '2.0.1' });
+
+  assert.match(text(section()), /可运行.*2\.0\.1/);
+  assert.doesNotMatch(text(section()), /CLI 需更新/);
+});
+
 test('[onboarding] offline help is reachable from all tabs, copies the fixed feedback address and focuses diagnostics', async (t) => {
   let copied, denied = false;
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {

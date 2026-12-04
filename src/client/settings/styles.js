@@ -27,7 +27,7 @@ export const settingsCss = `
   .pg-settings-main { flex:1; min-width:0 }
   .pg-settings-content { display:flex; flex-direction:column; gap:28px; max-width:860px; padding:26px 32px 60px }
   .pg-settings-section { display:flex; flex-direction:column; gap:12px; min-width:0; scroll-margin-block-start:${sectionScrollMargin}px }
-  .pg-settings-section:focus { outline:none }
+  .pg-settings-section:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px }
   .pg-settings-section[data-section=account],.pg-settings-auth { display:grid; gap:14px }
   .pg-settings-section:is([data-section=api],[data-section=diagnostics]) { gap:10px }
   .pg-settings-diagnostics { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }

@@ -909,9 +909,13 @@ test('[onboarding] configured CLI timeouts produce valid millisecond deadlines',
   assert.deepEqual(await createPlaygroundCli({ command, timeoutMs: cliTimeoutMs }).checkVersion(), { status: 'runnable', version: '2.0.0' });
 });
 
-test('[onboarding] Windows cmd wrappers identify missing Node across localized diagnostics', { skip: process.platform !== 'win32' }, async () => {
+test('[onboarding] Windows cmd wrappers identify missing Node across localized diagnostics', { skip: process.platform !== 'win32' }, async (t) => {
   const wrapperRoot = await mkdtemp(join(process.cwd(), '.cli-probe-'));
   const command = join(wrapperRoot, 'probe.cmd');
+  t.after(async () => {
+    await rm(command, { force: true });
+    await rmdir(wrapperRoot);
+  });
   const cli = createPlaygroundCli({ command, baseUrl: 'http://offline.invalid' });
   await withEnv({ PATH: wrapperRoot }, async () => {
     for (const [line, status] of [

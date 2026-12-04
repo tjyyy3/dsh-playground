@@ -2060,7 +2060,7 @@ var settingsCss = `
   .pg-settings-main { flex:1; min-width:0 }
   .pg-settings-content { display:flex; flex-direction:column; gap:28px; max-width:860px; padding:26px 32px 60px }
   .pg-settings-section { display:flex; flex-direction:column; gap:12px; min-width:0; scroll-margin-block-start:${sectionScrollMargin}px }
-  .pg-settings-section:focus { outline:none }
+  .pg-settings-section:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px }
   .pg-settings-section[data-section=account],.pg-settings-auth { display:grid; gap:14px }
   .pg-settings-section:is([data-section=api],[data-section=diagnostics]) { gap:10px }
   .pg-settings-diagnostics { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
@@ -2188,7 +2188,8 @@ function SettingsPage({
   const { version: version2 } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
   const matchingVersion = cliResult?.version === cliUpdate?.current;
-  const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== "checking" && (matchingVersion || cliUpdate !== cliResult?.updateAtCheck);
+  const verifiedLatest = cliResult?.version === cliUpdate?.latest;
+  const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== "checking" && !verifiedLatest && (matchingVersion || cliUpdate !== cliResult?.updateAtCheck);
   const labels2 = {
     account: msg("账号与令牌", "Account and token"),
     cli: msg("Playground CLI", "Playground CLI"),
@@ -8630,6 +8631,7 @@ function ControllerPanel(props) {
     if (cliScope.pending("version")) return;
     const request = cliScope.begin("version");
     if (!request) return;
+    const updateAtCheck = selection.cliUpdate;
     setCliResult({ status: "checking" });
     let result;
     try {
@@ -8638,7 +8640,7 @@ function ControllerPanel(props) {
       result = { status: "failed" };
     }
     if (request.isCurrent()) {
-      selection.cliResult = { ...result, updateAtCheck: selection.cliUpdate };
+      selection.cliResult = { ...result, updateAtCheck };
       setCliResult(selection.cliResult);
     }
     request.finish();

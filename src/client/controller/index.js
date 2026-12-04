@@ -229,6 +229,7 @@ function ControllerPanel(props) {
     if (cliScope.pending('version')) return;
     const request = cliScope.begin('version');
     if (!request) return;
+    const updateAtCheck = selection.cliUpdate;
     setCliResult({ status: 'checking' });
     let result;
     try {
@@ -237,7 +238,7 @@ function ControllerPanel(props) {
       result = { status: 'failed' };
     }
     if (request.isCurrent()) {
-      selection.cliResult = { ...result, updateAtCheck: selection.cliUpdate };
+      selection.cliResult = { ...result, updateAtCheck };
       setCliResult(selection.cliResult);
     }
     request.finish();
