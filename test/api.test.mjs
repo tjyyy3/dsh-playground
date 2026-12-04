@@ -503,6 +503,17 @@ test('getChallenge returns content and resources', async () => {
   assert.equal(detail.hackathonSeasonId, undefined);
 });
 
+test('challenge detail keeps only zoned ISO round deadlines with a valid calendar date', async () => {
+  for (const roundEndAt of [null, 1234, '12/4/2026', '2026-02-30T12:00:00Z', '2026-12-04T12:00:00',
+    '2026-12-04T12:00:00+00:00', '2026-12-04T20:00:00+08:00']) {
+    const client = createPlaygroundClient({ baseUrl: 'https://example.test', fetchImpl: async () =>
+      jsonResponse({ id: 'demo', title: 'Demo', roundEndAt, roundStartAt: '2026-01-01T00:00:00Z' }) });
+    const detail = await client.getChallenge('demo');
+    assert.equal(detail.roundEndAt, String(roundEndAt).includes('+') ? roundEndAt : undefined);
+    assert.equal(detail.roundStartAt, undefined);
+  }
+});
+
 test('getChallenge uses an explicit token or an explicit anonymous request without resolving credentials', async () => {
   const requests = [];
   let tokenLookups = 0;

@@ -271,7 +271,7 @@ function latestAttempt(result, account) {
       ? item : latest, undefined);
 }
 
-export function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
+export function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
   const heading = React.useRef(null);
@@ -321,7 +321,7 @@ export function HomePanel({ sections, query, account, authStatus, workspace, ins
         latest: authStatus === 'authenticated' && attempt?.account === account ? attempt?.value : undefined, actions })),
     competitionsSection(sections.competitions, now, actions),
     latestSection || feedSection ? h('div', { className: 'pg-home-lists' }, latestSection, feedSection) : null,
-    detail ? h(ChallengeDetailDrawer, { key: detail.id, challenge: detail, query, handoff, requestTask,
+    detail ? h(ChallengeDetailDrawer, { key: detail.id, challenge: detail, query, handoff, requestTask, renderFactorySlot,
       progress: detailProgress,
       close: () => setDetail(null), focusFallback: () => [entries.current.get(detail.id), heading.current] }) : null);
 }
