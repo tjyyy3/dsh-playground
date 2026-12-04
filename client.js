@@ -11,8 +11,8 @@ var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
+  for (var name2 in all)
+    __defProp(target, name2, { get: all[name2], enumerable: true });
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
@@ -158,14 +158,14 @@ var isScheme = /* @__PURE__ */ __name((word) => new RegExp(`^(?:${AUTH_SCHEMES})
 var AUTH_QUOTED = /\b((?:proxy-)?authorization)(\\?["']?\s*[:=]\s*)(\\?["'])(?!<)((?:(?!\3)[^])*)(\3|$)/gi;
 var AUTH_PARAM = `[\\w-]+=(?:\\\\?"[^"\\\\]*(?:\\\\?"|$)|[^\\s,;'"\\\\]*)`;
 var AUTH_HEADER = new RegExp(`\\b((?:proxy-)?authorization)(\\\\?["']?\\s*[:=]\\s*)(?!<)([^\\s,;'"\\\\]+)(?:(\\s+)(${AUTH_PARAM}(?:\\s*,\\s*${AUTH_PARAM})*|[^\\s,;'"\\\\]+))?`, "gi");
-function authHeader(match, key2, separator, first, space, rest) {
+function authHeader(match, key2, separator, first, space2, rest) {
   if (isScheme(first)) return rest && !rest.startsWith("<") ? `${key2}${separator}${first} ${HIDDEN}` : match;
   if (rest && /^[A-Za-z][A-Za-z-]*$/.test(first)) return `${key2}${separator}${HIDDEN}`;
-  return `${key2}${separator}${HIDDEN}${space || ""}${rest || ""}`;
+  return `${key2}${separator}${HIDDEN}${space2 || ""}${rest || ""}`;
 }
 __name(authHeader, "authHeader");
-function authQuoted(match, key2, separator, quote, content, close) {
-  const scheme = /^([^\s]+)\s+\S/.exec(content);
+function authQuoted(match, key2, separator, quote, content2, close) {
+  const scheme = /^([^\s]+)\s+\S/.exec(content2);
   return `${key2}${separator}${quote}${scheme && isScheme(scheme[1]) ? `${scheme[1]} ` : ""}${HIDDEN}${close}`;
 }
 __name(authQuoted, "authQuoted");
@@ -388,7 +388,7 @@ function createDiagnostics() {
       const cleaned = cleanDetail(displayedText);
       if (!cleaned) return;
       const [, zh, en] = failureReasons.find(([pattern]) => pattern.test(cleaned)) ?? [null, "操作失败", "Operation failed"];
-      const files = (cleaned.match(/(?<![\w./\\-])[\w.-]+\.(?:zip|json)(?![\w./\\-])/g) ?? []).filter((name) => conventionalFiles.includes(name));
+      const files = (cleaned.match(/(?<![\w./\\-])[\w.-]+\.(?:zip|json)(?![\w./\\-])/g) ?? []).filter((name2) => conventionalFiles.includes(name2));
       const detail = /* @__PURE__ */ __name((label2) => Array.from([label2, ...new Set(files)].join(" · ")).slice(0, 200).join(""), "detail");
       errors.unshift({ time: (/* @__PURE__ */ new Date()).toISOString(), source, detail: [detail(zh), detail(en)] });
       if (errors.length > 5) errors.pop();
@@ -884,8 +884,8 @@ var locales = {
     }
   }
 };
-function stateLabel(state, t) {
-  return Object.hasOwn(locales.en.states, state) ? t(`states.${state}`) : state || t("unknown");
+function stateLabel(state, t2) {
+  return Object.hasOwn(locales.en.states, state) ? t2(`states.${state}`) : state || t2("unknown");
 }
 __name(stateLabel, "stateLabel");
 var zhText = /* @__PURE__ */ __name((key2) => key2.split(".").reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key2, "zhText");
@@ -1199,7 +1199,7 @@ function accountCard({
   cancelDraft,
   removeToken
 }) {
-  const name = user.name || user.email;
+  const name2 = user.name || user.email;
   const status = checking ? "checking" : current.authenticated ? "signed-in" : refused ? "invalid" : failedCheck || current.error ? "error" : "signed-out";
   const host = openableWebUrl(current.baseUrl);
   const platform = host ? new URL(host).host : "";
@@ -1215,7 +1215,7 @@ function accountCard({
   return h(
     "div",
     { className: "pg-settings-account-card", "data-status": status },
-    h("span", { className: "pg-settings-avatar", "aria-hidden": true }, name ? Array.from(name).slice(0, 2).join("").toLocaleUpperCase() : "—"),
+    h("span", { className: "pg-settings-avatar", "aria-hidden": true }, name2 ? Array.from(name2).slice(0, 2).join("").toLocaleUpperCase() : "—"),
     h(
       "div",
       { className: "pg-settings-account-info", role: "status", tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
@@ -1224,7 +1224,7 @@ function accountCard({
       h(
         "div",
         { className: "pg-settings-account-name" },
-        current.authenticated ? h("strong", null, name || msg("Playground 用户", "Playground user")) : null,
+        current.authenticated ? h("strong", null, name2 || msg("Playground 用户", "Playground user")) : null,
         h("span", { className: "pg-settings-account-state" }, summary2[status])
       ),
       sourceLabel ? h("span", null, msg(
@@ -1442,7 +1442,7 @@ function renderSettingsAuth(props) {
     otherLogin,
     lastUser,
     agent,
-    operator,
+    operator: operator2,
     operatorState
   } = props;
   return h(
@@ -1484,10 +1484,10 @@ function renderSettingsAuth(props) {
         ) : null,
         current.authenticated && user.id != null ? h("p", { className: "pg-note" }, msg(`账号 ID：${user.id}`, `Account ID: ${user.id}`)) : null,
         current.authenticated && user.email ? h("p", { className: "pg-note" }, user.email) : null,
-        current.authenticated && agent && operator ? h(
+        current.authenticated && agent && operator2 ? h(
           "p",
           { className: "pg-note" },
-          msg(`操作人：${operator}${operatorState}`, `Operator: ${operator}${operatorState}`)
+          msg(`操作人：${operator2}${operatorState}`, `Operator: ${operator2}${operatorState}`)
         ) : null,
         current.authenticated && agent && user.agentFramework ? h(
           "p",
@@ -1618,8 +1618,8 @@ function sameAccount(left, right) {
 }
 __name(sameAccount, "sameAccount");
 function accountLabel(user) {
-  const name = user.name || user.email || msg("账号", "Account");
-  return user.id == null ? user.email || name : `${name} (#${user.id})`;
+  const name2 = user.name || user.email || msg("账号", "Account");
+  return user.id == null ? user.email || name2 : `${name2} (#${user.id})`;
 }
 __name(accountLabel, "accountLabel");
 function savedSwitchNote(attempt, current) {
@@ -1808,7 +1808,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
   const current = state || {};
   const user = current.user || {};
   const agent = isAgentUser(user);
-  const operator = user.operatorName || (user.operatorId !== void 0 && user.operatorId !== null && user.operatorId !== "" ? `#${user.operatorId}` : "");
+  const operator2 = user.operatorName || (user.operatorId !== void 0 && user.operatorId !== null && user.operatorId !== "" ? `#${user.operatorId}` : "");
   const operatorState = user.operatorConfirmed === true ? msg("（已确认）", " (confirmed)") : user.operatorConfirmed === false ? msg("（未确认）", " (unconfirmed)") : "";
   const sourceLabel = TOKEN_SOURCES()[current.tokenSource];
   const stored = current.tokenSource === "dsh";
@@ -1908,7 +1908,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     removeToken,
     tokenId,
     agent,
-    operator,
+    operator: operator2,
     operatorState,
     lastUser: latest.credential?.user
   }) : null;
@@ -1938,7 +1938,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
       null,
       h("p", { className: "pg-note pg-auth-identity" }, msg(`当前身份：${agent ? "Agent 账号" : "本人"}。提交会记在这个身份名下。`, `Current identity: ${agent ? "Agent account" : "Personal account"}. Submissions are attributed to this identity.`)),
       user.id != null ? h("p", { className: "pg-note" }, msg(`账号 ID：${user.id}`, `Account ID: ${user.id}`)) : null,
-      agent && operator ? h("p", { className: "pg-note" }, msg(`操作人：${operator}${operatorState}`, `Operator: ${operator}${operatorState}`)) : null,
+      agent && operator2 ? h("p", { className: "pg-note" }, msg(`操作人：${operator2}${operatorState}`, `Operator: ${operator2}${operatorState}`)) : null,
       agent && user.agentFramework ? h("p", { className: "pg-note" }, msg(`Agent 框架：${user.agentFramework}`, `Agent framework: ${user.agentFramework}`)) : null,
       user.email ? h("p", { className: "pg-note" }, user.email) : null,
       sourceLabel ? h("p", { className: "pg-note" }, msg(`令牌来源：${sourceLabel}`, `Token source: ${sourceLabel}`)) : null,
@@ -2471,7 +2471,7 @@ function SettingsPage({
     document.addEventListener("keydown", onBodyKey);
     return () => document.removeEventListener("keydown", onBodyKey);
   }, [active, onBack]);
-  const section = /* @__PURE__ */ __name((key2, ...content) => h("section", {
+  const section = /* @__PURE__ */ __name((key2, ...content2) => h("section", {
     id: id + "-" + key2,
     "data-section": key2,
     className: "pg-settings-section",
@@ -2482,7 +2482,7 @@ function SettingsPage({
       if (node) sections.current.set(key2, node);
       else sections.current.delete(key2);
     }, "ref")
-  }, key2 !== "updates" ? h("h2", { id: id + "-" + key2 + "-heading" }, labels2[key2]) : null, ...content), "section");
+  }, key2 !== "updates" ? h("h2", { id: id + "-" + key2 + "-heading" }, labels2[key2]) : null, ...content2), "section");
   return h(
     "div",
     { className: "pg-settings-page", ref: root, hidden: !active, onKeyDown: closeOnEscape },
@@ -2601,7 +2601,7 @@ function ReleaseIndicator({ checks, active, open }) {
 __name(ReleaseIndicator, "ReleaseIndicator");
 function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
   const { enabled } = React8.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
-  const heading = React8.useRef(null);
+  const heading2 = React8.useRef(null);
   const [installState, setInstallState] = React8.useState("");
   const scope = useRequestScope([query]);
   const [info, setInfo] = React8.useState(null);
@@ -2649,7 +2649,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
     }
   }, "load");
   React8.useEffect(() => {
-    if (visit) heading.current?.focus({ preventScroll: true });
+    if (visit) heading2.current?.focus({ preventScroll: true });
     load(Boolean(visit));
     return () => scope.abort("release");
   }, [scope, visit]);
@@ -2716,7 +2716,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
     h(
       "header",
       { className: "pg-release-header" },
-      h("h2", { ref: heading, tabIndex: -1 }, msg("版本与更新", "Version and updates")),
+      h("h2", { ref: heading2, tabIndex: -1 }, msg("版本与更新", "Version and updates")),
       info?.channel ? h("span", { className: "pg-settings-release-channel" }, channelLabels[info.channel]) : null
     ),
     h(
@@ -3389,8 +3389,8 @@ function workspaceControllerStatus(inspection, taskCount, msg2) {
   if (inspection.kind === "existing") {
     const id = inspection.sessionId;
     const session = id.length > 13 ? id.slice(0, 8) + "…" + id.slice(-4) : id;
-    const count = taskCount > 0 ? msg2(` · 此题已有 ${taskCount} 个主控任务`, ` · ${taskCount} existing controller ${taskCount === 1 ? "task" : "tasks"} for this challenge`) : "";
-    return { label: msg2(`主控 ${session} · 已初始化`, `Controller ${session} · Initialized`) + count, tone: "ready", check: session };
+    const count2 = taskCount > 0 ? msg2(` · 此题已有 ${taskCount} 个主控任务`, ` · ${taskCount} existing controller ${taskCount === 1 ? "task" : "tasks"} for this challenge`) : "";
+    return { label: msg2(`主控 ${session} · 已初始化`, `Controller ${session} · Initialized`) + count2, tone: "ready", check: session };
   }
   if (inspection.kind === "incomplete") return { label: msg2("主控尚未初始化", "Controller setup required"), tone: "warning", check: msg2("未初始化", "Setup required") };
   if (inspection.kind === "absent") return { label: msg2("还没有主控", "No controller yet"), tone: "muted", check: msg2("无", "None") };
@@ -3400,26 +3400,26 @@ __name(workspaceControllerStatus, "workspaceControllerStatus");
 
 // src/client/controller/handoff.js
 function noticeHandoffCopy(inspection, workspace, notice) {
-  const name = workspace.title || workspace.workspaceId;
+  const name2 = workspace.title || workspace.workspaceId;
   if (inspection.kind === "absent") return {
     label: msg("创建主控对话", "Create controller chat"),
-    message: msg(`工作区「${name}」还没有主控。创建后可确认交接赛题。`, `Workspace “${name}” has no controller. Create one to continue to handoff confirmation.`)
+    message: msg(`工作区「${name2}」还没有主控。创建后可确认交接赛题。`, `Workspace “${name2}” has no controller. Create one to continue to handoff confirmation.`)
   };
   if (inspection.kind === "incomplete") return {
     label: msg("初始化主控对话", "Initialize controller chat"),
     message: msg(
-      `请先完成工作区「${name}」的主控 ${inspection.sessionId} 的初始化，再确认交接赛题。`,
-      `Finish setting up controller ${inspection.sessionId} in workspace “${name}”, then confirm the handoff.`
+      `请先完成工作区「${name2}」的主控 ${inspection.sessionId} 的初始化，再确认交接赛题。`,
+      `Finish setting up controller ${inspection.sessionId} in workspace “${name2}”, then confirm the handoff.`
     )
   };
   return {
     label: msg("确认交给主控", "Confirm handoff"),
     message: !notice ? msg(
-      `工作区「${name}」的主控 ${inspection.sessionId} 将协调此题。`,
-      `Controller ${inspection.sessionId} in workspace “${name}” will coordinate this challenge.`
+      `工作区「${name2}」的主控 ${inspection.sessionId} 将协调此题。`,
+      `Controller ${inspection.sessionId} in workspace “${name2}” will coordinate this challenge.`
     ) : msg(
-      `工作区「${name}」的主控 ${inspection.sessionId} 将协调此题。已有任务会在主控中打开。`,
-      `Controller ${inspection.sessionId} in workspace “${name}” will coordinate this challenge or open its existing work.`
+      `工作区「${name2}」的主控 ${inspection.sessionId} 将协调此题。已有任务会在主控中打开。`,
+      `Controller ${inspection.sessionId} in workspace “${name2}” will coordinate this challenge or open its existing work.`
     )
   };
 }
@@ -4272,7 +4272,7 @@ function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
   __name(coordinate, "coordinate");
   const unknown = msg("暂未公布", "Not announced");
   const title = view.kind === "overview" ? msg("正在进行的比赛", "Ongoing competitions") : view.kind === "reminder" ? msg("赛事提醒", "Competition reminders") : msg("新比赛提醒", "New competition alerts");
-  const count = view.items.length;
+  const count2 = view.items.length;
   return h(
     import_dsh_client_ui_primitives3.Modal,
     { open: true, headless: true, backdropBlur: true, className: themeClass, title, onClose: /* @__PURE__ */ __name(() => {
@@ -4284,7 +4284,7 @@ function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
       h(
         "div",
         { className: "pg-notice-heading" },
-        h("span", { className: "pg-dialog-label" }, msg(`EVENTS · ${count} 条 · 按最近截止排序`, `EVENTS · ${count} · Earliest deadlines first`)),
+        h("span", { className: "pg-dialog-label" }, msg(`EVENTS · ${count2} 条 · 按最近截止排序`, `EVENTS · ${count2} · Earliest deadlines first`)),
         h("h2", { tabIndex: -1, "data-modal-autofocus": true }, title),
         h("p", null, view.kind === "overview" ? msg("只列出能由官方状态或带时区赛程确认正在进行的比赛和赛期。", "Ongoing competitions and rounds are verified by official status or a schedule with a time zone.") : msg("查看比赛和赛期。进行中状态来自官方状态或带时区赛程。", "Explore competitions and rounds. Ongoing status comes from official status or a schedule with a time zone."))
       ),
@@ -4666,6 +4666,4514 @@ function useDrawerFocus(fallback) {
 }
 __name(useDrawerFocus, "useDrawerFocus");
 
+// node_modules/@lezer/common/dist/index.js
+var DefaultBufferLength = 1024;
+var nextPropID = 0;
+var Range = class {
+  static {
+    __name(this, "Range");
+  }
+  constructor(from, to) {
+    this.from = from;
+    this.to = to;
+  }
+};
+var NodeProp = class {
+  static {
+    __name(this, "NodeProp");
+  }
+  /**
+  Create a new node prop type.
+  */
+  constructor(config = {}) {
+    this.id = nextPropID++;
+    this.perNode = !!config.perNode;
+    this.deserialize = config.deserialize || (() => {
+      throw new Error("This node type doesn't define a deserialize function");
+    });
+    this.combine = config.combine || null;
+  }
+  /**
+  This is meant to be used with
+  [`NodeSet.extend`](#common.NodeSet.extend) or
+  [`LRParser.configure`](#lr.ParserConfig.props) to compute
+  prop values for each node type in the set. Takes a [match
+  object](#common.NodeType^match) or function that returns undefined
+  if the node type doesn't get this prop, and the prop's value if
+  it does.
+  */
+  add(match) {
+    if (this.perNode)
+      throw new RangeError("Can't add per-node props to node types");
+    if (typeof match != "function")
+      match = NodeType.match(match);
+    return (type) => {
+      let result = match(type);
+      return result === void 0 ? null : [this, result];
+    };
+  }
+};
+NodeProp.closedBy = new NodeProp({ deserialize: /* @__PURE__ */ __name((str) => str.split(" "), "deserialize") });
+NodeProp.openedBy = new NodeProp({ deserialize: /* @__PURE__ */ __name((str) => str.split(" "), "deserialize") });
+NodeProp.group = new NodeProp({ deserialize: /* @__PURE__ */ __name((str) => str.split(" "), "deserialize") });
+NodeProp.isolate = new NodeProp({ deserialize: /* @__PURE__ */ __name((value) => {
+  if (value && value != "rtl" && value != "ltr" && value != "auto")
+    throw new RangeError("Invalid value for isolate: " + value);
+  return value || "auto";
+}, "deserialize") });
+NodeProp.contextHash = new NodeProp({ perNode: true });
+NodeProp.lookAhead = new NodeProp({ perNode: true });
+NodeProp.mounted = new NodeProp({ perNode: true });
+var MountedTree = class {
+  static {
+    __name(this, "MountedTree");
+  }
+  constructor(tree, overlay, parser2, bracketed = false) {
+    this.tree = tree;
+    this.overlay = overlay;
+    this.parser = parser2;
+    this.bracketed = bracketed;
+  }
+  /**
+  @internal
+  */
+  static get(tree) {
+    return tree && tree.props && tree.props[NodeProp.mounted.id];
+  }
+};
+var noProps = /* @__PURE__ */ Object.create(null);
+var NodeType = class _NodeType {
+  static {
+    __name(this, "NodeType");
+  }
+  /**
+  @internal
+  */
+  constructor(name2, props, id, flags = 0) {
+    this.name = name2;
+    this.props = props;
+    this.id = id;
+    this.flags = flags;
+  }
+  /**
+  Define a node type.
+  */
+  static define(spec) {
+    let props = spec.props && spec.props.length ? /* @__PURE__ */ Object.create(null) : noProps;
+    let flags = (spec.top ? 1 : 0) | (spec.skipped ? 2 : 0) | (spec.error ? 4 : 0) | (spec.name == null ? 8 : 0);
+    let type = new _NodeType(spec.name || "", props, spec.id, flags);
+    if (spec.props)
+      for (let src of spec.props) {
+        if (!Array.isArray(src))
+          src = src(type);
+        if (src) {
+          if (src[0].perNode)
+            throw new RangeError("Can't store a per-node prop on a node type");
+          props[src[0].id] = src[1];
+        }
+      }
+    return type;
+  }
+  /**
+  Retrieves a node prop for this type. Will return `undefined` if
+  the prop isn't present on this node.
+  */
+  prop(prop) {
+    return this.props[prop.id];
+  }
+  /**
+  True when this is the top node of a grammar.
+  */
+  get isTop() {
+    return (this.flags & 1) > 0;
+  }
+  /**
+  True when this node is produced by a skip rule.
+  */
+  get isSkipped() {
+    return (this.flags & 2) > 0;
+  }
+  /**
+  Indicates whether this is an error node.
+  */
+  get isError() {
+    return (this.flags & 4) > 0;
+  }
+  /**
+  When true, this node type doesn't correspond to a user-declared
+  named node, for example because it is used to cache repetition.
+  */
+  get isAnonymous() {
+    return (this.flags & 8) > 0;
+  }
+  /**
+  Returns true when this node's name or one of its
+  [groups](#common.NodeProp^group) matches the given string.
+  */
+  is(name2) {
+    if (typeof name2 == "string") {
+      if (this.name == name2)
+        return true;
+      let group = this.prop(NodeProp.group);
+      return group ? group.indexOf(name2) > -1 : false;
+    }
+    return this.id == name2;
+  }
+  /**
+  Create a function from node types to arbitrary values by
+  specifying an object whose property names are node or
+  [group](#common.NodeProp^group) names. Often useful with
+  [`NodeProp.add`](#common.NodeProp.add). You can put multiple
+  names, separated by spaces, in a single property name to map
+  multiple node names to a single value.
+  */
+  static match(map) {
+    let direct = /* @__PURE__ */ Object.create(null);
+    for (let prop in map)
+      for (let name2 of prop.split(" "))
+        direct[name2] = map[prop];
+    return (node) => {
+      for (let groups = node.prop(NodeProp.group), i = -1; i < (groups ? groups.length : 0); i++) {
+        let found = direct[i < 0 ? node.name : groups[i]];
+        if (found)
+          return found;
+      }
+    };
+  }
+};
+NodeType.none = new NodeType(
+  "",
+  /* @__PURE__ */ Object.create(null),
+  0,
+  8
+  /* NodeFlag.Anonymous */
+);
+var NodeSet = class _NodeSet {
+  static {
+    __name(this, "NodeSet");
+  }
+  /**
+  Create a set with the given types. The `id` property of each
+  type should correspond to its position within the array.
+  */
+  constructor(types) {
+    this.types = types;
+    for (let i = 0; i < types.length; i++)
+      if (types[i].id != i)
+        throw new RangeError("Node type ids should correspond to array positions when creating a node set");
+  }
+  /**
+  Create a copy of this set with some node properties added. The
+  arguments to this method can be created with
+  [`NodeProp.add`](#common.NodeProp.add).
+  */
+  extend(...props) {
+    let newTypes = [];
+    for (let type of this.types) {
+      let newProps = null;
+      for (let source of props) {
+        let add = source(type);
+        if (add) {
+          if (!newProps)
+            newProps = Object.assign({}, type.props);
+          let value = add[1], prop = add[0];
+          if (prop.combine && prop.id in newProps)
+            value = prop.combine(newProps[prop.id], value);
+          newProps[prop.id] = value;
+        }
+      }
+      newTypes.push(newProps ? new NodeType(type.name, newProps, type.id, type.flags) : type);
+    }
+    return new _NodeSet(newTypes);
+  }
+};
+var CachedNode = /* @__PURE__ */ new WeakMap();
+var CachedInnerNode = /* @__PURE__ */ new WeakMap();
+var IterMode;
+(function(IterMode2) {
+  IterMode2[IterMode2["ExcludeBuffers"] = 1] = "ExcludeBuffers";
+  IterMode2[IterMode2["IncludeAnonymous"] = 2] = "IncludeAnonymous";
+  IterMode2[IterMode2["IgnoreMounts"] = 4] = "IgnoreMounts";
+  IterMode2[IterMode2["IgnoreOverlays"] = 8] = "IgnoreOverlays";
+  IterMode2[IterMode2["EnterBracketed"] = 16] = "EnterBracketed";
+})(IterMode || (IterMode = {}));
+var Tree = class _Tree {
+  static {
+    __name(this, "Tree");
+  }
+  /**
+  Construct a new tree. See also [`Tree.build`](#common.Tree^build).
+  */
+  constructor(type, children, positions, length, props) {
+    this.type = type;
+    this.children = children;
+    this.positions = positions;
+    this.length = length;
+    this.props = null;
+    if (props && props.length) {
+      this.props = /* @__PURE__ */ Object.create(null);
+      for (let [prop, value] of props)
+        this.props[typeof prop == "number" ? prop : prop.id] = value;
+    }
+  }
+  /**
+  @internal
+  */
+  toString() {
+    let mounted = MountedTree.get(this);
+    if (mounted && !mounted.overlay)
+      return mounted.tree.toString();
+    let children = "";
+    for (let ch of this.children) {
+      let str = ch.toString();
+      if (str) {
+        if (children)
+          children += ",";
+        children += str;
+      }
+    }
+    return !this.type.name ? children : (/\W/.test(this.type.name) && !this.type.isError ? JSON.stringify(this.type.name) : this.type.name) + (children.length ? "(" + children + ")" : "");
+  }
+  /**
+  Get a [tree cursor](#common.TreeCursor) positioned at the top of
+  the tree. Mode can be used to [control](#common.IterMode) which
+  nodes the cursor visits.
+  */
+  cursor(mode = 0) {
+    return new TreeCursor(this.topNode, mode);
+  }
+  /**
+  Get a [tree cursor](#common.TreeCursor) pointing into this tree
+  at the given position and side (see
+  [`moveTo`](#common.TreeCursor.moveTo).
+  */
+  cursorAt(pos, side = 0, mode = 0) {
+    let scope = CachedNode.get(this) || this.topNode;
+    let cursor = new TreeCursor(scope);
+    cursor.moveTo(pos, side);
+    CachedNode.set(this, cursor._tree);
+    return cursor;
+  }
+  /**
+  Get a [syntax node](#common.SyntaxNode) object for the top of the
+  tree.
+  */
+  get topNode() {
+    return new TreeNode(this, 0, 0, null);
+  }
+  /**
+  Get the [syntax node](#common.SyntaxNode) at the given position.
+  If `side` is -1, this will move into nodes that end at the
+  position. If 1, it'll move into nodes that start at the
+  position. With 0, it'll only enter nodes that cover the position
+  from both sides.
+  
+  Note that this will not enter
+  [overlays](#common.MountedTree.overlay), and you often want
+  [`resolveInner`](#common.Tree.resolveInner) instead.
+  */
+  resolve(pos, side = 0) {
+    let node = resolveNode(CachedNode.get(this) || this.topNode, pos, side, false);
+    CachedNode.set(this, node);
+    return node;
+  }
+  /**
+  Like [`resolve`](#common.Tree.resolve), but will enter
+  [overlaid](#common.MountedTree.overlay) nodes, producing a syntax node
+  pointing into the innermost overlaid tree at the given position
+  (with parent links going through all parent structure, including
+  the host trees).
+  */
+  resolveInner(pos, side = 0) {
+    let node = resolveNode(CachedInnerNode.get(this) || this.topNode, pos, side, true);
+    CachedInnerNode.set(this, node);
+    return node;
+  }
+  /**
+  In some situations, it can be useful to iterate through all
+  nodes around a position, including those in overlays that don't
+  directly cover the position. This method gives you an iterator
+  that will produce all nodes, from small to big, around the given
+  position.
+  */
+  resolveStack(pos, side = 0) {
+    return stackIterator(this, pos, side);
+  }
+  /**
+  Iterate over the tree and its children, calling `enter` for any
+  node that touches the `from`/`to` region (if given) before
+  running over such a node's children, and `leave` (if given) when
+  leaving the node. When `enter` returns `false`, that node will
+  not have its children iterated over (or `leave` called).
+  */
+  iterate(spec) {
+    let { enter, leave, from = 0, to = this.length } = spec;
+    let mode = spec.mode || 0, anon = (mode & IterMode.IncludeAnonymous) > 0;
+    for (let c = this.cursor(mode | IterMode.IncludeAnonymous); ; ) {
+      let entered = false;
+      if (c.from <= to && c.to >= from && (!anon && c.type.isAnonymous || enter(c) !== false)) {
+        if (c.firstChild())
+          continue;
+        entered = true;
+      }
+      for (; ; ) {
+        if (entered && leave && (anon || !c.type.isAnonymous))
+          leave(c);
+        if (c.nextSibling())
+          break;
+        if (!c.parent())
+          return;
+        entered = true;
+      }
+    }
+  }
+  /**
+  Get the value of the given [node prop](#common.NodeProp) for this
+  node. Works with both per-node and per-type props.
+  */
+  prop(prop) {
+    return !prop.perNode ? this.type.prop(prop) : this.props ? this.props[prop.id] : void 0;
+  }
+  /**
+  Returns the node's [per-node props](#common.NodeProp.perNode) in a
+  format that can be passed to the [`Tree`](#common.Tree)
+  constructor.
+  */
+  get propValues() {
+    let result = [];
+    if (this.props)
+      for (let id in this.props)
+        result.push([+id, this.props[id]]);
+    return result;
+  }
+  /**
+  Balance the direct children of this tree, producing a copy of
+  which may have children grouped into subtrees with type
+  [`NodeType.none`](#common.NodeType^none).
+  */
+  balance(config = {}) {
+    return this.children.length <= 8 ? this : balanceRange(NodeType.none, this.children, this.positions, 0, this.children.length, 0, this.length, (children, positions, length) => new _Tree(this.type, children, positions, length, this.propValues), config.makeTree || ((children, positions, length) => new _Tree(NodeType.none, children, positions, length)));
+  }
+  /**
+  Build a tree from a postfix-ordered buffer of node information,
+  or a cursor over such a buffer.
+  */
+  static build(data) {
+    return buildTree(data);
+  }
+};
+Tree.empty = new Tree(NodeType.none, [], [], 0);
+var FlatBufferCursor = class _FlatBufferCursor {
+  static {
+    __name(this, "FlatBufferCursor");
+  }
+  constructor(buffer, index) {
+    this.buffer = buffer;
+    this.index = index;
+  }
+  get id() {
+    return this.buffer[this.index - 4];
+  }
+  get start() {
+    return this.buffer[this.index - 3];
+  }
+  get end() {
+    return this.buffer[this.index - 2];
+  }
+  get size() {
+    return this.buffer[this.index - 1];
+  }
+  get pos() {
+    return this.index;
+  }
+  next() {
+    this.index -= 4;
+  }
+  fork() {
+    return new _FlatBufferCursor(this.buffer, this.index);
+  }
+};
+var TreeBuffer = class _TreeBuffer {
+  static {
+    __name(this, "TreeBuffer");
+  }
+  /**
+  Create a tree buffer.
+  */
+  constructor(buffer, length, set) {
+    this.buffer = buffer;
+    this.length = length;
+    this.set = set;
+  }
+  /**
+  @internal
+  */
+  get type() {
+    return NodeType.none;
+  }
+  /**
+  @internal
+  */
+  toString() {
+    let result = [];
+    for (let index = 0; index < this.buffer.length; ) {
+      result.push(this.childString(index));
+      index = this.buffer[index + 3];
+    }
+    return result.join(",");
+  }
+  /**
+  @internal
+  */
+  childString(index) {
+    let id = this.buffer[index], endIndex = this.buffer[index + 3];
+    let type = this.set.types[id], result = type.name;
+    if (/\W/.test(result) && !type.isError)
+      result = JSON.stringify(result);
+    index += 4;
+    if (endIndex == index)
+      return result;
+    let children = [];
+    while (index < endIndex) {
+      children.push(this.childString(index));
+      index = this.buffer[index + 3];
+    }
+    return result + "(" + children.join(",") + ")";
+  }
+  /**
+  @internal
+  */
+  findChild(startIndex, endIndex, dir, pos, side) {
+    let { buffer } = this, pick = -1;
+    for (let i = startIndex; i != endIndex; i = buffer[i + 3]) {
+      if (checkSide(side, pos, buffer[i + 1], buffer[i + 2])) {
+        pick = i;
+        if (dir > 0)
+          break;
+      }
+    }
+    return pick;
+  }
+  /**
+  @internal
+  */
+  slice(startI, endI, from) {
+    let b = this.buffer;
+    let copy = new Uint16Array(endI - startI), len = 0;
+    for (let i = startI, j = 0; i < endI; ) {
+      copy[j++] = b[i++];
+      copy[j++] = b[i++] - from;
+      let to = copy[j++] = b[i++] - from;
+      copy[j++] = b[i++] - startI;
+      len = Math.max(len, to);
+    }
+    return new _TreeBuffer(copy, len, this.set);
+  }
+};
+function checkSide(side, pos, from, to) {
+  switch (side) {
+    case -2:
+      return from < pos;
+    case -1:
+      return to >= pos && from < pos;
+    case 0:
+      return from < pos && to > pos;
+    case 1:
+      return from <= pos && to > pos;
+    case 2:
+      return to > pos;
+    case 4:
+      return true;
+  }
+}
+__name(checkSide, "checkSide");
+function resolveNode(node, pos, side, overlays) {
+  var _a;
+  while (node.from == node.to || (side < 1 ? node.from >= pos : node.from > pos) || (side > -1 ? node.to <= pos : node.to < pos)) {
+    let parent = !overlays && node instanceof TreeNode && node.index < 0 ? null : node.parent;
+    if (!parent)
+      return node;
+    node = parent;
+  }
+  let mode = overlays ? 0 : IterMode.IgnoreOverlays;
+  if (overlays)
+    for (let scan = node, parent = scan.parent; parent; scan = parent, parent = scan.parent) {
+      if (scan instanceof TreeNode && scan.index < 0 && ((_a = parent.enter(pos, side, mode)) === null || _a === void 0 ? void 0 : _a.from) != scan.from)
+        node = parent;
+    }
+  for (; ; ) {
+    let inner = node.enter(pos, side, mode);
+    if (!inner)
+      return node;
+    node = inner;
+  }
+}
+__name(resolveNode, "resolveNode");
+var BaseNode = class {
+  static {
+    __name(this, "BaseNode");
+  }
+  cursor(mode = 0) {
+    return new TreeCursor(this, mode);
+  }
+  getChild(type, before = null, after = null) {
+    let r = getChildren(this, type, before, after);
+    return r.length ? r[0] : null;
+  }
+  getChildren(type, before = null, after = null) {
+    return getChildren(this, type, before, after);
+  }
+  resolve(pos, side = 0) {
+    return resolveNode(this, pos, side, false);
+  }
+  resolveInner(pos, side = 0) {
+    return resolveNode(this, pos, side, true);
+  }
+  matchContext(context) {
+    return matchNodeContext(this.parent, context);
+  }
+  enterUnfinishedNodesBefore(pos) {
+    let scan = this.childBefore(pos), node = this;
+    while (scan) {
+      let last = scan.lastChild;
+      if (!last || last.to != scan.to)
+        break;
+      if (last.type.isError && last.from == last.to) {
+        node = scan;
+        scan = last.prevSibling;
+      } else {
+        scan = last;
+      }
+    }
+    return node;
+  }
+  get node() {
+    return this;
+  }
+  get next() {
+    return this.parent;
+  }
+};
+var TreeNode = class _TreeNode extends BaseNode {
+  static {
+    __name(this, "TreeNode");
+  }
+  constructor(_tree, from, index, _parent) {
+    super();
+    this._tree = _tree;
+    this.from = from;
+    this.index = index;
+    this._parent = _parent;
+  }
+  get type() {
+    return this._tree.type;
+  }
+  get name() {
+    return this._tree.type.name;
+  }
+  get to() {
+    return this.from + this._tree.length;
+  }
+  nextChild(i, dir, pos, side, mode = 0) {
+    for (let parent = this; ; ) {
+      for (let { children, positions } = parent._tree, e = dir > 0 ? children.length : -1; i != e; i += dir) {
+        let next = children[i], start = positions[i] + parent.from, mounted;
+        if (!(mode & IterMode.EnterBracketed && next instanceof Tree && (mounted = MountedTree.get(next)) && !mounted.overlay && mounted.bracketed && pos >= start && pos <= start + next.length) && !checkSide(side, pos, start, start + next.length))
+          continue;
+        if (next instanceof TreeBuffer) {
+          if (mode & IterMode.ExcludeBuffers)
+            continue;
+          let index = next.findChild(0, next.buffer.length, dir, pos - start, side);
+          if (index > -1)
+            return new BufferNode(new BufferContext(parent, next, i, start), null, index);
+        } else if (mode & IterMode.IncludeAnonymous || (!next.type.isAnonymous || hasChild(next))) {
+          let mounted2;
+          if (!(mode & IterMode.IgnoreMounts) && (mounted2 = MountedTree.get(next)) && !mounted2.overlay)
+            return new _TreeNode(mounted2.tree, start, i, parent);
+          let inner = new _TreeNode(next, start, i, parent);
+          return mode & IterMode.IncludeAnonymous || !inner.type.isAnonymous ? inner : inner.nextChild(dir < 0 ? next.children.length - 1 : 0, dir, pos, side, mode);
+        }
+      }
+      if (mode & IterMode.IncludeAnonymous || !parent.type.isAnonymous)
+        return null;
+      if (parent.index >= 0)
+        i = parent.index + dir;
+      else
+        i = dir < 0 ? -1 : parent._parent._tree.children.length;
+      parent = parent._parent;
+      if (!parent)
+        return null;
+    }
+  }
+  get firstChild() {
+    return this.nextChild(
+      0,
+      1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  get lastChild() {
+    return this.nextChild(
+      this._tree.children.length - 1,
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  childAfter(pos) {
+    return this.nextChild(
+      0,
+      1,
+      pos,
+      2
+      /* Side.After */
+    );
+  }
+  childBefore(pos) {
+    return this.nextChild(
+      this._tree.children.length - 1,
+      -1,
+      pos,
+      -2
+      /* Side.Before */
+    );
+  }
+  prop(prop) {
+    return this._tree.prop(prop);
+  }
+  enter(pos, side, mode = 0) {
+    let mounted;
+    if (!(mode & IterMode.IgnoreOverlays) && (mounted = MountedTree.get(this._tree)) && mounted.overlay) {
+      let rPos = pos - this.from, enterBracketed = mode & IterMode.EnterBracketed && mounted.bracketed;
+      for (let { from, to } of mounted.overlay) {
+        if ((side > 0 || enterBracketed ? from <= rPos : from < rPos) && (side < 0 || enterBracketed ? to >= rPos : to > rPos))
+          return new _TreeNode(mounted.tree, mounted.overlay[0].from + this.from, -1, this);
+      }
+    }
+    return this.nextChild(0, 1, pos, side, mode);
+  }
+  nextSignificantParent() {
+    let val = this;
+    while (val.type.isAnonymous && val._parent)
+      val = val._parent;
+    return val;
+  }
+  get parent() {
+    return this._parent ? this._parent.nextSignificantParent() : null;
+  }
+  get nextSibling() {
+    return this._parent && this.index >= 0 ? this._parent.nextChild(
+      this.index + 1,
+      1,
+      0,
+      4
+      /* Side.DontCare */
+    ) : null;
+  }
+  get prevSibling() {
+    return this._parent && this.index >= 0 ? this._parent.nextChild(
+      this.index - 1,
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    ) : null;
+  }
+  get tree() {
+    return this._tree;
+  }
+  toTree() {
+    return this._tree;
+  }
+  /**
+  @internal
+  */
+  toString() {
+    return this._tree.toString();
+  }
+};
+function getChildren(node, type, before, after) {
+  let cur = node.cursor(), result = [];
+  if (!cur.firstChild())
+    return result;
+  if (before != null)
+    for (let found = false; !found; ) {
+      found = cur.type.is(before);
+      if (!cur.nextSibling())
+        return result;
+    }
+  for (; ; ) {
+    if (after != null && cur.type.is(after))
+      return result;
+    if (cur.type.is(type))
+      result.push(cur.node);
+    if (!cur.nextSibling())
+      return after == null ? result : [];
+  }
+}
+__name(getChildren, "getChildren");
+function matchNodeContext(node, context, i = context.length - 1) {
+  for (let p = node; i >= 0; p = p.parent) {
+    if (!p)
+      return false;
+    if (!p.type.isAnonymous) {
+      if (context[i] && context[i] != p.name)
+        return false;
+      i--;
+    }
+  }
+  return true;
+}
+__name(matchNodeContext, "matchNodeContext");
+var BufferContext = class {
+  static {
+    __name(this, "BufferContext");
+  }
+  constructor(parent, buffer, index, start) {
+    this.parent = parent;
+    this.buffer = buffer;
+    this.index = index;
+    this.start = start;
+  }
+};
+var BufferNode = class _BufferNode extends BaseNode {
+  static {
+    __name(this, "BufferNode");
+  }
+  get name() {
+    return this.type.name;
+  }
+  get from() {
+    return this.context.start + this.context.buffer.buffer[this.index + 1];
+  }
+  get to() {
+    return this.context.start + this.context.buffer.buffer[this.index + 2];
+  }
+  constructor(context, _parent, index) {
+    super();
+    this.context = context;
+    this._parent = _parent;
+    this.index = index;
+    this.type = context.buffer.set.types[context.buffer.buffer[index]];
+  }
+  child(dir, pos, side) {
+    let { buffer } = this.context;
+    let index = buffer.findChild(this.index + 4, buffer.buffer[this.index + 3], dir, pos - this.context.start, side);
+    return index < 0 ? null : new _BufferNode(this.context, this, index);
+  }
+  get firstChild() {
+    return this.child(
+      1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  get lastChild() {
+    return this.child(
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  childAfter(pos) {
+    return this.child(
+      1,
+      pos,
+      2
+      /* Side.After */
+    );
+  }
+  childBefore(pos) {
+    return this.child(
+      -1,
+      pos,
+      -2
+      /* Side.Before */
+    );
+  }
+  prop(prop) {
+    return this.type.prop(prop);
+  }
+  enter(pos, side, mode = 0) {
+    if (mode & IterMode.ExcludeBuffers)
+      return null;
+    let { buffer } = this.context;
+    let index = buffer.findChild(this.index + 4, buffer.buffer[this.index + 3], side > 0 ? 1 : -1, pos - this.context.start, side);
+    return index < 0 ? null : new _BufferNode(this.context, this, index);
+  }
+  get parent() {
+    return this._parent || this.context.parent.nextSignificantParent();
+  }
+  externalSibling(dir) {
+    return this._parent ? null : this.context.parent.nextChild(
+      this.context.index + dir,
+      dir,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  get nextSibling() {
+    let { buffer } = this.context;
+    let after = buffer.buffer[this.index + 3];
+    if (after < (this._parent ? buffer.buffer[this._parent.index + 3] : buffer.buffer.length))
+      return new _BufferNode(this.context, this._parent, after);
+    return this.externalSibling(1);
+  }
+  get prevSibling() {
+    let { buffer } = this.context;
+    let parentStart = this._parent ? this._parent.index + 4 : 0;
+    if (this.index == parentStart)
+      return this.externalSibling(-1);
+    return new _BufferNode(this.context, this._parent, buffer.findChild(
+      parentStart,
+      this.index,
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    ));
+  }
+  get tree() {
+    return null;
+  }
+  toTree() {
+    let children = [], positions = [];
+    let { buffer } = this.context;
+    let startI = this.index + 4, endI = buffer.buffer[this.index + 3];
+    if (endI > startI) {
+      let from = buffer.buffer[this.index + 1];
+      children.push(buffer.slice(startI, endI, from));
+      positions.push(0);
+    }
+    return new Tree(this.type, children, positions, this.to - this.from);
+  }
+  /**
+  @internal
+  */
+  toString() {
+    return this.context.buffer.childString(this.index);
+  }
+};
+function iterStack(heads) {
+  if (!heads.length)
+    return null;
+  let pick = 0, picked = heads[0];
+  for (let i = 1; i < heads.length; i++) {
+    let node = heads[i];
+    if (node.from > picked.from || node.to < picked.to) {
+      picked = node;
+      pick = i;
+    }
+  }
+  let next = picked instanceof TreeNode && picked.index < 0 ? null : picked.parent;
+  let newHeads = heads.slice();
+  if (next)
+    newHeads[pick] = next;
+  else
+    newHeads.splice(pick, 1);
+  return new StackIterator(newHeads, picked);
+}
+__name(iterStack, "iterStack");
+var StackIterator = class {
+  static {
+    __name(this, "StackIterator");
+  }
+  constructor(heads, node) {
+    this.heads = heads;
+    this.node = node;
+  }
+  get next() {
+    return iterStack(this.heads);
+  }
+};
+function stackIterator(tree, pos, side) {
+  let inner = tree.resolveInner(pos, side), layers = null;
+  for (let scan = inner instanceof TreeNode ? inner : inner.context.parent; scan; scan = scan.parent) {
+    if (scan.index < 0) {
+      let parent = scan.parent;
+      (layers || (layers = [inner])).push(parent.resolve(pos, side));
+      scan = parent;
+    } else {
+      let mount = MountedTree.get(scan.tree);
+      if (mount && mount.overlay && mount.overlay[0].from <= pos && mount.overlay[mount.overlay.length - 1].to >= pos) {
+        let root = new TreeNode(mount.tree, mount.overlay[0].from + scan.from, -1, scan);
+        (layers || (layers = [inner])).push(resolveNode(root, pos, side, false));
+      }
+    }
+  }
+  return layers ? iterStack(layers) : inner;
+}
+__name(stackIterator, "stackIterator");
+var TreeCursor = class {
+  static {
+    __name(this, "TreeCursor");
+  }
+  /**
+  Shorthand for `.type.name`.
+  */
+  get name() {
+    return this.type.name;
+  }
+  /**
+  @internal
+  */
+  constructor(node, mode = 0) {
+    this.buffer = null;
+    this.stack = [];
+    this.index = 0;
+    this.bufferNode = null;
+    this.mode = mode & ~IterMode.EnterBracketed;
+    if (node instanceof TreeNode) {
+      this.yieldNode(node);
+    } else {
+      this._tree = node.context.parent;
+      this.buffer = node.context;
+      for (let n = node._parent; n; n = n._parent)
+        this.stack.unshift(n.index);
+      this.bufferNode = node;
+      this.yieldBuf(node.index);
+    }
+  }
+  yieldNode(node) {
+    if (!node)
+      return false;
+    this._tree = node;
+    this.type = node.type;
+    this.from = node.from;
+    this.to = node.to;
+    return true;
+  }
+  yieldBuf(index, type) {
+    this.index = index;
+    let { start, buffer } = this.buffer;
+    this.type = type || buffer.set.types[buffer.buffer[index]];
+    this.from = start + buffer.buffer[index + 1];
+    this.to = start + buffer.buffer[index + 2];
+    return true;
+  }
+  /**
+  @internal
+  */
+  yield(node) {
+    if (!node)
+      return false;
+    if (node instanceof TreeNode) {
+      this.buffer = null;
+      return this.yieldNode(node);
+    }
+    this.buffer = node.context;
+    return this.yieldBuf(node.index, node.type);
+  }
+  /**
+  @internal
+  */
+  toString() {
+    return this.buffer ? this.buffer.buffer.childString(this.index) : this._tree.toString();
+  }
+  /**
+  @internal
+  */
+  enterChild(dir, pos, side) {
+    if (!this.buffer)
+      return this.yield(this._tree.nextChild(dir < 0 ? this._tree._tree.children.length - 1 : 0, dir, pos, side, this.mode));
+    let { buffer } = this.buffer;
+    let index = buffer.findChild(this.index + 4, buffer.buffer[this.index + 3], dir, pos - this.buffer.start, side);
+    if (index < 0)
+      return false;
+    this.stack.push(this.index);
+    return this.yieldBuf(index);
+  }
+  /**
+  Move the cursor to this node's first child. When this returns
+  false, the node has no child, and the cursor has not been moved.
+  */
+  firstChild() {
+    return this.enterChild(
+      1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  /**
+  Move the cursor to this node's last child.
+  */
+  lastChild() {
+    return this.enterChild(
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  /**
+  Move the cursor to the first child that ends after `pos`.
+  */
+  childAfter(pos) {
+    return this.enterChild(
+      1,
+      pos,
+      2
+      /* Side.After */
+    );
+  }
+  /**
+  Move to the last child that starts before `pos`.
+  */
+  childBefore(pos) {
+    return this.enterChild(
+      -1,
+      pos,
+      -2
+      /* Side.Before */
+    );
+  }
+  /**
+  Move the cursor to the child around `pos`. If side is -1 the
+  child may end at that position, when 1 it may start there. This
+  will also enter [overlaid](#common.MountedTree.overlay)
+  [mounted](#common.NodeProp^mounted) trees unless `overlays` is
+  set to false.
+  */
+  enter(pos, side, mode = this.mode) {
+    if (!this.buffer)
+      return this.yield(this._tree.enter(pos, side, mode));
+    return mode & IterMode.ExcludeBuffers ? false : this.enterChild(1, pos, side);
+  }
+  /**
+  Move to the node's parent node, if this isn't the top node.
+  */
+  parent() {
+    if (!this.buffer)
+      return this.yieldNode(this.mode & IterMode.IncludeAnonymous ? this._tree._parent : this._tree.parent);
+    if (this.stack.length)
+      return this.yieldBuf(this.stack.pop());
+    let parent = this.mode & IterMode.IncludeAnonymous ? this.buffer.parent : this.buffer.parent.nextSignificantParent();
+    this.buffer = null;
+    return this.yieldNode(parent);
+  }
+  /**
+  @internal
+  */
+  sibling(dir) {
+    if (!this.buffer)
+      return !this._tree._parent ? false : this.yield(this._tree.index < 0 ? null : this._tree._parent.nextChild(this._tree.index + dir, dir, 0, 4, this.mode));
+    let { buffer } = this.buffer, d = this.stack.length - 1;
+    if (dir < 0) {
+      let parentStart = d < 0 ? 0 : this.stack[d] + 4;
+      if (this.index != parentStart)
+        return this.yieldBuf(buffer.findChild(
+          parentStart,
+          this.index,
+          -1,
+          0,
+          4
+          /* Side.DontCare */
+        ));
+    } else {
+      let after = buffer.buffer[this.index + 3];
+      if (after < (d < 0 ? buffer.buffer.length : buffer.buffer[this.stack[d] + 3]))
+        return this.yieldBuf(after);
+    }
+    return d < 0 ? this.yield(this.buffer.parent.nextChild(this.buffer.index + dir, dir, 0, 4, this.mode)) : false;
+  }
+  /**
+  Move to this node's next sibling, if any.
+  */
+  nextSibling() {
+    return this.sibling(1);
+  }
+  /**
+  Move to this node's previous sibling, if any.
+  */
+  prevSibling() {
+    return this.sibling(-1);
+  }
+  atLastNode(dir) {
+    let index, parent, { buffer } = this;
+    if (buffer) {
+      if (dir > 0) {
+        if (this.index < buffer.buffer.buffer.length)
+          return false;
+      } else {
+        for (let i = 0; i < this.index; i++)
+          if (buffer.buffer.buffer[i + 3] < this.index)
+            return false;
+      }
+      ({ index, parent } = buffer);
+    } else {
+      ({ index, _parent: parent } = this._tree);
+    }
+    for (; parent; { index, _parent: parent } = parent) {
+      if (index > -1)
+        for (let i = index + dir, e = dir < 0 ? -1 : parent._tree.children.length; i != e; i += dir) {
+          let child = parent._tree.children[i];
+          if (this.mode & IterMode.IncludeAnonymous || child instanceof TreeBuffer || !child.type.isAnonymous || hasChild(child))
+            return false;
+        }
+    }
+    return true;
+  }
+  move(dir, enter) {
+    if (enter && this.enterChild(
+      dir,
+      0,
+      4
+      /* Side.DontCare */
+    ))
+      return true;
+    for (; ; ) {
+      if (this.sibling(dir))
+        return true;
+      if (this.atLastNode(dir) || !this.parent())
+        return false;
+    }
+  }
+  /**
+  Move to the next node in a
+  [pre-order](https://en.wikipedia.org/wiki/Tree_traversal#Pre-order,_NLR)
+  traversal, going from a node to its first child or, if the
+  current node is empty or `enter` is false, its next sibling or
+  the next sibling of the first parent node that has one.
+  */
+  next(enter = true) {
+    return this.move(1, enter);
+  }
+  /**
+  Move to the next node in a last-to-first pre-order traversal. A
+  node is followed by its last child or, if it has none, its
+  previous sibling or the previous sibling of the first parent
+  node that has one.
+  */
+  prev(enter = true) {
+    return this.move(-1, enter);
+  }
+  /**
+  Move the cursor to the innermost node that covers `pos`. If
+  `side` is -1, it will enter nodes that end at `pos`. If it is 1,
+  it will enter nodes that start at `pos`.
+  */
+  moveTo(pos, side = 0) {
+    while (this.from == this.to || (side < 1 ? this.from >= pos : this.from > pos) || (side > -1 ? this.to <= pos : this.to < pos))
+      if (!this.parent())
+        break;
+    while (this.enterChild(1, pos, side)) {
+    }
+    return this;
+  }
+  /**
+  Get a [syntax node](#common.SyntaxNode) at the cursor's current
+  position.
+  */
+  get node() {
+    if (!this.buffer)
+      return this._tree;
+    let cache = this.bufferNode, result = null, depth = 0;
+    if (cache && cache.context == this.buffer) {
+      scan: for (let index = this.index, d = this.stack.length; d >= 0; ) {
+        for (let c = cache; c; c = c._parent)
+          if (c.index == index) {
+            if (index == this.index)
+              return c;
+            result = c;
+            depth = d + 1;
+            break scan;
+          }
+        index = this.stack[--d];
+      }
+    }
+    for (let i = depth; i < this.stack.length; i++)
+      result = new BufferNode(this.buffer, result, this.stack[i]);
+    return this.bufferNode = new BufferNode(this.buffer, result, this.index);
+  }
+  /**
+  Get the [tree](#common.Tree) that represents the current node, if
+  any. Will return null when the node is in a [tree
+  buffer](#common.TreeBuffer).
+  */
+  get tree() {
+    return this.buffer ? null : this._tree._tree;
+  }
+  /**
+  Iterate over the current node and all its descendants, calling
+  `enter` when entering a node and `leave`, if given, when leaving
+  one. When `enter` returns `false`, any children of that node are
+  skipped, and `leave` isn't called for it.
+  */
+  iterate(enter, leave) {
+    for (let depth = 0; ; ) {
+      let mustLeave = false;
+      if (this.type.isAnonymous || enter(this) !== false) {
+        if (this.firstChild()) {
+          depth++;
+          continue;
+        }
+        if (!this.type.isAnonymous)
+          mustLeave = true;
+      }
+      for (; ; ) {
+        if (mustLeave && leave)
+          leave(this);
+        mustLeave = this.type.isAnonymous;
+        if (!depth)
+          return;
+        if (this.nextSibling())
+          break;
+        this.parent();
+        depth--;
+        mustLeave = true;
+      }
+    }
+  }
+  /**
+  Test whether the current node matches a given context—a sequence
+  of direct parent node names. Empty strings in the context array
+  are treated as wildcards.
+  */
+  matchContext(context) {
+    if (!this.buffer)
+      return matchNodeContext(this.node.parent, context);
+    let { buffer } = this.buffer, { types } = buffer.set;
+    for (let i = context.length - 1, d = this.stack.length - 1; i >= 0; d--) {
+      if (d < 0)
+        return matchNodeContext(this._tree, context, i);
+      let type = types[buffer.buffer[this.stack[d]]];
+      if (!type.isAnonymous) {
+        if (context[i] && context[i] != type.name)
+          return false;
+        i--;
+      }
+    }
+    return true;
+  }
+};
+function hasChild(tree) {
+  return tree.children.some((ch) => ch instanceof TreeBuffer || !ch.type.isAnonymous || hasChild(ch));
+}
+__name(hasChild, "hasChild");
+function buildTree(data) {
+  var _a;
+  let { buffer, nodeSet, maxBufferLength = DefaultBufferLength, reused = [], minRepeatType = nodeSet.types.length } = data;
+  let cursor = Array.isArray(buffer) ? new FlatBufferCursor(buffer, buffer.length) : buffer;
+  let types = nodeSet.types;
+  let contextHash = 0, lookAhead = 0;
+  function takeNode(parentStart, minPos, children2, positions2, inRepeat, depth) {
+    let { id, start, end, size } = cursor;
+    if (size < 0) {
+      cursor.next();
+      if (size == -1) {
+        let node2 = reused[id];
+        children2.push(node2);
+        positions2.push(start - parentStart);
+        return;
+      } else if (size == -3) {
+        contextHash = id;
+        return;
+      } else if (size == -4) {
+        lookAhead = id;
+        return;
+      } else {
+        throw new RangeError(`Unrecognized record size: ${size}`);
+      }
+    }
+    let type = types[id], node, buffer2;
+    let startPos = start - parentStart;
+    if (end - start <= maxBufferLength && (buffer2 = findBufferSize(cursor.pos - minPos, inRepeat))) {
+      let data2 = new Uint16Array(buffer2.size - buffer2.skip);
+      let endPos = cursor.pos - buffer2.size, index = data2.length;
+      while (cursor.pos > endPos)
+        index = copyToBuffer(buffer2.start, data2, index);
+      node = new TreeBuffer(data2, end - buffer2.start, nodeSet);
+      startPos = buffer2.start - parentStart;
+    } else {
+      let lookAheadAtStart = lookAhead, contextAtStart = contextHash;
+      let endPos = cursor.pos - size;
+      cursor.next();
+      let localChildren = [], localPositions = [];
+      let localInRepeat = id >= minRepeatType ? id : -1;
+      let lastGroup = 0, lastEnd = end, groupLookAhead = lookAheadAtStart;
+      while (cursor.pos > endPos) {
+        if (localInRepeat >= 0 && cursor.id == localInRepeat && cursor.size >= 0) {
+          if (cursor.end <= lastEnd - maxBufferLength) {
+            makeRepeatLeaf(localChildren, localPositions, start, lastGroup, cursor.end, lastEnd, localInRepeat, groupLookAhead, contextHash);
+            lastGroup = localChildren.length;
+            lastEnd = cursor.end;
+            groupLookAhead = lookAhead;
+          }
+          cursor.next();
+        } else if (depth > 2500) {
+          takeFlatNode(start, endPos, localChildren, localPositions);
+        } else {
+          if (localInRepeat >= 0 && cursor.size == -1 && reused[cursor.id].type == nodeSet.types[localInRepeat]) {
+            if (lastGroup < localChildren.length)
+              makeRepeatLeaf(localChildren, localPositions, start, lastGroup, cursor.end, lastEnd, localInRepeat, groupLookAhead, contextHash);
+            lastGroup = localChildren.length + 1;
+            lastEnd = cursor.start;
+            groupLookAhead = lookAhead;
+          }
+          takeNode(start, endPos, localChildren, localPositions, localInRepeat, depth + 1);
+        }
+      }
+      if (localInRepeat >= 0 && lastGroup > 0 && lastGroup < localChildren.length)
+        makeRepeatLeaf(localChildren, localPositions, start, lastGroup, start, lastEnd, localInRepeat, groupLookAhead, contextHash);
+      localChildren.reverse();
+      localPositions.reverse();
+      if (localInRepeat > -1 && lastGroup > 0) {
+        let make = makeBalanced(type);
+        node = balanceRange(type, localChildren, localPositions, 0, localChildren.length, 0, end - start, make, make);
+      } else {
+        node = makeTree(type, localChildren, localPositions, end - start, lookAheadAtStart - end, contextAtStart);
+      }
+    }
+    children2.push(node);
+    positions2.push(startPos);
+  }
+  __name(takeNode, "takeNode");
+  function takeFlatNode(parentStart, minPos, children2, positions2) {
+    let nodes = [];
+    let nodeCount = 0, stopAt = -1;
+    while (cursor.pos > minPos) {
+      let { id, start, end, size } = cursor;
+      if (size > 4) {
+        cursor.next();
+      } else if (stopAt > -1 && start < stopAt) {
+        break;
+      } else {
+        if (stopAt < 0)
+          stopAt = end - maxBufferLength;
+        nodes.push(id, start, end);
+        nodeCount++;
+        cursor.next();
+      }
+    }
+    if (nodeCount) {
+      let buffer2 = new Uint16Array(nodeCount * 4);
+      let start = nodes[nodes.length - 2];
+      for (let i = nodes.length - 3, j = 0; i >= 0; i -= 3) {
+        buffer2[j++] = nodes[i];
+        buffer2[j++] = nodes[i + 1] - start;
+        buffer2[j++] = nodes[i + 2] - start;
+        buffer2[j++] = j;
+      }
+      children2.push(new TreeBuffer(buffer2, nodes[2] - start, nodeSet));
+      positions2.push(start - parentStart);
+    }
+  }
+  __name(takeFlatNode, "takeFlatNode");
+  function makeBalanced(type) {
+    return (children2, positions2, length2) => {
+      var _a2;
+      let lookAhead2 = 0, lastI = children2.length - 1, last, lookAheadProp;
+      if (lastI >= 0 && (last = children2[lastI]) instanceof Tree) {
+        if (!lastI && last.type == type && last.length == length2)
+          return last;
+        if (lookAheadProp = last.prop(NodeProp.lookAhead))
+          lookAhead2 = positions2[lastI] + last.length + lookAheadProp - length2;
+      }
+      let contextHash2 = 0;
+      for (let i = 0; i < children2.length; i++)
+        if (children2[i] instanceof Tree) {
+          contextHash2 = (_a2 = children2[i].prop(NodeProp.contextHash)) !== null && _a2 !== void 0 ? _a2 : 0;
+          break;
+        }
+      return makeTree(type, children2, positions2, length2, lookAhead2, contextHash2);
+    };
+  }
+  __name(makeBalanced, "makeBalanced");
+  function makeRepeatLeaf(children2, positions2, base, i, from, to, type, lookAhead2, contextHash2) {
+    let localChildren = [], localPositions = [];
+    while (children2.length > i) {
+      localChildren.push(children2.pop());
+      localPositions.push(positions2.pop() + base - from);
+    }
+    children2.push(makeTree(nodeSet.types[type], localChildren, localPositions, to - from, lookAhead2 - to, contextHash2));
+    positions2.push(from - base);
+  }
+  __name(makeRepeatLeaf, "makeRepeatLeaf");
+  function makeTree(type, children2, positions2, length2, lookAhead2, contextHash2, props) {
+    if (contextHash2) {
+      let pair = [NodeProp.contextHash, contextHash2];
+      props = props ? [pair].concat(props) : [pair];
+    }
+    if (lookAhead2 > 25) {
+      let pair = [NodeProp.lookAhead, lookAhead2];
+      props = props ? [pair].concat(props) : [pair];
+    }
+    return new Tree(type, children2, positions2, length2, props);
+  }
+  __name(makeTree, "makeTree");
+  function findBufferSize(maxSize, inRepeat) {
+    let fork = cursor.fork();
+    let size = 0, start = 0, skip = 0, minStart = fork.end - maxBufferLength;
+    let result = { size: 0, start: 0, skip: 0 };
+    scan: for (let minPos = fork.pos - maxSize; fork.pos > minPos; ) {
+      let nodeSize2 = fork.size;
+      if (fork.id == inRepeat && nodeSize2 >= 0) {
+        result.size = size;
+        result.start = start;
+        result.skip = skip;
+        skip += 4;
+        size += 4;
+        fork.next();
+        continue;
+      }
+      let startPos = fork.pos - nodeSize2;
+      if (nodeSize2 < 0 || startPos < minPos || fork.start < minStart)
+        break;
+      let localSkipped = fork.id >= minRepeatType ? 4 : 0;
+      let nodeStart = fork.start;
+      fork.next();
+      while (fork.pos > startPos) {
+        if (fork.size < 0) {
+          if (fork.size == -3 || fork.size == -4)
+            localSkipped += 4;
+          else
+            break scan;
+        } else if (fork.id >= minRepeatType) {
+          localSkipped += 4;
+        }
+        fork.next();
+      }
+      start = nodeStart;
+      size += nodeSize2;
+      skip += localSkipped;
+    }
+    if (inRepeat < 0 || size == maxSize) {
+      result.size = size;
+      result.start = start;
+      result.skip = skip;
+    }
+    return result.size > 4 ? result : void 0;
+  }
+  __name(findBufferSize, "findBufferSize");
+  function copyToBuffer(bufferStart, buffer2, index) {
+    let { id, start, end, size } = cursor;
+    cursor.next();
+    if (size >= 0 && id < minRepeatType) {
+      let startIndex = index;
+      if (size > 4) {
+        let endPos = cursor.pos - (size - 4);
+        while (cursor.pos > endPos)
+          index = copyToBuffer(bufferStart, buffer2, index);
+      }
+      buffer2[--index] = startIndex;
+      buffer2[--index] = end - bufferStart;
+      buffer2[--index] = start - bufferStart;
+      buffer2[--index] = id;
+    } else if (size == -3) {
+      contextHash = id;
+    } else if (size == -4) {
+      lookAhead = id;
+    }
+    return index;
+  }
+  __name(copyToBuffer, "copyToBuffer");
+  let children = [], positions = [];
+  while (cursor.pos > 0)
+    takeNode(data.start || 0, data.bufferStart || 0, children, positions, -1, 0);
+  let length = (_a = data.length) !== null && _a !== void 0 ? _a : children.length ? positions[0] + children[0].length : 0;
+  return new Tree(types[data.topID], children.reverse(), positions.reverse(), length);
+}
+__name(buildTree, "buildTree");
+var nodeSizeCache = /* @__PURE__ */ new WeakMap();
+function nodeSize(balanceType, node) {
+  if (!balanceType.isAnonymous || node instanceof TreeBuffer || node.type != balanceType)
+    return 1;
+  let size = nodeSizeCache.get(node);
+  if (size == null) {
+    size = 1;
+    for (let child of node.children) {
+      if (child.type != balanceType || !(child instanceof Tree)) {
+        size = 1;
+        break;
+      }
+      size += nodeSize(balanceType, child);
+    }
+    nodeSizeCache.set(node, size);
+  }
+  return size;
+}
+__name(nodeSize, "nodeSize");
+function balanceRange(balanceType, children, positions, from, to, start, length, mkTop, mkTree) {
+  let total = 0;
+  for (let i = from; i < to; i++)
+    total += nodeSize(balanceType, children[i]);
+  let maxChild = Math.ceil(
+    total * 1.5 / 8
+    /* Balance.BranchFactor */
+  );
+  let localChildren = [], localPositions = [];
+  function divide(children2, positions2, from2, to2, offset) {
+    for (let i = from2; i < to2; ) {
+      let groupFrom = i, groupStart = positions2[i], groupSize = nodeSize(balanceType, children2[i]);
+      i++;
+      for (; i < to2; i++) {
+        let nextSize = nodeSize(balanceType, children2[i]);
+        if (groupSize + nextSize >= maxChild)
+          break;
+        groupSize += nextSize;
+      }
+      if (i == groupFrom + 1) {
+        if (groupSize > maxChild) {
+          let only = children2[groupFrom];
+          divide(only.children, only.positions, 0, only.children.length, positions2[groupFrom] + offset);
+          continue;
+        }
+        localChildren.push(children2[groupFrom]);
+      } else {
+        let length2 = positions2[i - 1] + children2[i - 1].length - groupStart;
+        localChildren.push(balanceRange(balanceType, children2, positions2, groupFrom, i, groupStart, length2, null, mkTree));
+      }
+      localPositions.push(groupStart + offset - start);
+    }
+  }
+  __name(divide, "divide");
+  divide(children, positions, from, to, 0);
+  return (mkTop || mkTree)(localChildren, localPositions, length);
+}
+__name(balanceRange, "balanceRange");
+var Parser = class {
+  static {
+    __name(this, "Parser");
+  }
+  /**
+  Start a parse, returning a [partial parse](#common.PartialParse)
+  object. [`fragments`](#common.TreeFragment) can be passed in to
+  make the parse incremental.
+  
+  By default, the entire input is parsed. You can pass `ranges`,
+  which should be a sorted array of non-empty, non-overlapping
+  ranges, to parse only those ranges. The tree returned in that
+  case will start at `ranges[0].from`.
+  */
+  startParse(input, fragments, ranges) {
+    if (typeof input == "string")
+      input = new StringInput(input);
+    ranges = !ranges ? [new Range(0, input.length)] : ranges.length ? ranges.map((r) => new Range(r.from, r.to)) : [new Range(0, 0)];
+    return this.createParse(input, fragments || [], ranges);
+  }
+  /**
+  Run a full parse, returning the resulting tree.
+  */
+  parse(input, fragments, ranges) {
+    let parse = this.startParse(input, fragments, ranges);
+    for (; ; ) {
+      let done = parse.advance();
+      if (done)
+        return done;
+    }
+  }
+};
+var StringInput = class {
+  static {
+    __name(this, "StringInput");
+  }
+  constructor(string2) {
+    this.string = string2;
+  }
+  get length() {
+    return this.string.length;
+  }
+  chunk(from) {
+    return this.string.slice(from);
+  }
+  get lineChunks() {
+    return false;
+  }
+  read(from, to) {
+    return this.string.slice(from, to);
+  }
+};
+var stoppedInner = new NodeProp({ perNode: true });
+
+// node_modules/@lezer/highlight/dist/index.js
+var nextTagID = 0;
+var Tag = class _Tag {
+  static {
+    __name(this, "Tag");
+  }
+  /**
+  @internal
+  */
+  constructor(name2, set, base, modified) {
+    this.name = name2;
+    this.set = set;
+    this.base = base;
+    this.modified = modified;
+    this.id = nextTagID++;
+  }
+  toString() {
+    let { name: name2 } = this;
+    for (let mod of this.modified)
+      if (mod.name)
+        name2 = `${mod.name}(${name2})`;
+    return name2;
+  }
+  static define(nameOrParent, parent) {
+    let name2 = typeof nameOrParent == "string" ? nameOrParent : "?";
+    if (nameOrParent instanceof _Tag)
+      parent = nameOrParent;
+    if (parent === null || parent === void 0 ? void 0 : parent.base)
+      throw new Error("Can not derive from a modified tag");
+    let tag = new _Tag(name2, [], null, []);
+    tag.set.push(tag);
+    if (parent)
+      for (let t2 of parent.set)
+        tag.set.push(t2);
+    return tag;
+  }
+  /**
+  Define a tag _modifier_, which is a function that, given a tag,
+  will return a tag that is a subtag of the original. Applying the
+  same modifier to a twice tag will return the same value (`m1(t1)
+  == m1(t1)`) and applying multiple modifiers will, regardless or
+  order, produce the same tag (`m1(m2(t1)) == m2(m1(t1))`).
+  
+  When multiple modifiers are applied to a given base tag, each
+  smaller set of modifiers is registered as a parent, so that for
+  example `m1(m2(m3(t1)))` is a subtype of `m1(m2(t1))`,
+  `m1(m3(t1)`, and so on.
+  */
+  static defineModifier(name2) {
+    let mod = new Modifier(name2);
+    return (tag) => {
+      if (tag.modified.indexOf(mod) > -1)
+        return tag;
+      return Modifier.get(tag.base || tag, tag.modified.concat(mod).sort((a, b) => a.id - b.id));
+    };
+  }
+};
+var nextModifierID = 0;
+var Modifier = class _Modifier {
+  static {
+    __name(this, "Modifier");
+  }
+  constructor(name2) {
+    this.name = name2;
+    this.instances = [];
+    this.id = nextModifierID++;
+  }
+  static get(base, mods) {
+    if (!mods.length)
+      return base;
+    let exists = mods[0].instances.find((t2) => t2.base == base && sameArray(mods, t2.modified));
+    if (exists)
+      return exists;
+    let set = [], tag = new Tag(base.name, set, base, mods);
+    for (let m of mods)
+      m.instances.push(tag);
+    let configs = powerSet(mods);
+    for (let parent of base.set)
+      if (!parent.modified.length)
+        for (let config of configs)
+          set.push(_Modifier.get(parent, config));
+    return tag;
+  }
+};
+function sameArray(a, b) {
+  return a.length == b.length && a.every((x, i) => x == b[i]);
+}
+__name(sameArray, "sameArray");
+function powerSet(array) {
+  let sets = [[]];
+  for (let i = 0; i < array.length; i++) {
+    for (let j = 0, e = sets.length; j < e; j++) {
+      sets.push(sets[j].concat(array[i]));
+    }
+  }
+  return sets.sort((a, b) => b.length - a.length);
+}
+__name(powerSet, "powerSet");
+function styleTags(spec) {
+  let byName = /* @__PURE__ */ Object.create(null);
+  for (let prop in spec) {
+    let tags2 = spec[prop];
+    if (!Array.isArray(tags2))
+      tags2 = [tags2];
+    for (let part of prop.split(" "))
+      if (part) {
+        let pieces = [], mode = 2, rest = part;
+        for (let pos = 0; ; ) {
+          if (rest == "..." && pos > 0 && pos + 3 == part.length) {
+            mode = 1;
+            break;
+          }
+          let m = /^"(?:[^"\\]|\\.)*?"|[^\/!]+/.exec(rest);
+          if (!m)
+            throw new RangeError("Invalid path: " + part);
+          pieces.push(m[0] == "*" ? "" : m[0][0] == '"' ? JSON.parse(m[0]) : m[0]);
+          pos += m[0].length;
+          if (pos == part.length)
+            break;
+          let next = part[pos++];
+          if (pos == part.length && next == "!") {
+            mode = 0;
+            break;
+          }
+          if (next != "/")
+            throw new RangeError("Invalid path: " + part);
+          rest = part.slice(pos);
+        }
+        let last = pieces.length - 1, inner = pieces[last];
+        if (!inner)
+          throw new RangeError("Invalid path: " + part);
+        let rule = new Rule(tags2, mode, last > 0 ? pieces.slice(0, last) : null);
+        byName[inner] = rule.sort(byName[inner]);
+      }
+  }
+  return ruleNodeProp.add(byName);
+}
+__name(styleTags, "styleTags");
+var ruleNodeProp = new NodeProp({
+  combine(a, b) {
+    let cur, root, take;
+    while (a || b) {
+      if (!a || b && a.depth <= b.depth) {
+        take = b;
+        b = b.next;
+      } else {
+        take = a;
+        a = a.next;
+      }
+      if (cur && cur.mode == take.mode && !take.context && !cur.context)
+        continue;
+      let copy = new Rule(take.tags, take.mode, take.context);
+      if (cur)
+        cur.next = copy;
+      else
+        root = copy;
+      cur = copy;
+    }
+    return root;
+  }
+});
+var Rule = class {
+  static {
+    __name(this, "Rule");
+  }
+  constructor(tags2, mode, context, next) {
+    this.tags = tags2;
+    this.mode = mode;
+    this.context = context;
+    this.next = next;
+  }
+  get opaque() {
+    return this.mode == 0;
+  }
+  get inherit() {
+    return this.mode == 1;
+  }
+  sort(other) {
+    if (!other || other.depth < this.depth) {
+      this.next = other;
+      return this;
+    }
+    other.next = this.sort(other.next);
+    return other;
+  }
+  get depth() {
+    return this.context ? this.context.length : 0;
+  }
+};
+Rule.empty = new Rule([], 2, null);
+function tagHighlighter(tags2, options2) {
+  let map = /* @__PURE__ */ Object.create(null);
+  for (let style of tags2) {
+    if (!Array.isArray(style.tag))
+      map[style.tag.id] = style.class;
+    else
+      for (let tag of style.tag)
+        map[tag.id] = style.class;
+  }
+  let { scope, all = null } = options2 || {};
+  return {
+    style: /* @__PURE__ */ __name((tags3) => {
+      let cls = all;
+      for (let tag of tags3) {
+        for (let sub of tag.set) {
+          let tagClass = map[sub.id];
+          if (tagClass) {
+            cls = cls ? cls + " " + tagClass : tagClass;
+            break;
+          }
+        }
+      }
+      return cls;
+    }, "style"),
+    scope
+  };
+}
+__name(tagHighlighter, "tagHighlighter");
+var t = Tag.define;
+var comment = t();
+var name = t();
+var typeName = t(name);
+var propertyName = t(name);
+var literal = t();
+var string = t(literal);
+var number = t(literal);
+var content = t();
+var heading = t(content);
+var keyword = t();
+var operator = t();
+var punctuation = t();
+var bracket = t(punctuation);
+var meta = t();
+var tags = {
+  /**
+  A comment.
+  */
+  comment,
+  /**
+  A line [comment](#highlight.tags.comment).
+  */
+  lineComment: t(comment),
+  /**
+  A block [comment](#highlight.tags.comment).
+  */
+  blockComment: t(comment),
+  /**
+  A documentation [comment](#highlight.tags.comment).
+  */
+  docComment: t(comment),
+  /**
+  Any kind of identifier.
+  */
+  name,
+  /**
+  The [name](#highlight.tags.name) of a variable.
+  */
+  variableName: t(name),
+  /**
+  A type [name](#highlight.tags.name).
+  */
+  typeName,
+  /**
+  A tag name (subtag of [`typeName`](#highlight.tags.typeName)).
+  */
+  tagName: t(typeName),
+  /**
+  A property or field [name](#highlight.tags.name).
+  */
+  propertyName,
+  /**
+  An attribute name (subtag of [`propertyName`](#highlight.tags.propertyName)).
+  */
+  attributeName: t(propertyName),
+  /**
+  The [name](#highlight.tags.name) of a class.
+  */
+  className: t(name),
+  /**
+  A label [name](#highlight.tags.name).
+  */
+  labelName: t(name),
+  /**
+  A namespace [name](#highlight.tags.name).
+  */
+  namespace: t(name),
+  /**
+  The [name](#highlight.tags.name) of a macro.
+  */
+  macroName: t(name),
+  /**
+  A literal value.
+  */
+  literal,
+  /**
+  A string [literal](#highlight.tags.literal).
+  */
+  string,
+  /**
+  A documentation [string](#highlight.tags.string).
+  */
+  docString: t(string),
+  /**
+  A character literal (subtag of [string](#highlight.tags.string)).
+  */
+  character: t(string),
+  /**
+  An attribute value (subtag of [string](#highlight.tags.string)).
+  */
+  attributeValue: t(string),
+  /**
+  A number [literal](#highlight.tags.literal).
+  */
+  number,
+  /**
+  An integer [number](#highlight.tags.number) literal.
+  */
+  integer: t(number),
+  /**
+  A floating-point [number](#highlight.tags.number) literal.
+  */
+  float: t(number),
+  /**
+  A boolean [literal](#highlight.tags.literal).
+  */
+  bool: t(literal),
+  /**
+  Regular expression [literal](#highlight.tags.literal).
+  */
+  regexp: t(literal),
+  /**
+  An escape [literal](#highlight.tags.literal), for example a
+  backslash escape in a string.
+  */
+  escape: t(literal),
+  /**
+  A color [literal](#highlight.tags.literal).
+  */
+  color: t(literal),
+  /**
+  A URL [literal](#highlight.tags.literal).
+  */
+  url: t(literal),
+  /**
+  A language keyword.
+  */
+  keyword,
+  /**
+  The [keyword](#highlight.tags.keyword) for the self or this
+  object.
+  */
+  self: t(keyword),
+  /**
+  The [keyword](#highlight.tags.keyword) for null.
+  */
+  null: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) denoting some atomic value.
+  */
+  atom: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) that represents a unit.
+  */
+  unit: t(keyword),
+  /**
+  A modifier [keyword](#highlight.tags.keyword).
+  */
+  modifier: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) that acts as an operator.
+  */
+  operatorKeyword: t(keyword),
+  /**
+  A control-flow related [keyword](#highlight.tags.keyword).
+  */
+  controlKeyword: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) that defines something.
+  */
+  definitionKeyword: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) related to defining or
+  interfacing with modules.
+  */
+  moduleKeyword: t(keyword),
+  /**
+  An operator.
+  */
+  operator,
+  /**
+  An [operator](#highlight.tags.operator) that dereferences something.
+  */
+  derefOperator: t(operator),
+  /**
+  Arithmetic-related [operator](#highlight.tags.operator).
+  */
+  arithmeticOperator: t(operator),
+  /**
+  Logical [operator](#highlight.tags.operator).
+  */
+  logicOperator: t(operator),
+  /**
+  Bit [operator](#highlight.tags.operator).
+  */
+  bitwiseOperator: t(operator),
+  /**
+  Comparison [operator](#highlight.tags.operator).
+  */
+  compareOperator: t(operator),
+  /**
+  [Operator](#highlight.tags.operator) that updates its operand.
+  */
+  updateOperator: t(operator),
+  /**
+  [Operator](#highlight.tags.operator) that defines something.
+  */
+  definitionOperator: t(operator),
+  /**
+  Type-related [operator](#highlight.tags.operator).
+  */
+  typeOperator: t(operator),
+  /**
+  Control-flow [operator](#highlight.tags.operator).
+  */
+  controlOperator: t(operator),
+  /**
+  Program or markup punctuation.
+  */
+  punctuation,
+  /**
+  [Punctuation](#highlight.tags.punctuation) that separates
+  things.
+  */
+  separator: t(punctuation),
+  /**
+  Bracket-style [punctuation](#highlight.tags.punctuation).
+  */
+  bracket,
+  /**
+  Angle [brackets](#highlight.tags.bracket) (usually `<` and `>`
+  tokens).
+  */
+  angleBracket: t(bracket),
+  /**
+  Square [brackets](#highlight.tags.bracket) (usually `[` and `]`
+  tokens).
+  */
+  squareBracket: t(bracket),
+  /**
+  Parentheses (usually `(` and `)` tokens). Subtag of
+  [bracket](#highlight.tags.bracket).
+  */
+  paren: t(bracket),
+  /**
+  Braces (usually `{` and `}` tokens). Subtag of
+  [bracket](#highlight.tags.bracket).
+  */
+  brace: t(bracket),
+  /**
+  Content, for example plain text in XML or markup documents.
+  */
+  content,
+  /**
+  [Content](#highlight.tags.content) that represents a heading.
+  */
+  heading,
+  /**
+  A level 1 [heading](#highlight.tags.heading).
+  */
+  heading1: t(heading),
+  /**
+  A level 2 [heading](#highlight.tags.heading).
+  */
+  heading2: t(heading),
+  /**
+  A level 3 [heading](#highlight.tags.heading).
+  */
+  heading3: t(heading),
+  /**
+  A level 4 [heading](#highlight.tags.heading).
+  */
+  heading4: t(heading),
+  /**
+  A level 5 [heading](#highlight.tags.heading).
+  */
+  heading5: t(heading),
+  /**
+  A level 6 [heading](#highlight.tags.heading).
+  */
+  heading6: t(heading),
+  /**
+  A prose [content](#highlight.tags.content) separator (such as a horizontal rule).
+  */
+  contentSeparator: t(content),
+  /**
+  [Content](#highlight.tags.content) that represents a list.
+  */
+  list: t(content),
+  /**
+  [Content](#highlight.tags.content) that represents a quote.
+  */
+  quote: t(content),
+  /**
+  [Content](#highlight.tags.content) that is emphasized.
+  */
+  emphasis: t(content),
+  /**
+  [Content](#highlight.tags.content) that is styled strong.
+  */
+  strong: t(content),
+  /**
+  [Content](#highlight.tags.content) that is part of a link.
+  */
+  link: t(content),
+  /**
+  [Content](#highlight.tags.content) that is styled as code or
+  monospace.
+  */
+  monospace: t(content),
+  /**
+  [Content](#highlight.tags.content) that has a strike-through
+  style.
+  */
+  strikethrough: t(content),
+  /**
+  Inserted text in a change-tracking format.
+  */
+  inserted: t(),
+  /**
+  Deleted text.
+  */
+  deleted: t(),
+  /**
+  Changed text.
+  */
+  changed: t(),
+  /**
+  An invalid or unsyntactic element.
+  */
+  invalid: t(),
+  /**
+  Metadata or meta-instruction.
+  */
+  meta,
+  /**
+  [Metadata](#highlight.tags.meta) that applies to the entire
+  document.
+  */
+  documentMeta: t(meta),
+  /**
+  [Metadata](#highlight.tags.meta) that annotates or adds
+  attributes to a given syntactic element.
+  */
+  annotation: t(meta),
+  /**
+  Processing instruction or preprocessor directive. Subtag of
+  [meta](#highlight.tags.meta).
+  */
+  processingInstruction: t(meta),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) that indicates that a
+  given element is being defined. Expected to be used with the
+  various [name](#highlight.tags.name) tags.
+  */
+  definition: Tag.defineModifier("definition"),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) that indicates that
+  something is constant. Mostly expected to be used with
+  [variable names](#highlight.tags.variableName).
+  */
+  constant: Tag.defineModifier("constant"),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) used to indicate that
+  a [variable](#highlight.tags.variableName) or [property
+  name](#highlight.tags.propertyName) is being called or defined
+  as a function.
+  */
+  function: Tag.defineModifier("function"),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) that can be applied to
+  [names](#highlight.tags.name) to indicate that they belong to
+  the language's standard environment.
+  */
+  standard: Tag.defineModifier("standard"),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) that indicates a given
+  [names](#highlight.tags.name) is local to some scope.
+  */
+  local: Tag.defineModifier("local"),
+  /**
+  A generic variant [modifier](#highlight.Tag^defineModifier) that
+  can be used to tag language-specific alternative variants of
+  some common tag. It is recommended for themes to define special
+  forms of at least the [string](#highlight.tags.string) and
+  [variable name](#highlight.tags.variableName) tags, since those
+  come up a lot.
+  */
+  special: Tag.defineModifier("special")
+};
+for (let name2 in tags) {
+  let val = tags[name2];
+  if (val instanceof Tag)
+    val.name = name2;
+}
+var classHighlighter = tagHighlighter([
+  { tag: tags.link, class: "tok-link" },
+  { tag: tags.heading, class: "tok-heading" },
+  { tag: tags.emphasis, class: "tok-emphasis" },
+  { tag: tags.strong, class: "tok-strong" },
+  { tag: tags.keyword, class: "tok-keyword" },
+  { tag: tags.atom, class: "tok-atom" },
+  { tag: tags.bool, class: "tok-bool" },
+  { tag: tags.url, class: "tok-url" },
+  { tag: tags.labelName, class: "tok-labelName" },
+  { tag: tags.inserted, class: "tok-inserted" },
+  { tag: tags.deleted, class: "tok-deleted" },
+  { tag: tags.literal, class: "tok-literal" },
+  { tag: tags.string, class: "tok-string" },
+  { tag: tags.number, class: "tok-number" },
+  { tag: [tags.regexp, tags.escape, tags.special(tags.string)], class: "tok-string2" },
+  { tag: tags.variableName, class: "tok-variableName" },
+  { tag: tags.local(tags.variableName), class: "tok-variableName tok-local" },
+  { tag: tags.definition(tags.variableName), class: "tok-variableName tok-definition" },
+  { tag: tags.special(tags.variableName), class: "tok-variableName2" },
+  { tag: tags.definition(tags.propertyName), class: "tok-propertyName tok-definition" },
+  { tag: tags.typeName, class: "tok-typeName" },
+  { tag: tags.namespace, class: "tok-namespace" },
+  { tag: tags.className, class: "tok-className" },
+  { tag: tags.macroName, class: "tok-macroName" },
+  { tag: tags.propertyName, class: "tok-propertyName" },
+  { tag: tags.operator, class: "tok-operator" },
+  { tag: tags.comment, class: "tok-comment" },
+  { tag: tags.meta, class: "tok-meta" },
+  { tag: tags.invalid, class: "tok-invalid" },
+  { tag: tags.punctuation, class: "tok-punctuation" }
+]);
+
+// node_modules/@lezer/markdown/dist/index.js
+var CompositeBlock = class _CompositeBlock {
+  static {
+    __name(this, "CompositeBlock");
+  }
+  static create(type, value, from, parentHash, end) {
+    let hash = parentHash + (parentHash << 8) + type + (value << 4) | 0;
+    return new _CompositeBlock(type, value, from, hash, end, [], []);
+  }
+  constructor(type, value, from, hash, end, children, positions) {
+    this.type = type;
+    this.value = value;
+    this.from = from;
+    this.hash = hash;
+    this.end = end;
+    this.children = children;
+    this.positions = positions;
+    this.blank = false;
+    this.hashProp = [[NodeProp.contextHash, hash]];
+  }
+  addChild(child, pos) {
+    if (child.prop(NodeProp.contextHash) != this.hash)
+      child = new Tree(child.type, child.children, child.positions, child.length, this.hashProp);
+    this.children.push(child);
+    this.positions.push(pos);
+  }
+  toTree(nodeSet, end = this.end) {
+    let last = this.children.length - 1;
+    if (last >= 0)
+      end = Math.max(end, this.positions[last] + this.children[last].length + this.from);
+    return new Tree(nodeSet.types[this.type], this.children, this.positions, end - this.from).balance({
+      makeTree: /* @__PURE__ */ __name((children, positions, length) => new Tree(NodeType.none, children, positions, length, this.hashProp), "makeTree")
+    });
+  }
+};
+var Type;
+(function(Type2) {
+  Type2[Type2["Document"] = 1] = "Document";
+  Type2[Type2["CodeBlock"] = 2] = "CodeBlock";
+  Type2[Type2["FencedCode"] = 3] = "FencedCode";
+  Type2[Type2["Blockquote"] = 4] = "Blockquote";
+  Type2[Type2["HorizontalRule"] = 5] = "HorizontalRule";
+  Type2[Type2["BulletList"] = 6] = "BulletList";
+  Type2[Type2["OrderedList"] = 7] = "OrderedList";
+  Type2[Type2["ListItem"] = 8] = "ListItem";
+  Type2[Type2["ATXHeading1"] = 9] = "ATXHeading1";
+  Type2[Type2["ATXHeading2"] = 10] = "ATXHeading2";
+  Type2[Type2["ATXHeading3"] = 11] = "ATXHeading3";
+  Type2[Type2["ATXHeading4"] = 12] = "ATXHeading4";
+  Type2[Type2["ATXHeading5"] = 13] = "ATXHeading5";
+  Type2[Type2["ATXHeading6"] = 14] = "ATXHeading6";
+  Type2[Type2["SetextHeading1"] = 15] = "SetextHeading1";
+  Type2[Type2["SetextHeading2"] = 16] = "SetextHeading2";
+  Type2[Type2["HTMLBlock"] = 17] = "HTMLBlock";
+  Type2[Type2["LinkReference"] = 18] = "LinkReference";
+  Type2[Type2["Paragraph"] = 19] = "Paragraph";
+  Type2[Type2["CommentBlock"] = 20] = "CommentBlock";
+  Type2[Type2["ProcessingInstructionBlock"] = 21] = "ProcessingInstructionBlock";
+  Type2[Type2["Escape"] = 22] = "Escape";
+  Type2[Type2["Entity"] = 23] = "Entity";
+  Type2[Type2["HardBreak"] = 24] = "HardBreak";
+  Type2[Type2["Emphasis"] = 25] = "Emphasis";
+  Type2[Type2["StrongEmphasis"] = 26] = "StrongEmphasis";
+  Type2[Type2["Link"] = 27] = "Link";
+  Type2[Type2["Image"] = 28] = "Image";
+  Type2[Type2["InlineCode"] = 29] = "InlineCode";
+  Type2[Type2["HTMLTag"] = 30] = "HTMLTag";
+  Type2[Type2["Comment"] = 31] = "Comment";
+  Type2[Type2["ProcessingInstruction"] = 32] = "ProcessingInstruction";
+  Type2[Type2["Autolink"] = 33] = "Autolink";
+  Type2[Type2["HeaderMark"] = 34] = "HeaderMark";
+  Type2[Type2["QuoteMark"] = 35] = "QuoteMark";
+  Type2[Type2["ListMark"] = 36] = "ListMark";
+  Type2[Type2["LinkMark"] = 37] = "LinkMark";
+  Type2[Type2["EmphasisMark"] = 38] = "EmphasisMark";
+  Type2[Type2["CodeMark"] = 39] = "CodeMark";
+  Type2[Type2["CodeText"] = 40] = "CodeText";
+  Type2[Type2["CodeInfo"] = 41] = "CodeInfo";
+  Type2[Type2["LinkTitle"] = 42] = "LinkTitle";
+  Type2[Type2["LinkLabel"] = 43] = "LinkLabel";
+  Type2[Type2["URL"] = 44] = "URL";
+})(Type || (Type = {}));
+var LeafBlock = class {
+  static {
+    __name(this, "LeafBlock");
+  }
+  /**
+  @internal
+  */
+  constructor(start, content2) {
+    this.start = start;
+    this.content = content2;
+    this.marks = [];
+    this.parsers = [];
+  }
+};
+var Line = class {
+  static {
+    __name(this, "Line");
+  }
+  constructor() {
+    this.text = "";
+    this.baseIndent = 0;
+    this.basePos = 0;
+    this.depth = 0;
+    this.markers = [];
+    this.pos = 0;
+    this.indent = 0;
+    this.next = -1;
+  }
+  /**
+  @internal
+  */
+  forward() {
+    if (this.basePos > this.pos)
+      this.forwardInner();
+  }
+  /**
+  @internal
+  */
+  forwardInner() {
+    let newPos = this.skipSpace(this.basePos);
+    this.indent = this.countIndent(newPos, this.pos, this.indent);
+    this.pos = newPos;
+    this.next = newPos == this.text.length ? -1 : this.text.charCodeAt(newPos);
+  }
+  /**
+  Skip whitespace after the given position, return the position of
+  the next non-space character or the end of the line if there's
+  only space after `from`.
+  */
+  skipSpace(from) {
+    return skipSpace(this.text, from);
+  }
+  /**
+  @internal
+  */
+  reset(text) {
+    this.text = text;
+    this.baseIndent = this.basePos = this.pos = this.indent = 0;
+    this.forwardInner();
+    this.depth = 1;
+    while (this.markers.length)
+      this.markers.pop();
+  }
+  /**
+  Move the line's base position forward to the given position.
+  This should only be called by composite [block
+  parsers](#BlockParser.parse) or [markup skipping
+  functions](#NodeSpec.composite).
+  */
+  moveBase(to) {
+    this.basePos = to;
+    this.baseIndent = this.countIndent(to, this.pos, this.indent);
+  }
+  /**
+  Move the line's base position forward to the given _column_.
+  */
+  moveBaseColumn(indent) {
+    this.baseIndent = indent;
+    this.basePos = this.findColumn(indent);
+  }
+  /**
+  Store a composite-block-level marker. Should be called from
+  [markup skipping functions](#NodeSpec.composite) when they
+  consume any non-whitespace characters.
+  */
+  addMarker(elt2) {
+    this.markers.push(elt2);
+  }
+  /**
+  Find the column position at `to`, optionally starting at a given
+  position and column.
+  */
+  countIndent(to, from = 0, indent = 0) {
+    for (let i = from; i < to; i++)
+      indent += this.text.charCodeAt(i) == 9 ? 4 - indent % 4 : 1;
+    return indent;
+  }
+  /**
+  Find the position corresponding to the given column.
+  */
+  findColumn(goal) {
+    let i = 0;
+    for (let indent = 0; i < this.text.length && indent < goal; i++)
+      indent += this.text.charCodeAt(i) == 9 ? 4 - indent % 4 : 1;
+    return i;
+  }
+  /**
+  @internal
+  */
+  scrub() {
+    if (!this.baseIndent)
+      return this.text;
+    let result = "";
+    for (let i = 0; i < this.basePos; i++)
+      result += " ";
+    return result + this.text.slice(this.basePos);
+  }
+};
+function skipForList(bl, cx, line) {
+  if (line.pos == line.text.length || bl != cx.block && line.indent >= cx.stack[line.depth + 1].value + line.baseIndent)
+    return true;
+  if (line.indent >= line.baseIndent + 4)
+    return false;
+  let size = (bl.type == Type.OrderedList ? isOrderedList : isBulletList)(line, cx, false);
+  return size > 0 && (bl.type != Type.BulletList || isHorizontalRule(line, cx, false) < 0) && line.text.charCodeAt(line.pos + size - 1) == bl.value;
+}
+__name(skipForList, "skipForList");
+var DefaultSkipMarkup = {
+  [Type.Blockquote](bl, cx, line) {
+    if (line.next != 62)
+      return false;
+    line.markers.push(elt(Type.QuoteMark, cx.lineStart + line.pos, cx.lineStart + line.pos + 1));
+    line.moveBase(line.pos + (space(line.text.charCodeAt(line.pos + 1)) ? 2 : 1));
+    bl.end = cx.lineStart + line.text.length;
+    return true;
+  },
+  [Type.ListItem](bl, cx, line) {
+    if (line.next < 0) {
+      if (bl.blank)
+        return false;
+    } else {
+      if (line.indent < line.baseIndent + bl.value)
+        return false;
+      bl.blank = false;
+    }
+    line.moveBaseColumn(line.baseIndent + bl.value);
+    return true;
+  },
+  [Type.OrderedList]: skipForList,
+  [Type.BulletList]: skipForList,
+  [Type.Document]() {
+    return true;
+  }
+};
+function space(ch) {
+  return ch == 32 || ch == 9 || ch == 10 || ch == 13;
+}
+__name(space, "space");
+function skipSpace(line, i = 0) {
+  while (i < line.length && space(line.charCodeAt(i)))
+    i++;
+  return i;
+}
+__name(skipSpace, "skipSpace");
+function skipSpaceBack(line, i, to) {
+  while (i > to && space(line.charCodeAt(i - 1)))
+    i--;
+  return i;
+}
+__name(skipSpaceBack, "skipSpaceBack");
+function isFencedCode(line) {
+  if (line.next != 96 && line.next != 126)
+    return -1;
+  let pos = line.pos + 1;
+  while (pos < line.text.length && line.text.charCodeAt(pos) == line.next)
+    pos++;
+  if (pos < line.pos + 3)
+    return -1;
+  if (line.next == 96) {
+    for (let i = pos; i < line.text.length; i++)
+      if (line.text.charCodeAt(i) == 96)
+        return -1;
+  }
+  return pos;
+}
+__name(isFencedCode, "isFencedCode");
+function isBlockquote(line) {
+  return line.next != 62 ? -1 : line.text.charCodeAt(line.pos + 1) == 32 ? 2 : 1;
+}
+__name(isBlockquote, "isBlockquote");
+function isHorizontalRule(line, cx, breaking) {
+  if (line.next != 42 && line.next != 45 && line.next != 95)
+    return -1;
+  let count2 = 1;
+  for (let pos = line.pos + 1; pos < line.text.length; pos++) {
+    let ch = line.text.charCodeAt(pos);
+    if (ch == line.next)
+      count2++;
+    else if (!space(ch))
+      return -1;
+  }
+  if (breaking && line.next == 45 && isSetextUnderline(line) > -1 && line.depth == cx.stack.length && cx.parser.leafBlockParsers.indexOf(DefaultLeafBlocks.SetextHeading) > -1)
+    return -1;
+  return count2 < 3 ? -1 : 1;
+}
+__name(isHorizontalRule, "isHorizontalRule");
+function inList(cx, type) {
+  for (let i = cx.stack.length - 1; i >= 0; i--)
+    if (cx.stack[i].type == type)
+      return true;
+  return false;
+}
+__name(inList, "inList");
+function isBulletList(line, cx, breaking) {
+  return (line.next == 45 || line.next == 43 || line.next == 42) && (line.pos == line.text.length - 1 || space(line.text.charCodeAt(line.pos + 1))) && (!breaking || inList(cx, Type.BulletList) || line.skipSpace(line.pos + 2) < line.text.length) ? 1 : -1;
+}
+__name(isBulletList, "isBulletList");
+function isOrderedList(line, cx, breaking) {
+  let pos = line.pos, next = line.next;
+  for (; ; ) {
+    if (next >= 48 && next <= 57)
+      pos++;
+    else
+      break;
+    if (pos == line.text.length)
+      return -1;
+    next = line.text.charCodeAt(pos);
+  }
+  if (pos == line.pos || pos > line.pos + 9 || next != 46 && next != 41 || pos < line.text.length - 1 && !space(line.text.charCodeAt(pos + 1)) || breaking && !inList(cx, Type.OrderedList) && (line.skipSpace(pos + 1) == line.text.length || pos > line.pos + 1 || line.next != 49))
+    return -1;
+  return pos + 1 - line.pos;
+}
+__name(isOrderedList, "isOrderedList");
+function isAtxHeading(line) {
+  if (line.next != 35)
+    return -1;
+  let pos = line.pos + 1;
+  while (pos < line.text.length && line.text.charCodeAt(pos) == 35)
+    pos++;
+  if (pos < line.text.length && !space(line.text.charCodeAt(pos)))
+    return -1;
+  let size = pos - line.pos;
+  return size > 6 ? -1 : size;
+}
+__name(isAtxHeading, "isAtxHeading");
+function isSetextUnderline(line) {
+  if (line.next != 45 && line.next != 61 || line.indent >= line.baseIndent + 4)
+    return -1;
+  let pos = line.pos + 1;
+  while (pos < line.text.length && line.text.charCodeAt(pos) == line.next)
+    pos++;
+  let end = pos;
+  while (pos < line.text.length && space(line.text.charCodeAt(pos)))
+    pos++;
+  return pos == line.text.length ? end : -1;
+}
+__name(isSetextUnderline, "isSetextUnderline");
+var EmptyLine = /^[ \t]*$/;
+var CommentEnd = /-->/;
+var ProcessingEnd = /\?>/;
+var HTMLBlockStyle = [
+  [/^<(?:script|pre|style|textarea)(?:\s|>|$)/i, /<\/(?:script|pre|style|textarea)>/i],
+  [/^\s*<!--/, CommentEnd],
+  [/^\s*<\?/, ProcessingEnd],
+  [/^\s*<![A-Z]/, />/],
+  [/^\s*<!\[CDATA\[/, /\]\]>/],
+  [/^\s*<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$)/i, EmptyLine],
+  [/^\s*(?:<\/[a-z][\w-]*\s*>|<[a-z][\w-]*(\s+[a-z:_][\w-.]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*>)\s*$/i, EmptyLine]
+];
+function isHTMLBlock(line, _cx, breaking) {
+  if (line.next != 60)
+    return -1;
+  let rest = line.text.slice(line.pos);
+  for (let i = 0, e = HTMLBlockStyle.length - (breaking ? 1 : 0); i < e; i++)
+    if (HTMLBlockStyle[i][0].test(rest))
+      return i;
+  return -1;
+}
+__name(isHTMLBlock, "isHTMLBlock");
+function getListIndent(line, pos) {
+  let indentAfter = line.countIndent(pos, line.pos, line.indent);
+  let skipped = line.skipSpace(pos);
+  let indented = line.countIndent(skipped, pos, indentAfter);
+  return indented >= indentAfter + 5 || skipped == line.text.length ? indentAfter + 1 : indented;
+}
+__name(getListIndent, "getListIndent");
+function addCodeText(marks, from, to) {
+  let last = marks.length - 1;
+  if (last >= 0 && marks[last].to == from && marks[last].type == Type.CodeText)
+    marks[last].to = to;
+  else
+    marks.push(elt(Type.CodeText, from, to));
+}
+__name(addCodeText, "addCodeText");
+var DefaultBlockParsers = {
+  LinkReference: void 0,
+  IndentedCode(cx, line) {
+    let base = line.baseIndent + 4;
+    if (line.indent < base)
+      return false;
+    let start = line.findColumn(base);
+    let from = cx.lineStart + start, to = cx.lineStart + line.text.length;
+    let marks = [], pendingMarks = [];
+    addCodeText(marks, from, to);
+    while (cx.nextLine() && line.depth >= cx.stack.length) {
+      if (line.pos == line.text.length) {
+        addCodeText(pendingMarks, cx.lineStart - 1, cx.lineStart);
+        for (let m of line.markers)
+          pendingMarks.push(m);
+      } else if (line.indent < base) {
+        break;
+      } else {
+        if (pendingMarks.length) {
+          for (let m of pendingMarks) {
+            if (m.type == Type.CodeText)
+              addCodeText(marks, m.from, m.to);
+            else
+              marks.push(m);
+          }
+          pendingMarks = [];
+        }
+        addCodeText(marks, cx.lineStart - 1, cx.lineStart);
+        for (let m of line.markers)
+          marks.push(m);
+        to = cx.lineStart + line.text.length;
+        let codeStart = cx.lineStart + line.findColumn(line.baseIndent + 4);
+        if (codeStart < to)
+          addCodeText(marks, codeStart, to);
+      }
+    }
+    if (pendingMarks.length) {
+      pendingMarks = pendingMarks.filter((m) => m.type != Type.CodeText);
+      if (pendingMarks.length)
+        line.markers = pendingMarks.concat(line.markers);
+    }
+    cx.addNode(cx.buffer.writeElements(marks, -from).finish(Type.CodeBlock, to - from), from);
+    return true;
+  },
+  FencedCode(cx, line) {
+    let fenceEnd = isFencedCode(line);
+    if (fenceEnd < 0)
+      return false;
+    let from = cx.lineStart + line.pos, ch = line.next, len = fenceEnd - line.pos;
+    let infoFrom = line.skipSpace(fenceEnd), infoTo = skipSpaceBack(line.text, line.text.length, infoFrom);
+    let marks = [elt(Type.CodeMark, from, from + len)];
+    if (infoFrom < infoTo)
+      marks.push(elt(Type.CodeInfo, cx.lineStart + infoFrom, cx.lineStart + infoTo));
+    for (let first = true, empty = true, hasLine = false; cx.nextLine() && line.depth >= cx.stack.length; first = false) {
+      let i = line.pos;
+      if (line.indent - line.baseIndent < 4)
+        while (i < line.text.length && line.text.charCodeAt(i) == ch)
+          i++;
+      if (i - line.pos >= len && line.skipSpace(i) == line.text.length) {
+        for (let m of line.markers)
+          marks.push(m);
+        if (empty && hasLine)
+          addCodeText(marks, cx.lineStart - 1, cx.lineStart);
+        marks.push(elt(Type.CodeMark, cx.lineStart + line.pos, cx.lineStart + i));
+        cx.nextLine();
+        break;
+      } else {
+        hasLine = true;
+        if (!first) {
+          addCodeText(marks, cx.lineStart - 1, cx.lineStart);
+          empty = false;
+        }
+        for (let m of line.markers)
+          marks.push(m);
+        let textStart = cx.lineStart + line.basePos, textEnd = cx.lineStart + line.text.length;
+        if (textStart < textEnd) {
+          addCodeText(marks, textStart, textEnd);
+          empty = false;
+        }
+      }
+    }
+    cx.addNode(cx.buffer.writeElements(marks, -from).finish(Type.FencedCode, cx.prevLineEnd() - from), from);
+    return true;
+  },
+  Blockquote(cx, line) {
+    let size = isBlockquote(line);
+    if (size < 0)
+      return false;
+    cx.startContext(Type.Blockquote, line.pos);
+    cx.addNode(Type.QuoteMark, cx.lineStart + line.pos, cx.lineStart + line.pos + 1);
+    line.moveBase(line.pos + size);
+    return null;
+  },
+  HorizontalRule(cx, line) {
+    if (isHorizontalRule(line, cx, false) < 0)
+      return false;
+    let from = cx.lineStart + line.pos;
+    cx.nextLine();
+    cx.addNode(Type.HorizontalRule, from);
+    return true;
+  },
+  BulletList(cx, line) {
+    let size = isBulletList(line, cx, false);
+    if (size < 0)
+      return false;
+    if (cx.block.type != Type.BulletList)
+      cx.startContext(Type.BulletList, line.basePos, line.next);
+    let newBase = getListIndent(line, line.pos + 1);
+    cx.startContext(Type.ListItem, line.basePos, newBase - line.baseIndent);
+    cx.addNode(Type.ListMark, cx.lineStart + line.pos, cx.lineStart + line.pos + size);
+    line.moveBaseColumn(newBase);
+    cx.block.blank = line.basePos == line.text.length;
+    return null;
+  },
+  OrderedList(cx, line) {
+    let size = isOrderedList(line, cx, false);
+    if (size < 0)
+      return false;
+    if (cx.block.type != Type.OrderedList)
+      cx.startContext(Type.OrderedList, line.basePos, line.text.charCodeAt(line.pos + size - 1));
+    let newBase = getListIndent(line, line.pos + size);
+    cx.startContext(Type.ListItem, line.basePos, newBase - line.baseIndent);
+    cx.addNode(Type.ListMark, cx.lineStart + line.pos, cx.lineStart + line.pos + size);
+    line.moveBaseColumn(newBase);
+    cx.block.blank = line.basePos == line.text.length;
+    return null;
+  },
+  ATXHeading(cx, line) {
+    let size = isAtxHeading(line);
+    if (size < 0)
+      return false;
+    let off = line.pos, from = cx.lineStart + off;
+    let endOfSpace = skipSpaceBack(line.text, line.text.length, off), after = endOfSpace;
+    while (after > off && line.text.charCodeAt(after - 1) == line.next)
+      after--;
+    if (after == endOfSpace || after == off || !space(line.text.charCodeAt(after - 1)))
+      after = line.text.length;
+    let buf = cx.buffer.write(Type.HeaderMark, 0, size).writeElements(cx.parser.parseInline(line.text.slice(off + size + 1, after), from + size + 1), -from);
+    if (after < line.text.length)
+      buf.write(Type.HeaderMark, after - off, endOfSpace - off);
+    let node = buf.finish(Type.ATXHeading1 - 1 + size, line.text.length - off);
+    cx.nextLine();
+    cx.addNode(node, from);
+    return true;
+  },
+  HTMLBlock(cx, line) {
+    let type = isHTMLBlock(line, cx, false);
+    if (type < 0)
+      return false;
+    let from = cx.lineStart + line.pos, end = HTMLBlockStyle[type][1];
+    let marks = [], trailing = end != EmptyLine;
+    while (!end.test(line.text) && cx.nextLine()) {
+      if (line.depth < cx.stack.length) {
+        trailing = false;
+        break;
+      }
+      for (let m of line.markers)
+        marks.push(m);
+    }
+    if (trailing)
+      cx.nextLine();
+    let nodeType = end == CommentEnd ? Type.CommentBlock : end == ProcessingEnd ? Type.ProcessingInstructionBlock : Type.HTMLBlock;
+    let to = cx.prevLineEnd();
+    cx.addNode(cx.buffer.writeElements(marks, -from).finish(nodeType, to - from), from);
+    return true;
+  },
+  SetextHeading: void 0
+  // Specifies relative precedence for block-continue function
+};
+var LinkReferenceParser = class {
+  static {
+    __name(this, "LinkReferenceParser");
+  }
+  constructor(leaf) {
+    this.stage = 0;
+    this.elts = [];
+    this.pos = 0;
+    this.start = leaf.start;
+    this.advance(leaf.content);
+  }
+  nextLine(cx, line, leaf) {
+    if (this.stage == -1)
+      return false;
+    let content2 = leaf.content + "\n" + line.scrub();
+    let finish = this.advance(content2);
+    if (finish > -1 && finish < content2.length)
+      return this.complete(cx, leaf, finish);
+    return false;
+  }
+  finish(cx, leaf) {
+    if ((this.stage == 2 || this.stage == 3) && skipSpace(leaf.content, this.pos) == leaf.content.length)
+      return this.complete(cx, leaf, leaf.content.length);
+    return false;
+  }
+  complete(cx, leaf, len) {
+    cx.addLeafElement(leaf, elt(Type.LinkReference, this.start, this.start + len, this.elts));
+    return true;
+  }
+  nextStage(elt2) {
+    if (elt2) {
+      this.pos = elt2.to - this.start;
+      this.elts.push(elt2);
+      this.stage++;
+      return true;
+    }
+    if (elt2 === false)
+      this.stage = -1;
+    return false;
+  }
+  advance(content2) {
+    for (; ; ) {
+      if (this.stage == -1) {
+        return -1;
+      } else if (this.stage == 0) {
+        if (!this.nextStage(parseLinkLabel(content2, this.pos, this.start, true)))
+          return -1;
+        if (content2.charCodeAt(this.pos) != 58)
+          return this.stage = -1;
+        this.elts.push(elt(Type.LinkMark, this.pos + this.start, this.pos + this.start + 1));
+        this.pos++;
+      } else if (this.stage == 1) {
+        if (!this.nextStage(parseURL(content2, skipSpace(content2, this.pos), this.start)))
+          return -1;
+      } else if (this.stage == 2) {
+        let skip = skipSpace(content2, this.pos), end = 0;
+        if (skip > this.pos) {
+          let title = parseLinkTitle(content2, skip, this.start);
+          if (title) {
+            let titleEnd = lineEnd(content2, title.to - this.start);
+            if (titleEnd > 0) {
+              this.nextStage(title);
+              end = titleEnd;
+            }
+          }
+        }
+        if (!end)
+          end = lineEnd(content2, this.pos);
+        return end > 0 && end < content2.length ? end : -1;
+      } else {
+        return lineEnd(content2, this.pos);
+      }
+    }
+  }
+};
+function lineEnd(text, pos) {
+  for (; pos < text.length; pos++) {
+    let next = text.charCodeAt(pos);
+    if (next == 10)
+      break;
+    if (!space(next))
+      return -1;
+  }
+  return pos;
+}
+__name(lineEnd, "lineEnd");
+var SetextHeadingParser = class {
+  static {
+    __name(this, "SetextHeadingParser");
+  }
+  nextLine(cx, line, leaf) {
+    let underline = line.depth < cx.stack.length ? -1 : isSetextUnderline(line);
+    let next = line.next;
+    if (underline < 0)
+      return false;
+    let underlineMark = elt(Type.HeaderMark, cx.lineStart + line.pos, cx.lineStart + underline);
+    for (let m of line.markers)
+      leaf.marks.push(m);
+    cx.nextLine();
+    cx.addLeafElement(leaf, elt(next == 61 ? Type.SetextHeading1 : Type.SetextHeading2, leaf.start, cx.prevLineEnd(), [
+      ...cx.parser.parseInline(leaf.content, leaf.start),
+      underlineMark
+    ]));
+    return true;
+  }
+  finish() {
+    return false;
+  }
+};
+var DefaultLeafBlocks = {
+  LinkReference(_, leaf) {
+    return leaf.content.charCodeAt(0) == 91 ? new LinkReferenceParser(leaf) : null;
+  },
+  SetextHeading() {
+    return new SetextHeadingParser();
+  }
+};
+var DefaultEndLeaf = [
+  (_, line) => isAtxHeading(line) >= 0,
+  (_, line) => isFencedCode(line) >= 0,
+  (_, line) => isBlockquote(line) >= 0,
+  (p, line) => isBulletList(line, p, true) >= 0,
+  (p, line) => isOrderedList(line, p, true) >= 0,
+  (p, line) => isHorizontalRule(line, p, true) >= 0,
+  (p, line) => isHTMLBlock(line, p, true) >= 0
+];
+var scanLineResult = { text: "", end: 0 };
+var BlockContext = class {
+  static {
+    __name(this, "BlockContext");
+  }
+  /**
+  @internal
+  */
+  constructor(parser2, input, fragments, ranges) {
+    this.parser = parser2;
+    this.input = input;
+    this.ranges = ranges;
+    this.line = new Line();
+    this.atEnd = false;
+    this.reusePlaceholders = /* @__PURE__ */ new Map();
+    this.stoppedAt = null;
+    this.rangeI = 0;
+    this.to = ranges[ranges.length - 1].to;
+    this.lineStart = this.absoluteLineStart = this.absoluteLineEnd = ranges[0].from;
+    this.block = CompositeBlock.create(Type.Document, 0, this.lineStart, 0, 0);
+    this.stack = [this.block];
+    this.fragments = fragments.length ? new FragmentCursor(fragments, input) : null;
+    this.readLine();
+  }
+  get parsedPos() {
+    return this.absoluteLineStart;
+  }
+  advance() {
+    if (this.stoppedAt != null && this.absoluteLineStart > this.stoppedAt)
+      return this.finish();
+    let { line } = this;
+    for (; ; ) {
+      for (let markI = 0; ; ) {
+        let next = line.depth < this.stack.length ? this.stack[this.stack.length - 1] : null;
+        while (markI < line.markers.length && (!next || line.markers[markI].from < next.end)) {
+          let mark = line.markers[markI++];
+          this.addNode(mark.type, mark.from, mark.to);
+        }
+        if (!next)
+          break;
+        this.finishContext();
+      }
+      if (line.pos < line.text.length)
+        break;
+      if (!this.nextLine())
+        return this.finish();
+    }
+    if (this.fragments && this.reuseFragment(line.basePos))
+      return null;
+    start: for (; ; ) {
+      for (let type of this.parser.blockParsers)
+        if (type) {
+          let result = type(this, line);
+          if (result != false) {
+            if (result == true)
+              return null;
+            line.forward();
+            continue start;
+          }
+        }
+      break;
+    }
+    if (line.pos == line.text.length)
+      return this.nextLine() ? null : this.finish();
+    let leaf = new LeafBlock(this.lineStart + line.pos, line.text.slice(line.pos));
+    for (let parse of this.parser.leafBlockParsers)
+      if (parse) {
+        let parser2 = parse(this, leaf);
+        if (parser2)
+          leaf.parsers.push(parser2);
+      }
+    lines: while (this.nextLine()) {
+      if (line.pos == line.text.length)
+        break;
+      if (line.indent < line.baseIndent + 4) {
+        for (let stop of this.parser.endLeafBlock)
+          if (stop(this, line, leaf))
+            break lines;
+      }
+      for (let parser2 of leaf.parsers)
+        if (parser2.nextLine(this, line, leaf))
+          return null;
+      leaf.content += "\n" + line.scrub();
+      for (let m of line.markers)
+        leaf.marks.push(m);
+    }
+    this.finishLeaf(leaf);
+    return null;
+  }
+  stopAt(pos) {
+    if (this.stoppedAt != null && this.stoppedAt < pos)
+      throw new RangeError("Can't move stoppedAt forward");
+    this.stoppedAt = pos;
+  }
+  reuseFragment(start) {
+    if (!this.fragments.moveTo(this.absoluteLineStart + start, this.absoluteLineStart) || !this.fragments.matches(this.block.hash))
+      return false;
+    let taken = this.fragments.takeNodes(this);
+    if (!taken)
+      return false;
+    this.absoluteLineStart += taken;
+    this.lineStart = toRelative(this.absoluteLineStart, this.ranges);
+    this.moveRangeI();
+    if (this.absoluteLineStart < this.to) {
+      this.lineStart++;
+      this.absoluteLineStart++;
+      this.readLine();
+    } else {
+      this.atEnd = true;
+      this.readLine();
+    }
+    return true;
+  }
+  /**
+  The number of parent blocks surrounding the current block.
+  */
+  get depth() {
+    return this.stack.length;
+  }
+  /**
+  Get the type of the parent block at the given depth. When no
+  depth is passed, return the type of the innermost parent.
+  */
+  parentType(depth = this.depth - 1) {
+    return this.parser.nodeSet.types[this.stack[depth].type];
+  }
+  /**
+  Move to the next input line. This should only be called by
+  (non-composite) [block parsers](#BlockParser.parse) that consume
+  the line directly, or leaf block parser
+  [`nextLine`](#LeafBlockParser.nextLine) methods when they
+  consume the current line (and return true).
+  */
+  nextLine() {
+    this.lineStart += this.line.text.length;
+    if (this.absoluteLineEnd >= this.to) {
+      this.absoluteLineStart = this.absoluteLineEnd;
+      this.atEnd = true;
+      this.readLine();
+      return false;
+    } else {
+      this.lineStart++;
+      this.absoluteLineStart = this.absoluteLineEnd + 1;
+      this.moveRangeI();
+      this.readLine();
+      return true;
+    }
+  }
+  /**
+  Retrieve the text of the line after the current one, without
+  actually moving the context's current line forward.
+  */
+  peekLine() {
+    return this.scanLine(this.absoluteLineEnd + 1).text;
+  }
+  moveRangeI() {
+    while (this.rangeI < this.ranges.length - 1 && this.absoluteLineStart >= this.ranges[this.rangeI].to) {
+      this.rangeI++;
+      this.absoluteLineStart = Math.max(this.absoluteLineStart, this.ranges[this.rangeI].from);
+    }
+  }
+  /**
+  @internal
+  Collect the text for the next line.
+  */
+  scanLine(start) {
+    let r = scanLineResult;
+    r.end = start;
+    if (start >= this.to) {
+      r.text = "";
+    } else {
+      r.text = this.lineChunkAt(start);
+      r.end += r.text.length;
+      if (this.ranges.length > 1) {
+        let textOffset = this.absoluteLineStart, rangeI = this.rangeI;
+        while (this.ranges[rangeI].to < r.end) {
+          rangeI++;
+          let nextFrom = this.ranges[rangeI].from;
+          let after = this.lineChunkAt(nextFrom);
+          r.end = nextFrom + after.length;
+          r.text = r.text.slice(0, this.ranges[rangeI - 1].to - textOffset) + after;
+          textOffset = r.end - r.text.length;
+        }
+      }
+    }
+    return r;
+  }
+  /**
+  @internal
+  Populate this.line with the content of the next line. Skip
+  leading characters covered by composite blocks.
+  */
+  readLine() {
+    let { line } = this, { text, end } = this.scanLine(this.absoluteLineStart);
+    this.absoluteLineEnd = end;
+    line.reset(text);
+    for (; line.depth < this.stack.length; line.depth++) {
+      let cx = this.stack[line.depth], handler = this.parser.skipContextMarkup[cx.type];
+      if (!handler)
+        throw new Error("Unhandled block context " + Type[cx.type]);
+      let marks = this.line.markers.length;
+      if (!handler(cx, this, line)) {
+        if (this.line.markers.length > marks)
+          cx.end = this.line.markers[this.line.markers.length - 1].to;
+        line.forward();
+        break;
+      }
+      line.forward();
+    }
+  }
+  lineChunkAt(pos) {
+    let next = this.input.chunk(pos), text;
+    if (!this.input.lineChunks) {
+      let eol = next.indexOf("\n");
+      text = eol < 0 ? next : next.slice(0, eol);
+    } else {
+      text = next == "\n" ? "" : next;
+    }
+    return pos + text.length > this.to ? text.slice(0, this.to - pos) : text;
+  }
+  /**
+  The end position of the previous line.
+  */
+  prevLineEnd() {
+    return this.atEnd ? this.lineStart : this.lineStart - 1;
+  }
+  /**
+  @internal
+  */
+  startContext(type, start, value = 0) {
+    this.block = CompositeBlock.create(type, value, this.lineStart + start, this.block.hash, this.lineStart + this.line.text.length);
+    this.stack.push(this.block);
+  }
+  /**
+  Start a composite block. Should only be called from [block
+  parser functions](#BlockParser.parse) that return null.
+  */
+  startComposite(type, start, value = 0) {
+    this.startContext(this.parser.getNodeType(type), start, value);
+  }
+  /**
+  @internal
+  */
+  addNode(block, from, to) {
+    if (typeof block == "number")
+      block = new Tree(this.parser.nodeSet.types[block], none, none, (to !== null && to !== void 0 ? to : this.prevLineEnd()) - from);
+    this.block.addChild(block, from - this.block.from);
+  }
+  /**
+  Add a block element. Can be called by [block
+  parsers](#BlockParser.parse).
+  */
+  addElement(elt2) {
+    this.block.addChild(elt2.toTree(this.parser.nodeSet), elt2.from - this.block.from);
+  }
+  /**
+  Add a block element from a [leaf parser](#LeafBlockParser). This
+  makes sure any extra composite block markup (such as blockquote
+  markers) inside the block are also added to the syntax tree.
+  */
+  addLeafElement(leaf, elt2) {
+    this.addNode(this.buffer.writeElements(injectMarks(elt2.children, leaf.marks), -elt2.from).finish(elt2.type, elt2.to - elt2.from), elt2.from);
+  }
+  /**
+  @internal
+  */
+  finishContext() {
+    let cx = this.stack.pop();
+    let top = this.stack[this.stack.length - 1];
+    top.addChild(cx.toTree(this.parser.nodeSet), cx.from - top.from);
+    this.block = top;
+  }
+  finish() {
+    while (this.stack.length > 1)
+      this.finishContext();
+    return this.addGaps(this.block.toTree(this.parser.nodeSet, this.lineStart));
+  }
+  addGaps(tree) {
+    return this.ranges.length > 1 ? injectGaps(this.ranges, 0, tree.topNode, this.ranges[0].from, this.reusePlaceholders) : tree;
+  }
+  /**
+  @internal
+  */
+  finishLeaf(leaf) {
+    for (let parser2 of leaf.parsers)
+      if (parser2.finish(this, leaf))
+        return;
+    let inline = injectMarks(this.parser.parseInline(leaf.content, leaf.start), leaf.marks);
+    this.addNode(this.buffer.writeElements(inline, -leaf.start).finish(Type.Paragraph, leaf.content.length), leaf.start);
+  }
+  elt(type, from, to, children) {
+    if (typeof type == "string")
+      return elt(this.parser.getNodeType(type), from, to, children);
+    return new TreeElement(type, from);
+  }
+  /**
+  @internal
+  */
+  get buffer() {
+    return new Buffer2(this.parser.nodeSet);
+  }
+};
+function injectGaps(ranges, rangeI, tree, offset, dummies) {
+  let rangeEnd = ranges[rangeI].to;
+  let children = [], positions = [], start = tree.from + offset;
+  function movePastNext(upto, inclusive) {
+    while (inclusive ? upto >= rangeEnd : upto > rangeEnd) {
+      let size = ranges[rangeI + 1].from - rangeEnd;
+      offset += size;
+      upto += size;
+      rangeI++;
+      rangeEnd = ranges[rangeI].to;
+    }
+  }
+  __name(movePastNext, "movePastNext");
+  for (let ch = tree.firstChild; ch; ch = ch.nextSibling) {
+    movePastNext(ch.from + offset, true);
+    let from = ch.from + offset, node, reuse = dummies.get(ch.tree);
+    if (reuse) {
+      node = reuse;
+    } else if (ch.to + offset > rangeEnd) {
+      node = injectGaps(ranges, rangeI, ch, offset, dummies);
+      movePastNext(ch.to + offset, false);
+    } else {
+      node = ch.toTree();
+    }
+    children.push(node);
+    positions.push(from - start);
+  }
+  movePastNext(tree.to + offset, false);
+  return new Tree(tree.type, children, positions, tree.to + offset - start, tree.tree ? tree.tree.propValues : void 0);
+}
+__name(injectGaps, "injectGaps");
+var MarkdownParser = class _MarkdownParser extends Parser {
+  static {
+    __name(this, "MarkdownParser");
+  }
+  /**
+  @internal
+  */
+  constructor(nodeSet, blockParsers, leafBlockParsers, blockNames, endLeafBlock, skipContextMarkup, inlineParsers, inlineNames, wrappers) {
+    super();
+    this.nodeSet = nodeSet;
+    this.blockParsers = blockParsers;
+    this.leafBlockParsers = leafBlockParsers;
+    this.blockNames = blockNames;
+    this.endLeafBlock = endLeafBlock;
+    this.skipContextMarkup = skipContextMarkup;
+    this.inlineParsers = inlineParsers;
+    this.inlineNames = inlineNames;
+    this.wrappers = wrappers;
+    this.nodeTypes = /* @__PURE__ */ Object.create(null);
+    for (let t2 of nodeSet.types)
+      this.nodeTypes[t2.name] = t2.id;
+  }
+  createParse(input, fragments, ranges) {
+    let parse = new BlockContext(this, input, fragments, ranges);
+    for (let w of this.wrappers)
+      parse = w(parse, input, fragments, ranges);
+    return parse;
+  }
+  /**
+  Reconfigure the parser.
+  */
+  configure(spec) {
+    let config = resolveConfig(spec);
+    if (!config)
+      return this;
+    let { nodeSet, skipContextMarkup } = this;
+    let blockParsers = this.blockParsers.slice(), leafBlockParsers = this.leafBlockParsers.slice(), blockNames = this.blockNames.slice(), inlineParsers = this.inlineParsers.slice(), inlineNames = this.inlineNames.slice(), endLeafBlock = this.endLeafBlock.slice(), wrappers = this.wrappers;
+    if (nonEmpty(config.defineNodes)) {
+      skipContextMarkup = Object.assign({}, skipContextMarkup);
+      let nodeTypes2 = nodeSet.types.slice(), styles;
+      for (let s of config.defineNodes) {
+        let { name: name2, block, composite, style } = typeof s == "string" ? { name: s } : s;
+        if (nodeTypes2.some((t2) => t2.name == name2))
+          continue;
+        if (composite)
+          skipContextMarkup[nodeTypes2.length] = (bl, cx, line) => composite(cx, line, bl.value);
+        let id = nodeTypes2.length;
+        let group = composite ? ["Block", "BlockContext"] : !block ? void 0 : id >= Type.ATXHeading1 && id <= Type.SetextHeading2 ? ["Block", "LeafBlock", "Heading"] : ["Block", "LeafBlock"];
+        nodeTypes2.push(NodeType.define({
+          id,
+          name: name2,
+          props: group && [[NodeProp.group, group]]
+        }));
+        if (style) {
+          if (!styles)
+            styles = {};
+          if (Array.isArray(style) || style instanceof Tag)
+            styles[name2] = style;
+          else
+            Object.assign(styles, style);
+        }
+      }
+      nodeSet = new NodeSet(nodeTypes2);
+      if (styles)
+        nodeSet = nodeSet.extend(styleTags(styles));
+    }
+    if (nonEmpty(config.props))
+      nodeSet = nodeSet.extend(...config.props);
+    if (nonEmpty(config.remove)) {
+      for (let rm of config.remove) {
+        let block = this.blockNames.indexOf(rm), inline = this.inlineNames.indexOf(rm);
+        if (block > -1)
+          blockParsers[block] = leafBlockParsers[block] = void 0;
+        if (inline > -1)
+          inlineParsers[inline] = void 0;
+      }
+    }
+    if (nonEmpty(config.parseBlock)) {
+      for (let spec2 of config.parseBlock) {
+        let found = blockNames.indexOf(spec2.name);
+        if (found > -1) {
+          blockParsers[found] = spec2.parse;
+          leafBlockParsers[found] = spec2.leaf;
+        } else {
+          let pos = spec2.before ? findName(blockNames, spec2.before) : spec2.after ? findName(blockNames, spec2.after) + 1 : blockNames.length - 1;
+          blockParsers.splice(pos, 0, spec2.parse);
+          leafBlockParsers.splice(pos, 0, spec2.leaf);
+          blockNames.splice(pos, 0, spec2.name);
+        }
+        if (spec2.endLeaf)
+          endLeafBlock.push(spec2.endLeaf);
+      }
+    }
+    if (nonEmpty(config.parseInline)) {
+      for (let spec2 of config.parseInline) {
+        let found = inlineNames.indexOf(spec2.name);
+        if (found > -1) {
+          inlineParsers[found] = spec2.parse;
+        } else {
+          let pos = spec2.before ? findName(inlineNames, spec2.before) : spec2.after ? findName(inlineNames, spec2.after) + 1 : inlineNames.length - 1;
+          inlineParsers.splice(pos, 0, spec2.parse);
+          inlineNames.splice(pos, 0, spec2.name);
+        }
+      }
+    }
+    if (config.wrap)
+      wrappers = wrappers.concat(config.wrap);
+    return new _MarkdownParser(nodeSet, blockParsers, leafBlockParsers, blockNames, endLeafBlock, skipContextMarkup, inlineParsers, inlineNames, wrappers);
+  }
+  /**
+  @internal
+  */
+  getNodeType(name2) {
+    let found = this.nodeTypes[name2];
+    if (found == null)
+      throw new RangeError(`Unknown node type '${name2}'`);
+    return found;
+  }
+  /**
+  Parse the given piece of inline text at the given offset,
+  returning an array of [`Element`](#Element) objects representing
+  the inline content.
+  */
+  parseInline(text, offset) {
+    let cx = new InlineContext(this, text, offset);
+    outer: for (let pos = offset; pos < cx.end; ) {
+      let next = cx.char(pos);
+      for (let token of this.inlineParsers)
+        if (token) {
+          let result = token(cx, next, pos);
+          if (result >= 0) {
+            pos = result;
+            continue outer;
+          }
+        }
+      pos++;
+    }
+    return cx.resolveMarkers(0);
+  }
+};
+function nonEmpty(a) {
+  return a != null && a.length > 0;
+}
+__name(nonEmpty, "nonEmpty");
+function resolveConfig(spec) {
+  if (!Array.isArray(spec))
+    return spec;
+  if (spec.length == 0)
+    return null;
+  let conf = resolveConfig(spec[0]);
+  if (spec.length == 1)
+    return conf;
+  let rest = resolveConfig(spec.slice(1));
+  if (!rest || !conf)
+    return conf || rest;
+  let conc = /* @__PURE__ */ __name((a, b) => (a || none).concat(b || none), "conc");
+  let wrapA = conf.wrap, wrapB = rest.wrap;
+  return {
+    props: conc(conf.props, rest.props),
+    defineNodes: conc(conf.defineNodes, rest.defineNodes),
+    parseBlock: conc(conf.parseBlock, rest.parseBlock),
+    parseInline: conc(conf.parseInline, rest.parseInline),
+    remove: conc(conf.remove, rest.remove),
+    wrap: !wrapA ? wrapB : !wrapB ? wrapA : (inner, input, fragments, ranges) => wrapA(wrapB(inner, input, fragments, ranges), input, fragments, ranges)
+  };
+}
+__name(resolveConfig, "resolveConfig");
+function findName(names, name2) {
+  let found = names.indexOf(name2);
+  if (found < 0)
+    throw new RangeError(`Position specified relative to unknown parser ${name2}`);
+  return found;
+}
+__name(findName, "findName");
+var nodeTypes = [NodeType.none];
+for (let i = 1, name2; name2 = Type[i]; i++) {
+  nodeTypes[i] = NodeType.define({
+    id: i,
+    name: name2,
+    props: i >= Type.Escape ? [] : [[NodeProp.group, i in DefaultSkipMarkup ? ["Block", "BlockContext"] : ["Block", "LeafBlock"]]],
+    top: name2 == "Document"
+  });
+}
+var none = [];
+var Buffer2 = class {
+  static {
+    __name(this, "Buffer");
+  }
+  constructor(nodeSet) {
+    this.nodeSet = nodeSet;
+    this.content = [];
+    this.nodes = [];
+  }
+  write(type, from, to, children = 0) {
+    this.content.push(type, from, to, 4 + children * 4);
+    return this;
+  }
+  writeElements(elts, offset = 0) {
+    for (let e of elts)
+      e.writeTo(this, offset);
+    return this;
+  }
+  finish(type, length) {
+    return Tree.build({
+      buffer: this.content,
+      nodeSet: this.nodeSet,
+      reused: this.nodes,
+      topID: type,
+      length
+    });
+  }
+};
+var Element = class {
+  static {
+    __name(this, "Element");
+  }
+  /**
+  @internal
+  */
+  constructor(type, from, to, children = none) {
+    this.type = type;
+    this.from = from;
+    this.to = to;
+    this.children = children;
+  }
+  /**
+  @internal
+  */
+  writeTo(buf, offset) {
+    let startOff = buf.content.length;
+    buf.writeElements(this.children, offset);
+    buf.content.push(this.type, this.from + offset, this.to + offset, buf.content.length + 4 - startOff);
+  }
+  /**
+  @internal
+  */
+  toTree(nodeSet) {
+    return new Buffer2(nodeSet).writeElements(this.children, -this.from).finish(this.type, this.to - this.from);
+  }
+};
+var TreeElement = class {
+  static {
+    __name(this, "TreeElement");
+  }
+  constructor(tree, from) {
+    this.tree = tree;
+    this.from = from;
+  }
+  get to() {
+    return this.from + this.tree.length;
+  }
+  get type() {
+    return this.tree.type.id;
+  }
+  get children() {
+    return none;
+  }
+  writeTo(buf, offset) {
+    buf.nodes.push(this.tree);
+    buf.content.push(buf.nodes.length - 1, this.from + offset, this.to + offset, -1);
+  }
+  toTree() {
+    return this.tree;
+  }
+};
+function elt(type, from, to, children) {
+  return new Element(type, from, to, children);
+}
+__name(elt, "elt");
+var EmphasisUnderscore = { resolve: "Emphasis", mark: "EmphasisMark" };
+var EmphasisAsterisk = { resolve: "Emphasis", mark: "EmphasisMark" };
+var LinkStart = {};
+var ImageStart = {};
+var InlineDelimiter = class {
+  static {
+    __name(this, "InlineDelimiter");
+  }
+  constructor(type, from, to, side, size = to - from) {
+    this.type = type;
+    this.from = from;
+    this.to = to;
+    this.side = side;
+    this.size = size;
+  }
+};
+var Escapable = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+var Punctuation = /[!"#$%&'()*+,\-.\/:;<=>?@\[\\\]^_`{|}~\xA1\u2010-\u2027]/;
+try {
+  Punctuation = new RegExp("[\\p{S}|\\p{P}]", "u");
+} catch (_) {
+}
+var DefaultInline = {
+  Escape(cx, next, start) {
+    if (next != 92 || start == cx.end - 1)
+      return -1;
+    let escaped = cx.char(start + 1);
+    for (let i = 0; i < Escapable.length; i++)
+      if (Escapable.charCodeAt(i) == escaped)
+        return cx.append(elt(Type.Escape, start, start + 2));
+    return -1;
+  },
+  Entity(cx, next, start) {
+    if (next != 38)
+      return -1;
+    let m = /^(?:#\d+|#x[a-f\d]+|\w+);/i.exec(cx.slice(start + 1, start + 31));
+    return m ? cx.append(elt(Type.Entity, start, start + 1 + m[0].length)) : -1;
+  },
+  InlineCode(cx, next, start) {
+    if (next != 96 || start && cx.char(start - 1) == 96)
+      return -1;
+    let pos = start + 1;
+    while (pos < cx.end && cx.char(pos) == 96)
+      pos++;
+    let size = pos - start, curSize = 0;
+    for (; pos < cx.end; pos++) {
+      if (cx.char(pos) == 96) {
+        curSize++;
+        if (curSize == size && cx.char(pos + 1) != 96)
+          return cx.append(elt(Type.InlineCode, start, pos + 1, [
+            elt(Type.CodeMark, start, start + size),
+            elt(Type.CodeMark, pos + 1 - size, pos + 1)
+          ]));
+      } else {
+        curSize = 0;
+      }
+    }
+    return -1;
+  },
+  HTMLTag(cx, next, start) {
+    if (next != 60 || start == cx.end - 1)
+      return -1;
+    let after = cx.slice(start + 1, cx.end);
+    let url = /^(?:[a-z][-\w+.]+:[^\s>]+|[a-z\d.!#$%&'*+/=?^_`{|}~-]+@[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?)*)>/i.exec(after);
+    if (url) {
+      return cx.append(elt(Type.Autolink, start, start + 1 + url[0].length, [
+        elt(Type.LinkMark, start, start + 1),
+        // url[0] includes the closing bracket, so exclude it from this slice
+        elt(Type.URL, start + 1, start + url[0].length),
+        elt(Type.LinkMark, start + url[0].length, start + 1 + url[0].length)
+      ]));
+    }
+    let comment2 = /^!--(?:-?>|[^]*?-->)/.exec(after);
+    if (comment2)
+      return cx.append(elt(Type.Comment, start, start + 1 + comment2[0].length));
+    let procInst = /^\?[^]*?\?>/.exec(after);
+    if (procInst)
+      return cx.append(elt(Type.ProcessingInstruction, start, start + 1 + procInst[0].length));
+    let m = /^(?:![A-Z][^]*?>|!\[CDATA\[[^]*?\]\]>|\/[a-zA-Z][\w-]*\s*>|[a-zA-Z][\w-]*(\s+[a-zA-Z:_][\w-.:]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>)/.exec(after);
+    if (!m)
+      return -1;
+    return cx.append(elt(Type.HTMLTag, start, start + 1 + m[0].length));
+  },
+  Emphasis(cx, next, start) {
+    if (next != 95 && next != 42)
+      return -1;
+    let pos = start + 1;
+    while (cx.char(pos) == next)
+      pos++;
+    let before = cx.slice(start - 1, start), after = cx.slice(pos, pos + 1);
+    let pBefore = Punctuation.test(before), pAfter = Punctuation.test(after);
+    let sBefore = /\s|^$/.test(before), sAfter = /\s|^$/.test(after);
+    let leftFlanking = !sAfter && (!pAfter || sBefore || pBefore);
+    let rightFlanking = !sBefore && (!pBefore || sAfter || pAfter);
+    let canOpen = leftFlanking && (next == 42 || !rightFlanking || pBefore);
+    let canClose = rightFlanking && (next == 42 || !leftFlanking || pAfter);
+    return cx.append(new InlineDelimiter(next == 95 ? EmphasisUnderscore : EmphasisAsterisk, start, pos, (canOpen ? 1 : 0) | (canClose ? 2 : 0)));
+  },
+  HardBreak(cx, next, start) {
+    if (next == 92 && cx.char(start + 1) == 10)
+      return cx.append(elt(Type.HardBreak, start, start + 2));
+    if (next == 32) {
+      let pos = start + 1;
+      while (cx.char(pos) == 32)
+        pos++;
+      if (cx.char(pos) == 10 && pos >= start + 2)
+        return cx.append(elt(Type.HardBreak, start, pos + 1));
+    }
+    return -1;
+  },
+  Link(cx, next, start) {
+    return next == 91 ? cx.append(new InlineDelimiter(
+      LinkStart,
+      start,
+      start + 1,
+      1
+      /* Mark.Open */
+    )) : -1;
+  },
+  Image(cx, next, start) {
+    return next == 33 && cx.char(start + 1) == 91 ? cx.append(new InlineDelimiter(
+      ImageStart,
+      start,
+      start + 2,
+      1
+      /* Mark.Open */
+    )) : -1;
+  },
+  LinkEnd(cx, next, start) {
+    if (next != 93)
+      return -1;
+    for (let i = cx.parts.length - 1; i >= 0; i--) {
+      let part = cx.parts[i];
+      if (part instanceof InlineDelimiter && (part.type == LinkStart || part.type == ImageStart)) {
+        if (!part.side || cx.skipSpace(part.to) == start && !/[(\[]/.test(cx.slice(start + 1, start + 2))) {
+          cx.parts[i] = null;
+          return -1;
+        }
+        let content2 = cx.takeContent(i);
+        let link = cx.parts[i] = finishLink(cx, content2, part.type == LinkStart ? Type.Link : Type.Image, part.from, start + 1);
+        if (part.type == LinkStart)
+          for (let j = 0; j < i; j++) {
+            let p = cx.parts[j];
+            if (p instanceof InlineDelimiter && p.type == LinkStart)
+              p.side = 0;
+          }
+        return link.to;
+      }
+    }
+    return -1;
+  }
+};
+function finishLink(cx, content2, type, start, startPos) {
+  let { text } = cx, next = cx.char(startPos), endPos = startPos;
+  content2.unshift(elt(Type.LinkMark, start, start + (type == Type.Image ? 2 : 1)));
+  content2.push(elt(Type.LinkMark, startPos - 1, startPos));
+  if (next == 40) {
+    let pos = cx.skipSpace(startPos + 1);
+    let dest = parseURL(text, pos - cx.offset, cx.offset), title;
+    if (dest) {
+      pos = cx.skipSpace(dest.to);
+      if (pos != dest.to) {
+        title = parseLinkTitle(text, pos - cx.offset, cx.offset);
+        if (title)
+          pos = cx.skipSpace(title.to);
+      }
+    }
+    if (cx.char(pos) == 41) {
+      content2.push(elt(Type.LinkMark, startPos, startPos + 1));
+      endPos = pos + 1;
+      if (dest)
+        content2.push(dest);
+      if (title)
+        content2.push(title);
+      content2.push(elt(Type.LinkMark, pos, endPos));
+    }
+  } else if (next == 91) {
+    let label2 = parseLinkLabel(text, startPos - cx.offset, cx.offset, false);
+    if (label2) {
+      content2.push(label2);
+      endPos = label2.to;
+    }
+  }
+  return elt(type, start, endPos, content2);
+}
+__name(finishLink, "finishLink");
+function parseURL(text, start, offset) {
+  let next = text.charCodeAt(start);
+  if (next == 60) {
+    for (let pos = start + 1, esc = false; pos < text.length; pos++) {
+      let ch = text.charCodeAt(pos);
+      if (ch == 62 && !esc)
+        return elt(Type.URL, start + offset, pos + 1 + offset);
+      if (ch == 60 && !esc || ch == 10)
+        return false;
+      esc = !esc && ch == 92;
+    }
+    return null;
+  } else {
+    let depth = 0, pos = start;
+    for (let escaped = false; pos < text.length; pos++) {
+      let ch = text.charCodeAt(pos);
+      if (space(ch)) {
+        break;
+      } else if (escaped) {
+        escaped = false;
+      } else if (ch == 40) {
+        depth++;
+      } else if (ch == 41) {
+        if (!depth)
+          break;
+        depth--;
+      } else if (ch == 92) {
+        escaped = true;
+      }
+    }
+    return pos > start ? elt(Type.URL, start + offset, pos + offset) : pos == text.length ? null : false;
+  }
+}
+__name(parseURL, "parseURL");
+function parseLinkTitle(text, start, offset) {
+  let next = text.charCodeAt(start);
+  if (next != 39 && next != 34 && next != 40)
+    return false;
+  let end = next == 40 ? 41 : next;
+  for (let pos = start + 1, escaped = false; pos < text.length; pos++) {
+    let ch = text.charCodeAt(pos);
+    if (escaped)
+      escaped = false;
+    else if (ch == end)
+      return elt(Type.LinkTitle, start + offset, pos + 1 + offset);
+    else if (ch == 92)
+      escaped = true;
+  }
+  return null;
+}
+__name(parseLinkTitle, "parseLinkTitle");
+function parseLinkLabel(text, start, offset, requireNonWS) {
+  for (let escaped = false, pos = start + 1, end = Math.min(text.length, pos + 1e3); pos < end; pos++) {
+    let ch = text.charCodeAt(pos);
+    if (escaped)
+      escaped = false;
+    else if (ch == 93)
+      return requireNonWS ? false : elt(Type.LinkLabel, start + offset, pos + 1 + offset);
+    else {
+      if (requireNonWS && !space(ch))
+        requireNonWS = false;
+      if (ch == 91)
+        return false;
+      else if (ch == 92)
+        escaped = true;
+    }
+  }
+  return null;
+}
+__name(parseLinkLabel, "parseLinkLabel");
+var InlineContext = class {
+  static {
+    __name(this, "InlineContext");
+  }
+  /**
+  @internal
+  */
+  constructor(parser2, text, offset) {
+    this.parser = parser2;
+    this.text = text;
+    this.offset = offset;
+    this.parts = [];
+  }
+  /**
+  Get the character code at the given (document-relative)
+  position.
+  */
+  char(pos) {
+    return pos >= this.end ? -1 : this.text.charCodeAt(pos - this.offset);
+  }
+  /**
+  The position of the end of this inline section.
+  */
+  get end() {
+    return this.offset + this.text.length;
+  }
+  /**
+  Get a substring of this inline section. Again uses
+  document-relative positions.
+  */
+  slice(from, to) {
+    return this.text.slice(from - this.offset, to - this.offset);
+  }
+  /**
+  @internal
+  */
+  append(elt2) {
+    this.parts.push(elt2);
+    return elt2.to;
+  }
+  /**
+  Add a [delimiter](#DelimiterType) at this given position. `open`
+  and `close` indicate whether this delimiter is opening, closing,
+  or both. Returns the end of the delimiter, for convenient
+  returning from [parse functions](#InlineParser.parse).
+  */
+  addDelimiter(type, from, to, open, close) {
+    return this.append(new InlineDelimiter(type, from, to, (open ? 1 : 0) | (close ? 2 : 0)));
+  }
+  /**
+  Returns true when there is an unmatched link or image opening
+  token before the current position.
+  */
+  get hasOpenLink() {
+    for (let i = this.parts.length - 1; i >= 0; i--) {
+      let part = this.parts[i];
+      if (part instanceof InlineDelimiter && (part.type == LinkStart || part.type == ImageStart))
+        return true;
+    }
+    return false;
+  }
+  /**
+  Add an inline element. Returns the end of the element.
+  */
+  addElement(elt2) {
+    return this.append(elt2);
+  }
+  /**
+  Resolve markers between this.parts.length and from, wrapping matched markers in the
+  appropriate node and updating the content of this.parts. @internal
+  */
+  resolveMarkers(from) {
+    for (let i = from; i < this.parts.length; i++) {
+      let close = this.parts[i];
+      if (!(close instanceof InlineDelimiter && close.type.resolve && close.side & 2))
+        continue;
+      let emp = close.type == EmphasisUnderscore || close.type == EmphasisAsterisk;
+      let closeSize = close.to - close.from;
+      let open, j = i - 1;
+      for (; j >= from; j--) {
+        let part = this.parts[j];
+        if (part instanceof InlineDelimiter && part.side & 1 && part.type == close.type && // Ignore emphasis delimiters where the character count doesn't match
+        !(emp && (close.side & 1 || part.side & 2) && (part.size + close.size) % 3 == 0 && (part.size % 3 || close.size % 3))) {
+          open = part;
+          break;
+        }
+      }
+      if (!open)
+        continue;
+      let type = close.type.resolve, content2 = [];
+      let start = open.from, end = close.to;
+      if (emp) {
+        let size = Math.min(2, open.to - open.from, closeSize);
+        start = open.to - size;
+        end = close.from + size;
+        type = size == 1 ? "Emphasis" : "StrongEmphasis";
+      }
+      if (open.type.mark)
+        content2.push(this.elt(open.type.mark, start, open.to));
+      for (let k = j + 1; k < i; k++) {
+        if (this.parts[k] instanceof Element)
+          content2.push(this.parts[k]);
+        this.parts[k] = null;
+      }
+      if (close.type.mark)
+        content2.push(this.elt(close.type.mark, close.from, end));
+      let element = this.elt(type, start, end, content2);
+      this.parts[j] = emp && open.from != start ? new InlineDelimiter(open.type, open.from, start, open.side, open.size) : null;
+      let keep = this.parts[i] = emp && close.to != end ? new InlineDelimiter(close.type, end, close.to, close.side, close.size) : null;
+      if (keep)
+        this.parts.splice(i, 0, element);
+      else
+        this.parts[i] = element;
+    }
+    let result = [];
+    for (let i = from; i < this.parts.length; i++) {
+      let part = this.parts[i];
+      if (part instanceof Element)
+        result.push(part);
+    }
+    return result;
+  }
+  /**
+  Find an opening delimiter of the given type. Returns `null` if
+  no delimiter is found, or an index that can be passed to
+  [`takeContent`](#InlineContext.takeContent) otherwise.
+  */
+  findOpeningDelimiter(type) {
+    for (let i = this.parts.length - 1; i >= 0; i--) {
+      let part = this.parts[i];
+      if (part instanceof InlineDelimiter && part.type == type && part.side & 1)
+        return i;
+    }
+    return null;
+  }
+  /**
+  Remove all inline elements and delimiters starting from the
+  given index (which you should get from
+  [`findOpeningDelimiter`](#InlineContext.findOpeningDelimiter),
+  resolve delimiters inside of them, and return them as an array
+  of elements.
+  */
+  takeContent(startIndex) {
+    let content2 = this.resolveMarkers(startIndex);
+    this.parts.length = startIndex;
+    return content2;
+  }
+  /**
+  Return the delimiter at the given index. Mostly useful to get
+  additional info out of a delimiter index returned by
+  [`findOpeningDelimiter`](#InlineContext.findOpeningDelimiter).
+  Returns null if there is no delimiter at this index.
+  */
+  getDelimiterAt(index) {
+    let part = this.parts[index];
+    return part instanceof InlineDelimiter ? part : null;
+  }
+  /**
+  Skip space after the given (document) position, returning either
+  the position of the next non-space character or the end of the
+  section.
+  */
+  skipSpace(from) {
+    return skipSpace(this.text, from - this.offset) + this.offset;
+  }
+  elt(type, from, to, children) {
+    if (typeof type == "string")
+      return elt(this.parser.getNodeType(type), from, to, children);
+    return new TreeElement(type, from);
+  }
+};
+InlineContext.linkStart = LinkStart;
+InlineContext.imageStart = ImageStart;
+InlineContext.emphasisAsterisk = EmphasisAsterisk;
+InlineContext.emphasisUnderscore = EmphasisUnderscore;
+function injectMarks(elements, marks) {
+  if (!marks.length)
+    return elements;
+  if (!elements.length)
+    return marks;
+  let elts = elements.slice(), eI = 0;
+  for (let mark of marks) {
+    while (eI < elts.length && elts[eI].to < mark.to)
+      eI++;
+    if (eI < elts.length && elts[eI].from < mark.from) {
+      let e = elts[eI];
+      if (e instanceof Element)
+        elts[eI] = new Element(e.type, e.from, e.to, injectMarks(e.children, [mark]));
+    } else {
+      elts.splice(eI++, 0, mark);
+    }
+  }
+  return elts;
+}
+__name(injectMarks, "injectMarks");
+function findBlankLine(from, to, input) {
+  for (let pos = to, inBlank = false; pos > from; ) {
+    let start = Math.max(from, pos - 256);
+    let chunk = input.read(start, pos);
+    for (let i = chunk.length - 1; i >= 0; i--) {
+      let ch = chunk.charCodeAt(i);
+      if (ch == 10) {
+        if (inBlank)
+          return start + i;
+        inBlank = true;
+      } else if (!space(ch) && ch != 62) {
+        inBlank = false;
+      }
+    }
+    pos = start;
+  }
+  return from;
+}
+__name(findBlankLine, "findBlankLine");
+var NotLast = [Type.CodeBlock, Type.ListItem, Type.OrderedList, Type.BulletList];
+var FragmentCursor = class {
+  static {
+    __name(this, "FragmentCursor");
+  }
+  constructor(fragments, input) {
+    this.fragments = fragments;
+    this.input = input;
+    this.i = 0;
+    this.fragment = null;
+    this.fragmentEnd = -1;
+    this.cursor = null;
+    if (fragments.length)
+      this.fragment = fragments[this.i++];
+  }
+  nextFragment() {
+    this.fragment = this.i < this.fragments.length ? this.fragments[this.i++] : null;
+    this.cursor = null;
+    this.fragmentEnd = -1;
+  }
+  moveTo(pos, lineStart) {
+    while (this.fragment && this.fragment.to <= pos)
+      this.nextFragment();
+    if (!this.fragment || this.fragment.from > (pos ? pos - 1 : 0))
+      return false;
+    if (this.fragmentEnd < 0)
+      this.fragmentEnd = this.fragment.openEnd ? findBlankLine(this.fragment.from, this.fragment.to, this.input) : this.fragment.to;
+    let c = this.cursor;
+    if (!c) {
+      c = this.cursor = this.fragment.tree.cursor(IterMode.IncludeAnonymous | IterMode.IgnoreMounts);
+      c.firstChild();
+    }
+    let rPos = pos + this.fragment.offset;
+    while (c.to <= rPos)
+      if (!c.parent())
+        return false;
+    for (; ; ) {
+      if (c.from >= rPos)
+        return this.fragment.from <= lineStart;
+      if (!c.childAfter(rPos))
+        return false;
+    }
+  }
+  matches(hash) {
+    let tree = this.cursor.tree;
+    while (tree && tree.type.isAnonymous && tree.children[0] instanceof Tree)
+      tree = tree.children[0];
+    return tree && tree.prop(NodeProp.contextHash) == hash;
+  }
+  takeNodes(cx) {
+    let cur = this.cursor, off = this.fragment.offset, fragEnd = this.fragmentEnd - (this.fragment.openEnd ? 1 : 0);
+    let start = cx.absoluteLineStart, end = start, blockI = cx.block.children.length;
+    let maxAnonSize = cx.lineStart - cx.block.from >> 2;
+    let prevEnd = end, prevI = blockI;
+    scan: for (; ; ) {
+      if (cur.to - off > Math.min(fragEnd, cx.to) || cur.type.isAnonymous && cur.tree && (cur.to - cur.from > maxAnonSize || !canStopAfterLastChild(cur.tree))) {
+        if (cur.type.isAnonymous && cur.firstChild())
+          continue;
+        break;
+      }
+      let pos = toRelative(cur.from - off, cx.ranges);
+      if (cur.to - off <= cx.ranges[cx.rangeI].to) {
+        cx.addNode(cur.tree, pos);
+      } else {
+        let dummy = new Tree(cx.parser.nodeSet.types[Type.Paragraph], [], [], 0, cx.block.hashProp);
+        cx.reusePlaceholders.set(dummy, cur.tree);
+        cx.addNode(dummy, pos);
+      }
+      if (cur.type.isAnonymous || cur.type.is("Block")) {
+        if (cur.type.isAnonymous || NotLast.indexOf(cur.type.id) < 0) {
+          end = prevEnd = cur.to - off;
+          blockI = prevI = cx.block.children.length;
+        } else {
+          end = prevEnd;
+          blockI = prevI;
+          if (cur.type.id == Type.ListItem) {
+            prevEnd = cur.to - off;
+            prevI = cx.block.children.length;
+          }
+        }
+      }
+      for (; ; ) {
+        if (cur.nextSibling())
+          continue scan;
+        if (!cur.parent() || !cur.type.isAnonymous)
+          break scan;
+      }
+    }
+    while (cx.block.children.length > blockI) {
+      cx.block.children.pop();
+      cx.block.positions.pop();
+    }
+    return end - start;
+  }
+};
+function canStopAfterLastChild(tree) {
+  while (tree.type.isAnonymous) {
+    let last = tree.children[tree.children.length - 1];
+    if (last instanceof Tree)
+      tree = last;
+    else
+      return false;
+  }
+  return tree.type.is("Block") && NotLast.indexOf(tree.type.id) < 0;
+}
+__name(canStopAfterLastChild, "canStopAfterLastChild");
+function toRelative(abs, ranges) {
+  let pos = abs;
+  for (let i = 1; i < ranges.length; i++) {
+    let gapFrom = ranges[i - 1].to, gapTo = ranges[i].from;
+    if (gapFrom < abs)
+      pos -= gapTo - gapFrom;
+  }
+  return pos;
+}
+__name(toRelative, "toRelative");
+var markdownHighlighting = styleTags({
+  "Blockquote/...": tags.quote,
+  HorizontalRule: tags.contentSeparator,
+  "ATXHeading1/... SetextHeading1/...": tags.heading1,
+  "ATXHeading2/... SetextHeading2/...": tags.heading2,
+  "ATXHeading3/...": tags.heading3,
+  "ATXHeading4/...": tags.heading4,
+  "ATXHeading5/...": tags.heading5,
+  "ATXHeading6/...": tags.heading6,
+  "Comment CommentBlock": tags.comment,
+  Escape: tags.escape,
+  Entity: tags.character,
+  "Emphasis/...": tags.emphasis,
+  "StrongEmphasis/...": tags.strong,
+  "Link/... Image/...": tags.link,
+  "OrderedList/... BulletList/...": tags.list,
+  "BlockQuote/...": tags.quote,
+  "InlineCode CodeText": tags.monospace,
+  "URL Autolink": tags.url,
+  "HeaderMark HardBreak QuoteMark ListMark LinkMark EmphasisMark CodeMark": tags.processingInstruction,
+  "CodeInfo LinkLabel": tags.labelName,
+  LinkTitle: tags.string,
+  Paragraph: tags.content
+});
+var parser = new MarkdownParser(new NodeSet(nodeTypes).extend(markdownHighlighting), Object.keys(DefaultBlockParsers).map((n) => DefaultBlockParsers[n]), Object.keys(DefaultBlockParsers).map((n) => DefaultLeafBlocks[n]), Object.keys(DefaultBlockParsers), DefaultEndLeaf, DefaultSkipMarkup, Object.keys(DefaultInline).map((n) => DefaultInline[n]), Object.keys(DefaultInline), []);
+var StrikethroughDelim = { resolve: "Strikethrough", mark: "StrikethroughMark" };
+var Strikethrough = {
+  defineNodes: [{
+    name: "Strikethrough",
+    style: { "Strikethrough/...": tags.strikethrough }
+  }, {
+    name: "StrikethroughMark",
+    style: tags.processingInstruction
+  }],
+  parseInline: [{
+    name: "Strikethrough",
+    parse(cx, next, pos) {
+      if (next != 126 || cx.char(pos + 1) != 126 || cx.char(pos + 2) == 126)
+        return -1;
+      let before = cx.slice(pos - 1, pos), after = cx.slice(pos + 2, pos + 3);
+      let sBefore = /\s|^$/.test(before), sAfter = /\s|^$/.test(after);
+      let pBefore = Punctuation.test(before), pAfter = Punctuation.test(after);
+      return cx.addDelimiter(StrikethroughDelim, pos, pos + 2, !sAfter && (!pAfter || sBefore || pBefore), !sBefore && (!pBefore || sAfter || pAfter));
+    },
+    after: "Emphasis"
+  }]
+};
+function parseRow(cx, line, startI = 0, elts, offset = 0) {
+  let count2 = 0, first = true, cellStart = -1, cellEnd = -1, esc = false;
+  let parseCell = /* @__PURE__ */ __name(() => {
+    elts.push(cx.elt("TableCell", offset + cellStart, offset + cellEnd, cx.parser.parseInline(line.slice(cellStart, cellEnd), offset + cellStart)));
+  }, "parseCell");
+  for (let i = startI; i < line.length; i++) {
+    let next = line.charCodeAt(i);
+    if (next == 124 && !esc) {
+      if (!first || cellStart > -1)
+        count2++;
+      first = false;
+      if (elts) {
+        if (cellStart > -1)
+          parseCell();
+        elts.push(cx.elt("TableDelimiter", i + offset, i + offset + 1));
+      }
+      cellStart = cellEnd = -1;
+    } else if (esc || next != 32 && next != 9) {
+      if (cellStart < 0)
+        cellStart = i;
+      cellEnd = i + 1;
+    }
+    esc = !esc && next == 92;
+  }
+  if (cellStart > -1) {
+    count2++;
+    if (elts)
+      parseCell();
+  }
+  return count2;
+}
+__name(parseRow, "parseRow");
+function hasPipe(str, start) {
+  for (let i = start; i < str.length; i++) {
+    let next = str.charCodeAt(i);
+    if (next == 124)
+      return true;
+    if (next == 92)
+      i++;
+  }
+  return false;
+}
+__name(hasPipe, "hasPipe");
+var delimiterLine = /^(?:\s*>)*(?:\s*\|)?(\s*:?-+:?\s*\|)+(\s*:?-+:?\s*)?$/;
+var TableParser = class {
+  static {
+    __name(this, "TableParser");
+  }
+  constructor() {
+    this.rows = null;
+  }
+  nextLine(cx, line, leaf) {
+    if (this.rows == null) {
+      this.rows = false;
+      let lineText;
+      if ((line.next == 45 || line.next == 58 || line.next == 124) && delimiterLine.test(lineText = line.text.slice(line.pos))) {
+        let firstRow = [], firstCount = parseRow(cx, leaf.content, 0, firstRow, leaf.start);
+        if (firstCount == parseRow(cx, lineText, 0))
+          this.rows = [
+            cx.elt("TableHeader", leaf.start, leaf.start + leaf.content.length, firstRow),
+            cx.elt("TableDelimiter", cx.lineStart + line.pos, cx.lineStart + line.text.length)
+          ];
+      }
+    } else if (this.rows) {
+      let content2 = [];
+      parseRow(cx, line.text, line.pos, content2, cx.lineStart);
+      this.rows.push(cx.elt("TableRow", cx.lineStart + line.pos, cx.lineStart + line.text.length, content2));
+    }
+    return false;
+  }
+  finish(cx, leaf) {
+    if (!this.rows)
+      return false;
+    cx.addLeafElement(leaf, cx.elt("Table", leaf.start, leaf.start + leaf.content.length, this.rows));
+    return true;
+  }
+};
+var Table = {
+  defineNodes: [
+    { name: "Table", block: true },
+    { name: "TableHeader", style: { "TableHeader/...": tags.heading } },
+    "TableRow",
+    { name: "TableCell", style: tags.content },
+    { name: "TableDelimiter", style: tags.processingInstruction }
+  ],
+  parseBlock: [{
+    name: "Table",
+    leaf(_, leaf) {
+      return hasPipe(leaf.content, 0) ? new TableParser() : null;
+    },
+    endLeaf(cx, line, leaf) {
+      if (leaf.parsers.some((p) => p instanceof TableParser) || !hasPipe(line.text, line.basePos))
+        return false;
+      let next = cx.peekLine();
+      return delimiterLine.test(next) && parseRow(cx, line.text, line.basePos) == parseRow(cx, next, line.basePos);
+    },
+    before: "SetextHeading"
+  }]
+};
+var TaskParser = class {
+  static {
+    __name(this, "TaskParser");
+  }
+  nextLine() {
+    return false;
+  }
+  finish(cx, leaf) {
+    cx.addLeafElement(leaf, cx.elt("Task", leaf.start, leaf.start + leaf.content.length, [
+      cx.elt("TaskMarker", leaf.start, leaf.start + 3),
+      ...cx.parser.parseInline(leaf.content.slice(3), leaf.start + 3)
+    ]));
+    return true;
+  }
+};
+var TaskList = {
+  defineNodes: [
+    { name: "Task", block: true, style: tags.list },
+    { name: "TaskMarker", style: tags.atom }
+  ],
+  parseBlock: [{
+    name: "TaskList",
+    leaf(cx, leaf) {
+      return /^\[[ xX]\][ \t]/.test(leaf.content) && cx.parentType().name == "ListItem" ? new TaskParser() : null;
+    },
+    after: "SetextHeading"
+  }]
+};
+var autolinkRE = /(www\.)|(https?:\/\/)|([\w.+-]{1,100}@)|(mailto:|xmpp:)/gy;
+var urlRE = /[\w-]+(\.[\w-]+)+(:\d+)?(\/[^\s<]*)?/gy;
+var lastTwoDomainWords = /[\w-]+\.[\w-]+($|[/:])/;
+var emailRE = /[\w.+-]+@[\w-]+(\.[\w.-]+)+/gy;
+var xmppResourceRE = /\/[a-zA-Z\d@.]+/gy;
+function count(str, from, to, ch) {
+  let result = 0;
+  for (let i = from; i < to; i++)
+    if (str[i] == ch)
+      result++;
+  return result;
+}
+__name(count, "count");
+function autolinkURLEnd(text, from) {
+  urlRE.lastIndex = from;
+  let m = urlRE.exec(text);
+  if (!m || lastTwoDomainWords.exec(m[0])[0].indexOf("_") > -1)
+    return -1;
+  let end = from + m[0].length;
+  for (; ; ) {
+    let last = text[end - 1], m2;
+    if (/[?!.,:*_~]/.test(last) || last == ")" && count(text, from, end, ")") > count(text, from, end, "("))
+      end--;
+    else if (last == ";" && (m2 = /&(?:#\d+|#x[a-f\d]+|\w+);$/.exec(text.slice(from, end))))
+      end = from + m2.index;
+    else
+      break;
+  }
+  return end;
+}
+__name(autolinkURLEnd, "autolinkURLEnd");
+function autolinkEmailEnd(text, from) {
+  emailRE.lastIndex = from;
+  let m = emailRE.exec(text);
+  if (!m)
+    return -1;
+  let last = m[0][m[0].length - 1];
+  return last == "_" || last == "-" ? -1 : from + m[0].length - (last == "." ? 1 : 0);
+}
+__name(autolinkEmailEnd, "autolinkEmailEnd");
+var Autolink = {
+  parseInline: [{
+    name: "Autolink",
+    parse(cx, next, absPos) {
+      let pos = absPos - cx.offset;
+      if (pos && /\w/.test(cx.text[pos - 1]))
+        return -1;
+      autolinkRE.lastIndex = pos;
+      let m = autolinkRE.exec(cx.text), end = -1;
+      if (!m)
+        return -1;
+      if (m[1] || m[2]) {
+        end = autolinkURLEnd(cx.text, pos + m[0].length);
+        if (end > -1 && cx.hasOpenLink) {
+          let noBracket = /([^\[\]]|\[[^\]]*\])*/.exec(cx.text.slice(pos, end));
+          end = pos + noBracket[0].length;
+        }
+      } else if (m[3]) {
+        end = autolinkEmailEnd(cx.text, pos);
+      } else {
+        end = autolinkEmailEnd(cx.text, pos + m[0].length);
+        if (end > -1 && m[0] == "xmpp:") {
+          xmppResourceRE.lastIndex = end;
+          m = xmppResourceRE.exec(cx.text);
+          if (m)
+            end = m.index + m[0].length;
+        }
+      }
+      if (end < 0)
+        return -1;
+      cx.addElement(cx.elt("URL", absPos, end + cx.offset));
+      return end + cx.offset;
+    }
+  }]
+};
+var GFM = [Table, TaskList, Strikethrough, Autolink];
+function parseSubSuper(ch, node, mark) {
+  return (cx, next, pos) => {
+    if (next != ch || cx.char(pos + 1) == ch)
+      return -1;
+    let elts = [cx.elt(mark, pos, pos + 1)];
+    for (let i = pos + 1; i < cx.end; i++) {
+      let next2 = cx.char(i);
+      if (next2 == ch)
+        return cx.addElement(cx.elt(node, pos, i + 1, elts.concat(cx.elt(mark, i, i + 1))));
+      if (next2 == 92)
+        elts.push(cx.elt("Escape", i, i++ + 2));
+      if (space(next2))
+        break;
+    }
+    return -1;
+  };
+}
+__name(parseSubSuper, "parseSubSuper");
+var Superscript = {
+  defineNodes: [
+    { name: "Superscript", style: tags.special(tags.content) },
+    { name: "SuperscriptMark", style: tags.processingInstruction }
+  ],
+  parseInline: [{
+    name: "Superscript",
+    parse: parseSubSuper(94, "Superscript", "SuperscriptMark")
+  }]
+};
+var Subscript = {
+  defineNodes: [
+    { name: "Subscript", style: tags.special(tags.content) },
+    { name: "SubscriptMark", style: tags.processingInstruction }
+  ],
+  parseInline: [{
+    name: "Subscript",
+    parse: parseSubSuper(126, "Subscript", "SubscriptMark")
+  }]
+};
+var Emoji = {
+  defineNodes: [{ name: "Emoji", style: tags.character }],
+  parseInline: [{
+    name: "Emoji",
+    parse(cx, next, pos) {
+      let match;
+      if (next != 58 || !(match = /^[a-zA-Z_0-9]+:/.exec(cx.slice(pos + 1, cx.end))))
+        return -1;
+      return cx.addElement(cx.elt("Emoji", pos, pos + 1 + match[0].length));
+    }
+  }]
+};
+
+// src/client/catalog/statement.js
+var grammar = parser.configure(GFM);
+var slot = "conversation.chat.reasoning.content";
+var htmlNodes = /* @__PURE__ */ new Set(["HTMLBlock", "HTMLTag", "CommentBlock", "Comment", "ProcessingInstructionBlock", "ProcessingInstruction"]);
+function needsIsolation(text) {
+  if (/@|&(?:#|[a-z]\w*;)|https?:|www\.|!\[|\][(:]/i.test(text.replace(/[\\\t\r\n ]/g, ""))) return true;
+  if (!/<[a-z!?/]/i.test(text)) return false;
+  const syntax = grammar.parse(text).cursor();
+  do {
+    if (htmlNodes.has(syntax.name)) return true;
+  } while (syntax.next());
+  return false;
+}
+__name(needsIsolation, "needsIsolation");
+function literalBlock(value, language = "") {
+  const longest = (value.match(/~+/g) || []).reduce((length, run) => Math.max(length, run.length), 2);
+  const fence = "~".repeat(longest + 1);
+  return `${fence}${language}
+${value}
+${fence}`;
+}
+__name(literalBlock, "literalBlock");
+function referenceKey(label2) {
+  return label2.slice(1, -1).trim().replace(/\s+/g, " ").toLowerCase();
+}
+__name(referenceKey, "referenceKey");
+function blockMarkdown(source, block, definitions) {
+  const original = source.slice(block.from, block.to);
+  if (block.name === "LinkReference") return "";
+  if (block.name === "FencedCode" || block.name === "CodeBlock") {
+    const info = block.getChild("CodeInfo");
+    const language = info && source.slice(info.from, info.to);
+    const code = block.getChildren("CodeText").map((node) => source.slice(node.from, node.to)).join("");
+    return literalBlock(code, /^[\w+-]+$/.test(language || "") ? language : "");
+  }
+  if (!needsIsolation(original) && !original.includes("]")) return original;
+  let cursor = block.from;
+  let output = "";
+  const ambiguousInline = /\$|\\[([]/;
+  if (block.name === "Table" || !ambiguousInline.test(original)) {
+    block.cursor().iterate((node) => {
+      if (node.name === "TableCell" && ambiguousInline.test(source.slice(node.from, node.to))) return false;
+      if (node.name !== "Link" && node.name !== "Image") return;
+      const [open, close, destination] = node.node.getChildren("LinkMark");
+      if (!open || !close) return;
+      const label2 = source.slice(open.to, close.from);
+      const ref = node.node.getChild("LinkLabel");
+      const key2 = ref && source.slice(ref.from, ref.to);
+      if (!destination && !definitions.has(referenceKey(key2 && key2 !== "[]" ? key2 : "[" + label2 + "]"))) return;
+      output += source.slice(cursor, node.from) + label2;
+      cursor = node.to;
+      return false;
+    });
+  }
+  output += source.slice(cursor, block.to);
+  return needsIsolation(output) ? void 0 : output;
+}
+__name(blockMarkdown, "blockMarkdown");
+function renderStatementBody(content2, renderFactorySlot) {
+  const plain = /* @__PURE__ */ __name((source) => h("pre", { className: "pg-statement" }, source), "plain");
+  if (typeof renderFactorySlot !== "function") return plain(content2);
+  const render = /* @__PURE__ */ __name((markdown, source) => renderFactorySlot(slot, { text: markdown, running: false }, { fallback: plain(source) }) ?? plain(source), "render");
+  try {
+    if (!needsIsolation(content2)) return render(content2, content2);
+    const root = grammar.parse(content2).topNode;
+    const definitions = new Set(root.getChildren("LinkReference").map((node) => {
+      const label2 = node.getChild("LinkLabel");
+      return referenceKey(content2.slice(label2.from, label2.to));
+    }));
+    const parts = [];
+    let offset = 0;
+    for (let block = root.firstChild; block; block = block.nextSibling) {
+      const end = block.nextSibling ? content2.lastIndexOf("\n", block.nextSibling.from - 1) + 1 : content2.length;
+      const markdown = blockMarkdown(content2, block, definitions);
+      const source = content2.slice(offset, end);
+      parts.push(h("div", { key: block.from }, markdown === void 0 ? plain(source) : render(markdown, source)));
+      offset = end;
+    }
+    return parts.length ? parts : plain(content2);
+  } catch {
+    return plain(content2);
+  }
+}
+__name(renderStatementBody, "renderStatementBody");
+
 // src/client/catalog/styles.js
 var catalogCss = `
   .pg-workbench.pg-workbench-catalog{padding:0;overflow:hidden}
@@ -4951,19 +9459,19 @@ var STATEMENT_LIMIT_PATTERNS = [
   // daily limit of 5 (submissions)
   [/\bdaily (?:submission )?limit (?:of|is)\s+(\d{1,3})\b/i, () => "day", 1]
 ];
-var excerptOf = /* @__PURE__ */ __name((content, index, length) => {
+var excerptOf = /* @__PURE__ */ __name((content2, index, length) => {
   const start = Math.max(0, index - 20);
-  const text = content.slice(start, index + length + 40).replace(/[`*_#>|[\]]/g, "").replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim();
+  const text = content2.slice(start, index + length + 40).replace(/[`*_#>|[\]]/g, "").replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim();
   const chars = Array.from(text);
   return chars.length > 80 ? `${chars.slice(0, 79).join("")}…` : text;
 }, "excerptOf");
-function detectStatementLimit(content) {
-  if (typeof content !== "string" || !content) return void 0;
+function detectStatementLimit(content2) {
+  if (typeof content2 !== "string" || !content2) return void 0;
   for (const [pattern, periodOf, group, accept = /* @__PURE__ */ __name(() => true, "accept")] of STATEMENT_LIMIT_PATTERNS) {
-    const match = pattern.exec(content);
+    const match = pattern.exec(content2);
     const limit = Number(match?.[group]);
     if (match && accept(match) && Number.isSafeInteger(limit) && limit > 0) {
-      return { limit, period: periodOf(match), source: "statement", excerpt: excerptOf(content, match.index, match[0].length) };
+      return { limit, period: periodOf(match), source: "statement", excerpt: excerptOf(content2, match.index, match[0].length) };
     }
   }
   return void 0;
@@ -5002,26 +9510,41 @@ function missingDetail(text) {
   return h("p", { className: "pg-detail-note" }, h("span", { "aria-hidden": true }, "ⓘ"), text);
 }
 __name(missingDetail, "missingDetail");
-function challengeOverview(detail, progress) {
-  const content = !detail.contentGated && typeof detail.content === "string" ? detail.content : "";
-  const firstParagraph = content.trim().split(/\r?\n\s*\r?\n/, 1)[0] || "";
+var roundClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Shanghai",
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23"
+});
+function challengeOverview(detail, progress, showStatement) {
+  const content2 = !detail.contentGated && typeof detail.content === "string" ? detail.content : "";
+  const firstParagraph = content2.trim().split(/\r?\n\s*\r?\n/, 1)[0] || "";
   const excerpt = Array.from(firstParagraph);
   const summary2 = !detail.contentGated && excerpt.length ? excerpt.length > 240 ? `${excerpt.slice(0, 240).join("")}…` : firstParagraph : "";
   const { workspace, submissions, partial } = progress || {};
   const { controllers, running, unknown, participation } = workspace || {};
   const controllerLabel = running ? msg(`主控任务 · ${running} 个运行中`, `Controller tasks · ${running} running`) : unknown ? msg("主控任务 · 状态未知", "Controller tasks · Status unknown") : msg("主控任务", "Controller tasks");
-  const limit = detectStatementLimit(content);
-  const scope = limit?.period === "day" ? msg("每天", " per day") : limit?.period === "total" ? msg("每人", " per participant") : "";
+  let deadline2;
+  if (detail.roundEndAt) {
+    const parts = Object.fromEntries(roundClock.formatToParts(new Date(detail.roundEndAt)).map(({ type, value }) => [type, value]));
+    deadline2 = msg(
+      `本轮截止：${parts.month} 月 ${parts.day} 日 ${parts.hour}:${parts.minute}（北京时间）`,
+      `Round deadline: ${parts.month}/${parts.day} ${parts.hour}:${parts.minute} (Beijing time)`
+    );
+  }
+  const limit = detectStatementLimit(content2);
+  const scope = limit?.period === "day" ? msg("每天", " per day") : limit?.period === "total" ? msg("累计", " in total") : "";
   const submissionCount = partial && submissions !== void 0 ? `≥ ${submissions}` : submissions ?? "—";
   const metric = /* @__PURE__ */ __name((label2, value) => h("div", null, h("dt", null, label2), h("dd", null, value)), "metric");
   return [
     summary2 ? h("p", { key: "summary", className: "pg-detail-summary", "aria-label": msg("摘要", "Summary") }, summary2) : null,
-    h("div", { key: "scoring" }, overviewSection(msg("评分构成", "Scoring breakdown"), missingDetail(
-      msg("未查到评分构成。题面写明或平台返回后，这里会标出来源。", "No scoring breakdown was found. Its source will be shown once available in the statement or from the platform.")
-    ))),
-    h("div", { key: "limits" }, overviewSection(msg("提交物限制", "Artifact limits"), missingDetail(
-      msg("未查到提交物限制。题面写明或平台返回后，这里会标出来源。", "No artifact limits were found. Their source will be shown once available in the statement or from the platform.")
-    ))),
+    h("div", { key: "rules" }, overviewSection(msg("评分和交付", "Scoring and deliverables"), [
+      h("p", { key: "source", className: "pg-note" }, detail.contentGated ? msg("题面需要权限，请在网页中查看", "Access is required. Open the statement on the web.") : msg("评分方式和交付要求以题面为准。", "See the challenge statement for scoring and deliverable requirements.")),
+      !detail.contentGated && h("button", { key: "statement", type: "button", className: "pg-button", onClick: showStatement }, msg("查看题面", "View statement"))
+    ])),
+    deadline2 && h("p", { key: "deadline" }, h("time", { dateTime: detail.roundEndAt }, deadline2)),
     h("div", { key: "quota", "aria-label": msg("提交次数上限", "Submission limit") }, missingDetail(limit ? msg(`题面写明${scope}最多提交 ${limit.limit} 次。`, `The statement specifies a limit of ${limit.limit} submissions${scope}.`) : msg("未查到提交次数上限。题面写明或平台返回上限后，这里会标出来源。", "No submission limit was found. Its source will be shown once available in the statement or from the platform."))),
     h(
       "div",
@@ -5040,11 +9563,11 @@ function challengeOverview(detail, progress) {
   ];
 }
 __name(challengeOverview, "challengeOverview");
-function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competition, group, progress, close, focusFallback }) {
+function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, competition, group, progress, close, focusFallback }) {
   const [detail, setDetail] = React13.useState(null);
   const [busy, setBusy] = React13.useState(false);
   const [failed, setFailed] = React13.useState(false);
-  const [expanded, setExpanded] = React13.useState(false);
+  const statementTab = React13.useRef(null);
   const [tab, setTab] = React13.useState("overview");
   const [copyStatus, setCopyStatus] = React13.useState("");
   const tabId = React13.useId();
@@ -5117,9 +9640,9 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
     Number.isFinite(shown.difficulty) && msg(`难度 ${shown.difficulty} / 5`, `Difficulty ${shown.difficulty} / 5`),
     Number.isFinite(shown.attempts) && msg(`提交 ${shown.attempts}`, `Submissions ${shown.attempts}`)
   ].filter(Boolean);
-  const tags = Array.isArray(shown.tags) ? [...new Set(shown.tags.filter((tag) => typeof tag === "string" && tag))] : [];
+  const tags2 = Array.isArray(shown.tags) ? [...new Set(shown.tags.filter((tag) => typeof tag === "string" && tag))] : [];
   const resources = Array.isArray(detail?.resources) ? detail.resources.filter((item) => item && typeof item === "object") : [];
-  const content = typeof detail?.content === "string" ? detail.content : "";
+  const content2 = typeof detail?.content === "string" ? detail.content : "";
   const tabs = [
     ["overview", msg("概览", "Overview")],
     ["statement", msg("题面全文", "Full statement")],
@@ -5143,15 +9666,10 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
   }, "copyId");
   const renderStatement = /* @__PURE__ */ __name(() => {
     if (detail.contentGated) return h("p", { className: "pg-note" }, msg("题面需要权限，请在网页中查看", "Access is required. Open the statement on the web."));
-    if (!content) return h("p", { className: "pg-note" }, msg("这道题没有题面文字。", "No statement text is available."));
+    if (!content2.trim()) return h("p", { className: "pg-note" }, msg("暂无可读题面，请在网页中查看。", "No statement text is available. Open the challenge on the web."));
     return [
-      h(
-        "button",
-        { key: "toggle", type: "button", className: "pg-button", "aria-expanded": expanded, onClick: /* @__PURE__ */ __name(() => setExpanded(!expanded), "onClick") },
-        expanded ? msg("收起题面", "Collapse statement") : msg("展开题面", "Expand statement")
-      ),
-      expanded ? h("pre", { key: "statement", className: "pg-statement", tabIndex: 0, "aria-label": msg("题面全文", "Full challenge statement") }, content) : null,
-      expanded && detail.truncated ? h("p", { key: "truncated", className: "pg-detail-note" }, Number.isSafeInteger(detail.contentLimit) && detail.contentLimit > 0 ? msg(`题面超过 ${detail.contentLimit} 字，这里只显示前 ${detail.contentLimit} 字；完整题面请在网页中查看。`, `Showing the first ${detail.contentLimit} characters. Open the challenge on the web to read the full statement.`) : msg("题面过长，这里只显示前一部分；完整题面请在网页中查看。", "Only the beginning of the statement is shown. Open the challenge on the web to read the rest.")) : null
+      h("div", { key: "statement", className: "pg-statement-body" }, renderStatementBody(content2, renderFactorySlot)),
+      detail.truncated ? h("p", { key: "truncated", className: "pg-detail-note" }, Number.isSafeInteger(detail.contentLimit) && detail.contentLimit > 0 ? msg(`题面超过 ${detail.contentLimit} 字，这里只显示前 ${detail.contentLimit} 字；完整题面请在网页中查看。`, `Showing the first ${detail.contentLimit} characters. Open the challenge on the web to read the full statement.`) : msg("题面过长，这里只显示前一部分；完整题面请在网页中查看。", "Only the beginning of the statement is shown. Open the challenge on the web to read the rest.")) : null
     ];
   }, "renderStatement");
   const renderResources = /* @__PURE__ */ __name(() => resources.length ? h("ul", { className: "pg-detail-resources" }, resources.map((item, index) => h(
@@ -5210,6 +9728,7 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
           className: "pg-button",
           key: id,
           id: `${tabId}-${id}`,
+          ref: id === "statement" ? statementTab : void 0,
           role: "tab",
           "aria-selected": tab === id,
           "aria-controls": `${tabId}-panel-${id}`,
@@ -5228,13 +9747,16 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
           h("button", { type: "button", className: "pg-button", disabled: busy, onClick: load }, busy ? msg("正在读取…", "Loading…") : msg("重试", "Retry"))
         ) : null,
         busy && !detail && !failed ? h("p", { className: "pg-note" }, msg("正在读取赛题详情…", "Loading challenge details…")) : null,
-        detail && tab === "overview" ? challengeOverview(detail, progress) : null,
+        detail && tab === "overview" ? challengeOverview(detail, progress, () => {
+          setTab("statement");
+          statementTab.current?.focus();
+        }) : null,
         detail && tab === "statement" ? renderStatement() : null,
         detail && tab === "resources" ? renderResources() : null,
-        tab === "overview" && tags.length ? h(
+        tab === "overview" && tags2.length ? h(
           "ul",
           { className: "pg-detail-tags", "aria-label": msg("标签", "Tags") },
-          tags.map((tag) => h("li", { key: tag, className: "pg-badge" }, tag))
+          tags2.map((tag) => h("li", { key: tag, className: "pg-badge" }, tag))
         ) : null
       ),
       h(
@@ -5295,9 +9817,9 @@ function progressSummary(progress, msg2) {
     });
   }
   if (submissions > 0) {
-    const count = partial ? msg2(`至少已提交 ${submissions} 次`, `At least ${submissions} submissions`) : msg2(`已提交 ${submissions} 次`, `${submissions} ${submissions === 1 ? "submission" : "submissions"}`);
+    const count2 = partial ? msg2(`至少已提交 ${submissions} 次`, `At least ${submissions} submissions`) : msg2(`已提交 ${submissions} 次`, `${submissions} ${submissions === 1 ? "submission" : "submissions"}`);
     const latest = score === void 0 ? "" : msg2(` · 最近 ${score} 分（最终）`, ` · Latest score ${score} (final)`);
-    lines.push({ text: msg2("本账号 · ", "Signed-in account · ") + count + latest, tone: "result" });
+    lines.push({ text: msg2("本账号 · ", "Signed-in account · ") + count2 + latest, tone: "result" });
   }
   return lines;
 }
@@ -5406,7 +9928,7 @@ var pageFacts = /* @__PURE__ */ __name((page) => ({
   pageSignature: page?.pageSignature,
   missing: Number.isSafeInteger(page?.missing) && page.missing > 0 ? page.missing : 0
 }), "pageFacts");
-function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, account, destination, active = true, taskSessions = [], webBase }) {
+function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTask, controllerRows, account, destination, active = true, taskSessions = [], webBase }) {
   const catalogNotice = handoff?.catalogNotice;
   const target = catalogNotice?.target;
   const noticeTitle = catalogNotice && msg(catalogNotice.titleZh || catalogNotice.title, catalogNotice.title || catalogNotice.titleZh);
@@ -5622,8 +10144,8 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
   const historyById = matchesAccount(catalogHistory) ? catalogHistory.byId : void 0;
   const progressFor = /* @__PURE__ */ __name((item, history) => challengeProgress(item.id, controllerRows, taskSessions, history, webBase, account), "progressFor");
   const groupFor = /* @__PURE__ */ __name((item) => {
-    const tags = Array.isArray(item.tags) ? item.tags : [];
-    return groups.filter((entry) => entry.key === group || tags.includes(entry.key) || entry.labelZh && tags.includes(entry.labelZh)).map(groupLabel).join(" · ");
+    const tags2 = Array.isArray(item.tags) ? item.tags : [];
+    return groups.filter((entry) => entry.key === group || tags2.includes(entry.key) || entry.labelZh && tags2.includes(entry.labelZh)).map(groupLabel).join(" · ");
   }, "groupFor");
   const chooseCompetition = /* @__PURE__ */ __name((value) => {
     if (value === season) return;
@@ -5696,12 +10218,12 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
           const value = competitionValue(item);
           const current = value === season;
           const edition = current && selectedPeriod ? selectedPeriod : competitionPeriods(item).find((entry) => entry.slug === item.defaultPeriod);
-          const meta = edition ? [periodName(edition), current && periodTotal !== void 0 ? msg(`${periodTotal} 道`, `${periodTotal} challenges`) : competitionStatusText(edition.status)].filter(Boolean).join(" · ") : scheduleText(item.dateText) || competitionStatusText(item.status);
+          const meta2 = edition ? [periodName(edition), current && periodTotal !== void 0 ? msg(`${periodTotal} 道`, `${periodTotal} challenges`) : competitionStatusText(edition.status)].filter(Boolean).join(" · ") : scheduleText(item.dateText) || competitionStatusText(item.status);
           return h(
             "button",
             { type: "button", key: value, "aria-pressed": current, className: "pg-catalog-competition", onClick: /* @__PURE__ */ __name(() => chooseCompetition(value), "onClick") },
             h("span", { className: "pg-catalog-dot", "data-state": item.status }),
-            h("span", null, h("strong", null, competitionName(item)), meta ? h("small", null, meta) : null)
+            h("span", null, h("strong", null, competitionName(item)), meta2 ? h("small", null, meta2) : null)
           );
         }),
         h(
@@ -6015,6 +10537,7 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
     detail ? h(ChallengeDetailDrawer, {
       key: String(detail.id),
       challenge: detail,
+      renderFactorySlot,
       query,
       handoff: catalogHandoff,
       requestTask,
@@ -6087,7 +10610,7 @@ function bundleSummaryLine(summary2) {
   ].filter(Boolean).join(msg("；", ". "));
 }
 __name(bundleSummaryLine, "bundleSummaryLine");
-function receiptProgress(receipt, t = zhText, { running = false, bundleMissing = false } = {}) {
+function receiptProgress(receipt, t2 = zhText, { running = false, bundleMissing = false } = {}) {
   const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
   const states = [scoring.state, receipt?.status];
   const known = /* @__PURE__ */ __name((value) => value && value !== "unknown" ? value : void 0, "known");
@@ -6098,13 +10621,13 @@ function receiptProgress(receipt, t = zhText, { running = false, bundleMissing =
   const reported = !failed && !scoreIsFinal && !platformReceivedBundle(receipt) ? { created: ["已创建，上传未确认", "Created; upload unconfirmed"], uploaded: ["Agent 报告已上传", "Agent reports uploaded"], unknown: ["结果未知，先核对已有提交", "Outcome unknown; reconcile existing attempts"] }[receipt?.submissionState] : void 0;
   const receiptStage = !receipt ? "created" : notReceived ? "incomplete" : failed ? "failed" : scoreIsFinal ? states.includes("late_scored") ? "finalLate" : "final" : notUploaded ? "incomplete" : reported ? "submitted" : states.some((value) => ["queued", "evaluating", "scoring", "provisional", "pending_review"].includes(value)) ? "evaluating" : uploadFailed || states.includes("draft") ? "incomplete" : "submitted";
   const stage = running ? "running" : receiptStage;
-  const scoreText2 = Number.isFinite(finalScore) ? `${finalScore} ${t("progress.points")}` : referenceScore !== void 0 ? `${t("progress.reference")} ${referenceScore}` : "—";
-  const badgeText = !receipt ? t("progress.notSubmitted") : notReceived ? t("progress.notReceived") : notUploaded ? t("progress.notUploaded") : state ? stateLabel(state, t) : receipt.ok === false ? t("progress.notSubmitted") : t("unknown");
+  const scoreText2 = Number.isFinite(finalScore) ? `${finalScore} ${t2("progress.points")}` : referenceScore !== void 0 ? `${t2("progress.reference")} ${referenceScore}` : "—";
+  const badgeText = !receipt ? t2("progress.notSubmitted") : notReceived ? t2("progress.notReceived") : notUploaded ? t2("progress.notUploaded") : state ? stateLabel(state, t2) : receipt.ok === false ? t2("progress.notSubmitted") : t2("unknown");
   const badgeTone = !receipt ? running ? "running" : "neutral" : receiptStage === "submitted" && receipt.bundleStatus === "incomplete" ? "warning" : stageTones[receiptStage] || "neutral";
-  const reportText = reported?.[t("progress.points") === "分" ? 0 : 1];
+  const reportText = reported?.[t2("progress.points") === "分" ? 0 : 1];
   return {
     stage,
-    stageText: !running && reportText ? reportText : t(`progress.${stage}`),
+    stageText: !running && reportText ? reportText : t2(`progress.${stage}`),
     state,
     badgeText: reportText || badgeText,
     badgeTone,
@@ -6115,13 +10638,13 @@ function receiptProgress(receipt, t = zhText, { running = false, bundleMissing =
   };
 }
 __name(receiptProgress, "receiptProgress");
-function scoreLabel(item, t) {
+function scoreLabel(item, t2) {
   const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(item);
   if ([scoring.state, item?.status].includes("draft")) return void 0;
-  if (scoreIsFinal) return `${t("finalScore")}: ${finalScore ?? "—"}`;
+  if (scoreIsFinal) return `${t2("finalScore")}: ${finalScore ?? "—"}`;
   if (failed) return void 0;
-  if (referenceScore !== void 0) return `${t("referenceScore")}: ${referenceScore}`;
-  return t("awaitingScore");
+  if (referenceScore !== void 0) return `${t2("referenceScore")}: ${referenceScore}`;
+  return t2("awaitingScore");
 }
 __name(scoreLabel, "scoreLabel");
 var attemptRefreshMs = 12e4;
@@ -6405,17 +10928,17 @@ function statsRow(sections) {
     ["discussions", null, msg("讨论", "Discussions")],
     ["participation", null, msg("骑士", "Knights")]
   ];
-  return h("dl", { className: "pg-home-stats" }, fields.map(([name, key2, label2]) => {
-    const block = sections[name];
+  return h("dl", { className: "pg-home-stats" }, fields.map(([name2, key2, label2]) => {
+    const block = sections[name2];
     const data = block?.entry?.value;
     const value = key2 ? data?.[key2] : data;
-    const count = Number.isSafeInteger(value) && value >= 0 ? formatHomeNumber(value) : null;
+    const count2 = Number.isSafeInteger(value) && value >= 0 ? formatHomeNumber(value) : null;
     const status = !key2 || key2 === "challenges" ? sectionStatus(block) : null;
     return h(
       "div",
-      { key: key2 ?? name },
+      { key: key2 ?? name2 },
       h("dt", null, label2),
-      h("dd", null, count ?? "—", status)
+      h("dd", null, count2 ?? "—", status)
     );
   }));
 }
@@ -6428,25 +10951,25 @@ function useHomeSections(query) {
     scope,
     sections: change(current?.scope === scope ? current.sections : {})
   })), "update");
-  const setSection = /* @__PURE__ */ __name((name, change) => update((sections) => ({
+  const setSection = /* @__PURE__ */ __name((name2, change) => update((sections) => ({
     ...sections,
-    [name]: change(sections[name])
+    [name2]: change(sections[name2])
   })), "setSection");
-  async function refresh(name) {
-    const request = scope.begin(name);
+  async function refresh(name2) {
+    const request = scope.begin(name2);
     if (!request) return;
-    setSection(name, (previous) => ({ ...previous, status: "loading" }));
+    setSection(name2, (previous) => ({ ...previous, status: "loading" }));
     try {
-      const result = await query({ action: "home_section", section: name }, request.signal);
+      const result = await query({ action: "home_section", section: name2 }, request.signal);
       if (!request.isCurrent()) return;
       if (result?.value !== void 0) {
         const { value, updatedAt, metadataStale } = result;
-        setSection(name, () => ({ status: result.ok ? "ready" : "failed", entry: { value, updatedAt, metadataStale } }));
+        setSection(name2, () => ({ status: result.ok ? "ready" : "failed", entry: { value, updatedAt, metadataStale } }));
       } else {
-        setSection(name, (previous) => ({ ...previous, status: "failed" }));
+        setSection(name2, (previous) => ({ ...previous, status: "failed" }));
       }
     } catch {
-      if (request.isCurrent()) setSection(name, (previous) => ({ ...previous, status: "failed" }));
+      if (request.isCurrent()) setSection(name2, (previous) => ({ ...previous, status: "failed" }));
     } finally {
       request.finish();
     }
@@ -6478,9 +11001,9 @@ function useHomeSections(query) {
         if (!request.isCurrent() || !result?.ok) return;
         update((sections) => {
           const next = { ...sections };
-          for (const name of HOME_SECTIONS) {
-            const entry = result.sections?.[name];
-            if (entry && !next[name]?.entry) next[name] = { ...next[name], entry };
+          for (const name2 of HOME_SECTIONS) {
+            const entry = result.sections?.[name2];
+            if (entry && !next[name2]?.entry) next[name2] = { ...next[name2], entry };
           }
           return next;
         });
@@ -6618,7 +11141,7 @@ function competitionsSection(block, now, actions) {
       const schedule = period || item;
       const status2 = schedule.status;
       const remaining = deadline(schedule, now);
-      const count = period ? period.count : item.count;
+      const count2 = period ? period.count : item.count;
       const start = noticeScheduleDate(schedule.startAt)?.ms;
       const end = noticeScheduleDate(schedule.endAt)?.ms;
       const progress = status2 === "live" && Number.isFinite(start) && Number.isFinite(end) && start < now && now < end ? (now - start) / (end - start) : void 0;
@@ -6632,7 +11155,7 @@ function competitionsSection(block, now, actions) {
           h("span", { "data-status": status2 }, competitionStatusText(status2)),
           item.periodsStale && h("span", null, msg("赛程暂未同步", "Schedule out of date")),
           remaining && h("span", null, remaining),
-          positiveCount(count) && h("span", null, msg(formatHomeNumber(count) + " 道题", formatHomeNumber(count) + " challenges"))
+          positiveCount(count2) && h("span", null, msg(formatHomeNumber(count2) + " 道题", formatHomeNumber(count2) + " challenges"))
         ),
         progress !== void 0 ? h("progress", {
           className: "pg-home-contest-progress",
@@ -6664,10 +11187,10 @@ function latestAttempt(result, account) {
   return Object.values(result.byId ?? {}).flatMap(({ items }) => items ?? []).filter((item) => positiveCount(item?.id) && (item.authorId == null || String(item.authorId) === String(account))).reduce((latest, item) => !latest || when(item) > when(latest) || when(item) === when(latest) && item.id > latest.id ? item : latest, void 0);
 }
 __name(latestAttempt, "latestAttempt");
-function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
+function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
   const [attempt, setAttempt] = React16.useState(null);
   const [detail, setDetail] = React16.useState(null);
-  const heading = React16.useRef(null);
+  const heading2 = React16.useRef(null);
   const entries = React16.useRef(/* @__PURE__ */ new Map());
   React16.useEffect(() => {
     setAttempt(null);
@@ -6729,7 +11252,7 @@ function HomePanel({ sections, query, account, authStatus, workspace, inspection
         "section",
         { className: "pg-home-hero" },
         h("p", { className: "pg-home-kicker" }, msg("OPEN AGENTIC SCIENCE PLATFORM", "OPEN AGENTIC SCIENCE PLATFORM")),
-        h("h1", { tabIndex: -1, ref: heading }, msg("从一道题直击科研现场", "Start with a real research challenge")),
+        h("h1", { tabIndex: -1, ref: heading2 }, msg("从一道题直击科研现场", "Start with a real research challenge")),
         h("p", { className: "pg-home-tagline" }, msg("碳基硅基各显本领。", "A place for people and agents to do science.")),
         h(
           "div",
@@ -6758,9 +11281,10 @@ function HomePanel({ sections, query, account, authStatus, workspace, inspection
       query,
       handoff,
       requestTask,
+      renderFactorySlot,
       progress: detailProgress,
       close: /* @__PURE__ */ __name(() => setDetail(null), "close"),
-      focusFallback: /* @__PURE__ */ __name(() => [entries.current.get(detail.id), heading.current], "focusFallback")
+      focusFallback: /* @__PURE__ */ __name(() => [entries.current.get(detail.id), heading2.current], "focusFallback")
     }) : null
   );
 }
@@ -6786,7 +11310,7 @@ function validPreflightMetadata(value) {
   if (value === void 0) return true;
   if (!isRecord(value)) return false;
   const { profile, title, workflowSteps, checks, claims, outputs } = value;
-  return [profile, title].every((text) => text === void 0 || typeof text === "string") && [workflowSteps, checks, claims].every((count) => count === void 0 || isCount(count)) && (outputs === void 0 || Array.isArray(outputs) && outputs.every((output) => isRecord(output) && typeof output.file === "string" && output.file.trim() !== "" && (output.format === void 0 || typeof output.format === "string") && (output.schema_declared === void 0 || typeof output.schema_declared === "boolean")));
+  return [profile, title].every((text) => text === void 0 || typeof text === "string") && [workflowSteps, checks, claims].every((count2) => count2 === void 0 || isCount(count2)) && (outputs === void 0 || Array.isArray(outputs) && outputs.every((output) => isRecord(output) && typeof output.file === "string" && output.file.trim() !== "" && (output.format === void 0 || typeof output.format === "string") && (output.schema_declared === void 0 || typeof output.schema_declared === "boolean")));
 }
 __name(validPreflightMetadata, "validPreflightMetadata");
 
@@ -6944,7 +11468,7 @@ function Preview({ result, prepare, enabled }) {
         [msg("运行时", "Runtime"), archive.counts.runtime],
         [msg("隐藏评测", "Hidden grading"), archive.counts.hidden],
         ...archive.counts.unknown ? [[msg("未分类", "Unclassified"), archive.counts.unknown]] : []
-      ].map(([label2, count]) => h("div", { key: label2 }, h("dt", null, label2), h("dd", null, count))))
+      ].map(([label2, count2]) => h("div", { key: label2 }, h("dt", null, label2), h("dd", null, count2))))
     ) : h("p", { className: "pg-author-note" }, msg("预检通过后生成打包预览。", "A package preview appears after preflight passes."))
   );
 }
@@ -7127,7 +11651,7 @@ function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory })
         [msg("输出文件", "Output files"), metadata.outputs?.map(({ file }) => file).join(", ") || void 0],
         [msg("评测检查", "Grading checks"), metadata.checks || void 0],
         [msg("评测主张", "Grading claims"), metadata.claims || void 0]
-      ].filter(([, value]) => value !== void 0).map(([name, value]) => h("div", { key: name }, h("dt", null, name), h("dd", null, value)))) : null
+      ].filter(([, value]) => value !== void 0).map(([name2, value]) => h("div", { key: name2 }, h("dt", null, name2), h("dd", null, value)))) : null
     )
   );
 }
@@ -7513,18 +12037,18 @@ var challengeCardCss = `
   .pg-tool-challenge .pg-raw > summary { display:inline-flex; align-items:center; margin-bottom:var(--pg-s4); }
   .pg-tool-challenge footer { margin:0; color:var(--pg-label); font:10.5px/1.55 var(--pg-font-mono); }
 `;
-function challengeToolCard(data, text, t, sessionId, requestTask, themeClass) {
+function challengeToolCard(data, text, t2, sessionId, requestTask, themeClass) {
   const title = msg(data.titleZh || data.title, data.title || data.titleZh) || data.id;
-  const facts = [data.origin && t(`origins.${data.origin}`), data.discipline && t(`disciplines.${data.discipline}`)].filter(Boolean);
+  const facts = [data.origin && t2(`origins.${data.origin}`), data.discipline && t2(`disciplines.${data.discipline}`)].filter(Boolean);
   return h(
     "section",
-    { className: themeClass + " pg-tool-challenge", "aria-label": t("tools.playground_get_challenge") },
+    { className: themeClass + " pg-tool-challenge", "aria-label": t2("tools.playground_get_challenge") },
     h("style", null, css + challengeCardCss),
     h(
       "div",
       { className: "pg-tool-challenge-meta" },
       h("span", { className: "pg-tool-challenge-id" }, "CHALLENGE · ", data.id),
-      data.status ? h("span", { className: "pg-badge", "data-tone": statusTone(data.status) }, stateLabel(data.status, t)) : null
+      data.status ? h("span", { className: "pg-badge", "data-tone": statusTone(data.status) }, stateLabel(data.status, t2)) : null
     ),
     h(
       "div",
@@ -7539,10 +12063,10 @@ function challengeToolCard(data, text, t, sessionId, requestTask, themeClass) {
       text || data.content && !data.contentGated ? h(
         "details",
         { className: "pg-raw" },
-        h("summary", { className: "pg-button" }, data.contentGated ? t("raw") : msg("查看题面", "View challenge statement")),
+        h("summary", { className: "pg-button" }, data.contentGated ? t2("raw") : msg("查看题面", "View challenge statement")),
         h("pre", null, text || data.content)
       ) : null,
-      h("footer", null, t("snapshot"))
+      h("footer", null, t2("snapshot"))
     )
   );
 }
@@ -7550,7 +12074,7 @@ __name(challengeToolCard, "challengeToolCard");
 function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, requestTask, openTask, openControllerChat, openWorkbench, codexChats }) {
   const themeClass = useThemeClass("pg-card");
   const language = usePluginLanguage();
-  const t = getPreference("language") ? zhText : hostText || zhText;
+  const t2 = getPreference("language") ? zhText : hostText || zhText;
   const external = phase === "result" && block.meta?.codexChats;
   if (external && external.sessionId === sessionId) return h(CodexChats, { key: `${sessionId}:${block.id || ""}`, initial: external, workspaceId: external.workspaceId, sessionId, query: codexChats });
   const data = phase === "result" ? block.meta?.playground : void 0;
@@ -7563,24 +12087,24 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
   const receiptId = receipt?.attemptId ?? data?.attemptId;
   const receiptState = receipt?.scoringState?.state || data?.scoringState?.state || receipt?.status || data?.status;
   if (toolName === "playground_get_challenge" && data?.ok && !failed && data.id !== void 0) {
-    return challengeToolCard(data, text, t, sessionId, requestTask, themeClass);
+    return challengeToolCard(data, text, t2, sessionId, requestTask, themeClass);
   }
-  const receiptLine = approvedSubmit && receiptId !== void 0 ? `${t("progress.attempt")} #${receiptId} · ${receiptState ? stateLabel(receiptState, t) : t("awaitingScore")}` : "";
+  const receiptLine = approvedSubmit && receiptId !== void 0 ? `${t2("progress.attempt")} #${receiptId} · ${receiptState ? stateLabel(receiptState, t2) : t2("awaitingScore")}` : "";
   return h(
     "section",
-    { className: themeClass, "aria-label": t(`tools.${toolName}`) },
+    { className: themeClass, "aria-label": t2(`tools.${toolName}`) },
     h("style", null, css),
     h(
       "div",
       { className: "pg-head" },
-      h("h3", null, data?.title || t(`tools.${toolName}`)),
+      h("h3", null, data?.title || t2(`tools.${toolName}`)),
       h(
         "span",
         { className: "pg-badge", "data-tone": failed ? "error" : data?.scoringState?.scoreIsFinal ? "scored" : phase === "start" ? "running" : statusTone(state) },
-        failed ? t("failed") : phase === "preparing" ? t("preparing") : phase === "start" ? t(approvedSubmit ? "approving" : toolName === "playground_submit_attempt" ? "uploading" : "running") : state ? stateLabel(state, t) : t("loaded")
+        failed ? t2("failed") : phase === "preparing" ? t2("preparing") : phase === "start" ? t2(approvedSubmit ? "approving" : toolName === "playground_submit_attempt" ? "uploading" : "running") : state ? stateLabel(state, t2) : t2("loaded")
       )
     ),
-    failed ? h("p", { className: "pg-error", role: "alert" }, data?.error?.message || block.error?.message || text || t("failed")) : null,
+    failed ? h("p", { className: "pg-error", role: "alert" }, data?.error?.message || block.error?.message || text || t2("failed")) : null,
     receiptLine ? h("p", { className: "pg-note pg-receipt", role: "status" }, receiptLine) : null,
     phase === "result" && data?.ok && requestTask && toolName === "playground_list_challenges" ? h(
       "div",
@@ -7599,16 +12123,16 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
       h(
         "div",
         { className: "pg-facts" },
-        data.attemptId !== void 0 || data.id !== void 0 ? h("span", null, `${t(isAttempt ? "submissionId" : "id")}: ${data.attemptId ?? data.id}`) : null,
-        data.challengeId ? h("span", null, `${t("challenge")}: ${data.challengeId}`) : null,
-        data.bundleStatus ? h("span", null, `${t("bundle")}: ${stateLabel(data.bundleStatus, t)}`) : null,
-        data.traceCount !== void 0 ? h("span", null, `${t("trace")}: ${data.traceCount}`) : null,
-        data.endAt ? h("span", null, `${t("deadline")}: ${new Date(data.endAt).toLocaleString(language)}`) : null,
-        data.challengeCount !== void 0 ? h("span", null, `${t("challengeCount")}: ${data.challengeCount}`) : null,
-        data.completionThreshold !== void 0 ? h("span", null, `${t("threshold")}: ${data.completionThreshold}`) : null,
-        data.total !== void 0 ? h("span", null, `${t("total")}: ${data.total}`) : null
+        data.attemptId !== void 0 || data.id !== void 0 ? h("span", null, `${t2(isAttempt ? "submissionId" : "id")}: ${data.attemptId ?? data.id}`) : null,
+        data.challengeId ? h("span", null, `${t2("challenge")}: ${data.challengeId}`) : null,
+        data.bundleStatus ? h("span", null, `${t2("bundle")}: ${stateLabel(data.bundleStatus, t2)}`) : null,
+        data.traceCount !== void 0 ? h("span", null, `${t2("trace")}: ${data.traceCount}`) : null,
+        data.endAt ? h("span", null, `${t2("deadline")}: ${new Date(data.endAt).toLocaleString(language)}`) : null,
+        data.challengeCount !== void 0 ? h("span", null, `${t2("challengeCount")}: ${data.challengeCount}`) : null,
+        data.completionThreshold !== void 0 ? h("span", null, `${t2("threshold")}: ${data.completionThreshold}`) : null,
+        data.total !== void 0 ? h("span", null, `${t2("total")}: ${data.total}`) : null
       ),
-      isAttempt && !data.items && data.ok && scoreLabel(data, t) ? h("div", { className: "pg-score" }, scoreLabel(data, t)) : null,
+      isAttempt && !data.items && data.ok && scoreLabel(data, t2) ? h("div", { className: "pg-score" }, scoreLabel(data, t2)) : null,
       data.items ? h("ul", { className: "pg-list" }, data.items.length ? data.items.map((item) => h(
         "li",
         { key: item.id, className: "pg-row" },
@@ -7619,39 +12143,39 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
           h(
             "div",
             { className: "pg-row-sub" },
-            `${t("id")}: ${item.id}`,
+            `${t2("id")}: ${item.id}`,
             item.endAt ? ` · ${new Date(item.endAt).toLocaleString(language)}` : "",
-            isAttempt && scoreLabel(item, t) ? h("div", null, scoreLabel(item, t)) : null
+            isAttempt && scoreLabel(item, t2) ? h("div", null, scoreLabel(item, t2)) : null
           )
         ),
         h(
           "span",
           { className: "pg-badge", "data-tone": item.scoringState?.scoreIsFinal ? "scored" : statusTone(item.scoringState?.state || item.status) },
-          stateLabel(item.scoringState?.state || item.status, t)
+          stateLabel(item.scoringState?.state || item.status, t2)
         )
-      )) : h("li", { className: "pg-note" }, t("empty"))) : null,
-      data.hasMore ? h("p", { className: "pg-note" }, t("more")) : null,
+      )) : h("li", { className: "pg-note" }, t2("empty"))) : null,
+      data.hasMore ? h("p", { className: "pg-note" }, t2("more")) : null,
       data.metrics?.length ? h(
         React19.Fragment,
         null,
-        h("p", { className: "pg-note" }, t("metricTitle")),
+        h("p", { className: "pg-note" }, t2("metricTitle")),
         h("dl", { className: "pg-metrics" }, data.metrics.map((item) => h(
           "div",
           { key: item.label, className: "pg-metric" },
-          h("dt", null, Object.hasOwn(locales.en.metrics, item.label) ? t(`metrics.${item.label}`) : item.label),
+          h("dt", null, Object.hasOwn(locales.en.metrics, item.label) ? t2(`metrics.${item.label}`) : item.label),
           h("dd", null, String(item.score))
         ))),
-        h("p", { className: "pg-note" }, t("metricHint"))
+        h("p", { className: "pg-note" }, t2("metricHint"))
       ) : null,
       data.violations?.length ? h("ul", { className: "pg-error" }, data.violations.slice(0, 5).map((item, index) => h("li", { key: index }, item.message || item.rule))) : null,
       // The checked bundle: a material check carries its summary, a failed confirmation the one it checked.
       bundleSummaryLine(data.bundleSummary || data.diagnosis?.bundle || data.workflow?.prepared?.bundleSummary) ? h("p", { className: "pg-note pg-bundle-summary" }, bundleSummaryLine(data.bundleSummary || data.diagnosis?.bundle || data.workflow?.prepared?.bundleSummary)) : null,
       typeof data.bundleWarning === "string" ? h("p", { className: "pg-note pg-bundle-warning", role: "status" }, h("span", { className: "pg-badge", "data-tone": "warning" }, msg("评测包未改动", "Bundle unchanged")), " ", data.bundleWarning) : null,
       submissionCountsLine(data.submissionCounts) ? h("p", { className: "pg-note pg-submission-counts" }, submissionCountsLine(data.submissionCounts)) : null,
-      isAttempt && (data.attemptId ?? data.id) ? h("p", { className: "pg-note" }, `${t("nextAttempt")} ${data.attemptId ?? data.id}`) : null
+      isAttempt && (data.attemptId ?? data.id) ? h("p", { className: "pg-note" }, `${t2("nextAttempt")} ${data.attemptId ?? data.id}`) : null
     ) : null,
-    phase === "result" && text ? h("details", { className: "pg-raw", open: !data }, h("summary", null, t("raw")), h("pre", null, text)) : null,
-    phase === "result" ? h("footer", null, t("snapshot")) : h("p", { className: "pg-note", role: "status" }, t("snapshot"))
+    phase === "result" && text ? h("details", { className: "pg-raw", open: !data }, h("summary", null, t2("raw")), h("pre", null, text)) : null,
+    phase === "result" ? h("footer", null, t2("snapshot")) : h("p", { className: "pg-note", role: "status" }, t2("snapshot"))
   );
 }
 __name(PlaygroundToolCard, "PlaygroundToolCard");
@@ -8004,7 +12528,7 @@ function TaskWorkflow({
   run,
   submission,
   materials,
-  t,
+  t: t2,
   inline,
   renderInline,
   historyCount,
@@ -8023,7 +12547,7 @@ function TaskWorkflow({
 }) {
   const task = state?.task;
   const receipt = state?.receipt;
-  const progress = receiptProgress(receipt, t, { running });
+  const progress = receiptProgress(receipt, t2, { running });
   const platform = webRootOf(platformBase);
   const taskPlatform = webRootOf(task?.baseUrl);
   const taskInScope = (!platform || !taskPlatform || platform === taskPlatform) && (!expectedWorkspaceId || workspaceId === expectedWorkspaceId);
@@ -8407,8 +12931,8 @@ function TaskWorkflow({
     receipt ? h(
       "details",
       { className: "pg-raw" },
-      h("summary", null, `${t("progress.attempt")} #${receipt.attemptId ?? "—"} · ${progress.badgeText} · ${progress.stageText} · ${progress.scoreText}`),
-      h(PlaygroundToolCard, { phase: "result", block: { meta: { playground: receipt } }, toolName: "playground_get_attempt", t })
+      h("summary", null, `${t2("progress.attempt")} #${receipt.attemptId ?? "—"} · ${progress.badgeText} · ${progress.stageText} · ${progress.scoreText}`),
+      h(PlaygroundToolCard, { phase: "result", block: { meta: { playground: receipt } }, toolName: "playground_get_attempt", t: t2 })
     ) : null,
     error ? h("p", { className: "pg-error", role: "alert" }, error) : null,
     running ? h("p", { className: "pg-note" }, msg("此会话正在执行任务。取消生成不能撤回已经发生的服务器写入。", "This chat is running a task. Stopping generation cannot undo completed server writes.")) : null,
@@ -8496,7 +13020,7 @@ function RailTaskAction({
   refreshProjections,
   completionScope,
   report,
-  t
+  t: t2
 }) {
   const allowed = useSessionAccess(session.id, "commands/execute");
   const reportAttention = React21.useMemo(
@@ -8539,7 +13063,7 @@ function RailTaskAction({
     authorizationScope,
     completionScope,
     reportAttention,
-    t,
+    t: t2,
     rail: section
   });
 }
@@ -9434,8 +13958,8 @@ function ControllerPanel(props) {
     const abort = new AbortController();
     void controllerTasks({ workspaceId, sessionId: selectedController, includeChallengeId: handoffChallengeId }, abort.signal).then((snapshot) => {
       if (abort.signal.aborted || snapshot?.kind !== "ready") return;
-      const count = snapshot.rows?.filter(({ challenge }) => challenge?.id === handoffChallengeId && webRootOf(challenge.baseUrl) === handoffBase).length;
-      setHandoffTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, base: handoffBase, retry, count });
+      const count2 = snapshot.rows?.filter(({ challenge }) => challenge?.id === handoffChallengeId && webRootOf(challenge.baseUrl) === handoffBase).length;
+      setHandoffTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, base: handoffBase, retry, count: count2 });
     }).catch(() => {
     });
     return () => abort.abort();
@@ -9872,6 +14396,7 @@ function ControllerPanel(props) {
       }, "ref") },
       homeView ? h(HomePanel, {
         sections: homeSections,
+        renderFactorySlot,
         query: props.query,
         authStatus,
         account: accountId,
@@ -10145,7 +14670,7 @@ function taskAttemptIds2(state) {
   return ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
 }
 __name(taskAttemptIds2, "taskAttemptIds");
-function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], account, overview, setOverview, historyCount, attempts, query, t }) {
+function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], account, overview, setOverview, historyCount, attempts, query, t: t2 }) {
   const scope = useRequestScope([baseUrl, challengeId, account, query]);
   const [history, setHistory] = React23.useState({ items: [], nextCursor: null, loaded: false });
   const [busy, setBusy] = React23.useState(false);
@@ -10258,7 +14783,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
       const id = Number(item.id);
       const latest2 = id === latestId;
       const attempt = latest2 ? receipt : attempts?.[attemptKey({ baseUrl, challengeId }, id)]?.attempt;
-      const progress = receiptProgress(withHistoryAttempt(item, attempt, { latest: latest2, closed: closedIds.includes(id) }), t, { bundleMissing: missing.has(id) });
+      const progress = receiptProgress(withHistoryAttempt(item, attempt, { latest: latest2, closed: closedIds.includes(id) }), t2, { bundleMissing: missing.has(id) });
       const created = Number.isFinite(Date.parse(item.createdAt)) ? new Date(item.createdAt).toLocaleString(msg("zh-CN", "en-US"), { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : msg("提交时间未知", "Submission time unknown");
       const own = linked.has(id);
       return h(
@@ -10912,7 +15437,7 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
     countText ??= msg("本题提交次数暂不可用。", "The submission count for this challenge is unavailable.");
   }
   const context = [task?.competitionName, task?.periodName, task?.categoryName].filter(Boolean);
-  const meta = [session.modelName || session.modelId, task?.cwd || session.cwd || workspaceOf(session, task)?.path].filter(Boolean);
+  const meta2 = [session.modelName || session.modelId, task?.cwd || session.cwd || workspaceOf(session, task)?.path].filter(Boolean);
   return h(
     React24.Fragment,
     null,
@@ -10932,7 +15457,7 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
             h("h1", { tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
               nav.heading = node;
             }, "ref") }, titleOf(session, task)),
-            h("p", null, [msg("任务 Agent", "Task Agent"), ...meta].join(" · "))
+            h("p", null, [msg("任务 Agent", "Task Agent"), ...meta2].join(" · "))
           ),
           h(
             "div",
@@ -11035,7 +15560,7 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
       [msg("平台状态", "Platform status"), status],
       [msg("评测包", "Evaluation bundle"), missing ? msg("未收到", "Missing") : received ? msg("已接收", "Received") : "—"],
       [msg("提交者", "Submitter"), value.authorName || relationOf(row)]
-    ].map(([name, fact]) => h("div", { key: name }, h("dt", null, name), h("dd", null, fact)))),
+    ].map(([name2, fact]) => h("div", { key: name2 }, h("dt", null, name2), h("dd", null, fact)))),
     detail.scope === scope && detail.error ? h("p", { className: "pg-error", role: "alert" }, detail.error) : null,
     h(
       "div",
@@ -11198,7 +15723,7 @@ function SubmitPage({
   materials,
   materialChanges,
   submissionChanges,
-  t,
+  t: t2,
   taskFeedback,
   diagnostics
 }) {
@@ -11287,7 +15812,7 @@ function SubmitPage({
       React24.Fragment,
       null,
       pane({ state, request: state.submission }),
-      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store2.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null
+      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store2.attempts, run, submission, materials, materialChanges, submissionChanges, t: t2, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null
     ) : h(SelectedTask, {
       key: session.id,
       session,
@@ -11300,7 +15825,7 @@ function SubmitPage({
       materials,
       materialChanges,
       submissionChanges,
-      t,
+      t: t2,
       account,
       platformBase,
       workspaceId,
@@ -11643,6 +16168,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
           h(CatalogPanel, {
             key: handoff?.catalogNotice ? "notice:" + handoff.catalogNotice.visit : "tab:" + (catalogDestination?.visit ?? 0),
             destination: catalogDestination,
+            renderFactorySlot: props.renderFactorySlot,
             query,
             handoff,
             requestTask,
@@ -11960,9 +16486,9 @@ var plugin = {
       if (/\s/.test(token)) throw new Error(msg("令牌中不能有空格或换行，请从网站重新复制。", "Copy the token again without spaces or line breaks."));
       return token;
     }, "tokenInput");
-    const storeToken = /* @__PURE__ */ __name(async (name, token) => {
+    const storeToken = /* @__PURE__ */ __name(async (name2, token) => {
       try {
-        await ctx.remote.credentials.set(name, token);
+        await ctx.remote.credentials.set(name2, token);
       } catch {
         throw new Error(msg("无法把令牌保存到 DSH 凭据存储，请重试。", "Could not save the token in DSH. Please try again."));
       }
@@ -12169,6 +16695,29 @@ var plugin = {
     });
   }
 };
+/* @lezer/common, @lezer/highlight, @lezer/markdown
+MIT License
+
+Copyright (C) 2018, 2020 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+*/
     return module.exports.plugin;
   },
 });
