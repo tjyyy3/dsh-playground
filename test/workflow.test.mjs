@@ -660,7 +660,10 @@ test('the submission-history read lists the account attempts for one challenge a
   f.ctx.sessionProjections.stateOf = () => assert.fail('history read must not depend on a conversation');
   f.client.getUserSubmissions = async (options) => { calls.push(options); return [{ attemptId: 3, authorId: '5', challengeId: 'challenge-a', time: '2026-10-01T00:00:00Z' }]; };
   const signal = new AbortController().signal;
-  const listed = await f.workflow.myAttempts({ challengeId: 'challenge-a', limit: 50 }, { signal });
+  const mismatch = await f.workflow.myAttempts({ challengeId: 'challenge-a', expectedAccountId: 'other-account' }, { signal });
+  assert.equal(mismatch.error.code, 'account_changed');
+  assert.equal(calls.length, 0);
+  const listed = await f.workflow.myAttempts({ challengeId: 'challenge-a', expectedAccountId: '5', limit: 50 }, { signal });
   assert.deepEqual(listed.items.map((row) => [row.id, row.identity]), [[3, 'self']]);
   assert.deepEqual([listed.nextCursor, listed.limit, listed.submissionCounts.lifetime], [null, 50, 1]);
   assert.equal(calls[0].signal, signal);

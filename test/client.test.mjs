@@ -2616,7 +2616,7 @@ async function historyFixture(t, respond, state, options) {
   const main = f.registrations.get('playground.library');
   const session = { id: 's', displayTitle: 'Playground · Fixture', retainedBy: { mainView: 1 }, projectionValues: { playgroundTask: state } };
   // The host's real zh translator, so rows render the same `progress.*` text as the task row and drawer.
-  const props = { ...main.definition.inject(), t: f.zh, useSessionAccess: () => true, refreshProjections: async () => {},
+  const props = { ...main.definition.inject(), t: f.zh, account: options?.account, useSessionAccess: () => true, refreshProjections: async () => {},
     useSessions: (select) => select({ ids: ['s'], byId: { s: session }, projectionsBySession: { s: { state: 'ready', values: { playgroundTask: state } } } }) };
   const row = f.find(f.render(main.Component, props), (node) => node.type?.name === 'TaskSummaryRow');
   f.find(f.render(row.type, row.props), (node) => node.props?.className === 'pg-task-row-select').props.onClick();
@@ -6844,15 +6844,25 @@ test('#58: a submission whose upload failed is polled until the platform closes 
 // #57: playground_submit gets its own tool card; an approved submission shows its receipt like the 确认提交 card.
 
 
-test('drawer shows only current account submissions and separates ordinary counts from quota usage', async (t) => {
+test('drawer shows the current account count below Submit using the same history read', async (t) => {
   const state = historyTask({ submissionLimits: [{ challengeId: 'fixture', source: 'platform', limit: 5 }] });
   const f = await historyFixture(t, () => attemptsPage([
     { id: 301, challenge_id: 'fixture', created_at: new Date().toISOString() },
     { id: 302, authorId: 'other', challenge_id: 'fixture', created_at: new Date().toISOString() },
-  ]), state);
+  ]), state, { account: 'test-user' });
   assert.deepEqual(historyRows(f.panel).map((row) => row.match(/#(\d+)/)[1]), ['301']);
-  const counts = text(f.find(f.panel, (node) => node.props?.className === 'pg-note pg-submission-counts'));
-  assert.match(counts, /当前账号累计 1 次.*已提交 1 次，占名额次数未知。次数上限：平台曾返回上限 5 次/);
+  const render = (element) => f.render(element.type, element.props);
+  const drawer = render(f.drawer);
+  const selected = f.find(drawer, (node) => node.type?.name === 'SelectedTask');
+  const workflow = render(render(selected));
+  const countLine = f.find(workflow, (node) => node.props?.className === 'pg-note pg-submission-counts');
+  assert.match(text(countLine), /当前账号累计 1 次.*已提交 1 次，占名额次数未知。次数上限：平台曾返回上限 5 次/);
+  const group = f.find(workflow, (node) => node.props?.children?.includes(countLine));
+  assert.ok(findButton(group.props.children[group.props.children.indexOf(countLine) - 1], '提交'));
+  assert.match(text(workflow), /留空不代表材料已经齐全/);
+  assert.equal(f.find(render(f.find(drawer, isHistory)), (node) => node.props?.className === 'pg-note pg-submission-counts'), undefined);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.calls[0][2].args.input.expectedAccountId, 'test-user');
 });
 
 test('the scoped controller renderer mounts native content only for the verified session', async (t) => {
@@ -9563,6 +9573,7 @@ async function submitFixture(t, { state = submitTaskState, query, submission, ma
   const tree = f.render(main.Component, { ...main.definition.inject(), section: 'submissions', active: true, libraryOnly: true,
     useSessions: (select) => select({ ids: [session.id], byId: { [session.id]: session }, projectionsBySession: { [session.id]: projection } }),
     useSessionAccess: () => true, refreshProjections, query, submission, materials, account, platformBase,
+    authStatus: account == null ? 'unauthenticated' : 'authenticated',
     ...(materialChanges && { materialChanges }) });
   const page = f.find(tree, (node) => node.type?.name === 'SubmitPage');
   assert.ok(page, 'the Submit tab renders the Instrument submission page');
@@ -9577,6 +9588,118 @@ async function submitFixture(t, { state = submitTaskState, query, submission, ma
   };
   return { ...f, renderElement: render, component, btn, page, task, workflow, openScores, session };
 }
+
+test('[submit-page] the count beside Submit shares one dated challenge history read and its pagination', async (t) => {
+  const requests = [];
+  const first = deferred();
+  const counts = { scope: 'current_account', date: '2026-11-30', lifetime: 23, total: 2, counted: null, partialReasons: ['quota_unknown'] };
+  const f = await submitFixture(t, { account: 'account-a', query: async (input) => {
+    requests.push(input);
+    if (!input.cursor) return first.promise;
+    return { ok: true, items: [], submissionCounts: counts };
+  } });
+  const pane = f.renderElement(f.workflow());
+  const view = renderWithEffects(f, pane);
+  assert.match(text(view.update({})), /正在读取本题提交次数/);
+  assert.deepEqual(requests, [{ action: 'my_attempts', challengeId: 'fixture', expectedAccountId: 'account-a', limit: 20 }]);
+  first.resolve({ ok: true, items: [], nextCursor: 'next', submissionCounts: counts });
+  await settle();
+  const tree = view.update({});
+  assert.match(text(tree), /2026-11-30 为本题已提交 2 次，占名额次数未知/);
+  assert.doesNotMatch(text(tree), /今天/);
+  const history = f.renderElement(f.component(tree, 'TaskHistory'));
+  await f.btn(history, '加载更多').props.onClick();
+  assert.match(text(view.update({})), /本题已提交 2 次/);
+  assert.deepEqual(requests.map(({ challengeId, cursor }) => [challengeId, cursor]), [['fixture', undefined], ['fixture', 'next']]);
+  view.unmount();
+});
+
+test('[submit-page] incomplete counts never claim zero and a late read cannot cross accounts', async (t) => {
+  const second = deferred();
+  const first = deferred();
+  const requests = [];
+  const f = await submitFixture(t, { account: 'account-a', query: (input) => {
+    requests.push(input.expectedAccountId);
+    return input.expectedAccountId === 'account-a' ? first.promise : second.promise;
+  } });
+  const pane = f.renderElement(f.workflow());
+  const view = renderWithEffects(f, pane);
+  view.update({});
+  const next = { history: { ...pane.props.history, account: 'account-b' } };
+  view.update(next);
+  second.resolve({ ok: true, items: [], submissionCounts: { scope: 'current_account', date: '2026-12-01', total: 0, counted: null, partialReasons: ['time_unknown'] } });
+  await settle();
+  assert.match(text(view.update(next)), /本题已核实 0 次/);
+  first.resolve({ ok: true, items: [], submissionCounts: { scope: 'current_account', date: '2026-12-01', total: 9, counted: 9 } });
+  await settle();
+  assert.deepEqual(requests, ['account-a', 'account-b']);
+  const tree = view.update(next);
+  assert.match(text(tree), /本题已核实 0 次，占名额次数未知（记录可能不完整）/);
+  assert.doesNotMatch(text(tree), /已提交 0 次|9 次/);
+  const expired = { history: { ...pane.props.history, query: async () => ({ ok: false, error: { code: 'authentication_required' } }) } };
+  view.update(expired);
+  await settle();
+  assert.match(text(view.update(expired)), /登录后可查看本题提交次数/);
+  const signedOut = view.update({ history: { ...pane.props.history, authStatus: 'unauthenticated', account: undefined } });
+  assert.match(text(signedOut), /登录后可查看本题提交次数/);
+  for (const [authStatus, message] of [['checking', /正在核对当前账号/], ['unavailable', /连接设置中重新检测/]]) {
+    assert.match(text(view.update({ history: { ...pane.props.history, account: undefined, authStatus } })), message);
+  }
+  const scopedTask = { ...pane.props.state, task: { ...pane.props.state.task, baseUrl: 'https://example.test/api' } };
+  assert.match(text(view.update({ state: scopedTask, platformBase: 'https://example.test/API' })), /无法核对本题或平台/);
+  view.unmount();
+});
+
+test('[submit-page] history waits for identity and reports the latest retry outcome', async (t) => {
+  const replies = [
+    { error: { code: 'authentication_required' } },
+    { error: { code: 'network_error', message: '读取失败' } },
+    { error: { code: 'platform_changed' } },
+  ];
+  const accounts = [];
+  const f = await submitFixture(t, { account: 'account-a', query: async (input) => {
+    accounts.push(input.expectedAccountId);
+    return { ok: false, ...replies.shift() };
+  } });
+  const pane = f.renderElement(f.workflow());
+  const view = renderWithEffects(f, pane);
+  for (const authStatus of ['checking', 'unavailable', 'unauthenticated']) {
+    view.update({ history: { ...pane.props.history, authStatus, account: undefined } });
+  }
+  assert.deepEqual(accounts, []);
+  view.update({});
+  await settle();
+  let tree = view.update({});
+  assert.match(text(tree), /登录后可查看本题提交次数/);
+  const history = () => f.component(tree, 'TaskHistory').props.history;
+  await history().reload();
+  tree = view.update({});
+  assert.match(text(tree), /本题提交次数读取失败/);
+  await history().reload();
+  tree = view.update({});
+  assert.match(text(tree), /核对平台/);
+  assert.deepEqual(accounts, ['account-a', 'account-a', 'account-a']);
+  view.unmount();
+});
+
+test('[submit-page] retry after a failed history page shows the count refreshing', async (t) => {
+  const refresh = deferred();
+  const counts = { scope: 'current_account', date: '2026-12-04', total: 2, counted: 1 };
+  const replies = [{ ok: true, items: [], nextCursor: 'next', submissionCounts: counts },
+    { ok: false, error: { message: '网络异常' } }, refresh.promise];
+  const f = await submitFixture(t, { account: 'account-a', query: async () => replies.shift() });
+  const view = renderWithEffects(f, f.renderElement(f.workflow()));
+  const history = () => f.component(view.update({}), 'TaskHistory').props.history;
+  view.update({});
+  await settle();
+  await history().loadMore();
+  const done = history().reload();
+  assert.match(text(view.update({})), /正在刷新本题提交次数/);
+  refresh.resolve({ ok: true, items: [], submissionCounts: { ...counts, total: 3 } });
+  await done;
+  assert.match(text(view.update({})), /本题已提交 3 次/);
+  view.unmount();
+});
 
 test('[submit-page] lifecycle uses evidence for the current request and excludes an older receipt', async (t) => {
   const f = await submitFixture(t, { state: { ...submitTaskState, submission: submitRisk, receipt: { ...submitFinal, attemptId: 21 } } });

@@ -5824,7 +5824,7 @@ function submissionLimitsOf(state, challengeId) {
   return state.submissionLimits.filter((item) => item?.challengeId === String(challengeId));
 }
 __name(submissionLimitsOf, "submissionLimitsOf");
-function submissionCountsLine(counts, limits) {
+function submissionCountsLine(counts, limits, { datedChallenge = false } = {}) {
   if (!counts || typeof counts !== "object" || !Number.isInteger(counts.total)) return void 0;
   const period = { day: msg("每天", " per day"), total: msg("每人", " per person") };
   const known = (Array.isArray(limits) ? limits : Array.isArray(counts.limits) ? counts.limits : []).filter((item) => item && Number.isSafeInteger(item.limit) || item?.source === "platform").map((item) => item.source === "statement" ? msg(
@@ -5835,6 +5835,13 @@ function submissionCountsLine(counts, limits) {
   if (counts.scope === "current_account") {
     const history = counts.partialReasons?.includes("history_incomplete");
     const today = history || counts.partialReasons?.includes("time_unknown");
+    if (datedChallenge) {
+      const quotaUnknown = counts.counted == null;
+      return msg(
+        `当前账号在北京时间 ${counts.date} 为本题${today ? "已核实" : "已提交"} ${counts.total} 次，${quotaUnknown ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（记录可能不完整）" : ""}。${known.join("。")}`,
+        `On ${counts.date} (Beijing time), ${counts.total} ${today ? "verified submissions" : "submissions"} for this challenge by the current account. ${quotaUnknown ? "Quota usage unknown." : `${counts.counted} counted toward quota.`}${today ? " Records may be incomplete." : ""}${known.length ? " " + known.join(". ") + "." : ""}`
+      );
+    }
     return msg(
       `当前账号累计${history ? "已核实 " : " "}${counts.lifetime} 次；今天（北京时间 ${counts.date}）${today ? "已核实" : "已提交"} ${counts.total} 次，${counts.counted == null ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（数据不完整）" : ""}。${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
       `Current account, lifetime submissions${history ? " verified" : ""}: ${counts.lifetime}. Today (Beijing time, ${counts.date}): ${counts.total}${today ? " verified" : " submitted"}. ${counts.counted == null ? "Quota usage unknown" : `Counted against quota: ${counts.counted}`}.${today ? " Data is incomplete." : ""} ${limitText}`
@@ -7758,13 +7765,6 @@ function useAttentionPresence(report, present) {
   }, [report, present]);
 }
 __name(useAttentionPresence, "useAttentionPresence");
-function materialHint() {
-  return msg(
-    "执行轨迹是 AI 完成任务的过程记录，Manifest 是材料清单文件。提交哪些材料以该题当前题面为准。",
-    "An execution trace records the steps the AI took. A manifest lists the materials. The current challenge statement specifies what to submit."
-  );
-}
-__name(materialHint, "materialHint");
 function TaskWorkflow({
   sessionId,
   state,
@@ -7779,6 +7779,7 @@ function TaskWorkflow({
   t,
   inline,
   renderInline,
+  historyCount,
   account,
   platformBase,
   authorizationScope,
@@ -8013,6 +8014,35 @@ function TaskWorkflow({
     running: msg("平台已接收，处理中", "Received by the platform and processing"),
     final: msg("平台已返回最终结果", "Final result received")
   };
+  const materialReferenceInputs = /* @__PURE__ */ __name((inputsDisabled) => [
+    ["outputs_path", msg("产物目录", "Output directory"), msg("解题输出所在的文件夹。", "The folder containing the solution outputs.")],
+    ["bundle_path", msg("评测包路径", "Evaluation bundle path"), msg("已准备好的评测文件包。", "The file packaged for evaluation.")],
+    ["trace_path", msg("执行轨迹路径", "Execution trace path"), msg("已有的解题过程记录。", "The existing record of the work performed.")],
+    ["manifest_path", msg("Manifest 路径", "Manifest path"), msg("列出提交材料的清单文件。", "The manifest listing the submission materials.")]
+  ].map(([key2, label2, description2]) => h(
+    "label",
+    { key: key2, className: inline ? void 0 : "pg-field" },
+    label2,
+    h("input", {
+      className: "pg-input",
+      value: files[key2] || "",
+      disabled: inputsDisabled,
+      onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
+    }),
+    h("small", null, description2)
+  )), "materialReferenceInputs");
+  const materialReferences = /* @__PURE__ */ __name((inputsDisabled) => h(
+    "details",
+    { className: inline ? "pg-submit-references" : "pg-advanced" },
+    h(
+      "summary",
+      null,
+      msg("材料引用（可选）", "Material references (optional)"),
+      h("small", null, msg("通常可以留空，由助手按题面处理。要指定已有文件的位置时再展开。", "Usually you can leave these blank. The assistant follows the challenge instructions. Expand to specify the location of existing files."))
+    ),
+    h("div", { className: inline ? void 0 : "pg-form" }, ...materialReferenceInputs(inputsDisabled)),
+    h("p", { className: "pg-note" }, msg("必需材料与格式以题面为准。留空不代表材料已经齐全。这里只传递路径，不读取内容或检查格式。外部材料需先授权。", "The statement specifies the required materials and formats. Leaving these blank does not confirm the materials are complete. Only paths are passed. Contents and formats are unchecked. External materials require permission."))
+  ), "materialReferences");
   if (inline) {
     const risk = showQuota;
     const counts = request?.counts;
@@ -8025,28 +8055,7 @@ function TaskWorkflow({
     ) : submissionCountsLine(counts);
     const riskText = msg("继续可能消耗提交名额。", "Continuing may use a submission slot.");
     const announcement = msg("提交会交给本任务的 Agent，按官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent uses the official CLI or API, then links the submission ID and tracks the result.");
-    const referenceFields = h(
-      "details",
-      { className: "pg-submit-references" },
-      h(
-        "summary",
-        null,
-        msg("材料引用（可选）", "Material references (optional)"),
-        h("small", null, msg("仅传递路径，不读取内容或检查格式", "Only paths are passed. Contents and formats are unchecked."))
-      ),
-      h("p", { className: "pg-note" }, materialHint()),
-      h("div", null, ...[
-        ["bundle_path", msg("评测包路径", "Evaluation bundle path")],
-        ["trace_path", msg("执行轨迹路径", "Execution trace path")],
-        ["outputs_path", msg("产物目录", "Output directory")],
-        ["manifest_path", msg("Manifest 路径", "Manifest path")]
-      ].map(([key2, label2]) => h("label", { key: key2 }, label2, h("input", {
-        className: "pg-input",
-        value: files[key2] || "",
-        disabled: disabled || active || risk,
-        onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
-      }))))
-    );
+    const referenceFields = materialReferences(disabled || active || risk);
     const cancel = canCancel ? h("button", {
       type: "button",
       className: "pg-button",
@@ -8100,7 +8109,15 @@ function TaskWorkflow({
       ),
       request?.message ? h("p", { className: "pg-note" }, request.message) : null
     ));
-    return renderInline({ state, request, controls, error, allowed, permissions: task && materials && taskInScope ? permissions(true) : null });
+    return renderInline({
+      state,
+      request,
+      controls,
+      error,
+      allowed,
+      showSubmissionCounts: Boolean(task && task.mode !== "author" && !risk),
+      permissions: task && materials && taskInScope ? permissions(true) : null
+    });
   }
   return h(
     "section",
@@ -8126,25 +8143,14 @@ function TaskWorkflow({
       React20.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.")),
-      h(
-        "details",
-        { className: "pg-advanced" },
-        h("summary", null, msg("材料引用（可选）", "Material references (optional)")),
-        h("p", { className: "pg-note" }, materialHint()),
-        h("div", { className: "pg-form" }, ...[["outputs_path", msg("产物目录", "Output directory")], ["bundle_path", msg("评测包路径", "Evaluation bundle path")], ["trace_path", msg("执行轨迹路径", "Execution trace path")], ["manifest_path", msg("Manifest 路径", "Manifest path")]].map(([key2, label2]) => h("label", { key: key2, className: "pg-field" }, label2, h("input", {
-          className: "pg-input",
-          value: files[key2] || "",
-          disabled: disabled || active,
-          onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
-        })))),
-        h("p", { className: "pg-note" }, msg("仅传递路径，不读取内容或检查格式。留空时由 Agent 根据任务上下文处理，外部材料需先授权。", "Only paths are passed. The plugin does not read files or check their format. Leave the fields blank to use the task context. External materials require permission."))
-      ),
+      materialReferences(disabled || active),
       h(
         "div",
         { className: "pg-actions" },
         h("button", { className: "pg-button pg-primary", disabled: disabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
         receipt?.attemptId ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "results" }), "onClick") }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null
-      )
+      ),
+      historyCount && !showQuota ? h("p", { className: "pg-note pg-submission-counts" }, historyCount) : null
     ) : null,
     request ? h(
       "div",
@@ -9691,7 +9697,7 @@ function ControllerPanel(props) {
           onDiagnosticRelease: setDiagnosticRelease
         }) : null
       ),
-      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? { account: taskAccount, accountName, platformBase: configuredBase, controllerTaskAddresses } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {} })) : null),
+      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? { account: taskAccount, accountName, authStatus, platformBase: configuredBase, controllerTaskAddresses } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {} })) : null),
       authoringView ? h(AuthoringPanel, {
         key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : "",
@@ -9883,10 +9889,9 @@ function taskAttemptIds2(state) {
   return ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
 }
 __name(taskAttemptIds2, "taskAttemptIds");
-function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], limits, attempts, query, t }) {
-  const scope = useRequestScope([baseUrl, challengeId, query]);
+function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], account, overview, setOverview, historyCount, attempts, query, t }) {
+  const scope = useRequestScope([baseUrl, challengeId, account, query]);
   const [history, setHistory] = React23.useState({ items: [], nextCursor: null, loaded: false });
-  const [overview, setOverview] = React23.useState({ counts: void 0, partial: "" });
   const [busy, setBusy] = React23.useState(false);
   const [error, setError] = React23.useState("");
   const [signedOut, setSignedOut] = React23.useState(false);
@@ -9901,10 +9906,18 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
   const load = /* @__PURE__ */ __name(async (cursor) => {
     const read = scope.begin("history");
     if (!read) return;
+    if (!cursor) setOverview({});
     setBusy(true);
     setStatus(["正在读取提交历史…", "Loading submission history…"]);
     try {
-      const result = await query({ action: "my_attempts", challengeId, ...baseUrl ? { baseUrl } : {}, limit: 50, ...cursor ? { cursor } : {} }, read.signal);
+      const result = await query({
+        action: "my_attempts",
+        challengeId,
+        ...baseUrl ? { baseUrl } : {},
+        ...account != null ? { expectedAccountId: String(account) } : {},
+        limit: 50,
+        ...cursor ? { cursor } : {}
+      }, read.signal);
       if (!read.isCurrent()) return;
       if (result?.ok === false) {
         if (result.error?.code === "authentication_required") {
@@ -9963,7 +9976,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
       latest.heading = node;
     }, "ref") }, msg("提交历史", "Submission history")),
     h("p", { className: "pg-note" }, msg("当前账号在这道题上的提交，按时间从新到旧排列，包括在终端或其他工具中完成的提交。", "Submissions by this account for this challenge, newest first, including submissions made from the terminal or other tools.")),
-    submissionCountsLine(overview.counts, limits) ? h("p", { className: "pg-note pg-submission-counts" }, submissionCountsLine(overview.counts, limits)) : null,
+    historyCount ? h("p", { className: "pg-note pg-submission-counts" }, historyCount) : null,
     overview.partial ? h("p", { className: "pg-note pg-history-partial", role: "status" }, overview.partial) : null,
     signedOut ? h("p", { className: "pg-note" }, msg("登录后可查看提交历史。关闭任务详情后，在“Playground 连接状态”中登录。", "Close task details and sign in under Playground connection status to view submission history.")) : null,
     error ? h("p", { className: "pg-error", role: "alert" }, error) : null,
@@ -10091,6 +10104,18 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
   ])].filter((id) => Number.isSafeInteger(id) && id > 0);
   const openWeb = openWebButton(taskWebUrl(current.task?.challengeId ? current.task : state.task, webBase), title);
   const archived = Boolean(archive?.archived);
+  const historyKey = JSON.stringify([
+    session.id,
+    scope.baseUrl,
+    historyChallenge,
+    props.account,
+    attemptIds.at(-1),
+    current.receipt?.confirmedAt ?? current.receipt?.trackedAt
+  ]);
+  const [snapshot, setSnapshot] = React23.useState({});
+  const overview = snapshot.key === historyKey && snapshot.query === query ? snapshot.overview : {};
+  const historyCount = historyChallenge && query ? submissionCountsLine(overview.counts, submissionLimitsOf(current, historyChallenge)) : void 0;
+  const countBySubmit = !archived && projection?.state === "ready" && current.task && current.task.mode !== "author";
   return h(
     "div",
     { className: "pg-drawer-backdrop", onMouseDown: dismiss },
@@ -10124,19 +10149,19 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
       h(TaskArchiveControl, { session, archive }),
       // An archived task is read-only here: its state and history, without the check and confirm controls,
       // which would act on a conversation DSH has archived.
-      archived ? h("p", { className: "pg-note pg-archived-note" }, msg("此任务已归档。DSH 不会打开已归档的对话；撤销后才能向任务 Agent 请求提交。", "This task is archived. Unarchive it to open the chat in DSH and ask its Agent to submit.")) : h(SelectedTask, { key: session.id, session, projection, ...props }),
-      // The newest attributed id and the receipt's confirmation stamp are part of the key: a submission
-      // confirmed in this drawer, including a re-upload under the same id, remounts the list and reloads
-      // page one. "查询结果" keeps the stamp, so a results query does not remount it or drop loaded pages.
+      archived ? h("p", { className: "pg-note pg-archived-note" }, msg("此任务已归档。DSH 不会打开已归档的对话；撤销后才能向任务 Agent 请求提交。", "This task is archived. Unarchive it to open the chat in DSH and ask its Agent to submit.")) : h(SelectedTask, { key: session.id, session, projection, ...props, historyCount: countBySubmit ? historyCount : void 0 }),
       historyChallenge && query ? h(AttemptHistory, {
-        key: JSON.stringify([session.id, scope.baseUrl, historyChallenge, attemptIds.at(-1), current.receipt?.confirmedAt ?? current.receipt?.trackedAt]),
+        key: historyKey,
+        account: props.account,
+        overview,
+        setOverview: /* @__PURE__ */ __name((value) => setSnapshot({ key: historyKey, query, overview: value }), "setOverview"),
+        historyCount: countBySubmit ? void 0 : historyCount,
         baseUrl: scope.baseUrl,
         challengeId: historyChallenge,
         receipt: latestReceipt,
         attemptIds,
         bundleMissingIds: taskBundleMissingIds(current),
         closedIds,
-        limits: submissionLimitsOf(current, historyChallenge),
         attempts: props.attempts,
         query,
         t: props.t
@@ -10368,25 +10393,36 @@ var button3 = /* @__PURE__ */ __name((label2, onClick, props) => h("button", { t
 var historyContext = /* @__PURE__ */ __name(() => msg("当前账号 · 包括在终端或其他工具中完成的提交", "Current account · Includes submissions made in the terminal and other tools"), "historyContext");
 var description = /* @__PURE__ */ __name(() => msg("按时间从新到旧 · 包括在终端和其他工具中完成的提交", "Newest first · Includes submissions made in the terminal and other tools"), "description");
 function useHistory(query, active, context, limit) {
-  const { account, challengeId, baseUrl, stamp, sessionId } = context;
-  const scope = useRequestScope([query, active, account, sessionId, challengeId, baseUrl, stamp, limit]);
+  const { account, challengeId, baseUrl, platformBase, stamp, sessionId } = context;
+  const scope = useRequestScope([query, active, account, sessionId, challengeId, baseUrl, platformBase, stamp, limit]);
   const [data, setData] = React24.useState({});
   const current = data.scope === scope ? data : {};
   const load = /* @__PURE__ */ __name(async (cursor) => {
     if (!query || !active) return;
     const read = scope.begin("history");
     if (!read) return;
-    setData({ ...current, scope, busy: true, error: "" });
+    setData({ ...current, scope, busy: true, errorCode: void 0, error: "" });
     try {
       const result = await query({
         action: "my_attempts",
         limit,
         ...challengeId ? { challengeId } : { allChallenges: true },
+        ...account != null && challengeId ? { expectedAccountId: String(account) } : {},
         ...baseUrl ? { baseUrl } : {},
         ...cursor ? { cursor } : {}
       }, read.signal);
       if (!read.isCurrent()) return;
-      if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(result?.error?.code === "authentication_required" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : safeMessage(result?.error?.message));
+      const errorCode = result?.error?.code;
+      if (errorCode === "platform_changed") {
+        setData({ scope, busy: false, errorCode, error: msg("任务平台已更改，请在连接设置中核对平台。", "The task platform changed. Check the platform in Connection settings.") });
+        return;
+      }
+      if (errorCode === "account_changed" || errorCode === "authentication_required") {
+        const error = errorCode === "authentication_required" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : msg("账号已更改，请在连接设置中重新检测。", "The account changed. Check sign-in again in Connection settings.");
+        setData({ scope, busy: false, errorCode, error });
+        return;
+      }
+      if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(safeMessage(result?.error?.message));
       const byKey = new Map((cursor ? current.items : []).map((item) => [rowKey(item), item]));
       for (const item of result.items) {
         if (!item || !Number.isSafeInteger(item.id)) continue;
@@ -10405,7 +10441,7 @@ function useHistory(query, active, context, limit) {
         partial: result.partial
       });
     } catch (failure) {
-      if (read.isCurrent()) setData({ ...current, scope, busy: false, error: failure?.message || msg("提交历史读取失败。", "Could not load submission history.") });
+      if (read.isCurrent()) setData({ ...current, scope, busy: false, errorCode: void 0, error: failure?.message || msg("提交历史读取失败。", "Could not load submission history.") });
     } finally {
       read.finish();
     }
@@ -10507,20 +10543,14 @@ function HistoryNotice({ history }) {
   return h(
     React24.Fragment,
     null,
-    history.error ? h("p", { className: "pg-error", role: "alert" }, history.error, " ", button3(msg("重试", "Retry"), history.reload)) : null,
+    history.error ? h("p", { className: "pg-error", role: "alert" }, history.error, history.errorCode === "platform_changed" ? null : button3(msg("重试", "Retry"), history.reload)) : null,
     history.partial ? h("p", { className: "pg-note", role: "status" }, msg("平台记录不完整，仅显示可核实的提交。", "Platform history is incomplete. Showing verified submissions.")) : null,
     history.busy && !history.items ? h("p", { className: "pg-note", role: "status" }, msg("正在读取提交历史…", "Loading submission history…")) : null,
     history.items?.length === 0 ? h("p", { className: "pg-note" }, msg("暂无提交记录。", "No submissions yet.")) : null
   );
 }
 __name(HistoryNotice, "HistoryNotice");
-function TaskHistory({ scope, attemptId, stamp, sessionId, account, query, active, tasks, attempts, openScore }) {
-  const history = useHistory(
-    query,
-    active && Boolean(scope.challengeId) && !scope.conflict,
-    { account, challengeId: scope.challengeId, baseUrl: scope.baseUrl, stamp, sessionId },
-    20
-  );
+function TaskHistory({ history, attemptId, active, tasks, attempts, openScore }) {
   const pick = /* @__PURE__ */ __name((attempt) => {
     if (active && history.isCurrent()) openScore(attempt);
   }, "pick");
@@ -10592,8 +10622,39 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
   );
 }
 __name(TaskRail, "TaskRail");
-function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, permissions, error, allowed, history, nav, archived }) {
+function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, showSubmissionCounts, permissions, error, allowed, history: historyOptions, platformBase, nav, archived }) {
   const task = state.task;
+  const scope = taskAttemptScope(state);
+  const { query, account, authStatus, active } = historyOptions;
+  const conflict = scope.conflict || scope.baseUrl && platformBase && scope.baseUrl !== platformBase;
+  const verified = account != null && authStatus === "authenticated";
+  const history = useHistory(
+    query,
+    active && verified && Boolean(scope.challengeId) && !conflict,
+    {
+      account,
+      platformBase,
+      challengeId: scope.challengeId,
+      baseUrl: scope.baseUrl || platformBase,
+      sessionId: session.id,
+      stamp: state.receipt?.trackedAt ?? state.receipt?.confirmedAt
+    },
+    20
+  );
+  const counts = history.counts;
+  let countText;
+  if (showSubmissionCounts) {
+    if (authStatus === "checking") countText = msg("正在核对当前账号…", "Checking the current account…");
+    else if (authStatus === "unavailable" || authStatus === "authenticated" && account == null) countText = msg("暂时无法确认账号，请在连接设置中重新检测。", "Could not verify the account. Check sign-in again in Connection settings.");
+    else if (account == null || history.errorCode === "authentication_required") countText = msg("登录后可查看本题提交次数。", "Sign in to see your submission count for this challenge.");
+    else if (conflict || !scope.challengeId) countText = msg("无法核对本题或平台，提交次数不可用。", "Cannot verify the challenge or platform for this count.");
+    else if (history.errorCode === "account_changed" || history.errorCode === "platform_changed") countText = history.error;
+    else if (history.error) countText = msg("本题提交次数读取失败。可在本题提交历史中重试。", "Could not load the submission count. Retry in challenge history.");
+    else if (history.busy && history.items) countText = msg("正在刷新本题提交次数…", "Refreshing the submission count…");
+    else if (counts?.scope === "current_account" && counts.date) countText = submissionCountsLine(counts, submissionLimitsOf(state, scope.challengeId), { datedChallenge: true });
+    else if (query && active && !history.items) countText = msg("正在读取本题提交次数…", "Loading the submission count for this challenge…");
+    countText ??= msg("本题提交次数暂不可用。", "The submission count for this challenge is unavailable.");
+  }
   const context = [task?.competitionName, task?.periodName, task?.categoryName].filter(Boolean);
   const meta = [session.modelName || session.modelId, task?.cwd || session.cwd || workspaceOf(session, task)?.path].filter(Boolean);
   return h(
@@ -10627,8 +10688,9 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
         openError || error ? h("p", { className: "pg-error", role: "alert" }, openError || error) : null,
         h(Lifecycle, { session, state, request }),
         controls,
+        countText ? h("p", { className: "pg-note pg-submission-counts" }, countText) : null,
         allowed === false ? h("p", { className: "pg-note" }, msg("当前连接没有此会话的操作权限。", "This connection cannot perform actions in this chat.")) : null,
-        h(TaskHistory, { ...history, sessionId: session.id, scope: taskAttemptScope(state), stamp: state.receipt?.trackedAt ?? state.receipt?.confirmedAt, attemptId: receiptAttemptId(state.receipt) })
+        h(TaskHistory, { ...historyOptions, history, attemptId: receiptAttemptId(state.receipt) })
       )
     ),
     permissions || h(
@@ -10853,6 +10915,7 @@ function SubmitPage({
   active,
   account,
   accountName,
+  authStatus,
   platformBase,
   taskSessions,
   archivedTasks,
@@ -10957,7 +11020,8 @@ function SubmitPage({
     openError: feedback2.openError,
     workspaceOf,
     nav,
-    history: { query, account, active: taskActive, tasks, attempts: store2.attempts, openScore }
+    platformBase,
+    history: { query, account, authStatus, active: taskActive, tasks, attempts: store2.attempts, openScore }
   }), "pane");
   const taskPane = session ? h(
     "div",
