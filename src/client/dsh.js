@@ -264,7 +264,7 @@ const plugin = {
                 }
                 // Focus is best effort after the draft has already been applied.
                 try { composer?.focus?.(); } catch {}
-                if (repeated) return 'unchanged';
+                if (repeated) return currentStarter.onlyPreset ? 'unchanged' : 'unchanged-with-copy';
                 if (replaceStarter) return 'replaced';
                 return appended ? 'appended' : 'applied';
               } catch {

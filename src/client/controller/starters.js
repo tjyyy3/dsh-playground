@@ -115,13 +115,15 @@ export function ControllerStarterDock({ sessionId, input }) {
   }, [scope?.identity, previewing]);
   if (!matchesSession) return null;
   const selection = feedback?.identity === scope.identity ? feedback : null;
-  const fallback = selection && !['applied', 'appended', 'replaced', 'unchanged'].includes(selection.result);
+  const fallback = selection && !['applied', 'appended', 'replaced', 'unchanged', 'unchanged-with-copy'].includes(selection.result);
   const offerCopy = fallback || selection?.copyAvailable;
   const filled = msg('已填入草稿，可编辑后发送。', 'Draft filled. Edit it before sending.');
+  const unchanged = msg('已保留当前草稿。', 'Current draft kept.');
   const status = {
     applied: filled,
     replaced: filled,
-    unchanged: msg('已保留当前草稿。', 'Current draft kept.'),
+    unchanged,
+    'unchanged-with-copy': unchanged,
     appended: msg('已在原草稿末尾追加建议。', 'Suggestion appended to your draft.'),
     preserved: msg('已保留原草稿。', 'Your existing draft was kept.'),
     stale: msg('主控对话已切换。', 'The controller chat changed.'),
@@ -155,8 +157,7 @@ export function ControllerStarterDock({ sessionId, input }) {
           requestScope.abort('copy');
           scope.setPreviews([]);
           const result = scope.initializeDraft(sessionId, prompt);
-          const copyAvailable = Boolean(input?.attachmentIds?.length) || result === 'appended'
-            || (result === 'unchanged' && selection?.copyAvailable && selection.prompt === prompt);
+          const copyAvailable = Boolean(input?.attachmentIds?.length) || result === 'appended' || result === 'unchanged-with-copy';
           setFeedback({ identity: scope.identity, prompt, result, copyAvailable });
         } }, label))),
     h('span', { className: fallback ? undefined : 'pg-sr-only', role: 'status' }, selection && status[selection.result]),

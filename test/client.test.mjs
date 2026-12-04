@@ -7081,7 +7081,7 @@ test('controller starters only fill on selection and can copy without altering t
   input = { draft: 'User text' };
   result = 'appended';
   click('Review the plan first');
-  result = 'unchanged';
+  result = 'unchanged-with-copy';
   click('Review the plan first');
   await click('Copy suggestion');
   input = { draft: '', attachmentIds: ['image'] };
@@ -7091,6 +7091,9 @@ test('controller starters only fill on selection and can copy without altering t
   click('Review the plan first');
   await click('Copy suggestion');
   assert.deepEqual(copied, [prompt, prompt]);
+  input = { draft: prompt, attachmentIds: [] };
+  click('Review the plan first');
+  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
   copied.length = 0;
   for (const fallback of ['preserved', 'blocked', 'stale']) {
     result = fallback;
@@ -7103,7 +7106,7 @@ test('controller starters only fill on selection and can copy without altering t
   denied = true;
   await click('Copy suggestion');
   assert.ok(text(render()).includes(prompt));
-  assert.equal(requests.length, 10);
+  assert.equal(requests.length, 11);
   assert.ok(requests.every(([id]) => id === 'A'));
 });
 
@@ -7137,13 +7140,13 @@ test('starter switches replace an untouched preset and append after personal edi
   assert.equal(select('A', 'third preset'), 'appended');
   assert.equal(snapshot.draft, 'my own edited draft\n\nthird preset');
   const appended = snapshot;
-  assert.equal(select('A', 'third preset'), 'unchanged');
+  assert.equal(select('A', 'third preset'), 'unchanged-with-copy');
   assert.equal(snapshot, appended);
   assert.deepEqual(snapshot.attachmentIds, ['native-image']);
   snapshot = { ...snapshot, draft: '/native-command', phase: 'claimed', draftRev: snapshot.draftRev + 1 };
   assert.equal(select('A', 'fourth preset'), 'appended');
   const claimed = snapshot;
-  assert.equal(select('A', 'fourth preset'), 'unchanged');
+  assert.equal(select('A', 'fourth preset'), 'unchanged-with-copy');
   assert.equal(snapshot, claimed);
   assert.equal(select('A', 'fifth preset'), 'appended');
   assert.equal(snapshot.draft, '/native-command\n\nfourth preset\n\nfifth preset');
