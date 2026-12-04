@@ -779,10 +779,15 @@ test('#45: the login check waits at most 1.5 s for the CLI update check and star
 
 test('#45: a refresh that answers within the wait is in the same response, so a stale warning ends on the first check', async () => {
   const f = await fixture();
-  const answers = [UPDATE, null];
-  const workflow = authWorkflow(f, { updateStatus: async () => answers.shift() ?? null });
+  const answers = [{ ...UPDATE, observedAt: 42 }, null];
+  const workflow = authWorkflow(f, { updateStatus: async (options) => {
+    assert.deepEqual(options, { includeObservation: true });
+    return answers.shift() ?? null;
+  } });
   // Cold start: the warning is already in the first response.
-  assert.equal((await workflow.auth(f.exec)).cliUpdate.current, '0.1.43');
+  const { cliUpdate } = await workflow.auth(f.exec);
+  assert.equal(cliUpdate.current, '0.1.43');
+  assert.equal(cliUpdate.observedAt, 42);
   // The user updated the CLI: the refresh now says so, and the very next call shows no warning.
   assert.equal('cliUpdate' in await workflow.auth(f.exec), false);
 });
