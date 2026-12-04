@@ -947,6 +947,10 @@ test('[onboarding] cached advisories retain their version observation until a su
   t.mock.timers.tick(31_000);
   assert.deepEqual(await cli.updateStatus(showEvidence), cached);
 
+  await set('unparseable version', OUTDATED);
+  t.mock.timers.tick(31_000);
+  assert.deepEqual(await cli.updateStatus(showEvidence), cached);
+
   await set(OUTDATED.current, OUTDATED);
   t.mock.timers.tick(31_000);
   const rechecked = await cli.updateStatus(showEvidence);
