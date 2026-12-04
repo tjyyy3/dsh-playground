@@ -414,9 +414,15 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
       focus.done = true;
       return;
     }
-    if (pending) return;
     const heading = failed ? destinationAlert.current : view === 'scores' ? scoreHeading.current : nav.heading;
-    if (!heading) return;
+    if ((pending && !failed) || !heading) {
+      if (typeof document === 'undefined') return;
+      const preserveUserFocus = (event) => {
+        if (event.target !== document.body && event.target !== focus.source) focus.done = true;
+      };
+      document.addEventListener?.('focusin', preserveUserFocus, true);
+      return () => document.removeEventListener?.('focusin', preserveUserFocus, true);
+    }
     focus.done = true;
     heading.focus();
   });

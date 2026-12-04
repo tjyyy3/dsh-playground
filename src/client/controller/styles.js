@@ -173,7 +173,7 @@ ${embeddedThemeCss}
   .pg-challenge-progress { flex:1 1 150px; min-width:0; font-size:12px; }
   .pg-challenge-progress ol { display:flex; flex-wrap:wrap; gap:6px 12px; margin:0; padding:0; list-style:none; }
   .pg-challenge-progress li { padding-block-start:3px; border-top:2px solid var(--pg-success); color:var(--pg-muted); overflow-wrap:anywhere; }
-  .pg-challenge-progress li > small { display:block; color:var(--pg-muted); font-weight:500; }
+  .pg-challenge-progress li > small { display:block; color:var(--pg-muted); font-size:inherit; font-weight:500; }
   .pg-challenge-progress [aria-current] { border-color:currentColor; color:var(--pg-text); font-weight:700; }
   .pg-controller-directory code { user-select:all; overflow-wrap:anywhere; }
   .pg-controller-directory button { margin-inline-start:8px; }

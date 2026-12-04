@@ -56,13 +56,14 @@ function groupHeading(title, rows, subtitle, summarize) {
 
 function challengeMilestones({ milestones, detail }) {
   if (!milestones.length) return h('strong', null, msg('待核实', 'Unverified'));
-  const labels = { working: msg('在做', 'In progress'), submitted: msg('已提交', 'Submitted'), scored: msg('已出分', 'Scored') };
   const current = milestones.at(-1);
+  const labels = { working: current === 'working' ? msg('在做', 'In progress') : msg('解题记录', 'Work recorded'),
+    submitted: msg('已提交', 'Submitted'), scored: msg('已出分', 'Scored') };
   return h('ol', { 'aria-label': msg('赛题进度', 'Challenge progress'), role: 'list' }, milestones.map((milestone) =>
     h('li', { key: milestone, 'aria-current': milestone === current ? 'step' : undefined },
       labels[milestone],
-      milestone !== current ? h('span', { className: 'pg-sr-only' }, msg('，已完成', ', completed'))
-        : detail ? h('small', null, detail) : null)));
+      milestone === 'submitted' && current === 'scored' ? h('span', { className: 'pg-sr-only' }, msg('，已完成', ', completed')) : null,
+      milestone === current && detail ? h('small', null, detail) : null)));
 }
 
 function taskTime(stamp) {
@@ -847,7 +848,7 @@ function ControllerPanel(props) {
     h('header', { className: 'pg-controller-task-head' },
        h('h2', { id: 'pg-controller-task-details-title' }, msg('任务详情', 'Task details')),
        ...taskHeadActions()),
-     selectedTask && !row ? h('div', { className: 'pg-controller-task-content' },
+     selectedTask && !row && tasks?.kind === 'ready' ? h('div', { className: 'pg-controller-task-content' },
        backToTasksButton(), h('p', { role: 'status' }, unavailableTask))
      : tasks?.kind === 'ready' ? h('div', { className: 'pg-controller-task-content' },
       taskListContext,
@@ -897,7 +898,7 @@ function ControllerPanel(props) {
         row.terminalText ? h('details', { className: 'pg-controller-raw' }, h('summary', null, msg('历史原始通知', 'Notification history')), h('pre', null, row.terminalText)) : null,
         taskFaq())
        : h(React.Fragment, null, !railVisible ? taskRows?.map(projectionReader) : null, taskListContents()))
-       : taskListContents()) : null;
+       : h(React.Fragment, null, selectedTask ? backToTasksButton() : null, taskListContents())) : null;
   return h('div', { className: themeClass }, h('style', null, css + controllerPanelCss + codexCss),
      view === 'controller' && (railVisible || taskListOpen || showTaskDetails) ? h(ControllerResultsReader, resultsProps) : null,
     workbenchActive && noticeEnabled ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
@@ -1024,9 +1025,9 @@ function ControllerPanel(props) {
             taskRailStatus ?? (emptyTaskRail || tasks?.kind === 'ready' ? null
               : !tasks ? h('p', { role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
               : h('p', { role: 'alert' }, msg('无法读取任务。', 'Could not load tasks.'), h('button', { className: 'pg-button', onClick: () => setTaskRetry(taskRetry + 1) }, msg('重试', 'Retry')))),
-            taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item)),
-            expectedId && props.codexChats ? h(ExternalCodexChats, { key: `${workspaceId}:${expectedId}`,
-               workspaceId, sessionId: expectedId, query: props.codexChats, refresh: taskRetry }) : null)))) : null),
+            taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item))),
+            expectedId && props.codexChats ? h('div', { hidden: taskListOpen }, h(ExternalCodexChats, { key: `${workspaceId}:${expectedId}`,
+               workspaceId, sessionId: expectedId, query: props.codexChats, refresh: taskRetry })) : null))) : null),
     helpOpen ? h(HelpDialog, { close: () => setHelpOpen(false) }) : null,
     showHandoffDialog ? h(ControllerHandoffDialog, { state: dispatchState, workspaces, workspace: handoffWorkspace, busy: handoffBusy,
       inspection: handoffWorkspace ? inspection : null, inspectionFailed: Boolean(error), inspectController, query: props.query, checkAttempt: retry, taskCount: handoffTaskCount,

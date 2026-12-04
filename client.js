@@ -4567,7 +4567,7 @@ ${embeddedThemeCss}
   .pg-challenge-progress { flex:1 1 150px; min-width:0; font-size:12px; }
   .pg-challenge-progress ol { display:flex; flex-wrap:wrap; gap:6px 12px; margin:0; padding:0; list-style:none; }
   .pg-challenge-progress li { padding-block-start:3px; border-top:2px solid var(--pg-success); color:var(--pg-muted); overflow-wrap:anywhere; }
-  .pg-challenge-progress li > small { display:block; color:var(--pg-muted); font-weight:500; }
+  .pg-challenge-progress li > small { display:block; color:var(--pg-muted); font-size:inherit; font-weight:500; }
   .pg-challenge-progress [aria-current] { border-color:currentColor; color:var(--pg-text); font-weight:700; }
   .pg-controller-directory code { user-select:all; overflow-wrap:anywhere; }
   .pg-controller-directory button { margin-inline-start:8px; }
@@ -8847,14 +8847,14 @@ var noSubscription2 = /* @__PURE__ */ __name(() => () => {
 }, "noSubscription");
 function mergeControllerResults(previous, current) {
   if (!current.partial || !previous || previous.account !== current.account || previous.baseUrl !== current.baseUrl) return current;
-  const mergeAttempts = /* @__PURE__ */ __name((older, newer) => [...new Map([...older, ...newer].map((item) => [item.id, item])).values()], "mergeAttempts");
-  const items = mergeAttempts(previous.items, current.items).sort(sortSubmissionRows).slice(0, 4);
-  const attempts = mergeAttempts(previous.milestones, current.milestones).sort((a, b) => Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore)) || sortSubmissionRows(a, b));
+  const fresh = new Map([...current.milestones, ...current.items].map((item) => [item.id, item]));
+  const retainedScores = previous.milestones.filter((item) => !fresh.has(item.id) && Number.isFinite(attemptScore(item).finalScore));
+  const attempts = [...fresh.values(), ...retainedScores].sort((a, b) => Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore)) || sortSubmissionRows(a, b));
   const milestones = /* @__PURE__ */ new Map();
   for (const attempt of attempts) {
     if (!milestones.has(attempt.challengeId)) milestones.set(attempt.challengeId, attempt);
   }
-  return { ...current, items, milestones: [...milestones.values()] };
+  return { ...current, milestones: [...milestones.values()] };
 }
 __name(mergeControllerResults, "mergeControllerResults");
 function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, taskRevision, submissionChanges, onResults }) {
@@ -8874,8 +8874,9 @@ function ControllerResultsReader({ account, platformBase, query, refresh, railVi
     if (!read) return;
     void query({ action: "my_attempts", allChallenges: true, limit: 4 }, read.signal).then((value) => {
       if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
-      const items = value.items.filter(({ authorId, challengeId, id }) => authorId != null && String(authorId) === String(account) && challengeId && Number.isSafeInteger(id));
-      const milestones = (value.milestones ?? items).filter((item) => item.authorId != null && String(item.authorId) === String(account) && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl));
+      const verifiedAttempt = /* @__PURE__ */ __name((item) => item.authorId != null && String(item.authorId) === String(account) && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl), "verifiedAttempt");
+      const items = value.items.filter(verifiedAttempt);
+      const milestones = (value.milestones ?? items).filter(verifiedAttempt);
       onResults({
         account,
         baseUrl: value.baseUrl,
@@ -9028,13 +9029,18 @@ function groupHeading(title, rows, subtitle, summarize) {
 __name(groupHeading, "groupHeading");
 function challengeMilestones({ milestones, detail }) {
   if (!milestones.length) return h("strong", null, msg("待核实", "Unverified"));
-  const labels2 = { working: msg("在做", "In progress"), submitted: msg("已提交", "Submitted"), scored: msg("已出分", "Scored") };
   const current = milestones.at(-1);
+  const labels2 = {
+    working: current === "working" ? msg("在做", "In progress") : msg("解题记录", "Work recorded"),
+    submitted: msg("已提交", "Submitted"),
+    scored: msg("已出分", "Scored")
+  };
   return h("ol", { "aria-label": msg("赛题进度", "Challenge progress"), role: "list" }, milestones.map((milestone) => h(
     "li",
     { key: milestone, "aria-current": milestone === current ? "step" : void 0 },
     labels2[milestone],
-    milestone !== current ? h("span", { className: "pg-sr-only" }, msg("，已完成", ", completed")) : detail ? h("small", null, detail) : null
+    milestone === "submitted" && current === "scored" ? h("span", { className: "pg-sr-only" }, msg("，已完成", ", completed")) : null,
+    milestone === current && detail ? h("small", null, detail) : null
   )));
 }
 __name(challengeMilestones, "challengeMilestones");
@@ -10047,7 +10053,7 @@ function ControllerPanel(props) {
       h("h2", { id: "pg-controller-task-details-title" }, msg("任务详情", "Task details")),
       ...taskHeadActions()
     ),
-    selectedTask && !row ? h(
+    selectedTask && !row && tasks?.kind === "ready" ? h(
       "div",
       { className: "pg-controller-task-content" },
       backToTasksButton(),
@@ -10138,7 +10144,7 @@ function ControllerPanel(props) {
         row.terminalText ? h("details", { className: "pg-controller-raw" }, h("summary", null, msg("历史原始通知", "Notification history")), h("pre", null, row.terminalText)) : null,
         taskFaq()
       ) : h(React22.Fragment, null, !railVisible ? taskRows?.map(projectionReader) : null, taskListContents())
-    ) : taskListContents()
+    ) : h(React22.Fragment, null, selectedTask ? backToTasksButton() : null, taskListContents())
   ) : null;
   return h(
     "div",
@@ -10489,15 +10495,15 @@ function ControllerPanel(props) {
               h(ControllerRailResults, { snapshot: accountResults }),
               h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
               taskRailStatus ?? (emptyTaskRail || tasks?.kind === "ready" ? null : !tasks ? h("p", { role: "status" }, msg("正在读取任务…", "Loading tasks…")) : h("p", { role: "alert" }, msg("无法读取任务。", "Could not load tasks."), h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setTaskRetry(taskRetry + 1), "onClick") }, msg("重试", "Retry")))),
-              taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item)),
-              expectedId && props.codexChats ? h(ExternalCodexChats, {
-                key: `${workspaceId}:${expectedId}`,
-                workspaceId,
-                sessionId: expectedId,
-                query: props.codexChats,
-                refresh: taskRetry
-              }) : null
-            )
+              taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item))
+            ),
+            expectedId && props.codexChats ? h("div", { hidden: taskListOpen }, h(ExternalCodexChats, {
+              key: `${workspaceId}:${expectedId}`,
+              workspaceId,
+              sessionId: expectedId,
+              query: props.codexChats,
+              refresh: taskRetry
+            })) : null
           )
         )
       ) : null
@@ -11711,9 +11717,15 @@ function SubmitPage({
       focus.done = true;
       return;
     }
-    if (pending) return;
     const heading = failed ? destinationAlert.current : view === "scores" ? scoreHeading.current : nav.heading;
-    if (!heading) return;
+    if (pending && !failed || !heading) {
+      if (typeof document === "undefined") return;
+      const preserveUserFocus = /* @__PURE__ */ __name((event) => {
+        if (event.target !== document.body && event.target !== focus.source) focus.done = true;
+      }, "preserveUserFocus");
+      document.addEventListener?.("focusin", preserveUserFocus, true);
+      return () => document.removeEventListener?.("focusin", preserveUserFocus, true);
+    }
     focus.done = true;
     heading.focus();
   });
@@ -11985,7 +11997,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const destinationBound = Boolean(bound || destination?.address && destinationResolution.kind === "bound");
   const previous = navigation.verifiedTask;
   const previousResolution = lostTarget && previous && previous.kind !== "unavailable" ? previous.target === destination || previous.target.workspaceId !== controllerWorkspaceId ? destinationResolution : resolveDestination(previous.target, previous.kind === "bound") : void 0;
-  const restorePrevious = previousResolution?.kind === "bound" || previousResolution?.kind === "linked";
+  const restorePrevious = ["bound", "linked", "pending"].includes(previousResolution?.kind);
   const visibleDestination = restorePrevious ? previous.target : lostTarget ? void 0 : destination;
   const resolution = restorePrevious ? previousResolution : destinationResolution;
   const remember = active && section === "submissions" && visibleDestination?.address && !visibleDestination.attempt && (resolution.kind === "bound" || resolution.kind === "linked") && (previous?.target !== visibleDestination || previous.kind !== resolution.kind);

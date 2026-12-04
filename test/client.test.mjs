@@ -9129,7 +9129,8 @@ test('external chats stay in the sidebar and only list when expanded', async (t)
   assert.doesNotMatch(text(content), /Linked challenge.*没有对上赛题的任务.*后台维护/);
   const listPanel = taskDetails();
   assert.match(text(listPanel), /Linked challenge.*没有对上赛题的任务.*后台维护/);
-  assert.equal(external(listPanel), undefined);
+  const hiddenChats = f.find(listPanel, (node) => node.props?.hidden && external(node));
+  assert.equal(external(hiddenChats).props.key, entry.props.key);
   buttonLabeled(f, listPanel, '返回主控对话').props.onClick();
   renderExternal(entry); runEffects(); await settle();
   const collapsed = renderExternal();
@@ -12776,11 +12777,18 @@ test('[task-nav] exact child round trip, scoped attribution, and a disappearing 
   click(panel.taskDetails(), '查看提交记录');
   const retainedFirst = byId.a1;
   delete byId.a1;
+  catalog.projectionsBySession.a2 = { state: 'idle' };
+  const recovering = page();
+  assert.equal(recovering.props.selected, 'a2');
+  assert.equal(child(render(recovering), 'SelectedTask').props.session.id, 'a2');
+  assert.equal(child(render(recovering), 'TaskPane'), undefined);
+  catalog.projectionsBySession.a2 = { state: 'ready', values: byId.a2.projectionValues };
   const restored = page();
   assert.equal(restored.props.selected, 'a2');
   const restoredTree = render(restored);
   assert.match(text(restoredTree), /参赛任务已不可见/);
   assert.equal(child(restoredTree, 'TaskPane').props.session.id, 'a2');
+  delete catalog.projectionsBySession.a2;
   byId.a1 = retainedFirst;
   tab('主控');
   click(panel.taskDetails(), '返回任务列表');
@@ -12933,6 +12941,30 @@ test('[task-nav] expanding a rail card preserves the rail and restores keyboard 
   assert.deepEqual(focused, ['rail']);
 });
 
+test('[task-nav] a failed task read does not claim the selected child is missing', async (t) => {
+  let outcome = 'ready';
+  const row = { childId: 'linked', state: 'running', challenge: railChallenge, mode: 'continuable' };
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: () => {
+    if (outcome === 'error') throw new Error('Fixture read failed');
+    return outcome === 'empty' ? [] : [row];
+  } });
+  const { f } = panel;
+  f.find(panel.taskDetails(), (node) => node.props?.className === 'pg-controller-row').props.onClick();
+  const refresh = async () => {
+    f.find(panel.taskDetails(), (node) => node.props?.['aria-label'] === '刷新任务').props.onClick();
+    panel.render();
+    panel.runEffects((effect) => effect.deps?.[2] === panel.props.controllerTasks);
+    await settle();
+  };
+  outcome = 'error';
+  await refresh();
+  assert.match(text(panel.taskDetails()), /无法读取任务/);
+  assert.doesNotMatch(text(panel.taskDetails()), /所选子任务已不可见/);
+  outcome = 'empty';
+  await refresh();
+  assert.match(text(panel.taskDetails()), /所选子任务已不可见/);
+});
+
 test('[task-nav] a partial history refresh keeps the last verified score', async (t) => {
   const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'linked', mode: 'continuable',
     state: 'unknown', challenge: railChallenge }] });
@@ -12966,6 +12998,20 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
   await settle();
   assert.match(text(card()), /最终分 71\.5/);
 
+  result = { ...response([unscored], true), items: [
+    { ...unscored, id: scored.id }, unscored,
+  ] };
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.doesNotMatch(text(card()), /最终分 71\.5/);
+  assert.match(text(card()), /#27/);
+
+  result = response([scored]);
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.match(text(card()), /最终分 71\.5/);
   result = response([unscored]);
   panel.refresh();
   view.update(reader().props);

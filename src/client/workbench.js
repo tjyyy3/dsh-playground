@@ -54,7 +54,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     ? previous.target === destination || previous.target.workspaceId !== controllerWorkspaceId
       ? destinationResolution : resolveDestination(previous.target, previous.kind === 'bound')
     : undefined;
-  const restorePrevious = previousResolution?.kind === 'bound' || previousResolution?.kind === 'linked';
+  const restorePrevious = ['bound', 'linked', 'pending'].includes(previousResolution?.kind);
   const visibleDestination = restorePrevious ? previous.target : lostTarget ? undefined : destination;
   const resolution = restorePrevious ? previousResolution : destinationResolution;
   const remember = active && section === 'submissions' && visibleDestination?.address && !visibleDestination.attempt

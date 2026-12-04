@@ -138,15 +138,15 @@ const noSubscription = () => () => {};
 
 export function mergeControllerResults(previous, current) {
   if (!current.partial || !previous || previous.account !== current.account || previous.baseUrl !== current.baseUrl) return current;
-  const mergeAttempts = (older, newer) => [...new Map([...older, ...newer].map((item) => [item.id, item])).values()];
-  const items = mergeAttempts(previous.items, current.items).sort(sortSubmissionRows).slice(0, 4);
-  const attempts = mergeAttempts(previous.milestones, current.milestones).sort((a, b) =>
+  const fresh = new Map([...current.milestones, ...current.items].map((item) => [item.id, item]));
+  const retainedScores = previous.milestones.filter((item) => !fresh.has(item.id) && Number.isFinite(attemptScore(item).finalScore));
+  const attempts = [...fresh.values(), ...retainedScores].sort((a, b) =>
     Number(Number.isFinite(attemptScore(b).finalScore)) - Number(Number.isFinite(attemptScore(a).finalScore)) || sortSubmissionRows(a, b));
   const milestones = new Map();
   for (const attempt of attempts) {
     if (!milestones.has(attempt.challengeId)) milestones.set(attempt.challengeId, attempt);
   }
-  return { ...current, items, milestones: [...milestones.values()] };
+  return { ...current, milestones: [...milestones.values()] };
 }
 
 export function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, taskRevision, submissionChanges, onResults }) {
@@ -167,10 +167,10 @@ export function ControllerResultsReader({ account, platformBase, query, refresh,
     void query({ action: 'my_attempts', allChallenges: true, limit: 4 }, read.signal)
       .then((value) => {
         if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
-        const items = value.items.filter(({ authorId, challengeId, id }) => authorId != null
-          && String(authorId) === String(account) && challengeId && Number.isSafeInteger(id));
-        const milestones = (value.milestones ?? items).filter((item) => item.authorId != null && String(item.authorId) === String(account)
-          && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl));
+        const verifiedAttempt = (item) => item.authorId != null && String(item.authorId) === String(account)
+          && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl);
+        const items = value.items.filter(verifiedAttempt);
+        const milestones = (value.milestones ?? items).filter(verifiedAttempt);
         onResults({ account, baseUrl: value.baseUrl, items: items.sort(sortSubmissionRows).slice(0, 4),
           milestones, partial: Boolean(value.partial) });
       }).catch(() => {}).finally(read.finish);
