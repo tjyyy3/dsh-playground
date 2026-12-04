@@ -977,6 +977,42 @@ test('[submit-page] reads account-wide pages and scoring totals without changing
   assert.equal(query.safeParse({ ...input, challengeId: 'beta' }).success, false);
 });
 
+test('controller history includes verified revisions outside the recent page', async () => {
+  let service, codec;
+  const ctx = { provide: (_, value) => { service = value; },
+    typert: { register: ({ invocations }) => { codec = invocations.find(({ method }) => method === 'query').parameters[0].codec.create(); } } };
+  const baseUrl = 'https://example.test/api';
+  const row = (attemptId, state, score) => ({
+    attemptId, challengeId: 'alpha', authorId: 'member', time: '2026-11-27T00:00:00Z', status: state,
+    scoringState: { state, ...(score !== undefined && { scoreIsFinal: true, displayScore: score }) },
+  });
+  const recent = [3, 4, 5, 6].map((id) => row(id, 'evaluating'));
+  let rows = [...recent, row(1, 'final', 61), row(2, 'final', 0), { ...row(7, 'final', 98), authorId: 'other-account' }];
+  let reads = 0;
+  const client = { baseUrl, getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => { reads++; return rows; } };
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const input = { action: 'my_attempts', allChallenges: true, limit: 4, baseUrl,
+    expectedAccountId: 'member', includeAttemptEvidence: true };
+  const read = (scope = {}) => service.query(codec.parse({ ...input, ...scope }), new AbortController().signal);
+  assert.equal((await read({ expectedAccountId: 'other-account' })).error.code, 'account_changed');
+  assert.equal((await read({ baseUrl: 'https://other.example.test/api' })).error.code, 'platform_changed');
+  assert.equal(reads, 0);
+  const first = await read();
+  assert.deepEqual(first.items.map(({ id }) => id), [6, 5, 4, 3]);
+  assert.deepEqual(first.attemptEvidence.filter(({ id }) => id < 3)
+    .map(({ id, scoringState }) => [id, scoringState.displayScore]), [[2, 0], [1, 61]]);
+  assert.ok(first.attemptEvidence.every(({ authorId }) => authorId === 'member'));
+
+  rows = [...recent, row(2, 'evaluating'), { ...row(1, 'final', 61), authorId: undefined }];
+  const partial = await read();
+  assert.ok(partial.partial);
+  assert.deepEqual(partial.items.map(({ id }) => id), [6, 5, 4, 3]);
+  assert.equal(partial.attemptEvidence.find(({ id }) => id === 2).scoringState.state, 'evaluating');
+  assert.equal(partial.attemptEvidence.some(({ id }) => id === 1), false);
+  assert.equal(reads, 2);
+});
+
 test('[authoring-local] restricts local authoring to the admitted browser and exact request fields', async () => {
   const browser = { signal: new AbortController().signal };
   const requestSignal = new AbortController().signal;

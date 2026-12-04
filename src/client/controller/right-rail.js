@@ -137,7 +137,7 @@ export function RailProjectionReader({ sessionId, useSessionAccess, refreshProje
 const noSubscription = () => () => {};
 
 export function mergeControllerResults(previous, current) {
-  const fresh = new Map([...current.milestones, ...current.items].map((item) => [item.id, item]));
+  const fresh = new Map([...current.evidence, ...current.items].map((item) => [item.id, item]));
   const sameScope = previous?.account === current.account && previous?.baseUrl === current.baseUrl;
   const observations = new Map(current.partial && sameScope ? previous.observations : []);
   for (const [id, item] of fresh) observations.set(id, item);
@@ -164,16 +164,17 @@ export function ControllerResultsReader({ account, platformBase, query, refresh,
     const read = scope.begin('results');
     if (!read) return;
     lastRead.current = null;
-    void query({ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: String(account), baseUrl: platformBase }, read.signal)
+    void query({ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: String(account),
+      baseUrl: platformBase, includeAttemptEvidence: true }, read.signal)
       .then((value) => {
         if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
         const verifiedAttempt = (item) => item.authorId != null && String(item.authorId) === String(account)
           && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl);
         const items = value.items.filter(verifiedAttempt);
-        const milestones = (value.milestones ?? items).filter(verifiedAttempt);
+        const evidence = (value.attemptEvidence ?? value.milestones ?? items).filter(verifiedAttempt);
         lastRead.current = { identity, taskRevision, submissionRevision };
         onResults({ account, baseUrl: value.baseUrl, items: items.sort(sortSubmissionRows).slice(0, 4),
-          milestones, partial: Boolean(value.partial) });
+          evidence, partial: Boolean(value.partial) });
       }).catch(() => {}).finally(read.finish);
   }, [scope]);
   return null;

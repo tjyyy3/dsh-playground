@@ -23,7 +23,7 @@ export function challengeProgress(challenge, rows, workflows, ownerStates, accou
     if (!id || !receiptBelongsTo(receipt, account)) continue;
     const scope = taskAttemptScope(state);
     if (!challenge.baseUrl || scope.baseUrl !== challenge.baseUrl || scope.challengeId !== challenge.id) continue;
-    const observed = observations?.get(id);
+    const observed = candidates.get(id) ?? observations?.get(id);
     const latest = observed?.challengeId === challenge.id && compareAttemptRevisions(observed, receipt) !== 1 ? observed : receipt;
     candidates.set(id, { ...latest, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
   }

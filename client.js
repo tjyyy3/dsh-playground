@@ -2962,11 +2962,15 @@ function soleChatId(data, target) {
 __name(soleChatId, "soleChatId");
 var label = /* @__PURE__ */ __name((source) => `${source.title} · ${source.threadId}`, "label");
 var verdict = /* @__PURE__ */ __name((source) => source.text || (source.result === "empty" ? msg("最近一轮暂无最终回复。", "The latest turn has no final reply yet.") : source.result === "unknown" ? msg("最近一轮结果未知。", "The outcome of the latest turn is unknown.") : ""), "verdict");
-function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
+function ExternalCodexChats({ workspaceId, sessionId, query, refresh, active }) {
   const [detection, setDetection] = React9.useState(null);
   const [open, setOpen] = React9.useState(false);
   const [hasOpened, setHasOpened] = React9.useState(false);
   React9.useEffect(() => {
+    if (!active) {
+      setDetection(null);
+      return;
+    }
     const abort = new AbortController();
     async function detect() {
       try {
@@ -2979,8 +2983,8 @@ function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
     __name(detect, "detect");
     void detect();
     return () => abort.abort();
-  }, [workspaceId, sessionId, query, refresh]);
-  const available = detection?.available === true && detection.query === query && detection.refresh === refresh;
+  }, [workspaceId, sessionId, query, refresh, active]);
+  const available = active && detection?.available === true && detection.query === query && detection.refresh === refresh;
   if (!available && !hasOpened) return null;
   return h(
     "details",
@@ -3009,8 +3013,8 @@ function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
       sessionId,
       query,
       showHeading: false,
-      visible: available,
-      listRefresh: available && open ? refresh : null
+      visible: available && open,
+      listRefresh: refresh
     }) : null
   );
 }
@@ -3026,7 +3030,14 @@ function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true
   const [response, setResponse] = React9.useState(null);
   const [busy, setBusy] = React9.useState(false);
   const [copied, setCopied] = React9.useState(false);
-  const [control] = React9.useState(() => ({ active: true, writing: false, read: null }));
+  const [control] = React9.useState(() => ({ active: true, visible, writing: false, read: null }));
+  React9.useLayoutEffect(() => {
+    control.visible = visible;
+    return () => {
+      control.visible = false;
+      control.read?.abort();
+    };
+  }, [visible]);
   React9.useEffect(() => {
     control.active = true;
     return () => {
@@ -3035,12 +3046,13 @@ function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true
     };
   }, [query]);
   React9.useEffect(() => {
-    if (initial || listRefresh === null) return;
+    if (!visible || initial) return;
     void read("list");
     const abort = control.read;
-    return () => abort.abort();
-  }, [query, listRefresh]);
+    return () => abort?.abort();
+  }, [query, listRefresh, visible]);
   async function read(action, threadId) {
+    if (!control.visible) return;
     control.read?.abort();
     const abort = new AbortController();
     control.read = abort;
@@ -3053,7 +3065,7 @@ function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true
   }
   __name(read, "read");
   async function send(source) {
-    if (!draft.trim() || control.writing) return;
+    if (!control.visible || !draft.trim() || control.writing) return;
     const rows2 = data?.rows || [];
     const named = target.trim();
     const boundId = source?.threadId ?? draftThreadId;
@@ -11824,7 +11836,7 @@ function challengeProgress2(challenge, rows, workflows, ownerStates, account, pl
     if (!id || !receiptBelongsTo(receipt, account)) continue;
     const scope = taskAttemptScope(state);
     if (!challenge.baseUrl || scope.baseUrl !== challenge.baseUrl || scope.challengeId !== challenge.id) continue;
-    const observed = observations?.get(id);
+    const observed = candidates.get(id) ?? observations?.get(id);
     const latest = observed?.challengeId === challenge.id && compareAttemptRevisions(observed, receipt) !== 1 ? observed : receipt;
     candidates.set(id, { ...latest, challengeId: challenge.id, baseUrl: scope.baseUrl, id });
   }
@@ -13374,7 +13386,7 @@ __name(RailProjectionReader, "RailProjectionReader");
 var noSubscription2 = /* @__PURE__ */ __name(() => () => {
 }, "noSubscription");
 function mergeControllerResults(previous, current) {
-  const fresh = new Map([...current.milestones, ...current.items].map((item) => [item.id, item]));
+  const fresh = new Map([...current.evidence, ...current.items].map((item) => [item.id, item]));
   const sameScope = previous?.account === current.account && previous?.baseUrl === current.baseUrl;
   const observations = new Map(current.partial && sameScope ? previous.observations : []);
   for (const [id, item] of fresh) observations.set(id, item);
@@ -13404,17 +13416,24 @@ function ControllerResultsReader({ account, platformBase, query, refresh, railVi
     const read = scope.begin("results");
     if (!read) return;
     lastRead.current = null;
-    void query({ action: "my_attempts", allChallenges: true, limit: 4, expectedAccountId: String(account), baseUrl: platformBase }, read.signal).then((value) => {
+    void query({
+      action: "my_attempts",
+      allChallenges: true,
+      limit: 4,
+      expectedAccountId: String(account),
+      baseUrl: platformBase,
+      includeAttemptEvidence: true
+    }, read.signal).then((value) => {
       if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
       const verifiedAttempt = /* @__PURE__ */ __name((item) => item.authorId != null && String(item.authorId) === String(account) && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl), "verifiedAttempt");
       const items = value.items.filter(verifiedAttempt);
-      const milestones = (value.milestones ?? items).filter(verifiedAttempt);
+      const evidence = (value.attemptEvidence ?? value.milestones ?? items).filter(verifiedAttempt);
       lastRead.current = { identity, taskRevision, submissionRevision };
       onResults({
         account,
         baseUrl: value.baseUrl,
         items: items.sort(sortSubmissionRows).slice(0, 4),
-        milestones,
+        evidence,
         partial: Boolean(value.partial)
       });
     }).catch(() => {
@@ -14493,6 +14512,9 @@ function ControllerPanel(props) {
   }
   const activeWorkspace = authoringView ? workspaces.items.find((item) => item.workspaceId === authorWorkspaceId) : selectedWorkspace;
   const showTaskDetails = view === "controller" && (Boolean(selectedTask) || !taskListOpen && taskDetailsOpen);
+  const showTaskPane = view === "controller" && (railVisible || taskListOpen);
+  const hasExternalCodexChats = Boolean(workspaceId && expectedId && props.codexChats);
+  const showExternalCodexChats = workbenchActive && showTaskPane && !taskListOpen;
   const openTaskList = /* @__PURE__ */ __name(() => {
     pane.fromRail = false;
     pane.focus = "list";
@@ -14901,10 +14923,10 @@ function ControllerPanel(props) {
         authoring: props.authoring,
         pickAuthorDirectory: props.pickAuthorDirectory
       }) : null,
-      view === "controller" && (railVisible || taskListOpen) ? h(
+      showTaskPane || hasExternalCodexChats ? h(
         React22.Fragment,
         null,
-        railVisible ? h("div", {
+        showTaskPane && railVisible ? h("div", {
           className: "pg-controller-resize",
           role: "separator",
           tabIndex: 0,
@@ -14941,12 +14963,13 @@ function ControllerPanel(props) {
             className: "pg-controller-task-details",
             role: "region",
             "aria-labelledby": "pg-controller-task-list-title",
-            hidden: showTaskDetails
+            hidden: !showTaskPane || showTaskDetails
           } : {
             id: "pg-controller-tasks",
             className: "pg-controller-tasks",
             "aria-label": msg("派出的任务", "Dispatched tasks"),
-            style: { width: taskWidth },
+            hidden: !showTaskPane,
+            style: showTaskPane ? { width: taskWidth } : { display: "none" },
             onKeyDown: /* @__PURE__ */ __name((event) => {
               if (event.key === "Escape" && pane.body?.clientWidth <= 720) {
                 toggleTasks();
@@ -14954,7 +14977,7 @@ function ControllerPanel(props) {
               }
             }, "onKeyDown")
           },
-          taskListOpen ? h(
+          !showTaskPane ? null : taskListOpen ? h(
             "header",
             { className: "pg-controller-task-head" },
             h("h2", { id: "pg-controller-task-list-title", tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
@@ -15006,42 +15029,47 @@ function ControllerPanel(props) {
           h(
             "div",
             { className: "pg-controller-task-content" },
-            controllerRows || emptyTaskRail ? h(ControllerAttention, { ...taskActions, tasks: workflowTasks, failures: failureRows, openConversation: openFailedTask }) : null,
-            failureOpen && failureOpen === failureOpenScope ? h(
-              "p",
-              { className: "pg-error", role: "alert" },
-              msg("无法打开子智能体对话，请重试。", "Could not open the subagent chat. Try again.")
-            ) : null,
-            taskListOpen ? !showTaskDetails ? h(React22.Fragment, null, taskListContext, taskListContents(), taskRows?.map(projectionReader)) : null : h(
+            showTaskPane ? h(
               React22.Fragment,
               null,
-              showOnboarding ? h(
-                "section",
-                { className: "pg-controller-task-empty" },
-                h("h3", null, msg("从这里开始", "Start here")),
-                h(
-                  "ol",
-                  null,
-                  h("li", null, msg("在「赛题」选一道题，点「交给主控」。", "Choose a challenge and select “Hand off to controller.”")),
-                  h("li", null, msg("让主控把任务派给智能体。", "Ask the controller to assign the work to an agent.")),
-                  h("li", null, msg("回到这里确认提交、查看分数。", "Return here to confirm submissions and check scores."))
-                ),
-                h("button", { type: "button", className: "pg-button pg-primary", onClick: /* @__PURE__ */ __name(() => browse(), "onClick") }, msg("浏览赛题", "Browse challenges"))
+              controllerRows || emptyTaskRail ? h(ControllerAttention, { ...taskActions, tasks: workflowTasks, failures: failureRows, openConversation: openFailedTask }) : null,
+              failureOpen && failureOpen === failureOpenScope ? h(
+                "p",
+                { className: "pg-error", role: "alert" },
+                msg("无法打开子智能体对话，请重试。", "Could not open the subagent chat. Try again.")
               ) : null,
-              challengeCards(true),
-              !showTaskDetails && taskActionStatus ? h("p", { role: "status" }, controllerMessage(taskActionStatus)) : null,
-              controllerRunning(taskRows || [], language),
-              h(ControllerRailResults, { snapshot: accountResults }),
-              h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
-              taskRailStatus ?? (emptyTaskRail || tasks?.kind === "ready" ? null : !tasks ? h("p", { role: "status" }, msg("正在读取任务…", "Loading tasks…")) : h("p", { role: "alert" }, msg("无法读取任务。", "Could not load tasks."), h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setTaskRetry(taskRetry + 1), "onClick") }, msg("重试", "Retry")))),
-              taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item))
-            ),
-            expectedId && props.codexChats ? h("div", { hidden: taskListOpen }, h(ExternalCodexChats, {
-              key: `${workspaceId}:${expectedId}`,
+              taskListOpen ? !showTaskDetails ? h(React22.Fragment, null, taskListContext, taskListContents(), taskRows?.map(projectionReader)) : null : h(
+                React22.Fragment,
+                null,
+                showOnboarding ? h(
+                  "section",
+                  { className: "pg-controller-task-empty" },
+                  h("h3", null, msg("从这里开始", "Start here")),
+                  h(
+                    "ol",
+                    null,
+                    h("li", null, msg("在「赛题」选一道题，点「交给主控」。", "Choose a challenge and select “Hand off to controller.”")),
+                    h("li", null, msg("让主控把任务派给智能体。", "Ask the controller to assign the work to an agent.")),
+                    h("li", null, msg("回到这里确认提交、查看分数。", "Return here to confirm submissions and check scores."))
+                  ),
+                  h("button", { type: "button", className: "pg-button pg-primary", onClick: /* @__PURE__ */ __name(() => browse(), "onClick") }, msg("浏览赛题", "Browse challenges"))
+                ) : null,
+                challengeCards(true),
+                !showTaskDetails && taskActionStatus ? h("p", { role: "status" }, controllerMessage(taskActionStatus)) : null,
+                controllerRunning(taskRows || [], language),
+                h(ControllerRailResults, { snapshot: accountResults }),
+                h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
+                taskRailStatus ?? (emptyTaskRail || tasks?.kind === "ready" ? null : !tasks ? h("p", { role: "status" }, msg("正在读取任务…", "Loading tasks…")) : h("p", { role: "alert" }, msg("无法读取任务。", "Could not load tasks."), h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setTaskRetry(taskRetry + 1), "onClick") }, msg("重试", "Retry")))),
+                taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item))
+              )
+            ) : null,
+            hasExternalCodexChats ? h("div", { hidden: !showExternalCodexChats }, h(ExternalCodexChats, {
+              key: JSON.stringify([workspaceId, expectedId]),
               workspaceId,
               sessionId: expectedId,
               query: props.codexChats,
-              refresh: taskRetry
+              refresh: taskRetry,
+              active: showExternalCodexChats
             })) : null
           )
         )
@@ -16523,7 +16551,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const newDestination = active && submissionDestination && submissionDestination !== navigation.received ? submissionDestination : null;
   const unavailable = msg("参赛任务已不可见，或父子对话地址已变更。请重新选择任务。", "The task is unavailable or its child chat address changed. Select a task again.");
   const destination = newDestination ?? navigation.target;
-  const bound = !newDestination && navigation.bound;
+  const targetKind = newDestination ? void 0 : navigation.targetKind;
   const resolveDestination = /* @__PURE__ */ __name((target, requireBinding) => {
     if (target.address && controllerWorkspaceId && target.workspaceId !== controllerWorkspaceId) {
       return { kind: "unavailable" };
@@ -16535,27 +16563,27 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     if (checkingAuth) return { kind: "pending" };
     return target.address ? resolveControllerDestination(requireBinding ? { ...target, requireBinding: true } : target, catalog, controllerTaskAddresses, controllerTaskLinks, archivedIds, controllerRowsPending) : { kind: "bound" };
   }, "resolveDestination");
-  const destinationResolution = destination && (!newDestination && navigation.failed ? { kind: "unavailable" } : resolveDestination(destination, bound));
+  const destinationResolution = destination && (!newDestination && navigation.failed ? { kind: "unavailable" } : resolveDestination(destination, targetKind === "bound"));
   const lostTarget = destinationResolution?.kind === "unavailable";
-  const destinationBound = Boolean(bound || destination?.address && destinationResolution.kind === "bound");
-  const previous = navigation.verifiedTask;
+  const verifiedKind = destination?.address && ["bound", "linked"].includes(destinationResolution.kind) ? destinationResolution.kind : targetKind;
+  const previous = newDestination && navigation.targetKind && !navigation.failed && !navigation.target.attempt ? { target: navigation.target, kind: navigation.targetKind } : navigation.verifiedTask;
   const previousResolution = lostTarget && previous && previous.kind !== "unavailable" ? previous.target === destination || previous.target.workspaceId !== controllerWorkspaceId ? destinationResolution : resolveDestination(previous.target, previous.kind === "bound") : void 0;
   const restorePrevious = ["bound", "linked", "pending"].includes(previousResolution?.kind);
   const visibleDestination = restorePrevious ? previous.target : lostTarget ? void 0 : destination;
   const resolution = restorePrevious ? previousResolution : destinationResolution;
-  const remember = active && section === "submissions" && visibleDestination?.address && !visibleDestination.attempt && (resolution.kind === "bound" || resolution.kind === "linked") && (previous?.target !== visibleDestination || previous.kind !== resolution.kind);
-  const previousLost = previousResolution?.kind === "unavailable";
+  const previousKind = previousResolution?.kind;
+  const remember = previousKind && previousKind !== "pending" && previous.kind !== previousKind;
   React25.useLayoutEffect(() => {
-    if (newDestination || lostTarget && !navigation.failed || destinationBound && !bound || remember || previousLost) {
+    if (newDestination || lostTarget && !navigation.failed || verifiedKind !== targetKind || remember) {
       setNavigation({
         received: destination,
         target: destination,
         failed: lostTarget,
-        bound: destinationBound,
-        verifiedTask: remember ? { target: visibleDestination, kind: resolution.kind } : previousLost ? { ...previous, kind: "unavailable" } : previous
+        targetKind: verifiedKind,
+        verifiedTask: remember ? { ...previous, kind: previousKind } : previous
       });
     }
-  }, [newDestination, destination, lostTarget, navigation.failed, destinationBound, bound, remember, previousLost, previous, visibleDestination, resolution?.kind]);
+  }, [newDestination, destination, lostTarget, navigation.failed, verifiedKind, targetKind, remember, previous, previousKind]);
   const [showArchived, setShowArchived] = React25.useState(false);
   const [archiveStatus, setArchiveStatus] = React25.useState({});
   const clearArchiveError = /* @__PURE__ */ __name(() => setArchiveStatus((previous2) => ({ ...previous2, error: void 0 })), "clearArchiveError");
@@ -16762,7 +16790,14 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     projections: catalog.projectionsBySession,
     selected: session?.id,
     select: /* @__PURE__ */ __name((id) => {
-      if (lostTarget || destination?.address?.childSessionId !== id) setNavigation({ received: navigation.received });
+      const address = controllerTaskAddresses?.get(id);
+      const projection = catalog.projectionsBySession?.[id];
+      const values = projection ? projection.values : catalog.byId[id]?.projectionValues;
+      const task = values?.playgroundTask?.task;
+      const target = address && task && { address, challengeId: String(task.challengeId), baseUrl: task.baseUrl, account, workspaceId: controllerWorkspaceId };
+      const verifiedTask = target && resolveDestination(target, true).kind === "bound" ? { target, kind: "bound" } : void 0;
+      const next = lostTarget || destination?.address?.childSessionId !== id ? { received: navigation.received } : navigation;
+      setNavigation({ ...next, verifiedTask });
       setSelected(id);
       setDrawerOpen(archivedSet.has(id));
       clearOpenError();

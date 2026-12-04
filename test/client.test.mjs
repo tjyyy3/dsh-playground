@@ -12215,7 +12215,8 @@ test('[right-rail] shows recent results only for a verified account and filters 
   assert.deepEqual(calls, []);
   const verified = await rightRailFixture(t, { query });
   verified.results(); verified.runEffects(); await settle();
-  assert.deepEqual(calls, [{ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: railAccount, baseUrl: railBase }]);
+  assert.deepEqual(calls, [{ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: railAccount, baseUrl: railBase,
+    includeAttemptEvidence: true }]);
   assert.match(text(verified.results()), /最终分.*71\.5|71\.5.*最终分/);
   assert.doesNotMatch(text(verified.results()), /Foreign result/);
 });
@@ -13133,7 +13134,7 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
   assert.match(text(card()), /#27/);
 
   const otherScore = { ...submitOlder, challengeId: railChallenge.id, authorId: railAccount };
-  result = { ...response([scored]), items: [scored, otherScore] };
+  result = { ...response([scored]), items: [], attemptEvidence: [scored, otherScore] };
   panel.refresh();
   view.update(reader().props);
   await settle();
@@ -13143,7 +13144,7 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
   view.update(reader().props);
   await settle();
   assert.match(text(card()), /最终分 71\.5/);
-  result = response([{ ...unscored, id: scored.id }], true);
+  result = { ...response([unscored], true), attemptEvidence: [unscored, { ...unscored, id: scored.id }] };
   panel.refresh();
   view.update(reader().props);
   await settle();
@@ -13188,7 +13189,8 @@ test('[task-nav] details alone reads account results only after an explicit refr
   f.find(panel.taskDetails(), (n) => n.props?.['aria-label'] === '刷新任务').props.onClick();
   view.update(readers()[0].props);
   await settle();
-  assert.deepEqual(reads, [{ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: railAccount, baseUrl: railBase }]);
+  assert.deepEqual(reads, [{ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: railAccount, baseUrl: railBase,
+    includeAttemptEvidence: true }]);
   assert.match(text(panel.taskDetails()), /已出分/);
   buttonLabeled(f, panel.taskDetails(), '返回主控对话').props.onClick();
   assert.ok(panel.sidebar());
@@ -13444,5 +13446,34 @@ for (const parentId of ['controller', 'other-controller']) {
     const score = render(scorecard);
     assert.match(text(score), /25/);
     assert.equal(buttonLabeled(f, score, '打开参赛任务'), undefined);
+  });
+}
+
+for (const ordered of [['newer', 'older'], ['older', 'newer']]) {
+  test(`[progress ownership] a newer receipt wins when tasks are ordered ${ordered.join(', ')}`, async (t) => {
+    const taskRows = ordered.map((childId) => ({ childId, mode: 'continuable', state: 'unknown', challenge: railChallenge }));
+    const panel = await codexSidebarFixture(t, undefined, { taskRows });
+    const { f } = panel;
+    const observed = { ...submitFinal, challengeId: railChallenge.id, authorId: railAccount, status: 'scoring',
+      scoringState: { state: 'evaluating' }, updatedAt: '2026-11-26T12:00:00Z' };
+    const newer = { ...observed, attemptId: observed.id, status: 'final', scoringState: submitFinal.scoringState,
+      updatedAt: '2026-11-26T13:00:00Z' };
+    const older = { ...observed, attemptId: observed.id, status: 'failed', scoringState: { state: 'failed' },
+      updatedAt: '2026-11-26T11:00:00Z' };
+    const byId = Object.fromEntries(Object.entries({ newer, older }).map(([id, receipt]) => [id, {
+      id, parentId: 'controller', projectionValues: { playgroundTask: {
+        task: { challengeId: railChallenge.id, baseUrl: railBase }, receipt,
+      } },
+    }]));
+    panel.props.useSessions = (select) => select({ ids: ordered, byId });
+    panel.props.query = async () => ({ ok: true, baseUrl: railBase, items: [], attemptEvidence: [observed] });
+    f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+    const reader = f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader');
+    const view = renderWithEffects(f, reader, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+    t.after(() => view.unmount());
+    view.update(reader.props);
+    await settle();
+    const card = f.find(panel.sidebar(), (node) => node.props?.className === 'pg-challenge-card');
+    assert.match(text(card), /最终分 71\.5/);
   });
 }

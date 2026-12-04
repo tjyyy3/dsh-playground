@@ -796,6 +796,9 @@ function ControllerPanel(props) {
   }
   const activeWorkspace = authoringView ? workspaces.items.find((item) => item.workspaceId === authorWorkspaceId) : selectedWorkspace;
   const showTaskDetails = view === 'controller' && (Boolean(selectedTask) || !taskListOpen && taskDetailsOpen);
+  const showTaskPane = view === 'controller' && (railVisible || taskListOpen);
+  const hasExternalCodexChats = Boolean(workspaceId && expectedId && props.codexChats);
+  const showExternalCodexChats = workbenchActive && showTaskPane && !taskListOpen;
   const openTaskList = () => {
     pane.fromRail = false;
     pane.focus = 'list';
@@ -982,18 +985,19 @@ function ControllerPanel(props) {
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
         authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory }) : null,
-       view === 'controller' && (railVisible || taskListOpen) ? h(React.Fragment, null,
-         railVisible ? h('div', { className: 'pg-controller-resize', role: 'separator', tabIndex: 0, 'aria-label': msg('调整任务侧栏宽度', 'Resize task sidebar'), 'aria-orientation': 'vertical', 'aria-valuemin': 300, 'aria-valuemax': 520, 'aria-valuenow': taskWidth,
+       showTaskPane || hasExternalCodexChats ? h(React.Fragment, null,
+         showTaskPane && railVisible ? h('div', { className: 'pg-controller-resize', role: 'separator', tabIndex: 0, 'aria-label': msg('调整任务侧栏宽度', 'Resize task sidebar'), 'aria-orientation': 'vertical', 'aria-valuemin': 300, 'aria-valuemax': 520, 'aria-valuenow': taskWidth,
           onKeyDown: (event) => { const next = { ArrowLeft: taskWidth + 10, ArrowRight: taskWidth - 10, Home: 300, End: 520 }[event.key]; if (next !== undefined) { event.preventDefault(); resize(next); } },
           onPointerDown: (event) => { pane.drag = { x: event.clientX, width: taskWidth }; event.currentTarget.setPointerCapture(event.pointerId); },
            onPointerMove: (event) => { if (pane.drag) resize(pane.drag.width + pane.drag.x - event.clientX); }, onPointerUp: () => { pane.drag = null; }, onPointerCancel: () => { pane.drag = null; } }) : null,
          h('aside', taskListOpen ? {
-           id: 'pg-controller-task-list', className: 'pg-controller-task-details', role: 'region', 'aria-labelledby': 'pg-controller-task-list-title', hidden: showTaskDetails,
+           id: 'pg-controller-task-list', className: 'pg-controller-task-details', role: 'region', 'aria-labelledby': 'pg-controller-task-list-title', hidden: !showTaskPane || showTaskDetails,
          } : {
-           id: 'pg-controller-tasks', className: 'pg-controller-tasks', 'aria-label': msg('派出的任务', 'Dispatched tasks'), style: { width: taskWidth },
+           id: 'pg-controller-tasks', className: 'pg-controller-tasks', 'aria-label': msg('派出的任务', 'Dispatched tasks'), hidden: !showTaskPane,
+           style: showTaskPane ? { width: taskWidth } : { display: 'none' },
            onKeyDown: (event) => { if (event.key === 'Escape' && pane.body?.clientWidth <= 720) { toggleTasks(); pane.toggle?.focus(); } },
          },
-           taskListOpen ? h('header', { className: 'pg-controller-task-head' },
+           !showTaskPane ? null : taskListOpen ? h('header', { className: 'pg-controller-task-head' },
              h('h2', { id: 'pg-controller-task-list-title', tabIndex: -1, ref: (node) => { pane.listHeading = node; } }, msg('任务列表', 'Task list')),
              ...taskHeadActions())
            : h('header', { className: 'pg-controller-task-head' },
@@ -1010,28 +1014,29 @@ function ControllerPanel(props) {
              expectedId ? h('button', { type: 'button', className: 'pg-button pg-controller-list-entry',
                ref: (node) => { pane.listEntry = node; }, onClick: openTaskList }, msg('查看全部任务', 'View all tasks')) : null),
           h('div', { className: 'pg-controller-task-content' },
-            (controllerRows || emptyTaskRail) ? h(ControllerAttention, { ...taskActions, tasks: workflowTasks, failures: failureRows, openConversation: openFailedTask }) : null,
-            failureOpen && failureOpen === failureOpenScope ? h('p', { className: 'pg-error', role: 'alert' },
-              msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')) : null,
-             taskListOpen ? (!showTaskDetails ? h(React.Fragment, null, taskListContext, taskListContents(), taskRows?.map(projectionReader)) : null)
-             : h(React.Fragment, null, showOnboarding ? h('section', { className: 'pg-controller-task-empty' },
-              h('h3', null, msg('从这里开始', 'Start here')),
-              h('ol', null,
-                h('li', null, msg('在「赛题」选一道题，点「交给主控」。', 'Choose a challenge and select “Hand off to controller.”')),
-                h('li', null, msg('让主控把任务派给智能体。', 'Ask the controller to assign the work to an agent.')),
-                h('li', null, msg('回到这里确认提交、查看分数。', 'Return here to confirm submissions and check scores.'))),
-              h('button', { type: 'button', className: 'pg-button pg-primary', onClick: () => browse() }, msg('浏览赛题', 'Browse challenges'))) : null,
-            challengeCards(true),
-            !showTaskDetails && taskActionStatus ? h('p', { role: 'status' }, controllerMessage(taskActionStatus)) : null,
-            controllerRunning(taskRows || [], language),
-            h(ControllerRailResults, { snapshot: accountResults }),
-            h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
-            taskRailStatus ?? (emptyTaskRail || tasks?.kind === 'ready' ? null
-              : !tasks ? h('p', { role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
-              : h('p', { role: 'alert' }, msg('无法读取任务。', 'Could not load tasks.'), h('button', { className: 'pg-button', onClick: () => setTaskRetry(taskRetry + 1) }, msg('重试', 'Retry')))),
-            taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item))),
-            expectedId && props.codexChats ? h('div', { hidden: taskListOpen }, h(ExternalCodexChats, { key: `${workspaceId}:${expectedId}`,
-               workspaceId, sessionId: expectedId, query: props.codexChats, refresh: taskRetry })) : null))) : null),
+            showTaskPane ? h(React.Fragment, null,
+              (controllerRows || emptyTaskRail) ? h(ControllerAttention, { ...taskActions, tasks: workflowTasks, failures: failureRows, openConversation: openFailedTask }) : null,
+              failureOpen && failureOpen === failureOpenScope ? h('p', { className: 'pg-error', role: 'alert' },
+                msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')) : null,
+              taskListOpen ? (!showTaskDetails ? h(React.Fragment, null, taskListContext, taskListContents(), taskRows?.map(projectionReader)) : null)
+                : h(React.Fragment, null, showOnboarding ? h('section', { className: 'pg-controller-task-empty' },
+                  h('h3', null, msg('从这里开始', 'Start here')),
+                  h('ol', null,
+                    h('li', null, msg('在「赛题」选一道题，点「交给主控」。', 'Choose a challenge and select “Hand off to controller.”')),
+                    h('li', null, msg('让主控把任务派给智能体。', 'Ask the controller to assign the work to an agent.')),
+                    h('li', null, msg('回到这里确认提交、查看分数。', 'Return here to confirm submissions and check scores.'))),
+                  h('button', { type: 'button', className: 'pg-button pg-primary', onClick: () => browse() }, msg('浏览赛题', 'Browse challenges'))) : null,
+                challengeCards(true),
+                !showTaskDetails && taskActionStatus ? h('p', { role: 'status' }, controllerMessage(taskActionStatus)) : null,
+                controllerRunning(taskRows || [], language),
+                h(ControllerRailResults, { snapshot: accountResults }),
+                h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
+                taskRailStatus ?? (emptyTaskRail || tasks?.kind === 'ready' ? null
+                  : !tasks ? h('p', { role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
+                  : h('p', { role: 'alert' }, msg('无法读取任务。', 'Could not load tasks.'), h('button', { className: 'pg-button', onClick: () => setTaskRetry(taskRetry + 1) }, msg('重试', 'Retry')))),
+                taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item)))) : null,
+            hasExternalCodexChats ? h('div', { hidden: !showExternalCodexChats }, h(ExternalCodexChats, { key: JSON.stringify([workspaceId, expectedId]),
+               workspaceId, sessionId: expectedId, query: props.codexChats, refresh: taskRetry, active: showExternalCodexChats })) : null))) : null),
     helpOpen ? h(HelpDialog, { close: () => setHelpOpen(false) }) : null,
     showHandoffDialog ? h(ControllerHandoffDialog, { state: dispatchState, workspaces, workspace: handoffWorkspace, busy: handoffBusy,
       inspection: handoffWorkspace ? inspection : null, inspectionFailed: Boolean(error), inspectController, query: props.query, checkAttempt: retry, taskCount: handoffTaskCount,
