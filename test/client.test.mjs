@@ -10440,30 +10440,40 @@ test('[onboarding] copying the upgrade request leaves execution in the user’s 
   } } }));
   const h = await settingsPageFixture(t);
   const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
-  const copy = () => h.f.find(section(), buttonLabelled('复制升级说明'));
+  const copy = () => h.f.find(section(), buttonLabelled('复制升级请求'));
+  const guidance = /粘贴到助手对话.*按本机安装方式拟定方案.*等你确认后再执行/;
   h.props.query = () => assert.fail('Copying the request must not call the Host');
   assert.match(text(section()), /尚未手动检测/);
+  assert.doesNotMatch(text(section()), guidance);
   assert.equal(copy(), undefined);
 
   h.reportCliUpdate({ current: '1.0.0', latest: '1.0.1' });
+  assert.match(text(section()), /1\.0\.1.*想请助手升级/);
+  const descriptionId = copy().props['aria-describedby'];
+  assert.ok(descriptionId);
+  const description = h.f.find(section(), (node) => node.type === 'p' && node.props.id === descriptionId);
+  assert.match(text(description), guidance);
+  const liveStatus = h.f.find(section(), (node) => node.props?.role === 'status');
+  assert.doesNotMatch(text(liveStatus), guidance);
+  assert.equal(copied, undefined);
   await copy().props.onClick();
   assert.match(copied, /CLI 路径、版本和安装方式/);
   assert.match(copied, /等我确认后再升级/);
   assert.match(copied, /playground --version/);
   assert.match(copied, /guide\/reference\.md#install-or-update-the-playground-cli/);
-  assert.match(text(section()), /已复制，可粘贴给助手/);
+  assert.match(text(h.f.find(section(), (node) => node.props?.role === 'status')), /升级请求已复制。/);
 
   denied = true;
   await copy().props.onClick();
   assert.match(text(section()), /无法复制，可打开安装或更新说明/);
-  assert.doesNotMatch(text(section()), /已复制，可粘贴给助手/);
+  assert.doesNotMatch(text(section()), /升级请求已复制/);
 
   denied = false;
   await copy().props.onClick();
   h.getPage().props.onBack();
   h.render();
   h.open();
-  assert.doesNotMatch(text(section()), /已复制，可粘贴给助手/);
+  assert.doesNotMatch(text(section()), /升级请求已复制/);
 
   const pending = deferred();
   delayed = pending.promise;
@@ -10473,7 +10483,13 @@ test('[onboarding] copying the upgrade request leaves execution in the user’s 
   h.open();
   pending.resolve();
   await previous;
-  assert.doesNotMatch(text(section()), /已复制，可粘贴给助手/);
+  assert.doesNotMatch(text(section()), /升级请求已复制/);
+
+  h.props.query = async () => ({ status: 'runnable', version: '1.0.1' });
+  await h.f.find(section(), buttonLabelled('检测本机 CLI')).props.onClick();
+  assert.match(text(section()), /可运行.*1\.0\.1/);
+  assert.doesNotMatch(text(section()), guidance);
+  assert.equal(copy(), undefined);
 });
 
 test('[onboarding] settings follow the order of manual CLI checks and changed Host advisories', async (t) => {
@@ -10511,15 +10527,15 @@ test('[onboarding] a pending CLI check leaves the current advisory and copy resu
   h.props.query = () => probe.promise;
   const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
   const click = (label) => h.f.find(section(), buttonLabelled(label)).props.onClick();
-  const copying = click('复制升级说明');
+  const copying = click('复制升级请求');
   const checking = click('检测本机 CLI');
-  assert.match(text(section()), /正在检测.*CLI 需更新.*复制升级说明/);
+  assert.match(text(section()), /正在检测.*CLI 需更新.*复制升级请求/);
   clipboard.resolve();
   await copying;
-  assert.match(text(section()), /已复制，可粘贴给助手/);
+  assert.match(text(section()), /升级请求已复制/);
   probe.resolve({ status: 'runnable', version: '1.0.0' });
   await checking;
-  assert.match(text(section()), /可运行.*CLI 需更新.*已复制，可粘贴给助手/);
+  assert.match(text(section()), /可运行.*CLI 需更新.*升级请求已复制/);
 });
 
 for (const result of [{ status: 'runnable', version: '1.0.0' }, { status: 'timeout' }]) {

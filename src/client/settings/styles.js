@@ -75,8 +75,10 @@ export const settingsCss = `
   .pg-settings-other-body form { display:grid; gap:8px; justify-items:start }
   .pg-settings-other-body label { display:grid; gap:4px; width:100%; max-width:360px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-cli,.pg-settings-preference { display:flex; flex-wrap:wrap; align-items:center; gap:12px 14px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
-  .pg-settings-cli-reading { display:grid; gap:4px; flex:1 1 216px; min-width:0 }
+  .pg-settings-cli-reading,.pg-settings-cli-status { display:grid; gap:4px; min-width:0 }
+  .pg-settings-cli-reading { flex:1 1 216px }
   .pg-settings-cli-manual { color:var(--pg-muted); font-size:12.5px }
+  .pg-settings-cli-guide { color:var(--pg-warning-text); font-size:12.5px }
   .pg-settings-cli-actions { display:flex; flex-wrap:wrap; gap:8px }
   .pg-settings-cli .pg-button { min-height:34px }
   .pg-settings-cli[data-tone=warning] { background:var(--pg-warning-soft); border-color:var(--pg-warning-line) }

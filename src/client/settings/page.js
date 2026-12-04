@@ -27,6 +27,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
   const newerAdvisory = canCompareObservations ? cliUpdate.observedAt > lastCliResult.observedAt
     : cliUpdate !== lastCliResult?.updateAtCheck && lastCliResult?.version !== cliUpdate?.latest;
   const cliWarning = cliUpdate?.current && cliUpdate?.latest && (matchingVersion || newerAdvisory);
+  const upgradeGuideId = id + '-cli-upgrade-guide';
   const upgradeScope = useRequestScope([active, cliWarning ? cliUpdate : null]);
   const copyUpgradeRequest = async () => {
     const operation = upgradeScope.begin('copy');
@@ -135,21 +136,25 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
         active ? h(React.Fragment, null,
           section('cli',
             h('div', { className: 'pg-settings-cli', 'data-tone': cliWarning ? 'warning' : undefined },
-              h('div', { className: 'pg-settings-cli-reading', role: 'status' },
-                cliResult || !cliWarning ? h('p', { className: 'pg-settings-cli-manual' },
-                  cliResult && cliResult.status !== 'checking' ? msg('上次手动检测 · ', 'Last manual check · ') : '', cliStatus(cliResult)) : null,
-                cliWarning ? h('p', { className: 'pg-settings-cli-state' },
-                  msg('更新提示 · CLI 需更新', 'Update advisory · CLI update needed'), ' ',
-                  h('code', null, cliUpdate.current, ' → ', cliUpdate.latest)) : null,
-                cliWarning && upgradeCopy?.scope === upgradeScope ? h('p', { className: 'pg-settings-cli-manual' },
-                  upgradeCopy.copied ? msg('已复制，可粘贴给助手。', 'Copied. Paste it into an assistant chat.')
-                    : msg('无法复制，可打开安装或更新说明。', 'Could not copy. Open the installation and update instructions.')) : null),
+              h('div', { className: 'pg-settings-cli-reading' },
+                h('div', { className: 'pg-settings-cli-status', role: 'status' },
+                  cliResult || !cliWarning ? h('p', { className: 'pg-settings-cli-manual' },
+                    cliResult && cliResult.status !== 'checking' ? msg('上次手动检测 · ', 'Last manual check · ') : '', cliStatus(cliResult)) : null,
+                  cliWarning ? h('p', { className: 'pg-settings-cli-state' },
+                    msg('更新提示 · CLI 需更新', 'Update advisory · CLI update needed'), ' ',
+                    h('code', null, cliUpdate.current, ' → ', cliUpdate.latest)) : null,
+                  cliWarning && upgradeCopy?.scope === upgradeScope ? h('p', { className: 'pg-settings-cli-manual' },
+                    upgradeCopy.copied ? msg('升级请求已复制。', 'Upgrade request copied.')
+                      : msg('无法复制，可打开安装或更新说明。', 'Could not copy. Open the installation and update instructions.')) : null),
+                cliWarning ? h('p', { id: upgradeGuideId, className: 'pg-settings-cli-guide' }, msg(
+                  '想请助手升级？复制请求并粘贴到助手对话。助手会按本机安装方式拟定方案，等你确认后再执行。',
+                  'Want help upgrading? Copy the request, then paste it into an assistant chat. The assistant will propose a plan based on how your CLI was installed and wait for your confirmation before proceeding.')) : null),
               h('div', { className: 'pg-settings-cli-actions' },
                 h('button', { type: 'button', className: 'pg-button', onClick: checkCli, disabled: cliResult?.status === 'checking' },
                   cliResult && !['checking', 'runnable', 'not_found'].includes(cliResult.status)
                     ? msg('重试', 'Retry') : msg('检测本机 CLI', 'Check local CLI')),
-                cliWarning ? h('button', { type: 'button', className: 'pg-button', onClick: copyUpgradeRequest },
-                  msg('复制升级说明', 'Copy upgrade request')) : null,
+                cliWarning ? h('button', { type: 'button', className: 'pg-button', onClick: copyUpgradeRequest,
+                  'aria-describedby': upgradeGuideId }, msg('复制升级请求', 'Copy upgrade request')) : null,
                 h('a', { className: 'pg-button', href: cliGuide, target: '_blank', rel: 'noopener noreferrer' },
                   msg('查看安装或更新说明', 'Installation and update instructions')))),
             h('p', { className: 'pg-note' }, msg('浏览公开赛题和用 API 令牌登录都不需要 CLI。这里保存的令牌只供 DSH 使用。插件配置和 DSH 均未提供令牌时，工作台可使用 CLI 已登录的凭据。',
