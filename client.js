@@ -3735,18 +3735,28 @@ function ControllerStarterDock({ sessionId, input }) {
   (0, import_react18.useLayoutEffect)(() => {
     const seat = dock.current?.closest("[data-composer-seat]");
     if (!previewing || !seat) return;
-    const dismiss = /* @__PURE__ */ __name((event) => {
-      if (event.key !== "Escape" || event.isComposing || event.repeat || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || !event.target?.closest?.("[data-composer-input], .pg-starter-options")) return;
+    const onKeyDown = /* @__PURE__ */ __name((event) => {
+      const editor = event.target?.closest?.("[data-composer-input]");
+      if (event.key !== "Escape") {
+        if (!editor || ["Alt", "Control", "Meta", "Shift"].includes(event.key)) return;
+        scope.setPreviews([]);
+        if (event.key === "Enter" && !event.isComposing && !event.shiftKey && !event.altKey) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
+      if (event.isComposing || event.repeat || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || !editor && !event.target?.closest?.(".pg-starter-options")) return;
       event.preventDefault();
       scope.setPreviews([]);
-    }, "dismiss");
+    }, "onKeyDown");
     const revealDraft = /* @__PURE__ */ __name((event) => {
       if (event.target?.closest?.("[data-composer-input]")) scope.setPreviews([]);
     }, "revealDraft");
-    seat.addEventListener("keydown", dismiss, true);
+    seat.addEventListener("keydown", onKeyDown, true);
     seat.addEventListener("beforeinput", revealDraft, true);
     return () => {
-      seat.removeEventListener("keydown", dismiss, true);
+      seat.removeEventListener("keydown", onKeyDown, true);
       seat.removeEventListener("beforeinput", revealDraft, true);
     };
   }, [scope?.identity, previewing]);
@@ -4481,6 +4491,9 @@ ${embeddedThemeCss}
     min-height:max(52px, var(--pg-starter-preview-space, 0px));
   }
   .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned][data-previewing=true]) :is([data-composer-input], [data-composer-placeholder]) { opacity:0; }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned][data-previewing=true]):has([data-composer-input]:focus) {
+    outline:2px solid var(--pg-accent); outline-offset:2px;
+  }
   .pg-starter-copy-button { padding-inline:4px; background:transparent; color:var(--pg-muted); text-decoration:underline; text-underline-offset:2px; }
   .pg-controller-placeholder { margin:auto; max-width:440px; padding:var(--pg-s24); line-height:1.6; }
   .pg-controller-resize { box-sizing:border-box; position:relative; z-index:1; flex:none; width:5px; margin-right:-5px; cursor:col-resize; touch-action:none; }
@@ -11993,9 +12006,9 @@ var plugin = {
                 const composer = input.for?.(binding.ctx);
                 const before = composer?.state?.getSnapshot?.();
                 const starter = appliedStarters.get(binding);
-                const currentStarter = starter && before?.phase === "plain" && before.draft === starter.text && before.draftRev === starter.draftRev ? starter : null;
+                const currentStarter = starter && (before?.phase === "plain" || before?.phase === "claimed") && before.draft === starter.text && before.draftRev === starter.draftRev ? starter : null;
                 const repeated = currentStarter?.prompt === prompt;
-                const replaceStarter = currentStarter?.onlyPreset;
+                const replaceStarter = before?.phase === "plain" && currentStarter?.onlyPreset;
                 const hasText = before && (before.draft !== "" || before.occurrences.length > 0);
                 const whenDraftExists = replaceStarter ? "replace" : hasText || before?.attachmentIds.length > 0 ? "append" : "keep";
                 const result = repeated ? "applied" : input.requestDraftInitialization(binding, { prompt, whenDraftExists });
@@ -12003,12 +12016,12 @@ var plugin = {
                 const appended = whenDraftExists === "append" && hasText;
                 const after = composer?.state?.getSnapshot?.();
                 if (!repeated) {
-                  if (after?.phase === "plain") {
+                  if (after?.phase === "plain" || after?.phase === "claimed") {
                     appliedStarters.set(binding, {
                       prompt,
                       text: after.draft,
                       draftRev: after.draftRev,
-                      onlyPreset: !appended && after.draft === prompt && after.occurrences.length === 0
+                      onlyPreset: after.phase === "plain" && !appended && after.draft === prompt && after.occurrences.length === 0
                     });
                   } else {
                     appliedStarters.delete(binding);

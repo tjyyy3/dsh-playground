@@ -84,9 +84,20 @@ export function ControllerStarterDock({ sessionId, input }) {
   useLayoutEffect(() => {
     const seat = dock.current?.closest('[data-composer-seat]');
     if (!previewing || !seat) return;
-    const dismiss = (event) => {
-      if (event.key !== 'Escape' || event.isComposing || event.repeat || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey
-        || !event.target?.closest?.('[data-composer-input], .pg-starter-options')) return;
+    const onKeyDown = (event) => {
+      const editor = event.target?.closest?.('[data-composer-input]');
+      if (event.key !== 'Escape') {
+        if (!editor || ['Alt', 'Control', 'Meta', 'Shift'].includes(event.key)) return;
+        scope.setPreviews([]);
+        if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && !event.altKey) {
+          // Reveal the draft before an Enter gesture can send its previously hidden text.
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
+      if (event.isComposing || event.repeat || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey
+        || (!editor && !event.target?.closest?.('.pg-starter-options'))) return;
       // DSH's window shortcut ignores a consumed Escape, so dismissal cannot arm Stop.
       event.preventDefault();
       scope.setPreviews([]);
@@ -94,10 +105,10 @@ export function ControllerStarterDock({ sessionId, input }) {
     const revealDraft = (event) => {
       if (event.target?.closest?.('[data-composer-input]')) scope.setPreviews([]);
     };
-    seat.addEventListener('keydown', dismiss, true);
+    seat.addEventListener('keydown', onKeyDown, true);
     seat.addEventListener('beforeinput', revealDraft, true);
     return () => {
-      seat.removeEventListener('keydown', dismiss, true);
+      seat.removeEventListener('keydown', onKeyDown, true);
       seat.removeEventListener('beforeinput', revealDraft, true);
     };
   }, [scope?.identity, previewing]);

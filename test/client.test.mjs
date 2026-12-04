@@ -7113,7 +7113,7 @@ test('starter switches replace an untouched preset and append after personal edi
       for: () => ({ state: { getSnapshot: () => snapshot }, focus: () => { focused++; } }),
       requestDraftInitialization(target, { prompt, whenDraftExists }) {
         assert.equal(target, binding);
-        if (snapshot.phase !== 'plain') return 'blocked';
+        if (snapshot.phase !== 'plain' && snapshot.phase !== 'claimed') return 'blocked';
         const draft = whenDraftExists === 'append' && snapshot.draft ? snapshot.draft + '\n\n' + prompt : prompt;
         snapshot = { ...snapshot, draft, draftRev: snapshot.draftRev + 1 };
         return 'applied';
@@ -7136,9 +7136,16 @@ test('starter switches replace an untouched preset and append after personal edi
   assert.equal(select('A', 'third preset'), 'unchanged');
   assert.equal(snapshot, appended);
   assert.deepEqual(snapshot.attachmentIds, ['native-image']);
+  snapshot = { ...snapshot, draft: '/native-command', phase: 'claimed', draftRev: snapshot.draftRev + 1 };
+  assert.equal(select('A', 'fourth preset'), 'appended');
+  const claimed = snapshot;
+  assert.equal(select('A', 'fourth preset'), 'unchanged');
+  assert.equal(snapshot, claimed);
+  assert.equal(select('A', 'fifth preset'), 'appended');
+  assert.equal(snapshot.draft, '/native-command\n\nfourth preset\n\nfifth preset');
   snapshot = { ...snapshot, phase: 'submitting' };
   assert.equal(select('A', 'not applied'), 'blocked');
-  assert.equal(focused, 5);
+  assert.equal(focused, 8);
 });
 
 test('controller trajectory availability follows developer tools and registered views and disposes both subscriptions', async (t) => {

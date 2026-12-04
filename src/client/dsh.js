@@ -242,10 +242,10 @@ const plugin = {
                 const composer = input.for?.(binding.ctx);
                 const before = composer?.state?.getSnapshot?.();
                 const starter = appliedStarters.get(binding);
-                const currentStarter = starter && before?.phase === 'plain'
+                const currentStarter = starter && (before?.phase === 'plain' || before?.phase === 'claimed')
                   && before.draft === starter.text && before.draftRev === starter.draftRev ? starter : null;
                 const repeated = currentStarter?.prompt === prompt;
-                const replaceStarter = currentStarter?.onlyPreset;
+                const replaceStarter = before?.phase === 'plain' && currentStarter?.onlyPreset;
                 const hasText = before && (before.draft !== '' || before.occurrences.length > 0);
                 const whenDraftExists = replaceStarter ? 'replace'
                   : hasText || before?.attachmentIds.length > 0 ? 'append' : 'keep';
@@ -255,9 +255,9 @@ const plugin = {
                 const appended = whenDraftExists === 'append' && hasText;
                 const after = composer?.state?.getSnapshot?.();
                 if (!repeated) {
-                  if (after?.phase === 'plain') {
+                  if (after?.phase === 'plain' || after?.phase === 'claimed') {
                     appliedStarters.set(binding, { prompt, text: after.draft, draftRev: after.draftRev,
-                      onlyPreset: !appended && after.draft === prompt && after.occurrences.length === 0 });
+                      onlyPreset: after.phase === 'plain' && !appended && after.draft === prompt && after.occurrences.length === 0 });
                   } else {
                     appliedStarters.delete(binding);
                   }
