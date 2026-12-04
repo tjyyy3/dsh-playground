@@ -3730,12 +3730,24 @@ function ControllerStarterDock({ sessionId, input }) {
   const scope = (0, import_react18.useContext)(StarterScope);
   const requestScope = useRequestScope([scope?.identity, sessionId]);
   const [feedback2, setFeedback] = (0, import_react18.useState)(null);
+  const dock = (0, import_react18.useRef)(null);
   const hasDraft = Boolean(input?.draft || input?.occurrences?.length || input?.attachmentIds?.length);
+  const matchesSession = Boolean(scope && scope.sessionId === sessionId);
+  const previewing = matchesSession && [scope.previews.pointer, scope.previews.keyboard].some((item) => item?.identity === scope.identity);
   (0, import_react18.useLayoutEffect)(() => {
-    if (!scope || scope.sessionId !== sessionId) return;
+    if (!matchesSession) return;
     scope.setDraft({ identity: scope.identity, hasDraft });
-  }, [scope?.identity, sessionId, hasDraft]);
-  if (!scope || scope.sessionId !== sessionId) return null;
+  }, [scope?.identity, matchesSession, hasDraft]);
+  (0, import_react18.useLayoutEffect)(() => {
+    const document2 = dock.current?.ownerDocument;
+    if (!previewing || !document2) return;
+    const dismiss = /* @__PURE__ */ __name((event) => {
+      if (event.key === "Escape") scope.setPreviews({});
+    }, "dismiss");
+    document2.addEventListener("keydown", dismiss, true);
+    return () => document2.removeEventListener("keydown", dismiss, true);
+  }, [scope?.identity, previewing]);
+  if (!matchesSession) return null;
   const selection = feedback2?.identity === scope.identity ? feedback2 : null;
   const fallback = selection && !["applied", "appended"].includes(selection.result);
   const offerCopy = fallback || selection?.copyAvailable;
@@ -3765,7 +3777,7 @@ function ControllerStarterDock({ sessionId, input }) {
   }, "copySuggestion");
   return h(
     "div",
-    { className: "pg-controller-starters" },
+    { ref: dock, className: "pg-controller-starters" },
     h(
       "div",
       { className: "pg-starter-options", role: "group", "aria-label": msg("起步语句", "Conversation starters") },
@@ -3782,9 +3794,6 @@ function ControllerStarterDock({ sessionId, input }) {
           if (event.currentTarget.matches(":focus-visible")) showPreview(label2, "keyboard");
         }, "onFocus"),
         onBlur: /* @__PURE__ */ __name(() => hidePreview(label2, "keyboard"), "onBlur"),
-        onKeyDown: /* @__PURE__ */ __name((event) => {
-          if (event.key === "Escape") scope.setPreviews({});
-        }, "onKeyDown"),
         onClick: /* @__PURE__ */ __name(() => {
           requestScope.abort("copy");
           scope.setPreviews({});

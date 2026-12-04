@@ -78,12 +78,24 @@ export function ControllerStarterDock({ sessionId, input }) {
   const scope = useContext(StarterScope);
   const requestScope = useRequestScope([scope?.identity, sessionId]);
   const [feedback, setFeedback] = useState(null);
+  const dock = useRef(null);
   const hasDraft = Boolean(input?.draft || input?.occurrences?.length || input?.attachmentIds?.length);
+  const matchesSession = Boolean(scope && scope.sessionId === sessionId);
+  const previewing = matchesSession && [scope.previews.pointer, scope.previews.keyboard].some((item) => item?.identity === scope.identity);
   useLayoutEffect(() => {
-    if (!scope || scope.sessionId !== sessionId) return;
+    if (!matchesSession) return;
     scope.setDraft({ identity: scope.identity, hasDraft });
-  }, [scope?.identity, sessionId, hasDraft]);
-  if (!scope || scope.sessionId !== sessionId) return null;
+  }, [scope?.identity, matchesSession, hasDraft]);
+  useLayoutEffect(() => {
+    const document = dock.current?.ownerDocument;
+    if (!previewing || !document) return;
+    const dismiss = (event) => {
+      if (event.key === 'Escape') scope.setPreviews({});
+    };
+    document.addEventListener('keydown', dismiss, true);
+    return () => document.removeEventListener('keydown', dismiss, true);
+  }, [scope?.identity, previewing]);
+  if (!matchesSession) return null;
   const selection = feedback?.identity === scope.identity ? feedback : null;
   const fallback = selection && !['applied', 'appended'].includes(selection.result);
   const offerCopy = fallback || selection?.copyAvailable;
@@ -112,14 +124,13 @@ export function ControllerStarterDock({ sessionId, input }) {
       request.finish();
     }
   };
-  return h('div', { className: 'pg-controller-starters' },
+  return h('div', { ref: dock, className: 'pg-controller-starters' },
     h('div', { className: 'pg-starter-options', role: 'group', 'aria-label': msg('起步语句', 'Conversation starters') },
       starterSuggestions().map(([label, prompt]) => h('button', { key: label, type: 'button', className: 'pg-starter-button', 'aria-description': prompt,
         onPointerEnter: (event) => { if (event.pointerType !== 'touch') showPreview(label, 'pointer'); },
         onPointerLeave: () => hidePreview(label, 'pointer'),
         onFocus: (event) => { if (event.currentTarget.matches(':focus-visible')) showPreview(label, 'keyboard'); },
         onBlur: () => hidePreview(label, 'keyboard'),
-        onKeyDown: (event) => { if (event.key === 'Escape') scope.setPreviews({}); },
         onClick: () => {
           requestScope.abort('copy');
           scope.setPreviews({});
