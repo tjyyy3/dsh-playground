@@ -86,18 +86,19 @@ export function ControllerStarterDock({ sessionId, input }) {
     if (!previewing || !seat) return;
     const onKeyDown = (event) => {
       const editor = event.target?.closest?.('[data-composer-input]');
+      const plainKey = !event.isComposing && event.keyCode !== 229
+        && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey;
       if (event.key !== 'Escape') {
         if (!editor || ['Alt', 'Control', 'Meta', 'Shift'].includes(event.key)) return;
         scope.setPreviews([]);
-        if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && !event.altKey) {
+        if (event.key === 'Enter' && plainKey) {
           // Reveal the draft before an Enter gesture can send its previously hidden text.
           event.preventDefault();
           event.stopPropagation();
         }
         return;
       }
-      if (event.isComposing || event.repeat || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey
-        || (!editor && !event.target?.closest?.('.pg-starter-options'))) return;
+      if (!plainKey || event.repeat || (!editor && !event.target?.closest?.('.pg-starter-options'))) return;
       // DSH's window shortcut ignores a consumed Escape, so dismissal cannot arm Stop.
       event.preventDefault();
       scope.setPreviews([]);
@@ -154,7 +155,8 @@ export function ControllerStarterDock({ sessionId, input }) {
           requestScope.abort('copy');
           scope.setPreviews([]);
           const result = scope.initializeDraft(sessionId, prompt);
-          const copyAvailable = result === 'appended' || (result === 'applied' && Boolean(input?.attachmentIds?.length));
+          const copyAvailable = Boolean(input?.attachmentIds?.length) || result === 'appended'
+            || (result === 'unchanged' && selection?.copyAvailable && selection.prompt === prompt);
           setFeedback({ identity: scope.identity, prompt, result, copyAvailable });
         } }, label))),
     h('span', { className: fallback ? undefined : 'pg-sr-only', role: 'status' }, selection && status[selection.result]),

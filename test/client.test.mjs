@@ -7081,9 +7081,13 @@ test('controller starters only fill on selection and can copy without altering t
   input = { draft: 'User text' };
   result = 'appended';
   click('Review the plan first');
+  result = 'unchanged';
+  click('Review the plan first');
   await click('Copy suggestion');
   input = { draft: '', attachmentIds: ['image'] };
   result = 'applied';
+  click('Review the plan first');
+  result = 'unchanged';
   click('Review the plan first');
   await click('Copy suggestion');
   assert.deepEqual(copied, [prompt, prompt]);
@@ -7099,7 +7103,7 @@ test('controller starters only fill on selection and can copy without altering t
   denied = true;
   await click('Copy suggestion');
   assert.ok(text(render()).includes(prompt));
-  assert.equal(requests.length, 8);
+  assert.equal(requests.length, 10);
   assert.ok(requests.every(([id]) => id === 'A'));
 });
 
