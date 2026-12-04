@@ -8,10 +8,10 @@ import { css } from './shared/styles.js';
 import { SubmitPage } from './tasks/submit-page.js';
 import { AuthStatusPanel } from './settings/auth.js';
 import { CatalogPanel } from './catalog/index.js';
-import { playgroundTaskSessions } from './tasks/sessions.js';
+import { knownTaskStates, resolveControllerDestination, playgroundTaskSessions } from './tasks/sessions.js';
 import { ArchivedTaskRow, TaskDetailDrawer, TaskSummaryRow } from './tasks/list.js';
 
-function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
+function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, controllerRowsPending, controllerWorkspaceId, submissionDestination, account, accountName, authStatus, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
   const catalog = useSessions((state) => state);
   // DSH's archive set lives on the workspace list snapshot. Without it nothing counts as archived and
@@ -20,11 +20,52 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const archivedIds = workspaceSnapshot?.archivedSessionIds;
   const archiveAvailable = Array.isArray(archivedIds);
   const archivedSet = new Set(archiveAvailable ? archivedIds : []);
-  const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses);
+  const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses, controllerTaskLinks)
+    .filter((session) => !archivedSet.has(session.parentId));
   // Everything below counts, refreshes and selects by default from the tasks that are not archived.
   const taskSessions = allTaskSessions.filter((session) => !archivedSet.has(session.id));
   const archivedTasks = allTaskSessions.filter((session) => archivedSet.has(session.id));
   const [selected, setSelected] = React.useState(() => taskSessions.find((session) => (session.retainedBy?.mainView ?? 0) > 0)?.id || taskSessions[0]?.id || '');
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const [navigation, setNavigation] = React.useState({});
+  const newDestination = active && submissionDestination && submissionDestination !== navigation.received ? submissionDestination : null;
+  const unavailable = msg('参赛任务已不可见，或父子对话地址已变更。请重新选择任务。', 'The task is unavailable or its child chat address changed. Select a task again.');
+  const destination = newDestination ?? navigation.target;
+  const targetKind = newDestination ? undefined : navigation.targetKind;
+  const resolveDestination = (target, requireBinding) => {
+    if (target.address && controllerWorkspaceId && target.workspaceId !== controllerWorkspaceId) {
+      return { kind: 'unavailable' };
+    }
+    const checkingAuth = authStatus === 'checking' || authStatus === 'unavailable';
+    const accountMismatch = target.account !== account && (!checkingAuth || account != null);
+    const platformMismatch = target.baseUrl !== props.platformBase && (!checkingAuth || props.platformBase);
+    if (accountMismatch || platformMismatch) return { kind: 'unavailable' };
+    if (checkingAuth) return { kind: 'pending' };
+    return target.address
+      ? resolveControllerDestination(requireBinding ? { ...target, requireBinding: true } : target, catalog, controllerTaskAddresses, controllerTaskLinks, archivedIds, controllerRowsPending)
+      : { kind: 'bound' };
+  };
+  const destinationResolution = destination && (!newDestination && navigation.failed
+    ? { kind: 'unavailable' } : resolveDestination(destination, targetKind === 'bound'));
+  const lostTarget = destinationResolution?.kind === 'unavailable';
+  const verifiedKind = destination?.address && ['bound', 'linked'].includes(destinationResolution.kind) ? destinationResolution.kind : targetKind;
+  const previous = newDestination && navigation.targetKind && !navigation.failed && !navigation.target.attempt
+    ? { target: navigation.target, kind: navigation.targetKind } : navigation.verifiedTask;
+  const previousResolution = lostTarget && previous && previous.kind !== 'unavailable'
+    ? previous.target === destination || previous.target.workspaceId !== controllerWorkspaceId
+      ? destinationResolution : resolveDestination(previous.target, previous.kind === 'bound')
+    : undefined;
+  const restorePrevious = ['bound', 'linked', 'pending'].includes(previousResolution?.kind);
+  const visibleDestination = restorePrevious ? previous.target : lostTarget ? undefined : destination;
+  const resolution = restorePrevious ? previousResolution : destinationResolution;
+  const previousKind = previousResolution?.kind;
+  const remember = previousKind && previousKind !== 'pending' && previous.kind !== previousKind;
+  React.useLayoutEffect(() => {
+    if (newDestination || (lostTarget && !navigation.failed) || verifiedKind !== targetKind || remember) {
+      setNavigation({ received: destination, target: destination, failed: lostTarget, targetKind: verifiedKind,
+        verifiedTask: remember ? { ...previous, kind: previousKind } : previous });
+    }
+  }, [newDestination, destination, lostTarget, navigation.failed, verifiedKind, targetKind, remember, previous, previousKind]);
   const [showArchived, setShowArchived] = React.useState(false);
   // Id of the conversation whose archive change is in flight, and the last failure with the conversation
   // it belongs to: a drawer shows only its own task's failure.
@@ -33,7 +74,6 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const [split, setSplit] = React.useState(50);
   const [notice, setNotice] = React.useState({});
   const setAnnouncement = (text, owner) => setNotice({ text, owner, scope: actions });
-  const [drawerOpen, setDrawerOpen] = React.useState(false);
   // Focus targets from callback refs: each task row's main button and each archived row's 取消归档 by id, the
   // archived-list toggle and the 任务总览 heading. `restored` is a successful 取消归档 from the archived list whose
   // focus move is still due: { id, next, previous } with the archived rows around it when it was pressed.
@@ -46,7 +86,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   // Latest platform state of each task's submission. Mutable holder plus a version counter: it lives
   // in memory only and never reaches a session projection, so refreshing writes no conversation record.
   const [, setVersion] = React.useState(0);
-  const polling = useRequestScope([active, section, account, query]);
+  const shouldPoll = active && section !== 'catalog' && resolution?.kind !== 'pending';
+  const polling = useRequestScope([shouldPoll, section, account, query]);
   const store = React.useMemo(() => {
     const holder = { attempts: {}, refreshedAt: undefined, failed: false, partial: false, startedAt: undefined,
       version: 0, query: null, pendingKeys: [], taskKeys: [], receipts: new Map() };
@@ -75,14 +116,14 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   // Opening the workbench reads the pending submissions once. A mount that follows a cleanup, as in
   // StrictMode, starts over.
   React.useEffect(() => {
-    if (active && pageVisible() && section !== 'catalog') refresh(store.pendingKeys);
+    if (shouldPoll && pageVisible()) refresh(store.pendingKeys);
     return () => polling.abort('attempts');
   }, [polling]);
   // While any submission is unscored: every two minutes, and when the page becomes visible again unless a
   // round began in the last 30 seconds. It depends on whether anything is pending, not on which ids, so a
   // task finishing neither requests again nor resets the timer. The ids are read when a round starts.
   React.useEffect(() => {
-    if (!active || section === 'catalog' || !anyPending) return undefined;
+    if (!shouldPoll || !anyPending) return undefined;
     const tick = () => { if (pageVisible()) refresh(store.pendingKeys); };
     const onVisibility = () => { if (store.startedAt === undefined || Date.now() - store.startedAt >= visibleRefreshGapMs) tick(); };
     // Pending submissions that appear before any round has run (a list that loaded after mounting).
@@ -98,6 +139,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   // A task archived from its open drawer stays selected so the drawer can offer "撤销"; once the drawer
   // is closed, the selection moves back to a task that is not archived.
   React.useEffect(() => {
+    if (destination) return;
     if (selected && !allTaskSessions.some((session) => session.id === selected)) { setSelected(taskSessions[0]?.id || ''); setDrawerOpen(false); }
     else if (!drawerOpen && archivedSet.has(selected)) setSelected(taskSessions[0]?.id || '');
   }, [selected, drawerOpen, allTaskSessions.map((session) => session.id).join(','), archivedTasks.map((session) => session.id).join(',')]);
@@ -120,8 +162,14 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     if (active && active !== document.body && active.isConnected !== false) return;
     [nav.rows.get(pending.id), nav.archived.get(pending.next), nav.archived.get(pending.previous), nav.toggle, nav.heading].find(Boolean)?.focus?.();
   });
-  const session = (archivedSet.has(selected) && !drawerOpen ? undefined : catalog.byId[selected]) || taskSessions[0];
-  const actions = useRequestScope([active, section, account, section === 'submissions' ? session?.id : undefined]);
+  const fallbackTasks = lostTarget ? taskSessions.filter(({ id }) => id !== destination.address?.childSessionId
+    && id !== previous?.target.address.childSessionId) : taskSessions;
+  const selectedSession = (!lostTarget && drawerOpen ? allTaskSessions : fallbackTasks).find((item) => item.id === selected) ?? fallbackTasks[0];
+  const session = visibleDestination ? catalog.byId[visibleDestination.address?.childSessionId] : selectedSession;
+  const verifiedAddress = resolution?.kind === 'bound' || resolution?.kind === 'linked' ? visibleDestination.address : undefined;
+  const currentAddress = verifiedAddress ?? (session && controllerTaskAddresses?.get(session.id));
+  const actions = useRequestScope([active, section, account, section === 'submissions' ? session?.id : undefined,
+    currentAddress?.parentSessionId, currentAddress?.mode, session?.parentId, destination, visibleDestination, resolution?.kind]);
   const isVisible = (entry) => entry.scope === actions && (!entry.owner || entry.owner.isCurrent());
   const archiveBusy = isVisible(archiveStatus) ? archiveStatus.busy : '';
   const archiveError = isVisible(archiveStatus) ? archiveStatus.error ?? noArchiveError : noArchiveError;
@@ -174,7 +222,16 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     try {
       // Let a caller close its drawer before navigation, and validate again after yielding.
       await Promise.resolve();
-      if (isCurrent()) await openTask(controllerTaskAddresses?.get(id) ?? id);
+      if (!isCurrent()) return;
+      const address = verifiedAddress ?? controllerTaskAddresses?.get(id);
+      const item = catalog.byId[id];
+      if (!item || archivedSet.has(id) || archivedSet.has(item.parentId) || (item.parentId || address) && (!address || address.parentSessionId !== item.parentId)
+        || resolution?.kind === 'pending' || verifiedAddress && (address.childSessionId !== id
+          || resolveDestination(visibleDestination, resolution.kind === 'bound').kind !== resolution.kind)) {
+        setOpenFailure({ scope: actions, owner, message: unavailable });
+        return;
+      }
+      await openTask(address ?? id);
     } catch (failure) {
       if (!isCurrent()) return;
       console.warn('Playground: failed to open the task conversation', failure);
@@ -184,8 +241,19 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     } finally { action.finish(); }
   };
   if (section === 'submissions') return h(SubmitPage, {
-    active, account, accountName, workspaces: workspaceSnapshot?.items, taskSessions, archivedTasks, archive,
-    byId: catalog.byId, projections: catalog.projectionsBySession, selected: session?.id, select: (id) => { setSelected(id); setDrawerOpen(archivedSet.has(id)); clearOpenError(); clearArchiveError(); },
+    active, account, accountName, authStatus, destination, resolution, owners: knownTaskStates(catalog, archivedIds), destinationError: lostTarget ? unavailable : '',
+    workspaces: workspaceSnapshot?.items, taskSessions, archivedTasks, archive,
+    byId: catalog.byId, projections: catalog.projectionsBySession, selected: session?.id, select: (id) => {
+      const address = controllerTaskAddresses?.get(id);
+      const projection = catalog.projectionsBySession?.[id];
+      const values = projection ? projection.values : catalog.byId[id]?.projectionValues;
+      const task = values?.playgroundTask?.task;
+      const target = address && task && { address, challengeId: String(task.challengeId), baseUrl: task.baseUrl, account, workspaceId: controllerWorkspaceId };
+      const verifiedTask = target && resolveDestination(target, true).kind === 'bound' ? { target, kind: 'bound' } : undefined;
+      const next = lostTarget || destination?.address?.childSessionId !== id ? { received: navigation.received } : navigation;
+      setNavigation({ ...next, verifiedTask });
+      setSelected(id); setDrawerOpen(archivedSet.has(id)); clearOpenError(); clearArchiveError();
+    },
     showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation,
     archiveError, taskFeedback: (owner) => ({
       announcement: notice.scope === actions && notice.owner === owner ? notice.text : '',

@@ -21,10 +21,10 @@ function submissionBelongsTo(request, account, platform, workspaceId) {
     && (!request.baseUrl || webRootOf(request.baseUrl) === platform);
 }
 
-function MaterialPermissions({ sessionId, request, materials, resume, disabled, inline, owner, activeView, materialChanges, railTitle, reportAttention }) {
+function MaterialPermissions({ sessionId, request, materials, resume, disabled, inline, owner, activeView, materialChanges, railTitle, reportAttention, controllerDetail, expanded }) {
   const revision = React.useSyncExternalStore(materialChanges?.subscribe ?? noSubscription,
     () => materialChanges?.revision(sessionId) ?? 0);
-  const rail = railTitle !== undefined;
+  const rail = railTitle !== undefined || (controllerDetail && !expanded);
   const scope = useRequestScope([sessionId, rail ? undefined : request?.requestId, rail ? undefined : request?.operation, materials, owner]);
   const [status, setStatus] = React.useState({});
   const latestRevision = () => materialChanges?.revision(sessionId) ?? 0;
@@ -150,21 +150,25 @@ function MaterialPermissions({ sessionId, request, materials, resume, disabled, 
     onClick: () => act({ action: 'deny', requestId: item.requestId }) }, msg('拒绝本次请求', 'Deny this request'));
   const scopeText = (item) => msg(`${item.kind === 'directory' ? `目录（${item.recursive ? '含子目录' : '仅直接文件'}）` : '文件'}：${item.path}`, `${item.kind === 'directory' ? `Directory (${item.recursive ? 'including subfolders' : 'direct files only'})` : 'File'}: ${item.path}`);
   const resumeHandoffLabel = msg('继续交接', 'Resume handoff');
-  if (railTitle) return h(React.Fragment, null,
-    ...(snapshot?.requests || []).map((item) => h('article', { key: item.requestId, className: 'pg-rail-action', 'data-kind': 'material' },
-      h('h3', null, msg('材料授权', 'Material access'), ' · ', railTitle),
-      h('p', null, item.resumable ? msg('这些材料已授权，可以继续交接。', 'These materials are approved. You can resume the handoff.') : item.operation === 'submit'
-        ? msg('允许引用下列工作区外材料并继续提交请求。', 'Allow the materials outside the workspace below and continue the submission request.')
-        : msg('允许记录下列工作区外材料的引用。', 'Allow the references below to materials outside the workspace.')),
-      h('ul', { className: 'pg-rail-material-paths' }, item.scopes.map((entry) =>
-        h('li', { key: entry.path }, scopeText(entry)))),
-      h('div', { className: 'pg-actions' },
-        h('button', { type: 'button', className: 'pg-button pg-primary', disabled: disabled || busy,
-          onClick: () => act({ action: 'authorize', requestId: item.requestId, ...defaults }) }, item.resumable ? resumeHandoffLabel : msg('允许', 'Allow')),
-        deny(item)),
-      item.resumable ? null : h('p', null, msg('授权范围为所列路径，仅限本次操作。', 'Access covers the listed paths for this operation only.')))),
-    visibleError ? h('p', { className: 'pg-error pg-rail-action', role: 'alert' }, visibleError,
-      h('button', { type: 'button', className: 'pg-button', disabled: busy, onClick: refreshFromView }, msg('刷新权限', 'Refresh access'))) : null);
+  if (railTitle || controllerDetail && !expanded) {
+    const cards = h(React.Fragment, null,
+      ...(snapshot?.requests || []).map((item) => h('article', { key: item.requestId, className: 'pg-rail-action', 'data-kind': 'material' },
+        h('h3', null, msg('材料授权', 'Material access'), railTitle ? ' · ' + railTitle : ''),
+        h('p', null, item.resumable ? msg('这些材料已授权，可以继续交接。', 'These materials are approved. You can resume the handoff.') : item.operation === 'submit'
+          ? msg('允许引用下列工作区外材料并继续提交请求。', 'Allow the materials outside the workspace below and continue the submission request.')
+          : msg('允许记录下列工作区外材料的引用。', 'Allow the references below to materials outside the workspace.')),
+        h('ul', { className: 'pg-rail-material-paths' }, item.scopes.map((entry) =>
+          h('li', { key: entry.path }, scopeText(entry)))),
+        h('div', { className: 'pg-actions' },
+          h('button', { type: 'button', className: 'pg-button pg-primary', disabled: disabled || busy,
+            onClick: () => act({ action: 'authorize', requestId: item.requestId, ...defaults }) }, item.resumable ? resumeHandoffLabel : msg('允许', 'Allow')),
+          deny(item)),
+        item.resumable ? null : h('p', null, msg('授权范围为所列路径，仅限本次操作。', 'Access covers the listed paths for this operation only.')))),
+      visibleError ? h('p', { className: 'pg-error pg-rail-action', role: 'alert' }, visibleError,
+        h('button', { type: 'button', className: 'pg-button', disabled: busy, onClick: refreshFromView }, msg('刷新权限', 'Refresh access'))) : null);
+    return controllerDetail && hasRequests ? h('details', null,
+      h('summary', null, msg('等你处理 · 查看材料授权', 'Needs your attention · Review material access')), cards) : cards;
+  }
   if (inline) return h('aside', { className: 'pg-submit-access', 'aria-label': msg('外部材料权限', 'External material permissions') },
     h('header', null, h('h2', null, h('span', { className: 'pg-submit-lock', 'aria-hidden': true }), msg('外部材料权限', 'External material permissions')),
       snapshot?.requests.length ? h('span', { className: 'pg-submit-pending' }, msg(`${snapshot.requests.length} 待处理`, `${snapshot.requests.length} pending`)) : null),
@@ -240,7 +244,7 @@ function useAttentionPresence(report, present) {
 }
 
 function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId, running, allowed, run, submission, materials, t, inline, renderInline, historyCount,
-  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, materialChanges, submissionChanges, rail, refreshProjections, completionScope, reportAttention }) {
+  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, materialChanges, submissionChanges, rail, controllerDetail, refreshProjections, completionScope, reportAttention }) {
   const task = state?.task;
   const receipt = state?.receipt;
   const progress = receiptProgress(receipt, t, { running });
@@ -283,7 +287,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
   }, [submissionKey, state?.submission?.requestId]);
   const accessRequest = current.accessRequest ?? state?.materialAccess;
   const [accessVisibility, setAccessVisibility] = React.useState({});
-  const showAccess = accessVisibility.operation === operation ? accessVisibility.visible : Boolean(accessRequest);
+  const showAccess = accessVisibility.operation === operation ? accessVisibility.visible : !controllerDetail && Boolean(accessRequest);
   const controlsScope = useRequestScope([operation, running, request?.requestId, request?.status, accessRequest?.requestId,
     JSON.stringify(files)]);
   const resumeIdentity = React.useMemo(() => ({}), [authorizationScope, sessionId, task?.challengeId, task?.baseUrl,
@@ -376,8 +380,9 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
   const [snoozed, setSnoozed] = React.useState(null);
   const later = snoozed?.identity === identity && snoozed.requestId === request?.requestId;
   useAttentionPresence(rail === 'quota' ? reportAttention : undefined, Boolean(showQuota || error));
+  const quotaCard = React.useId();
   const permissions = (inline, railTitle) => h(MaterialPermissions, {
-    sessionId, request: accessRequest, materials, resume, disabled, inline, owner: railTitle === undefined ? permissionsOwner : identity, activeView, materialChanges, railTitle, reportAttention,
+    sessionId, request: accessRequest, materials, resume, disabled, inline, owner: railTitle === undefined ? permissionsOwner : identity, activeView, materialChanges, railTitle, reportAttention, controllerDetail, expanded: showAccess,
   });
   if (rail === 'material') return materials && taskInScope ? permissions(false, task.title || task.challengeId) : null;
   if (rail === 'quota') {
@@ -465,10 +470,12 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
   return h('section', { className: 'pg-guide pg-workflow', 'aria-label': msg('Playground 任务', 'Playground task') },
     h('style', null, css + '.pg-form{display:grid;gap:8px;margin-top:10px}.pg-field{display:grid;gap:4px;font-size:12px}.pg-input{width:100%}.pg-confirm{margin-top:10px;padding-top:10px;border-top:1px solid var(--pg-line)}.pg-path{overflow-wrap:anywhere;white-space:pre-line}.pg-advanced{margin-top:10px}'),
     h('h3', { className: 'pg-brand' }, task ? `Playground · ${task.title}` : msg('Playground · 开始任务', 'Playground · Start task')),
-    task ? h('p', { className: 'pg-note pg-path' }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
+    controllerDetail && showQuota ? h('a', { className: 'pg-button', href: '#' + quotaCard },
+      msg('等你处理 · 查看配额答复', 'Needs your attention · Review quota decision')) : null,
+    task && !controllerDetail ? h('p', { className: 'pg-note pg-path' }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
     task && materials && taskInScope ? h(React.Fragment, null,
       h('button', { className: 'pg-button', 'aria-expanded': showAccess, onClick: () => { if (controlsScope.isCurrent()) setAccessVisibility({ operation, visible: !showAccess }); } }, msg('外部材料权限', 'External material permissions')),
-      showAccess ? permissions(false) : null) : null,
+      showAccess || controllerDetail ? permissions(false) : null) : null,
     task?.mode === 'author' ? h(React.Fragment, null,
       h('p', { className: 'pg-note' }, msg('出题模式目前只支持本地准备。', 'Authoring mode currently supports local preparation only.')),
       h('button', { className: 'pg-button', disabled, onClick: () => act({ action: 'mode', mode: 'participate' }) }, msg('切回参赛', 'Switch to participation'))) : null,
@@ -479,7 +486,8 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         h('button', { className: 'pg-button pg-primary', disabled: disabled || active || pendingQuota, onClick: () => act({ action: 'request', ...files }) }, msg('提交', 'Submit')),
         receipt?.attemptId ? h('button', { className: 'pg-button', disabled, onClick: () => act({ action: 'results' }) }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null),
       historyCount && !showQuota ? h('p', { className: 'pg-note pg-submission-counts' }, historyCount) : null) : null,
-    request ? h('div', { className: 'pg-confirm', role: 'status' },
+    request ? h('div', { className: 'pg-confirm', role: 'status',
+      ...(controllerDetail && showQuota ? { id: quotaCard, tabIndex: -1 } : {}) },
       h('p', { className: 'pg-note' }, request.status === 'not_created' && request.recovery ? msg('已解除交接状态，服务器结果待核对', 'Handoff cleared. The server outcome still needs verification.') : stages[request.status] || request.status),
       request.policy?.announcement ? h('p', { className: 'pg-note' }, request.policy.announcement) : null,
       submissionCountsLine(request.counts) ? h('p', { className: 'pg-note' }, submissionCountsLine(request.counts)) : null,
@@ -499,11 +507,15 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     !allowed ? h('p', { className: 'pg-note' }, msg('当前连接没有此会话的操作权限。', 'This connection cannot perform actions in this chat.')) : null);
 }
 
-function SelectedTask({ session, projection, attempts, useSessionAccess, refreshProjections, ...props }) {
+function SelectedTask({ session, projection, attempts, useSessionAccess, refreshProjections, projectionAlertRef, ...props }) {
   const allowed = useSessionAccess(session.id, 'commands/execute');
   const scope = useRequestScope([session.id, props.account, props.activeView, refreshProjections]);
   const [failure, setFailure] = React.useState({});
-  const error = failure.scope === scope ? failure.message : '';
+  const ready = projection?.state === 'ready';
+  const error = !ready && failure.scope === scope ? failure.message : '';
+  React.useEffect(() => {
+    if (ready && failure.scope === scope) setFailure({});
+  }, [ready, failure, scope]);
   React.useEffect(() => {
     if (props.activeView === false) return;
     const read = scope.begin('projection');
@@ -516,9 +528,10 @@ function SelectedTask({ session, projection, attempts, useSessionAccess, refresh
     return () => read.finish();
   }, [scope]);
   if (error || projection?.state === 'error' || projection?.state === 'migration-required') {
-    return h('p', { className: 'pg-error', role: 'alert' }, error || projection.error?.message || msg('请先在 DSH 中打开此会话，完成会话迁移后再继续。', 'Open this chat in DSH to complete its migration before continuing.'));
+    return h('p', { className: 'pg-error', role: 'alert', tabIndex: projectionAlertRef ? -1 : undefined, ref: projectionAlertRef },
+      error || projection.error?.message || msg('请先在 DSH 中打开此会话，完成会话迁移后再继续。', 'Open this chat in DSH to complete its migration before continuing.'));
   }
-  if (projection?.state !== 'ready') return h('p', { className: 'pg-note', role: 'status' }, msg('正在读取任务状态…', 'Loading task status…'));
+  if (!ready) return h('p', { className: 'pg-note', role: 'status' }, msg('正在读取任务状态…', 'Loading task status…'));
   const task = projection.values.playgroundTask;
   const receipt = withLatestAttempt(task, attempts, session.id);
   return h(TaskWorkflow, { ...props, sessionId: session.id, state: receipt === task?.receipt ? task : { ...task, receipt },

@@ -1,9 +1,10 @@
 import * as React from 'react';
-import { attemptScore } from '../../../lib/task/evidence.js';
+import { attemptScore, compareAttemptRevisions, refreshedAttemptFields } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { openWebButton, taskWebUrl, webRootOf } from '../shared/display.js';
 import { useRequestScope } from '../shared/request-scope.js';
+import { controllerTaskProjection } from '../tasks/sessions.js';
 import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
@@ -15,18 +16,15 @@ function challengeName(row) {
     || challenge?.id || row.label || msg('未命名任务', 'Untitled task');
 }
 
-export function controllerWorkflowTasks(rows, sessions, archivedIds) {
+export function controllerWorkflowTasks(rows, sessions, archivedIds, controllerId, includeCached = false) {
   return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
     if (mode === 'external' || category === 'maintenance' || archivedIds?.includes(childId)) return [];
-    const projection = sessions.projectionsBySession?.[childId];
-    if (projection && projection.state !== 'ready') return [];
     const info = sessions.byId[childId];
-    const values = projection?.values ?? info?.projectionValues;
-    const state = values?.playgroundTask;
-    if (!state?.task || (challenge && (String(state.task.challengeId) !== String(challenge.id)
-      || (state.task.baseUrl && challenge.baseUrl && webRootOf(state.task.baseUrl) !== webRootOf(challenge.baseUrl))))) return [];
+    if (info?.parentId && info.parentId !== controllerId) return [];
+    const values = controllerTaskProjection(sessions, childId, challenge, includeCached);
+    if (!values) return [];
     return [{ session: { ...info, id: childId, cwd: values.workingDirectory ?? info?.cwd,
-      running: info?.running || rowState === 'running' }, state, mode }];
+      running: info?.running || rowState === 'running' }, state: values.playgroundTask, mode }];
   });
 }
 
@@ -41,7 +39,7 @@ export function RailTaskAction({ section, session, state, useSessionAccess, work
     account, platformBase, allowed, task.challengeId, task.baseUrl, task.mode]);
   if (!allowed) return null;
   return h(TaskWorkflow, { sessionId: session.id, state, cwd, workspaceId: session.workspaceId ?? workspaceId, expectedWorkspaceId: workspaceId, running: session.running, allowed, run, submission, materials,
-    materialChanges, submissionChanges, refreshProjections, account, platformBase, authorizationScope, completionScope, reportAttention, t, rail: section });
+    materialChanges, submissionChanges, refreshProjections, account, platformBase, authorizationScope, completionScope, reportAttention, t, rail: section, controllerDetail: section === undefined });
 }
 
 export function ControllerAttention({ tasks, failures, useSessionAccess, workspaceId, controllerId, selectedTask, account, platformBase,
@@ -135,29 +133,64 @@ export function RailProjectionReader({ sessionId, useSessionAccess, refreshProje
 
 const noSubscription = () => () => {};
 
-export function ControllerRailResults({ account, platformBase, query, refresh, taskRevision, submissionChanges }) {
-  const language = usePluginLanguage();
-  const root = webRootOf(platformBase);
-  const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(root);
+export function mergeControllerResults(previous, current) {
+  const fresh = new Map([...current.evidence, ...current.items].map((item) => [item.id, item]));
+  const sameScope = previous?.account === current.account && previous?.baseUrl === current.baseUrl;
+  const prior = sameScope ? previous.observations : undefined;
+  const observations = new Map(prior);
+  for (const [id, item] of fresh) {
+    const before = prior?.get(id);
+    const latest = !before ? item : compareAttemptRevisions(before, item) === -1 ? before
+      : { ...item, ...refreshedAttemptFields(before, item, 1) };
+    observations.set(id, latest);
+  }
+  const items = current.items.map(({ id }) => observations.get(id));
+  const candidates = [...fresh.keys()].map((id) => observations.get(id));
+  if (current.partial && sameScope) {
+    candidates.push(...previous.candidates.filter((item) => !fresh.has(item.id) && Number.isFinite(attemptScore(item).finalScore)));
+  }
+  return { ...current, items, candidates, observations };
+}
+
+export function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, taskRevision, submissionChanges, onResults }) {
+  const handledRefresh = React.useRef(refresh);
+  const lastRead = React.useRef(null);
+  const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(webRootOf(platformBase));
   const submissionRevision = React.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, () =>
     JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version }) =>
-      request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && webRootOf(request.baseUrl) === root ? [version] : [])));
-  const identity = useRequestScope([account, root, query]);
-  const scope = useRequestScope([identity, refresh, taskRevision, submissionRevision]);
-  const [snapshot, setSnapshot] = React.useState(null);
+      request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && request.baseUrl === platformBase ? [version] : [])));
+  const identity = useRequestScope([account, platformBase, query]);
+  const scope = useRequestScope([identity, railVisible, refresh,
+    railVisible ? taskRevision : null, railVisible ? submissionRevision : null]);
   React.useEffect(() => {
-    if (!verified || !query) return;
+    const explicit = refresh !== handledRefresh.current;
+    handledRefresh.current = refresh;
+    if ((!railVisible && !explicit) || !verified || !query) return;
+    const prior = lastRead.current;
+    if (!explicit && prior?.identity === identity && prior.taskRevision === taskRevision && prior.submissionRevision === submissionRevision) return;
     const read = scope.begin('results');
     if (!read) return;
-    void query({ action: 'my_attempts', allChallenges: true, limit: 4 }, read.signal)
+    lastRead.current = null;
+    void query({ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: String(account),
+      baseUrl: platformBase, includeAttemptEvidence: true }, read.signal)
       .then((value) => {
-        if (!read.isCurrent() || !value?.ok || webRootOf(value.baseUrl) !== root || !Array.isArray(value.items)) return;
-        const items = value.items.filter(({ authorId, challengeId, id }) => authorId != null
-          && String(authorId) === String(account) && challengeId && Number.isSafeInteger(id));
-        setSnapshot({ identity, items: items.sort(sortSubmissionRows).slice(0, 4) });
+        if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
+        const verifiedAttempt = (item) => item.authorId != null && String(item.authorId) === String(account)
+          && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl);
+        const items = value.items.filter(verifiedAttempt);
+        const evidence = (value.attemptEvidence ?? value.milestones ?? items).filter(verifiedAttempt);
+        lastRead.current = { identity, taskRevision, submissionRevision };
+        onResults({ account, baseUrl: value.baseUrl, items: items.sort(sortSubmissionRows).slice(0, 4),
+          evidence, partial: Boolean(value.partial) });
       }).catch(() => {}).finally(read.finish);
   }, [scope]);
-  if (!verified || snapshot?.identity !== identity) return null;
+  return null;
+}
+
+export function ControllerRailResults({ snapshot }) {
+  const language = usePluginLanguage();
+  if (!snapshot) return null;
+  const root = webRootOf(snapshot.baseUrl);
   return h('section', { className: 'pg-rail-section', 'data-rail-section': 'results' },
     h('h2', null, msg('最近结果', 'Recent results')),
     snapshot.items.length ? h('ul', null, snapshot.items.map((item) => {

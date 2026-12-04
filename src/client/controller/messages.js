@@ -53,6 +53,8 @@ const controllerMessages = new Map([
   ['无法添加工作区，请重试。', 'Could not add the workspace. Try again.'],
   ['无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.'],
   ['已复制结果', 'Result copied'],
+  ['无法核对参赛任务或父子对话地址，请刷新任务。', 'Could not verify the participation task or child chat address. Refresh the tasks.'],
+  ['已复制路径', 'Path copied'],
   ['无法复制，请选择文本后复制。', 'Could not copy. Select the text and copy it manually.'],
 ]);
 
