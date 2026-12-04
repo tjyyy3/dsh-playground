@@ -5,24 +5,42 @@ import { useRequestScope } from '../shared/request-scope.js';
 
 const StarterScope = createContext(null);
 
+function starterSuggestions() {
+  return [
+    [msg('读懂赛题', 'Explain the challenge'),
+      msg('请用通俗的话讲讲赛题［题号］在研究什么、要交什么。', 'In plain language, what is challenge [challenge ID] investigating, and what do I need to submit?')],
+    [msg('先审计划', 'Review the plan first'),
+      msg('请先为赛题［题号］列出假设、方法和验证计划。等我确认后再派工或改文件。', 'For challenge [challenge ID], outline the assumptions, methods and validation plan. Wait for my confirmation before assigning work or changing files.')],
+    [msg('补充专业判断', 'Add domain insight'),
+      msg('我想补充一个专业判断：……。它适用于……，可以用……检验。', 'My hypothesis is [hypothesis]. It applies under [conditions] and could be tested using [method].')],
+    [msg('复核结果', 'Review results'),
+      msg('请复核赛题［题号］目前的结果，列出可疑之处和证据。先把意见给我，等我确认后再改动。', 'Review the current results for challenge [challenge ID] and list any questionable findings with their evidence. Report back and wait for my confirmation before making changes.')],
+    [msg('了解进度', 'Check progress'),
+      msg('赛题［题号］进行到哪一步了？哪些结论已核实，哪里需要我决定？', 'How far along is challenge [challenge ID]? Which conclusions have been verified, and what decisions do you need from me?')],
+  ];
+}
+
 export function ControllerStarterScope({ sessionId, enabled, initializeDraft, children }) {
   const identity = useMemo(() => ({}), [sessionId, enabled, initializeDraft]);
-  const [preview, setPreview] = useState(null);
-  const value = enabled ? { sessionId, identity, initializeDraft, preview, setPreview } : null;
+  const [previews, setPreviews] = useState({});
+  const [draft, setDraft] = useState(null);
+  const value = enabled ? { sessionId, identity, initializeDraft, previews, setPreviews, draft, setDraft } : null;
   return h(StarterScope.Provider, { value }, children);
 }
 
 export function ControllerStarterPreview({ sessionId }) {
   const scope = useContext(StarterScope);
-  const preview = scope && scope.sessionId === sessionId && scope.preview?.identity === scope.identity ? scope.preview : null;
+  const active = Boolean(scope && scope.sessionId === sessionId && scope.draft?.identity === scope.identity);
+  const hasDraft = active && scope.draft.hasDraft;
+  const preview = active && [scope.previews.pointer, scope.previews.keyboard].find((item) => item?.identity === scope.identity);
   const ref = useRef(null);
   useLayoutEffect(() => {
     const overlay = ref.current;
     const card = overlay?.closest('[data-composer-card]');
     const anchor = overlay?.closest('[data-composer-overlay]');
     const editor = card?.querySelector('[data-composer-input]');
-    const dock = card?.closest('[data-composer-seat]')?.querySelector('.pg-controller-starters');
-    if (!anchor || !editor?.isContentEditable || !dock) return;
+    const viewport = editor?.closest('[data-input-scroll]');
+    if (!anchor || !viewport) return;
     const browser = overlay.ownerDocument.defaultView;
     const place = () => {
       const origin = anchor.getBoundingClientRect();
@@ -35,48 +53,37 @@ export function ControllerStarterPreview({ sessionId }) {
       overlay.style.width = Math.max(0, bounds.width - left - right) + 'px';
       overlay.style.fontSize = style.fontSize;
       overlay.style.lineHeight = style.lineHeight;
-      overlay.dataset.positioned = 'inline';
-      if (preview.hasDraft || overlay.offsetHeight > editor.clientHeight - paddingTop) {
-        // A preview that doesn't fit the editor floats above the starters without moving the dock.
-        overlay.dataset.positioned = 'above';
-        overlay.style.top = (dock.getBoundingClientRect().top - origin.top - overlay.offsetHeight - 6) + 'px';
-      } else {
-        overlay.style.top = (bounds.top - origin.top + paddingTop) + 'px';
-      }
+      const top = hasDraft ? viewport.getBoundingClientRect().bottom : bounds.top + paddingTop;
+      overlay.style.top = (top - origin.top) + 'px';
+      // Reserve enough space for any starter before hover, so the dock and toolbar stay put.
+      card.style.setProperty('--pg-starter-preview-space', (overlay.offsetHeight + (hasDraft ? 0 : paddingTop)) + 'px');
     };
     place();
     const observer = new browser.ResizeObserver(place);
     observer.observe(card);
     observer.observe(editor);
-    observer.observe(dock);
-    return () => { observer.disconnect(); delete overlay.dataset.positioned; };
-  }, [preview]);
-  return preview ? h('span', { ref, className: 'pg-starter-preview', 'aria-hidden': true }, preview.prompt) : null;
+    observer.observe(viewport);
+    observer.observe(overlay);
+    return () => {
+      observer.disconnect();
+      card.style.removeProperty('--pg-starter-preview-space');
+    };
+  }, [active, hasDraft]);
+  return active ? h('span', { ref, className: 'pg-starter-preview', 'data-has-draft': hasDraft,
+    'data-previewing': Boolean(preview), 'aria-hidden': true },
+    starterSuggestions().map(([label, prompt]) => h('span', { key: label, 'data-visible': preview?.label === label }, prompt))) : null;
 }
 
 export function ControllerStarterDock({ sessionId, input }) {
   const scope = useContext(StarterScope);
   const requestScope = useRequestScope([scope?.identity, sessionId]);
   const [feedback, setFeedback] = useState(null);
-  const hasDraft = Boolean(input?.draft || input?.occurrences?.length);
+  const hasDraft = Boolean(input?.draft || input?.occurrences?.length || input?.attachmentIds?.length);
   useLayoutEffect(() => {
     if (!scope || scope.sessionId !== sessionId) return;
-    scope.setPreview((current) => current?.identity === scope.identity && current.hasDraft !== hasDraft
-      ? { ...current, hasDraft } : current);
+    scope.setDraft({ identity: scope.identity, hasDraft });
   }, [scope?.identity, sessionId, hasDraft]);
   if (!scope || scope.sessionId !== sessionId) return null;
-  const suggestions = [
-    [msg('读懂赛题', 'Explain the challenge'),
-      msg('请用通俗的话讲讲赛题［题号］在研究什么、要交什么。', 'In plain language, what is challenge [challenge ID] investigating, and what do I need to submit?')],
-    [msg('先审计划', 'Review the plan first'),
-      msg('请先为赛题［题号］列出假设、方法和验证计划。等我确认后再派工或改文件。', 'For challenge [challenge ID], outline the assumptions, methods and validation plan. Wait for my confirmation before assigning work or changing files.')],
-    [msg('补充专业判断', 'Add domain insight'),
-      msg('我想补充一个专业判断：……。它适用于……，可以用……检验。', 'My hypothesis is [hypothesis]. It applies under [conditions] and could be tested using [method].')],
-    [msg('复核结果', 'Review results'),
-      msg('请复核赛题［题号］目前的结果，列出可疑之处和证据。先把意见给我，等我确认后再改动。', 'Review the current results for challenge [challenge ID] and list any questionable findings with their evidence. Report back and wait for my confirmation before making changes.')],
-    [msg('了解进度', 'Check progress'),
-      msg('赛题［题号］进行到哪一步了？哪些结论已核实，哪里需要我决定？', 'How far along is challenge [challenge ID]? Which conclusions have been verified, and what decisions do you need from me?')],
-  ];
   const selection = feedback?.identity === scope.identity ? feedback : null;
   const fallback = selection && !['applied', 'appended'].includes(selection.result);
   const offerCopy = fallback || selection?.copyAvailable;
@@ -87,11 +94,12 @@ export function ControllerStarterDock({ sessionId, input }) {
     stale: msg('主控对话已切换。', 'The controller chat changed.'),
     blocked: msg('输入框暂时无法预填。', 'The composer is temporarily unavailable.'),
   };
-  const showPreview = (label, prompt, source) => scope.setPreview({
-    identity: scope.identity, label, prompt, source, hasDraft,
-  });
-  const hidePreview = (label, source) => scope.setPreview((current) =>
-    current?.identity === scope.identity && current.label === label && current.source === source ? null : current);
+  const showPreview = (label, source) => scope.setPreviews((current) => ({
+    ...current, [source]: { identity: scope.identity, label },
+  }));
+  const hidePreview = (label, source) => scope.setPreviews((current) =>
+    current[source]?.identity === scope.identity && current[source].label === label
+      ? { ...current, [source]: null } : current);
   const copySuggestion = async () => {
     const request = requestScope.begin('copy');
     if (!request) return;
@@ -106,20 +114,20 @@ export function ControllerStarterDock({ sessionId, input }) {
   };
   return h('div', { className: 'pg-controller-starters' },
     h('div', { className: 'pg-starter-options', role: 'group', 'aria-label': msg('起步语句', 'Conversation starters') },
-      suggestions.map(([label, prompt]) => h('button', { key: label, type: 'button', className: 'pg-starter-button', 'aria-description': prompt,
-        onPointerEnter: (event) => { if (event.pointerType !== 'touch') showPreview(label, prompt, 'pointer'); },
+      starterSuggestions().map(([label, prompt]) => h('button', { key: label, type: 'button', className: 'pg-starter-button', 'aria-description': prompt,
+        onPointerEnter: (event) => { if (event.pointerType !== 'touch') showPreview(label, 'pointer'); },
         onPointerLeave: () => hidePreview(label, 'pointer'),
-        onFocus: (event) => { if (event.currentTarget.matches(':focus-visible')) showPreview(label, prompt, 'keyboard'); },
+        onFocus: (event) => { if (event.currentTarget.matches(':focus-visible')) showPreview(label, 'keyboard'); },
         onBlur: () => hidePreview(label, 'keyboard'),
-        onKeyDown: (event) => { if (event.key === 'Escape') scope.setPreview(null); },
+        onKeyDown: (event) => { if (event.key === 'Escape') scope.setPreviews({}); },
         onClick: () => {
           requestScope.abort('copy');
-          scope.setPreview(null);
+          scope.setPreviews({});
           const result = scope.initializeDraft(sessionId, prompt);
-          const copyAvailable = hasDraft || Boolean(input?.attachmentIds?.length) || result === 'appended';
+          const copyAvailable = hasDraft || result === 'appended';
           setFeedback({ identity: scope.identity, prompt, result, copyAvailable });
         } }, label))),
-    h('span', { className: fallback ? undefined : 'pg-starter-announcement', role: 'status' }, selection && status[selection.result]),
+    h('span', { className: fallback ? undefined : 'pg-sr-only', role: 'status' }, selection && status[selection.result]),
     offerCopy && h('div', { className: 'pg-starter-copy' },
       h('button', { type: 'button', className: 'pg-starter-button pg-starter-copy-button', onClick: copySuggestion }, msg('复制建议', 'Copy suggestion')),
       h('span', { role: 'status' }, selection.copied === true ? msg('已复制。', 'Copied.')

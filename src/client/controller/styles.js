@@ -93,13 +93,17 @@ ${embeddedThemeCss}
   .pg-starter-button { min-height:30px; padding:4px 10px; border:0; border-radius:var(--pg-r8); background:var(--pg-panel); color:var(--pg-text); font:inherit; cursor:pointer; }
   .pg-starter-button:is(:hover,:focus-visible) { background:var(--pg-hover); color:var(--pg-accent-strong); }
   .pg-starter-button:focus-visible { outline:2px solid var(--pg-accent); outline-offset:1px; }
-  .pg-starter-announcement { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
   .pg-starter-copy-text { flex-basis:100%; user-select:text; }
-  .pg-controller [data-composer-seat]:has(.pg-controller-starters) [data-composer-input] { min-height:max(52px, 3lh); }
-  .pg-starter-preview { position:absolute; z-index:1; visibility:hidden; overflow-wrap:anywhere; pointer-events:none; color:var(--pg-muted); }
-  .pg-starter-preview[data-positioned] { visibility:visible; }
-  .pg-starter-preview[data-positioned=above] { box-sizing:border-box; padding:6px 8px; border:1px solid var(--pg-line); border-radius:var(--pg-r8); background:var(--pg-panel); }
-  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned=inline]) [data-composer-placeholder] { visibility:hidden; }
+  .pg-starter-preview { position:absolute; display:grid; overflow-wrap:anywhere; pointer-events:none; color:var(--pg-muted); }
+  .pg-starter-preview > span { grid-area:1/1; visibility:hidden; }
+  .pg-starter-preview > [data-visible=true] { visibility:visible; }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-has-draft=false]) [data-composer-input] {
+    min-height:max(52px, var(--pg-starter-preview-space, 0px));
+  }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-has-draft=true]) > [data-input-scroll] {
+    margin-block-end:var(--pg-starter-preview-space, 0px);
+  }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-previewing=true]) [data-composer-placeholder] { visibility:hidden; }
   .pg-starter-copy-button { padding-inline:4px; background:transparent; color:var(--pg-muted); text-decoration:underline; text-underline-offset:2px; }
   .pg-controller-placeholder { margin:auto; max-width:440px; padding:var(--pg-s24); line-height:1.6; }
   .pg-controller-resize { box-sizing:border-box; position:relative; z-index:1; flex:none; width:5px; margin-right:-5px; cursor:col-resize; touch-action:none; }

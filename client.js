@@ -3640,68 +3640,8 @@ __name(ControllerHandoffDialog, "ControllerHandoffDialog");
 // src/client/controller/starters.js
 var import_react18 = require("react");
 var StarterScope = (0, import_react18.createContext)(null);
-function ControllerStarterScope({ sessionId, enabled, initializeDraft, children }) {
-  const identity = (0, import_react18.useMemo)(() => ({}), [sessionId, enabled, initializeDraft]);
-  const [preview, setPreview] = (0, import_react18.useState)(null);
-  const value = enabled ? { sessionId, identity, initializeDraft, preview, setPreview } : null;
-  return h(StarterScope.Provider, { value }, children);
-}
-__name(ControllerStarterScope, "ControllerStarterScope");
-function ControllerStarterPreview({ sessionId }) {
-  const scope = (0, import_react18.useContext)(StarterScope);
-  const preview = scope && scope.sessionId === sessionId && scope.preview?.identity === scope.identity ? scope.preview : null;
-  const ref = (0, import_react18.useRef)(null);
-  (0, import_react18.useLayoutEffect)(() => {
-    const overlay = ref.current;
-    const card = overlay?.closest("[data-composer-card]");
-    const anchor = overlay?.closest("[data-composer-overlay]");
-    const editor = card?.querySelector("[data-composer-input]");
-    const dock = card?.closest("[data-composer-seat]")?.querySelector(".pg-controller-starters");
-    if (!anchor || !editor?.isContentEditable || !dock) return;
-    const browser = overlay.ownerDocument.defaultView;
-    const place = /* @__PURE__ */ __name(() => {
-      const origin = anchor.getBoundingClientRect();
-      const bounds = editor.getBoundingClientRect();
-      const style = browser.getComputedStyle(editor);
-      const left = Number.parseFloat(style.paddingLeft) || 0;
-      const right = Number.parseFloat(style.paddingRight) || 0;
-      const paddingTop = Number.parseFloat(style.paddingTop) || 0;
-      overlay.style.left = bounds.left - origin.left + left + "px";
-      overlay.style.width = Math.max(0, bounds.width - left - right) + "px";
-      overlay.style.fontSize = style.fontSize;
-      overlay.style.lineHeight = style.lineHeight;
-      overlay.dataset.positioned = "inline";
-      if (preview.hasDraft || overlay.offsetHeight > editor.clientHeight - paddingTop) {
-        overlay.dataset.positioned = "above";
-        overlay.style.top = dock.getBoundingClientRect().top - origin.top - overlay.offsetHeight - 6 + "px";
-      } else {
-        overlay.style.top = bounds.top - origin.top + paddingTop + "px";
-      }
-    }, "place");
-    place();
-    const observer = new browser.ResizeObserver(place);
-    observer.observe(card);
-    observer.observe(editor);
-    observer.observe(dock);
-    return () => {
-      observer.disconnect();
-      delete overlay.dataset.positioned;
-    };
-  }, [preview]);
-  return preview ? h("span", { ref, className: "pg-starter-preview", "aria-hidden": true }, preview.prompt) : null;
-}
-__name(ControllerStarterPreview, "ControllerStarterPreview");
-function ControllerStarterDock({ sessionId, input }) {
-  const scope = (0, import_react18.useContext)(StarterScope);
-  const requestScope = useRequestScope([scope?.identity, sessionId]);
-  const [feedback2, setFeedback] = (0, import_react18.useState)(null);
-  const hasDraft = Boolean(input?.draft || input?.occurrences?.length);
-  (0, import_react18.useLayoutEffect)(() => {
-    if (!scope || scope.sessionId !== sessionId) return;
-    scope.setPreview((current) => current?.identity === scope.identity && current.hasDraft !== hasDraft ? { ...current, hasDraft } : current);
-  }, [scope?.identity, sessionId, hasDraft]);
-  if (!scope || scope.sessionId !== sessionId) return null;
-  const suggestions = [
+function starterSuggestions() {
+  return [
     [
       msg("读懂赛题", "Explain the challenge"),
       msg("请用通俗的话讲讲赛题［题号］在研究什么、要交什么。", "In plain language, what is challenge [challenge ID] investigating, and what do I need to submit?")
@@ -3723,6 +3663,79 @@ function ControllerStarterDock({ sessionId, input }) {
       msg("赛题［题号］进行到哪一步了？哪些结论已核实，哪里需要我决定？", "How far along is challenge [challenge ID]? Which conclusions have been verified, and what decisions do you need from me?")
     ]
   ];
+}
+__name(starterSuggestions, "starterSuggestions");
+function ControllerStarterScope({ sessionId, enabled, initializeDraft, children }) {
+  const identity = (0, import_react18.useMemo)(() => ({}), [sessionId, enabled, initializeDraft]);
+  const [previews, setPreviews] = (0, import_react18.useState)({});
+  const [draft, setDraft] = (0, import_react18.useState)(null);
+  const value = enabled ? { sessionId, identity, initializeDraft, previews, setPreviews, draft, setDraft } : null;
+  return h(StarterScope.Provider, { value }, children);
+}
+__name(ControllerStarterScope, "ControllerStarterScope");
+function ControllerStarterPreview({ sessionId }) {
+  const scope = (0, import_react18.useContext)(StarterScope);
+  const active = Boolean(scope && scope.sessionId === sessionId && scope.draft?.identity === scope.identity);
+  const hasDraft = active && scope.draft.hasDraft;
+  const preview = active && [scope.previews.pointer, scope.previews.keyboard].find((item) => item?.identity === scope.identity);
+  const ref = (0, import_react18.useRef)(null);
+  (0, import_react18.useLayoutEffect)(() => {
+    const overlay = ref.current;
+    const card = overlay?.closest("[data-composer-card]");
+    const anchor = overlay?.closest("[data-composer-overlay]");
+    const editor = card?.querySelector("[data-composer-input]");
+    const viewport = editor?.closest("[data-input-scroll]");
+    if (!anchor || !viewport) return;
+    const browser = overlay.ownerDocument.defaultView;
+    const place = /* @__PURE__ */ __name(() => {
+      const origin = anchor.getBoundingClientRect();
+      const bounds = editor.getBoundingClientRect();
+      const style = browser.getComputedStyle(editor);
+      const left = Number.parseFloat(style.paddingLeft) || 0;
+      const right = Number.parseFloat(style.paddingRight) || 0;
+      const paddingTop = Number.parseFloat(style.paddingTop) || 0;
+      overlay.style.left = bounds.left - origin.left + left + "px";
+      overlay.style.width = Math.max(0, bounds.width - left - right) + "px";
+      overlay.style.fontSize = style.fontSize;
+      overlay.style.lineHeight = style.lineHeight;
+      const top = hasDraft ? viewport.getBoundingClientRect().bottom : bounds.top + paddingTop;
+      overlay.style.top = top - origin.top + "px";
+      card.style.setProperty("--pg-starter-preview-space", overlay.offsetHeight + (hasDraft ? 0 : paddingTop) + "px");
+    }, "place");
+    place();
+    const observer = new browser.ResizeObserver(place);
+    observer.observe(card);
+    observer.observe(editor);
+    observer.observe(viewport);
+    observer.observe(overlay);
+    return () => {
+      observer.disconnect();
+      card.style.removeProperty("--pg-starter-preview-space");
+    };
+  }, [active, hasDraft]);
+  return active ? h(
+    "span",
+    {
+      ref,
+      className: "pg-starter-preview",
+      "data-has-draft": hasDraft,
+      "data-previewing": Boolean(preview),
+      "aria-hidden": true
+    },
+    starterSuggestions().map(([label2, prompt]) => h("span", { key: label2, "data-visible": preview?.label === label2 }, prompt))
+  ) : null;
+}
+__name(ControllerStarterPreview, "ControllerStarterPreview");
+function ControllerStarterDock({ sessionId, input }) {
+  const scope = (0, import_react18.useContext)(StarterScope);
+  const requestScope = useRequestScope([scope?.identity, sessionId]);
+  const [feedback2, setFeedback] = (0, import_react18.useState)(null);
+  const hasDraft = Boolean(input?.draft || input?.occurrences?.length || input?.attachmentIds?.length);
+  (0, import_react18.useLayoutEffect)(() => {
+    if (!scope || scope.sessionId !== sessionId) return;
+    scope.setDraft({ identity: scope.identity, hasDraft });
+  }, [scope?.identity, sessionId, hasDraft]);
+  if (!scope || scope.sessionId !== sessionId) return null;
   const selection = feedback2?.identity === scope.identity ? feedback2 : null;
   const fallback = selection && !["applied", "appended"].includes(selection.result);
   const offerCopy = fallback || selection?.copyAvailable;
@@ -3733,14 +3746,11 @@ function ControllerStarterDock({ sessionId, input }) {
     stale: msg("主控对话已切换。", "The controller chat changed."),
     blocked: msg("输入框暂时无法预填。", "The composer is temporarily unavailable.")
   };
-  const showPreview = /* @__PURE__ */ __name((label2, prompt, source) => scope.setPreview({
-    identity: scope.identity,
-    label: label2,
-    prompt,
-    source,
-    hasDraft
-  }), "showPreview");
-  const hidePreview = /* @__PURE__ */ __name((label2, source) => scope.setPreview((current) => current?.identity === scope.identity && current.label === label2 && current.source === source ? null : current), "hidePreview");
+  const showPreview = /* @__PURE__ */ __name((label2, source) => scope.setPreviews((current) => ({
+    ...current,
+    [source]: { identity: scope.identity, label: label2 }
+  })), "showPreview");
+  const hidePreview = /* @__PURE__ */ __name((label2, source) => scope.setPreviews((current) => current[source]?.identity === scope.identity && current[source].label === label2 ? { ...current, [source]: null } : current), "hidePreview");
   const copySuggestion = /* @__PURE__ */ __name(async () => {
     const request = requestScope.begin("copy");
     if (!request) return;
@@ -3759,32 +3769,32 @@ function ControllerStarterDock({ sessionId, input }) {
     h(
       "div",
       { className: "pg-starter-options", role: "group", "aria-label": msg("起步语句", "Conversation starters") },
-      suggestions.map(([label2, prompt]) => h("button", {
+      starterSuggestions().map(([label2, prompt]) => h("button", {
         key: label2,
         type: "button",
         className: "pg-starter-button",
         "aria-description": prompt,
         onPointerEnter: /* @__PURE__ */ __name((event) => {
-          if (event.pointerType !== "touch") showPreview(label2, prompt, "pointer");
+          if (event.pointerType !== "touch") showPreview(label2, "pointer");
         }, "onPointerEnter"),
         onPointerLeave: /* @__PURE__ */ __name(() => hidePreview(label2, "pointer"), "onPointerLeave"),
         onFocus: /* @__PURE__ */ __name((event) => {
-          if (event.currentTarget.matches(":focus-visible")) showPreview(label2, prompt, "keyboard");
+          if (event.currentTarget.matches(":focus-visible")) showPreview(label2, "keyboard");
         }, "onFocus"),
         onBlur: /* @__PURE__ */ __name(() => hidePreview(label2, "keyboard"), "onBlur"),
         onKeyDown: /* @__PURE__ */ __name((event) => {
-          if (event.key === "Escape") scope.setPreview(null);
+          if (event.key === "Escape") scope.setPreviews({});
         }, "onKeyDown"),
         onClick: /* @__PURE__ */ __name(() => {
           requestScope.abort("copy");
-          scope.setPreview(null);
+          scope.setPreviews({});
           const result = scope.initializeDraft(sessionId, prompt);
-          const copyAvailable = hasDraft || Boolean(input?.attachmentIds?.length) || result === "appended";
+          const copyAvailable = hasDraft || result === "appended";
           setFeedback({ identity: scope.identity, prompt, result, copyAvailable });
         }, "onClick")
       }, label2))
     ),
-    h("span", { className: fallback ? void 0 : "pg-starter-announcement", role: "status" }, selection && status[selection.result]),
+    h("span", { className: fallback ? void 0 : "pg-sr-only", role: "status" }, selection && status[selection.result]),
     offerCopy && h(
       "div",
       { className: "pg-starter-copy" },
@@ -4447,13 +4457,17 @@ ${embeddedThemeCss}
   .pg-starter-button { min-height:30px; padding:4px 10px; border:0; border-radius:var(--pg-r8); background:var(--pg-panel); color:var(--pg-text); font:inherit; cursor:pointer; }
   .pg-starter-button:is(:hover,:focus-visible) { background:var(--pg-hover); color:var(--pg-accent-strong); }
   .pg-starter-button:focus-visible { outline:2px solid var(--pg-accent); outline-offset:1px; }
-  .pg-starter-announcement { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
   .pg-starter-copy-text { flex-basis:100%; user-select:text; }
-  .pg-controller [data-composer-seat]:has(.pg-controller-starters) [data-composer-input] { min-height:max(52px, 3lh); }
-  .pg-starter-preview { position:absolute; z-index:1; visibility:hidden; overflow-wrap:anywhere; pointer-events:none; color:var(--pg-muted); }
-  .pg-starter-preview[data-positioned] { visibility:visible; }
-  .pg-starter-preview[data-positioned=above] { box-sizing:border-box; padding:6px 8px; border:1px solid var(--pg-line); border-radius:var(--pg-r8); background:var(--pg-panel); }
-  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned=inline]) [data-composer-placeholder] { visibility:hidden; }
+  .pg-starter-preview { position:absolute; display:grid; overflow-wrap:anywhere; pointer-events:none; color:var(--pg-muted); }
+  .pg-starter-preview > span { grid-area:1/1; visibility:hidden; }
+  .pg-starter-preview > [data-visible=true] { visibility:visible; }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-has-draft=false]) [data-composer-input] {
+    min-height:max(52px, var(--pg-starter-preview-space, 0px));
+  }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-has-draft=true]) > [data-input-scroll] {
+    margin-block-end:var(--pg-starter-preview-space, 0px);
+  }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-previewing=true]) [data-composer-placeholder] { visibility:hidden; }
   .pg-starter-copy-button { padding-inline:4px; background:transparent; color:var(--pg-muted); text-decoration:underline; text-underline-offset:2px; }
   .pg-controller-placeholder { margin:auto; max-width:440px; padding:var(--pg-s24); line-height:1.6; }
   .pg-controller-resize { box-sizing:border-box; position:relative; z-index:1; flex:none; width:5px; margin-right:-5px; cursor:col-resize; touch-action:none; }
