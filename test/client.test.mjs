@@ -10432,10 +10432,11 @@ test('[onboarding] the CLI runs on click and Home and settings reuse its result 
 });
 
 test('[onboarding] copying the upgrade request leaves execution in the user’s hands', async (t) => {
-  let copied, denied = false;
+  let copied, denied = false, delayed;
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
     if (denied) throw Error('clipboard denied');
     copied = value;
+    await delayed;
   } } }));
   const h = await settingsPageFixture(t);
   const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
@@ -10455,6 +10456,23 @@ test('[onboarding] copying the upgrade request leaves execution in the user’s 
   denied = true;
   await copy().props.onClick();
   assert.match(text(section()), /无法复制，可打开安装或更新说明/);
+  assert.doesNotMatch(text(section()), /已复制，可粘贴给助手/);
+
+  denied = false;
+  await copy().props.onClick();
+  h.getPage().props.onBack();
+  h.render();
+  h.open();
+  assert.doesNotMatch(text(section()), /已复制，可粘贴给助手/);
+
+  const pending = deferred();
+  delayed = pending.promise;
+  const previous = copy().props.onClick();
+  h.getPage().props.onBack();
+  h.render();
+  h.open();
+  pending.resolve();
+  await previous;
   assert.doesNotMatch(text(section()), /已复制，可粘贴给助手/);
 });
 
@@ -10534,10 +10552,11 @@ for (const version of ['2.0.1', '2.0.2']) {
 }
 
 test('[onboarding] help keeps the current task and copies feedback only when opening fails', async (t) => {
-  let copied, denied = false;
+  let copied, denied = false, delayed;
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
     if (denied) throw Error('denied');
     copied = value;
+    await delayed;
   } } }));
   const h = await settingsPageFixture(t);
   const library = h.f.registrations.get('playground.library');
@@ -10593,6 +10612,19 @@ test('[onboarding] help keeps the current task and copies feedback only when ope
   await feedback().props.onClick(event());
   assert.match(text(help()), /手动复制/);
   assert.equal(input().props.value, address);
+
+  const pending = deferred();
+  delayed = pending.promise;
+  denied = false;
+  const previous = feedback().props.onClick(event());
+  globalThis.window.open = () => popup;
+  await feedback().props.onClick(event());
+  pending.reject(Error('late failure'));
+  await previous;
+  assert.doesNotMatch(text(help()), /无法打开链接/);
+  assert.equal(input(), undefined);
+  delayed = undefined;
+
   globalThis.window.location = { protocol: 'dsh-app:', hostname: 'app' };
   copied = undefined;
   denied = false;
@@ -10887,12 +10919,22 @@ test('[settings-diagnostics] exposes an accessible final navigation item and foc
 });
 
 test('[settings-diagnostics] puts the issue link with the diagnostics copy action', async (t) => {
-  const h = await diagnosticsFixture(t);
+  const clipboard = [];
+  const h = await diagnosticsFixture(t, { clipboard: { async writeText(value) { clipboard.push(value); } } });
   const actions = h.f.find(h.panel(), (node) => node.props?.className === 'pg-settings-diagnostics-actions');
   assert.ok(h.f.find(actions, buttonLabelled('复制诊断信息')));
   const feedback = h.f.find(actions, (node) => node.type === 'a');
   assert.match(text(feedback), /反馈问题/);
   assert.equal(feedback.props.href, 'https://github.com/tjyyy3/dsh-playground/issues');
+  await h.copy();
+  globalThis.window.open = () => null;
+  await feedback.props.onClick({ button: 0, preventDefault() {} });
+  assert.equal(clipboard.length, 1);
+  assert.match(clipboard[0], /最近错误/);
+  assert.match(text(h.panel()), /无法打开链接/);
+  const address = h.f.find(h.panel(), (node) => node.type === 'input' && node.props['aria-label'] === '反馈地址');
+  assert.equal(address.props.readOnly, true);
+  assert.equal(address.props.value, feedback.props.href);
 });
 
 test('[settings-diagnostics] announces clipboard success and renders the same read-only text on failure', async (t) => {

@@ -229,83 +229,12 @@ function cleanDetail(value) {
 __name(cleanDetail, "cleanDetail");
 
 // src/client/shared/feedback.js
-var React2 = __toESM(require("react"), 1);
-var repository = "https://github.com/tjyyy3/dsh-playground";
-var feedback = repository + "/issues";
-function useFeedbackLink() {
-  const [status, setStatus] = React2.useState(null);
-  const desktop = window.location?.protocol === "dsh-app:" && window.location.hostname === "app";
-  const copyFeedback = /* @__PURE__ */ __name(async (openingFailed) => {
-    try {
-      await navigator.clipboard.writeText(feedback);
-      setStatus({ copied: true, openingFailed });
-    } catch {
-      setStatus({ copied: false, openingFailed });
-    }
-  }, "copyFeedback");
-  const openFeedback = /* @__PURE__ */ __name(async (event) => {
-    if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (desktop) return;
-    event.preventDefault();
-    let popup;
-    try {
-      popup = window.open("about:blank", "_blank");
-      if (popup && !popup.closed) {
-        popup.opener = null;
-        const link = popup.document.createElement("a");
-        link.href = feedback;
-        link.rel = "noreferrer";
-        link.click();
-        setStatus(null);
-        return;
-      }
-    } catch {
-      popup?.close();
-    }
-    await copyFeedback(true);
-  }, "openFeedback");
-  return {
-    link: h(
-      "a",
-      {
-        className: "pg-feedback-link",
-        href: feedback,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        onClick: openFeedback,
-        title: desktop ? msg("在浏览器打开。右键可复制地址。", "Open in the browser. Right-click to copy the address.") : void 0,
-        onContextMenu: desktop ? (event) => {
-          event.preventDefault();
-          return copyFeedback(false);
-        } : void 0
-      },
-      msg("反馈问题", "Report an issue"),
-      h("span", { "aria-hidden": true }, " ↗")
-    ),
-    fallback: h(
-      React2.Fragment,
-      null,
-      h(
-        "div",
-        { className: "pg-feedback-status", role: "status" },
-        status?.openingFailed ? msg("无法打开链接。", "Could not open the link. ") : null,
-        status ? status.copied ? msg("已复制反馈地址。", "Feedback address copied.") : msg("请选择下方地址手动复制。", "Select the address below to copy it.") : null
-      ),
-      status && !status.copied && h("input", {
-        className: "pg-input pg-feedback-address",
-        readOnly: true,
-        value: feedback,
-        "aria-label": msg("反馈地址", "Feedback address")
-      })
-    )
-  };
-}
-__name(useFeedbackLink, "useFeedbackLink");
+var React3 = __toESM(require("react"), 1);
 
 // src/client/shared/request-scope.js
-var React3 = __toESM(require("react"), 1);
+var React2 = __toESM(require("react"), 1);
 function useRequestScope(dependencies) {
-  const scope = React3.useMemo(() => {
+  const scope = React2.useMemo(() => {
     const requests = /* @__PURE__ */ new Map();
     const scope2 = {
       mounted: false,
@@ -335,13 +264,94 @@ function useRequestScope(dependencies) {
     };
     return scope2;
   }, dependencies);
-  React3.useLayoutEffect(() => {
+  React2.useLayoutEffect(() => {
     scope.mounted = true;
     return () => scope.close();
   }, [scope]);
   return scope;
 }
 __name(useRequestScope, "useRequestScope");
+
+// src/client/shared/feedback.js
+var repository = "https://github.com/tjyyy3/dsh-playground";
+var feedback = repository + "/issues";
+function useFeedbackLink({ copyOnOpenFailure = true } = {}) {
+  const scope = useRequestScope([]);
+  const [status, setStatus] = React3.useState(null);
+  const desktop = window.location?.protocol === "dsh-app:" && window.location.hostname === "app";
+  const copyFeedback = /* @__PURE__ */ __name(async (openingFailed) => {
+    const request = scope.begin("copy");
+    if (!request) return;
+    setStatus(null);
+    try {
+      await navigator.clipboard.writeText(feedback);
+      if (request.isCurrent()) setStatus({ copied: true, openingFailed });
+    } catch {
+      if (request.isCurrent()) setStatus({ copied: false, openingFailed });
+    } finally {
+      request.finish();
+    }
+  }, "copyFeedback");
+  const openFeedback = /* @__PURE__ */ __name(async (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    scope.abort("copy");
+    setStatus(null);
+    if (desktop) return;
+    event.preventDefault();
+    let popup;
+    try {
+      popup = window.open("about:blank", "_blank");
+      if (popup && !popup.closed) {
+        popup.opener = null;
+        const link = popup.document.createElement("a");
+        link.href = feedback;
+        link.rel = "noreferrer";
+        link.click();
+        return;
+      }
+    } catch {
+      popup?.close();
+    }
+    if (copyOnOpenFailure) await copyFeedback(true);
+    else setStatus({ copied: false, openingFailed: true });
+  }, "openFeedback");
+  return {
+    link: h(
+      "a",
+      {
+        className: "pg-feedback-link",
+        href: feedback,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        onClick: openFeedback,
+        title: desktop ? msg("在浏览器打开。右键可复制地址。", "Open in the browser. Right-click to copy the address.") : void 0,
+        onContextMenu: desktop ? (event) => {
+          event.preventDefault();
+          return copyFeedback(false);
+        } : void 0
+      },
+      msg("反馈问题", "Report an issue"),
+      h("span", { "aria-hidden": true }, " ↗")
+    ),
+    fallback: h(
+      React3.Fragment,
+      null,
+      h(
+        "div",
+        { className: "pg-feedback-status", role: "status" },
+        status?.openingFailed ? msg("无法打开链接。", "Could not open the link. ") : null,
+        status ? status.copied ? msg("已复制反馈地址。", "Feedback address copied.") : msg("请选择下方地址手动复制。", "Select the address below to copy it.") : null
+      ),
+      status && !status.copied && h("input", {
+        className: "pg-input pg-feedback-address",
+        readOnly: true,
+        value: feedback,
+        "aria-label": msg("反馈地址", "Feedback address")
+      })
+    )
+  };
+}
+__name(useFeedbackLink, "useFeedbackLink");
 
 // src/client/shared/web-address.js
 function webRootOf(apiBase) {
@@ -456,7 +466,7 @@ __name(summary, "summary");
 function DiagnosticsPanel(props) {
   const scope = useRequestScope([]);
   const [copyResult, setCopyResult] = React4.useState(null);
-  const feedback2 = useFeedbackLink();
+  const feedback2 = useFeedbackLink({ copyOnOpenFailure: false });
   const copy = /* @__PURE__ */ __name(async () => {
     const request = scope.begin("copy");
     if (!request) return;
@@ -2305,16 +2315,22 @@ function SettingsPage({
   const canCompareObservations = Number.isFinite(cliResult?.observedAt) && Number.isFinite(cliUpdate?.observedAt);
   const newerAdvisory = canCompareObservations ? cliUpdate.observedAt > cliResult.observedAt : cliUpdate !== cliResult?.updateAtCheck && cliResult?.version !== cliUpdate?.latest;
   const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== "checking" && (matchingVersion || newerAdvisory);
+  const upgradeScope = useRequestScope([active, cliWarning ? cliUpdate : null]);
   const copyUpgradeRequest = /* @__PURE__ */ __name(async () => {
+    const operation = upgradeScope.begin("copy");
+    if (!operation) return;
+    setUpgradeCopy(null);
     const request = msg(
       "请帮我升级本机的 Playground CLI。先确认正在使用的 CLI 路径、版本和安装方式，参考官方安装或更新说明。执行前列出拟执行的命令和会修改的位置，等我确认后再升级。完成后用 playground --version 核对版本。\n",
       "Help me upgrade the local Playground CLI. Identify the CLI path in use, its version, and how it was installed. Follow the official installation or update instructions. Show me the proposed commands and what they will change, then wait for my confirmation. After upgrading, verify with playground --version.\n"
     );
     try {
       await navigator.clipboard.writeText(request + cliGuide);
-      setUpgradeCopy({ advisory: cliUpdate, copied: true });
+      if (operation.isCurrent()) setUpgradeCopy({ scope: upgradeScope, copied: true });
     } catch {
-      setUpgradeCopy({ advisory: cliUpdate, copied: false });
+      if (operation.isCurrent()) setUpgradeCopy({ scope: upgradeScope, copied: false });
+    } finally {
+      operation.finish();
     }
   }, "copyUpgradeRequest");
   const labels2 = {
@@ -2462,7 +2478,7 @@ function SettingsPage({
                     " ",
                     h("code", null, cliUpdate.current, " → ", cliUpdate.latest)
                   ) : null,
-                  cliWarning && upgradeCopy?.advisory === cliUpdate ? h(
+                  cliWarning && upgradeCopy?.scope === upgradeScope ? h(
                     "p",
                     { className: "pg-settings-cli-manual" },
                     upgradeCopy.copied ? msg("已复制，可粘贴给助手。", "Copied. Paste it into an assistant chat.") : msg("无法复制，可打开安装或更新说明。", "Could not copy. Open the installation and update instructions.")

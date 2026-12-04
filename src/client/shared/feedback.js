@@ -1,23 +1,32 @@
 import * as React from 'react';
 import { msg } from './preferences.js';
 import { h } from './react.js';
+import { useRequestScope } from './request-scope.js';
 
 export const repository = 'https://github.com/tjyyy3/dsh-playground';
 const feedback = repository + '/issues';
 
-export function useFeedbackLink() {
+export function useFeedbackLink({ copyOnOpenFailure = true } = {}) {
+  const scope = useRequestScope([]);
   const [status, setStatus] = React.useState(null);
   const desktop = window.location?.protocol === 'dsh-app:' && window.location.hostname === 'app';
   const copyFeedback = async (openingFailed) => {
+    const request = scope.begin('copy');
+    if (!request) return;
+    setStatus(null);
     try {
       await navigator.clipboard.writeText(feedback);
-      setStatus({ copied: true, openingFailed });
+      if (request.isCurrent()) setStatus({ copied: true, openingFailed });
     } catch {
-      setStatus({ copied: false, openingFailed });
+      if (request.isCurrent()) setStatus({ copied: false, openingFailed });
+    } finally {
+      request.finish();
     }
   };
   const openFeedback = async (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    scope.abort('copy');
+    setStatus(null);
     // Desktop passes HTTPS links to the system browser without reporting the result.
     if (desktop) return;
     event.preventDefault();
@@ -31,13 +40,13 @@ export function useFeedbackLink() {
         link.href = feedback;
         link.rel = 'noreferrer';
         link.click();
-        setStatus(null);
         return;
       }
     } catch {
       popup?.close();
     }
-    await copyFeedback(true);
+    if (copyOnOpenFailure) await copyFeedback(true);
+    else setStatus({ copied: false, openingFailed: true });
   };
 
   return {

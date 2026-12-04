@@ -105,7 +105,7 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
 export function DiagnosticsPanel(props) {
   const scope = useRequestScope([]);
   const [copyResult, setCopyResult] = React.useState(null);
-  const feedback = useFeedbackLink();
+  const feedback = useFeedbackLink({ copyOnOpenFailure: false });
   const copy = async () => {
     const request = scope.begin('copy');
     if (!request) return;

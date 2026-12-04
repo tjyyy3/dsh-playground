@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
+import { useRequestScope } from '../shared/request-scope.js';
 import { PreferenceSetting } from './appearance.js';
 import { DiagnosticsPanel } from './diagnostics.js';
 import { cliStatus } from './cli.js';
@@ -26,15 +27,21 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
     : cliUpdate !== cliResult?.updateAtCheck && cliResult?.version !== cliUpdate?.latest;
   const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== 'checking'
     && (matchingVersion || newerAdvisory);
+  const upgradeScope = useRequestScope([active, cliWarning ? cliUpdate : null]);
   const copyUpgradeRequest = async () => {
+    const operation = upgradeScope.begin('copy');
+    if (!operation) return;
+    setUpgradeCopy(null);
     const request = msg(
       '请帮我升级本机的 Playground CLI。先确认正在使用的 CLI 路径、版本和安装方式，参考官方安装或更新说明。执行前列出拟执行的命令和会修改的位置，等我确认后再升级。完成后用 playground --version 核对版本。\n',
       'Help me upgrade the local Playground CLI. Identify the CLI path in use, its version, and how it was installed. Follow the official installation or update instructions. Show me the proposed commands and what they will change, then wait for my confirmation. After upgrading, verify with playground --version.\n');
     try {
       await navigator.clipboard.writeText(request + cliGuide);
-      setUpgradeCopy({ advisory: cliUpdate, copied: true });
+      if (operation.isCurrent()) setUpgradeCopy({ scope: upgradeScope, copied: true });
     } catch {
-      setUpgradeCopy({ advisory: cliUpdate, copied: false });
+      if (operation.isCurrent()) setUpgradeCopy({ scope: upgradeScope, copied: false });
+    } finally {
+      operation.finish();
     }
   };
   const labels = {
@@ -134,7 +141,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
                 cliWarning ? h('p', { className: 'pg-settings-cli-state' },
                   msg('更新提示 · CLI 需更新', 'Update advisory · CLI update needed'), ' ',
                   h('code', null, cliUpdate.current, ' → ', cliUpdate.latest)) : null,
-                cliWarning && upgradeCopy?.advisory === cliUpdate ? h('p', { className: 'pg-settings-cli-manual' },
+                cliWarning && upgradeCopy?.scope === upgradeScope ? h('p', { className: 'pg-settings-cli-manual' },
                   upgradeCopy.copied ? msg('已复制，可粘贴给助手。', 'Copied. Paste it into an assistant chat.')
                     : msg('无法复制，可打开安装或更新说明。', 'Could not copy. Open the installation and update instructions.')) : null),
               h('div', { className: 'pg-settings-cli-actions' },
