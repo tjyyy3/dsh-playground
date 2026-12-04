@@ -20,7 +20,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const archivedIds = workspaceSnapshot?.archivedSessionIds;
   const archiveAvailable = Array.isArray(archivedIds);
   const archivedSet = new Set(archiveAvailable ? archivedIds : []);
-  const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses);
+  const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses)
+    .filter((session) => !archivedSet.has(session.parentId));
   // Everything below counts, refreshes and selects by default from the tasks that are not archived.
   const taskSessions = allTaskSessions.filter((session) => !archivedSet.has(session.id));
   const archivedTasks = allTaskSessions.filter((session) => archivedSet.has(session.id));
@@ -209,7 +210,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       if (!isCurrent()) return;
       const address = verifiedAddress ?? controllerTaskAddresses?.get(id);
       const item = catalog.byId[id];
-      if (!item || archivedSet.has(id) || (item.parentId || address) && (!address || address.parentSessionId !== item.parentId)
+      if (!item || archivedSet.has(id) || archivedSet.has(item.parentId) || (item.parentId || address) && (!address || address.parentSessionId !== item.parentId)
         || resolution?.kind === 'pending' || verifiedAddress && (address.childSessionId !== id || resolveDestination(destination).kind !== resolution.kind)) {
         setOpenFailure({ scope: actions, owner, message: unavailable });
         return;

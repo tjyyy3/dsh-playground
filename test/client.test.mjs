@@ -12456,11 +12456,16 @@ test('[task-nav] exact child round trip, scoped attribution, and a disappearing 
   tab('主控');
   click(panel.taskDetails(), '查看提交记录');
   assert.equal(page().props.selected, 'a2');
+  const openBeforeArchive = buttonLabeled(f, render(child(render(page()), 'TaskPane')), '打开任务对话');
   const useWorkspaces = panel.props.useWorkspaces;
   panel.props.useWorkspaces = (select) => useWorkspaces((workspace) => select({ ...workspace, archivedSessionIds: ['controller'] }));
   const archived = page();
-  assert.equal(archived.props.selected, 'a1');
-  assert.match(text(render(archived)), /参赛任务已不可见/);
+  assert.equal(archived.props.selected, undefined);
+  const archivedTree = render(archived);
+  assert.match(text(archivedTree), /参赛任务已不可见/);
+  assert.equal(child(archivedTree, 'TaskPane'), undefined);
+  await openBeforeArchive.props.onClick();
+  assert.equal(opened.length, 2);
 });
 
 for (const order of [['a1', 'a2'], ['a2', 'a1']]) {
