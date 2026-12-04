@@ -22,9 +22,10 @@ function starterSuggestions() {
 
 export function ControllerStarterScope({ sessionId, enabled, initializeDraft, children }) {
   const identity = useMemo(() => ({}), [sessionId, enabled, initializeDraft]);
-  const [previews, setPreviews] = useState({});
+  const [previews, setPreviews] = useState([]);
   const [draft, setDraft] = useState(null);
-  const value = enabled ? { sessionId, identity, initializeDraft, previews, setPreviews, draft, setDraft } : null;
+  const preview = previews.findLast((item) => item.identity === identity);
+  const value = enabled ? { sessionId, identity, initializeDraft, preview, setPreviews, draft, setDraft } : null;
   return h(StarterScope.Provider, { value }, children);
 }
 
@@ -32,7 +33,7 @@ export function ControllerStarterPreview({ sessionId }) {
   const scope = useContext(StarterScope);
   const active = Boolean(scope && scope.sessionId === sessionId && scope.draft?.identity === scope.identity);
   const hasDraft = active && scope.draft.hasDraft;
-  const preview = active && [scope.previews.pointer, scope.previews.keyboard].find((item) => item?.identity === scope.identity);
+  const preview = active && scope.preview;
   const ref = useRef(null);
   useLayoutEffect(() => {
     const overlay = ref.current;
@@ -81,19 +82,23 @@ export function ControllerStarterDock({ sessionId, input }) {
   const dock = useRef(null);
   const hasDraft = Boolean(input?.draft || input?.occurrences?.length || input?.attachmentIds?.length);
   const matchesSession = Boolean(scope && scope.sessionId === sessionId);
-  const previewing = matchesSession && [scope.previews.pointer, scope.previews.keyboard].some((item) => item?.identity === scope.identity);
+  const previewing = matchesSession && Boolean(scope.preview);
   useLayoutEffect(() => {
     if (!matchesSession) return;
     scope.setDraft({ identity: scope.identity, hasDraft });
   }, [scope?.identity, matchesSession, hasDraft]);
   useLayoutEffect(() => {
-    const document = dock.current?.ownerDocument;
-    if (!previewing || !document) return;
+    const seat = dock.current?.closest('[data-composer-seat]');
+    if (!previewing || !seat) return;
     const dismiss = (event) => {
-      if (event.key === 'Escape') scope.setPreviews({});
+      if (event.key !== 'Escape' || event.isComposing || event.repeat || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey
+        || !event.target?.closest?.('[data-composer-input], .pg-starter-options')) return;
+      // DSH's window shortcut ignores a consumed Escape, so dismissal cannot arm Stop.
+      event.preventDefault();
+      scope.setPreviews([]);
     };
-    document.addEventListener('keydown', dismiss, true);
-    return () => document.removeEventListener('keydown', dismiss, true);
+    seat.addEventListener('keydown', dismiss, true);
+    return () => seat.removeEventListener('keydown', dismiss, true);
   }, [scope?.identity, previewing]);
   if (!matchesSession) return null;
   const selection = feedback?.identity === scope.identity ? feedback : null;
@@ -106,12 +111,11 @@ export function ControllerStarterDock({ sessionId, input }) {
     stale: msg('主控对话已切换。', 'The controller chat changed.'),
     blocked: msg('输入框暂时无法预填。', 'The composer is temporarily unavailable.'),
   };
-  const showPreview = (label, source) => scope.setPreviews((current) => ({
-    ...current, [source]: { identity: scope.identity, label },
-  }));
+  const showPreview = (label, source) => scope.setPreviews((current) => [
+    ...current.filter((item) => item.source !== source), { identity: scope.identity, label, source },
+  ]);
   const hidePreview = (label, source) => scope.setPreviews((current) =>
-    current[source]?.identity === scope.identity && current[source].label === label
-      ? { ...current, [source]: null } : current);
+    current.filter((item) => item.source !== source || item.identity !== scope.identity || item.label !== label));
   const copySuggestion = async () => {
     const request = requestScope.begin('copy');
     if (!request) return;
@@ -133,7 +137,7 @@ export function ControllerStarterDock({ sessionId, input }) {
         onBlur: () => hidePreview(label, 'keyboard'),
         onClick: () => {
           requestScope.abort('copy');
-          scope.setPreviews({});
+          scope.setPreviews([]);
           const result = scope.initializeDraft(sessionId, prompt);
           const copyAvailable = hasDraft || result === 'appended';
           setFeedback({ identity: scope.identity, prompt, result, copyAvailable });

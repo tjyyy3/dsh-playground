@@ -7053,6 +7053,12 @@ test('controller starters only fill on selection and can copy without altering t
   assert.match(text(renderPreview()), /questionable findings/);
   button('Review results').props.onPointerLeave();
   assert.match(text(renderPreview()), /validation plan/);
+  button('Review the plan first').props.onBlur();
+  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
+  button('Review the plan first').props.onFocus({ currentTarget: { matches: () => true } });
+  assert.match(text(renderPreview()), /validation plan/);
+  button('Review the plan first').props.onBlur();
+  assert.match(text(renderPreview()), /questionable findings/);
   click('Review the plan first');
   assert.equal(renderPreview(), undefined);
   const prompt = requests[0][1];
