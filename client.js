@@ -2306,10 +2306,11 @@ function SettingsPage({
   const [upgradeCopy, setUpgradeCopy] = React7.useState(null);
   const { version: version2 } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
-  const matchingVersion = cliResult?.version === cliUpdate?.current;
-  const canCompareObservations = Number.isFinite(cliResult?.observedAt) && Number.isFinite(cliUpdate?.observedAt);
-  const newerAdvisory = canCompareObservations ? cliUpdate.observedAt > cliResult.observedAt : cliUpdate !== cliResult?.updateAtCheck && cliResult?.version !== cliUpdate?.latest;
-  const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== "checking" && (matchingVersion || newerAdvisory);
+  const lastCliResult = cliResult?.status === "checking" ? cliResult.previous : cliResult;
+  const matchingVersion = lastCliResult?.version === cliUpdate?.current;
+  const canCompareObservations = Number.isFinite(lastCliResult?.observedAt) && Number.isFinite(cliUpdate?.observedAt);
+  const newerAdvisory = canCompareObservations ? cliUpdate.observedAt > lastCliResult.observedAt : cliUpdate !== lastCliResult?.updateAtCheck && lastCliResult?.version !== cliUpdate?.latest;
+  const cliWarning = cliUpdate?.current && cliUpdate?.latest && (matchingVersion || newerAdvisory);
   const upgradeScope = useRequestScope([active, cliWarning ? cliUpdate : null]);
   const copyUpgradeRequest = /* @__PURE__ */ __name(async () => {
     const operation = upgradeScope.begin("copy");
@@ -8786,7 +8787,7 @@ function ControllerPanel(props) {
     const request = cliScope.begin("version");
     if (!request) return;
     const updateAtCheck = selection.cliUpdate;
-    setCliResult({ status: "checking" });
+    setCliResult({ status: "checking", previous: selection.cliResult });
     let result;
     try {
       result = await props.query({ action: "cli_version" }, request.signal);

@@ -10503,6 +10503,25 @@ test('[onboarding] settings follow the order of manual CLI checks and changed Ho
   assert.ok(h.f.find(section(), buttonLabelled('重试')));
 });
 
+test('[onboarding] a pending CLI check leaves the current advisory and copy result visible', async (t) => {
+  const clipboard = deferred();
+  const probe = deferred();
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: () => clipboard.promise } }));
+  const h = await settingsPageFixture(t, { cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
+  h.props.query = () => probe.promise;
+  const section = () => h.f.find(h.render(), (node) => node.props?.['data-section'] === 'cli');
+  const click = (label) => h.f.find(section(), buttonLabelled(label)).props.onClick();
+  const copying = click('复制升级说明');
+  const checking = click('检测本机 CLI');
+  assert.match(text(section()), /正在检测.*CLI 需更新.*复制升级说明/);
+  clipboard.resolve();
+  await copying;
+  assert.match(text(section()), /已复制，可粘贴给助手/);
+  probe.resolve({ status: 'runnable', version: '1.0.0' });
+  await checking;
+  assert.match(text(section()), /可运行.*CLI 需更新.*已复制，可粘贴给助手/);
+});
+
 for (const result of [{ status: 'runnable', version: '1.0.0' }, { status: 'timeout' }]) {
   test(`[onboarding] a newer advisory survives an in-flight manual probe that reports ${result.status}`, async (t) => {
     const h = await settingsPageFixture(t, { cliUpdate: { current: '1.0.0', latest: '1.0.1' } });

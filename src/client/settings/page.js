@@ -21,12 +21,12 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
   const [upgradeCopy, setUpgradeCopy] = React.useState(null);
   const { version } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
-  const matchingVersion = cliResult?.version === cliUpdate?.current;
-  const canCompareObservations = Number.isFinite(cliResult?.observedAt) && Number.isFinite(cliUpdate?.observedAt);
-  const newerAdvisory = canCompareObservations ? cliUpdate.observedAt > cliResult.observedAt
-    : cliUpdate !== cliResult?.updateAtCheck && cliResult?.version !== cliUpdate?.latest;
-  const cliWarning = cliUpdate?.current && cliUpdate?.latest && cliResult?.status !== 'checking'
-    && (matchingVersion || newerAdvisory);
+  const lastCliResult = cliResult?.status === 'checking' ? cliResult.previous : cliResult;
+  const matchingVersion = lastCliResult?.version === cliUpdate?.current;
+  const canCompareObservations = Number.isFinite(lastCliResult?.observedAt) && Number.isFinite(cliUpdate?.observedAt);
+  const newerAdvisory = canCompareObservations ? cliUpdate.observedAt > lastCliResult.observedAt
+    : cliUpdate !== lastCliResult?.updateAtCheck && lastCliResult?.version !== cliUpdate?.latest;
+  const cliWarning = cliUpdate?.current && cliUpdate?.latest && (matchingVersion || newerAdvisory);
   const upgradeScope = useRequestScope([active, cliWarning ? cliUpdate : null]);
   const copyUpgradeRequest = async () => {
     const operation = upgradeScope.begin('copy');

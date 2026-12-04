@@ -227,7 +227,7 @@ function ControllerPanel(props) {
     const request = cliScope.begin('version');
     if (!request) return;
     const updateAtCheck = selection.cliUpdate;
-    setCliResult({ status: 'checking' });
+    setCliResult({ status: 'checking', previous: selection.cliResult });
     let result;
     try {
       result = await props.query({ action: 'cli_version' }, request.signal);
