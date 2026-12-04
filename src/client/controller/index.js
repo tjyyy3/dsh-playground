@@ -16,7 +16,7 @@ import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
 import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader, useNoticeEnabled } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
 import { HomePanel, useHomeSections } from '../home/index.js';
-import { matchesControllerTask, matchesLinkedControllerTask, playgroundTaskSessions } from '../tasks/sessions.js';
+import { playgroundTaskSessions, resolveControllerDestination } from '../tasks/sessions.js';
 import { AuthoringPanel } from '../authoring/index.js';
 import { currentReply, taskEvidence } from './task-evidence.js';
 import { challengeProgress } from './challenge-progress.js';
@@ -599,30 +599,37 @@ function ControllerPanel(props) {
   };
   const workflowById = new Map(workflowTasks.map(({ session, state }) => [session.id, state]));
   const ownerStates = new Map(workflowById);
-  for (const session of challengeGroups.size ? playgroundTaskSessions(sessions, controllerTaskAddresses) : []) {
-    if (ownerStates.has(session.id)) continue;
-    const projection = sessions.projectionsBySession?.[session.id];
-    ownerStates.set(session.id, (projection?.state === 'ready' ? projection.values : session.projectionValues)?.playgroundTask);
+  if (challengeGroups.size) {
+    const knownSessions = new Set([...sessions.ids, ...workspaces.archivedSessionIds ?? [], ...Object.keys(sessions.projectionsBySession ?? {})]);
+    for (const session of Object.values(sessions.byId)) {
+      if (session?.parentId) knownSessions.add(session.id);
+    }
+    for (const id of knownSessions) {
+      if (ownerStates.has(id)) continue;
+      const projection = sessions.projectionsBySession?.[id];
+      const values = projection?.state === 'ready' ? projection.values : sessions.byId[id]?.projectionValues;
+      if (values?.playgroundTask) ownerStates.set(id, values.playgroundTask);
+    }
   }
   const accountResults = resultsSnapshot?.account === taskAccount && resultsSnapshot?.baseUrl === configuredBase ? resultsSnapshot : null;
   const milestonesByChallenge = new Map(accountResults?.milestones.map((item) =>
     [item.challengeId, { ...item, baseUrl: accountResults.baseUrl }]));
   const navigation = React.useRef(null);
   React.useLayoutEffect(() => { navigation.current = { sessions, controllerTaskAddresses, controllerTaskLinks, view, workspaceId, expectedId,
-    archived: workspaces.archivedSessionIds, taskAccount, configuredBase }; });
+    archived: workspaces.archivedSessionIds, taskAccount, configuredBase, rowsPending: tasks?.kind !== 'ready' }; });
   const showHistory = (item, challenge, attempt) => {
     const latest = navigation.current;
     if (latest.view !== 'controller' || latest.expectedId !== expectedId || latest.workspaceId !== workspaceId
       || latest.taskAccount !== taskAccount || latest.configuredBase !== configuredBase) return;
     const address = item && { parentSessionId: expectedId, childSessionId: item.childId, mode: item.mode };
     const target = { address, challengeId: challenge.id, baseUrl: challenge.baseUrl, attempt, account: taskAccount, workspaceId };
-    if (address && !matchesControllerTask(target, latest.sessions, latest.controllerTaskAddresses, latest.archived)) {
-      if (attempt || !matchesLinkedControllerTask(target, latest.sessions, latest.controllerTaskLinks, latest.archived)) {
-        setTaskActionStatus('无法核对参赛任务或父子对话地址，请刷新任务。');
-        return;
-      }
-      target.linked = true;
+    const destination = address && resolveControllerDestination(target, latest.sessions, latest.controllerTaskAddresses,
+      latest.controllerTaskLinks, latest.archived, latest.rowsPending);
+    if (target.baseUrl !== latest.configuredBase || destination?.kind === 'unavailable') {
+      setTaskActionStatus('无法核对参赛任务或父子对话地址，请刷新任务。');
+      return;
     }
+    if (destination?.kind === 'bound') target.requireBinding = true;
     setTaskActionStatus('');
     setSubmissionDestination(target);
     setView('submissions');
@@ -721,6 +728,9 @@ function ControllerPanel(props) {
       h('div', { className: 'pg-controller-group-rows' }, rows.map((item) => listRow(item, compact))));
     if (!progress) return details;
     const { stage, attempt } = progress;
+    const address = attempt && controllerTaskAddresses.get(progress.row?.childId);
+    const historyRow = address && resolveControllerDestination({ address, challengeId: challenge.id, baseUrl: challenge.baseUrl, workspaceId },
+      sessions, controllerTaskAddresses, controllerTaskLinks, workspaces.archivedSessionIds).kind === 'bound' ? progress.row : undefined;
     const primary = stage === 4 ? msg('查看分数', 'View score') : stage === 3 ? msg('查看提交', 'View submission')
       : stage === 2 ? msg('查看结果', 'View result') : msg('查看任务', 'View task');
     return h('article', { key, className: 'pg-challenge-card', 'data-compact': compact || undefined }, details,
@@ -728,7 +738,7 @@ function ControllerPanel(props) {
         h('li', { key: label, 'aria-current': stage === i + 1 ? 'step' : undefined }, label))),
         progress.detail ? h('strong', null, progress.detail) : null),
       h('button', { type: 'button', className: 'pg-button pg-challenge-primary', onClick: () => {
-        if (stage >= 3) showHistory(progress.row, challenge, stage === 4 || !progress.row ? attempt : undefined);
+        if (stage >= 3) showHistory(historyRow, challenge, stage === 4 || !historyRow ? attempt : undefined);
         else {
           setGroupOpen((groups) => new Map(groups).set(key, true));
           openDetailsRow(progress.row, false);
@@ -737,7 +747,6 @@ function ControllerPanel(props) {
       } }, primary),
       h('details', { className: 'pg-challenge-info' },
         h('summary', { 'aria-label': msg('进度依据', 'Progress evidence') }, 'ⓘ'),
-        progress.detail ? h('p', { className: 'pg-challenge-receipt' }, progress.detail) : null,
         h('p', null, msg('有宿主运行记录才标为「在做」。只有平台提交编号和平台评分能推进后两格。Agent 自述和本地测试分数不能作为依据。',
           'In progress requires a host run record. Submission and scoring require a platform ID and score. Agent reports and local scores do not count.'))));
   };
@@ -930,7 +939,8 @@ function ControllerPanel(props) {
         view === 'settings' ? h(ReleaseStatusPanel, { query: props.query, checks: props.releaseChecks,
           installRelease: props.installRelease, visit: releaseVisit, onAvailable: setReleaseAvailable,
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
-      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: taskAccount, accountName, authStatus, platformBase: configuredBase, controllerTaskAddresses, controllerTaskLinks, submissionDestination } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {}) })) : null),
+      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: taskAccount, accountName, authStatus, platformBase: configuredBase, controllerTaskAddresses, controllerTaskLinks,
+        controllerRowsPending: tasks?.kind !== 'ready', controllerWorkspaceId: workspaceId, submissionDestination } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {}) })) : null),
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
         authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory }) : null,

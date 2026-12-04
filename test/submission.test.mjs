@@ -207,6 +207,36 @@ test('#74: track accepts official CLI/API IDs and preserves a created attempt wh
   assert.equal(f.state().receipt.scoringState.finalScore, 0);
 });
 
+test('a confirmed Agent receipt retains the verifying account across results reads', async (t) => {
+  const f = await fixture(t, { author: 9 });
+  const tracked = await f.workflow.track({ attempt_id: 41 }, f.exec);
+  f.record(tracked);
+  assert.equal(f.state().receipt.authorId, 9);
+  assert.equal(f.state().receipt.verifiedAccountId, 5);
+
+  f.client.getCurrentUser = async () => ({ authenticated: true, user: { id: 6 } });
+  f.client.getAttempt = async (id) => ({ id, authorId: 9, challengeId: 'challenge-a', status: 'final' });
+  f.record(await f.workflow.results({}, f.exec));
+  assert.equal(f.state().receipt.status, 'final');
+  assert.equal(f.state().receipt.verifiedAccountId, 5);
+});
+
+test('retracking the latest legacy Agent receipt verifies its account without adding an attempt', async (t) => {
+  const f = await fixture(t, { author: 9 });
+  const tracked = await f.workflow.track({ attempt_id: 41, submission_state: 'created' }, f.exec);
+  f.record(tracked);
+  const { verifiedAccountId, ...legacy } = f.state().receipt;
+  f.setState({ ...f.state(), receipt: legacy });
+  const priorResults = await f.workflow.results({}, f.exec);
+  const retry = await f.workflow.track({ attempt_id: 41 }, f.exec);
+  assert.equal(retry.alreadyTracked, true);
+  f.record(retry);
+  f.record(priorResults);
+  assert.deepEqual(f.state().attemptIds, [41]);
+  assert.deepEqual(f.state().receipt, { ...legacy, verifiedAccountId: 5 });
+  assert.equal((await f.workflow.track({ attempt_id: 41 }, f.exec)).workflow, undefined);
+});
+
 test('reading a prior receipt keeps the new submission pending until its own attempt is tracked', async (t) => {
   const f = await fixture(t);
   f.record(await f.workflow.track({ attempt_id: 7, submission_state: 'uploaded' }, f.exec));

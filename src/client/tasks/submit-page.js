@@ -386,14 +386,16 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
         } }) : null));
 }
 
-export function SubmitPage({ active, account, accountName, authStatus, platformBase, destination, destinationError, linkedTask, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
+export function SubmitPage({ active, account, accountName, authStatus, platformBase, destination, resolution, destinationError, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
   refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics }) {
   const [tab, setTab] = React.useState({ view: 'tasks' });
   const failed = Boolean(destinationError);
-  const arrived = destination && (tab.destination !== destination || tab.failed !== failed);
-  const view = arrived ? (!failed && destination.attempt ? 'scores' : 'tasks') : tab.view;
-  const setView = (view) => setTab({ view, destination, failed });
+  const pending = resolution?.kind === 'pending';
+  const linkedTask = resolution?.kind === 'linked' ? resolution.link : undefined;
+  const arrived = destination && (tab.destination !== destination || tab.failed !== failed || (destination.attempt && tab.pending !== pending));
+  const view = arrived ? (!failed && !pending && destination.attempt ? 'scores' : 'tasks') : tab.view;
+  const setView = (view) => setTab({ view, destination, failed, pending });
   const [picked, setPicked] = React.useState(null);
   const [comparison, setComparison] = React.useState({});
   const [filtersByAccount, setFilters] = React.useState({});
@@ -407,13 +409,13 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
       heading?.focus();
     }
     setView(view);
-    setPicked({ scope: accountScope, attempt: failed ? undefined : destination.attempt });
+    setPicked({ scope: accountScope, attempt: failed || pending ? undefined : destination.attempt });
     setComparison({ scope: accountScope, keys: [] });
     setFilters({ scope: accountScope, challenge: destination.challengeId });
-  }, [destination, arrived, failed, active, view]);
-  const scoreActive = active && view === 'scores';
+  }, [destination, arrived, failed, pending, active, view]);
+  const scoreActive = active && view === 'scores' && !pending;
   const taskActive = active && view === 'tasks';
-  const viewScope = useRequestScope([active, account, view, selected, linkedTask && destination]);
+  const viewScope = useRequestScope([active, account, view, selected, destination, resolution?.kind]);
   const feedback = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
   const history = useHistory(query, scoreActive, { account }, 6);
   const session = byId[selected];
@@ -450,7 +452,11 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   const pane = (data) => h(TaskPane, { ...data, session, archived, archive: taskArchive, archiveError: feedback.archiveError, openConversation: openTaskConversation, openError: feedback.openError, workspaceOf, nav,
     platformBase, history: { query, account, authStatus, active: taskActive, tasks, attempts: store.attempts, openScore } });
   let taskContent;
-  if (linkedTask) {
+  if (pending) {
+    taskContent = resolution.readProjection && session && useSessionAccess && refreshProjections
+      ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, account, activeView: taskActive })
+      : h('p', { role: 'status', className: 'pg-note' }, msg('正在读取任务状态…', 'Loading task status…'));
+  } else if (linkedTask) {
     taskContent = h(LinkedTaskPane, { key: JSON.stringify([selected, account, linkedTask.challenge.id, linkedTask.challenge.baseUrl]), session,
       link: linkedTask, openConversation: openTaskConversation, openError: feedback.openError, query, account, authStatus, active: taskActive, nav });
   } else if (session && (archived || projection?.state !== 'ready')) {
@@ -464,7 +470,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
       taskSessions.length ? msg('请选择参赛任务。', 'Select a participation task.') : msg('暂无参赛任务。', 'No participation tasks yet.'));
   }
   const taskPane = h('div', { className: 'pg-submit-task-grid', 'data-linked-history': linkedTask ? true : undefined },
-    h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: linkedTask ? undefined : taskArchive,
+    h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: linkedTask || pending ? undefined : taskArchive,
       selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto, linkedTitle: linkedTask && linkedTitle(session, linkedTask) }),
     taskContent);
   const challengeOptions = history.challenges || [...new Map((history.items || []).map(({ challengeId, challengeTitle }) => [challengeId, challengeTitle])).entries()];

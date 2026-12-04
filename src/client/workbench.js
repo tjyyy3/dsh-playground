@@ -8,10 +8,10 @@ import { css } from './shared/styles.js';
 import { SubmitPage } from './tasks/submit-page.js';
 import { AuthStatusPanel } from './settings/auth.js';
 import { CatalogPanel } from './catalog/index.js';
-import { matchesControllerTask, matchesLinkedControllerTask, playgroundTaskSessions } from './tasks/sessions.js';
+import { resolveControllerDestination, playgroundTaskSessions } from './tasks/sessions.js';
 import { ArchivedTaskRow, TaskDetailDrawer, TaskSummaryRow } from './tasks/list.js';
 
-function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, submissionDestination, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
+function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, controllerRowsPending, controllerWorkspaceId, submissionDestination, account, accountName, authStatus, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
   const catalog = useSessions((state) => state);
   // DSH's archive set lives on the workspace list snapshot. Without it nothing counts as archived and
@@ -28,20 +28,30 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [navigation, setNavigation] = React.useState({});
   const newDestination = active && submissionDestination && submissionDestination !== navigation.received ? submissionDestination : null;
-  const matchesDestination = (target) => {
-    return target.account === account && target.baseUrl === props.platformBase
-      && (!target.address || (target.linked ? matchesLinkedControllerTask(target, catalog, controllerTaskLinks, archivedIds)
-        : matchesControllerTask(target, catalog, controllerTaskAddresses, archivedIds)));
-  };
   const unavailable = msg('参赛任务已不可见，或父子对话地址已变更。请重新选择任务。', 'The task is unavailable or its child chat address changed. Select a task again.');
   const destination = newDestination ?? navigation.target;
-  const lostTarget = Boolean(destination && ((!newDestination && navigation.failed) || !matchesDestination(destination)));
-  React.useLayoutEffect(() => {
-    if (newDestination || (lostTarget && !navigation.failed)) {
-      setNavigation({ received: destination, target: destination, failed: lostTarget });
-      if (!lostTarget) setDrawerOpen(false);
+  const bound = !newDestination && navigation.bound;
+  const resolveDestination = (target) => {
+    if ((!newDestination && navigation.failed) || (target.address && controllerWorkspaceId && target.workspaceId !== controllerWorkspaceId)) {
+      return { kind: 'unavailable' };
     }
-  }, [newDestination, destination, lostTarget, navigation.failed]);
+    const checkingAuth = authStatus === 'checking' || authStatus === 'unavailable';
+    const accountMismatch = target.account !== account && (!checkingAuth || account != null);
+    const platformMismatch = target.baseUrl !== props.platformBase && (!checkingAuth || props.platformBase);
+    if (accountMismatch || platformMismatch) return { kind: 'unavailable' };
+    if (checkingAuth) return { kind: 'pending' };
+    return target.address
+      ? resolveControllerDestination(bound ? { ...target, requireBinding: true } : target, catalog, controllerTaskAddresses, controllerTaskLinks, archivedIds, controllerRowsPending)
+      : { kind: 'bound' };
+  };
+  const resolution = destination && resolveDestination(destination);
+  const lostTarget = resolution?.kind === 'unavailable';
+  const destinationBound = Boolean(bound || (destination?.address && resolution.kind === 'bound'));
+  React.useLayoutEffect(() => {
+    if (newDestination || (lostTarget && !navigation.failed) || destinationBound && !bound) {
+      setNavigation({ received: destination, target: destination, failed: lostTarget, bound: destinationBound });
+    }
+  }, [newDestination, destination, lostTarget, navigation.failed, destinationBound, bound]);
   const [showArchived, setShowArchived] = React.useState(false);
   // Id of the conversation whose archive change is in flight, and the last failure with the conversation
   // it belongs to: a drawer shows only its own task's failure.
@@ -139,10 +149,10 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   });
   const selectedSession = (drawerOpen ? allTaskSessions : taskSessions).find((item) => item.id === selected) ?? taskSessions[0];
   const session = destination && !lostTarget ? catalog.byId[destination.address?.childSessionId] : selectedSession;
-  const linkedDestination = destination?.linked && !lostTarget ? destination : undefined;
-  const currentAddress = linkedDestination?.address ?? (session && controllerTaskAddresses?.get(session.id));
+  const verifiedAddress = resolution?.kind === 'bound' || resolution?.kind === 'linked' ? destination.address : undefined;
+  const currentAddress = verifiedAddress ?? (session && controllerTaskAddresses?.get(session.id));
   const actions = useRequestScope([active, section, account, section === 'submissions' ? session?.id : undefined,
-    currentAddress?.parentSessionId, currentAddress?.mode, session?.parentId, linkedDestination]);
+    currentAddress?.parentSessionId, currentAddress?.mode, session?.parentId, destination, resolution?.kind]);
   const isVisible = (entry) => entry.scope === actions && (!entry.owner || entry.owner.isCurrent());
   const archiveBusy = isVisible(archiveStatus) ? archiveStatus.busy : '';
   const archiveError = isVisible(archiveStatus) ? archiveStatus.error ?? noArchiveError : noArchiveError;
@@ -196,10 +206,10 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       // Let a caller close its drawer before navigation, and validate again after yielding.
       await Promise.resolve();
       if (!isCurrent()) return;
-      const address = linkedDestination?.address ?? controllerTaskAddresses?.get(id);
+      const address = verifiedAddress ?? controllerTaskAddresses?.get(id);
       const item = catalog.byId[id];
       if (!item || archivedSet.has(id) || (item.parentId || address) && (!address || address.parentSessionId !== item.parentId)
-        || linkedDestination && (address.childSessionId !== id || !matchesDestination(linkedDestination))) {
+        || resolution?.kind === 'pending' || verifiedAddress && (address.childSessionId !== id || resolveDestination(destination).kind !== resolution.kind)) {
         setOpenFailure({ scope: actions, owner, message: unavailable });
         return;
       }
@@ -213,8 +223,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     } finally { action.finish(); }
   };
   if (section === 'submissions') return h(SubmitPage, {
-    active, account, accountName, destination, destinationError: lostTarget ? unavailable : '',
-    linkedTask: linkedDestination && controllerTaskLinks.get(linkedDestination.address.childSessionId),
+    active, account, accountName, authStatus, destination, resolution, destinationError: lostTarget ? unavailable : '',
     workspaces: workspaceSnapshot?.items, taskSessions, archivedTasks, archive,
     byId: catalog.byId, projections: catalog.projectionsBySession, selected: session?.id, select: (id) => {
       if (lostTarget || destination?.address?.childSessionId !== id) setNavigation({ received: navigation.received });

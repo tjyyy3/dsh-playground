@@ -12327,12 +12327,12 @@ test('[task-nav] exact child round trip, scoped attribution, and a disappearing 
   const tab = (label) => f.find(panel.render(), (n) => n.props?.role === 'tab' && text(n) === label).props.onClick();
   const child = (tree, name) => f.find(tree, (n) => n.type?.name === name);
   const render = (element, extra) => f.render(element.type, { ...element.props, ...extra });
-  const page = () => {
+  const page = (extra) => {
     const slot = f.find(panel.render(), (n) => n.type === 'playground.library' && n.props.section === 'submissions');
     const library = f.registrations.get('playground.library');
     return f.render(library.Component, { ...library.definition.inject(), ...slot.props,
       useSessions: panel.props.useSessions, useWorkspaces: panel.props.useWorkspaces, query: read,
-      openTask: panel.props.openTask, useSessionAccess: () => true, refreshProjections: async () => {}, run: fail, submission: fail });
+      openTask: panel.props.openTask, useSessionAccess: () => true, refreshProjections: async () => {}, run: fail, submission: fail, ...extra });
   };
   tab('提交');
   assert.equal(page().props.selected, 'b');
@@ -12368,6 +12368,22 @@ test('[task-nav] exact child round trip, scoped attribution, and a disappearing 
   assert.deepEqual(opened, [{ parentSessionId: 'controller', childSessionId: 'a2', mode: 'continuable' }]);
   assert.ok(queries.some((input) => input.challengeId === 'a' && input.action === 'my_attempts'));
   assert.ok(queries.some((input) => input.challengeId === 'a' && input.attemptId === 21));
+  catalog.projectionsBySession.a2 = { state: 'loading' };
+  const pending = page();
+  assert.equal(pending.props.selected, 'a2');
+  assert.doesNotMatch(text(render(pending)), /参赛任务已不可见/);
+  assert.equal(child(render(pending), 'TaskPane'), undefined, 'a loading projection cannot expose task actions');
+  await click(render(detail), '打开任务对话');
+  assert.equal(opened.length, 1);
+  catalog.projectionsBySession.a2 = { state: 'ready', values: byId.a2.projectionValues };
+  assert.equal(page().props.selected, 'a2');
+  assert.doesNotMatch(text(render(page())), /参赛任务已不可见/);
+  const reconnecting = page({ account: undefined, authStatus: 'checking' });
+  assert.equal(reconnecting.props.selected, 'a2');
+  assert.match(text(render(reconnecting)), /正在读取任务状态/);
+  assert.doesNotMatch(text(render(reconnecting)), /参赛任务已不可见|打开任务对话/);
+  assert.equal(page({ authStatus: 'authenticated' }).props.selected, 'a2');
+  delete catalog.projectionsBySession.a2;
   tab('主控');
   click(panel.taskDetails(), '查看提交记录');
   page();
@@ -12595,7 +12611,7 @@ test('[task-nav] a verified unbound child opens read-only history and returns to
   const page = () => {
     const slot = f.find(panel.render(), (n) => n.type === 'playground.library' && n.props.section === 'submissions');
     return f.render(library.Component, { ...library.definition.inject(), ...slot.props,
-      useSessions: panel.props.useSessions, openTask: panel.props.openTask, useSessionAccess: fail, refreshProjections: fail,
+      useSessions: panel.props.useSessions, openTask: panel.props.openTask, useSessionAccess: () => true, refreshProjections: async () => {},
       useWorkspaces: (select) => select({ archivedSessionIds: [] }), archiveTask: fail, unarchiveTask: fail,
       run: fail, submission: fail, materials: fail, query: async (input) => {
         reads.push(input);
@@ -12634,6 +12650,22 @@ test('[task-nav] a verified unbound child opens read-only history and returns to
   const open = buttonLabeled(f, render(pane), '打开任务对话');
   await open.props.onClick();
   assert.deepEqual(opened, [{ parentSessionId: 'controller', childSessionId: 'linked', mode: 'continuable' }]);
+  catalog.projectionsBySession.linked = { state: 'loading' };
+  assert.equal(page().props.selected, 'linked');
+  assert.doesNotMatch(text(render(page())), /参赛任务已不可见/);
+  assert.equal(component(render(page()), 'TaskPane'), undefined);
+  assert.equal(component(render(page()), 'LinkedTaskPane'), undefined);
+  await open.props.onClick();
+  assert.equal(opened.length, 1);
+  catalog.projectionsBySession.linked = { state: 'ready', values: { playgroundTask: {
+    task: { challengeId: challenge.id, baseUrl: railBase }, attemptIds: [21],
+  } } };
+  assert.equal(page().props.selected, 'linked');
+  assert.equal(component(render(page()), 'LinkedTaskPane'), undefined);
+  const selectedTask = component(render(page()), 'SelectedTask');
+  assert.equal(selectedTask.props.session.id, 'linked');
+  await buttonLabeled(f, render(render(render(selectedTask))), '打开任务对话').props.onClick();
+  assert.deepEqual(opened[1], opened[0]);
   rows[1].challenge = { ...challenge, id: 'different' };
   t.mock.timers.tick(4000);
   await settle();
@@ -12641,7 +12673,7 @@ test('[task-nav] a verified unbound child opens read-only history and returns to
   assert.equal(lost.props.selected, 'bound');
   assert.match(text(render(lost)), /参赛任务已不可见/);
   await open.props.onClick();
-  assert.equal(opened.length, 1);
+  assert.equal(opened.length, 2);
 });
 
 test('[task-nav] current child directory, copy denial and current-run timing', async (t) => {
@@ -12706,3 +12738,53 @@ test('[task-nav] detail opens the pending material card and drops it after the d
   assert.deepEqual(decisions, [['deny', railSession, railMaterial.requestId]]);
   assert.doesNotMatch(text(view.update({})), /等你处理|拒绝本次请求/);
 });
+
+test('[progress ownership] an Agent receipt advances only its verifying account', async (t) => {
+  const challenge = { ...railChallenge, id: 'agent-attempt' };
+  const taskRows = [{ childId: 'active', challenge, mode: 'continuable', state: 'running' }];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows });
+  const { f } = panel;
+  const receipt = { attemptId: 9, authorId: 'agent-account', identity: 'agent', tracked: true,
+    scoringState: { state: 'evaluating' } };
+  const state = { task: { challengeId: challenge.id, baseUrl: railBase }, receipt, attemptIds: [9] };
+  const byId = { active: { id: 'active', parentId: 'controller', projectionValues: { playgroundTask: state } } };
+  panel.props.useSessions = (select) => select({ ids: ['active'], byId });
+  const authAs = (id) => f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel')
+    .props.onStatusChange('authenticated', { id }, railBase);
+  const card = () => f.find(panel.sidebar(), (n) => n.props?.className === 'pg-challenge-card');
+  authAs(railAccount);
+  assert.match(text(card()), /在做 · 2\/4/);
+  receipt.verifiedAccountId = railAccount;
+  assert.match(text(card()), /已提交 · 3\/4.*#9/);
+  receipt.scoringState = { state: 'final', scoreIsFinal: true, displayScore: 0 };
+  assert.match(text(card()), /已出分 · 4\/4.*最终分 0/);
+  assert.equal((text(card()).match(/最终分 0/g) ?? []).length, 1);
+  authAs('different-account');
+  assert.match(text(card()), /在做 · 2\/4/);
+  assert.doesNotMatch(text(card()), /#9|最终分 0/);
+});
+
+for (const parentId of ['controller', 'other-controller']) {
+  test('[progress ownership] duplicate owned by hidden child of ' + parentId + ' opens only its score', async (t) => {
+    const challenge = { ...railChallenge, id: 'same-attempt' };
+    const taskRows = [{ childId: 'active', challenge, mode: 'continuable', state: 'running' }];
+    const panel = await codexSidebarFixture(t, undefined, { taskRows });
+    const { f } = panel;
+    const state = { task: { challengeId: challenge.id, baseUrl: railBase }, attemptIds: [7], receipt: {
+      attemptId: 7, authorId: railAccount, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 25 },
+    } };
+    const byId = { active: { id: 'active', parentId: 'controller', projectionValues: { playgroundTask: state } },
+      hidden: { id: 'hidden', parentId, projectionValues: { playgroundTask: state } } };
+    const catalog = { ids: ['active'], byId };
+    Object.assign(panel.props, { useSessions: (select) => select(catalog), renderSlot: (type, props) => ({ type, props }) });
+    const useWorkspaces = panel.props.useWorkspaces;
+    if (parentId === 'controller') panel.props.useWorkspaces = (select) => useWorkspaces((value) => select({ ...value, archivedSessionIds: ['hidden'] }));
+    f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+    const card = () => f.find(panel.sidebar(), (n) => n.props?.className === 'pg-challenge-card');
+    assert.match(text(card()), /已出分 · 4\/4.*最终分 25/);
+    buttonLabeled(f, card(), '查看分数').props.onClick();
+    const target = f.find(panel.render(), (n) => n.type === 'playground.library' && n.props.section === 'submissions').props.submissionDestination;
+    assert.equal(target.address, undefined);
+    assert.equal(target.attempt.id, 7);
+  });
+}

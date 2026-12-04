@@ -153,7 +153,6 @@ ${embeddedThemeCss}
   .pg-challenge-info summary::-webkit-details-marker { display:none; }
   .pg-challenge-card .pg-challenge-primary { right:36px; }
   .pg-challenge-info p { margin:4px 0; }
-  .pg-challenge-info .pg-challenge-receipt { display:none; }
   .pg-challenge-card[data-compact] .pg-controller-group { display:grid; grid-template-columns:auto minmax(0,1fr); align-content:start; gap:4px 8px; min-height:64px; box-sizing:border-box; padding:4px 24px 4px 4px; }
   .pg-challenge-card[data-compact] .pg-controller-group-label small { padding-inline-end:110px; }
   .pg-challenge-card[data-compact] .pg-challenge-stage { grid-column:2; justify-self:start; }
@@ -217,8 +216,7 @@ ${embeddedThemeCss}
   @container (max-width:720px) {
     .pg-challenge-card .pg-controller-group { padding-right:112px; }
     .pg-challenge-card .pg-controller-challenge { margin:0; }
-    .pg-challenge-card .pg-controller-group-label small,.pg-challenge-progress { display:none; }
-    .pg-challenge-info .pg-challenge-receipt { display:block; }
+    .pg-challenge-card .pg-controller-group-label small,.pg-challenge-progress ol { display:none; }
     .pg-controller-resize { display:none; }
     .pg-controller-tasks { position:absolute; right:0; top:0; bottom:0; max-width:90%; z-index:10; box-shadow:-8px 0 24px rgba(0,0,0,.24); }
   }

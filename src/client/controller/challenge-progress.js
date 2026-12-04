@@ -7,7 +7,7 @@ import { currentReply, taskEvidence } from './task-evidence.js';
 export function challengeProgress(challenge, rows, workflows, ownerStates, account, platformAttempt) {
   const ownerRow = (attempt) => {
     const id = uniqueAttemptOwner([...ownerStates.keys()], attempt, (id) => ownerStates.get(id));
-    return rows.find((row) => row.childId === id);
+    return workflows.has(id) ? rows.find((row) => row.childId === id) : undefined;
   };
   const candidates = [];
   for (const row of rows) {
@@ -45,5 +45,8 @@ export function challengeProgress(challenge, rows, workflows, ownerStates, accou
 }
 
 function receiptBelongsTo(receipt, account) {
-  return account != null && receipt?.authorId != null && String(receipt.authorId) === String(account);
+  if (account == null || receipt?.authorId == null) return false;
+  return String(receipt.authorId) === String(account)
+    || (receipt.tracked === true && receipt.identity === 'agent' && receipt.verifiedAccountId != null
+      && String(receipt.verifiedAccountId) === String(account));
 }

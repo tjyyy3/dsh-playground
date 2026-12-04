@@ -4346,7 +4346,6 @@ ${embeddedThemeCss}
   .pg-challenge-info summary::-webkit-details-marker { display:none; }
   .pg-challenge-card .pg-challenge-primary { right:36px; }
   .pg-challenge-info p { margin:4px 0; }
-  .pg-challenge-info .pg-challenge-receipt { display:none; }
   .pg-challenge-card[data-compact] .pg-controller-group { display:grid; grid-template-columns:auto minmax(0,1fr); align-content:start; gap:4px 8px; min-height:64px; box-sizing:border-box; padding:4px 24px 4px 4px; }
   .pg-challenge-card[data-compact] .pg-controller-group-label small { padding-inline-end:110px; }
   .pg-challenge-card[data-compact] .pg-challenge-stage { grid-column:2; justify-self:start; }
@@ -4410,8 +4409,7 @@ ${embeddedThemeCss}
   @container (max-width:720px) {
     .pg-challenge-card .pg-controller-group { padding-right:112px; }
     .pg-challenge-card .pg-controller-challenge { margin:0; }
-    .pg-challenge-card .pg-controller-group-label small,.pg-challenge-progress { display:none; }
-    .pg-challenge-info .pg-challenge-receipt { display:block; }
+    .pg-challenge-card .pg-controller-group-label small,.pg-challenge-progress ol { display:none; }
     .pg-controller-resize { display:none; }
     .pg-controller-tasks { position:absolute; right:0; top:0; bottom:0; max-width:90%; z-index:10; box-shadow:-8px 0 24px rgba(0,0,0,.24); }
   }
@@ -6589,29 +6587,25 @@ function playgroundTaskSessions(catalog, controllerTasks) {
   });
 }
 __name(playgroundTaskSessions, "playgroundTaskSessions");
-function matchesControllerTask(target, catalog, addresses, archivedIds) {
-  const id = target.address.childSessionId;
-  const session = catalog.byId[id];
-  const projection = catalog.projectionsBySession?.[id];
-  const values = projection ? projection.state === "ready" && projection.values : session?.projectionValues;
-  const task = values?.playgroundTask?.task;
-  return Boolean(task && matchesAddress(target, session, addresses?.get(id), archivedIds) && target.baseUrl && task.baseUrl === target.baseUrl && String(task.challengeId) === target.challengeId);
-}
-__name(matchesControllerTask, "matchesControllerTask");
-function matchesLinkedControllerTask(target, catalog, links, archivedIds) {
-  const id = target.address.childSessionId;
-  const session = catalog.byId[id];
-  const projection = catalog.projectionsBySession?.[id];
-  const values = projection?.state === "ready" ? projection.values : session?.projectionValues;
-  const link = links?.get(id);
-  return Boolean(link && !values?.playgroundTask?.task && link.workspaceId === target.workspaceId && target.baseUrl && link.challenge.baseUrl === target.baseUrl && link.challenge.id === target.challengeId && matchesAddress(target, session, link.address, archivedIds));
-}
-__name(matchesLinkedControllerTask, "matchesLinkedControllerTask");
-function matchesAddress(target, session, current, archivedIds) {
+function resolveControllerDestination(target, catalog, addresses, links, archivedIds, rowsPending) {
   const { childSessionId, parentSessionId, mode } = target.address;
-  return parentSessionId && !archivedIds?.includes(childSessionId) && session?.parentId === parentSessionId && current?.parentSessionId === parentSessionId && current.childSessionId === childSessionId && current.mode === mode && (!session.workspaceId || session.workspaceId === target.workspaceId);
+  const session = catalog.byId[childSessionId];
+  const address = addresses?.get(childSessionId);
+  const link = links?.get(childSessionId);
+  const matchesAddress = /* @__PURE__ */ __name((current) => current?.parentSessionId === parentSessionId && current.childSessionId === childSessionId && current.mode === mode, "matchesAddress");
+  const unavailable = { kind: "unavailable" };
+  if (!childSessionId || !parentSessionId || !target.workspaceId || !target.baseUrl || mode !== "continuable" && mode !== "one-shot" || archivedIds?.includes(childSessionId) || session && (session.id !== childSessionId || session.parentId !== parentSessionId || session.workspaceId && session.workspaceId !== target.workspaceId) || address && !matchesAddress(address) || link && (!matchesAddress(link.address) || link.workspaceId !== target.workspaceId || link.challenge.baseUrl !== target.baseUrl || link.challenge.id !== target.challengeId)) return unavailable;
+  if (!session || !address && !link) return rowsPending ? { kind: "pending" } : unavailable;
+  const projection = catalog.projectionsBySession?.[childSessionId];
+  if (projection ? projection.state !== "ready" : !session.projectionValues) return { kind: "pending", readProjection: true };
+  const values = projection ? projection.values : session.projectionValues;
+  const task = values?.playgroundTask?.task;
+  if (task) {
+    return task.baseUrl === target.baseUrl && String(task.challengeId) === target.challengeId && (!task.mode || task.mode === "participate") ? { kind: "bound" } : unavailable;
+  }
+  return link && !target.attempt && !target.requireBinding ? { kind: "linked", link } : unavailable;
 }
-__name(matchesAddress, "matchesAddress");
+__name(resolveControllerDestination, "resolveControllerDestination");
 
 // src/client/authoring/index.js
 var React17 = __toESM(require("react"), 1);
@@ -7062,7 +7056,7 @@ __name(uniqueAttemptOwner, "uniqueAttemptOwner");
 function challengeProgress2(challenge, rows, workflows, ownerStates, account, platformAttempt) {
   const ownerRow = /* @__PURE__ */ __name((attempt) => {
     const id = uniqueAttemptOwner([...ownerStates.keys()], attempt, (id2) => ownerStates.get(id2));
-    return rows.find((row) => row.childId === id);
+    return workflows.has(id) ? rows.find((row) => row.childId === id) : void 0;
   }, "ownerRow");
   const candidates = [];
   for (const row of rows) {
@@ -7101,7 +7095,8 @@ function challengeProgress2(challenge, rows, workflows, ownerStates, account, pl
 }
 __name(challengeProgress2, "challengeProgress");
 function receiptBelongsTo(receipt, account) {
-  return account != null && receipt?.authorId != null && String(receipt.authorId) === String(account);
+  if (account == null || receipt?.authorId == null) return false;
+  return String(receipt.authorId) === String(account) || receipt.tracked === true && receipt.identity === "agent" && receipt.verifiedAccountId != null && String(receipt.verifiedAccountId) === String(account);
 }
 __name(receiptBelongsTo, "receiptBelongsTo");
 
@@ -9418,10 +9413,17 @@ function ControllerPanel(props) {
   };
   const workflowById = new Map(workflowTasks.map(({ session, state }) => [session.id, state]));
   const ownerStates = new Map(workflowById);
-  for (const session of challengeGroups.size ? playgroundTaskSessions(sessions, controllerTaskAddresses) : []) {
-    if (ownerStates.has(session.id)) continue;
-    const projection = sessions.projectionsBySession?.[session.id];
-    ownerStates.set(session.id, (projection?.state === "ready" ? projection.values : session.projectionValues)?.playgroundTask);
+  if (challengeGroups.size) {
+    const knownSessions = /* @__PURE__ */ new Set([...sessions.ids, ...workspaces.archivedSessionIds ?? [], ...Object.keys(sessions.projectionsBySession ?? {})]);
+    for (const session of Object.values(sessions.byId)) {
+      if (session?.parentId) knownSessions.add(session.id);
+    }
+    for (const id of knownSessions) {
+      if (ownerStates.has(id)) continue;
+      const projection = sessions.projectionsBySession?.[id];
+      const values = projection?.state === "ready" ? projection.values : sessions.byId[id]?.projectionValues;
+      if (values?.playgroundTask) ownerStates.set(id, values.playgroundTask);
+    }
   }
   const accountResults = resultsSnapshot?.account === taskAccount && resultsSnapshot?.baseUrl === configuredBase ? resultsSnapshot : null;
   const milestonesByChallenge = new Map(accountResults?.milestones.map((item) => [item.challengeId, { ...item, baseUrl: accountResults.baseUrl }]));
@@ -9436,7 +9438,8 @@ function ControllerPanel(props) {
       expectedId,
       archived: workspaces.archivedSessionIds,
       taskAccount,
-      configuredBase
+      configuredBase,
+      rowsPending: tasks?.kind !== "ready"
     };
   });
   const showHistory = /* @__PURE__ */ __name((item, challenge, attempt) => {
@@ -9444,13 +9447,19 @@ function ControllerPanel(props) {
     if (latest.view !== "controller" || latest.expectedId !== expectedId || latest.workspaceId !== workspaceId || latest.taskAccount !== taskAccount || latest.configuredBase !== configuredBase) return;
     const address = item && { parentSessionId: expectedId, childSessionId: item.childId, mode: item.mode };
     const target = { address, challengeId: challenge.id, baseUrl: challenge.baseUrl, attempt, account: taskAccount, workspaceId };
-    if (address && !matchesControllerTask(target, latest.sessions, latest.controllerTaskAddresses, latest.archived)) {
-      if (attempt || !matchesLinkedControllerTask(target, latest.sessions, latest.controllerTaskLinks, latest.archived)) {
-        setTaskActionStatus("无法核对参赛任务或父子对话地址，请刷新任务。");
-        return;
-      }
-      target.linked = true;
+    const destination = address && resolveControllerDestination(
+      target,
+      latest.sessions,
+      latest.controllerTaskAddresses,
+      latest.controllerTaskLinks,
+      latest.archived,
+      latest.rowsPending
+    );
+    if (target.baseUrl !== latest.configuredBase || destination?.kind === "unavailable") {
+      setTaskActionStatus("无法核对参赛任务或父子对话地址，请刷新任务。");
+      return;
     }
+    if (destination?.kind === "bound") target.requireBinding = true;
     setTaskActionStatus("");
     setSubmissionDestination(target);
     setView("submissions");
@@ -9586,6 +9595,14 @@ function ControllerPanel(props) {
     );
     if (!progress) return details;
     const { stage, attempt } = progress;
+    const address = attempt && controllerTaskAddresses.get(progress.row?.childId);
+    const historyRow = address && resolveControllerDestination(
+      { address, challengeId: challenge.id, baseUrl: challenge.baseUrl, workspaceId },
+      sessions,
+      controllerTaskAddresses,
+      controllerTaskLinks,
+      workspaces.archivedSessionIds
+    ).kind === "bound" ? progress.row : void 0;
     const primary = stage === 4 ? msg("查看分数", "View score") : stage === 3 ? msg("查看提交", "View submission") : stage === 2 ? msg("查看结果", "View result") : msg("查看任务", "View task");
     return h(
       "article",
@@ -9598,7 +9615,7 @@ function ControllerPanel(props) {
         progress.detail ? h("strong", null, progress.detail) : null
       ),
       h("button", { type: "button", className: "pg-button pg-challenge-primary", onClick: /* @__PURE__ */ __name(() => {
-        if (stage >= 3) showHistory(progress.row, challenge, stage === 4 || !progress.row ? attempt : void 0);
+        if (stage >= 3) showHistory(historyRow, challenge, stage === 4 || !historyRow ? attempt : void 0);
         else {
           setGroupOpen((groups) => new Map(groups).set(key2, true));
           openDetailsRow(progress.row, false);
@@ -9609,7 +9626,6 @@ function ControllerPanel(props) {
         "details",
         { className: "pg-challenge-info" },
         h("summary", { "aria-label": msg("进度依据", "Progress evidence") }, "ⓘ"),
-        progress.detail ? h("p", { className: "pg-challenge-receipt" }, progress.detail) : null,
         h("p", null, msg(
           "有宿主运行记录才标为「在做」。只有平台提交编号和平台评分能推进后两格。Agent 自述和本地测试分数不能作为依据。",
           "In progress requires a host run record. Submission and scoring require a platform ID and score. Agent reports and local scores do not count."
@@ -10019,7 +10035,17 @@ function ControllerPanel(props) {
           onDiagnosticRelease: setDiagnosticRelease
         }) : null
       ),
-      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? { account: taskAccount, accountName, authStatus, platformBase: configuredBase, controllerTaskAddresses, controllerTaskLinks, submissionDestination } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {} })) : null),
+      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? {
+        account: taskAccount,
+        accountName,
+        authStatus,
+        platformBase: configuredBase,
+        controllerTaskAddresses,
+        controllerTaskLinks,
+        controllerRowsPending: tasks?.kind !== "ready",
+        controllerWorkspaceId: workspaceId,
+        submissionDestination
+      } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {} })) : null),
       authoringView ? h(AuthoringPanel, {
         key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : "",
@@ -11294,8 +11320,8 @@ function SubmitPage({
   authStatus,
   platformBase,
   destination,
+  resolution,
   destinationError,
-  linkedTask,
   taskSessions,
   archivedTasks,
   workspaces,
@@ -11327,9 +11353,11 @@ function SubmitPage({
 }) {
   const [tab, setTab] = React24.useState({ view: "tasks" });
   const failed = Boolean(destinationError);
-  const arrived = destination && (tab.destination !== destination || tab.failed !== failed);
-  const view = arrived ? !failed && destination.attempt ? "scores" : "tasks" : tab.view;
-  const setView = /* @__PURE__ */ __name((view2) => setTab({ view: view2, destination, failed }), "setView");
+  const pending = resolution?.kind === "pending";
+  const linkedTask = resolution?.kind === "linked" ? resolution.link : void 0;
+  const arrived = destination && (tab.destination !== destination || tab.failed !== failed || destination.attempt && tab.pending !== pending);
+  const view = arrived ? !failed && !pending && destination.attempt ? "scores" : "tasks" : tab.view;
+  const setView = /* @__PURE__ */ __name((view2) => setTab({ view: view2, destination, failed, pending }), "setView");
   const [picked, setPicked] = React24.useState(null);
   const [comparison, setComparison] = React24.useState({});
   const [filtersByAccount, setFilters] = React24.useState({});
@@ -11343,13 +11371,13 @@ function SubmitPage({
       heading?.focus();
     }
     setView(view);
-    setPicked({ scope: accountScope, attempt: failed ? void 0 : destination.attempt });
+    setPicked({ scope: accountScope, attempt: failed || pending ? void 0 : destination.attempt });
     setComparison({ scope: accountScope, keys: [] });
     setFilters({ scope: accountScope, challenge: destination.challengeId });
-  }, [destination, arrived, failed, active, view]);
-  const scoreActive = active && view === "scores";
+  }, [destination, arrived, failed, pending, active, view]);
+  const scoreActive = active && view === "scores" && !pending;
   const taskActive = active && view === "tasks";
-  const viewScope = useRequestScope([active, account, view, selected, linkedTask && destination]);
+  const viewScope = useRequestScope([active, account, view, selected, destination, resolution?.kind]);
   const feedback2 = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
   const history = useHistory(query, scoreActive, { account }, 6);
   const session = byId[selected];
@@ -11420,7 +11448,9 @@ function SubmitPage({
     history: { query, account, authStatus, active: taskActive, tasks, attempts: store2.attempts, openScore }
   }), "pane");
   let taskContent;
-  if (linkedTask) {
+  if (pending) {
+    taskContent = resolution.readProjection && session && useSessionAccess && refreshProjections ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, account, activeView: taskActive }) : h("p", { role: "status", className: "pg-note" }, msg("正在读取任务状态…", "Loading task status…"));
+  } else if (linkedTask) {
     taskContent = h(LinkedTaskPane, {
       key: JSON.stringify([selected, account, linkedTask.challenge.id, linkedTask.challenge.baseUrl]),
       session,
@@ -11482,7 +11512,7 @@ function SubmitPage({
       archivedTasks,
       showArchived,
       setShowArchived: toggleArchiveList,
-      archive: linkedTask ? void 0 : taskArchive,
+      archive: linkedTask || pending ? void 0 : taskArchive,
       selected,
       select: selectTask,
       attempts: store2.attempts,
@@ -11570,7 +11600,7 @@ function SubmitPage({
 __name(SubmitPage, "SubmitPage");
 
 // src/client/workbench.js
-function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, submissionDestination, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
+function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, controllerRowsPending, controllerWorkspaceId, submissionDestination, account, accountName, authStatus, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
   const catalog = useSessions((state) => state);
   const workspaceSnapshot = typeof useWorkspaces === "function" ? useWorkspaces((value) => value) : void 0;
@@ -11584,18 +11614,28 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const [drawerOpen, setDrawerOpen] = React25.useState(false);
   const [navigation, setNavigation] = React25.useState({});
   const newDestination = active && submissionDestination && submissionDestination !== navigation.received ? submissionDestination : null;
-  const matchesDestination = /* @__PURE__ */ __name((target) => {
-    return target.account === account && target.baseUrl === props.platformBase && (!target.address || (target.linked ? matchesLinkedControllerTask(target, catalog, controllerTaskLinks, archivedIds) : matchesControllerTask(target, catalog, controllerTaskAddresses, archivedIds)));
-  }, "matchesDestination");
   const unavailable = msg("参赛任务已不可见，或父子对话地址已变更。请重新选择任务。", "The task is unavailable or its child chat address changed. Select a task again.");
   const destination = newDestination ?? navigation.target;
-  const lostTarget = Boolean(destination && (!newDestination && navigation.failed || !matchesDestination(destination)));
-  React25.useLayoutEffect(() => {
-    if (newDestination || lostTarget && !navigation.failed) {
-      setNavigation({ received: destination, target: destination, failed: lostTarget });
-      if (!lostTarget) setDrawerOpen(false);
+  const bound = !newDestination && navigation.bound;
+  const resolveDestination = /* @__PURE__ */ __name((target) => {
+    if (!newDestination && navigation.failed || target.address && controllerWorkspaceId && target.workspaceId !== controllerWorkspaceId) {
+      return { kind: "unavailable" };
     }
-  }, [newDestination, destination, lostTarget, navigation.failed]);
+    const checkingAuth = authStatus === "checking" || authStatus === "unavailable";
+    const accountMismatch = target.account !== account && (!checkingAuth || account != null);
+    const platformMismatch = target.baseUrl !== props.platformBase && (!checkingAuth || props.platformBase);
+    if (accountMismatch || platformMismatch) return { kind: "unavailable" };
+    if (checkingAuth) return { kind: "pending" };
+    return target.address ? resolveControllerDestination(bound ? { ...target, requireBinding: true } : target, catalog, controllerTaskAddresses, controllerTaskLinks, archivedIds, controllerRowsPending) : { kind: "bound" };
+  }, "resolveDestination");
+  const resolution = destination && resolveDestination(destination);
+  const lostTarget = resolution?.kind === "unavailable";
+  const destinationBound = Boolean(bound || destination?.address && resolution.kind === "bound");
+  React25.useLayoutEffect(() => {
+    if (newDestination || lostTarget && !navigation.failed || destinationBound && !bound) {
+      setNavigation({ received: destination, target: destination, failed: lostTarget, bound: destinationBound });
+    }
+  }, [newDestination, destination, lostTarget, navigation.failed, destinationBound, bound]);
   const [showArchived, setShowArchived] = React25.useState(false);
   const [archiveStatus, setArchiveStatus] = React25.useState({});
   const clearArchiveError = /* @__PURE__ */ __name(() => setArchiveStatus((previous) => ({ ...previous, error: void 0 })), "clearArchiveError");
@@ -11697,8 +11737,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   });
   const selectedSession = (drawerOpen ? allTaskSessions : taskSessions).find((item) => item.id === selected) ?? taskSessions[0];
   const session = destination && !lostTarget ? catalog.byId[destination.address?.childSessionId] : selectedSession;
-  const linkedDestination = destination?.linked && !lostTarget ? destination : void 0;
-  const currentAddress = linkedDestination?.address ?? (session && controllerTaskAddresses?.get(session.id));
+  const verifiedAddress = resolution?.kind === "bound" || resolution?.kind === "linked" ? destination.address : void 0;
+  const currentAddress = verifiedAddress ?? (session && controllerTaskAddresses?.get(session.id));
   const actions = useRequestScope([
     active,
     section,
@@ -11707,7 +11747,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     currentAddress?.parentSessionId,
     currentAddress?.mode,
     session?.parentId,
-    linkedDestination
+    destination,
+    resolution?.kind
   ]);
   const isVisible = /* @__PURE__ */ __name((entry) => entry.scope === actions && (!entry.owner || entry.owner.isCurrent()), "isVisible");
   const archiveBusy = isVisible(archiveStatus) ? archiveStatus.busy : "";
@@ -11764,9 +11805,9 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     try {
       await Promise.resolve();
       if (!isCurrent()) return;
-      const address = linkedDestination?.address ?? controllerTaskAddresses?.get(id);
+      const address = verifiedAddress ?? controllerTaskAddresses?.get(id);
       const item = catalog.byId[id];
-      if (!item || archivedSet.has(id) || (item.parentId || address) && (!address || address.parentSessionId !== item.parentId) || linkedDestination && (address.childSessionId !== id || !matchesDestination(linkedDestination))) {
+      if (!item || archivedSet.has(id) || (item.parentId || address) && (!address || address.parentSessionId !== item.parentId) || resolution?.kind === "pending" || verifiedAddress && (address.childSessionId !== id || resolveDestination(destination).kind !== resolution.kind)) {
         setOpenFailure({ scope: actions, owner, message: unavailable });
         return;
       }
@@ -11785,9 +11826,10 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     active,
     account,
     accountName,
+    authStatus,
     destination,
+    resolution,
     destinationError: lostTarget ? unavailable : "",
-    linkedTask: linkedDestination && controllerTaskLinks.get(linkedDestination.address.childSessionId),
     workspaces: workspaceSnapshot?.items,
     taskSessions,
     archivedTasks,

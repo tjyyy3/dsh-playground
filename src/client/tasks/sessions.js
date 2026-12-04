@@ -7,30 +7,29 @@ export function playgroundTaskSessions(catalog, controllerTasks) {
   });
 }
 
-export function matchesControllerTask(target, catalog, addresses, archivedIds) {
-  const id = target.address.childSessionId;
-  const session = catalog.byId[id];
-  const projection = catalog.projectionsBySession?.[id];
-  const values = projection ? projection.state === 'ready' && projection.values : session?.projectionValues;
-  const task = values?.playgroundTask?.task;
-  return Boolean(task && matchesAddress(target, session, addresses?.get(id), archivedIds)
-    && target.baseUrl && task.baseUrl === target.baseUrl && String(task.challengeId) === target.challengeId);
-}
-
-export function matchesLinkedControllerTask(target, catalog, links, archivedIds) {
-  const id = target.address.childSessionId;
-  const session = catalog.byId[id];
-  const projection = catalog.projectionsBySession?.[id];
-  const values = projection?.state === 'ready' ? projection.values : session?.projectionValues;
-  const link = links?.get(id);
-  return Boolean(link && !values?.playgroundTask?.task && link.workspaceId === target.workspaceId
-    && target.baseUrl && link.challenge.baseUrl === target.baseUrl && link.challenge.id === target.challengeId
-    && matchesAddress(target, session, link.address, archivedIds));
-}
-
-function matchesAddress(target, session, current, archivedIds) {
+export function resolveControllerDestination(target, catalog, addresses, links, archivedIds, rowsPending) {
   const { childSessionId, parentSessionId, mode } = target.address;
-  return parentSessionId && !archivedIds?.includes(childSessionId) && session?.parentId === parentSessionId
-    && current?.parentSessionId === parentSessionId && current.childSessionId === childSessionId && current.mode === mode
-    && (!session.workspaceId || session.workspaceId === target.workspaceId);
+  const session = catalog.byId[childSessionId];
+  const address = addresses?.get(childSessionId);
+  const link = links?.get(childSessionId);
+  const matchesAddress = (current) => current?.parentSessionId === parentSessionId
+    && current.childSessionId === childSessionId && current.mode === mode;
+  const unavailable = { kind: 'unavailable' };
+  if (!childSessionId || !parentSessionId || !target.workspaceId || !target.baseUrl
+    || (mode !== 'continuable' && mode !== 'one-shot') || archivedIds?.includes(childSessionId)
+    || (session && (session.id !== childSessionId || session.parentId !== parentSessionId
+      || (session.workspaceId && session.workspaceId !== target.workspaceId)))
+    || (address && !matchesAddress(address)) || (link && (!matchesAddress(link.address) || link.workspaceId !== target.workspaceId
+      || link.challenge.baseUrl !== target.baseUrl || link.challenge.id !== target.challengeId))) return unavailable;
+  if (!session || (!address && !link)) return rowsPending ? { kind: 'pending' } : unavailable;
+
+  const projection = catalog.projectionsBySession?.[childSessionId];
+  if (projection ? projection.state !== 'ready' : !session.projectionValues) return { kind: 'pending', readProjection: true };
+  const values = projection ? projection.values : session.projectionValues;
+  const task = values?.playgroundTask?.task;
+  if (task) {
+    return task.baseUrl === target.baseUrl && String(task.challengeId) === target.challengeId
+      && (!task.mode || task.mode === 'participate') ? { kind: 'bound' } : unavailable;
+  }
+  return link && !target.attempt && !target.requireBinding ? { kind: 'linked', link } : unavailable;
 }
