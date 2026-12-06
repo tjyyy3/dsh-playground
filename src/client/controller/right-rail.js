@@ -2,8 +2,9 @@ import * as React from 'react';
 import { attemptScore, formatAttemptScore } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
-import { openWebButton, taskWebUrl, webRootOf } from '../shared/display.js';
+import { webRootOf } from '../shared/display.js';
 import { useRequestScope } from '../shared/request-scope.js';
+import { attemptRefreshMs, receiptPending } from '../tasks/attempts.js';
 import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
@@ -135,39 +136,54 @@ export function RailProjectionReader({ sessionId, useSessionAccess, refreshProje
 
 const noSubscription = () => () => {};
 
-export function ControllerRailResults({ account, platformBase, query, refresh, taskRevision, submissionChanges }) {
+export function ControllerRailResults({ account, platformBase, query, refresh, taskRevision, submissionChanges, active, openScore }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
   const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(root);
   const submissionRevision = React.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, () =>
     JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version }) =>
       request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && webRootOf(request.baseUrl) === root ? [version] : [])));
-  const identity = useRequestScope([account, root, query]);
-  const scope = useRequestScope([identity, refresh, taskRevision, submissionRevision]);
+  const identity = useRequestScope([account, platformBase, query]);
+  const scope = useRequestScope([identity, active, refresh, taskRevision, submissionRevision]);
   const [snapshot, setSnapshot] = React.useState(null);
-  React.useEffect(() => {
-    if (!verified || !query) return;
+  const items = snapshot?.identity === identity ? snapshot.items : undefined;
+  const hasPending = items?.some((item) => receiptPending({ ...item, attemptId: item.id }));
+  const load = () => {
+    if (!active || !verified || !query || scope.pending('results') || globalThis.document?.visibilityState === 'hidden') return;
     const read = scope.begin('results');
     if (!read) return;
-    void query({ action: 'my_attempts', allChallenges: true, limit: 4 }, read.signal)
+    void query({ action: 'my_attempts', allChallenges: true, expectedAccountId: String(account), limit: 4 }, read.signal)
       .then((value) => {
         if (!read.isCurrent() || !value?.ok || webRootOf(value.baseUrl) !== root || !Array.isArray(value.items)) return;
         const items = value.items.filter(({ authorId, challengeId, id }) => authorId != null
-          && String(authorId) === String(account) && challengeId && Number.isSafeInteger(id));
+          && String(authorId) === String(account) && challengeId && Number.isSafeInteger(id) && id > 0)
+          .map((item) => ({ ...item, baseUrl: value.baseUrl }));
         setSnapshot({ identity, items: items.sort(sortSubmissionRows).slice(0, 4) });
       }).catch(() => {}).finally(read.finish);
+  };
+  React.useEffect(() => {
+    load();
+    globalThis.document?.addEventListener?.('visibilitychange', load);
+    return () => globalThis.document?.removeEventListener?.('visibilitychange', load);
   }, [scope]);
-  if (!verified || snapshot?.identity !== identity) return null;
+  React.useEffect(() => {
+    if (!active || !hasPending) return;
+    const timer = setInterval(load, attemptRefreshMs);
+    return () => clearInterval(timer);
+  }, [scope, hasPending]);
+  if (!verified || !items) return null;
   return h('section', { className: 'pg-rail-section', 'data-rail-section': 'results' },
     h('h2', null, msg('最近结果', 'Recent results')),
-    snapshot.items.length ? h('ul', null, snapshot.items.map((item) => {
+    items.length ? h('ul', null, items.map((item) => {
       const title = item.challengeTitle || item.challengeId;
       const score = attemptScore(item);
       const time = calendarTime(item.createdAt, language);
       return h('li', { key: item.id, className: 'pg-rail-result' }, h('strong', null, title),
         h('small', null, formatAttemptScore(score.finalScore ?? score.referenceScore, score.scoring.scoreMax), ' · ', score.scoreIsFinal ? msg('最终分', 'Final score') : submissionStatus(item).label,
           time ? h('time', { dateTime: time.dateTime, title: time.title }, ' · ', time.label) : null),
-        openWebButton(taskWebUrl({ challengeId: item.challengeId }, root), title, { label: '↗', className: 'pg-rail-result-link' }));
+        h('button', { type: 'button', className: 'pg-button pg-rail-result-link',
+          'aria-label': msg(`查看提交 #${item.id} 的评分`, `View score for submission #${item.id}`),
+          onClick: () => { if (active && identity.isCurrent()) openScore(item); } }, '↗'));
     })) : h('p', null, msg('暂无提交记录。', 'No submissions yet.')));
 }
 

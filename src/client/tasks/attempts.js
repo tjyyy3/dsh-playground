@@ -24,7 +24,7 @@ function submissionLimitsOf(state, challengeId) {
 
 // Today's submission counts (lib/workflow.js countSubmissions) and the known limits, each with its source.
 // `limits` overrides the counts' own list (the task state holds the latest). No remaining count is shown.
-function submissionCountsLine(counts, limits) {
+function submissionCountsLine(counts, limits, { datedChallenge = false } = {}) {
   if (!counts || typeof counts !== 'object' || !Number.isInteger(counts.total)) return undefined;
   const period = { day: msg('每天', ' per day'), total: msg('每人', ' per person') };
   const known = (Array.isArray(limits) ? limits : Array.isArray(counts.limits) ? counts.limits : [])
@@ -38,6 +38,11 @@ function submissionCountsLine(counts, limits) {
   if (counts.scope === 'current_account') {
     const history = counts.partialReasons?.includes('history_incomplete');
     const today = history || counts.partialReasons?.includes('time_unknown');
+    if (datedChallenge) {
+      const quotaUnknown = counts.counted == null;
+      return msg(`当前账号在北京时间 ${counts.date} 为本题${today ? '已核实' : '已提交'} ${counts.total} 次，${quotaUnknown ? '占名额次数未知' : `其中占名额 ${counts.counted} 次`}${today ? '（记录可能不完整）' : ''}。${known.join('。')}`,
+        `On ${counts.date} (Beijing time), ${counts.total} ${today ? 'verified submissions' : 'submissions'} for this challenge by the current account. ${quotaUnknown ? 'Quota usage unknown.' : `${counts.counted} counted toward quota.`}${today ? ' Records may be incomplete.' : ''}${known.length ? ' ' + known.join('. ') + '.' : ''}`);
+    }
     return msg(`当前账号累计${history ? '已核实 ' : ' '}${counts.lifetime} 次；今天（北京时间 ${counts.date}）${today ? '已核实' : '已提交'} ${counts.total} 次，${counts.counted == null ? '占名额次数未知' : `其中占名额 ${counts.counted} 次`}${today ? '（数据不完整）' : ''}。${known.length ? `次数上限：${known.join('；')}。` : '未查到次数上限。'}`,
       `Current account, lifetime submissions${history ? ' verified' : ''}: ${counts.lifetime}. Today (Beijing time, ${counts.date}): ${counts.total}${today ? ' verified' : ' submitted'}. ${counts.counted == null ? 'Quota usage unknown' : `Counted against quota: ${counts.counted}`}.${today ? ' Data is incomplete.' : ''} ${limitText}`);
   }

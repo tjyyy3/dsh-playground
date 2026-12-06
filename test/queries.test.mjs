@@ -88,6 +88,28 @@ test('the browser collects each Host account verification once and the Host clea
   assert.equal(reads.includes('synthetic-blocked'), false);
 });
 
+test('[onboarding] the local CLI query accepts no commands and runs independently of auth', async () => {
+  const peer = {};
+  const calls = [];
+  let service, invocations;
+  const ctx = { provide: (_, value) => { service = value; }, typert: { register: (descriptor) => { invocations = descriptor.invocations; } },
+    get: () => ({ browserPeer: peer }), invocation: { peer: {} } };
+  registerWorkbenchQueries(ctx, {}, {}, undefined, undefined, undefined, { cli: {
+    checkVersion: (signal, options) => {
+      calls.push({ signal, options });
+      return { status: 'runnable', version: '1.2.3', observedAt: 42 };
+    },
+  } });
+  const schema = invocations.find(({ method }) => method === 'query').parameters[0].codec.create();
+  assert.equal(schema.safeParse({ action: 'cli_version', command: 'custom' }).success, false);
+  const input = schema.parse({ action: 'cli_version' });
+  assert.deepEqual(await service.query(input), { status: 'failed' });
+  ctx.invocation.peer = peer;
+  const signal = new AbortController().signal;
+  assert.deepEqual(await service.query(input, signal), { status: 'runnable', version: '1.2.3', observedAt: 42 });
+  assert.deepEqual(calls, [{ signal, options: { includeObservation: true } }]);
+});
+
 test('only the admitted browser peer can request a DSH-managed update', async () => {
   const peer = {};
   let service, calls = 0;
@@ -330,13 +352,126 @@ test('the attempt query accepts a platform and challenge for the requested id an
     { id: 62532, status: 'queued', scoringState: { state: 'queued', scoreIsFinal: false } });
   assert.deepEqual(calls, [[62532, { signal }, input]]);
   assert.equal(schema.safeParse({ action: 'attempt', attemptId: 62532 }).success, true);
+  const scoringInput = { ...input, includeScoringDetails: true, expectedAccountId: '17' };
+  await services.get('playgroundQueries').query(schema.parse(scoringInput), signal);
+  assert.deepEqual(calls.at(-1), [62532, { signal }, scoringInput]);
   for (const invalid of [{ action: 'attempt' }, { action: 'attempt', attemptId: 0 }, { action: 'attempt', attemptId: -3 }, { action: 'attempt', attemptId: 1.5 },
     { action: 'attempt', attemptId: '12' }, { action: 'attempt', attemptId: null }, { action: 'attempt', attemptId: 2 ** 60 },
     { action: 'attempt', attemptId: 1, sessionId: 'A' }, { action: 'attempt', attemptId: 1, per_page: 10 }, { action: 'attempt', attempt_id: 1 },
     { action: 'attempt', attemptId: 1, confirm: true }, { action: 'attempt', attemptId: 1, challengeId: '' },
-    { action: 'attempt', attemptId: 1, baseUrl: 7 }]) {
+    { action: 'attempt', attemptId: 1, baseUrl: 7 }, { ...input, expectedAccountId: '17' },
+    { ...scoringInput, expectedAccountId: 17 }, { ...scoringInput, expectedAccountId: '' }]) {
     assert.equal(schema.safeParse(invalid).success, false, JSON.stringify(invalid));
   }
+});
+
+test('the Host score detail returns feedback for the displayed account or an anonymous reader', async (t) => {
+  let token = 'fixture-owner';
+  let credentialReads = 0;
+  let pausedAttempt;
+  let attemptStatus = 200;
+  let identityStatus = 200;
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, { method, headers, credentials }) => {
+    const { pathname } = url;
+    const { authorization } = headers;
+    requests.push({ pathname, method, authorization, credentials });
+    if (pathname === '/api/auth/me') {
+      if (identityStatus !== 200) return Response.json({ message: 'Identity failure' }, { status: identityStatus });
+      return Response.json({ id: authorization === 'Bearer fixture-owner' ? 17 : 42 });
+    }
+    assert.equal(pathname, '/api/attempts/62532');
+    if (pausedAttempt) {
+      pausedAttempt.started.resolve();
+      await pausedAttempt.release.promise;
+    }
+    if (attemptStatus !== 200) return Response.json({ message: 'Platform detail' }, { status: attemptStatus });
+    return Response.json({ id: 62532, challengeId: 'challenge-a', score: 70, scoringDetails: {
+      summary: authorization === 'Bearer fixture-owner' ? 'Owner feedback' : authorization ? 'Other account feedback' : 'Public feedback',
+    } });
+  });
+  const records = credentialRecords();
+  records.resolve = async (key) => {
+    assert.equal(key, 'PLAYGROUND_TOKEN');
+    credentialReads++;
+    return { value: token, source: 'file' };
+  };
+  const { service, dispose } = mountAccountHost(records, new Set());
+  t.after(dispose);
+  const input = { action: 'attempt', attemptId: 62532, challengeId: 'challenge-a' };
+  const feedback = { ...input, includeScoringDetails: true };
+  const ownFeedback = { ...feedback, expectedAccountId: '17' };
+
+  await t.test('ordinary lookup strips feedback and keeps the normal credential', async () => {
+    const before = requests.length;
+    const value = await service.query(input);
+    assert.equal(value.score, 70);
+    assert.equal(value.scoringDetails, undefined);
+    assert.deepEqual(requests.slice(before), [
+      { pathname: '/api/attempts/62532', method: 'GET', authorization: 'Bearer fixture-owner', credentials: undefined },
+    ]);
+  });
+
+  await t.test('anonymous lookup bypasses credential resolution and preserves public feedback', async () => {
+    const before = requests.length;
+    const reads = credentialReads;
+    const value = await service.query(feedback);
+    assert.deepEqual(value.scoringDetails, { summary: 'Public feedback' });
+    assert.deepEqual(requests.slice(before), [
+      { pathname: '/api/attempts/62532', method: 'GET', authorization: undefined, credentials: 'omit' },
+    ]);
+    assert.equal(credentialReads, reads);
+  });
+
+  await t.test('verified lookup uses one token for identity and feedback', async () => {
+    const before = requests.length;
+    const reads = credentialReads;
+    const value = await service.query(ownFeedback);
+    assert.deepEqual(value.scoringDetails, { summary: 'Owner feedback' });
+    assert.deepEqual(requests.slice(before), [
+      { pathname: '/api/auth/me', method: 'GET', authorization: 'Bearer fixture-owner', credentials: undefined },
+      { pathname: '/api/attempts/62532', method: 'GET', authorization: 'Bearer fixture-owner', credentials: undefined },
+    ]);
+    assert.equal(credentialReads - reads, 2);
+  });
+
+  await t.test('refuses a stale displayed account before requesting private feedback', async () => {
+    token = 'fixture-other';
+    const before = requests.length;
+    const value = await service.query(ownFeedback);
+    assert.equal(value.ok, false);
+    assert.equal(value.error.code, 'account_changed');
+    assert.equal(value.scoringDetails, undefined);
+    assert.deepEqual(requests.slice(before).map(({ pathname }) => pathname), ['/api/auth/me']);
+  });
+
+  await t.test('drops feedback when the credential changes before the response returns', async () => {
+    token = 'fixture-owner';
+    pausedAttempt = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+    const reading = service.query(ownFeedback);
+    await pausedAttempt.started.promise;
+    token = 'fixture-other';
+    pausedAttempt.release.resolve();
+    pausedAttempt = undefined;
+    const value = await reading;
+    assert.equal(value.ok, false);
+    assert.equal(value.error.code, 'account_changed');
+    assert.equal(value.scoringDetails, undefined);
+  });
+
+  await t.test('classifies score lookup and identity failures without exposing platform messages', async () => {
+    for (const [status, code] of [[401, 'authentication_required'], [403, 'forbidden'], [404, 'not_found'], [503, 'request_failed']]) {
+      attemptStatus = status;
+      assert.deepEqual(await service.query(feedback), { ok: false, error: { code, status } });
+    }
+    token = 'fixture-owner';
+    for (const [status, code] of [[401, 'authentication_required'], [403, 'forbidden']]) {
+      identityStatus = status;
+      const before = requests.length;
+      assert.deepEqual(await service.query(ownFeedback), { ok: false, error: { code, status } });
+      assert.deepEqual(requests.slice(before).map(({ pathname }) => pathname), ['/api/auth/me']);
+    }
+  });
 });
 
 test('the challenge detail query accepts only a challengeId, trims it and forwards cancellation', async () => {

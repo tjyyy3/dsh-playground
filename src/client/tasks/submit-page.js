@@ -3,10 +3,11 @@ import { attemptScore, compareAttemptRevisions, formatAttemptScore, keepsWorkerP
 import { metricLabel } from '../shared/locale.js';
 import { msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
+import { webRootOf } from '../shared/display.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { css } from '../shared/styles.js';
 import { safeMessage } from '../shared/errors.js';
-import { attemptKey, clock, receiptAttemptId, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
+import { attemptKey, clock, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
 import { SelectedTask } from './workflow.js';
 import { attributedAttempt, compareFinalScores, lifecycle, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
@@ -30,21 +31,31 @@ const historyContext = () => msg('当前账号 · 包括在终端或其他工具
 const description = () => msg('按时间从新到旧 · 包括在终端和其他工具中完成的提交', 'Newest first · Includes submissions made in the terminal and other tools');
 
 function useHistory(query, active, context, limit) {
-  const { account, challengeId, baseUrl, stamp, sessionId } = context;
-  const scope = useRequestScope([query, active, account, sessionId, challengeId, baseUrl, stamp, limit]);
+  const { account, authRevision, challengeId, baseUrl, platformBase, stamp, sessionId } = context;
+  const scope = useRequestScope([query, active, account, authRevision, sessionId, challengeId, baseUrl, platformBase, stamp, limit]);
   const [data, setData] = React.useState({});
   const current = data.scope === scope ? data : {};
   const load = async (cursor) => {
     if (!query || !active) return;
     const read = scope.begin('history');
     if (!read) return;
-    setData({ ...current, scope, busy: true, error: '' });
+    setData({ ...current, scope, busy: true, errorCode: undefined, error: '' });
     try {
       const result = await query({ action: 'my_attempts', limit, ...(challengeId ? { challengeId } : { allChallenges: true }),
-        ...(baseUrl ? { baseUrl } : {}), ...(cursor ? { cursor } : {}) }, read.signal);
+        ...(account != null ? { expectedAccountId: String(account) } : {}), ...(baseUrl ? { baseUrl } : {}), ...(cursor ? { cursor } : {}) }, read.signal);
       if (!read.isCurrent()) return;
-      if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(result?.error?.code === 'authentication_required'
-        ? msg('登录后可查看提交历史。', 'Sign in to view submissions.') : safeMessage(result?.error?.message));
+      const errorCode = result?.error?.code;
+      if (errorCode === 'platform_changed') {
+        setData({ scope, busy: false, errorCode, accountInvalid: current.accountInvalid, error: msg('任务平台已更改，请在连接设置中核对平台。', 'The task platform changed. Check the platform in Connection settings.') });
+        return;
+      }
+      if (errorCode === 'account_changed' || errorCode === 'authentication_required') {
+        const error = errorCode === 'authentication_required' ? msg('登录后可查看提交历史。', 'Sign in to view submissions.')
+          : msg('账号已更改，请在连接设置中重新检测。', 'The account changed. Check sign-in again in Connection settings.');
+        setData({ scope, busy: false, errorCode, error, accountInvalid: true });
+        return;
+      }
+      if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(safeMessage(result?.error?.message));
       const byKey = new Map((cursor ? current.items : []).map((item) => [rowKey(item), item]));
       for (const item of result.items) {
         if (!item || !Number.isSafeInteger(item.id)) continue;
@@ -55,7 +66,7 @@ function useHistory(query, active, context, limit) {
       setData({ scope, items: [...byKey.values()].sort(sortSubmissionRows), nextCursor: result.nextCursor, busy: false,
         counts: result.submissionCounts, scoringTotals: result.scoringTotals, challenges: result.challenges, partial: result.partial });
     } catch (failure) {
-      if (read.isCurrent()) setData({ ...current, scope, busy: false, error: failure?.message || msg('提交历史读取失败。', 'Could not load submission history.') });
+      if (read.isCurrent()) setData({ ...current, scope, busy: false, errorCode: undefined, error: failure?.message || msg('提交历史读取失败。', 'Could not load submission history.') });
     } finally { read.finish(); }
   };
   React.useEffect(() => {
@@ -124,15 +135,13 @@ function Lifecycle({ session, state, request }) {
 
 function HistoryNotice({ history }) {
   return h(React.Fragment, null,
-    history.error ? h('p', { className: 'pg-error', role: 'alert' }, history.error, ' ', button(msg('重试', 'Retry'), history.reload)) : null,
+    history.error ? h('p', { className: 'pg-error', role: 'alert' }, history.error, history.errorCode === 'platform_changed' ? null : button(msg('重试', 'Retry'), history.reload)) : null,
     history.partial ? h('p', { className: 'pg-note', role: 'status' }, msg('平台记录不完整，仅显示可核实的提交。', 'Platform history is incomplete. Showing verified submissions.')) : null,
     history.busy && !history.items ? h('p', { className: 'pg-note', role: 'status' }, msg('正在读取提交历史…', 'Loading submission history…')) : null,
     history.items?.length === 0 ? h('p', { className: 'pg-note' }, msg('暂无提交记录。', 'No submissions yet.')) : null);
 }
 
-function TaskHistory({ scope, attemptId, stamp, sessionId, account, query, active, tasks, attempts, openScore }) {
-  const history = useHistory(query, active && Boolean(scope.challengeId) && !scope.conflict,
-    { account, challengeId: scope.challengeId, baseUrl: scope.baseUrl, stamp, sessionId }, 20);
+function TaskHistory({ history, attemptId, active, tasks, attempts, openScore }) {
   const pick = (attempt) => { if (active && history.isCurrent()) openScore(attempt); };
   const rows = (history.items || []).map((item) => relatedRow(item, tasks, attempts));
   const recent = rows.find(({ attempt }) => attempt.id === attemptId) || rows[0];
@@ -171,8 +180,29 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
         h(ArchivedTaskRow, { key: session.id, session, archive, buttonRef: refInto(nav.archived, session.id) }))) : null) : null);
 }
 
-function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, permissions, error, allowed, history, nav, archived }) {
+function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, showSubmissionCounts, permissions, error, allowed, history: historyOptions, platformBase, nav, archived }) {
   const task = state.task;
+  const scope = taskAttemptScope(state);
+  const { query, account, authStatus, authRevision, active } = historyOptions;
+  const conflict = scope.conflict || (scope.baseUrl && platformBase && scope.baseUrl !== platformBase);
+  const verified = account != null && authStatus === 'authenticated';
+  const history = useHistory(query, active && verified && Boolean(scope.challengeId) && !conflict,
+    { account, authRevision, platformBase, challengeId: scope.challengeId, baseUrl: scope.baseUrl || platformBase, sessionId: session.id,
+      stamp: state.receipt?.trackedAt ?? state.receipt?.confirmedAt }, 20);
+  const counts = history.counts;
+  let countText;
+  if (showSubmissionCounts) {
+    if (authStatus === 'checking') countText = msg('正在核对当前账号…', 'Checking the current account…');
+    else if (authStatus === 'unavailable' || (authStatus === 'authenticated' && account == null)) countText = msg('暂时无法确认账号，请在连接设置中重新检测。', 'Could not verify the account. Check sign-in again in Connection settings.');
+    else if (account == null || history.errorCode === 'authentication_required') countText = msg('登录后可查看本题提交次数。', 'Sign in to see your submission count for this challenge.');
+    else if (conflict || !scope.challengeId) countText = msg('无法核对本题或平台，提交次数不可用。', 'Cannot verify the challenge or platform for this count.');
+    else if (history.errorCode === 'account_changed' || history.errorCode === 'platform_changed') countText = history.error;
+    else if (history.error) countText = msg('本题提交次数读取失败。可在本题提交历史中重试。', 'Could not load the submission count. Retry in challenge history.');
+    else if (history.busy && history.items) countText = msg('正在刷新本题提交次数…', 'Refreshing the submission count…');
+    else if (counts?.scope === 'current_account' && counts.date) countText = submissionCountsLine(counts, submissionLimitsOf(state, scope.challengeId), { datedChallenge: true });
+    else if (query && active && !history.items) countText = msg('正在读取本题提交次数…', 'Loading the submission count for this challenge…');
+    countText ??= msg('本题提交次数暂不可用。', 'The submission count for this challenge is unavailable.');
+  }
   const context = [task?.competitionName, task?.periodName, task?.categoryName].filter(Boolean);
   const meta = [session.modelName || session.modelId, task?.cwd || session.cwd || workspaceOf(session, task)?.path].filter(Boolean);
   return h(React.Fragment, null,
@@ -187,16 +217,18 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
         openError || error ? h('p', { className: 'pg-error', role: 'alert' }, openError || error) : null,
         h(Lifecycle, { session, state, request }),
         controls,
+        countText ? h('p', { className: 'pg-note pg-submission-counts' }, countText) : null,
         allowed === false ? h('p', { className: 'pg-note' }, msg('当前连接没有此会话的操作权限。', 'This connection cannot perform actions in this chat.')) : null,
-        h(TaskHistory, { ...history, sessionId: session.id, scope: taskAttemptScope(state), stamp: state.receipt?.trackedAt ?? state.receipt?.confirmedAt, attemptId: receiptAttemptId(state.receipt) }))),
+        h(TaskHistory, { ...historyOptions, history, attemptId: receiptAttemptId(state.receipt) }))),
     permissions || h('aside', { className: 'pg-submit-access', 'aria-label': msg('外部材料权限', 'External material permissions') },
       h('h2', null, msg('外部材料权限', 'External material permissions')),
       h('p', null, msg('暂无可显示的材料权限。', 'No material permissions available.'))));
 }
 
 function detailReadError(error) {
-  if (error?.status === 401 || error?.code === 'authentication_required') return msg('请登录后查看评分详情。', 'Sign in to view score details.');
-  if ([403, 404].includes(error?.status) || ['forbidden', 'not_found'].includes(error?.code)) return msg('无法查看这次提交的评分详情。', 'Score details are unavailable for this submission.');
+  if (error?.code === 'account_changed') return msg('账号已更改，请在连接设置中重新检测。', 'The account changed. Check sign-in again in Connection settings.');
+  if (error?.code === 'authentication_required') return msg('请登录后查看评分详情。', 'Sign in to view score details.');
+  if (['forbidden', 'not_found'].includes(error?.code)) return msg('无法查看这次提交的评分详情。', 'Score details are unavailable for this submission.');
   return msg('评分详情读取失败。', 'Could not load score details.');
 }
 
@@ -205,13 +237,13 @@ function Scorecard({ row, compared, account, query, active, openTask, onRefresh 
   const scope = useRequestScope([account, rowKey(attempt), row.observation, active, query, row.session?.id]);
   const [detail, setDetail] = React.useState({});
   const load = async (refresh = false) => {
-    if (!query || !active) return;
+    if (!query || !active || account == null) return;
     const read = scope.begin('detail');
     if (!read) return;
     setDetail({ scope, busy: true });
     try {
       const value = await query({ action: 'attempt', includeScoringDetails: true, attemptId: attempt.id, challengeId: attempt.challengeId,
-        ...(attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}) }, read.signal);
+        expectedAccountId: String(account), ...(attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}) }, read.signal);
       if (!read.isCurrent()) return;
       if (value?.ok === false) {
         setDetail({ scope, error: detailReadError(value.error) });
@@ -219,14 +251,16 @@ function Scorecard({ row, compared, account, query, active, openTask, onRefresh 
       }
       if (Number(value?.id) !== attempt.id || String(value.challengeId) !== attempt.challengeId
         || (attempt.baseUrl && value.baseUrl && value.baseUrl !== attempt.baseUrl)) throw new Error();
-      if (olderDetail(attempt, value)) {
-        setDetail(value.scoringDetails?.redacted === true
-          ? { scope, redaction: { redacted: true, info: value.scoringDetails.info } }
-          : { scope, error: msg('评分详情尚未更新，当前显示历史摘要。', 'Score details are behind the current history summary.') });
-        return;
+      const order = compareAttemptRevisions(attempt, value);
+      const { scoreMax } = attemptScore(attempt).scoring;
+      const scoringState = value.scoringState;
+      const observed = order === 0 && Number.isFinite(scoreMax) && scoreMax > 0
+        && scoringState && typeof scoringState === 'object' && scoringState.scoreMax == null
+        ? { ...value, scoringState: { ...scoringState, scoreMax } } : value;
+      setDetail({ scope, attempt: observed });
+      if (refresh && !olderDetail(attempt, observed)) {
+        onRefresh({ ...attempt, ...refreshedAttemptFields(attempt, observed, order) });
       }
-      setDetail({ scope, attempt: value });
-      if (refresh) onRefresh({ ...attempt, ...refreshedAttemptFields(attempt, value, compareAttemptRevisions(attempt, value)) });
     } catch (error) {
       if (read.isCurrent()) setDetail({ scope, error: detailReadError(error) });
     } finally { read.finish(); }
@@ -237,8 +271,11 @@ function Scorecard({ row, compared, account, query, active, openTask, onRefresh 
   }, [scope]);
   const current = detail.scope === scope ? detail : {};
   const fresh = current.attempt && !olderDetail(attempt, current.attempt) ? current.attempt : undefined;
-  const feedback = current.redaction || fresh?.scoringDetails;
-  const value = fresh ? { ...attempt, ...fresh } : attempt;
+  const feedback = current.attempt?.scoringDetails;
+  const manual = feedback?.redacted !== true && feedback?.admin_set === true;
+  const value = fresh
+    ? { ...attempt, ...fresh, ...refreshedAttemptFields(attempt, fresh, compareAttemptRevisions(attempt, fresh)) }
+    : attempt;
   const delta = compareFinalScores(value, compared?.attempt);
   const { finalScore, referenceScore, scoring } = attemptScore(value);
   const dimensions = scoreDimensions(fresh);
@@ -248,11 +285,11 @@ function Scorecard({ row, compared, account, query, active, openTask, onRefresh 
   const status = value.status || value.scoringState ? source.label : '—';
   return h('aside', { className: 'pg-submit-scorecard', 'aria-label': msg('评分详情', 'Scorecard') },
     h('header', null, h('div', null,
-      h('span', { className: 'pg-submit-kicker' }, 'SCORECARD', compared ? msg(' · 对比 2 次提交', ' · Comparing 2 submissions') : ''),
+      h('span', { className: 'pg-submit-kicker' }, `#${attempt.id}`, compared ? msg(' · 对比 2 次提交', ' · Comparing 2 submissions') : ''),
       h('h2', null, value.challengeTitle || attempt.challengeTitle || attempt.challengeId)),
       h('div', null, h('strong', null, formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax)),
         h('small', null, referenceScore !== undefined ? msg('参考分（未确认最终）', 'Reference score (not final)') : msg('最终分数', 'Final score')),
-        feedback?.redacted !== true && feedback?.admin_set === true ? h('small', null, msg('主办方手动设定', 'Set manually by the organizer')) : null)),
+        fresh && manual ? h('small', null, msg('主办方手动设定', 'Set manually by the organizer')) : null)),
     compared ? h('div', { className: 'pg-submit-compared' }, h('span', null, `# ${attempt.id}`), h('span', null, `# ${compared.attempt.id}`),
       h('strong', null, msg('总分', 'Total'), ' ', delta === undefined ? '—' : `${delta >= 0 ? '+' : ''}${Number(delta.toFixed(3))}`)) : null,
     dimensions.length ? h('ul', { className: 'pg-submit-dimensions', 'aria-label': msg('分维度评分', 'Score dimensions') },
@@ -268,8 +305,9 @@ function Scorecard({ row, compared, account, query, active, openTask, onRefresh 
         feedback?.redacted === true ? h('strong', null, msg('评测细节暂不可见', 'Evaluation details are currently hidden'))
           : feedback?.summary ? h(React.Fragment, null, h('strong', null, msg('平台评分说明', 'Platform scoring explanation')), h('p', null, feedback.summary)) : null,
         feedback?.info ? h('p', null, feedback.info) : null,
-        !feedback?.redacted && !feedback?.summary && !feedback?.info ? h('p', { className: 'pg-note' },
-          fresh ? msg('当前记录暂无可见评分说明', 'No visible scoring explanation for this record.')
+        !fresh && manual ? h('p', { className: 'pg-note' }, msg('这份反馈对应主办方手动设定的结果。', 'This feedback refers to a score set manually by the organizer.')) : null,
+        !feedback?.redacted && !feedback?.summary && !feedback?.info && !manual ? h('p', { className: 'pg-note' },
+          current.attempt ? msg('当前记录暂无可见评分说明', 'No visible scoring explanation for this record.')
             : current.busy ? msg('正在读取评分详情…', 'Loading score details…') : msg('当前仅显示提交摘要。', 'Showing the submission summary.')) : null),
     h('div', { className: 'pg-actions' },
       button(msg('刷新结果', 'Refresh result'), () => load(true), { disabled: current.busy }),
@@ -277,7 +315,7 @@ function Scorecard({ row, compared, account, query, active, openTask, onRefresh 
 }
 
 function ScoringPane({ history, account, challenge, status, query, attempts, tasks, openTask, active, picked, setPicked, compare, setCompare }) {
-  const scope = useRequestScope([account, query, active]);
+  const scope = useRequestScope([account, query, active, history.accountInvalid]);
   const [updates, setUpdates] = React.useState({});
   const observedRow = (item) => {
     const row = relatedRow(item, tasks, attempts);
@@ -304,7 +342,8 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const available = new Map((loaded || []).map((row) => [rowKey(row.attempt), row]));
   const selectedRows = compare.map((key) => available.get(key)).filter(Boolean);
   const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));
-  const focused = selectedRows.length === 2 ? selectedRows[0] : requested || selectedRows[0] || filtered[0];
+  const focused = history.accountInvalid ? undefined
+    : selectedRows.length === 2 ? selectedRows[0] : requested || selectedRows[0] || filtered[0];
   const compared = selectedRows.length === 2 ? selectedRows[1] : undefined;
   const table = useRequestScope([scope, challenge, status, JSON.stringify(filtered.map(({ attempt }) => rowKey(attempt)))]);
   const toggle = (key) => {
@@ -352,19 +391,42 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
         } }) : null));
 }
 
-export function SubmitPage({ active, account, accountName, platformBase, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
+export function SubmitPage({ active, account, accountName, authStatus, authRevision, platformBase, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
-  refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics }) {
+  refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics, scoreDestination }) {
   const [view, setView] = React.useState('tasks');
   const [picked, setPicked] = React.useState(null);
   const [comparison, setComparison] = React.useState({});
   const [filtersByAccount, setFilters] = React.useState({});
-  const accountScope = useRequestScope([account, query]);
-  const scoreActive = active && view === 'scores';
+  const verified = account != null && authStatus === 'authenticated';
+  const accountScope = useRequestScope([account, authStatus, authRevision, platformBase, query]);
+  const lastScoreAccount = React.useRef();
+  const scoreAccount = authStatus === 'checking' ? lastScoreAccount.current : verified ? String(account) : undefined;
+  React.useLayoutEffect(() => { lastScoreAccount.current = scoreAccount; }, [scoreAccount]);
+  const selectionScope = React.useMemo(() => ({ account: scoreAccount, platformBase, query }), [scoreAccount, platformBase, query]);
+  const pickScore = (attempt) => {
+    const { id, challengeId, baseUrl } = attempt;
+    setPicked({ selectionScope, accountScope, target: { id, challengeId, baseUrl }, attempt });
+  };
+  // The selected attempt outlives one check. Its summary expires with the reader scope.
+  const currentPick = picked?.selectionScope === selectionScope ? picked : undefined;
+  const pickedAttempt = currentPick?.accountScope === accountScope ? currentPick.attempt : currentPick?.target;
+  const handledDestination = React.useRef(null);
+  React.useLayoutEffect(() => {
+    if (!active || !scoreDestination || handledDestination.current === scoreDestination) return;
+    handledDestination.current = scoreDestination;
+    const { attempt, account: owner } = scoreDestination;
+    if (!verified || String(owner) !== String(account) || webRootOf(attempt.baseUrl) !== webRootOf(platformBase)) return;
+    pickScore(attempt);
+    setComparison({ scope: accountScope, keys: [] });
+    setFilters({});
+    setView('scores');
+  }, [active, scoreDestination, accountScope]);
+  const scoreActive = active && view === 'scores' && verified;
   const taskActive = active && view === 'tasks';
-  const viewScope = useRequestScope([active, account, view, selected]);
+  const viewScope = useRequestScope([active, accountScope, view, selected]);
   const feedback = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
-  const history = useHistory(query, scoreActive, { account }, 6);
+  const history = useHistory(query, scoreActive, { account, authRevision, platformBase }, 6);
   const session = byId[selected];
   const projection = projections?.[selected];
   const state = projection?.state === 'ready' ? projection.values?.playgroundTask || {} : stateOf(session) || {};
@@ -381,8 +443,8 @@ export function SubmitPage({ active, account, accountName, platformBase, taskSes
     state.materialAccess?.requestId, state.materialAccess?.operation, run, submission, materials]);
   const completionScope = useRequestScope([account, platformBase, submission]);
   const openScore = (attempt) => {
-    if (!taskActive || !viewScope.isCurrent()) return;
-    setPicked({ scope: accountScope, attempt }); setComparison({ scope: accountScope, keys: [] }); setFilters({}); setView('scores');
+    if (!taskActive || !verified || !viewScope.isCurrent()) return;
+    pickScore(attempt); setComparison({ scope: accountScope, keys: [] }); setFilters({}); setView('scores');
   };
   const openTask = (id) => {
     if (scoreActive && viewScope.isCurrent()) { select(id); setView('tasks'); }
@@ -396,7 +458,7 @@ export function SubmitPage({ active, account, accountName, platformBase, taskSes
     if (taskActive && viewScope.isCurrent()) return openConversation(id, viewScope);
   };
   const pane = (data) => h(TaskPane, { ...data, session, archived, archive: taskArchive, archiveError: feedback.archiveError, openConversation: openTaskConversation, openError: feedback.openError, workspaceOf, nav,
-    history: { query, account, active: taskActive, tasks, attempts: store.attempts, openScore } });
+    platformBase, history: { query, account, authStatus, authRevision, active: taskActive, tasks, attempts: store.attempts, openScore } });
   const taskPane = session ? h('div', { className: 'pg-submit-task-grid' },
     h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
     archived || projection?.state !== 'ready'
@@ -408,7 +470,7 @@ export function SubmitPage({ active, account, accountName, platformBase, taskSes
       h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
       h('p', { className: 'pg-note pg-submit-empty', tabIndex: -1, ref: (node) => { nav.heading = node; } }, msg('暂无参赛任务。', 'No participation tasks yet.')));
   const challengeOptions = history.challenges || [...new Map((history.items || []).map(({ challengeId, challengeTitle }) => [challengeId, challengeTitle])).entries()];
-  const filters = view === 'scores' ? h('div', { className: 'pg-submit-filters' },
+  const filters = view === 'scores' && verified ? h('div', { className: 'pg-submit-filters' },
     h('label', null, msg('赛题', 'Challenge'), h('select', { value: activeChallenge, onChange: (event) => { if (scoreActive && viewScope.isCurrent()) setFilters({ scope: accountScope, challenge: event.target.value, status: activeStatus }); } },
       h('option', { value: '' }, msg('全部赛题', 'All challenges')),
       ...challengeOptions.map(([id, title]) => h('option', { key: id, value: id }, title || id)))),
@@ -423,11 +485,15 @@ export function SubmitPage({ active, account, accountName, platformBase, taskSes
       h('div', { role: 'group', 'aria-label': msg('提交视图', 'Submission view'), className: 'pg-submit-tabs' },
         button(h(React.Fragment, null, msg('参赛任务', 'Participation tasks'), h('small', null, taskSessions.length)), () => { if (active && viewScope.isCurrent()) setView('tasks'); }, { 'aria-pressed': view === 'tasks' }),
         button(msg('提交记录与评分', 'Submissions and scores'), () => { if (active && viewScope.isCurrent()) setView('scores'); }, { 'aria-pressed': view === 'scores' })),
-      accountName || store.refreshedAt ? h('span', { className: 'pg-submit-kicker pg-submit-account' },
-        [accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : '', store.refreshedAt ? msg(`状态更新于 ${clock(store.refreshedAt)}`, `Updated at ${clock(store.refreshedAt)}`) : ''].filter(Boolean).join(' · ')) : null,
+      (verified && accountName) || store.refreshedAt ? h('span', { className: 'pg-submit-kicker pg-submit-account' },
+        [verified && accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : '', store.refreshedAt ? msg(`状态更新于 ${clock(store.refreshedAt)}`, `Updated at ${clock(store.refreshedAt)}`) : ''].filter(Boolean).join(' · ')) : null,
       filters),
-    view === 'tasks' ? taskPane : h(ScoringPane, { key: account ?? '', account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, active: scoreActive,
-      openTask, picked: picked?.scope === accountScope ? picked.attempt : undefined, setPicked: (attempt) => setPicked({ scope: accountScope, attempt }),
+    view === 'tasks' ? taskPane : !verified ? h('p', { className: 'pg-note', role: 'status' },
+      authStatus === 'checking' ? msg('正在核对当前账号…', 'Checking the current account…')
+        : authStatus === 'unauthenticated' ? msg('登录后可查看提交历史。', 'Sign in to view submissions.')
+          : msg('暂时无法确认账号，请在连接设置中重新检测。', 'Could not verify the account. Check sign-in again in Connection settings.'))
+      : h(ScoringPane, { key: JSON.stringify([account, authRevision]), account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, active: scoreActive,
+      openTask, picked: pickedAttempt, setPicked: pickScore,
       compare: comparison.scope === accountScope ? comparison.keys : [], setCompare: (change) =>
         setComparison((previous) => ({ scope: accountScope, keys: typeof change === 'function' ? change(previous.scope === accountScope ? previous.keys : []) : change })) }));
 }

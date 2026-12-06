@@ -660,7 +660,10 @@ test('the submission-history read lists the account attempts for one challenge a
   f.ctx.sessionProjections.stateOf = () => assert.fail('history read must not depend on a conversation');
   f.client.getUserSubmissions = async (options) => { calls.push(options); return [{ attemptId: 3, authorId: '5', challengeId: 'challenge-a', time: '2026-10-01T00:00:00Z' }]; };
   const signal = new AbortController().signal;
-  const listed = await f.workflow.myAttempts({ challengeId: 'challenge-a', limit: 50 }, { signal });
+  const mismatch = await f.workflow.myAttempts({ challengeId: 'challenge-a', expectedAccountId: 'other-account' }, { signal });
+  assert.equal(mismatch.error.code, 'account_changed');
+  assert.equal(calls.length, 0);
+  const listed = await f.workflow.myAttempts({ challengeId: 'challenge-a', expectedAccountId: '5', limit: 50 }, { signal });
   assert.deepEqual(listed.items.map((row) => [row.id, row.identity]), [[3, 'self']]);
   assert.deepEqual([listed.nextCursor, listed.limit, listed.submissionCounts.lifetime], [null, 50, 1]);
   assert.equal(calls[0].signal, signal);
@@ -706,13 +709,13 @@ test('the challenge detail read returns only the drawer fields, caps the stateme
   const calls = [];
   const detail = { id: 'a b/c', title: 'Synthetic', titleZh: '合成赛题', discipline: 'physics', origin: 'github', difficulty: 3, status: 'open',
     attempts: 12, tags: ['t1', 't2', 't1', '', 7, 't2'], hasContent: true, contentGated: false, content: 'line 1\nline 2', reviewStatus: 'approved', submittedBy: 'someone',
-    armiId: 'armi-1', resources: [{ name: 'data.csv', kind: 'dataset', description: 'Input', role: 'input', source: 'https://example.test/data.csv' }, { name: 'x' }] };
+    roundEndAt: '2026-12-04T12:00:00+00:00', armiId: 'armi-1', resources: [{ name: 'data.csv', kind: 'dataset', description: 'Input', role: 'input', source: 'https://example.test/data.csv' }, { name: 'x' }] };
   f.client.getChallenge = async (id, options) => { calls.push([id, options]); return detail; };
   const signal = new AbortController().signal;
   const result = await f.workflow.challenge('a b/c', { signal });
   assert.deepEqual(calls, [['a b/c', { signal }]]);
   assert.deepEqual(result, { ok: true, id: 'a b/c', title: 'Synthetic', titleZh: '合成赛题', discipline: 'physics', origin: 'github', difficulty: 3,
-    status: 'open', attempts: 12, tags: ['t1', 't2'],
+    status: 'open', roundEndAt: detail.roundEndAt, attempts: 12, tags: ['t1', 't2'],
     resources: [{ name: 'data.csv', kind: 'dataset', description: 'Input', role: 'input', source: 'https://example.test/data.csv' }, { name: 'x' }],
     contentGated: false, content: 'line 1\nline 2', truncated: false, contentLimit: CHALLENGE_CONTENT_MAX, webUrl: 'http://127.0.0.1:15000/challenge/a%20b%2Fc' });
   // The drawer's truncation note reads its number from here; the cap itself is pinned once.
@@ -779,10 +782,15 @@ test('#45: the login check waits at most 1.5 s for the CLI update check and star
 
 test('#45: a refresh that answers within the wait is in the same response, so a stale warning ends on the first check', async () => {
   const f = await fixture();
-  const answers = [UPDATE, null];
-  const workflow = authWorkflow(f, { updateStatus: async () => answers.shift() ?? null });
+  const answers = [{ ...UPDATE, observedAt: 42 }, null];
+  const workflow = authWorkflow(f, { updateStatus: async (options) => {
+    assert.deepEqual(options, { includeObservation: true });
+    return answers.shift() ?? null;
+  } });
   // Cold start: the warning is already in the first response.
-  assert.equal((await workflow.auth(f.exec)).cliUpdate.current, '0.1.43');
+  const { cliUpdate } = await workflow.auth(f.exec);
+  assert.equal(cliUpdate.current, '0.1.43');
+  assert.equal(cliUpdate.observedAt, 42);
   // The user updated the CLI: the refresh now says so, and the very next call shows no warning.
   assert.equal('cliUpdate' in await workflow.auth(f.exec), false);
 });

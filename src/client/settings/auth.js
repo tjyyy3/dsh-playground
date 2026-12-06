@@ -99,7 +99,7 @@ function savedSwitchNote(attempt, current) {
   return msg(`已验证当前账号 ${target}。`, `Verified the current account as ${target}.`);
 }
 
-function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
+function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, credentialChanges, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
   // `state` is the last auth answer (null until the first one). It stays rendered while a re-check runs,
   // so the controls keep their place; `checking` only marks the re-check.
   const [state, setState] = React.useState(null);
@@ -127,10 +127,14 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     && (!state.tokenSource || state.tokenSource === 'none');
   const verifyFirst = (settings && state?.authenticated) || editing || (!state?.authenticated && !firstSignIn);
   const writingToken = scope.pending('write');
+  const beginChecking = () => {
+    setChecking(true);
+    onStatusChange?.('checking');
+  };
   const check = async () => {
     const request = scope.begin('auth');
     if (!request) return;
-    setChecking(true);
+    beginChecking();
     let next;
     try { next = await query({ action: 'auth' }, request.signal); }
     catch (failure) { next = { error: failure.message }; }
@@ -140,8 +144,12 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
       latest.credential = { user: next.authenticated ? next.user : latest.credential?.user, source: next.tokenSource || latest.credential?.source };
     }
     if (next?.authenticated) latest.verifiedAt = Date.now();
-    setState(next && typeof next === 'object' ? next : {});
+    const current = next && typeof next === 'object' ? next : {};
+    setState(current);
     setChecking(false);
+    onStatusChange?.(current.authenticated ? 'authenticated'
+      : current.error || ['network', 'unavailable'].includes(current.reason) ? 'unavailable' : 'unauthenticated',
+    current.user, current.baseUrl, current.cliUpdate, current.reason);
   };
   const cancelDraft = () => {
     page.abort('preview');
@@ -161,11 +169,12 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     setLoginError('');
     setLoginDone(false);
   }, [query, active]);
-  React.useEffect(() => { check(); }, [scope]);
   React.useEffect(() => {
-    onStatusChange?.(!state || checking ? 'checking' : state.authenticated ? 'authenticated'
-      : state.error || ['network', 'unavailable'].includes(state.reason) ? 'unavailable' : 'unauthenticated', state?.user, state?.baseUrl, state?.cliUpdate, state?.reason);
-  }, [state, checking, onStatusChange]);
+    const recheck = () => { void check(); };
+    credentialChanges?.addEventListener('message', recheck);
+    recheck();
+    return () => credentialChanges?.removeEventListener('message', recheck);
+  }, [scope, credentialChanges, onStatusChange]);
 
   const canWrite = () => active && page.isCurrent() && !scope.pending('write');
   const writeCredential = async (action, onSuccess, onError) => {
@@ -173,6 +182,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     scope.abort('auth');
     const readAfterWrite = scope.begin('write');
     if (!readAfterWrite) return;
+    beginChecking();
     try {
       await action();
       if (!readAfterWrite.isCurrent()) return;

@@ -49,3 +49,8 @@ jobs:
       # Offline suite only: scripts/smoke.mjs reaches the live platform and is not run here.
       - run: npm test
       - run: npm run verify:package
+      - name: Test statements with the DSH renderer
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+        run: |
+          npm ci --prefix test/fixtures/statement-renderer --ignore-scripts --no-audit --no-fund
+          npm run test:statement-rendering
