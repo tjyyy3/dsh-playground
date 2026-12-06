@@ -184,16 +184,55 @@ test('[pr185] material decisions wake an unloaded subagent child and keep its re
     assert.equal(changed.ok, true, changed.error?.message);
     if (decision === 'deny') {
       await child.steps();
-      assert.match(f.calls[0].content[0].text, /^用户在 Playground 工作台拒绝了这次外部材料请求/);
+      assert.match(f.calls[0].content[0].text, /^用户在 Playground 工作台拒绝了这次提交所需的外部材料，提交没有派发/);
       continue;
     }
     const resumed = await f.submit(changed.input);
     await child.steps();
     assert.equal(resumed.status, 'dispatched');
-    // The authorization round has no notice of its own. The resumed handoff tells the child the outcome.
-    assert.deepEqual(new Set(f.calls.map((call) => call.content[0].text.split('\n')[0])),
-      new Set(['用户在 Playground 工作台确认了提交，交接内容随后送达。', '用户在 Playground 工作台明确请求提交当前任务。请在本会话执行本次请求，不创建任务或更换账号。']));
+    // The authorization and resume rounds have no notice of their own. The handoff itself tells the child the outcome.
+    assert.deepEqual(f.calls.map((call) => call.content[0].text.split('\n')[0]),
+      ['用户在 Playground 工作台明确请求提交当前任务。请在本会话执行本次请求，不创建任务或更换账号。']);
   }
+});
+
+test('[pr185] a refused cancel wakes the child without telling it the request was stopped', async (t) => {
+  const f = await fixture(t, { content: '每天最多提交 3 次' });
+  await f.submit();
+  const child = unloadSubagentChild(f);
+  const refused = await f.submit({ action: 'cancel', requestId: '00000000-0000-4000-8000-000000000000' });
+  await child.steps();
+  assert.equal(refused.error.code, 'request_not_pending');
+  assert.equal(child.delivered.length, 1);
+  assert.equal(f.calls.length, 0, 'the wake round is rejected without a notice');
+});
+
+test('[pr185] Allow on a check request resumes through taskCommand and tells the child', async (t) => {
+  const f = await fixture(t);
+  const bundle_path = join(f.root, 'outside.zip');
+  await writeFile(bundle_path, 'synthetic fixture');
+  const blocked = JSON.parse((await f.ctx.queries.taskCommand({ sessionId: 'task', input: { action: 'materials', bundle_path } }, f.exec.signal)).text);
+  const child = unloadSubagentChild(f);
+  const approved = await f.ctx.queries.materials({ action: 'authorize', sessionId: 'task', requestId: blocked.workflow.request.requestId, scope: 'operation' });
+  assert.equal(approved.ok, true, approved.error?.message);
+  const resumed = await f.ctx.queries.taskCommand({ sessionId: 'task', input: approved.input }, f.exec.signal);
+  await child.steps();
+  assert.equal(JSON.parse(resumed.text).ok, true);
+  assert.equal(f.calls.length, 1);
+  assert.match(f.calls[0].content[0].text, /^用户在 Playground 工作台允许了外部材料请求/);
+});
+
+test('[pr185] a refused subagent delivery leaves the material request pending', async (t) => {
+  const f = await fixture(t);
+  const bundle_path = join(f.root, 'outside.zip');
+  await writeFile(bundle_path, 'synthetic fixture');
+  const request = await f.submit({ action: 'request', bundle_path });
+  unloadSubagentChild(f);
+  f.ctx.get('subagents').prompt = async () => { throw new Error('subagent "task" is unavailable'); };
+  const denied = await f.ctx.queries.materials({ action: 'deny', sessionId: 'task', requestId: request.workflow.request.requestId });
+  assert.equal(denied.error.code, 'session_unavailable');
+  const status = await f.ctx.queries.materials({ action: 'status', sessionId: 'task' });
+  assert.deepEqual(status.requests.map((item) => item.requestId), [request.workflow.request.requestId]);
 });
 
 test('#74: statement limits, used quota and recorded 429 wait for the verified browser answer', async (t) => {
