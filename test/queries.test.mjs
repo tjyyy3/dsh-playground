@@ -420,7 +420,7 @@ test('the catalog query forwards current and future period slugs so the Host can
     catalog: async (input) => { calls.push(input); return { ok: true, challenges: { items: [] } }; },
   });
   const schema = contribution.invocations.find((item) => item.method === 'query').parameters[0].codec.create();
-  for (const period of ['1', '2', '3', '4', '5', '12']) {
+  for (const period of ['1', '2', '3', '4', '5', '12', '2026-12', '2027-01']) {
     const input = { action: 'catalog', search: '', competition: 'bohr-product', period, sort: 'attempts', page: 2, per_page: 20 };
     await services.get('playgroundQueries').query(schema.parse(input), new AbortController().signal);
     assert.deepEqual(calls.at(-1), input);
@@ -429,11 +429,13 @@ test('the catalog query forwards current and future period slugs so the Host can
   assert.equal(schema.safeParse({ action: 'catalog', competition: 'pku', period: 'efficiency-2', refresh: true }).success, true);
   assert.equal(schema.safeParse({ action: 'catalog', competition: 'pku', period: '../science-1' }).success, false);
   assert.equal(schema.safeParse({ action: 'catalog', refresh: 'yes' }).success, false);
-  for (const period of ['', ' 1', '1 ', '01', '0', 'all', '第一期', '../1', '1'.repeat(41), 1, null, ['1'], {}]) {
+  for (const period of ['', ' 1', '1 ', '01', '0', 'all', '第一期', '../1', '1'.repeat(41), '2026-0', '2026-00',
+    '2026-13', '2026-12-01', '2026-12\n', 1, null, ['1'], {}]) {
     assert.equal(schema.safeParse({ action: 'catalog', competition: 'bohr-product', period }).success, false, JSON.stringify(period));
   }
   // A competition without periods, a season or no competition at all takes no period.
   for (const input of [{ competition: 'agent', period: '1' }, { competition: 'light-chasing', period: '1' }, { competition: 'knight-s4', period: '1' },
+    { competition: 'scientific-facilities', period: '2026-12' },
     { season: 's5', period: '1' }, { period: '1' }, { competition: 'nope', period: '1' }]) {
     assert.equal(schema.safeParse({ action: 'catalog', ...input }).success, false, JSON.stringify(input));
   }
@@ -442,7 +444,7 @@ test('the catalog query forwards current and future period slugs so the Host can
   assert.equal(periodMessage({ season: 's5', period: '1' }), 'period needs a competition');
   assert.equal(periodMessage({ competition: 'agent', period: '1' }), 'the chosen competition has no periods');
   assert.equal(schema.safeParse({ action: 'challenge', challengeId: 'c', period: '1' }).success, false);
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 8);
 });
 
 test('the catalog query forwards a group key only together with a period', async () => {
