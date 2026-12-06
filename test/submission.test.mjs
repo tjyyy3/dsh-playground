@@ -26,7 +26,11 @@ async function fixture(t, { content = 'Submit using the official API.', counts =
     workspaceRegistry: { resolveByPath: async (path) => await realpath(path) === cwd ? { id: 'workspace', path: cwd } : undefined },
     sessionProjections: { stateOf: () => state },
     agents: { get: (id) => id === agent.id ? agent : undefined },
-    on(name, handler) { hooks.set(name, handler); },
+    // DSH runs every middleware listener as one chain.
+    on(name, handler) {
+      const inner = hooks.get(name);
+      hooks.set(name, inner ? (event, next) => handler(event, () => inner(event, next)) : handler);
+    },
     sessionController: { prompt: async (request, signal) => {
       await deliverPrompt(request, signal);
       return { accepted: true };
@@ -116,6 +120,80 @@ test('#74: an unloaded task resolves its existing Agent without creating a sessi
   assert.deepEqual(resolved, ['task']);
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].sessionId, 'task');
+});
+
+// DSH unloads an idle subagent child, refuses resolveAgent and session prompts for it, and reloads it on subagent delivery.
+function unloadSubagentChild(f) {
+  const { agent } = f.exec;
+  agent.session.header = { origin: 'subagent' };
+  let resident = false;
+  const delivered = [];
+  const steps = [];
+  f.ctx.agents.get = (id) => resident && id === agent.id ? agent : undefined;
+  f.ctx.sessionController.resolveAgent = async () => ({ error: Object.assign(new Error('session "task" is owned by subagent routing'),
+    { code: 'session/agent-busy', details: { reason: 'use subagent delivery for this child session' } }) });
+  f.ctx.sessionController.prompt = () => assert.fail('DSH refuses session prompts for subagent sessions');
+  const subagents = { prompt: async (request) => {
+    resident = true;
+    delivered.push(request);
+    // The child's model step starts while the Host is still handling the browser action.
+    steps.push(f.deliverPrompt({ sessionId: request.childSessionId, content: request.content }));
+    return { messageId: `message-${delivered.length}` };
+  } };
+  f.ctx.get = (key) => key === 'subagents' ? subagents : { browserPeer: f.browserPeer };
+  return { delivered, steps: () => Promise.all(steps) };
+}
+
+for (const action of ['confirm_quota', 'cancel']) {
+  test(`[pr185] ${action} wakes an unloaded subagent child and tells it the outcome`, async (t) => {
+    const f = await fixture(t, { content: '每天最多提交 3 次' });
+    const pending = await f.submit();
+    assert.equal(pending.status, 'awaiting_user');
+    const child = unloadSubagentChild(f);
+    const result = await f.submit({ action, requestId: pending.submission.requestId });
+    await child.steps();
+    assert.ok(child.delivered.every((request) => request.childSessionId === 'task' && request.delivery === 'queue'));
+    assert.match(child.delivered[0].content[0].text, /^playground-task-wake:/);
+    if (action === 'confirm_quota') {
+      assert.equal(result.status, 'dispatched');
+      assert.equal(result.submission.quotaConfirmed, true);
+      assert.equal(child.delivered.length, 2);
+      // This fixture runs both steps concurrently, so only the set of messages is stable.
+      assert.deepEqual(new Set(f.calls.map((call) => call.content[0].text.split('\n')[0])),
+        new Set(['用户在 Playground 工作台确认了提交，交接内容随后送达。', '用户在 Playground 工作台明确请求提交当前任务。请在本会话执行本次请求，不创建任务或更换账号。']));
+    } else {
+      assert.equal(result.submission.status, 'not_created');
+      assert.equal(child.delivered.length, 1);
+      assert.match(f.calls[0].content[0].text, /^用户在 Playground 工作台取消了这次提交请求/);
+    }
+  });
+}
+
+test('[pr185] material decisions wake an unloaded subagent child and keep its request', async (t) => {
+  for (const decision of ['deny', 'authorize']) {
+    const f = await fixture(t);
+    const bundle_path = join(f.root, 'outside.zip');
+    await writeFile(bundle_path, 'synthetic fixture');
+    const request = await f.submit({ action: 'request', bundle_path });
+    const child = unloadSubagentChild(f);
+    const requestId = request.workflow.request.requestId;
+    const status = await f.ctx.queries.materials({ action: 'status', sessionId: 'task' });
+    assert.deepEqual(status.requests.map((item) => item.requestId), [requestId]);
+    assert.equal(child.delivered.length, 0, 'reading status keeps the child unloaded');
+    const changed = await f.ctx.queries.materials({ action: decision, sessionId: 'task', requestId, scope: 'operation' });
+    assert.equal(changed.ok, true, changed.error?.message);
+    if (decision === 'deny') {
+      await child.steps();
+      assert.match(f.calls[0].content[0].text, /^用户在 Playground 工作台拒绝了这次外部材料请求/);
+      continue;
+    }
+    const resumed = await f.submit(changed.input);
+    await child.steps();
+    assert.equal(resumed.status, 'dispatched');
+    // The authorization round has no notice of its own. The resumed handoff tells the child the outcome.
+    assert.deepEqual(new Set(f.calls.map((call) => call.content[0].text.split('\n')[0])),
+      new Set(['用户在 Playground 工作台确认了提交，交接内容随后送达。', '用户在 Playground 工作台明确请求提交当前任务。请在本会话执行本次请求，不创建任务或更换账号。']));
+  }
 });
 
 test('#74: statement limits, used quota and recorded 429 wait for the verified browser answer', async (t) => {

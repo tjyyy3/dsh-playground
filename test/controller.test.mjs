@@ -1008,10 +1008,9 @@ test('[review-144] running spawn activity is accepted before native child enumer
   const f = await fixture(t);
   const { sessionId } = await open(f.controller);
   const native = { id: 'native', session: { id: 'native' }, status: 'running' };
-  f.ctx.agents.get = (id) => id === native.id ? native : undefined;
-  f.ctx.get = (key) => key === 'subagents' ? { listChildren: async () => [
-    { id: native.id, mode: 'continuable', createdAt: 100 },
-  ] } : undefined;
+  const getAgent = f.ctx.agents.get;
+  f.ctx.agents.get = (id) => id === native.id ? native : getAgent(id);
+  f.options.children = [{ id: native.id, mode: 'continuable', createdAt: 100 }];
   const hooks = new Map();
   f.ctx.on = (name, callback) => hooks.set(name, callback);
   f.ctx.sessionProjections.stateOf = (_session, key) => key === 'subagentTiming' ? { active: { since: 1000 } } : undefined;

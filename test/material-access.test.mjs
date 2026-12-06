@@ -69,7 +69,7 @@ test('workspace materials are checked without authorization and an unknown task 
 
 });
 
-test('#74 r1: material permissions resolve an unloaded Agent and expire when its session object changes', async (t) => {
+test('#74 r1: material permissions resolve an unloaded Agent and survive DSH reloading or unloading it', async (t) => {
   const f = await fixture(t);
   const blocked = await f.workflow.setMaterials({ ...f.args, bundle_path: join(f.outside, 'bundle.zip') }, f.exec);
   const resolved = [];
@@ -82,7 +82,14 @@ test('#74 r1: material permissions resolve an unloaded Agent and expire when its
   assert.equal((await f.ctx.queries.materials({ action: 'status', sessionId: 'task' })).grants.length, 1);
   const reloadedAgent = { ...f.exec.agent, session: { id: f.exec.agent.id } };
   f.ctx.sessionController.resolveAgent = async () => ({ agent: reloadedAgent });
-  assert.equal((await f.ctx.queries.materials({ action: 'status', sessionId: 'task' })).grants.length, 0);
+  assert.equal((await f.ctx.queries.materials({ action: 'status', sessionId: 'task' })).grants.length, 1);
+  // DSH refuses to load an idle subagent child. Status reads the retained grant without loading it.
+  const subagentOwned = Object.assign(new Error('session "task" is owned by subagent routing'),
+    { code: 'session/agent-busy', details: { reason: 'use subagent delivery for this child session' } });
+  f.ctx.sessionController.resolveAgent = async () => ({ error: subagentOwned });
+  assert.equal((await f.ctx.queries.materials({ action: 'status', sessionId: 'task' })).grants.length, 1);
+  f.ctx.sessionController.resolveAgent = async () => ({ error: Object.assign(new Error('missing'), { code: 'session/not-found' }) });
+  assert.equal((await f.ctx.queries.materials({ action: 'status', sessionId: 'task' })).error.code, 'session_unavailable');
 });
 
 
@@ -134,8 +141,8 @@ test('an operation grant cannot change the input, purpose, session or become a d
 
 
 
-test('task grants are reusable and revoke, workspace changes, task end and restart invalidate them', async (t) => {
-  for (const action of ['revoke', 'workspace', 'ended', 'archive', 'restart']) {
+test('task grants are reusable and revoke, workspace changes, archive and restart invalidate them', async (t) => {
+  for (const action of ['revoke', 'workspace', 'archive', 'restart']) {
     const f = await fixture(t);
     const args = { ...f.args, bundle_path: join(f.outside, 'bundle.zip') };
     const blocked = await f.workflow.setMaterials(args, f.exec);
@@ -149,7 +156,6 @@ test('task grants are reusable and revoke, workspace changes, task end and resta
       assert.equal((await f.workflow.setMaterials(args, f.exec)).error.code, 'workspace_required');
       f.setDirectory(f.cwd);
     }
-    if (action === 'ended') f.events.get('session/disposed')(f.exec.agent.session);
     if (action === 'archive') f.events.get('domain/changed')({ domain: 'workspace', table: '', operation: 'put', value: { archivedSessionIds: ['task'] } });
     const access = action === 'restart' ? createMaterialAccess(f.ctx) : f.workflow.materialAccess;
     const operation = await access.begin(f.exec, args);
