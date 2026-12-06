@@ -42,9 +42,9 @@ function fixture(threads, options = {}) {
     }
   };
   const chats = createCodexChats({ ctx: { agents: { get: () => ({ session: {} }) }, workingDirectory: { get: () => cwd },
-    workspaceRegistry: { resolveByPath: async () => options.workspace || workspace } }, markerOf: () => marker,
+    workspaceRegistry: { resolveByPath: async () => options.workspace || workspace },
+    sessionController: { projections: async () => ({ kind: 'sequenced', values: { subagentCatalog: options.children || [] } }) } }, markerOf: () => marker,
     inspect: async () => options.snapshot || { kind: 'existing', sessionId: marker.sessionId },
-    getService: () => ({ listChildren: async () => options.children || [] }),
     findExecutable: options.findExecutable,
     connect: options.connect || (async (callback) => callback(rpc)) });
   return { calls, run: (input) => chats({ ...marker, ...input }) };
