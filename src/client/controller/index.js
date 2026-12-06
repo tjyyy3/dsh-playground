@@ -205,6 +205,7 @@ function ControllerPanel(props) {
   const [dispatchState, setDispatchState] = React.useState(null);
   const [catalogNotice, setCatalogNotice] = React.useState(null);
   const [catalogDestination, setCatalogDestination] = React.useState(null);
+  const [scoreDestination, setScoreDestination] = React.useState(null);
   const workspacePicker = React.useRef(null);
   const selectTab = (tab) => {
     if (tab === 'catalog' && view !== 'catalog') setCatalogNotice(null);
@@ -567,6 +568,10 @@ function ControllerPanel(props) {
     .filter(({ mode }) => mode === 'continuable' || mode === 'one-shot')
     .map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
   const taskAccount = authStatus === 'authenticated' ? accountId : undefined;
+  const openRecentScore = (attempt) => {
+    setScoreDestination({ attempt, account: taskAccount });
+    setView('submissions');
+  };
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
   const taskRevision = JSON.stringify([
     Math.floor((taskSnapshot?.updatedAt ?? 0) / 30000),
@@ -825,7 +830,7 @@ function ControllerPanel(props) {
         view === 'settings' ? h(ReleaseStatusPanel, { query: props.query, checks: props.releaseChecks,
           installRelease: props.installRelease, visit: releaseVisit, onAvailable: setReleaseAvailable,
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
-      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: taskAccount, accountName, authStatus, platformBase: configuredBase, controllerTaskAddresses } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {}) })) : null),
+      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: taskAccount, accountName, authStatus, platformBase: configuredBase, controllerTaskAddresses, scoreDestination } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {}) })) : null),
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
         authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory }) : null,
@@ -858,7 +863,8 @@ function ControllerPanel(props) {
                 h('li', null, msg('回到这里确认提交、查看分数。', 'Return here to confirm submissions and check scores.'))),
               h('button', { type: 'button', className: 'pg-button pg-primary', onClick: () => browse() }, msg('浏览赛题', 'Browse challenges'))) : null,
             controllerRunning(taskRows || [], language),
-            h(ControllerRailResults, { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision, submissionChanges: props.submissionChanges }),
+            h(ControllerRailResults, { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision, submissionChanges: props.submissionChanges,
+              active: workbenchActive, openScore: openRecentScore }),
             h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
             taskRailStatus ?? (emptyTaskRail || tasks?.kind === 'ready' ? null
               : !tasks ? h('p', { role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
