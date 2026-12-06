@@ -164,10 +164,9 @@ const plugin = {
       materials: (input) => requestHost('materials', input),
       submission: (input) => requestHost('submission', input),
       run: async (sessionId, input) => {
-        const result = await ctx.remote.commands.execute(sessionId, `/playground ${JSON.stringify(input)}`, []);
-        if (!result.ok) throw new Error(result.error.message);
-        if (!result.value) throw new Error(msg('Playground 命令未注册，请重启 DSH 加载插件。', 'Restart DSH to register the Playground command.'));
-        const text = result.value.result.text;
+        const result = await requestHost('taskCommand', { sessionId, input });
+        if (result.ok === false) throw new Error(result.error.message);
+        const text = result.text;
         if (!text?.startsWith('{')) throw new Error(text || msg('Playground 未返回操作结果。', 'Playground returned no result.'));
         return JSON.parse(text);
       },

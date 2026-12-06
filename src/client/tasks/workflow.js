@@ -375,8 +375,6 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     try { return await execute(input, isCurrent, canPublish); }
     finally { action?.finish(); }
   };
-  const [snoozed, setSnoozed] = React.useState(null);
-  const later = snoozed?.identity === identity && snoozed.requestId === request?.requestId;
   useAttentionPresence(rail === 'quota' ? reportAttention : undefined, Boolean(showQuota || error));
   const permissions = (inline, railTitle) => h(MaterialPermissions, {
     sessionId, request: accessRequest, materials, resume, disabled: decisionDisabled, revokeDisabled: taskControlDisabled,
@@ -394,15 +392,11 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
       h('h3', null, msg('待确认的提交', 'Submission awaiting confirmation'), ' · ', task.title || task.challengeId),
       h('p', null, msg('今天已占名额', 'Quota used today'), ' ', counts?.counted ?? '—', ' / ', limit ?? '—'),
       h('p', null, msg('本题累计提交', 'Challenge submissions'), ' ', counts?.lifetime ?? '—'),
-      later ? h('button', { type: 'button', className: 'pg-button', onClick: () => {
-        if (controlsScope.isCurrent()) setSnoozed(null);
-      } }, msg('查看提交确认', 'Review submission')) : h('div', { className: 'pg-actions' },
+      h('div', { className: 'pg-actions' },
         h('button', { type: 'button', className: 'pg-button pg-risk', disabled: decisionDisabled,
           onClick: () => act({ action: 'confirm_quota', requestId: request.requestId }) }, msg('确认提交', 'Confirm submission')),
         h('button', { type: 'button', className: 'pg-button', disabled: decisionDisabled,
-          onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request')),
-        h('button', { type: 'button', className: 'pg-button', disabled: busy,
-          onClick: () => { if (controlsScope.isCurrent()) setSnoozed({ identity, requestId: request.requestId }); } }, msg('稍后', 'Later'))),
+          onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request'))),
       error ? h('p', { className: 'pg-error', role: 'alert' }, error) : null);
   }
   const stages = { awaiting_user: msg('等待配额答复，尚未派发', 'Awaiting your quota decision before dispatch'), dispatching: msg('正在交接', 'Handing off'), dispatched: msg('已派发给 Agent，尚未取得新编号', 'Sent to the Agent. Awaiting a submission ID.'),

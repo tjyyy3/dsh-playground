@@ -12699,8 +12699,6 @@ function TaskWorkflow({
       action?.finish();
     }
   }, "resume");
-  const [snoozed, setSnoozed] = React20.useState(null);
-  const later = snoozed?.identity === identity && snoozed.requestId === request?.requestId;
   useAttentionPresence(rail === "quota" ? reportAttention : void 0, Boolean(showQuota || error));
   const permissions = /* @__PURE__ */ __name((inline2, railTitle) => h(MaterialPermissions, {
     sessionId,
@@ -12729,9 +12727,7 @@ function TaskWorkflow({
       h("h3", null, msg("待确认的提交", "Submission awaiting confirmation"), " · ", task.title || task.challengeId),
       h("p", null, msg("今天已占名额", "Quota used today"), " ", counts?.counted ?? "—", " / ", limit ?? "—"),
       h("p", null, msg("本题累计提交", "Challenge submissions"), " ", counts?.lifetime ?? "—"),
-      later ? h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => {
-        if (controlsScope.isCurrent()) setSnoozed(null);
-      }, "onClick") }, msg("查看提交确认", "Review submission")) : h(
+      h(
         "div",
         { className: "pg-actions" },
         h("button", {
@@ -12745,15 +12741,7 @@ function TaskWorkflow({
           className: "pg-button",
           disabled: decisionDisabled,
           onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick")
-        }, msg("取消本次请求", "Cancel this request")),
-        h("button", {
-          type: "button",
-          className: "pg-button",
-          disabled: busy,
-          onClick: /* @__PURE__ */ __name(() => {
-            if (controlsScope.isCurrent()) setSnoozed({ identity, requestId: request.requestId });
-          }, "onClick")
-        }, msg("稍后", "Later"))
+        }, msg("取消本次请求", "Cancel this request"))
       ),
       error ? h("p", { className: "pg-error", role: "alert" }, error) : null
     );
@@ -16552,10 +16540,9 @@ var plugin = {
       materials: /* @__PURE__ */ __name((input) => requestHost("materials", input), "materials"),
       submission: /* @__PURE__ */ __name((input) => requestHost("submission", input), "submission"),
       run: /* @__PURE__ */ __name(async (sessionId, input) => {
-        const result = await ctx.remote.commands.execute(sessionId, `/playground ${JSON.stringify(input)}`, []);
-        if (!result.ok) throw new Error(result.error.message);
-        if (!result.value) throw new Error(msg("Playground 命令未注册，请重启 DSH 加载插件。", "Restart DSH to register the Playground command."));
-        const text = result.value.result.text;
+        const result = await requestHost("taskCommand", { sessionId, input });
+        if (result.ok === false) throw new Error(result.error.message);
+        const text = result.text;
         if (!text?.startsWith("{")) throw new Error(text || msg("Playground 未返回操作结果。", "Playground returned no result."));
         return JSON.parse(text);
       }, "run"),

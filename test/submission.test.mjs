@@ -61,6 +61,8 @@ async function fixture(t, { content = 'Submit using the official API.', counts =
     cli: { submit: () => assert.fail('retired CLI submit'), precheck: () => assert.fail('retired precheck') } });
   ctx.commands = { execute: async (target, line, _attachments, signal) => {
     assert.equal(target, agent);
+    // DSH reads the signal before running the command.
+    if (signal.aborted) throw signal.reason;
     const result = await workflow.command({ agent: target, rawInput: line.slice('/playground '.length), signal });
     state = workflowProjection.apply(state, { type: 'command/done', data: result });
     return { result };
@@ -155,6 +157,18 @@ test('#74: cancel, unavailable peer, expired confirmation and changed account ne
   f.ctx.get = () => undefined;
   assert.equal((await f.submit()).error.code, 'user_action_required');
   assert.equal(f.calls.length, 0);
+});
+
+test('#185: workbench task actions run in the task conversation through the Host', async (t) => {
+  const f = await fixture(t);
+  const schema = f.ctx.descriptors.find((item) => item.method === 'taskCommand').parameters[0].codec.create();
+  assert.equal(schema.safeParse({ sessionId: 'task', input: { action: 'record_submission', id: 'x' } }).success, false);
+  const result = await f.ctx.queries.taskCommand({ sessionId: 'task', input: { action: 'mode', mode: 'author' } }, f.exec.signal);
+  assert.equal(result.ok, true);
+  assert.deepEqual(JSON.parse(result.text).workflow, { kind: 'mode', mode: 'author' });
+  assert.equal((await f.ctx.queries.taskCommand({ sessionId: 'other', input: { action: 'results' } }, f.exec.signal)).error.code, 'session_unavailable');
+  f.ctx.get = () => undefined;
+  assert.equal((await f.ctx.queries.taskCommand({ sessionId: 'task', input: { action: 'results' } }, f.exec.signal)).error.code, 'user_action_required');
 });
 
 test('#74: quota confirmation expires after restart or a changed statement limit and can be requested again', async (t) => {

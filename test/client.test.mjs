@@ -1185,11 +1185,11 @@ test('a partial task start retries opening the created conversation without crea
   const instruction = '请打开已创建的对话 partial-task，并用 playground_bind_task 恢复。';
   const starts = [], opened = [];
   const { registrations, find, render } = await clientFixture(t, {
-    remote: { commands: { execute: async (sessionId, command) => {
-      assert.match(command, /^\/playground /);
-      starts.push([sessionId, JSON.parse(command.slice('/playground '.length))]);
+    connection: { rpc: { call: async (_route, method, { args: { input } }) => {
+      assert.equal(method, 'playgroundQueries/taskCommand');
+      starts.push([input.sessionId, input.input]);
       const text = JSON.stringify({ ok: false, sessionId: 'partial-task', error: { code: 'task_context_failed', message: instruction } });
-      return { ok: true, value: { result: { kind: 'error', text } } };
+      return { ok: true, value: { ok: true, text } };
     } } },
     uiWorkspace: { openSession: async (id) => {
       opened.push(id);
@@ -12296,24 +12296,6 @@ test('[right-rail-r2] opens the grouped task list in task details outside the ra
   assert.match(text(details), /Rail challenge.*Rail child/);
   f.find(details, (node) => node.props?.className === 'pg-controller-row').props.onClick();
   assert.ok(f.find(render(), (node) => node.props?.className === 'pg-controller-detail'));
-});
-
-test('[right-rail-r2] Later preserves the original confirmation in task details', async (t) => {
-  const f = await pairedSubmissionViews(t, { initial: { submission: railQuota },
-    reply: { ok: true, submission: { ...railQuota, status: 'dispatched' } } });
-  const later = f.railButton('稍后');
-  assert.ok(later);
-  later.props.onClick();
-  assert.deepEqual(f.calls, []);
-  assert.ok(f.submitButton(submitQuotaLabel));
-  assert.equal(f.railButton(railQuotaLabel), undefined);
-  f.railButton('查看提交确认').props.onClick();
-  assert.ok(f.railButton(railQuotaLabel));
-  await f.submitButton(submitQuotaLabel).props.onClick();
-  assert.deepEqual(f.calls.map(({ requestId }) => requestId), [railQuota.requestId]);
-  assert.equal(f.railButton(railQuotaLabel), undefined);
-  assert.equal(f.railButton('稍后'), undefined);
-  f.refreshing.resolve();
 });
 
 test('[right-rail-r2] hides the empty message while a failure needs attention', async (t) => {
