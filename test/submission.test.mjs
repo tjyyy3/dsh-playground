@@ -236,6 +236,44 @@ test('[pr185] a denial stands when DSH cannot deliver its notice', async (t) => 
   assert.deepEqual(status.requests, []);
 });
 
+test('[pr185] actions without an outcome still give a woken child a round it can end', async (t) => {
+  const f = await fixture(t, { content: '每天最多提交 3 次' });
+  const submitting = unloadSubagentChild(f);
+  const pending = await f.submit();
+  await submitting.steps();
+  // DSH unloads the child again before the user checks results.
+  const reading = unloadSubagentChild(f);
+  const results = await f.ctx.queries.taskCommand({ sessionId: 'task', input: { action: 'results' } }, f.exec.signal);
+  await reading.steps();
+  assert.equal(pending.status, 'awaiting_user');
+  assert.equal(results.ok, true);
+  assert.equal(submitting.delivered.length + reading.delivered.length, 2);
+  assert.equal(f.calls.length, 2, 'no woken round is rejected');
+  assert.ok(f.calls.every((call) => call.content[0].text.startsWith('用户在 Playground 工作台查看或更新了本任务')));
+});
+
+test('[pr185] revoke and archive use the retained record of an unloaded child', async (t) => {
+  for (const change of ['revoke', 'archive']) {
+    const f = await fixture(t);
+    f.ctx.workspaceRegistry.archivedSessionIds = [];
+    const bundle_path = join(f.root, 'outside.zip');
+    await writeFile(bundle_path, 'synthetic fixture');
+    const blocked = JSON.parse((await f.ctx.queries.taskCommand({ sessionId: 'task', input: { action: 'materials', bundle_path } }, f.exec.signal)).text);
+    const approved = await f.ctx.queries.materials({ action: 'authorize', sessionId: 'task', requestId: blocked.workflow.request.requestId, scope: 'task' });
+    assert.equal(approved.ok, true, approved.error?.message);
+    const child = unloadSubagentChild(f);
+    assert.equal((await f.ctx.queries.materials({ action: 'status', sessionId: 'task' })).grants.length, 1);
+    if (change === 'revoke') {
+      assert.equal((await f.ctx.queries.materials({ action: 'revoke', sessionId: 'task' })).ok, true);
+      assert.equal((await f.ctx.queries.materials({ action: 'status', sessionId: 'task' })).grants.length, 0);
+    } else {
+      f.ctx.workspaceRegistry.archivedSessionIds = ['task'];
+      assert.equal((await f.ctx.queries.materials({ action: 'status', sessionId: 'task' })).error.code, 'material_authorization_expired');
+    }
+    assert.equal(child.delivered.length, 0, 'neither change loads the child');
+  }
+});
+
 test('#74: statement limits, used quota and recorded 429 wait for the verified browser answer', async (t) => {
   for (const setup of [
     { content: '每天最多提交 3 次' },
