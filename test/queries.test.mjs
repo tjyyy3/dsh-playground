@@ -371,6 +371,7 @@ test('the Host score detail returns feedback for the displayed account or an ano
   let pausedAttempt;
   let attemptStatus = 200;
   let identityStatus = 200;
+  let identityHasId = true;
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, { method, headers, credentials }) => {
     const { pathname } = url;
@@ -378,6 +379,7 @@ test('the Host score detail returns feedback for the displayed account or an ano
     requests.push({ pathname, method, authorization, credentials });
     if (pathname === '/api/auth/me') {
       if (identityStatus !== 200) return Response.json({ message: 'Identity failure' }, { status: identityStatus });
+      if (!identityHasId) return Response.json({ name: 'Known name' });
       return Response.json({ id: authorization === 'Bearer fixture-owner' ? 17 : 42 });
     }
     assert.equal(pathname, '/api/attempts/62532');
@@ -471,6 +473,19 @@ test('the Host score detail returns feedback for the displayed account or an ano
       assert.deepEqual(await service.query(ownFeedback), { ok: false, error: { code, status } });
       assert.deepEqual(requests.slice(before).map(({ pathname }) => pathname), ['/api/auth/me']);
     }
+  });
+
+  await t.test('keeps an unverifiable reader distinct in both history and score detail queries', async () => {
+    identityStatus = 200;
+    identityHasId = false;
+    const before = requests.length;
+    const history = await service.query({ action: 'my_attempts', allChallenges: true, expectedAccountId: '17' });
+    const detail = await service.query(ownFeedback);
+    assert.equal(history.ok, false);
+    assert.equal(history.error.code, 'identity_unknown');
+    assert.equal(detail.ok, false);
+    assert.equal(detail.error.code, 'identity_unknown');
+    assert.deepEqual(requests.slice(before).map(({ pathname }) => pathname), ['/api/auth/me', '/api/auth/me']);
   });
 });
 

@@ -10890,6 +10890,7 @@ test('[score feedback] a credential write in another tab hides feedback until th
 for (const [code, message] of [
   ['account_changed', /账号已更改.*重新检测/],
   ['authentication_required', /登录后可查看提交历史/],
+  ['identity_unknown', /无法确认当前账号.*重新检测/],
 ]) {
   test(`[score feedback] a history page reporting ${code} closes the picked scorecard`, async (t) => {
     const late = deferred(), retry = deferred();
@@ -10937,6 +10938,31 @@ for (const [code, message] of [
     assert.equal(detailReads.length, 2);
   });
 }
+
+test('[score feedback] a detail response invalidating the account clears the entire scoring view', async (t) => {
+  let detail = { ...submitOlder, scoringDetails: { summary: 'Previous reader feedback' } };
+  const f = await submitFixture(t, { query: (input) => input.action === 'my_attempts'
+    ? { ok: true, items: [submitFinal, submitOlder] } : detail });
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  page.update();
+  await settle();
+  const scores = () => f.renderElement(f.component(page.update(), 'ScoringPane'));
+  f.btn(scores(), '#20').props.onClick();
+  const view = renderWithEffects(f, f.component(scores(), 'Scorecard'));
+  t.after(() => view.unmount());
+  view.update();
+  await settle();
+  assert.match(text(view.update()), /Previous reader feedback/);
+
+  detail = { ok: false, error: { code: 'account_changed' } };
+  await f.btn(view.update(), '刷新结果').props.onClick();
+  const blocked = scores();
+  assert.match(text(f.renderElement(f.component(blocked, 'HistoryNotice'))), /账号已更改.*重新检测/);
+  assert.equal(f.component(blocked, 'Scorecard'), undefined);
+  assert.doesNotMatch(text(blocked), /#20|#21/);
+});
 
 test('[score feedback] an older score can supply feedback and equal revisions keep the known scale', async (t) => {
   const summary = { ...submitOlder, updatedAt: '2026-11-27T00:02:00Z', scoringState: { ...submitOlder.scoringState, scoreMax: 150 } };

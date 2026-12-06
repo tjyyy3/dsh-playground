@@ -29,12 +29,21 @@ const rowKey = ({ id, challengeId, baseUrl }) => JSON.stringify([challengeId, id
 const button = (label, onClick, props) => h('button', { type: 'button', className: 'pg-button', onClick, ...props }, label);
 const historyContext = () => msg('当前账号 · 包括在终端或其他工具中完成的提交', 'Current account · Includes submissions made in the terminal and other tools');
 const description = () => msg('按时间从新到旧 · 包括在终端和其他工具中完成的提交', 'Newest first · Includes submissions made in the terminal and other tools');
+const readerUnavailable = (code) => ['account_changed', 'authentication_required', 'identity_unknown'].includes(code);
 
 function useHistory(query, active, context, limit) {
   const { account, authRevision, challengeId, baseUrl, platformBase, stamp, sessionId } = context;
   const scope = useRequestScope([query, active, account, authRevision, sessionId, challengeId, baseUrl, platformBase, stamp, limit]);
   const [data, setData] = React.useState({});
   const current = data.scope === scope ? data : {};
+  const invalidateReader = (errorCode) => {
+    if (!scope.isCurrent()) return;
+    scope.abort('history');
+    const error = errorCode === 'authentication_required' ? msg('登录后可查看提交历史。', 'Sign in to view submissions.')
+      : errorCode === 'identity_unknown' ? msg('无法确认当前账号，请在连接设置中重新检测。', 'Could not verify the account. Check sign-in again in Connection settings.')
+        : msg('账号已更改，请在连接设置中重新检测。', 'The account changed. Check sign-in again in Connection settings.');
+    setData({ scope, busy: false, errorCode, error, accountInvalid: true });
+  };
   const load = async (cursor) => {
     if (!query || !active) return;
     const read = scope.begin('history');
@@ -49,10 +58,8 @@ function useHistory(query, active, context, limit) {
         setData({ scope, busy: false, errorCode, accountInvalid: current.accountInvalid, error: msg('任务平台已更改，请在连接设置中核对平台。', 'The task platform changed. Check the platform in Connection settings.') });
         return;
       }
-      if (errorCode === 'account_changed' || errorCode === 'authentication_required') {
-        const error = errorCode === 'authentication_required' ? msg('登录后可查看提交历史。', 'Sign in to view submissions.')
-          : msg('账号已更改，请在连接设置中重新检测。', 'The account changed. Check sign-in again in Connection settings.');
-        setData({ scope, busy: false, errorCode, error, accountInvalid: true });
+      if (readerUnavailable(errorCode)) {
+        invalidateReader(errorCode);
         return;
       }
       if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(safeMessage(result?.error?.message));
@@ -73,7 +80,7 @@ function useHistory(query, active, context, limit) {
     void load();
     return () => scope.abort('history');
   }, [scope]);
-  return { ...current, reload: () => load(), loadMore: () => current.nextCursor && load(current.nextCursor), isCurrent: scope.isCurrent };
+  return { ...current, reload: () => load(), loadMore: () => current.nextCursor && load(current.nextCursor), invalidateReader, isCurrent: scope.isCurrent };
 }
 
 function observationOf(attempt) {
@@ -232,7 +239,7 @@ function detailReadError(error) {
   return msg('评分详情读取失败。', 'Could not load score details.');
 }
 
-function Scorecard({ row, compared, account, query, active, openTask, onRefresh }) {
+function Scorecard({ row, compared, account, query, active, openTask, onRefresh, invalidateReader }) {
   const attempt = row.attempt;
   const scope = useRequestScope([account, rowKey(attempt), row.observation, active, query, row.session?.id]);
   const [detail, setDetail] = React.useState({});
@@ -246,6 +253,7 @@ function Scorecard({ row, compared, account, query, active, openTask, onRefresh 
         expectedAccountId: String(account), ...(attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}) }, read.signal);
       if (!read.isCurrent()) return;
       if (value?.ok === false) {
+        if (readerUnavailable(value.error?.code)) invalidateReader?.(value.error.code);
         setDetail({ scope, error: detailReadError(value.error) });
         return;
       }
@@ -383,7 +391,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
           })))),
         loaded?.length && !filtered.length ? h('p', { className: 'pg-note' }, msg('已加载记录中没有匹配的提交。', 'No matching submissions in the loaded history.')) : null,
         history.nextCursor ? h('footer', null, button(msg('加载更多', 'Load more'), history.loadMore, { disabled: history.busy })) : null),
-      focused ? h(Scorecard, { row: focused, compared, account, query, active, openTask,
+      focused ? h(Scorecard, { row: focused, compared, account, query, active, openTask, invalidateReader: history.invalidateReader,
         onRefresh: (value) => {
           if (!scope.isCurrent()) return;
           setUpdates((previous) => ({ scope, items: { ...(previous.scope === scope ? previous.items : {}),
