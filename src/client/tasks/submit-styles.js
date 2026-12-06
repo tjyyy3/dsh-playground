@@ -174,7 +174,8 @@ export const submitCss = `
   .pg-submit-scorecard dd { overflow-wrap:anywhere; }
   .pg-submit-feedback { overflow-wrap:anywhere; white-space:pre-wrap; }
   .pg-submit-dimensions { list-style:none; padding:0; display:grid; gap:7px; }
-  .pg-submit-dimensions li { display:grid; grid-template-columns:minmax(80px,1fr) 2fr auto; gap:12px; align-items:center; }
+  .pg-submit-dimensions li { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto; gap:12px; align-items:center; }
+  .pg-submit-dimensions li > span { overflow-wrap:anywhere; }
   .pg-submit-dimensions meter { width:100%; accent-color:var(--pg-accent); }
   .pg-submit-dimensions strong { grid-column:3; }
   @container (max-width:1120px) {
