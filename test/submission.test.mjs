@@ -293,6 +293,20 @@ test('a queued lookup cannot replace a receipt with a terminal platform status',
   assert.deepEqual(f.state(), closed);
 });
 
+test('controller result reads require ownership and leave the task receipt unmodified', async (t) => {
+  const f = await fixture(t);
+  const receipt = { attemptId: 12, challengeId: 'challenge-a', baseUrl: f.client.baseUrl };
+  const state = { ...f.state(), receipt, attemptIds: [12] };
+  f.client.getAttempt = async (id) => ({ id, challengeId: 'challenge-a', authorId: 5, status: 'scored',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 } });
+  const read = () => f.workflow.results({}, f.exec, { state, readOnly: true });
+  const value = await read();
+  assert.equal(value.scoringState.displayScore, 0);
+  assert.equal(value.workflow, undefined);
+  f.client.getAttempt = async (id) => ({ id, challengeId: 'challenge-a', authorId: 77, score: 93 });
+  assert.equal((await read()).error.code, 'author_mismatch');
+});
+
 test('task results keep a provisional score through replay and follow a new Worker job under the same id', async (t) => {
   const f = await fixture(t);
   await f.submit();

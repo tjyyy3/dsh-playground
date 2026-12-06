@@ -2,6 +2,7 @@ import * as React from 'react';
 import { attemptScore, compareAttemptRevisions, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, submissionNeedsAttention } from '../../../lib/task/evidence.js';
 import { msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
+import { webRootOf } from '../shared/display.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { css } from '../shared/styles.js';
 import { safeMessage } from '../shared/errors.js';
@@ -266,7 +267,7 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
   const status = value.status || value.scoringState ? source.label : '—';
   return h('aside', { className: 'pg-submit-scorecard', 'aria-label': msg('评分详情', 'Scorecard') },
     h('header', null, h('div', null,
-      h('span', { className: 'pg-submit-kicker' }, 'SCORECARD', compared ? msg(' · 对比 2 次提交', ' · Comparing 2 submissions') : ''),
+      h('span', { className: 'pg-submit-kicker' }, `#${attempt.id}`, compared ? msg(' · 对比 2 次提交', ' · Comparing 2 submissions') : ''),
       h('h2', null, value.challengeTitle || attempt.challengeTitle || attempt.challengeId)),
       h('div', null, h('strong', null, scoreText(attemptScore(value).finalScore)), h('small', null, msg('最终分数', 'Final score')))),
     compared ? h('div', { className: 'pg-submit-compared' }, h('span', null, `# ${attempt.id}`), h('span', null, `# ${compared.attempt.id}`),
@@ -363,12 +364,23 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
 
 export function SubmitPage({ active, account, accountName, authStatus, platformBase, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
-  refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics }) {
+  refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics, scoreDestination }) {
   const [view, setView] = React.useState('tasks');
   const [picked, setPicked] = React.useState(null);
   const [comparison, setComparison] = React.useState({});
   const [filtersByAccount, setFilters] = React.useState({});
-  const accountScope = useRequestScope([account, query]);
+  const accountScope = useRequestScope([account, platformBase, query]);
+  const handledDestination = React.useRef(null);
+  React.useLayoutEffect(() => {
+    if (!active || !scoreDestination || handledDestination.current === scoreDestination) return;
+    handledDestination.current = scoreDestination;
+    const { attempt, account: owner } = scoreDestination;
+    if (account == null || String(owner) !== String(account) || webRootOf(attempt.baseUrl) !== webRootOf(platformBase)) return;
+    setPicked({ scope: accountScope, attempt });
+    setComparison({ scope: accountScope, keys: [] });
+    setFilters({});
+    setView('scores');
+  }, [active, scoreDestination, accountScope]);
   const scoreActive = active && view === 'scores';
   const taskActive = active && view === 'tasks';
   const viewScope = useRequestScope([active, account, view, selected]);

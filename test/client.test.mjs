@@ -12187,9 +12187,38 @@ test('[right-rail] shows recent results only for a verified account and filters 
   assert.deepEqual(calls, []);
   const verified = await rightRailFixture(t, { query });
   verified.results(); verified.runEffects(); await settle();
-  assert.deepEqual(calls, [{ action: 'my_attempts', allChallenges: true, limit: 4 }]);
+  assert.deepEqual(calls, [{ action: 'my_attempts', allChallenges: true, expectedAccountId: String(railAccount), limit: 4 }]);
   assert.match(text(verified.results()), /最终分.*71\.5|71\.5.*最终分/);
   assert.doesNotMatch(text(verified.results()), /Foreign result/);
+});
+
+test('[right-rail] updates a pending score and opens the exact submission', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const fixture = await rightRailFixture(t);
+  const result = fixture.f.find(fixture.rail, (node) => node.type?.name === 'ControllerRailResults');
+  const view = renderWithEffects({ ...fixture.f, renderElement: fixture.renderElement }, result);
+  const opened = [];
+  let final = false;
+  const query = async () => ({ ok: true, baseUrl: railBase, items: [
+    { ...submitFinal, authorId: railAccount, status: final ? 'scored' : 'scoring', score: 0,
+      scoringState: { state: final ? 'final' : 'evaluating', scoreIsFinal: final, displayScore: 0 } },
+    { ...submitOlder, challengeId: submitFinal.challengeId, authorId: railAccount },
+  ] });
+  const props = { query, account: railAccount, platformBase: railBase, openScore: (item) => opened.push(item) };
+  view.update(props);
+  await settle();
+  const waiting = view.update(props);
+  assert.match(text(waiting), /评测中/);
+  final = true;
+  t.mock.timers.tick(120000);
+  await settle();
+  const scored = view.update(props);
+  const button = fixture.f.find(scored, (node) => node.props?.['aria-label'] === `查看提交 #${submitFinal.id} 的评分`);
+  assert.match(text(scored), /0\s*·\s*最终分/);
+  button.props.onClick();
+  assert.equal(opened[0]?.id, submitFinal.id);
+  assert.equal(opened[0]?.baseUrl, railBase);
+  view.unmount();
 });
 
 test('[right-rail] keeps task details independent of the rail toggle', async (t) => {
