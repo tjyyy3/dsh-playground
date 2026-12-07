@@ -229,7 +229,9 @@ function ControllerPanel(props) {
     if (view === 'controller' && tab !== 'controller') {
       const existing = validationReturn.current;
       const visit = existing?.scope === validationScope ? existing.visit : validationVisit;
-      validationReturn.current = { scope: validationScope, visit: Math.max(visit, choiceAt + 1) };
+      const scoreChoice = validationScoreChoice.current;
+      validationReturn.current = { scope: validationScope, visit: Math.max(visit, choiceAt + 1,
+        scoreChoice?.scope === validationScope ? scoreChoice.at + 1 : 0) };
     }
     if (tab === 'submissions' && openNewValidationScore()) return;
     if (tab === 'catalog' && view !== 'catalog') setCatalogNotice(null);
@@ -617,14 +619,19 @@ function ControllerPanel(props) {
   const [validationChoice, setValidationChoice] = React.useState(null);
   const openedComposerRequests = React.useRef(new Map());
   const validationReturn = React.useRef(null);
+  const validationScoreChoice = React.useRef(null);
   const validationHeading = React.useRef(null);
   const focusValidation = React.useRef(null);
   const validationScope = JSON.stringify([workspaceId, expectedId, taskAccount, configuredBase]);
-  const validationVisit = React.useMemo(() => Date.now(), [view, workspaceId, taskAccount]);
+  const validationVisit = React.useMemo(() => Date.now(), [validationScope]);
   const choiceAt = validationChoice?.scope === validationScope ? validationChoice.at : 0;
   const selectValidation = (id) => {
     validationReturn.current = null;
     setValidationChoice({ scope: validationScope, id, at: Date.now() });
+  };
+  const selectSubmissionManually = () => {
+    validationReturn.current = null;
+    validationScoreChoice.current = { scope: validationScope, at: Date.now() };
   };
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
   const taskRevision = JSON.stringify([
@@ -685,14 +692,15 @@ function ControllerPanel(props) {
   const validationTaskFor = (entry) => entry && taskRows?.find(({ childId, mode, challenge }) =>
     childId === entry.taskId && mode === 'continuable' && challenge?.id === entry.challengeId);
   const validationTask = validationTaskFor(validationEntry);
-  const validationHistory = (score, entry = validationEntry, fromView = 'controller') => {
+  const openValidationDestination = (destination, entry = validationEntry, fromView = 'controller') => {
     const task = validationTaskFor(entry);
     if (!task) return;
     const { attemptId, challengeId } = entry;
-    const opened = showHistory(task, task.challenge, score ? {
-      id: attemptId, challengeId, baseUrl: configuredBase, authorId: taskAccount,
+    const scoring = destination === 'score';
+    const opened = showHistory(task, task.challenge, scoring ? {
+      id: attemptId, challengeId, baseUrl: configuredBase, authorId: entry.authorId ?? taskAccount,
     } : undefined, fromView);
-    if (opened && score && entry.composerRequest) {
+    if (opened && scoring && entry.composerRequest) {
       const previous = openedComposerRequests.current.get(entry.controllerId) ?? -1;
       openedComposerRequests.current.set(entry.controllerId, Math.max(previous, entry.composerRequest.seq));
     }
@@ -703,7 +711,7 @@ function ControllerPanel(props) {
     if (!pending || pending.scope !== validationScope) return false;
     const opened = openedComposerRequests.current.get(expectedId) ?? -1;
     const request = composerValidations.find(({ composerRequest }) => composerRequest.at >= pending.visit && composerRequest.seq > opened);
-    if (!request || !validationHistory(true, request, view)) return false;
+    if (!request || !openValidationDestination('score', request, view)) return false;
     validationReturn.current = null;
     return true;
   }
@@ -721,6 +729,7 @@ function ControllerPanel(props) {
     selectValidation(entry.id);
     setTaskListOpen(false);
     setTaskDetailsOpen(false);
+    setSelectedTask('');
     selectTab('controller');
   };
   const detailWorkflow = workflowTasks.find(({ session }) => session.id === row?.childId);
@@ -1033,8 +1042,8 @@ function ControllerPanel(props) {
               validations.map(({ id, attemptId }) => h('option', { key: id, value: id }, `#${attemptId}`)))) : null,
           h(ValidationPanel, { key: validationEntry.id, variant: 'controller', entry: validationEntry, renderFactorySlot, headingRef: validationHeading,
             ...validationActions(validationFlow, validationEntry),
-            openScore: validationTask && (() => validationHistory(true)),
-            openSubmission: validationTask && (() => validationHistory(false)) })) : null,
+            openScore: validationTask && (() => openValidationDestination('score')),
+            openSubmission: validationTask && (() => openValidationDestination('participation')) })) : null,
         !workspaceId ? h('div', { className: 'pg-controller-placeholder', role: workspaces.state === 'error' ? 'alert' : undefined }, workspaces.state === 'error' ? workspaceLoadError : workspaces.phase !== 'ready' ? workspaceLoading : msg('选择工作区以打开或创建主控对话。', 'Choose a workspace to open or create a controller chat.'), error ? h('p', { className: 'pg-controller-error', role: 'alert' }, error) : null)
           : !expectedId && workspaceId && error && !inspection ? h('div', { className: 'pg-controller-placeholder', role: 'alert' }, error, h('button', { className: 'pg-button', onClick: () => setRetry(retry + 1) }, msg('重试', 'Retry')))
           : !expectedId && workspaceId && !inspection ? h('div', { className: 'pg-controller-placeholder', role: 'status' }, controllerChecking)
@@ -1062,7 +1071,7 @@ function ControllerPanel(props) {
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
       ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: taskAccount, accountName, authStatus, platformBase: configuredBase, controllerTaskAddresses, controllerTaskLinks,
         controllerRowsPending: tasks?.kind !== 'ready', controllerWorkspaceId: workspaceId, submissionDestination, validationFlow, openValidationController,
-        onSelectSubmission: () => { validationReturn.current = null; } } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {}) })) : null),
+        onSelectSubmission: selectSubmissionManually } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {}) })) : null),
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
         authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory }) : null,

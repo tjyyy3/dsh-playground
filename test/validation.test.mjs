@@ -69,7 +69,7 @@ async function fixture(t) {
         scoringState: { scoreIsFinal: state.final, displayScore: state.score, scoreMax: 12 },
         scoringDetails: { summary: `Use cases. Bearer ${token}` } };
     },
-    getUserSubmissions: async () => [{ attemptId, challengeId, authorId: state.author }],
+    getUserSubmissions: async () => [{ attemptId, challengeId, authorId: state.author, isAgentSubmission: state.confirmedAgent === true }],
     getChallenge: async () => ({ id: challengeId, contentGated: !state.public, content: 'private full statement text' }),
   };
   const controller = {
@@ -168,7 +168,7 @@ test('refuses unverified permissions, challenge, score, author, and native task 
   assert.equal((await start()).code, 'permission_denied');
   f.state.denied.clear();
   f.state.author = 'another-author';
-  assert.equal((await start()).code, 'attempt_result_unverified');
+  assert.equal((await start()).code, 'attempt_owner_unverified');
   f.state.author = 'account';
   f.state.final = false;
   assert.equal((await start()).code, 'attempt_result_unverified');
@@ -186,6 +186,20 @@ test('refuses unverified permissions, challenge, score, author, and native task 
   assert.equal((await start()).code, 'child_mode_unverified');
   assert.equal(f.calls.wake.length, 0);
   assert.equal(f.calls.child.length, 0);
+});
+
+test('accepts a confirmed Agent author from the signed-in account history', async (t) => {
+  const f = await fixture(t);
+  f.state.author = 'confirmed-agent';
+  f.state.confirmedAgent = true;
+  const original = entry(await f.query('start', { attemptId }), 'controller_received');
+  assert.equal(original.authorId, 'confirmed-agent');
+  entry(await f.tool('forward', { id: original.id }), 'planning');
+  entry(await f.plan(original.id), 'plan_ready');
+  f.state.confirmedAgent = false;
+  assert.equal((await f.query('confirm', { id: original.id })).code, 'attempt_owner_unverified');
+  assert.equal(f.calls.wake.length, 1);
+  assert.equal(f.calls.child.length, 1);
 });
 
 test('uses an actual user chat request in the exact controller and shares the same record', async (t) => {

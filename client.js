@@ -14353,7 +14353,12 @@ function ControllerPanel(props) {
     if (view === "controller" && tab !== "controller") {
       const existing = validationReturn.current;
       const visit = existing?.scope === validationScope ? existing.visit : validationVisit;
-      validationReturn.current = { scope: validationScope, visit: Math.max(visit, choiceAt + 1) };
+      const scoreChoice = validationScoreChoice.current;
+      validationReturn.current = { scope: validationScope, visit: Math.max(
+        visit,
+        choiceAt + 1,
+        scoreChoice?.scope === validationScope ? scoreChoice.at + 1 : 0
+      ) };
     }
     if (tab === "submissions" && openNewValidationScore()) return;
     if (tab === "catalog" && view !== "catalog") setCatalogNotice(null);
@@ -14825,15 +14830,20 @@ function ControllerPanel(props) {
   const [validationChoice, setValidationChoice] = React24.useState(null);
   const openedComposerRequests = React24.useRef(/* @__PURE__ */ new Map());
   const validationReturn = React24.useRef(null);
+  const validationScoreChoice = React24.useRef(null);
   const validationHeading = React24.useRef(null);
   const focusValidation = React24.useRef(null);
   const validationScope = JSON.stringify([workspaceId, expectedId, taskAccount, configuredBase]);
-  const validationVisit = React24.useMemo(() => Date.now(), [view, workspaceId, taskAccount]);
+  const validationVisit = React24.useMemo(() => Date.now(), [validationScope]);
   const choiceAt = validationChoice?.scope === validationScope ? validationChoice.at : 0;
   const selectValidation = /* @__PURE__ */ __name((id) => {
     validationReturn.current = null;
     setValidationChoice({ scope: validationScope, id, at: Date.now() });
   }, "selectValidation");
+  const selectSubmissionManually = /* @__PURE__ */ __name(() => {
+    validationReturn.current = null;
+    validationScoreChoice.current = { scope: validationScope, at: Date.now() };
+  }, "selectSubmissionManually");
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
   const taskRevision = JSON.stringify([
     Math.floor((taskSnapshot?.updatedAt ?? 0) / 3e4),
@@ -14914,28 +14924,29 @@ function ControllerPanel(props) {
   const validationEntry = latestRequest?.composerRequest.at > choiceAt ? latestRequest : validations.find(({ id }) => choiceAt && id === validationChoice.id) ?? validations.at(0);
   const validationTaskFor = /* @__PURE__ */ __name((entry) => entry && taskRows?.find(({ childId, mode, challenge }) => childId === entry.taskId && mode === "continuable" && challenge?.id === entry.challengeId), "validationTaskFor");
   const validationTask = validationTaskFor(validationEntry);
-  const validationHistory = /* @__PURE__ */ __name((score, entry = validationEntry, fromView = "controller") => {
+  const openValidationDestination = /* @__PURE__ */ __name((destination, entry = validationEntry, fromView = "controller") => {
     const task = validationTaskFor(entry);
     if (!task) return;
     const { attemptId, challengeId } = entry;
-    const opened = showHistory(task, task.challenge, score ? {
+    const scoring = destination === "score";
+    const opened = showHistory(task, task.challenge, scoring ? {
       id: attemptId,
       challengeId,
       baseUrl: configuredBase,
-      authorId: taskAccount
+      authorId: entry.authorId ?? taskAccount
     } : void 0, fromView);
-    if (opened && score && entry.composerRequest) {
+    if (opened && scoring && entry.composerRequest) {
       const previous = openedComposerRequests.current.get(entry.controllerId) ?? -1;
       openedComposerRequests.current.set(entry.controllerId, Math.max(previous, entry.composerRequest.seq));
     }
     return opened;
-  }, "validationHistory");
+  }, "openValidationDestination");
   function openNewValidationScore() {
     const pending = validationReturn.current;
     if (!pending || pending.scope !== validationScope) return false;
     const opened = openedComposerRequests.current.get(expectedId) ?? -1;
     const request = composerValidations.find(({ composerRequest }) => composerRequest.at >= pending.visit && composerRequest.seq > opened);
-    if (!request || !validationHistory(true, request, view)) return false;
+    if (!request || !openValidationDestination("score", request, view)) return false;
     validationReturn.current = null;
     return true;
   }
@@ -14954,6 +14965,7 @@ function ControllerPanel(props) {
     selectValidation(entry.id);
     setTaskListOpen(false);
     setTaskDetailsOpen(false);
+    setSelectedTask("");
     selectTab("controller");
   }, "openValidationController");
   const detailWorkflow = workflowTasks.find(({ session }) => session.id === row?.childId);
@@ -15524,8 +15536,8 @@ function ControllerPanel(props) {
             renderFactorySlot,
             headingRef: validationHeading,
             ...validationActions(validationFlow, validationEntry),
-            openScore: validationTask && (() => validationHistory(true)),
-            openSubmission: validationTask && (() => validationHistory(false))
+            openScore: validationTask && (() => openValidationDestination("score")),
+            openSubmission: validationTask && (() => openValidationDestination("participation"))
           })
         ) : null,
         !workspaceId ? h("div", { className: "pg-controller-placeholder", role: workspaces.state === "error" ? "alert" : void 0 }, workspaces.state === "error" ? workspaceLoadError : workspaces.phase !== "ready" ? workspaceLoading : msg("选择工作区以打开或创建主控对话。", "Choose a workspace to open or create a controller chat."), error ? h("p", { className: "pg-controller-error", role: "alert" }, error) : null) : !expectedId && workspaceId && error && !inspection ? h("div", { className: "pg-controller-placeholder", role: "alert" }, error, h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setRetry(retry + 1), "onClick") }, msg("重试", "Retry"))) : !expectedId && workspaceId && !inspection ? h("div", { className: "pg-controller-placeholder", role: "status" }, controllerChecking) : !expectedId && workspaceId && inspection ? h(
@@ -15594,9 +15606,7 @@ function ControllerPanel(props) {
         submissionDestination,
         validationFlow,
         openValidationController,
-        onSelectSubmission: /* @__PURE__ */ __name(() => {
-          validationReturn.current = null;
-        }, "onSelectSubmission")
+        onSelectSubmission: selectSubmissionManually
       } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {} })) : null),
       authoringView ? h(AuthoringPanel, {
         key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
@@ -16845,7 +16855,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         id: prior.attemptId,
         challengeId: prior.challengeId,
         baseUrl: attempt.baseUrl,
-        authorId: account
+        authorId: prior.authorId ?? account
       })) : null
     ) : null,
     validationFlow ? h(ValidationPanel, {
@@ -17065,6 +17075,7 @@ function SubmitPage({
   const destinationAlert = React26.useRef(null);
   const [projectionAlert, setProjectionAlert] = React26.useState(null);
   const destinationFocus = React26.useRef({});
+  const requestedTaskFocus = React26.useRef(null);
   const accountScope = useRequestScope([account, platformBase, query]);
   React26.useLayoutEffect(() => {
     const focused = typeof document === "undefined" ? null : document.activeElement;
@@ -17101,6 +17112,11 @@ function SubmitPage({
   }, [destination, arrived, failed, pending, active, view]);
   const scoreActive = active && view === "scores" && !pending;
   const taskActive = active && view === "tasks";
+  React26.useLayoutEffect(() => {
+    if (!taskActive || requestedTaskFocus.current !== selected || !nav.heading?.isConnected) return;
+    requestedTaskFocus.current = null;
+    nav.heading.focus();
+  });
   const viewScope = useRequestScope([active, account, view, selected, destination, resolution?.kind]);
   const feedback2 = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
   const history = useHistory(query, scoreActive, { account }, 6);
@@ -17146,6 +17162,7 @@ function SubmitPage({
   const openTask = /* @__PURE__ */ __name((id) => {
     if (scoreActive && viewScope.isCurrent()) {
       onSelectSubmission?.();
+      requestedTaskFocus.current = id;
       select(id);
       setView("tasks");
     }

@@ -349,7 +349,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         prior.result.changes.map((text, index) => h('li', { key: index }, h(ValidationContent, { text, renderFactorySlot })))) : null,
       h(ValidationContent, { text: prior.result.outcome, renderFactorySlot }),
       openEarlier ? button(msg(`回看 #${prior.attemptId}`, `View #${prior.attemptId}`), () => openEarlier({
-        id: prior.attemptId, challengeId: prior.challengeId, baseUrl: attempt.baseUrl, authorId: account,
+        id: prior.attemptId, challengeId: prior.challengeId, baseUrl: attempt.baseUrl, authorId: prior.authorId ?? account,
       })) : null) : null,
     validationFlow ? h(ValidationPanel, { key: rowKey(attempt), entry, start, renderFactorySlot, ...validationActions(validationFlow, entry, attempt.id),
       openController: entry && openValidationController && (() => openValidationController(entry)),
@@ -467,6 +467,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   const destinationAlert = React.useRef(null);
   const [projectionAlert, setProjectionAlert] = React.useState(null);
   const destinationFocus = React.useRef({});
+  const requestedTaskFocus = React.useRef(null);
   const accountScope = useRequestScope([account, platformBase, query]);
   React.useLayoutEffect(() => {
     const focused = typeof document === 'undefined' ? null : document.activeElement;
@@ -503,6 +504,11 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   }, [destination, arrived, failed, pending, active, view]);
   const scoreActive = active && view === 'scores' && !pending;
   const taskActive = active && view === 'tasks';
+  React.useLayoutEffect(() => {
+    if (!taskActive || requestedTaskFocus.current !== selected || !nav.heading?.isConnected) return;
+    requestedTaskFocus.current = null;
+    nav.heading.focus();
+  });
   const viewScope = useRequestScope([active, account, view, selected, destination, resolution?.kind]);
   const feedback = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
   const history = useHistory(query, scoreActive, { account }, 6);
@@ -528,7 +534,12 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
     setPicked({ scope: accountScope, attempt }); setComparison({ scope: accountScope, keys: [] }); setFilters({}); setView('scores');
   };
   const openTask = (id) => {
-    if (scoreActive && viewScope.isCurrent()) { onSelectSubmission?.(); select(id); setView('tasks'); }
+    if (scoreActive && viewScope.isCurrent()) {
+      onSelectSubmission?.();
+      requestedTaskFocus.current = id;
+      select(id);
+      setView('tasks');
+    }
   };
   const selectTask = (id) => { if (taskActive && viewScope.isCurrent()) { onSelectSubmission?.(); select(id); } };
   const toggleArchiveList = (next) => { if (taskActive && viewScope.isCurrent()) setShowArchived(next); };
