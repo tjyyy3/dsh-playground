@@ -65,9 +65,10 @@ export function useValidationRecords({ validation, workspaceId, account, platfor
         }
         return { scope, entries: [...changes.values()] };
       });
-      else error = value.code ?? 'unavailable';
+      else if (input.action !== 'start') error = value.code ?? 'unavailable';
       return value;
     } catch {
+      if (input.action === 'start') return { kind: 'blocked', code: 'validation_unavailable' };
       error = 'unavailable';
     } finally {
       if (request.isCurrent()) setOperation({ scope, error, attemptId: input.attemptId, id: input.id });

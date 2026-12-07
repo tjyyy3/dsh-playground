@@ -30,6 +30,7 @@ const reasons = {
   child_delivery_unavailable: ['验证请求未送达原任务。', 'The validation request did not reach the original task.'],
   child_not_resumable: ['原任务无法续聊，验证请求未送达。', 'The original task could not be resumed. The validation request was not delivered.'],
   validation_unavailable: ['暂时无法核实发送内容，请重新检查。', 'The request details could not be verified. Check again.'],
+  preview_changed: ['交接内容或原任务已变化，请重新检查后再发送。', 'The handoff details or original task changed. Check again before sending.'],
   delivery_unknown: ['送达结果待核对。刷新只查询状态。', 'Delivery is uncertain. Refreshing only checks the status.'],
 };
 
@@ -282,7 +283,7 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
     else disclosure.open = true;
   };
   const errorValue = error || entry?.code || failure;
-  const errorText = errorValue && (entry?.retryPlanning && errorValue === entry.code
+  const errorText = errorValue && (entry?.retryPlanning && errorValue === entry.code && errorValue !== 'preview_changed'
     ? msg('转交被拒绝，原任务未收到计划请求。可以重试。', 'The request was refused. The original task did not receive it. You can retry.')
     : Object.hasOwn(reasons, errorValue) ? msg(...reasons[errorValue])
       : safeMessage(errorValue.message) || msg('验证操作失败，请在验证详情中查看状态。', 'The validation action failed. Check the status in Validation details.'));
@@ -350,7 +351,6 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
       void run(async () => {
         const response = await start(constraint.trim());
         if (response?.kind === 'ready') saveDraft?.('constraint', undefined);
-        return response;
       }, true);
     } },
     h('label', { htmlFor: constraintId }, msg('限制（可选）', 'Constraint (optional)')),

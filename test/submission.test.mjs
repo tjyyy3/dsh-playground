@@ -8,6 +8,7 @@ import { registerTaskTools } from '../lib/host/tools.js';
 import { createWorkflow, workflowProjection } from '../lib/workflow.js';
 import { createPlaygroundClient } from '../lib/api.js';
 import { createPlaygroundCli } from '../lib/cli.js';
+import { createSubmissionHandoff } from '../lib/submission/handoff.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
 
 async function fixture(t, { content = 'Submit using the official API.', counts = [], author = 5 } = {}) {
@@ -1225,4 +1226,71 @@ test('[review-146d] revocation invalidates an acknowledged marker before the tas
   assert.equal(f.calls.length, 0);
   assert.equal(f.state().submission.status, 'not_created');
   assert.match(f.state().submission.message, /重新.*授权/);
+});
+
+test('the Host checks the current and saved request before dispatching reviewed references', async () => {
+  const baseUrl = 'https://playground.example.test/api';
+  const task = { challengeId: 'challenge', title: 'Challenge', mode: 'participate', baseUrl };
+  const saved = { bundle_path: 'old.zip', trace_path: 'saved.json' };
+  const latest = { bundle_path: 'new.zip' };
+  let state = { task, materials: latest };
+  const prompts = [];
+  let changeDuringPolicy;
+  const access = {
+    resolveAll: async (paths) => paths.map(({ path }) => path),
+    references: () => [],
+    requiresSubmitOwner: () => false,
+  };
+  const { requestSubmission } = createSubmissionHandoff({
+    ctx: { sessionController: { prompt: async (prompt) => { prompts.push(prompt); return { accepted: true }; } } },
+    client: { baseUrl, getChallenge: async (id) => ({ id }) },
+    current: () => state,
+    requireAuth: async () => ({ authenticated: true, user: { id: 5 } }),
+    sessionToken: async () => undefined,
+    livePolicy: async () => {
+      changeDuringPolicy?.();
+      return { policy: { askFirst: true, reasons: ['statement_limit'] } };
+    },
+    resolveMaterials: async () => ({ access, materials: saved }),
+    record: async ({ submission }) => { state = { ...state, submission }; },
+  });
+  let service;
+  let schema;
+  const browserPeer = {};
+  const ctx = {
+    agents: new Map([['task', { id: 'task' }]]),
+    get: () => ({ browserPeer }),
+    invocation: { peer: browserPeer },
+    provide: (_name, value) => { service = value; },
+    typert: { register: ({ invocations }) => {
+      schema = invocations.find(({ method }) => method === 'submission').parameters[0].codec.create();
+    } },
+  };
+  registerWorkbenchQueries(ctx, { requestSubmission });
+  const submit = (input) => service.submission(schema.parse({ sessionId: 'task', ...input }));
+  const pending = (await submit({ action: 'request' })).submission;
+  const input = { action: 'confirm_quota', requestId: pending.requestId, expectedMaterials: saved };
+  assert.equal(schema.safeParse({ ...input, sessionId: 'task', expectedMaterials: { path: 'old.zip' } }).success, false);
+  assert.equal(schema.safeParse({ ...input, sessionId: 'task', expectedMaterials: { bundle_path: 'x'.repeat(32769) } }).success, false);
+  ctx.invocation.peer = {};
+  assert.equal((await submit(input)).error.code, 'user_action_required');
+  ctx.invocation.peer = browserPeer;
+  assert.equal((await submit({ ...input, expectedMaterials: latest })).error.code, 'request_changed');
+  assert.equal((await submit({ ...input, requestId: crypto.randomUUID() })).error.code, 'request_changed');
+  state = { ...state, submission: { ...pending, materials: latest } };
+  assert.equal((await submit({ ...input, expectedMaterials: latest })).error.code, 'request_changed');
+  state = { ...state, submission: pending };
+  changeDuringPolicy = () => { state = { ...state, submission: { ...pending, status: 'not_created' } }; };
+  assert.equal((await submit(input)).error.code, 'request_changed');
+  assert.equal(state.submission.status, 'not_created');
+  assert.equal(prompts.length, 0);
+
+  state = { ...state, submission: pending };
+  changeDuringPolicy = undefined;
+  assert.equal((await submit(input)).status, 'dispatched');
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0].content[0].text, /old\.zip/);
+  assert.doesNotMatch(prompts[0].content[0].text, /new\.zip/);
+  assert.equal((await submit(input)).error.code, 'request_changed');
+  assert.equal(prompts.length, 1);
 });

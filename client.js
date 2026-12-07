@@ -222,7 +222,8 @@ __name(digestKept, "digestKept");
 function cleanDetail(value, { maxChars = DETAIL_CHARS, preserveLayout = false } = {}) {
   if (typeof value !== "string") return "";
   const limit = Math.max(DETAIL_INPUT_CHARS, maxChars * 4);
-  const input = value.length > limit ? `${value.slice(0, limit).replace(/[\w+/=.-]*$/, "")} …` : value;
+  const withoutUserinfo = value.replace(/\b((?:https?|wss?|ftp):\/\/)[^\s/?#'"<>`\\]+@/gi, "$1");
+  const input = withoutUserinfo.length > limit ? `${withoutUserinfo.slice(0, limit).replace(/[\w+/=.-]*$/, "")} …` : withoutUserinfo;
   const clean = input.replace(/\r\n?/g, "\n").replace(/\u001b\[[0-9;?]*[A-Za-z]/g, " ").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, " ").replace(PEM_PRIVATE_KEY, HIDDEN).replace(AUTH_QUOTED, authQuoted).replace(AUTH_HEADER, authHeader).replace(/\b((?:set-)?cookie)(["']?\s*[:=]\s*)(?!<)[^\s;,'"]+(?:;\s?[^\s;,'"]+)*;?/gi, `$1$2${HIDDEN}`).replace(/\bbearer\s+(?!<)[^\s,;'"]+/gi, `Bearer ${HIDDEN}`).replace(/\beyJ[\w-]{4,}\.[\w-]{4,}(?:\.[\w-]*)?/g, HIDDEN).replace(/\basp_[\w-]+/gi, HIDDEN).replace(KNOWN_SECRET, HIDDEN).replace(/\b((?:https?|wss?|ftp):\/\/[^\s?#'"<>]*)[?#][^\s'"<>]*/gi, "$1").replace(SECRET_PAIR, secretPair).replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<邮箱>").replace(/\bfile:\/\/[^\s'"`<>]*/gi, (url) => pathLeaf(url.replace(/^file:\/\//i, ""))).replace(/(["'`])((?:[A-Za-z]:[\\/]|\\\\)[^"'`]*)\1/g, (_, quote, path) => `${quote}${pathLeaf(path)}${quote}`).replace(WINDOWS_PATH, pathLeaf).replace(POSIX_PATH, (_, lead, path) => `${lead}${pathLeaf(path)}`).replace(/(?<![A-Za-z0-9])[0-9a-f]{32,}(?![A-Za-z0-9])/gi, (run, offset, whole) => run.length === 64 && digestKept(whole, offset) ? run : HIDDEN).replace(/(?<![A-Za-z0-9+/\\_=-])[A-Za-z0-9+/\\_-]{40,}={0,2}/g, (run, offset, whole) => encodedRun(run, whole.slice(offset + run.length)) ? HIDDEN : run);
   const text = preserveLayout ? clean.trimEnd() : clean.replace(/\s+/g, " ").trim();
   const chars = Array.from(text);
@@ -12351,6 +12352,14 @@ var noSubscription = /* @__PURE__ */ __name(() => () => {
 var submissionVersion = /* @__PURE__ */ __name((request) => JSON.stringify([request?.requestId, request?.status]), "submissionVersion");
 var activeSubmissionStatuses = ["dispatching", "dispatched", "created", "unknown"];
 var cancellableStatuses = ["awaiting_user", ...activeSubmissionStatuses];
+var materialReferenceKeys = ["outputs_path", "bundle_path", "trace_path", "manifest_path"];
+function savedMaterialReferences(materials) {
+  if (!materials || typeof materials !== "object" || Array.isArray(materials)) return;
+  const entries = Object.entries(materials);
+  if (entries.some(([key2, path]) => !materialReferenceKeys.includes(key2) || typeof path !== "string" || !path.trim() || path.length > 32768 || /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(path))) return;
+  return Object.fromEntries(entries);
+}
+__name(savedMaterialReferences, "savedMaterialReferences");
 function submissionBelongsTo(request, account, platform, workspaceId) {
   return request?.expectedAccount?.id != null && account != null && String(request.expectedAccount.id) === String(account) && (!request.workspaceId || request.workspaceId === workspaceId) && (!request.baseUrl || webRootOf(request.baseUrl) === platform);
 }
@@ -12752,6 +12761,9 @@ function TaskWorkflow({
   const showQuota = Boolean(ownsRequest && request.requestId && needsQuotaDecision(request));
   const active = activeSubmissionStatuses.includes(currentRequest?.status);
   const pendingQuota = currentRequest?.status === "awaiting_user";
+  const reviewPending = Boolean(review && pendingQuota);
+  const reviewedMaterials = reviewPending && showQuota ? savedMaterialReferences(request.materials) : void 0;
+  const reviewedMaterialsVersion = JSON.stringify(reviewedMaterials);
   const legacyRecovery = taskInScope && request?.expectedAccount?.id == null && !request?.workspaceId && !request?.baseUrl && request?.status !== "awaiting_user";
   const canCancel = Boolean(request?.requestId && (ownsRequest || legacyRecovery) && cancellableStatuses.includes(request.status));
   const committed = React20.useRef(null);
@@ -12771,7 +12783,8 @@ function TaskWorkflow({
     review?.id,
     review?.taskLabel,
     review?.artifact,
-    review?.completedAt
+    review?.completedAt,
+    reviewedMaterialsVersion
   ]);
   const resumeIdentity = React20.useMemo(() => ({}), [
     authorizationScope,
@@ -12823,7 +12836,12 @@ function TaskWorkflow({
         });
         if (materialRequest) setAccessVisibility({ operation, visible: true });
       }
-      if (!mutatesSubmission || !canPublish() || result.ok === false && !result.submission && !materialRequest) return result;
+      if (!mutatesSubmission || !canPublish()) return result;
+      if (result.ok === false && !result.submission && !materialRequest) {
+        if (input.expectedMaterials && refreshProjections) void refreshProjections(sessionId).catch(() => {
+        });
+        return result;
+      }
       const { submissionKey: currentKey, requestId: projectedId } = committed.current;
       const resultId = result.submission?.requestId;
       if (currentKey === submissionKey && projectedId !== initialProjectedId && projectedId !== resultId) return;
@@ -12853,6 +12871,7 @@ function TaskWorkflow({
     if (!activeView || !allowed || !taskInScope || running && input.action !== "cancel" || !controlsScope.isCurrent() || !sharedIsCurrent() || operation.pending("action")) return;
     if (input.action === "request" && (active || pendingQuota)) return;
     if (input.action === "confirm_quota" && (!showQuota || input.requestId !== request.requestId)) return;
+    if (input.action === "confirm_quota" && review && (!reviewedMaterials || JSON.stringify(input.expectedMaterials) !== reviewedMaterialsVersion)) return;
     if (input.action === "cancel" && (!canCancel || input.requestId !== request.requestId)) return;
     const action = operation.begin("action");
     if (!action) return;
@@ -12995,6 +13014,24 @@ function TaskWorkflow({
     const announcement = msg("提交会交给本任务的 Agent，按官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent uses the official CLI or API, then links the submission ID and tracks the result.");
     const inputsDisabled = disabled || active || risk;
     const reviewAttributes = review ? { "data-evaluation-review": review.id } : {};
+    const savedReferences = reviewPending ? h(
+      "section",
+      {
+        className: "pg-submit-references",
+        "aria-label": msg("现有提交请求", "Existing submission request")
+      },
+      h("h4", null, msg("现有提交请求", "Existing submission request")),
+      reviewedMaterials ? Object.keys(reviewedMaterials).length ? h(
+        "dl",
+        null,
+        ...materialFieldsWithLabels.flatMap(([key2, label2]) => Object.hasOwn(reviewedMaterials, key2) ? [h(
+          "div",
+          { key: key2 },
+          h("dt", null, label2),
+          h("dd", null, h("code", { style: { overflowWrap: "anywhere", whiteSpace: "pre-wrap" } }, reviewedMaterials[key2]))
+        )] : [])
+      ) : h("p", null, msg("此请求未保存材料引用。", "This request has no saved material references.")) : h("p", null, canCancel ? msg("无法核对现有请求的材料引用。请取消该请求后重新提交。", "The saved references are unavailable. Cancel the existing request before starting a new one.") : msg("无法在此核对现有请求的材料引用。", "The saved references are unavailable in this review."))
+    ) : null;
     const referenceFields = review ? h(
       React20.Fragment,
       null,
@@ -13022,7 +13059,7 @@ function TaskWorkflow({
         " · ",
         review.completedAt
       ) : null,
-      h(
+      reviewPending ? savedReferences : h(
         "section",
         { className: "pg-submit-references", "aria-label": msg("材料引用（可选）", "Material references (optional)") },
         h("div", null, ...materialReferenceInputs(inputsDisabled)),
@@ -13069,7 +13106,20 @@ function TaskWorkflow({
       h(
         "div",
         { className: "pg-submit-risk-actions" },
-        h("button", { type: "button", className: "pg-button pg-risk", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue")),
+        !review || reviewedMaterials ? h(
+          "button",
+          {
+            type: "button",
+            className: "pg-button pg-risk",
+            disabled,
+            onClick: /* @__PURE__ */ __name(() => act({
+              action: "confirm_quota",
+              requestId: request.requestId,
+              ...review ? { expectedMaterials: reviewedMaterials } : {}
+            }), "onClick")
+          },
+          msg("知悉配额风险，继续本次提交", "Accept quota risk and continue")
+        ) : null,
         cancel,
         h("small", null, announcement)
       )
@@ -13668,6 +13718,7 @@ var reasons2 = {
   child_delivery_unavailable: ["验证请求未送达原任务。", "The validation request did not reach the original task."],
   child_not_resumable: ["原任务无法续聊，验证请求未送达。", "The original task could not be resumed. The validation request was not delivered."],
   validation_unavailable: ["暂时无法核实发送内容，请重新检查。", "The request details could not be verified. Check again."],
+  preview_changed: ["交接内容或原任务已变化，请重新检查后再发送。", "The handoff details or original task changed. Check again before sending."],
   delivery_unknown: ["送达结果待核对。刷新只查询状态。", "Delivery is uncertain. Refreshing only checks the status."]
 };
 function receiptText(receipt) {
@@ -13995,7 +14046,7 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
     else disclosure.open = true;
   }, "recheckPreview");
   const errorValue = error || entry?.code || failure;
-  const errorText = errorValue && (entry?.retryPlanning && errorValue === entry.code ? msg("转交被拒绝，原任务未收到计划请求。可以重试。", "The request was refused. The original task did not receive it. You can retry.") : Object.hasOwn(reasons2, errorValue) ? msg(...reasons2[errorValue]) : safeMessage(errorValue.message) || msg("验证操作失败，请在验证详情中查看状态。", "The validation action failed. Check the status in Validation details."));
+  const errorText = errorValue && (entry?.retryPlanning && errorValue === entry.code && errorValue !== "preview_changed" ? msg("转交被拒绝，原任务未收到计划请求。可以重试。", "The request was refused. The original task did not receive it. You can retry.") : Object.hasOwn(reasons2, errorValue) ? msg(...reasons2[errorValue]) : safeMessage(errorValue.message) || msg("验证操作失败，请在验证详情中查看状态。", "The validation action failed. Check the status in Validation details."));
   React22.useLayoutEffect(() => {
     if (statusLabel && globalThis.document?.activeElement === headingFocus.current) statusFocus.current?.focus();
   }, [statusLabel]);
@@ -14081,7 +14132,6 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
         void run(async () => {
           const response = await start(constraint.trim());
           if (response?.kind === "ready") saveDraft?.("constraint", void 0);
-          return response;
         }, true);
       }, "onSubmit") },
       h("label", { htmlFor: constraintId }, msg("限制（可选）", "Constraint (optional)")),
@@ -14301,9 +14351,10 @@ function useValidationRecords({ validation, workspaceId, account, platformBase, 
         }
         return { scope, entries: [...changes.values()] };
       });
-      else error = value.code ?? "unavailable";
+      else if (input.action !== "start") error = value.code ?? "unavailable";
       return value;
     } catch {
+      if (input.action === "start") return { kind: "blocked", code: "validation_unavailable" };
       error = "unavailable";
     } finally {
       if (request.isCurrent()) setOperation({ scope, error, attemptId: input.attemptId, id: input.id });
@@ -17025,7 +17076,9 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const finalScore = attemptScore(value).finalScore;
   const scoreMax = value.scoringState?.scoreMax;
   const entry = validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId);
-  const previewState = preview.scope === scope ? preview : void 0;
+  const currentPreview = preview.scope === scope ? preview : void 0;
+  const context = currentPreview?.value?.context;
+  const previewState = context && (context.score !== finalScore || scoreMax != null && context.scoreMax !== scoreMax) ? { value: { kind: "blocked", code: "attempt_result_changed" } } : currentPreview;
   const canInspect = active && validationFlow?.enabled && Number.isFinite(finalScore) && !entry?.handoff && typeof validationFlow.inspect === "function";
   const needsAdmission = !entry || entry.retryPlanning;
   const inspectedHere = openedPreview?.scope === validationFlow?.scope && openedPreview?.key === rowKey(attempt);
@@ -17037,8 +17090,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     try {
       const response = await validationFlow.inspect(attempt.id, read.signal);
       if (!read.isCurrent()) return;
-      const context = response?.context;
-      const result = response?.kind === "blocked" || response?.kind === "preview" && context?.attemptId === attempt.id && context.challengeId === attempt.challengeId ? response : { kind: "blocked", code: "validation_unavailable" };
+      const inspected = response?.context;
+      const result = response?.kind === "blocked" || response?.kind === "preview" && inspected?.attemptId === attempt.id && inspected.challengeId === attempt.challengeId && /^[a-f0-9]{64}$/.test(response.previewDigest) ? response : { kind: "blocked", code: "validation_unavailable" };
       setPreview({ scope, value: result });
       return result;
     } catch {
@@ -17054,12 +17107,17 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     setOpenedPreview({ scope: validationFlow.scope, key: rowKey(attempt) });
     return readPreview();
   } : void 0;
-  const start = canInspect && needsAdmission && previewState?.value?.kind === "preview" ? (constraint) => validationFlow.update({
-    action: "start",
-    attemptId: attempt.id,
-    constraint,
-    ...entry?.retryPlanning && { retryId: entry.id }
-  }) : void 0;
+  const start = canInspect && needsAdmission && previewState?.value?.kind === "preview" ? async (constraint) => {
+    const result = await validationFlow.update({
+      action: "start",
+      attemptId: attempt.id,
+      constraint,
+      previewDigest: previewState.value.previewDigest,
+      ...entry?.retryPlanning && { retryId: entry.id }
+    });
+    if (result?.kind === "blocked" && scope.isCurrent()) setPreview({ scope, value: result });
+    return result;
+  } : void 0;
   const unavailableReason = !entry && !start && (!Number.isFinite(finalScore) ? msg("只能为已出最终评分的提交拟验证计划。", "A validation plan requires a published final score.") : canInspect ? void 0 : account == null ? msg("登录 Playground 后可拟验证计划。", "Sign in to Playground to draft a validation plan.") : !validationFlow?.enabled ? msg("请选择原任务所在的工作区。", "Choose the workspace that contains the original task.") : msg("请先核实这次提交对应的原任务。", "Verify the original task for this submission before drafting a plan."));
   const publishedAt = parsePlatformTime(observed?.createdAt);
   const verifiedScore = attemptScore(observed).finalScore;

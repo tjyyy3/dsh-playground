@@ -10390,17 +10390,31 @@ test('[submit-page] the linked scorecard starts a validation for the exact attem
   const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
   const score = f.component(history, 'Scorecard');
   const row = { ...score.props.row, session: f.session };
+  const previewDigest = 'a'.repeat(64);
+  const context = { attemptId: 21, challengeId: 'fixture', taskId: f.session.id, score: 71.5 };
   let observation = { kind: 'blocked', code: 'controller_unavailable' };
+  let startResult = { kind: 'blocked', code: 'preview_changed' };
   const flow = { enabled: true, entries: [], inspect: async () => observation,
-    update: async (input) => { requests.push(input); return { kind: 'ready' }; } };
+    update: async (input) => { requests.push(input); return startResult; } };
   const panel = () => f.component(f.renderElement(score, { row, validationFlow: flow }), 'ValidationPanel');
   assert.equal(panel().props.start, undefined);
   await panel().props.previewRequest();
   assert.equal(panel().props.start, undefined);
-  observation = { kind: 'preview', context: { attemptId: 21, challengeId: 'fixture', taskId: f.session.id } };
+  observation = { kind: 'preview', previewDigest, context: { ...context, score: 80 } };
+  await panel().props.previewRequest();
+  assert.equal(panel().props.start, undefined);
+  assert.equal(panel().props.previewState.value.code, 'attempt_result_changed');
+  observation = { kind: 'preview', previewDigest, context };
   await panel().props.previewRequest();
   await panel().props.start('只用 CPU');
-  assert.deepEqual(requests, [{ action: 'start', attemptId: 21, constraint: '只用 CPU' }]);
+  assert.deepEqual(requests, [{ action: 'start', attemptId: 21, constraint: '只用 CPU', previewDigest }]);
+  assert.equal(panel().props.previewState.value.code, 'preview_changed');
+  assert.equal(panel().props.start, undefined);
+  startResult = { kind: 'ready' };
+  observation = { ...observation, previewDigest: 'b'.repeat(64) };
+  await panel().props.previewRequest();
+  await panel().props.start('只用 CPU');
+  assert.equal(requests.at(-1).previewDigest, observation.previewDigest);
   const plan = { id: 'plan-21', attemptId: 21, challengeId: 'fixture', status: 'plan_ready',
     plan: { summary: 'Reproduce one example', steps: ['Run the example'] } };
   flow.entries = [{ ...plan, id: 'unrelated', attemptId: 20 }, plan];
@@ -10442,10 +10456,38 @@ test('[submit-page] evaluation review exposes current materials before the expli
   assert.equal(sent[0].bundle_path, 'current.zip');
 });
 
+test('[submit-page] evaluation quota review displays and confirms the existing request’s exact materials', async (t) => {
+  const sent = [];
+  const saved = { bundle_path: 'old.zip', trace_path: 'saved.json' };
+  const materialFields = { bundle_path: 'new.zip' };
+  const pending = { ...submitRisk, materials: saved };
+  const state = { ...submitTaskState, materials: materialFields, submission: pending };
+  const f = await submitFixture(t, { state, submission: async (input) => { sent.push(input); return { ok: true }; } });
+  const workflow = f.workflow();
+  const evaluationReview = { id: 'completed-plan', taskId: f.session.id, taskLabel: 'Original task', artifact: 'reported-output.zip' };
+  const review = (submission) => f.renderElement(workflow, { state: { ...state, submission }, evaluationReview }).props.controls;
+  const confirm = (node) => f.btn(node, '知悉配额风险，继续本次提交');
+  const first = review(pending);
+  assert.match(text(first), /现有提交请求.*old\.zip.*saved\.json/);
+  assert.doesNotMatch(text(first), /new\.zip/);
+  await confirm(first).props.onClick();
+  assert.equal(sent[0].action, 'confirm_quota');
+  assert.equal(sent[0].requestId, pending.requestId);
+  assert.deepEqual(sent[0].expectedMaterials, saved);
+  const replacement = review({ ...pending, requestId: 'another-request', materials: { bundle_path: 'queued-later.zip' } });
+  await confirm(first).props.onClick();
+  assert.match(text(replacement), /queued-later\.zip/);
+  assert.equal(sent.length, 1);
+  const unavailable = review({ ...pending, requestId: 'legacy-request', materials: undefined });
+  assert.match(text(unavailable), /无法核对现有请求的材料引用/);
+  assert.doesNotMatch(text(unavailable), /知悉配额风险，继续本次提交/);
+});
+
 test('[submit-page] an exact preview can verify an unlinked score without sending and cannot survive a workspace change', async (t) => {
   const f = await submitFixture(t, { account: 'account-a' });
   const old = deferred();
-  const context = { attemptId: 21, challengeId: 'fixture', taskId: 'native-task' };
+  const context = { attemptId: 21, challengeId: 'fixture', taskId: 'native-task', score: 71.5 };
+  const previewDigest = 'c'.repeat(64);
   const requests = [];
   const flow = { enabled: true, scope: {}, entries: [], inspect: (id) => { requests.push(id); return old.promise; },
     update: () => assert.fail('preview must never send a plan') };
@@ -10454,9 +10496,9 @@ test('[submit-page] an exact preview can verify an unlinked score without sendin
   const panel = (validationFlow) => f.component(f.renderElement(score, { validationFlow }), 'ValidationPanel');
   assert.equal(panel(flow).props.start, undefined);
   const wait = panel(flow).props.previewRequest();
-  const next = { ...flow, scope: {}, inspect: async (id) => { requests.push(id); return { kind: 'preview', context }; } };
+  const next = { ...flow, scope: {}, inspect: async (id) => { requests.push(id); return { kind: 'preview', context, previewDigest }; } };
   panel(next);
-  old.resolve({ kind: 'preview', context: { ...context, taskId: 'old-task' } });
+  old.resolve({ kind: 'preview', previewDigest, context: { ...context, taskId: 'old-task' } });
   await wait;
   assert.equal(panel(next).props.previewState, undefined);
   assert.equal(panel(next).props.start, undefined);

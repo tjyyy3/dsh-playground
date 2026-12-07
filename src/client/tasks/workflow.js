@@ -13,6 +13,15 @@ const noSubscription = () => () => {};
 const submissionVersion = (request) => JSON.stringify([request?.requestId, request?.status]);
 const activeSubmissionStatuses = ['dispatching', 'dispatched', 'created', 'unknown'];
 const cancellableStatuses = ['awaiting_user', ...activeSubmissionStatuses];
+const materialReferenceKeys = ['outputs_path', 'bundle_path', 'trace_path', 'manifest_path'];
+
+function savedMaterialReferences(materials) {
+  if (!materials || typeof materials !== 'object' || Array.isArray(materials)) return;
+  const entries = Object.entries(materials);
+  if (entries.some(([key, path]) => !materialReferenceKeys.includes(key) || typeof path !== 'string'
+    || !path.trim() || path.length > 32768 || /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(path))) return;
+  return Object.fromEntries(entries);
+}
 
 function submissionBelongsTo(request, account, platform, workspaceId) {
   return request?.expectedAccount?.id != null && account != null
@@ -279,6 +288,9 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
   const showQuota = Boolean(ownsRequest && request.requestId && needsQuotaDecision(request));
   const active = activeSubmissionStatuses.includes(currentRequest?.status);
   const pendingQuota = currentRequest?.status === 'awaiting_user';
+  const reviewPending = Boolean(review && pendingQuota);
+  const reviewedMaterials = reviewPending && showQuota ? savedMaterialReferences(request.materials) : undefined;
+  const reviewedMaterialsVersion = JSON.stringify(reviewedMaterials);
   // Older tracked handoffs may omit ownership. Keep recovery available for those records.
   const legacyRecovery = taskInScope && request?.expectedAccount?.id == null && !request?.workspaceId && !request?.baseUrl
     && request?.status !== 'awaiting_user';
@@ -291,7 +303,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
   const [accessVisibility, setAccessVisibility] = React.useState({});
   const showAccess = accessVisibility.operation === operation ? accessVisibility.visible : !controllerDetail && Boolean(accessRequest);
   const controlsScope = useRequestScope([operation, running, request?.requestId, request?.status, accessRequest?.requestId,
-    JSON.stringify(files), review?.id, review?.taskLabel, review?.artifact, review?.completedAt]);
+    JSON.stringify(files), review?.id, review?.taskLabel, review?.artifact, review?.completedAt, reviewedMaterialsVersion]);
   const resumeIdentity = React.useMemo(() => ({}), [authorizationScope, sessionId, task?.challengeId, task?.baseUrl,
     task?.mode, workspaceId, cwd, account, platform, allowed, run, submission, materials, request?.requestId, request?.status,
     accessRequest?.requestId, accessRequest?.operation]);
@@ -326,7 +338,11 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         if (materialRequest) setAccessVisibility({ operation, visible: true });
       }
       // The original session owns an accepted mutation even after the initiating card closes.
-      if (!mutatesSubmission || !canPublish() || (result.ok === false && !result.submission && !materialRequest)) return result;
+      if (!mutatesSubmission || !canPublish()) return result;
+      if (result.ok === false && !result.submission && !materialRequest) {
+        if (input.expectedMaterials && refreshProjections) void refreshProjections(sessionId).catch(() => {});
+        return result;
+      }
       const { submissionKey: currentKey, requestId: projectedId } = committed.current;
       const resultId = result.submission?.requestId;
       if (currentKey === submissionKey && projectedId !== initialProjectedId && projectedId !== resultId) return;
@@ -360,6 +376,8 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
       || !sharedIsCurrent() || operation.pending('action')) return;
     if (input.action === 'request' && (active || pendingQuota)) return;
     if (input.action === 'confirm_quota' && (!showQuota || input.requestId !== request.requestId)) return;
+    if (input.action === 'confirm_quota' && review && (!reviewedMaterials
+      || JSON.stringify(input.expectedMaterials) !== reviewedMaterialsVersion)) return;
     if (input.action === 'cancel' && (!canCancel || input.requestId !== request.requestId)) return;
     const action = operation.begin('action');
     if (!action) return;
@@ -441,6 +459,17 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     const announcement = msg('提交会交给本任务的 Agent，按官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。', 'The task Agent uses the official CLI or API, then links the submission ID and tracks the result.');
     const inputsDisabled = disabled || active || risk;
     const reviewAttributes = review ? { 'data-evaluation-review': review.id } : {};
+    const savedReferences = reviewPending ? h('section', { className: 'pg-submit-references',
+      'aria-label': msg('现有提交请求', 'Existing submission request') },
+      h('h4', null, msg('现有提交请求', 'Existing submission request')),
+      reviewedMaterials ? (Object.keys(reviewedMaterials).length ? h('dl', null,
+        ...materialFieldsWithLabels.flatMap(([key, label]) => Object.hasOwn(reviewedMaterials, key)
+          ? [h('div', { key }, h('dt', null, label),
+            h('dd', null, h('code', { style: { overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' } }, reviewedMaterials[key])))]
+          : [])) : h('p', null, msg('此请求未保存材料引用。', 'This request has no saved material references.')))
+        : h('p', null, canCancel
+          ? msg('无法核对现有请求的材料引用。请取消该请求后重新提交。', 'The saved references are unavailable. Cancel the existing request before starting a new one.')
+          : msg('无法在此核对现有请求的材料引用。', 'The saved references are unavailable in this review.'))) : null;
     const referenceFields = review ? h(React.Fragment, null,
       h('h3', null, msg('提交评测核对', 'Evaluation submission review')),
       h('p', { 'data-field': 'original-task', style: { overflowWrap: 'anywhere' } },
@@ -449,7 +478,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         msg('回传的产物名称', 'Reported artifact name'), ' · ', review.artifact || msg('未报告', 'None reported')),
       review.completedAt ? h('p', { 'data-field': 'reported-completed-at' },
         msg('回传的完成时间', 'Reported completion time'), ' · ', review.completedAt) : null,
-      h('section', { className: 'pg-submit-references', 'aria-label': msg('材料引用（可选）', 'Material references (optional)') },
+      reviewPending ? savedReferences : h('section', { className: 'pg-submit-references', 'aria-label': msg('材料引用（可选）', 'Material references (optional)') },
         h('div', null, ...materialReferenceInputs(inputsDisabled)),
         materialReferenceNote))
       : materialReferences(inputsDisabled);
@@ -479,7 +508,10 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         ].map(([label, value]) => h('div', { key: label }, h('dd', null, value), h('dt', null, label)))),
         referenceFields,
         h('div', { className: 'pg-submit-risk-actions' },
-          h('button', { type: 'button', className: 'pg-button pg-risk', disabled, onClick: () => act({ action: 'confirm_quota', requestId: request.requestId }) }, msg('知悉配额风险，继续本次提交', 'Accept quota risk and continue')),
+          !review || reviewedMaterials ? h('button', { type: 'button', className: 'pg-button pg-risk', disabled,
+            onClick: () => act({ action: 'confirm_quota', requestId: request.requestId,
+              ...(review ? { expectedMaterials: reviewedMaterials } : {}) }) },
+          msg('知悉配额风险，继续本次提交', 'Accept quota risk and continue')) : null,
           cancel, h('small', null, announcement)))
         : h('section', { className: 'pg-submit-request', ...reviewAttributes }, referenceFields,
           h('div', { className: 'pg-actions' },

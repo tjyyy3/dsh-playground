@@ -301,7 +301,10 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const finalScore = attemptScore(value).finalScore;
   const scoreMax = value.scoringState?.scoreMax;
   const entry = validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId);
-  const previewState = preview.scope === scope ? preview : undefined;
+  const currentPreview = preview.scope === scope ? preview : undefined;
+  const context = currentPreview?.value?.context;
+  const previewState = context && (context.score !== finalScore || (scoreMax != null && context.scoreMax !== scoreMax))
+    ? { value: { kind: 'blocked', code: 'attempt_result_changed' } } : currentPreview;
   const canInspect = active && validationFlow?.enabled && Number.isFinite(finalScore) && !entry?.handoff
     && typeof validationFlow.inspect === 'function';
   const needsAdmission = !entry || entry.retryPlanning;
@@ -314,9 +317,10 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     try {
       const response = await validationFlow.inspect(attempt.id, read.signal);
       if (!read.isCurrent()) return;
-      const context = response?.context;
-      const result = response?.kind === 'blocked' || (response?.kind === 'preview' && context?.attemptId === attempt.id
-        && context.challengeId === attempt.challengeId) ? response : { kind: 'blocked', code: 'validation_unavailable' };
+      const inspected = response?.context;
+      const result = response?.kind === 'blocked' || (response?.kind === 'preview' && inspected?.attemptId === attempt.id
+        && inspected.challengeId === attempt.challengeId && /^[a-f0-9]{64}$/.test(response.previewDigest))
+        ? response : { kind: 'blocked', code: 'validation_unavailable' };
       setPreview({ scope, value: result });
       return result;
     } catch {
@@ -331,8 +335,12 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     return readPreview();
   } : undefined;
   const start = canInspect && needsAdmission && previewState?.value?.kind === 'preview'
-    ? (constraint) => validationFlow.update({ action: 'start', attemptId: attempt.id, constraint,
-      ...(entry?.retryPlanning && { retryId: entry.id }) }) : undefined;
+    ? async (constraint) => {
+      const result = await validationFlow.update({ action: 'start', attemptId: attempt.id, constraint,
+        previewDigest: previewState.value.previewDigest, ...(entry?.retryPlanning && { retryId: entry.id }) });
+      if (result?.kind === 'blocked' && scope.isCurrent()) setPreview({ scope, value: result });
+      return result;
+    } : undefined;
   const unavailableReason = !entry && !start && (!Number.isFinite(finalScore)
     ? msg('只能为已出最终评分的提交拟验证计划。', 'A validation plan requires a published final score.')
     : canInspect ? undefined
