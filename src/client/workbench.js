@@ -254,7 +254,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       setNavigation({ ...next, verifiedTask });
       setSelected(id); setDrawerOpen(archivedSet.has(id)); clearOpenError(); clearArchiveError();
     },
-    showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation,
+    showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, nativeTaskAddress: currentAddress,
     archiveError, taskFeedback: (owner) => ({
       announcement: notice.scope === actions && notice.owner === owner ? notice.text : '',
       openError: openFailure.scope === actions && openFailure.owner === owner ? openFailure.message : '',

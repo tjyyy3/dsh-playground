@@ -228,13 +228,16 @@ test('statement credentials distinct from the active token are redacted before p
   const outside = join(tmpdir(), 'unregistered-folder', 'private.txt');
   const sampleUserinfo = 'fixture-user' + ':' + "sample-pass'quoted%21suffix";
   const privateUrl = `https://${sampleUserinfo}@documentation.example/reference?tag=private`;
-  f.state.statement = `Read the requirements.\n\n  Authorization: Bearer ${credential}\n  Provider path: "${outside}"\n  See ${privateUrl}`;
+  const json = '{"endpoint":"https://docs.example","email":"support@example.com","reference":"' + privateUrl + '"}';
+  const withAngleInUserinfo = privateUrl.replace('quoted', '<boundary>');
+  f.state.statement = `Read the requirements.\n\n  Authorization: Bearer ${credential}\n  Provider path: "${outside}"\n  See ${privateUrl}\n  ${json}\n  See ${withAngleInUserinfo}`;
   const preview = await f.query('preview', { attemptId });
   assert.equal(preview.kind, 'preview');
   assert.equal(preview.context.statement.excerpt, false);
   assert.match(preview.context.statement.text, /requirements\.\n\n  Authorization: Bearer /);
   assert.ok(!preview.context.statement.text.includes(credential));
   assert.match(preview.context.statement.text, /https:\/\/documentation\.example\/reference/);
+  assert.ok(preview.context.statement.text.includes('{"endpoint":"https://docs.example","email":"<邮箱>","reference":"https://documentation.example/reference"}'));
   assert.doesNotMatch(preview.context.statement.text, /fixture-user|sample-pass|tag=private/);
   assert.ok(!preview.context.statement.text.includes('unregistered-folder'));
   const { id } = entry(await f.start({ attemptId }), 'controller_received');

@@ -214,6 +214,7 @@ __name(secretPair, "secretPair");
 var DIGEST_CONTEXT = 48;
 var DIGEST_LEAD = /(?:sha-?256|digest|hash|checksum)(?:[^\p{L}\p{N}]|expected|got|actual|mismatch(?:ed)?)*$/iu;
 var CREDENTIAL_WORD = /password|passwd|secret|key|token|hmac|signature/i;
+var URL_USERINFO = /(["'`])\b(?:https?|wss?|ftp):\/\/(?:(?!\1)[^\s/?#\\])+@|<\b(?:https?|wss?|ftp):\/\/[^\s/?#>\\]+@|(?<!["'`<])\b(?:https?|wss?|ftp):\/\/[^\s/?#"\`\\]+@/gi;
 function digestKept(whole, offset) {
   const clause = whole.slice(Math.max(0, offset - DIGEST_CONTEXT), offset).split(/[;；。!?！？]|\.\s/).pop();
   return DIGEST_LEAD.test(clause) && !CREDENTIAL_WORD.test(clause);
@@ -222,7 +223,7 @@ __name(digestKept, "digestKept");
 function cleanDetail(value, { maxChars = DETAIL_CHARS, preserveLayout = false } = {}) {
   if (typeof value !== "string") return "";
   const limit = Math.max(DETAIL_INPUT_CHARS, maxChars * 4);
-  const withoutUserinfo = value.replace(/\b((?:https?|wss?|ftp):\/\/)[^\s/?#<>\\]+@/gi, "$1");
+  const withoutUserinfo = value.replace(URL_USERINFO, (prefix) => prefix.slice(0, prefix.indexOf("://") + 3));
   const input = withoutUserinfo.length > limit ? `${withoutUserinfo.slice(0, limit).replace(/[\w+/=.-]*$/, "")} …` : withoutUserinfo;
   const clean = input.replace(/\r\n?/g, "\n").replace(/\u001b\[[0-9;?]*[A-Za-z]/g, " ").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, " ").replace(PEM_PRIVATE_KEY, HIDDEN).replace(AUTH_QUOTED, authQuoted).replace(AUTH_HEADER, authHeader).replace(/\b((?:set-)?cookie)(["']?\s*[:=]\s*)(?!<)[^\s;,'"]+(?:;\s?[^\s;,'"]+)*;?/gi, `$1$2${HIDDEN}`).replace(/\bbearer\s+(?!<)[^\s,;'"]+/gi, `Bearer ${HIDDEN}`).replace(/\beyJ[\w-]{4,}\.[\w-]{4,}(?:\.[\w-]*)?/g, HIDDEN).replace(/\basp_[\w-]+/gi, HIDDEN).replace(KNOWN_SECRET, HIDDEN).replace(/\b((?:https?|wss?|ftp):\/\/[^\s?#'"<>]*)[?#][^\s'"<>]*/gi, "$1").replace(SECRET_PAIR, secretPair).replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<邮箱>").replace(/\bfile:\/\/[^\s'"`<>]*/gi, (url) => pathLeaf(url.replace(/^file:\/\//i, ""))).replace(/(["'`])((?:[A-Za-z]:[\\/]|\\\\)[^"'`]*)\1/g, (_, quote, path) => `${quote}${pathLeaf(path)}${quote}`).replace(WINDOWS_PATH, pathLeaf).replace(POSIX_PATH, (_, lead, path) => `${lead}${pathLeaf(path)}`).replace(/(?<![A-Za-z0-9])[0-9a-f]{32,}(?![A-Za-z0-9])/gi, (run, offset, whole) => run.length === 64 && digestKept(whole, offset) ? run : HIDDEN).replace(/(?<![A-Za-z0-9+/\\_=-])[A-Za-z0-9+/\\_-]{40,}={0,2}/g, (run, offset, whole) => encodedRun(run, whole.slice(offset + run.length)) ? HIDDEN : run);
   const text = preserveLayout ? clean.trimEnd() : clean.replace(/\s+/g, " ").trim();
@@ -12727,7 +12728,8 @@ function TaskWorkflow({
   refreshProjections,
   completionScope,
   reportAttention,
-  evaluationReview
+  evaluationReview,
+  openEvaluationChat
 }) {
   const task = state?.task;
   const receipt = state?.receipt;
@@ -13002,6 +13004,7 @@ function TaskWorkflow({
   ), "materialReferences");
   if (inline) {
     const risk = showQuota;
+    const reviewInChat = Boolean(review && openEvaluationChat && !pendingQuota);
     const counts = request?.counts;
     const limit = (request?.limits || counts?.limits)?.find((entry) => entry.period === "day" && Number.isSafeInteger(entry.limit));
     const lastScore = receiptProgress(receipt);
@@ -13032,7 +13035,7 @@ function TaskWorkflow({
         )] : [])
       ) : h("p", null, msg("此请求未保存材料引用。", "This request has no saved material references.")) : h("p", null, canCancel ? msg("无法核对现有请求的材料引用。请取消该请求后重新提交。", "The saved references are unavailable. Cancel the existing request before starting a new one.") : msg("无法在此核对现有请求的材料引用。", "The saved references are unavailable in this review."))
     ) : null;
-    const referenceFields = review ? h(
+    const reviewHeader = review ? h(
       React20.Fragment,
       null,
       h("h3", null, msg("提交评测核对", "Evaluation submission review")),
@@ -13058,7 +13061,12 @@ function TaskWorkflow({
         msg("回传的完成时间", "Reported completion time"),
         " · ",
         review.completedAt
-      ) : null,
+      ) : null
+    ) : null;
+    const referenceFields = review ? h(
+      React20.Fragment,
+      null,
+      reviewHeader,
       h("p", { className: "pg-note" }, msg(
         "回传名称供核对。交接只使用下方的材料引用。",
         "Use the reported name as a reference. Only the material paths listed below go with this request."
@@ -13080,7 +13088,24 @@ function TaskWorkflow({
       disabled: busy || !allowed,
       onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick")
     }, msg("取消本次请求", "Cancel this request")) : null;
-    const controls = task?.mode === "author" ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation")) : task && (risk ? h(
+    const controls = task?.mode === "author" ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation")) : reviewInChat ? h(
+      "section",
+      { className: "pg-submit-request", ...reviewAttributes },
+      reviewHeader,
+      h("p", { className: "pg-note" }, msg(
+        "在原任务对话发送「请提交当前评测产物」。任务助手会按题面核对材料和配额。",
+        "In the original task chat, ask to submit the current evaluation artifact. The task agent checks materials and quota against the challenge."
+      )),
+      active && h("p", { className: "pg-note" }, stages2[request?.status]),
+      h("button", {
+        type: "button",
+        className: "pg-button pg-primary",
+        disabled: !taskInScope || !activeView || active,
+        onClick: /* @__PURE__ */ __name(() => {
+          if (controlsScope.isCurrent()) openEvaluationChat();
+        }, "onClick")
+      }, msg("前往原任务对话提交", "Continue to original task to submit"))
+    ) : task && (risk ? h(
       "section",
       { className: "pg-submit-risk", ...reviewAttributes, "aria-label": msg("本次提交有配额风险", "Submission quota risk") },
       h("header", null, h("span", { "aria-hidden": true }, "⚠"), h(
@@ -17409,6 +17434,7 @@ function SubmitPage({
   announcement,
   openError,
   openConversation,
+  nativeTaskAddress,
   archiveError,
   store: store2,
   useSessionAccess,
@@ -17490,17 +17516,21 @@ function SubmitPage({
   const feedback2 = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
   const history = useHistory(query, scoreActive, { account }, 6);
   const session = byId[selected];
-  const reviewId = arrived && !failed ? destination.validationId : requestedReview?.scope === validationFlow?.scope ? requestedReview?.id : void 0;
-  const reviewed = reviewId && validationFlow?.entries.find((entry) => entry.id === reviewId && entry.taskId === session?.id && entry.status === "completed" && entry.result);
-  const evaluationReview = reviewed && {
+  const reviewRoute = arrived && !failed ? { id: destination.validationId, scope: validationFlow?.scope } : requestedReview;
+  const sameReviewScope = reviewRoute?.scope === validationFlow?.scope;
+  const reviewId = reviewRoute?.id;
+  const reviewed = reviewId && sameReviewScope && validationFlow?.entries.find((entry) => entry.id === reviewId && entry.taskId === session?.id && entry.status === "completed" && entry.result);
+  const projection = projections?.[selected];
+  const state = projection?.state === "ready" ? projection.values?.playgroundTask || {} : stateOf(session) || {};
+  const native = Boolean(session?.parentId);
+  const nativeVerified = nativeTaskAddress?.mode === "continuable" && nativeTaskAddress.childSessionId === session?.id && nativeTaskAddress.parentSessionId === reviewed?.controllerId && session.parentId === reviewed?.controllerId;
+  const evaluationReview = reviewed && state.task?.mode !== "author" && state.task?.challengeId === reviewed.challengeId && (!state.task.baseUrl || state.task.baseUrl === platformBase) && (!native || nativeVerified) ? {
     id: reviewed.id,
     taskId: reviewed.taskId,
     taskLabel: reviewed.taskLabel,
     artifact: reviewed.result.artifact,
     completedAt: reviewed.completedAt
-  };
-  const projection = projections?.[selected];
-  const state = projection?.state === "ready" ? projection.values?.playgroundTask || {} : stateOf(session) || {};
+  } : void 0;
   const archived = archivedTasks.some(({ id }) => id === selected);
   const { challenge: activeChallenge = "", status: activeStatus = "" } = filtersByAccount.scope === accountScope ? filtersByAccount : {};
   const tasks = [...taskSessions, ...archivedTasks].map((task) => projections?.[task.id]?.state === "ready" ? { ...task, projectionValues: projections[task.id].values } : task);
@@ -17577,6 +17607,32 @@ function SubmitPage({
   let taskContent;
   if (pending) {
     taskContent = resolution.readProjection && session && useSessionAccess && refreshProjections ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, account, activeView: taskActive, projectionAlertRef: setProjectionAlert }) : h("p", { role: "status", className: "pg-note" }, msg("正在读取任务状态…", "Loading task status…"));
+  } else if (reviewId && (!evaluationReview || linkedTask || archived || projection?.state !== "ready")) {
+    taskContent = h(
+      "section",
+      { className: "pg-submit-task-detail" },
+      h(
+        "div",
+        { className: "pg-submit-task-inner" },
+        h("h1", { tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
+          nav.heading = node;
+        }, "ref") }, msg("提交评测核对", "Evaluation submission review")),
+        h("p", { role: "status", className: "pg-note" }, sameReviewScope ? msg("暂时读不到这份验证记录或原任务。请核对后再提交评测。", "The validation record or original task is unavailable. Review it before submitting.") : msg("账号或工作区已变化。请从评分页重新打开要核对的验证记录。", "The account or workspace changed. Reopen the validation record from its score.")),
+        h(
+          "div",
+          { className: "pg-actions" },
+          sameReviewScope && validationFlow?.enabled ? button4(msg("重新读取验证记录", "Reload validation record"), () => {
+            if (!taskActive || !viewScope.isCurrent()) return;
+            if (session && projection?.state !== "ready") void refreshProjections?.(session.id).catch(() => {
+            });
+            void validationFlow.update({ action: "list" });
+          }, { disabled: Boolean(validationFlow.operation?.pending) }) : null,
+          button4(msg("返回提交记录", "Back to submission history"), () => {
+            if (taskActive && viewScope.isCurrent()) setView("scores");
+          })
+        )
+      )
+    );
   } else if (linkedTask) {
     taskContent = h(LinkedTaskPane, {
       key: JSON.stringify([selected, account, linkedTask.challenge.id, linkedTask.challenge.baseUrl]),
@@ -17622,6 +17678,7 @@ function SubmitPage({
       renderInline: pane,
       diagnostics,
       evaluationReview,
+      openEvaluationChat: native && evaluationReview ? () => openTaskConversation(session.id) : void 0,
       suppressError: Boolean(feedback2.openError)
     });
   } else if (!failed) {
@@ -18009,6 +18066,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     announcement,
     openError,
     openConversation,
+    nativeTaskAddress: currentAddress,
     archiveError,
     taskFeedback: /* @__PURE__ */ __name((owner) => ({
       announcement: notice.scope === actions && notice.owner === owner ? notice.text : "",

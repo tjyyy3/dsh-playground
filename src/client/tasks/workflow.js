@@ -253,7 +253,7 @@ function useAttentionPresence(report, present) {
 }
 
 function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId, running, allowed, run, submission, materials, t, inline, renderInline, historyCount,
-  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, materialChanges, submissionChanges, rail, controllerDetail, refreshProjections, completionScope, reportAttention, evaluationReview }) {
+  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, materialChanges, submissionChanges, rail, controllerDetail, refreshProjections, completionScope, reportAttention, evaluationReview, openEvaluationChat }) {
   const task = state?.task;
   const receipt = state?.receipt;
   const progress = receiptProgress(receipt, t, { running });
@@ -447,6 +447,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     materialReferenceNote);
   if (inline) {
     const risk = showQuota;
+    const reviewInChat = Boolean(review && openEvaluationChat && !pendingQuota);
     const counts = request?.counts;
     const limit = (request?.limits || counts?.limits)?.find((entry) => entry.period === 'day' && Number.isSafeInteger(entry.limit));
     const lastScore = receiptProgress(receipt);
@@ -470,14 +471,15 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         : h('p', null, canCancel
           ? msg('无法核对现有请求的材料引用。请取消该请求后重新提交。', 'The saved references are unavailable. Cancel the existing request before starting a new one.')
           : msg('无法在此核对现有请求的材料引用。', 'The saved references are unavailable in this review.'))) : null;
-    const referenceFields = review ? h(React.Fragment, null,
+    const reviewHeader = review ? h(React.Fragment, null,
       h('h3', null, msg('提交评测核对', 'Evaluation submission review')),
       h('p', { 'data-field': 'original-task', style: { overflowWrap: 'anywhere' } },
         msg('原任务', 'Original task'), ' · ', review.taskLabel, ' ', h('code', null, review.taskId)),
       h('p', { 'data-field': 'reported-artifact', style: { overflowWrap: 'anywhere' } },
         msg('回传的产物名称', 'Reported artifact name'), ' · ', review.artifact || msg('未报告', 'None reported')),
       review.completedAt ? h('p', { 'data-field': 'reported-completed-at' },
-        msg('回传的完成时间', 'Reported completion time'), ' · ', review.completedAt) : null,
+        msg('回传的完成时间', 'Reported completion time'), ' · ', review.completedAt) : null) : null;
+    const referenceFields = review ? h(React.Fragment, null, reviewHeader,
       h('p', { className: 'pg-note' }, msg('回传名称供核对。交接只使用下方的材料引用。',
         'Use the reported name as a reference. Only the material paths listed below go with this request.')),
       reviewPending ? savedReferences : h('section', { className: 'pg-submit-references', 'aria-label': msg('材料引用（可选）', 'Material references (optional)') },
@@ -492,6 +494,12 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     const cancel = canCancel ? h('button', { type: 'button', className: 'pg-button', disabled: busy || !allowed,
       onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request')) : null;
     const controls = task?.mode === 'author' ? h('button', { className: 'pg-button', disabled, onClick: () => act({ action: 'mode', mode: 'participate' }) }, msg('切回参赛', 'Switch to participation'))
+      : reviewInChat ? h('section', { className: 'pg-submit-request', ...reviewAttributes }, reviewHeader,
+        h('p', { className: 'pg-note' }, msg('在原任务对话发送「请提交当前评测产物」。任务助手会按题面核对材料和配额。',
+          'In the original task chat, ask to submit the current evaluation artifact. The task agent checks materials and quota against the challenge.')),
+        active && h('p', { className: 'pg-note' }, stages[request?.status]),
+        h('button', { type: 'button', className: 'pg-button pg-primary', disabled: !taskInScope || !activeView || active,
+          onClick: () => { if (controlsScope.isCurrent()) openEvaluationChat(); } }, msg('前往原任务对话提交', 'Continue to original task to submit')))
       : task && (risk ? h('section', { className: 'pg-submit-risk', ...reviewAttributes, 'aria-label': msg('本次提交有配额风险', 'Submission quota risk') },
         h('header', null, h('span', { 'aria-hidden': true }, '⚠'), h('div', null,
           h('h2', null, msg('本次提交有配额风险', 'Submission quota risk')),

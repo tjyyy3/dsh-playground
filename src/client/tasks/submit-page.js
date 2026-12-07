@@ -500,7 +500,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
 }
 
 export function SubmitPage({ active, account, accountName, authStatus, platformBase, destination, resolution, destinationError, owners, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
-  showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
+  showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, nativeTaskAddress, archiveError, store, useSessionAccess,
   refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics,
   validationFlow, openValidationController, onSelectSubmission, renderFactorySlot }) {
   const [tab, setTab] = React.useState({ view: 'tasks' });
@@ -566,14 +566,20 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   const feedback = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
   const history = useHistory(query, scoreActive, { account }, 6);
   const session = byId[selected];
-  const reviewId = arrived && !failed ? destination.validationId
-    : requestedReview?.scope === validationFlow?.scope ? requestedReview?.id : undefined;
-  const reviewed = reviewId && validationFlow?.entries.find((entry) => entry.id === reviewId
+  const reviewRoute = arrived && !failed ? { id: destination.validationId, scope: validationFlow?.scope } : requestedReview;
+  const sameReviewScope = reviewRoute?.scope === validationFlow?.scope;
+  const reviewId = reviewRoute?.id;
+  const reviewed = reviewId && sameReviewScope && validationFlow?.entries.find((entry) => entry.id === reviewId
     && entry.taskId === session?.id && entry.status === 'completed' && entry.result);
-  const evaluationReview = reviewed && { id: reviewed.id, taskId: reviewed.taskId, taskLabel: reviewed.taskLabel,
-    artifact: reviewed.result.artifact, completedAt: reviewed.completedAt };
   const projection = projections?.[selected];
   const state = projection?.state === 'ready' ? projection.values?.playgroundTask || {} : stateOf(session) || {};
+  const native = Boolean(session?.parentId);
+  const nativeVerified = nativeTaskAddress?.mode === 'continuable' && nativeTaskAddress.childSessionId === session?.id
+    && nativeTaskAddress.parentSessionId === reviewed?.controllerId && session.parentId === reviewed?.controllerId;
+  const evaluationReview = reviewed && state.task?.mode !== 'author' && state.task?.challengeId === reviewed.challengeId
+    && (!state.task.baseUrl || state.task.baseUrl === platformBase) && (!native || nativeVerified)
+    ? { id: reviewed.id, taskId: reviewed.taskId, taskLabel: reviewed.taskLabel,
+      artifact: reviewed.result.artifact, completedAt: reviewed.completedAt } : undefined;
   const archived = archivedTasks.some(({ id }) => id === selected);
   const { challenge: activeChallenge = '', status: activeStatus = '' } = filtersByAccount.scope === accountScope ? filtersByAccount : {};
   const tasks = [...taskSessions, ...archivedTasks].map((task) => projections?.[task.id]?.state === 'ready'
@@ -621,6 +627,23 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
     taskContent = resolution.readProjection && session && useSessionAccess && refreshProjections
       ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, account, activeView: taskActive, projectionAlertRef: setProjectionAlert })
       : h('p', { role: 'status', className: 'pg-note' }, msg('正在读取任务状态…', 'Loading task status…'));
+  } else if (reviewId && (!evaluationReview || linkedTask || archived || projection?.state !== 'ready')) {
+    taskContent = h('section', { className: 'pg-submit-task-detail' },
+      h('div', { className: 'pg-submit-task-inner' },
+        h('h1', { tabIndex: -1, ref: (node) => { nav.heading = node; } }, msg('提交评测核对', 'Evaluation submission review')),
+        h('p', { role: 'status', className: 'pg-note' }, sameReviewScope
+          ? msg('暂时读不到这份验证记录或原任务。请核对后再提交评测。', 'The validation record or original task is unavailable. Review it before submitting.')
+          : msg('账号或工作区已变化。请从评分页重新打开要核对的验证记录。', 'The account or workspace changed. Reopen the validation record from its score.')),
+        h('div', { className: 'pg-actions' },
+          sameReviewScope && validationFlow?.enabled
+            ? button(msg('重新读取验证记录', 'Reload validation record'), () => {
+              if (!taskActive || !viewScope.isCurrent()) return;
+              if (session && projection?.state !== 'ready') void refreshProjections?.(session.id).catch(() => {});
+              void validationFlow.update({ action: 'list' });
+            }, { disabled: Boolean(validationFlow.operation?.pending) }) : null,
+          button(msg('返回提交记录', 'Back to submission history'), () => {
+            if (taskActive && viewScope.isCurrent()) setView('scores');
+          }))));
   } else if (linkedTask) {
     taskContent = h(LinkedTaskPane, { key: JSON.stringify([selected, account, linkedTask.challenge.id, linkedTask.challenge.baseUrl]), session,
       link: linkedTask, openConversation: openTaskConversation, openError: feedback.openError, query, account, authStatus, active: taskActive, nav, onSelectSubmission });
@@ -629,7 +652,9 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
       !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null);
   } else if (session) {
     taskContent = h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive,
-      inline: true, renderInline: pane, diagnostics, evaluationReview, suppressError: Boolean(feedback.openError) });
+      inline: true, renderInline: pane, diagnostics, evaluationReview,
+      openEvaluationChat: native && evaluationReview ? () => openTaskConversation(session.id) : undefined,
+      suppressError: Boolean(feedback.openError) });
   } else if (!failed) {
     taskContent = h('p', { className: 'pg-note pg-submit-empty', tabIndex: -1, ref: (node) => { nav.heading = node; } },
       taskSessions.length ? msg('请选择参赛任务。', 'Select a participation task.') : msg('暂无参赛任务。', 'No participation tasks yet.'));

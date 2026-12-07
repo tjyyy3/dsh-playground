@@ -10427,16 +10427,25 @@ test('[submit-page] the linked scorecard starts a validation for the exact attem
 
 test('[submit-page] the evaluation destination carries only the exact completed validation report into its task form', async (t) => {
   const f = await submitFixture(t);
-  const entry = { id: 'verified-plan', taskId: f.session.id, taskLabel: 'Original task', status: 'completed',
+  const entry = { id: 'verified-plan', challengeId: 'fixture', taskId: f.session.id, taskLabel: 'Original task', status: 'completed',
     result: { artifact: 'reported-output.zip' }, completedAt: '2026-12-01T10:00:00Z' };
   const destination = { challengeId: 'fixture', validationId: entry.id };
-  const flow = { scope: {}, entries: [entry] };
-  const render = (entries) => f.component(f.renderElement(f.page, { destination, resolution: { kind: 'bound' },
-    validationFlow: { ...flow, entries } }), 'SelectedTask');
-  assert.deepEqual(render([entry]).props.evaluationReview, { id: entry.id, taskId: f.session.id, taskLabel: entry.taskLabel,
+  const updates = [];
+  const flow = { scope: {}, enabled: true, update: (input) => updates.push(input) };
+  const render = (entries, scope = flow.scope) => f.renderElement(f.page, { destination, resolution: { kind: 'bound' },
+    validationFlow: { ...flow, scope, entries } });
+  assert.deepEqual(f.component(render([entry]), 'SelectedTask').props.evaluationReview, { id: entry.id, taskId: f.session.id, taskLabel: entry.taskLabel,
     artifact: entry.result.artifact, completedAt: entry.completedAt });
-  assert.equal(render([{ ...entry, taskId: 'another-task' }]).props.evaluationReview, undefined);
-  assert.equal(render([{ ...entry, status: 'running' }]).props.evaluationReview, undefined);
+  for (const entries of [[], [{ ...entry, taskId: 'another-task' }], [{ ...entry, status: 'running' }]]) {
+    const missing = render(entries);
+    assert.match(text(missing), /暂时读不到这份验证记录或原任务/);
+    assert.equal(f.component(missing, 'SelectedTask'), undefined);
+    f.btn(missing, '重新读取验证记录').props.onClick();
+  }
+  assert.deepEqual(updates, Array.from({ length: 3 }, () => ({ action: 'list' })));
+  const changed = render([entry], {});
+  assert.match(text(changed), /账号或工作区已变化/);
+  assert.equal(f.component(changed, 'SelectedTask'), undefined);
 });
 
 test('[submit-page] evaluation review exposes current materials before the explicit existing submit request', async (t) => {
@@ -10455,6 +10464,18 @@ test('[submit-page] evaluation review exposes current materials before the expli
   assert.equal(sent[0].action, 'request');
   assert.equal(sent[0].bundle_path, 'current.zip');
   assert.equal(sent[0].exactMaterials, true);
+});
+
+test('[submit-page] evaluation review opens the exact native task without a browser submission', async (t) => {
+  const f = await submitFixture(t, { submission: () => assert.fail('Opening the native chat must not submit') });
+  let opened = false;
+  const route = f.renderElement(f.workflow(), { evaluationReview: { id: 'completed-plan', taskId: f.session.id,
+    taskLabel: 'Original task', artifact: 'reported-output.zip' }, openEvaluationChat: () => { opened = true; } });
+  assert.match(text(route.props.controls), /reported-output\.zip/);
+  assert.match(text(route.props.controls), /请提交当前评测产物/);
+  assert.doesNotMatch(text(route.props.controls), /确认提交评测/);
+  await f.btn(route.props.controls, '前往原任务对话提交').props.onClick();
+  assert.equal(opened, true);
 });
 
 test('[submit-page] evaluation quota review displays and confirms the existing request’s exact materials', async (t) => {
