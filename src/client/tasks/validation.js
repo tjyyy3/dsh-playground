@@ -142,7 +142,8 @@ function ValidationRecord({ result, note, saveNote, busy, renderFactorySlot }) {
 function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant, renderFactorySlot }) {
   const heading = React.useId();
   const constraintId = React.useId();
-  const actionFocus = React.useRef(null);
+  const headingFocus = React.useRef(null);
+  const statusFocus = React.useRef(null);
   const [constraint, setConstraint] = React.useState(entry?.constraint ?? '');
   const [working, setWorking] = React.useState(false);
   const [failure, setFailure] = React.useState(null);
@@ -155,12 +156,15 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
   const errorText = errorValue && (Object.hasOwn(reasons, errorValue) ? msg(...reasons[errorValue])
     : entry?.retryPlanning ? msg('转交被拒绝，原任务未收到计划请求。可以重试。', 'The request was refused. The original task did not receive it. You can retry.')
       : safeMessage(errorValue.message) || msg('验证操作失败，请在验证详情中查看状态。', 'The validation action failed. Check the status in Validation details.'));
+  React.useLayoutEffect(() => {
+    if (statusLabel && globalThis.document?.activeElement === headingFocus.current) statusFocus.current?.focus();
+  }, [statusLabel]);
 
   const run = async (action, moveFocus = false) => {
     if (busy) return false;
     setFailure(null);
     setWorking(true);
-    if (moveFocus) actionFocus.current?.focus();
+    if (moveFocus) (statusLabel ? statusFocus : headingFocus).current?.focus();
     try {
       const response = await action();
       if (response === false || response?.ok === false || response?.kind === 'blocked') {
@@ -184,7 +188,7 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
   const navigate = isController ? openScore : openController;
   return h('section', { className: 'pg-validation', 'aria-labelledby': heading },
     h('header', { className: 'pg-validation-header' },
-      h('h2', { id: heading, tabIndex: -1, ref: statusLabel ? undefined : actionFocus }, isController && attempt != null
+      h('h2', { id: heading, tabIndex: -1, ref: headingFocus }, isController && attempt != null
         ? msg(`提交 #${attempt} 的验证`, `Validation for submission #${attempt}`)
         : msg('下一轮验证', 'Next validation')),
       navigate ? button(isController ? msg('查看评分', 'View score') : msg('查看主控对话', 'View controller chat'), () => navigate()) : null),
@@ -195,7 +199,7 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
       [msg('你的限制', 'Your constraint'), !start ? entry?.constraint : undefined],
     ]),
     h('div', { className: 'pg-validation-status', 'data-status': statusLabel ? status : undefined,
-      role: 'status', tabIndex: -1, ref: statusLabel ? actionFocus : undefined, 'aria-label': msg('验证状态', 'Validation status') },
+      role: 'status', tabIndex: -1, ref: statusFocus, 'aria-label': msg('验证状态', 'Validation status') },
       statusLabel ? msg(...statusLabel) : null),
     errorText ? h('p', { className: 'pg-validation-error', role: 'alert' }, errorText) : null,
     start ? h('form', { className: 'pg-validation-form', onSubmit: (event) => {
@@ -234,6 +238,5 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
 
 export function ValidationPanel({ entry, variant = 'score', ...props }) {
   usePluginLanguage();
-  const key = JSON.stringify([entry?.challengeId, entry?.attemptId, entry?.id, entry?.retryPlanning]);
-  return h(ValidationEntry, { key, entry, variant, ...props });
+  return h(ValidationEntry, { entry, variant, ...props });
 }

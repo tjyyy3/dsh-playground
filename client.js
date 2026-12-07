@@ -13767,7 +13767,8 @@ __name(ValidationRecord, "ValidationRecord");
 function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant, renderFactorySlot }) {
   const heading2 = React22.useId();
   const constraintId = React22.useId();
-  const actionFocus = React22.useRef(null);
+  const headingFocus = React22.useRef(null);
+  const statusFocus = React22.useRef(null);
   const [constraint, setConstraint] = React22.useState(entry?.constraint ?? "");
   const [working, setWorking] = React22.useState(false);
   const [failure, setFailure] = React22.useState(null);
@@ -13777,11 +13778,14 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
   const isController = variant === "controller";
   const errorValue = error || entry?.code || failure;
   const errorText = errorValue && (Object.hasOwn(reasons2, errorValue) ? msg(...reasons2[errorValue]) : entry?.retryPlanning ? msg("转交被拒绝，原任务未收到计划请求。可以重试。", "The request was refused. The original task did not receive it. You can retry.") : safeMessage(errorValue.message) || msg("验证操作失败，请在验证详情中查看状态。", "The validation action failed. Check the status in Validation details."));
+  React22.useLayoutEffect(() => {
+    if (statusLabel && globalThis.document?.activeElement === headingFocus.current) statusFocus.current?.focus();
+  }, [statusLabel]);
   const run = /* @__PURE__ */ __name(async (action, moveFocus = false) => {
     if (busy) return false;
     setFailure(null);
     setWorking(true);
-    if (moveFocus) actionFocus.current?.focus();
+    if (moveFocus) (statusLabel ? statusFocus : headingFocus).current?.focus();
     try {
       const response = await action();
       if (response === false || response?.ok === false || response?.kind === "blocked") {
@@ -13807,7 +13811,7 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
     h(
       "header",
       { className: "pg-validation-header" },
-      h("h2", { id: heading2, tabIndex: -1, ref: statusLabel ? void 0 : actionFocus }, isController && attempt != null ? msg(`提交 #${attempt} 的验证`, `Validation for submission #${attempt}`) : msg("下一轮验证", "Next validation")),
+      h("h2", { id: heading2, tabIndex: -1, ref: headingFocus }, isController && attempt != null ? msg(`提交 #${attempt} 的验证`, `Validation for submission #${attempt}`) : msg("下一轮验证", "Next validation")),
       navigate ? button3(isController ? msg("查看评分", "View score") : msg("查看主控对话", "View controller chat"), () => navigate()) : null
     ),
     fields([
@@ -13823,7 +13827,7 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
         "data-status": statusLabel ? status : void 0,
         role: "status",
         tabIndex: -1,
-        ref: statusLabel ? actionFocus : void 0,
+        ref: statusFocus,
         "aria-label": msg("验证状态", "Validation status")
       },
       statusLabel ? msg(...statusLabel) : null
@@ -13896,8 +13900,7 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
 __name(ValidationEntry, "ValidationEntry");
 function ValidationPanel({ entry, variant = "score", ...props }) {
   usePluginLanguage();
-  const key2 = JSON.stringify([entry?.challengeId, entry?.attemptId, entry?.id, entry?.retryPlanning]);
-  return h(ValidationEntry, { key: key2, entry, variant, ...props });
+  return h(ValidationEntry, { entry, variant, ...props });
 }
 __name(ValidationPanel, "ValidationPanel");
 
@@ -14800,7 +14803,7 @@ function ControllerPanel(props) {
     active: workbenchActive && ["controller", "submissions"].includes(view)
   });
   const [validationId, selectValidation] = React24.useState("");
-  const openedValidationScores = React24.useRef(/* @__PURE__ */ new Set());
+  const openedComposerRequests = React24.useRef(/* @__PURE__ */ new Map());
   const validationReturn = React24.useRef(null);
   const manualValidationVisit = React24.useRef(null);
   const validationScope = JSON.stringify([workspaceId, expectedId, taskAccount, configuredBase]);
@@ -14892,13 +14895,17 @@ function ControllerPanel(props) {
       baseUrl: configuredBase,
       authorId: taskAccount
     } : void 0, fromView);
-    if (opened && score) openedValidationScores.current.add(entry.id);
+    if (opened && score && entry.composerRequest) {
+      const previous = openedComposerRequests.current.get(entry.controllerId) ?? -1;
+      openedComposerRequests.current.set(entry.controllerId, Math.max(previous, entry.composerRequest.seq));
+    }
     return opened;
   }, "validationHistory");
   function openNewValidationScore() {
     const pending = validationReturn.current;
     if (!pending || pending.scope !== validationScope) return false;
-    const request = validations.find((entry) => entry.origin === "controller" && Date.parse(entry.createdAt) >= pending.visit && !openedValidationScores.current.has(entry.id));
+    const opened = openedComposerRequests.current.get(expectedId) ?? -1;
+    const request = validations.filter(({ composerRequest }) => composerRequest?.at >= pending.visit && composerRequest.seq > opened).sort((a, b) => b.composerRequest.seq - a.composerRequest.seq)[0];
     if (!request || !validationHistory(true, request, view)) return false;
     validationReturn.current = null;
     return true;
@@ -16852,7 +16859,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const available = new Map((loaded || []).map((row) => [rowKey(row.attempt), row]));
   const selectedRows = compare.map((key2) => available.get(key2)).filter(Boolean);
   const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));
-  const focused = requested || selectedRows[0] || filtered[0];
+  const focused = requested || filtered[0];
   const comparison = selectedRows.length === 2 ? selectedRows : void 0;
   const table = useRequestScope([scope, challenge, status, JSON.stringify(filtered.map(({ attempt }) => rowKey(attempt)))]);
   const toggle = /* @__PURE__ */ __name((key2) => {

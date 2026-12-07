@@ -10374,6 +10374,9 @@ test('[submit-page] clicking a submission row opens its score while the comparis
   row.props.onClick({ target: { closest: () => ({ tagName: 'INPUT' }) } });
   assert.deepEqual(opened, [20]);
   assert.deepEqual(compare, [JSON.stringify(['fixture', 21, null])]);
+  const defaultCard = f.component(f.renderElement(f.openScores(), { history: { items: [submitFinal, submitOlder] },
+    picked: undefined, compare: [JSON.stringify(['fixture', 20, null])] }), 'Scorecard');
+  assert.equal(defaultCard.props.row.attempt.id, 21);
   const third = { ...submitFinal, id: 22 };
   const card = f.component(f.renderElement(f.openScores(), { history: { items: [submitFinal, submitOlder, third] },
     compare: [JSON.stringify(['fixture', 21, null]), JSON.stringify(['fixture', 22, null])], picked: submitOlder }), 'Scorecard');

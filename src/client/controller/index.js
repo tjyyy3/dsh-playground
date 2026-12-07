@@ -614,7 +614,7 @@ function ControllerPanel(props) {
   const validationFlow = useValidationRecords({ validation: props.validation, workspaceId, account: taskAccount,
     platformBase: configuredBase, view, active: workbenchActive && ['controller', 'submissions'].includes(view) });
   const [validationId, selectValidation] = React.useState('');
-  const openedValidationScores = React.useRef(new Set());
+  const openedComposerRequests = React.useRef(new Map());
   const validationReturn = React.useRef(null);
   const manualValidationVisit = React.useRef(null);
   const validationScope = JSON.stringify([workspaceId, expectedId, taskAccount, configuredBase]);
@@ -680,14 +680,18 @@ function ControllerPanel(props) {
     const opened = showHistory(task, task.challenge, score ? {
       id: attemptId, challengeId, baseUrl: configuredBase, authorId: taskAccount,
     } : undefined, fromView);
-    if (opened && score) openedValidationScores.current.add(entry.id);
+    if (opened && score && entry.composerRequest) {
+      const previous = openedComposerRequests.current.get(entry.controllerId) ?? -1;
+      openedComposerRequests.current.set(entry.controllerId, Math.max(previous, entry.composerRequest.seq));
+    }
     return opened;
   };
   function openNewValidationScore() {
     const pending = validationReturn.current;
     if (!pending || pending.scope !== validationScope) return false;
-    const request = validations.find((entry) => entry.origin === 'controller'
-      && Date.parse(entry.createdAt) >= pending.visit && !openedValidationScores.current.has(entry.id));
+    const opened = openedComposerRequests.current.get(expectedId) ?? -1;
+    const request = validations.filter(({ composerRequest }) => composerRequest?.at >= pending.visit
+      && composerRequest.seq > opened).sort((a, b) => b.composerRequest.seq - a.composerRequest.seq)[0];
     if (!request || !validationHistory(true, request, view)) return false;
     validationReturn.current = null;
     return true;

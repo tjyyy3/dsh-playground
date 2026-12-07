@@ -241,6 +241,23 @@ test('early controller forwards and early child callbacks survive delayed acknow
   assert.equal(f.calls.child.length, 2);
 });
 
+test('a later composer request points to the existing score record without sending again', async (t) => {
+  const f = await fixture(t);
+  const initial = entry(await f.query('start', { attemptId }), 'controller_received');
+  entry(await f.tool('forward', { id: initial.id }), 'planning');
+  entry(await f.plan(initial.id), 'plan_ready');
+  f.session.events.push({ type: 'turn/start', seq: 19 }, { type: 'user/message', seq: 20,
+    data: { source: { kind: 'user' }, content: [{ type: 'text', text: userRequest }] } });
+  const fromChat = entry(await f.tool('request', { attempt_id: attemptId }), 'plan_ready');
+  assert.equal(fromChat.id, initial.id);
+  assert.equal(fromChat.origin, 'score');
+  assert.equal(fromChat.composerRequest.seq, 20);
+  assert.deepEqual(entry(await f.query('list'), 'plan_ready').composerRequest, fromChat.composerRequest);
+  assert.deepEqual(entry(await f.tool('request', { attempt_id: attemptId }), 'plan_ready').composerRequest, fromChat.composerRequest);
+  assert.equal(f.calls.wake.length, 1);
+  assert.equal(f.calls.child.length, 1);
+});
+
 test('after a lost receipt and restart the exact task can resolve the state without another send', async (t) => {
   const f = await fixture(t);
   const { id } = entry(await f.query('start', { attemptId }), 'controller_received');
