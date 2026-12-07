@@ -10425,6 +10425,33 @@ test('[submit-page] the linked scorecard starts a validation for the exact attem
   assert.deepEqual(requests.at(-1), { action: 'confirm', id: 'plan-21' });
 });
 
+test('[submit-page] the compact controller strip reveals a returned plan for explicit confirmation', async (t) => {
+  const f = await submitFixture(t);
+  const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
+  const score = f.component(history, 'Scorecard');
+  const shell = f.component(f.renderElement(score, { validationFlow: { entries: [] } }), 'ValidationPanel');
+  const entry = { id: 'plan-21', attemptId: 21, taskLabel: 'Original task', status: 'controller_received' };
+  const show = (entry) => f.renderElement(f.component(f.renderElement(shell, { entry, variant: 'controller' }), 'ValidationEntry'));
+  const content = (view) => f.find(view, (node) => node.props?.className === 'pg-validation-content');
+  const waiting = show(entry);
+  assert.equal(content(waiting).props.hidden, true);
+  assert.match(text(waiting), /等待主控转交原任务/);
+  f.btn(waiting, '查看进度').props.onClick();
+  const progress = show(entry);
+  assert.equal(content(progress).props.hidden, false);
+  f.btn(progress, '收起验证').props.onClick();
+
+  const planned = { ...entry, status: 'plan_ready', plan: { summary: 'Verify a sample', steps: ['Run the check'] } };
+  const ready = show(planned);
+  assert.equal(content(ready).props.hidden, false);
+  assert.ok(f.component(ready, 'ValidationPlan')?.props.ready);
+  f.btn(ready, '收起验证').props.onClick();
+  const collapsed = show(planned);
+  assert.equal(content(collapsed).props.hidden, true);
+  f.btn(collapsed, '查看计划').props.onClick();
+  assert.equal(content(show(planned)).props.hidden, false);
+});
+
 test('[submit-page] the evaluation destination carries only the exact completed validation report into its task form', async (t) => {
   const f = await submitFixture(t);
   const entry = { id: 'verified-plan', challengeId: 'fixture', taskId: f.session.id, taskLabel: 'Original task', status: 'completed',

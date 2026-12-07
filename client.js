@@ -13792,7 +13792,7 @@ __name(ControllerRailSchedule, "ControllerRailSchedule");
 var React22 = __toESM(require("react"), 1);
 var statuses = {
   requesting: ["正在向主控发送请求", "Sending request to controller"],
-  controller_received: ["主控已收到请求", "Controller received the request"],
+  controller_received: ["等待主控转交原任务", "Waiting for the controller to forward the request"],
   forwarding: ["主控正在转交原任务", "Controller is forwarding to the original task"],
   planning: ["已转交原任务，等待计划", "Sent to the original task. Waiting for the plan."],
   plan_ready: ["等待确认并派工", "Awaiting confirmation to dispatch"],
@@ -13828,13 +13828,13 @@ function receiptText(receipt) {
   return receipt.messageId ? `${time} · ${receipt.messageId}` : time;
 }
 __name(receiptText, "receiptText");
-function button3(label2, onClick, { primary = false, disabled, type = "button", ref } = {}) {
+function button3(label2, onClick, { primary = false, quiet = false, disabled, type = "button", ref } = {}) {
   return h("button", {
     type,
     ref,
     disabled,
     onClick,
-    className: primary ? "pg-validation-button is-primary" : "pg-validation-button"
+    className: "pg-validation-button" + (primary ? " is-primary" : quiet ? " is-quiet" : "")
   }, label2);
 }
 __name(button3, "button");
@@ -13962,7 +13962,7 @@ function ValidationSubmissionReview({ entry, openSubmission }) {
       {
         type: "button",
         ref: trigger,
-        className: "pg-validation-button",
+        className: "pg-validation-button" + (open ? "" : " is-primary"),
         "aria-expanded": open,
         "aria-controls": open ? reviewId : void 0,
         onClick: open ? close : () => setOpen(true)
@@ -14116,6 +14116,7 @@ function ValidationRecord({ result, note, saveNote, draft, setDraft, busy, rende
 __name(ValidationRecord, "ValidationRecord");
 function ValidationEntry({ entry, pending, error, start, previewRequest, previewState, unavailableReason, confirm, refresh, saveNote, draft, saveDraft, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
   const heading2 = React22.useId();
+  const contentId = React22.useId();
   const constraintId = React22.useId();
   const localHeading = React22.useRef(null);
   const headingFocus = headingRef ?? localHeading;
@@ -14124,10 +14125,13 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
   const constraint = draft?.constraint ?? entry?.constraint ?? "";
   const [working, setWorking] = React22.useState(false);
   const [failure, setFailure] = React22.useState(null);
+  const [expansion, setExpansion] = React22.useState(null);
   const busy = Boolean(pending || working);
   const status = entry?.status;
   const statusLabel = status === "running" && entry.startedAt ? ["原任务已开始验证", "The original task has started validation"] : status && (Object.hasOwn(statuses, status) ? statuses[status] : statuses.unknown);
   const isController = variant === "controller";
+  const needsApproval = status === "plan_ready";
+  const expanded = !isController || (expansion?.needsApproval === needsApproval ? expansion.open : needsApproval);
   const canPrepare = Boolean(start || previewRequest && (!entry || entry.retryPlanning));
   const handoff = entry?.handoff;
   const canPreview = Boolean(handoff || previewRequest);
@@ -14170,124 +14174,153 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
     }
   }, "run");
   if (!entry && !canPrepare && !canPreview && !error && !unavailableReason) return null;
-  const score = entry?.score;
-  const scoreText2 = score == null ? null : entry.scoreMax == null ? String(score) : `${score} / ${entry.scoreMax}`;
   const attempt = entry?.attemptId;
-  const navigate = isController ? openScore : openController;
+  const contextLink = isController ? openScore && button3(msg("查看评分", "View score"), openScore, { quiet: true }) : openController && button3(msg("查看主控对话", "View controller chat"), openController, { quiet: true });
+  const canRefresh = refresh && (status === "controller_received" || status === "unknown");
+  const toggleLabel = expanded ? msg("收起验证", "Collapse validation") : needsApproval ? msg("查看计划", "View plan") : status === "completed" ? msg("查看验证记录", "View validation record") : status === "blocked" ? msg("查看原因", "View reason") : msg("查看进度", "View progress");
+  const statusLine = h(
+    "p",
+    {
+      className: "pg-validation-status",
+      "data-status": statusLabel ? status : void 0,
+      role: "status",
+      tabIndex: -1,
+      ref: statusFocus,
+      "aria-label": msg("验证状态", "Validation status")
+    },
+    statusLabel ? msg(...statusLabel) : null
+  );
+  const previewDetails = canPreview ? details(
+    handoff ? msg("查看交接内容", "View delivered handoff") : canPrepare ? msg("查看发送内容", "Preview handoff") : msg("查看当前题面与任务", "View current statement and task"),
+    h(ValidationPreview, {
+      context: handoff?.context || (preview?.kind === "preview" ? preview.context : void 0),
+      loading: checkingPreview,
+      constraint: handoff ? handoff.constraint : canPrepare ? constraint : entry?.constraint,
+      renderFactorySlot
+    }),
+    {
+      key: handoff ? "delivered-handoff" : canPrepare ? "handoff-preview" : "current-context",
+      ref: previewDisclosure,
+      onToggle: /* @__PURE__ */ __name((event) => {
+        if (!handoff && event.target === event.currentTarget && event.currentTarget.open && (!preview || previewBlocked)) checkPreview();
+      }, "onToggle")
+    }
+  ) : null;
   return h(
     "section",
-    { className: "pg-validation", "aria-labelledby": heading2 },
+    { className: "pg-validation", "data-surface": variant, "aria-labelledby": heading2 },
     h(
       "header",
       { className: "pg-validation-header" },
-      h("h2", { id: heading2, tabIndex: -1, ref: headingFocus }, isController && attempt != null ? msg(`提交 #${attempt} 的验证`, `Validation for submission #${attempt}`) : msg("下一轮验证", "Next validation")),
-      navigate ? button3(isController ? msg("查看评分", "View score") : msg("查看主控对话", "View controller chat"), () => navigate()) : null
-    ),
-    fields([
-      [msg("参考提交", "Reference submission"), !isController && attempt != null ? `#${attempt}` : null],
-      [msg("平台评分", "Platform score"), scoreText2],
-      [msg("原任务", "Original task"), entry?.taskLabel],
-      [msg("你的限制", "Your constraint"), !canPrepare ? entry?.constraint : void 0]
-    ]),
-    h(
-      "div",
-      {
-        className: "pg-validation-status",
-        "data-status": statusLabel ? status : void 0,
-        role: "status",
-        tabIndex: -1,
-        ref: statusFocus,
-        "aria-label": msg("验证状态", "Validation status")
-      },
-      statusLabel ? msg(...statusLabel) : null
-    ),
-    errorText ? h("p", { className: "pg-validation-error", role: "alert" }, errorText) : null,
-    previewBlocked ? h(
-      "p",
-      { className: "pg-validation-error", role: "alert" },
-      msg(...Object.hasOwn(reasons2, preview.code) ? reasons2[preview.code] : reasons2.validation_unavailable)
-    ) : null,
-    unavailableReason && !previewBlocked && !checkingPreview ? h("p", { className: "pg-validation-muted pg-validation-body" }, unavailableReason) : null,
-    canPreview ? details(
-      handoff ? msg("查看交接内容", "View delivered handoff") : canPrepare ? msg("查看发送内容", "Preview handoff") : msg("查看当前题面与任务", "View current statement and task"),
-      h(ValidationPreview, {
-        context: handoff?.context || (preview?.kind === "preview" ? preview.context : void 0),
-        loading: checkingPreview,
-        constraint: handoff ? handoff.constraint : canPrepare ? constraint : entry?.constraint,
-        renderFactorySlot
-      }),
-      {
-        key: handoff ? "delivered-handoff" : canPrepare ? "handoff-preview" : "current-context",
-        ref: previewDisclosure,
-        onToggle: /* @__PURE__ */ __name((event) => {
-          if (!handoff && event.target === event.currentTarget && event.currentTarget.open && (!preview || previewBlocked)) checkPreview();
-        }, "onToggle")
-      }
-    ) : null,
-    canPrepare ? h(
-      "form",
-      { className: "pg-validation-form", onSubmit: /* @__PURE__ */ __name((event) => {
-        event.preventDefault();
-        if (!canSend) return;
-        void run(async () => {
-          const response = await start(constraint.trim());
-          if (response?.kind === "ready") saveDraft?.("constraint", void 0);
-        }, true);
-      }, "onSubmit") },
-      h("label", { htmlFor: constraintId }, msg("限制（可选）", "Constraint (optional)")),
-      h("input", {
-        id: constraintId,
-        type: "text",
-        maxLength: 1e3,
-        value: constraint,
-        readOnly: busy,
-        onChange: /* @__PURE__ */ __name((event) => saveDraft?.("constraint", event.target.value), "onChange")
-      }),
       h(
         "div",
-        { className: "pg-validation-actions" },
-        button3(
-          entry?.retryPlanning ? msg("重新交给主控", "Retry through the controller") : msg("交给主控拟验证计划", "Ask controller for a validation plan"),
-          void 0,
-          { type: "submit", primary: true, disabled: !canSend }
+        { className: "pg-validation-title" },
+        h("h2", { id: heading2, tabIndex: -1, ref: headingFocus }, isController && attempt != null ? msg(`提交 #${attempt} 的验证`, `Validation for submission #${attempt}`) : msg("下一轮验证", "Next validation")),
+        entry?.taskLabel ? h(
+          "span",
+          { className: "pg-validation-origin" },
+          msg(`原任务 · ${entry.taskLabel}`, `Original task · ${entry.taskLabel}`)
+        ) : null
+      ),
+      statusLine,
+      isController ? h("button", {
+        type: "button",
+        className: "pg-validation-button is-quiet",
+        "aria-expanded": expanded,
+        "aria-controls": contentId,
+        onClick: /* @__PURE__ */ __name(() => setExpansion({ needsApproval, open: !expanded }), "onClick")
+      }, toggleLabel) : null
+    ),
+    h(
+      "div",
+      { className: "pg-validation-content", id: contentId, hidden: !expanded },
+      errorText ? h("p", { className: "pg-validation-error", role: "alert" }, errorText) : null,
+      previewBlocked ? h(
+        "p",
+        { className: "pg-validation-error", role: "alert" },
+        msg(...Object.hasOwn(reasons2, preview.code) ? reasons2[preview.code] : reasons2.validation_unavailable)
+      ) : null,
+      unavailableReason && !previewBlocked && !checkingPreview ? h("p", { className: "pg-validation-muted pg-validation-body" }, unavailableReason) : null,
+      canPrepare ? previewDetails : null,
+      canPrepare ? h(
+        "form",
+        { className: "pg-validation-form", onSubmit: /* @__PURE__ */ __name((event) => {
+          event.preventDefault();
+          if (!canSend) return;
+          void run(async () => {
+            const response = await start(constraint.trim());
+            if (response?.kind === "ready") saveDraft?.("constraint", void 0);
+          }, true);
+        }, "onSubmit") },
+        h("label", { htmlFor: constraintId }, msg("限制（可选）", "Constraint (optional)")),
+        h("input", {
+          id: constraintId,
+          type: "text",
+          maxLength: 1e3,
+          value: constraint,
+          readOnly: busy,
+          onChange: /* @__PURE__ */ __name((event) => saveDraft?.("constraint", event.target.value), "onChange")
+        }),
+        h(
+          "div",
+          { className: "pg-validation-actions" },
+          button3(
+            entry?.retryPlanning ? msg("重新交给主控", "Retry through the controller") : msg("交给主控拟验证计划", "Ask controller for a validation plan"),
+            void 0,
+            { type: "submit", primary: true, disabled: !canSend }
+          )
         )
-      )
-    ) : null,
-    previewBlocked ? h(
-      "div",
-      { className: "pg-validation-actions" },
-      button3(msg("重新检查", "Check again"), recheckPreview, { disabled: busy })
-    ) : null,
-    status === "unknown" && refresh ? h(
-      "div",
-      { className: "pg-validation-actions" },
-      button3(msg("刷新状态", "Refresh status"), () => run(refresh), { disabled: busy })
-    ) : null,
-    entry?.plan ? h(ValidationPlan, {
-      plan: entry.plan,
-      ready: status === "plan_ready",
-      renderFactorySlot,
-      busy,
-      confirm: confirm && (() => run(() => confirm(), true))
-    }) : null,
-    entry ? h(ValidationProgress, { entry }) : null,
-    entry?.result ? h(ValidationRecord, {
-      result: entry.result,
-      note: entry.note,
-      busy,
-      renderFactorySlot,
-      draft: draft?.note,
-      setDraft: saveDraft && ((value) => saveDraft("note", value)),
-      saveNote: saveNote && ((value) => run(() => saveNote(value)))
-    }) : null,
-    status === "completed" && openSubmission ? h(ValidationSubmissionReview, { entry, openSubmission }) : null,
-    entry?.id != null ? details(msg("验证详情", "Validation details"), fields([
-      [msg("验证编号", "Validation ID"), entry.id],
-      [msg("赛题编号", "Challenge ID"), entry.challengeId],
-      [msg("主控编号", "Controller ID"), entry.controllerId],
-      [msg("任务编号", "Task ID"), entry.taskId],
-      [msg("状态代码", "Status code"), entry.code ?? (typeof error === "string" ? error : void 0)]
-    ])) : null
+      ) : null,
+      previewBlocked ? h(
+        "div",
+        { className: "pg-validation-actions" },
+        button3(msg("重新检查", "Check again"), recheckPreview, { disabled: busy })
+      ) : null,
+      status === "completed" && (openSubmission ? h(ValidationSubmissionReview, { entry, openSubmission }) : h(
+        "p",
+        { className: "pg-validation-muted pg-validation-body" },
+        msg("暂时无法从此处打开原任务的提交入口。", "The original task’s submission page is unavailable here.")
+      )),
+      entry?.plan ? h(ValidationPlan, {
+        plan: entry.plan,
+        ready: status === "plan_ready",
+        renderFactorySlot,
+        busy,
+        confirm: confirm && (() => run(() => confirm(), true))
+      }) : null,
+      entry?.result ? h(ValidationRecord, {
+        result: entry.result,
+        note: entry.note,
+        busy,
+        renderFactorySlot,
+        draft: draft?.note,
+        setDraft: saveDraft && ((value) => saveDraft("note", value)),
+        saveNote: saveNote && ((value) => run(() => saveNote(value)))
+      }) : null,
+      contextLink || canRefresh ? h(
+        "div",
+        { className: "pg-validation-actions" },
+        contextLink,
+        canRefresh ? button3(msg("刷新验证状态", "Refresh validation status"), () => run(refresh), { disabled: busy, quiet: true }) : null
+      ) : null,
+      entry || !canPrepare && previewDetails ? details(msg("验证依据与回执", "Validation evidence and receipts"), h(
+        "div",
+        { className: "pg-validation-progress" },
+        !handoff ? fields([
+          [msg("平台评分", "Platform score"), isController && entry?.score != null ? [entry.score, entry.scoreMax].filter((value) => value != null).join(" / ") : null],
+          [msg("你的限制", "Your constraint"), !canPrepare ? entry?.constraint : void 0]
+        ]) : null,
+        !canPrepare ? previewDetails : null,
+        entry ? h(ValidationProgress, { entry }) : null,
+        entry?.id != null ? details(msg("验证详情", "Validation details"), fields([
+          [msg("验证编号", "Validation ID"), entry.id],
+          [msg("赛题编号", "Challenge ID"), entry.challengeId],
+          [msg("主控编号", "Controller ID"), entry.controllerId],
+          [msg("任务编号", "Task ID"), entry.taskId],
+          [msg("状态代码", "Status code"), entry.code ?? (typeof error === "string" ? error : void 0)]
+        ])) : null
+      )) : null
+    )
   );
 }
 __name(ValidationEntry, "ValidationEntry");
@@ -14300,25 +14333,32 @@ __name(ValidationPanel, "ValidationPanel");
 // src/client/tasks/validation-styles.js
 var validationStyles = `
   .pg-controller-validation {
-    flex:none; max-height:42%; min-width:0; overflow:auto; padding:8px 12px; border-bottom:1px solid var(--pg-line);
+    flex:none; max-height:44%; min-width:0; overflow:auto; padding:0 16px; border-bottom:1px solid var(--pg-line);
   }
   .pg-validation-picker { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px; font-size:12px }
-  .pg-validation-official { border-inline-start:2px solid var(--pg-line); padding-inline-start:10px; }
-  .pg-validation-official h3 { font-size:14px; margin:0 0 6px }
-  .pg-validation-official p { margin:4px 0; white-space:pre-wrap }
+  .pg-validation-official { display:grid; gap:4px; min-width:0; overflow-wrap:anywhere }
+  .pg-validation-official h3 { font-size:13px; margin:0 }
+  .pg-validation-official p { margin:0; white-space:pre-wrap }
   .pg-validation {
-    display:grid; gap:12px; box-sizing:border-box; min-width:0; padding:clamp(12px,3%,20px);
-    border:1px solid var(--pg-line); border-radius:var(--pg-r10);
-    background:var(--pg-panel); color:var(--pg-text); font-size:13px; line-height:1.55; overflow-wrap:anywhere;
+    display:grid; gap:10px; box-sizing:border-box; min-width:0;
+    color:var(--pg-text); font-size:13px; line-height:1.5; overflow-wrap:anywhere;
   }
+  .pg-validation[data-surface=score] { border-block-start:1px solid var(--pg-line); padding-block-start:12px }
+  .pg-validation[data-surface=controller] { gap:0 }
+  .pg-validation-content:not([hidden]) { display:grid; gap:12px; min-width:0 }
+  .pg-validation[data-surface=controller] .pg-validation-content:not([hidden]) { border-block-start:1px solid var(--pg-line); padding-block:12px }
   .pg-validation-header,.pg-validation-actions {
     display:flex; flex-wrap:wrap; align-items:center; gap:8px;
   }
-  .pg-validation-header { justify-content:space-between }
+  .pg-validation-header { justify-content:space-between; gap:4px 16px }
+  .pg-validation[data-surface=controller] .pg-validation-header { padding-block:4px; justify-content:start }
+  .pg-validation[data-surface=controller] .pg-validation-title { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 10px; flex:1 1 auto }
+  .pg-validation-title { min-width:0 }
+  .pg-validation-origin { display:block; color:var(--pg-muted); font-size:12px }
   .pg-validation .pg-validation-header h2,.pg-validation .pg-validation-card h3 {
     margin:0; color:var(--pg-text); line-height:1.35; font-weight:600;
   }
-  .pg-validation .pg-validation-header h2 { font-size:17px }
+  .pg-validation .pg-validation-header h2 { font-size:15px }
   .pg-validation .pg-validation-card h3 { font-size:14px }
   .pg-validation-fields { display:grid; gap:4px; margin:0; min-width:0 }
   .pg-validation-fields > div {
@@ -14327,30 +14367,25 @@ var validationStyles = `
   .pg-validation-fields dt { flex:0 1 108px; color:var(--pg-muted); font-size:12px }
   .pg-validation-fields dd { flex:1 1 140px; min-width:0; margin:0; white-space:pre-wrap }
   .pg-validation-card,.pg-validation-form,.pg-validation-note { display:grid; gap:8px; min-width:0 }
-  .pg-validation-card {
-    padding:12px; border:1px solid var(--pg-line); border-radius:var(--pg-r8); background:var(--pg-base);
-  }
-  .pg-validation-plan { border-inline-start:3px solid var(--pg-accent) }
-  .pg-validation-record { border-inline-start:3px solid var(--pg-success) }
+  .pg-validation-card { padding-block:4px 8px; min-width:0 }
   .pg-validation .pg-validation-body,.pg-validation .pg-validation-error { margin:0; white-space:pre-wrap }
   .pg-validation-error { color:var(--pg-error) }
   .pg-validation-status:not(:empty) {
-    justify-self:start; padding:3px 8px; border:1px solid var(--pg-info-line);
-    border-radius:var(--pg-r6); color:var(--pg-info); background:var(--pg-info-soft); font-weight:600;
+    margin:0; color:var(--pg-muted); font-size:12px;
   }
-  .pg-validation-status[data-status=completed] {
-    color:var(--pg-success); background:var(--pg-success-soft); border-color:var(--pg-success-line);
-  }
+  .pg-validation-status[data-status=plan_ready] { color:var(--pg-accent-strong); font-weight:600 }
+  .pg-validation-status[data-status=completed] { color:var(--pg-success) }
   .pg-validation-status:is([data-status=blocked],[data-status=unknown]) {
-    color:var(--pg-warning-text); background:var(--pg-warning-soft); border-color:var(--pg-warning-line);
+    color:var(--pg-warning-text);
   }
   .pg-validation-status:empty { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
   .pg-validation-details { min-width:0 }
-  .pg-validation-details summary { cursor:pointer; color:var(--pg-accent-strong); width:fit-content; max-width:100% }
+  .pg-validation-details summary { cursor:pointer; color:var(--pg-muted); width:fit-content; max-width:100%; min-height:24px }
+  .pg-validation-details summary:hover,.pg-validation-details[open] > summary { color:var(--pg-text) }
   .pg-validation-details > :not(summary) { margin-block-start:8px }
   .pg-validation-preview,.pg-validation-progress,.pg-validation-review { display:grid; gap:8px; min-width:0 }
-  .pg-validation-review { justify-items:start; padding-top:8px; border-top:1px solid var(--pg-line) }
-  .pg-validation-review > .pg-validation-card { box-sizing:border-box; width:100% }
+  .pg-validation-review { justify-items:start }
+  .pg-validation-review > .pg-validation-card { box-sizing:border-box; width:100%; padding:12px; background:var(--pg-inset); border-radius:var(--pg-r8) }
   .pg-validation-preview > .pg-validation-fields > div,.pg-validation-review .pg-validation-fields > div {
     display:grid; gap:2px; padding:6px 0; border-top:1px solid var(--pg-line);
   }
@@ -14371,6 +14406,7 @@ var validationStyles = `
   .pg-validation-form :is(input,textarea) { width:100%; min-width:0 }
   .pg-validation-form textarea { resize:vertical }
   .pg-validation-button { cursor:pointer }
+  .pg-validation-button.is-quiet { color:var(--pg-accent-strong); border-color:transparent; background:transparent }
   .pg-validation-button:hover:not(:disabled) { background:var(--pg-hover); border-color:var(--pg-input-outline) }
   .pg-validation-button.is-primary {
     color:var(--dsw-alias-label-primary-foreground,var(--pg-on-accent));
@@ -16705,20 +16741,24 @@ var submitCss = `
   .pg-submit-status[data-shape=striped]::before { border:1px solid currentColor; border-radius:2px; background:repeating-linear-gradient(135deg,currentColor 0 1px,transparent 1px 3px); }
   .pg-submit-table-card .pg-submit-status { border:0; padding:0; }
   .pg-submit-table-card footer { padding:12px; text-align:center; }
-  .pg-submit-scorecard { padding:16px 18px 18px; }
-  .pg-submit-scorecard header { display:flex; justify-content:space-between; align-items:start; gap:12px; }
-  .pg-submit-scorecard header > div:last-child { display:grid; text-align:end; }
-  .pg-submit-scorecard header strong { font:40px/1.1 var(--pg-font-mono); letter-spacing:-.03em; }
+  .pg-submit-scorecard { display:grid; align-content:start; gap:14px; padding:16px 18px 18px; }
+  .pg-score-heading { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:6px 14px; min-width:0 }
+  .pg-score-heading > div { min-width:0; overflow-wrap:anywhere }
+  .pg-score-heading p { margin:3px 0 0; color:var(--pg-muted); font-size:12px }
+  .pg-score-total { display:flex; align-items:baseline; gap:6px; font-variant-numeric:tabular-nums }
+  .pg-score-total strong { font:600 28px/1.1 var(--pg-font-mono); letter-spacing:-.03em }
+  .pg-score-total small { color:var(--pg-muted); white-space:nowrap }
   .pg-submit-compared { display:flex; flex-wrap:wrap; gap:8px 12px; padding:11px 12px; margin:14px 0; border:1px solid var(--pg-control-line); border-radius:8px; background:var(--pg-inset); font:12px var(--pg-font-mono); }
   .pg-submit-compared span::before { content:''; display:inline-block; width:10px; height:4px; margin-inline-end:5px; background:var(--pg-accent); vertical-align:middle; }
   .pg-submit-compared span:nth-child(2) { color:var(--pg-muted); }
   .pg-submit-compared span:nth-child(2)::before { background:var(--pg-label); }
   .pg-submit-compared strong { margin-inline-start:auto; color:var(--pg-accent); font-weight:500; }
-  .pg-submit-scorecard dl { margin-top:14px; padding-top:12px; border-top:1px solid var(--pg-line); display:grid; gap:5px; }
-  .pg-submit-scorecard dl > div { display:grid; grid-template-columns:80px minmax(0,1fr); gap:12px; }
-  .pg-submit-scorecard dt { color:var(--pg-label); }
-  .pg-submit-scorecard dd { overflow-wrap:anywhere; }
-  .pg-submit-dimensions { list-style:none; padding:0; display:grid; gap:7px; }
+  .pg-score-facts { border-block-start:1px solid var(--pg-line); padding-block-start:8px }
+  .pg-score-facts dl { display:grid; gap:4px; margin-block:8px 0 }
+  .pg-score-facts dl > div { display:grid; grid-template-columns:minmax(68px,auto) minmax(0,1fr); gap:8px }
+  .pg-score-facts dt { color:var(--pg-muted) }
+  .pg-score-facts dd { margin:0; overflow-wrap:anywhere }
+  .pg-submit-dimensions { list-style:none; padding:0; margin:0; display:grid; gap:5px }
   .pg-submit-dimensions li { display:grid; grid-template-columns:minmax(80px,1fr) 2fr auto; gap:12px; align-items:center; }
   .pg-submit-dimensions meter { width:100%; accent-color:var(--pg-accent); }
   .pg-submit-dimensions strong { grid-column:3; }
@@ -17231,14 +17271,19 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     { className: "pg-submit-scorecard", "aria-label": msg("评分详情", "Scorecard") },
     h(
       "header",
-      null,
+      { className: "pg-score-heading" },
       h(
         "div",
         null,
-        h("span", { className: "pg-submit-kicker" }, `#${attempt.id}`),
-        h("h2", { tabIndex: headingRef ? -1 : void 0, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId)
+        h("h2", { tabIndex: headingRef ? -1 : void 0, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId),
+        h("p", null, `#${attempt.id} · ${status}`)
       ),
-      h("div", null, h("strong", null, scoreText(finalScore), Number.isFinite(scoreMax) ? ` / ${scoreMax}` : ""), h("small", null, msg("最终分数", "Final score")))
+      Number.isFinite(finalScore) ? h(
+        "div",
+        { className: "pg-score-total", "aria-label": msg("最终分数", "Final score") },
+        h("strong", null, scoreText(finalScore)),
+        Number.isFinite(scoreMax) ? h("small", null, `/ ${scoreMax}`) : null
+      ) : null
     ),
     compareAttempts ? h(
       "div",
@@ -17258,11 +17303,6 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         h("strong", null, score)
       ))
     ) : null,
-    h("dl", null, ...[
-      [msg("平台状态", "Platform status"), status],
-      [msg("评测包", "Evaluation bundle"), missing ? msg("未收到", "Missing") : received ? msg("已接收", "Received") : "—"],
-      [msg("提交者", "Submitter"), value.authorName || relationOf(row)]
-    ].map(([name2, fact]) => h("div", { key: name2 }, h("dt", null, name2), h("dd", null, fact)))),
     feedback2 && !feedback2.redacted && (feedback2.summary || feedback2.info || feedback2.milestones?.length || feedback2.details?.length) ? h(
       "section",
       { className: "pg-validation-official" },
@@ -17327,6 +17367,15 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       openController: entry && openValidationController && (() => openValidationController(entry)),
       openSubmission: entry && row.session?.id === entry.taskId ? (() => openTask(entry.taskId, entry.id)) : void 0
     }) : null,
+    h(
+      "details",
+      { className: "pg-validation-details pg-score-facts" },
+      h("summary", null, msg("提交详情", "Submission details")),
+      h("dl", null, ...[
+        [msg("评测包", "Evaluation bundle"), missing ? msg("未收到", "Missing") : received ? msg("已接收", "Received") : "—"],
+        [msg("提交者", "Submitter"), value.authorName || relationOf(row)]
+      ].map(([name2, fact]) => h("div", { key: name2 }, h("dt", null, name2), h("dd", null, fact))))
+    ),
     detail.scope === scope && detail.error ? h("p", { className: "pg-error", role: "alert" }, detail.error) : null,
     h(
       "div",

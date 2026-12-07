@@ -5,7 +5,7 @@ import { h } from '../shared/react.js';
 
 const statuses = {
   requesting: ['正在向主控发送请求', 'Sending request to controller'],
-  controller_received: ['主控已收到请求', 'Controller received the request'],
+  controller_received: ['等待主控转交原任务', 'Waiting for the controller to forward the request'],
   forwarding: ['主控正在转交原任务', 'Controller is forwarding to the original task'],
   planning: ['已转交原任务，等待计划', 'Sent to the original task. Waiting for the plan.'],
   plan_ready: ['等待确认并派工', 'Awaiting confirmation to dispatch'],
@@ -43,9 +43,9 @@ function receiptText(receipt) {
   return receipt.messageId ? `${time} · ${receipt.messageId}` : time;
 }
 
-function button(label, onClick, { primary = false, disabled, type = 'button', ref } = {}) {
+function button(label, onClick, { primary = false, quiet = false, disabled, type = 'button', ref } = {}) {
   return h('button', { type, ref, disabled, onClick,
-    className: primary ? 'pg-validation-button is-primary' : 'pg-validation-button' }, label);
+    className: 'pg-validation-button' + (primary ? ' is-primary' : quiet ? ' is-quiet' : '') }, label);
 }
 
 function fields(items) {
@@ -155,7 +155,7 @@ function ValidationSubmissionReview({ entry, openSubmission }) {
   };
   const artifact = entry.result?.artifact;
   return h('div', { className: 'pg-validation-review' },
-    h('button', { type: 'button', ref: trigger, className: 'pg-validation-button', 'aria-expanded': open,
+    h('button', { type: 'button', ref: trigger, className: 'pg-validation-button' + (open ? '' : ' is-primary'), 'aria-expanded': open,
       'aria-controls': open ? reviewId : undefined, onClick: open ? close : () => setOpen(true) },
     msg('核对提交评测', 'Review evaluation submission')),
     open ? h('div', { id: reviewId, role: 'region', 'aria-labelledby': headingId, className: 'pg-validation-card',
@@ -254,6 +254,7 @@ function ValidationRecord({ result, note, saveNote, draft, setDraft, busy, rende
 
 function ValidationEntry({ entry, pending, error, start, previewRequest, previewState, unavailableReason, confirm, refresh, saveNote, draft, saveDraft, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
   const heading = React.useId();
+  const contentId = React.useId();
   const constraintId = React.useId();
   const localHeading = React.useRef(null);
   const headingFocus = headingRef ?? localHeading;
@@ -262,11 +263,14 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
   const constraint = draft?.constraint ?? entry?.constraint ?? '';
   const [working, setWorking] = React.useState(false);
   const [failure, setFailure] = React.useState(null);
+  const [expansion, setExpansion] = React.useState(null);
   const busy = Boolean(pending || working);
   const status = entry?.status;
   const statusLabel = status === 'running' && entry.startedAt ? ['原任务已开始验证', 'The original task has started validation']
     : status && (Object.hasOwn(statuses, status) ? statuses[status] : statuses.unknown);
   const isController = variant === 'controller';
+  const needsApproval = status === 'plan_ready';
+  const expanded = !isController || (expansion?.needsApproval === needsApproval ? expansion.open : needsApproval);
   const canPrepare = Boolean(start || (previewRequest && (!entry || entry.retryPlanning)));
   const handoff = entry?.handoff;
   const canPreview = Boolean(handoff || previewRequest);
@@ -315,38 +319,42 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
 
   if (!entry && !canPrepare && !canPreview && !error && !unavailableReason) return null;
 
-  const score = entry?.score;
-  const scoreText = score == null ? null : entry.scoreMax == null ? String(score) : `${score} / ${entry.scoreMax}`;
   const attempt = entry?.attemptId;
-  const navigate = isController ? openScore : openController;
-  return h('section', { className: 'pg-validation', 'aria-labelledby': heading },
+  const contextLink = isController ? openScore && button(msg('查看评分', 'View score'), openScore, { quiet: true })
+    : openController && button(msg('查看主控对话', 'View controller chat'), openController, { quiet: true });
+  const canRefresh = refresh && (status === 'controller_received' || status === 'unknown');
+  const toggleLabel = expanded ? msg('收起验证', 'Collapse validation') : needsApproval ? msg('查看计划', 'View plan')
+    : status === 'completed' ? msg('查看验证记录', 'View validation record')
+    : status === 'blocked' ? msg('查看原因', 'View reason') : msg('查看进度', 'View progress');
+  const statusLine = h('p', { className: 'pg-validation-status', 'data-status': statusLabel ? status : undefined,
+    role: 'status', tabIndex: -1, ref: statusFocus, 'aria-label': msg('验证状态', 'Validation status') },
+    statusLabel ? msg(...statusLabel) : null);
+  const previewDetails = canPreview ? details(handoff ? msg('查看交接内容', 'View delivered handoff')
+    : canPrepare ? msg('查看发送内容', 'Preview handoff') : msg('查看当前题面与任务', 'View current statement and task'),
+    h(ValidationPreview, { context: handoff?.context || (preview?.kind === 'preview' ? preview.context : undefined),
+      loading: checkingPreview, constraint: handoff ? handoff.constraint : canPrepare ? constraint : entry?.constraint, renderFactorySlot }),
+    { key: handoff ? 'delivered-handoff' : canPrepare ? 'handoff-preview' : 'current-context', ref: previewDisclosure,
+      onToggle: (event) => {
+        if (!handoff && event.target === event.currentTarget && event.currentTarget.open && (!preview || previewBlocked)) checkPreview();
+      } }) : null;
+  return h('section', { className: 'pg-validation', 'data-surface': variant, 'aria-labelledby': heading },
     h('header', { className: 'pg-validation-header' },
-      h('h2', { id: heading, tabIndex: -1, ref: headingFocus }, isController && attempt != null
-        ? msg(`提交 #${attempt} 的验证`, `Validation for submission #${attempt}`)
-        : msg('下一轮验证', 'Next validation')),
-      navigate ? button(isController ? msg('查看评分', 'View score') : msg('查看主控对话', 'View controller chat'), () => navigate()) : null),
-    fields([
-      [msg('参考提交', 'Reference submission'), !isController && attempt != null ? `#${attempt}` : null],
-      [msg('平台评分', 'Platform score'), scoreText],
-      [msg('原任务', 'Original task'), entry?.taskLabel],
-      [msg('你的限制', 'Your constraint'), !canPrepare ? entry?.constraint : undefined],
-    ]),
-    h('div', { className: 'pg-validation-status', 'data-status': statusLabel ? status : undefined,
-      role: 'status', tabIndex: -1, ref: statusFocus, 'aria-label': msg('验证状态', 'Validation status') },
-      statusLabel ? msg(...statusLabel) : null),
+      h('div', { className: 'pg-validation-title' },
+        h('h2', { id: heading, tabIndex: -1, ref: headingFocus }, isController && attempt != null
+          ? msg(`提交 #${attempt} 的验证`, `Validation for submission #${attempt}`)
+          : msg('下一轮验证', 'Next validation')),
+        entry?.taskLabel ? h('span', { className: 'pg-validation-origin' },
+          msg(`原任务 · ${entry.taskLabel}`, `Original task · ${entry.taskLabel}`)) : null),
+      statusLine,
+      isController ? h('button', { type: 'button', className: 'pg-validation-button is-quiet', 'aria-expanded': expanded,
+        'aria-controls': contentId, onClick: () => setExpansion({ needsApproval, open: !expanded }) }, toggleLabel) : null),
+    h('div', { className: 'pg-validation-content', id: contentId, hidden: !expanded },
     errorText ? h('p', { className: 'pg-validation-error', role: 'alert' }, errorText) : null,
     previewBlocked ? h('p', { className: 'pg-validation-error', role: 'alert' },
       msg(...(Object.hasOwn(reasons, preview.code) ? reasons[preview.code] : reasons.validation_unavailable))) : null,
     unavailableReason && !previewBlocked && !checkingPreview
       ? h('p', { className: 'pg-validation-muted pg-validation-body' }, unavailableReason) : null,
-    canPreview ? details(handoff ? msg('查看交接内容', 'View delivered handoff')
-      : canPrepare ? msg('查看发送内容', 'Preview handoff') : msg('查看当前题面与任务', 'View current statement and task'),
-      h(ValidationPreview, { context: handoff?.context || (preview?.kind === 'preview' ? preview.context : undefined),
-        loading: checkingPreview, constraint: handoff ? handoff.constraint : canPrepare ? constraint : entry?.constraint, renderFactorySlot }),
-      { key: handoff ? 'delivered-handoff' : canPrepare ? 'handoff-preview' : 'current-context', ref: previewDisclosure,
-        onToggle: (event) => {
-          if (!handoff && event.target === event.currentTarget && event.currentTarget.open && (!preview || previewBlocked)) checkPreview();
-        } }) : null,
+    canPrepare ? previewDetails : null,
     canPrepare ? h('form', { className: 'pg-validation-form', onSubmit: (event) => {
       event.preventDefault();
       if (!canSend) return;
@@ -364,22 +372,32 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
         { type: 'submit', primary: true, disabled: !canSend }))) : null,
     previewBlocked ? h('div', { className: 'pg-validation-actions' },
       button(msg('重新检查', 'Check again'), recheckPreview, { disabled: busy })) : null,
-    status === 'unknown' && refresh ? h('div', { className: 'pg-validation-actions' },
-      button(msg('刷新状态', 'Refresh status'), () => run(refresh), { disabled: busy })) : null,
+    status === 'completed' && (openSubmission ? h(ValidationSubmissionReview, { entry, openSubmission })
+      : h('p', { className: 'pg-validation-muted pg-validation-body' },
+        msg('暂时无法从此处打开原任务的提交入口。', 'The original task’s submission page is unavailable here.'))),
     entry?.plan ? h(ValidationPlan, { plan: entry.plan, ready: status === 'plan_ready', renderFactorySlot, busy,
       confirm: confirm && (() => run(() => confirm(), true)) }) : null,
-    entry ? h(ValidationProgress, { entry }) : null,
     entry?.result ? h(ValidationRecord, { result: entry.result, note: entry.note, busy, renderFactorySlot, draft: draft?.note,
       setDraft: saveDraft && ((value) => saveDraft('note', value)),
       saveNote: saveNote && ((value) => run(() => saveNote(value))) }) : null,
-    status === 'completed' && openSubmission ? h(ValidationSubmissionReview, { entry, openSubmission }) : null,
-    entry?.id != null ? details(msg('验证详情', 'Validation details'), fields([
+    (contextLink || canRefresh) ? h('div', { className: 'pg-validation-actions' },
+      contextLink, canRefresh
+        ? button(msg('刷新验证状态', 'Refresh validation status'), () => run(refresh), { disabled: busy, quiet: true }) : null) : null,
+    entry || (!canPrepare && previewDetails) ? details(msg('验证依据与回执', 'Validation evidence and receipts'), h('div', { className: 'pg-validation-progress' },
+      !handoff ? fields([
+        [msg('平台评分', 'Platform score'), isController && entry?.score != null
+          ? [entry.score, entry.scoreMax].filter((value) => value != null).join(' / ') : null],
+        [msg('你的限制', 'Your constraint'), !canPrepare ? entry?.constraint : undefined],
+      ]) : null,
+      !canPrepare ? previewDetails : null,
+      entry ? h(ValidationProgress, { entry }) : null,
+      entry?.id != null ? details(msg('验证详情', 'Validation details'), fields([
       [msg('验证编号', 'Validation ID'), entry.id],
       [msg('赛题编号', 'Challenge ID'), entry.challengeId],
       [msg('主控编号', 'Controller ID'), entry.controllerId],
       [msg('任务编号', 'Task ID'), entry.taskId],
       [msg('状态代码', 'Status code'), entry.code ?? (typeof error === 'string' ? error : undefined)],
-    ])) : null);
+      ])) : null)) : null));
 }
 
 export function ValidationPanel({ entry, variant = 'score', ...props }) {
