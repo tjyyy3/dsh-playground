@@ -13606,11 +13606,16 @@ var reasons2 = {
   attempt_owner_ambiguous: ["多个任务关联了这次提交，无法确认原任务。", "More than one task is linked to this submission."],
   child_mode_unverified: ["原任务当前不支持续聊。", "The original task cannot currently be resumed."],
   permission_denied: ["当前连接无权读取或派发这个任务。", "This connection cannot read or dispatch this task."],
+  prompt_refused: ["验证请求被拒绝。", "The validation request was refused."],
+  child_delivery_unavailable: ["验证请求未送达原任务。", "The validation request did not reach the original task."],
+  child_not_resumable: ["原任务无法续聊，验证请求未送达。", "The original task could not be resumed. The validation request was not delivered."],
+  validation_unavailable: ["暂时无法核实发送内容，请重新检查。", "The request details could not be verified. Check again."],
   delivery_unknown: ["送达结果待核对。刷新只查询状态。", "Delivery is uncertain. Refreshing only checks the status."]
 };
 function receiptText(receipt) {
   if (!receipt) return null;
-  const time = new Date(receipt.at).toLocaleString();
+  const date = new Date(receipt.at);
+  const time = Number.isNaN(date.getTime()) ? receipt.at : date.toLocaleString();
   return receipt.messageId ? `${time} · ${receipt.messageId}` : time;
 }
 __name(receiptText, "receiptText");
@@ -13629,8 +13634,8 @@ function fields(items) {
   return values.length ? h("dl", { className: "pg-validation-fields" }, values.map(([label2, value]) => h("div", { key: label2 }, h("dt", null, label2), h("dd", null, value)))) : null;
 }
 __name(fields, "fields");
-function details(label2, body) {
-  return h("details", { className: "pg-validation-details" }, h("summary", null, label2), body);
+function details(label2, body, props) {
+  return h("details", { className: "pg-validation-details", ...props }, h("summary", null, label2), body);
 }
 __name(details, "details");
 function ValidationContent({ text, renderFactorySlot }) {
@@ -13650,6 +13655,143 @@ function list(items, renderFactorySlot) {
   ))) : null;
 }
 __name(list, "list");
+function ValidationPreview({ context, loading, constraint, renderFactorySlot }) {
+  const statement = context?.statement;
+  const feedback2 = context?.feedback;
+  const feedbackLines = typeof feedback2 === "string" ? [feedback2] : [
+    feedback2?.summary,
+    feedback2?.info !== feedback2?.summary && feedback2?.info,
+    ...(feedback2?.dimensions ?? []).map(({ label: label2, score }) => [label2, score].filter((part) => part != null).join(" · ")),
+    ...(feedback2?.milestones ?? []).map(({ id, level, weightPct, reason }) => [id, level, weightPct == null ? null : `${weightPct}%`, reason].filter(Boolean).join(" · ")),
+    ...(feedback2?.details ?? []).map(({ label: label2, value, score, note }) => [label2, value, score, note].filter((part) => part != null).join(" · "))
+  ].filter(Boolean);
+  return h(
+    "div",
+    { className: "pg-validation-preview", "aria-busy": Boolean(loading) },
+    h("p", { className: "pg-validation-muted pg-validation-body", role: "status" }, loading ? msg("正在核实发送内容…", "Verifying request details…") : null),
+    !loading && context ? fields([
+      [msg("题面", "Challenge statement"), h(
+        React22.Fragment,
+        null,
+        h("strong", null, context.challengeTitle || context.challengeId),
+        statement?.text ? details(
+          statement.excerpt ? msg("阅读题面摘录", "Read statement excerpt") : msg("阅读题面全文", "Read full statement"),
+          h(ValidationContent, { text: statement.text, renderFactorySlot })
+        ) : null
+      )],
+      [msg("评分与反馈", "Score and feedback"), h(
+        React22.Fragment,
+        null,
+        h("strong", null, `#${context.attemptId} · ${context.score}${context.scoreMax == null ? "" : ` / ${context.scoreMax}`}`),
+        feedbackLines.length ? h("ul", { className: "pg-validation-list" }, feedbackLines.map((text, index) => h("li", { key: index }, text))) : null
+      )],
+      [msg("原任务", "Original task"), h(
+        React22.Fragment,
+        null,
+        h("strong", null, context.taskLabel || context.taskId),
+        " ",
+        h("code", null, context.taskId),
+        context.materialReferences?.length ? h(
+          React22.Fragment,
+          null,
+          h("div", { className: "pg-validation-muted" }, msg("已登记的材料引用", "Registered material references")),
+          h("ul", { className: "pg-validation-list" }, context.materialReferences.map((reference, index) => h("li", { key: index }, h("code", null, reference))))
+        ) : null
+      )],
+      [msg("你的限制", "Your constraint"), constraint == null ? null : constraint.trim() || msg("未填写（可选）", "None entered (optional)")]
+    ]) : null
+  );
+}
+__name(ValidationPreview, "ValidationPreview");
+function ValidationProgress({ entry }) {
+  const { deliveries, planReturnedAt, startedAt, completedAt, status, retryPlanning } = entry;
+  const unknown = status === "unknown";
+  const stopped = status === "blocked" || unknown;
+  const planReturned = planReturnedAt || entry.plan;
+  const resultReturned = completedAt || entry.result;
+  const executionRequested = deliveries?.confirm || deliveries?.execute || startedAt || resultReturned || ["dispatching", "running", "completed"].includes(status) || stopped && planReturned;
+  const missing = msg("没有回执", "No receipt recorded");
+  const notStarted = msg("等待前一步", "Waiting for the previous step");
+  const uncertain = msg("送达尚未确定", "Delivery is unconfirmed");
+  const refused = msg("未送达，可重试", "Not delivered. You can retry.");
+  return h(
+    "div",
+    { className: "pg-validation-progress" },
+    details(msg("查看转交进度与回执", "View handoff progress and receipts"), fields([
+      [msg("主控接收", "Controller receipt"), receiptText(deliveries?.request) || (deliveries?.plan || planReturned ? missing : unknown ? uncertain : retryPlanning ? refused : stopped ? missing : msg("等待主控回执", "Waiting for the controller receipt"))],
+      [msg("转交原任务", "Original task receipt"), receiptText(deliveries?.plan) || (planReturned ? missing : deliveries?.request && unknown ? uncertain : deliveries?.request && retryPlanning ? refused : stopped ? missing : deliveries?.request ? msg("等待原任务回执", "Waiting for the original task receipt") : notStarted)],
+      [msg("计划回传", "Plan returned"), receiptText(planReturnedAt && { at: planReturnedAt }) || (entry.plan ? msg("已收到计划", "Plan received") : stopped ? missing : deliveries?.plan ? msg("等待原任务回传", "Waiting for the original task") : notStarted)]
+    ])),
+    executionRequested ? details(msg("查看执行进度与回执", "View execution progress and receipts"), fields([
+      [msg("主控收到确认", "Controller confirmation receipt"), receiptText(deliveries?.confirm) || (planReturned && unknown && !deliveries?.execute && !startedAt && !resultReturned ? uncertain : stopped || resultReturned ? missing : status === "dispatching" ? msg("等待主控回执", "Waiting for the controller receipt") : missing)],
+      [msg("执行派工", "Execution receipt"), receiptText(deliveries?.execute) || (startedAt || resultReturned ? missing : deliveries?.confirm && unknown ? uncertain : stopped ? missing : deliveries?.confirm ? msg("等待派工回执", "Waiting for the dispatch receipt") : notStarted)],
+      [msg("原任务开始执行", "Original task began"), receiptText(startedAt && { at: startedAt }) || (resultReturned || stopped ? missing : deliveries?.execute ? msg("等待原任务开始", "Waiting for the original task to start") : notStarted)],
+      [msg("结果回传", "Result returned"), receiptText(completedAt && { at: completedAt }) || (entry.result ? msg("已收到验证结果", "Validation result received") : stopped ? missing : startedAt ? msg("等待验证结果", "Waiting for validation results") : notStarted)]
+    ])) : null
+  );
+}
+__name(ValidationProgress, "ValidationProgress");
+function ValidationSubmissionReview({ entry, openSubmission }) {
+  const [open, setOpen] = React22.useState(false);
+  const trigger = React22.useRef(null);
+  const reviewHeading = React22.useRef(null);
+  const reviewId = React22.useId();
+  const headingId = React22.useId();
+  React22.useLayoutEffect(() => {
+    if (open) reviewHeading.current?.focus();
+  }, [open]);
+  const close = /* @__PURE__ */ __name(() => {
+    setOpen(false);
+    trigger.current?.focus();
+  }, "close");
+  const artifact = entry.result?.artifact;
+  return h(
+    "div",
+    { className: "pg-validation-review" },
+    h(
+      "button",
+      {
+        type: "button",
+        ref: trigger,
+        className: "pg-validation-button",
+        "aria-expanded": open,
+        "aria-controls": open ? reviewId : void 0,
+        onClick: open ? close : () => setOpen(true)
+      },
+      msg("核对提交评测", "Review evaluation submission")
+    ),
+    open ? h(
+      "div",
+      {
+        id: reviewId,
+        role: "region",
+        "aria-labelledby": headingId,
+        className: "pg-validation-card",
+        onKeyDown: /* @__PURE__ */ __name((event) => {
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          close();
+        }, "onKeyDown")
+      },
+      h("h3", { id: headingId, ref: reviewHeading, tabIndex: -1 }, msg("提交评测核对", "Evaluation submission review")),
+      fields([
+        [msg("原任务", "Original task"), h(React22.Fragment, null, entry.taskLabel, " ", h("code", null, entry.taskId))],
+        [msg("待评测产物", "Artifact for evaluation"), artifact || msg("原任务未报告产物。可前往原任务核对材料。", "The original task reported no artifact. Open the task to check its materials.")],
+        [msg("产物来源", "Artifact source"), artifact && msg("原任务回传的名称，材料内容请在任务中核对。", "Name reported by the original task. Check the material contents in that task.")]
+      ]),
+      h(
+        "div",
+        { className: "pg-validation-actions" },
+        button3(msg("前往提交评测", "Go to evaluation submission"), () => {
+          close();
+          openSubmission();
+        }, { primary: true }),
+        button3(msg("取消", "Cancel"), close)
+      )
+    ) : null
+  );
+}
+__name(ValidationSubmissionReview, "ValidationSubmissionReview");
 function ValidationPlan({ plan, ready, confirm, busy, renderFactorySlot }) {
   const steps = list(plan.steps, renderFactorySlot);
   const body = steps || plan.criterion ? fields([
@@ -13763,12 +13905,13 @@ function ValidationRecord({ result, note, saveNote, draft, setDraft, busy, rende
   );
 }
 __name(ValidationRecord, "ValidationRecord");
-function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, draft, saveDraft, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
+function ValidationEntry({ entry, pending, error, start, previewRequest, previewState, unavailableReason, confirm, refresh, saveNote, draft, saveDraft, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
   const heading2 = React22.useId();
   const constraintId = React22.useId();
   const localHeading = React22.useRef(null);
   const headingFocus = headingRef ?? localHeading;
   const statusFocus = React22.useRef(null);
+  const previewDisclosure = React22.useRef(null);
   const constraint = draft?.constraint ?? entry?.constraint ?? "";
   const [working, setWorking] = React22.useState(false);
   const [failure, setFailure] = React22.useState(null);
@@ -13776,8 +13919,24 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
   const status = entry?.status;
   const statusLabel = status === "running" && entry.startedAt ? ["原任务已开始验证", "The original task has started validation"] : status && (Object.hasOwn(statuses, status) ? statuses[status] : statuses.unknown);
   const isController = variant === "controller";
+  const canPrepare = Boolean(start || previewRequest && (!entry || entry.retryPlanning));
+  const canPreview = Boolean(previewRequest);
+  const preview = canPreview ? previewState?.value : void 0;
+  const checkingPreview = canPreview && Boolean(previewState?.loading);
+  const previewBlocked = preview?.kind === "blocked";
+  const canSend = Boolean(start && !busy && !checkingPreview && !previewBlocked);
+  const checkPreview = /* @__PURE__ */ __name(() => {
+    if (!busy && !checkingPreview) void previewRequest();
+  }, "checkPreview");
+  const recheckPreview = /* @__PURE__ */ __name(() => {
+    const disclosure = previewDisclosure.current;
+    if (!disclosure || busy || checkingPreview) return;
+    disclosure.firstElementChild?.focus();
+    if (disclosure.open) checkPreview();
+    else disclosure.open = true;
+  }, "recheckPreview");
   const errorValue = error || entry?.code || failure;
-  const errorText = errorValue && (Object.hasOwn(reasons2, errorValue) ? msg(...reasons2[errorValue]) : entry?.retryPlanning ? msg("转交被拒绝，原任务未收到计划请求。可以重试。", "The request was refused. The original task did not receive it. You can retry.") : safeMessage(errorValue.message) || msg("验证操作失败，请在验证详情中查看状态。", "The validation action failed. Check the status in Validation details."));
+  const errorText = errorValue && (entry?.retryPlanning && errorValue === entry.code ? msg("转交被拒绝，原任务未收到计划请求。可以重试。", "The request was refused. The original task did not receive it. You can retry.") : Object.hasOwn(reasons2, errorValue) ? msg(...reasons2[errorValue]) : safeMessage(errorValue.message) || msg("验证操作失败，请在验证详情中查看状态。", "The validation action failed. Check the status in Validation details."));
   React22.useLayoutEffect(() => {
     if (statusLabel && globalThis.document?.activeElement === headingFocus.current) statusFocus.current?.focus();
   }, [statusLabel]);
@@ -13800,7 +13959,7 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
       setWorking(false);
     }
   }, "run");
-  if (!entry && !start && !error) return null;
+  if (!entry && !canPrepare && !canPreview && !error && !unavailableReason) return null;
   const score = entry?.score;
   const scoreText2 = score == null ? null : entry.scoreMax == null ? String(score) : `${score} / ${entry.scoreMax}`;
   const attempt = entry?.attemptId;
@@ -13818,7 +13977,7 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
       [msg("参考提交", "Reference submission"), !isController && attempt != null ? `#${attempt}` : null],
       [msg("平台评分", "Platform score"), scoreText2],
       [msg("原任务", "Original task"), entry?.taskLabel],
-      [msg("你的限制", "Your constraint"), !start ? entry?.constraint : void 0]
+      [msg("你的限制", "Your constraint"), !canPrepare ? entry?.constraint : void 0]
     ]),
     h(
       "div",
@@ -13833,10 +13992,33 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
       statusLabel ? msg(...statusLabel) : null
     ),
     errorText ? h("p", { className: "pg-validation-error", role: "alert" }, errorText) : null,
-    start ? h(
+    previewBlocked ? h(
+      "p",
+      { className: "pg-validation-error", role: "alert" },
+      msg(...Object.hasOwn(reasons2, preview.code) ? reasons2[preview.code] : reasons2.validation_unavailable)
+    ) : null,
+    unavailableReason && !previewBlocked && !checkingPreview ? h("p", { className: "pg-validation-muted pg-validation-body" }, unavailableReason) : null,
+    canPreview ? details(
+      !entry ? msg("查看发送内容", "Preview handoff") : msg("查看当前题面与任务", "View current statement and task"),
+      h(ValidationPreview, {
+        context: preview?.kind === "preview" ? preview.context : void 0,
+        loading: checkingPreview,
+        constraint: canPrepare ? constraint : entry?.constraint,
+        renderFactorySlot
+      }),
+      {
+        key: entry ? "current-context" : "handoff-preview",
+        ref: previewDisclosure,
+        onToggle: /* @__PURE__ */ __name((event) => {
+          if (event.target === event.currentTarget && event.currentTarget.open) checkPreview();
+        }, "onToggle")
+      }
+    ) : null,
+    canPrepare ? h(
       "form",
       { className: "pg-validation-form", onSubmit: /* @__PURE__ */ __name((event) => {
         event.preventDefault();
+        if (!canSend) return;
         void run(async () => {
           const response = await start(constraint.trim());
           if (response?.kind === "ready") saveDraft?.("constraint", void 0);
@@ -13858,9 +14040,14 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
         button3(
           entry?.retryPlanning ? msg("重新交给主控", "Retry through the controller") : msg("交给主控拟验证计划", "Ask controller for a validation plan"),
           void 0,
-          { type: "submit", primary: true, disabled: busy }
+          { type: "submit", primary: true, disabled: !canSend }
         )
       )
+    ) : null,
+    previewBlocked ? h(
+      "div",
+      { className: "pg-validation-actions" },
+      button3(msg("重新检查", "Check again"), recheckPreview, { disabled: busy })
     ) : null,
     status === "unknown" && refresh ? h(
       "div",
@@ -13870,10 +14057,11 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
     entry?.plan ? h(ValidationPlan, {
       plan: entry.plan,
       ready: status === "plan_ready",
-      busy,
       renderFactorySlot,
+      busy: busy || checkingPreview || previewBlocked,
       confirm: confirm && (() => run(() => confirm(), true))
     }) : null,
+    entry ? h(ValidationProgress, { entry }) : null,
     entry?.result ? h(ValidationRecord, {
       result: entry.result,
       note: entry.note,
@@ -13883,22 +14071,12 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
       setDraft: saveDraft && ((value) => saveDraft("note", value)),
       saveNote: saveNote && ((value) => run(() => saveNote(value)))
     }) : null,
-    status === "completed" && openSubmission ? h(
-      "div",
-      { className: "pg-validation-actions" },
-      button3(msg("前往提交评测", "Go to evaluation submission"), () => openSubmission())
-    ) : null,
+    status === "completed" && openSubmission ? h(ValidationSubmissionReview, { entry, openSubmission }) : null,
     entry?.id != null ? details(msg("验证详情", "Validation details"), fields([
       [msg("验证编号", "Validation ID"), entry.id],
       [msg("赛题编号", "Challenge ID"), entry.challengeId],
       [msg("主控编号", "Controller ID"), entry.controllerId],
       [msg("任务编号", "Task ID"), entry.taskId],
-      [msg("主控接收", "Controller receipt"), receiptText(entry.deliveries?.request)],
-      [msg("转交原任务", "Original task receipt"), receiptText(entry.deliveries?.plan)],
-      [msg("计划回传", "Plan returned"), entry.planReturnedAt && receiptText({ at: entry.planReturnedAt })],
-      [msg("执行派工", "Execution receipt"), receiptText(entry.deliveries?.execute)],
-      [msg("原任务开始执行", "Original task began"), entry.startedAt && receiptText({ at: entry.startedAt })],
-      [msg("结果回传", "Result returned"), entry.completedAt && receiptText({ at: entry.completedAt })],
       [msg("状态代码", "Status code"), entry.code ?? (typeof error === "string" ? error : void 0)]
     ])) : null
   );
@@ -13959,8 +14137,15 @@ var validationStyles = `
   }
   .pg-validation-status:empty { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
   .pg-validation-details { min-width:0 }
-  .pg-validation-details summary { cursor:pointer; color:var(--pg-accent-strong); width:fit-content }
-  .pg-validation-details > .pg-validation-fields { margin-top:8px }
+  .pg-validation-details summary { cursor:pointer; color:var(--pg-accent-strong); width:fit-content; max-width:100% }
+  .pg-validation-details > :not(summary) { margin-block-start:8px }
+  .pg-validation-preview,.pg-validation-progress,.pg-validation-review { display:grid; gap:8px; min-width:0 }
+  .pg-validation-review { justify-items:start; padding-top:8px; border-top:1px solid var(--pg-line) }
+  .pg-validation-review > .pg-validation-card { box-sizing:border-box; width:100% }
+  .pg-validation-preview > .pg-validation-fields > div,.pg-validation-review .pg-validation-fields > div {
+    display:grid; gap:2px; padding:6px 0; border-top:1px solid var(--pg-line);
+  }
+  .pg-validation-preview > p:empty { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
   .pg-validation-list { margin:0; padding-inline-start:1.4em }
   .pg-validation-list li + li { margin-top:4px }
   .pg-validation-markdown :is(pre,table) { max-width:100%; overflow:auto }
@@ -13990,7 +14175,7 @@ var validationStyles = `
   .pg-validation-button:disabled {
     color:var(--pg-muted); background:var(--pg-hover); border-color:var(--pg-control-line); cursor:default;
   }
-  .pg-validation :is(button,summary,input,textarea,h2,.pg-validation-status):focus-visible {
+  .pg-validation :is(button,summary,input,textarea,h2,h3,.pg-validation-status):focus-visible {
     outline:2px solid var(--pg-accent); outline-offset:2px;
   }
 `;
@@ -14076,12 +14261,20 @@ function useValidationRecords({ validation, workspaceId, account, platformBase, 
     });
   }
   __name(saveDraft, "saveDraft");
+  async function inspect(attemptId, signal) {
+    if (!active || !enabled || !scope.isCurrent()) return;
+    const value = await validation({ action: "preview", workspaceId, attemptId }, signal);
+    if (scope.isCurrent() && !signal.aborted) return value;
+  }
+  __name(inspect, "inspect");
   return {
+    scope,
     enabled,
     entries: enabled && snapshot.scope === scope ? snapshot.entries : empty,
     operation: operation.scope === scope ? operation : void 0,
     draftItems: draftState.scope === scope ? draftState.items : void 0,
     saveDraft,
+    inspect,
     update
   };
 }
@@ -16714,8 +16907,9 @@ function LinkedTaskPane({ session, link, openConversation, openError, query, acc
 __name(LinkedTaskPane, "LinkedTaskPane");
 function Scorecard({ row, comparison, query, account, active, openTask, onRefresh, headingRef, validationFlow, openValidationController, openEarlier, renderFactorySlot }) {
   const attempt = row.attempt;
-  const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account]);
+  const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React26.useState({});
+  const [preview, setPreview] = React26.useState({});
   const load = /* @__PURE__ */ __name(async (refresh = false) => {
     if (!query || !active) return;
     const read = scope.begin("detail");
@@ -16746,7 +16940,10 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   }, "load");
   React26.useEffect(() => {
     void load();
-    return () => scope.abort("detail");
+    return () => {
+      scope.abort("detail");
+      scope.abort("preview");
+    };
   }, [scope]);
   const observed = detail.scope === scope && detail.attempt && !olderDetail(attempt, detail.attempt) ? detail.attempt : void 0;
   const value = observed ? { ...attempt, ...observed } : attempt;
@@ -16760,12 +16957,33 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const finalScore = attemptScore(value).finalScore;
   const scoreMax = value.scoringState?.scoreMax;
   const entry = validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId);
-  const start = active && validationFlow?.enabled && row.session && Number.isFinite(finalScore) && (!entry || entry.retryPlanning) ? (constraint) => validationFlow.update({
+  const previewState = preview.scope === scope ? preview : void 0;
+  const canInspect = active && validationFlow?.enabled && Number.isFinite(finalScore) && typeof validationFlow.inspect === "function";
+  const previewRequest = canInspect ? async () => {
+    if (scope.pending("preview")) return;
+    const read = scope.begin("preview");
+    if (!read) return;
+    setPreview({ scope, loading: true });
+    try {
+      const response = await validationFlow.inspect(attempt.id, read.signal);
+      if (!read.isCurrent()) return;
+      const context = response?.context;
+      const result = response?.kind === "blocked" || response?.kind === "preview" && context?.attemptId === attempt.id && context.challengeId === attempt.challengeId ? response : { kind: "blocked", code: "validation_unavailable" };
+      setPreview({ scope, value: result });
+      return result;
+    } catch {
+      if (read.isCurrent()) setPreview({ scope, value: { kind: "blocked", code: "validation_unavailable" } });
+    } finally {
+      read.finish();
+    }
+  } : void 0;
+  const start = active && validationFlow?.enabled && (row.session || previewState?.value?.kind === "preview") && Number.isFinite(finalScore) && (!entry || entry.retryPlanning) ? (constraint) => validationFlow.update({
     action: "start",
     attemptId: attempt.id,
     constraint,
     ...entry?.retryPlanning && { retryId: entry.id }
   }) : void 0;
+  const unavailableReason = !entry && !start && (!Number.isFinite(finalScore) ? msg("只能为已出最终评分的提交拟验证计划。", "A validation plan requires a published final score.") : account == null ? msg("登录 Playground 后可拟验证计划。", "Sign in to Playground to draft a validation plan.") : !validationFlow?.enabled ? msg("请选择原任务所在的工作区。", "Choose the workspace that contains the original task.") : msg("请先核实这次提交对应的原任务。", "Verify the original task for this submission before drafting a plan."));
   const publishedAt = parsePlatformTime(observed?.createdAt);
   const verifiedScore = attemptScore(observed).finalScore;
   const prior = Number.isFinite(verifiedScore) && row.session ? validationFlow?.entries.filter((item) => item.status === "completed" && item.result && item.taskId === row.session.id && item.challengeId === attempt.challengeId && item.attemptId !== attempt.id && parsePlatformTime(item.sourceCreatedAt) < publishedAt && parsePlatformTime(item.completedAt) <= publishedAt).sort((a, b) => parsePlatformTime(b.sourceCreatedAt) - parsePlatformTime(a.sourceCreatedAt))[0] : void 0;
@@ -16863,6 +17081,9 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       key: rowKey(attempt),
       entry,
       start,
+      previewState,
+      previewRequest,
+      unavailableReason,
       renderFactorySlot,
       ...validationActions(validationFlow, entry, attempt.id),
       openController: entry && openValidationController && (() => openValidationController(entry)),

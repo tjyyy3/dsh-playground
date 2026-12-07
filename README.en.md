@@ -76,6 +76,8 @@ Each workspace has one controller. To reuse an ordinary chat, choose **Use this 
 
 Open **Submissions** for linked tasks, submission history and scores. You can usually browse public challenges immediately. Before viewing personal submissions or requesting evaluation, open **Connection settings** in the top right and sign in. Some challenges also require the Playground CLI. [Sign in with an API token](guide/reference.md#log-in-with-an-api-token) · [Install the Playground CLI](guide/reference.md#install-or-update-the-playground-cli)
 
+Select a submission row to open its scorecard. For a final score, use **Preview handoff** to check the official statement, score, original task, and registered workspace material references. Ask the controller for a plan, or ask for one by submission number in the controller chat. Either view can confirm the same plan and show its receipts and result. After validation, use **Review evaluation submission** to check the task and reported artifact, then open the task to request evaluation separately.
+
 Use HTTPS for a custom remote API address. The technical reference describes the local HTTP debugging exception and redirect policy. [Configuration](guide/reference.md#configuration)
 
 Select **Submit** in the task details or ask explicitly in that task's chat. The task's existing agent chooses the official CLI or API according to the current challenge requirements, links the submission ID to the task and checks the result. An ordinary submission needs no second confirmation. Expect a quota confirmation if the challenge states a limit, a submission from the current account is known to count toward today's quota, or the platform returns HTTP 429.

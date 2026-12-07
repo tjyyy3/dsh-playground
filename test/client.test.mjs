@@ -10404,6 +10404,30 @@ test('[submit-page] the linked scorecard starts a validation for the exact attem
   assert.deepEqual(requests.at(-1), { action: 'confirm', id: 'plan-21' });
 });
 
+test('[submit-page] an exact preview can verify an unlinked score without sending and cannot survive a workspace change', async (t) => {
+  const f = await submitFixture(t, { account: 'account-a' });
+  const old = deferred();
+  const context = { attemptId: 21, challengeId: 'fixture', taskId: 'native-task' };
+  const requests = [];
+  const flow = { enabled: true, scope: {}, entries: [], inspect: (id) => { requests.push(id); return old.promise; },
+    update: () => assert.fail('preview must never send a plan') };
+  const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
+  const score = f.component(history, 'Scorecard');
+  const panel = (validationFlow) => f.component(f.renderElement(score, { validationFlow }), 'ValidationPanel');
+  assert.equal(panel(flow).props.start, undefined);
+  const wait = panel(flow).props.previewRequest();
+  const next = { ...flow, scope: {}, inspect: async (id) => { requests.push(id); return { kind: 'preview', context }; } };
+  panel(next);
+  old.resolve({ kind: 'preview', context: { ...context, taskId: 'old-task' } });
+  await wait;
+  assert.equal(panel(next).props.previewState, undefined);
+  assert.equal(panel(next).props.start, undefined);
+  await panel(next).props.previewRequest();
+  assert.equal(panel(next).props.previewState.value.context.taskId, 'native-task');
+  assert.equal(typeof panel(next).props.start, 'function');
+  assert.deepEqual(requests, [21, 21]);
+});
+
 test('[submit-page] shows the prior validation and official scores without assuming a historical scale', async (t) => {
   const f = await submitFixture(t, { account: 'account-a' });
   const attempt = { ...submitFinal, createdAt: '2026-12-01T12:00:00Z',

@@ -46,8 +46,15 @@ export const validationStyles = `
   }
   .pg-validation-status:empty { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
   .pg-validation-details { min-width:0 }
-  .pg-validation-details summary { cursor:pointer; color:var(--pg-accent-strong); width:fit-content }
-  .pg-validation-details > .pg-validation-fields { margin-top:8px }
+  .pg-validation-details summary { cursor:pointer; color:var(--pg-accent-strong); width:fit-content; max-width:100% }
+  .pg-validation-details > :not(summary) { margin-block-start:8px }
+  .pg-validation-preview,.pg-validation-progress,.pg-validation-review { display:grid; gap:8px; min-width:0 }
+  .pg-validation-review { justify-items:start; padding-top:8px; border-top:1px solid var(--pg-line) }
+  .pg-validation-review > .pg-validation-card { box-sizing:border-box; width:100% }
+  .pg-validation-preview > .pg-validation-fields > div,.pg-validation-review .pg-validation-fields > div {
+    display:grid; gap:2px; padding:6px 0; border-top:1px solid var(--pg-line);
+  }
+  .pg-validation-preview > p:empty { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
   .pg-validation-list { margin:0; padding-inline-start:1.4em }
   .pg-validation-list li + li { margin-top:4px }
   .pg-validation-markdown :is(pre,table) { max-width:100%; overflow:auto }
@@ -77,7 +84,7 @@ export const validationStyles = `
   .pg-validation-button:disabled {
     color:var(--pg-muted); background:var(--pg-hover); border-color:var(--pg-control-line); cursor:default;
   }
-  .pg-validation :is(button,summary,input,textarea,h2,.pg-validation-status):focus-visible {
+  .pg-validation :is(button,summary,input,textarea,h2,h3,.pg-validation-status):focus-visible {
     outline:2px solid var(--pg-accent); outline-offset:2px;
   }
 `;

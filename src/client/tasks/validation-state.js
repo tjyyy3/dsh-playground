@@ -84,12 +84,20 @@ export function useValidationRecords({ validation, workspaceId, account, platfor
     });
   }
 
+  async function inspect(attemptId, signal) {
+    if (!active || !enabled || !scope.isCurrent()) return;
+    const value = await validation({ action: 'preview', workspaceId, attemptId }, signal);
+    if (scope.isCurrent() && !signal.aborted) return value;
+  }
+
   return {
+    scope,
     enabled,
     entries: enabled && snapshot.scope === scope ? snapshot.entries : empty,
     operation: operation.scope === scope ? operation : undefined,
     draftItems: draftState.scope === scope ? draftState.items : undefined,
     saveDraft,
+    inspect,
     update,
   };
 }

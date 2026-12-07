@@ -258,8 +258,9 @@ function LinkedTaskPane({ session, link, openConversation, openError, query, acc
 
 function Scorecard({ row, comparison, query, account, active, openTask, onRefresh, headingRef, validationFlow, openValidationController, openEarlier, renderFactorySlot }) {
   const attempt = row.attempt;
-  const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account]);
+  const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React.useState({});
+  const [preview, setPreview] = React.useState({});
   const load = async (refresh = false) => {
     if (!query || !active) return;
     const read = scope.begin('detail');
@@ -285,7 +286,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   };
   React.useEffect(() => {
     void load();
-    return () => scope.abort('detail');
+    return () => { scope.abort('detail'); scope.abort('preview'); };
   }, [scope]);
   const observed = detail.scope === scope && detail.attempt && !olderDetail(attempt, detail.attempt) ? detail.attempt : undefined;
   const value = observed ? { ...attempt, ...observed } : attempt;
@@ -299,9 +300,34 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const finalScore = attemptScore(value).finalScore;
   const scoreMax = value.scoringState?.scoreMax;
   const entry = validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId);
-  const start = active && validationFlow?.enabled && row.session && Number.isFinite(finalScore) && (!entry || entry.retryPlanning)
+  const previewState = preview.scope === scope ? preview : undefined;
+  const canInspect = active && validationFlow?.enabled && Number.isFinite(finalScore) && typeof validationFlow.inspect === 'function';
+  const previewRequest = canInspect ? async () => {
+    if (scope.pending('preview')) return;
+    const read = scope.begin('preview');
+    if (!read) return;
+    setPreview({ scope, loading: true });
+    try {
+      const response = await validationFlow.inspect(attempt.id, read.signal);
+      if (!read.isCurrent()) return;
+      const context = response?.context;
+      const result = response?.kind === 'blocked' || (response?.kind === 'preview' && context?.attemptId === attempt.id
+        && context.challengeId === attempt.challengeId) ? response : { kind: 'blocked', code: 'validation_unavailable' };
+      setPreview({ scope, value: result });
+      return result;
+    } catch {
+      if (read.isCurrent()) setPreview({ scope, value: { kind: 'blocked', code: 'validation_unavailable' } });
+    } finally { read.finish(); }
+  } : undefined;
+  const start = active && validationFlow?.enabled && (row.session || previewState?.value?.kind === 'preview')
+    && Number.isFinite(finalScore) && (!entry || entry.retryPlanning)
     ? (constraint) => validationFlow.update({ action: 'start', attemptId: attempt.id, constraint,
       ...(entry?.retryPlanning && { retryId: entry.id }) }) : undefined;
+  const unavailableReason = !entry && !start && (!Number.isFinite(finalScore)
+    ? msg('只能为已出最终评分的提交拟验证计划。', 'A validation plan requires a published final score.')
+    : account == null ? msg('登录 Playground 后可拟验证计划。', 'Sign in to Playground to draft a validation plan.')
+      : !validationFlow?.enabled ? msg('请选择原任务所在的工作区。', 'Choose the workspace that contains the original task.')
+        : msg('请先核实这次提交对应的原任务。', 'Verify the original task for this submission before drafting a plan.'));
   const publishedAt = parsePlatformTime(observed?.createdAt);
   const verifiedScore = attemptScore(observed).finalScore;
   const prior = Number.isFinite(verifiedScore) && row.session
@@ -352,7 +378,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       openEarlier ? button(msg(`回看 #${prior.attemptId}`, `View #${prior.attemptId}`), () => openEarlier({
         id: prior.attemptId, challengeId: prior.challengeId, baseUrl: attempt.baseUrl, authorId: prior.authorId ?? account,
       })) : null) : null,
-    validationFlow ? h(ValidationPanel, { key: rowKey(attempt), entry, start, renderFactorySlot, ...validationActions(validationFlow, entry, attempt.id),
+    validationFlow ? h(ValidationPanel, { key: rowKey(attempt), entry, start, previewState, previewRequest, unavailableReason,
+      renderFactorySlot, ...validationActions(validationFlow, entry, attempt.id),
       openController: entry && openValidationController && (() => openValidationController(entry)),
       openSubmission: entry && row.session?.id === entry.taskId ? (() => openTask(entry.taskId)) : undefined }) : null,
     detail.scope === scope && detail.error ? h('p', { className: 'pg-error', role: 'alert' }, detail.error) : null,
