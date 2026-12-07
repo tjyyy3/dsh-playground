@@ -226,9 +226,11 @@ function ControllerPanel(props) {
   const [catalogDestination, setCatalogDestination] = React.useState(null);
   const workspacePicker = React.useRef(null);
   const selectTab = (tab) => {
-    validationReturn.current = tab === 'submissions' && view === 'controller' && manualValidationVisit.current !== validationVisit
-      ? { scope: validationScope, visit: validationVisit } : null;
-    if (openNewValidationScore()) return;
+    if (view === 'controller' && tab !== 'controller' && manualValidationVisit.current !== validationVisit) {
+      const existing = validationReturn.current;
+      if (existing?.scope !== validationScope) validationReturn.current = { scope: validationScope, visit: validationVisit };
+    }
+    if (tab === 'submissions' && openNewValidationScore()) return;
     if (tab === 'catalog' && view !== 'catalog') setCatalogNotice(null);
     if (tab === 'author' && !authorWorkspaceId) {
       const id = workspaceId || (workspaces.items.length === 1 ? workspaces.items[0].workspaceId : '');
@@ -1008,10 +1010,11 @@ function ControllerPanel(props) {
           validations.length > 1 ? h('label', { className: 'pg-validation-picker' }, msg('参赛验证', 'Submission validations'),
             h('select', { value: validationEntry.id, onChange: (event) => {
               manualValidationVisit.current = validationVisit;
+              validationReturn.current = null;
               selectValidation(event.target.value);
             } },
               validations.map(({ id, attemptId }) => h('option', { key: id, value: id }, `#${attemptId}`)))) : null,
-          h(ValidationPanel, { key: validationEntry.id, variant: 'controller', entry: validationEntry,
+          h(ValidationPanel, { key: validationEntry.id, variant: 'controller', entry: validationEntry, renderFactorySlot,
             ...validationActions(validationFlow, validationEntry),
             openScore: validationTask && (() => validationHistory(true)),
             openSubmission: validationTask && (() => validationHistory(false)) })) : null,

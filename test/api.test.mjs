@@ -636,6 +636,18 @@ test('personal history reads the authenticated unpaginated array and rejects oth
 
 const normalizeListRows = (items) => items.map((item) => normalizeAttempt(item, { detailed: false }));
 
+test('scoring detail includes only documented feedback when explicitly requested', () => {
+  const scoringDetails = { milestones: [{ id: 1, level: 'pass', weight_pct: 50, reason: 'Add a reproducible check', privateTrace: 'hidden' }],
+    details: { reproducibility: { value: 0, score: 0, note: 'No artifact' } }, privateTrace: 'hidden' };
+  assert.deepEqual(normalizeAttempt({ id: 7, scoringDetails }, { includeScoringDetails: true }).scoringDetails, {
+    milestones: [{ id: '1', level: 'pass', weightPct: 50, reason: 'Add a reproducible check' }],
+    details: [{ label: 'reproducibility', value: '0', score: 0, note: 'No artifact' }],
+  });
+  assert.equal(normalizeAttempt({ id: 7, scoringDetails }).scoringDetails, undefined);
+  assert.deepEqual(normalizeAttempt({ id: 7, scoringDetails: { ...scoringDetails, redacted: true } },
+    { includeScoringDetails: true }).scoringDetails, { redacted: true });
+});
+
 test('list rows with a snake_case scoring_state treat only final and late_scored as a final score', async () => {
   const rows = normalizeListRows([
     { id: 1, status: 'scored', score: 12, scoring_state: 'final' },

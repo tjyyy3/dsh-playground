@@ -50,25 +50,32 @@ function details(label, body) {
   return h('details', { className: 'pg-validation-details' }, h('summary', null, label), body);
 }
 
-function list(items) {
-  return items.length ? h('ol', { className: 'pg-validation-list' }, items.map((item, index) => h('li', { key: index }, item))) : null;
+export function ValidationContent({ text, renderFactorySlot }) {
+  const fallback = h('p', { className: 'pg-validation-body' }, text);
+  return h('div', { className: 'pg-controller-markdown pg-validation-markdown' },
+    renderFactorySlot?.('conversation.chat.reasoning.content', { text, running: false }, { fallback }) ?? fallback);
 }
 
-function ValidationPlan({ plan, ready, confirm, busy }) {
-  const steps = list(plan.steps);
+function list(items, renderFactorySlot) {
+  return items.length ? h('ol', { className: 'pg-validation-list' }, items.map((text, index) => h('li', { key: index },
+    h(ValidationContent, { text, renderFactorySlot })))) : null;
+}
+
+function ValidationPlan({ plan, ready, confirm, busy, renderFactorySlot }) {
+  const steps = list(plan.steps, renderFactorySlot);
   const body = steps || plan.criterion ? fields([
     [msg('步骤', 'Steps'), steps],
-    [msg('判定标准', 'Success criterion'), plan.criterion],
+    [msg('判定标准', 'Success criterion'), plan.criterion && h(ValidationContent, { text: plan.criterion, renderFactorySlot })],
   ]) : null;
   return h('div', { className: 'pg-validation-card pg-validation-plan' },
     h('h3', null, msg('验证计划', 'Validation plan')),
-    h('p', { className: 'pg-validation-body' }, plan.summary),
+    h(ValidationContent, { text: plan.summary, renderFactorySlot }),
     ready || !body ? body : details(msg('查看计划详情', 'View plan details'), body),
     ready && confirm ? h('div', { className: 'pg-validation-actions' },
       button(msg('确认并派工', 'Confirm and dispatch'), confirm, { primary: true, disabled: busy })) : null);
 }
 
-function ValidationRecord({ result, note, saveNote, busy }) {
+function ValidationRecord({ result, note, saveNote, busy, renderFactorySlot }) {
   const [draft, setDraft] = React.useState(null);
   const [copyFeedback, setCopyFeedback] = React.useState(null);
   const noteId = React.useId();
@@ -102,11 +109,11 @@ function ValidationRecord({ result, note, saveNote, busy }) {
     }
   };
 
-  const changes = list(result.changes);
+  const changes = list(result.changes, renderFactorySlot);
   return h('div', { className: 'pg-validation-card pg-validation-record' },
     h('h3', null, msg('验证记录', 'Validation record')),
-    h('p', { className: 'pg-validation-body' }, h('strong', null, result.summary)),
-    result.outcome ? h('p', { className: 'pg-validation-body' }, result.outcome) : null,
+    h(ValidationContent, { text: result.summary, renderFactorySlot }),
+    result.outcome ? h(ValidationContent, { text: result.outcome, renderFactorySlot }) : null,
     changes || result.artifact ? details(msg('展开原任务回传', 'View original task details'), fields([
       [msg('做过什么', 'Changes'), changes],
       [msg('产物', 'Artifact'), result.artifact],
@@ -132,7 +139,7 @@ function ValidationRecord({ result, note, saveNote, busy }) {
         copyFeedback === 'copied' ? msg('已复制', 'Copied') : copyFeedback === 'failed' ? msg('无法复制验证结果', 'Could not copy validation result') : null)));
 }
 
-function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant }) {
+function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant, renderFactorySlot }) {
   const heading = React.useId();
   const constraintId = React.useId();
   const actionFocus = React.useRef(null);
@@ -141,7 +148,8 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
   const [failure, setFailure] = React.useState(null);
   const busy = Boolean(pending || working);
   const status = entry?.status;
-  const statusLabel = status && (Object.hasOwn(statuses, status) ? statuses[status] : statuses.unknown);
+  const statusLabel = status === 'running' && entry.startedAt ? ['原任务已开始验证', 'The original task has started validation']
+    : status && (Object.hasOwn(statuses, status) ? statuses[status] : statuses.unknown);
   const isController = variant === 'controller';
   const errorValue = error || entry?.code || failure;
   const errorText = errorValue && (Object.hasOwn(reasons, errorValue) ? msg(...reasons[errorValue])
@@ -203,9 +211,9 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
         { type: 'submit', primary: true, disabled: busy }))) : null,
     status === 'unknown' && refresh ? h('div', { className: 'pg-validation-actions' },
       button(msg('刷新状态', 'Refresh status'), () => run(refresh), { disabled: busy })) : null,
-    entry?.plan ? h(ValidationPlan, { plan: entry.plan, ready: status === 'plan_ready', busy,
+    entry?.plan ? h(ValidationPlan, { plan: entry.plan, ready: status === 'plan_ready', busy, renderFactorySlot,
       confirm: confirm && (() => run(() => confirm(), true)) }) : null,
-    entry?.result ? h(ValidationRecord, { result: entry.result, note: entry.note, busy,
+    entry?.result ? h(ValidationRecord, { result: entry.result, note: entry.note, busy, renderFactorySlot,
       saveNote: saveNote && ((value) => run(() => saveNote(value))) }) : null,
     status === 'completed' && openSubmission ? h('div', { className: 'pg-validation-actions' },
       button(msg('前往提交评测', 'Go to evaluation submission'), () => openSubmission())) : null,
@@ -218,13 +226,14 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
       [msg('转交原任务', 'Original task receipt'), receiptText(entry.deliveries?.plan)],
       [msg('计划回传', 'Plan returned'), entry.planReturnedAt && receiptText({ at: entry.planReturnedAt })],
       [msg('执行派工', 'Execution receipt'), receiptText(entry.deliveries?.execute)],
+      [msg('原任务开始执行', 'Original task began'), entry.startedAt && receiptText({ at: entry.startedAt })],
       [msg('结果回传', 'Result returned'), entry.completedAt && receiptText({ at: entry.completedAt })],
       [msg('状态代码', 'Status code'), entry.code ?? (typeof error === 'string' ? error : undefined)],
     ])) : null);
 }
 
-export function ValidationPanel({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant = 'score' }) {
+export function ValidationPanel({ entry, variant = 'score', ...props }) {
   usePluginLanguage();
   const key = JSON.stringify([entry?.challengeId, entry?.attemptId, entry?.id, entry?.retryPlanning]);
-  return h(ValidationEntry, { key, entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant });
+  return h(ValidationEntry, { key, entry, variant, ...props });
 }

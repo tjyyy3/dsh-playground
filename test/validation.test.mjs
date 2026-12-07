@@ -86,6 +86,7 @@ async function fixture(t) {
   f.query = (action, fields, invocation = { peer }) => f.validation.query({ action, workspaceId, ...fields }, invocation);
   f.tool = (action, fields, agent = controllerAgent) => f.validation.tool({ action, ...fields }, { agent });
   f.plan = (id, fields) => f.tool('plan', { id, summary: 'Check locally', steps: ['Run existing tests'], ...fields }, childAgent);
+  f.begin = (id) => f.tool('begin', { id }, childAgent);
   f.report = (id, fields) => f.tool('report', { id, summary: 'Ran the tests', changes: [], outcome: 'Checks passed', ...fields }, childAgent);
   f.other = otherAgent;
   return f;
@@ -131,11 +132,16 @@ test('one Browser record follows the exact child through planning, confirmation 
   assert.equal((await f.tool('forward', { id, confirmed: true })).code, 'invalid_input');
   assert.equal((await f.query('confirm', { id }, { peer: { ...f.peer } })).code, 'peer_unverified');
   assert.equal((await f.report(id)).code, 'phase_unavailable');
+  assert.equal((await f.begin(id)).code, 'phase_unavailable');
   (await Promise.all([f.query('confirm', { id }), f.query('confirm', { id })])).forEach((response) => entry(response, 'dispatching'));
   assert.equal(f.calls.wake.length, 2);
   assert.equal(f.calls.child.length, 1);
   entry(await f.tool('forward', { id }), 'running');
   entry(await f.tool('forward', { id }), 'running');
+  assert.equal((await f.tool('begin', { id }, f.other)).code, 'not_original_task');
+  const started = entry(await f.begin(id), 'running');
+  assert.ok(Number.isFinite(Date.parse(started.startedAt)));
+  assert.equal(entry(await f.begin(id), 'running').startedAt, started.startedAt);
   assert.equal(f.calls.child.length, 2);
   assert.equal(new Set([...f.calls.wake, ...f.calls.child].map(({ requestId }) => requestId)).size, 4);
   assert.match(f.calls.child[1].content[0].text, /No extra errors/);
@@ -204,7 +210,8 @@ test('uses an actual user chat request in the exact controller and shares the sa
   assert.equal(f.calls.wake.length, 0);
   entry(await f.tool('forward', { id }), 'planning');
   assert.match(f.calls.child[0].content[0].text, /只读/);
-  entry(await f.plan(id), 'plan_ready');
+  const markdown = 'Check locally\n\n- Review the input\n- Record the result\n\n    npm test';
+  assert.equal(entry(await f.plan(id, { summary: markdown }), 'plan_ready').plan.summary, markdown);
   f.state.updatedAt = '2026-11-03T13:00:00Z';
   assert.equal((await f.query('confirm', { id })).code, 'attempt_result_changed');
   assert.equal(f.calls.wake.length, 0);

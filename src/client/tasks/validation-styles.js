@@ -51,6 +51,7 @@ export const validationStyles = `
   .pg-validation-details > .pg-validation-fields { margin-top:8px }
   .pg-validation-list { margin:0; padding-inline-start:1.4em }
   .pg-validation-list li + li { margin-top:4px }
+  .pg-validation-markdown :is(pre,table) { max-width:100%; overflow:auto }
   .pg-validation-note {
     padding-top:8px; border-top:1px solid var(--pg-line); justify-items:start;
   }

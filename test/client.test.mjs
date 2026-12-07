@@ -10374,6 +10374,11 @@ test('[submit-page] clicking a submission row opens its score while the comparis
   row.props.onClick({ target: { closest: () => ({ tagName: 'INPUT' }) } });
   assert.deepEqual(opened, [20]);
   assert.deepEqual(compare, [JSON.stringify(['fixture', 21, null])]);
+  const third = { ...submitFinal, id: 22 };
+  const card = f.component(f.renderElement(f.openScores(), { history: { items: [submitFinal, submitOlder, third] },
+    compare: [JSON.stringify(['fixture', 21, null]), JSON.stringify(['fixture', 22, null])], picked: submitOlder }), 'Scorecard');
+  assert.equal(card.props.row.attempt.id, 20);
+  assert.deepEqual(card.props.comparison.map(({ attempt }) => attempt.id), [21, 22]);
 });
 
 test('[submit-page] the linked scorecard starts a validation for the exact attempt and reuses the shared plan', async (t) => {
@@ -10409,9 +10414,12 @@ test('[submit-page] compares a later result only with a completed validation on 
   const render = (entry) => card.update({ row: { ...score.props.row, session: f.session }, validationFlow: { entries: [entry] } });
   render(prior);
   await settle();
-  const comparable = text(render(prior));
+  const result = render(prior);
+  const comparable = text(result);
   assert.match(comparable, /与 #10 验证前对照/);
-  assert.match(comparable, /\+20.*Pinned the input.*Matched the reference/);
+  assert.match(comparable, /\+20/);
+  assert.deepEqual(findAll(result, (node) => node.type?.name === 'ValidationContent').map((node) => text(f.renderElement(node))),
+    ['Reran the example', 'Pinned the input', 'Matched the reference']);
   for (const invalid of [{ scoreMax: 150 }, { taskId: 'another-task' }, { completedAt: '2026-12-02T12:00:00Z' }]) {
     assert.doesNotMatch(text(render({ ...prior, ...invalid })), /与 #10 验证前对照/);
   }
