@@ -218,7 +218,7 @@ var JSON_KEY = /"(?:\\.|[^"\\\r\n])*"[ \t]*:/.source;
 var ASSIGNMENT_KEY = /[\w.-]+[ \t]*=/.source;
 var FIELD_TOKEN = new RegExp(String.raw`(?<prefix>(?:^|[\[{,;])[ \t]*(?:${JSON_KEY}[ \t]*)?|(?:^|[,; \t])${ASSIGNMENT_KEY}[ \t]*)` + String.raw`(?<quote>["'])(?:\\.|(?!\k<quote>)[^\\\r\n])*\k<quote>(?=[ \t]*(?:[,;}\]]|$))` + String.raw`|(?:^|[\[{,;])[ \t]*${JSON_KEY}|[,;][ \t]*${ASSIGNMENT_KEY}`, "gm");
 var URL_START = /(["'`<]?)\b(?:https?|wss?|ftp):\/\//gi;
-var TRAILING_AUTHORITY = /\b(?:https?|wss?|ftp):\/\/[^\s/?#\\@]+$/i;
+var TRAILING_AUTHORITY = /\b(?:https?|wss?|ftp):\/\/[^\s/?#\\@]*$/i;
 var ASSIGNMENT_BEFORE_URL = new RegExp(String.raw`(?:^|[,;\s])${ASSIGNMENT_KEY}[ \t]*$`);
 var AUTHORITY_END = {
   '"': /[\s/?#]|(?<!\\)"|\\(?!")/,

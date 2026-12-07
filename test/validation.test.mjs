@@ -242,6 +242,7 @@ test('statement credentials distinct from the active token are redacted before p
     bareLinks.push(privateUrl.replace(sampleUserinfo, `fixture-user:${password}`));
   }
   bareLinks.push(privateUrl.replace(sampleUserinfo, 'fixture-user;"label":tail'));
+  bareLinks.push(privateUrl.replace(sampleUserinfo, ';label=fixture-user'), privateUrl.replace(sampleUserinfo, ',label=fixture-user'));
   f.state.statement = `Read the requirements.\n\n  Authorization: Bearer ${credential}\n  Provider path: "${outside}"\n  ${json}\n  ${mixed}\n  ${assigned}\n  ${adjacent}\n  ${array}\n` +
     [urlAsKey, unquotedAssignment, chained, JSON.stringify(adjacentCredential), ...bareLinks.map((link) => `See ${link}`)]
       .map((line) => '  ' + line).join('\n');
