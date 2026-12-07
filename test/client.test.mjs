@@ -10454,6 +10454,7 @@ test('[submit-page] evaluation review exposes current materials before the expli
   assert.equal(sent.length, 1);
   assert.equal(sent[0].action, 'request');
   assert.equal(sent[0].bundle_path, 'current.zip');
+  assert.equal(sent[0].exactMaterials, true);
 });
 
 test('[submit-page] evaluation quota review displays and confirms the existing request’s exact materials', async (t) => {

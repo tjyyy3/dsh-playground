@@ -222,7 +222,7 @@ __name(digestKept, "digestKept");
 function cleanDetail(value, { maxChars = DETAIL_CHARS, preserveLayout = false } = {}) {
   if (typeof value !== "string") return "";
   const limit = Math.max(DETAIL_INPUT_CHARS, maxChars * 4);
-  const withoutUserinfo = value.replace(/\b((?:https?|wss?|ftp):\/\/)[^\s/?#'"<>`\\]+@/gi, "$1");
+  const withoutUserinfo = value.replace(/\b((?:https?|wss?|ftp):\/\/)[^\s/?#<>\\]+@/gi, "$1");
   const input = withoutUserinfo.length > limit ? `${withoutUserinfo.slice(0, limit).replace(/[\w+/=.-]*$/, "")} …` : withoutUserinfo;
   const clean = input.replace(/\r\n?/g, "\n").replace(/\u001b\[[0-9;?]*[A-Za-z]/g, " ").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, " ").replace(PEM_PRIVATE_KEY, HIDDEN).replace(AUTH_QUOTED, authQuoted).replace(AUTH_HEADER, authHeader).replace(/\b((?:set-)?cookie)(["']?\s*[:=]\s*)(?!<)[^\s;,'"]+(?:;\s?[^\s;,'"]+)*;?/gi, `$1$2${HIDDEN}`).replace(/\bbearer\s+(?!<)[^\s,;'"]+/gi, `Bearer ${HIDDEN}`).replace(/\beyJ[\w-]{4,}\.[\w-]{4,}(?:\.[\w-]*)?/g, HIDDEN).replace(/\basp_[\w-]+/gi, HIDDEN).replace(KNOWN_SECRET, HIDDEN).replace(/\b((?:https?|wss?|ftp):\/\/[^\s?#'"<>]*)[?#][^\s'"<>]*/gi, "$1").replace(SECRET_PAIR, secretPair).replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<邮箱>").replace(/\bfile:\/\/[^\s'"`<>]*/gi, (url) => pathLeaf(url.replace(/^file:\/\//i, ""))).replace(/(["'`])((?:[A-Za-z]:[\\/]|\\\\)[^"'`]*)\1/g, (_, quote, path) => `${quote}${pathLeaf(path)}${quote}`).replace(WINDOWS_PATH, pathLeaf).replace(POSIX_PATH, (_, lead, path) => `${lead}${pathLeaf(path)}`).replace(/(?<![A-Za-z0-9])[0-9a-f]{32,}(?![A-Za-z0-9])/gi, (run, offset, whole) => run.length === 64 && digestKept(whole, offset) ? run : HIDDEN).replace(/(?<![A-Za-z0-9+/\\_=-])[A-Za-z0-9+/\\_-]{40,}={0,2}/g, (run, offset, whole) => encodedRun(run, whole.slice(offset + run.length)) ? HIDDEN : run);
   const text = preserveLayout ? clean.trimEnd() : clean.replace(/\s+/g, " ").trim();
@@ -13059,6 +13059,10 @@ function TaskWorkflow({
         " · ",
         review.completedAt
       ) : null,
+      h("p", { className: "pg-note" }, msg(
+        "回传名称供核对。交接只使用下方的材料引用。",
+        "Use the reported name as a reference. Only the material paths listed below go with this request."
+      )),
       reviewPending ? savedReferences : h(
         "section",
         { className: "pg-submit-references", "aria-label": msg("材料引用（可选）", "Material references (optional)") },
@@ -13068,7 +13072,7 @@ function TaskWorkflow({
     ) : materialReferences(inputsDisabled);
     const requestSubmission = /* @__PURE__ */ __name(() => {
       const references = review ? Object.fromEntries(materialFieldsWithLabels.flatMap(([key2]) => typeof files[key2] === "string" ? [[key2, files[key2]]] : [])) : files;
-      return act({ action: "request", ...references });
+      return act({ action: "request", ...references, ...review && { exactMaterials: true } });
     }, "requestSubmission");
     const cancel = canCancel ? h("button", {
       type: "button",
@@ -13719,6 +13723,8 @@ var reasons2 = {
   child_not_resumable: ["原任务无法续聊，验证请求未送达。", "The original task could not be resumed. The validation request was not delivered."],
   validation_unavailable: ["暂时无法核实发送内容，请重新检查。", "The request details could not be verified. Check again."],
   preview_changed: ["交接内容或原任务已变化，请重新检查后再发送。", "The handoff details or original task changed. Check again before sending."],
+  identity_changed: ["Playground 账号已切换，请核对当前账号后再试。", "The Playground account changed. Check the current account and try again."],
+  platform_changed: ["Playground 平台地址已变化，请核对当前连接。", "The Playground platform address changed. Check the current connection."],
   delivery_unknown: ["送达结果待核对。刷新只查询状态。", "Delivery is uncertain. Refreshing only checks the status."]
 };
 function receiptText(receipt) {
@@ -14298,7 +14304,8 @@ function useValidationRecords({ validation, workspaceId, account, platformBase, 
   const [operation, setOperation] = React23.useState({});
   const [draftState, setDraftState] = React23.useState({});
   const scope = useRequestScope([validation, workspaceId, account, platformBase]);
-  const enabled = typeof validation === "function" && Boolean(workspaceId) && account != null;
+  const address = { workspaceId, expectedAccountId: String(account), expectedBaseUrl: platformBase };
+  const enabled = typeof validation === "function" && Boolean(workspaceId && platformBase) && account != null;
   React23.useEffect(() => {
     if (!active || !enabled) return;
     let stopped = false;
@@ -14309,7 +14316,7 @@ function useValidationRecords({ validation, workspaceId, account, platformBase, 
         const request = scope.begin("list");
         try {
           if (request) {
-            const value = await validation({ action: "list", workspaceId }, request.signal);
+            const value = await validation({ action: "list", ...address }, request.signal);
             if (request.isCurrent()) setSnapshot({ scope, entries: value.kind === "ready" ? value.entries : empty });
           }
         } catch {
@@ -14341,7 +14348,7 @@ function useValidationRecords({ validation, workspaceId, account, platformBase, 
     setOperation({ scope, pending: input.action, attemptId: input.attemptId, id: input.id });
     let error;
     try {
-      const value = await validation(input.action === "list" ? { action: "list", workspaceId } : { ...input, workspaceId }, request.signal);
+      const value = await validation(input.action === "list" ? { action: "list", ...address } : { ...input, ...address }, request.signal);
       if (!request.isCurrent()) return;
       if (value.kind === "ready") setSnapshot((previous) => {
         if (input.action === "list") return { scope, entries: value.entries };
@@ -14373,13 +14380,14 @@ function useValidationRecords({ validation, workspaceId, account, platformBase, 
   __name(saveDraft, "saveDraft");
   async function inspect(attemptId, signal) {
     if (!active || !enabled || !scope.isCurrent()) return;
-    const value = await validation({ action: "preview", workspaceId, attemptId }, signal);
+    const value = await validation({ action: "preview", ...address, attemptId }, signal);
     if (scope.isCurrent() && !signal.aborted) return value;
   }
   __name(inspect, "inspect");
   return {
     scope,
     enabled,
+    platformBase,
     entries: enabled && snapshot.scope === scope ? snapshot.entries : empty,
     operation: operation.scope === scope ? operation : void 0,
     draftItems: draftState.scope === scope ? draftState.items : void 0,
@@ -17075,11 +17083,12 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const status = value.status || value.scoringState ? source.label : "—";
   const finalScore = attemptScore(value).finalScore;
   const scoreMax = value.scoringState?.scoreMax;
-  const entry = validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId);
+  const scoringPlatformMatches = !attempt.baseUrl || attempt.baseUrl === validationFlow?.platformBase;
+  const entry = scoringPlatformMatches ? validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId) : void 0;
   const currentPreview = preview.scope === scope ? preview : void 0;
   const context = currentPreview?.value?.context;
   const previewState = context && (context.score !== finalScore || scoreMax != null && context.scoreMax !== scoreMax) ? { value: { kind: "blocked", code: "attempt_result_changed" } } : currentPreview;
-  const canInspect = active && validationFlow?.enabled && Number.isFinite(finalScore) && !entry?.handoff && typeof validationFlow.inspect === "function";
+  const canInspect = active && validationFlow?.enabled && scoringPlatformMatches && Number.isFinite(finalScore) && !entry?.handoff && typeof validationFlow.inspect === "function";
   const needsAdmission = !entry || entry.retryPlanning;
   const inspectedHere = openedPreview?.scope === validationFlow?.scope && openedPreview?.key === rowKey(attempt);
   const readPreview = /* @__PURE__ */ __name(async () => {
@@ -17118,10 +17127,10 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     if (result?.kind === "blocked" && scope.isCurrent()) setPreview({ scope, value: result });
     return result;
   } : void 0;
-  const unavailableReason = !entry && !start && (!Number.isFinite(finalScore) ? msg("只能为已出最终评分的提交拟验证计划。", "A validation plan requires a published final score.") : canInspect ? void 0 : account == null ? msg("登录 Playground 后可拟验证计划。", "Sign in to Playground to draft a validation plan.") : !validationFlow?.enabled ? msg("请选择原任务所在的工作区。", "Choose the workspace that contains the original task.") : msg("请先核实这次提交对应的原任务。", "Verify the original task for this submission before drafting a plan."));
+  const unavailableReason = !entry && !start && (!Number.isFinite(finalScore) ? msg("只能为已出最终评分的提交拟验证计划。", "A validation plan requires a published final score.") : canInspect ? void 0 : account == null ? msg("登录 Playground 后可拟验证计划。", "Sign in to Playground to draft a validation plan.") : !scoringPlatformMatches ? msg("请切换到这次提交所属的 Playground 平台。", "Switch to the Playground platform that owns this submission.") : !validationFlow?.enabled ? msg("请选择原任务所在的工作区。", "Choose the workspace that contains the original task.") : msg("请先核实这次提交对应的原任务。", "Verify the original task for this submission before drafting a plan."));
   const publishedAt = parsePlatformTime(observed?.createdAt);
   const verifiedScore = attemptScore(observed).finalScore;
-  const prior = Number.isFinite(verifiedScore) && row.session ? validationFlow?.entries.filter((item) => item.status === "completed" && item.result && item.taskId === row.session.id && item.challengeId === attempt.challengeId && item.attemptId !== attempt.id && parsePlatformTime(item.sourceCreatedAt) < publishedAt && parsePlatformTime(item.completedAt) <= publishedAt).sort((a, b) => parsePlatformTime(b.sourceCreatedAt) - parsePlatformTime(a.sourceCreatedAt))[0] : void 0;
+  const prior = Number.isFinite(verifiedScore) && row.session && scoringPlatformMatches ? validationFlow?.entries.filter((item) => item.status === "completed" && item.result && item.taskId === row.session.id && item.challengeId === attempt.challengeId && item.attemptId !== attempt.id && parsePlatformTime(item.sourceCreatedAt) < publishedAt && parsePlatformTime(item.completedAt) <= publishedAt).sort((a, b) => parsePlatformTime(b.sourceCreatedAt) - parsePlatformTime(a.sourceCreatedAt))[0] : void 0;
   const feedback2 = observed?.scoringDetails;
   return h(
     "aside",

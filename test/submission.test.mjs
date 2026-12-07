@@ -207,6 +207,25 @@ test('#74/#75: external references retain operation and task scope without readi
   assert.equal(f.calls.length, 1);
 });
 
+test('evaluation review uses only its listed paths before and after external material approval', async (t) => {
+  const f = await fixture(t);
+  const path = join(f.root, 'reviewed.zip');
+  await writeFile(path, 'synthetic material');
+  f.setState({ ...f.state(), materials: { trace_path: join(f.cwd, 'trace.json') } });
+  const pending = await f.submit({ action: 'request', bundle_path: path, exactMaterials: true });
+  assert.equal(pending.error.code, 'material_authorization_required');
+  const approved = await f.ctx.queries.materials({ action: 'authorize', sessionId: 'task',
+    requestId: pending.workflow.request.requestId, scope: 'operation' }, f.exec.signal);
+  assert.deepEqual(approved.input, { action: 'request', bundle_path: path, exactMaterials: true,
+    material_request_id: pending.workflow.request.requestId });
+  f.setState({ ...f.state(), materials: { trace_path: join(f.cwd, 'trace.json'), manifest_path: join(f.cwd, 'manifest.json') } });
+  const done = await f.submit(approved.input);
+  assert.equal(done.status, 'dispatched');
+  assert.deepEqual(done.submission.materials, { bundle_path: path });
+  assert.equal(f.calls.length, 1);
+  assert.doesNotMatch(f.calls[0].content[0].text, /trace\.json|manifest\.json/);
+});
+
 test('#74: track accepts official CLI/API IDs and preserves a created attempt when upload failed', async (t) => {
   const f = await fixture(t);
   await f.submit();

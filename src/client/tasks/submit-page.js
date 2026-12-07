@@ -300,12 +300,14 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const status = value.status || value.scoringState ? source.label : '—';
   const finalScore = attemptScore(value).finalScore;
   const scoreMax = value.scoringState?.scoreMax;
-  const entry = validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId);
+  const scoringPlatformMatches = !attempt.baseUrl || attempt.baseUrl === validationFlow?.platformBase;
+  const entry = scoringPlatformMatches
+    ? validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId) : undefined;
   const currentPreview = preview.scope === scope ? preview : undefined;
   const context = currentPreview?.value?.context;
   const previewState = context && (context.score !== finalScore || (scoreMax != null && context.scoreMax !== scoreMax))
     ? { value: { kind: 'blocked', code: 'attempt_result_changed' } } : currentPreview;
-  const canInspect = active && validationFlow?.enabled && Number.isFinite(finalScore) && !entry?.handoff
+  const canInspect = active && validationFlow?.enabled && scoringPlatformMatches && Number.isFinite(finalScore) && !entry?.handoff
     && typeof validationFlow.inspect === 'function';
   const needsAdmission = !entry || entry.retryPlanning;
   const inspectedHere = openedPreview?.scope === validationFlow?.scope && openedPreview?.key === rowKey(attempt);
@@ -345,11 +347,12 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     ? msg('只能为已出最终评分的提交拟验证计划。', 'A validation plan requires a published final score.')
     : canInspect ? undefined
       : account == null ? msg('登录 Playground 后可拟验证计划。', 'Sign in to Playground to draft a validation plan.')
+      : !scoringPlatformMatches ? msg('请切换到这次提交所属的 Playground 平台。', 'Switch to the Playground platform that owns this submission.')
       : !validationFlow?.enabled ? msg('请选择原任务所在的工作区。', 'Choose the workspace that contains the original task.')
         : msg('请先核实这次提交对应的原任务。', 'Verify the original task for this submission before drafting a plan.'));
   const publishedAt = parsePlatformTime(observed?.createdAt);
   const verifiedScore = attemptScore(observed).finalScore;
-  const prior = Number.isFinite(verifiedScore) && row.session
+  const prior = Number.isFinite(verifiedScore) && row.session && scoringPlatformMatches
     ? validationFlow?.entries.filter((item) => item.status === 'completed' && item.result && item.taskId === row.session.id
       && item.challengeId === attempt.challengeId && item.attemptId !== attempt.id
       && parsePlatformTime(item.sourceCreatedAt) < publishedAt && parsePlatformTime(item.completedAt) <= publishedAt)

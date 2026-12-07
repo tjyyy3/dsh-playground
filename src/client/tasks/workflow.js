@@ -478,6 +478,8 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         msg('回传的产物名称', 'Reported artifact name'), ' · ', review.artifact || msg('未报告', 'None reported')),
       review.completedAt ? h('p', { 'data-field': 'reported-completed-at' },
         msg('回传的完成时间', 'Reported completion time'), ' · ', review.completedAt) : null,
+      h('p', { className: 'pg-note' }, msg('回传名称供核对。交接只使用下方的材料引用。',
+        'Use the reported name as a reference. Only the material paths listed below go with this request.')),
       reviewPending ? savedReferences : h('section', { className: 'pg-submit-references', 'aria-label': msg('材料引用（可选）', 'Material references (optional)') },
         h('div', null, ...materialReferenceInputs(inputsDisabled)),
         materialReferenceNote))
@@ -485,7 +487,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     const requestSubmission = () => {
       const references = review ? Object.fromEntries(materialFieldsWithLabels.flatMap(([key]) =>
         typeof files[key] === 'string' ? [[key, files[key]]] : [])) : files;
-      return act({ action: 'request', ...references });
+      return act({ action: 'request', ...references, ...(review && { exactMaterials: true }) });
     };
     const cancel = canCancel ? h('button', { type: 'button', className: 'pg-button', disabled: busy || !allowed,
       onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request')) : null;

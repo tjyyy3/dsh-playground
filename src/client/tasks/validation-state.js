@@ -9,7 +9,8 @@ export function useValidationRecords({ validation, workspaceId, account, platfor
   const [operation, setOperation] = React.useState({});
   const [draftState, setDraftState] = React.useState({});
   const scope = useRequestScope([validation, workspaceId, account, platformBase]);
-  const enabled = typeof validation === 'function' && Boolean(workspaceId) && account != null;
+  const address = { workspaceId, expectedAccountId: String(account), expectedBaseUrl: platformBase };
+  const enabled = typeof validation === 'function' && Boolean(workspaceId && platformBase) && account != null;
 
   React.useEffect(() => {
     if (!active || !enabled) return;
@@ -21,7 +22,7 @@ export function useValidationRecords({ validation, workspaceId, account, platfor
         const request = scope.begin('list');
         try {
           if (request) {
-            const value = await validation({ action: 'list', workspaceId }, request.signal);
+            const value = await validation({ action: 'list', ...address }, request.signal);
             if (request.isCurrent()) setSnapshot({ scope, entries: value.kind === 'ready' ? value.entries : empty });
           }
         } catch {
@@ -55,7 +56,7 @@ export function useValidationRecords({ validation, workspaceId, account, platfor
     setOperation({ scope, pending: input.action, attemptId: input.attemptId, id: input.id });
     let error;
     try {
-      const value = await validation(input.action === 'list' ? { action: 'list', workspaceId } : { ...input, workspaceId }, request.signal);
+      const value = await validation(input.action === 'list' ? { action: 'list', ...address } : { ...input, ...address }, request.signal);
       if (!request.isCurrent()) return;
       if (value.kind === 'ready') setSnapshot((previous) => {
         if (input.action === 'list') return { scope, entries: value.entries };
@@ -87,13 +88,14 @@ export function useValidationRecords({ validation, workspaceId, account, platfor
 
   async function inspect(attemptId, signal) {
     if (!active || !enabled || !scope.isCurrent()) return;
-    const value = await validation({ action: 'preview', workspaceId, attemptId }, signal);
+    const value = await validation({ action: 'preview', ...address, attemptId }, signal);
     if (scope.isCurrent() && !signal.aborted) return value;
   }
 
   return {
     scope,
     enabled,
+    platformBase,
     entries: enabled && snapshot.scope === scope ? snapshot.entries : empty,
     operation: operation.scope === scope ? operation : undefined,
     draftItems: draftState.scope === scope ? draftState.items : undefined,

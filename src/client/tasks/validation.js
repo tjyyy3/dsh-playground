@@ -31,6 +31,8 @@ const reasons = {
   child_not_resumable: ['原任务无法续聊，验证请求未送达。', 'The original task could not be resumed. The validation request was not delivered.'],
   validation_unavailable: ['暂时无法核实发送内容，请重新检查。', 'The request details could not be verified. Check again.'],
   preview_changed: ['交接内容或原任务已变化，请重新检查后再发送。', 'The handoff details or original task changed. Check again before sending.'],
+  identity_changed: ['Playground 账号已切换，请核对当前账号后再试。', 'The Playground account changed. Check the current account and try again.'],
+  platform_changed: ['Playground 平台地址已变化，请核对当前连接。', 'The Playground platform address changed. Check the current connection.'],
   delivery_unknown: ['送达结果待核对。刷新只查询状态。', 'Delivery is uncertain. Refreshing only checks the status.'],
 };
 

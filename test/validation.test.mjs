@@ -89,7 +89,8 @@ async function fixture(t) {
   };
   const make = () => createValidation({ ctx, client, controller, dataDir });
   const f = { dataDir, state, calls, peer, services, session, make, validation: make() };
-  f.query = (action, fields, invocation = { peer }) => f.validation.query({ action, workspaceId, ...fields }, invocation);
+  f.query = (action, fields, invocation = { peer }) =>
+    f.validation.query({ action, workspaceId, expectedAccountId: state.account, expectedBaseUrl: baseUrl, ...fields }, invocation);
   f.start = async (fields, invocation = { peer }) => {
     const preview = await f.query('preview', { attemptId: fields.attemptId }, invocation);
     return preview.kind === 'preview' ? f.query('start', { ...fields, previewDigest: preview.previewDigest }, invocation) : preview;
@@ -225,7 +226,7 @@ test('statement credentials distinct from the active token are redacted before p
   const f = await fixture(t);
   const credential = 'synthetic-bearer-other7qK';
   const outside = join(tmpdir(), 'unregistered-folder', 'private.txt');
-  const sampleUserinfo = 'fixture-user' + ':' + 'sample-pass%21suffix';
+  const sampleUserinfo = 'fixture-user' + ':' + "sample-pass'quoted%21suffix";
   const privateUrl = `https://${sampleUserinfo}@documentation.example/reference?tag=private`;
   f.state.statement = `Read the requirements.\n\n  Authorization: Bearer ${credential}\n  Provider path: "${outside}"\n  See ${privateUrl}`;
   const preview = await f.query('preview', { attemptId });
@@ -243,6 +244,24 @@ test('statement credentials distinct from the active token are redacted before p
   assert.ok(!raw.includes(credential));
   assert.doesNotMatch(raw, /fixture-user|sample-pass|tag=private/);
   assert.ok(!raw.includes('unregistered-folder'));
+});
+
+test('browser requests verify the account of the displayed score before reading or dispatching', async (t) => {
+  const f = await fixture(t);
+  const expectedAccountId = f.state.account;
+  const { previewDigest } = await f.query('preview', { attemptId });
+  assert.deepEqual(await f.query('start', { attemptId, previewDigest, expectedBaseUrl: 'https://other.example.test/api' }),
+    { kind: 'blocked', code: 'platform_changed' });
+  f.state.account = 'replacement-account';
+  f.state.author = f.state.account;
+  const reads = f.calls.detail.length;
+  for (const [action, fields] of [['preview', { attemptId }], ['start', { attemptId, previewDigest }], ['list', {}]]) {
+    assert.deepEqual(await f.query(action, { ...fields, expectedAccountId }), { kind: 'blocked', code: 'identity_changed' });
+  }
+  assert.equal(f.calls.detail.length, reads);
+  assert.deepEqual(f.calls.wake, []);
+  const replacement = await f.query('preview', { attemptId });
+  assert.notEqual(replacement.previewDigest, previewDigest);
 });
 
 test('browser responses require the identified peer through an asynchronous request', async (t) => {
