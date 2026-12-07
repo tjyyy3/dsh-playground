@@ -214,9 +214,12 @@ __name(secretPair, "secretPair");
 var DIGEST_CONTEXT = 48;
 var DIGEST_LEAD = /(?:sha-?256|digest|hash|checksum)(?:[^\p{L}\p{N}]|expected|got|actual|mismatch(?:ed)?)*$/iu;
 var CREDENTIAL_WORD = /password|passwd|secret|key|token|hmac|signature/i;
-var FIELD_TOKEN = /(?<prefix>(?:^|[\[{,;])[ \t]*(?:"(?:\\.|[^"\\\r\n])*"[ \t]*:[ \t]*)?|(?:^|[,; \t])[\w.-]+[ \t]*=[ \t]*)(?<quote>["'])(?:\\.|(?!\k<quote>)[^\\\r\n])*\k<quote>(?=[ \t]*(?:[,;}\]]|$))|(?:^|[\[{,;])[ \t]*"(?:\\.|[^"\\\r\n])*"[ \t]*:/gm;
+var JSON_KEY = /"(?:\\.|[^"\\\r\n])*"[ \t]*:/.source;
+var ASSIGNMENT_KEY = /[\w.-]+[ \t]*=/.source;
+var FIELD_TOKEN = new RegExp(String.raw`(?<prefix>(?:^|[\[{,;])[ \t]*(?:${JSON_KEY}[ \t]*)?|(?:^|[,; \t])${ASSIGNMENT_KEY}[ \t]*)` + String.raw`(?<quote>["'])(?:\\.|(?!\k<quote>)[^\\\r\n])*\k<quote>(?=[ \t]*(?:[,;}\]]|$))` + String.raw`|(?:^|[\[{,;])[ \t]*${JSON_KEY}|[,;][ \t]*${ASSIGNMENT_KEY}`, "gm");
 var URL_START = /(["'`<]?)\b(?:https?|wss?|ftp):\/\//gi;
-var POSSIBLE_USERINFO = /\b(?:https?|wss?|ftp):\/\/[^\s/?#\\@]+:[^\s/?#\\@]*$/i;
+var TRAILING_AUTHORITY = /\b(?:https?|wss?|ftp):\/\/[^\s/?#\\@]+$/i;
+var ASSIGNMENT_BEFORE_URL = new RegExp(String.raw`(?:^|[,;\s])${ASSIGNMENT_KEY}[ \t]*$`);
 var AUTHORITY_END = {
   '"': /[\s/?#"\\]/,
   "'": /[\s/?#'\\]/,
@@ -247,8 +250,8 @@ function stripUrlUserinfo(value) {
   let offset = 0;
   for (const field of value.matchAll(FIELD_TOKEN)) {
     const before = value.slice(offset, field.index);
-    const possibleUserinfo = POSSIBLE_USERINFO.exec(before)?.[0];
-    if (possibleUserinfo && !URL.canParse(possibleUserinfo)) continue;
+    const authority = TRAILING_AUTHORITY.exec(before);
+    if (authority && (!ASSIGNMENT_BEFORE_URL.test(before.slice(0, authority.index)) || !URL.canParse(authority[0]))) continue;
     const { prefix, quote } = field.groups;
     const end = field.index + field[0].length;
     if (quote) {
@@ -260,7 +263,7 @@ function stripUrlUserinfo(value) {
         quote
       );
     } else {
-      parts.push(stripUserinfoInText(before), field[0]);
+      parts.push(stripUserinfoInText(before), stripUserinfoInText(field[0]));
     }
     offset = end;
   }

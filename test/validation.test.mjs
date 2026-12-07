@@ -232,14 +232,17 @@ test('statement credentials distinct from the active token are redacted before p
   const mixed = 'endpoint=https://docs.example,"email":"support@example.com"';
   const assigned = 'endpoint=https://docs.example,email="support@example.com"';
   const adjacent = 'endpoint=https://docs.example;"email":support@example.com';
+  const unquotedAssignment = 'endpoint=https://docs.example;accessToken=sample-identity' + '@' + 'private-fixture-suffix';
   const adjacentCredential = { notes: 'See https://docs.example', accessToken: 'sample-identity' + '@' + 'private-fixture-suffix', label: 'keep' };
   const array = JSON.stringify(['See https://docs.example', 1, 'support@example.com']);
+  const urlAsKey = JSON.stringify({ [privateUrl]: 1 });
   const bareLinks = ['quoted', '<boundary>', '"boundary","tail', "'boundary','tail", '`boundary'].map((part) => privateUrl.replace('quoted', part));
-  for (const password of ['"field-like";tail', "'field-like',tail", 'field-like;"email":tail']) {
+  for (const password of ['"field-like";tail', "'field-like',tail", 'field-like;"email":tail', '123;"label":tail']) {
     bareLinks.push(privateUrl.replace(sampleUserinfo, `fixture-user:${password}`));
   }
+  bareLinks.push(privateUrl.replace(sampleUserinfo, 'fixture-user;"label":tail'));
   f.state.statement = `Read the requirements.\n\n  Authorization: Bearer ${credential}\n  Provider path: "${outside}"\n  ${json}\n  ${mixed}\n  ${assigned}\n  ${adjacent}\n  ${array}\n` +
-    '  ' + JSON.stringify(adjacentCredential) + '\n' + bareLinks.map((link) => `  See ${link}`).join('\n');
+    [urlAsKey, unquotedAssignment, JSON.stringify(adjacentCredential), ...bareLinks.map((link) => `See ${link}`)].map((line) => '  ' + line).join('\n');
   const preview = await f.query('preview', { attemptId });
   assert.equal(preview.kind, 'preview');
   assert.equal(preview.context.statement.excerpt, false);
@@ -250,8 +253,10 @@ test('statement credentials distinct from the active token are redacted before p
   assert.ok(preview.context.statement.text.includes('endpoint=https://docs.example,"email":"<邮箱>"'));
   assert.ok(preview.context.statement.text.includes('endpoint=https://docs.example,email="<邮箱>"'));
   assert.ok(preview.context.statement.text.includes('endpoint=https://docs.example;"email":<邮箱>'));
+  assert.ok(preview.context.statement.text.includes('endpoint=https://docs.example;accessToken=<已隐藏>'));
   assert.ok(preview.context.statement.text.includes('"notes":"See https://docs.example"'));
   assert.ok(preview.context.statement.text.includes('["See https://docs.example",1,"<邮箱>"]'));
+  assert.ok(preview.context.statement.text.includes('{"https://documentation.example/reference":1}'));
   assert.ok(preview.context.statement.text.includes('"accessToken":"<已隐藏>","label":"keep"'));
   assert.doesNotMatch(preview.context.statement.text, /private-fixture-suffix|field-like/);
   assert.doesNotMatch(preview.context.statement.text, /fixture-user|sample-pass|tag=private/);
