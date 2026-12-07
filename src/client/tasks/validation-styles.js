@@ -52,6 +52,7 @@ export const validationStyles = `
   .pg-validation-details > :not(summary) { margin-block-start:8px }
   .pg-validation-preview,.pg-validation-progress,.pg-validation-review { display:grid; gap:8px; min-width:0 }
   .pg-validation-review { justify-items:start }
+  .pg-validation-header > .pg-validation-review:has([aria-expanded=true]) { flex:1 1 100% }
   .pg-validation-review > .pg-validation-card { box-sizing:border-box; width:100%; padding:12px; background:var(--pg-inset); border-radius:var(--pg-r8) }
   .pg-validation-preview > .pg-validation-fields > div,.pg-validation-review .pg-validation-fields > div {
     display:grid; gap:2px; padding:6px 0; border-top:1px solid var(--pg-line);

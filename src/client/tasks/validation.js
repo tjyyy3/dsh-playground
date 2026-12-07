@@ -323,7 +323,13 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
   const contextLink = isController ? openScore && button(msg('查看评分', 'View score'), openScore, { quiet: true })
     : openController && button(msg('查看主控对话', 'View controller chat'), openController, { quiet: true });
   const canRefresh = refresh && (status === 'controller_received' || status === 'unknown');
-  const toggleLabel = expanded ? msg('收起验证', 'Collapse validation') : needsApproval ? msg('查看计划', 'View plan')
+  const refreshInHeader = isController && status === 'unknown';
+  const refreshButton = canRefresh && button(msg('刷新验证状态', 'Refresh validation status'), () => run(refresh, true),
+    { disabled: busy, quiet: !refreshInHeader, primary: refreshInHeader });
+  const evaluationReview = status === 'completed' && openSubmission
+    ? h(ValidationSubmissionReview, { entry, openSubmission }) : null;
+  const toggleLabel = expanded ? (status === 'completed' ? msg('收起记录', 'Collapse record') : msg('收起验证', 'Collapse validation'))
+    : needsApproval ? msg('查看计划', 'View plan')
     : status === 'completed' ? msg('查看验证记录', 'View validation record')
     : status === 'blocked' ? msg('查看原因', 'View reason') : msg('查看进度', 'View progress');
   const statusLine = h('p', { className: 'pg-validation-status', 'data-status': statusLabel ? status : undefined,
@@ -346,6 +352,8 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
         entry?.taskLabel ? h('span', { className: 'pg-validation-origin' },
           msg(`原任务 · ${entry.taskLabel}`, `Original task · ${entry.taskLabel}`)) : null),
       statusLine,
+      isController ? evaluationReview : null,
+      refreshInHeader ? refreshButton : null,
       isController ? h('button', { type: 'button', className: 'pg-validation-button is-quiet', 'aria-expanded': expanded,
         'aria-controls': contentId, onClick: () => setExpansion({ needsApproval, open: !expanded }) }, toggleLabel) : null),
     h('div', { className: 'pg-validation-content', id: contentId, hidden: !expanded },
@@ -372,17 +380,16 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
         { type: 'submit', primary: true, disabled: !canSend }))) : null,
     previewBlocked ? h('div', { className: 'pg-validation-actions' },
       button(msg('重新检查', 'Check again'), recheckPreview, { disabled: busy })) : null,
-    status === 'completed' && (openSubmission ? h(ValidationSubmissionReview, { entry, openSubmission })
-      : h('p', { className: 'pg-validation-muted pg-validation-body' },
-        msg('暂时无法从此处打开原任务的提交入口。', 'The original task’s submission page is unavailable here.'))),
+    !isController ? evaluationReview : null,
+    status === 'completed' && !openSubmission ? h('p', { className: 'pg-validation-muted pg-validation-body' },
+      msg('暂时无法从此处打开原任务的提交入口。', 'The original task’s submission page is unavailable here.')) : null,
     entry?.plan ? h(ValidationPlan, { plan: entry.plan, ready: status === 'plan_ready', renderFactorySlot, busy,
       confirm: confirm && (() => run(() => confirm(), true)) }) : null,
     entry?.result ? h(ValidationRecord, { result: entry.result, note: entry.note, busy, renderFactorySlot, draft: draft?.note,
       setDraft: saveDraft && ((value) => saveDraft('note', value)),
       saveNote: saveNote && ((value) => run(() => saveNote(value))) }) : null,
-    (contextLink || canRefresh) ? h('div', { className: 'pg-validation-actions' },
-      contextLink, canRefresh
-        ? button(msg('刷新验证状态', 'Refresh validation status'), () => run(refresh), { disabled: busy, quiet: true }) : null) : null,
+    (contextLink || (canRefresh && !refreshInHeader)) ? h('div', { className: 'pg-validation-actions' },
+      contextLink, !refreshInHeader ? refreshButton : null) : null,
     entry || (!canPrepare && previewDetails) ? details(msg('验证依据与回执', 'Validation evidence and receipts'), h('div', { className: 'pg-validation-progress' },
       !handoff ? fields([
         [msg('平台评分', 'Platform score'), isController && entry?.score != null

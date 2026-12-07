@@ -14177,7 +14177,14 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
   const attempt = entry?.attemptId;
   const contextLink = isController ? openScore && button3(msg("查看评分", "View score"), openScore, { quiet: true }) : openController && button3(msg("查看主控对话", "View controller chat"), openController, { quiet: true });
   const canRefresh = refresh && (status === "controller_received" || status === "unknown");
-  const toggleLabel = expanded ? msg("收起验证", "Collapse validation") : needsApproval ? msg("查看计划", "View plan") : status === "completed" ? msg("查看验证记录", "View validation record") : status === "blocked" ? msg("查看原因", "View reason") : msg("查看进度", "View progress");
+  const refreshInHeader = isController && status === "unknown";
+  const refreshButton = canRefresh && button3(
+    msg("刷新验证状态", "Refresh validation status"),
+    () => run(refresh, true),
+    { disabled: busy, quiet: !refreshInHeader, primary: refreshInHeader }
+  );
+  const evaluationReview = status === "completed" && openSubmission ? h(ValidationSubmissionReview, { entry, openSubmission }) : null;
+  const toggleLabel = expanded ? status === "completed" ? msg("收起记录", "Collapse record") : msg("收起验证", "Collapse validation") : needsApproval ? msg("查看计划", "View plan") : status === "completed" ? msg("查看验证记录", "View validation record") : status === "blocked" ? msg("查看原因", "View reason") : msg("查看进度", "View progress");
   const statusLine = h(
     "p",
     {
@@ -14223,6 +14230,8 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
         ) : null
       ),
       statusLine,
+      isController ? evaluationReview : null,
+      refreshInHeader ? refreshButton : null,
       isController ? h("button", {
         type: "button",
         className: "pg-validation-button is-quiet",
@@ -14276,11 +14285,12 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
         { className: "pg-validation-actions" },
         button3(msg("重新检查", "Check again"), recheckPreview, { disabled: busy })
       ) : null,
-      status === "completed" && (openSubmission ? h(ValidationSubmissionReview, { entry, openSubmission }) : h(
+      !isController ? evaluationReview : null,
+      status === "completed" && !openSubmission ? h(
         "p",
         { className: "pg-validation-muted pg-validation-body" },
         msg("暂时无法从此处打开原任务的提交入口。", "The original task’s submission page is unavailable here.")
-      )),
+      ) : null,
       entry?.plan ? h(ValidationPlan, {
         plan: entry.plan,
         ready: status === "plan_ready",
@@ -14297,11 +14307,11 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
         setDraft: saveDraft && ((value) => saveDraft("note", value)),
         saveNote: saveNote && ((value) => run(() => saveNote(value)))
       }) : null,
-      contextLink || canRefresh ? h(
+      contextLink || canRefresh && !refreshInHeader ? h(
         "div",
         { className: "pg-validation-actions" },
         contextLink,
-        canRefresh ? button3(msg("刷新验证状态", "Refresh validation status"), () => run(refresh), { disabled: busy, quiet: true }) : null
+        !refreshInHeader ? refreshButton : null
       ) : null,
       entry || !canPrepare && previewDetails ? details(msg("验证依据与回执", "Validation evidence and receipts"), h(
         "div",
@@ -14385,6 +14395,7 @@ var validationStyles = `
   .pg-validation-details > :not(summary) { margin-block-start:8px }
   .pg-validation-preview,.pg-validation-progress,.pg-validation-review { display:grid; gap:8px; min-width:0 }
   .pg-validation-review { justify-items:start }
+  .pg-validation-header > .pg-validation-review:has([aria-expanded=true]) { flex:1 1 100% }
   .pg-validation-review > .pg-validation-card { box-sizing:border-box; width:100%; padding:12px; background:var(--pg-inset); border-radius:var(--pg-r8) }
   .pg-validation-preview > .pg-validation-fields > div,.pg-validation-review .pg-validation-fields > div {
     display:grid; gap:2px; padding:6px 0; border-top:1px solid var(--pg-line);
@@ -17280,7 +17291,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       ),
       Number.isFinite(finalScore) ? h(
         "div",
-        { className: "pg-score-total", "aria-label": msg("最终分数", "Final score") },
+        { className: "pg-score-total" },
+        h("span", { className: "pg-sr-only" }, msg("最终分数", "Final score")),
         h("strong", null, scoreText(finalScore)),
         Number.isFinite(scoreMax) ? h("small", null, `/ ${scoreMax}`) : null
       ) : null

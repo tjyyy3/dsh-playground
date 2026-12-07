@@ -10431,8 +10431,10 @@ test('[submit-page] the compact controller strip reveals a returned plan for exp
   const score = f.component(history, 'Scorecard');
   const shell = f.component(f.renderElement(score, { validationFlow: { entries: [] } }), 'ValidationPanel');
   const entry = { id: 'plan-21', attemptId: 21, taskLabel: 'Original task', status: 'controller_received' };
-  const show = (entry) => f.renderElement(f.component(f.renderElement(shell, { entry, variant: 'controller' }), 'ValidationEntry'));
+  const show = (entry) => f.renderElement(f.component(f.renderElement(shell, { entry, variant: 'controller',
+    openSubmission() {}, refresh: async () => {} }), 'ValidationEntry'));
   const content = (view) => f.find(view, (node) => node.props?.className === 'pg-validation-content');
+  const header = (view) => f.find(view, (node) => node.props?.className === 'pg-validation-header');
   const waiting = show(entry);
   assert.equal(content(waiting).props.hidden, true);
   assert.match(text(waiting), /等待主控转交原任务/);
@@ -10450,6 +10452,12 @@ test('[submit-page] the compact controller strip reveals a returned plan for exp
   assert.equal(content(collapsed).props.hidden, true);
   f.btn(collapsed, '查看计划').props.onClick();
   assert.equal(content(show(planned)).props.hidden, false);
+
+  const unknown = show({ ...planned, status: 'unknown' });
+  assert.ok(f.btn(header(unknown), '刷新验证状态'));
+  const completed = show({ ...planned, status: 'completed', result: { summary: 'Reported result', changes: [], outcome: 'Verified' } });
+  assert.equal(content(completed).props.hidden, true);
+  assert.ok(f.component(header(completed), 'ValidationSubmissionReview'));
 });
 
 test('[submit-page] the evaluation destination carries only the exact completed validation report into its task form', async (t) => {
@@ -10908,7 +10916,8 @@ test('[submit-race] refreshes score details when the same attempt gains a final 
   assert.equal(inputs[0].sync, false);
   assert.equal(inputs[1].sync, undefined);
   const immediate = text(view.update(card(scored).props));
-  assert.match(immediate, /71\.5.*评分完成/);
+  assert.match(immediate, /评分完成/);
+  assert.match(immediate, /最终分数\s+71\.5/);
   assert.doesNotMatch(immediate, /oldMetric|Earlier submitter label/);
   assert.equal(inputs.length, 3, 'a newer observation of the same attempt triggers a detail read');
 
@@ -10918,7 +10927,8 @@ test('[submit-race] refreshes score details when the same attempt gains a final 
   await manual;
   await settle();
   const settled = text(view.update(card(scored).props));
-  assert.match(settled, /71\.5.*评分完成/);
+  assert.match(settled, /评分完成/);
+  assert.match(settled, /最终分数\s+71\.5/);
   assert.doesNotMatch(settled, /oldMetric|Earlier submitter label/);
   view.unmount();
 });
