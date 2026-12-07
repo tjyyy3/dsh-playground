@@ -229,9 +229,11 @@ test('statement credentials distinct from the active token are redacted before p
   const sampleUserinfo = 'fixture-user' + ':' + "sample-pass'quoted%21suffix";
   const privateUrl = `https://${sampleUserinfo}@documentation.example/reference?tag=private`;
   const json = '{"endpoint":"https://docs.example","email":"support@example.com","reference":"' + privateUrl + '"}';
+  const mixed = 'endpoint=https://docs.example,"email":"support@example.com"';
+  const adjacentCredential = { notes: 'See https://docs.example', accessToken: 'sample-identity' + '@' + 'private-fixture-suffix', label: 'keep' };
   const bareLinks = ['quoted', '<boundary>', '"boundary', '`boundary'].map((part) => privateUrl.replace('quoted', part));
-  f.state.statement = `Read the requirements.\n\n  Authorization: Bearer ${credential}\n  Provider path: "${outside}"\n  ${json}\n` +
-    bareLinks.map((link) => `  See ${link}`).join('\n');
+  f.state.statement = `Read the requirements.\n\n  Authorization: Bearer ${credential}\n  Provider path: "${outside}"\n  ${json}\n  ${mixed}\n` +
+    '  ' + JSON.stringify(adjacentCredential) + '\n' + bareLinks.map((link) => `  See ${link}`).join('\n');
   const preview = await f.query('preview', { attemptId });
   assert.equal(preview.kind, 'preview');
   assert.equal(preview.context.statement.excerpt, false);
@@ -239,6 +241,10 @@ test('statement credentials distinct from the active token are redacted before p
   assert.ok(!preview.context.statement.text.includes(credential));
   assert.match(preview.context.statement.text, /https:\/\/documentation\.example\/reference/);
   assert.ok(preview.context.statement.text.includes('{"endpoint":"https://docs.example","email":"<邮箱>","reference":"https://documentation.example/reference"}'));
+  assert.ok(preview.context.statement.text.includes('endpoint=https://docs.example,"email":"<邮箱>"'));
+  assert.ok(preview.context.statement.text.includes('"notes":"See https://docs.example"'));
+  assert.ok(preview.context.statement.text.includes('"accessToken":"<已隐藏>","label":"keep"'));
+  assert.doesNotMatch(preview.context.statement.text, /private-fixture-suffix/);
   assert.doesNotMatch(preview.context.statement.text, /fixture-user|sample-pass|tag=private/);
   assert.ok(!preview.context.statement.text.includes('unregistered-folder'));
   const { id } = entry(await f.start({ attemptId }), 'controller_received');
@@ -247,6 +253,7 @@ test('statement credentials distinct from the active token are redacted before p
   const raw = await readFile(join(f.dataDir, 'records.json'), 'utf8');
   assert.ok(!raw.includes(credential));
   assert.doesNotMatch(raw, /fixture-user|sample-pass|tag=private/);
+  assert.doesNotMatch(raw, /private-fixture-suffix/);
   assert.ok(!raw.includes('unregistered-folder'));
 });
 

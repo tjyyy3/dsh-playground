@@ -10486,11 +10486,13 @@ test('[submit-page] evaluation review opens the exact native task without a brow
 test('[submit-page] a native evaluation review keeps an outstanding browser request separate', async (t) => {
   const sent = [];
   const state = { ...submitTaskState, submission: { ...submitRisk, materials: { bundle_path: 'previous.zip' } } };
-  const f = await submitFixture(t, { state, submission: async (input) => { sent.push(input); return { ok: true }; } });
+  const f = await submitFixture(t, { state, materials: () => assert.fail('The native review must not resume external material handoffs'),
+    submission: async (input) => { sent.push(input); return { ok: true }; } });
   const route = f.renderElement(f.workflow(), { evaluationReview: { id: 'completed-plan', taskId: f.session.id,
     taskLabel: 'Original task', artifact: 'reported-output.zip' }, openEvaluationChat() {} });
   assert.match(text(route.props.controls), /现有提交请求.*previous\.zip/);
   assert.match(text(route.props.controls), /查看原任务对话/);
+  assert.equal(route.props.permissions, null);
   assert.doesNotMatch(text(route.props.controls), /前往原任务对话提交|知悉配额风险，继续本次提交/);
   await f.btn(route.props.controls, '取消本次请求').props.onClick();
   assert.equal(sent.length, 1);

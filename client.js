@@ -214,7 +214,32 @@ __name(secretPair, "secretPair");
 var DIGEST_CONTEXT = 48;
 var DIGEST_LEAD = /(?:sha-?256|digest|hash|checksum)(?:[^\p{L}\p{N}]|expected|got|actual|mismatch(?:ed)?)*$/iu;
 var CREDENTIAL_WORD = /password|passwd|secret|key|token|hmac|signature/i;
-var URL_USERINFO = /(["'`])\b(?:https?|wss?|ftp):\/\/(?:(?!\1)[^\s/?#\\])+@|<\b(?:https?|wss?|ftp):\/\/[^\s/?#>\\]+@|(?<!["'`<])\b(?:https?|wss?|ftp):\/\/[^\s/?#\\]+@/gi;
+var URL_START = /(["'`<]?)\b(?:https?|wss?|ftp):\/\//gi;
+var AUTHORITY_END = {
+  '"': /[\s/?#"\\]/,
+  "'": /[\s/?#'\\]/,
+  "`": /[\s/?#`\\]/,
+  "<": /[\s/?#>\\]/,
+  // Quoted values and keys can follow a bare URL in a statement or a compact diagnostic.
+  "": /[\s/?#\\]|["'`][,;]["'`]|[,;]["'`][^"'`\r\n]+["'`][ \t]*:/
+};
+function stripUrlUserinfo(value) {
+  const parts = [];
+  let copiedUntil = 0;
+  for (const match of value.matchAll(URL_START)) {
+    const start = match.index + match[0].length;
+    if (start <= copiedUntil) continue;
+    const remainder = value.slice(start);
+    const end = remainder.search(AUTHORITY_END[match[1]]);
+    const authority = end === -1 ? remainder : remainder.slice(0, end);
+    const separator = authority.lastIndexOf("@");
+    if (separator === -1) continue;
+    parts.push(value.slice(copiedUntil, start));
+    copiedUntil = start + separator + 1;
+  }
+  return parts.length ? parts.concat(value.slice(copiedUntil)).join("") : value;
+}
+__name(stripUrlUserinfo, "stripUrlUserinfo");
 function digestKept(whole, offset) {
   const clause = whole.slice(Math.max(0, offset - DIGEST_CONTEXT), offset).split(/[;；。!?！？]|\.\s/).pop();
   return DIGEST_LEAD.test(clause) && !CREDENTIAL_WORD.test(clause);
@@ -223,7 +248,7 @@ __name(digestKept, "digestKept");
 function cleanDetail(value, { maxChars = DETAIL_CHARS, preserveLayout = false } = {}) {
   if (typeof value !== "string") return "";
   const limit = Math.max(DETAIL_INPUT_CHARS, maxChars * 4);
-  const withoutUserinfo = value.replace(URL_USERINFO, (prefix) => prefix.slice(0, prefix.indexOf("://") + 3));
+  const withoutUserinfo = stripUrlUserinfo(value);
   const input = withoutUserinfo.length > limit ? `${withoutUserinfo.slice(0, limit).replace(/[\w+/=.-]*$/, "")} …` : withoutUserinfo;
   const clean = input.replace(/\r\n?/g, "\n").replace(/\u001b\[[0-9;?]*[A-Za-z]/g, " ").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, " ").replace(PEM_PRIVATE_KEY, HIDDEN).replace(AUTH_QUOTED, authQuoted).replace(AUTH_HEADER, authHeader).replace(/\b((?:set-)?cookie)(["']?\s*[:=]\s*)(?!<)[^\s;,'"]+(?:;\s?[^\s;,'"]+)*;?/gi, `$1$2${HIDDEN}`).replace(/\bbearer\s+(?!<)[^\s,;'"]+/gi, `Bearer ${HIDDEN}`).replace(/\beyJ[\w-]{4,}\.[\w-]{4,}(?:\.[\w-]*)?/g, HIDDEN).replace(/\basp_[\w-]+/gi, HIDDEN).replace(KNOWN_SECRET, HIDDEN).replace(/\b((?:https?|wss?|ftp):\/\/[^\s?#'"<>]*)[?#][^\s'"<>]*/gi, "$1").replace(SECRET_PAIR, secretPair).replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<邮箱>").replace(/\bfile:\/\/[^\s'"`<>]*/gi, (url) => pathLeaf(url.replace(/^file:\/\//i, ""))).replace(/(["'`])((?:[A-Za-z]:[\\/]|\\\\)[^"'`]*)\1/g, (_, quote, path) => `${quote}${pathLeaf(path)}${quote}`).replace(WINDOWS_PATH, pathLeaf).replace(POSIX_PATH, (_, lead, path) => `${lead}${pathLeaf(path)}`).replace(/(?<![A-Za-z0-9])[0-9a-f]{32,}(?![A-Za-z0-9])/gi, (run, offset, whole) => run.length === 64 && digestKept(whole, offset) ? run : HIDDEN).replace(/(?<![A-Za-z0-9+/\\_=-])[A-Za-z0-9+/\\_-]{40,}={0,2}/g, (run, offset, whole) => encodedRun(run, whole.slice(offset + run.length)) ? HIDDEN : run);
   const text = preserveLayout ? clean.trimEnd() : clean.replace(/\s+/g, " ").trim();
@@ -12738,6 +12763,7 @@ function TaskWorkflow({
   const taskPlatform = webRootOf(task?.baseUrl);
   const taskInScope = (!platform || !taskPlatform || platform === taskPlatform) && (!expectedWorkspaceId || workspaceId === expectedWorkspaceId);
   const review = inline && task && task.mode !== "author" && taskInScope && evaluationReview?.taskId === sessionId ? evaluationReview : void 0;
+  const reviewInChat = Boolean(review && openEvaluationChat);
   const context = [account == null ? null : String(account), platform || taskPlatform, workspaceId, sessionId, task?.challengeId, task?.mode];
   const identity = useRequestScope([...context, taskPlatform, cwd, activeView, rail && authorizationScope]);
   const submissionKey = JSON.stringify(context);
@@ -12805,7 +12831,8 @@ function TaskWorkflow({
     request?.requestId,
     request?.status,
     accessRequest?.requestId,
-    accessRequest?.operation
+    accessRequest?.operation,
+    reviewInChat
   ]);
   const currentResume = React20.useRef(null);
   React20.useLayoutEffect(() => {
@@ -12885,6 +12912,7 @@ function TaskWorkflow({
     }
   }, "act");
   const resume = /* @__PURE__ */ __name(async (input, permissionIsCurrent) => {
+    if (reviewInChat && input.action === "request") return;
     const ownsResume = /* @__PURE__ */ __name(() => currentResume.current === resumeIdentity && (authorizationScope ?? permissionsOwner).isCurrent(), "ownsResume");
     if (!allowed || !taskInScope || !ownsResume() || !sharedIsCurrent() || operation.pending("action")) return;
     const action = permissionIsCurrent() ? operation.begin("action") : void 0;
@@ -13004,7 +13032,6 @@ function TaskWorkflow({
   ), "materialReferences");
   if (inline) {
     const risk = showQuota;
-    const reviewInChat = Boolean(review && openEvaluationChat);
     const counts = request?.counts;
     const limit = (request?.limits || counts?.limits)?.find((entry) => entry.period === "day" && Number.isSafeInteger(entry.limit));
     const lastScore = receiptProgress(receipt);
@@ -13194,7 +13221,7 @@ function TaskWorkflow({
       error,
       allowed,
       showSubmissionCounts: Boolean(task && task.mode !== "author" && !risk),
-      permissions: task && materials && taskInScope ? permissions(true) : null
+      permissions: task && materials && taskInScope && !reviewInChat ? permissions(true) : null
     });
   }
   return h(

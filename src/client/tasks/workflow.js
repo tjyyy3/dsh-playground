@@ -263,6 +263,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     && (!expectedWorkspaceId || workspaceId === expectedWorkspaceId);
   const review = inline && task && task.mode !== 'author' && taskInScope && evaluationReview?.taskId === sessionId
     ? evaluationReview : undefined;
+  const reviewInChat = Boolean(review && openEvaluationChat);
   const context = [account == null ? null : String(account), platform || taskPlatform, workspaceId, sessionId, task?.challengeId, task?.mode];
   const identity = useRequestScope([...context, taskPlatform, cwd, activeView, rail && authorizationScope]);
   const submissionKey = JSON.stringify(context);
@@ -306,7 +307,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     JSON.stringify(files), review?.id, review?.taskLabel, review?.artifact, review?.completedAt, reviewedMaterialsVersion]);
   const resumeIdentity = React.useMemo(() => ({}), [authorizationScope, sessionId, task?.challengeId, task?.baseUrl,
     task?.mode, workspaceId, cwd, account, platform, allowed, run, submission, materials, request?.requestId, request?.status,
-    accessRequest?.requestId, accessRequest?.operation]);
+    accessRequest?.requestId, accessRequest?.operation, reviewInChat]);
   const currentResume = React.useRef(null);
   // Invalidate local operation changes at commit. The parent scope governs lifetime after pane unmount.
   React.useLayoutEffect(() => { currentResume.current = resumeIdentity; }, [resumeIdentity]);
@@ -386,6 +387,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     finally { action.finish(); }
   };
   const resume = async (input, permissionIsCurrent) => {
+    if (reviewInChat && input.action === 'request') return;
     const ownsResume = () => currentResume.current === resumeIdentity && (authorizationScope ?? permissionsOwner).isCurrent();
     if (!allowed || !taskInScope || !ownsResume() || !sharedIsCurrent() || operation.pending('action')) return;
     const action = permissionIsCurrent() ? operation.begin('action') : undefined;
@@ -447,7 +449,6 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     materialReferenceNote);
   if (inline) {
     const risk = showQuota;
-    const reviewInChat = Boolean(review && openEvaluationChat);
     const counts = request?.counts;
     const limit = (request?.limits || counts?.limits)?.find((entry) => entry.period === 'day' && Number.isSafeInteger(entry.limit));
     const lastScore = receiptProgress(receipt);
@@ -536,7 +537,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
             cancel, h('p', { className: 'pg-note' }, stages[request?.status] || announcement)),
           request?.message ? h('p', { className: 'pg-note' }, request.message) : null));
     return renderInline({ state, request, controls, error, allowed, showSubmissionCounts: Boolean(task && task.mode !== 'author' && !risk),
-      permissions: task && materials && taskInScope ? permissions(true) : null });
+      permissions: task && materials && taskInScope && !reviewInChat ? permissions(true) : null });
   }
   return h('section', { className: 'pg-guide pg-workflow', 'aria-label': msg('Playground 任务', 'Playground task') },
     h('style', null, css + '.pg-form{display:grid;gap:8px;margin-top:10px}.pg-field{display:grid;gap:4px;font-size:12px}.pg-input{width:100%}.pg-confirm{margin-top:10px;padding-top:10px;border-top:1px solid var(--pg-line)}.pg-path{overflow-wrap:anywhere;white-space:pre-line}.pg-advanced{margin-top:10px}'),
