@@ -229,8 +229,9 @@ test('statement credentials distinct from the active token are redacted before p
   const sampleUserinfo = 'fixture-user' + ':' + "sample-pass'quoted%21suffix";
   const privateUrl = `https://${sampleUserinfo}@documentation.example/reference?tag=private`;
   const json = '{"endpoint":"https://docs.example","email":"support@example.com","reference":"' + privateUrl + '"}';
-  const withAngleInUserinfo = privateUrl.replace('quoted', '<boundary>');
-  f.state.statement = `Read the requirements.\n\n  Authorization: Bearer ${credential}\n  Provider path: "${outside}"\n  See ${privateUrl}\n  ${json}\n  See ${withAngleInUserinfo}`;
+  const bareLinks = ['quoted', '<boundary>', '"boundary', '`boundary'].map((part) => privateUrl.replace('quoted', part));
+  f.state.statement = `Read the requirements.\n\n  Authorization: Bearer ${credential}\n  Provider path: "${outside}"\n  ${json}\n` +
+    bareLinks.map((link) => `  See ${link}`).join('\n');
   const preview = await f.query('preview', { attemptId });
   assert.equal(preview.kind, 'preview');
   assert.equal(preview.context.statement.excerpt, false);

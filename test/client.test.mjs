@@ -10432,7 +10432,7 @@ test('[submit-page] the evaluation destination carries only the exact completed 
   const destination = { challengeId: 'fixture', validationId: entry.id };
   const updates = [];
   const flow = { scope: {}, enabled: true, update: (input) => updates.push(input) };
-  const render = (entries, scope = flow.scope) => f.renderElement(f.page, { destination, resolution: { kind: 'bound' },
+  const render = (entries, scope = flow.scope, destinationError) => f.renderElement(f.page, { destination, destinationError, resolution: { kind: 'bound' },
     validationFlow: { ...flow, scope, entries } });
   assert.deepEqual(f.component(render([entry]), 'SelectedTask').props.evaluationReview, { id: entry.id, taskId: f.session.id, taskLabel: entry.taskLabel,
     artifact: entry.result.artifact, completedAt: entry.completedAt });
@@ -10446,6 +10446,11 @@ test('[submit-page] the evaluation destination carries only the exact completed 
   const changed = render([entry], {});
   assert.match(text(changed), /账号或工作区已变化/);
   assert.equal(f.component(changed, 'SelectedTask'), undefined);
+  const unavailable = render([], undefined, '原任务不可用');
+  assert.match(text(unavailable), /原任务不可用/);
+  assert.equal(f.component(unavailable, 'SelectedTask'), undefined);
+  f.btn(unavailable, '返回提交记录').props.onClick();
+  assert.ok(f.component(render([], undefined, '原任务不可用'), 'ScoringPane'));
 });
 
 test('[submit-page] evaluation review exposes current materials before the explicit existing submit request', async (t) => {
@@ -10476,6 +10481,21 @@ test('[submit-page] evaluation review opens the exact native task without a brow
   assert.doesNotMatch(text(route.props.controls), /确认提交评测/);
   await f.btn(route.props.controls, '前往原任务对话提交').props.onClick();
   assert.equal(opened, true);
+});
+
+test('[submit-page] a native evaluation review keeps an outstanding browser request separate', async (t) => {
+  const sent = [];
+  const state = { ...submitTaskState, submission: { ...submitRisk, materials: { bundle_path: 'previous.zip' } } };
+  const f = await submitFixture(t, { state, submission: async (input) => { sent.push(input); return { ok: true }; } });
+  const route = f.renderElement(f.workflow(), { evaluationReview: { id: 'completed-plan', taskId: f.session.id,
+    taskLabel: 'Original task', artifact: 'reported-output.zip' }, openEvaluationChat() {} });
+  assert.match(text(route.props.controls), /现有提交请求.*previous\.zip/);
+  assert.match(text(route.props.controls), /查看原任务对话/);
+  assert.doesNotMatch(text(route.props.controls), /前往原任务对话提交|知悉配额风险，继续本次提交/);
+  await f.btn(route.props.controls, '取消本次请求').props.onClick();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, 'cancel');
+  assert.equal(sent[0].requestId, submitRisk.requestId);
 });
 
 test('[submit-page] evaluation quota review displays and confirms the existing request’s exact materials', async (t) => {

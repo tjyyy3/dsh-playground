@@ -447,7 +447,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     materialReferenceNote);
   if (inline) {
     const risk = showQuota;
-    const reviewInChat = Boolean(review && openEvaluationChat && !pendingQuota);
+    const reviewInChat = Boolean(review && openEvaluationChat);
     const counts = request?.counts;
     const limit = (request?.limits || counts?.limits)?.find((entry) => entry.period === 'day' && Number.isSafeInteger(entry.limit));
     const lastScore = receiptProgress(receipt);
@@ -495,11 +495,16 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
       onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request')) : null;
     const controls = task?.mode === 'author' ? h('button', { className: 'pg-button', disabled, onClick: () => act({ action: 'mode', mode: 'participate' }) }, msg('切回参赛', 'Switch to participation'))
       : reviewInChat ? h('section', { className: 'pg-submit-request', ...reviewAttributes }, reviewHeader,
-        h('p', { className: 'pg-note' }, msg('在原任务对话发送「请提交当前评测产物」。任务助手会按题面核对材料和配额。',
-          'In the original task chat, ask to submit the current evaluation artifact. The task agent checks materials and quota against the challenge.')),
-        active && h('p', { className: 'pg-note' }, stages[request?.status]),
-        h('button', { type: 'button', className: 'pg-button pg-primary', disabled: !taskInScope || !activeView || active,
-          onClick: () => { if (controlsScope.isCurrent()) openEvaluationChat(); } }, msg('前往原任务对话提交', 'Continue to original task to submit')))
+        pendingQuota ? h(React.Fragment, null, savedReferences, cancel,
+          h('p', { className: 'pg-note' }, msg('已有请求等待确认。先处理这份请求，再发起新的评测。',
+            'An existing request is awaiting confirmation. Resolve it before requesting another evaluation.')))
+          : h('p', { className: 'pg-note' }, active ? stages[request?.status]
+            : msg('在原任务对话发送「请提交当前评测产物」。任务助手会按题面核对材料和配额。',
+              'In the original task chat, ask to submit the current evaluation artifact. The task agent checks materials and quota against the challenge.')),
+        h('button', { type: 'button', className: 'pg-button pg-primary', disabled: !taskInScope || !activeView,
+          onClick: () => { if (controlsScope.isCurrent()) openEvaluationChat(); } },
+        pendingQuota || active ? msg('查看原任务对话', 'View original task chat')
+          : msg('前往原任务对话提交', 'Continue to original task to submit')))
       : task && (risk ? h('section', { className: 'pg-submit-risk', ...reviewAttributes, 'aria-label': msg('本次提交有配额风险', 'Submission quota risk') },
         h('header', null, h('span', { 'aria-hidden': true }, '⚠'), h('div', null,
           h('h2', null, msg('本次提交有配额风险', 'Submission quota risk')),

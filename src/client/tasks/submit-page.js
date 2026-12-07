@@ -515,6 +515,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   const [comparison, setComparison] = React.useState({});
   const [filtersByAccount, setFilters] = React.useState({});
   const scoreHeading = React.useRef(null);
+  const scoresTab = React.useRef(null);
   const destinationAlert = React.useRef(null);
   const [projectionAlert, setProjectionAlert] = React.useState(null);
   const destinationFocus = React.useRef({});
@@ -550,7 +551,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   React.useLayoutEffect(() => {
     if (!arrived) return;
     setView(view);
-    setRequestedReview({ scope: validationFlow?.scope, id: failed ? undefined : destination.validationId });
+    setRequestedReview(destination.validationId ? { scope: validationFlow?.scope, id: destination.validationId } : null);
     setPicked({ scope: accountScope, attempt: failed || pending ? undefined : destination.attempt });
     setComparison({ scope: accountScope, keys: [] });
     setFilters({ scope: accountScope, challenge: destination.challengeId });
@@ -566,7 +567,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   const feedback = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
   const history = useHistory(query, scoreActive, { account }, 6);
   const session = byId[selected];
-  const reviewRoute = arrived && !failed ? { id: destination.validationId, scope: validationFlow?.scope } : requestedReview;
+  const reviewRoute = arrived ? { id: destination.validationId, scope: validationFlow?.scope } : requestedReview;
   const sameReviewScope = reviewRoute?.scope === validationFlow?.scope;
   const reviewId = reviewRoute?.id;
   const reviewed = reviewId && sameReviewScope && validationFlow?.entries.find((entry) => entry.id === reviewId
@@ -627,7 +628,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
     taskContent = resolution.readProjection && session && useSessionAccess && refreshProjections
       ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, account, activeView: taskActive, projectionAlertRef: setProjectionAlert })
       : h('p', { role: 'status', className: 'pg-note' }, msg('正在读取任务状态…', 'Loading task status…'));
-  } else if (reviewId && (!evaluationReview || linkedTask || archived || projection?.state !== 'ready')) {
+  } else if (reviewId && (failed || !evaluationReview || linkedTask || archived || projection?.state !== 'ready')) {
     taskContent = h('section', { className: 'pg-submit-task-detail' },
       h('div', { className: 'pg-submit-task-inner' },
         h('h1', { tabIndex: -1, ref: (node) => { nav.heading = node; } }, msg('提交评测核对', 'Evaluation submission review')),
@@ -642,7 +643,10 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
               void validationFlow.update({ action: 'list' });
             }, { disabled: Boolean(validationFlow.operation?.pending) }) : null,
           button(msg('返回提交记录', 'Back to submission history'), () => {
-            if (taskActive && viewScope.isCurrent()) setView('scores');
+            if (!taskActive || !viewScope.isCurrent()) return;
+            setRequestedReview(null);
+            scoresTab.current?.focus();
+            setView('scores');
           }))));
   } else if (linkedTask) {
     taskContent = h(LinkedTaskPane, { key: JSON.stringify([selected, account, linkedTask.challenge.id, linkedTask.challenge.baseUrl]), session,
@@ -678,11 +682,12 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
     h('header', { className: 'pg-submit-bar' },
       h('div', { role: 'group', 'aria-label': msg('提交视图', 'Submission view'), className: 'pg-submit-tabs' },
         button(h(React.Fragment, null, msg('参赛任务', 'Participation tasks'), h('small', null, taskSessions.length)), () => { if (active && viewScope.isCurrent()) setView('tasks'); }, { 'aria-pressed': view === 'tasks' }),
-        button(msg('提交记录与评分', 'Submissions and scores'), () => { if (active && viewScope.isCurrent()) setView('scores'); }, { 'aria-pressed': view === 'scores' })),
+        button(msg('提交记录与评分', 'Submissions and scores'), () => { if (active && viewScope.isCurrent()) setView('scores'); }, { ref: scoresTab, 'aria-pressed': view === 'scores' })),
       accountName || store.refreshedAt ? h('span', { className: 'pg-submit-kicker pg-submit-account' },
         [accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : '', store.refreshedAt ? msg(`状态更新于 ${clock(store.refreshedAt)}`, `Updated at ${clock(store.refreshedAt)}`) : ''].filter(Boolean).join(' · ')) : null,
       filters),
-    destinationError ? h('p', { role: 'alert', className: 'pg-error', tabIndex: -1, ref: destinationAlert }, destinationError) : null,
+    destinationError && (!destination?.validationId || view === 'tasks')
+      ? h('p', { role: 'alert', className: 'pg-error', tabIndex: -1, ref: destinationAlert }, destinationError) : null,
     view === 'tasks' ? taskPane : h(ScoringPane, { key: account ?? '', account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, owners, active: scoreActive,
       openTask, validationFlow, openValidationController, onSelectSubmission, renderFactorySlot, headingRef: scoreHeading, picked: arrived ? destination.attempt : picked?.scope === accountScope ? picked.attempt : undefined,
       setPicked: (attempt) => setPicked({ scope: accountScope, attempt }),

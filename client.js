@@ -214,7 +214,7 @@ __name(secretPair, "secretPair");
 var DIGEST_CONTEXT = 48;
 var DIGEST_LEAD = /(?:sha-?256|digest|hash|checksum)(?:[^\p{L}\p{N}]|expected|got|actual|mismatch(?:ed)?)*$/iu;
 var CREDENTIAL_WORD = /password|passwd|secret|key|token|hmac|signature/i;
-var URL_USERINFO = /(["'`])\b(?:https?|wss?|ftp):\/\/(?:(?!\1)[^\s/?#\\])+@|<\b(?:https?|wss?|ftp):\/\/[^\s/?#>\\]+@|(?<!["'`<])\b(?:https?|wss?|ftp):\/\/[^\s/?#"\`\\]+@/gi;
+var URL_USERINFO = /(["'`])\b(?:https?|wss?|ftp):\/\/(?:(?!\1)[^\s/?#\\])+@|<\b(?:https?|wss?|ftp):\/\/[^\s/?#>\\]+@|(?<!["'`<])\b(?:https?|wss?|ftp):\/\/[^\s/?#\\]+@/gi;
 function digestKept(whole, offset) {
   const clause = whole.slice(Math.max(0, offset - DIGEST_CONTEXT), offset).split(/[;；。!?！？]|\.\s/).pop();
   return DIGEST_LEAD.test(clause) && !CREDENTIAL_WORD.test(clause);
@@ -13004,7 +13004,7 @@ function TaskWorkflow({
   ), "materialReferences");
   if (inline) {
     const risk = showQuota;
-    const reviewInChat = Boolean(review && openEvaluationChat && !pendingQuota);
+    const reviewInChat = Boolean(review && openEvaluationChat);
     const counts = request?.counts;
     const limit = (request?.limits || counts?.limits)?.find((entry) => entry.period === "day" && Number.isSafeInteger(entry.limit));
     const lastScore = receiptProgress(receipt);
@@ -13092,19 +13092,31 @@ function TaskWorkflow({
       "section",
       { className: "pg-submit-request", ...reviewAttributes },
       reviewHeader,
-      h("p", { className: "pg-note" }, msg(
+      pendingQuota ? h(
+        React20.Fragment,
+        null,
+        savedReferences,
+        cancel,
+        h("p", { className: "pg-note" }, msg(
+          "已有请求等待确认。先处理这份请求，再发起新的评测。",
+          "An existing request is awaiting confirmation. Resolve it before requesting another evaluation."
+        ))
+      ) : h("p", { className: "pg-note" }, active ? stages2[request?.status] : msg(
         "在原任务对话发送「请提交当前评测产物」。任务助手会按题面核对材料和配额。",
         "In the original task chat, ask to submit the current evaluation artifact. The task agent checks materials and quota against the challenge."
       )),
-      active && h("p", { className: "pg-note" }, stages2[request?.status]),
-      h("button", {
-        type: "button",
-        className: "pg-button pg-primary",
-        disabled: !taskInScope || !activeView || active,
-        onClick: /* @__PURE__ */ __name(() => {
-          if (controlsScope.isCurrent()) openEvaluationChat();
-        }, "onClick")
-      }, msg("前往原任务对话提交", "Continue to original task to submit"))
+      h(
+        "button",
+        {
+          type: "button",
+          className: "pg-button pg-primary",
+          disabled: !taskInScope || !activeView,
+          onClick: /* @__PURE__ */ __name(() => {
+            if (controlsScope.isCurrent()) openEvaluationChat();
+          }, "onClick")
+        },
+        pendingQuota || active ? msg("查看原任务对话", "View original task chat") : msg("前往原任务对话提交", "Continue to original task to submit")
+      )
     ) : task && (risk ? h(
       "section",
       { className: "pg-submit-risk", ...reviewAttributes, "aria-label": msg("本次提交有配额风险", "Submission quota risk") },
@@ -17465,6 +17477,7 @@ function SubmitPage({
   const [comparison, setComparison] = React26.useState({});
   const [filtersByAccount, setFilters] = React26.useState({});
   const scoreHeading = React26.useRef(null);
+  const scoresTab = React26.useRef(null);
   const destinationAlert = React26.useRef(null);
   const [projectionAlert, setProjectionAlert] = React26.useState(null);
   const destinationFocus = React26.useRef({});
@@ -17500,7 +17513,7 @@ function SubmitPage({
   React26.useLayoutEffect(() => {
     if (!arrived) return;
     setView(view);
-    setRequestedReview({ scope: validationFlow?.scope, id: failed ? void 0 : destination.validationId });
+    setRequestedReview(destination.validationId ? { scope: validationFlow?.scope, id: destination.validationId } : null);
     setPicked({ scope: accountScope, attempt: failed || pending ? void 0 : destination.attempt });
     setComparison({ scope: accountScope, keys: [] });
     setFilters({ scope: accountScope, challenge: destination.challengeId });
@@ -17516,7 +17529,7 @@ function SubmitPage({
   const feedback2 = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
   const history = useHistory(query, scoreActive, { account }, 6);
   const session = byId[selected];
-  const reviewRoute = arrived && !failed ? { id: destination.validationId, scope: validationFlow?.scope } : requestedReview;
+  const reviewRoute = arrived ? { id: destination.validationId, scope: validationFlow?.scope } : requestedReview;
   const sameReviewScope = reviewRoute?.scope === validationFlow?.scope;
   const reviewId = reviewRoute?.id;
   const reviewed = reviewId && sameReviewScope && validationFlow?.entries.find((entry) => entry.id === reviewId && entry.taskId === session?.id && entry.status === "completed" && entry.result);
@@ -17607,7 +17620,7 @@ function SubmitPage({
   let taskContent;
   if (pending) {
     taskContent = resolution.readProjection && session && useSessionAccess && refreshProjections ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, account, activeView: taskActive, projectionAlertRef: setProjectionAlert }) : h("p", { role: "status", className: "pg-note" }, msg("正在读取任务状态…", "Loading task status…"));
-  } else if (reviewId && (!evaluationReview || linkedTask || archived || projection?.state !== "ready")) {
+  } else if (reviewId && (failed || !evaluationReview || linkedTask || archived || projection?.state !== "ready")) {
     taskContent = h(
       "section",
       { className: "pg-submit-task-detail" },
@@ -17628,7 +17641,10 @@ function SubmitPage({
             void validationFlow.update({ action: "list" });
           }, { disabled: Boolean(validationFlow.operation?.pending) }) : null,
           button4(msg("返回提交记录", "Back to submission history"), () => {
-            if (taskActive && viewScope.isCurrent()) setView("scores");
+            if (!taskActive || !viewScope.isCurrent()) return;
+            setRequestedReview(null);
+            scoresTab.current?.focus();
+            setView("scores");
           })
         )
       )
@@ -17754,7 +17770,7 @@ function SubmitPage({
         }, { "aria-pressed": view === "tasks" }),
         button4(msg("提交记录与评分", "Submissions and scores"), () => {
           if (active && viewScope.isCurrent()) setView("scores");
-        }, { "aria-pressed": view === "scores" })
+        }, { ref: scoresTab, "aria-pressed": view === "scores" })
       ),
       accountName || store2.refreshedAt ? h(
         "span",
@@ -17763,7 +17779,7 @@ function SubmitPage({
       ) : null,
       filters
     ),
-    destinationError ? h("p", { role: "alert", className: "pg-error", tabIndex: -1, ref: destinationAlert }, destinationError) : null,
+    destinationError && (!destination?.validationId || view === "tasks") ? h("p", { role: "alert", className: "pg-error", tabIndex: -1, ref: destinationAlert }, destinationError) : null,
     view === "tasks" ? taskPane : h(ScoringPane, {
       key: account ?? "",
       account,
