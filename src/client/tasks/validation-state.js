@@ -1,0 +1,93 @@
+import * as React from 'react';
+import { useRequestScope } from '../shared/request-scope.js';
+
+const empty = Object.freeze([]);
+const refreshMs = 5000;
+
+export function useValidationRecords({ validation, workspaceId, account, platformBase, active }) {
+  const [snapshot, setSnapshot] = React.useState({});
+  const [operation, setOperation] = React.useState({});
+  const scope = useRequestScope([validation, workspaceId, account, platformBase]);
+  const enabled = typeof validation === 'function' && Boolean(workspaceId) && account != null;
+
+  React.useEffect(() => {
+    if (!active || !enabled) return;
+    let stopped = false;
+    let timer;
+    const refresh = async () => {
+      if (stopped) return;
+      if (!globalThis.document?.hidden && !scope.pending('mutation') && !scope.pending('list')) {
+        const request = scope.begin('list');
+        try {
+          if (request) {
+            const value = await validation({ action: 'list', workspaceId }, request.signal);
+            if (request.isCurrent()) setSnapshot({ scope, entries: value.kind === 'ready' ? value.entries : empty });
+          }
+        } catch {
+          // Keep the last successful read for this account and workspace during a transport interruption.
+        } finally {
+          request?.finish();
+        }
+      }
+      if (!stopped) timer = setTimeout(refresh, refreshMs);
+    };
+    const visible = () => {
+      if (globalThis.document?.hidden || scope.pending('list')) return;
+      clearTimeout(timer);
+      void refresh();
+    };
+    void refresh();
+    globalThis.document?.addEventListener?.('visibilitychange', visible);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      scope.abort('list');
+      globalThis.document?.removeEventListener?.('visibilitychange', visible);
+    };
+  }, [active, enabled, validation, workspaceId, scope]);
+
+  async function update(input) {
+    if (!active || !enabled || scope.pending('mutation')) return;
+    const request = scope.begin('mutation');
+    if (!request) return;
+    scope.abort('list');
+    setOperation({ scope, pending: input.action, attemptId: input.attemptId, id: input.id });
+    let error;
+    try {
+      const value = await validation({ ...input, workspaceId }, request.signal);
+      if (!request.isCurrent()) return;
+      if (value.kind === 'ready') setSnapshot((previous) => {
+        const changes = new Map(value.entries.map((entry) => [entry.id, entry]));
+        for (const entry of previous.scope === scope ? previous.entries : empty) {
+          if (!changes.has(entry.id)) changes.set(entry.id, entry);
+        }
+        return { scope, entries: [...changes.values()] };
+      });
+      else error = value.code ?? 'unavailable';
+      return value;
+    } catch {
+      error = 'unavailable';
+    } finally {
+      if (request.isCurrent()) setOperation({ scope, error, attemptId: input.attemptId, id: input.id });
+      request.finish();
+    }
+  }
+
+  return {
+    enabled,
+    entries: enabled && snapshot.scope === scope ? snapshot.entries : empty,
+    operation: operation.scope === scope ? operation : undefined,
+    update,
+  };
+}
+
+export function validationActions(flow, entry, attemptId = entry?.attemptId) {
+  const operation = flow?.operation;
+  const current = operation && (entry ? operation.id === entry.id || operation.attemptId === attemptId : operation.attemptId === attemptId);
+  return {
+    pending: Boolean(operation?.pending),
+    error: current && operation.error,
+    confirm: entry && (() => flow.update({ action: 'confirm', id: entry.id })),
+    saveNote: entry && (async (note) => (await flow.update({ action: 'note', id: entry.id, note }))?.kind === 'ready'),
+  };
+}

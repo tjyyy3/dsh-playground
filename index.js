@@ -12,6 +12,8 @@ import { createPlaygroundClient } from './lib/api.js';
 import { normalizeSettings, createTokenResolver, controllerCodexConfig } from './lib/host/settings.js';
 import { presentationMeta, promptFailure } from './lib/host/views.js';
 import { registerReadOnlyTools, registerTaskTools } from './lib/host/tools.js';
+import { createValidation } from './lib/validation.js';
+import { registerValidationTool } from './lib/validation-tool.js';
 
 export { normalizeSettings, createTokenResolver } from './lib/host/settings.js';
 export { presentationMeta } from './lib/host/views.js';
@@ -59,6 +61,7 @@ export function apply(ctx, config) {
     scope.sessionProjections.register(controllerProjection);
     scope.sessionProjections.register(controllerNoticesProjection);
     const controller = createController(scope, (name) => scope.get?.(name) ?? ctx.get?.(name), client);
+    const validation = createValidation({ ctx: scope, client, controller });
     scope.on?.('subagent/start', controller.observeStart);
     scope.on?.('subagent/end', controller.observeEnd);
     workflow = createWorkflow({ ctx: scope, client, cli, overview, presentationMeta,
@@ -67,12 +70,15 @@ export function apply(ctx, config) {
     scope.effect?.(() => () => { void authoring.dispose(); });
     scope.inject(['typert'], (queryScope) =>
       registerWorkbenchQueries(queryScope, workflow, controller, releaseQuery, installRelease, client, {
-        authoring, cli, allowControllerCodexChats, resolveControllerCodexConfig: () => controllerCodexConfig(ctx),
+        authoring, cli, validation, allowControllerCodexChats, resolveControllerCodexConfig: () => controllerCodexConfig(ctx),
       }));
     scope.inject(['systemPrompt'], (promptScope) => {
       promptScope.systemPrompt.context({ name: 'playground-controller:current',
         order: promptScope.systemPrompt.getContextOrder('WORKING_DIRECTORY') + 1,
-        required: true, interpolate: false, text: ({ agent }) => controller.context(agent, allowControllerCodexChats) });
+        required: true, interpolate: false, text: ({ agent }) => {
+          const context = controller.context(agent, allowControllerCodexChats);
+          return context ? context + ' When the user explicitly names a submission id and asks for a validation plan, use playground_validation request. Ask for an exact id if missing. Use its forward action when the Host provides the validation id. Keep the existing task. Only the workbench confirmation authorizes execution. Validation never authorizes a platform submission.' : context;
+        } });
       promptScope.systemPrompt.context({ name: 'playground-task:current',
         order: promptScope.systemPrompt.getContextOrder('WORKING_DIRECTORY') + 1,
         required: true, interpolate: false,
@@ -92,5 +98,6 @@ export function apply(ctx, config) {
     scope.commands.register({ name: controllerCommand, description: 'Initialize the workspace controller from Playground Workbench.',
       handler: controller.initialize });
     registerTaskTools(scope, workflow, controller, allowControllerCodexChats);
+    registerValidationTool(scope, validation);
   });
 }

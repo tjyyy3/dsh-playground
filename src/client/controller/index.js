@@ -24,6 +24,9 @@ import { challengeProgress } from './challenge-progress.js';
 import { calendarTime, challengeSubtitle, taskProvider, taskRowTime, taskRunningTime } from './task-presentation.js';
 import { ControllerAttention, ControllerResultsReader, ControllerRailResults, ControllerRailSchedule, RailProjectionReader, RailTaskAction, controllerRunning, controllerWorkflowTasks, mergeControllerResults } from './right-rail.js';
 import { useRequestScope } from '../shared/request-scope.js';
+import { ValidationPanel } from '../tasks/validation.js';
+import { validationStyles } from '../tasks/validation-styles.js';
+import { useValidationRecords, validationActions } from '../tasks/validation-state.js';
 
 function lineIcon(path, size = 16, viewBox = '0 0 16 16') {
   return h('svg', { width: size, height: size, viewBox, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3,
@@ -223,6 +226,11 @@ function ControllerPanel(props) {
   const [catalogDestination, setCatalogDestination] = React.useState(null);
   const workspacePicker = React.useRef(null);
   const selectTab = (tab) => {
+    if (tab === 'submissions' && view === 'controller') {
+      const request = validations.find((entry) => entry.origin === 'controller'
+        && Date.parse(entry.createdAt) >= validationVisit && !openedValidationScores.current.has(entry.id));
+      if (request && validationHistory(true, request)) return;
+    }
     if (tab === 'catalog' && view !== 'catalog') setCatalogNotice(null);
     if (tab === 'author' && !authorWorkspaceId) {
       const id = workspaceId || (workspaces.items.length === 1 ? workspaces.items[0].workspaceId : '');
@@ -603,6 +611,11 @@ function ControllerPanel(props) {
       ? [[childId, { address: { parentSessionId: expectedId, childSessionId: childId, mode }, challenge, workspaceId, label }]]
       : []));
   const taskAccount = authStatus === 'authenticated' ? accountId : undefined;
+  const validationFlow = useValidationRecords({ validation: props.validation, workspaceId, account: taskAccount,
+    platformBase: configuredBase, active: workbenchActive && ['controller', 'submissions'].includes(view) });
+  const [validationId, selectValidation] = React.useState('');
+  const openedValidationScores = React.useRef(new Set());
+  const validationVisit = React.useMemo(() => Date.now(), [view, workspaceId, taskAccount]);
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
   const taskRevision = JSON.stringify([
     Math.floor((taskSnapshot?.updatedAt ?? 0) / 30000),
@@ -650,6 +663,29 @@ function ControllerPanel(props) {
     setTaskActionStatus('');
     setSubmissionDestination(target);
     setView('submissions');
+    return true;
+  };
+  const validations = validationFlow.entries.filter((entry) => entry.controllerId === expectedId);
+  const validationEntry = validations.find(({ id }) => id === validationId) ?? validations.at(0);
+  const validationTaskFor = (entry) => entry && taskRows?.find(({ childId, mode, challenge }) =>
+    childId === entry.taskId && mode === 'continuable' && challenge?.id === entry.challengeId);
+  const validationTask = validationTaskFor(validationEntry);
+  const validationHistory = (score, entry = validationEntry) => {
+    const task = validationTaskFor(entry);
+    if (!task) return;
+    const { attemptId, challengeId } = entry;
+    const opened = showHistory(task, task.challenge, score ? {
+      id: attemptId, challengeId, baseUrl: configuredBase, authorId: taskAccount,
+    } : undefined);
+    if (opened && score) openedValidationScores.current.add(entry.id);
+    return opened;
+  };
+  const openValidationController = (entry) => {
+    if (entry.controllerId !== expectedId) return;
+    selectValidation(entry.id);
+    setTaskListOpen(false);
+    setTaskDetailsOpen(false);
+    selectTab('controller');
   };
   const detailWorkflow = workflowTasks.find(({ session }) => session.id === row?.childId);
   const projectionReader = (item) => {
@@ -906,7 +942,7 @@ function ControllerPanel(props) {
         taskFaq())
        : h(React.Fragment, null, !railVisible ? taskRows?.map(projectionReader) : null, taskListContents()))
        : h(React.Fragment, null, selectedTask ? backToTasksButton() : null, taskListContents())) : null;
-  return h('div', { className: themeClass }, h('style', null, css + controllerPanelCss + codexCss),
+  return h('div', { className: themeClass }, h('style', null, css + controllerPanelCss + codexCss + validationStyles),
      view === 'controller' && (railVisible || taskListOpen || showTaskDetails) ? h(ControllerResultsReader, resultsProps) : null,
     workbenchActive && noticeEnabled ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h('header', { className: 'pg-controller-bar', style: view === 'settings' ? { display: 'none' } : undefined }, controllerBrand(() => selectTab('home')),
@@ -955,6 +991,14 @@ function ControllerPanel(props) {
       taskDetails,
        h('main', { className: 'pg-controller-chat', style: { display: view === 'controller' && !taskListOpen && !showTaskDetails ? 'flex' : 'none' } },
         !expectedId ? controllerHeader() : null,
+        validationEntry ? h('div', { className: 'pg-controller-validation' },
+          validations.length > 1 ? h('label', { className: 'pg-validation-picker' }, msg('参赛验证', 'Submission validations'),
+            h('select', { value: validationEntry.id, onChange: (event) => selectValidation(event.target.value) },
+              validations.map(({ id, attemptId }) => h('option', { key: id, value: id }, `#${attemptId}`)))) : null,
+          h(ValidationPanel, { key: validationEntry.id, variant: 'controller', entry: validationEntry,
+            ...validationActions(validationFlow, validationEntry),
+            openScore: validationTask && (() => validationHistory(true)),
+            openSubmission: validationTask && (() => validationHistory(false)) })) : null,
         !workspaceId ? h('div', { className: 'pg-controller-placeholder', role: workspaces.state === 'error' ? 'alert' : undefined }, workspaces.state === 'error' ? workspaceLoadError : workspaces.phase !== 'ready' ? workspaceLoading : msg('选择工作区以打开或创建主控对话。', 'Choose a workspace to open or create a controller chat.'), error ? h('p', { className: 'pg-controller-error', role: 'alert' }, error) : null)
           : !expectedId && workspaceId && error && !inspection ? h('div', { className: 'pg-controller-placeholder', role: 'alert' }, error, h('button', { className: 'pg-button', onClick: () => setRetry(retry + 1) }, msg('重试', 'Retry')))
           : !expectedId && workspaceId && !inspection ? h('div', { className: 'pg-controller-placeholder', role: 'status' }, controllerChecking)
@@ -981,7 +1025,7 @@ function ControllerPanel(props) {
           installRelease: props.installRelease, visit: releaseVisit, onAvailable: setReleaseAvailable,
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
       ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: taskAccount, accountName, authStatus, platformBase: configuredBase, controllerTaskAddresses, controllerTaskLinks,
-        controllerRowsPending: tasks?.kind !== 'ready', controllerWorkspaceId: workspaceId, submissionDestination } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {}) })) : null),
+        controllerRowsPending: tasks?.kind !== 'ready', controllerWorkspaceId: workspaceId, submissionDestination, validationFlow, openValidationController } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {}) })) : null),
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
         authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory }) : null,

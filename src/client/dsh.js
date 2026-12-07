@@ -145,6 +145,7 @@ const plugin = {
       codexChats: (input, signal) => requestHost('codexChats', input, signal),
       controllerTasks: (input, signal) => requestHost('controllerTasks', input, signal),
       dispatchChallenge: (input, signal) => requestHost('dispatchChallenge', input, signal),
+      validation: (input, signal) => requestHost('validation', input, signal),
       inspectController: (input, signal) => requestHost('inspectController', input, signal),
       openController: (input) => requestHost('openController', input),
       // DSH's own archive, the one its sidebar uses. Running work is refused by the host, never stopped

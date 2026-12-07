@@ -10362,6 +10362,37 @@ test('[submit-page] compares two explicit final scores and omits dimensions with
   assert.equal(findAll(scorecard, (node) => node.props?.className === 'pg-submit-dimensions').length, 0);
 });
 
+test('[submit-page] clicking a submission row opens its score while the comparison checkbox remains independent', async (t) => {
+  const f = await submitFixture(t);
+  const opened = [];
+  const pane = f.renderElement(f.openScores(), { history: { items: [submitFinal, submitOlder] },
+    setPicked: (attempt) => opened.push(attempt.id) });
+  const row = f.find(pane, (node) => node.type === 'tr' && text(node).includes('#20'));
+  row.props.onClick({ target: { closest: () => null } });
+  row.props.onClick({ target: { closest: () => ({ tagName: 'INPUT' }) } });
+  assert.deepEqual(opened, [20]);
+});
+
+test('[submit-page] the linked scorecard starts a validation for the exact attempt and reuses the shared plan', async (t) => {
+  const f = await submitFixture(t, { account: 'account-a' });
+  const requests = [];
+  const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
+  const score = f.component(history, 'Scorecard');
+  const row = { ...score.props.row, session: f.session };
+  const flow = { enabled: true, entries: [], update: async (input) => { requests.push(input); return { kind: 'ready' }; } };
+  const panel = () => f.component(f.renderElement(score, { row, validationFlow: flow }), 'ValidationPanel');
+  await panel().props.start('只用 CPU');
+  assert.deepEqual(requests, [{ action: 'start', attemptId: 21, constraint: '只用 CPU' }]);
+  const plan = { id: 'plan-21', attemptId: 21, challengeId: 'fixture', status: 'plan_ready',
+    plan: { summary: 'Reproduce one example', steps: ['Run the example'] } };
+  flow.entries = [{ ...plan, id: 'unrelated', attemptId: 20 }, plan];
+  const current = panel();
+  assert.equal(current.props.entry, plan);
+  assert.equal(current.props.start, undefined);
+  await current.props.confirm();
+  assert.deepEqual(requests.at(-1), { action: 'confirm', id: 'plan-21' });
+});
+
 for (const switchPlatform of [false, true]) {
   test(`[submit-page] shows the new summary during a detail read after changing ${switchPlatform ? 'platform' : 'submission'}`, async (t) => {
     const first = { ...submitFinal, baseUrl: 'https://first.example' };

@@ -10,6 +10,9 @@ import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
 import { SelectedTask } from './workflow.js';
 import { uniqueAttemptOwner, compareFinalScores, lifecycle, scoreDimensions, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
 import { submitCss } from './submit-styles.js';
+import { ValidationPanel } from './validation.js';
+import { validationActions } from './validation-state.js';
+import { validationStyles } from './validation-styles.js';
 
 const stages = () => [
   msg('任务创建', 'Task created'), msg('Agent 执行', 'Agent execution'), msg('请求提交', 'Request submission'),
@@ -253,9 +256,9 @@ function LinkedTaskPane({ session, link, openConversation, openError, query, acc
       picked ? h(Scorecard, { row: relatedRow(picked, []), query, active, onRefresh: setPicked }) : null));
 }
 
-function Scorecard({ row, compared, query, active, openTask, onRefresh, headingRef }) {
+function Scorecard({ row, compared, query, account, active, openTask, onRefresh, headingRef, validationFlow, openValidationController, openEarlier }) {
   const attempt = row.attempt;
-  const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id]);
+  const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account]);
   const [detail, setDetail] = React.useState({});
   const load = async (refresh = false) => {
     if (!query || !active) return;
@@ -264,6 +267,7 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh, headingR
     setDetail((previous) => ({ scope, attempt: previous.scope === scope ? previous.attempt : undefined, busy: true }));
     try {
       const value = await query({ action: 'attempt', attemptId: attempt.id, challengeId: attempt.challengeId,
+        ...(account != null ? { includeScoringDetails: true, expectedAccountId: String(account) } : {}),
         ...(attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}) }, read.signal);
       if (!read.isCurrent()) return;
       if (value?.ok === false || Number(value?.id) !== attempt.id || String(value.challengeId) !== attempt.challengeId
@@ -289,11 +293,25 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh, headingR
   const missing = value.bundleNotReceived === true;
   const received = platformReceivedBundle(value);
   const status = value.status || value.scoringState ? source.label : '—';
+  const finalScore = attemptScore(value).finalScore;
+  const scoreMax = value.scoringState?.scoreMax;
+  const entry = validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId);
+  const start = active && validationFlow?.enabled && row.session && Number.isFinite(finalScore) && !entry
+    ? (constraint) => validationFlow.update({ action: 'start', attemptId: attempt.id, constraint }) : undefined;
+  const publishedAt = parsePlatformTime(value.createdAt);
+  const prior = detail.scope === scope && detail.attempt && Number.isFinite(finalScore) && row.session
+    ? validationFlow?.entries.filter((item) => item.status === 'completed' && item.result && item.taskId === row.session.id
+      && item.challengeId === attempt.challengeId && item.attemptId !== attempt.id
+      && parsePlatformTime(item.sourceCreatedAt) < publishedAt && parsePlatformTime(item.completedAt) <= publishedAt)
+      .sort((a, b) => parsePlatformTime(b.sourceCreatedAt) - parsePlatformTime(a.sourceCreatedAt))[0]
+    : undefined;
+  const priorDelta = prior && Number.isFinite(scoreMax) && scoreMax === prior.scoreMax ? Number((finalScore - prior.score).toFixed(4)) : undefined;
+  const feedback = detail.scope === scope && detail.attempt?.scoringDetails;
   return h('aside', { className: 'pg-submit-scorecard', 'aria-label': msg('评分详情', 'Scorecard') },
     h('header', null, h('div', null,
       h('span', { className: 'pg-submit-kicker' }, `#${attempt.id}`, compared ? msg(' · 对比 2 次提交', ' · Comparing 2 submissions') : ''),
       h('h2', { tabIndex: headingRef ? -1 : undefined, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId)),
-      h('div', null, h('strong', null, scoreText(attemptScore(value).finalScore)), h('small', null, msg('最终分数', 'Final score')))),
+      h('div', null, h('strong', null, scoreText(finalScore), Number.isFinite(scoreMax) ? ` / ${scoreMax}` : ''), h('small', null, msg('最终分数', 'Final score')))),
     compared ? h('div', { className: 'pg-submit-compared' }, h('span', null, `# ${attempt.id}`), h('span', null, `# ${compared.attempt.id}`),
       h('strong', null, msg('总分', 'Total'), ' ', delta === undefined ? '—' : `${delta >= 0 ? '+' : ''}${Number(delta.toFixed(3))}`)) : null,
     dimensions.length ? h('ul', { className: 'pg-submit-dimensions', 'aria-label': msg('分维度评分', 'Score dimensions') },
@@ -304,13 +322,31 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh, headingR
       [msg('评测包', 'Evaluation bundle'), missing ? msg('未收到', 'Missing') : received ? msg('已接收', 'Received') : '—'],
       [msg('提交者', 'Submitter'), value.authorName || relationOf(row)],
     ].map(([name, fact]) => h('div', { key: name }, h('dt', null, name), h('dd', null, fact)))),
+    feedback && !feedback.redacted && (feedback.summary || feedback.info) ? h('section', { className: 'pg-validation-official' },
+      h('h3', null, msg('平台评测反馈', 'Platform feedback')),
+      feedback.summary ? h('p', null, feedback.summary) : null,
+      feedback.info && feedback.info !== feedback.summary ? h('p', null, feedback.info) : null) : null,
+    prior ? h('section', { className: 'pg-validation-official' },
+      h('h3', null, msg(`与 #${prior.attemptId} 验证前对照`, `Compared with #${prior.attemptId} before validation`)),
+      h('p', null, scoreText(prior.score), ' → ', scoreText(finalScore),
+        priorDelta === undefined ? '' : ` (${priorDelta >= 0 ? '+' : ''}${priorDelta})`),
+      h('p', null, prior.result.summary),
+      prior.result.changes.length ? h('ul', { className: 'pg-validation-list' },
+        prior.result.changes.map((change, index) => h('li', { key: index }, change))) : null,
+      h('p', null, prior.result.outcome),
+      openEarlier ? button(msg(`回看 #${prior.attemptId}`, `View #${prior.attemptId}`), () => openEarlier({
+        id: prior.attemptId, challengeId: prior.challengeId, baseUrl: attempt.baseUrl, authorId: account,
+      })) : null) : null,
+    validationFlow ? h(ValidationPanel, { key: rowKey(attempt), entry, start, ...validationActions(validationFlow, entry, attempt.id),
+      openController: entry && openValidationController && (() => openValidationController(entry)),
+      openSubmission: entry && row.session?.id === entry.taskId ? (() => openTask(entry.taskId)) : undefined }) : null,
     detail.scope === scope && detail.error ? h('p', { className: 'pg-error', role: 'alert' }, detail.error) : null,
     h('div', { className: 'pg-actions' },
       button(msg('刷新结果', 'Refresh result'), () => load(true), { disabled: detail.scope === scope && detail.busy }),
       row.session ? button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); }) : null));
 }
 
-function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef }) {
+function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController }) {
   const scope = useRequestScope([account, query, active]);
   const [updates, setUpdates] = React.useState({});
   const observedRow = (item) => {
@@ -367,7 +403,8 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
             const key = rowKey(attempt);
             const scoring = attemptScore(attempt);
             const selected = focused && rowKey(focused.attempt) === key;
-            return h('tr', { key, 'data-selected': selected },
+            return h('tr', { key, 'data-selected': selected,
+              onClick: (event) => { if (!event.target.closest?.('button,input,a')) pick(attempt); } },
               h('td', null, h('input', { type: 'checkbox', checked: compare.includes(key), onChange: () => toggle(key),
                 'aria-label': msg(`对比提交 #${attempt.id}`, `Compare submission #${attempt.id}`) })),
               h('td', null, button(`#${attempt.id}`, () => pick(attempt), { className: 'pg-submit-link', 'aria-pressed': selected })),
@@ -378,7 +415,8 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
           })))),
         loaded?.length && !filtered.length ? h('p', { className: 'pg-note' }, msg('已加载记录中没有匹配的提交。', 'No matching submissions in the loaded history.')) : null,
         history.nextCursor ? h('footer', null, button(msg('加载更多', 'Load more'), history.loadMore, { disabled: history.busy })) : null),
-      focused ? h(Scorecard, { row: focused, compared, query, active, openTask, headingRef,
+      focused ? h(Scorecard, { row: focused, compared, query, account, active, openTask, headingRef,
+        validationFlow, openValidationController, openEarlier: pick,
         onRefresh: (value) => {
           if (!scope.isCurrent()) return;
           setUpdates((previous) => ({ scope, items: { ...(previous.scope === scope ? previous.items : {}),
@@ -388,7 +426,8 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
 
 export function SubmitPage({ active, account, accountName, authStatus, platformBase, destination, resolution, destinationError, owners, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
-  refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics }) {
+  refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics,
+  validationFlow, openValidationController }) {
   const [tab, setTab] = React.useState({ view: 'tasks' });
   const failed = Boolean(destinationError);
   const pending = resolution?.kind === 'pending';
@@ -507,7 +546,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
         ['failed', msg('未通过', 'Failed')], ['created', msg('上传未确认', 'Upload unconfirmed')], ['attention', msg('待处理', 'Needs attention')],
         ['other', msg('其他', 'Other')]].map(([value, label]) => h('option', { key: value, value }, label))))) : null;
   return h('main', { className: 'pg-workbench pg-submit-page', 'aria-label': msg('Playground 提交', 'Playground submissions') },
-    h('style', null, css + submitCss),
+    h('style', null, css + submitCss + validationStyles),
     h('p', { className: 'pg-sr-only', role: 'status', 'aria-live': 'polite' }, feedback.announcement),
     h('header', { className: 'pg-submit-bar' },
       h('div', { role: 'group', 'aria-label': msg('提交视图', 'Submission view'), className: 'pg-submit-tabs' },
@@ -518,7 +557,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
       filters),
     destinationError ? h('p', { role: 'alert', className: 'pg-error', tabIndex: -1, ref: destinationAlert }, destinationError) : null,
     view === 'tasks' ? taskPane : h(ScoringPane, { key: account ?? '', account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, owners, active: scoreActive,
-      openTask, headingRef: scoreHeading, picked: arrived ? destination.attempt : picked?.scope === accountScope ? picked.attempt : undefined,
+      openTask, validationFlow, openValidationController, headingRef: scoreHeading, picked: arrived ? destination.attempt : picked?.scope === accountScope ? picked.attempt : undefined,
       setPicked: (attempt) => setPicked({ scope: accountScope, attempt }),
       compare: !arrived && comparison.scope === accountScope ? comparison.keys : [], setCompare: (change) =>
         setComparison((previous) => ({ scope: accountScope, keys: typeof change === 'function' ? change(previous.scope === accountScope ? previous.keys : []) : change })) }));
