@@ -246,12 +246,13 @@ test('a later composer request points to the existing score record without sendi
   const initial = entry(await f.query('start', { attemptId }), 'controller_received');
   entry(await f.tool('forward', { id: initial.id }), 'planning');
   entry(await f.plan(initial.id), 'plan_ready');
-  f.session.events.push({ type: 'turn/start', seq: 19 }, { type: 'user/message', seq: 20,
+  const messageTime = 1788307200000;
+  f.session.events.push({ type: 'turn/start', seq: 19 }, { type: 'user/message', seq: 20, time: messageTime,
     data: { source: { kind: 'user' }, content: [{ type: 'text', text: userRequest }] } });
   const fromChat = entry(await f.tool('request', { attempt_id: attemptId }), 'plan_ready');
   assert.equal(fromChat.id, initial.id);
   assert.equal(fromChat.origin, 'score');
-  assert.equal(fromChat.composerRequest.seq, 20);
+  assert.deepEqual(fromChat.composerRequest, { seq: 20, at: messageTime });
   assert.deepEqual(entry(await f.query('list'), 'plan_ready').composerRequest, fromChat.composerRequest);
   assert.deepEqual(entry(await f.tool('request', { attempt_id: attemptId }), 'plan_ready').composerRequest, fromChat.composerRequest);
   assert.equal(f.calls.wake.length, 1);

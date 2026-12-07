@@ -303,15 +303,12 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       ...(entry?.retryPlanning && { retryId: entry.id }) }) : undefined;
   const publishedAt = parsePlatformTime(observed?.createdAt);
   const verifiedScore = attemptScore(observed).finalScore;
-  const verifiedScale = observed?.scoringState?.scoreMax;
-  const prior = Number.isFinite(verifiedScore) && verifiedScale > 0 && row.session
+  const prior = Number.isFinite(verifiedScore) && row.session
     ? validationFlow?.entries.filter((item) => item.status === 'completed' && item.result && item.taskId === row.session.id
       && item.challengeId === attempt.challengeId && item.attemptId !== attempt.id
-      && item.scoreMax === verifiedScale
       && parsePlatformTime(item.sourceCreatedAt) < publishedAt && parsePlatformTime(item.completedAt) <= publishedAt)
       .sort((a, b) => parsePlatformTime(b.sourceCreatedAt) - parsePlatformTime(a.sourceCreatedAt))[0]
     : undefined;
-  const priorDelta = prior ? Number((verifiedScore - prior.score).toFixed(4)) : undefined;
   const feedback = observed?.scoringDetails;
   return h('aside', { className: 'pg-submit-scorecard', 'aria-label': msg('评分详情', 'Scorecard') },
     h('header', null, h('div', null,
@@ -342,9 +339,11 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
           feedback.details?.map(({ label, value, score, note }, index) => h('li', { key: `rubric-${index}` },
             [label, value, score, note].filter((field) => field != null).join(' · '))))) : null) : null,
     prior ? h('section', { className: 'pg-validation-official' },
-      h('h3', null, msg(`与 #${prior.attemptId} 验证前对照`, `Compared with #${prior.attemptId} before validation`)),
-      h('p', null, scoreText(prior.score), ' → ', scoreText(verifiedScore),
-        priorDelta === undefined ? '' : ` (${priorDelta >= 0 ? '+' : ''}${priorDelta})`),
+      h('h3', null, msg(`上次验证 · #${prior.attemptId}`, `Previous validation · #${prior.attemptId}`)),
+      h('p', null, msg(`验证前分数 ${scoreText(prior.score)} · 本次分数 ${scoreText(verifiedScore)}`,
+        `Score before validation ${scoreText(prior.score)} · This score ${scoreText(verifiedScore)}`)),
+      h('p', { className: 'pg-note' }, msg('平台未提供各次评测时的满分，无法核实分数差值。',
+        'The platform does not supply the scale at each evaluation. The score difference cannot be verified.')),
       h(ValidationContent, { text: prior.result.summary, renderFactorySlot }),
       prior.result.changes.length ? h('ul', { className: 'pg-validation-list' },
         prior.result.changes.map((text, index) => h('li', { key: index }, h(ValidationContent, { text, renderFactorySlot })))) : null,

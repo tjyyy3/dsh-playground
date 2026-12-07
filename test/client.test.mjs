@@ -10404,7 +10404,7 @@ test('[submit-page] the linked scorecard starts a validation for the exact attem
   assert.deepEqual(requests.at(-1), { action: 'confirm', id: 'plan-21' });
 });
 
-test('[submit-page] compares a later result only with a completed validation on the same task and scale', async (t) => {
+test('[submit-page] shows the prior validation and official scores without assuming a historical scale', async (t) => {
   const f = await submitFixture(t, { account: 'account-a' });
   const attempt = { ...submitFinal, createdAt: '2026-12-01T12:00:00Z',
     scoringState: { ...submitFinal.scoringState, displayScore: 80, scoreMax: 100 } };
@@ -10419,12 +10419,15 @@ test('[submit-page] compares a later result only with a completed validation on 
   await settle();
   const result = render(prior);
   const comparable = text(result);
-  assert.match(comparable, /与 #10 验证前对照/);
-  assert.match(comparable, /\+20/);
+  assert.match(comparable, /上次验证 · #10/);
+  assert.match(comparable, /验证前分数 60\.0 · 本次分数 80\.0/);
+  assert.match(comparable, /无法核实分数差值/);
+  assert.doesNotMatch(comparable, /\+20/);
   assert.deepEqual(findAll(result, (node) => node.type?.name === 'ValidationContent').map((node) => text(f.renderElement(node))),
     ['Reran the example', 'Pinned the input', 'Matched the reference']);
-  for (const invalid of [{ scoreMax: 150 }, { taskId: 'another-task' }, { completedAt: '2026-12-02T12:00:00Z' }]) {
-    assert.doesNotMatch(text(render({ ...prior, ...invalid })), /与 #10 验证前对照/);
+  assert.doesNotMatch(text(render({ ...prior, scoreMax: 150 })), /\+20/);
+  for (const invalid of [{ taskId: 'another-task' }, { completedAt: '2026-12-02T12:00:00Z' }]) {
+    assert.doesNotMatch(text(render({ ...prior, ...invalid })), /上次验证 · #10/);
   }
   card.unmount();
 });
