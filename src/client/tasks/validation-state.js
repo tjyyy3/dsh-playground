@@ -7,6 +7,7 @@ const refreshMs = 12000;
 export function useValidationRecords({ validation, workspaceId, account, platformBase, view, active }) {
   const [snapshot, setSnapshot] = React.useState({});
   const [operation, setOperation] = React.useState({});
+  const [draftState, setDraftState] = React.useState({});
   const scope = useRequestScope([validation, workspaceId, account, platformBase]);
   const enabled = typeof validation === 'function' && Boolean(workspaceId) && account != null;
 
@@ -74,10 +75,21 @@ export function useValidationRecords({ validation, workspaceId, account, platfor
     }
   }
 
+  function saveDraft(attemptId, field, value) {
+    if (!enabled || !scope.isCurrent()) return;
+    setDraftState((previous) => {
+      const items = new Map(previous.scope === scope ? previous.items : []);
+      items.set(attemptId, { ...items.get(attemptId), [field]: value });
+      return { scope, items };
+    });
+  }
+
   return {
     enabled,
     entries: enabled && snapshot.scope === scope ? snapshot.entries : empty,
     operation: operation.scope === scope ? operation : undefined,
+    draftItems: draftState.scope === scope ? draftState.items : undefined,
+    saveDraft,
     update,
   };
 }
@@ -91,5 +103,7 @@ export function validationActions(flow, entry, attemptId = entry?.attemptId) {
     confirm: entry && (() => flow.update({ action: 'confirm', id: entry.id })),
     refresh: entry && (() => flow.update({ action: 'list', id: entry.id })),
     saveNote: entry && (async (note) => (await flow.update({ action: 'note', id: entry.id, note }))?.kind === 'ready'),
+    draft: flow?.draftItems?.get(attemptId),
+    saveDraft: flow?.saveDraft && ((field, value) => flow.saveDraft(attemptId, field, value)),
   };
 }

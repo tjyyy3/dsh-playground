@@ -75,14 +75,13 @@ function ValidationPlan({ plan, ready, confirm, busy, renderFactorySlot }) {
       button(msg('确认并派工', 'Confirm and dispatch'), confirm, { primary: true, disabled: busy })) : null);
 }
 
-function ValidationRecord({ result, note, saveNote, busy, renderFactorySlot }) {
-  const [draft, setDraft] = React.useState(null);
+function ValidationRecord({ result, note, saveNote, draft, setDraft, busy, renderFactorySlot }) {
   const [copyFeedback, setCopyFeedback] = React.useState(null);
   const noteId = React.useId();
   const editButton = React.useRef(null);
   const editor = React.useRef(null);
   const restoreFocus = React.useRef(false);
-  const editing = draft !== null && Boolean(saveNote);
+  const editing = draft !== undefined && Boolean(saveNote && setDraft);
 
   React.useEffect(() => {
     if (editing) editor.current?.focus();
@@ -94,7 +93,7 @@ function ValidationRecord({ result, note, saveNote, busy, renderFactorySlot }) {
 
   const closeEditor = () => {
     restoreFocus.current = true;
-    setDraft(null);
+    setDraft(undefined);
   };
   const copy = async () => {
     setCopyFeedback(null);
@@ -131,7 +130,7 @@ function ValidationRecord({ result, note, saveNote, busy, renderFactorySlot }) {
         button(msg('取消', 'Cancel'), closeEditor, { disabled: busy })))
         : h(React.Fragment, null,
           note ? fields([[msg('你的备注', 'Your note'), note]]) : null,
-          saveNote ? button(note ? msg('编辑备注', 'Edit note') : msg('补充备注', 'Add note'),
+          saveNote && setDraft ? button(note ? msg('编辑备注', 'Edit note') : msg('补充备注', 'Add note'),
             () => setDraft(note ?? ''), { ref: editButton }) : null)) : null,
     h('div', { className: 'pg-validation-actions' },
       button(msg('复制验证结果', 'Copy validation result'), copy),
@@ -139,13 +138,13 @@ function ValidationRecord({ result, note, saveNote, busy, renderFactorySlot }) {
         copyFeedback === 'copied' ? msg('已复制', 'Copied') : copyFeedback === 'failed' ? msg('无法复制验证结果', 'Could not copy validation result') : null)));
 }
 
-function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
+function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, draft, saveDraft, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
   const heading = React.useId();
   const constraintId = React.useId();
   const localHeading = React.useRef(null);
   const headingFocus = headingRef ?? localHeading;
   const statusFocus = React.useRef(null);
-  const [constraint, setConstraint] = React.useState(entry?.constraint ?? '');
+  const constraint = draft?.constraint ?? entry?.constraint ?? '';
   const [working, setWorking] = React.useState(false);
   const [failure, setFailure] = React.useState(null);
   const busy = Boolean(pending || working);
@@ -205,11 +204,15 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
     errorText ? h('p', { className: 'pg-validation-error', role: 'alert' }, errorText) : null,
     start ? h('form', { className: 'pg-validation-form', onSubmit: (event) => {
       event.preventDefault();
-      void run(() => start(constraint.trim()), true);
+      void run(async () => {
+        const response = await start(constraint.trim());
+        if (response?.kind === 'ready') saveDraft?.('constraint', undefined);
+        return response;
+      }, true);
     } },
     h('label', { htmlFor: constraintId }, msg('限制（可选）', 'Constraint (optional)')),
     h('input', { id: constraintId, type: 'text', maxLength: 1000, value: constraint, readOnly: busy,
-      onChange: (event) => setConstraint(event.target.value) }),
+      onChange: (event) => saveDraft?.('constraint', event.target.value) }),
     h('div', { className: 'pg-validation-actions' },
       button(entry?.retryPlanning ? msg('重新交给主控', 'Retry through the controller')
         : msg('交给主控拟验证计划', 'Ask controller for a validation plan'), undefined,
@@ -218,7 +221,8 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
       button(msg('刷新状态', 'Refresh status'), () => run(refresh), { disabled: busy })) : null,
     entry?.plan ? h(ValidationPlan, { plan: entry.plan, ready: status === 'plan_ready', busy, renderFactorySlot,
       confirm: confirm && (() => run(() => confirm(), true)) }) : null,
-    entry?.result ? h(ValidationRecord, { result: entry.result, note: entry.note, busy, renderFactorySlot,
+    entry?.result ? h(ValidationRecord, { result: entry.result, note: entry.note, busy, renderFactorySlot, draft: draft?.note,
+      setDraft: saveDraft && ((value) => saveDraft('note', value)),
       saveNote: saveNote && ((value) => run(() => saveNote(value))) }) : null,
     status === 'completed' && openSubmission ? h('div', { className: 'pg-validation-actions' },
       button(msg('前往提交评测', 'Go to evaluation submission'), () => openSubmission())) : null,

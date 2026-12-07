@@ -364,6 +364,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
 function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onSelectSubmission, renderFactorySlot }) {
   const scope = useRequestScope([account, query, active]);
   const [updates, setUpdates] = React.useState({});
+  const focusScore = React.useRef(null);
   const observedRow = (item) => {
     const row = relatedRow(item, tasks, attempts, owners);
     const update = updates.scope === scope ? updates.items[rowKey(item)] : undefined;
@@ -391,14 +392,21 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));
   const focused = requested || filtered[0];
   const comparison = selectedRows.length === 2 ? selectedRows : undefined;
+  const focusedKey = focused && rowKey(focused.attempt);
+  React.useLayoutEffect(() => {
+    if (focusScore.current !== focusedKey || !headingRef?.current) return;
+    focusScore.current = null;
+    headingRef.current.focus();
+  }, [focusedKey, headingRef]);
   const table = useRequestScope([scope, challenge, status, JSON.stringify(filtered.map(({ attempt }) => rowKey(attempt)))]);
   const toggle = (key) => {
     if (!active || !table.isCurrent()) return;
     setCompare((previous) => previous.includes(key) ? previous.filter((item) => item !== key) : [...previous.slice(-1), key]);
   };
-  const pick = (attempt) => {
+  const pick = (attempt, moveFocus = false) => {
     if (!active || !table.isCurrent()) return;
     onSelectSubmission?.();
+    if (moveFocus) focusScore.current = rowKey(attempt);
     setPicked(attempt);
   };
   return h('div', { className: 'pg-submit-scoring' },
@@ -434,7 +442,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
         loaded?.length && !filtered.length ? h('p', { className: 'pg-note' }, msg('已加载记录中没有匹配的提交。', 'No matching submissions in the loaded history.')) : null,
         history.nextCursor ? h('footer', null, button(msg('加载更多', 'Load more'), history.loadMore, { disabled: history.busy })) : null),
       focused ? h(Scorecard, { row: focused, comparison, query, account, active, openTask, headingRef,
-        validationFlow, openValidationController, openEarlier: pick, renderFactorySlot,
+        validationFlow, openValidationController, openEarlier: (attempt) => pick(attempt, true), renderFactorySlot,
         onRefresh: (value) => {
           if (!scope.isCurrent()) return;
           setUpdates((previous) => ({ scope, items: { ...(previous.scope === scope ? previous.items : {}),

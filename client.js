@@ -13670,14 +13670,13 @@ function ValidationPlan({ plan, ready, confirm, busy, renderFactorySlot }) {
   );
 }
 __name(ValidationPlan, "ValidationPlan");
-function ValidationRecord({ result, note, saveNote, busy, renderFactorySlot }) {
-  const [draft, setDraft] = React22.useState(null);
+function ValidationRecord({ result, note, saveNote, draft, setDraft, busy, renderFactorySlot }) {
   const [copyFeedback, setCopyFeedback] = React22.useState(null);
   const noteId = React22.useId();
   const editButton = React22.useRef(null);
   const editor = React22.useRef(null);
   const restoreFocus = React22.useRef(false);
-  const editing = draft !== null && Boolean(saveNote);
+  const editing = draft !== void 0 && Boolean(saveNote && setDraft);
   React22.useEffect(() => {
     if (editing) editor.current?.focus();
     else if (restoreFocus.current) {
@@ -13687,7 +13686,7 @@ function ValidationRecord({ result, note, saveNote, busy, renderFactorySlot }) {
   }, [editing]);
   const closeEditor = /* @__PURE__ */ __name(() => {
     restoreFocus.current = true;
-    setDraft(null);
+    setDraft(void 0);
   }, "closeEditor");
   const copy = /* @__PURE__ */ __name(async () => {
     setCopyFeedback(null);
@@ -13744,7 +13743,7 @@ function ValidationRecord({ result, note, saveNote, busy, renderFactorySlot }) {
         React22.Fragment,
         null,
         note ? fields([[msg("你的备注", "Your note"), note]]) : null,
-        saveNote ? button3(
+        saveNote && setDraft ? button3(
           note ? msg("编辑备注", "Edit note") : msg("补充备注", "Add note"),
           () => setDraft(note ?? ""),
           { ref: editButton }
@@ -13764,13 +13763,13 @@ function ValidationRecord({ result, note, saveNote, busy, renderFactorySlot }) {
   );
 }
 __name(ValidationRecord, "ValidationRecord");
-function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
+function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, draft, saveDraft, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
   const heading2 = React22.useId();
   const constraintId = React22.useId();
   const localHeading = React22.useRef(null);
   const headingFocus = headingRef ?? localHeading;
   const statusFocus = React22.useRef(null);
-  const [constraint, setConstraint] = React22.useState(entry?.constraint ?? "");
+  const constraint = draft?.constraint ?? entry?.constraint ?? "";
   const [working, setWorking] = React22.useState(false);
   const [failure, setFailure] = React22.useState(null);
   const busy = Boolean(pending || working);
@@ -13838,7 +13837,11 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
       "form",
       { className: "pg-validation-form", onSubmit: /* @__PURE__ */ __name((event) => {
         event.preventDefault();
-        void run(() => start(constraint.trim()), true);
+        void run(async () => {
+          const response = await start(constraint.trim());
+          if (response?.kind === "ready") saveDraft?.("constraint", void 0);
+          return response;
+        }, true);
       }, "onSubmit") },
       h("label", { htmlFor: constraintId }, msg("限制（可选）", "Constraint (optional)")),
       h("input", {
@@ -13847,7 +13850,7 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
         maxLength: 1e3,
         value: constraint,
         readOnly: busy,
-        onChange: /* @__PURE__ */ __name((event) => setConstraint(event.target.value), "onChange")
+        onChange: /* @__PURE__ */ __name((event) => saveDraft?.("constraint", event.target.value), "onChange")
       }),
       h(
         "div",
@@ -13876,6 +13879,8 @@ function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveN
       note: entry.note,
       busy,
       renderFactorySlot,
+      draft: draft?.note,
+      setDraft: saveDraft && ((value) => saveDraft("note", value)),
       saveNote: saveNote && ((value) => run(() => saveNote(value)))
     }) : null,
     status === "completed" && openSubmission ? h(
@@ -13997,6 +14002,7 @@ var refreshMs = 12e3;
 function useValidationRecords({ validation, workspaceId, account, platformBase, view, active }) {
   const [snapshot, setSnapshot] = React23.useState({});
   const [operation, setOperation] = React23.useState({});
+  const [draftState, setDraftState] = React23.useState({});
   const scope = useRequestScope([validation, workspaceId, account, platformBase]);
   const enabled = typeof validation === "function" && Boolean(workspaceId) && account != null;
   React23.useEffect(() => {
@@ -14061,10 +14067,21 @@ function useValidationRecords({ validation, workspaceId, account, platformBase, 
     }
   }
   __name(update, "update");
+  function saveDraft(attemptId, field, value) {
+    if (!enabled || !scope.isCurrent()) return;
+    setDraftState((previous) => {
+      const items = new Map(previous.scope === scope ? previous.items : []);
+      items.set(attemptId, { ...items.get(attemptId), [field]: value });
+      return { scope, items };
+    });
+  }
+  __name(saveDraft, "saveDraft");
   return {
     enabled,
     entries: enabled && snapshot.scope === scope ? snapshot.entries : empty,
     operation: operation.scope === scope ? operation : void 0,
+    draftItems: draftState.scope === scope ? draftState.items : void 0,
+    saveDraft,
     update
   };
 }
@@ -14077,7 +14094,9 @@ function validationActions(flow, entry, attemptId = entry?.attemptId) {
     error: current && operation.error,
     confirm: entry && (() => flow.update({ action: "confirm", id: entry.id })),
     refresh: entry && (() => flow.update({ action: "list", id: entry.id })),
-    saveNote: entry && (async (note) => (await flow.update({ action: "note", id: entry.id, note }))?.kind === "ready")
+    saveNote: entry && (async (note) => (await flow.update({ action: "note", id: entry.id, note }))?.kind === "ready"),
+    draft: flow?.draftItems?.get(attemptId),
+    saveDraft: flow?.saveDraft && ((field, value) => flow.saveDraft(attemptId, field, value))
   };
 }
 __name(validationActions, "validationActions");
@@ -16855,6 +16874,7 @@ __name(Scorecard, "Scorecard");
 function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onSelectSubmission, renderFactorySlot }) {
   const scope = useRequestScope([account, query, active]);
   const [updates, setUpdates] = React26.useState({});
+  const focusScore = React26.useRef(null);
   const observedRow = /* @__PURE__ */ __name((item) => {
     const row = relatedRow(item, tasks, attempts, owners);
     const update = updates.scope === scope ? updates.items[rowKey(item)] : void 0;
@@ -16878,14 +16898,21 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));
   const focused = requested || filtered[0];
   const comparison = selectedRows.length === 2 ? selectedRows : void 0;
+  const focusedKey = focused && rowKey(focused.attempt);
+  React26.useLayoutEffect(() => {
+    if (focusScore.current !== focusedKey || !headingRef?.current) return;
+    focusScore.current = null;
+    headingRef.current.focus();
+  }, [focusedKey, headingRef]);
   const table = useRequestScope([scope, challenge, status, JSON.stringify(filtered.map(({ attempt }) => rowKey(attempt)))]);
   const toggle = /* @__PURE__ */ __name((key2) => {
     if (!active || !table.isCurrent()) return;
     setCompare((previous) => previous.includes(key2) ? previous.filter((item) => item !== key2) : [...previous.slice(-1), key2]);
   }, "toggle");
-  const pick = /* @__PURE__ */ __name((attempt) => {
+  const pick = /* @__PURE__ */ __name((attempt, moveFocus = false) => {
     if (!active || !table.isCurrent()) return;
     onSelectSubmission?.();
+    if (moveFocus) focusScore.current = rowKey(attempt);
     setPicked(attempt);
   }, "pick");
   return h(
@@ -16969,7 +16996,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
         headingRef,
         validationFlow,
         openValidationController,
-        openEarlier: pick,
+        openEarlier: /* @__PURE__ */ __name((attempt) => pick(attempt, true), "openEarlier"),
         renderFactorySlot,
         onRefresh: /* @__PURE__ */ __name((value) => {
           if (!scope.isCurrent()) return;
