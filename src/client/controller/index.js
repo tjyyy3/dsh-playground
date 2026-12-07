@@ -646,9 +646,9 @@ function ControllerPanel(props) {
   const navigation = React.useRef(null);
   React.useLayoutEffect(() => { navigation.current = { sessions, controllerTaskAddresses, controllerTaskLinks, view, workspaceId, expectedId,
     archived: workspaces.archivedSessionIds, taskAccount, configuredBase, authStatus, rowsPending: tasks?.kind !== 'ready' }; });
-  const showHistory = (item, challenge, attempt) => {
+  const showHistory = (item, challenge, attempt, fromView = 'controller') => {
     const latest = navigation.current;
-    if (latest.view !== 'controller' || latest.expectedId !== expectedId || latest.workspaceId !== workspaceId
+    if (latest.view !== fromView || latest.expectedId !== expectedId || latest.workspaceId !== workspaceId
       || latest.taskAccount !== taskAccount || latest.configuredBase !== configuredBase) return;
     if (latest.authStatus === 'checking' || latest.authStatus === 'unavailable') {
       setTaskActionStatus(msg('正在核对连接身份，请稍后再查看提交记录。', 'Wait for the sign-in check before opening submission history.'));
@@ -673,13 +673,13 @@ function ControllerPanel(props) {
   const validationTaskFor = (entry) => entry && taskRows?.find(({ childId, mode, challenge }) =>
     childId === entry.taskId && mode === 'continuable' && challenge?.id === entry.challengeId);
   const validationTask = validationTaskFor(validationEntry);
-  const validationHistory = (score, entry = validationEntry) => {
+  const validationHistory = (score, entry = validationEntry, fromView = 'controller') => {
     const task = validationTaskFor(entry);
     if (!task) return;
     const { attemptId, challengeId } = entry;
     const opened = showHistory(task, task.challenge, score ? {
       id: attemptId, challengeId, baseUrl: configuredBase, authorId: taskAccount,
-    } : undefined);
+    } : undefined, fromView);
     if (opened && score) openedValidationScores.current.add(entry.id);
     return opened;
   };
@@ -688,7 +688,7 @@ function ControllerPanel(props) {
     if (!pending || pending.scope !== validationScope) return false;
     const request = validations.find((entry) => entry.origin === 'controller'
       && Date.parse(entry.createdAt) >= pending.visit && !openedValidationScores.current.has(entry.id));
-    if (!request || !validationHistory(true, request)) return false;
+    if (!request || !validationHistory(true, request, view)) return false;
     validationReturn.current = null;
     return true;
   }
