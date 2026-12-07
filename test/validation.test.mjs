@@ -231,10 +231,14 @@ test('statement credentials distinct from the active token are redacted before p
   const json = '{"endpoint":"https://docs.example","email":"support@example.com","reference":"' + privateUrl + '"}';
   const mixed = 'endpoint=https://docs.example,"email":"support@example.com"';
   const assigned = 'endpoint=https://docs.example,email="support@example.com"';
+  const adjacent = 'endpoint=https://docs.example;"email":support@example.com';
   const adjacentCredential = { notes: 'See https://docs.example', accessToken: 'sample-identity' + '@' + 'private-fixture-suffix', label: 'keep' };
   const array = JSON.stringify(['See https://docs.example', 1, 'support@example.com']);
   const bareLinks = ['quoted', '<boundary>', '"boundary","tail', "'boundary','tail", '`boundary'].map((part) => privateUrl.replace('quoted', part));
-  f.state.statement = `Read the requirements.\n\n  Authorization: Bearer ${credential}\n  Provider path: "${outside}"\n  ${json}\n  ${mixed}\n  ${assigned}\n  ${array}\n` +
+  for (const password of ['"field-like";tail', "'field-like',tail", 'field-like;"email":tail']) {
+    bareLinks.push(privateUrl.replace(sampleUserinfo, `fixture-user:${password}`));
+  }
+  f.state.statement = `Read the requirements.\n\n  Authorization: Bearer ${credential}\n  Provider path: "${outside}"\n  ${json}\n  ${mixed}\n  ${assigned}\n  ${adjacent}\n  ${array}\n` +
     '  ' + JSON.stringify(adjacentCredential) + '\n' + bareLinks.map((link) => `  See ${link}`).join('\n');
   const preview = await f.query('preview', { attemptId });
   assert.equal(preview.kind, 'preview');
@@ -245,10 +249,11 @@ test('statement credentials distinct from the active token are redacted before p
   assert.ok(preview.context.statement.text.includes('{"endpoint":"https://docs.example","email":"<邮箱>","reference":"https://documentation.example/reference"}'));
   assert.ok(preview.context.statement.text.includes('endpoint=https://docs.example,"email":"<邮箱>"'));
   assert.ok(preview.context.statement.text.includes('endpoint=https://docs.example,email="<邮箱>"'));
+  assert.ok(preview.context.statement.text.includes('endpoint=https://docs.example;"email":<邮箱>'));
   assert.ok(preview.context.statement.text.includes('"notes":"See https://docs.example"'));
   assert.ok(preview.context.statement.text.includes('["See https://docs.example",1,"<邮箱>"]'));
   assert.ok(preview.context.statement.text.includes('"accessToken":"<已隐藏>","label":"keep"'));
-  assert.doesNotMatch(preview.context.statement.text, /private-fixture-suffix/);
+  assert.doesNotMatch(preview.context.statement.text, /private-fixture-suffix|field-like/);
   assert.doesNotMatch(preview.context.statement.text, /fixture-user|sample-pass|tag=private/);
   assert.ok(!preview.context.statement.text.includes('unregistered-folder'));
   const { id } = entry(await f.start({ attemptId }), 'controller_received');
@@ -257,7 +262,7 @@ test('statement credentials distinct from the active token are redacted before p
   const raw = await readFile(join(f.dataDir, 'records.json'), 'utf8');
   assert.ok(!raw.includes(credential));
   assert.doesNotMatch(raw, /fixture-user|sample-pass|tag=private/);
-  assert.doesNotMatch(raw, /private-fixture-suffix/);
+  assert.doesNotMatch(raw, /private-fixture-suffix|field-like/);
   assert.ok(!raw.includes('unregistered-folder'));
 });
 

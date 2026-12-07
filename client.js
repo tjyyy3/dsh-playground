@@ -214,8 +214,9 @@ __name(secretPair, "secretPair");
 var DIGEST_CONTEXT = 48;
 var DIGEST_LEAD = /(?:sha-?256|digest|hash|checksum)(?:[^\p{L}\p{N}]|expected|got|actual|mismatch(?:ed)?)*$/iu;
 var CREDENTIAL_WORD = /password|passwd|secret|key|token|hmac|signature/i;
-var QUOTED_FIELD = /(^|[=:{,\[])([ \t]*)(["'])(?:\\.|(?!\3)[^\\\r\n])*\3(?=[ \t]*(?:[,:;}\]]|$))/gm;
+var FIELD_TOKEN = /(?<prefix>(?:^|[\[{,;])[ \t]*(?:"(?:\\.|[^"\\\r\n])*"[ \t]*:[ \t]*)?|(?:^|[,; \t])[\w.-]+[ \t]*=[ \t]*)(?<quote>["'])(?:\\.|(?!\k<quote>)[^\\\r\n])*\k<quote>(?=[ \t]*(?:[,;}\]]|$))|(?:^|[\[{,;])[ \t]*"(?:\\.|[^"\\\r\n])*"[ \t]*:/gm;
 var URL_START = /(["'`<]?)\b(?:https?|wss?|ftp):\/\//gi;
+var POSSIBLE_USERINFO = /\b(?:https?|wss?|ftp):\/\/[^\s/?#\\@]+:[^\s/?#\\@]*$/i;
 var AUTHORITY_END = {
   '"': /[\s/?#"\\]/,
   "'": /[\s/?#'\\]/,
@@ -244,15 +245,23 @@ function stripUrlUserinfo(value) {
   if (!value.includes("://")) return value;
   const parts = [];
   let offset = 0;
-  for (const field of value.matchAll(QUOTED_FIELD)) {
-    const start = field.index + field[1].length + field[2].length;
+  for (const field of value.matchAll(FIELD_TOKEN)) {
+    const before = value.slice(offset, field.index);
+    const possibleUserinfo = POSSIBLE_USERINFO.exec(before)?.[0];
+    if (possibleUserinfo && !URL.canParse(possibleUserinfo)) continue;
+    const { prefix, quote } = field.groups;
     const end = field.index + field[0].length;
-    parts.push(
-      stripUserinfoInText(value.slice(offset, start)),
-      field[3],
-      stripUserinfoInText(value.slice(start + 1, end - 1)),
-      field[3]
-    );
+    if (quote) {
+      const start = field.index + prefix.length;
+      parts.push(
+        stripUserinfoInText(value.slice(offset, start)),
+        quote,
+        stripUserinfoInText(value.slice(start + 1, end - 1)),
+        quote
+      );
+    } else {
+      parts.push(stripUserinfoInText(before), field[0]);
+    }
     offset = end;
   }
   return parts.concat(stripUserinfoInText(value.slice(offset))).join("");
