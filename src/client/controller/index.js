@@ -848,7 +848,7 @@ function ControllerPanel(props) {
     : h('p', { className: 'pg-note', role: 'status' }, tasks?.kind === 'unavailable'
       ? msg('无法读取任务。', 'Could not load tasks.') : msg('正在读取任务…', 'Loading tasks…'));
   const resultsProps = { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, railVisible,
-    taskRevision, submissionChanges: props.submissionChanges,
+    active: workbenchActive, items: accountResults?.items, taskRevision, submissionChanges: props.submissionChanges,
     onResults: (snapshot) => setResultsSnapshot((previous) => mergeControllerResults(previous, snapshot)) };
   const taskDetails = showTaskDetails ? h('section', { id: 'pg-controller-task-details', className: 'pg-controller-task-details',
     'aria-labelledby': 'pg-controller-task-details-title' },
@@ -1029,7 +1029,10 @@ function ControllerPanel(props) {
                 challengeCards(true),
                 !showTaskDetails && taskActionStatus ? h('p', { role: 'status' }, controllerMessage(taskActionStatus)) : null,
                 controllerRunning(taskRows || [], language),
-                h(ControllerRailResults, { snapshot: accountResults }),
+                h(ControllerRailResults, { snapshot: accountResults, openScore: (item) => {
+                  if (workbenchActive) showHistory(undefined, { id: item.challengeId, baseUrl: accountResults.baseUrl },
+                    { ...item, baseUrl: accountResults.baseUrl });
+                } }),
                 h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
                 taskRailStatus ?? (emptyTaskRail || tasks?.kind === 'ready' ? null
                   : !tasks ? h('p', { role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))

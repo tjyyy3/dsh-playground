@@ -51,7 +51,8 @@ test('read-only tools register before injected task services become available', 
   assert.ok(projections.includes('playgroundTask'));
   assert.deepEqual(tools.slice(7).map((tool) => tool.name), [
     'playground_open_controller', 'playground_set_controller', 'playground_controller_tasks',
-    'playground_controller_codex_chats', 'playground_controller_link_task', 'playground_start_task', 'playground_bind_task', 'playground_task',
+    'playground_controller_task_results', 'playground_controller_codex_chats', 'playground_controller_link_task',
+    'playground_start_task', 'playground_bind_task', 'playground_task',
   ]);
 });
 
@@ -691,14 +692,14 @@ test('controller association tool saves checked child identity through presentat
   const sessionId = 'synthetic-agent';
   const marker = { workspaceId: 'workspace', sessionId };
   const config = { baseUrl: 'https://association.example.test', token: 'test-association-token' };
-  const { tools, scope, exec, services } = mountWorkflowScope({ task: null }, { cwd, config, controllerMarker: marker });
+  const { tools, scope, exec } = mountWorkflowScope({ task: null }, { cwd, config, controllerMarker: marker });
   const workspace = { id: 'workspace', path: cwd, sessionIds: [sessionId] };
   scope.workspaceRegistry = { list: () => [workspace], archivedSessionIds: [], resolveByPath: async () => workspace };
   scope.agents = { get: (id) => id === sessionId ? exec.agent : undefined };
   scope.sessionController = { projections: async () => ({ kind: 'sequenced', values: {
     playgroundController: marker, playgroundTask: { task: null }, playgroundControllerNotices: [],
+    subagentCatalog: [{ id: 'actual-child', mode: 'external', createdAt: 1 }],
   } }), create: () => { throw Error('must not create'); }, prompt: () => { throw Error('must not prompt'); } };
-  services.subagents = { listChildren: async () => [{ id: 'actual-child', mode: 'external', createdAt: 1 }] };
   const tool = tools.find((item) => item.name === 'playground_controller_link_task');
   const input = { child_id: 'actual-child', challenge_id: 'challenge-a' };
   assert.deepEqual(tool.parameters.required, ['child_id', 'challenge_id']);
@@ -755,18 +756,17 @@ test('the controller tool offers the native session of the explicitly named work
 test('the controller task query sees subagent events registered by the Host', async () => {
   const cwd = process.cwd();
   const workspaceId = 'workspace';
-  const { scope, exec, services, events } = mountWorkflowScope(workflowProjection.init(), { cwd });
+  const { scope, exec, events } = mountWorkflowScope(workflowProjection.init(), { cwd });
   const sessionId = exec.agent.id;
   const workspace = { id: workspaceId, path: cwd, sessionIds: [sessionId] };
   scope.workspaceRegistry = { list: () => [workspace], archivedSessionIds: [], resolveByPath: async () => workspace };
   scope.agents = { get: (id) => id === sessionId ? exec.agent : undefined };
-  scope.sessionController = { projections: async () => ({ kind: 'sequenced', values: {
-    playgroundController: { workspaceId, sessionId }, playgroundTask: { task: null },
-    playgroundControllerNotices: [],
-  } }) };
-  services.subagents = { async listChildren(parentId) {
+  scope.sessionController = { async projections({ sessionId: parentId }) {
     assert.equal(parentId, sessionId);
-    return [{ id: 'child', mode: 'external', createdAt: 1 }];
+    return { kind: 'sequenced', values: {
+      playgroundController: { workspaceId, sessionId }, playgroundTask: { task: null },
+      playgroundControllerNotices: [], subagentCatalog: [{ id: 'child', mode: 'external', createdAt: 1 }],
+    } };
   } };
   const tasks = () => scope.provided.playgroundQueries.controllerTasks({ workspaceId, sessionId }, exec.signal);
   const event = { id: 'child', runId: 'run', provider: 'codex' };

@@ -665,6 +665,7 @@ __name(createReleaseChecks, "createReleaseChecks");
 var locales = {
   zh: {
     tools: {
+      playground_controller_task_results: "任务成绩",
       playground_list_challenges: "赛题搜索",
       playground_get_challenge: "赛题详情",
       playground_list_attempts: "赛题提交",
@@ -762,6 +763,7 @@ var locales = {
   },
   en: {
     tools: {
+      playground_controller_task_results: "Task results",
       playground_list_challenges: "Challenge search",
       playground_get_challenge: "Challenge details",
       playground_list_attempts: "Challenge submissions",
@@ -12239,12 +12241,13 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
   const data = phase === "result" ? block.meta?.playground : void 0;
   const text = phase === "result" ? (block.content ?? []).filter((item) => item.type === "text").map((item) => item.text).join("\n") : "";
   const approvedSubmit = toolName === "playground_submit";
-  const isAttempt = toolName.includes("attempt") || approvedSubmit;
+  const isAttempt = toolName.includes("attempt") || approvedSubmit || toolName === "playground_controller_task_results";
   const failed = phase === "result" && (block.isError || data?.ok === false);
   const state = data?.scoringState?.state || data?.status || data?.bundleStatus;
   const receipt = approvedSubmit && data?.workflow?.kind === "receipt" ? data.workflow.receipt : void 0;
   const receiptId = receipt?.attemptId ?? data?.attemptId;
   const receiptState = receipt?.scoringState?.state || data?.scoringState?.state || receipt?.status || data?.status;
+  const site = webRootOf(data?.baseUrl);
   if (toolName === "playground_get_challenge" && data?.ok && !failed && data.id !== void 0) {
     return challengeToolCard(data, text, t2, sessionId, requestTask, themeClass);
   }
@@ -12333,6 +12336,7 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
       submissionCountsLine(data.submissionCounts) ? h("p", { className: "pg-note pg-submission-counts" }, submissionCountsLine(data.submissionCounts)) : null,
       isAttempt && (data.attemptId ?? data.id) ? h("p", { className: "pg-note" }, `${t2("nextAttempt")} ${data.attemptId ?? data.id}`) : null
     ) : null,
+    isAttempt && !failed && site && Number.isSafeInteger(data?.id) && data.id > 0 ? openWebButton(`${site}/submission/${data.id}`, `#${data.id}`, { label: msg("查看提交详情", "View submission details") }) : null,
     phase === "result" && text ? h("details", { className: "pg-raw", open: !data }, h("summary", null, t2("raw")), h("pre", null, text)) : null,
     phase === "result" ? h("footer", null, t2("snapshot")) : h("p", { className: "pg-note", role: "status" }, t2("snapshot"))
   );
@@ -13426,7 +13430,7 @@ function mergeControllerResults(previous, current) {
   return { ...current, items, candidates, observations };
 }
 __name(mergeControllerResults, "mergeControllerResults");
-function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, taskRevision, submissionChanges, onResults }) {
+function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, active, items, taskRevision, submissionChanges, onResults }) {
   const handledRefresh = React21.useRef(refresh);
   const lastRead = React21.useRef(null);
   const verified = (typeof account === "string" || typeof account === "number") && Boolean(String(account).trim()) && Boolean(webRootOf(platformBase));
@@ -13434,17 +13438,17 @@ function ControllerResultsReader({ account, platformBase, query, refresh, railVi
   const identity = useRequestScope([account, platformBase, query]);
   const scope = useRequestScope([
     identity,
+    active,
     railVisible,
     refresh,
     railVisible ? taskRevision : null,
     railVisible ? submissionRevision : null
   ]);
-  React21.useEffect(() => {
-    const explicit = refresh !== handledRefresh.current;
-    handledRefresh.current = refresh;
-    if (!railVisible && !explicit || !verified || !query) return;
+  const hasPending = items?.some((item) => receiptPending({ ...item, attemptId: item.id }));
+  const load = /* @__PURE__ */ __name((force = false, explicit = false) => {
+    if (!active || !railVisible && !explicit || !verified || !query || scope.pending("results") || globalThis.document?.visibilityState === "hidden") return;
     const prior = lastRead.current;
-    if (!explicit && prior?.identity === identity && prior.taskRevision === taskRevision && prior.submissionRevision === submissionRevision) return;
+    if (!force && !explicit && prior?.identity === identity && prior.taskRevision === taskRevision && prior.submissionRevision === submissionRevision) return;
     const read = scope.begin("results");
     if (!read) return;
     lastRead.current = null;
@@ -13458,26 +13462,38 @@ function ControllerResultsReader({ account, platformBase, query, refresh, railVi
     }, read.signal).then((value) => {
       if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
       const verifiedAttempt = /* @__PURE__ */ __name((item) => item.authorId != null && String(item.authorId) === String(account) && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl), "verifiedAttempt");
-      const items = value.items.filter(verifiedAttempt);
-      const evidence = (value.attemptEvidence ?? value.milestones ?? items).filter(verifiedAttempt);
+      const items2 = value.items.filter(verifiedAttempt).map((item) => ({ ...item, baseUrl: value.baseUrl }));
+      const evidence = (value.attemptEvidence ?? value.milestones ?? items2).filter(verifiedAttempt);
       lastRead.current = { identity, taskRevision, submissionRevision };
       onResults({
         account,
         baseUrl: value.baseUrl,
-        items: items.sort(sortSubmissionRows).slice(0, 4),
+        items: items2.sort(sortSubmissionRows).slice(0, 4),
         evidence,
         partial: Boolean(value.partial)
       });
     }).catch(() => {
     }).finally(read.finish);
+  }, "load");
+  React21.useEffect(() => {
+    const explicit = refresh !== handledRefresh.current;
+    handledRefresh.current = refresh;
+    load(false, explicit);
+    const onVisible = /* @__PURE__ */ __name(() => load(true), "onVisible");
+    globalThis.document?.addEventListener?.("visibilitychange", onVisible);
+    return () => globalThis.document?.removeEventListener?.("visibilitychange", onVisible);
   }, [scope]);
+  React21.useEffect(() => {
+    if (!active || !railVisible || !hasPending) return;
+    const timer = setInterval(() => load(true), attemptRefreshMs);
+    return () => clearInterval(timer);
+  }, [scope, hasPending]);
   return null;
 }
 __name(ControllerResultsReader, "ControllerResultsReader");
-function ControllerRailResults({ snapshot }) {
+function ControllerRailResults({ snapshot, openScore }) {
   const language = usePluginLanguage();
   if (!snapshot) return null;
-  const root = webRootOf(snapshot.baseUrl);
   return h(
     "section",
     { className: "pg-rail-section", "data-rail-section": "results" },
@@ -13498,7 +13514,12 @@ function ControllerRailResults({ snapshot }) {
           score.scoreIsFinal ? msg("最终分", "Final score") : submissionStatus(item).label,
           time ? h("time", { dateTime: time.dateTime, title: time.title }, " · ", time.label) : null
         ),
-        openWebButton(taskWebUrl({ challengeId: item.challengeId }, root), title, { label: "↗", className: "pg-rail-result-link" })
+        h("button", {
+          type: "button",
+          className: "pg-button pg-rail-result-link",
+          "aria-label": msg(`查看提交 #${item.id} 的评分`, `View score for submission #${item.id}`),
+          onClick: /* @__PURE__ */ __name(() => openScore(item), "onClick")
+        }, "↗")
       );
     })) : h("p", null, msg("暂无提交记录。", "No submissions yet."))
   );
@@ -14629,6 +14650,8 @@ function ControllerPanel(props) {
     query: props.query,
     refresh: taskRetry,
     railVisible,
+    active: workbenchActive,
+    items: accountResults?.items,
     taskRevision,
     submissionChanges: props.submissionChanges,
     onResults: /* @__PURE__ */ __name((snapshot) => setResultsSnapshot((previous) => mergeControllerResults(previous, snapshot)), "onResults")
@@ -15090,7 +15113,13 @@ function ControllerPanel(props) {
                 challengeCards(true),
                 !showTaskDetails && taskActionStatus ? h("p", { role: "status" }, controllerMessage(taskActionStatus)) : null,
                 controllerRunning(taskRows || [], language),
-                h(ControllerRailResults, { snapshot: accountResults }),
+                h(ControllerRailResults, { snapshot: accountResults, openScore: /* @__PURE__ */ __name((item) => {
+                  if (workbenchActive) showHistory(
+                    void 0,
+                    { id: item.challengeId, baseUrl: accountResults.baseUrl },
+                    { ...item, baseUrl: accountResults.baseUrl }
+                  );
+                }, "openScore") }),
                 h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
                 taskRailStatus ?? (emptyTaskRail || tasks?.kind === "ready" ? null : !tasks ? h("p", { role: "status" }, msg("正在读取任务…", "Loading tasks…")) : h("p", { role: "alert" }, msg("无法读取任务。", "Could not load tasks."), h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setTaskRetry(taskRetry + 1), "onClick") }, msg("重试", "Retry")))),
                 taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item))
@@ -16093,7 +16122,7 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh, headingR
       h(
         "div",
         null,
-        h("span", { className: "pg-submit-kicker" }, "SCORECARD", compared ? msg(" · 对比 2 次提交", " · Comparing 2 submissions") : ""),
+        h("span", { className: "pg-submit-kicker" }, `#${attempt.id}`, compared ? msg(" · 对比 2 次提交", " · Comparing 2 submissions") : ""),
         h("h2", { tabIndex: headingRef ? -1 : void 0, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId)
       ),
       h("div", null, h("strong", null, scoreText(attemptScore(value).finalScore)), h("small", null, msg("最终分数", "Final score")))
@@ -16306,7 +16335,7 @@ function SubmitPage({
   const destinationAlert = React24.useRef(null);
   const [projectionAlert, setProjectionAlert] = React24.useState(null);
   const destinationFocus = React24.useRef({});
-  const accountScope = useRequestScope([account, query]);
+  const accountScope = useRequestScope([account, platformBase, query]);
   React24.useLayoutEffect(() => {
     const focused = typeof document === "undefined" ? null : document.activeElement;
     if (destinationFocus.current.destination !== destination) {

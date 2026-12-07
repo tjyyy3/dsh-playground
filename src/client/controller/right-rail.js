@@ -2,9 +2,10 @@ import * as React from 'react';
 import { attemptScore, compareAttemptRevisions, refreshedAttemptFields } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
-import { openWebButton, taskWebUrl, webRootOf } from '../shared/display.js';
+import { webRootOf } from '../shared/display.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { controllerTaskProjection } from '../tasks/sessions.js';
+import { attemptRefreshMs, receiptPending } from '../tasks/attempts.js';
 import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
@@ -152,7 +153,7 @@ export function mergeControllerResults(previous, current) {
   return { ...current, items, candidates, observations };
 }
 
-export function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, taskRevision, submissionChanges, onResults }) {
+export function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, active, items, taskRevision, submissionChanges, onResults }) {
   const handledRefresh = React.useRef(refresh);
   const lastRead = React.useRef(null);
   const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(webRootOf(platformBase));
@@ -160,14 +161,14 @@ export function ControllerResultsReader({ account, platformBase, query, refresh,
     JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version }) =>
       request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && request.baseUrl === platformBase ? [version] : [])));
   const identity = useRequestScope([account, platformBase, query]);
-  const scope = useRequestScope([identity, railVisible, refresh,
+  const scope = useRequestScope([identity, active, railVisible, refresh,
     railVisible ? taskRevision : null, railVisible ? submissionRevision : null]);
-  React.useEffect(() => {
-    const explicit = refresh !== handledRefresh.current;
-    handledRefresh.current = refresh;
-    if ((!railVisible && !explicit) || !verified || !query) return;
+  const hasPending = items?.some((item) => receiptPending({ ...item, attemptId: item.id }));
+  const load = (force = false, explicit = false) => {
+    if (!active || (!railVisible && !explicit) || !verified || !query || scope.pending('results')
+      || globalThis.document?.visibilityState === 'hidden') return;
     const prior = lastRead.current;
-    if (!explicit && prior?.identity === identity && prior.taskRevision === taskRevision && prior.submissionRevision === submissionRevision) return;
+    if (!force && !explicit && prior?.identity === identity && prior.taskRevision === taskRevision && prior.submissionRevision === submissionRevision) return;
     const read = scope.begin('results');
     if (!read) return;
     lastRead.current = null;
@@ -177,20 +178,32 @@ export function ControllerResultsReader({ account, platformBase, query, refresh,
         if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
         const verifiedAttempt = (item) => item.authorId != null && String(item.authorId) === String(account)
           && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl);
-        const items = value.items.filter(verifiedAttempt);
+        const items = value.items.filter(verifiedAttempt).map((item) => ({ ...item, baseUrl: value.baseUrl }));
         const evidence = (value.attemptEvidence ?? value.milestones ?? items).filter(verifiedAttempt);
         lastRead.current = { identity, taskRevision, submissionRevision };
         onResults({ account, baseUrl: value.baseUrl, items: items.sort(sortSubmissionRows).slice(0, 4),
           evidence, partial: Boolean(value.partial) });
       }).catch(() => {}).finally(read.finish);
+  };
+  React.useEffect(() => {
+    const explicit = refresh !== handledRefresh.current;
+    handledRefresh.current = refresh;
+    load(false, explicit);
+    const onVisible = () => load(true);
+    globalThis.document?.addEventListener?.('visibilitychange', onVisible);
+    return () => globalThis.document?.removeEventListener?.('visibilitychange', onVisible);
   }, [scope]);
+  React.useEffect(() => {
+    if (!active || !railVisible || !hasPending) return;
+    const timer = setInterval(() => load(true), attemptRefreshMs);
+    return () => clearInterval(timer);
+  }, [scope, hasPending]);
   return null;
 }
 
-export function ControllerRailResults({ snapshot }) {
+export function ControllerRailResults({ snapshot, openScore }) {
   const language = usePluginLanguage();
   if (!snapshot) return null;
-  const root = webRootOf(snapshot.baseUrl);
   return h('section', { className: 'pg-rail-section', 'data-rail-section': 'results' },
     h('h2', null, msg('最近结果', 'Recent results')),
     snapshot.items.length ? h('ul', null, snapshot.items.map((item) => {
@@ -200,7 +213,9 @@ export function ControllerRailResults({ snapshot }) {
       return h('li', { key: item.id, className: 'pg-rail-result' }, h('strong', null, title),
         h('small', null, score.finalScore ?? score.referenceScore ?? '—', ' · ', score.scoreIsFinal ? msg('最终分', 'Final score') : submissionStatus(item).label,
           time ? h('time', { dateTime: time.dateTime, title: time.title }, ' · ', time.label) : null),
-        openWebButton(taskWebUrl({ challengeId: item.challengeId }, root), title, { label: '↗', className: 'pg-rail-result-link' }));
+        h('button', { type: 'button', className: 'pg-button pg-rail-result-link',
+          'aria-label': msg(`查看提交 #${item.id} 的评分`, `View score for submission #${item.id}`),
+          onClick: () => openScore(item) }, '↗'));
     })) : h('p', null, msg('暂无提交记录。', 'No submissions yet.')));
 }
 

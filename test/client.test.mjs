@@ -12221,6 +12221,39 @@ test('[right-rail] shows recent results only for a verified account and filters 
   assert.doesNotMatch(text(verified.results()), /Foreign result/);
 });
 
+test('[right-rail] updates a pending score and opens the exact submission', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const fixture = await rightRailFixture(t);
+  const reader = fixture.f.find(fixture.render(), (node) => node.type?.name === 'ControllerResultsReader');
+  const result = fixture.f.find(fixture.rail, (node) => node.type?.name === 'ControllerRailResults');
+  const view = renderWithEffects({ ...fixture.f, renderElement: fixture.renderElement }, reader);
+  const opened = [];
+  let snapshot;
+  let final = false;
+  const query = async () => ({ ok: true, baseUrl: railBase, items: [
+    { ...submitFinal, authorId: railAccount, status: final ? 'scored' : 'scoring', score: 0,
+      scoringState: { state: final ? 'final' : 'evaluating', scoreIsFinal: final, displayScore: 0 } },
+    { ...submitOlder, challengeId: submitFinal.challengeId, authorId: railAccount },
+  ] });
+  const props = { query, account: railAccount, platformBase: railBase, onResults: (value) => { snapshot = value; } };
+  const update = () => view.update({ ...props, items: snapshot?.items });
+  const renderResults = () => fixture.renderElement(result, { snapshot, openScore: (item) => opened.push(item) });
+  update();
+  await settle();
+  update();
+  assert.match(text(renderResults()), /评测中/);
+  final = true;
+  t.mock.timers.tick(120000);
+  await settle();
+  const scored = renderResults();
+  const button = fixture.f.find(scored, (node) => node.props?.['aria-label'] === `查看提交 #${submitFinal.id} 的评分`);
+  assert.match(text(scored), /0\s*·\s*最终分/);
+  button.props.onClick();
+  assert.equal(opened[0]?.id, submitFinal.id);
+  assert.equal(opened[0]?.baseUrl, railBase);
+  view.unmount();
+});
+
 test('[right-rail] the wide task list replaces the rail and returns focus to its entry', async (t) => {
   const { f, render, taskDetails, button, runEffects } = await rightRailFixture(t);
   const list = taskDetails();

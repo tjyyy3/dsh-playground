@@ -291,7 +291,7 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh, headingR
   const status = value.status || value.scoringState ? source.label : '—';
   return h('aside', { className: 'pg-submit-scorecard', 'aria-label': msg('评分详情', 'Scorecard') },
     h('header', null, h('div', null,
-      h('span', { className: 'pg-submit-kicker' }, 'SCORECARD', compared ? msg(' · 对比 2 次提交', ' · Comparing 2 submissions') : ''),
+      h('span', { className: 'pg-submit-kicker' }, `#${attempt.id}`, compared ? msg(' · 对比 2 次提交', ' · Comparing 2 submissions') : ''),
       h('h2', { tabIndex: headingRef ? -1 : undefined, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId)),
       h('div', null, h('strong', null, scoreText(attemptScore(value).finalScore)), h('small', null, msg('最终分数', 'Final score')))),
     compared ? h('div', { className: 'pg-submit-compared' }, h('span', null, `# ${attempt.id}`), h('span', null, `# ${compared.attempt.id}`),
@@ -403,7 +403,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   const destinationAlert = React.useRef(null);
   const [projectionAlert, setProjectionAlert] = React.useState(null);
   const destinationFocus = React.useRef({});
-  const accountScope = useRequestScope([account, query]);
+  const accountScope = useRequestScope([account, platformBase, query]);
   React.useLayoutEffect(() => {
     const focused = typeof document === 'undefined' ? null : document.activeElement;
     if (destinationFocus.current.destination !== destination) {
