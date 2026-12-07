@@ -6,7 +6,6 @@ export const validationStyles = `
   .pg-validation-official { border-inline-start:2px solid var(--pg-line); padding-inline-start:10px; }
   .pg-validation-official h3 { font-size:14px; margin:0 0 6px }
   .pg-validation-official p { margin:4px 0; white-space:pre-wrap }
-  .pg-submit-table-scroll tbody tr { cursor:pointer }
   .pg-validation {
     display:grid; gap:12px; box-sizing:border-box; min-width:0; padding:clamp(12px,3%,20px);
     border:1px solid var(--pg-line); border-radius:var(--pg-r10);

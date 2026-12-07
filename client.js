@@ -13764,10 +13764,11 @@ function ValidationRecord({ result, note, saveNote, busy, renderFactorySlot }) {
   );
 }
 __name(ValidationRecord, "ValidationRecord");
-function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant, renderFactorySlot }) {
+function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
   const heading2 = React22.useId();
   const constraintId = React22.useId();
-  const headingFocus = React22.useRef(null);
+  const localHeading = React22.useRef(null);
+  const headingFocus = headingRef ?? localHeading;
   const statusFocus = React22.useRef(null);
   const [constraint, setConstraint] = React22.useState(entry?.constraint ?? "");
   const [working, setWorking] = React22.useState(false);
@@ -13913,7 +13914,6 @@ var validationStyles = `
   .pg-validation-official { border-inline-start:2px solid var(--pg-line); padding-inline-start:10px; }
   .pg-validation-official h3 { font-size:14px; margin:0 0 6px }
   .pg-validation-official p { margin:4px 0; white-space:pre-wrap }
-  .pg-submit-table-scroll tbody tr { cursor:pointer }
   .pg-validation {
     display:grid; gap:12px; box-sizing:border-box; min-width:0; padding:clamp(12px,3%,20px);
     border:1px solid var(--pg-line); border-radius:var(--pg-r10);
@@ -14331,9 +14331,10 @@ function ControllerPanel(props) {
   const [catalogDestination, setCatalogDestination] = React24.useState(null);
   const workspacePicker = React24.useRef(null);
   const selectTab = /* @__PURE__ */ __name((tab) => {
-    if (view === "controller" && tab !== "controller" && manualValidationVisit.current !== validationVisit) {
+    if (view === "controller" && tab !== "controller") {
       const existing = validationReturn.current;
-      if (existing?.scope !== validationScope) validationReturn.current = { scope: validationScope, visit: validationVisit };
+      const visit = existing?.scope === validationScope ? existing.visit : validationVisit;
+      validationReturn.current = { scope: validationScope, visit: Math.max(visit, choiceAt + 1) };
     }
     if (tab === "submissions" && openNewValidationScore()) return;
     if (tab === "catalog" && view !== "catalog") setCatalogNotice(null);
@@ -14802,12 +14803,18 @@ function ControllerPanel(props) {
     view,
     active: workbenchActive && ["controller", "submissions"].includes(view)
   });
-  const [validationId, selectValidation] = React24.useState("");
+  const [validationChoice, setValidationChoice] = React24.useState(null);
   const openedComposerRequests = React24.useRef(/* @__PURE__ */ new Map());
   const validationReturn = React24.useRef(null);
-  const manualValidationVisit = React24.useRef(null);
+  const validationHeading = React24.useRef(null);
+  const focusValidation = React24.useRef(null);
   const validationScope = JSON.stringify([workspaceId, expectedId, taskAccount, configuredBase]);
   const validationVisit = React24.useMemo(() => Date.now(), [view, workspaceId, taskAccount]);
+  const choiceAt = validationChoice?.scope === validationScope ? validationChoice.at : 0;
+  const selectValidation = /* @__PURE__ */ __name((id) => {
+    validationReturn.current = null;
+    setValidationChoice({ scope: validationScope, id, at: Date.now() });
+  }, "selectValidation");
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
   const taskRevision = JSON.stringify([
     Math.floor((taskSnapshot?.updatedAt ?? 0) / 3e4),
@@ -14876,13 +14883,16 @@ function ControllerPanel(props) {
       return;
     }
     if (destination?.kind === "bound") target.requireBinding = true;
+    validationReturn.current = null;
     setTaskActionStatus("");
     setSubmissionDestination(target);
     setView("submissions");
     return true;
   }, "showHistory");
   const validations = validationFlow.entries.filter((entry) => entry.controllerId === expectedId);
-  const validationEntry = validations.find(({ id }) => id === validationId) ?? validations.at(0);
+  const composerValidations = validations.filter(({ composerRequest }) => composerRequest).sort((a, b) => b.composerRequest.seq - a.composerRequest.seq);
+  const latestRequest = composerValidations[0];
+  const validationEntry = latestRequest?.composerRequest.at > choiceAt ? latestRequest : validations.find(({ id }) => choiceAt && id === validationChoice.id) ?? validations.at(0);
   const validationTaskFor = /* @__PURE__ */ __name((entry) => entry && taskRows?.find(({ childId, mode, challenge }) => childId === entry.taskId && mode === "continuable" && challenge?.id === entry.challengeId), "validationTaskFor");
   const validationTask = validationTaskFor(validationEntry);
   const validationHistory = /* @__PURE__ */ __name((score, entry = validationEntry, fromView = "controller") => {
@@ -14905,7 +14915,7 @@ function ControllerPanel(props) {
     const pending = validationReturn.current;
     if (!pending || pending.scope !== validationScope) return false;
     const opened = openedComposerRequests.current.get(expectedId) ?? -1;
-    const request = validations.filter(({ composerRequest }) => composerRequest?.at >= pending.visit && composerRequest.seq > opened).sort((a, b) => b.composerRequest.seq - a.composerRequest.seq)[0];
+    const request = composerValidations.find(({ composerRequest }) => composerRequest.at >= pending.visit && composerRequest.seq > opened);
     if (!request || !validationHistory(true, request, view)) return false;
     validationReturn.current = null;
     return true;
@@ -14914,8 +14924,14 @@ function ControllerPanel(props) {
   React24.useEffect(() => {
     if (view === "submissions") openNewValidationScore();
   }, [view, validationScope, validationFlow.entries, taskRows]);
+  React24.useLayoutEffect(() => {
+    if (view !== "controller" || !validationEntry || focusValidation.current !== validationEntry.id || !validationHeading.current) return;
+    focusValidation.current = null;
+    validationHeading.current.focus();
+  }, [view, validationEntry?.id, taskListOpen, taskDetailsOpen]);
   const openValidationController = /* @__PURE__ */ __name((entry) => {
     if (entry.controllerId !== expectedId) return;
+    focusValidation.current = entry.id;
     selectValidation(entry.id);
     setTaskListOpen(false);
     setTaskDetailsOpen(false);
@@ -15478,11 +15494,7 @@ function ControllerPanel(props) {
             msg("参赛验证", "Submission validations"),
             h(
               "select",
-              { value: validationEntry.id, onChange: /* @__PURE__ */ __name((event) => {
-                manualValidationVisit.current = validationVisit;
-                validationReturn.current = null;
-                selectValidation(event.target.value);
-              }, "onChange") },
+              { value: validationEntry.id, onChange: /* @__PURE__ */ __name((event) => selectValidation(event.target.value), "onChange") },
               validations.map(({ id, attemptId }) => h("option", { key: id, value: id }, `#${attemptId}`))
             )
           ) : null,
@@ -15491,6 +15503,7 @@ function ControllerPanel(props) {
             variant: "controller",
             entry: validationEntry,
             renderFactorySlot,
+            headingRef: validationHeading,
             ...validationActions(validationFlow, validationEntry),
             openScore: validationTask && (() => validationHistory(true)),
             openSubmission: validationTask && (() => validationHistory(false))
@@ -16229,6 +16242,7 @@ var submitCss = `
   .pg-submit-table-card header .pg-submit-kicker { white-space:nowrap; }
   .pg-submit-table-card > p { padding:8px 16px; }
   .pg-submit-table-scroll { overflow:auto; scrollbar-width:thin; }
+  .pg-submit-table-scroll tbody tr { cursor:pointer }
   .pg-submit-table-card table { width:100%; border-collapse:collapse; min-width:650px; }
   .pg-submit-table-card :is(td,th) { padding:0 8px; text-align:start; }
   .pg-submit-table-card :is(td,th):first-child { padding-inline-start:16px; width:42px; white-space:nowrap; }
@@ -16630,7 +16644,7 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
   );
 }
 __name(TaskPane, "TaskPane");
-function LinkedTaskPane({ session, link, openConversation, openError, query, account, authStatus, active, nav }) {
+function LinkedTaskPane({ session, link, openConversation, openError, query, account, authStatus, active, nav, onSelectSubmission }) {
   const [picked, setPicked] = React26.useState(null);
   const { id: challengeId, baseUrl, title, titleZh } = link.challenge;
   const history = useHistory(
@@ -16660,7 +16674,10 @@ function LinkedTaskPane({ session, link, openConversation, openError, query, acc
         button4(msg("打开任务对话", "Open task chat"), () => openConversation(session.id))
       ),
       openError ? h("p", { className: "pg-error", role: "alert" }, openError) : null,
-      h(TaskHistory, { history, active, tasks: [], openScore: setPicked }),
+      h(TaskHistory, { history, active, tasks: [], openScore: /* @__PURE__ */ __name((attempt) => {
+        onSelectSubmission?.();
+        setPicked(attempt);
+      }, "openScore") }),
       picked ? h(Scorecard, { row: relatedRow(picked, []), query, active, onRefresh: setPicked }) : null
     )
   );
@@ -16864,7 +16881,6 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const table = useRequestScope([scope, challenge, status, JSON.stringify(filtered.map(({ attempt }) => rowKey(attempt)))]);
   const toggle = /* @__PURE__ */ __name((key2) => {
     if (!active || !table.isCurrent()) return;
-    onSelectSubmission?.();
     setCompare((previous) => previous.includes(key2) ? previous.filter((item) => item !== key2) : [...previous.slice(-1), key2]);
   }, "toggle");
   const pick = /* @__PURE__ */ __name((attempt) => {
@@ -17096,6 +17112,7 @@ function SubmitPage({
   const completionScope = useRequestScope([account, platformBase, submission]);
   const openScore = /* @__PURE__ */ __name((attempt) => {
     if (!taskActive || !viewScope.isCurrent()) return;
+    onSelectSubmission?.();
     setPicked({ scope: accountScope, attempt });
     setComparison({ scope: accountScope, keys: [] });
     setFilters({});
@@ -17103,12 +17120,16 @@ function SubmitPage({
   }, "openScore");
   const openTask = /* @__PURE__ */ __name((id) => {
     if (scoreActive && viewScope.isCurrent()) {
+      onSelectSubmission?.();
       select(id);
       setView("tasks");
     }
   }, "openTask");
   const selectTask = /* @__PURE__ */ __name((id) => {
-    if (taskActive && viewScope.isCurrent()) select(id);
+    if (taskActive && viewScope.isCurrent()) {
+      onSelectSubmission?.();
+      select(id);
+    }
   }, "selectTask");
   const toggleArchiveList = /* @__PURE__ */ __name((next) => {
     if (taskActive && viewScope.isCurrent()) setShowArchived(next);
@@ -17146,7 +17167,8 @@ function SubmitPage({
       account,
       authStatus,
       active: taskActive,
-      nav
+      nav,
+      onSelectSubmission
     });
   } else if (session && (archived || projection?.state !== "ready")) {
     taskContent = h(

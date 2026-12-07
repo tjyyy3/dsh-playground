@@ -226,9 +226,10 @@ function ControllerPanel(props) {
   const [catalogDestination, setCatalogDestination] = React.useState(null);
   const workspacePicker = React.useRef(null);
   const selectTab = (tab) => {
-    if (view === 'controller' && tab !== 'controller' && manualValidationVisit.current !== validationVisit) {
+    if (view === 'controller' && tab !== 'controller') {
       const existing = validationReturn.current;
-      if (existing?.scope !== validationScope) validationReturn.current = { scope: validationScope, visit: validationVisit };
+      const visit = existing?.scope === validationScope ? existing.visit : validationVisit;
+      validationReturn.current = { scope: validationScope, visit: Math.max(visit, choiceAt + 1) };
     }
     if (tab === 'submissions' && openNewValidationScore()) return;
     if (tab === 'catalog' && view !== 'catalog') setCatalogNotice(null);
@@ -613,12 +614,18 @@ function ControllerPanel(props) {
   const taskAccount = authStatus === 'authenticated' ? accountId : undefined;
   const validationFlow = useValidationRecords({ validation: props.validation, workspaceId, account: taskAccount,
     platformBase: configuredBase, view, active: workbenchActive && ['controller', 'submissions'].includes(view) });
-  const [validationId, selectValidation] = React.useState('');
+  const [validationChoice, setValidationChoice] = React.useState(null);
   const openedComposerRequests = React.useRef(new Map());
   const validationReturn = React.useRef(null);
-  const manualValidationVisit = React.useRef(null);
+  const validationHeading = React.useRef(null);
+  const focusValidation = React.useRef(null);
   const validationScope = JSON.stringify([workspaceId, expectedId, taskAccount, configuredBase]);
   const validationVisit = React.useMemo(() => Date.now(), [view, workspaceId, taskAccount]);
+  const choiceAt = validationChoice?.scope === validationScope ? validationChoice.at : 0;
+  const selectValidation = (id) => {
+    validationReturn.current = null;
+    setValidationChoice({ scope: validationScope, id, at: Date.now() });
+  };
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
   const taskRevision = JSON.stringify([
     Math.floor((taskSnapshot?.updatedAt ?? 0) / 30000),
@@ -663,13 +670,18 @@ function ControllerPanel(props) {
       return;
     }
     if (destination?.kind === 'bound') target.requireBinding = true;
+    validationReturn.current = null;
     setTaskActionStatus('');
     setSubmissionDestination(target);
     setView('submissions');
     return true;
   };
   const validations = validationFlow.entries.filter((entry) => entry.controllerId === expectedId);
-  const validationEntry = validations.find(({ id }) => id === validationId) ?? validations.at(0);
+  const composerValidations = validations.filter(({ composerRequest }) => composerRequest)
+    .sort((a, b) => b.composerRequest.seq - a.composerRequest.seq);
+  const latestRequest = composerValidations[0];
+  const validationEntry = latestRequest?.composerRequest.at > choiceAt ? latestRequest
+    : validations.find(({ id }) => choiceAt && id === validationChoice.id) ?? validations.at(0);
   const validationTaskFor = (entry) => entry && taskRows?.find(({ childId, mode, challenge }) =>
     childId === entry.taskId && mode === 'continuable' && challenge?.id === entry.challengeId);
   const validationTask = validationTaskFor(validationEntry);
@@ -690,8 +702,7 @@ function ControllerPanel(props) {
     const pending = validationReturn.current;
     if (!pending || pending.scope !== validationScope) return false;
     const opened = openedComposerRequests.current.get(expectedId) ?? -1;
-    const request = validations.filter(({ composerRequest }) => composerRequest?.at >= pending.visit
-      && composerRequest.seq > opened).sort((a, b) => b.composerRequest.seq - a.composerRequest.seq)[0];
+    const request = composerValidations.find(({ composerRequest }) => composerRequest.at >= pending.visit && composerRequest.seq > opened);
     if (!request || !validationHistory(true, request, view)) return false;
     validationReturn.current = null;
     return true;
@@ -699,8 +710,14 @@ function ControllerPanel(props) {
   React.useEffect(() => {
     if (view === 'submissions') openNewValidationScore();
   }, [view, validationScope, validationFlow.entries, taskRows]);
+  React.useLayoutEffect(() => {
+    if (view !== 'controller' || !validationEntry || focusValidation.current !== validationEntry.id || !validationHeading.current) return;
+    focusValidation.current = null;
+    validationHeading.current.focus();
+  }, [view, validationEntry?.id, taskListOpen, taskDetailsOpen]);
   const openValidationController = (entry) => {
     if (entry.controllerId !== expectedId) return;
+    focusValidation.current = entry.id;
     selectValidation(entry.id);
     setTaskListOpen(false);
     setTaskDetailsOpen(false);
@@ -1012,13 +1029,9 @@ function ControllerPanel(props) {
         !expectedId ? controllerHeader() : null,
         validationEntry ? h('div', { className: 'pg-controller-validation' },
           validations.length > 1 ? h('label', { className: 'pg-validation-picker' }, msg('参赛验证', 'Submission validations'),
-            h('select', { value: validationEntry.id, onChange: (event) => {
-              manualValidationVisit.current = validationVisit;
-              validationReturn.current = null;
-              selectValidation(event.target.value);
-            } },
+            h('select', { value: validationEntry.id, onChange: (event) => selectValidation(event.target.value) },
               validations.map(({ id, attemptId }) => h('option', { key: id, value: id }, `#${attemptId}`)))) : null,
-          h(ValidationPanel, { key: validationEntry.id, variant: 'controller', entry: validationEntry, renderFactorySlot,
+          h(ValidationPanel, { key: validationEntry.id, variant: 'controller', entry: validationEntry, renderFactorySlot, headingRef: validationHeading,
             ...validationActions(validationFlow, validationEntry),
             openScore: validationTask && (() => validationHistory(true)),
             openSubmission: validationTask && (() => validationHistory(false)) })) : null,

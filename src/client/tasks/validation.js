@@ -139,10 +139,11 @@ function ValidationRecord({ result, note, saveNote, busy, renderFactorySlot }) {
         copyFeedback === 'copied' ? msg('已复制', 'Copied') : copyFeedback === 'failed' ? msg('无法复制验证结果', 'Could not copy validation result') : null)));
 }
 
-function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant, renderFactorySlot }) {
+function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
   const heading = React.useId();
   const constraintId = React.useId();
-  const headingFocus = React.useRef(null);
+  const localHeading = React.useRef(null);
+  const headingFocus = headingRef ?? localHeading;
   const statusFocus = React.useRef(null);
   const [constraint, setConstraint] = React.useState(entry?.constraint ?? '');
   const [working, setWorking] = React.useState(false);

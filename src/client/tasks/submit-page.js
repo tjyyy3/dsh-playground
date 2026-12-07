@@ -239,7 +239,7 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
       h('p', null, msg('暂无可显示的材料权限。', 'No material permissions available.'))));
 }
 
-function LinkedTaskPane({ session, link, openConversation, openError, query, account, authStatus, active, nav }) {
+function LinkedTaskPane({ session, link, openConversation, openError, query, account, authStatus, active, nav, onSelectSubmission }) {
   const [picked, setPicked] = React.useState(null);
   const { id: challengeId, baseUrl, title, titleZh } = link.challenge;
   const history = useHistory(query, active && authStatus === 'authenticated' && account != null,
@@ -252,7 +252,7 @@ function LinkedTaskPane({ session, link, openConversation, openError, query, acc
           h('p', null, msg(titleZh || title, title || titleZh) || challengeId)),
         button(msg('打开任务对话', 'Open task chat'), () => openConversation(session.id))),
       openError ? h('p', { className: 'pg-error', role: 'alert' }, openError) : null,
-      h(TaskHistory, { history, active, tasks: [], openScore: setPicked }),
+      h(TaskHistory, { history, active, tasks: [], openScore: (attempt) => { onSelectSubmission?.(); setPicked(attempt); } }),
       picked ? h(Scorecard, { row: relatedRow(picked, []), query, active, onRefresh: setPicked }) : null));
 }
 
@@ -394,7 +394,6 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const table = useRequestScope([scope, challenge, status, JSON.stringify(filtered.map(({ attempt }) => rowKey(attempt)))]);
   const toggle = (key) => {
     if (!active || !table.isCurrent()) return;
-    onSelectSubmission?.();
     setCompare((previous) => previous.includes(key) ? previous.filter((item) => item !== key) : [...previous.slice(-1), key]);
   };
   const pick = (attempt) => {
@@ -518,12 +517,13 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   const completionScope = useRequestScope([account, platformBase, submission]);
   const openScore = (attempt) => {
     if (!taskActive || !viewScope.isCurrent()) return;
+    onSelectSubmission?.();
     setPicked({ scope: accountScope, attempt }); setComparison({ scope: accountScope, keys: [] }); setFilters({}); setView('scores');
   };
   const openTask = (id) => {
-    if (scoreActive && viewScope.isCurrent()) { select(id); setView('tasks'); }
+    if (scoreActive && viewScope.isCurrent()) { onSelectSubmission?.(); select(id); setView('tasks'); }
   };
-  const selectTask = (id) => { if (taskActive && viewScope.isCurrent()) select(id); };
+  const selectTask = (id) => { if (taskActive && viewScope.isCurrent()) { onSelectSubmission?.(); select(id); } };
   const toggleArchiveList = (next) => { if (taskActive && viewScope.isCurrent()) setShowArchived(next); };
   const taskArchive = archive && { ...archive, busy: feedback.archiveBusy, change: (id, next, options) => {
     if (taskActive && viewScope.isCurrent()) return archive.change(id, next, { ...options, owner: viewScope });
@@ -540,7 +540,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
       : h('p', { role: 'status', className: 'pg-note' }, msg('正在读取任务状态…', 'Loading task status…'));
   } else if (linkedTask) {
     taskContent = h(LinkedTaskPane, { key: JSON.stringify([selected, account, linkedTask.challenge.id, linkedTask.challenge.baseUrl]), session,
-      link: linkedTask, openConversation: openTaskConversation, openError: feedback.openError, query, account, authStatus, active: taskActive, nav });
+      link: linkedTask, openConversation: openTaskConversation, openError: feedback.openError, query, account, authStatus, active: taskActive, nav, onSelectSubmission });
   } else if (session && (archived || projection?.state !== 'ready')) {
     taskContent = h(React.Fragment, null, pane({ state, request: state.submission }),
       !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null);

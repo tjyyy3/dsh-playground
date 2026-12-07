@@ -142,6 +142,7 @@ export const submitCss = `
   .pg-submit-table-card header .pg-submit-kicker { white-space:nowrap; }
   .pg-submit-table-card > p { padding:8px 16px; }
   .pg-submit-table-scroll { overflow:auto; scrollbar-width:thin; }
+  .pg-submit-table-scroll tbody tr { cursor:pointer }
   .pg-submit-table-card table { width:100%; border-collapse:collapse; min-width:650px; }
   .pg-submit-table-card :is(td,th) { padding:0 8px; text-align:start; }
   .pg-submit-table-card :is(td,th):first-child { padding-inline-start:16px; width:42px; white-space:nowrap; }
