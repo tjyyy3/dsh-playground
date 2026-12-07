@@ -503,12 +503,12 @@ test('controller guidance delegates solution work to a separate DSH child when C
   assert.match(context, /preset that exposes subagent/);
   assert.match(context, /If Codex cannot start or ends with a failure.*delegate the unfinished work/);
   assert.match(context, /Never solve the challenge in this controller conversation/);
-  assert.match(context, /task conversation for the specific challenge.*playground_task materials.*authorized paths/);
-  assert.match(context, /Ask the user to grant access through Playground Workbench.*outside the workspace/);
+  assert.match(context, /task conversation for the specific challenge.*playground_task materials.*inside or outside the workspace/);
+  assert.doesNotMatch(context, /grant access/);
   assert.match(context, /The Agent in that task conversation submits only after an explicit user request/);
   assert.match(context, /official CLI or API.*inspection, packaging, and upload/);
   assert.match(context, /playground_task status.*submitPolicy\.announcement.*additional user confirmation/);
-  assert.match(context, /The plugin records authorized material references only/);
+  assert.match(context, /The plugin records material references only/);
   assert.match(context, /Do not delegate Playground submissions/);
   assert.equal(f.controller.initialize({ agent }).kind, 'error', 'chat commands cannot reinitialize the controller');
   agent.session.cwd = `${f.workspaces[0].path}/.`;

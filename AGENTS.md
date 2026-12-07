@@ -60,9 +60,8 @@ title or description uses another language.
   into tracked files.
 - Keep UI-only changes in `src/client/` and rebuild `client.js`; do not modify
   DSH host code from this repo.
-- Workspace materials need no new permission. External paths require a user grant
-  from the browser workbench, for this operation by default or for the task.
-  A material read grant is not a submission grant.
+- Material references inside or outside the workspace need no permission.
+  Recording a material reference is not a submission grant.
 - Playground writes require an explicit user request. The task's **提交**
   button sends one request to that task's existing Agent session. The Agent
   chooses official CLI or API steps from the current challenge requirements.
@@ -81,8 +80,7 @@ title or description uses another language.
   never dispatches. Do not treat a model boolean as user consent. An existing
   confirmation remains valid only for its task, account, references and counts.
   Terminal and HTTP tools are outside this plugin's enforcement boundary.
-- Register known material paths with `playground_task materials`; external
-  paths reuse the workbench material authorization. This records references,
+- Register known material paths with `playground_task materials`. This records references,
   without reading, hashing, counting, packing or checking content. Never reuse
   an old check card's material selection for a new submission.
 - Immediately record every real official attempt ID through

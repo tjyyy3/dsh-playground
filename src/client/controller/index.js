@@ -582,7 +582,7 @@ function ControllerPanel(props) {
   const taskActions = {
     workspaceId, controllerId: expectedId, selectedTask, account: taskAccount, platformBase: configuredBase,
     useSessionAccess: props.useSessionAccess, run: props.run, submission: props.submission,
-    materials: props.materials, materialChanges: props.materialChanges, submissionChanges: props.submissionChanges,
+    submissionChanges: props.submissionChanges,
     refreshProjections: props.refreshProjections, completionScope,
   };
   const detailWorkflow = workflowTasks.find(({ session }) => session.id === row?.childId);

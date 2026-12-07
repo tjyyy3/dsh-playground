@@ -39,16 +39,6 @@ const plugin = {
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = createSnapshotStore(null);
     const submissionChanges = createSnapshotStore(new Map());
-    const materialRevisions = createSnapshotStore(new Map());
-    const materialChanges = {
-      subscribe: (listener) => materialRevisions.subscribe(listener),
-      revision: (sessionId) => materialRevisions.getSnapshot().get(sessionId) ?? 0,
-      publish(sessionId) {
-        const next = new Map(materialRevisions.getSnapshot());
-        next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
-        materialRevisions.set(next);
-      },
-    };
     const controllerSelection = { workspaceId: '', sessionId: '' };
     const controllerDrafts = new Map();
     const appliedStarters = new WeakMap();
@@ -157,11 +147,10 @@ const plugin = {
         ctx.layout.selectPanel('playground');
       },
       refreshProjections: (sessionId) => ctx.sessions.refreshProjections(sessionId),
-      materialChanges, submissionChanges,
+      submissionChanges,
       query, releaseChecks,
       setControllerCodexAccess: (enabled, signal) => requestHost('setControllerCodexAccess', { enabled }, signal),
       installRelease: version => requestHost('installRelease', { version }),
-      materials: (input) => requestHost('materials', input),
       submission: (input) => requestHost('submission', input),
       run: async (sessionId, input) => {
         const result = await requestHost('taskCommand', { sessionId, input });
