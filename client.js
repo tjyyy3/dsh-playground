@@ -221,9 +221,9 @@ var URL_START = /(["'`<]?)\b(?:https?|wss?|ftp):\/\//gi;
 var TRAILING_AUTHORITY = /\b(?:https?|wss?|ftp):\/\/[^\s/?#\\@]+$/i;
 var ASSIGNMENT_BEFORE_URL = new RegExp(String.raw`(?:^|[,;\s])${ASSIGNMENT_KEY}[ \t]*$`);
 var AUTHORITY_END = {
-  '"': /[\s/?#"\\]/,
-  "'": /[\s/?#'\\]/,
-  "`": /[\s/?#`\\]/,
+  '"': /[\s/?#]|(?<!\\)"|\\(?!")/,
+  "'": /[\s/?#]|(?<!\\)'|\\(?!')/,
+  "`": /[\s/?#]|(?<!\\)`|\\(?!`)/,
   "<": /[\s/?#>\\]/,
   "": /[\s/?#]|\\(?!["'])/
 };
@@ -251,7 +251,7 @@ function stripUrlUserinfo(value) {
   for (const field of value.matchAll(FIELD_TOKEN)) {
     const before = value.slice(offset, field.index);
     const authority = TRAILING_AUTHORITY.exec(before);
-    if (authority && (!ASSIGNMENT_BEFORE_URL.test(before.slice(0, authority.index)) || !URL.canParse(authority[0]))) continue;
+    if (authority && (!ASSIGNMENT_BEFORE_URL.test(value.slice(0, offset + authority.index)) || !URL.canParse(authority[0]))) continue;
     const { prefix, quote } = field.groups;
     const end = field.index + field[0].length;
     if (quote) {
