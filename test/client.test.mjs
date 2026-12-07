@@ -10730,6 +10730,8 @@ test('[submit-race] refreshes score details when the same attempt gains a final 
   assert.match(text(view.update(card(evaluating).props)), /oldMetric/);
   const manual = f.btn(view.update(card(evaluating).props), '刷新结果').props.onClick();
   assert.equal(inputs.length, 2);
+  assert.equal(inputs[0].sync, false);
+  assert.equal(inputs[1].sync, undefined);
   const immediate = text(view.update(card(scored).props));
   assert.match(immediate, /71\.5.*评分完成/);
   assert.doesNotMatch(immediate, /oldMetric|Earlier submitter label/);
@@ -13473,7 +13475,7 @@ test('[task-nav] a verified unbound child opens read-only history and returns to
   assert.doesNotMatch(text(score), /打开参赛任务/);
   assert.deepEqual(reads, [
     { action: 'my_attempts', limit: 20, challengeId: challenge.id, baseUrl: railBase, expectedAccountId: railAccount },
-    { action: 'attempt', attemptId: 21, challengeId: challenge.id, baseUrl: railBase },
+    { action: 'attempt', attemptId: 21, challengeId: challenge.id, baseUrl: railBase, sync: false },
   ]);
   const open = buttonLabeled(f, render(pane), '打开任务对话');
   await open.props.onClick();

@@ -71,6 +71,22 @@ async function fixture(t, { content = 'Submit using the official API.', counts =
   return { root, cwd, ctx, client, workflow, exec, calls, browserPeer, submit, record, deliverPrompt, state: () => state, setState: (value) => { state = value; } };
 }
 
+test('authenticated score detail can read a published state or explicitly refresh the result', async (t) => {
+  const f = await fixture(t);
+  const syncModes = [];
+  f.client.getAttempt = async (id, options) => {
+    assert.equal(options.includeScoringDetails, true);
+    syncModes.push(options.sync);
+    return { id, challengeId: 'challenge-a', status: options.sync === false ? 'evaluating' : 'scored' };
+  };
+  const query = { action: 'attempt', attemptId: 7, challengeId: 'challenge-a', includeScoringDetails: true, expectedAccountId: '5' };
+  const passive = await f.ctx.queries.query({ ...query, sync: false }, f.exec.signal);
+  const requested = await f.ctx.queries.query(query, f.exec.signal);
+  assert.equal(passive.status, 'evaluating');
+  assert.equal(requested.status, 'scored');
+  assert.deepEqual(syncModes, [false, undefined]);
+});
+
 for (const route of ['CLI', 'API']) test('#74/#75: one click dispatches references to the existing Agent for an official ' + route + ' challenge', async (t) => {
   const f = await fixture(t, { content: 'Use the official ' + route + ' workflow.' });
   const input = { action: 'request', bundle_path: 'bundle.zip', trace_path: 'trace.json', manifest_path: 'manifest.json' };

@@ -16727,6 +16727,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         attemptId: attempt.id,
         challengeId: attempt.challengeId,
         ...account != null ? { includeScoringDetails: true, expectedAccountId: String(account) } : {},
+        ...!refresh && { sync: false },
         ...attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}
       }, read.signal);
       if (!read.isCurrent()) return;
