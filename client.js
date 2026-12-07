@@ -12717,7 +12717,8 @@ function TaskWorkflow({
   controllerDetail,
   refreshProjections,
   completionScope,
-  reportAttention
+  reportAttention,
+  evaluationReview
 }) {
   const task = state?.task;
   const receipt = state?.receipt;
@@ -12725,6 +12726,7 @@ function TaskWorkflow({
   const platform = webRootOf(platformBase);
   const taskPlatform = webRootOf(task?.baseUrl);
   const taskInScope = (!platform || !taskPlatform || platform === taskPlatform) && (!expectedWorkspaceId || workspaceId === expectedWorkspaceId);
+  const review = inline && task && task.mode !== "author" && taskInScope && evaluationReview?.taskId === sessionId ? evaluationReview : void 0;
   const context = [account == null ? null : String(account), platform || taskPlatform, workspaceId, sessionId, task?.challengeId, task?.mode];
   const identity = useRequestScope([...context, taskPlatform, cwd, activeView, rail && authorizationScope]);
   const submissionKey = JSON.stringify(context);
@@ -12765,7 +12767,11 @@ function TaskWorkflow({
     request?.requestId,
     request?.status,
     accessRequest?.requestId,
-    JSON.stringify(files)
+    JSON.stringify(files),
+    review?.id,
+    review?.taskLabel,
+    review?.artifact,
+    review?.completedAt
   ]);
   const resumeIdentity = React20.useMemo(() => ({}), [
     authorizationScope,
@@ -12943,23 +12949,26 @@ function TaskWorkflow({
     running: msg("平台已接收，处理中", "Received by the platform and processing"),
     final: msg("平台已返回最终结果", "Final result received")
   };
-  const materialReferenceInputs = /* @__PURE__ */ __name((inputsDisabled) => [
+  const materialFieldsWithLabels = [
     ["outputs_path", msg("产物目录", "Output directory"), msg("解题输出所在的文件夹。", "The folder containing the solution outputs.")],
     ["bundle_path", msg("评测包路径", "Evaluation bundle path"), msg("已准备好的评测文件包。", "The file packaged for evaluation.")],
     ["trace_path", msg("执行轨迹路径", "Execution trace path"), msg("已有的解题过程记录。", "The existing record of the work performed.")],
     ["manifest_path", msg("Manifest 路径", "Manifest path"), msg("列出提交材料的清单文件。", "The manifest listing the submission materials.")]
-  ].map(([key2, label2, description2]) => h(
+  ];
+  const materialReferenceInputs = /* @__PURE__ */ __name((inputsDisabled) => materialFieldsWithLabels.map(([key2, label2, description2]) => h(
     "label",
     { key: key2, className: inline ? void 0 : "pg-field" },
     label2,
     h("input", {
       className: "pg-input",
+      name: review ? key2 : void 0,
       value: files[key2] || "",
       disabled: inputsDisabled,
       onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
     }),
     h("small", null, description2)
   )), "materialReferenceInputs");
+  const materialReferenceNote = h("p", { className: "pg-note" }, msg("必需材料与格式以题面为准。留空不代表材料已经齐全。这里只传递路径，不读取内容或检查格式。外部材料需先授权。", "The statement specifies the required materials and formats. Leaving these blank does not confirm the materials are complete. Only paths are passed. Contents and formats are unchecked. External materials require permission."));
   const materialReferences = /* @__PURE__ */ __name((inputsDisabled) => h(
     "details",
     { className: inline ? "pg-submit-references" : "pg-advanced" },
@@ -12970,7 +12979,7 @@ function TaskWorkflow({
       h("small", null, msg("通常可以留空，由助手按题面处理。要指定已有文件的位置时再展开。", "Usually you can leave these blank. The assistant follows the challenge instructions. Expand to specify the location of existing files."))
     ),
     h("div", { className: inline ? void 0 : "pg-form" }, ...materialReferenceInputs(inputsDisabled)),
-    h("p", { className: "pg-note" }, msg("必需材料与格式以题面为准。留空不代表材料已经齐全。这里只传递路径，不读取内容或检查格式。外部材料需先授权。", "The statement specifies the required materials and formats. Leaving these blank does not confirm the materials are complete. Only paths are passed. Contents and formats are unchecked. External materials require permission."))
+    materialReferenceNote
   ), "materialReferences");
   if (inline) {
     const risk = showQuota;
@@ -12984,7 +12993,46 @@ function TaskWorkflow({
     ) : submissionCountsLine(counts);
     const riskText = msg("继续可能消耗提交名额。", "Continuing may use a submission slot.");
     const announcement = msg("提交会交给本任务的 Agent，按官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent uses the official CLI or API, then links the submission ID and tracks the result.");
-    const referenceFields = materialReferences(disabled || active || risk);
+    const inputsDisabled = disabled || active || risk;
+    const reviewAttributes = review ? { "data-evaluation-review": review.id } : {};
+    const referenceFields = review ? h(
+      React20.Fragment,
+      null,
+      h("h3", null, msg("提交评测核对", "Evaluation submission review")),
+      h(
+        "p",
+        { "data-field": "original-task", style: { overflowWrap: "anywhere" } },
+        msg("原任务", "Original task"),
+        " · ",
+        review.taskLabel,
+        " ",
+        h("code", null, review.taskId)
+      ),
+      h(
+        "p",
+        { "data-field": "reported-artifact", style: { overflowWrap: "anywhere" } },
+        msg("回传的产物名称", "Reported artifact name"),
+        " · ",
+        review.artifact || msg("未报告", "None reported")
+      ),
+      review.completedAt ? h(
+        "p",
+        { "data-field": "reported-completed-at" },
+        msg("回传的完成时间", "Reported completion time"),
+        " · ",
+        review.completedAt
+      ) : null,
+      h(
+        "section",
+        { className: "pg-submit-references", "aria-label": msg("材料引用（可选）", "Material references (optional)") },
+        h("div", null, ...materialReferenceInputs(inputsDisabled)),
+        materialReferenceNote
+      )
+    ) : materialReferences(inputsDisabled);
+    const requestSubmission = /* @__PURE__ */ __name(() => {
+      const references = review ? Object.fromEntries(materialFieldsWithLabels.flatMap(([key2]) => typeof files[key2] === "string" ? [[key2, files[key2]]] : [])) : files;
+      return act({ action: "request", ...references });
+    }, "requestSubmission");
     const cancel = canCancel ? h("button", {
       type: "button",
       className: "pg-button",
@@ -12993,7 +13041,7 @@ function TaskWorkflow({
     }, msg("取消本次请求", "Cancel this request")) : null;
     const controls = task?.mode === "author" ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation")) : task && (risk ? h(
       "section",
-      { className: "pg-submit-risk", "aria-label": msg("本次提交有配额风险", "Submission quota risk") },
+      { className: "pg-submit-risk", ...reviewAttributes, "aria-label": msg("本次提交有配额风险", "Submission quota risk") },
       h("header", null, h("span", { "aria-hidden": true }, "⚠"), h(
         "div",
         null,
@@ -13027,12 +13075,22 @@ function TaskWorkflow({
       )
     ) : h(
       "section",
-      { className: "pg-submit-request" },
+      { className: "pg-submit-request", ...reviewAttributes },
       referenceFields,
       h(
         "div",
         { className: "pg-actions" },
-        h("button", { type: "button", className: "pg-button pg-primary", disabled: disabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "pg-button pg-primary",
+            disabled: disabled || active || pendingQuota,
+            "data-action": review ? "confirm-evaluation-submission" : void 0,
+            onClick: requestSubmission
+          },
+          review ? msg("确认提交评测", "Confirm evaluation submission") : msg("提交", "Submit")
+        ),
         cancel,
         h("p", { className: "pg-note" }, stages2[request?.status] || announcement)
       ),
@@ -13698,7 +13756,7 @@ function ValidationPreview({ context, loading, constraint, renderFactorySlot }) 
           h("ul", { className: "pg-validation-list" }, context.materialReferences.map((reference, index) => h("li", { key: index }, h("code", null, reference))))
         ) : null
       )],
-      [msg("你的限制", "Your constraint"), constraint == null ? null : constraint.trim() || msg("未填写（可选）", "None entered (optional)")]
+      [msg("你的限制", "Your constraint"), constraint == null ? null : constraint?.trim() || msg("未填写（可选）", "None entered (optional)")]
     ]) : null
   );
 }
@@ -13920,13 +13978,14 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
   const statusLabel = status === "running" && entry.startedAt ? ["原任务已开始验证", "The original task has started validation"] : status && (Object.hasOwn(statuses, status) ? statuses[status] : statuses.unknown);
   const isController = variant === "controller";
   const canPrepare = Boolean(start || previewRequest && (!entry || entry.retryPlanning));
-  const canPreview = Boolean(previewRequest);
-  const preview = canPreview ? previewState?.value : void 0;
-  const checkingPreview = canPreview && Boolean(previewState?.loading);
+  const handoff = entry?.handoff;
+  const canPreview = Boolean(handoff || previewRequest);
+  const preview = !handoff && previewRequest ? previewState?.value : void 0;
+  const checkingPreview = Boolean(!handoff && previewRequest && previewState?.loading);
   const previewBlocked = preview?.kind === "blocked";
   const canSend = Boolean(start && !busy && !checkingPreview && !previewBlocked);
   const checkPreview = /* @__PURE__ */ __name(() => {
-    if (!busy && !checkingPreview) void previewRequest();
+    if (!busy && !checkingPreview) void previewRequest?.();
   }, "checkPreview");
   const recheckPreview = /* @__PURE__ */ __name(() => {
     const disclosure = previewDisclosure.current;
@@ -13999,18 +14058,18 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
     ) : null,
     unavailableReason && !previewBlocked && !checkingPreview ? h("p", { className: "pg-validation-muted pg-validation-body" }, unavailableReason) : null,
     canPreview ? details(
-      !entry ? msg("查看发送内容", "Preview handoff") : msg("查看当前题面与任务", "View current statement and task"),
+      handoff ? msg("查看交接内容", "View delivered handoff") : canPrepare ? msg("查看发送内容", "Preview handoff") : msg("查看当前题面与任务", "View current statement and task"),
       h(ValidationPreview, {
-        context: preview?.kind === "preview" ? preview.context : void 0,
+        context: handoff?.context || (preview?.kind === "preview" ? preview.context : void 0),
         loading: checkingPreview,
-        constraint: canPrepare ? constraint : entry?.constraint,
+        constraint: handoff ? handoff.constraint : canPrepare ? constraint : entry?.constraint,
         renderFactorySlot
       }),
       {
-        key: entry ? "current-context" : "handoff-preview",
+        key: handoff ? "delivered-handoff" : canPrepare ? "handoff-preview" : "current-context",
         ref: previewDisclosure,
         onToggle: /* @__PURE__ */ __name((event) => {
-          if (event.target === event.currentTarget && event.currentTarget.open) checkPreview();
+          if (!handoff && event.target === event.currentTarget && event.currentTarget.open && (!preview || previewBlocked)) checkPreview();
         }, "onToggle")
       }
     ) : null,
@@ -14058,7 +14117,7 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
       plan: entry.plan,
       ready: status === "plan_ready",
       renderFactorySlot,
-      busy: busy || checkingPreview || previewBlocked,
+      busy,
       confirm: confirm && (() => run(() => confirm(), true))
     }) : null,
     entry ? h(ValidationProgress, { entry }) : null,
@@ -15082,7 +15141,7 @@ function ControllerPanel(props) {
       rowsPending: tasks?.kind !== "ready"
     };
   });
-  const showHistory = /* @__PURE__ */ __name((item, challenge, attempt, { fromView = "controller", automatic = false } = {}) => {
+  const showHistory = /* @__PURE__ */ __name((item, challenge, attempt, { fromView = "controller", automatic = false, validationId } = {}) => {
     const latest = navigation.current;
     if (latest.view !== fromView || latest.expectedId !== expectedId || latest.workspaceId !== workspaceId || latest.taskAccount !== taskAccount || latest.configuredBase !== configuredBase) return;
     if (latest.authStatus === "checking" || latest.authStatus === "unavailable") {
@@ -15090,7 +15149,15 @@ function ControllerPanel(props) {
       return;
     }
     const address = item && { parentSessionId: expectedId, childSessionId: item.childId, mode: item.mode };
-    const target = { address, challengeId: challenge.id, baseUrl: challenge.baseUrl, attempt, account: taskAccount, workspaceId };
+    const target = {
+      address,
+      challengeId: challenge.id,
+      baseUrl: challenge.baseUrl,
+      attempt,
+      account: taskAccount,
+      workspaceId,
+      ...validationId && { validationId }
+    };
     const destination = address && resolveControllerDestination(
       target,
       latest.sessions,
@@ -15127,7 +15194,7 @@ function ControllerPanel(props) {
       challengeId,
       baseUrl: configuredBase,
       authorId: entry.authorId ?? taskAccount
-    } : void 0, navigationOptions);
+    } : void 0, scoring ? navigationOptions : { validationId: entry.id });
     if (opened && scoring && entry.composerRequest) {
       const previous = openedComposerRequests.current.get(entry.controllerId) ?? -1;
       openedComposerRequests.current.set(entry.controllerId, Math.max(previous, entry.composerRequest.seq));
@@ -16910,6 +16977,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React26.useState({});
   const [preview, setPreview] = React26.useState({});
+  const [openedPreview, setOpenedPreview] = React26.useState(null);
   const load = /* @__PURE__ */ __name(async (refresh = false) => {
     if (!query || !active) return;
     const read = scope.begin("detail");
@@ -16958,8 +17026,10 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const scoreMax = value.scoringState?.scoreMax;
   const entry = validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId);
   const previewState = preview.scope === scope ? preview : void 0;
-  const canInspect = active && validationFlow?.enabled && Number.isFinite(finalScore) && typeof validationFlow.inspect === "function";
-  const previewRequest = canInspect ? async () => {
+  const canInspect = active && validationFlow?.enabled && Number.isFinite(finalScore) && !entry?.handoff && typeof validationFlow.inspect === "function";
+  const needsAdmission = !entry || entry.retryPlanning;
+  const inspectedHere = openedPreview?.scope === validationFlow?.scope && openedPreview?.key === rowKey(attempt);
+  const readPreview = /* @__PURE__ */ __name(async () => {
     if (scope.pending("preview")) return;
     const read = scope.begin("preview");
     if (!read) return;
@@ -16976,14 +17046,21 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     } finally {
       read.finish();
     }
+  }, "readPreview");
+  React26.useEffect(() => {
+    if (canInspect && (needsAdmission || inspectedHere) && !previewState) void readPreview();
+  }, [scope, canInspect, needsAdmission, inspectedHere, previewState]);
+  const previewRequest = canInspect ? () => {
+    setOpenedPreview({ scope: validationFlow.scope, key: rowKey(attempt) });
+    return readPreview();
   } : void 0;
-  const start = active && validationFlow?.enabled && (row.session || previewState?.value?.kind === "preview") && Number.isFinite(finalScore) && (!entry || entry.retryPlanning) ? (constraint) => validationFlow.update({
+  const start = canInspect && needsAdmission && previewState?.value?.kind === "preview" ? (constraint) => validationFlow.update({
     action: "start",
     attemptId: attempt.id,
     constraint,
     ...entry?.retryPlanning && { retryId: entry.id }
   }) : void 0;
-  const unavailableReason = !entry && !start && (!Number.isFinite(finalScore) ? msg("只能为已出最终评分的提交拟验证计划。", "A validation plan requires a published final score.") : account == null ? msg("登录 Playground 后可拟验证计划。", "Sign in to Playground to draft a validation plan.") : !validationFlow?.enabled ? msg("请选择原任务所在的工作区。", "Choose the workspace that contains the original task.") : msg("请先核实这次提交对应的原任务。", "Verify the original task for this submission before drafting a plan."));
+  const unavailableReason = !entry && !start && (!Number.isFinite(finalScore) ? msg("只能为已出最终评分的提交拟验证计划。", "A validation plan requires a published final score.") : canInspect ? void 0 : account == null ? msg("登录 Playground 后可拟验证计划。", "Sign in to Playground to draft a validation plan.") : !validationFlow?.enabled ? msg("请选择原任务所在的工作区。", "Choose the workspace that contains the original task.") : msg("请先核实这次提交对应的原任务。", "Verify the original task for this submission before drafting a plan."));
   const publishedAt = parsePlatformTime(observed?.createdAt);
   const verifiedScore = attemptScore(observed).finalScore;
   const prior = Number.isFinite(verifiedScore) && row.session ? validationFlow?.entries.filter((item) => item.status === "completed" && item.result && item.taskId === row.session.id && item.challengeId === attempt.challengeId && item.attemptId !== attempt.id && parsePlatformTime(item.sourceCreatedAt) < publishedAt && parsePlatformTime(item.completedAt) <= publishedAt).sort((a, b) => parsePlatformTime(b.sourceCreatedAt) - parsePlatformTime(a.sourceCreatedAt))[0] : void 0;
@@ -17087,7 +17164,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       renderFactorySlot,
       ...validationActions(validationFlow, entry, attempt.id),
       openController: entry && openValidationController && (() => openValidationController(entry)),
-      openSubmission: entry && row.session?.id === entry.taskId ? (() => openTask(entry.taskId)) : void 0
+      openSubmission: entry && row.session?.id === entry.taskId ? (() => openTask(entry.taskId, entry.id)) : void 0
     }) : null,
     detail.scope === scope && detail.error ? h("p", { className: "pg-error", role: "alert" }, detail.error) : null,
     h(
@@ -17291,6 +17368,7 @@ function SubmitPage({
   const view = arrived ? !failed && !pending && destination.attempt ? "scores" : "tasks" : tab.view;
   const setView = /* @__PURE__ */ __name((view2) => setTab({ view: view2, destination, failed, pending }), "setView");
   const [picked, setPicked] = React26.useState(null);
+  const [requestedReview, setRequestedReview] = React26.useState(null);
   const [comparison, setComparison] = React26.useState({});
   const [filtersByAccount, setFilters] = React26.useState({});
   const scoreHeading = React26.useRef(null);
@@ -17329,6 +17407,7 @@ function SubmitPage({
   React26.useLayoutEffect(() => {
     if (!arrived) return;
     setView(view);
+    setRequestedReview({ scope: validationFlow?.scope, id: failed ? void 0 : destination.validationId });
     setPicked({ scope: accountScope, attempt: failed || pending ? void 0 : destination.attempt });
     setComparison({ scope: accountScope, keys: [] });
     setFilters({ scope: accountScope, challenge: destination.challengeId });
@@ -17344,6 +17423,15 @@ function SubmitPage({
   const feedback2 = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
   const history = useHistory(query, scoreActive, { account }, 6);
   const session = byId[selected];
+  const reviewId = arrived && !failed ? destination.validationId : requestedReview?.scope === validationFlow?.scope ? requestedReview?.id : void 0;
+  const reviewed = reviewId && validationFlow?.entries.find((entry) => entry.id === reviewId && entry.taskId === session?.id && entry.status === "completed" && entry.result);
+  const evaluationReview = reviewed && {
+    id: reviewed.id,
+    taskId: reviewed.taskId,
+    taskLabel: reviewed.taskLabel,
+    artifact: reviewed.result.artifact,
+    completedAt: reviewed.completedAt
+  };
   const projection = projections?.[selected];
   const state = projection?.state === "ready" ? projection.values?.playgroundTask || {} : stateOf(session) || {};
   const archived = archivedTasks.some(({ id }) => id === selected);
@@ -17382,19 +17470,20 @@ function SubmitPage({
     setFilters({});
     setView("scores");
   }, "openScore");
-  const openTask = /* @__PURE__ */ __name((id) => {
+  const openTask = /* @__PURE__ */ __name((id, validationId) => {
     if (scoreActive && viewScope.isCurrent()) {
       onSelectSubmission?.();
       requestedTaskFocus.current = id;
+      setRequestedReview({ scope: validationFlow?.scope, id: validationId });
       select(id);
       setView("tasks");
     }
   }, "openTask");
   const selectTask = /* @__PURE__ */ __name((id) => {
-    if (taskActive && viewScope.isCurrent()) {
-      onSelectSubmission?.();
-      select(id);
-    }
+    if (!taskActive || !viewScope.isCurrent()) return;
+    onSelectSubmission?.();
+    setRequestedReview(null);
+    select(id);
   }, "selectTask");
   const toggleArchiveList = /* @__PURE__ */ __name((next) => {
     if (taskActive && viewScope.isCurrent()) setShowArchived(next);
@@ -17465,6 +17554,7 @@ function SubmitPage({
       inline: true,
       renderInline: pane,
       diagnostics,
+      evaluationReview,
       suppressError: Boolean(feedback2.openError)
     });
   } else if (!failed) {

@@ -261,6 +261,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React.useState({});
   const [preview, setPreview] = React.useState({});
+  const [openedPreview, setOpenedPreview] = React.useState(null);
   const load = async (refresh = false) => {
     if (!query || !active) return;
     const read = scope.begin('detail');
@@ -301,8 +302,11 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const scoreMax = value.scoringState?.scoreMax;
   const entry = validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId);
   const previewState = preview.scope === scope ? preview : undefined;
-  const canInspect = active && validationFlow?.enabled && Number.isFinite(finalScore) && typeof validationFlow.inspect === 'function';
-  const previewRequest = canInspect ? async () => {
+  const canInspect = active && validationFlow?.enabled && Number.isFinite(finalScore) && !entry?.handoff
+    && typeof validationFlow.inspect === 'function';
+  const needsAdmission = !entry || entry.retryPlanning;
+  const inspectedHere = openedPreview?.scope === validationFlow?.scope && openedPreview?.key === rowKey(attempt);
+  const readPreview = async () => {
     if (scope.pending('preview')) return;
     const read = scope.begin('preview');
     if (!read) return;
@@ -318,14 +322,21 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     } catch {
       if (read.isCurrent()) setPreview({ scope, value: { kind: 'blocked', code: 'validation_unavailable' } });
     } finally { read.finish(); }
+  };
+  React.useEffect(() => {
+    if (canInspect && (needsAdmission || inspectedHere) && !previewState) void readPreview();
+  }, [scope, canInspect, needsAdmission, inspectedHere, previewState]);
+  const previewRequest = canInspect ? () => {
+    setOpenedPreview({ scope: validationFlow.scope, key: rowKey(attempt) });
+    return readPreview();
   } : undefined;
-  const start = active && validationFlow?.enabled && (row.session || previewState?.value?.kind === 'preview')
-    && Number.isFinite(finalScore) && (!entry || entry.retryPlanning)
+  const start = canInspect && needsAdmission && previewState?.value?.kind === 'preview'
     ? (constraint) => validationFlow.update({ action: 'start', attemptId: attempt.id, constraint,
       ...(entry?.retryPlanning && { retryId: entry.id }) }) : undefined;
   const unavailableReason = !entry && !start && (!Number.isFinite(finalScore)
     ? msg('只能为已出最终评分的提交拟验证计划。', 'A validation plan requires a published final score.')
-    : account == null ? msg('登录 Playground 后可拟验证计划。', 'Sign in to Playground to draft a validation plan.')
+    : canInspect ? undefined
+      : account == null ? msg('登录 Playground 后可拟验证计划。', 'Sign in to Playground to draft a validation plan.')
       : !validationFlow?.enabled ? msg('请选择原任务所在的工作区。', 'Choose the workspace that contains the original task.')
         : msg('请先核实这次提交对应的原任务。', 'Verify the original task for this submission before drafting a plan.'));
   const publishedAt = parsePlatformTime(observed?.createdAt);
@@ -381,7 +392,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     validationFlow ? h(ValidationPanel, { key: rowKey(attempt), entry, start, previewState, previewRequest, unavailableReason,
       renderFactorySlot, ...validationActions(validationFlow, entry, attempt.id),
       openController: entry && openValidationController && (() => openValidationController(entry)),
-      openSubmission: entry && row.session?.id === entry.taskId ? (() => openTask(entry.taskId)) : undefined }) : null,
+      openSubmission: entry && row.session?.id === entry.taskId ? (() => openTask(entry.taskId, entry.id)) : undefined }) : null,
     detail.scope === scope && detail.error ? h('p', { className: 'pg-error', role: 'alert' }, detail.error) : null,
     h('div', { className: 'pg-actions' },
       button(msg('刷新结果', 'Refresh result'), () => load(true), { disabled: detail.scope === scope && detail.busy }),
@@ -489,6 +500,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   const view = arrived ? (!failed && !pending && destination.attempt ? 'scores' : 'tasks') : tab.view;
   const setView = (view) => setTab({ view, destination, failed, pending });
   const [picked, setPicked] = React.useState(null);
+  const [requestedReview, setRequestedReview] = React.useState(null);
   const [comparison, setComparison] = React.useState({});
   const [filtersByAccount, setFilters] = React.useState({});
   const scoreHeading = React.useRef(null);
@@ -527,6 +539,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   React.useLayoutEffect(() => {
     if (!arrived) return;
     setView(view);
+    setRequestedReview({ scope: validationFlow?.scope, id: failed ? undefined : destination.validationId });
     setPicked({ scope: accountScope, attempt: failed || pending ? undefined : destination.attempt });
     setComparison({ scope: accountScope, keys: [] });
     setFilters({ scope: accountScope, challenge: destination.challengeId });
@@ -542,6 +555,12 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   const feedback = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
   const history = useHistory(query, scoreActive, { account }, 6);
   const session = byId[selected];
+  const reviewId = arrived && !failed ? destination.validationId
+    : requestedReview?.scope === validationFlow?.scope ? requestedReview?.id : undefined;
+  const reviewed = reviewId && validationFlow?.entries.find((entry) => entry.id === reviewId
+    && entry.taskId === session?.id && entry.status === 'completed' && entry.result);
+  const evaluationReview = reviewed && { id: reviewed.id, taskId: reviewed.taskId, taskLabel: reviewed.taskLabel,
+    artifact: reviewed.result.artifact, completedAt: reviewed.completedAt };
   const projection = projections?.[selected];
   const state = projection?.state === 'ready' ? projection.values?.playgroundTask || {} : stateOf(session) || {};
   const archived = archivedTasks.some(({ id }) => id === selected);
@@ -562,15 +581,21 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
     onSelectSubmission?.();
     setPicked({ scope: accountScope, attempt }); setComparison({ scope: accountScope, keys: [] }); setFilters({}); setView('scores');
   };
-  const openTask = (id) => {
+  const openTask = (id, validationId) => {
     if (scoreActive && viewScope.isCurrent()) {
       onSelectSubmission?.();
       requestedTaskFocus.current = id;
+      setRequestedReview({ scope: validationFlow?.scope, id: validationId });
       select(id);
       setView('tasks');
     }
   };
-  const selectTask = (id) => { if (taskActive && viewScope.isCurrent()) { onSelectSubmission?.(); select(id); } };
+  const selectTask = (id) => {
+    if (!taskActive || !viewScope.isCurrent()) return;
+    onSelectSubmission?.();
+    setRequestedReview(null);
+    select(id);
+  };
   const toggleArchiveList = (next) => { if (taskActive && viewScope.isCurrent()) setShowArchived(next); };
   const taskArchive = archive && { ...archive, busy: feedback.archiveBusy, change: (id, next, options) => {
     if (taskActive && viewScope.isCurrent()) return archive.change(id, next, { ...options, owner: viewScope });
@@ -593,7 +618,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
       !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null);
   } else if (session) {
     taskContent = h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive,
-      inline: true, renderInline: pane, diagnostics, suppressError: Boolean(feedback.openError) });
+      inline: true, renderInline: pane, diagnostics, evaluationReview, suppressError: Boolean(feedback.openError) });
   } else if (!failed) {
     taskContent = h('p', { className: 'pg-note pg-submit-empty', tabIndex: -1, ref: (node) => { nav.heading = node; } },
       taskSessions.length ? msg('请选择参赛任务。', 'Select a participation task.') : msg('暂无参赛任务。', 'No participation tasks yet.'));

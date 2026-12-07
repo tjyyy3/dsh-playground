@@ -659,7 +659,7 @@ function ControllerPanel(props) {
   const navigation = React.useRef(null);
   React.useLayoutEffect(() => { navigation.current = { sessions, controllerTaskAddresses, controllerTaskLinks, view, workspaceId, expectedId,
     archived: workspaces.archivedSessionIds, taskAccount, configuredBase, authStatus, rowsPending: tasks?.kind !== 'ready' }; });
-  const showHistory = (item, challenge, attempt, { fromView = 'controller', automatic = false } = {}) => {
+  const showHistory = (item, challenge, attempt, { fromView = 'controller', automatic = false, validationId } = {}) => {
     const latest = navigation.current;
     if (latest.view !== fromView || latest.expectedId !== expectedId || latest.workspaceId !== workspaceId
       || latest.taskAccount !== taskAccount || latest.configuredBase !== configuredBase) return;
@@ -668,7 +668,8 @@ function ControllerPanel(props) {
       return;
     }
     const address = item && { parentSessionId: expectedId, childSessionId: item.childId, mode: item.mode };
-    const target = { address, challengeId: challenge.id, baseUrl: challenge.baseUrl, attempt, account: taskAccount, workspaceId };
+    const target = { address, challengeId: challenge.id, baseUrl: challenge.baseUrl, attempt, account: taskAccount, workspaceId,
+      ...(validationId && { validationId }) };
     const destination = address && resolveControllerDestination(target, latest.sessions, latest.controllerTaskAddresses,
       latest.controllerTaskLinks, latest.archived, latest.rowsPending);
     if (target.baseUrl !== latest.configuredBase || destination?.kind === 'unavailable') {
@@ -699,7 +700,7 @@ function ControllerPanel(props) {
     const scoring = destination === 'score';
     const opened = showHistory(task, task.challenge, scoring ? {
       id: attemptId, challengeId, baseUrl: configuredBase, authorId: entry.authorId ?? taskAccount,
-    } : undefined, navigationOptions);
+    } : undefined, scoring ? navigationOptions : { validationId: entry.id });
     if (opened && scoring && entry.composerRequest) {
       const previous = openedComposerRequests.current.get(entry.controllerId) ?? -1;
       openedComposerRequests.current.set(entry.controllerId, Math.max(previous, entry.composerRequest.seq));

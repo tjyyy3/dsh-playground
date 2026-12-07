@@ -95,7 +95,7 @@ function ValidationPreview({ context, loading, constraint, renderFactorySlot }) 
           h('ul', { className: 'pg-validation-list' }, context.materialReferences.map((reference, index) =>
             h('li', { key: index }, h('code', null, reference))))) : null)],
       [msg('你的限制', 'Your constraint'), constraint == null ? null
-        : constraint.trim() || msg('未填写（可选）', 'None entered (optional)')],
+        : constraint?.trim() || msg('未填写（可选）', 'None entered (optional)')],
     ]) : null);
 }
 
@@ -265,13 +265,14 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
     : status && (Object.hasOwn(statuses, status) ? statuses[status] : statuses.unknown);
   const isController = variant === 'controller';
   const canPrepare = Boolean(start || (previewRequest && (!entry || entry.retryPlanning)));
-  const canPreview = Boolean(previewRequest);
-  const preview = canPreview ? previewState?.value : undefined;
-  const checkingPreview = canPreview && Boolean(previewState?.loading);
+  const handoff = entry?.handoff;
+  const canPreview = Boolean(handoff || previewRequest);
+  const preview = !handoff && previewRequest ? previewState?.value : undefined;
+  const checkingPreview = Boolean(!handoff && previewRequest && previewState?.loading);
   const previewBlocked = preview?.kind === 'blocked';
   const canSend = Boolean(start && !busy && !checkingPreview && !previewBlocked);
   const checkPreview = () => {
-    if (!busy && !checkingPreview) void previewRequest();
+    if (!busy && !checkingPreview) void previewRequest?.();
   };
   const recheckPreview = () => {
     const disclosure = previewDisclosure.current;
@@ -335,12 +336,14 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
       msg(...(Object.hasOwn(reasons, preview.code) ? reasons[preview.code] : reasons.validation_unavailable))) : null,
     unavailableReason && !previewBlocked && !checkingPreview
       ? h('p', { className: 'pg-validation-muted pg-validation-body' }, unavailableReason) : null,
-    canPreview ? details(!entry ? msg('查看发送内容', 'Preview handoff')
-      : msg('查看当前题面与任务', 'View current statement and task'),
-      h(ValidationPreview, { context: preview?.kind === 'preview' ? preview.context : undefined,
-        loading: checkingPreview, constraint: canPrepare ? constraint : entry?.constraint, renderFactorySlot }),
-      { key: entry ? 'current-context' : 'handoff-preview', ref: previewDisclosure,
-        onToggle: (event) => { if (event.target === event.currentTarget && event.currentTarget.open) checkPreview(); } }) : null,
+    canPreview ? details(handoff ? msg('查看交接内容', 'View delivered handoff')
+      : canPrepare ? msg('查看发送内容', 'Preview handoff') : msg('查看当前题面与任务', 'View current statement and task'),
+      h(ValidationPreview, { context: handoff?.context || (preview?.kind === 'preview' ? preview.context : undefined),
+        loading: checkingPreview, constraint: handoff ? handoff.constraint : canPrepare ? constraint : entry?.constraint, renderFactorySlot }),
+      { key: handoff ? 'delivered-handoff' : canPrepare ? 'handoff-preview' : 'current-context', ref: previewDisclosure,
+        onToggle: (event) => {
+          if (!handoff && event.target === event.currentTarget && event.currentTarget.open && (!preview || previewBlocked)) checkPreview();
+        } }) : null,
     canPrepare ? h('form', { className: 'pg-validation-form', onSubmit: (event) => {
       event.preventDefault();
       if (!canSend) return;
@@ -361,8 +364,7 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
       button(msg('重新检查', 'Check again'), recheckPreview, { disabled: busy })) : null,
     status === 'unknown' && refresh ? h('div', { className: 'pg-validation-actions' },
       button(msg('刷新状态', 'Refresh status'), () => run(refresh), { disabled: busy })) : null,
-    entry?.plan ? h(ValidationPlan, { plan: entry.plan, ready: status === 'plan_ready', renderFactorySlot,
-      busy: busy || checkingPreview || previewBlocked,
+    entry?.plan ? h(ValidationPlan, { plan: entry.plan, ready: status === 'plan_ready', renderFactorySlot, busy,
       confirm: confirm && (() => run(() => confirm(), true)) }) : null,
     entry ? h(ValidationProgress, { entry }) : null,
     entry?.result ? h(ValidationRecord, { result: entry.result, note: entry.note, busy, renderFactorySlot, draft: draft?.note,

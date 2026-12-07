@@ -244,7 +244,7 @@ function useAttentionPresence(report, present) {
 }
 
 function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId, running, allowed, run, submission, materials, t, inline, renderInline, historyCount,
-  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, materialChanges, submissionChanges, rail, controllerDetail, refreshProjections, completionScope, reportAttention }) {
+  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, materialChanges, submissionChanges, rail, controllerDetail, refreshProjections, completionScope, reportAttention, evaluationReview }) {
   const task = state?.task;
   const receipt = state?.receipt;
   const progress = receiptProgress(receipt, t, { running });
@@ -252,6 +252,8 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
   const taskPlatform = webRootOf(task?.baseUrl);
   const taskInScope = (!platform || !taskPlatform || platform === taskPlatform)
     && (!expectedWorkspaceId || workspaceId === expectedWorkspaceId);
+  const review = inline && task && task.mode !== 'author' && taskInScope && evaluationReview?.taskId === sessionId
+    ? evaluationReview : undefined;
   const context = [account == null ? null : String(account), platform || taskPlatform, workspaceId, sessionId, task?.challengeId, task?.mode];
   const identity = useRequestScope([...context, taskPlatform, cwd, activeView, rail && authorizationScope]);
   const submissionKey = JSON.stringify(context);
@@ -289,7 +291,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
   const [accessVisibility, setAccessVisibility] = React.useState({});
   const showAccess = accessVisibility.operation === operation ? accessVisibility.visible : !controllerDetail && Boolean(accessRequest);
   const controlsScope = useRequestScope([operation, running, request?.requestId, request?.status, accessRequest?.requestId,
-    JSON.stringify(files)]);
+    JSON.stringify(files), review?.id, review?.taskLabel, review?.artifact, review?.completedAt]);
   const resumeIdentity = React.useMemo(() => ({}), [authorizationScope, sessionId, task?.challengeId, task?.baseUrl,
     task?.mode, workspaceId, cwd, account, platform, allowed, run, submission, materials, request?.requestId, request?.status,
     accessRequest?.requestId, accessRequest?.operation]);
@@ -410,19 +412,21 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
   const stages = { awaiting_user: msg('等待配额答复，尚未派发', 'Awaiting your quota decision before dispatch'), dispatching: msg('正在交接', 'Handing off'), dispatched: msg('已派发给 Agent，尚未取得新编号', 'Sent to the Agent. Awaiting a submission ID.'),
     not_created: msg('未创建新提交', 'No new submission created'), created: msg('已创建，上传状态未确认', 'Created. Upload unconfirmed.'), uploaded: msg('Agent 报告已上传', 'Agent reports a successful upload'), upload_failed: msg('已创建，Agent 报告上传失败', 'Created. Agent reports an upload failure.'),
     unknown: msg('结果未知，先核对已有提交', 'Outcome unknown. Check existing submissions first.'), running: msg('平台已接收，处理中', 'Received by the platform and processing'), final: msg('平台已返回最终结果', 'Final result received') };
-  const materialReferenceInputs = (inputsDisabled) => [
+  const materialFieldsWithLabels = [
     ['outputs_path', msg('产物目录', 'Output directory'), msg('解题输出所在的文件夹。', 'The folder containing the solution outputs.')],
     ['bundle_path', msg('评测包路径', 'Evaluation bundle path'), msg('已准备好的评测文件包。', 'The file packaged for evaluation.')],
     ['trace_path', msg('执行轨迹路径', 'Execution trace path'), msg('已有的解题过程记录。', 'The existing record of the work performed.')],
     ['manifest_path', msg('Manifest 路径', 'Manifest path'), msg('列出提交材料的清单文件。', 'The manifest listing the submission materials.')],
-  ].map(([key, label, description]) => h('label', { key, className: inline ? undefined : 'pg-field' }, label,
-    h('input', { className: 'pg-input', value: files[key] || '', disabled: inputsDisabled,
+  ];
+  const materialReferenceInputs = (inputsDisabled) => materialFieldsWithLabels.map(([key, label, description]) => h('label', { key, className: inline ? undefined : 'pg-field' }, label,
+    h('input', { className: 'pg-input', name: review ? key : undefined, value: files[key] || '', disabled: inputsDisabled,
       onChange: (event) => setFiles({ ...files, [key]: event.target.value }) }), h('small', null, description)));
+  const materialReferenceNote = h('p', { className: 'pg-note' }, msg('必需材料与格式以题面为准。留空不代表材料已经齐全。这里只传递路径，不读取内容或检查格式。外部材料需先授权。', 'The statement specifies the required materials and formats. Leaving these blank does not confirm the materials are complete. Only paths are passed. Contents and formats are unchecked. External materials require permission.'));
   const materialReferences = (inputsDisabled) => h('details', { className: inline ? 'pg-submit-references' : 'pg-advanced' },
     h('summary', null, msg('材料引用（可选）', 'Material references (optional)'),
       h('small', null, msg('通常可以留空，由助手按题面处理。要指定已有文件的位置时再展开。', 'Usually you can leave these blank. The assistant follows the challenge instructions. Expand to specify the location of existing files.'))),
     h('div', { className: inline ? undefined : 'pg-form' }, ...materialReferenceInputs(inputsDisabled)),
-    h('p', { className: 'pg-note' }, msg('必需材料与格式以题面为准。留空不代表材料已经齐全。这里只传递路径，不读取内容或检查格式。外部材料需先授权。', 'The statement specifies the required materials and formats. Leaving these blank does not confirm the materials are complete. Only paths are passed. Contents and formats are unchecked. External materials require permission.')));
+    materialReferenceNote);
   if (inline) {
     const risk = showQuota;
     const counts = request?.counts;
@@ -435,11 +439,29 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
       : submissionCountsLine(counts);
     const riskText = msg('继续可能消耗提交名额。', 'Continuing may use a submission slot.');
     const announcement = msg('提交会交给本任务的 Agent，按官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。', 'The task Agent uses the official CLI or API, then links the submission ID and tracks the result.');
-    const referenceFields = materialReferences(disabled || active || risk);
+    const inputsDisabled = disabled || active || risk;
+    const reviewAttributes = review ? { 'data-evaluation-review': review.id } : {};
+    const referenceFields = review ? h(React.Fragment, null,
+      h('h3', null, msg('提交评测核对', 'Evaluation submission review')),
+      h('p', { 'data-field': 'original-task', style: { overflowWrap: 'anywhere' } },
+        msg('原任务', 'Original task'), ' · ', review.taskLabel, ' ', h('code', null, review.taskId)),
+      h('p', { 'data-field': 'reported-artifact', style: { overflowWrap: 'anywhere' } },
+        msg('回传的产物名称', 'Reported artifact name'), ' · ', review.artifact || msg('未报告', 'None reported')),
+      review.completedAt ? h('p', { 'data-field': 'reported-completed-at' },
+        msg('回传的完成时间', 'Reported completion time'), ' · ', review.completedAt) : null,
+      h('section', { className: 'pg-submit-references', 'aria-label': msg('材料引用（可选）', 'Material references (optional)') },
+        h('div', null, ...materialReferenceInputs(inputsDisabled)),
+        materialReferenceNote))
+      : materialReferences(inputsDisabled);
+    const requestSubmission = () => {
+      const references = review ? Object.fromEntries(materialFieldsWithLabels.flatMap(([key]) =>
+        typeof files[key] === 'string' ? [[key, files[key]]] : [])) : files;
+      return act({ action: 'request', ...references });
+    };
     const cancel = canCancel ? h('button', { type: 'button', className: 'pg-button', disabled: busy || !allowed,
       onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request')) : null;
     const controls = task?.mode === 'author' ? h('button', { className: 'pg-button', disabled, onClick: () => act({ action: 'mode', mode: 'participate' }) }, msg('切回参赛', 'Switch to participation'))
-      : task && (risk ? h('section', { className: 'pg-submit-risk', 'aria-label': msg('本次提交有配额风险', 'Submission quota risk') },
+      : task && (risk ? h('section', { className: 'pg-submit-risk', ...reviewAttributes, 'aria-label': msg('本次提交有配额风险', 'Submission quota risk') },
         h('header', null, h('span', { 'aria-hidden': true }, '⚠'), h('div', null,
           h('h2', null, msg('本次提交有配额风险', 'Submission quota risk')),
           h('p', null, [countText, limit?.source === 'statement'
@@ -459,9 +481,11 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         h('div', { className: 'pg-submit-risk-actions' },
           h('button', { type: 'button', className: 'pg-button pg-risk', disabled, onClick: () => act({ action: 'confirm_quota', requestId: request.requestId }) }, msg('知悉配额风险，继续本次提交', 'Accept quota risk and continue')),
           cancel, h('small', null, announcement)))
-        : h('section', { className: 'pg-submit-request' }, referenceFields,
+        : h('section', { className: 'pg-submit-request', ...reviewAttributes }, referenceFields,
           h('div', { className: 'pg-actions' },
-            h('button', { type: 'button', className: 'pg-button pg-primary', disabled: disabled || active || pendingQuota, onClick: () => act({ action: 'request', ...files }) }, msg('提交', 'Submit')),
+            h('button', { type: 'button', className: 'pg-button pg-primary', disabled: disabled || active || pendingQuota,
+              'data-action': review ? 'confirm-evaluation-submission' : undefined, onClick: requestSubmission },
+            review ? msg('确认提交评测', 'Confirm evaluation submission') : msg('提交', 'Submit')),
             cancel, h('p', { className: 'pg-note' }, stages[request?.status] || announcement)),
           request?.message ? h('p', { className: 'pg-note' }, request.message) : null));
     return renderInline({ state, request, controls, error, allowed, showSubmissionCounts: Boolean(task && task.mode !== 'author' && !risk),

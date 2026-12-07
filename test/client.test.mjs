@@ -10390,8 +10390,15 @@ test('[submit-page] the linked scorecard starts a validation for the exact attem
   const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
   const score = f.component(history, 'Scorecard');
   const row = { ...score.props.row, session: f.session };
-  const flow = { enabled: true, entries: [], update: async (input) => { requests.push(input); return { kind: 'ready' }; } };
+  let observation = { kind: 'blocked', code: 'controller_unavailable' };
+  const flow = { enabled: true, entries: [], inspect: async () => observation,
+    update: async (input) => { requests.push(input); return { kind: 'ready' }; } };
   const panel = () => f.component(f.renderElement(score, { row, validationFlow: flow }), 'ValidationPanel');
+  assert.equal(panel().props.start, undefined);
+  await panel().props.previewRequest();
+  assert.equal(panel().props.start, undefined);
+  observation = { kind: 'preview', context: { attemptId: 21, challengeId: 'fixture', taskId: f.session.id } };
+  await panel().props.previewRequest();
   await panel().props.start('只用 CPU');
   assert.deepEqual(requests, [{ action: 'start', attemptId: 21, constraint: '只用 CPU' }]);
   const plan = { id: 'plan-21', attemptId: 21, challengeId: 'fixture', status: 'plan_ready',
@@ -10402,6 +10409,37 @@ test('[submit-page] the linked scorecard starts a validation for the exact attem
   assert.equal(current.props.start, undefined);
   await current.props.confirm();
   assert.deepEqual(requests.at(-1), { action: 'confirm', id: 'plan-21' });
+});
+
+test('[submit-page] the evaluation destination carries only the exact completed validation report into its task form', async (t) => {
+  const f = await submitFixture(t);
+  const entry = { id: 'verified-plan', taskId: f.session.id, taskLabel: 'Original task', status: 'completed',
+    result: { artifact: 'reported-output.zip' }, completedAt: '2026-12-01T10:00:00Z' };
+  const destination = { challengeId: 'fixture', validationId: entry.id };
+  const flow = { scope: {}, entries: [entry] };
+  const render = (entries) => f.component(f.renderElement(f.page, { destination, resolution: { kind: 'bound' },
+    validationFlow: { ...flow, entries } }), 'SelectedTask');
+  assert.deepEqual(render([entry]).props.evaluationReview, { id: entry.id, taskId: f.session.id, taskLabel: entry.taskLabel,
+    artifact: entry.result.artifact, completedAt: entry.completedAt });
+  assert.equal(render([{ ...entry, taskId: 'another-task' }]).props.evaluationReview, undefined);
+  assert.equal(render([{ ...entry, status: 'running' }]).props.evaluationReview, undefined);
+});
+
+test('[submit-page] evaluation review exposes current materials before the explicit existing submit request', async (t) => {
+  const sent = [];
+  const f = await submitFixture(t, { state: { ...submitTaskState, materials: { bundle_path: 'current.zip' } },
+    submission: async (input) => { sent.push(input); return { ok: true }; } });
+  const route = f.renderElement(f.workflow(), { evaluationReview: { id: 'completed-plan', taskId: f.session.id,
+    taskLabel: 'Original task', artifact: 'reported-output.zip', completedAt: '2026-12-01T10:00:00Z' } });
+  const review = f.find(route.props.controls, (node) => node.props?.['data-evaluation-review'] === 'completed-plan');
+  assert.match(text(review), /Original task.*reported-output\.zip/);
+  const bundle = f.find(review, (node) => node.type === 'input' && node.props.name === 'bundle_path');
+  assert.equal(bundle.props.value, 'current.zip');
+  assert.deepEqual(sent, []);
+  await f.btn(review, '确认提交评测').props.onClick();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, 'request');
+  assert.equal(sent[0].bundle_path, 'current.zip');
 });
 
 test('[submit-page] an exact preview can verify an unlinked score without sending and cannot survive a workspace change', async (t) => {
