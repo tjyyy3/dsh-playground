@@ -10432,7 +10432,7 @@ test('[submit-page] the compact controller strip reveals a returned plan for exp
   const shell = f.component(f.renderElement(score, { validationFlow: { entries: [] } }), 'ValidationPanel');
   const entry = { id: 'plan-21', attemptId: 21, taskLabel: 'Original task', status: 'controller_received' };
   const show = (entry) => f.renderElement(f.component(f.renderElement(shell, { entry, variant: 'controller',
-    openSubmission() {}, refresh: async () => {} }), 'ValidationEntry'));
+    openSubmission() {}, refresh: async () => false }), 'ValidationEntry'));
   const content = (view) => f.find(view, (node) => node.props?.className === 'pg-validation-content');
   const header = (view) => f.find(view, (node) => node.props?.className === 'pg-validation-header');
   const waiting = show(entry);
@@ -10453,8 +10453,13 @@ test('[submit-page] the compact controller strip reveals a returned plan for exp
   f.btn(collapsed, '查看计划').props.onClick();
   assert.equal(content(show(planned)).props.hidden, false);
 
-  const unknown = show({ ...planned, status: 'unknown' });
+  const unknownEntry = { ...planned, status: 'unknown' };
+  const unknown = show(unknownEntry);
   assert.ok(f.btn(header(unknown), '刷新验证状态'));
+  await f.btn(header(unknown), '刷新验证状态').props.onClick();
+  const refreshFailed = show(unknownEntry);
+  assert.equal(content(refreshFailed).props.hidden, true);
+  assert.ok(refreshFailed.props.children.some((child) => child?.props?.role === 'alert'));
   const completed = show({ ...planned, status: 'completed', result: { summary: 'Reported result', changes: [], outcome: 'Verified' } });
   assert.equal(content(completed).props.hidden, true);
   assert.ok(f.component(header(completed), 'ValidationSubmissionReview'));

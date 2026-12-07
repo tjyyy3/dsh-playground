@@ -14149,7 +14149,7 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
     if (disclosure.open) checkPreview();
     else disclosure.open = true;
   }, "recheckPreview");
-  const errorValue = error || entry?.code || failure;
+  const errorValue = error || failure || entry?.code;
   const errorText = errorValue && (entry?.retryPlanning && errorValue === entry.code && errorValue !== "preview_changed" ? msg("转交被拒绝，原任务未收到计划请求。可以重试。", "The request was refused. The original task did not receive it. You can retry.") : Object.hasOwn(reasons2, errorValue) ? msg(...reasons2[errorValue]) : safeMessage(errorValue.message) || msg("验证操作失败，请在验证详情中查看状态。", "The validation action failed. Check the status in Validation details."));
   React22.useLayoutEffect(() => {
     if (statusLabel && globalThis.document?.activeElement === headingFocus.current) statusFocus.current?.focus();
@@ -14240,10 +14240,10 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
         onClick: /* @__PURE__ */ __name(() => setExpansion({ needsApproval, open: !expanded }), "onClick")
       }, toggleLabel) : null
     ),
+    errorText ? h("p", { className: "pg-validation-error", role: "alert" }, errorText) : null,
     h(
       "div",
       { className: "pg-validation-content", id: contentId, hidden: !expanded },
-      errorText ? h("p", { className: "pg-validation-error", role: "alert" }, errorText) : null,
       previewBlocked ? h(
         "p",
         { className: "pg-validation-error", role: "alert" },
@@ -14389,6 +14389,7 @@ var validationStyles = `
     color:var(--pg-warning-text);
   }
   .pg-validation-status:empty { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  .pg-validation[data-surface=controller] > .pg-validation-error { padding-block-end:8px }
   .pg-validation-details { min-width:0 }
   .pg-validation-details summary { cursor:pointer; color:var(--pg-muted); width:fit-content; max-width:100%; min-height:24px }
   .pg-validation-details summary:hover,.pg-validation-details[open] > summary { color:var(--pg-text) }

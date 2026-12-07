@@ -288,7 +288,7 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
     if (disclosure.open) checkPreview();
     else disclosure.open = true;
   };
-  const errorValue = error || entry?.code || failure;
+  const errorValue = error || failure || entry?.code;
   const errorText = errorValue && (entry?.retryPlanning && errorValue === entry.code && errorValue !== 'preview_changed'
     ? msg('转交被拒绝，原任务未收到计划请求。可以重试。', 'The request was refused. The original task did not receive it. You can retry.')
     : Object.hasOwn(reasons, errorValue) ? msg(...reasons[errorValue])
@@ -356,8 +356,8 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
       refreshInHeader ? refreshButton : null,
       isController ? h('button', { type: 'button', className: 'pg-validation-button is-quiet', 'aria-expanded': expanded,
         'aria-controls': contentId, onClick: () => setExpansion({ needsApproval, open: !expanded }) }, toggleLabel) : null),
-    h('div', { className: 'pg-validation-content', id: contentId, hidden: !expanded },
     errorText ? h('p', { className: 'pg-validation-error', role: 'alert' }, errorText) : null,
+    h('div', { className: 'pg-validation-content', id: contentId, hidden: !expanded },
     previewBlocked ? h('p', { className: 'pg-validation-error', role: 'alert' },
       msg(...(Object.hasOwn(reasons, preview.code) ? reasons[preview.code] : reasons.validation_unavailable))) : null,
     unavailableReason && !previewBlocked && !checkingPreview

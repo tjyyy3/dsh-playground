@@ -46,6 +46,7 @@ export const validationStyles = `
     color:var(--pg-warning-text);
   }
   .pg-validation-status:empty { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  .pg-validation[data-surface=controller] > .pg-validation-error { padding-block-end:8px }
   .pg-validation-details { min-width:0 }
   .pg-validation-details summary { cursor:pointer; color:var(--pg-muted); width:fit-content; max-width:100%; min-height:24px }
   .pg-validation-details summary:hover,.pg-validation-details[open] > summary { color:var(--pg-text) }
