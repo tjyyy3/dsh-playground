@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -118,9 +118,11 @@ test('one Browser record follows the exact child through planning, confirmation 
   for (const response of forwarded) assert.equal(response.entries[0].id, id);
   entry(await f.query('list'), 'planning');
   assert.equal(f.calls.child.length, 1);
+  assert.equal(entry(await f.query('list'), 'planning').deliveries.plan.messageId, 'native-receipt');
   assert.equal(f.calls.child[0].childSessionId, taskId);
   assert.match(f.calls.child[0].content[0].text, /Keep input fixed/);
   assert.match(f.calls.child[0].content[0].text, /Use cases/);
+  assert.match(f.calls.child[0].content[0].text, /private full statement text/);
   assert.doesNotMatch(f.calls.child[0].content[0].text, /fixture-secret/);
   assert.match(f.calls.child[0].content[0].text, /Do not submit, upload/);
   assert.equal((await f.tool('plan', { id, summary: 'Fake', steps: ['No'] }, f.other)).code, 'not_original_task');
@@ -232,7 +234,7 @@ test('early controller forwards and early child callbacks survive delayed acknow
   assert.equal(f.calls.child.length, 2);
 });
 
-test('loss of delivery receipt or restart with a reserved delivery never resends', async (t) => {
+test('after a lost receipt and restart the exact task can resolve the state without another send', async (t) => {
   const f = await fixture(t);
   const { id } = entry(await f.query('start', { attemptId }), 'controller_received');
   f.state.child = async () => { throw Error('Lost admission reply'); };
@@ -240,19 +242,40 @@ test('loss of delivery receipt or restart with a reserved delivery never resends
   f.validation = f.make();
   entry(await f.tool('forward', { id }), 'unknown');
   entry(await f.query('start', { attemptId }), 'unknown');
-  assert.equal((await f.plan(id)).code, 'phase_unavailable');
-  const file = join(f.dataDir, 'records.json');
-  const snapshot = JSON.parse(await readFile(file, 'utf8'));
-  // Emulate the durable intent left behind between persisting execution and getting the DSH receipt.
-  const [saved] = snapshot.records;
-  saved.pending = 'execute';
-  saved.entry.status = 'dispatching';
-  delete saved.entry.code;
-  await writeFile(file, JSON.stringify(snapshot));
+  assert.equal((await f.tool('plan', { id, summary: 'Other task', steps: ['Wrong task'] }, f.other)).code, 'not_original_task');
+  assert.equal(entry(await f.plan(id), 'plan_ready').deliveries.plan, undefined);
+  entry(await f.query('confirm', { id }), 'dispatching');
+  entry(await f.tool('forward', { id }), 'unknown');
   f.validation = f.make();
   assert.equal(entry(await f.query('list'), 'unknown').code, 'delivery_unknown');
   entry(await f.tool('forward', { id }), 'unknown');
-  assert.equal((await f.report(id)).code, 'phase_unavailable');
+  assert.equal(entry(await f.report(id), 'completed').deliveries.execute, undefined);
+  assert.equal(f.calls.wake.length, 2);
+  assert.equal(f.calls.child.length, 2);
+});
+
+test('retries a definite refusal only on an explicit browser retry and keeps the same validation', async (t) => {
+  const f = await fixture(t);
+  f.state.child = async () => { throw Object.assign(Error('Not accepted'), { code: 'subagent/delivery-unavailable' }); };
+  const restriction = `${'Keep the files where they are. '.repeat(20)}Do not overwrite existing results.`;
+  const { id } = entry(await f.query('start', { attemptId, constraint: restriction }), 'controller_received');
+  const refused = entry(await f.tool('forward', { id }), 'blocked');
+  assert.equal(refused.retryPlanning, true);
+  entry(await f.query('start', { attemptId }), 'blocked');
   assert.equal(f.calls.wake.length, 1);
-  assert.equal(f.calls.child.length, 1);
+  const retry = () => f.query('start', { attemptId, retryId: id });
+  const retried = await Promise.all([retry(), retry()]);
+  assert.ok(retried.every((response) => response.entries[0].id === id));
+  assert.equal(f.calls.wake.length, 2);
+  f.state.child = async () => ({ messageId: 'retry-receipt' });
+  const planning = entry(await f.tool('forward', { id }), 'planning');
+  assert.equal(planning.constraint, restriction);
+  assert.match(f.calls.child[1].content[0].text, /Do not overwrite existing results\./);
+  assert.notEqual(f.calls.child[0].requestId, f.calls.child[1].requestId);
+  entry(await f.plan(id), 'plan_ready');
+  entry(await f.query('confirm', { id }), 'dispatching');
+  entry(await f.tool('forward', { id }), 'running');
+  entry(await f.report(id), 'completed');
+  const note = `${'This is a separately verified observation. '.repeat(37)}The final line must survive.`;
+  assert.equal(entry(await f.query('note', { id, note }), 'completed').note, note);
 });

@@ -66,10 +66,13 @@ export const validationStyles = `
   .pg-validation-button { cursor:pointer }
   .pg-validation-button:hover:not(:disabled) { background:var(--pg-hover); border-color:var(--pg-input-outline) }
   .pg-validation-button.is-primary {
-    color:var(--pg-on-accent); background:var(--pg-accent); border-color:var(--pg-accent); font-weight:600;
+    color:var(--dsw-alias-label-primary-foreground,var(--pg-on-accent));
+    background:var(--dsw-alias-button-primary-fill,var(--pg-accent));
+    border-color:var(--dsw-alias-button-primary-fill,var(--pg-accent)); font-weight:600;
   }
   .pg-validation-button.is-primary:hover:not(:disabled) {
-    background:var(--pg-accent-hover); border-color:var(--pg-accent-hover);
+    background:var(--dsw-alias-button-primary-hover,var(--pg-accent-hover));
+    border-color:var(--dsw-alias-button-primary-hover,var(--pg-accent-hover));
   }
   .pg-validation-button:disabled {
     color:var(--pg-muted); background:var(--pg-hover); border-color:var(--pg-control-line); cursor:default;

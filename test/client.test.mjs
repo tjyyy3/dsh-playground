@@ -10365,12 +10365,15 @@ test('[submit-page] compares two explicit final scores and omits dimensions with
 test('[submit-page] clicking a submission row opens its score while the comparison checkbox remains independent', async (t) => {
   const f = await submitFixture(t);
   const opened = [];
-  const pane = f.renderElement(f.openScores(), { history: { items: [submitFinal, submitOlder] },
+  let compare = [JSON.stringify(['fixture', 21, null])];
+  const pane = f.renderElement(f.openScores(), { history: { items: [submitFinal, submitOlder] }, compare,
+    setCompare: (update) => { compare = typeof update === 'function' ? update(compare) : update; },
     setPicked: (attempt) => opened.push(attempt.id) });
   const row = f.find(pane, (node) => node.type === 'tr' && text(node).includes('#20'));
   row.props.onClick({ target: { closest: () => null } });
   row.props.onClick({ target: { closest: () => ({ tagName: 'INPUT' }) } });
   assert.deepEqual(opened, [20]);
+  assert.deepEqual(compare, [JSON.stringify(['fixture', 21, null])]);
 });
 
 test('[submit-page] the linked scorecard starts a validation for the exact attempt and reuses the shared plan', async (t) => {
@@ -10391,6 +10394,28 @@ test('[submit-page] the linked scorecard starts a validation for the exact attem
   assert.equal(current.props.start, undefined);
   await current.props.confirm();
   assert.deepEqual(requests.at(-1), { action: 'confirm', id: 'plan-21' });
+});
+
+test('[submit-page] compares a later result only with a completed validation on the same task and scale', async (t) => {
+  const f = await submitFixture(t, { account: 'account-a' });
+  const attempt = { ...submitFinal, createdAt: '2026-12-01T12:00:00Z',
+    scoringState: { ...submitFinal.scoringState, displayScore: 80, scoreMax: 100 } };
+  const pane = f.renderElement(f.openScores(), { history: { items: [attempt] }, query: async () => attempt });
+  const score = f.component(pane, 'Scorecard');
+  const card = renderWithEffects(f, score);
+  const prior = { attemptId: 10, score: 60, scoreMax: 100, taskId: f.session.id, challengeId: attempt.challengeId,
+    status: 'completed', sourceCreatedAt: '2026-11-29T12:00:00Z', completedAt: '2026-11-30T12:00:00Z',
+    result: { summary: 'Reran the example', changes: ['Pinned the input'], outcome: 'Matched the reference' } };
+  const render = (entry) => card.update({ row: { ...score.props.row, session: f.session }, validationFlow: { entries: [entry] } });
+  render(prior);
+  await settle();
+  const comparable = text(render(prior));
+  assert.match(comparable, /与 #10 验证前对照/);
+  assert.match(comparable, /\+20.*Pinned the input.*Matched the reference/);
+  for (const invalid of [{ scoreMax: 150 }, { taskId: 'another-task' }, { completedAt: '2026-12-02T12:00:00Z' }]) {
+    assert.doesNotMatch(text(render({ ...prior, ...invalid })), /与 #10 验证前对照/);
+  }
+  card.unmount();
 });
 
 for (const switchPlatform of [false, true]) {

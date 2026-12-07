@@ -2,9 +2,9 @@ import * as React from 'react';
 import { useRequestScope } from '../shared/request-scope.js';
 
 const empty = Object.freeze([]);
-const refreshMs = 5000;
+const refreshMs = 12000;
 
-export function useValidationRecords({ validation, workspaceId, account, platformBase, active }) {
+export function useValidationRecords({ validation, workspaceId, account, platformBase, view, active }) {
   const [snapshot, setSnapshot] = React.useState({});
   const [operation, setOperation] = React.useState({});
   const scope = useRequestScope([validation, workspaceId, account, platformBase]);
@@ -44,7 +44,7 @@ export function useValidationRecords({ validation, workspaceId, account, platfor
       scope.abort('list');
       globalThis.document?.removeEventListener?.('visibilitychange', visible);
     };
-  }, [active, enabled, validation, workspaceId, scope]);
+  }, [active, enabled, validation, workspaceId, scope, view]);
 
   async function update(input) {
     if (!active || !enabled || scope.pending('mutation')) return;
@@ -54,9 +54,10 @@ export function useValidationRecords({ validation, workspaceId, account, platfor
     setOperation({ scope, pending: input.action, attemptId: input.attemptId, id: input.id });
     let error;
     try {
-      const value = await validation({ ...input, workspaceId }, request.signal);
+      const value = await validation(input.action === 'list' ? { action: 'list', workspaceId } : { ...input, workspaceId }, request.signal);
       if (!request.isCurrent()) return;
       if (value.kind === 'ready') setSnapshot((previous) => {
+        if (input.action === 'list') return { scope, entries: value.entries };
         const changes = new Map(value.entries.map((entry) => [entry.id, entry]));
         for (const entry of previous.scope === scope ? previous.entries : empty) {
           if (!changes.has(entry.id)) changes.set(entry.id, entry);
@@ -88,6 +89,7 @@ export function validationActions(flow, entry, attemptId = entry?.attemptId) {
     pending: Boolean(operation?.pending),
     error: current && operation.error,
     confirm: entry && (() => flow.update({ action: 'confirm', id: entry.id })),
+    refresh: entry && (() => flow.update({ action: 'list', id: entry.id })),
     saveNote: entry && (async (note) => (await flow.update({ action: 'note', id: entry.id, note }))?.kind === 'ready'),
   };
 }

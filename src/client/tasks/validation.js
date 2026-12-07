@@ -16,6 +16,25 @@ const statuses = {
   unknown: ['验证状态未知', 'Validation status unknown'],
 };
 
+const reasons = {
+  attempt_result_changed: ['平台评分已更新，请刷新评分后核对。', 'The platform score changed. Refresh the score and review it.'],
+  attempt_result_unverified: ['暂时无法核实这次提交的最终评分。', 'The final score for this submission could not be verified.'],
+  attempt_owner_unverified: ['暂时无法核实这次提交属于当前账号。', 'This submission could not be verified for the current account.'],
+  challenge_unverified: ['暂时无法读取这道题的官方题面。', 'The official challenge statement is unavailable.'],
+  controller_unavailable: ['此工作区的主控对话暂不可用。', 'The controller for this workspace is unavailable.'],
+  target_unverified: ['找不到已核实关联的原任务。', 'The linked original task could not be verified.'],
+  attempt_owner_ambiguous: ['多个任务关联了这次提交，无法确认原任务。', 'More than one task is linked to this submission.'],
+  child_mode_unverified: ['原任务当前不支持续聊。', 'The original task cannot currently be resumed.'],
+  permission_denied: ['当前连接无权读取或派发这个任务。', 'This connection cannot read or dispatch this task.'],
+  delivery_unknown: ['送达结果待核对。刷新只查询状态。', 'Delivery is uncertain. Refreshing only checks the status.'],
+};
+
+function receiptText(receipt) {
+  if (!receipt) return null;
+  const time = new Date(receipt.at).toLocaleString();
+  return receipt.messageId ? `${time} · ${receipt.messageId}` : time;
+}
+
 function button(label, onClick, { primary = false, disabled, type = 'button', ref } = {}) {
   return h('button', { type, ref, disabled, onClick,
     className: primary ? 'pg-validation-button is-primary' : 'pg-validation-button' }, label);
@@ -113,20 +132,21 @@ function ValidationRecord({ result, note, saveNote, busy }) {
         copyFeedback === 'copied' ? msg('已复制', 'Copied') : copyFeedback === 'failed' ? msg('无法复制验证结果', 'Could not copy validation result') : null)));
 }
 
-function ValidationEntry({ entry, pending, error, start, confirm, saveNote, openController, openScore, openSubmission, variant }) {
+function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant }) {
   const heading = React.useId();
   const constraintId = React.useId();
   const actionFocus = React.useRef(null);
-  const [constraint, setConstraint] = React.useState('');
+  const [constraint, setConstraint] = React.useState(entry?.constraint ?? '');
   const [working, setWorking] = React.useState(false);
   const [failure, setFailure] = React.useState(null);
   const busy = Boolean(pending || working);
   const status = entry?.status;
   const statusLabel = status && (Object.hasOwn(statuses, status) ? statuses[status] : statuses.unknown);
   const isController = variant === 'controller';
-  const errorValue = error || failure;
-  const errorText = errorValue && (safeMessage(errorValue.message ?? errorValue)
-    || msg('验证操作失败。', 'The validation action failed.'));
+  const errorValue = error || entry?.code || failure;
+  const errorText = errorValue && (Object.hasOwn(reasons, errorValue) ? msg(...reasons[errorValue])
+    : entry?.retryPlanning ? msg('转交被拒绝，原任务未收到计划请求。可以重试。', 'The request was refused. The original task did not receive it. You can retry.')
+      : safeMessage(errorValue.message) || msg('验证操作失败，请在验证详情中查看状态。', 'The validation action failed. Check the status in Validation details.'));
 
   const run = async (action, moveFocus = false) => {
     if (busy) return false;
@@ -164,6 +184,7 @@ function ValidationEntry({ entry, pending, error, start, confirm, saveNote, open
       [msg('参考提交', 'Reference submission'), !isController && attempt != null ? `#${attempt}` : null],
       [msg('平台评分', 'Platform score'), scoreText],
       [msg('原任务', 'Original task'), entry?.taskLabel],
+      [msg('你的限制', 'Your constraint'), !start ? entry?.constraint : undefined],
     ]),
     h('div', { className: 'pg-validation-status', 'data-status': statusLabel ? status : undefined,
       role: 'status', tabIndex: -1, ref: statusLabel ? actionFocus : undefined, 'aria-label': msg('验证状态', 'Validation status') },
@@ -177,8 +198,11 @@ function ValidationEntry({ entry, pending, error, start, confirm, saveNote, open
     h('input', { id: constraintId, type: 'text', maxLength: 1000, value: constraint, readOnly: busy,
       onChange: (event) => setConstraint(event.target.value) }),
     h('div', { className: 'pg-validation-actions' },
-      button(msg('交给主控拟验证计划', 'Ask controller for a validation plan'), undefined,
+      button(entry?.retryPlanning ? msg('重新交给主控', 'Retry through the controller')
+        : msg('交给主控拟验证计划', 'Ask controller for a validation plan'), undefined,
         { type: 'submit', primary: true, disabled: busy }))) : null,
+    status === 'unknown' && refresh ? h('div', { className: 'pg-validation-actions' },
+      button(msg('刷新状态', 'Refresh status'), () => run(refresh), { disabled: busy })) : null,
     entry?.plan ? h(ValidationPlan, { plan: entry.plan, ready: status === 'plan_ready', busy,
       confirm: confirm && (() => run(() => confirm(), true)) }) : null,
     entry?.result ? h(ValidationRecord, { result: entry.result, note: entry.note, busy,
@@ -190,12 +214,17 @@ function ValidationEntry({ entry, pending, error, start, confirm, saveNote, open
       [msg('赛题编号', 'Challenge ID'), entry.challengeId],
       [msg('主控编号', 'Controller ID'), entry.controllerId],
       [msg('任务编号', 'Task ID'), entry.taskId],
-      [msg('状态代码', 'Status code'), entry.code],
+      [msg('主控接收', 'Controller receipt'), receiptText(entry.deliveries?.request)],
+      [msg('转交原任务', 'Original task receipt'), receiptText(entry.deliveries?.plan)],
+      [msg('计划回传', 'Plan returned'), entry.planReturnedAt && receiptText({ at: entry.planReturnedAt })],
+      [msg('执行派工', 'Execution receipt'), receiptText(entry.deliveries?.execute)],
+      [msg('结果回传', 'Result returned'), entry.completedAt && receiptText({ at: entry.completedAt })],
+      [msg('状态代码', 'Status code'), entry.code ?? (typeof error === 'string' ? error : undefined)],
     ])) : null);
 }
 
-export function ValidationPanel({ entry, pending, error, start, confirm, saveNote, openController, openScore, openSubmission, variant = 'score' }) {
+export function ValidationPanel({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant = 'score' }) {
   usePluginLanguage();
-  const key = JSON.stringify([entry?.challengeId, entry?.attemptId, entry?.id]);
-  return h(ValidationEntry, { key, entry, pending, error, start, confirm, saveNote, openController, openScore, openSubmission, variant });
+  const key = JSON.stringify([entry?.challengeId, entry?.attemptId, entry?.id, entry?.retryPlanning]);
+  return h(ValidationEntry, { key, entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant });
 }

@@ -286,7 +286,8 @@ function Scorecard({ row, compared, query, account, active, openTask, onRefresh,
     void load();
     return () => scope.abort('detail');
   }, [scope]);
-  const value = detail.scope === scope && detail.attempt && !olderDetail(attempt, detail.attempt) ? { ...attempt, ...detail.attempt } : attempt;
+  const observed = detail.scope === scope && detail.attempt && !olderDetail(attempt, detail.attempt) ? detail.attempt : undefined;
+  const value = observed ? { ...attempt, ...observed } : attempt;
   const delta = compareFinalScores(value, compared?.attempt);
   const dimensions = scoreDimensions(value);
   const source = submissionStatus(value, row.bundleMissing);
@@ -296,17 +297,21 @@ function Scorecard({ row, compared, query, account, active, openTask, onRefresh,
   const finalScore = attemptScore(value).finalScore;
   const scoreMax = value.scoringState?.scoreMax;
   const entry = validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId);
-  const start = active && validationFlow?.enabled && row.session && Number.isFinite(finalScore) && !entry
-    ? (constraint) => validationFlow.update({ action: 'start', attemptId: attempt.id, constraint }) : undefined;
-  const publishedAt = parsePlatformTime(value.createdAt);
-  const prior = detail.scope === scope && detail.attempt && Number.isFinite(finalScore) && row.session
+  const start = active && validationFlow?.enabled && row.session && Number.isFinite(finalScore) && (!entry || entry.retryPlanning)
+    ? (constraint) => validationFlow.update({ action: 'start', attemptId: attempt.id, constraint,
+      ...(entry?.retryPlanning && { retryId: entry.id }) }) : undefined;
+  const publishedAt = parsePlatformTime(observed?.createdAt);
+  const verifiedScore = attemptScore(observed).finalScore;
+  const verifiedScale = observed?.scoringState?.scoreMax;
+  const prior = Number.isFinite(verifiedScore) && verifiedScale > 0 && row.session
     ? validationFlow?.entries.filter((item) => item.status === 'completed' && item.result && item.taskId === row.session.id
       && item.challengeId === attempt.challengeId && item.attemptId !== attempt.id
+      && item.scoreMax === verifiedScale
       && parsePlatformTime(item.sourceCreatedAt) < publishedAt && parsePlatformTime(item.completedAt) <= publishedAt)
       .sort((a, b) => parsePlatformTime(b.sourceCreatedAt) - parsePlatformTime(a.sourceCreatedAt))[0]
     : undefined;
-  const priorDelta = prior && Number.isFinite(scoreMax) && scoreMax === prior.scoreMax ? Number((finalScore - prior.score).toFixed(4)) : undefined;
-  const feedback = detail.scope === scope && detail.attempt?.scoringDetails;
+  const priorDelta = prior ? Number((verifiedScore - prior.score).toFixed(4)) : undefined;
+  const feedback = observed?.scoringDetails;
   return h('aside', { className: 'pg-submit-scorecard', 'aria-label': msg('评分详情', 'Scorecard') },
     h('header', null, h('div', null,
       h('span', { className: 'pg-submit-kicker' }, `#${attempt.id}`, compared ? msg(' · 对比 2 次提交', ' · Comparing 2 submissions') : ''),
@@ -328,7 +333,7 @@ function Scorecard({ row, compared, query, account, active, openTask, onRefresh,
       feedback.info && feedback.info !== feedback.summary ? h('p', null, feedback.info) : null) : null,
     prior ? h('section', { className: 'pg-validation-official' },
       h('h3', null, msg(`与 #${prior.attemptId} 验证前对照`, `Compared with #${prior.attemptId} before validation`)),
-      h('p', null, scoreText(prior.score), ' → ', scoreText(finalScore),
+      h('p', null, scoreText(prior.score), ' → ', scoreText(verifiedScore),
         priorDelta === undefined ? '' : ` (${priorDelta >= 0 ? '+' : ''}${priorDelta})`),
       h('p', null, prior.result.summary),
       prior.result.changes.length ? h('ul', { className: 'pg-validation-list' },
@@ -346,9 +351,10 @@ function Scorecard({ row, compared, query, account, active, openTask, onRefresh,
       row.session ? button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); }) : null));
 }
 
-function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController }) {
+function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onSelectSubmission }) {
   const scope = useRequestScope([account, query, active]);
   const [updates, setUpdates] = React.useState({});
+  const [compareOpen, showComparison] = React.useState(true);
   const observedRow = (item) => {
     const row = relatedRow(item, tasks, attempts, owners);
     const update = updates.scope === scope ? updates.items[rowKey(item)] : undefined;
@@ -374,14 +380,21 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const available = new Map((loaded || []).map((row) => [rowKey(row.attempt), row]));
   const selectedRows = compare.map((key) => available.get(key)).filter(Boolean);
   const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));
-  const focused = selectedRows.length === 2 ? selectedRows[0] : requested || selectedRows[0] || filtered[0];
-  const compared = selectedRows.length === 2 ? selectedRows[1] : undefined;
+  const comparing = compareOpen && selectedRows.length === 2;
+  const focused = comparing ? selectedRows[0] : requested || selectedRows[0] || filtered[0];
+  const compared = comparing ? selectedRows[1] : undefined;
   const table = useRequestScope([scope, challenge, status, JSON.stringify(filtered.map(({ attempt }) => rowKey(attempt)))]);
   const toggle = (key) => {
-    if (active && table.isCurrent()) setCompare((previous) => previous.includes(key) ? previous.filter((item) => item !== key) : [...previous.slice(-1), key]);
+    if (!active || !table.isCurrent()) return;
+    onSelectSubmission?.();
+    showComparison(true);
+    setCompare((previous) => previous.includes(key) ? previous.filter((item) => item !== key) : [...previous.slice(-1), key]);
   };
   const pick = (attempt) => {
-    if (active && table.isCurrent()) { setCompare([]); setPicked(attempt); }
+    if (!active || !table.isCurrent()) return;
+    onSelectSubmission?.();
+    showComparison(false);
+    setPicked(attempt);
   };
   return h('div', { className: 'pg-submit-scoring' },
     h('dl', { className: 'pg-submit-totals' }, ...[
@@ -427,7 +440,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
 export function SubmitPage({ active, account, accountName, authStatus, platformBase, destination, resolution, destinationError, owners, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
   refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics,
-  validationFlow, openValidationController }) {
+  validationFlow, openValidationController, onSelectSubmission }) {
   const [tab, setTab] = React.useState({ view: 'tasks' });
   const failed = Boolean(destinationError);
   const pending = resolution?.kind === 'pending';
@@ -557,7 +570,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
       filters),
     destinationError ? h('p', { role: 'alert', className: 'pg-error', tabIndex: -1, ref: destinationAlert }, destinationError) : null,
     view === 'tasks' ? taskPane : h(ScoringPane, { key: account ?? '', account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, owners, active: scoreActive,
-      openTask, validationFlow, openValidationController, headingRef: scoreHeading, picked: arrived ? destination.attempt : picked?.scope === accountScope ? picked.attempt : undefined,
+      openTask, validationFlow, openValidationController, onSelectSubmission, headingRef: scoreHeading, picked: arrived ? destination.attempt : picked?.scope === accountScope ? picked.attempt : undefined,
       setPicked: (attempt) => setPicked({ scope: accountScope, attempt }),
       compare: !arrived && comparison.scope === accountScope ? comparison.keys : [], setCompare: (change) =>
         setComparison((previous) => ({ scope: accountScope, keys: typeof change === 'function' ? change(previous.scope === accountScope ? previous.keys : []) : change })) }));

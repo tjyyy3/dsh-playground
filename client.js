@@ -219,12 +219,13 @@ function digestKept(whole, offset) {
   return DIGEST_LEAD.test(clause) && !CREDENTIAL_WORD.test(clause);
 }
 __name(digestKept, "digestKept");
-function cleanDetail(value) {
+function cleanDetail(value, maxChars = DETAIL_CHARS) {
   if (typeof value !== "string") return "";
-  const input = value.length > DETAIL_INPUT_CHARS ? `${value.slice(0, DETAIL_INPUT_CHARS).replace(/[\w+/=.-]*$/, "")} …` : value;
+  const limit = Math.max(DETAIL_INPUT_CHARS, maxChars * 4);
+  const input = value.length > limit ? `${value.slice(0, limit).replace(/[\w+/=.-]*$/, "")} …` : value;
   const text = input.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, " ").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, " ").replace(PEM_PRIVATE_KEY, HIDDEN).replace(AUTH_QUOTED, authQuoted).replace(AUTH_HEADER, authHeader).replace(/\b((?:set-)?cookie)(["']?\s*[:=]\s*)(?!<)[^\s;,'"]+(?:;\s?[^\s;,'"]+)*;?/gi, `$1$2${HIDDEN}`).replace(/\bbearer\s+(?!<)[^\s,;'"]+/gi, `Bearer ${HIDDEN}`).replace(/\beyJ[\w-]{4,}\.[\w-]{4,}(?:\.[\w-]*)?/g, HIDDEN).replace(/\basp_[\w-]+/gi, HIDDEN).replace(KNOWN_SECRET, HIDDEN).replace(/\b((?:https?|wss?|ftp):\/\/[^\s?#'"<>]*)[?#][^\s'"<>]*/gi, "$1").replace(SECRET_PAIR, secretPair).replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<邮箱>").replace(/\bfile:\/\/[^\s'"`<>]*/gi, (url) => pathLeaf(url.replace(/^file:\/\//i, ""))).replace(/(["'`])((?:[A-Za-z]:[\\/]|\\\\)[^"'`]*)\1/g, (_, quote, path) => `${quote}${pathLeaf(path)}${quote}`).replace(WINDOWS_PATH, pathLeaf).replace(POSIX_PATH, (_, lead, path) => `${lead}${pathLeaf(path)}`).replace(/(?<![A-Za-z0-9])[0-9a-f]{32,}(?![A-Za-z0-9])/gi, (run, offset, whole) => run.length === 64 && digestKept(whole, offset) ? run : HIDDEN).replace(/(?<![A-Za-z0-9+/\\_=-])[A-Za-z0-9+/\\_-]{40,}={0,2}/g, (run, offset, whole) => encodedRun(run, whole.slice(offset + run.length)) ? HIDDEN : run).replace(/\s+/g, " ").trim();
   const chars = Array.from(text);
-  return chars.length > DETAIL_CHARS ? `${chars.slice(0, DETAIL_CHARS - 1).join("")}…` : text;
+  return chars.length > maxChars ? `${chars.slice(0, maxChars - 1).join("")}…` : text;
 }
 __name(cleanDetail, "cleanDetail");
 
@@ -13594,6 +13595,24 @@ var statuses = {
   blocked: ["验证受阻", "Validation blocked"],
   unknown: ["验证状态未知", "Validation status unknown"]
 };
+var reasons2 = {
+  attempt_result_changed: ["平台评分已更新，请刷新评分后核对。", "The platform score changed. Refresh the score and review it."],
+  attempt_result_unverified: ["暂时无法核实这次提交的最终评分。", "The final score for this submission could not be verified."],
+  attempt_owner_unverified: ["暂时无法核实这次提交属于当前账号。", "This submission could not be verified for the current account."],
+  challenge_unverified: ["暂时无法读取这道题的官方题面。", "The official challenge statement is unavailable."],
+  controller_unavailable: ["此工作区的主控对话暂不可用。", "The controller for this workspace is unavailable."],
+  target_unverified: ["找不到已核实关联的原任务。", "The linked original task could not be verified."],
+  attempt_owner_ambiguous: ["多个任务关联了这次提交，无法确认原任务。", "More than one task is linked to this submission."],
+  child_mode_unverified: ["原任务当前不支持续聊。", "The original task cannot currently be resumed."],
+  permission_denied: ["当前连接无权读取或派发这个任务。", "This connection cannot read or dispatch this task."],
+  delivery_unknown: ["送达结果待核对。刷新只查询状态。", "Delivery is uncertain. Refreshing only checks the status."]
+};
+function receiptText(receipt) {
+  if (!receipt) return null;
+  const time = new Date(receipt.at).toLocaleString();
+  return receipt.messageId ? `${time} · ${receipt.messageId}` : time;
+}
+__name(receiptText, "receiptText");
 function button3(label2, onClick, { primary = false, disabled, type = "button", ref } = {}) {
   return h("button", {
     type,
@@ -13731,19 +13750,19 @@ function ValidationRecord({ result, note, saveNote, busy }) {
   );
 }
 __name(ValidationRecord, "ValidationRecord");
-function ValidationEntry({ entry, pending, error, start, confirm, saveNote, openController, openScore, openSubmission, variant }) {
+function ValidationEntry({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant }) {
   const heading2 = React22.useId();
   const constraintId = React22.useId();
   const actionFocus = React22.useRef(null);
-  const [constraint, setConstraint] = React22.useState("");
+  const [constraint, setConstraint] = React22.useState(entry?.constraint ?? "");
   const [working, setWorking] = React22.useState(false);
   const [failure, setFailure] = React22.useState(null);
   const busy = Boolean(pending || working);
   const status = entry?.status;
   const statusLabel = status && (Object.hasOwn(statuses, status) ? statuses[status] : statuses.unknown);
   const isController = variant === "controller";
-  const errorValue = error || failure;
-  const errorText = errorValue && (safeMessage(errorValue.message ?? errorValue) || msg("验证操作失败。", "The validation action failed."));
+  const errorValue = error || entry?.code || failure;
+  const errorText = errorValue && (Object.hasOwn(reasons2, errorValue) ? msg(...reasons2[errorValue]) : entry?.retryPlanning ? msg("转交被拒绝，原任务未收到计划请求。可以重试。", "The request was refused. The original task did not receive it. You can retry.") : safeMessage(errorValue.message) || msg("验证操作失败，请在验证详情中查看状态。", "The validation action failed. Check the status in Validation details."));
   const run = /* @__PURE__ */ __name(async (action, moveFocus = false) => {
     if (busy) return false;
     setFailure(null);
@@ -13780,7 +13799,8 @@ function ValidationEntry({ entry, pending, error, start, confirm, saveNote, open
     fields([
       [msg("参考提交", "Reference submission"), !isController && attempt != null ? `#${attempt}` : null],
       [msg("平台评分", "Platform score"), scoreText2],
-      [msg("原任务", "Original task"), entry?.taskLabel]
+      [msg("原任务", "Original task"), entry?.taskLabel],
+      [msg("你的限制", "Your constraint"), !start ? entry?.constraint : void 0]
     ]),
     h(
       "div",
@@ -13814,11 +13834,16 @@ function ValidationEntry({ entry, pending, error, start, confirm, saveNote, open
         "div",
         { className: "pg-validation-actions" },
         button3(
-          msg("交给主控拟验证计划", "Ask controller for a validation plan"),
+          entry?.retryPlanning ? msg("重新交给主控", "Retry through the controller") : msg("交给主控拟验证计划", "Ask controller for a validation plan"),
           void 0,
           { type: "submit", primary: true, disabled: busy }
         )
       )
+    ) : null,
+    status === "unknown" && refresh ? h(
+      "div",
+      { className: "pg-validation-actions" },
+      button3(msg("刷新状态", "Refresh status"), () => run(refresh), { disabled: busy })
     ) : null,
     entry?.plan ? h(ValidationPlan, {
       plan: entry.plan,
@@ -13842,15 +13867,20 @@ function ValidationEntry({ entry, pending, error, start, confirm, saveNote, open
       [msg("赛题编号", "Challenge ID"), entry.challengeId],
       [msg("主控编号", "Controller ID"), entry.controllerId],
       [msg("任务编号", "Task ID"), entry.taskId],
-      [msg("状态代码", "Status code"), entry.code]
+      [msg("主控接收", "Controller receipt"), receiptText(entry.deliveries?.request)],
+      [msg("转交原任务", "Original task receipt"), receiptText(entry.deliveries?.plan)],
+      [msg("计划回传", "Plan returned"), entry.planReturnedAt && receiptText({ at: entry.planReturnedAt })],
+      [msg("执行派工", "Execution receipt"), receiptText(entry.deliveries?.execute)],
+      [msg("结果回传", "Result returned"), entry.completedAt && receiptText({ at: entry.completedAt })],
+      [msg("状态代码", "Status code"), entry.code ?? (typeof error === "string" ? error : void 0)]
     ])) : null
   );
 }
 __name(ValidationEntry, "ValidationEntry");
-function ValidationPanel({ entry, pending, error, start, confirm, saveNote, openController, openScore, openSubmission, variant = "score" }) {
+function ValidationPanel({ entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant = "score" }) {
   usePluginLanguage();
-  const key2 = JSON.stringify([entry?.challengeId, entry?.attemptId, entry?.id]);
-  return h(ValidationEntry, { key: key2, entry, pending, error, start, confirm, saveNote, openController, openScore, openSubmission, variant });
+  const key2 = JSON.stringify([entry?.challengeId, entry?.attemptId, entry?.id, entry?.retryPlanning]);
+  return h(ValidationEntry, { key: key2, entry, pending, error, start, confirm, refresh, saveNote, openController, openScore, openSubmission, variant });
 }
 __name(ValidationPanel, "ValidationPanel");
 
@@ -13923,10 +13953,13 @@ var validationStyles = `
   .pg-validation-button { cursor:pointer }
   .pg-validation-button:hover:not(:disabled) { background:var(--pg-hover); border-color:var(--pg-input-outline) }
   .pg-validation-button.is-primary {
-    color:var(--pg-on-accent); background:var(--pg-accent); border-color:var(--pg-accent); font-weight:600;
+    color:var(--dsw-alias-label-primary-foreground,var(--pg-on-accent));
+    background:var(--dsw-alias-button-primary-fill,var(--pg-accent));
+    border-color:var(--dsw-alias-button-primary-fill,var(--pg-accent)); font-weight:600;
   }
   .pg-validation-button.is-primary:hover:not(:disabled) {
-    background:var(--pg-accent-hover); border-color:var(--pg-accent-hover);
+    background:var(--dsw-alias-button-primary-hover,var(--pg-accent-hover));
+    border-color:var(--dsw-alias-button-primary-hover,var(--pg-accent-hover));
   }
   .pg-validation-button:disabled {
     color:var(--pg-muted); background:var(--pg-hover); border-color:var(--pg-control-line); cursor:default;
@@ -13939,8 +13972,8 @@ var validationStyles = `
 // src/client/tasks/validation-state.js
 var React23 = __toESM(require("react"), 1);
 var empty = Object.freeze([]);
-var refreshMs = 5e3;
-function useValidationRecords({ validation, workspaceId, account, platformBase, active }) {
+var refreshMs = 12e3;
+function useValidationRecords({ validation, workspaceId, account, platformBase, view, active }) {
   const [snapshot, setSnapshot] = React23.useState({});
   const [operation, setOperation] = React23.useState({});
   const scope = useRequestScope([validation, workspaceId, account, platformBase]);
@@ -13978,7 +14011,7 @@ function useValidationRecords({ validation, workspaceId, account, platformBase, 
       scope.abort("list");
       globalThis.document?.removeEventListener?.("visibilitychange", visible);
     };
-  }, [active, enabled, validation, workspaceId, scope]);
+  }, [active, enabled, validation, workspaceId, scope, view]);
   async function update(input) {
     if (!active || !enabled || scope.pending("mutation")) return;
     const request = scope.begin("mutation");
@@ -13987,9 +14020,10 @@ function useValidationRecords({ validation, workspaceId, account, platformBase, 
     setOperation({ scope, pending: input.action, attemptId: input.attemptId, id: input.id });
     let error;
     try {
-      const value = await validation({ ...input, workspaceId }, request.signal);
+      const value = await validation(input.action === "list" ? { action: "list", workspaceId } : { ...input, workspaceId }, request.signal);
       if (!request.isCurrent()) return;
       if (value.kind === "ready") setSnapshot((previous) => {
+        if (input.action === "list") return { scope, entries: value.entries };
         const changes = new Map(value.entries.map((entry) => [entry.id, entry]));
         for (const entry of previous.scope === scope ? previous.entries : empty) {
           if (!changes.has(entry.id)) changes.set(entry.id, entry);
@@ -14021,6 +14055,7 @@ function validationActions(flow, entry, attemptId = entry?.attemptId) {
     pending: Boolean(operation?.pending),
     error: current && operation.error,
     confirm: entry && (() => flow.update({ action: "confirm", id: entry.id })),
+    refresh: entry && (() => flow.update({ action: "list", id: entry.id })),
     saveNote: entry && (async (note) => (await flow.update({ action: "note", id: entry.id, note }))?.kind === "ready")
   };
 }
@@ -14275,10 +14310,8 @@ function ControllerPanel(props) {
   const [catalogDestination, setCatalogDestination] = React24.useState(null);
   const workspacePicker = React24.useRef(null);
   const selectTab = /* @__PURE__ */ __name((tab) => {
-    if (tab === "submissions" && view === "controller") {
-      const request = validations.find((entry) => entry.origin === "controller" && Date.parse(entry.createdAt) >= validationVisit && !openedValidationScores.current.has(entry.id));
-      if (request && validationHistory(true, request)) return;
-    }
+    validationReturn.current = tab === "submissions" && view === "controller" && manualValidationVisit.current !== validationVisit ? { scope: validationScope, visit: validationVisit } : null;
+    if (openNewValidationScore()) return;
     if (tab === "catalog" && view !== "catalog") setCatalogNotice(null);
     if (tab === "author" && !authorWorkspaceId) {
       const id = workspaceId || (workspaces.items.length === 1 ? workspaces.items[0].workspaceId : "");
@@ -14742,10 +14775,14 @@ function ControllerPanel(props) {
     workspaceId,
     account: taskAccount,
     platformBase: configuredBase,
+    view,
     active: workbenchActive && ["controller", "submissions"].includes(view)
   });
   const [validationId, selectValidation] = React24.useState("");
   const openedValidationScores = React24.useRef(/* @__PURE__ */ new Set());
+  const validationReturn = React24.useRef(null);
+  const manualValidationVisit = React24.useRef(null);
+  const validationScope = JSON.stringify([workspaceId, expectedId, taskAccount, configuredBase]);
   const validationVisit = React24.useMemo(() => Date.now(), [view, workspaceId, taskAccount]);
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
   const taskRevision = JSON.stringify([
@@ -14837,6 +14874,18 @@ function ControllerPanel(props) {
     if (opened && score) openedValidationScores.current.add(entry.id);
     return opened;
   }, "validationHistory");
+  function openNewValidationScore() {
+    const pending = validationReturn.current;
+    if (!pending || pending.scope !== validationScope) return false;
+    const request = validations.find((entry) => entry.origin === "controller" && Date.parse(entry.createdAt) >= pending.visit && !openedValidationScores.current.has(entry.id));
+    if (!request || !validationHistory(true, request)) return false;
+    validationReturn.current = null;
+    return true;
+  }
+  __name(openNewValidationScore, "openNewValidationScore");
+  React24.useEffect(() => {
+    if (view === "submissions") openNewValidationScore();
+  }, [view, validationScope, validationFlow.entries, taskRows]);
   const openValidationController = /* @__PURE__ */ __name((entry) => {
     if (entry.controllerId !== expectedId) return;
     selectValidation(entry.id);
@@ -15401,7 +15450,10 @@ function ControllerPanel(props) {
             msg("参赛验证", "Submission validations"),
             h(
               "select",
-              { value: validationEntry.id, onChange: /* @__PURE__ */ __name((event) => selectValidation(event.target.value), "onChange") },
+              { value: validationEntry.id, onChange: /* @__PURE__ */ __name((event) => {
+                manualValidationVisit.current = validationVisit;
+                selectValidation(event.target.value);
+              }, "onChange") },
               validations.map(({ id, attemptId }) => h("option", { key: id, value: id }, `#${attemptId}`))
             )
           ) : null,
@@ -15479,7 +15531,10 @@ function ControllerPanel(props) {
         controllerWorkspaceId: workspaceId,
         submissionDestination,
         validationFlow,
-        openValidationController
+        openValidationController,
+        onSelectSubmission: /* @__PURE__ */ __name(() => {
+          validationReturn.current = null;
+        }, "onSelectSubmission")
       } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {} })) : null),
       authoringView ? h(AuthoringPanel, {
         key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
@@ -16616,7 +16671,8 @@ function Scorecard({ row, compared, query, account, active, openTask, onRefresh,
     void load();
     return () => scope.abort("detail");
   }, [scope]);
-  const value = detail.scope === scope && detail.attempt && !olderDetail(attempt, detail.attempt) ? { ...attempt, ...detail.attempt } : attempt;
+  const observed = detail.scope === scope && detail.attempt && !olderDetail(attempt, detail.attempt) ? detail.attempt : void 0;
+  const value = observed ? { ...attempt, ...observed } : attempt;
   const delta = compareFinalScores(value, compared?.attempt);
   const dimensions = scoreDimensions(value);
   const source = submissionStatus(value, row.bundleMissing);
@@ -16626,11 +16682,18 @@ function Scorecard({ row, compared, query, account, active, openTask, onRefresh,
   const finalScore = attemptScore(value).finalScore;
   const scoreMax = value.scoringState?.scoreMax;
   const entry = validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId);
-  const start = active && validationFlow?.enabled && row.session && Number.isFinite(finalScore) && !entry ? (constraint) => validationFlow.update({ action: "start", attemptId: attempt.id, constraint }) : void 0;
-  const publishedAt = parsePlatformTime(value.createdAt);
-  const prior = detail.scope === scope && detail.attempt && Number.isFinite(finalScore) && row.session ? validationFlow?.entries.filter((item) => item.status === "completed" && item.result && item.taskId === row.session.id && item.challengeId === attempt.challengeId && item.attemptId !== attempt.id && parsePlatformTime(item.sourceCreatedAt) < publishedAt && parsePlatformTime(item.completedAt) <= publishedAt).sort((a, b) => parsePlatformTime(b.sourceCreatedAt) - parsePlatformTime(a.sourceCreatedAt))[0] : void 0;
-  const priorDelta = prior && Number.isFinite(scoreMax) && scoreMax === prior.scoreMax ? Number((finalScore - prior.score).toFixed(4)) : void 0;
-  const feedback2 = detail.scope === scope && detail.attempt?.scoringDetails;
+  const start = active && validationFlow?.enabled && row.session && Number.isFinite(finalScore) && (!entry || entry.retryPlanning) ? (constraint) => validationFlow.update({
+    action: "start",
+    attemptId: attempt.id,
+    constraint,
+    ...entry?.retryPlanning && { retryId: entry.id }
+  }) : void 0;
+  const publishedAt = parsePlatformTime(observed?.createdAt);
+  const verifiedScore = attemptScore(observed).finalScore;
+  const verifiedScale = observed?.scoringState?.scoreMax;
+  const prior = Number.isFinite(verifiedScore) && verifiedScale > 0 && row.session ? validationFlow?.entries.filter((item) => item.status === "completed" && item.result && item.taskId === row.session.id && item.challengeId === attempt.challengeId && item.attemptId !== attempt.id && item.scoreMax === verifiedScale && parsePlatformTime(item.sourceCreatedAt) < publishedAt && parsePlatformTime(item.completedAt) <= publishedAt).sort((a, b) => parsePlatformTime(b.sourceCreatedAt) - parsePlatformTime(a.sourceCreatedAt))[0] : void 0;
+  const priorDelta = prior ? Number((verifiedScore - prior.score).toFixed(4)) : void 0;
+  const feedback2 = observed?.scoringDetails;
   return h(
     "aside",
     { className: "pg-submit-scorecard", "aria-label": msg("评分详情", "Scorecard") },
@@ -16684,7 +16747,7 @@ function Scorecard({ row, compared, query, account, active, openTask, onRefresh,
         null,
         scoreText(prior.score),
         " → ",
-        scoreText(finalScore),
+        scoreText(verifiedScore),
         priorDelta === void 0 ? "" : ` (${priorDelta >= 0 ? "+" : ""}${priorDelta})`
       ),
       h("p", null, prior.result.summary),
@@ -16721,9 +16784,10 @@ function Scorecard({ row, compared, query, account, active, openTask, onRefresh,
   );
 }
 __name(Scorecard, "Scorecard");
-function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController }) {
+function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onSelectSubmission }) {
   const scope = useRequestScope([account, query, active]);
   const [updates, setUpdates] = React26.useState({});
+  const [compareOpen, showComparison] = React26.useState(true);
   const observedRow = /* @__PURE__ */ __name((item) => {
     const row = relatedRow(item, tasks, attempts, owners);
     const update = updates.scope === scope ? updates.items[rowKey(item)] : void 0;
@@ -16745,17 +16809,21 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const available = new Map((loaded || []).map((row) => [rowKey(row.attempt), row]));
   const selectedRows = compare.map((key2) => available.get(key2)).filter(Boolean);
   const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));
-  const focused = selectedRows.length === 2 ? selectedRows[0] : requested || selectedRows[0] || filtered[0];
-  const compared = selectedRows.length === 2 ? selectedRows[1] : void 0;
+  const comparing = compareOpen && selectedRows.length === 2;
+  const focused = comparing ? selectedRows[0] : requested || selectedRows[0] || filtered[0];
+  const compared = comparing ? selectedRows[1] : void 0;
   const table = useRequestScope([scope, challenge, status, JSON.stringify(filtered.map(({ attempt }) => rowKey(attempt)))]);
   const toggle = /* @__PURE__ */ __name((key2) => {
-    if (active && table.isCurrent()) setCompare((previous) => previous.includes(key2) ? previous.filter((item) => item !== key2) : [...previous.slice(-1), key2]);
+    if (!active || !table.isCurrent()) return;
+    onSelectSubmission?.();
+    showComparison(true);
+    setCompare((previous) => previous.includes(key2) ? previous.filter((item) => item !== key2) : [...previous.slice(-1), key2]);
   }, "toggle");
   const pick = /* @__PURE__ */ __name((attempt) => {
-    if (active && table.isCurrent()) {
-      setCompare([]);
-      setPicked(attempt);
-    }
+    if (!active || !table.isCurrent()) return;
+    onSelectSubmission?.();
+    showComparison(false);
+    setPicked(attempt);
   }, "pick");
   return h(
     "div",
@@ -16890,7 +16958,8 @@ function SubmitPage({
   taskFeedback,
   diagnostics,
   validationFlow,
-  openValidationController
+  openValidationController,
+  onSelectSubmission
 }) {
   const [tab, setTab] = React26.useState({ view: "tasks" });
   const failed = Boolean(destinationError);
@@ -17159,6 +17228,7 @@ function SubmitPage({
       openTask,
       validationFlow,
       openValidationController,
+      onSelectSubmission,
       headingRef: scoreHeading,
       picked: arrived ? destination.attempt : picked?.scope === accountScope ? picked.attempt : void 0,
       setPicked: /* @__PURE__ */ __name((attempt) => setPicked({ scope: accountScope, attempt }), "setPicked"),
