@@ -30,7 +30,7 @@ const embeddedThemeCss = Object.entries(embeddedThemeTokens).flatMap(([color, to
 
 export const controllerPanelCss = `
   .pg-controller { height:100%; min-height:0; display:flex; flex-direction:column; background:var(--pg-base); }
-  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
+  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); padding-inline-start:max(var(--pg-s16), var(--dsh-frame-leading-clearance, 0px)); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
   .pg-controller-brand { display:flex; align-items:center; gap:10px; padding:0; border:0; color:var(--pg-text); background:transparent; cursor:pointer; }
   .pg-controller-brand:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px; }
   .pg-controller-brand img { flex:none; }
@@ -200,7 +200,7 @@ ${embeddedThemeCss}
   .pg-controller-raw pre { margin:0; padding:10px var(--pg-s12); border-top:1px solid var(--pg-line); white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.55 var(--pg-font-mono); }
   .pg-controller-error,.pg-controller-tasks .pg-controller-error { color:var(--pg-error); }
   @media (max-width:600px) {
-    .pg-controller-bar { gap:4px 8px; padding:4px 8px; }
+    .pg-controller-bar { gap:4px 8px; padding:4px 8px; padding-inline-start:max(8px, var(--dsh-frame-leading-clearance, 0px)); }
     .pg-controller-tabs { min-height:36px; }
     .pg-controller-workspace { min-width:0; }
     .pg-controller-chat-head { padding-inline:var(--pg-s12); }
