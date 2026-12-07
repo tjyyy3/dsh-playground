@@ -391,10 +391,6 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
   const workspaceOf = (item, task) => workspaces?.find((workspace) => (item.workspaceId && workspace.workspaceId === item.workspaceId)
     || workspace.sessionIds?.includes(item.id) || ((item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)));
   const workspaceId = session?.workspaceId ?? (session && workspaceOf(session, state.task)?.workspaceId);
-  // This scope outlives the task pane when the user opens scores or leaves Submit.
-  const authorizationScope = useRequestScope([session?.id, workspaceId, account, platformBase, archived,
-    projection?.state, projection?.values?.workingDirectory || session?.cwd, state.task?.challengeId, state.task?.baseUrl,
-    state.task?.mode, state.task?.cwd, state.submission?.requestId, state.submission?.status, run, submission]);
   const completionScope = useRequestScope([account, platformBase, submission]);
   const openScore = (attempt) => {
     if (!taskActive || !viewScope.isCurrent()) return;
@@ -417,8 +413,8 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
     h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
     archived || projection?.state !== 'ready'
       ? h(React.Fragment, null, pane({ state, request: state.submission }),
-        !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null)
-      : h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive,
+        !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, submissionChanges, t, account, platformBase, workspaceId, completionScope, activeView: taskActive }) : null)
+      : h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, submissionChanges, t, account, platformBase, workspaceId, completionScope, activeView: taskActive,
         inline: true, renderInline: pane, diagnostics, suppressError: Boolean(feedback.openError) }))
     : h('div', { className: 'pg-submit-task-grid' },
       h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),

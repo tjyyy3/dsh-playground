@@ -15333,23 +15333,6 @@ function SubmitPage({
   const tasks = [...taskSessions, ...archivedTasks];
   const workspaceOf = /* @__PURE__ */ __name((item, task) => workspaces?.find((workspace) => item.workspaceId && workspace.workspaceId === item.workspaceId || workspace.sessionIds?.includes(item.id) || (item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)), "workspaceOf");
   const workspaceId = session?.workspaceId ?? (session && workspaceOf(session, state.task)?.workspaceId);
-  const authorizationScope = useRequestScope([
-    session?.id,
-    workspaceId,
-    account,
-    platformBase,
-    archived,
-    projection?.state,
-    projection?.values?.workingDirectory || session?.cwd,
-    state.task?.challengeId,
-    state.task?.baseUrl,
-    state.task?.mode,
-    state.task?.cwd,
-    state.submission?.requestId,
-    state.submission?.status,
-    run,
-    submission
-  ]);
   const completionScope = useRequestScope([account, platformBase, submission]);
   const openScore = /* @__PURE__ */ __name((attempt) => {
     if (!taskActive || !viewScope.isCurrent()) return;
@@ -15397,7 +15380,7 @@ function SubmitPage({
       React24.Fragment,
       null,
       pane({ state, request: state.submission }),
-      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store2.attempts, run, submission, submissionChanges, t: t2, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null
+      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store2.attempts, run, submission, submissionChanges, t: t2, account, platformBase, workspaceId, completionScope, activeView: taskActive }) : null
     ) : h(SelectedTask, {
       key: session.id,
       session,
@@ -15412,7 +15395,6 @@ function SubmitPage({
       account,
       platformBase,
       workspaceId,
-      authorizationScope,
       completionScope,
       activeView: taskActive,
       inline: true,

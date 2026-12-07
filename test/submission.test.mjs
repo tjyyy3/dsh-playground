@@ -186,6 +186,22 @@ test('[pr185] cancelling a handoff the child received tells it to stop, and a re
   assert.match(f.calls.at(-1).content[0].text, /^用户在 Playground 工作台取消了交给你的这次提交请求.*playground_task track/);
 });
 
+test('[pr185] cancelling a quota request that carries an earlier handoff recovery sends only the quiet notice', async (t) => {
+  const f = await fixture(t, { content: '每天最多提交 3 次' });
+  const first = await f.submit();
+  const confirmed = await f.submit({ action: 'confirm_quota', requestId: first.submission.requestId });
+  assert.equal(confirmed.status, 'dispatched');
+  await f.submit({ action: 'cancel', requestId: confirmed.submission.requestId });
+  const pending = await f.submit();
+  assert.equal(pending.status, 'awaiting_user');
+  assert.ok(pending.submission.recovery, 'the new request keeps the earlier handoff for reconciliation');
+  const child = unloadSubagentChild(f);
+  const cancelled = await f.submit({ action: 'cancel', requestId: pending.submission.requestId });
+  await child.steps();
+  assert.equal(cancelled.ok, true);
+  assert.match(f.calls.at(-1).content[0].text, /^用户在 Playground 工作台查看或更新了本任务/);
+});
+
 test('[pr185] actions without an outcome still give a woken child a round it can end', async (t) => {
   const f = await fixture(t, { content: '每天最多提交 3 次' });
   const submitting = unloadSubagentChild(f);

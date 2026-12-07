@@ -118,7 +118,7 @@ title or description uses another language.
 Version `0.6.0` is the first stable release. Version `0.6.0-beta.1` was the first version published to npm as `dsh-playground`.
 
 The workbench dispatches submission requests to each task's existing Agent,
-passes authorized material references, and tracks verified attempt IDs and results.
+passes known material references, and tracks verified attempt IDs and results.
 It does not upload materials or run submission prechecks. Browser cancellation
 recovers stranded requests while retaining their IDs and reconciliation context.
 Historical cards remain readable without executable submission handlers.
