@@ -17,7 +17,7 @@ const userRequest = '请根据提交 #101 拟定一份验证计划。';
 async function fixture(t) {
   const dataDir = await mkdtemp(join(tmpdir(), 'playground-validation-'));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
-  const calls = { wake: [], child: [], permissions: [] };
+  const calls = { wake: [], child: [], permissions: [], detail: [] };
   const controllerAgent = { id: controllerId, session: { id: controllerId } };
   const childAgent = { id: taskId, session: { id: taskId } };
   const otherAgent = { id: 'other', session: { id: 'other' } };
@@ -65,6 +65,8 @@ async function fixture(t) {
       assert.equal(id, attemptId);
       assert.equal(options.token, state.token);
       assert.equal(options.includeScoringDetails, true);
+      assert.equal(options.sync, false);
+      calls.detail.push(id);
       return { id, challengeId, authorId: state.author, createdAt: '2026-11-01T12:00:00Z', updatedAt: state.updatedAt,
         scoringState: { scoreIsFinal: state.final, displayScore: state.score, scoreMax: 12 },
         scoringDetails: { summary: `Use cases. Bearer ${token}` } };
@@ -168,7 +170,9 @@ test('refuses unverified permissions, challenge, score, author, and native task 
   assert.equal((await start()).code, 'permission_denied');
   f.state.denied.clear();
   f.state.author = 'another-author';
+  const earlierDetailReads = f.calls.detail.length;
   assert.equal((await start()).code, 'attempt_owner_unverified');
+  assert.equal(f.calls.detail.length, earlierDetailReads);
   f.state.author = 'account';
   f.state.final = false;
   assert.equal((await start()).code, 'attempt_result_unverified');

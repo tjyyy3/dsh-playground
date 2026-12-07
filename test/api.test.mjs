@@ -636,6 +636,17 @@ test('personal history reads the authenticated unpaginated array and rejects oth
 
 const normalizeListRows = (items) => items.map((item) => normalizeAttempt(item, { detailed: false }));
 
+test('read-only attempt details explicitly disable score synchronization', async () => {
+  const reads = [];
+  const client = createPlaygroundClient({ baseUrl: 'https://playground.example/api', fetchImpl: async (url) => {
+    reads.push(new URL(url).searchParams.get('sync'));
+    return jsonResponse({ id: 7 });
+  } });
+  await client.getAttempt(7, { token: 'fixture' });
+  await client.getAttempt(7, { token: 'fixture', includeScoringDetails: true, sync: false });
+  assert.deepEqual(reads, [null, '0']);
+});
+
 test('scoring detail includes only documented feedback when explicitly requested', () => {
   const scoringDetails = { milestones: [{ id: 1, level: 'pass', weight_pct: 50, reason: 'Add a reproducible check', privateTrace: 'hidden' }],
     details: { reproducibility: { value: 0, score: 0, note: 'No artifact' } }, privateTrace: 'hidden' };

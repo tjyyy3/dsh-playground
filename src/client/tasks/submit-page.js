@@ -476,7 +476,7 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
     }
     const focus = destinationFocus.current;
     if (!destination || focus.done) return;
-    if (!active || (focused && focused !== document.body && focused !== focus.source)) {
+    if (!active || (focused && focused !== document.body && focused !== focus.source && focused !== focus.last)) {
       focus.done = true;
       return;
     }
@@ -484,16 +484,17 @@ export function SubmitPage({ active, account, accountName, authStatus, platformB
     if (failed) target = destinationAlert.current;
     else if (pending) target = projectionAlert?.isConnected ? projectionAlert : null;
     else target = view === 'scores' ? scoreHeading.current : nav.heading;
-    if (!target) {
-      if (typeof document === 'undefined') return;
-      const preserveUserFocus = (event) => {
-        if (event.target !== document.body && event.target !== focus.source) focus.done = true;
-      };
-      document.addEventListener?.('focusin', preserveUserFocus, true);
-      return () => document.removeEventListener?.('focusin', preserveUserFocus, true);
+    if (target && target !== focus.last) {
+      focus.last = target;
+      target.focus();
     }
-    focus.done = true;
-    target.focus();
+    if (target && !failed && !pending) focus.done = true;
+    if (focus.done || typeof document === 'undefined') return;
+    const preserveUserFocus = (event) => {
+      if (event.target !== document.body && event.target !== focus.source && event.target !== focus.last) focus.done = true;
+    };
+    document.addEventListener?.('focusin', preserveUserFocus, true);
+    return () => document.removeEventListener?.('focusin', preserveUserFocus, true);
   });
   React.useLayoutEffect(() => {
     if (!arrived) return;

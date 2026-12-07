@@ -184,7 +184,14 @@ function ControllerPanel(props) {
   const homeView = view === 'home';
   const [homeSections, refreshHome, refreshingHome] = useHomeSections(homeView ? props.query : null);
   const homeRefreshLabelId = React.useId();
-  const setView = (next) => {
+  const setView = (next, { followValidation = true } = {}) => {
+    if (followValidation && view === 'controller' && next !== 'controller') {
+      const existing = validationReturn.current;
+      const visit = existing?.scope === validationScope ? existing.visit : validationVisit;
+      const scoreChoice = validationScoreChoice.current;
+      validationReturn.current = { scope: validationScope, visit: Math.max(visit, choiceAt + 1,
+        scoreChoice?.scope === validationScope ? scoreChoice.at + 1 : 0) };
+    }
     props.controllerSelection.view = next;
     updateView(next);
   };
@@ -226,14 +233,6 @@ function ControllerPanel(props) {
   const [catalogDestination, setCatalogDestination] = React.useState(null);
   const workspacePicker = React.useRef(null);
   const selectTab = (tab) => {
-    if (view === 'controller' && tab !== 'controller') {
-      const existing = validationReturn.current;
-      const visit = existing?.scope === validationScope ? existing.visit : validationVisit;
-      const scoreChoice = validationScoreChoice.current;
-      validationReturn.current = { scope: validationScope, visit: Math.max(visit, choiceAt + 1,
-        scoreChoice?.scope === validationScope ? scoreChoice.at + 1 : 0) };
-    }
-    if (tab === 'submissions' && openNewValidationScore()) return;
     if (tab === 'catalog' && view !== 'catalog') setCatalogNotice(null);
     if (tab === 'author' && !authorWorkspaceId) {
       const id = workspaceId || (workspaces.items.length === 1 ? workspaces.items[0].workspaceId : '');
@@ -660,7 +659,7 @@ function ControllerPanel(props) {
   const navigation = React.useRef(null);
   React.useLayoutEffect(() => { navigation.current = { sessions, controllerTaskAddresses, controllerTaskLinks, view, workspaceId, expectedId,
     archived: workspaces.archivedSessionIds, taskAccount, configuredBase, authStatus, rowsPending: tasks?.kind !== 'ready' }; });
-  const showHistory = (item, challenge, attempt, fromView = 'controller') => {
+  const showHistory = (item, challenge, attempt, { fromView = 'controller', automatic = false } = {}) => {
     const latest = navigation.current;
     if (latest.view !== fromView || latest.expectedId !== expectedId || latest.workspaceId !== workspaceId
       || latest.taskAccount !== taskAccount || latest.configuredBase !== configuredBase) return;
@@ -677,10 +676,11 @@ function ControllerPanel(props) {
       return;
     }
     if (destination?.kind === 'bound') target.requireBinding = true;
-    validationReturn.current = null;
+    if (automatic) validationReturn.current = null;
+    else selectSubmissionManually();
     setTaskActionStatus('');
     setSubmissionDestination(target);
-    setView('submissions');
+    setView('submissions', { followValidation: false });
     return true;
   };
   const validations = validationFlow.entries.filter((entry) => entry.controllerId === expectedId);
@@ -692,14 +692,14 @@ function ControllerPanel(props) {
   const validationTaskFor = (entry) => entry && taskRows?.find(({ childId, mode, challenge }) =>
     childId === entry.taskId && mode === 'continuable' && challenge?.id === entry.challengeId);
   const validationTask = validationTaskFor(validationEntry);
-  const openValidationDestination = (destination, entry = validationEntry, fromView = 'controller') => {
+  const openValidationDestination = (destination, entry = validationEntry, navigationOptions) => {
     const task = validationTaskFor(entry);
     if (!task) return;
     const { attemptId, challengeId } = entry;
     const scoring = destination === 'score';
     const opened = showHistory(task, task.challenge, scoring ? {
       id: attemptId, challengeId, baseUrl: configuredBase, authorId: entry.authorId ?? taskAccount,
-    } : undefined, fromView);
+    } : undefined, navigationOptions);
     if (opened && scoring && entry.composerRequest) {
       const previous = openedComposerRequests.current.get(entry.controllerId) ?? -1;
       openedComposerRequests.current.set(entry.controllerId, Math.max(previous, entry.composerRequest.seq));
@@ -711,7 +711,7 @@ function ControllerPanel(props) {
     if (!pending || pending.scope !== validationScope) return false;
     const opened = openedComposerRequests.current.get(expectedId) ?? -1;
     const request = composerValidations.find(({ composerRequest }) => composerRequest.at >= pending.visit && composerRequest.seq > opened);
-    if (!request || !openValidationDestination('score', request, view)) return false;
+    if (!request || !openValidationDestination('score', request, { fromView: view, automatic: true })) return false;
     validationReturn.current = null;
     return true;
   }

@@ -10432,6 +10432,28 @@ test('[submit-page] shows the prior validation and official scores without assum
   card.unmount();
 });
 
+for (const scoreDestination of [true, false]) {
+  test(`[submit-page] keyboard focus follows a recovered ${scoreDestination ? 'scorecard' : 'task'} destination`, async (t) => {
+    const dom = focusDom(t);
+    const f = await submitFixture(t);
+    const destination = { challengeId: 'fixture', ...(scoreDestination && { attempt: submitFinal }) };
+    const failed = { destination, destinationError: 'Fixture projection failed', resolution: { kind: 'pending' } };
+    const error = dom.node('temporary error');
+    const heading = dom.node('destination heading');
+    const pending = f.renderElement(f.page, failed);
+    f.find(pending, (node) => node.props?.role === 'alert' && text(node) === 'Fixture projection failed').props.ref.current = error;
+    f.renderElement(f.page, failed);
+    assert.equal(dom.active(), 'temporary error');
+
+    dom.focus(dom.body);
+    const recovered = { destination, resolution: { kind: 'bound' } };
+    if (scoreDestination) f.component(f.renderElement(f.page, recovered), 'ScoringPane').props.headingRef.current = heading;
+    else f.page.props.nav.heading = heading;
+    f.renderElement(f.page, recovered);
+    assert.equal(dom.active(), 'destination heading');
+  });
+}
+
 for (const switchPlatform of [false, true]) {
   test(`[submit-page] shows the new summary during a detail read after changing ${switchPlatform ? 'platform' : 'submission'}`, async (t) => {
     const first = { ...submitFinal, baseUrl: 'https://first.example' };

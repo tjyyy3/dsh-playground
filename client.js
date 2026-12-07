@@ -14308,7 +14308,17 @@ function ControllerPanel(props) {
   const homeView = view === "home";
   const [homeSections, refreshHome, refreshingHome] = useHomeSections(homeView ? props.query : null);
   const homeRefreshLabelId = React24.useId();
-  const setView = /* @__PURE__ */ __name((next) => {
+  const setView = /* @__PURE__ */ __name((next, { followValidation = true } = {}) => {
+    if (followValidation && view === "controller" && next !== "controller") {
+      const existing = validationReturn.current;
+      const visit = existing?.scope === validationScope ? existing.visit : validationVisit;
+      const scoreChoice = validationScoreChoice.current;
+      validationReturn.current = { scope: validationScope, visit: Math.max(
+        visit,
+        choiceAt + 1,
+        scoreChoice?.scope === validationScope ? scoreChoice.at + 1 : 0
+      ) };
+    }
     props.controllerSelection.view = next;
     updateView(next);
   }, "setView");
@@ -14350,17 +14360,6 @@ function ControllerPanel(props) {
   const [catalogDestination, setCatalogDestination] = React24.useState(null);
   const workspacePicker = React24.useRef(null);
   const selectTab = /* @__PURE__ */ __name((tab) => {
-    if (view === "controller" && tab !== "controller") {
-      const existing = validationReturn.current;
-      const visit = existing?.scope === validationScope ? existing.visit : validationVisit;
-      const scoreChoice = validationScoreChoice.current;
-      validationReturn.current = { scope: validationScope, visit: Math.max(
-        visit,
-        choiceAt + 1,
-        scoreChoice?.scope === validationScope ? scoreChoice.at + 1 : 0
-      ) };
-    }
-    if (tab === "submissions" && openNewValidationScore()) return;
     if (tab === "catalog" && view !== "catalog") setCatalogNotice(null);
     if (tab === "author" && !authorWorkspaceId) {
       const id = workspaceId || (workspaces.items.length === 1 ? workspaces.items[0].workspaceId : "");
@@ -14890,7 +14889,7 @@ function ControllerPanel(props) {
       rowsPending: tasks?.kind !== "ready"
     };
   });
-  const showHistory = /* @__PURE__ */ __name((item, challenge, attempt, fromView = "controller") => {
+  const showHistory = /* @__PURE__ */ __name((item, challenge, attempt, { fromView = "controller", automatic = false } = {}) => {
     const latest = navigation.current;
     if (latest.view !== fromView || latest.expectedId !== expectedId || latest.workspaceId !== workspaceId || latest.taskAccount !== taskAccount || latest.configuredBase !== configuredBase) return;
     if (latest.authStatus === "checking" || latest.authStatus === "unavailable") {
@@ -14912,10 +14911,11 @@ function ControllerPanel(props) {
       return;
     }
     if (destination?.kind === "bound") target.requireBinding = true;
-    validationReturn.current = null;
+    if (automatic) validationReturn.current = null;
+    else selectSubmissionManually();
     setTaskActionStatus("");
     setSubmissionDestination(target);
-    setView("submissions");
+    setView("submissions", { followValidation: false });
     return true;
   }, "showHistory");
   const validations = validationFlow.entries.filter((entry) => entry.controllerId === expectedId);
@@ -14924,7 +14924,7 @@ function ControllerPanel(props) {
   const validationEntry = latestRequest?.composerRequest.at > choiceAt ? latestRequest : validations.find(({ id }) => choiceAt && id === validationChoice.id) ?? validations.at(0);
   const validationTaskFor = /* @__PURE__ */ __name((entry) => entry && taskRows?.find(({ childId, mode, challenge }) => childId === entry.taskId && mode === "continuable" && challenge?.id === entry.challengeId), "validationTaskFor");
   const validationTask = validationTaskFor(validationEntry);
-  const openValidationDestination = /* @__PURE__ */ __name((destination, entry = validationEntry, fromView = "controller") => {
+  const openValidationDestination = /* @__PURE__ */ __name((destination, entry = validationEntry, navigationOptions) => {
     const task = validationTaskFor(entry);
     if (!task) return;
     const { attemptId, challengeId } = entry;
@@ -14934,7 +14934,7 @@ function ControllerPanel(props) {
       challengeId,
       baseUrl: configuredBase,
       authorId: entry.authorId ?? taskAccount
-    } : void 0, fromView);
+    } : void 0, navigationOptions);
     if (opened && scoring && entry.composerRequest) {
       const previous = openedComposerRequests.current.get(entry.controllerId) ?? -1;
       openedComposerRequests.current.set(entry.controllerId, Math.max(previous, entry.composerRequest.seq));
@@ -14946,7 +14946,7 @@ function ControllerPanel(props) {
     if (!pending || pending.scope !== validationScope) return false;
     const opened = openedComposerRequests.current.get(expectedId) ?? -1;
     const request = composerValidations.find(({ composerRequest }) => composerRequest.at >= pending.visit && composerRequest.seq > opened);
-    if (!request || !openValidationDestination("score", request, view)) return false;
+    if (!request || !openValidationDestination("score", request, { fromView: view, automatic: true })) return false;
     validationReturn.current = null;
     return true;
   }
@@ -17084,7 +17084,7 @@ function SubmitPage({
     }
     const focus = destinationFocus.current;
     if (!destination || focus.done) return;
-    if (!active || focused && focused !== document.body && focused !== focus.source) {
+    if (!active || focused && focused !== document.body && focused !== focus.source && focused !== focus.last) {
       focus.done = true;
       return;
     }
@@ -17092,16 +17092,17 @@ function SubmitPage({
     if (failed) target = destinationAlert.current;
     else if (pending) target = projectionAlert?.isConnected ? projectionAlert : null;
     else target = view === "scores" ? scoreHeading.current : nav.heading;
-    if (!target) {
-      if (typeof document === "undefined") return;
-      const preserveUserFocus = /* @__PURE__ */ __name((event) => {
-        if (event.target !== document.body && event.target !== focus.source) focus.done = true;
-      }, "preserveUserFocus");
-      document.addEventListener?.("focusin", preserveUserFocus, true);
-      return () => document.removeEventListener?.("focusin", preserveUserFocus, true);
+    if (target && target !== focus.last) {
+      focus.last = target;
+      target.focus();
     }
-    focus.done = true;
-    target.focus();
+    if (target && !failed && !pending) focus.done = true;
+    if (focus.done || typeof document === "undefined") return;
+    const preserveUserFocus = /* @__PURE__ */ __name((event) => {
+      if (event.target !== document.body && event.target !== focus.source && event.target !== focus.last) focus.done = true;
+    }, "preserveUserFocus");
+    document.addEventListener?.("focusin", preserveUserFocus, true);
+    return () => document.removeEventListener?.("focusin", preserveUserFocus, true);
   });
   React26.useLayoutEffect(() => {
     if (!arrived) return;
