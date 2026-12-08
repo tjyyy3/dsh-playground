@@ -20,6 +20,7 @@ export function controllerTaskProjection(catalog, id, challenge, includeCached) 
 }
 
 export function playgroundTaskSessions(catalog, controllerAddresses, controllerLinks) {
+  // rc5 includes cataloged and retained subagents in byId even when they are absent from ids.
   const ids = new Set([...catalog.ids, ...controllerAddresses?.keys() ?? []]);
   return [...ids].map((id) => catalog.byId[id]).filter((session) => {
     if (!session) return false;
