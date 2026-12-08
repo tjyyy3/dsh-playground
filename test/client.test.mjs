@@ -14254,10 +14254,12 @@ test('[phase2 capsule] the capsule toggles map and chat from every controller st
     assert.equal(content.stage, 'chat', 'a second capsule click returns to chat');
     assert.equal(capsule().props['aria-pressed'], false);
     assert.match(capsule().props['aria-label'], /^打开协同图谱/);
+    assert.equal(text(f.find(capsule(), (node) => node.props?.className === 'pg-collaboration-telemetry-action-short')), '图谱');
   }
   capsule().props.onClick();
   assert.equal(capsule().props['aria-pressed'], true);
   assert.match(capsule().props['aria-label'], /^返回主控对话/);
+  assert.equal(text(f.find(capsule(), (node) => node.props?.className === 'pg-collaboration-telemetry-action-short')), '对话');
   buttonLabeled(f, panel.sidebar(), '查看协同图谱').props.onClick();
   panel.render();
   assert.equal(content.stage, 'map', 'explicit map navigation stays one-way');

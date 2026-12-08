@@ -322,5 +322,7 @@ export function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen
       h('span', { className: 'pg-collaboration-telemetry-dot', 'aria-hidden': true }),
       msg(`${pendingCount} 待处理`, `${pendingCount} pending`)),
     h('span', { className: 'pg-collaboration-caption', title: caption }, caption),
-    h('span', { className: 'pg-collaboration-telemetry-action' }, mapOpen ? msg('返回对话', 'Back to chat') : msg('查看图谱', 'View map'))));
+    h('span', { className: 'pg-collaboration-telemetry-action' },
+      h('span', { className: 'pg-collaboration-telemetry-action-full' }, mapOpen ? msg('返回对话', 'Back to chat') : msg('查看图谱', 'View map')),
+      h('span', { className: 'pg-collaboration-telemetry-action-short' }, mapOpen ? msg('对话', 'Chat') : msg('图谱', 'Map')))));
 }

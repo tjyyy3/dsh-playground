@@ -13456,7 +13456,12 @@ var collaborationMapCss = `
   .pg-collaboration-telemetry-count { display:flex; align-items:center; gap:4px; flex:none; white-space:nowrap; }
   .pg-collaboration-telemetry .pg-collaboration-caption { flex:1; }
   .pg-collaboration-telemetry-action { flex:none; color:var(--pg-text); }
-  @container pg-controller-stage (max-width:540px) { .pg-collaboration-telemetry-action { display:none; } }
+  .pg-collaboration-telemetry-action-short { display:none; }
+  @container pg-controller-stage (max-width:540px) {
+    .pg-collaboration-telemetry { gap:4px; padding-inline:4px; }
+    .pg-collaboration-telemetry-action-full { display:none; }
+    .pg-collaboration-telemetry-action-short { display:inline; }
+  }
   @container pg-collaboration (max-width:680px) {
     .pg-collaboration-graph { grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
     .pg-collaboration-hub { grid-column:1 / -1; grid-row:1; }
@@ -13878,7 +13883,12 @@ function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = fals
         msg(`${pendingCount} 待处理`, `${pendingCount} pending`)
       ),
       h("span", { className: "pg-collaboration-caption", title: caption }, caption),
-      h("span", { className: "pg-collaboration-telemetry-action" }, mapOpen ? msg("返回对话", "Back to chat") : msg("查看图谱", "View map"))
+      h(
+        "span",
+        { className: "pg-collaboration-telemetry-action" },
+        h("span", { className: "pg-collaboration-telemetry-action-full" }, mapOpen ? msg("返回对话", "Back to chat") : msg("查看图谱", "View map")),
+        h("span", { className: "pg-collaboration-telemetry-action-short" }, mapOpen ? msg("对话", "Chat") : msg("图谱", "Map"))
+      )
     )
   );
 }
