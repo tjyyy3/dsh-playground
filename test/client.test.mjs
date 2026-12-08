@@ -12767,7 +12767,7 @@ test('[right-rail-r2] retries a rejected projection when Refresh tasks is clicke
   Object.assign(f.props, { useSessionAccess: () => true, refreshProjections: async () => {
     if (++reads === 1) throw new Error('transient projection failure');
   } });
-  const reader = () => f.f.find(f.sidebar(), (node) => node.type?.name === 'RailProjectionReader');
+  const reader = () => f.f.find(f.render(), (node) => node.type?.name === 'RailProjectionReader');
   const element = reader();
   const view = renderWithEffects({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
   view.update({});
@@ -12846,7 +12846,7 @@ test('[controller-poll] unchanged projection errors wait for a child change or e
       if (++reads === 2) throw Error('unavailable');
       if (reads === 3) projectionState = 'ready';
     } });
-  const reader = () => f.f.find(f.sidebar(), (node) => node.type?.name === 'RailProjectionReader');
+  const reader = () => f.f.find(f.render(), (node) => node.type?.name === 'RailProjectionReader');
   const view = renderWithEffects(f.f, reader(), (node, props) => f.f.render(node.type, { ...node.props, ...props }));
   const update = async (ms = 0) => {
     if (ms) await f.notifyTasks();
@@ -13234,7 +13234,7 @@ test('[review-146] task detail blocks another account from confirming or cancell
   }
 });
 
-test('[review-146] task detail reads and retries its projection with the right rail closed', async (t) => {
+test('[review-146] the map reads and retries its projection with the right rail closed', async (t) => {
   for (const [initial, retry] of [[undefined, false], [{ state: 'idle' }, false], [{ state: 'error' }, true]]) {
     const panel = await rightRailFixture(t);
     let projection = initial;
@@ -13250,14 +13250,15 @@ test('[review-146] task detail reads and retries its projection with the right r
     controller.signIn(railAccount);
     panel.f.find(panel.render(), (node) => node.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
     assert.ok(!panel.sidebar() || panel.sidebar().props.hidden);
-    const reader = () => panel.f.find(controller.details(), (node) =>
+    panel.openMap();
+    const reader = () => panel.f.find(panel.render(), (node) =>
       node.props?.sessionId === railSession && node.props?.refreshProjections === panel.props.refreshProjections);
-    assert.ok(reader(), `detail must read a projection in state ${initial?.state ?? 'missing'}`);
+    assert.ok(reader(), `the map must read a projection in state ${initial?.state ?? 'missing'}`);
     const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, reader());
     view.update({});
     await settle();
     if (retry) {
-      panel.f.find(controller.details(), (node) => node.props?.['aria-label'] === '刷新任务').props.onClick();
+      buttonLabeled(panel.f, panel.map(), '刷新任务').props.onClick();
       view.update(reader().props);
       await settle();
     }
@@ -14243,6 +14244,103 @@ test('[phase2] telemetry pending quotas are scoped to the verified account and p
   assert.match(label(), /3.*运行中.*0.*待处理/);
   signIn(railAccount, 'https://unrelated.example.test');
   assert.match(label(), /3.*运行中.*0.*待处理/);
+});
+
+test('[phase2 review] telemetry consumes a decision receipt before the old projection refreshes', async (t) => {
+  const panel = await rightRailFixture(t, { rows: [{ childId: railSession, mode: 'continuable', state: 'ended', challenge: railChallenge }] });
+  let projected = { ...railQuota };
+  const controller = review146ControllerState(panel, () => review146Ready(projected));
+  controller.signIn(railAccount);
+  const label = () => panel.f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry').props['aria-label'];
+  assert.match(label(), /\/ 1 待处理/);
+  assert.ok(panel.button(panel.renderElement(controller.workflow()), railQuotaLabel));
+  const version = (request) => JSON.stringify([request.requestId, request.status]);
+  const request = { ...projected, status: 'dispatched' };
+  const key = JSON.stringify([railAccount, railBase, 'ws', railSession, railChallenge.id, undefined]);
+  panel.props.submissionChanges.set(new Map([[key, { version: version(request), previous: new Set([version(projected)]), request }]]));
+  assert.equal(panel.button(panel.renderElement(controller.workflow()), railQuotaLabel), undefined);
+  assert.match(label(), /\/ 0 待处理/, 'accepted decision and attention count must agree while the projection is stale');
+  projected = { ...railQuota, requestId: 'next-confirmation' };
+  assert.match(label(), /\/ 1 待处理/, 'an earlier receipt cannot suppress a new decision');
+});
+
+test('[phase2 review] telemetry excludes quota requests that the attention action cannot offer', async (t) => {
+  const panel = await rightRailFixture(t, { rows: [{ childId: railSession, mode: 'continuable', state: 'ended', challenge: railChallenge }] });
+  let projected = railQuota;
+  const controller = review146ControllerState(panel, () => review146Ready(projected));
+  controller.signIn(railAccount);
+  const label = () => panel.f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry').props['aria-label'];
+  for (const fields of [{ workspaceId: 'other-workspace' }, { baseUrl: 'https://other.example.test' }, { policy: { askFirst: false } }]) {
+    projected = { ...railQuota, ...fields };
+    assert.equal(panel.button(panel.renderElement(controller.workflow()), railQuotaLabel), undefined);
+    assert.match(label(), /\/ 0 待处理/, JSON.stringify(fields));
+  }
+});
+
+test('[phase2 review] map keeps child projections readable with the rail hidden and stops off the controller page', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{
+    childId: railSession, mode: 'continuable', state: 'ended', challenge: railChallenge,
+    liveEnd: { stopReason: 'completed' }, attemptCount: 1,
+  }] });
+  const { f } = panel;
+  const reads = [];
+  panel.props.useSessionAccess = () => true;
+  panel.props.refreshProjections = async (id) => reads.push(id);
+  panel.props.useSessions = (select) => select({ ids: [railSession], byId: {
+    [railSession]: { id: railSession, parentId: 'controller', workspaceId: 'ws' },
+  }, projectionsBySession: {} });
+  const readers = () => findAll(panel.render(), (node) => node.type?.name === 'RailProjectionReader');
+  assert.equal(readers().length, 1);
+  f.find(panel.render(), (node) => node.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
+  panel.openMap();
+  assert.equal(readers().length, 1);
+  const reader = readers()[0];
+  f.render(reader.type, reader.props);
+  panel.runEffects((effect) => effect.deps?.[0]?.pending);
+  await settle();
+  assert.deepEqual(reads, [railSession]);
+  buttonLabeled(f, panel.stage(), '对话').props.onClick();
+  assert.equal(readers().length, 0);
+  panel.openMap();
+  f.find(panel.render(), (node) => node.props?.role === 'tab' && text(node) === '赛题').props.onClick();
+  assert.equal(readers().length, 0);
+});
+
+test('[phase2 review] linked multi-task handoffs retain their challenge after the full task list arrives', async (t) => {
+  const firstChallenge = { id: 'unrelated-first', title: 'Unrelated first challenge', baseUrl: noticeScope };
+  const requestedChallenge = { id: challengeCard.id, title: 'Requested challenge', baseUrl: noticeScope };
+  const first = { childId: 'unrelated', label: 'Unrelated active worker', state: 'running', challenge: firstChallenge };
+  const targets = ['requested-1', 'requested-2'].map((childId) => ({ childId, label: childId, state: 'unknown', challenge: requestedChallenge }));
+  const fullPoll = deferred();
+  const h = await controllerHandoffHarness(t, {
+    workspaceId: 'one', inspections: { one: existingController('main-one') }, query: noticeQuery(singleNotice),
+    dispatch: ({ sessionId }) => ({ kind: 'linked', sessionId, childIds: targets.map(({ childId }) => childId) }),
+    controllerTasks: () => fullPoll.promise,
+    controllerChallengeTasks: async () => ({ kind: 'ready', linkedChildIds: targets.map(({ childId }) => childId), rows: targets }),
+  });
+  await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
+  h.chooseModalWorkspace('one');
+  await h.modalButton('确认交给主控').props.onClick();
+  const visibleGroup = () => h.f.find(h.view(), (node) => node.props?.className === 'pg-collaboration-group' && !node.props.hidden);
+  assert.match(text(visibleGroup()), /Requested challenge/);
+  await h.refresh();
+  fullPoll.resolve({ kind: 'ready', rows: [first, ...targets] });
+  await settle();
+  assert.match(text(visibleGroup()), /Requested challenge/);
+  const map = h.f.find(h.view(), (node) => node.type === 'controller-slot').props.data.map;
+  assert.deepEqual(map.props.destination, { baseUrl: noticeScope, id: challengeCard.id });
+  const delayedMap = () => {
+    h.f.effects.length = 0;
+    return h.f.expand(map, ['CollaborationMap', 'ChallengeGroup', 'WorkerCard'], 'delayed-native-map');
+  };
+  let mounted = delayedMap();
+  assert.match(text(h.f.find(mounted, (node) => node.props?.className === 'pg-collaboration-group' && !node.props.hidden)), /Requested challenge/);
+  const cleanups = h.f.effects.splice(0).map((effect) => effect());
+  t.after(() => cleanups.reverse().forEach((cleanup) => cleanup?.()));
+  h.f.find(mounted, (node) => node.type === 'select').props.onChange({ target: { value: JSON.stringify([noticeScope, 'unrelated-first']) } });
+  mounted = delayedMap();
+  assert.match(text(h.f.find(mounted, (node) => node.props?.className === 'pg-collaboration-group' && !node.props.hidden)), /Unrelated first challenge/,
+    'after reaching the handoff destination, the user can still select another challenge');
 });
 
 test('[phase2] empty and maintenance-only maps do not invent competition workers or telemetry', async (t) => {

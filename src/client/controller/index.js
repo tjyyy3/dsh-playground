@@ -28,6 +28,10 @@ import { useRequestScope } from '../shared/request-scope.js';
 import { ValidationPanel } from '../tasks/validation.js';
 import { validationStyles } from '../tasks/validation-styles.js';
 import { useValidationRecords, validationActions } from '../tasks/validation-state.js';
+import { matchingSubmissionChange, needsQuotaDecision, submissionBelongsTo, submissionContext, submissionVersion } from '../tasks/submit-evidence.js';
+
+const noSubscription = () => () => {};
+const noSnapshot = () => undefined;
 
 function lineIcon(path, size = 16, viewBox = '0 0 16 16') {
   return h('svg', { width: size, height: size, viewBox, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3,
@@ -507,7 +511,9 @@ function ControllerPanel(props) {
         }
         setIncludeChallengeId(state.challenge.id);
         setTaskSnapshot({ workspaceId: state.workspaceId, sessionId: state.sessionId, value, updatedAt: Date.now() });
-        setStageSelection({ sessionId: state.sessionId, view: 'map' });
+        const target = value.rows.find((row) => state.childIds.includes(row.childId) && row.challenge?.id === state.challenge.id)?.challenge;
+        setStageSelection({ sessionId: state.sessionId, view: 'map',
+          challenge: target && { baseUrl: target.baseUrl, id: target.id } });
         setShowTasks(true);
         setSelectedTask(state.childIds.length === 1 ? state.childIds[0] : '');
       }
@@ -899,10 +905,20 @@ function ControllerPanel(props) {
     if (pane.body?.clientWidth <= 720) setShowTasks(false);
   };
   const refreshTaskList = () => setTaskRetry((previous) => previous + 1);
+  const submissionSnapshot = React.useSyncExternalStore(props.submissionChanges?.subscribe ?? noSubscription,
+    props.submissionChanges?.getSnapshot ?? noSnapshot);
+  const platform = webRootOf(configuredBase);
   const pendingIds = new Set(failureRows.map(({ row }) => row.childId));
   for (const { session, state } of workflowTasks) {
-    if (state.submission?.status === 'awaiting_user' && state.task.baseUrl === configuredBase && taskAccount != null
-      && String(state.submission.expectedAccount?.id) === String(taskAccount)) pendingIds.add(session.id);
+    const context = submissionContext({ account: taskAccount, platformBase: configuredBase, workspaceId: session.workspaceId ?? workspaceId,
+      sessionId: session.id, task: state.task });
+    const version = submissionVersion(state.submission);
+    const shared = matchingSubmissionChange(submissionSnapshot, JSON.stringify(context), version);
+    const request = shared?.previous.has(version) ? shared.request : state.submission;
+    const taskPlatform = webRootOf(state.task.baseUrl);
+    const inScope = (!platform || !taskPlatform || platform === taskPlatform) && (!session.workspaceId || session.workspaceId === workspaceId);
+    if (inScope && request?.requestId && needsQuotaDecision(request)
+      && submissionBelongsTo(request, taskAccount, platform, workspaceId)) pendingIds.add(session.id);
   }
   const collaboration = {
     stage: controllerStage,
@@ -911,6 +927,7 @@ function ControllerPanel(props) {
     map: h(CollaborationMap, { key: expectedId, rows: tasks?.kind === 'ready' ? tasks.rows : undefined,
       failed: tasks?.kind === 'unavailable', onRefresh: refreshTaskList, notice: !railVisible && controllerMessage(taskActionStatus),
       updatedAt: tasks?.kind === 'ready' ? taskSnapshot.updatedAt : undefined,
+      destination: stageSelection?.sessionId === expectedId ? stageSelection.challenge : undefined,
       active: workbenchActive && view === 'controller' && controllerStage === 'map', selectedTask,
       onSelect: openDetailsRow, headingRef: (node) => { pane.listHeading = node; }, rowRefs: pane.rows,
       renderChallengeActions: challengeActions }),
@@ -925,10 +942,11 @@ function ControllerPanel(props) {
     openConversation: childAddress ? () => openTask(childAddress) : undefined,
     openHistory: row?.challenge ? () => showHistory(row, row.challenge) : undefined,
     renderFactorySlot,
-  }, projectionReader(row));
+  });
 
   return h('div', { className: themeClass }, h('style', null, css + controllerPanelCss + codexCss + validationStyles),
      view === 'controller' && (railVisible || controllerStage === 'map') ? h(ControllerResultsReader, resultsProps) : null,
+    workbenchActive && view === 'controller' && (railVisible || controllerStage === 'map') ? taskRows?.map(projectionReader) : null,
     workbenchActive && noticeEnabled ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h('header', { className: 'pg-controller-bar', style: view === 'settings' ? { display: 'none' } : undefined }, controllerBrand(() => selectTab('home')),
       h('div', { className: 'pg-controller-workspace' },
@@ -1043,8 +1061,7 @@ function ControllerPanel(props) {
               taskRailStatus,
               showOnboarding ? h('button', { type: 'button', className: 'pg-button', onClick: () => browse() }, msg('浏览赛题', 'Browse challenges')) : null,
               taskActionStatus ? h('p', { role: 'status' }, controllerMessage(taskActionStatus)) : null,
-              h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
-              taskRows?.map((item) => item.childId === row?.childId ? null : projectionReader(item))) : null,
+              h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision })) : null,
             hasExternalCodexChats ? h('div', { hidden: !showExternalCodexChats }, h(ExternalCodexChats, { key: JSON.stringify([workspaceId, expectedId]),
                workspaceId, sessionId: expectedId, query: props.codexChats, refresh: taskRetry, active: showExternalCodexChats })) : null))) : null),
     helpOpen ? h(HelpDialog, { close: () => setHelpOpen(false) }) : null,

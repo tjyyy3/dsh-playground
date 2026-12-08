@@ -214,9 +214,10 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
 /** rowRefs is a Map<childId, HTMLButtonElement>, or a React ref containing that Map.
  * renderChallengeActions({ challenge, rows }) renders the parent's verified actions.
  */
-export function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, failed = false, onRefresh, notice, updatedAt }) {
+export function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, failed = false, onRefresh, notice, updatedAt, destination }) {
   const language = usePluginLanguage();
   const [chosen, setChosen] = React.useState(null);
+  const appliedDestination = React.useRef(null);
   const [now, setNow] = React.useState(Date.now);
   const updated = calendarTime(updatedAt, language, now);
   const groups = new Map();
@@ -233,7 +234,13 @@ export function CollaborationMap({ rows, selectedTask, onSelect, active = true, 
   const selectedId = selectedTask?.childId ?? selectedTask;
   const selectedGroup = entries.find((group) => group.rows.some((row) => row.childId === selectedId));
   const fallback = selectedGroup ?? entries.find((group) => group.rows.some((row) => row.state === 'running')) ?? entries[0];
-  const shown = groups.has(chosen) ? chosen : fallback?.key;
+  const destinationKey = challengeKey(destination);
+  const destinationPending = destination && destination !== appliedDestination.current && groups.has(destinationKey);
+  const shown = destinationPending ? destinationKey : groups.has(chosen) ? chosen : fallback?.key;
+  React.useEffect(() => {
+    if (shown && chosen !== shown) setChosen(shown);
+    if (destinationPending) appliedDestination.current = destination;
+  }, [shown, chosen, destination, destinationPending]);
   React.useEffect(() => {
     if (selectedGroup) setChosen(selectedGroup.key);
   }, [selectedId, selectedGroup?.key]);

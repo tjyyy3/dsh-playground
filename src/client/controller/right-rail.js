@@ -12,7 +12,7 @@ import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './compet
 import { calendarTime, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone, stopReasonLabels } from './task-presentation.js';
 import { currentReply, taskEvidence } from './task-evidence.js';
 
-export function SelectedTaskInspector({ row, selected, loading, failed, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot, children }) {
+export function SelectedTaskInspector({ row, selected, loading, failed, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot }) {
   const language = usePluginLanguage();
   const [feedback, setFeedback] = React.useState('');
   const scope = useRequestScope([row?.childId, row?.liveEnd, row?.terminalText]);
@@ -69,8 +69,7 @@ export function SelectedTaskInspector({ row, selected, loading, failed, cwd, ope
             : msg('尚未取得本轮运行记录，这不表示任务失败。', 'No current run record is available. This does not mean the task failed.')),
       reason ? h('p', { className: 'pg-note' }, row.state === 'settled' ? msg('上次运行：', 'Previous run: ') : '', reason.detail) : null,
       row.terminalText ? h('details', { className: 'pg-controller-raw' },
-        h('summary', null, msg('历史原始通知', 'Notification history')), h('pre', null, row.terminalText)) : null,
-      children),
+        h('summary', null, msg('历史原始通知', 'Notification history')), h('pre', null, row.terminalText)) : null),
     feedback ? h('p', { className: 'pg-note', role: 'status' }, feedback) : null);
 }
 

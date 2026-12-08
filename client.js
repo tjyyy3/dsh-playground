@@ -11824,6 +11824,27 @@ __name(refreshAttempts, "refreshAttempts");
 
 // src/client/tasks/submit-evidence.js
 var needsQuotaDecision = /* @__PURE__ */ __name((request) => request?.status === "awaiting_user" && request.policy?.askFirst !== false, "needsQuotaDecision");
+var submissionVersion = /* @__PURE__ */ __name((request) => JSON.stringify([request?.requestId, request?.status]), "submissionVersion");
+function submissionContext({ account, platformBase, workspaceId, sessionId, task }) {
+  return [
+    account == null ? null : String(account),
+    webRootOf(platformBase) || webRootOf(task?.baseUrl),
+    workspaceId,
+    sessionId,
+    task?.challengeId,
+    task?.mode
+  ];
+}
+__name(submissionContext, "submissionContext");
+function matchingSubmissionChange(changes, key2, version2) {
+  const change = changes?.get(key2);
+  return change && (change.version === version2 || change.previous.has(version2)) ? change : void 0;
+}
+__name(matchingSubmissionChange, "matchingSubmissionChange");
+function submissionBelongsTo(request, account, platform, workspaceId) {
+  return request?.expectedAccount?.id != null && account != null && String(request.expectedAccount.id) === String(account) && (!request.workspaceId || request.workspaceId === workspaceId) && (!request.baseUrl || webRootOf(request.baseUrl) === platform);
+}
+__name(submissionBelongsTo, "submissionBelongsTo");
 function submissionStatus(item, bundleMissing) {
   const progress = receiptProgress(item, void 0, { bundleMissing });
   if (item?.bundleNotReceived && !progress.scoreIsFinal) return { key: "missing", tone: "warning", shape: "dot", label: msg("未收到评测包，需重新提交", "Bundle missing. Submit again.") };
@@ -12429,7 +12450,6 @@ __name(PlaygroundToolCard, "PlaygroundToolCard");
 // src/client/tasks/workflow.js
 var noSubscription = /* @__PURE__ */ __name(() => () => {
 }, "noSubscription");
-var submissionVersion = /* @__PURE__ */ __name((request) => JSON.stringify([request?.requestId, request?.status]), "submissionVersion");
 var activeSubmissionStatuses = ["dispatching", "dispatched", "created", "unknown"];
 var cancellableStatuses = ["awaiting_user", ...activeSubmissionStatuses];
 var materialReferenceKeys = ["outputs_path", "bundle_path", "trace_path", "manifest_path"];
@@ -12440,10 +12460,6 @@ function savedMaterialReferences(materials) {
   return Object.fromEntries(entries);
 }
 __name(savedMaterialReferences, "savedMaterialReferences");
-function submissionBelongsTo(request, account, platform, workspaceId) {
-  return request?.expectedAccount?.id != null && account != null && String(request.expectedAccount.id) === String(account) && (!request.workspaceId || request.workspaceId === workspaceId) && (!request.baseUrl || webRootOf(request.baseUrl) === platform);
-}
-__name(submissionBelongsTo, "submissionBelongsTo");
 function useAttentionPresence(report, present) {
   React20.useLayoutEffect(() => {
     if (!report || !present) return;
@@ -12489,14 +12505,11 @@ function TaskWorkflow({
   const taskInScope = (!platform || !taskPlatform || platform === taskPlatform) && (!expectedWorkspaceId || workspaceId === expectedWorkspaceId);
   const review = inline && task && task.mode !== "author" && taskInScope && evaluationReview?.taskId === sessionId ? evaluationReview : void 0;
   const reviewInChat = Boolean(review && openEvaluationChat);
-  const context = [account == null ? null : String(account), platform || taskPlatform, workspaceId, sessionId, task?.challengeId, task?.mode];
+  const context = submissionContext({ account, platformBase, workspaceId, sessionId, task });
   const identity = useRequestScope([...context, taskPlatform, cwd, activeView, rail && authorizationScope]);
   const submissionKey = JSON.stringify(context);
   const projectedVersion = submissionVersion(state?.submission);
-  const readShared = /* @__PURE__ */ __name(() => {
-    const change = submissionChanges?.getSnapshot().get(submissionKey);
-    return change && (change.version === projectedVersion || change.previous.has(projectedVersion)) ? change : void 0;
-  }, "readShared");
+  const readShared = /* @__PURE__ */ __name(() => matchingSubmissionChange(submissionChanges?.getSnapshot(), submissionKey, projectedVersion), "readShared");
   const shared = React20.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, readShared);
   const sharedIsCurrent = /* @__PURE__ */ __name(() => readShared() === shared, "sharedIsCurrent");
   const projection = JSON.stringify(state?.submission);
@@ -12971,7 +12984,7 @@ function SelectedTask({ session, projection, attempts, useSessionAccess, refresh
 __name(SelectedTask, "SelectedTask");
 
 // src/client/controller/right-rail.js
-function SelectedTaskInspector({ row, selected, loading, failed, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot, children }) {
+function SelectedTaskInspector({ row, selected, loading, failed, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot }) {
   const language = usePluginLanguage();
   const [feedback2, setFeedback] = React21.useState("");
   const scope = useRequestScope([row?.childId, row?.liveEnd, row?.terminalText]);
@@ -13051,8 +13064,7 @@ function SelectedTaskInspector({ row, selected, loading, failed, cwd, openConver
         { className: "pg-controller-raw" },
         h("summary", null, msg("历史原始通知", "Notification history")),
         h("pre", null, row.terminalText)
-      ) : null,
-      children
+      ) : null
     ),
     feedback2 ? h("p", { className: "pg-note", role: "status" }, feedback2) : null
   );
@@ -13710,9 +13722,10 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
   );
 }
 __name(ChallengeGroup, "ChallengeGroup");
-function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, failed = false, onRefresh, notice, updatedAt }) {
+function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, failed = false, onRefresh, notice, updatedAt, destination }) {
   const language = usePluginLanguage();
   const [chosen, setChosen] = React22.useState(null);
+  const appliedDestination = React22.useRef(null);
   const [now, setNow] = React22.useState(Date.now);
   const updated = calendarTime(updatedAt, language, now);
   const groups = /* @__PURE__ */ new Map();
@@ -13735,7 +13748,13 @@ function CollaborationMap({ rows, selectedTask, onSelect, active = true, heading
   const selectedId = selectedTask?.childId ?? selectedTask;
   const selectedGroup = entries.find((group) => group.rows.some((row) => row.childId === selectedId));
   const fallback = selectedGroup ?? entries.find((group) => group.rows.some((row) => row.state === "running")) ?? entries[0];
-  const shown = groups.has(chosen) ? chosen : fallback?.key;
+  const destinationKey = challengeKey(destination);
+  const destinationPending = destination && destination !== appliedDestination.current && groups.has(destinationKey);
+  const shown = destinationPending ? destinationKey : groups.has(chosen) ? chosen : fallback?.key;
+  React22.useEffect(() => {
+    if (shown && chosen !== shown) setChosen(shown);
+    if (destinationPending) appliedDestination.current = destination;
+  }, [shown, chosen, destination, destinationPending]);
   React22.useEffect(() => {
     if (selectedGroup) setChosen(selectedGroup.key);
   }, [selectedId, selectedGroup?.key]);
@@ -14616,6 +14635,9 @@ function validationActions(flow, entry, attemptId = entry?.attemptId) {
 __name(validationActions, "validationActions");
 
 // src/client/controller/index.js
+var noSubscription3 = /* @__PURE__ */ __name(() => () => {
+}, "noSubscription");
+var noSnapshot = /* @__PURE__ */ __name(() => void 0, "noSnapshot");
 function lineIcon(path, size = 16, viewBox = "0 0 16 16") {
   return h("svg", {
     width: size,
@@ -15220,7 +15242,12 @@ function ControllerPanel(props) {
         }
         setIncludeChallengeId(state.challenge.id);
         setTaskSnapshot({ workspaceId: state.workspaceId, sessionId: state.sessionId, value, updatedAt: Date.now() });
-        setStageSelection({ sessionId: state.sessionId, view: "map" });
+        const target = value.rows.find((row2) => state.childIds.includes(row2.childId) && row2.challenge?.id === state.challenge.id)?.challenge;
+        setStageSelection({
+          sessionId: state.sessionId,
+          view: "map",
+          challenge: target && { baseUrl: target.baseUrl, id: target.id }
+        });
         setShowTasks(true);
         setSelectedTask(state.childIds.length === 1 ? state.childIds[0] : "");
       }
@@ -15681,9 +15708,26 @@ function ControllerPanel(props) {
     if (pane.body?.clientWidth <= 720) setShowTasks(false);
   }, "closeInspector");
   const refreshTaskList = /* @__PURE__ */ __name(() => setTaskRetry((previous) => previous + 1), "refreshTaskList");
+  const submissionSnapshot = React25.useSyncExternalStore(
+    props.submissionChanges?.subscribe ?? noSubscription3,
+    props.submissionChanges?.getSnapshot ?? noSnapshot
+  );
+  const platform = webRootOf(configuredBase);
   const pendingIds = new Set(failureRows.map(({ row: row2 }) => row2.childId));
   for (const { session, state } of workflowTasks) {
-    if (state.submission?.status === "awaiting_user" && state.task.baseUrl === configuredBase && taskAccount != null && String(state.submission.expectedAccount?.id) === String(taskAccount)) pendingIds.add(session.id);
+    const context = submissionContext({
+      account: taskAccount,
+      platformBase: configuredBase,
+      workspaceId: session.workspaceId ?? workspaceId,
+      sessionId: session.id,
+      task: state.task
+    });
+    const version2 = submissionVersion(state.submission);
+    const shared = matchingSubmissionChange(submissionSnapshot, JSON.stringify(context), version2);
+    const request = shared?.previous.has(version2) ? shared.request : state.submission;
+    const taskPlatform = webRootOf(state.task.baseUrl);
+    const inScope = (!platform || !taskPlatform || platform === taskPlatform) && (!session.workspaceId || session.workspaceId === workspaceId);
+    if (inScope && request?.requestId && needsQuotaDecision(request) && submissionBelongsTo(request, taskAccount, platform, workspaceId)) pendingIds.add(session.id);
   }
   const collaboration = {
     stage: controllerStage,
@@ -15696,6 +15740,7 @@ function ControllerPanel(props) {
       onRefresh: refreshTaskList,
       notice: !railVisible && controllerMessage(taskActionStatus),
       updatedAt: tasks?.kind === "ready" ? taskSnapshot.updatedAt : void 0,
+      destination: stageSelection?.sessionId === expectedId ? stageSelection.challenge : void 0,
       active: workbenchActive && view === "controller" && controllerStage === "map",
       selectedTask,
       onSelect: openDetailsRow,
@@ -15732,12 +15777,13 @@ function ControllerPanel(props) {
     openConversation: childAddress ? () => openTask(childAddress) : void 0,
     openHistory: row?.challenge ? () => showHistory(row, row.challenge) : void 0,
     renderFactorySlot
-  }, projectionReader(row));
+  });
   return h(
     "div",
     { className: themeClass },
     h("style", null, css + controllerPanelCss + codexCss + validationStyles),
     view === "controller" && (railVisible || controllerStage === "map") ? h(ControllerResultsReader, resultsProps) : null,
+    workbenchActive && view === "controller" && (railVisible || controllerStage === "map") ? taskRows?.map(projectionReader) : null,
     workbenchActive && noticeEnabled ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h(
       "header",
@@ -16068,8 +16114,7 @@ function ControllerPanel(props) {
               taskRailStatus,
               showOnboarding ? h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => browse(), "onClick") }, msg("浏览赛题", "Browse challenges")) : null,
               taskActionStatus ? h("p", { role: "status" }, controllerMessage(taskActionStatus)) : null,
-              h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
-              taskRows?.map((item) => item.childId === row?.childId ? null : projectionReader(item))
+              h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision })
             ) : null,
             hasExternalCodexChats ? h("div", { hidden: !showExternalCodexChats }, h(ExternalCodexChats, {
               key: JSON.stringify([workspaceId, expectedId]),
