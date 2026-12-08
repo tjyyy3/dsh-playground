@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-[![Stable 0.6.0](https://img.shields.io/badge/stable-0.6.0-blue)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.6.0)
+[![Stable 0.7.0](https://img.shields.io/badge/stable-0.7.0-blue)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.7.0)
 
 Browse Playground challenges in DeepSeek Harness (DSH), hand a challenge to your workspace controller, and track the agents' results, submissions and scores.
 

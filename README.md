@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)
 
-[![正式版 0.6.0](https://img.shields.io/badge/stable-0.6.0-blue)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.6.0)
+[![正式版 0.7.0](https://img.shields.io/badge/stable-0.7.0-blue)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.7.0)
 
 在 DeepSeek Harness（DSH）里浏览赛题，让工作区主控分派任务、汇总结果，并查看提交历史和评分。
 
