@@ -1,3 +1,4 @@
+import { SotaSummary } from '../controller/sota-frontier.js';
 import { currentLanguage, msg } from '../shared/preferences.js';
 import * as React from 'react';
 import { useDrawerFocus } from '../shared/drawer.js';
@@ -76,7 +77,7 @@ function challengeOverview(detail, progress, showStatement) {
   ];
 }
 
-function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, competition, group, progress, close, focusFallback }) {
+function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, competition, group, progress, account, baseUrl, close, focusFallback }) {
   const [detail, setDetail] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
@@ -198,6 +199,8 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
           h('button', { type: 'button', className: 'pg-button', disabled: busy, onClick: load }, busy ? msg('正在读取…', 'Loading…') : msg('重试', 'Retry'))) : null,
         busy && !detail && !failed ? h('p', { className: 'pg-note' }, msg('正在读取赛题详情…', 'Loading challenge details…')) : null,
         detail && tab === 'overview' ? challengeOverview(detail, progress, () => { setTab('statement'); statementTab.current?.focus(); }) : null,
+        detail && tab === 'overview' && !detail.contentGated && baseUrl ? h(SotaSummary, {
+          query, challenge: { id: challengeId, baseUrl }, account }) : null,
         detail && tab === 'statement' ? renderStatement() : null,
         detail && tab === 'resources' ? renderResources() : null,
         tab === 'overview' && tags.length ? h('ul', { className: 'pg-detail-tags', 'aria-label': msg('标签', 'Tags') },

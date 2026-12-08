@@ -14216,3 +14216,245 @@ test('[controller-poll] ignores subagentTiming.active.through churn and rate-lim
   await settle();
   assert.equal(reads, baseline + 2, 'coalesced dirty updates flush once at the 4s tick');
 });
+
+async function frontierFixture(t, query) {
+  const challenge = { id: 'challenge', title: 'Comparison challenge', baseUrl: 'https://example.test/api' };
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'solver', label: 'Solver', state: 'running', challenge }] });
+  const action = panel.f.find(panel.sidebar(), (node) => node.type === 'button' && text(node) === '冲榜对比 →');
+  assert.ok(action, 'the existing challenge card links to the frontier');
+  action.props.onClick();
+  const element = panel.f.find(panel.render(), (node) => node.type?.name === 'SotaFrontier');
+  assert.ok(element, 'the comparison action opens the stage');
+  const props = { ...element.props, query, account: 'owner' };
+  const view = renderWithEffects(panel.f, element, (node, extra) => panel.f.render(node.type, { ...props, ...extra }));
+  t.after(() => view.unmount());
+  return { ...panel, challenge, view };
+}
+
+test('[frontier] compares only verified own final scores, finds rank beyond ten, and shows unscored running solvers', async (t) => {
+  const calls = [];
+  const own = { id: 21, challengeId: 'challenge', authorId: 'owner', score: 82, scoringState: { scoreIsFinal: true } };
+  const fixture = await frontierFixture(t, async (input) => {
+    calls.push(input);
+    if (input.action === 'challenge_leaderboard') return { ok: true, baseUrl: 'https://example.test', challengeId: 'challenge',
+      sota: { id: 1, score: 90 }, items: [{ id: 1, score: 90, authorName: 'Public author', modelTag: 'Test model', harness: 'Test harness' }],
+      ranks: [{ id: 21, rank: 21 }], hasMore: true };
+    assert.equal(input.expectedAccountId, 'owner');
+    return { ok: true, baseUrl: 'https://example.test/api', items: [own,
+      { ...own, id: 22, score: 100, authorId: 'other' }, { ...own, id: 23, score: 200, challengeId: 'other' },
+      { ...own, id: 24, score: 300, scoringState: { state: 'queued' } }], nextCursor: null };
+  });
+  fixture.view.update(); await settle();
+  const tree = fixture.view.update();
+  assert.match(text(tree), /公开榜 #21/);
+  assert.match(text(tree), /Solver.*运行中 · 等待最终分/);
+  assert.match(text(tree), /Public author.*Test model.*Test harness/);
+  assert.doesNotMatch(text(tree), /#22|#23|300/);
+  const readout = fixture.f.find(tree, (node) => node.type?.name === 'GapReadout');
+  assert.match(text(fixture.f.render(readout.type, readout.props)), /Best\s+82 \/ SOTA 90 \(-8\)/);
+  assert.deepEqual(new Set(calls.map((input) => input.action)), new Set(['challenge_leaderboard', 'my_attempts']));
+});
+
+test('[frontier] dimensions use read-only attempt detail, highlight returned maxima and retain missing cells', async (t) => {
+  const own = [1, 2].map((id) => ({ id, challengeId: 'challenge', authorId: 'owner', scoringState: { scoreIsFinal: true, displayScore: id } }));
+  const calls = [];
+  const query = async (input) => {
+    calls.push(input);
+    if (input.action === 'challenge_leaderboard') return { ok: true, baseUrl: 'https://example.test', challengeId: 'challenge', sota: null, items: [], ranks: [], hasMore: false };
+    if (input.action === 'my_attempts') return { ok: true, baseUrl: 'https://example.test/api', items: own, nextCursor: null };
+    return { ...own[input.attemptId - 1], baseUrl: 'https://example.test/api', scorecard: JSON.stringify(input.attemptId === 1 ? { dimensions: { accuracy: 0, cost: 5 } } : { dimensions: { cost: 8 } }) };
+  };
+  const fixture = await frontierFixture(t, query);
+  fixture.view.update(); await settle();
+  const tree = fixture.view.update();
+  const element = fixture.f.find(tree, (node) => node.type?.name === 'DimensionTable');
+  const table = renderWithEffects(fixture.f, element, (node) => fixture.f.render(node.type, node.props));
+  t.after(() => table.unmount());
+  table.update(); await settle();
+  const rendered = table.update();
+  assert.match(text(rendered), /accuracy.*0.*未返回/);
+  assert.match(text(rendered), /cost.*5.*8/);
+  const best = findAll(rendered, (node) => node.type === 'td' && node.props['data-best']).map(text);
+  assert.deepEqual(best, ['0', '8']);
+  assert.ok(calls.filter((input) => input.action === 'attempt').every((input) => input.sync === false && input.expectedAccountId === 'owner'));
+});
+
+test('[frontier] stale responses disappear on account changes and empty public results show no invented zero', async (t) => {
+  const pending = [];
+  const fixture = await frontierFixture(t, (input, signal) => new Promise((resolve) => pending.push({ input, signal, resolve })));
+  fixture.view.update(); await settle();
+  fixture.view.update({ account: 'next' }); await settle();
+  assert.ok(pending.slice(0, 2).every((request) => request.signal.aborted));
+  for (const request of pending.slice(0, 2)) request.resolve({ ok: true, baseUrl: 'https://example.test', challengeId: 'challenge',
+    sota: { id: 1, score: 999 }, items: [], nextCursor: null });
+  for (const request of pending.slice(2)) request.resolve({ ok: true, baseUrl: 'https://example.test', challengeId: 'challenge',
+    sota: null, items: [], ranks: [], nextCursor: null, hasMore: false });
+  await settle();
+  const tree = fixture.view.update({ account: 'next' });
+  assert.match(text(tree), /榜单未公开/);
+  assert.doesNotMatch(text(tree), /999|SOTA 0|公开榜 #0/);
+  const readout = fixture.f.find(tree, (node) => node.type?.name === 'GapReadout');
+  assert.match(text(fixture.f.render(readout.type, readout.props)), /Best.*—.*SOTA 未公开/);
+});
+test('[frontier] reads full owned evidence once and distinguishes outside-page, absent and failed leaderboards', async (t) => {
+  const reads = [];
+  let mode = 'page';
+  const fixture = await frontierFixture(t, async (input) => {
+    reads.push(input);
+    if (input.action === 'challenge_leaderboard') {
+      if (mode === 'failure') throw Error('offline');
+      return { ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge', sota: { id: 1, score: 95 },
+        items: [], ranks: [], hasMore: mode === 'page' };
+    }
+    assert.equal(input.includeAttemptEvidence, true);
+    const items = [50, 90].map((score, index) => ({ id: 41 + index, challengeId: 'challenge', authorId: 'owner',
+      scoringState: { scoreIsFinal: true, displayScore: score } }));
+    return { ok: true, baseUrl: 'https://example.test/api', items: items.slice(0, 1), attemptEvidence: items };
+  });
+  fixture.view.update(); await settle();
+  let tree = fixture.view.update();
+  assert.match(text(tree), /公开前 30 名外/);
+  const readout = fixture.f.find(tree, (node) => node.type?.name === 'GapReadout');
+  assert.match(text(fixture.f.render(readout.type, readout.props)), /Best\s+90 \/ SOTA 95 \(-5\)/);
+  assert.equal(reads.filter((input) => input.action === 'my_attempts').length, 1);
+  const refresh = () => fixture.f.find(tree, (node) => node.type === 'button' && text(node) === '刷新对比').props.onClick();
+  mode = 'complete'; refresh(); fixture.view.update(); await settle(); tree = fixture.view.update();
+  assert.match(text(tree), /未进入公开榜/);
+  assert.doesNotMatch(text(tree), /公开前 30 名外/);
+  mode = 'failure'; refresh(); fixture.view.update(); await settle(); tree = fixture.view.update();
+  assert.match(text(tree), /公开榜读取失败/);
+  assert.doesNotMatch(text(tree), /榜单未公开|公开榜 #/);
+});
+
+test('[frontier] public dimension detail omits account authority and renders flat scorecard metrics', async (t) => {
+  const calls = [];
+  const fixture = await frontierFixture(t, async (input) => {
+    calls.push(input);
+    if (input.action === 'challenge_leaderboard') return { ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge',
+      sota: { id: 99, score: 90 }, items: [{ id: 99, score: 90 }], ranks: [{ id: 99, rank: 1 }], hasMore: false };
+    if (input.action === 'my_attempts') return { ok: true, baseUrl: 'https://example.test/api', items: [], nextCursor: null };
+    return { id: 99, challengeId: 'challenge', authorId: 'public-author', scorecard: '{"quality":12}' };
+  });
+  fixture.view.update(); await settle();
+  const element = fixture.f.find(fixture.view.update(), (node) => node.type?.name === 'DimensionTable');
+  const table = renderWithEffects(fixture.f, element, (node) => fixture.f.render(node.type, node.props));
+  t.after(() => table.unmount());
+  table.update(); await settle();
+  assert.match(text(table.update()), /公开 #99.*quality.*12/);
+  const detail = calls.find((input) => input.action === 'attempt');
+  assert.equal(detail.expectedAccountId, undefined);
+  assert.equal(detail.sync, false);
+});
+
+test('[frontier review] an owned match replaces public detail authority and ignores its late response', async (t) => {
+  const history = deferred(), publicDetail = deferred(), calls = [];
+  const query = async (input) => {
+    calls.push(input);
+    if (input.action === 'challenge_leaderboard') return { ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge',
+      sota: { id: 9, score: 90 }, items: [{ id: 9, score: 90 }], ranks: [{ id: 9, rank: 1 }], hasMore: false };
+    if (input.action === 'my_attempts') return history.promise;
+    if (input.expectedAccountId === undefined) return publicDetail.promise;
+    return { id: 9, authorId: 'owner', challengeId: 'challenge', scorecard: '{"dimensions":{"quality":23}}' };
+  };
+  const fixture = await frontierFixture(t, query);
+  fixture.view.update(); await settle();
+  const element = fixture.f.find(fixture.view.update(), (node) => node.type?.name === 'DimensionTable');
+  const table = renderWithEffects(fixture.f, element, (node, extra) => fixture.f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => table.unmount());
+  table.update(); await settle();
+  history.resolve({ ok: true, baseUrl: 'https://example.test/api', attemptEvidence: [
+    { id: 9, authorId: 'owner', challengeId: 'challenge', score: 90, updatedAt: '2026-12-08T12:00:00Z', scoringState: { scoreIsFinal: true } }], items: [] });
+  await settle();
+  const ownedProps = fixture.f.find(fixture.view.update(), (node) => node.type?.name === 'DimensionTable').props;
+  table.update(ownedProps); await settle();
+  assert.equal(calls.filter((input) => input.action === 'attempt' && input.expectedAccountId === 'owner').length, 1);
+  publicDetail.resolve({ id: 9, challengeId: 'challenge', scorecard: '{"dimensions":{"quality":999}}' });
+  await settle();
+  const rendered = table.update(ownedProps);
+  assert.match(text(rendered), /quality.*23/);
+  assert.doesNotMatch(text(rendered), /公开 #9|999/);
+});
+
+test('[frontier review] completion refreshes scores and hidden stages suspend reads', async (t) => {
+  const calls = [];
+  let score = 10;
+  const fixture = await frontierFixture(t, async (input) => {
+    calls.push(input);
+    if (input.action === 'challenge_leaderboard') return { ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge',
+      sota: { id: 9, score: 100 }, items: [], ranks: [], hasMore: false };
+    return { ok: true, baseUrl: 'https://example.test/api', attemptEvidence: [
+      { id: 8, challengeId: 'challenge', authorId: 'owner', score, scoringState: { scoreIsFinal: true } }], items: [] };
+  });
+  fixture.view.update(); await settle();
+  score = 90;
+  const ended = { tasks: [{ childId: 'solver', state: 'ended', challenge: fixture.challenge }] };
+  fixture.view.update(ended); await settle();
+  const tree = fixture.view.update(ended);
+  const readout = fixture.f.find(tree, (node) => node.type?.name === 'GapReadout');
+  assert.match(text(fixture.f.render(readout.type, readout.props)), /Best\s+90 \/ SOTA 100 \(-10\)/);
+  assert.equal(calls.filter((input) => input.action === 'my_attempts').length, 2);
+  assert.equal(calls.filter((input) => input.action === 'challenge_leaderboard').at(-1).refresh, true);
+  const before = calls.length;
+  fixture.view.update({ ...ended, active: false, revision: 'next' }); await settle();
+  assert.equal(calls.length, before);
+});
+
+test('[frontier review] stage navigation retains the comparison instance and dimension page', async (t) => {
+  const items = Array.from({ length: 8 }, (_, index) => ({ id: index + 1, challengeId: 'challenge', authorId: 'owner',
+    scorecard: '{"dimensions":{"quality":2}}' }));
+  const fixture = await frontierFixture(t, async (input) => input.action === 'challenge_leaderboard'
+    ? { ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge', sota: null, items: [], ranks: [], hasMore: false }
+    : { ok: true, baseUrl: 'https://example.test/api', attemptEvidence: items, items: [] });
+  fixture.view.update(); await settle();
+  const element = fixture.f.find(fixture.view.update(), (node) => node.type?.name === 'DimensionTable');
+  const table = renderWithEffects(fixture.f, element, (node, extra) => fixture.f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => table.unmount());
+  fixture.f.find(table.update(), (node) => node.type === 'button' && text(node) === '下一组').props.onClick();
+  assert.match(text(table.update()), /2 \/ 2/);
+  const before = fixture.f.find(fixture.render(), (node) => node.type?.name === 'SotaFrontier');
+  const switcher = fixture.f.find(fixture.render(), (node) => node.props?.['aria-label'] === '主控阶段视图');
+  fixture.f.find(switcher, (node) => node.type === 'button' && text(node) === '对话').props.onClick();
+  const hidden = fixture.f.find(fixture.render(), (node) => node.type?.name === 'SotaFrontier');
+  assert.equal(hidden.type, before.type);
+  assert.equal(hidden.props.key, before.props.key);
+  assert.equal(hidden.props.active, false);
+  table.update({ active: false });
+  assert.match(text(table.update({ active: true })), /2 \/ 2/);
+});
+
+test('[frontier review] compact telemetry keeps either available score independently', async (t) => {
+  const fixture = await frontierFixture(t, async (input) => input.action === 'challenge_leaderboard'
+    ? { ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge', sota: { id: 1, score: 90 }, items: [], ranks: [], hasMore: false }
+    : { ok: true, baseUrl: 'https://example.test/api', items: [] });
+  fixture.view.update(); await settle();
+  const node = fixture.f.find(fixture.view.update(), (item) => item.type?.name === 'GapReadout');
+  assert.match(text(fixture.f.render(node.type, node.props)), /Best\s+— \/ SOTA 90 \(Gap —\)/);
+  assert.match(text(fixture.f.render(node.type, { best: { score: 85, scoringState: { scoreIsFinal: true } }, board: { sota: null } })), /Best\s+85 \/ SOTA 未公开 \(Gap —\)/);
+});
+
+test('[frontier review] returning with refresh pending preserves rows and loaded dimension content', async (t) => {
+  let delayed = false;
+  const fixture = await frontierFixture(t, (input) => {
+    if (delayed) return new Promise(() => {});
+    if (input.action === 'challenge_leaderboard') return Promise.resolve({ ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge',
+      sota: null, items: [], ranks: [], hasMore: false });
+    if (input.action === 'my_attempts') return Promise.resolve({ ok: true, baseUrl: 'https://example.test/api',
+      attemptEvidence: [{ id: 1, challengeId: 'challenge', authorId: 'owner' }], items: [] });
+    return Promise.resolve({ id: 1, challengeId: 'challenge', authorId: 'owner', scorecard: '{"dimensions":{"quality":7}}' });
+  });
+  fixture.view.update(); await settle();
+  let props = fixture.f.find(fixture.view.update(), (node) => node.type?.name === 'DimensionTable').props;
+  const element = { type: fixture.f.find(fixture.view.update(), (node) => node.type?.name === 'DimensionTable').type };
+  const table = renderWithEffects(fixture.f, element, (node, extra) => fixture.f.render(node.type, extra));
+  t.after(() => table.unmount());
+  table.update(props); await settle();
+  assert.match(text(table.update(props)), /quality.*7/);
+  fixture.view.update({ active: false }); table.update({ ...props, active: false });
+  delayed = true;
+  fixture.view.update({ active: true }); await settle();
+  props = fixture.f.find(fixture.view.update({ active: true }), (node) => node.type?.name === 'DimensionTable').props;
+  assert.equal(props.items.length, 1);
+  const retained = table.update(props);
+  assert.match(text(retained), /quality.*7/);
+  assert.ok(fixture.f.find(retained, (node) => node.props?.className === 'pg-frontier-scroll'));
+});

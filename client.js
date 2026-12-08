@@ -952,6 +952,9 @@ __name(stateLabel, "stateLabel");
 var zhText = /* @__PURE__ */ __name((key2) => key2.split(".").reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key2, "zhText");
 var metricLabel = /* @__PURE__ */ __name((label2, t2 = zhText) => Object.hasOwn(locales.en.metrics, label2) ? t2(`metrics.${label2}`) : label2, "metricLabel");
 
+// src/client/controller/sota-frontier.js
+var React5 = __toESM(require("react"), 1);
+
 // lib/task/evidence.js
 var attemptNumber = /* @__PURE__ */ __name((value) => {
   const id = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : value;
@@ -1002,10 +1005,10 @@ function attemptScore(item) {
   const scoring = typeof raw === "string" ? { state: raw } : raw || {};
   const failed = [scoring.state, item?.status].some((value) => ["failed", "rejected"].includes(value)) || item?.bundleStatus === "failed";
   const scoreIsFinal = !failed && scoring.scoreIsFinal === true;
-  const finalScore = scoreIsFinal ? scoring.displayScore ?? item?.score : void 0;
+  const finalScore2 = scoreIsFinal ? scoring.displayScore ?? item?.score : void 0;
   const reference = scoreIsFinal || failed ? void 0 : scoring.provisionalScore ?? scoring.displayScore ?? item?.score;
   const explicitZero = scoring.state === "provisional" && scoring.provisionalScore === 0;
-  return { scoring, failed, scoreIsFinal, finalScore, referenceScore: Number.isFinite(reference) && (reference !== 0 || explicitZero) ? reference : void 0 };
+  return { scoring, failed, scoreIsFinal, finalScore: finalScore2, referenceScore: Number.isFinite(reference) && (reference !== 0 || explicitZero) ? reference : void 0 };
 }
 __name(attemptScore, "attemptScore");
 function formatAttemptScore(score, scoreMax) {
@@ -1073,8 +1076,241 @@ function taskAttemptScope(state) {
 }
 __name(taskAttemptScope, "taskAttemptScope");
 
+// src/client/controller/sota-frontier.js
+var signed = /* @__PURE__ */ __name((value) => `${value > 0 ? "+" : ""}${value}`, "signed");
+var finalScore = /* @__PURE__ */ __name((item) => attemptScore(item).finalScore, "finalScore");
+var finalAttempts = /* @__PURE__ */ __name((items) => items.filter((item) => Number.isFinite(finalScore(item))), "finalAttempts");
+function useFrontier(query, challenge, account, active = true, revision) {
+  const id = challenge?.id == null ? "" : String(challenge.id);
+  const baseUrl = challenge?.baseUrl;
+  const scope = JSON.stringify([id, baseUrl, account]);
+  const [snapshot, setSnapshot] = React5.useState(null);
+  const [retry, setRetry] = React5.useState(0);
+  React5.useEffect(() => {
+    if (!active || !id || !baseUrl) return;
+    const abort = new AbortController();
+    const publish = /* @__PURE__ */ __name((fields2) => {
+      if (!abort.signal.aborted) setSnapshot((previous) => ({ ...previous?.scope === scope && previous.query === query ? previous : {}, scope, query, ...fields2 }));
+    }, "publish");
+    publish({ boardError: false, historyError: false });
+    Promise.resolve().then(() => query({ action: "challenge_leaderboard", challengeId: id, baseUrl, ...retry || revision ? { refresh: true } : {} }, abort.signal)).then((board) => {
+      if (!board?.ok || board.challengeId !== id || webRootOf(board.baseUrl) !== webRootOf(baseUrl)) throw Error("leaderboard unavailable");
+      publish({ board });
+    }).catch(() => publish({ boardError: true }));
+    if (account != null && account !== "") {
+      (async () => {
+        const history = await query({
+          action: "my_attempts",
+          challengeId: id,
+          expectedAccountId: String(account),
+          includeAttemptEvidence: true
+        }, abort.signal);
+        if (abort.signal.aborted) return;
+        if (!history?.ok || webRootOf(history.baseUrl) !== webRootOf(baseUrl)) throw Error("history unavailable");
+        const items = (history.attemptEvidence ?? history.items).filter((item) => String(item.challengeId) === id && String(item.authorId) === String(account));
+        publish({ items, apiBase: history.baseUrl, partial: Boolean(history.partial) });
+      })().catch(() => publish({ historyError: true }));
+    }
+    return () => abort.abort();
+  }, [query, scope, active, retry, revision]);
+  const current = snapshot?.scope === scope && snapshot.query === query ? snapshot : {};
+  const best = finalAttempts(current.items ?? []).sort((a, b) => finalScore(b) - finalScore(a))[0];
+  return { ...current, best, revision: JSON.stringify([retry, revision]), refresh: /* @__PURE__ */ __name(() => setRetry((value) => value + 1), "refresh") };
+}
+__name(useFrontier, "useFrontier");
+function GapReadout({ best, board, partial }) {
+  if (!best && !board) return null;
+  const score = finalScore(best);
+  const sota = board?.sota?.score;
+  const sotaLabel = sota ?? (board ? msg("未公开", "Unavailable") : "—");
+  const gap = Number.isFinite(score) && Number.isFinite(sota) ? signed(score - sota) : "Gap —";
+  return h(
+    "p",
+    { className: "pg-frontier-readout", "aria-label": "Best / SOTA (Gap)" },
+    partial ? msg("已核实 Best", "Verified Best") : "Best",
+    ` ${score ?? "—"} / SOTA ${sotaLabel} (${gap})`
+  );
+}
+__name(GapReadout, "GapReadout");
+function SotaSummary({ query, challenge, account, active = true, revision }) {
+  const data = useFrontier(query, challenge, account, active, revision);
+  return h(GapReadout, data);
+}
+__name(SotaSummary, "SotaSummary");
+function DimensionTable({ items, query, account, challenge, partial, active, revision }) {
+  const [page, setPage] = React5.useState(0);
+  const [loaded, setLoaded] = React5.useState(null);
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(items.length / 6) - 1));
+  const visible = items.slice(currentPage * 6, (currentPage + 1) * 6);
+  const evidence = JSON.stringify(visible.map((item) => [
+    item.id,
+    item.public,
+    item.authorId,
+    item.updatedAt,
+    item.score,
+    item.scoringState,
+    item.scorecard,
+    item.scorecardTruncated
+  ]));
+  const identity = React5.useMemo(() => ({}), [query, account, challenge.id, challenge.baseUrl, evidence]);
+  const scope = useRequestScope([identity, active, revision]);
+  React5.useEffect(() => {
+    if (!active) return;
+    const request = scope.begin("dimensions");
+    Promise.all(visible.map(async (item) => {
+      if (item.scorecard != null) return item;
+      try {
+        const result = await query({
+          action: "attempt",
+          attemptId: item.id,
+          challengeId: String(challenge.id),
+          baseUrl: challenge.baseUrl,
+          includeScoringDetails: true,
+          ...item.public ? {} : { expectedAccountId: String(account) },
+          sync: false
+        }, request.signal);
+        const detail = result;
+        return result?.ok !== false && detail?.id === item.id && String(detail.challengeId) === String(challenge.id) && (item.public || String(detail.authorId) === String(account)) ? { ...item, scorecard: detail.scorecard, scorecardTruncated: detail.scorecardTruncated } : { ...item, dimensionError: true };
+      } catch {
+        return { ...item, dimensionError: true };
+      }
+    })).then((values2) => {
+      if (request.isCurrent()) setLoaded({ identity, values: values2 });
+    });
+    return () => request.finish();
+  }, [scope]);
+  const values = loaded?.identity === identity ? loaded.values : visible;
+  const maps = values.map((item) => new Map(scoreDimensions(item)));
+  const labels2 = [...new Set(maps.flatMap((map) => [...map.keys()]))];
+  if (!items.length) return null;
+  return h(
+    "section",
+    { className: "pg-frontier-dimensions", "aria-label": msg("评分维度对比", "Scorecard dimension comparison") },
+    h("h3", null, msg("评分维度对比", "Scorecard dimension comparison")),
+    h("p", { className: "pg-note" }, msg("突出本页最高值，维度优劣方向以题面为准。", "Highlights the highest value on this page. See the statement for metric direction.")),
+    partial ? h("p", null, msg("账号记录不完整，仅展示已核实提交。", "Account history is incomplete. Showing verified attempts.")) : null,
+    h("div", { className: "pg-frontier-scroll", tabIndex: 0 }, h(
+      "table",
+      null,
+      h("thead", null, h(
+        "tr",
+        null,
+        h("th", { scope: "col" }, msg("维度", "Dimension")),
+        values.map((item) => h("th", { scope: "col", key: item.id }, `${item.public ? msg("公开 ", "Public ") : ""}#${item.id}`))
+      )),
+      h("tbody", null, (labels2.length ? labels2 : [msg("评分维度", "Score dimensions")]).map((label2) => {
+        const maximum = Math.max(...maps.map((map) => map.get(label2)).filter(Number.isFinite));
+        return h("tr", { key: label2 }, h("th", { scope: "row" }, label2), ...maps.map((map, index) => {
+          const score = map.get(label2);
+          return h(
+            "td",
+            { key: values[index].id, "data-best": score === maximum || void 0 },
+            score === void 0 ? values[index].dimensionError ? msg("读取失败", "Read failed") : loaded?.identity !== identity && values[index].scorecard == null ? msg("读取中…", "Loading…") : msg("未返回", "Not returned") : h(score === maximum ? "strong" : "span", null, String(score))
+          );
+        }));
+      }))
+    )),
+    items.length > 6 ? h(
+      "nav",
+      { "aria-label": msg("维度表分页", "Dimension table pages") },
+      h("button", { className: "pg-button", disabled: currentPage === 0, onClick: /* @__PURE__ */ __name(() => setPage(currentPage - 1), "onClick") }, msg("上一组", "Previous")),
+      h("span", null, `${currentPage + 1} / ${Math.ceil(items.length / 6)}`),
+      h("button", { className: "pg-button", disabled: (currentPage + 1) * 6 >= items.length, onClick: /* @__PURE__ */ __name(() => setPage(currentPage + 1), "onClick") }, msg("下一组", "Next"))
+    ) : null
+  );
+}
+__name(DimensionTable, "DimensionTable");
+function SotaFrontier({ query, challenge, account, tasks = [], active = true, revision }) {
+  const taskRevision = JSON.stringify([revision, tasks.map((task) => [task.childId, task.state, task.liveEnd])]);
+  const data = useFrontier(query, challenge, account, active, taskRevision);
+  const { board, best, items = [], boardError, historyError, partial } = data;
+  const attempts = finalAttempts(items);
+  const scores = [...attempts.map(finalScore), ...board?.sota ? [board.sota.score] : []];
+  const low = Math.min(...scores), high = Math.max(...scores);
+  const position = /* @__PURE__ */ __name((score) => high === low ? 50 : 5 + (score - low) / (high - low) * 90, "position");
+  const publicItems = (board?.items ?? []).filter((item) => !items.some((owned) => owned.id === item.id)).map((item) => ({ ...item, public: true, challengeId: challenge?.id }));
+  const comparisonItems = [...publicItems.slice(0, 1), ...items, ...publicItems.slice(1)];
+  const rank = best && board?.ranks?.find((entry) => entry.id === best.id)?.rank;
+  const rankLabel = board && !board.sota ? msg("榜单未公开", "Leaderboard unavailable") : rank ? msg(`公开榜 #${rank}`, `Public leaderboard #${rank}`) : best && board ? board.hasMore ? msg("公开前 30 名外", "Outside public top 30") : msg("未进入公开榜", "Not listed publicly") : "";
+  const running = tasks.filter((task) => task.state === "running" && String(task.challenge?.id) === String(challenge?.id) && webRootOf(task.challenge?.baseUrl) === webRootOf(challenge?.baseUrl));
+  return h(
+    "section",
+    { className: "pg-sota-frontier", "aria-label": msg("冲榜差距", "SOTA Gap Frontier") },
+    h("style", null, frontierCss),
+    h(
+      "header",
+      null,
+      h("h2", null, challenge?.title || msg("冲榜差距", "SOTA Gap Frontier")),
+      challenge ? h("button", { className: "pg-button", onClick: data.refresh }, msg("刷新对比", "Refresh comparison")) : null
+    ),
+    !challenge ? h("p", null, msg("从赛题任务卡片选择「冲榜对比」。", "Choose Compare on a challenge task card.")) : null,
+    boardError ? h("p", { role: "alert" }, msg("公开榜读取失败，请重试。", "Could not load the leaderboard. Retry.")) : null,
+    challenge && !board && !boardError ? h("p", { role: "status" }, msg("正在读取公开榜…", "Loading public leaderboard…")) : null,
+    h(GapReadout, data),
+    rankLabel ? h("p", null, rankLabel) : null,
+    board?.hasMore ? h("p", { className: "pg-note" }, msg("仅读取公开榜首 30 条记录。", "Only the first 30 public records were read.")) : null,
+    account == null || account === "" ? h("p", null, msg("登录后对比本人提交。", "Sign in to compare your attempts.")) : historyError ? h("p", { role: "alert" }, msg("本人提交读取失败，请重试。", "Could not load your attempts. Retry.")) : data.items && !best ? h("p", null, msg("暂无已核实最终分。", "No verified final score yet.")) : null,
+    board?.sota ? h(
+      "div",
+      { className: "pg-frontier-ruler", "aria-label": msg("SOTA 差距刻度", "SOTA gap ruler") },
+      h("div", { className: "pg-frontier-sota", style: { left: `${position(board.sota.score)}%` } }, h("strong", null, `榜首 SOTA ${board.sota.score}`)),
+      attempts.map((item) => h(
+        "div",
+        { key: item.id, className: "pg-frontier-lane" },
+        h(
+          "span",
+          { className: "pg-frontier-point", style: { left: `${position(finalScore(item))}%` }, title: `#${item.id} · ${finalScore(item)}` },
+          h("span", { className: "pg-frontier-dot", "aria-hidden": true }, "●"),
+          h("span", { className: "pg-frontier-label", "data-left": position(finalScore(item)) > 65 || void 0 }, `#${item.id} · ${finalScore(item)}`)
+        )
+      ))
+    ) : null,
+    running.length ? h(
+      "ul",
+      { className: "pg-frontier-running", "aria-label": msg("运行中解题任务", "Running solver tasks") },
+      running.map((task) => h("li", { key: task.childId }, `${task.label || task.childId} · `, msg("运行中 · 等待最终分", "Running · Awaiting a final score")))
+    ) : null,
+    challenge ? h(DimensionTable, { key: JSON.stringify([challenge.id, challenge.baseUrl, account]), items: comparisonItems, query, account, challenge: { ...challenge, baseUrl: data.apiBase || board?.baseUrl || challenge.baseUrl }, partial, active, revision: data.revision }) : null,
+    board?.items?.length ? h(
+      "section",
+      { className: "pg-frontier-public" },
+      h("h3", null, msg("公开榜前十参考", "Public top ten reference")),
+      h("ol", null, board.items.map((item) => h(
+        "li",
+        { key: item.id },
+        h("strong", null, String(item.score)),
+        h("span", null, item.authorName || msg("作者未返回", "Author not returned")),
+        h("span", null, item.modelTag || msg("模型未返回", "Model not returned")),
+        h("span", null, item.harness || msg("Harness 未返回", "Harness not returned"))
+      )))
+    ) : null
+  );
+}
+__name(SotaFrontier, "SotaFrontier");
+var frontierCss = `
+.pg-sota-frontier{padding:24px;overflow:auto;min-width:0;flex:1}
+.pg-sota-frontier header,.pg-frontier-dimensions nav{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.pg-frontier-readout{font-variant-numeric:tabular-nums;margin:8px 0}
+.pg-frontier-ruler{position:relative;margin:36px 72px 20px 16px;padding-top:32px;min-height:80px;border-top:1px solid var(--pg-line)}
+.pg-frontier-sota{position:absolute;top:0;bottom:0;border-left:2px solid var(--pg-accent)}
+.pg-frontier-sota strong{position:absolute;bottom:100%;transform:translateX(-50%);white-space:nowrap;padding-bottom:8px}
+.pg-frontier-lane{position:relative;height:36px;border-bottom:1px dotted var(--pg-line)}
+.pg-frontier-point{position:absolute;width:0;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pg-frontier-dot{position:absolute;transform:translateX(-50%)}
+.pg-frontier-label{position:absolute;left:12px}
+.pg-frontier-label[data-left]{left:auto;right:12px}
+.pg-sota-frontier h2{overflow-wrap:anywhere;min-width:0}
+
+.pg-frontier-scroll{overflow:auto}.pg-frontier-dimensions table{width:100%;border-collapse:collapse}
+.pg-frontier-dimensions th,.pg-frontier-dimensions td{padding:10px;text-align:right;border-bottom:1px solid var(--pg-line);white-space:nowrap}
+.pg-frontier-dimensions th:first-child{text-align:left}.pg-frontier-dimensions td[data-best]{color:var(--pg-accent)}
+.pg-frontier-public li{display:flex;flex-wrap:wrap;gap:16px;padding:8px;border-bottom:1px solid var(--pg-line)}
+.pg-frontier-public li span{overflow-wrap:anywhere}.pg-frontier-running{padding:12px 24px}
+@media(max-width:600px){.pg-sota-frontier{padding:12px}.pg-frontier-public li{gap:8px}}
+`;
+
 // src/client/controller/index.js
-var React24 = __toESM(require("react"), 1);
+var React25 = __toESM(require("react"), 1);
 
 // src/client/shared/workspaces.js
 function workspaceOptions(items) {
@@ -1314,7 +1550,7 @@ function HelpDialog({ close }) {
 __name(HelpDialog, "HelpDialog");
 
 // src/client/settings/auth.js
-var React6 = __toESM(require("react"), 1);
+var React7 = __toESM(require("react"), 1);
 
 // src/client/shared/display.js
 function statusTone(state) {
@@ -1685,11 +1921,11 @@ function renderSettingsAuth(props) {
 __name(renderSettingsAuth, "renderSettingsAuth");
 
 // src/client/settings/controller-codex-access.js
-var React5 = __toESM(require("react"), 1);
+var React6 = __toESM(require("react"), 1);
 function useControllerCodexAccess(active, query, update) {
   const scope = useRequestScope([active, query, update]);
-  const [snapshot, setSnapshot] = React5.useState(null);
-  const [saving, setSaving] = React5.useState(null);
+  const [snapshot, setSnapshot] = React6.useState(null);
+  const [saving, setSaving] = React6.useState(null);
   const state = snapshot?.scope === scope ? snapshot.state : {};
   const show = /* @__PURE__ */ __name((next) => setSnapshot({ scope, state: next }), "show");
   async function readSetting(signal) {
@@ -1715,7 +1951,7 @@ function useControllerCodexAccess(active, query, update) {
     }
   }
   __name(read, "read");
-  React5.useEffect(() => {
+  React6.useEffect(() => {
     read();
   }, [scope]);
   async function save(enabled) {
@@ -1824,25 +2060,25 @@ function savedSwitchNote(attempt, current) {
 }
 __name(savedSwitchNote, "savedSwitchNote");
 function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, credentialChanges, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
-  const [state, setState] = React6.useState(null);
-  const [checking, setChecking] = React6.useState(true);
+  const [state, setState] = React7.useState(null);
+  const [checking, setChecking] = React7.useState(true);
   const scope = useRequestScope([query]);
   const page = useRequestScope([query, active]);
   const codexAccess = useControllerCodexAccess(settings && active, query, setControllerCodexAccess);
-  const latest = React6.useRef({ query }).current;
-  const tokenId = React6.useId();
-  const statusRef = React6.useRef(null);
+  const latest = React7.useRef({ query }).current;
+  const tokenId = React7.useId();
+  const statusRef = React7.useRef(null);
   const verifiedTime = latest.verifiedAt;
-  const [email, setEmail] = React6.useState("");
-  const [password, setPassword] = React6.useState("");
-  const [loginBusy, setLoginBusy] = React6.useState(false);
-  const [loginError, setLoginError] = React6.useState("");
-  const [loginDone, setLoginDone] = React6.useState(false);
-  const [token, setToken] = React6.useState("");
-  const [tokenBusy, setTokenBusy] = React6.useState(false);
-  const [tokenIssue, setTokenError] = React6.useState("");
+  const [email, setEmail] = React7.useState("");
+  const [password, setPassword] = React7.useState("");
+  const [loginBusy, setLoginBusy] = React7.useState(false);
+  const [loginError, setLoginError] = React7.useState("");
+  const [loginDone, setLoginDone] = React7.useState(false);
+  const [token, setToken] = React7.useState("");
+  const [tokenBusy, setTokenBusy] = React7.useState(false);
+  const [tokenIssue, setTokenError] = React7.useState("");
   const tokenError = typeof tokenIssue === "string" ? tokenIssue : tokenIssue.message;
-  const [accountSwitch, setAccountSwitch] = React6.useState(null);
+  const [accountSwitch, setAccountSwitch] = React7.useState(null);
   const editing = accountSwitch?.phase === "editing" || accountSwitch?.phase === "preview";
   const preview = accountSwitch?.phase === "preview" ? accountSwitch.expected : null;
   const firstSignIn = state?.reason === "no_token" && !latest.credential && (!state.tokenSource || state.tokenSource === "none");
@@ -1886,7 +2122,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
     setToken("");
     setTokenError("");
   }, "cancelDraft");
-  React6.useLayoutEffect(() => {
+  React7.useLayoutEffect(() => {
     if (active && latest.query === query) return;
     const queryChanged = latest.query !== query;
     latest.query = query;
@@ -1901,7 +2137,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
     setLoginError("");
     setLoginDone(false);
   }, [query, active]);
-  React6.useEffect(() => {
+  React7.useEffect(() => {
     const recheck = /* @__PURE__ */ __name(() => {
       void check();
     }, "recheck");
@@ -2022,7 +2258,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
   const switchNote = accountSwitch?.phase !== "saved" ? "" : tokenBusy || checking ? msg(`正在核实工作台是否已使用 ${accountLabel(accountSwitch.expected)}…`, `Checking whether the workbench is using ${accountLabel(accountSwitch.expected)}…`) : savedSwitchNote(accountSwitch, current);
   const badge = /* @__PURE__ */ __name((tone, label2) => h("span", { className: "pg-badge", "data-tone": tone }, label2), "badge");
   const sourceTail = sourceLabel ? msg(` 令牌来源：${sourceLabel}`, ` Token source: ${sourceLabel}`) : "";
-  const summary2 = loading ? msg("正在检查当前 DSH 是否已配置 Playground 凭据…", "Checking DSH for Playground credentials…") : current.authenticated ? h(React6.Fragment, null, badge("success", msg("已登录", "Signed in")), " ", user.name || user.email || msg("Playground 用户", "Playground user")) : refused ? h(React6.Fragment, null, badge("error", refusedBadge), sourceTail) : failedCheck ? h(React6.Fragment, null, badge("error", msg("检测失败", "Check failed")), sourceTail) : h(React6.Fragment, null, badge(current.error ? "error" : "warning", current.error ? msg("检测失败", "Check failed") : msg("未登录", "Signed out")), msg(" 公开赛题仍可浏览；查询个人提交和上传评测包需要登录。", " You can browse public challenges. Sign in to view your submissions and upload evaluation packages."));
+  const summary2 = loading ? msg("正在检查当前 DSH 是否已配置 Playground 凭据…", "Checking DSH for Playground credentials…") : current.authenticated ? h(React7.Fragment, null, badge("success", msg("已登录", "Signed in")), " ", user.name || user.email || msg("Playground 用户", "Playground user")) : refused ? h(React7.Fragment, null, badge("error", refusedBadge), sourceTail) : failedCheck ? h(React7.Fragment, null, badge("error", msg("检测失败", "Check failed")), sourceTail) : h(React7.Fragment, null, badge(current.error ? "error" : "warning", current.error ? msg("检测失败", "Check failed") : msg("未登录", "Signed out")), msg(" 公开赛题仍可浏览；查询个人提交和上传评测包需要登录。", " You can browse public challenges. Sign in to view your submissions and upload evaluation packages."));
   const clearButton = stored ? h("button", { type: "button", className: "pg-button", disabled: tokenBusy || loginBusy, onClick: removeToken }, msg("清除令牌", "Clear token")) : null;
   const tokenForm2 = h(
     "form",
@@ -2131,7 +2367,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
     ),
     !loading && current.cliUpdate?.warning ? h("p", { className: "pg-note pg-cli-update" }, badge("warning", msg("CLI 需更新", "CLI update needed")), " ", msg(current.cliUpdate.warning, `Playground CLI ${current.cliUpdate.current} is outdated. Version ${current.cliUpdate.latest} is available. This may affect scoring. Update using the official script at https://play.bohrium.com/install.sh. On Windows, download the .tgz linked in the script, verify its SHA-256, then run npm install -g <file>.`)) : null,
     loading ? null : current.authenticated ? h(
-      React6.Fragment,
+      React7.Fragment,
       null,
       h("p", { className: "pg-note pg-auth-identity" }, msg(`当前身份：${agent ? "Agent 账号" : "本人"}。提交会记在这个身份名下。`, `Current identity: ${agent ? "Agent account" : "Personal account"}. Submissions are attributed to this identity.`)),
       user.id != null ? h("p", { className: "pg-note" }, msg(`账号 ID：${user.id}`, `Account ID: ${user.id}`)) : null,
@@ -2148,9 +2384,9 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
         setLoginDone(false);
       }, "onClick") }, msg("切换账号", "Switch account")), clearButton) : null,
       !editing && tokenError ? h("p", { className: "pg-error", role: "alert" }, tokenError) : null,
-      fromConfig ? configNote : editing ? h(React6.Fragment, null, h("h3", null, msg("切换账号", "Switch account")), tokenForm2) : null
+      fromConfig ? configNote : editing ? h(React7.Fragment, null, h("h3", null, msg("切换账号", "Switch account")), tokenForm2) : null
     ) : h(
-      React6.Fragment,
+      React7.Fragment,
       null,
       refused ? h("p", { className: "pg-error", role: "alert" }, refusedText) : failedCheck ? h("p", { className: "pg-error", role: "alert" }, current.reason === "network" ? msg("无法连接 Playground 平台，暂时无法确认登录状态。请检查网络后点击“重新检测”。", "Could not connect to Playground to verify sign-in. Check the network and select Check again.") : msg("Playground 平台暂时无法确认登录状态，请稍后点击“重新检测”。", "Playground could not verify sign-in. Select Check again later.")) : current.error ? h("p", { className: "pg-error", role: "alert" }, current.error) : null,
       note ? h("p", { className: "pg-note pg-auth-file" }, note) : null,
@@ -2164,7 +2400,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
 __name(AuthStatusPanel, "AuthStatusPanel");
 
 // src/client/settings/appearance.js
-var import_react10 = require("react");
+var import_react11 = require("react");
 function appearance(kind, menu = false) {
   const preference = getPreference(kind);
   const follow = msg("跟随 DSH", "Follow DSH");
@@ -2215,11 +2451,11 @@ function preferenceIcon(kind) {
 __name(preferenceIcon, "preferenceIcon");
 function PreferenceMenu({ kind }) {
   const { label: label2, options: options2, preference } = appearance(kind, true);
-  const id = (0, import_react10.useId)();
-  const root = (0, import_react10.useRef)(null);
-  const [open, setOpen] = (0, import_react10.useState)(false);
+  const id = (0, import_react11.useId)();
+  const root = (0, import_react11.useRef)(null);
+  const [open, setOpen] = (0, import_react11.useState)(false);
   const selectedLabel = options2.find(([value]) => value === preference)[1];
-  (0, import_react10.useEffect)(() => {
+  (0, import_react11.useEffect)(() => {
     if (!open) return;
     const node = root.current;
     node.querySelector("[aria-checked=true]")?.focus();
@@ -2320,10 +2556,10 @@ function PreferenceSetting({ kind }) {
 __name(PreferenceSetting, "PreferenceSetting");
 
 // src/client/settings/page.js
-var React7 = __toESM(require("react"), 1);
+var React8 = __toESM(require("react"), 1);
 
 // src/client/settings/cli.js
-var import_react12 = require("react");
+var import_react13 = require("react");
 var cliGuide = "https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli";
 function cliStatus(result) {
   switch (result?.status) {
@@ -2356,9 +2592,9 @@ function visibleCliAdvisory(advisory, result) {
 }
 __name(visibleCliAdvisory, "visibleCliAdvisory");
 function CliSettings({ advisory, result, check }) {
-  const descriptionId = (0, import_react12.useId)();
+  const descriptionId = (0, import_react13.useId)();
   const scope = useRequestScope([advisory]);
-  const [copyResult, setCopyResult] = (0, import_react12.useState)(null);
+  const [copyResult, setCopyResult] = (0, import_react13.useState)(null);
   const copy = /* @__PURE__ */ __name(async () => {
     const operation = scope.begin("copy");
     if (!operation) return;
@@ -2377,7 +2613,7 @@ function CliSettings({ advisory, result, check }) {
     }
   }, "copy");
   return h(
-    import_react12.Fragment,
+    import_react13.Fragment,
     null,
     h(
       "div",
@@ -2415,7 +2651,7 @@ function CliSettings({ advisory, result, check }) {
             "并粘贴到助手对话。助手会按本机安装方式拟定方案，等你确认后再执行。",
             " and paste it into an assistant chat. The assistant will propose a plan based on your CLI installation and wait for your confirmation."
           )),
-          h("span", { className: "pg-settings-cli-copy-status", role: "status" }, copyResult?.scope === scope ? copyResult.copied ? h(import_react12.Fragment, null, msg("已复制", "Copied"), h("span", { "aria-hidden": true }, " ✓")) : msg("无法复制，可打开安装或更新说明。", "Could not copy. Open the installation and update instructions.") : null)
+          h("span", { className: "pg-settings-cli-copy-status", role: "status" }, copyResult?.scope === scope ? copyResult.copied ? h(import_react13.Fragment, null, msg("已复制", "Copied"), h("span", { "aria-hidden": true }, " ✓")) : msg("无法复制，可打开安装或更新说明。", "Could not copy. Open the installation and update instructions.") : null)
         ) : null
       ),
       h(
@@ -2597,14 +2833,14 @@ function SettingsPage({
   diagnosticRelease,
   children
 }) {
-  const id = React7.useId();
-  const root = React7.useRef(null);
-  const back = React7.useRef(null);
-  const scroll = React7.useRef(null);
-  const navigationOffset = React7.useRef(null);
-  const sections = React7.useRef(/* @__PURE__ */ new Map());
-  const [selected, setSelected] = React7.useState("account");
-  const { version: version2 } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  const id = React8.useId();
+  const root = React8.useRef(null);
+  const back = React8.useRef(null);
+  const scroll = React8.useRef(null);
+  const navigationOffset = React8.useRef(null);
+  const sections = React8.useRef(/* @__PURE__ */ new Map());
+  const [selected, setSelected] = React8.useState("account");
+  const { version: version2 } = React8.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
   const cliAdvisory = visibleCliAdvisory(cliUpdate, cliResult);
   const labels2 = {
@@ -2628,7 +2864,7 @@ function SettingsPage({
     navigationOffset.current = scroll.current?.scrollTop;
   }
   __name(revealSection, "revealSection");
-  React7.useLayoutEffect(() => {
+  React8.useLayoutEffect(() => {
     if (!active) return;
     if (releaseVisit) {
       revealSection("updates", false);
@@ -2660,7 +2896,7 @@ function SettingsPage({
     event.stopPropagation();
     onBack();
   }, "closeOnEscape");
-  React7.useEffect(() => {
+  React8.useEffect(() => {
     if (!active || !globalThis.document) return;
     const onBodyKey = /* @__PURE__ */ __name((event) => {
       if (event.target === document.body && root.current?.getClientRects().length) closeOnEscape(event);
@@ -2729,7 +2965,7 @@ function SettingsPage({
           { className: "pg-settings-content" },
           section("account", auth),
           active ? h(
-            React7.Fragment,
+            React8.Fragment,
             null,
             section("cli", h(CliSettings, { advisory: cliAdvisory, result: cliResult, check: checkCli })),
             section(
@@ -2765,7 +3001,7 @@ function SettingsPage({
 __name(SettingsPage, "SettingsPage");
 
 // src/client/settings/releases.js
-var React8 = __toESM(require("react"), 1);
+var React9 = __toESM(require("react"), 1);
 function icon(path, size = 16) {
   return h("svg", {
     width: size,
@@ -2781,8 +3017,8 @@ function icon(path, size = 16) {
 }
 __name(icon, "icon");
 function ReleaseIndicator({ checks, active, open }) {
-  const { version: version2 } = React8.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
-  React8.useEffect(() => {
+  const { version: version2 } = React9.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  React9.useEffect(() => {
     if (!active) return;
     void checks.check();
     window.addEventListener?.("focus", checks.check);
@@ -2797,13 +3033,13 @@ function ReleaseIndicator({ checks, active, open }) {
 }
 __name(ReleaseIndicator, "ReleaseIndicator");
 function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
-  const { enabled } = React8.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
-  const heading2 = React8.useRef(null);
-  const [installState, setInstallState] = React8.useState("");
+  const { enabled } = React9.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  const heading2 = React9.useRef(null);
+  const [installState, setInstallState] = React9.useState("");
   const scope = useRequestScope([query]);
-  const [info, setInfo] = React8.useState(null);
-  const [release, setRelease] = React8.useState({ status: "loading" });
-  const [copyStatus, setCopyStatus] = React8.useState("");
+  const [info, setInfo] = React9.useState(null);
+  const [release, setRelease] = React9.useState({ status: "loading" });
+  const [copyStatus, setCopyStatus] = React9.useState("");
   const load = /* @__PURE__ */ __name(async (check) => {
     const request = scope.begin("release");
     if (!request) return;
@@ -2845,12 +3081,12 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       request.finish();
     }
   }, "load");
-  React8.useEffect(() => {
+  React9.useEffect(() => {
     if (visit) heading2.current?.focus({ preventScroll: true });
     load(Boolean(visit));
     return () => scope.abort("release");
   }, [scope, visit]);
-  React8.useEffect(() => {
+  React9.useEffect(() => {
     if (release.error !== "rate_limited" || !release.resetAt) return;
     const timer = setTimeout(() => {
       if (scope.isCurrent()) setRelease({
@@ -2900,11 +3136,11 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
   const showTarget = status === "ready" && comparison === "upgrade" && target && release.compatible !== false && !info?.restartRequired && (!registrySource || registryReady);
   const visibleFailure = status === "unavailable" || status === "ready" && target && registrySource && !registryReady;
   useDisplayedDiagnostic(diagnostics, "releases", visibleFailure ? statusText : "", release);
-  React8.useLayoutEffect(() => {
+  React9.useLayoutEffect(() => {
     onDiagnosticRelease?.({ info, status });
   }, [info, status, onDiagnosticRelease]);
   const updateAvailable = status === "ready" ? isEligibleReleaseUpgrade(release) : null;
-  React8.useLayoutEffect(() => {
+  React9.useLayoutEffect(() => {
     onAvailable?.(updateAvailable);
   }, [updateAvailable, onAvailable]);
   return h(
@@ -2932,7 +3168,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
             h("strong", null, info?.currentVersion || (status === "loading" ? "…" : msg("未知", "Unknown")))
           ),
           showTarget || target && status === "unavailable" ? h(
-            React8.Fragment,
+            React9.Fragment,
             null,
             h("span", { className: "pg-release-arrow", "aria-hidden": true }, "→"),
             h("div", { className: "pg-release-version pg-release-target" }, h("small", null, showTarget ? msg("可更新至", "Available version") : msg("上次检查", "Last checked")), h("strong", null, target.version))
@@ -3033,7 +3269,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
         unknown: "Installation source unknown. Check the source in the DSH plugin manager before installing or updating."
       }[info.source] || info.sourceHint)) : null,
       installSpec ? h(
-        React8.Fragment,
+        React9.Fragment,
         null,
         h("code", { className: "pg-release-spec" }, installSpec),
         h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(async () => {
@@ -3121,7 +3357,7 @@ function controllerMessage(value) {
 __name(controllerMessage, "controllerMessage");
 
 // src/client/controller/codex-chats.js
-var React9 = __toESM(require("react"), 1);
+var React10 = __toESM(require("react"), 1);
 var codexCss = `
   .pg-controller-external-chats { margin-top:6px; border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset); }
   .pg-controller-external-chats > summary { display:flex; align-items:center; gap:var(--pg-s8); padding:10px var(--pg-s12); border-radius:inherit; font-size:12.5px; font-weight:600; cursor:pointer; }
@@ -3160,10 +3396,10 @@ __name(soleChatId, "soleChatId");
 var label = /* @__PURE__ */ __name((source) => `${source.title} · ${source.threadId}`, "label");
 var verdict = /* @__PURE__ */ __name((source) => source.text || (source.result === "empty" ? msg("最近一轮暂无最终回复。", "The latest turn has no final reply yet.") : source.result === "unknown" ? msg("最近一轮结果未知。", "The outcome of the latest turn is unknown.") : ""), "verdict");
 function ExternalCodexChats({ workspaceId, sessionId, query, refresh, active }) {
-  const [detection, setDetection] = React9.useState(null);
-  const [open, setOpen] = React9.useState(false);
-  const [hasOpened, setHasOpened] = React9.useState(false);
-  React9.useEffect(() => {
+  const [detection, setDetection] = React10.useState(null);
+  const [open, setOpen] = React10.useState(false);
+  const [hasOpened, setHasOpened] = React10.useState(false);
+  React10.useEffect(() => {
     if (!active) {
       setDetection(null);
       return;
@@ -3218,31 +3454,31 @@ function ExternalCodexChats({ workspaceId, sessionId, query, refresh, active }) 
 __name(ExternalCodexChats, "ExternalCodexChats");
 function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true, visible = true, listRefresh = 0 }) {
   const themeClass = useThemeClass("pg-codex-chats");
-  const [data, setData] = React9.useState(initial || null);
-  const [selected, select] = React9.useState(null);
-  const [target, setTarget] = React9.useState("");
-  const [draft, setDraft] = React9.useState(initial?.message || "");
-  const [draftThreadId, setDraftThreadId] = React9.useState(null);
-  const [choices, setChoices] = React9.useState(initial?.kind === "choose" ? initial.rows : null);
-  const [response, setResponse] = React9.useState(null);
-  const [busy, setBusy] = React9.useState(false);
-  const [copied, setCopied] = React9.useState(false);
-  const [control] = React9.useState(() => ({ active: true, visible, writing: false, read: null }));
-  React9.useLayoutEffect(() => {
+  const [data, setData] = React10.useState(initial || null);
+  const [selected, select] = React10.useState(null);
+  const [target, setTarget] = React10.useState("");
+  const [draft, setDraft] = React10.useState(initial?.message || "");
+  const [draftThreadId, setDraftThreadId] = React10.useState(null);
+  const [choices, setChoices] = React10.useState(initial?.kind === "choose" ? initial.rows : null);
+  const [response, setResponse] = React10.useState(null);
+  const [busy, setBusy] = React10.useState(false);
+  const [copied, setCopied] = React10.useState(false);
+  const [control] = React10.useState(() => ({ active: true, visible, writing: false, read: null }));
+  React10.useLayoutEffect(() => {
     control.visible = visible;
     return () => {
       control.visible = false;
       control.read?.abort();
     };
   }, [visible]);
-  React9.useEffect(() => {
+  React10.useEffect(() => {
     control.active = true;
     return () => {
       control.active = false;
       control.read?.abort();
     };
   }, [query]);
-  React9.useEffect(() => {
+  React10.useEffect(() => {
     if (!visible || initial) return;
     void read("list");
     const abort = control.read;
@@ -3426,7 +3662,7 @@ function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true
 __name(CodexChats, "CodexChats");
 
 // src/client/controller/handoff.js
-var React10 = __toESM(require("react"), 1);
+var React11 = __toESM(require("react"), 1);
 var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
 
 // src/client/shared/subagent-check.js
@@ -3653,16 +3889,16 @@ function ControllerHandoffDialog({
   close
 }) {
   const themeClass = useThemeClass("pg-task-modal pg-controller-dialog pg-handoff-dialog");
-  const [picker] = React10.useState(() => ({ pending: false }));
-  const [adding, setAdding] = React10.useState(false);
-  const [addError, setAddError] = React10.useState("");
+  const [picker] = React11.useState(() => ({ pending: false }));
+  const [adding, setAdding] = React11.useState(false);
+  const [addError, setAddError] = React11.useState("");
   const title = msg("交给工作区主控", "Hand off to workspace controller");
-  const groupName = React10.useId();
-  const [others, setOthers] = React10.useState(null);
-  const [platformCheck, setPlatformCheck] = React10.useState(null);
+  const groupName = React11.useId();
+  const [others, setOthers] = React11.useState(null);
+  const [platformCheck, setPlatformCheck] = React11.useState(null);
   const activeId = workspace?.workspaceId;
   const challengeId = state.challenge.id;
-  React10.useEffect(() => {
+  React11.useEffect(() => {
     setOthers(null);
     if (workspaces.phase !== "ready") return;
     const abort = new AbortController();
@@ -3673,7 +3909,7 @@ function ControllerHandoffDialog({
     }
     return () => abort.abort();
   }, [workspaces.phase, workspaces.items, activeId, inspectController, checkAttempt]);
-  React10.useEffect(() => {
+  React11.useEffect(() => {
     setPlatformCheck(null);
     const abort = new AbortController();
     void query({ action: "challenge", challengeId }, abort.signal).then((detail) => {
@@ -3849,8 +4085,8 @@ function ControllerHandoffDialog({
 __name(ControllerHandoffDialog, "ControllerHandoffDialog");
 
 // src/client/controller/starters.js
-var import_react18 = require("react");
-var StarterScope = (0, import_react18.createContext)(null);
+var import_react19 = require("react");
+var StarterScope = (0, import_react19.createContext)(null);
 function starterSuggestions() {
   return [
     [
@@ -3877,19 +4113,19 @@ function starterSuggestions() {
 }
 __name(starterSuggestions, "starterSuggestions");
 function ControllerStarterScope({ sessionId, enabled, initializeDraft, children }) {
-  const identity = (0, import_react18.useMemo)(() => ({}), [sessionId, enabled, initializeDraft]);
-  const [previews, setPreviews] = (0, import_react18.useState)([]);
+  const identity = (0, import_react19.useMemo)(() => ({}), [sessionId, enabled, initializeDraft]);
+  const [previews, setPreviews] = (0, import_react19.useState)([]);
   const preview = previews.findLast((item) => item.identity === identity);
   const value = enabled ? { sessionId, identity, initializeDraft, preview, setPreviews } : null;
   return h(StarterScope.Provider, { value }, children);
 }
 __name(ControllerStarterScope, "ControllerStarterScope");
 function ControllerStarterPreview({ sessionId }) {
-  const scope = (0, import_react18.useContext)(StarterScope);
+  const scope = (0, import_react19.useContext)(StarterScope);
   const active = Boolean(scope && scope.sessionId === sessionId);
   const preview = active && scope.preview;
-  const ref = (0, import_react18.useRef)(null);
-  (0, import_react18.useLayoutEffect)(() => {
+  const ref = (0, import_react19.useRef)(null);
+  (0, import_react19.useLayoutEffect)(() => {
     const overlay = ref.current;
     const card = overlay?.closest("[data-composer-card]");
     const anchor = overlay?.closest("[data-composer-overlay]");
@@ -3937,13 +4173,13 @@ function ControllerStarterPreview({ sessionId }) {
 }
 __name(ControllerStarterPreview, "ControllerStarterPreview");
 function ControllerStarterDock({ sessionId, input }) {
-  const scope = (0, import_react18.useContext)(StarterScope);
+  const scope = (0, import_react19.useContext)(StarterScope);
   const requestScope = useRequestScope([scope?.identity, sessionId]);
-  const [feedback2, setFeedback] = (0, import_react18.useState)(null);
-  const dock = (0, import_react18.useRef)(null);
+  const [feedback2, setFeedback] = (0, import_react19.useState)(null);
+  const dock = (0, import_react19.useRef)(null);
   const matchesSession = Boolean(scope && scope.sessionId === sessionId);
   const previewing = matchesSession && Boolean(scope.preview);
-  (0, import_react18.useLayoutEffect)(() => {
+  (0, import_react19.useLayoutEffect)(() => {
     const seat = dock.current?.closest("[data-composer-seat]");
     if (!previewing || !seat) return;
     const onKeyDown = /* @__PURE__ */ __name((event) => {
@@ -4046,7 +4282,7 @@ function ControllerStarterDock({ sessionId, input }) {
 __name(ControllerStarterDock, "ControllerStarterDock");
 
 // src/client/controller/competition-notices.js
-var React11 = __toESM(require("react"), 1);
+var React12 = __toESM(require("react"), 1);
 var import_dsh_client_ui_primitives3 = require("@deepseek-ai/dsh-client-ui-primitives");
 
 // src/client/controller/competition-notice-state.js
@@ -4361,7 +4597,7 @@ function saveState(memory, state) {
 }
 __name(saveState, "saveState");
 function useNoticeEnabled(memory) {
-  const subscribe = React11.useMemo(() => (listener) => {
+  const subscribe = React12.useMemo(() => (listener) => {
     const page = window;
     const unsubscribe = memory.state.subscribe(listener);
     const onStorage = /* @__PURE__ */ __name(({ key: key2 }) => {
@@ -4373,7 +4609,7 @@ function useNoticeEnabled(memory) {
       unsubscribe();
     };
   }, [memory]);
-  return React11.useSyncExternalStore(subscribe, () => readState(memory).enabled);
+  return React12.useSyncExternalStore(subscribe, () => readState(memory).enabled);
 }
 __name(useNoticeEnabled, "useNoticeEnabled");
 function CompetitionNoticeSetting({ memory, enabled }) {
@@ -4394,7 +4630,7 @@ function CompetitionNoticeSetting({ memory, enabled }) {
 __name(CompetitionNoticeSetting, "CompetitionNoticeSetting");
 function useCompetitionNoticeReader(query, active) {
   const scope = useRequestScope([query, active]);
-  return React11.useMemo(() => {
+  return React12.useMemo(() => {
     let snapshot;
     return (freshAfter = -Infinity) => {
       if (snapshot?.request.isCurrent() && (snapshot.loadedAt === void 0 || snapshot.loadedAt > freshAfter)) return snapshot.promise;
@@ -4413,12 +4649,12 @@ function useCompetitionNoticeReader(query, active) {
 __name(useCompetitionNoticeReader, "useCompetitionNoticeReader");
 function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
   const themeClass = useThemeClass("pg-task-modal pg-controller-dialog pg-contest-notice");
-  const [view, setView] = React11.useState(null);
-  const [now, setNow] = React11.useState(Date.now);
-  const [readingKey, setReadingKey] = React11.useState("");
-  const reading = React11.useRef(null);
-  const hintId = React11.useId();
-  React11.useEffect(() => {
+  const [view, setView] = React12.useState(null);
+  const [now, setNow] = React12.useState(Date.now);
+  const [readingKey, setReadingKey] = React12.useState("");
+  const reading = React12.useRef(null);
+  const hintId = React12.useId();
+  React12.useEffect(() => {
     let mounted = true;
     void readNotices().then((snapshot) => {
       if (!mounted || !snapshot?.ok) return;
@@ -4435,7 +4671,7 @@ function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
       reading.current?.abort();
     };
   }, [memory, readNotices]);
-  React11.useEffect(() => {
+  React12.useEffect(() => {
     if (!view?.items.length) return;
     const boundaries = [...view.activityByKey.values()].flatMap((schedules) => schedules.flatMap(({ start, end }) => [start, end]).filter((time) => time !== null));
     let timer;
@@ -4632,6 +4868,9 @@ var embeddedThemeTokens = {
 };
 var embeddedThemeCss = Object.entries(embeddedThemeTokens).flatMap(([color, tokens]) => tokens.map((token) => `    --${token}:var(--pg-${color});`)).join("\n");
 var controllerPanelCss = `
+  .pg-frontier-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 20px;border-bottom:1px solid var(--pg-line)}
+  .pg-frontier-toolbar select{max-width:280px;background:var(--pg-control);color:inherit;border:1px solid var(--pg-control-line);padding:6px}
+
   .pg-controller { height:100%; min-height:0; display:flex; flex-direction:column; background:var(--pg-base); }
   .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); padding-inline-start:max(var(--pg-s16), var(--dsh-frame-leading-clearance, 0px)); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
   .pg-controller-brand { display:flex; align-items:center; gap:10px; padding:0; border:0; color:var(--pg-text); background:transparent; cursor:pointer; }
@@ -4836,13 +5075,13 @@ ${embeddedThemeCss}
 `;
 
 // src/client/home/index.js
-var React16 = __toESM(require("react"), 1);
+var React17 = __toESM(require("react"), 1);
 
 // src/client/catalog/detail.js
-var React13 = __toESM(require("react"), 1);
+var React14 = __toESM(require("react"), 1);
 
 // src/client/shared/drawer.js
-var React12 = __toESM(require("react"), 1);
+var React13 = __toESM(require("react"), 1);
 var tabbableSelector = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
 function tabbables(container) {
   return [...container.querySelectorAll?.(tabbableSelector) || []].filter((node) => node.tabIndex !== -1 && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0));
@@ -4851,7 +5090,7 @@ __name(tabbables, "tabbables");
 var DOCUMENT_POSITION_PRECEDING = 2;
 var DOCUMENT_POSITION_FOLLOWING = 4;
 function useDrawerFocus(fallback) {
-  const [focus] = React12.useState(() => ({ opener: typeof document === "undefined" ? null : document.activeElement, dialog: null, title: null, restored: false, dismiss: /* @__PURE__ */ __name(() => {
+  const [focus] = React13.useState(() => ({ opener: typeof document === "undefined" ? null : document.activeElement, dialog: null, title: null, restored: false, dismiss: /* @__PURE__ */ __name(() => {
   }, "dismiss") }));
   focus.fallback = fallback;
   focus.restore = () => {
@@ -4860,7 +5099,7 @@ function useDrawerFocus(fallback) {
     const body = typeof document === "undefined" ? void 0 : document.body;
     [focus.opener, focus.fallback?.()].flat().find((node) => node && node !== body && node.isConnected)?.focus?.();
   };
-  React12.useEffect(() => {
+  React13.useEffect(() => {
     focus.restored = false;
     focus.title?.focus?.();
     const inForeignDialog = /* @__PURE__ */ __name((target) => {
@@ -9691,16 +9930,16 @@ function challengeOverview(detail, progress, showStatement) {
   ];
 }
 __name(challengeOverview, "challengeOverview");
-function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, competition, group, progress, close, focusFallback }) {
-  const [detail, setDetail] = React13.useState(null);
-  const [busy, setBusy] = React13.useState(false);
-  const [failed, setFailed] = React13.useState(false);
-  const statementTab = React13.useRef(null);
-  const [tab, setTab] = React13.useState("overview");
-  const [copyStatus, setCopyStatus] = React13.useState("");
-  const tabId = React13.useId();
-  const [status, setStatus] = React13.useState(null);
-  const [latest] = React13.useState(() => ({ controller: null, closed: false }));
+function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, competition, group, progress, account, baseUrl, close, focusFallback }) {
+  const [detail, setDetail] = React14.useState(null);
+  const [busy, setBusy] = React14.useState(false);
+  const [failed, setFailed] = React14.useState(false);
+  const statementTab = React14.useRef(null);
+  const [tab, setTab] = React14.useState("overview");
+  const [copyStatus, setCopyStatus] = React14.useState("");
+  const tabId = React14.useId();
+  const [status, setStatus] = React14.useState(null);
+  const [latest] = React14.useState(() => ({ controller: null, closed: false }));
   const challengeId = String(challenge.id);
   const load = /* @__PURE__ */ __name(async () => {
     latest.controller?.abort();
@@ -9740,7 +9979,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
     close();
   }, "dismiss");
   focus.dismiss = dismiss;
-  React13.useEffect(() => {
+  React14.useEffect(() => {
     latest.closed = false;
     load();
     return () => {
@@ -9879,6 +10118,11 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
           setTab("statement");
           statementTab.current?.focus();
         }) : null,
+        detail && tab === "overview" && !detail.contentGated && baseUrl ? h(SotaSummary, {
+          query,
+          challenge: { id: challengeId, baseUrl },
+          account
+        }) : null,
         detail && tab === "statement" ? renderStatement() : null,
         detail && tab === "resources" ? renderResources() : null,
         tab === "overview" && tags2.length ? h(
@@ -9908,7 +10152,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
 __name(ChallengeDetailDrawer, "ChallengeDetailDrawer");
 
 // src/client/catalog/index.js
-var React15 = __toESM(require("react"), 1);
+var React16 = __toESM(require("react"), 1);
 
 // src/client/catalog/progress.js
 var samePlatform = /* @__PURE__ */ __name((base, other) => Boolean(base && other && webRootOf(base) === webRootOf(other)), "samePlatform");
@@ -9954,11 +10198,11 @@ function progressSummary(progress, msg2) {
 __name(progressSummary, "progressSummary");
 
 // src/client/catalog/detail-progress.js
-var React14 = __toESM(require("react"), 1);
+var React15 = __toESM(require("react"), 1);
 function useChallengeDetailProgress({ detail, active = true, account, webBase, query, controllerRows, taskSessions }) {
-  const [history, setHistory] = React14.useState(null);
+  const [history, setHistory] = React15.useState(null);
   const signedIn = account != null && account !== "";
-  React14.useEffect(() => {
+  React15.useEffect(() => {
     if (!signedIn || !active || !webBase || !detail) {
       setHistory(null);
       return;
@@ -10061,27 +10305,27 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   const target = catalogNotice?.target;
   const noticeTitle = catalogNotice && msg(catalogNotice.titleZh || catalogNotice.title, catalogNotice.title || catalogNotice.titleZh);
   const noticeCompetition = target?.competition ? `competition:${target.competition}` : target?.season ? `season:${target.season}` : "";
-  const [gatedIds] = React15.useState(() => new Set(target?.gatedChallengeId ? [target.gatedChallengeId] : []));
-  const [search, setSearch] = React15.useState("");
-  const [season, setSeason] = React15.useState(noticeCompetition || destination?.value || "");
-  const [period, setPeriod] = React15.useState(target?.period ?? destination?.period ?? "");
-  const [group, setGroup] = React15.useState(target?.group ?? "");
-  const [origin, setOrigin] = React15.useState("");
-  const [disciplineChoice, setDisciplineChoice] = React15.useState("");
-  const [otherDiscipline, setOtherDiscipline] = React15.useState("");
-  const [appliedOther, setAppliedOther] = React15.useState(null);
-  const [sort, setSort] = React15.useState("newest");
-  const [openOnly, setOpenOnly] = React15.useState(false);
-  const [competitionTable, setCompetitionTable] = React15.useState(null);
-  const [list2, setList] = React15.useState(null);
-  const [facets, setFacets] = React15.useState(null);
-  const [busy, setBusy] = React15.useState("");
-  const [failure, setFailure] = React15.useState(null);
-  const [status, setStatus] = React15.useState(null);
-  const [notice, setNotice] = React15.useState(null);
-  const [latest] = React15.useState(() => ({ controller: null, metadataOnly: false, facets: null, heading: null, count: null, more: null, details: /* @__PURE__ */ new Map(), refocus: null }));
-  const [detail, setDetail] = React15.useState(null);
-  const [catalogHistory, setCatalogHistory] = React15.useState(null);
+  const [gatedIds] = React16.useState(() => new Set(target?.gatedChallengeId ? [target.gatedChallengeId] : []));
+  const [search, setSearch] = React16.useState("");
+  const [season, setSeason] = React16.useState(noticeCompetition || destination?.value || "");
+  const [period, setPeriod] = React16.useState(target?.period ?? destination?.period ?? "");
+  const [group, setGroup] = React16.useState(target?.group ?? "");
+  const [origin, setOrigin] = React16.useState("");
+  const [disciplineChoice, setDisciplineChoice] = React16.useState("");
+  const [otherDiscipline, setOtherDiscipline] = React16.useState("");
+  const [appliedOther, setAppliedOther] = React16.useState(null);
+  const [sort, setSort] = React16.useState("newest");
+  const [openOnly, setOpenOnly] = React16.useState(false);
+  const [competitionTable, setCompetitionTable] = React16.useState(null);
+  const [list2, setList] = React16.useState(null);
+  const [facets, setFacets] = React16.useState(null);
+  const [busy, setBusy] = React16.useState("");
+  const [failure, setFailure] = React16.useState(null);
+  const [status, setStatus] = React16.useState(null);
+  const [notice, setNotice] = React16.useState(null);
+  const [latest] = React16.useState(() => ({ controller: null, metadataOnly: false, facets: null, heading: null, count: null, more: null, details: /* @__PURE__ */ new Map(), refocus: null }));
+  const [detail, setDetail] = React16.useState(null);
+  const [catalogHistory, setCatalogHistory] = React16.useState(null);
   const openDetail = /* @__PURE__ */ __name((item) => setDetail({ ...item }), "openDetail");
   const discipline = disciplineChoice === OTHER_DISCIPLINE ? appliedOther : disciplineChoice;
   const otherPending = discipline === null;
@@ -10211,14 +10455,14 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     }
   }, "loadMore");
   const retry = /* @__PURE__ */ __name(() => failure?.kind === "more" ? canLoadMore ? loadMore() : load() : load(failure?.filters, { refresh: failure?.refresh }), "retry");
-  React15.useEffect(() => {
+  React16.useEffect(() => {
     load();
     return () => {
       latest.controller?.abort();
       latest.controller = null;
     };
   }, [query]);
-  React15.useEffect(() => {
+  React16.useEffect(() => {
     const ids = latest.refocus;
     if (!ids) return;
     latest.refocus = null;
@@ -10253,7 +10497,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   }));
   const trackedIds = JSON.stringify(loaded.map(({ id }) => String(id)).filter((id) => tracked.has(id)));
   const signedIn = account != null && account !== "";
-  React15.useEffect(() => {
+  React16.useEffect(() => {
     if (!signedIn) {
       setCatalogHistory(null);
       return;
@@ -10672,6 +10916,8 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       competition: infoName,
       group: groupFor(detail),
       progress: detailProgress,
+      account,
+      baseUrl: webBase,
       close: /* @__PURE__ */ __name(() => setDetail(null), "close"),
       focusFallback: /* @__PURE__ */ __name(() => [latest.details.get(String(detail.id)), latest.heading], "focusFallback")
     }) : null
@@ -10832,8 +11078,8 @@ function statsRow(sections) {
 __name(statsRow, "statsRow");
 function useHomeSections(query) {
   const scope = useRequestScope([query]);
-  const [home, setHome] = React16.useState(null);
-  const [manualScope, setManualScope] = React16.useState(null);
+  const [home, setHome] = React17.useState(null);
+  const [manualScope, setManualScope] = React17.useState(null);
   const update = /* @__PURE__ */ __name((change) => setHome((current) => ({
     scope,
     sections: change(current?.scope === scope ? current.sections : {})
@@ -10878,7 +11124,7 @@ function useHomeSections(query) {
     }
   }
   __name(refreshHome, "refreshHome");
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     if (!query) return;
     const request = scope.begin("cache");
     if (!request) return;
@@ -10968,15 +11214,15 @@ function readiness({ workspace, inspection, authStatus, actions }) {
 __name(readiness, "readiness");
 function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions }) {
   const running = taskRows?.filter((row) => row.state === "running").length;
-  const { finalScore, referenceScore, scoring } = attemptScore(latest);
-  const score = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
+  const { finalScore: finalScore2, referenceScore, scoring } = attemptScore(latest);
+  const score = formatAttemptScore(finalScore2 ?? referenceScore, scoring.scoreMax);
   const fact = /* @__PURE__ */ __name((label2, value) => h("div", null, h("dt", null, label2), h("dd", null, value)), "fact");
   return h(
     "section",
     { className: "pg-home-work" },
     h("h2", null, msg("我的工作", "My work")),
     controllerId ? h(
-      React16.Fragment,
+      React17.Fragment,
       null,
       h(
         "dl",
@@ -10989,7 +11235,7 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
         ),
         latest && fact(
           msg("最近提交", "Latest submission"),
-          "#" + latest.id + (Number.isFinite(finalScore) ? " · " + score : referenceScore !== void 0 ? msg(" · 参考分 ", " · Reference score ") + score : "")
+          "#" + latest.id + (Number.isFinite(finalScore2) ? " · " + score : referenceScore !== void 0 ? msg(" · 参考分 ", " · Reference score ") + score : "")
         )
       ),
       h(
@@ -11076,11 +11322,11 @@ function latestAttempt(result, account) {
 }
 __name(latestAttempt, "latestAttempt");
 function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
-  const [attempt, setAttempt] = React16.useState(null);
-  const [detail, setDetail] = React16.useState(null);
-  const heading2 = React16.useRef(null);
-  const entries = React16.useRef(/* @__PURE__ */ new Map());
-  React16.useEffect(() => {
+  const [attempt, setAttempt] = React17.useState(null);
+  const [detail, setDetail] = React17.useState(null);
+  const heading2 = React17.useRef(null);
+  const entries = React17.useRef(/* @__PURE__ */ new Map());
+  React17.useEffect(() => {
     setAttempt(null);
     if (!controllerId || authStatus !== "authenticated" || account == null) return;
     const abort = new AbortController();
@@ -11241,7 +11487,7 @@ function knownTaskStates(catalog, archivedIds) {
 __name(knownTaskStates, "knownTaskStates");
 
 // src/client/authoring/index.js
-var React17 = __toESM(require("react"), 1);
+var React18 = __toESM(require("react"), 1);
 
 // lib/authoring-metadata.js
 var isRecord = /* @__PURE__ */ __name((value) => value !== null && typeof value === "object" && !Array.isArray(value), "isRecord");
@@ -11391,7 +11637,7 @@ function Preview({ result, prepare, enabled }) {
       archive ? button2(msg("重新打包", "Package again"), prepare, !enabled) : null
     ),
     archive ? h(
-      React17.Fragment,
+      React18.Fragment,
       null,
       h(
         "dl",
@@ -11416,19 +11662,19 @@ __name(Preview, "Preview");
 function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory }) {
   usePluginLanguage();
   const scope = useRequestScope([workspaceId]);
-  const [session] = React17.useState(() => {
+  const [session] = React18.useState(() => {
     const drafts = memory?.workspaces;
     if (!workspaceId || !drafts) return emptyDrafts();
     const saved = drafts.get(workspaceId) || emptyDrafts();
     drafts.set(workspaceId, saved);
     return saved;
   });
-  const [selected, setSelected] = React17.useState(session.selected);
-  const [result, setResult] = React17.useState(null);
-  const [state, setState] = React17.useState("");
-  const [picking, setPicking] = React17.useState(false);
-  const [error, setError] = React17.useState("");
-  const [, redraw] = React17.useState(0);
+  const [selected, setSelected] = React18.useState(session.selected);
+  const [result, setResult] = React18.useState(null);
+  const [state, setState] = React18.useState("");
+  const [picking, setPicking] = React18.useState(false);
+  const [error, setError] = React18.useState("");
+  const [, redraw] = React18.useState(0);
   const draft = session.items.find(({ id }) => id === selected);
   function select(next) {
     scope.abort("draft");
@@ -11472,7 +11718,7 @@ function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory })
     }
   }
   __name(request, "request");
-  React17.useEffect(() => {
+  React18.useEffect(() => {
     if (draft?.hasPreview) void request("preview");
   }, [selected]);
   const chooseDirectory = /* @__PURE__ */ __name(async () => {
@@ -11669,7 +11915,7 @@ function bundleSummaryLine(summary2) {
 }
 __name(bundleSummaryLine, "bundleSummaryLine");
 function receiptProgress(receipt, t2 = zhText, { running = false, bundleMissing = false } = {}) {
-  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
+  const { scoring, failed, scoreIsFinal, finalScore: finalScore2, referenceScore } = attemptScore(receipt);
   const states = [scoring.state, receipt?.status];
   const known = /* @__PURE__ */ __name((value) => value && value !== "unknown" ? value : void 0, "known");
   const state = known(scoring.state) || known(receipt?.bundleStatus) || known(receipt?.status);
@@ -11679,8 +11925,8 @@ function receiptProgress(receipt, t2 = zhText, { running = false, bundleMissing 
   const reported = !failed && !scoreIsFinal && !platformReceivedBundle(receipt) ? { created: ["已创建，上传未确认", "Created; upload unconfirmed"], uploaded: ["Agent 报告已上传", "Agent reports uploaded"], unknown: ["结果未知，先核对已有提交", "Outcome unknown; reconcile existing attempts"] }[receipt?.submissionState] : void 0;
   const receiptStage = !receipt ? "created" : notReceived ? "incomplete" : failed ? "failed" : scoreIsFinal ? states.includes("late_scored") ? "finalLate" : "final" : notUploaded ? "incomplete" : reported ? "submitted" : states.some((value) => ["queued", "evaluating", "scoring", "provisional", "pending_review"].includes(value)) ? "evaluating" : uploadFailed || states.includes("draft") ? "incomplete" : "submitted";
   const stage = running ? "running" : receiptStage;
-  const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
-  const scoreText = Number.isFinite(finalScore) ? `${formatted} ${t2("progress.points")}` : referenceScore !== void 0 ? `${t2("progress.reference")} ${formatted}` : "—";
+  const formatted = formatAttemptScore(finalScore2 ?? referenceScore, scoring.scoreMax);
+  const scoreText = Number.isFinite(finalScore2) ? `${formatted} ${t2("progress.points")}` : referenceScore !== void 0 ? `${t2("progress.reference")} ${formatted}` : "—";
   const badgeText = !receipt ? t2("progress.notSubmitted") : notReceived ? t2("progress.notReceived") : notUploaded ? t2("progress.notUploaded") : state ? stateLabel(state, t2) : receipt.ok === false ? t2("progress.notSubmitted") : t2("unknown");
   const badgeTone = !receipt ? running ? "running" : "neutral" : receiptStage === "submitted" && receipt.bundleStatus === "incomplete" ? "warning" : stageTones[receiptStage] || "neutral";
   const reportText = reported?.[t2("progress.points") === "分" ? 0 : 1];
@@ -11691,16 +11937,16 @@ function receiptProgress(receipt, t2 = zhText, { running = false, bundleMissing 
     badgeText: reportText || badgeText,
     badgeTone,
     scoreIsFinal,
-    score: finalScore,
+    score: finalScore2,
     referenceScore,
     scoreText
   };
 }
 __name(receiptProgress, "receiptProgress");
 function scoreLabel(item, t2) {
-  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(item);
+  const { scoring, failed, scoreIsFinal, finalScore: finalScore2, referenceScore } = attemptScore(item);
   if ([scoring.state, item?.status].includes("draft")) return void 0;
-  const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
+  const formatted = formatAttemptScore(finalScore2 ?? referenceScore, scoring.scoreMax);
   if (scoreIsFinal) return `${t2("finalScore")}: ${formatted}`;
   if (failed) return void 0;
   if (referenceScore !== void 0) return `${t2("referenceScore")}: ${formatted}`;
@@ -11747,7 +11993,7 @@ function withLatestAttempt(state, attempts, sessionId) {
 }
 __name(withLatestAttempt, "withLatestAttempt");
 function overlayForReceipt(receipt, stored) {
-  const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
+  const { scoring, scoreIsFinal, finalScore: finalScore2, referenceScore } = attemptScore(receipt);
   const receiptEvidence = JSON.stringify([
     parsePlatformTime(receipt.updatedAt),
     receipt.status,
@@ -11757,7 +12003,7 @@ function overlayForReceipt(receipt, stored) {
     scoring.state,
     scoring.workerStatus,
     scoreIsFinal,
-    finalScore,
+    finalScore2,
     referenceScore,
     scoring.scoreMax
   ]);
@@ -12033,16 +12279,16 @@ function taskRunningTime(row, language, now = Date.now()) {
 __name(taskRunningTime, "taskRunningTime");
 
 // src/client/controller/right-rail.js
-var React21 = __toESM(require("react"), 1);
+var React22 = __toESM(require("react"), 1);
 
 // src/client/tasks/workflow.js
-var React20 = __toESM(require("react"), 1);
+var React21 = __toESM(require("react"), 1);
 
 // src/client/cards/tool.js
-var React19 = __toESM(require("react"), 1);
+var React20 = __toESM(require("react"), 1);
 
 // src/client/tasks/start.js
-var React18 = __toESM(require("react"), 1);
+var React19 = __toESM(require("react"), 1);
 var import_dsh_client_ui_primitives4 = require("@deepseek-ai/dsh-client-ui-primitives");
 function StartTaskButton({ id, title, mode = "participate", sessionId, requestTask, disabled = false, primary = false }) {
   return h(
@@ -12066,18 +12312,18 @@ __name(TaskStartOverlay, "TaskStartOverlay");
 function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorkspace, run, openTask, inspectController, openController, openControllerChat }) {
   const themeClass = useThemeClass("pg-task-modal");
   const workspaces = useWorkspaces((value) => value);
-  const [selectedId, setSelectedId] = React18.useState("");
-  const [busy, setBusy] = React18.useState(false);
-  const [adding, setAdding] = React18.useState(false);
-  const [error, setError] = React18.useState("");
-  const [recovery, setRecovery] = React18.useState(null);
-  const [inspection, setInspection] = React18.useState(null);
+  const [selectedId, setSelectedId] = React19.useState("");
+  const [busy, setBusy] = React19.useState(false);
+  const [adding, setAdding] = React19.useState(false);
+  const [error, setError] = React19.useState("");
+  const [recovery, setRecovery] = React19.useState(null);
+  const [inspection, setInspection] = React19.useState(null);
   const controller = request.kind === "controller";
   const workspace = workspaces.items.find((item) => item.workspaceId === selectedId);
   const inspectId = controller && workspaces.phase === "ready" ? workspace?.workspaceId : void 0;
   const snapshot = inspectId && inspection?.workspaceId === inspectId ? inspection.snapshot : null;
   const checking = Boolean(inspectId && !snapshot);
-  React18.useEffect(() => {
+  React19.useEffect(() => {
     if (!inspectId) return;
     const abort = new AbortController();
     inspectController({ workspaceId: inspectId }, abort.signal).catch((failure) => ({ kind: "blocked", reason: failure.message })).then((value) => {
@@ -12363,7 +12609,7 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
     ) : null,
     data?.status === "awaiting_confirmation" && openWorkbench ? h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => openWorkbench(sessionId), "onClick") }, msg("打开工作台", "Open workbench")) : null,
     data ? h(
-      React19.Fragment,
+      React20.Fragment,
       null,
       h(
         "div",
@@ -12401,7 +12647,7 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
       )) : h("li", { className: "pg-note" }, t2("empty"))) : null,
       data.hasMore ? h("p", { className: "pg-note" }, t2("more")) : null,
       data.metrics?.length ? h(
-        React19.Fragment,
+        React20.Fragment,
         null,
         h("p", { className: "pg-note" }, t2("metricTitle")),
         h("dl", { className: "pg-metrics" }, data.metrics.map((item) => h(
@@ -12445,7 +12691,7 @@ function submissionBelongsTo(request, account, platform, workspaceId) {
 }
 __name(submissionBelongsTo, "submissionBelongsTo");
 function useAttentionPresence(report, present) {
-  React20.useLayoutEffect(() => {
+  React21.useLayoutEffect(() => {
     if (!report || !present) return;
     report(true);
     return () => report(false);
@@ -12497,14 +12743,14 @@ function TaskWorkflow({
     const change = submissionChanges?.getSnapshot().get(submissionKey);
     return change && (change.version === projectedVersion || change.previous.has(projectedVersion)) ? change : void 0;
   }, "readShared");
-  const shared = React20.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, readShared);
+  const shared = React21.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, readShared);
   const sharedIsCurrent = /* @__PURE__ */ __name(() => readShared() === shared, "sharedIsCurrent");
   const projection = JSON.stringify(state?.submission);
   const operation = useRequestScope([identity, projection, allowed, run, submission]);
   const materialFields = JSON.stringify(state?.materials);
-  const [draft, setDraft] = React20.useState({});
+  const [draft, setDraft] = React21.useState({});
   const files = draft.identity === identity && draft.revision === materialFields ? draft.files : state?.materials || {};
-  const [local, setLocal] = React20.useState({});
+  const [local, setLocal] = React21.useState({});
   const current = local.operation === operation ? local : {};
   const { busy, error, submissionFailure } = current;
   useDisplayedDiagnostic(diagnostics, "submission", activeView && !suppressError && submissionFailure ? error : "", current);
@@ -12519,8 +12765,8 @@ function TaskWorkflow({
   const reviewedMaterialsVersion = JSON.stringify(reviewedMaterials);
   const legacyRecovery = taskInScope && request?.expectedAccount?.id == null && !request?.workspaceId && !request?.baseUrl && request?.status !== "awaiting_user";
   const canCancel = Boolean(request?.requestId && (ownsRequest || legacyRecovery) && cancellableStatuses.includes(request.status));
-  const committed = React20.useRef(null);
-  React20.useLayoutEffect(() => {
+  const committed = React21.useRef(null);
+  React21.useLayoutEffect(() => {
     committed.current = { submissionKey, requestId: state?.submission?.requestId };
   }, [submissionKey, state?.submission?.requestId]);
   const controlsScope = useRequestScope([operation, running, request?.requestId, request?.status, JSON.stringify(files), review?.id, review?.taskLabel, review?.artifact, review?.completedAt, reviewedMaterialsVersion]);
@@ -12591,7 +12837,7 @@ function TaskWorkflow({
       action.finish();
     }
   }, "act");
-  const quotaCard = React20.useId();
+  const quotaCard = React21.useId();
   useAttentionPresence(rail === "quota" ? reportAttention : void 0, Boolean(showQuota || error));
   if (rail === "quota") {
     if (!showQuota) {
@@ -12701,7 +12947,7 @@ function TaskWorkflow({
       ) : h("p", null, msg("此请求未保存材料引用。", "This request has no saved material references.")) : h("p", null, canCancel ? msg("无法核对现有请求的材料引用。请取消该请求后重新提交。", "The saved references are unavailable. Cancel the existing request before starting a new one.") : msg("无法在此核对现有请求的材料引用。", "The saved references are unavailable in this review."))
     ) : null;
     const reviewHeader = review ? h(
-      React20.Fragment,
+      React21.Fragment,
       null,
       h("h3", null, msg("提交评测核对", "Evaluation submission review")),
       h(
@@ -12729,7 +12975,7 @@ function TaskWorkflow({
       ) : null
     ) : null;
     const referenceFields = review ? h(
-      React20.Fragment,
+      React21.Fragment,
       null,
       reviewHeader,
       h("p", { className: "pg-note" }, msg(
@@ -12758,7 +13004,7 @@ function TaskWorkflow({
       { className: "pg-submit-request", ...reviewAttributes },
       reviewHeader,
       pendingQuota ? h(
-        React20.Fragment,
+        React21.Fragment,
         null,
         savedReferences,
         cancel,
@@ -12866,13 +13112,13 @@ function TaskWorkflow({
     ) : null,
     task && !controllerDetail ? h("p", { className: "pg-note pg-path" }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
     task?.mode === "author" ? h(
-      React20.Fragment,
+      React21.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("出题模式目前只支持本地准备。", "Authoring mode currently supports local preparation only.")),
       h("button", { className: "pg-button", disabled: taskControlDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation"))
     ) : null,
     task && task.mode !== "author" ? h(
-      React20.Fragment,
+      React21.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.")),
       materialReferences(taskControlDisabled || active),
@@ -12896,7 +13142,7 @@ function TaskWorkflow({
       submissionCountsLine(request.counts) ? h("p", { className: "pg-note" }, submissionCountsLine(request.counts)) : null,
       request.message ? h("p", { className: "pg-note" }, request.reportedBy === "agent" ? msg(`Agent 报告：${request.message}`, `Agent report: ${request.message}`) : request.message) : null,
       showQuota ? h(
-        React20.Fragment,
+        React21.Fragment,
         null,
         h(
           "p",
@@ -12927,13 +13173,13 @@ __name(TaskWorkflow, "TaskWorkflow");
 function SelectedTask({ session, projection, attempts, useSessionAccess, refreshProjections, projectionAlertRef, ...props }) {
   const allowed = useSessionAccess(session.id, "commands/execute");
   const scope = useRequestScope([session.id, props.account, props.activeView, refreshProjections]);
-  const [failure, setFailure] = React20.useState({});
+  const [failure, setFailure] = React21.useState({});
   const ready = projection?.state === "ready";
   const error = !ready && failure.scope === scope ? failure.message : "";
-  React20.useEffect(() => {
+  React21.useEffect(() => {
     if (ready && failure.scope === scope) setFailure({});
   }, [ready, failure, scope]);
-  React20.useEffect(() => {
+  React21.useEffect(() => {
     if (props.activeView === false) return;
     const read = scope.begin("projection");
     if (!read) return;
@@ -13011,7 +13257,7 @@ function RailTaskAction({
   t: t2
 }) {
   const allowed = useSessionAccess(session.id, "commands/execute");
-  const reportAttention = React21.useMemo(
+  const reportAttention = React22.useMemo(
     () => report && ((present) => report(`${section}:${session.id}`, present)),
     [report, section, session.id]
   );
@@ -13072,8 +13318,8 @@ function ControllerAttention({
   completionScope
 }) {
   const language = usePluginLanguage();
-  const [shown, setShown] = React21.useState(() => /* @__PURE__ */ new Set());
-  const report = React21.useMemo(() => (key2, present) => {
+  const [shown, setShown] = React22.useState(() => /* @__PURE__ */ new Set());
+  const report = React22.useMemo(() => (key2, present) => {
     setShown((previous) => {
       if (previous.has(key2) === present) return previous;
       const next = new Set(previous);
@@ -13180,13 +13426,13 @@ __name(controllerRunning, "controllerRunning");
 function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, childRevision, projectionState }) {
   const allowed = useSessionAccess(sessionId, "commands/execute");
   const scope = useRequestScope([allowed, sessionId, refreshProjections, childRevision, taskRetry]);
-  const [failure, setFailure] = React21.useState(null);
-  const attempted = React21.useRef(null);
+  const [failure, setFailure] = React22.useState(null);
+  const attempted = React22.useRef(null);
   const needsRead = !projectionState || ["idle", "error", "ready"].includes(projectionState);
-  React21.useEffect(() => () => {
+  React22.useEffect(() => () => {
     attempted.current = null;
   }, [scope]);
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     if (!allowed || !needsRead || attempted.current === scope) return;
     const read = scope.begin("projection");
     if (!read) return;
@@ -13226,10 +13472,10 @@ function mergeControllerResults(previous, current) {
 }
 __name(mergeControllerResults, "mergeControllerResults");
 function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, active, items, taskRevision, submissionChanges, onResults }) {
-  const handledRefresh = React21.useRef(refresh);
-  const lastRead = React21.useRef(null);
+  const handledRefresh = React22.useRef(refresh);
+  const lastRead = React22.useRef(null);
   const verified = (typeof account === "string" || typeof account === "number") && Boolean(String(account).trim()) && Boolean(webRootOf(platformBase));
-  const submissionRevision = React21.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription2, () => JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version: version2 }) => request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && request.baseUrl === platformBase ? [version2] : [])));
+  const submissionRevision = React22.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription2, () => JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version: version2 }) => request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && request.baseUrl === platformBase ? [version2] : [])));
   const identity = useRequestScope([account, platformBase, query]);
   const scope = useRequestScope([
     identity,
@@ -13270,7 +13516,7 @@ function ControllerResultsReader({ account, platformBase, query, refresh, railVi
     }).catch(() => {
     }).finally(read.finish);
   }, "load");
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     const explicit = refresh !== handledRefresh.current;
     handledRefresh.current = refresh;
     load(false, explicit);
@@ -13278,7 +13524,7 @@ function ControllerResultsReader({ account, platformBase, query, refresh, railVi
     globalThis.document?.addEventListener?.("visibilitychange", onVisible);
     return () => globalThis.document?.removeEventListener?.("visibilitychange", onVisible);
   }, [scope]);
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     if (!active || !railVisible || !hasPending) return;
     const timer = setInterval(() => load(true), attemptRefreshMs);
     return () => clearInterval(timer);
@@ -13324,13 +13570,13 @@ var scheduleRefreshMs = 6e4;
 function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevision }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
-  const [tick, setTick] = React21.useState(0);
-  const identity = React21.useMemo(() => ({}), [root, readNotices]);
+  const [tick, setTick] = React22.useState(0);
+  const identity = React22.useMemo(() => ({}), [root, readNotices]);
   const revision = JSON.stringify([refresh, taskRevision, tick]);
   const scope = useRequestScope([identity, revision]);
-  const lastRevision = React21.useRef(revision);
-  const [snapshot, setSnapshot] = React21.useState(null);
-  React21.useEffect(() => {
+  const lastRevision = React22.useRef(revision);
+  const [snapshot, setSnapshot] = React22.useState(null);
+  React22.useEffect(() => {
     if (!readNotices) return;
     const read = scope.begin("schedule");
     if (!read) return;
@@ -13342,7 +13588,7 @@ function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevisi
     }).catch(() => {
     }).finally(read.finish);
   }, [scope]);
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     if (!readNotices) return;
     const timer = setInterval(() => setTick((previous) => previous + 1), scheduleRefreshMs);
     return () => clearInterval(timer);
@@ -13376,7 +13622,7 @@ function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevisi
 __name(ControllerRailSchedule, "ControllerRailSchedule");
 
 // src/client/tasks/validation.js
-var React22 = __toESM(require("react"), 1);
+var React23 = __toESM(require("react"), 1);
 var statuses = {
   requesting: ["正在向主控发送请求", "Sending request to controller"],
   controller_received: ["等待主控转交原任务", "Waiting for the controller to forward the request"],
@@ -13467,7 +13713,7 @@ function ValidationPreview({ context, loading, constraint, renderFactorySlot }) 
     h("p", { className: "pg-validation-muted pg-validation-body", role: "status" }, loading ? msg("正在核实发送内容…", "Verifying request details…") : null),
     !loading && context ? fields([
       [msg("题面", "Challenge statement"), h(
-        React22.Fragment,
+        React23.Fragment,
         null,
         h("strong", null, context.challengeTitle || context.challengeId),
         statement?.text ? details(
@@ -13476,19 +13722,19 @@ function ValidationPreview({ context, loading, constraint, renderFactorySlot }) 
         ) : null
       )],
       [msg("评分与反馈", "Score and feedback"), h(
-        React22.Fragment,
+        React23.Fragment,
         null,
         h("strong", null, `#${context.attemptId} · ${context.score}${context.scoreMax == null ? "" : ` / ${context.scoreMax}`}`),
         feedbackLines.length ? h("ul", { className: "pg-validation-list" }, feedbackLines.map((text, index) => h("li", { key: index }, text))) : null
       )],
       [msg("原任务", "Original task"), h(
-        React22.Fragment,
+        React23.Fragment,
         null,
         h("strong", null, context.taskLabel || context.taskId),
         " ",
         h("code", null, context.taskId),
         context.materialReferences?.length ? h(
-          React22.Fragment,
+          React23.Fragment,
           null,
           h("div", { className: "pg-validation-muted" }, msg("已登记的材料引用", "Registered material references")),
           h("ul", { className: "pg-validation-list" }, context.materialReferences.map((reference, index) => h("li", { key: index }, h("code", null, reference))))
@@ -13528,12 +13774,12 @@ function ValidationProgress({ entry }) {
 }
 __name(ValidationProgress, "ValidationProgress");
 function ValidationSubmissionReview({ entry, openSubmission }) {
-  const [open, setOpen] = React22.useState(false);
-  const trigger = React22.useRef(null);
-  const reviewHeading = React22.useRef(null);
-  const reviewId = React22.useId();
-  const headingId = React22.useId();
-  React22.useLayoutEffect(() => {
+  const [open, setOpen] = React23.useState(false);
+  const trigger = React23.useRef(null);
+  const reviewHeading = React23.useRef(null);
+  const reviewId = React23.useId();
+  const headingId = React23.useId();
+  React23.useLayoutEffect(() => {
     if (open) reviewHeading.current?.focus();
   }, [open]);
   const close = /* @__PURE__ */ __name(() => {
@@ -13571,7 +13817,7 @@ function ValidationSubmissionReview({ entry, openSubmission }) {
       },
       h("h3", { id: headingId, ref: reviewHeading, tabIndex: -1 }, msg("提交评测核对", "Evaluation submission review")),
       fields([
-        [msg("原任务", "Original task"), h(React22.Fragment, null, entry.taskLabel, " ", h("code", null, entry.taskId))],
+        [msg("原任务", "Original task"), h(React23.Fragment, null, entry.taskLabel, " ", h("code", null, entry.taskId))],
         [msg("待评测产物", "Artifact for evaluation"), artifact || msg("原任务未报告产物。可前往原任务核对材料。", "The original task reported no artifact. Open the task to check its materials.")],
         [msg("产物来源", "Artifact source"), artifact && msg("原任务回传的名称，材料内容请在任务中核对。", "Name reported by the original task. Check the material contents in that task.")]
       ]),
@@ -13609,13 +13855,13 @@ function ValidationPlan({ plan, ready, retry, confirm, busy, renderFactorySlot }
 }
 __name(ValidationPlan, "ValidationPlan");
 function ValidationRecord({ result, note, saveNote, draft, setDraft, busy, renderFactorySlot }) {
-  const [copyFeedback, setCopyFeedback] = React22.useState(null);
-  const noteId = React22.useId();
-  const editButton = React22.useRef(null);
-  const editor = React22.useRef(null);
-  const restoreFocus = React22.useRef(false);
+  const [copyFeedback, setCopyFeedback] = React23.useState(null);
+  const noteId = React23.useId();
+  const editButton = React23.useRef(null);
+  const editor = React23.useRef(null);
+  const restoreFocus = React23.useRef(false);
   const editing = draft !== void 0 && Boolean(saveNote && setDraft);
-  React22.useEffect(() => {
+  React23.useEffect(() => {
     if (editing) editor.current?.focus();
     else if (restoreFocus.current) {
       restoreFocus.current = false;
@@ -13678,7 +13924,7 @@ function ValidationRecord({ result, note, saveNote, draft, setDraft, busy, rende
           button3(msg("取消", "Cancel"), closeEditor, { disabled: busy })
         )
       ) : h(
-        React22.Fragment,
+        React23.Fragment,
         null,
         note ? fields([[msg("你的备注", "Your note"), note]]) : null,
         saveNote && setDraft ? button3(
@@ -13702,17 +13948,17 @@ function ValidationRecord({ result, note, saveNote, draft, setDraft, busy, rende
 }
 __name(ValidationRecord, "ValidationRecord");
 function ValidationEntry({ entry, pending, error, start, previewRequest, previewState, unavailableReason, confirm, refresh, saveNote, draft, saveDraft, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
-  const heading2 = React22.useId();
-  const contentId = React22.useId();
-  const constraintId = React22.useId();
-  const localHeading = React22.useRef(null);
+  const heading2 = React23.useId();
+  const contentId = React23.useId();
+  const constraintId = React23.useId();
+  const localHeading = React23.useRef(null);
   const headingFocus = headingRef ?? localHeading;
-  const statusFocus = React22.useRef(null);
-  const previewDisclosure = React22.useRef(null);
+  const statusFocus = React23.useRef(null);
+  const previewDisclosure = React23.useRef(null);
   const constraint = draft?.constraint ?? entry?.constraint ?? "";
-  const [working, setWorking] = React22.useState(false);
-  const [failure, setFailure] = React22.useState(null);
-  const [expansion, setExpansion] = React22.useState(null);
+  const [working, setWorking] = React23.useState(false);
+  const [failure, setFailure] = React23.useState(null);
+  const [expansion, setExpansion] = React23.useState(null);
   const busy = Boolean(pending || working);
   const status = entry?.status;
   const statusLabel = status === "running" && entry.startedAt ? ["原任务已开始验证", "The original task has started validation"] : status && (Object.hasOwn(statuses, status) ? statuses[status] : statuses.unknown);
@@ -13739,7 +13985,7 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
   }, "recheckPreview");
   const errorValue = error || failure || entry?.code;
   const errorText = errorValue && (entry?.retryPlanning && errorValue === entry.code && errorValue !== "preview_changed" ? msg("转交被拒绝，原任务未收到计划请求。可以重试。", "The request was refused. The original task did not receive it. You can retry.") : Object.hasOwn(reasons2, errorValue) ? msg(...reasons2[errorValue]) : safeMessage(errorValue.message) || msg("验证操作失败，请在验证详情中查看状态。", "The validation action failed. Check the status in Validation details."));
-  React22.useLayoutEffect(() => {
+  React23.useLayoutEffect(() => {
     if (statusLabel && globalThis.document?.activeElement === headingFocus.current) statusFocus.current?.focus();
   }, [statusLabel]);
   const run = /* @__PURE__ */ __name(async (action, moveFocus = false) => {
@@ -14027,17 +14273,17 @@ var validationStyles = `
 `;
 
 // src/client/tasks/validation-state.js
-var React23 = __toESM(require("react"), 1);
+var React24 = __toESM(require("react"), 1);
 var empty = Object.freeze([]);
 var refreshMs = 12e3;
 function useValidationRecords({ validation, workspaceId, account, platformBase, view, active }) {
-  const [snapshot, setSnapshot] = React23.useState({});
-  const [operation, setOperation] = React23.useState({});
-  const [draftState, setDraftState] = React23.useState({});
+  const [snapshot, setSnapshot] = React24.useState({});
+  const [operation, setOperation] = React24.useState({});
+  const [draftState, setDraftState] = React24.useState({});
   const scope = useRequestScope([validation, workspaceId, account, platformBase]);
   const address = { workspaceId, expectedAccountId: String(account), expectedBaseUrl: platformBase };
   const enabled = typeof validation === "function" && Boolean(workspaceId && platformBase) && account != null;
-  React23.useEffect(() => {
+  React24.useEffect(() => {
     if (!active || !enabled) return;
     let stopped = false;
     let timer;
@@ -14296,14 +14542,14 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory((value) => value);
   const viewRequest = useStore?.((value) => value.viewRequest);
-  const [traceSessionId, setTraceSessionId] = React24.useState(null);
+  const [traceSessionId, setTraceSessionId] = React25.useState(null);
   const showViewSwitch = trajectoryAvailable && canSwitchView;
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     if (showViewSwitch && viewRequest?.view === TRAJECTORY_VIEW_ID) setTraceSessionId(sessionId);
   }, [sessionId, showViewSwitch, viewRequest]);
   const view = showViewSwitch && traceSessionId === sessionId ? trajectoryView : chatView;
   return h(
-    React24.Fragment,
+    React25.Fragment,
     null,
     controllerHeader(sessionId, showViewSwitch ? h(
       "div",
@@ -14341,15 +14587,18 @@ function ControllerPanel(props) {
   const controllerTarget = useControllerTarget((value) => value);
   const selectedSession = sessions.ids.map((id) => sessions.byId[id]).find((item) => (item?.retainedBy?.mainView ?? 0) > 0);
   const selectedMarker = selectedSession?.projectionValues?.playgroundController;
-  const [workspaceId, setWorkspaceId] = React24.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : "") || "");
-  const [inspection, setInspection] = React24.useState(null);
-  const [expectedId, setExpectedId] = React24.useState("");
-  const [busy, setBusy] = React24.useState(false);
-  const [errorMessage, setError] = React24.useState("");
-  const [view, updateView] = React24.useState(() => props.controllerSelection.view || "home");
+  const [workspaceId, setWorkspaceId] = React25.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : "") || "");
+  const [inspection, setInspection] = React25.useState(null);
+  const [expectedId, setExpectedId] = React25.useState("");
+  const [busy, setBusy] = React25.useState(false);
+  const [errorMessage, setError] = React25.useState("");
+  const [view, updateView] = React25.useState(() => props.controllerSelection.view || "home");
+  const [stage, setStage] = React25.useState("chat");
+  const [frontierVisited, setFrontierVisited] = React25.useState(false);
+  const [frontierChoice, setFrontierChoice] = React25.useState(null);
   const homeView = view === "home";
   const [homeSections, refreshHome, refreshingHome] = useHomeSections(homeView ? props.query : null);
-  const homeRefreshLabelId = React24.useId();
+  const homeRefreshLabelId = React25.useId();
   const setView = /* @__PURE__ */ __name((next, { followValidation = true } = {}) => {
     if (followValidation && view === "controller" && next !== "controller") {
       const existing = validationReturn.current;
@@ -14364,14 +14613,14 @@ function ControllerPanel(props) {
     props.controllerSelection.view = next;
     updateView(next);
   }, "setView");
-  const [authorWorkspaceId, setAuthorWorkspaceId] = React24.useState(() => props.authoringMemory?.workspaceId || "");
+  const [authorWorkspaceId, setAuthorWorkspaceId] = React25.useState(() => props.authoringMemory?.workspaceId || "");
   const authoringView = view === "author";
-  const [releaseVisit, setReleaseVisit] = React24.useState(0);
-  const [helpOpen, setHelpOpen] = React24.useState(false);
-  const [releaseAvailable, setReleaseAvailable] = React24.useState(null);
-  const connectionButton = React24.useRef(null);
-  const settingsOpener = React24.useRef(null);
-  const restoreSettingsFocus = React24.useRef(false);
+  const [releaseVisit, setReleaseVisit] = React25.useState(0);
+  const [helpOpen, setHelpOpen] = React25.useState(false);
+  const [releaseAvailable, setReleaseAvailable] = React25.useState(null);
+  const connectionButton = React25.useRef(null);
+  const settingsOpener = React25.useRef(null);
+  const restoreSettingsFocus = React25.useRef(false);
   const openSettings = /* @__PURE__ */ __name((event) => {
     if (view !== "settings") {
       props.controllerSelection.settingsReturnView = view;
@@ -14386,7 +14635,7 @@ function ControllerPanel(props) {
     const previous = props.controllerSelection.settingsReturnView;
     setView(PRIMARY_TABS.includes(previous) ? previous : "home");
   }, "closeSettings");
-  React24.useLayoutEffect(() => {
+  React25.useLayoutEffect(() => {
     if (view === "settings" || !restoreSettingsFocus.current) return;
     restoreSettingsFocus.current = false;
     const opener = settingsOpener.current;
@@ -14395,12 +14644,12 @@ function ControllerPanel(props) {
     settingsOpener.current = null;
   }, [view]);
   const error = controllerMessage(errorMessage);
-  const [dispatchState, setDispatchState] = React24.useState(null);
-  const [catalogNotice, setCatalogNotice] = React24.useState(null);
-  const [submissionDestination, setSubmissionDestination] = React24.useState(null);
-  const [resultsSnapshot, setResultsSnapshot] = React24.useState(null);
-  const [catalogDestination, setCatalogDestination] = React24.useState(null);
-  const workspacePicker = React24.useRef(null);
+  const [dispatchState, setDispatchState] = React25.useState(null);
+  const [catalogNotice, setCatalogNotice] = React25.useState(null);
+  const [submissionDestination, setSubmissionDestination] = React25.useState(null);
+  const [resultsSnapshot, setResultsSnapshot] = React25.useState(null);
+  const [catalogDestination, setCatalogDestination] = React25.useState(null);
+  const workspacePicker = React25.useRef(null);
   const selectTab = /* @__PURE__ */ __name((tab) => {
     if (tab === "catalog" && view !== "catalog") setCatalogNotice(null);
     if (tab === "author" && !authorWorkspaceId) {
@@ -14415,16 +14664,16 @@ function ControllerPanel(props) {
     setCatalogDestination((previous) => ({ ...destination, visit: (previous?.visit ?? 0) + 1 }));
     setView("catalog");
   }, "browse");
-  const [dispatchControls] = React24.useState(() => ({ busy: false }));
-  const [authStatus, setAuthStatus] = React24.useState("checking");
-  const [authRevision, setAuthRevision] = React24.useState(0);
-  const [accountName, setAccountName] = React24.useState("");
-  const [accountId, setAccountId] = React24.useState(void 0);
-  const [configuredBase, setConfiguredBase] = React24.useState("");
-  const [authReason, setAuthReason] = React24.useState("");
+  const [dispatchControls] = React25.useState(() => ({ busy: false }));
+  const [authStatus, setAuthStatus] = React25.useState("checking");
+  const [authRevision, setAuthRevision] = React25.useState(0);
+  const [accountName, setAccountName] = React25.useState("");
+  const [accountId, setAccountId] = React25.useState(void 0);
+  const [configuredBase, setConfiguredBase] = React25.useState("");
+  const [authReason, setAuthReason] = React25.useState("");
   const selection = props.controllerSelection;
-  const [cliUpdate, setCliUpdate] = React24.useState(() => selection.cliUpdate);
-  const [cliResult, setCliResult] = React24.useState(() => selection.cliResult);
+  const [cliUpdate, setCliUpdate] = React25.useState(() => selection.cliUpdate);
+  const [cliResult, setCliResult] = React25.useState(() => selection.cliResult);
   const cliScope = useRequestScope([props.query]);
   const checkCli = /* @__PURE__ */ __name(async () => {
     if (cliScope.pending("version")) return;
@@ -14444,7 +14693,7 @@ function ControllerPanel(props) {
     }
     request.finish();
   }, "checkCli");
-  const [updateAuthStatus] = React24.useState(() => (status, user, baseUrl, update, reason) => {
+  const [updateAuthStatus] = React25.useState(() => (status, user, baseUrl, update, reason) => {
     setAuthStatus(status);
     if (status === "checking") {
       setAuthRevision((revision) => revision + 1);
@@ -14459,25 +14708,25 @@ function ControllerPanel(props) {
       setCliUpdate(update);
     }
   });
-  const [diagnosticRelease, setDiagnosticRelease] = React24.useState(null);
-  const [visited] = React24.useState(() => /* @__PURE__ */ new Set());
+  const [diagnosticRelease, setDiagnosticRelease] = React25.useState(null);
+  const [visited] = React25.useState(() => /* @__PURE__ */ new Set());
   if (view === "catalog" || view === "submissions") visited.add(view);
-  const [preferences] = React24.useState(() => {
+  const [preferences] = React25.useState(() => {
     try {
       return JSON.parse(window.localStorage?.getItem("playground.controller.pane") || "{}");
     } catch {
       return {};
     }
   });
-  const [showTasks, setShowTasks] = React24.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.("(max-width: 600px)").matches);
-  const [taskWidth, setTaskWidth] = React24.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
-  const [selectedTask, setSelectedTask] = React24.useState("");
-  const [taskDetailsOpen, setTaskDetailsOpen] = React24.useState(false);
-  const [taskListOpen, setTaskListOpen] = React24.useState(false);
+  const [showTasks, setShowTasks] = React25.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.("(max-width: 600px)").matches);
+  const [taskWidth, setTaskWidth] = React25.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
+  const [selectedTask, setSelectedTask] = React25.useState("");
+  const [taskDetailsOpen, setTaskDetailsOpen] = React25.useState(false);
+  const [taskListOpen, setTaskListOpen] = React25.useState(false);
   const railVisible = showTasks && !taskListOpen;
-  const [groupOpen, setGroupOpen] = React24.useState(() => /* @__PURE__ */ new Map());
-  const [taskActionStatus, setTaskActionStatus] = React24.useState("");
-  const [pane] = React24.useState(() => ({
+  const [groupOpen, setGroupOpen] = React25.useState(() => /* @__PURE__ */ new Map());
+  const [taskActionStatus, setTaskActionStatus] = React25.useState("");
+  const [pane] = React25.useState(() => ({
     toggle: null,
     body: null,
     heading: null,
@@ -14509,7 +14758,7 @@ function ControllerPanel(props) {
     savePane({ open: !showTasks });
     setShowTasks(!showTasks);
   }, "toggleTasks");
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     if (pane.focus === "heading") pane.heading?.focus();
     else if (pane.focus === "back") pane.back?.focus();
     else if (pane.focus === "list") pane.listHeading?.focus();
@@ -14521,13 +14770,13 @@ function ControllerPanel(props) {
     }
     pane.focus = "";
   }, [selectedTask, showTasks, taskDetailsOpen, taskListOpen]);
-  const [taskSnapshot, setTaskSnapshot] = React24.useState(null);
+  const [taskSnapshot, setTaskSnapshot] = React25.useState(null);
   const savedTasks = props.controllerSelection.taskSnapshot;
   const cachedTasks = savedTasks?.workspaceId === workspaceId && savedTasks.sessionId === expectedId ? savedTasks : null;
-  const [includeChallengeId, setIncludeChallengeId] = React24.useState("");
+  const [includeChallengeId, setIncludeChallengeId] = React25.useState("");
   const tasks = taskSnapshot?.workspaceId === workspaceId && taskSnapshot.sessionId === expectedId ? taskSnapshot.value : null;
-  const [retry, setRetry] = React24.useState(0);
-  const [taskRetry, setTaskRetry] = React24.useState(0);
+  const [retry, setRetry] = React25.useState(0);
+  const [taskRetry, setTaskRetry] = React25.useState(0);
   const selectWorkspace = /* @__PURE__ */ __name((id) => {
     if (id === workspaceId) return;
     props.retainControllerDraft?.(expectedId);
@@ -14545,14 +14794,14 @@ function ControllerPanel(props) {
     setWorkspaceId(id);
   }, "selectWorkspace");
   const targetWorkspaceId = controllerTarget && (controllerTarget.workspaceId || workspaces.items.find((item) => item.sessionIds?.includes(controllerTarget.sessionId))?.workspaceId);
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     if (!targetWorkspaceId) return;
     setView("controller");
     if (targetWorkspaceId !== workspaceId) selectWorkspace(targetWorkspaceId);
     else if (controllerTarget.sessionId !== expectedId) setRetry(retry + 1);
     props.clearControllerTarget(controllerTarget);
   }, [controllerTarget, targetWorkspaceId]);
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     const media = window.matchMedia?.("(max-width: 600px)");
     if (!media) return;
     const changed = /* @__PURE__ */ __name((event) => {
@@ -14562,13 +14811,13 @@ function ControllerPanel(props) {
     media.addEventListener("change", changed);
     return () => media.removeEventListener("change", changed);
   }, []);
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     if (!workspaceId && selectedMarker?.sessionId === selectedSession?.id && selectedMarker?.workspaceId) {
       props.controllerSelection.workspaceId = selectedMarker.workspaceId;
       setWorkspaceId(selectedMarker.workspaceId);
     }
   }, [workspaceId, selectedSession?.id, selectedMarker?.workspaceId]);
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     setExpectedId("");
     setInspection(null);
     setError("");
@@ -14593,12 +14842,12 @@ function ControllerPanel(props) {
     });
     return () => abort.abort();
   }, [workspaceId, retry]);
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     setTaskSnapshot((current) => current?.workspaceId === workspaceId && current.sessionId === expectedId ? current : null);
   }, [workspaceId, expectedId]);
   const tasksVisible = workbenchActive && view === "controller";
   const taskReadScope = useRequestScope([workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskRetry]);
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     if (!tasksVisible || !workspaceId || !expectedId || !controllerTasks) return;
     let queued = false;
     const refresh = /* @__PURE__ */ __name(async () => {
@@ -14920,8 +15169,8 @@ function ControllerPanel(props) {
   }
   const handoffBase = showHandoffDialog && webRootOf(dispatchState.context?.webBase || configuredBase);
   const handoffChallengeId = showHandoffDialog && handoffWorkspace ? dispatchState.challenge.id : "";
-  const [handoffTasks, setHandoffTasks] = React24.useState(null);
-  React24.useEffect(() => {
+  const [handoffTasks, setHandoffTasks] = React25.useState(null);
+  React25.useEffect(() => {
     setHandoffTasks(null);
     if (!handoffChallengeId || !handoffBase || !selectedController || !controllerChallengeTasks) return;
     const abort = new AbortController();
@@ -14979,14 +15228,14 @@ function ControllerPanel(props) {
     view,
     active: workbenchActive && ["controller", "submissions"].includes(view)
   });
-  const [validationChoice, setValidationChoice] = React24.useState(null);
-  const openedComposerRequests = React24.useRef(/* @__PURE__ */ new Map());
-  const validationReturn = React24.useRef(null);
-  const validationScoreChoice = React24.useRef(null);
-  const validationHeading = React24.useRef(null);
-  const focusValidation = React24.useRef(null);
+  const [validationChoice, setValidationChoice] = React25.useState(null);
+  const openedComposerRequests = React25.useRef(/* @__PURE__ */ new Map());
+  const validationReturn = React25.useRef(null);
+  const validationScoreChoice = React25.useRef(null);
+  const validationHeading = React25.useRef(null);
+  const focusValidation = React25.useRef(null);
   const validationScope = JSON.stringify([workspaceId, expectedId, taskAccount, configuredBase]);
-  const validationVisit = React24.useMemo(() => Date.now(), [validationScope]);
+  const validationVisit = React25.useMemo(() => Date.now(), [validationScope]);
   const choiceAt = validationChoice?.scope === validationScope ? validationChoice.at : 0;
   const selectValidation = /* @__PURE__ */ __name((id) => {
     validationReturn.current = null;
@@ -14997,6 +15246,17 @@ function ControllerPanel(props) {
     validationScoreChoice.current = { scope: validationScope, at: Date.now() };
   }, "selectSubmissionManually");
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
+  const frontierChallenges = [...new Map((taskRows ?? cachedTasks?.value.rows ?? knownLinks ?? []).flatMap((task) => task.challenge ? [[JSON.stringify([task.challenge.baseUrl, task.challenge.id]), task.challenge]] : [])).values()];
+  const frontierChallenge = frontierChoice?.workspaceId === workspaceId && frontierChallenges.find((challenge) => challenge.id === frontierChoice.challenge.id && challenge.baseUrl === frontierChoice.challenge.baseUrl) || frontierChallenges[0];
+  const compareChallenge = /* @__PURE__ */ __name((challenge) => {
+    setFrontierChoice({ workspaceId, challenge });
+    setFrontierVisited(true);
+    setStage("frontier");
+    setTaskListOpen(false);
+    setSelectedTask("");
+    setTaskDetailsOpen(false);
+    setView("controller");
+  }, "compareChallenge");
   const taskRevision = JSON.stringify([
     Math.floor((taskSnapshot?.updatedAt ?? 0) / 3e4),
     taskRows?.map(({ childId, state, challenge, liveEnd }) => [childId, state, challenge?.id, challenge?.baseUrl, liveEnd?.stopReason]),
@@ -15024,8 +15284,8 @@ function ControllerPanel(props) {
     if (!attemptsByChallenge.has(item.challengeId)) attemptsByChallenge.set(item.challengeId, []);
     attemptsByChallenge.get(item.challengeId).push({ ...item, baseUrl: accountResults.baseUrl });
   }
-  const navigation = React24.useRef(null);
-  React24.useLayoutEffect(() => {
+  const navigation = React25.useRef(null);
+  React25.useLayoutEffect(() => {
     navigation.current = {
       sessions,
       controllerTaskAddresses,
@@ -15110,10 +15370,10 @@ function ControllerPanel(props) {
     return true;
   }
   __name(openNewValidationScore, "openNewValidationScore");
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     if (view === "submissions") openNewValidationScore();
   }, [view, validationScope, validationFlow.entries, taskRows]);
-  React24.useLayoutEffect(() => {
+  React25.useLayoutEffect(() => {
     if (view !== "controller" || !validationEntry || focusValidation.current !== validationEntry.id || !validationHeading.current) return;
     focusValidation.current = null;
     validationHeading.current.focus();
@@ -15158,7 +15418,7 @@ function ControllerPanel(props) {
     reason: taskState(item)
   }));
   const failureOpenScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, view]);
-  const [failureOpen, setFailureOpen] = React24.useState(null);
+  const [failureOpen, setFailureOpen] = React25.useState(null);
   const openFailedTask = /* @__PURE__ */ __name(async (item) => {
     if (!failureOpenScope.isCurrent()) return;
     setFailureOpen(null);
@@ -15296,7 +15556,8 @@ function ControllerPanel(props) {
             setGroupOpen((groups) => new Map(groups).set(key2, true));
             openDetailsRow(progress.row, compact);
           }
-        }, "onClick") }, primary)
+        }, "onClick") }, primary),
+        h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => compareChallenge(challenge), "onClick") }, msg("冲榜对比 →", "Compare SOTA →"))
       ),
       h(
         "details",
@@ -15394,7 +15655,7 @@ function ControllerPanel(props) {
     h("button", { key: "back", type: "button", className: "pg-button", onClick: backToControllerChat }, msg("返回主控对话", "Back to controller chat"))
   ], "taskHeadActions");
   const taskListContext = tasks?.kind === "ready" ? h(
-    React24.Fragment,
+    React25.Fragment,
     null,
     h("p", { className: "pg-controller-task-intro" }, msg(
       "按赛题查看主控派给 Codex 或 DSH 子智能体的任务与结果。",
@@ -15408,7 +15669,7 @@ function ControllerPanel(props) {
     )
   ) : null;
   const taskListContents = /* @__PURE__ */ __name(() => tasks?.kind === "ready" ? h(
-    React24.Fragment,
+    React25.Fragment,
     null,
     taskListOpen && !tasks.rows.length ? h("p", { role: "status" }, msg("主控尚未派出任务。", "The controller has yet to dispatch any tasks.")) : null,
     challengeCards(false),
@@ -15536,8 +15797,8 @@ function ControllerPanel(props) {
         taskActionStatus ? h("p", { role: "status" }, controllerMessage(taskActionStatus)) : null,
         row.terminalText ? h("details", { className: "pg-controller-raw" }, h("summary", null, msg("历史原始通知", "Notification history")), h("pre", null, row.terminalText)) : null,
         taskFaq()
-      ) : h(React24.Fragment, null, !railVisible ? taskRows?.map(projectionReader) : null, taskListContents())
-    ) : h(React24.Fragment, null, selectedTask ? backToTasksButton() : null, taskListContents())
+      ) : h(React25.Fragment, null, !railVisible ? taskRows?.map(projectionReader) : null, taskListContents())
+    ) : h(React25.Fragment, null, selectedTask ? backToTasksButton() : null, taskListContents())
   ) : null;
   return h(
     "div",
@@ -15689,54 +15950,97 @@ function ControllerPanel(props) {
       h(
         "main",
         { className: "pg-controller-chat", style: { display: view === "controller" && !taskListOpen && !showTaskDetails ? "flex" : "none" } },
-        !expectedId ? controllerHeader() : null,
-        validationEntry ? h(
+        h(
           "div",
-          { className: "pg-controller-validation" },
-          validations.length > 1 ? h(
-            "label",
-            { className: "pg-validation-picker" },
-            msg("参赛验证", "Submission validations"),
-            h(
-              "select",
-              { value: validationEntry.id, onChange: /* @__PURE__ */ __name((event) => selectValidation(event.target.value), "onChange") },
-              validations.map(({ id, attemptId }) => h("option", { key: id, value: id }, `#${attemptId}`))
-            )
+          { className: "pg-frontier-toolbar" },
+          h(
+            "div",
+            { role: "group", "aria-label": msg("主控阶段视图", "Controller stage") },
+            [["chat", msg("对话", "Chat")], ["frontier", msg("冲榜差距", "SOTA Gap")]].map(([id, label2]) => h("button", { key: id, type: "button", className: "pg-button", "aria-pressed": stage === id, onClick: /* @__PURE__ */ __name(() => {
+              setStage(id);
+              if (id === "frontier") setFrontierVisited(true);
+            }, "onClick") }, label2))
+          ),
+          frontierChallenges.length ? h("select", {
+            "aria-label": msg("冲榜赛题", "Challenge to compare"),
+            value: JSON.stringify([frontierChallenge.baseUrl, frontierChallenge.id]),
+            onChange: /* @__PURE__ */ __name((event) => {
+              const challenge = frontierChallenges.find((item) => JSON.stringify([item.baseUrl, item.id]) === event.target.value);
+              if (challenge) setFrontierChoice({ workspaceId, challenge });
+            }, "onChange")
+          }, frontierChallenges.map((challenge) => h("option", {
+            key: JSON.stringify([challenge.baseUrl, challenge.id]),
+            value: JSON.stringify([challenge.baseUrl, challenge.id])
+          }, challenge.title || challenge.id))) : null,
+          stage === "chat" && view === "controller" && frontierChallenge ? h(SotaSummary, {
+            query: props.query,
+            challenge: frontierChallenge,
+            account: taskAccount,
+            active: workbenchActive,
+            revision: JSON.stringify([authRevision, taskRevision, taskRetry])
+          }) : null
+        ),
+        frontierVisited ? h("div", { style: { display: stage === "frontier" ? "flex" : "none", flex: 1, minHeight: 0 } }, h(SotaFrontier, {
+          key: JSON.stringify([workspaceId, frontierChallenge?.baseUrl, frontierChallenge?.id, taskAccount]),
+          query: props.query,
+          challenge: frontierChallenge,
+          account: taskAccount,
+          tasks: taskRows,
+          revision: JSON.stringify([authRevision, taskRevision, taskRetry]),
+          active: workbenchActive && stage === "frontier" && view === "controller" && !taskListOpen && !showTaskDetails
+        })) : null,
+        h(
+          "div",
+          { style: { display: stage === "chat" ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0 } },
+          !expectedId ? controllerHeader() : null,
+          validationEntry ? h(
+            "div",
+            { className: "pg-controller-validation" },
+            validations.length > 1 ? h(
+              "label",
+              { className: "pg-validation-picker" },
+              msg("参赛验证", "Submission validations"),
+              h(
+                "select",
+                { value: validationEntry.id, onChange: /* @__PURE__ */ __name((event) => selectValidation(event.target.value), "onChange") },
+                validations.map(({ id, attemptId }) => h("option", { key: id, value: id }, `#${attemptId}`))
+              )
+            ) : null,
+            h(ValidationPanel, {
+              key: validationEntry.id,
+              variant: "controller",
+              entry: validationEntry,
+              renderFactorySlot,
+              headingRef: validationHeading,
+              ...validationActions(validationFlow, validationEntry),
+              openScore: validationTask && (() => openValidationDestination("score")),
+              openSubmission: validationTask && (() => openValidationDestination("participation"))
+            })
           ) : null,
-          h(ValidationPanel, {
-            key: validationEntry.id,
-            variant: "controller",
-            entry: validationEntry,
-            renderFactorySlot,
-            headingRef: validationHeading,
-            ...validationActions(validationFlow, validationEntry),
-            openScore: validationTask && (() => openValidationDestination("score")),
-            openSubmission: validationTask && (() => openValidationDestination("participation"))
-          })
-        ) : null,
-        !workspaceId ? h("div", { className: "pg-controller-placeholder", role: workspaces.state === "error" ? "alert" : void 0 }, workspaces.state === "error" ? workspaceLoadError : workspaces.phase !== "ready" ? workspaceLoading : msg("选择工作区以打开或创建主控对话。", "Choose a workspace to open or create a controller chat."), error ? h("p", { className: "pg-controller-error", role: "alert" }, error) : null) : !expectedId && workspaceId && error && !inspection ? h("div", { className: "pg-controller-placeholder", role: "alert" }, error, h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setRetry(retry + 1), "onClick") }, msg("重试", "Retry"))) : !expectedId && workspaceId && !inspection ? h("div", { className: "pg-controller-placeholder", role: "status" }, controllerChecking) : !expectedId && workspaceId && inspection ? h(
-          "div",
-          { className: "pg-controller-placeholder" },
-          h("p", null, inspection.kind === "blocked" ? controllerMessage(inspection.reason) : inspection.archived ? archivedController : msg("为此工作区打开或创建主控对话。", "Open or create a controller chat for this workspace.")),
-          inspection.kind !== "blocked" && !inspection.archived ? h("button", { className: "pg-button pg-primary", disabled: busy, onClick: open }, busy ? msg("正在打开…", "Opening…") : inspection.kind === "absent" ? msg("创建主控对话", "Create controller chat") : msg("打开主控对话", "Open controller chat")) : null,
-          h("p", null, msg("空对话会收到一条初始化消息。", "An empty chat will receive a setup message.")),
-          renderSlot("playground.controller.session", { expectedId: "", busy, onPromote: /* @__PURE__ */ __name(async (sessionId) => {
-            setBusy(true);
-            setError("");
-            try {
-              const result = await promoteController({ workspaceId, sessionId });
-              if (result.kind === "opened") {
-                await openControllerChat(result.sessionId);
-                selectController(result.sessionId);
-              } else setError(result.reason);
-            } catch (failure) {
-              setError(failure.message);
-            } finally {
-              setBusy(false);
-            }
-          }, "onPromote") }),
-          error ? h("p", { className: "pg-controller-error", role: "alert" }, error) : null
-        ) : renderSlot("playground.controller.session", { expectedId })
+          !workspaceId ? h("div", { className: "pg-controller-placeholder", role: workspaces.state === "error" ? "alert" : void 0 }, workspaces.state === "error" ? workspaceLoadError : workspaces.phase !== "ready" ? workspaceLoading : msg("选择工作区以打开或创建主控对话。", "Choose a workspace to open or create a controller chat."), error ? h("p", { className: "pg-controller-error", role: "alert" }, error) : null) : !expectedId && workspaceId && error && !inspection ? h("div", { className: "pg-controller-placeholder", role: "alert" }, error, h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setRetry(retry + 1), "onClick") }, msg("重试", "Retry"))) : !expectedId && workspaceId && !inspection ? h("div", { className: "pg-controller-placeholder", role: "status" }, controllerChecking) : !expectedId && workspaceId && inspection ? h(
+            "div",
+            { className: "pg-controller-placeholder" },
+            h("p", null, inspection.kind === "blocked" ? controllerMessage(inspection.reason) : inspection.archived ? archivedController : msg("为此工作区打开或创建主控对话。", "Open or create a controller chat for this workspace.")),
+            inspection.kind !== "blocked" && !inspection.archived ? h("button", { className: "pg-button pg-primary", disabled: busy, onClick: open }, busy ? msg("正在打开…", "Opening…") : inspection.kind === "absent" ? msg("创建主控对话", "Create controller chat") : msg("打开主控对话", "Open controller chat")) : null,
+            h("p", null, msg("空对话会收到一条初始化消息。", "An empty chat will receive a setup message.")),
+            renderSlot("playground.controller.session", { expectedId: "", busy, onPromote: /* @__PURE__ */ __name(async (sessionId) => {
+              setBusy(true);
+              setError("");
+              try {
+                const result = await promoteController({ workspaceId, sessionId });
+                if (result.kind === "opened") {
+                  await openControllerChat(result.sessionId);
+                  selectController(result.sessionId);
+                } else setError(result.reason);
+              } catch (failure) {
+                setError(failure.message);
+              } finally {
+                setBusy(false);
+              }
+            }, "onPromote") }),
+            error ? h("p", { className: "pg-controller-error", role: "alert" }, error) : null
+          ) : renderSlot("playground.controller.session", { expectedId })
+        )
       ),
       h(
         SettingsPage,
@@ -15789,7 +16093,7 @@ function ControllerPanel(props) {
         pickAuthorDirectory: props.pickAuthorDirectory
       }) : null,
       showTaskPane || hasExternalCodexChats ? h(
-        React24.Fragment,
+        React25.Fragment,
         null,
         showTaskPane && railVisible ? h("div", {
           className: "pg-controller-resize",
@@ -15895,7 +16199,7 @@ function ControllerPanel(props) {
             "div",
             { className: "pg-controller-task-content" },
             showTaskPane ? h(
-              React24.Fragment,
+              React25.Fragment,
               null,
               controllerRows || emptyTaskRail ? h(ControllerAttention, { ...taskActions, tasks: workflowTasks, failures: failureRows, openConversation: openFailedTask }) : null,
               failureOpen && failureOpen === failureOpenScope ? h(
@@ -15903,8 +16207,8 @@ function ControllerPanel(props) {
                 { className: "pg-error", role: "alert" },
                 msg("无法打开子智能体对话，请重试。", "Could not open the subagent chat. Try again.")
               ) : null,
-              taskListOpen ? !showTaskDetails ? h(React24.Fragment, null, taskListContext, taskListContents(), taskRows?.map(projectionReader)) : null : h(
-                React24.Fragment,
+              taskListOpen ? !showTaskDetails ? h(React25.Fragment, null, taskListContext, taskListContents(), taskRows?.map(projectionReader)) : null : h(
+                React25.Fragment,
                 null,
                 showOnboarding ? h(
                   "section",
@@ -15971,13 +16275,13 @@ function ControllerPanel(props) {
 __name(ControllerPanel, "ControllerPanel");
 
 // src/client/workbench.js
-var React27 = __toESM(require("react"), 1);
+var React28 = __toESM(require("react"), 1);
 
 // src/client/tasks/submit-page.js
-var React26 = __toESM(require("react"), 1);
+var React27 = __toESM(require("react"), 1);
 
 // src/client/tasks/list.js
-var React25 = __toESM(require("react"), 1);
+var React26 = __toESM(require("react"), 1);
 function TaskSummaryRow({ session, attempts, selected, onSelect, onOpen, selectRef }) {
   const state = session.projectionValues?.playgroundTask || {};
   const task = state.task;
@@ -16019,12 +16323,12 @@ function taskAttemptIds2(state) {
 __name(taskAttemptIds2, "taskAttemptIds");
 function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], account, overview, setOverview, historyCount, attempts, query, t: t2 }) {
   const scope = useRequestScope([baseUrl, challengeId, account, query]);
-  const [history, setHistory] = React25.useState({ items: [], nextCursor: null, loaded: false });
-  const [busy, setBusy] = React25.useState(false);
-  const [error, setError] = React25.useState("");
-  const [signedOut, setSignedOut] = React25.useState(false);
-  const [status, setStatus] = React25.useState(null);
-  const [latest] = React25.useState(() => ({ list: null, heading: null, refocus: false }));
+  const [history, setHistory] = React26.useState({ items: [], nextCursor: null, loaded: false });
+  const [busy, setBusy] = React26.useState(false);
+  const [error, setError] = React26.useState("");
+  const [signedOut, setSignedOut] = React26.useState(false);
+  const [status, setStatus] = React26.useState(null);
+  const [latest] = React26.useState(() => ({ list: null, heading: null, refocus: false }));
   const refocusHeading = /* @__PURE__ */ __name(() => {
     if (latest.refocus) {
       latest.refocus = false;
@@ -16087,7 +16391,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
       read.finish();
     }
   }, "load");
-  React25.useEffect(() => {
+  React26.useEffect(() => {
     load();
     return () => scope.abort("history");
   }, [scope]);
@@ -16240,7 +16544,7 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
     attemptIds.at(-1),
     current.receipt?.confirmedAt ?? current.receipt?.trackedAt
   ]);
-  const [snapshot, setSnapshot] = React25.useState({});
+  const [snapshot, setSnapshot] = React26.useState({});
   const overview = snapshot.key === historyKey && snapshot.query === query ? snapshot.overview : {};
   const historyCount = historyChallenge && query ? submissionCountsLine(overview.counts, submissionLimitsOf(current, historyChallenge)) : void 0;
   const countBySubmit = !archived && projection?.state === "ready" && current.task && current.task.mode !== "author";
@@ -16507,7 +16811,7 @@ var readerUnavailable = /* @__PURE__ */ __name((code) => ["account_changed", "au
 function useHistory(query, active, context, limit) {
   const { account, authRevision, challengeId, baseUrl, platformBase, stamp, sessionId } = context;
   const scope = useRequestScope([query, active, account, authRevision, sessionId, challengeId, baseUrl, platformBase, stamp, limit]);
-  const [data, setData] = React26.useState({});
+  const [data, setData] = React27.useState({});
   const current = data.scope === scope ? data : {};
   const invalidateReader = /* @__PURE__ */ __name((errorCode) => {
     if (!scope.isCurrent()) return;
@@ -16565,7 +16869,7 @@ function useHistory(query, active, context, limit) {
       read.finish();
     }
   }, "load");
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     void load();
     return () => scope.abort("history");
   }, [scope]);
@@ -16573,7 +16877,7 @@ function useHistory(query, active, context, limit) {
 }
 __name(useHistory, "useHistory");
 function observationOf(attempt) {
-  const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(attempt);
+  const { scoring, scoreIsFinal, finalScore: finalScore2, referenceScore } = attemptScore(attempt);
   return JSON.stringify([
     attempt.updatedAt,
     attempt.scoringQueue?.workerReceivedAt ?? attempt.lastWorkerReceivedAt,
@@ -16584,7 +16888,7 @@ function observationOf(attempt) {
     scoring.state,
     scoring.workerStatus,
     scoreIsFinal,
-    finalScore,
+    finalScore2,
     referenceScore,
     scoring.scoreMax
   ]);
@@ -16654,7 +16958,7 @@ function Lifecycle({ session, state, request }) {
 __name(Lifecycle, "Lifecycle");
 function HistoryNotice({ history }) {
   return h(
-    React26.Fragment,
+    React27.Fragment,
     null,
     history.error ? h("p", { className: "pg-error", role: "alert" }, history.error, history.errorCode === "platform_changed" ? null : button4(msg("重试", "Retry"), history.reload)) : null,
     history.partial ? h("p", { className: "pg-note", role: "status" }, msg("平台记录不完整，仅显示可核实的提交。", "Platform history is incomplete. Showing verified submissions.")) : null,
@@ -16713,7 +17017,7 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
       const [label2, tone] = steps[2].current && state.submission?.status === "awaiting_user" ? [msg("等待配额答复", "Waiting for quota decision"), "warning"] : session.running ? [msg("Agent 执行中", "Agent running"), "active"] : state?.submission?.status === "unknown" ? [msg("状态未知 · 先核对已有提交", "Unknown · Reconcile existing attempts"), "neutral"] : status.key === "evaluating" && platformReceivedBundle(receipt) ? [msg("评测中 · 平台已接收", "Evaluating · Received"), status.tone] : [status.label, status.tone];
       return button4(
         h(
-          React26.Fragment,
+          React27.Fragment,
           null,
           h("strong", null, titleOf(session, state?.task)),
           h(
@@ -16728,7 +17032,7 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
       );
     }),
     archive && archivedTasks.length ? h(
-      React26.Fragment,
+      React27.Fragment,
       null,
       button4(msg(`已归档 ${archivedTasks.length} 个`, `Archived (${archivedTasks.length})`), () => setShowArchived(!showArchived), {
         className: "pg-archived-toggle",
@@ -16815,7 +17119,7 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
 }
 __name(TaskPane, "TaskPane");
 function LinkedTaskPane({ session, link, openConversation, openError, query, account, authStatus, authRevision, active, nav, onSelectSubmission }) {
-  const [picked, setPicked] = React26.useState(null);
+  const [picked, setPicked] = React27.useState(null);
   const { id: challengeId, baseUrl, title, titleZh } = link.challenge;
   const history = useHistory(
     query,
@@ -16863,9 +17167,9 @@ __name(detailReadError, "detailReadError");
 function Scorecard({ row, comparison, query, account, active, openTask, onRefresh, headingRef, validationFlow, openValidationController, openEarlier, renderFactorySlot, invalidateReader }) {
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
-  const [detail, setDetail] = React26.useState({});
-  const [preview, setPreview] = React26.useState({});
-  const [openedPreview, setOpenedPreview] = React26.useState(null);
+  const [detail, setDetail] = React27.useState({});
+  const [preview, setPreview] = React27.useState({});
+  const [openedPreview, setOpenedPreview] = React27.useState(null);
   const load = /* @__PURE__ */ __name(async (refresh = false) => {
     if (!query || !active || account == null) return;
     const read = scope.begin("detail");
@@ -16901,7 +17205,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       read.finish();
     }
   }, "load");
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     void load();
     return () => {
       scope.abort("detail");
@@ -16915,7 +17219,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const value = fresh ? { ...attempt, ...fresh, ...refreshedAttemptFields(attempt, fresh, compareAttemptRevisions(attempt, fresh)) } : attempt;
   const compareAttempts = comparison?.map(({ attempt: candidate }) => rowKey(candidate) === rowKey(attempt) ? value : candidate);
   const delta = compareAttempts && compareFinalScores(...compareAttempts);
-  const { finalScore, referenceScore, scoring } = attemptScore(value);
+  const { finalScore: finalScore2, referenceScore, scoring } = attemptScore(value);
   const dimensions = scoreDimensions(fresh);
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
@@ -16926,8 +17230,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const entry = scoringPlatformMatches ? validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId) : void 0;
   const currentPreview = preview.scope === scope ? preview : void 0;
   const context = currentPreview?.value?.context;
-  const previewState = context && (context.score !== finalScore || scoreMax != null && context.scoreMax !== scoreMax) ? { value: { kind: "blocked", code: "attempt_result_changed" } } : currentPreview;
-  const canInspect = active && validationFlow?.enabled && scoringPlatformMatches && Number.isFinite(finalScore) && !entry?.handoff && typeof validationFlow.inspect === "function";
+  const previewState = context && (context.score !== finalScore2 || scoreMax != null && context.scoreMax !== scoreMax) ? { value: { kind: "blocked", code: "attempt_result_changed" } } : currentPreview;
+  const canInspect = active && validationFlow?.enabled && scoringPlatformMatches && Number.isFinite(finalScore2) && !entry?.handoff && typeof validationFlow.inspect === "function";
   const needsAdmission = !entry || entry.retryPlanning;
   const inspectedHere = openedPreview?.scope === validationFlow?.scope && openedPreview?.key === rowKey(attempt);
   const readPreview = /* @__PURE__ */ __name(async () => {
@@ -16948,7 +17252,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       read.finish();
     }
   }, "readPreview");
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (canInspect && (needsAdmission || inspectedHere) && !previewState) void readPreview();
   }, [scope, canInspect, needsAdmission, inspectedHere, previewState]);
   const previewRequest = canInspect ? () => {
@@ -16966,7 +17270,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     if (result?.kind === "blocked" && scope.isCurrent()) setPreview({ scope, value: result });
     return result;
   } : void 0;
-  const unavailableReason = !entry && !start && (!Number.isFinite(finalScore) ? msg("只能为已出最终评分的提交拟验证计划。", "A validation plan requires a published final score.") : canInspect ? void 0 : account == null ? msg("登录 Playground 后可拟验证计划。", "Sign in to Playground to draft a validation plan.") : !scoringPlatformMatches ? msg("请切换到这次提交所属的 Playground 平台。", "Switch to the Playground platform that owns this submission.") : !validationFlow?.enabled ? msg("请选择原任务所在的工作区。", "Choose the workspace that contains the original task.") : msg("请先核实这次提交对应的原任务。", "Verify the original task for this submission before drafting a plan."));
+  const unavailableReason = !entry && !start && (!Number.isFinite(finalScore2) ? msg("只能为已出最终评分的提交拟验证计划。", "A validation plan requires a published final score.") : canInspect ? void 0 : account == null ? msg("登录 Playground 后可拟验证计划。", "Sign in to Playground to draft a validation plan.") : !scoringPlatformMatches ? msg("请切换到这次提交所属的 Playground 平台。", "Switch to the Playground platform that owns this submission.") : !validationFlow?.enabled ? msg("请选择原任务所在的工作区。", "Choose the workspace that contains the original task.") : msg("请先核实这次提交对应的原任务。", "Verify the original task for this submission before drafting a plan."));
   const publishedAt = parsePlatformTime(fresh?.createdAt);
   const verifiedScore = attemptScore(fresh).finalScore;
   const prior = Number.isFinite(verifiedScore) && row.session && scoringPlatformMatches ? validationFlow?.entries.filter((item) => item.status === "completed" && item.result && item.taskId === row.session.id && item.challengeId === attempt.challengeId && item.attemptId !== attempt.id && parsePlatformTime(item.sourceCreatedAt) < publishedAt && parsePlatformTime(item.completedAt) <= publishedAt).sort((a, b) => parsePlatformTime(b.sourceCreatedAt) - parsePlatformTime(a.sourceCreatedAt))[0] : void 0;
@@ -16982,11 +17286,11 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         h("h2", { tabIndex: headingRef ? -1 : void 0, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId),
         h("p", null, `#${attempt.id} · ${status}`)
       ),
-      Number.isFinite(finalScore) ? h(
+      Number.isFinite(finalScore2) ? h(
         "div",
         { className: "pg-score-total" },
         h("span", { className: "pg-sr-only" }, msg("最终分数", "Final score")),
-        h("strong", null, formatAttemptScore(finalScore, scoreMax))
+        h("strong", null, formatAttemptScore(finalScore2, scoreMax))
       ) : referenceScore !== void 0 ? h(
         "div",
         { className: "pg-submit-reference-score" },
@@ -17016,7 +17320,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     current.error ? h("p", { className: "pg-error", role: "alert" }, current.error) : h(
       "div",
       { className: "pg-submit-feedback" },
-      feedback2?.redacted === true ? h("strong", null, msg("评测细节暂不可见", "Evaluation details are currently hidden")) : feedback2?.summary ? h(React26.Fragment, null, h("strong", null, msg("平台评分说明", "Platform scoring explanation")), h("p", null, feedback2.summary)) : null,
+      feedback2?.redacted === true ? h("strong", null, msg("评测细节暂不可见", "Evaluation details are currently hidden")) : feedback2?.summary ? h(React27.Fragment, null, h("strong", null, msg("平台评分说明", "Platform scoring explanation")), h("p", null, feedback2.summary)) : null,
       feedback2?.info ? h("p", null, feedback2.info) : null,
       !feedback2?.redacted && (feedback2?.milestones?.length || feedback2?.details?.length) ? h(
         "details",
@@ -17104,8 +17408,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
 __name(Scorecard, "Scorecard");
 function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onSelectSubmission, renderFactorySlot }) {
   const scope = useRequestScope([account, query, active, history.accountInvalid]);
-  const [updates, setUpdates] = React26.useState({});
-  const focusScore = React26.useRef(null);
+  const [updates, setUpdates] = React27.useState({});
+  const focusScore = React27.useRef(null);
   const observedRow = /* @__PURE__ */ __name((item) => {
     const row = relatedRow(item, tasks, attempts, owners);
     const update = updates.scope === scope ? updates.items[rowKey(item)] : void 0;
@@ -17130,7 +17434,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const focused = history.accountInvalid ? void 0 : requested || filtered[0];
   const comparison = selectedRows.length === 2 ? selectedRows : void 0;
   const focusedKey = focused && rowKey(focused.attempt);
-  React26.useLayoutEffect(() => {
+  React27.useLayoutEffect(() => {
     if (focusScore.current !== focusedKey || !headingRef?.current) return;
     focusScore.current = null;
     headingRef.current.focus();
@@ -17285,7 +17589,7 @@ function SubmitPage({
   onSelectSubmission,
   renderFactorySlot
 }) {
-  const [tab, setTab] = React26.useState({ view: "tasks" });
+  const [tab, setTab] = React27.useState({ view: "tasks" });
   const failed = Boolean(destinationError);
   const pending = resolution?.kind === "pending";
   const linkedTask = resolution?.kind === "linked" ? resolution.link : void 0;
@@ -17293,24 +17597,24 @@ function SubmitPage({
   const keepScoreView = tab.destination === destination && tab.view === "scores";
   const view = arrived ? destination.attempt && (!failed && !pending || keepScoreView) ? "scores" : "tasks" : tab.view;
   const setView = /* @__PURE__ */ __name((view2) => setTab({ view: view2, destination, failed, pending }), "setView");
-  const [picked, setPicked] = React26.useState(null);
-  const [requestedReview, setRequestedReview] = React26.useState(null);
-  const [comparison, setComparison] = React26.useState({});
-  const [filtersByAccount, setFilters] = React26.useState({});
-  const scoreHeading = React26.useRef(null);
-  const scoresTab = React26.useRef(null);
-  const destinationAlert = React26.useRef(null);
-  const [projectionAlert, setProjectionAlert] = React26.useState(null);
-  const destinationFocus = React26.useRef({});
-  const requestedTaskFocus = React26.useRef(null);
+  const [picked, setPicked] = React27.useState(null);
+  const [requestedReview, setRequestedReview] = React27.useState(null);
+  const [comparison, setComparison] = React27.useState({});
+  const [filtersByAccount, setFilters] = React27.useState({});
+  const scoreHeading = React27.useRef(null);
+  const scoresTab = React27.useRef(null);
+  const destinationAlert = React27.useRef(null);
+  const [projectionAlert, setProjectionAlert] = React27.useState(null);
+  const destinationFocus = React27.useRef({});
+  const requestedTaskFocus = React27.useRef(null);
   const verified = account != null && authStatus === "authenticated";
   const accountScope = useRequestScope([account, authStatus, authRevision, platformBase, query]);
-  const lastScoreAccount = React26.useRef();
+  const lastScoreAccount = React27.useRef();
   const scoreAccount = authStatus === "checking" ? lastScoreAccount.current : verified ? String(account) : void 0;
-  React26.useLayoutEffect(() => {
+  React27.useLayoutEffect(() => {
     lastScoreAccount.current = scoreAccount;
   }, [scoreAccount]);
-  const selectionScope = React26.useMemo(() => ({ account: scoreAccount, platformBase, query }), [scoreAccount, platformBase, query]);
+  const selectionScope = React27.useMemo(() => ({ account: scoreAccount, platformBase, query }), [scoreAccount, platformBase, query]);
   const pickScore = /* @__PURE__ */ __name((attempt) => {
     if (!attempt) {
       setPicked(null);
@@ -17321,7 +17625,7 @@ function SubmitPage({
   }, "pickScore");
   const currentPick = picked?.selectionScope === selectionScope ? picked : void 0;
   const pickedAttempt = currentPick?.accountScope === accountScope ? currentPick.attempt : currentPick?.target;
-  React26.useLayoutEffect(() => {
+  React27.useLayoutEffect(() => {
     const focused = typeof document === "undefined" ? null : document.activeElement;
     if (destinationFocus.current.destination !== destination) {
       destinationFocus.current = { destination, source: focused };
@@ -17348,7 +17652,7 @@ function SubmitPage({
     document.addEventListener?.("focusin", preserveUserFocus, true);
     return () => document.removeEventListener?.("focusin", preserveUserFocus, true);
   });
-  React26.useLayoutEffect(() => {
+  React27.useLayoutEffect(() => {
     if (!arrived) return;
     setView(view);
     setRequestedReview(destination.validationId ? { scope: validationFlow?.scope, id: destination.validationId } : null);
@@ -17358,7 +17662,7 @@ function SubmitPage({
   }, [destination, arrived, failed, pending, active, view]);
   const scoreActive = active && view === "scores" && !pending && verified;
   const taskActive = active && view === "tasks";
-  React26.useLayoutEffect(() => {
+  React27.useLayoutEffect(() => {
     if (!taskActive || requestedTaskFocus.current !== selected || !nav.heading?.isConnected) return;
     requestedTaskFocus.current = null;
     nav.heading.focus();
@@ -17501,7 +17805,7 @@ function SubmitPage({
     });
   } else if (session && (archived || projection?.state !== "ready")) {
     taskContent = h(
-      React26.Fragment,
+      React27.Fragment,
       null,
       pane({ state, request: state.submission }),
       !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store2.attempts, run, submission, submissionChanges, t: t2, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null
@@ -17599,7 +17903,7 @@ function SubmitPage({
       h(
         "div",
         { role: "group", "aria-label": msg("提交视图", "Submission view"), className: "pg-submit-tabs" },
-        button4(h(React26.Fragment, null, msg("参赛任务", "Participation tasks"), h("small", null, taskSessions.length)), () => {
+        button4(h(React27.Fragment, null, msg("参赛任务", "Participation tasks"), h("small", null, taskSessions.length)), () => {
           if (active && viewScope.isCurrent()) setView("tasks");
         }, { "aria-pressed": view === "tasks" }),
         button4(msg("提交记录与评分", "Submissions and scores"), () => {
@@ -17655,9 +17959,9 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses, controllerTaskLinks).filter((session2) => !archivedSet.has(session2.parentId));
   const taskSessions = allTaskSessions.filter((session2) => !archivedSet.has(session2.id));
   const archivedTasks = allTaskSessions.filter((session2) => archivedSet.has(session2.id));
-  const [selected, setSelected] = React27.useState(() => taskSessions.find((session2) => (session2.retainedBy?.mainView ?? 0) > 0)?.id || taskSessions[0]?.id || "");
-  const [drawerOpen, setDrawerOpen] = React27.useState(false);
-  const [navigation, setNavigation] = React27.useState({});
+  const [selected, setSelected] = React28.useState(() => taskSessions.find((session2) => (session2.retainedBy?.mainView ?? 0) > 0)?.id || taskSessions[0]?.id || "");
+  const [drawerOpen, setDrawerOpen] = React28.useState(false);
+  const [navigation, setNavigation] = React28.useState({});
   const newDestination = active && submissionDestination && submissionDestination !== navigation.received ? submissionDestination : null;
   const unavailable = msg("参赛任务已不可见，或父子对话地址已变更。请重新选择任务。", "The task is unavailable or its child chat address changed. Select a task again.");
   const destination = newDestination ?? navigation.target;
@@ -17683,7 +17987,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const resolution = restorePrevious ? previousResolution : destinationResolution;
   const previousKind = previousResolution?.kind;
   const remember = previousKind && previousKind !== "pending" && previous.kind !== previousKind;
-  React27.useLayoutEffect(() => {
+  React28.useLayoutEffect(() => {
     if (newDestination || lostTarget && !navigation.failed || verifiedKind !== targetKind || remember) {
       setNavigation({
         received: destination,
@@ -17694,24 +17998,24 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       });
     }
   }, [newDestination, destination, lostTarget, navigation.failed, verifiedKind, targetKind, remember, previous, previousKind]);
-  const [showArchived, setShowArchived] = React27.useState(false);
-  const [archiveStatus, setArchiveStatus] = React27.useState({});
+  const [showArchived, setShowArchived] = React28.useState(false);
+  const [archiveStatus, setArchiveStatus] = React28.useState({});
   const clearArchiveError = /* @__PURE__ */ __name(() => setArchiveStatus((previous2) => ({ ...previous2, error: void 0 })), "clearArchiveError");
-  const [split, setSplit] = React27.useState(50);
-  const [notice, setNotice] = React27.useState({});
+  const [split, setSplit] = React28.useState(50);
+  const [notice, setNotice] = React28.useState({});
   const setAnnouncement = /* @__PURE__ */ __name((text, owner) => setNotice({ text, owner, scope: actions }), "setAnnouncement");
-  const [nav] = React27.useState(() => ({ rows: /* @__PURE__ */ new Map(), archived: /* @__PURE__ */ new Map(), toggle: null, heading: null, restored: null }));
+  const [nav] = React28.useState(() => ({ rows: /* @__PURE__ */ new Map(), archived: /* @__PURE__ */ new Map(), toggle: null, heading: null, restored: null }));
   const refInto = /* @__PURE__ */ __name((map, id) => (node) => {
     if (node) map.set(id, node);
     else map.delete(id);
   }, "refInto");
-  const [webBase, setWebBase] = React27.useState("");
-  const [openFailure, setOpenFailure] = React27.useState({});
+  const [webBase, setWebBase] = React28.useState("");
+  const [openFailure, setOpenFailure] = React28.useState({});
   const clearOpenError = /* @__PURE__ */ __name(() => setOpenFailure({}), "clearOpenError");
-  const [, setVersion] = React27.useState(0);
+  const [, setVersion] = React28.useState(0);
   const shouldPoll = active && section !== "catalog" && resolution?.kind !== "pending";
   const polling = useRequestScope([shouldPoll, section, account, query]);
-  const store2 = React27.useMemo(() => {
+  const store2 = React28.useMemo(() => {
     const holder = {
       attempts: {},
       refreshedAt: void 0,
@@ -17741,7 +18045,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     if (receiptPending(withLatestAttempt(state, store2.attempts, item.id))) pendingKeys.add(key2);
   }
   const anyPending = pendingKeys.size > 0;
-  React27.useLayoutEffect(() => {
+  React28.useLayoutEffect(() => {
     store2.query = query;
     store2.taskKeys = [...receipts.keys()];
     store2.pendingKeys = [...pendingKeys];
@@ -17749,11 +18053,11 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   });
   const refresh = /* @__PURE__ */ __name((keys) => refreshAttempts(store2, keys, polling), "refresh");
   const pageVisible = /* @__PURE__ */ __name(() => typeof document === "undefined" || document.visibilityState !== "hidden", "pageVisible");
-  React27.useEffect(() => {
+  React28.useEffect(() => {
     if (shouldPoll && pageVisible()) refresh(store2.pendingKeys);
     return () => polling.abort("attempts");
   }, [polling]);
-  React27.useEffect(() => {
+  React28.useEffect(() => {
     if (!shouldPoll || !anyPending) return void 0;
     const tick = /* @__PURE__ */ __name(() => {
       if (pageVisible()) refresh(store2.pendingKeys);
@@ -17770,14 +18074,14 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     };
   }, [polling, anyPending]);
   const refreshing = polling.pending("attempts");
-  React27.useEffect(() => {
+  React28.useEffect(() => {
     if (destination) return;
     if (selected && !allTaskSessions.some((session2) => session2.id === selected)) {
       setSelected(taskSessions[0]?.id || "");
       setDrawerOpen(false);
     } else if (!drawerOpen && archivedSet.has(selected)) setSelected(taskSessions[0]?.id || "");
   }, [selected, drawerOpen, allTaskSessions.map((session2) => session2.id).join(","), archivedTasks.map((session2) => session2.id).join(",")]);
-  React27.useEffect(() => {
+  React28.useEffect(() => {
     const pending = nav.restored;
     if (!pending) return;
     if (!isVisible(pending)) {

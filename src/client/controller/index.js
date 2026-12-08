@@ -1,3 +1,4 @@
+import { SotaFrontier, SotaSummary } from './sota-frontier.js';
 import { taskAttemptIds } from '../../../lib/task/evidence.js';
 import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import * as React from 'react';
@@ -182,6 +183,9 @@ function ControllerPanel(props) {
   const [busy, setBusy] = React.useState(false);
   const [errorMessage, setError] = React.useState('');
   const [view, updateView] = React.useState(() => props.controllerSelection.view || 'home');
+  const [stage, setStage] = React.useState('chat');
+  const [frontierVisited, setFrontierVisited] = React.useState(false);
+  const [frontierChoice, setFrontierChoice] = React.useState(null);
   const homeView = view === 'home';
   const [homeSections, refreshHome, refreshingHome] = useHomeSections(homeView ? props.query : null);
   const homeRefreshLabelId = React.useId();
@@ -746,6 +750,15 @@ function ControllerPanel(props) {
     validationScoreChoice.current = { scope: validationScope, at: Date.now() };
   };
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
+  const frontierChallenges = [...new Map((taskRows ?? cachedTasks?.value.rows ?? knownLinks ?? []).flatMap((task) => task.challenge
+    ? [[JSON.stringify([task.challenge.baseUrl, task.challenge.id]), task.challenge]] : [])).values()];
+  const frontierChallenge = frontierChoice?.workspaceId === workspaceId
+    && frontierChallenges.find((challenge) => challenge.id === frontierChoice.challenge.id && challenge.baseUrl === frontierChoice.challenge.baseUrl)
+    || frontierChallenges[0];
+  const compareChallenge = (challenge) => {
+    setFrontierChoice({ workspaceId, challenge }); setFrontierVisited(true); setStage('frontier');
+    setTaskListOpen(false); setSelectedTask(''); setTaskDetailsOpen(false); setView('controller');
+  };
   const taskRevision = JSON.stringify([
     Math.floor((taskSnapshot?.updatedAt ?? 0) / 30000),
     taskRows?.map(({ childId, state, challenge, liveEnd }) =>
@@ -958,7 +971,8 @@ function ControllerPanel(props) {
             setGroupOpen((groups) => new Map(groups).set(key, true));
             openDetailsRow(progress.row, compact);
           }
-        } }, primary)),
+        } }, primary),
+        h('button', { type: 'button', className: 'pg-button', onClick: () => compareChallenge(challenge) }, msg('冲榜对比 →', 'Compare SOTA →'))),
       h('details', { className: 'pg-challenge-info' },
         h('summary', { 'aria-label': msg('进度依据', 'Progress evidence') }, 'ⓘ'),
         h('p', null, msg('「在做」依据宿主运行记录，「已提交」依据平台提交编号，「已出分」依据平台最终分。Agent 自述和本地测试分数不计入。',
@@ -1153,6 +1167,23 @@ function ControllerPanel(props) {
           focusWorkspace: () => workspacePicker.current?.focus() } }) : null,
       taskDetails,
        h('main', { className: 'pg-controller-chat', style: { display: view === 'controller' && !taskListOpen && !showTaskDetails ? 'flex' : 'none' } },
+        h('div', { className: 'pg-frontier-toolbar' },
+          h('div', { role: 'group', 'aria-label': msg('主控阶段视图', 'Controller stage') },
+            [['chat', msg('对话', 'Chat')], ['frontier', msg('冲榜差距', 'SOTA Gap')]].map(([id, label]) =>
+              h('button', { key: id, type: 'button', className: 'pg-button', 'aria-pressed': stage === id, onClick: () => { setStage(id); if (id === 'frontier') setFrontierVisited(true); } }, label))),
+          frontierChallenges.length ? h('select', { 'aria-label': msg('冲榜赛题', 'Challenge to compare'),
+            value: JSON.stringify([frontierChallenge.baseUrl, frontierChallenge.id]), onChange: (event) => {
+              const challenge = frontierChallenges.find((item) => JSON.stringify([item.baseUrl, item.id]) === event.target.value);
+              if (challenge) setFrontierChoice({ workspaceId, challenge });
+            } }, frontierChallenges.map((challenge) => h('option', { key: JSON.stringify([challenge.baseUrl, challenge.id]),
+              value: JSON.stringify([challenge.baseUrl, challenge.id]) }, challenge.title || challenge.id))) : null,
+          stage === 'chat' && view === 'controller' && frontierChallenge ? h(SotaSummary, { query: props.query, challenge: frontierChallenge, account: taskAccount,
+            active: workbenchActive, revision: JSON.stringify([authRevision, taskRevision, taskRetry]) }) : null),
+        frontierVisited ? h('div', { style: { display: stage === 'frontier' ? 'flex' : 'none', flex: 1, minHeight: 0 } }, h(SotaFrontier, { key: JSON.stringify([workspaceId, frontierChallenge?.baseUrl, frontierChallenge?.id, taskAccount]),
+          query: props.query, challenge: frontierChallenge, account: taskAccount, tasks: taskRows,
+          revision: JSON.stringify([authRevision, taskRevision, taskRetry]),
+          active: workbenchActive && stage === 'frontier' && view === 'controller' && !taskListOpen && !showTaskDetails })) : null,
+        h('div', { style: { display: stage === 'chat' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0 } },
         !expectedId ? controllerHeader() : null,
         validationEntry ? h('div', { className: 'pg-controller-validation' },
           validations.length > 1 ? h('label', { className: 'pg-validation-picker' }, msg('参赛验证', 'Submission validations'),
@@ -1178,7 +1209,7 @@ function ControllerPanel(props) {
             } catch (failure) { setError(failure.message); } finally { setBusy(false); }
           } }),
           error ? h('p', { className: 'pg-controller-error', role: 'alert' }, error) : null)
-          : renderSlot('playground.controller.session', { expectedId })),
+          : renderSlot('playground.controller.session', { expectedId }))),
       h(SettingsPage, { active: view === 'settings', brand: controllerBrand(closeSettings, msg('返回工作台', 'Back to workbench')), onBack: closeSettings,
         checks: props.releaseChecks, configuredBase, authStatus, authReason, cliUpdate, cliResult, checkCli, releaseAvailable, releaseVisit,
         diagnostics: props.diagnostics, diagnosticRelease },
