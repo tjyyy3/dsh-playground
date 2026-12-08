@@ -187,7 +187,7 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
         h(ArchivedTaskRow, { key: session.id, session, archive, buttonRef: refInto(nav.archived, session.id) }))) : null) : null);
 }
 
-function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, showSubmissionCounts, permissions, error, allowed, history: historyOptions, platformBase, nav, archived }) {
+function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, showSubmissionCounts, error, allowed, history: historyOptions, platformBase, nav, archived }) {
   const task = state.task;
   const scope = taskAttemptScope(state);
   const { query, account, authStatus, authRevision, active } = historyOptions;
@@ -212,8 +212,7 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
   }
   const context = [task?.competitionName, task?.periodName, task?.categoryName].filter(Boolean);
   const meta = [session.modelName || session.modelId, task?.cwd || session.cwd || workspaceOf(session, task)?.path].filter(Boolean);
-  return h(React.Fragment, null,
-    h('article', { className: 'pg-submit-task-detail' },
+  return h('article', { className: 'pg-submit-task-detail' },
       h('div', { className: 'pg-submit-task-inner' },
         h('header', { className: 'pg-submit-task-header' },
           h('div', null, h('small', { className: 'pg-submit-kicker' }, [msg('参赛任务', 'Participation tasks'), ...context].join(' · ')),
@@ -226,10 +225,7 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
         controls,
         countText ? h('p', { className: 'pg-note pg-submission-counts' }, countText) : null,
         allowed === false ? h('p', { className: 'pg-note' }, msg('当前连接没有此会话的操作权限。', 'This connection cannot perform actions in this chat.')) : null,
-        h(TaskHistory, { ...historyOptions, history, attemptId: receiptAttemptId(state.receipt) }))),
-    permissions || h('aside', { className: 'pg-submit-access', 'aria-label': msg('外部材料权限', 'External material permissions') },
-      h('h2', null, msg('外部材料权限', 'External material permissions')),
-      h('p', null, msg('暂无可显示的材料权限。', 'No material permissions available.'))));
+        h(TaskHistory, { ...historyOptions, history, attemptId: receiptAttemptId(state.receipt) })));
 }
 
 function detailReadError(error) {
@@ -401,7 +397,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
 
 export function SubmitPage({ active, account, accountName, authStatus, authRevision, platformBase, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, archiveError, store, useSessionAccess,
-  refreshProjections, query, run, submission, materials, materialChanges, submissionChanges, t, taskFeedback, diagnostics, scoreDestination }) {
+  refreshProjections, query, run, submission, submissionChanges, t, taskFeedback, diagnostics, scoreDestination }) {
   const [view, setView] = React.useState('tasks');
   const [picked, setPicked] = React.useState(null);
   const [comparison, setComparison] = React.useState({});
@@ -444,11 +440,6 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
   const workspaceOf = (item, task) => workspaces?.find((workspace) => (item.workspaceId && workspace.workspaceId === item.workspaceId)
     || workspace.sessionIds?.includes(item.id) || ((item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)));
   const workspaceId = session?.workspaceId ?? (session && workspaceOf(session, state.task)?.workspaceId);
-  // This scope outlives the task pane when the user opens scores or leaves Submit.
-  const authorizationScope = useRequestScope([session?.id, workspaceId, account, platformBase, archived,
-    projection?.state, projection?.values?.workingDirectory || session?.cwd, state.task?.challengeId, state.task?.baseUrl,
-    state.task?.mode, state.task?.cwd, state.submission?.requestId, state.submission?.status,
-    state.materialAccess?.requestId, state.materialAccess?.operation, run, submission, materials]);
   const completionScope = useRequestScope([account, platformBase, submission]);
   const openScore = (attempt) => {
     if (!taskActive || !verified || !viewScope.isCurrent()) return;
@@ -471,8 +462,8 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
     h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),
     archived || projection?.state !== 'ready'
       ? h(React.Fragment, null, pane({ state, request: state.submission }),
-        !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null)
-      : h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive,
+        !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, submissionChanges, t, account, platformBase, workspaceId, completionScope, activeView: taskActive }) : null)
+      : h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store.attempts, run, submission, submissionChanges, t, account, platformBase, workspaceId, completionScope, activeView: taskActive,
         inline: true, renderInline: pane, diagnostics, suppressError: Boolean(feedback.openError) }))
     : h('div', { className: 'pg-submit-task-grid' },
       h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto }),

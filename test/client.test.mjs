@@ -750,11 +750,11 @@ test('F-01: opening a task drawer dispatches one submit request and closes corre
 });
 
 // Open the task drawer for one session in the given workflow state and render its TaskWorkflow.
-function taskDrawer(f, getState, run, { access = true, running = false, materials, submission } = {}) {
+function taskDrawer(f, getState, run, { access = true, running = false, submission } = {}) {
   const Main = f.registrations.get('playground.library').Component;
   const session = { id: 's', displayTitle: 'Playground · Fixture', retainedBy: { mainView: 1 }, running };
   const props = { useSessions: (select) => select({ ids: ['s'], byId: { s: session }, projectionsBySession: { s: { state: 'ready', values: { playgroundTask: getState() } } } }),
-    useSessionAccess: () => access, refreshProjections: async () => {}, run, materials, submission, openTask: () => {}, openChat: () => {}, login: async () => {}, t: (s) => s };
+    useSessionAccess: () => access, refreshProjections: async () => {}, run, submission, openTask: () => {}, openChat: () => {}, login: async () => {}, t: (s) => s };
   const row = f.find(f.render(Main, props), (n) => n.type?.name === 'TaskSummaryRow');
   f.find(f.render(row.type, row.props), (n) => n.props?.className === 'pg-task-row-select').props.onClick();
   return () => {
@@ -811,56 +811,6 @@ test('#74 r1: historical confirm commands use their registered sanitizing render
   assert.match(text(card), /确认提交/);
   assert.doesNotMatch(text(card), /historical-private-token|private-card-code|private-material-content/);
   assert.equal(f.find(card, (node) => node.type === 'button'), undefined);
-});
-
-test('external material UI defaults to one operation and only a click grants and resumes the check', async (t) => {
-  const f = await clientFixture(t);
-  const calls = [];
-  const request = { requestId: 'synthetic-request', operation: 'check', purpose: 'challenge-materials',
-    scopes: [{ path: '/synthetic/outside', kind: 'directory', recursive: false }] };
-  const state = { task: { challengeId: 'fixture', title: 'Fixture' }, materialAccess: request };
-  let pending = true;
-  const materials = async (input) => {
-    calls.push(input);
-    if (input.action === 'status') return { ok: true, requests: pending ? [request] : [], grants: [] };
-    pending = false;
-    return { ok: true, operation: 'check', input: { action: 'materials', challenge_id: 'fixture', material_request_id: request.requestId } };
-  };
-  const run = async (...args) => { calls.push(args); return { ok: true }; };
-  const workflow = taskDrawer(f, () => state, run, { materials });
-  const panel = f.find(workflow(), (node) => node.type?.name === 'MaterialPermissions');
-  const view = await f.mount(panel);
-  assert.equal(f.find(view, (node) => node.type === 'select').props.value, 'operation');
-  assert.equal(f.find(view, (node) => node.props?.type === 'checkbox').props.checked, false);
-  assert.match(text(view), /仅直接文件.*仅本次操作允许/s);
-  assert.match(text(view), /此授权不代表同意提交/);
-  assert.deepEqual(calls, [{ action: 'status', sessionId: 's' }]);
-  await buttonLabeled(f, view, '允许引用并继续记录').props.onClick();
-  assert.deepEqual(calls[1], { action: 'authorize', requestId: request.requestId, scope: 'operation', recursive: false, sessionId: 's' });
-  assert.deepEqual(calls[2], ['s', { action: 'materials', challenge_id: 'fixture', material_request_id: request.requestId }]);
-});
-
-test('external material UI names recursive task scope and lets the user revoke it', async (t) => {
-  const f = await clientFixture(t);
-  const calls = [];
-  const request = { requestId: 'synthetic-request', operation: 'check', scopes: [{ path: '/synthetic/outside', kind: 'directory', recursive: false }] };
-  const materials = async (input) => {
-    calls.push(input);
-    if (input.action === 'status') return { ok: true, requests: [request], grants: [{ ...request.scopes[0], recursive: true }] };
-    return { ok: true, operation: 'check', input: { action: 'check' } };
-  };
-  const workflow = taskDrawer(f, () => ({ task: { challengeId: 'fixture' }, materialAccess: request }), async () => ({ ok: true }), { materials });
-  const panel = f.find(workflow(), (node) => node.type?.name === 'MaterialPermissions');
-  let view = await f.mount(panel);
-  f.find(view, (node) => node.type === 'select').props.onChange({ target: { value: 'task' } });
-  f.find(view, (node) => node.props?.type === 'checkbox').props.onChange({ target: { checked: true } });
-  view = f.render(panel.type, panel.props);
-  await buttonLabeled(f, view, '允许引用并继续记录').props.onClick();
-  assert.equal(calls[1].scope, 'task');
-  assert.equal(calls[1].recursive, true);
-  assert.match(text(view), /目录（含子目录）/);
-  await buttonLabeled(f, f.render(panel.type, panel.props), '撤销本任务全部材料授权').props.onClick();
-  assert.ok(calls.some((input) => input.action === 'revoke' && input.sessionId === 's'));
 });
 
 test('task details offer no working-mode selector for a participation task', async (t) => {
@@ -1186,11 +1136,11 @@ test('a partial task start retries opening the created conversation without crea
   const instruction = '请打开已创建的对话 partial-task，并用 playground_bind_task 恢复。';
   const starts = [], opened = [];
   const { registrations, find, render } = await clientFixture(t, {
-    remote: { commands: { execute: async (sessionId, command) => {
-      assert.match(command, /^\/playground /);
-      starts.push([sessionId, JSON.parse(command.slice('/playground '.length))]);
+    connection: { rpc: { call: async (_route, method, { args: { input } }) => {
+      assert.equal(method, 'playgroundQueries/taskCommand');
+      starts.push([input.sessionId, input.input]);
       const text = JSON.stringify({ ok: false, sessionId: 'partial-task', error: { code: 'task_context_failed', message: instruction } });
-      return { ok: true, value: { result: { kind: 'error', text } } };
+      return { ok: true, value: { ok: true, text } };
     } } },
     uiWorkspace: { openSession: async (id) => {
       opened.push(id);
@@ -10007,16 +9957,15 @@ const submitOlder = { ...submitFinal, id: 20, createdAt: '2026-11-26T15:59:59Z',
 const submitTaskState = { task: { challengeId: 'fixture', title: 'Test challenge', cwd: '/workspace' } };
 const submitRisk = { expectedAccount: { id: 'submit-account' }, requestId: 'quota-test', status: 'awaiting_user', latestAttemptId: 21, policy: { askFirst: true, reasons: ['quota_used_today'] } };
 
-async function submitFixture(t, { state = submitTaskState, query, submission, materials, account = state.submission?.expectedAccount?.id ?? 'submit-account', platformBase, materialChanges, workspaceId, refreshProjections = async () => {}, browser } = {}) {
+async function submitFixture(t, { state = submitTaskState, query, submission, account = state.submission?.expectedAccount?.id ?? 'submit-account', platformBase, workspaceId, refreshProjections = async () => {}, browser } = {}) {
   const f = await clientFixture(t, {}, browser);
   const main = f.registrations.get('playground.library');
   const session = { ...submitSession(state), workspaceId };
   const projection = { state: 'ready', values: session.projectionValues };
   const tree = f.render(main.Component, { ...main.definition.inject(), section: 'submissions', active: true, libraryOnly: true,
     useSessions: (select) => select({ ids: [session.id], byId: { [session.id]: session }, projectionsBySession: { [session.id]: projection } }),
-    useSessionAccess: () => true, refreshProjections, query, submission, materials, account, platformBase,
-    authStatus: account == null ? 'unauthenticated' : 'authenticated',
-    ...(materialChanges && { materialChanges }) });
+    useSessionAccess: () => true, refreshProjections, query, submission, account, platformBase,
+    authStatus: account == null ? 'unauthenticated' : 'authenticated' });
   const page = f.find(tree, (node) => node.type?.name === 'SubmitPage');
   assert.ok(page, 'the Submit tab renders the Instrument submission page');
   const render = (node, props = {}) => f.render(node.type, { ...node.props, ...props });
@@ -10171,126 +10120,6 @@ test('[submit-page] confirmation and cancellation call the existing handoff with
   await f.btn(f.renderElement(workflow).props.controls, '知悉配额风险，继续本次提交').props.onClick();
   await f.btn(f.renderElement(workflow).props.controls, '取消本次请求').props.onClick();
   assert.deepEqual(calls, ['confirm_quota', 'cancel'].map((action) => ({ action, requestId: submitRisk.requestId, sessionId: f.session.id })));
-});
-
-test('[submit-page] material authorization resumes with the host ticket and keeps the one-operation default', async (t) => {
-  const calls = [];
-  const request = { requestId: 'material-test', operation: 'submit', scopes: [{ path: '/materials/bundle.zip', kind: 'file' }] };
-  const f = await submitFixture(t, {
-    materials: async (input) => {
-      calls.push(input);
-      return input.action === 'status' ? { ok: true, requests: [request], grants: [] }
-        : { ok: true, input: { action: 'request', material_request_id: request.requestId, bundle_path: request.scopes[0].path } };
-    },
-    submission: async (input) => { calls.push(input); return { ok: true }; },
-  });
-  const permission = f.renderElement(f.workflow()).props.permissions;
-  const sidebar = await f.mount(permission);
-  assert.match(text(sidebar), /结果未知时/);
-  assert.match(text(sidebar), /拒绝本次请求/);
-  await f.btn(sidebar, '允许引用并继续交接').props.onClick();
-  assert.deepEqual(calls.slice(1, 3), [
-    { action: 'authorize', requestId: request.requestId, scope: 'operation', recursive: false, sessionId: f.session.id },
-    { action: 'request', material_request_id: request.requestId, bundle_path: '/materials/bundle.zip', sessionId: f.session.id },
-  ]);
-});
-
-for (const oldRead of ['resolves', 'rejects']) {
-  test(`[submit-page] keeps the newest material request actionable when an older status read ${oldRead}`, async (t) => {
-    const materialRequest = (requestId) => ({ requestId, operation: 'submit', scopes: [{ path: `/materials/${requestId}`, kind: 'file' }] });
-    const snapshot = (request) => ({ ok: true, requests: [request], grants: [] });
-    const oldRequest = materialRequest('old');
-    const newRequest = materialRequest('new');
-    const older = deferred();
-    const newer = deferred();
-    const statusReads = [
-      older.promise.then((value) => {
-        if (oldRead === 'rejects') throw new Error('Old permissions read failed');
-        return value;
-      }),
-      newer.promise,
-    ];
-    const authorizations = [];
-    const f = await submitFixture(t, {
-      state: { ...submitTaskState, materialAccess: oldRequest },
-      materials: async (input) => {
-        if (input.action === 'status') return statusReads.shift() ?? snapshot(newRequest);
-        authorizations.push(input);
-        return { ok: true, input: { action: 'request', material_request_id: input.requestId } };
-      },
-      submission: async () => ({ ok: true }),
-    });
-    const permission = f.renderElement(f.workflow()).props.permissions;
-    let cleanup;
-    const changeRequest = (request) => {
-      cleanup?.();
-      f.effects.length = 0;
-      f.renderElement(permission, { request });
-      const [effect] = f.effects.splice(0);
-      cleanup = effect();
-    };
-    changeRequest(oldRequest);
-    changeRequest(newRequest);
-    newer.resolve(snapshot(newRequest));
-    await settle();
-    assert.match(text(f.renderElement(permission, { request: newRequest })), /\/materials\/new/);
-
-    older.resolve(snapshot(oldRequest));
-    await settle();
-    const sidebar = f.renderElement(permission, { request: newRequest });
-    assert.match(text(sidebar), /\/materials\/new/);
-    assert.doesNotMatch(text(sidebar), /\/materials\/old|Old permissions read failed/);
-    await f.btn(sidebar, '允许引用并继续交接').props.onClick();
-    assert.deepEqual(authorizations, [
-      { action: 'authorize', requestId: 'new', scope: 'operation', recursive: false, sessionId: f.session.id },
-    ]);
-    cleanup?.();
-  });
-}
-
-test('[submit-page] clears a previous permission card while reading the next request', async (t) => {
-  const oldRequest = { requestId: 'old', operation: 'submit', scopes: [{ path: '/materials/old', kind: 'file' }] };
-  const newRequest = { requestId: 'new', operation: 'submit', scopes: [{ path: '/materials/new', kind: 'file' }] };
-  const newer = deferred();
-  let reads = 0;
-  const f = await submitFixture(t, {
-    state: { ...submitTaskState, materialAccess: oldRequest },
-    materials: async () => ++reads === 1 ? { ok: true, requests: [oldRequest], grants: [] } : newer.promise,
-  });
-  const permission = f.renderElement(f.workflow()).props.permissions;
-  const oldSidebar = await f.mount(permission);
-  assert.ok(f.btn(oldSidebar, '允许引用并继续交接'));
-  f.effects.length = 0;
-  const next = f.renderElement(permission, { request: newRequest });
-  const [effect] = f.effects.splice(0);
-  effect();
-  assert.doesNotMatch(text(next), /\/materials\/old/);
-  assert.equal(f.btn(f.renderElement(permission, { request: newRequest }), '允许引用并继续交接'), undefined);
-  newer.resolve({ ok: true, requests: [newRequest], grants: [] });
-  await settle();
-  assert.match(text(f.renderElement(permission, { request: newRequest })), /\/materials\/new/);
-});
-
-test('[submit-page] shows the current grants and revokes them together when no requests are pending', async (t) => {
-  const calls = [];
-  let grants = [{ path: '/materials/bundle.zip', kind: 'file' }];
-  const f = await submitFixture(t, {
-    materials: async (input) => {
-      calls.push(input);
-      if (input.action === 'revoke') grants = [];
-      return { ok: true, requests: [], grants };
-    },
-  });
-  const permission = f.renderElement(f.workflow()).props.permissions;
-  const sidebar = await f.mount(permission);
-  assert.match(text(sidebar), /本次任务已允许的范围.*\/materials\/bundle\.zip/);
-  assert.doesNotMatch(text(sidebar), /结果未知时|允许引用并继续交接/);
-  assert.deepEqual(findAll(sidebar, (node) => node.type === 'button').map(text), ['撤销本任务全部材料授权']);
-  await f.btn(sidebar, '撤销本任务全部材料授权').props.onClick();
-  assert.deepEqual(calls, ['status', 'revoke', 'status'].map((action) => ({ action, sessionId: f.session.id })));
-  const empty = f.renderElement(permission);
-  assert.match(text(empty), /没有待授权的外部材料或任务级授权/);
-  assert.equal(findAll(empty, (node) => node.type === 'button').length, 0);
 });
 
 test('[submit-page] status labels and symbols preserve the five evidenced outcomes', async (t) => {
@@ -10473,181 +10302,6 @@ function renderWithEffects(f, element, render = f.renderElement) {
       f.unmount(element.type);
     },
   };
-}
-
-const raceMaterial = (requestId) => ({ requestId, operation: 'submit', scopes: [{ path: '/materials/' + requestId, kind: 'file' }] });
-const racePermissions = (request) => ({ ok: true, requests: [request], grants: [] });
-const raceTicket = (request) => ({ ok: true, input: { action: 'request', material_request_id: request.requestId } });
-
-test('[review-138] an authorization confirmed before leaving Submit resumes the original handoff once', async (t) => {
-  const request = raceMaterial('original-material-request');
-  const authorization = deferred();
-  const calls = [];
-  const f = await submitFixture(t, {
-    state: { ...submitTaskState, materialAccess: request },
-    materials: (input) => {
-      calls.push(input);
-      return input.action === 'status' ? Promise.resolve(racePermissions(request)) : authorization.promise;
-    },
-    submission: async (input) => { calls.push(input); return { ok: true }; },
-  });
-  const workflow = f.workflow();
-  const permission = f.renderElement(workflow).props.permissions;
-  const view = renderWithEffects(f, permission);
-  view.update({});
-  await settle();
-  const authorize = f.btn(view.update({}), '允许引用并继续交接').props.onClick;
-  const action = authorize();
-  await authorize();
-  assert.deepEqual(calls.filter(({ action }) => action === 'authorize').map(({ sessionId, requestId }) =>
-    [sessionId, requestId]), [[f.session.id, request.requestId]]);
-
-  assert.ok(f.openScores());
-  view.unmount();
-  f.unmount(workflow.type);
-  const writes = f.stateWrites.length;
-  authorization.resolve(raceTicket(request));
-  await action;
-  assert.deepEqual(calls.filter(({ action }) => action === 'request'), [{
-    action: 'request', sessionId: f.session.id, material_request_id: request.requestId,
-  }]);
-  assert.equal(f.stateWrites.length, writes);
-});
-
-for (const [identity, change] of [
-  ['account', { account: 'account-b' }],
-  ['platform', { platformBase: 'https://other.example.test' }],
-  ['task', { selected: undefined }],
-]) {
-  test(`[review-138] a pending material authorization cannot resume after changing the ${identity}`, async (t) => {
-    const request = raceMaterial('original-material-request');
-    const authorization = deferred();
-    const submissions = [];
-    const f = await submitFixture(t, {
-      account: 'account-a', platformBase: 'https://play.example.test',
-      state: { ...submitTaskState, materialAccess: request },
-      materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(request)) : authorization.promise,
-      submission: async (input) => { submissions.push(input); return { ok: true }; },
-    });
-    const workflow = f.workflow();
-    const view = renderWithEffects(f, f.renderElement(workflow).props.permissions);
-    view.update({});
-    await settle();
-    const action = f.btn(view.update({}), '允许引用并继续交接').props.onClick();
-    assert.ok(f.openScores());
-    view.unmount();
-    f.unmount(workflow.type);
-    f.renderElement(f.page, change);
-
-    const writes = f.stateWrites.length;
-    authorization.resolve(raceTicket(request));
-    await action;
-    assert.deepEqual(submissions, []);
-    assert.equal(f.stateWrites.length, writes);
-  });
-}
-
-test('[review-138] a pending authorization cannot resume a replaced material request', async (t) => {
-  const request = raceMaterial('original-material-request');
-  const replacement = raceMaterial('replacement-material-request');
-  const authorization = deferred();
-  const submissions = [];
-  const f = await submitFixture(t, {
-    state: { ...submitTaskState, materialAccess: request },
-    materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(request)) : authorization.promise,
-    submission: async (input) => { submissions.push(input); return { ok: true }; },
-  });
-  const workflow = f.workflow();
-  const view = renderWithEffects(f, f.renderElement(workflow).props.permissions);
-  view.update({});
-  await settle();
-  const action = f.btn(view.update({}), '允许引用并继续交接').props.onClick();
-  const next = f.renderElement(workflow, { state: { ...submitTaskState, materialAccess: replacement } }).props.permissions;
-  view.update(next.props);
-
-  authorization.resolve(raceTicket(request));
-  await action;
-  assert.deepEqual(submissions, []);
-  view.unmount();
-});
-
-for (const unmount of [false, true]) {
-  test('[submit-race] rejects a mismatched authorization after ' + (unmount ? 'unmount' : 'switching material requests'), async (t) => {
-    const a = raceMaterial('request-a'), b = raceMaterial('request-b');
-    const authorization = deferred();
-    const calls = [];
-    let projected = a;
-    const f = await submitFixture(t, {
-      state: { ...submitTaskState, materialAccess: a },
-      materials: (input) => {
-        calls.push(input);
-        return input.action === 'status' ? Promise.resolve(racePermissions(projected)) : authorization.promise;
-      },
-      submission: async (input) => { calls.push(input); return { ok: true }; },
-    });
-    const permission = f.renderElement(f.workflow()).props.permissions;
-    const view = renderWithEffects(f, permission);
-    view.update({ request: a });
-    await settle();
-    const authorize = f.btn(view.update({ request: a }), '允许引用并继续交接').props.onClick;
-    const oldAction = authorize();
-    assert.equal(calls.at(-1).requestId, a.requestId);
-    if (unmount) {
-      view.unmount();
-    } else {
-      projected = b;
-      view.update({ request: b });
-      await settle();
-      assert.match(text(view.update({ request: b })), /\/materials\/request-b/);
-    }
-    const reads = calls.length;
-    const writes = f.stateWrites.length;
-    authorization.resolve(raceTicket(b));
-    await oldAction;
-    assert.equal(calls.length, reads, 'mismatched authorization cannot resume or refresh');
-    assert.equal(f.stateWrites.length, writes, 'the expired action cannot write state');
-    assert.ok(calls.every((input) => input.material_request_id !== a.requestId));
-    if (!unmount) {
-      await authorize();
-      assert.equal(calls.length, reads, 'the previous authorization button can no longer send an RPC');
-      view.unmount();
-    }
-  });
-}
-
-for (const failure of [false, true]) {
-  test('[submit-race] keeps current permissions when the previous status read ' + (failure ? 'fails' : 'succeeds') + ' late', async (t) => {
-    const a = raceMaterial('request-a'), b = raceMaterial('request-b');
-    const old = deferred(), latest = deferred();
-    const reads = [old, latest];
-    const authorizations = [];
-    const f = await submitFixture(t, {
-      state: { ...submitTaskState, materialAccess: a },
-      materials: async (input) => {
-        if (input.action === 'status') return reads.shift()?.promise ?? racePermissions(b);
-        authorizations.push(input);
-        return raceTicket(b);
-      },
-      submission: async () => ({ ok: true }),
-    });
-    const permission = f.renderElement(f.workflow()).props.permissions;
-    const view = renderWithEffects(f, permission);
-    view.update({ request: a });
-    view.update({ request: b });
-    latest.resolve(racePermissions(b));
-    await settle();
-    const writes = f.stateWrites.length;
-    if (failure) old.reject(new Error('expired status read'));
-    else old.resolve(racePermissions(a));
-    await settle();
-    const sidebar = view.update({ request: b });
-    assert.match(text(sidebar), /\/materials\/request-b/);
-    assert.doesNotMatch(text(sidebar), /\/materials\/request-a|expired status read/);
-    assert.equal(f.stateWrites.length, writes);
-    await f.btn(sidebar, '允许引用并继续交接').props.onClick();
-    assert.deepEqual(authorizations.map(({ requestId }) => requestId), [b.requestId]);
-    view.unmount();
-  });
 }
 
 test('[score feedback] only the open detail receives bounded plain text and the current manual marker', async (t) => {
@@ -11607,7 +11261,7 @@ test('[onboarding] help keeps the current task and copies feedback only when ope
   const links = findAll(help(), (node) => node.type === 'a').map((node) => node.props.href);
   const address = 'https://github.com/tjyyy3/dsh-playground/issues';
   assert.deepEqual(links.map((url) => new URL(url).pathname), [
-    '/tjyyy3/dsh-playground/issues', '/tjyyy3/dsh-playground/blob/main/README.md', '/tjyyy3/dsh-playground/blob/main/guide/material-access.md',
+    '/tjyyy3/dsh-playground/issues', '/tjyyy3/dsh-playground/blob/main/README.md',
   ]);
   const feedback = () => h.f.find(help(), (node) => node.type === 'a' && node.props.href === address);
   const event = () => ({ button: 0, preventDefault() {} });
@@ -12294,12 +11948,11 @@ const railAccount = 'rail-account';
 const railBase = 'https://play.example.test';
 const railChallenge = { id: 'rail-challenge', title: 'Rail challenge', baseUrl: railBase };
 const railSession = 'submit-task';
-const railMaterial = { requestId: 'rail-material', operation: 'submit', scopes: [{ path: '/external/package.zip', kind: 'file' }] };
 const railQuota = { requestId: 'rail-quota', status: 'awaiting_user', policy: { askFirst: true },
   expectedAccount: { id: railAccount }, baseUrl: railBase, workspaceId: 'ws',
   counts: { scope: 'current_account', counted: 2, lifetime: 5 }, limits: [{ period: 'day', limit: 3 }] };
 
-async function rightRailFixture(t, { rows, state, materials, submission, query, run, materialChanges, submissionChanges, refreshProjections, account = railAccount } = {}) {
+async function rightRailFixture(t, { rows, state, submission, query, run, submissionChanges, refreshProjections, account = railAccount } = {}) {
   const child = { childId: railSession, label: 'Rail child', mode: 'continuable', challenge: railChallenge,
     state: 'ended', liveEnd: { stopReason: 'error' }, createdAt: '2026-11-26T10:00:00Z' };
   const panel = await codexSidebarFixture(t, undefined, { taskRows: rows ?? [child] });
@@ -12313,19 +11966,15 @@ async function rightRailFixture(t, { rows, state, materials, submission, query, 
   const session = { id: railSession, workspaceId: 'ws' };
   const access = () => true;
   const workflowProps = { session, state: workflowState(), useSessionAccess: access, workspaceId: 'ws', controllerId: 'controller',
-    account, platformBase: railBase, materials, submission, run, materialChanges, submissionChanges, refreshProjections };
-  const attentionTree = () => render(attention, { ...workflowProps, tasks: [{ session, state: workflowState() }] });
+    account, platformBase: railBase, submission, run, submissionChanges, refreshProjections };
+  const attentionTree = () => render(attention, { ...workflowProps, tasks: [{ session: { ...session, running: rows?.[0]?.state === 'running' }, state: workflowState() }] });
   const workflow = (section) => {
     const node = f.find(attentionTree(), (item) => item.type?.name === 'RailTaskAction' && item.props.section === section);
     return node && component(render(node), 'TaskWorkflow');
   };
-  const permissions = (overrides) => {
-    const element = workflow('material');
-    return element && component(render(element, overrides), 'MaterialPermissions');
-  };
   const results = component(rail, 'ControllerRailResults');
   const schedule = component(rail, 'ControllerRailSchedule');
-  return { ...panel, attentionTree, renderElement: render, button, rail, workflow, permissions,
+  return { ...panel, attentionTree, renderElement: render, button, rail, workflow,
     results: () => render(results, { query, account, platformBase: railBase }), schedule };
 }
 
@@ -12337,38 +11986,48 @@ test('[right-rail] puts attention ahead of running work, results and the schedul
     ['ControllerAttention', 'running', 'ControllerRailResults', 'ControllerRailSchedule']);
 });
 
+test('[review-144] running child rows keep their label and show the linked challenge', async (t) => {
+  const f = await rightRailFixture(t, { rows: [{ childId: 'running', label: 'Rail child', state: 'running', provider: 'spawn', challenge: railChallenge }] });
+  const running = f.f.find(f.rail, (node) => node.props?.['data-rail-section'] === 'running');
+  assert.match(text(running), /Rail child/);
+  assert.match(text(running), /Rail challenge/);
+});
+
+test('[review-144] running native children allow only the matching quota confirmation', async (t) => {
+  const calls = [];
+  const submission = async (input) => {
+    calls.push(input);
+    return { ok: true, submission: { ...railQuota, status: 'dispatched' } };
+  };
+  const f = await rightRailFixture(t, {
+    rows: [{ childId: railSession, mode: 'continuable', provider: 'spawn', state: 'running', challenge: railChallenge }],
+    state: () => ({ submission: railQuota }), submission,
+  });
+  const card = f.renderElement(f.workflow('quota'));
+  const confirm = f.button(card, '确认提交');
+  assert.equal(confirm.props.disabled, false);
+  await confirm.props.onClick();
+  assert.deepEqual(calls, [{ action: 'confirm_quota', requestId: railQuota.requestId, sessionId: railSession }]);
+});
+
+test('[review-144] running task details keep submission and result lookup disabled', async (t) => {
+  const f = await clientFixture(t);
+  const state = {
+    task: { challengeId: 'fixture', title: 'Fixture', mode: 'participate' },
+    receipt: { attemptId: 41, submissionState: 'created' },
+  };
+  const workflow = taskDrawer(f, () => state, async () => ({ ok: true }), { running: true });
+  const view = workflow();
+  for (const label of ['提交', '查询结果 #41']) {
+    const button = f.find(view, (node) => node.type === 'button' && text(node).trim() === label);
+    assert.equal(button.props.disabled, true, label);
+  }
+});
+
 test('[right-rail] renders only the quiet line when no action is required', async (t) => {
   const { rail, f, renderElement } = await rightRailFixture(t, { rows: [] });
   const attention = f.find(rail, (node) => node.type?.name === 'ControllerAttention');
   assert.equal(text(renderElement(attention)), '没有需要你处理的事');
-});
-
-test('[right-rail] authorizes via the original MaterialPermissions and the same Host ticket', async (t) => {
-  const calls = [];
-  const materials = async (input) => {
-    calls.push(input);
-    return input.action === 'status' ? racePermissions(railMaterial) : raceTicket(railMaterial);
-  };
-  const submission = async (input) => { calls.push(input); return { ok: true }; };
-  const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }), materials, submission });
-  const permissions = rail.permissions();
-  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, permissions);
-  view.update({});
-  await settle();
-  await rail.button(view.update({}), '允许').props.onClick();
-  const direct = calls.filter(({ action }) => action !== 'status');
-  calls.length = 0;
-  const detail = await submitFixture(t, { state: { ...submitTaskState, materialAccess: railMaterial }, materials, submission });
-  const original = detail.renderElement(detail.workflow()).props.permissions;
-  const detailView = renderWithEffects(detail, original);
-  detailView.update({});
-  await settle();
-  await detail.btn(detailView.update({}), '允许引用并继续交接').props.onClick();
-  assert.equal(permissions.type.name, original.type.name);
-  assert.deepEqual(direct, calls.filter(({ action }) => action !== 'status'));
-  assert.ok(direct.every(({ sessionId }) => sessionId === railSession));
-  view.unmount();
-  detailView.unmount();
 });
 
 test('[right-rail] confirms the existing quota request and displays the recorded count and limit', async (t) => {
@@ -12387,7 +12046,7 @@ test('[right-rail] confirms the existing quota request and displays the recorded
 const submitQuotaLabel = '知悉配额风险，继续本次提交';
 const railQuotaLabel = '确认提交';
 
-async function pairedSubmissionViews(t, { initial, reply, materials, rows }) {
+async function pairedSubmissionViews(t, { initial, reply, rows }) {
   const snapshot = () => Object.freeze({
     task: Object.freeze({ challengeId: railChallenge.id, title: railChallenge.title, cwd: '/workspace', baseUrl: railBase }),
     ...Object.fromEntries(Object.entries(structuredClone(initial)).map(([key, value]) => [key, Object.freeze(value)])),
@@ -12406,9 +12065,9 @@ async function pairedSubmissionViews(t, { initial, reply, materials, rows }) {
     return refreshing.promise;
   };
   const detail = await submitFixture(t, { state: detailState, account: railAccount, platformBase: railBase, workspaceId: 'ws',
-    submission, materials, refreshProjections: refresh('submit') });
-  const rail = await rightRailFixture(t, { rows, state: () => railState, submission, materials,
-    materialChanges: detail.page.props.materialChanges, submissionChanges: detail.page.props.submissionChanges,
+    submission, refreshProjections: refresh('submit') });
+  const rail = await rightRailFixture(t, { rows, state: () => railState, submission,
+    submissionChanges: detail.page.props.submissionChanges,
     refreshProjections: refresh('rail') });
   const detailWorkflow = detail.workflow();
   const submitButton = (label, overrides = {}) => {
@@ -12422,47 +12081,6 @@ async function pairedSubmissionViews(t, { initial, reply, materials, rows }) {
   // Ignore the initial DSH projection read from mounting SelectedTask.
   refreshes.length = 0;
   return { calls, refreshes, refreshing, detail, rail, detailState, detailWorkflow, submitButton, railButton };
-}
-
-for (const source of ['submit', 'rail']) {
-  test(`[right-rail] ${source} confirmation clears both independent snapshots while refresh is pending`, async (t) => {
-    const f = await pairedSubmissionViews(t, { initial: { submission: railQuota },
-      reply: { ok: true, submission: { ...railQuota, status: 'dispatched' } } });
-    const fromSubmit = f.submitButton(submitQuotaLabel);
-    const fromRail = f.railButton(railQuotaLabel);
-    assert.ok(fromSubmit && fromRail);
-    await (source === 'submit' ? fromSubmit : fromRail).props.onClick();
-    assert.deepEqual(f.refreshes, [[source, railSession]]);
-    // Exercise the other entry's already-rendered handler before its next commit.
-    await (source === 'submit' ? fromRail : fromSubmit).props.onClick();
-    assert.deepEqual(f.calls, [{ action: 'confirm_quota', requestId: railQuota.requestId, sessionId: railSession }]);
-    assert.equal(f.submitButton(submitQuotaLabel), undefined);
-    assert.equal(f.railButton(railQuotaLabel), undefined);
-    f.refreshing.resolve();
-  });
-
-  test(`[right-rail] ${source} material resume exposes the next quota decision in both independent snapshots`, async (t) => {
-    const materials = async ({ action }) => action === 'status' ? racePermissions(railMaterial) : raceTicket(railMaterial);
-    const f = await pairedSubmissionViews(t, { initial: { materialAccess: railMaterial }, materials,
-      reply: { ok: true, submission: railQuota } });
-    const fromRail = source === 'rail';
-    const fixture = fromRail ? { ...f.rail.f, renderElement: f.rail.renderElement } : f.detail;
-    const permissions = fromRail ? f.rail.permissions() : f.detail.renderElement(f.detailWorkflow).props.permissions;
-    const view = renderWithEffects(fixture, permissions);
-    t.after(() => view.unmount());
-    assert.equal(f.submitButton(submitQuotaLabel), undefined);
-    assert.equal(f.railButton(railQuotaLabel), undefined);
-    view.update({});
-    await settle();
-    const button = fromRail ? f.rail.button(view.update({}), '允许')
-      : f.detail.btn(view.update({}), '允许引用并继续交接');
-    await button.props.onClick();
-    assert.deepEqual(f.calls, [{ action: 'request', material_request_id: railMaterial.requestId, sessionId: railSession }]);
-    assert.deepEqual(f.refreshes, [[source, railSession]]);
-    assert.ok(f.submitButton(submitQuotaLabel));
-    assert.ok(f.railButton(railQuotaLabel));
-    f.refreshing.resolve();
-  });
 }
 
 for (const presentation of ['Submit', 'task detail']) {
@@ -12520,63 +12138,6 @@ test('[right-rail] merges season and hub deadlines and prefers the active round 
   assert.deepEqual(roundRows.map(({ props }) => props.key), [round.key]);
   assert.match(text(roundRows[0]), /Round 1/);
   assert.deepEqual(await read([season, { ...hub, officialStatus: 'ended' }]), []);
-});
-
-test('[right-rail] invalidates the Submit material status when the rail denies access', async (t) => {
-  const calls = [];
-  let requests = [railMaterial];
-  const grants = [{ path: '/external', kind: 'directory' }];
-  let revision = 0;
-  const materialChanges = {
-    subscribe: () => () => {},
-    revision: (sessionId) => sessionId === railSession ? revision : 0,
-    publish: (sessionId) => { assert.equal(sessionId, railSession); revision++; },
-  };
-  const materials = async (input) => {
-    calls.push(input);
-    if (input.action === 'deny') requests = requests.filter(({ requestId }) => requestId !== input.requestId);
-    return { ok: true, requests, grants };
-  };
-  const state = { ...submitTaskState, materialAccess: railMaterial };
-  const rail = await rightRailFixture(t, { state: () => state, materials, materialChanges });
-  const detail = await submitFixture(t, { state, materials, materialChanges });
-  const railView = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
-  const detailView = renderWithEffects(detail, detail.renderElement(detail.workflow()).props.permissions);
-  railView.update({});
-  detailView.update({});
-  await settle();
-  assert.ok(detail.btn(detailView.update({}), '允许引用并继续交接'));
-  assert.ok(detail.btn(detailView.update({}), '拒绝本次请求'));
-  await rail.button(railView.update({}), '拒绝本次请求').props.onClick();
-  assert.deepEqual(calls.filter(({ action }) => action !== 'status'),
-    [{ action: 'deny', sessionId: railSession, requestId: railMaterial.requestId }]);
-  assert.equal(revision, 1);
-  assert.equal(rail.button(railView.update({}), '允许'), undefined);
-  assert.equal(detail.btn(detailView.update({}), '允许引用并继续交接'), undefined);
-  await settle();
-  assert.match(text(detailView.update({})), /本次任务已允许的范围.*\/external/);
-  railView.unmount();
-  detailView.unmount();
-});
-
-test('[right-rail] drops a late material authorization after changing accounts', async (t) => {
-  const pending = Promise.withResolvers();
-  const submissions = [];
-  const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }),
-    materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(railMaterial)) : pending.promise,
-    submission: async (input) => { submissions.push(input); return { ok: true }; } });
-  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
-  view.update({});
-  await settle();
-  const authorization = rail.button(view.update({}), '允许').props.onClick();
-  view.update(rail.permissions({ account: 'other' }).props);
-  await settle();
-  const writes = rail.f.stateWrites.length;
-  pending.resolve(raceTicket(railMaterial));
-  await authorization;
-  assert.deepEqual(submissions, []);
-  assert.equal(rail.f.stateWrites.length, writes);
-  view.unmount();
 });
 
 test('[right-rail] shows recent results only for a verified account and filters foreign records', async (t) => {
@@ -12732,24 +12293,6 @@ test('[right-rail-r2] opens the grouped task list in task details outside the ra
   assert.ok(f.find(render(), (node) => node.props?.className === 'pg-controller-detail'));
 });
 
-test('[right-rail-r2] Later preserves the original confirmation in task details', async (t) => {
-  const f = await pairedSubmissionViews(t, { initial: { submission: railQuota },
-    reply: { ok: true, submission: { ...railQuota, status: 'dispatched' } } });
-  const later = f.railButton('稍后');
-  assert.ok(later);
-  later.props.onClick();
-  assert.deepEqual(f.calls, []);
-  assert.ok(f.submitButton(submitQuotaLabel));
-  assert.equal(f.railButton(railQuotaLabel), undefined);
-  f.railButton('查看提交确认').props.onClick();
-  assert.ok(f.railButton(railQuotaLabel));
-  await f.submitButton(submitQuotaLabel).props.onClick();
-  assert.deepEqual(f.calls.map(({ requestId }) => requestId), [railQuota.requestId]);
-  assert.equal(f.railButton(railQuotaLabel), undefined);
-  assert.equal(f.railButton('稍后'), undefined);
-  f.refreshing.resolve();
-});
-
 test('[right-rail-r2] hides the empty message while a failure needs attention', async (t) => {
   const f = await rightRailFixture(t);
   const card = f.attentionTree();
@@ -12851,26 +12394,6 @@ test('[right-rail-r2] shows active round elapsed time, latest tool and the creat
   assert.doesNotMatch(text(running()), /private value/);
 });
 
-test('[right-rail-r2] invalidates a completed material grant after the rail closes without resuming it', async (t) => {
-  const approval = deferred();
-  const invalidations = [];
-  const submissions = [];
-  const materialChanges = { subscribe: () => () => {}, revision: () => invalidations.length,
-    publish: (sessionId) => invalidations.push(sessionId) };
-  const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }), materialChanges,
-    materials: ({ action }) => action === 'status' ? Promise.resolve(racePermissions(railMaterial)) : approval.promise,
-    submission: async (input) => { submissions.push(input); return { ok: true }; } });
-  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
-  view.update({});
-  await settle();
-  const grant = rail.button(view.update({}), '允许').props.onClick();
-  view.unmount();
-  approval.resolve(raceTicket(railMaterial));
-  await grant;
-  assert.deepEqual(submissions, []);
-  assert.deepEqual(invalidations, [railSession]);
-});
-
 test('[right-rail-r2] automatically retries a projection on the next controller poll', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 29, 12) });
   const child = { childId: railSession, mode: 'continuable', challenge: railChallenge };
@@ -12878,11 +12401,10 @@ test('[right-rail-r2] automatically retries a projection on the next controller 
   let reads = 0;
   let projectionsBySession = {};
   const ready = { state: 'ready', values: { workingDirectory: '/workspace', playgroundTask: {
-    task: { challengeId: railChallenge.id, baseUrl: railBase }, materialAccess: railMaterial,
+    task: { challengeId: railChallenge.id, baseUrl: railBase }, submission: railQuota,
   } } };
   Object.assign(f.props, { useSessionAccess: () => true,
     useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession }),
-    materials: async () => racePermissions(railMaterial),
     refreshProjections: async () => {
       if (++reads === 1) throw new Error('transient projection failure');
       projectionsBySession = { [railSession]: ready };
@@ -12899,7 +12421,7 @@ test('[right-rail-r2] automatically retries a projection on the next controller 
   await settle();
   assert.equal(reads, 2);
   const attention = f.f.find(f.sidebar(), (node) => node.type?.name === 'ControllerAttention');
-  assert.equal(attention.props.tasks[0].state.materialAccess.requestId, railMaterial.requestId);
+  assert.equal(attention.props.tasks[0].state.submission.requestId, railQuota.requestId);
   assert.equal(reader(), undefined);
   view.unmount();
 });
@@ -13024,43 +12546,6 @@ test('[review-146] a former account’s delayed Submit confirmation stays out of
   f.refreshing.resolve();
 });
 
-test('[review-146] the rail keeps the second Host material request after approval enters quota confirmation', async (t) => {
-  const record = { ...raceMaterial('record-reference'), operation: 'check' };
-  let projection = { materialAccess: railMaterial };
-  let requests = [railMaterial, record];
-  const decisions = [];
-  const submission = async () => {
-    projection = { materialAccess: null, submission: railQuota };
-    return { ok: true, submission: railQuota };
-  };
-  const materials = async ({ action, requestId }) => {
-    if (action === 'status') return { ok: true, requests, grants: [] };
-    decisions.push([action, requestId]);
-    requests = requests.filter((request) => request.requestId !== requestId);
-    return requestId === railMaterial.requestId ? raceTicket(railMaterial)
-      : { ok: true, input: { action: 'materials', material_request_id: record.requestId } };
-  };
-  const recorded = [];
-  const run = async (sessionId, input) => { recorded.push([sessionId, input]); return { ok: true }; };
-  const panel = await rightRailFixture(t, { state: () => projection, materials, submission, run });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  view.update({});
-  await settle();
-  const cardFor = (tree, entry) => panel.f.find(tree, (node) => node.type === 'article' && text(node).includes(entry.scopes[0].path));
-  await panel.button(cardFor(view.update({}), railMaterial), '允许').props.onClick();
-  const permissions = panel.permissions();
-  assert.ok(permissions, 'Host still has a material request after the projection cleared its hint');
-  view.update(permissions.props);
-  await settle();
-  const remaining = cardFor(view.update(permissions.props), record);
-  assert.ok(remaining);
-  await panel.button(remaining, '允许').props.onClick();
-  assert.deepEqual(decisions, [['authorize', railMaterial.requestId], ['authorize', record.requestId]]);
-  assert.deepEqual(recorded, [[railSession, { action: 'materials', material_request_id: record.requestId }]]);
-  assert.equal(cardFor(view.update(permissions.props), record), undefined);
-  view.unmount();
-});
-
 test('[review-146c] a Host reply advances the controller detail after leaving Submit for scoring', async (t) => {
   const reply = deferred();
   const f = await pairedSubmissionViews(t, { initial: { submission: railQuota }, reply: () => reply.promise });
@@ -13084,102 +12569,4 @@ test('[review-146c] a Host reply advances the controller detail after leaving Su
   projected = { ...railQuota, requestId: 'new-confirmation' };
   assert.match(detailText(), /等待配额答复/);
   f.refreshing.resolve();
-});
-
-test('[review-146c] a new material hint queues a status read behind the current read', async (t) => {
-  const oldRead = deferred();
-  const newRead = deferred();
-  const next = raceMaterial('new-material');
-  let hint = railMaterial;
-  let reads = 0;
-  const panel = await rightRailFixture(t, { state: () => ({ materialAccess: hint }),
-    materials: () => (++reads === 1 ? oldRead.promise : newRead.promise) });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  t.after(() => view.unmount());
-  const render = () => view.update(panel.permissions().props);
-  render();
-  await settle();
-  hint = next;
-  render();
-  assert.equal(reads, 1);
-  oldRead.resolve(racePermissions(railMaterial));
-  await settle();
-  assert.equal(reads, 2);
-  newRead.resolve(racePermissions(next));
-  await settle();
-  assert.match(text(render()), /\/materials\/new-material/);
-  assert.doesNotMatch(text(render()), /external\/package/);
-});
-
-test('[review-146c] the remaining material card unlocks when the first decision refresh finishes', async (t) => {
-  const refreshing = deferred();
-  const second = { ...raceMaterial('second-material'), operation: 'check' };
-  const decisions = [];
-  let reads = 0;
-  const panel = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }),
-    materials: async ({ action, requestId }) => {
-      if (action === 'status') {
-        if (++reads === 1) return { ok: true, requests: [railMaterial, second], grants: [] };
-        return reads === 2 ? refreshing.promise : { ok: true, requests: [], grants: [] };
-      }
-      decisions.push([action, requestId]);
-      return { ok: true };
-    } });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  t.after(() => view.unmount());
-  const render = () => view.update(panel.permissions().props);
-  const deny = (tree, request) => panel.button(panel.f.find(tree, (node) =>
-    node.type === 'article' && text(node).includes(request.scopes[0].path)), '拒绝本次请求');
-  render();
-  await settle();
-  const firstDenial = deny(render(), railMaterial).props.onClick();
-  await settle();
-  const waiting = render();
-  assert.doesNotMatch(text(waiting), /external\/package/);
-  assert.equal(deny(waiting, second).props.disabled, true);
-  refreshing.resolve(racePermissions(second));
-  await firstDenial;
-  const next = deny(render(), second);
-  assert.equal(next.props.disabled, false);
-  await next.props.onClick();
-  assert.deepEqual(decisions, [['deny', railMaterial.requestId], ['deny', second.requestId]]);
-});
-
-test('[review-146c] passive material status failure on an ended native task shows no attention item', async (t) => {
-  const panel = await rightRailFixture(t, {
-    rows: [{ childId: railSession, label: 'Historical child', mode: 'continuable', provider: 'dsh', state: 'ended', challenge: railChallenge }],
-    state: () => ({ materialAccess: railMaterial }),
-    materials: async () => ({ ok: false, error: { code: 'session_unavailable', message: '无法加载历史任务会话' } }),
-  });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  t.after(() => view.unmount());
-  view.update({});
-  await settle();
-  assert.doesNotMatch(text(view.update({})), /刷新权限|无法加载历史任务会话/);
-  assert.match(text(panel.attentionTree()), /没有需要你处理的事/);
-});
-
-test('[review-146c] the rail displays a material continuation conflict and retains the quota action', async (t) => {
-  let requests = [railMaterial];
-  const calls = [];
-  const panel = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial, submission: railQuota }),
-    materials: async ({ action }) => {
-      if (action === 'status') return { ok: true, requests, grants: [] };
-      requests = [];
-      return raceTicket(railMaterial);
-    },
-    submission: async (input) => {
-      calls.push(input);
-      requests = [{ ...railMaterial, resumable: true }];
-      return { ok: false, error: { code: 'quota_confirmation_pending', message: '请先处理当前的提交确认，再继续材料提交。' } };
-    } });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  t.after(() => view.unmount());
-  view.update({});
-  await settle();
-  await panel.button(view.update({}), '允许').props.onClick();
-  assert.deepEqual(calls, [{ action: 'request', material_request_id: railMaterial.requestId, sessionId: railSession }]);
-  assert.match(text(view.update({})), /请先处理当前的提交确认/);
-  assert.ok(panel.button(view.update({}), '继续交接'));
-  assert.ok(panel.button(panel.renderElement(panel.workflow('quota')), '确认提交'));
 });

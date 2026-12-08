@@ -503,12 +503,12 @@ test('controller guidance delegates solution work to a separate DSH child when C
   assert.match(context, /preset that exposes subagent/);
   assert.match(context, /If Codex cannot start or ends with a failure.*delegate the unfinished work/);
   assert.match(context, /Never solve the challenge in this controller conversation/);
-  assert.match(context, /task conversation for the specific challenge.*playground_task materials.*authorized paths/);
-  assert.match(context, /Ask the user to grant access through Playground Workbench.*outside the workspace/);
+  assert.match(context, /task conversation for the specific challenge.*playground_task materials.*inside or outside the workspace/);
+  assert.doesNotMatch(context, /grant access/);
   assert.match(context, /The Agent in that task conversation submits only after an explicit user request/);
   assert.match(context, /official CLI or API.*inspection, packaging, and upload/);
   assert.match(context, /playground_task status.*submitPolicy\.announcement.*additional user confirmation/);
-  assert.match(context, /The plugin records authorized material references only/);
+  assert.match(context, /The plugin records material references only/);
   assert.match(context, /Do not delegate Playground submissions/);
   assert.equal(f.controller.initialize({ agent }).kind, 'error', 'chat commands cannot reinitialize the controller');
   agent.session.cwd = `${f.workspaces[0].path}/.`;
@@ -973,7 +973,7 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   const emit = hooks.get('session/event');
   assert.equal(typeof emit, 'function');
   const read = () => controller.tasks({ workspaceId: 'one', sessionId });
-  controller.observeStart({ id: native.id, runId: 'first', provider: 'dsh' });
+  controller.observeStart({ id: native.id, runId: 'first', provider: 'spawn' });
   emit(native.session, { type: 'turn/start' });
   emit(native.session, { type: 'tool/call', data: { input: { command: 'private invocation' } } });
   emit(external.session, { type: 'tool/result', data: { meta: { playgroundToolName: 'playground_task' } } });
@@ -993,7 +993,7 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   controller.observeEnd({ id: native.id, runId: 'first', stopReason: 'completed' });
   since = 2000;
   native.status = 'running';
-  controller.observeStart({ id: native.id, runId: 'second', provider: 'dsh' });
+  controller.observeStart({ id: native.id, runId: 'second', provider: 'spawn' });
   emit(native.session, { type: 'turn/start' });
   [row] = (await read()).rows;
   assert.equal(row.activeSince, 2000);
@@ -1002,6 +1002,25 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   [row] = (await read()).rows;
   assert.equal(row.activeSince, undefined);
   assert.equal(row.createdAt, 100);
+});
+
+test('[review-144] running spawn activity is accepted before native child enumeration', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const native = { id: 'native', session: { id: 'native' }, status: 'running' };
+  const getAgent = f.ctx.agents.get;
+  f.ctx.agents.get = (id) => id === native.id ? native : getAgent(id);
+  f.options.children = [{ id: native.id, mode: 'continuable', createdAt: 100 }];
+  const hooks = new Map();
+  f.ctx.on = (name, callback) => hooks.set(name, callback);
+  f.ctx.sessionProjections.stateOf = (_session, key) => key === 'subagentTiming' ? { active: { since: 1000 } } : undefined;
+  const controller = createController(f.ctx, undefined, f.client);
+  controller.observeStart({ id: native.id, runId: 'first', provider: 'spawn' });
+  hooks.get('session/event')(native.session, { type: 'turn/start' });
+  const [row] = (await controller.tasks({ workspaceId: 'one', sessionId })).rows;
+  assert.equal(row.provider, 'spawn');
+  assert.equal(row.activeSince, 1000);
+  assert.deepEqual(row.activity, { phase: 'running' });
 });
 
 test('[review-146] independent DSH agent status events update only native child activity', async (t) => {
