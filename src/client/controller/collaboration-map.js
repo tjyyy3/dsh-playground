@@ -214,7 +214,7 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
 /** rowRefs is a Map<childId, HTMLButtonElement>, or a React ref containing that Map.
  * renderChallengeActions({ challenge, rows }) renders the parent's verified actions.
  */
-export function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, failed = false, onRefresh, notice, updatedAt, destination }) {
+export function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
   const language = usePluginLanguage();
   const [chosen, setChosen] = React.useState(null);
   const appliedDestination = React.useRef(null);
@@ -263,6 +263,7 @@ export function CollaborationMap({ rows, selectedTask, onSelect, active = true, 
         h('select', { value: shown, onChange: (event) => setChosen(event.target.value) }, entries.map((group) =>
           h('option', { key: group.key, value: group.key }, `${challengeTitle(group.challenge)} · ${group.challenge.id} · ${group.challenge.baseUrl}`)))) : null),
     notice ? h('p', { className: 'pg-collaboration-status', role: 'status' }, notice) : null,
+    projectionError ? h('p', { className: 'pg-error', role: 'alert', 'data-projection-errors': true }, projectionError) : null,
     failed ? h('p', { className: 'pg-collaboration-status', role: 'alert' }, msg('无法读取任务，请刷新后重试。', 'Could not load tasks. Refresh to retry.'))
       : rows === undefined ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
       : !rows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('暂无任务', 'No tasks yet')) : null,

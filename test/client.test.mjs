@@ -12767,12 +12767,14 @@ test('[right-rail-r2] retries a rejected projection when Refresh tasks is clicke
   const view = renderWithEffects({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
   view.update({});
   await settle();
-  assert.match(text(view.update({})), /无法读取任务状态/);
+  view.update({});
+  assert.match(text(f.sidebar()), /详情暂时无法读取/);
   f.f.find(f.sidebar(), (node) => node.props?.['aria-label'] === '刷新任务').props.onClick();
   view.update(reader().props);
   await settle();
   assert.equal(reads, 2);
-  assert.doesNotMatch(text(view.update(reader().props)), /无法读取任务状态/);
+  view.update(reader().props);
+  assert.doesNotMatch(text(f.sidebar()), /详情暂时无法读取/);
   view.unmount();
 });
 
@@ -12854,7 +12856,12 @@ test('[controller-poll] unchanged projection errors wait for a child change or e
   projectionState = 'loading';
   await update();
   projectionState = 'error';
-  for (let poll = 0; poll < 3; poll++) assert.match(text(await update(4000)), /无法读取任务状态/);
+  for (let poll = 0; poll < 3; poll++) {
+    await update(4000);
+    assert.match(text(f.sidebar()), /详情暂时无法读取/);
+    // Sampling the parent notice must not replay its already-owned setup effects.
+    f.f.effects.length = 0;
+  }
   assert.equal(reads, 1, 'a resolved read with a persistent DSH error stays quiet');
   childState = 'ended';
   await update(4000);
@@ -14336,6 +14343,33 @@ test('[phase2 review] linked multi-task handoffs retain their challenge after th
   mounted = delayedMap();
   assert.match(text(h.f.find(mounted, (node) => node.props?.className === 'pg-collaboration-group' && !node.props.hidden)), /Unrelated first challenge/,
     'after reaching the handoff destination, the user can still select another challenge');
+});
+
+test('[phase2 review] multiple projection failures stay in one notice inside the scrolling pane', async (t) => {
+  const rows = Array.from({ length: 24 }, (_, index) => ({ childId: `worker-${index}`, mode: 'continuable', state: 'unknown', challenge: railChallenge }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  Object.assign(panel.props, {
+    useSessionAccess: () => true, refreshProjections: async () => {},
+    useSessions: (select) => select({ ids: rows.map((row) => row.childId),
+      byId: Object.fromEntries(rows.map(({ childId }) => [childId, { id: childId, parentId: 'controller', workspaceId: 'ws' }])),
+      projectionsBySession: Object.fromEntries(rows.map(({ childId }) => [childId, { state: 'error' }])) }),
+  });
+  const { f } = panel;
+  const rendered = f.expand(panel.render(), ['RailProjectionReader'], 'projection-layout');
+  assert.equal((rendered.props.children || []).flat(Infinity).filter((node) => node?.props?.className === 'pg-error').length, 0);
+  const disposers = f.effects.splice(0).filter((effect) => effect.deps?.[2] === true).map((effect) => effect());
+  t.after(() => disposers.forEach((dispose) => dispose?.()));
+  const notices = (tree) => findAll(tree, (node) => node.props?.['data-projection-errors']);
+  const content = f.find(panel.sidebar(), (node) => node.props?.className === 'pg-controller-task-content');
+  assert.equal(notices(content).length, 1);
+  assert.match(text(notices(content)[0]), /24 个任务/);
+  f.find(panel.render(), (node) => node.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
+  panel.openMap();
+  assert.equal(notices(panel.map()).length, 1);
+  assert.match(text(notices(panel.map())[0]), /24 个任务/);
+  assert.equal(notices(panel.sidebar()).length, 0);
+  disposers.forEach((dispose) => dispose?.());
+  assert.equal(notices(panel.map()).length, 0, 'resolved or unmounted readers clear their failure reports');
 });
 
 test('[phase2] empty and maintenance-only maps do not invent competition workers or telemetry', async (t) => {

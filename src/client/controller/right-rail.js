@@ -140,7 +140,7 @@ export function ControllerAttention({ tasks, failures, useSessionAccess, workspa
     hasAttention ? h('h2', null, msg('等你处理', 'Needs your attention')) : empty, quota, cards);
 }
 
-export function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, childRevision, projectionState }) {
+export function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, childRevision, projectionState, onErrorChange }) {
   const allowed = useSessionAccess(sessionId, 'commands/execute');
   const scope = useRequestScope([allowed, sessionId, refreshProjections, childRevision, taskRetry]);
   const [failure, setFailure] = React.useState(null);
@@ -161,7 +161,13 @@ export function RailProjectionReader({ sessionId, useSessionAccess, refreshProje
     };
     void refresh();
   }, [scope, needsRead]);
-  return allowed && (failure === scope || projectionState === 'error') ?
+  const failed = Boolean(allowed && (failure === scope || projectionState === 'error'));
+  React.useEffect(() => {
+    if (!onErrorChange) return;
+    onErrorChange(sessionId, failed);
+    return () => onErrorChange(sessionId, false);
+  }, [onErrorChange, sessionId, failed]);
+  return !onErrorChange && failed ?
     h('p', { className: 'pg-error', role: 'status' }, msg('无法读取任务状态。可点击“刷新任务”重试。', 'Could not load task status. Select Refresh tasks to retry.')) : null;
 }
 
