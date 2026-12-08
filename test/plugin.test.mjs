@@ -685,16 +685,22 @@ test('release install-source reads prefer ctx.get and fall back to the context p
   }
 });
 
-test('controller association tool confirms the recorded command before returning success', async (t) => withSyntheticPlatform(async () => {
+test('controller association tool confirms the persisted command before returning success', async (t) => withSyntheticPlatform(async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'playground-association-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const sessionId = 'synthetic-agent';
   const marker = { workspaceId: 'workspace', sessionId };
   const config = { baseUrl: 'https://association.example.test', token: 'test-association-token' };
-  const { tools, scope, exec, commands } = mountWorkflowScope({ task: null }, { cwd, config, controllerMarker: marker });
+  const { tools, scope, exec, commands, services } = mountWorkflowScope({ task: null }, { cwd, config, controllerMarker: marker });
   let state = controllerProjection.apply(controllerProjection.init({ id: sessionId }, 0), {
     seq: 0, type: 'command/done', data: { kind: 'success', text: JSON.stringify({ playgroundController: marker }) },
   });
+  let persisted;
+  services.sessions = { async flush(session) {
+    assert.equal(session, exec.agent.session);
+    persisted = structuredClone(state);
+    return true;
+  } };
   const stateOf = scope.sessionProjections.stateOf;
   scope.sessionProjections.stateOf = (session, key) => key === 'playgroundController' ? state : stateOf(session, key);
   const events = [];
@@ -720,6 +726,7 @@ test('controller association tool confirms the recorded command before returning
   assert.equal(Object.hasOwn(tool.parameters.properties, 'base_url'), false);
   const result = await tool.execute(input, exec);
   assert.equal(result.ok, true);
+  assert.deepEqual(persisted, state);
   assert.equal(Object.hasOwn(tool.output.presentationMeta(input, result), 'playgroundControllerAssociation'), false);
   assert.equal(events.length, 1);
   assert.deepEqual(controllerProjection.wire.view(state).taskChallenges, {
