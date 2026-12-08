@@ -893,6 +893,127 @@ __name(stateLabel, "stateLabel");
 var zhText = /* @__PURE__ */ __name((key2) => key2.split(".").reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key2, "zhText");
 var metricLabel = /* @__PURE__ */ __name((label2, t2 = zhText) => Object.hasOwn(locales.en.metrics, label2) ? t2(`metrics.${label2}`) : label2, "metricLabel");
 
+// lib/task/evidence.js
+var attemptNumber = /* @__PURE__ */ __name((value) => {
+  const id = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : value;
+  return Number.isSafeInteger(id) && id > 0 ? id : void 0;
+}, "attemptNumber");
+var NO_OFFSET_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+function parsePlatformTime(value) {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return value;
+  if (typeof value !== "string") return Number.NaN;
+  const text = value.trim();
+  return Date.parse(NO_OFFSET_TIME.test(text) ? `${text.replace(" ", "T")}Z` : text);
+}
+__name(parsePlatformTime, "parsePlatformTime");
+function compareAttemptUpdates(previous, next) {
+  const before = parsePlatformTime(previous);
+  const after = parsePlatformTime(next);
+  return Number.isFinite(before) && Number.isFinite(after) ? Math.sign(after - before) : void 0;
+}
+__name(compareAttemptUpdates, "compareAttemptUpdates");
+var observedWorker = /* @__PURE__ */ __name((attempt) => attempt.scoringQueue?.workerReceivedAt ?? attempt.lastWorkerReceivedAt, "observedWorker");
+function compareAttemptRevisions(previous, next) {
+  const row = compareAttemptUpdates(previous.updatedAt, next.updatedAt);
+  if (row) return row;
+  const job = compareAttemptUpdates(observedWorker(previous), observedWorker(next));
+  if (job) return job;
+  if (row === void 0 && Number.isFinite(parsePlatformTime(previous.updatedAt))) return -1;
+  return row ?? job;
+}
+__name(compareAttemptRevisions, "compareAttemptRevisions");
+var ATTEMPT_STATE_FIELDS = ["status", "bundleStatus", "score", "scoringState", "scoringQueue", "bundleNotReceived"];
+function refreshedAttemptFields(previous, incoming, order) {
+  const attempt = {};
+  for (const field of ATTEMPT_STATE_FIELDS) {
+    attempt[field] = incoming[field] ?? (order === 1 ? void 0 : previous[field]);
+  }
+  if (!incoming.scoringQueue && (incoming.scoringState?.scoreIsFinal || incoming.scoringState?.state === "provisional")) {
+    attempt.scoringQueue = void 0;
+  }
+  attempt.updatedAt = Number.isFinite(parsePlatformTime(incoming.updatedAt)) ? incoming.updatedAt : previous.updatedAt;
+  const lastWorkerReceivedAt = observedWorker(incoming) ?? observedWorker(previous);
+  if (lastWorkerReceivedAt) attempt.lastWorkerReceivedAt = lastWorkerReceivedAt;
+  return attempt;
+}
+__name(refreshedAttemptFields, "refreshedAttemptFields");
+function attemptScore(item) {
+  const raw = item?.scoringState;
+  const scoring = typeof raw === "string" ? { state: raw } : raw || {};
+  const failed = [scoring.state, item?.status].some((value) => ["failed", "rejected"].includes(value)) || item?.bundleStatus === "failed";
+  const scoreIsFinal = !failed && scoring.scoreIsFinal === true;
+  const finalScore = scoreIsFinal ? scoring.displayScore ?? item?.score : void 0;
+  const reference = scoreIsFinal || failed ? void 0 : scoring.provisionalScore ?? scoring.displayScore ?? item?.score;
+  const explicitZero = scoring.state === "provisional" && scoring.provisionalScore === 0;
+  return { scoring, failed, scoreIsFinal, finalScore, referenceScore: Number.isFinite(reference) && (reference !== 0 || explicitZero) ? reference : void 0 };
+}
+__name(attemptScore, "attemptScore");
+function formatAttemptScore(score, scoreMax) {
+  if (!Number.isFinite(score)) return "—";
+  return Number.isFinite(scoreMax) && scoreMax > 0 && score <= scoreMax ? `${score} / ${scoreMax}` : String(score);
+}
+__name(formatAttemptScore, "formatAttemptScore");
+function scoreDimensions(attempt) {
+  if (!attempt?.scorecard || attempt.scorecardTruncated) return [];
+  let card;
+  try {
+    card = JSON.parse(attempt.scorecard);
+  } catch {
+    return [];
+  }
+  if (!card || typeof card !== "object" || Array.isArray(card)) return [];
+  const dimensions = card.dimensions && typeof card.dimensions === "object" && !Array.isArray(card.dimensions) ? card.dimensions : card;
+  return Object.entries(dimensions).filter(([label2, score]) => label2.trim() && Number.isFinite(score));
+}
+__name(scoreDimensions, "scoreDimensions");
+function taskAttemptIds(state) {
+  const ids = Array.isArray(state?.attemptIds) ? state.attemptIds.map(attemptNumber) : [attemptNumber(state?.receipt?.attemptId)];
+  return [...new Set(ids.filter((id) => id !== void 0))];
+}
+__name(taskAttemptIds, "taskAttemptIds");
+var RECEIVED_STATES = /* @__PURE__ */ new Set(["evaluating", "scoring", "provisional", "final", "late_scored"]);
+function platformReceivedBundle(attempt) {
+  const state = typeof attempt?.scoringState === "string" ? attempt.scoringState : attempt?.scoringState?.state;
+  return RECEIVED_STATES.has(state) || typeof attempt?.scoringQueue?.workerReceivedAt === "string" && attempt.scoringQueue.workerReceivedAt !== "";
+}
+__name(platformReceivedBundle, "platformReceivedBundle");
+function workerPhase(attempt, scoring) {
+  if (scoring.state === "provisional") return 3;
+  if (scoring.workerStatus === "trace_scoring") return 4;
+  if (["evaluating", "scoring"].includes(scoring.state)) return 2;
+  return platformReceivedBundle(attempt) ? 1 : 0;
+}
+__name(workerPhase, "workerPhase");
+function keepsWorkerProgress(previous, next) {
+  const before = attemptScore(previous);
+  const after = attemptScore(next);
+  const phase = workerPhase(next, after.scoring) - workerPhase(previous, before.scoring);
+  return phase > 0 || phase === 0 && (before.referenceScore === void 0 || after.referenceScore !== void 0);
+}
+__name(keepsWorkerProgress, "keepsWorkerProgress");
+var receiptBundleMissing = /* @__PURE__ */ __name((receipt) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && attemptNumber(receipt?.attemptId) !== void 0 && !platformReceivedBundle(receipt), "receiptBundleMissing");
+function submissionNeedsAttention(item, bundleMissing = false) {
+  if (!item) return false;
+  const { failed, scoreIsFinal, scoring } = attemptScore(item);
+  if (item.bundleNotReceived === true || item.status === "draft" || scoring.actionNeeded === true) return true;
+  return !failed && !scoreIsFinal && !platformReceivedBundle(item) && (bundleMissing || receiptBundleMissing(item) || item.submissionState === "created" || scoring.state === "draft" || item.ok === false && !item.status && !scoring.state);
+}
+__name(submissionNeedsAttention, "submissionNeedsAttention");
+var workChallengeId = /* @__PURE__ */ __name((item) => {
+  const id = item?.challenge?.id ?? item?.challengeId ?? item?.args?.challenge_id;
+  return id === void 0 || id === null ? void 0 : String(id);
+}, "workChallengeId");
+function taskAttemptScope(state) {
+  const { task, receipt } = state || {};
+  const taskId = workChallengeId(task);
+  const receiptId = workChallengeId(receipt);
+  if (task?.baseUrl && receipt?.baseUrl && task.baseUrl !== receipt.baseUrl) return { conflict: "platform_changed" };
+  if (taskId && receiptId && taskId !== receiptId) return { conflict: "challenge_mismatch" };
+  return { baseUrl: task?.baseUrl || receipt?.baseUrl, challengeId: taskId || receiptId };
+}
+__name(taskAttemptScope, "taskAttemptScope");
+
 // src/client/controller/index.js
 var React22 = __toESM(require("react"), 1);
 
@@ -9342,127 +9463,6 @@ var challengeDetailCss = `
   }
 `;
 
-// lib/task/evidence.js
-var attemptNumber = /* @__PURE__ */ __name((value) => {
-  const id = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : value;
-  return Number.isSafeInteger(id) && id > 0 ? id : void 0;
-}, "attemptNumber");
-var NO_OFFSET_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
-function parsePlatformTime(value) {
-  if (value instanceof Date) return value.getTime();
-  if (typeof value === "number") return value;
-  if (typeof value !== "string") return Number.NaN;
-  const text = value.trim();
-  return Date.parse(NO_OFFSET_TIME.test(text) ? `${text.replace(" ", "T")}Z` : text);
-}
-__name(parsePlatformTime, "parsePlatformTime");
-function compareAttemptUpdates(previous, next) {
-  const before = parsePlatformTime(previous);
-  const after = parsePlatformTime(next);
-  return Number.isFinite(before) && Number.isFinite(after) ? Math.sign(after - before) : void 0;
-}
-__name(compareAttemptUpdates, "compareAttemptUpdates");
-var observedWorker = /* @__PURE__ */ __name((attempt) => attempt.scoringQueue?.workerReceivedAt ?? attempt.lastWorkerReceivedAt, "observedWorker");
-function compareAttemptRevisions(previous, next) {
-  const row = compareAttemptUpdates(previous.updatedAt, next.updatedAt);
-  if (row) return row;
-  const job = compareAttemptUpdates(observedWorker(previous), observedWorker(next));
-  if (job) return job;
-  if (row === void 0 && Number.isFinite(parsePlatformTime(previous.updatedAt))) return -1;
-  return row ?? job;
-}
-__name(compareAttemptRevisions, "compareAttemptRevisions");
-var ATTEMPT_STATE_FIELDS = ["status", "bundleStatus", "score", "scoringState", "scoringQueue", "bundleNotReceived"];
-function refreshedAttemptFields(previous, incoming, order) {
-  const attempt = {};
-  for (const field of ATTEMPT_STATE_FIELDS) {
-    attempt[field] = incoming[field] ?? (order === 1 ? void 0 : previous[field]);
-  }
-  if (!incoming.scoringQueue && (incoming.scoringState?.scoreIsFinal || incoming.scoringState?.state === "provisional")) {
-    attempt.scoringQueue = void 0;
-  }
-  attempt.updatedAt = Number.isFinite(parsePlatformTime(incoming.updatedAt)) ? incoming.updatedAt : previous.updatedAt;
-  const lastWorkerReceivedAt = observedWorker(incoming) ?? observedWorker(previous);
-  if (lastWorkerReceivedAt) attempt.lastWorkerReceivedAt = lastWorkerReceivedAt;
-  return attempt;
-}
-__name(refreshedAttemptFields, "refreshedAttemptFields");
-function attemptScore(item) {
-  const raw = item?.scoringState;
-  const scoring = typeof raw === "string" ? { state: raw } : raw || {};
-  const failed = [scoring.state, item?.status].some((value) => ["failed", "rejected"].includes(value)) || item?.bundleStatus === "failed";
-  const scoreIsFinal = !failed && scoring.scoreIsFinal === true;
-  const finalScore = scoreIsFinal ? scoring.displayScore ?? item?.score : void 0;
-  const reference = scoreIsFinal || failed ? void 0 : scoring.provisionalScore ?? scoring.displayScore ?? item?.score;
-  const explicitZero = scoring.state === "provisional" && scoring.provisionalScore === 0;
-  return { scoring, failed, scoreIsFinal, finalScore, referenceScore: Number.isFinite(reference) && (reference !== 0 || explicitZero) ? reference : void 0 };
-}
-__name(attemptScore, "attemptScore");
-function formatAttemptScore(score, scoreMax) {
-  if (!Number.isFinite(score)) return "—";
-  return Number.isFinite(scoreMax) && scoreMax > 0 && score <= scoreMax ? `${score} / ${scoreMax}` : String(score);
-}
-__name(formatAttemptScore, "formatAttemptScore");
-function scoreDimensions(attempt) {
-  if (!attempt?.scorecard || attempt.scorecardTruncated) return [];
-  let card;
-  try {
-    card = JSON.parse(attempt.scorecard);
-  } catch {
-    return [];
-  }
-  if (!card || typeof card !== "object" || Array.isArray(card)) return [];
-  const dimensions = card.dimensions && typeof card.dimensions === "object" && !Array.isArray(card.dimensions) ? card.dimensions : card;
-  return Object.entries(dimensions).filter(([label2, score]) => label2.trim() && Number.isFinite(score));
-}
-__name(scoreDimensions, "scoreDimensions");
-function taskAttemptIds(state) {
-  const ids = Array.isArray(state?.attemptIds) ? state.attemptIds.map(attemptNumber) : [attemptNumber(state?.receipt?.attemptId)];
-  return [...new Set(ids.filter((id) => id !== void 0))];
-}
-__name(taskAttemptIds, "taskAttemptIds");
-var RECEIVED_STATES = /* @__PURE__ */ new Set(["evaluating", "scoring", "provisional", "final", "late_scored"]);
-function platformReceivedBundle(attempt) {
-  const state = typeof attempt?.scoringState === "string" ? attempt.scoringState : attempt?.scoringState?.state;
-  return RECEIVED_STATES.has(state) || typeof attempt?.scoringQueue?.workerReceivedAt === "string" && attempt.scoringQueue.workerReceivedAt !== "";
-}
-__name(platformReceivedBundle, "platformReceivedBundle");
-function workerPhase(attempt, scoring) {
-  if (scoring.state === "provisional") return 3;
-  if (scoring.workerStatus === "trace_scoring") return 4;
-  if (["evaluating", "scoring"].includes(scoring.state)) return 2;
-  return platformReceivedBundle(attempt) ? 1 : 0;
-}
-__name(workerPhase, "workerPhase");
-function keepsWorkerProgress(previous, next) {
-  const before = attemptScore(previous);
-  const after = attemptScore(next);
-  const phase = workerPhase(next, after.scoring) - workerPhase(previous, before.scoring);
-  return phase > 0 || phase === 0 && (before.referenceScore === void 0 || after.referenceScore !== void 0);
-}
-__name(keepsWorkerProgress, "keepsWorkerProgress");
-var receiptBundleMissing = /* @__PURE__ */ __name((receipt) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && attemptNumber(receipt?.attemptId) !== void 0 && !platformReceivedBundle(receipt), "receiptBundleMissing");
-function submissionNeedsAttention(item, bundleMissing = false) {
-  if (!item) return false;
-  const { failed, scoreIsFinal, scoring } = attemptScore(item);
-  if (item.bundleNotReceived === true || item.status === "draft" || scoring.actionNeeded === true) return true;
-  return !failed && !scoreIsFinal && !platformReceivedBundle(item) && (bundleMissing || receiptBundleMissing(item) || item.submissionState === "created" || scoring.state === "draft" || item.ok === false && !item.status && !scoring.state);
-}
-__name(submissionNeedsAttention, "submissionNeedsAttention");
-var workChallengeId = /* @__PURE__ */ __name((item) => {
-  const id = item?.challenge?.id ?? item?.challengeId ?? item?.args?.challenge_id;
-  return id === void 0 || id === null ? void 0 : String(id);
-}, "workChallengeId");
-function taskAttemptScope(state) {
-  const { task, receipt } = state || {};
-  const taskId = workChallengeId(task);
-  const receiptId = workChallengeId(receipt);
-  if (task?.baseUrl && receipt?.baseUrl && task.baseUrl !== receipt.baseUrl) return { conflict: "platform_changed" };
-  if (taskId && receiptId && taskId !== receiptId) return { conflict: "challenge_mismatch" };
-  return { baseUrl: task?.baseUrl || receipt?.baseUrl, challengeId: taskId || receiptId };
-}
-__name(taskAttemptScope, "taskAttemptScope");
-
 // lib/submission/policy.js
 var BEIJING_OFFSET_MS = 8 * 60 * 60 * 1e3;
 function beijingDate(value) {
@@ -11086,7 +11086,8 @@ __name(HomePanel, "HomePanel");
 
 // src/client/tasks/sessions.js
 function playgroundTaskSessions(catalog, controllerTasks) {
-  return catalog.ids.map((id) => catalog.byId[id]).filter((session) => {
+  const ids = controllerTasks?.size ? [.../* @__PURE__ */ new Set([...catalog.ids, ...controllerTasks.keys()])] : catalog.ids;
+  return ids.map((id) => catalog.byId[id]).filter((session) => {
     if (!session) return false;
     if (session.parentId) return controllerTasks?.get(session.id)?.parentSessionId === session.parentId;
     return session.projectionValues?.playgroundTask?.task || session.displayTitle?.startsWith("Playground · ");
@@ -12602,11 +12603,11 @@ function challengeName(row) {
   return msg(challenge?.titleZh || challenge?.title, challenge?.title || challenge?.titleZh) || challenge?.id || row.label || msg("未命名任务", "Untitled task");
 }
 __name(challengeName, "challengeName");
-function controllerWorkflowTasks(rows, sessions, archivedIds) {
+function controllerWorkflowTasks(rows, sessions, archivedIds, { allowListValues = false } = {}) {
   return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
     if (mode === "external" || category === "maintenance" || archivedIds?.includes(childId)) return [];
     const projection = sessions.projectionsBySession?.[childId];
-    if (projection && projection.state !== "ready") return [];
+    if (projection && projection.state !== "ready" && !(allowListValues && (projection.state === "idle" || projection.state === "loading"))) return [];
     const info = sessions.byId[childId];
     const values = projection?.values ?? info?.projectionValues;
     const state = values?.playgroundTask;
@@ -12804,20 +12805,23 @@ function controllerRunning(rows, language) {
   ) : null;
 }
 __name(controllerRunning, "controllerRunning");
-function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, pollRevision, projectionState }) {
+function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, childRevision, projectionState }) {
   const allowed = useSessionAccess(sessionId, "commands/execute");
-  const scope = useRequestScope([allowed, sessionId, refreshProjections]);
+  const scope = useRequestScope([allowed, sessionId, refreshProjections, childRevision, taskRetry]);
   const [failure, setFailure] = React21.useState(null);
-  const attempt = React21.useRef(null);
+  const attempted = React21.useRef(null);
+  const needsRead = !projectionState || ["idle", "error", "ready"].includes(projectionState);
+  React21.useEffect(() => () => {
+    attempted.current = null;
+  }, [scope]);
   React21.useEffect(() => {
-    if (!allowed || scope.pending("projection") && attempt.current === taskRetry) return;
+    if (!allowed || !needsRead || attempted.current === scope) return;
     const read = scope.begin("projection");
     if (!read) return;
-    attempt.current = taskRetry;
+    attempted.current = scope;
     const refresh = /* @__PURE__ */ __name(async () => {
       try {
         await refreshProjections(sessionId);
-        if (read.isCurrent()) setFailure(null);
       } catch {
         if (read.isCurrent()) setFailure(scope);
       } finally {
@@ -12825,7 +12829,7 @@ function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections,
       }
     }, "refresh");
     void refresh();
-  }, [scope, taskRetry, pollRevision]);
+  }, [scope, needsRead]);
   return allowed && (failure === scope || projectionState === "error") ? h("p", { className: "pg-error", role: "status" }, msg("无法读取任务状态。可点击“刷新任务”重试。", "Could not load task status. Select Refresh tasks to retry.")) : null;
 }
 __name(RailProjectionReader, "RailProjectionReader");
@@ -13127,7 +13131,7 @@ function ControllerPanel(props) {
   const workbenchActive = props.usePanelInfo?.((info) => info.activePanelId === "playground") ?? true;
   const readNotices = useCompetitionNoticeReader(props.query, workbenchActive);
   const noticeEnabled = useNoticeEnabled(props.noticeMemory);
-  const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, dispatchChallenge } = props;
+  const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, controllerChallengeTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
   const sessions = useSessions((value) => value);
   const controllerTarget = useControllerTarget((value) => value);
@@ -13285,6 +13289,8 @@ function ControllerPanel(props) {
     pane.focus = "";
   }, [selectedTask, showTasks, taskDetailsOpen]);
   const [taskSnapshot, setTaskSnapshot] = React22.useState(null);
+  const savedTasks = props.controllerSelection.taskSnapshot;
+  const cachedTasks = savedTasks?.workspaceId === workspaceId && savedTasks.sessionId === expectedId ? savedTasks : null;
   const [includeChallengeId, setIncludeChallengeId] = React22.useState("");
   const tasks = taskSnapshot?.workspaceId === workspaceId && taskSnapshot.sessionId === expectedId ? taskSnapshot.value : null;
   const [retry, setRetry] = React22.useState(0);
@@ -13334,18 +13340,19 @@ function ControllerPanel(props) {
     setError("");
     if (!workspaceId) return;
     const abort = new AbortController();
-    inspectController({ workspaceId }, abort.signal).then((value) => {
+    inspectController({ workspaceId }, abort.signal).then(async (value) => {
       if (abort.signal.aborted) return;
       setInspection(value);
-      if (value.kind === "existing" && !value.archived) {
+      if (value.kind !== "existing" || value.archived) return;
+      try {
+        await openControllerChat(value.sessionId);
+      } catch {
+        if (!abort.signal.aborted) setError("无法打开主控对话，请重试。");
+        return;
+      }
+      if (!abort.signal.aborted) {
         props.controllerSelection.sessionId = value.sessionId;
         setExpectedId(value.sessionId);
-        Promise.resolve(openControllerChat(value.sessionId)).catch(() => {
-          if (!abort.signal.aborted) {
-            setExpectedId("");
-            setError("无法打开主控对话，请重试。");
-          }
-        });
       }
     }).catch((failure) => {
       if (!abort.signal.aborted) setError(failure.message);
@@ -13353,30 +13360,122 @@ function ControllerPanel(props) {
     return () => abort.abort();
   }, [workspaceId, retry]);
   React22.useEffect(() => {
-    setTaskSnapshot(null);
+    setTaskSnapshot((current) => current?.workspaceId === workspaceId && current.sessionId === expectedId ? current : null);
   }, [workspaceId, expectedId]);
+  const tasksVisible = workbenchActive && view === "controller";
+  const taskReadScope = useRequestScope([workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskRetry]);
   React22.useEffect(() => {
-    if (authoringView || !workspaceId || !expectedId || !controllerTasks) return;
-    const abort = new AbortController();
-    let inFlight = false;
-    const refresh = /* @__PURE__ */ __name(() => {
-      if (inFlight) return;
-      inFlight = true;
-      void controllerTasks({ workspaceId, sessionId: expectedId, ...includeChallengeId && { includeChallengeId } }, abort.signal).then((value) => {
-        if (!abort.signal.aborted) setTaskSnapshot({ workspaceId, sessionId: expectedId, value, updatedAt: Date.now() });
-      }).catch(() => {
-        if (!abort.signal.aborted) setTaskSnapshot({ workspaceId, sessionId: expectedId, value: { kind: "unavailable" } });
-      }).finally(() => {
-        inFlight = false;
-      });
+    if (!tasksVisible || !workspaceId || !expectedId || !controllerTasks) return;
+    let queued = false;
+    const refresh = /* @__PURE__ */ __name(async () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (taskReadScope.pending("tasks")) {
+        queued = true;
+        return;
+      }
+      const read = taskReadScope.begin("tasks");
+      if (!read) return;
+      try {
+        const value = await controllerTasks({ workspaceId, sessionId: expectedId, ...includeChallengeId && { includeChallengeId } }, read.signal);
+        if (read.isCurrent()) {
+          const snapshot = { workspaceId, sessionId: expectedId, value, updatedAt: Date.now() };
+          if (value?.kind === "ready") props.controllerSelection.taskSnapshot = snapshot;
+          setTaskSnapshot(snapshot);
+        }
+      } catch {
+        if (read.isCurrent()) setTaskSnapshot({ workspaceId, sessionId: expectedId, value: { kind: "unavailable" } });
+      } finally {
+        const current = read.isCurrent();
+        read.finish();
+        if (current && queued) {
+          queued = false;
+          void refresh();
+        }
+      }
     }, "refresh");
+    const changes = props.controllerTaskChanges;
+    const snapshotRevisions = /* @__PURE__ */ __name((snapshot) => {
+      if (!snapshot || typeof snapshot !== "object") return { structural: snapshot, activity: snapshot };
+      const { byId, phase, projectionsBySession } = snapshot;
+      const projection = /* @__PURE__ */ __name((id) => projectionsBySession?.[id]?.values ?? byId?.[id]?.projectionValues, "projection");
+      const parent = projection(expectedId);
+      const children = parent?.subagentCatalog ?? [];
+      const saved = props.controllerSelection.taskSnapshot;
+      const rows = saved?.workspaceId === workspaceId && saved.sessionId === expectedId ? saved.value.rows : [];
+      const taskIds = [.../* @__PURE__ */ new Set([
+        ...children.map(({ id }) => id),
+        ...(rows ?? []).map(({ childId }) => childId)
+      ])];
+      const structural = JSON.stringify([
+        phase,
+        parent?.subagentCatalog,
+        parent?.playgroundController,
+        parent?.playgroundControllerNotices,
+        byId?.[expectedId]?.workspaceId,
+        taskIds.map((id) => {
+          const child = projection(id);
+          return [
+            id,
+            byId?.[id]?.running,
+            child?.subagentTiming?.active?.since,
+            child?.subagentTiming?.lastTurnCompleted,
+            taskAttemptIds(child?.playgroundTask)
+          ];
+        })
+      ]);
+      const activity = JSON.stringify(taskIds.map((id) => {
+        const child = projection(id);
+        return [id, byId?.[id]?.updatedAt, child?.turnOutline];
+      }));
+      return { structural, activity };
+    }, "snapshotRevisions");
+    let observed = snapshotRevisions(changes?.getSnapshot());
+    let activityWindowOpen = true;
+    let dirty = false;
+    const stop = changes?.subscribe(() => {
+      const next = snapshotRevisions(changes.getSnapshot());
+      const structuralChanged = next.structural !== observed.structural;
+      const activityChanged = next.activity !== observed.activity;
+      observed = next;
+      if (structuralChanged) {
+        dirty = false;
+        activityWindowOpen = false;
+        void refresh();
+        return;
+      }
+      if (!activityChanged) return;
+      if (activityWindowOpen) {
+        activityWindowOpen = false;
+        dirty = false;
+        void refresh();
+      } else {
+        dirty = true;
+      }
+    });
+    const timer = setInterval(() => {
+      if (!changes?.getSnapshot() || dirty) {
+        dirty = false;
+        activityWindowOpen = false;
+        void refresh();
+      } else {
+        activityWindowOpen = true;
+      }
+    }, 4e3);
+    const onVisibility = /* @__PURE__ */ __name(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      dirty = false;
+      activityWindowOpen = false;
+      void refresh();
+    }, "onVisibility");
+    if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", onVisibility);
     void refresh();
-    const timer = setInterval(refresh, 4e3);
     return () => {
-      abort.abort();
+      stop?.();
       clearInterval(timer);
+      taskReadScope.abort("tasks");
+      if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", onVisibility);
     };
-  }, [workspaceId, expectedId, controllerTasks, taskRetry, includeChallengeId, authoringView]);
+  }, [workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskReadScope, props.controllerTaskChanges, props.controllerSelection]);
   const selectController = /* @__PURE__ */ __name((sessionId) => {
     setInspection({ kind: "existing", sessionId, archived: false });
     props.controllerSelection.sessionId = sessionId;
@@ -13389,8 +13488,8 @@ function ControllerPanel(props) {
       const result = await openController({ workspaceId, createIfMissing: true });
       if (result.kind !== "opened") setError(result.reason);
       else {
-        selectController(result.sessionId);
         await openControllerChat(result.sessionId);
+        selectController(result.sessionId);
       }
     } catch (failure) {
       setError(failure.message);
@@ -13427,7 +13526,7 @@ function ControllerPanel(props) {
       await openControllerChat(state.sessionId);
       selectController(state.sessionId);
       if (state.linked) {
-        const value = await controllerTasks?.({ workspaceId: state.workspaceId, sessionId: state.sessionId, includeChallengeId: state.challenge.id }).catch(() => void 0);
+        const value = await controllerChallengeTasks?.({ workspaceId: state.workspaceId, sessionId: state.sessionId, challengeId: state.challenge.id }).catch(() => void 0);
         if (value?.kind !== "ready" || value.missingLinkedChildren || !value.linkedChildIds?.length || !state.childIds.every((id) => value.linkedChildIds.includes(id))) {
           setDispatchState({ ...state, phase: "error", code: "linked_task_unavailable" });
           return;
@@ -13588,16 +13687,15 @@ function ControllerPanel(props) {
   const [handoffTasks, setHandoffTasks] = React22.useState(null);
   React22.useEffect(() => {
     setHandoffTasks(null);
-    if (!handoffChallengeId || !handoffBase || !selectedController || !controllerTasks) return;
+    if (!handoffChallengeId || !handoffBase || !selectedController || !controllerChallengeTasks) return;
     const abort = new AbortController();
-    void controllerTasks({ workspaceId, sessionId: selectedController, includeChallengeId: handoffChallengeId }, abort.signal).then((snapshot) => {
+    void controllerChallengeTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, webBase: handoffBase }, abort.signal).then((snapshot) => {
       if (abort.signal.aborted || snapshot?.kind !== "ready") return;
-      const count2 = snapshot.rows?.filter(({ challenge }) => challenge?.id === handoffChallengeId && webRootOf(challenge.baseUrl) === handoffBase).length;
-      setHandoffTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, base: handoffBase, retry, count: count2 });
+      setHandoffTasks({ workspaceId, sessionId: selectedController, challengeId: handoffChallengeId, base: handoffBase, retry, count: snapshot.rows.length });
     }).catch(() => {
     });
     return () => abort.abort();
-  }, [workspaceId, selectedController, handoffChallengeId, handoffBase, retry, controllerTasks]);
+  }, [workspaceId, selectedController, handoffChallengeId, handoffBase, retry, controllerChallengeTasks]);
   const handoffTaskCount = handoffTasks?.workspaceId === workspaceId && handoffTasks.sessionId === selectedController && handoffTasks.challengeId === handoffChallengeId && handoffTasks.base === handoffBase && handoffTasks.retry === retry ? handoffTasks.count : void 0;
   const row = tasks?.rows?.find((item) => item.childId === selectedTask);
   const challengeGroups = /* @__PURE__ */ new Map();
@@ -13618,10 +13716,25 @@ function ControllerPanel(props) {
     challengeGroups.get(groupKey).rows.push(item);
   }
   const taskCount = (tasks?.rows?.length ?? 0) - maintenance.length;
-  const controllerRows = tasks?.kind === "ready" ? tasks.rows : void 0;
+  const controllerRows = tasks?.kind === "ready" ? tasks.rows : view !== "controller" ? cachedTasks?.value.rows : void 0;
+  const controllerProjection = sessions.projectionsBySession?.[expectedId];
+  const parentValues = controllerProjection?.state === "ready" ? controllerProjection.values : sessions.byId[expectedId]?.projectionValues;
+  const marker = parentValues?.playgroundController;
+  const knownLinks = !controllerRows && expectedId && marker?.sessionId === expectedId && marker.workspaceId === workspaceId ? Object.entries(marker.taskChallenges ?? {}).map(([childId, challenge]) => ({ childId, challenge, state: "unknown" })) : void 0;
+  const progressRows = controllerRows ?? knownLinks;
   const taskRows = controllerRows?.filter(({ category }) => category !== "maintenance");
   const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds);
-  const controllerTaskAddresses = new Map(workflowTasks.filter(({ mode }) => mode === "continuable" || mode === "one-shot").map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
+  const classifiedRows = new Map(cachedTasks?.value.rows.map((row2) => [row2.childId, row2]));
+  for (const row2 of controllerRows ?? []) classifiedRows.set(row2.childId, row2);
+  const addressTasks = controllerWorkflowTasks([...classifiedRows.values()], sessions, workspaces.archivedSessionIds);
+  const addressedChildIds = new Set(addressTasks.map(({ session }) => session.id));
+  const catalogRows = expectedId && marker?.sessionId === expectedId && marker.workspaceId === workspaceId ? parentValues.subagentCatalog?.flatMap(({ id, mode }) => {
+    const challenge = marker.taskChallenges?.[id];
+    const nativeChild = sessions.byId[id]?.parentId === expectedId && (mode === "continuable" || mode === "one-shot");
+    return challenge && nativeChild && !addressedChildIds.has(id) && classifiedRows.get(id)?.category !== "maintenance" ? [{ childId: id, mode, challenge }] : [];
+  }) : void 0;
+  addressTasks.push(...controllerWorkflowTasks(catalogRows, sessions, workspaces.archivedSessionIds, { allowListValues: true }));
+  const controllerTaskAddresses = new Map(addressTasks.filter(({ mode }) => mode === "continuable" || mode === "one-shot").map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
   const taskAccount = authStatus === "authenticated" ? accountId : void 0;
   const openRecentScore = /* @__PURE__ */ __name((attempt) => {
     setScoreDestination({ attempt, account: taskAccount });
@@ -13652,14 +13765,23 @@ function ControllerPanel(props) {
     const { childId } = item;
     const projection = sessions.projectionsBySession?.[childId];
     const state = projection?.state;
-    if (projection && state !== "idle" && state !== "error") return null;
+    const missingAttempt = state === "ready" && item.attemptCount > taskAttemptIds(projection.values?.playgroundTask).length;
+    if (state === "ready" && !missingAttempt || state === "migration-required") return null;
     return h(RailProjectionReader, {
       key: childId,
       sessionId: childId,
       useSessionAccess: taskActions.useSessionAccess,
       refreshProjections: taskActions.refreshProjections,
       taskRetry,
-      pollRevision: taskSnapshot?.updatedAt,
+      childRevision: JSON.stringify([
+        item.state,
+        item.activeSince,
+        item.attemptCount,
+        item.liveEnd?.stopReason,
+        item.noticeStopReason,
+        item.challenge?.id,
+        item.challenge?.baseUrl
+      ]),
       projectionState: state
     });
   }, "projectionReader");
@@ -13977,6 +14099,11 @@ function ControllerPanel(props) {
       h(
         "div",
         { className: "pg-controller-account" },
+        expectedId && ["home", "catalog", "submissions"].includes(view) ? h(
+          "div",
+          { className: "pg-controller-workspace-text" },
+          h("small", null, controllerRows ? msg("主控任务 · 缓存", "Controller tasks · saved") : msg("主控任务状态未知", "Controller task status unknown"))
+        ) : null,
         homeView ? h(
           "div",
           { className: "pg-preference pg-overview-refresh" },
@@ -14040,7 +14167,7 @@ function ControllerPanel(props) {
         inspection,
         controllerId: homeController,
         taskRows,
-        controllerRows,
+        controllerRows: progressRows,
         taskSessions: homeTaskSessions,
         webBase: configuredBase,
         requestTask: props.requestTask,
@@ -14072,8 +14199,8 @@ function ControllerPanel(props) {
             try {
               const result = await promoteController({ workspaceId, sessionId });
               if (result.kind === "opened") {
-                selectController(result.sessionId);
                 await openControllerChat(result.sessionId);
+                selectController(result.sessionId);
               } else setError(result.reason);
             } catch (failure) {
               setError(failure.message);
@@ -14114,7 +14241,7 @@ function ControllerPanel(props) {
           onDiagnosticRelease: setDiagnosticRelease
         }) : null
       ),
-      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? { account: taskAccount, accountName, authStatus, authRevision, platformBase: configuredBase, controllerTaskAddresses, scoreDestination } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {} })) : null),
+      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, account: taskAccount, controllerTaskAddresses, ...section === "submissions" ? { accountName, authStatus, authRevision, platformBase: configuredBase, scoreDestination } : { handoff, catalogDestination, controllerRows: progressRows } })) : null),
       authoringView ? h(AuthoringPanel, {
         key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : "",
@@ -16057,6 +16184,7 @@ var plugin = {
     const taskRequest = (0, import_dsh_client_store2.createSnapshotStore)(null);
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = (0, import_dsh_client_store2.createSnapshotStore)(null);
+    const controllerTaskChanges = (0, import_dsh_client_store2.createSnapshotStore)(void 0);
     const submissionChanges = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
     const browser = globalThis.window;
     let credentialChanges = browser?.BroadcastChannel && new browser.BroadcastChannel("dsh-playground.credentials");
@@ -16148,6 +16276,7 @@ var plugin = {
     ctx.effect(() => () => releaseChecks.cancel());
     const actions = {
       controllerSelection,
+      controllerTaskChanges,
       retainControllerDraft,
       credentialChanges,
       diagnostics: createDiagnostics(),
@@ -16176,6 +16305,7 @@ var plugin = {
       promoteController: /* @__PURE__ */ __name((input) => requestHost("promoteController", input), "promoteController"),
       codexChats: /* @__PURE__ */ __name((input, signal) => requestHost("codexChats", input, signal), "codexChats"),
       controllerTasks: /* @__PURE__ */ __name((input, signal) => requestHost("controllerTasks", input, signal), "controllerTasks"),
+      controllerChallengeTasks: /* @__PURE__ */ __name((input, signal) => requestHost("controllerChallengeTasks", input, signal), "controllerChallengeTasks"),
       dispatchChallenge: /* @__PURE__ */ __name((input, signal) => requestHost("dispatchChallenge", input, signal), "dispatchChallenge"),
       inspectController: /* @__PURE__ */ __name((input, signal) => requestHost("inspectController", input, signal), "inspectController"),
       openController: /* @__PURE__ */ __name((input) => requestHost("openController", input), "openController"),
@@ -16246,6 +16376,13 @@ var plugin = {
         credentialChanges?.postMessage(null);
       }, "clearToken")
     };
+    ctx.effect(() => {
+      const { list } = ctx.sessions;
+      const refresh = /* @__PURE__ */ __name(() => controllerTaskChanges.set(list.getSnapshot()), "refresh");
+      const dispose = list.subscribe(refresh);
+      refresh();
+      return dispose;
+    });
     ctx.effect(() => ctx.locale.register("playground", Object.fromEntries(
       Object.entries(locales).map(([language, messages]) => [language, Object.fromEntries(
         Object.entries(messages).flatMap(([key2, value]) => typeof value === "string" ? [[key2, value]] : Object.entries(value).map(([childKey, text]) => [`${key2}.${childKey}`, text]))

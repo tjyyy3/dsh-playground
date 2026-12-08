@@ -38,6 +38,7 @@ const plugin = {
     const taskRequest = createSnapshotStore(null);
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = createSnapshotStore(null);
+    const controllerTaskChanges = createSnapshotStore(undefined);
     const submissionChanges = createSnapshotStore(new Map());
     const browser = globalThis.window;
     let credentialChanges = browser?.BroadcastChannel && new browser.BroadcastChannel('dsh-playground.credentials');
@@ -116,7 +117,7 @@ const plugin = {
     const releaseChecks = createReleaseChecks(query, () => globalThis.window?.localStorage);
     ctx.effect(() => () => releaseChecks.cancel());
     const actions = {
-      controllerSelection, retainControllerDraft, credentialChanges,
+      controllerSelection, controllerTaskChanges, retainControllerDraft, credentialChanges,
       diagnostics: createDiagnostics(),
       authoringMemory: { workspaceId: '', workspaces: new Map() },
       pickAuthorDirectory: () => ctx.uiWorkspace.pickDirectory(),
@@ -141,6 +142,7 @@ const plugin = {
       promoteController: (input) => requestHost('promoteController', input),
       codexChats: (input, signal) => requestHost('codexChats', input, signal),
       controllerTasks: (input, signal) => requestHost('controllerTasks', input, signal),
+      controllerChallengeTasks: (input, signal) => requestHost('controllerChallengeTasks', input, signal),
       dispatchChallenge: (input, signal) => requestHost('dispatchChallenge', input, signal),
       inspectController: (input, signal) => requestHost('inspectController', input, signal),
       openController: (input) => requestHost('openController', input),
@@ -208,6 +210,13 @@ const plugin = {
         credentialChanges?.postMessage(null);
       },
     };
+    ctx.effect(() => {
+      const { list } = ctx.sessions;
+      const refresh = () => controllerTaskChanges.set(list.getSnapshot());
+      const dispose = list.subscribe(refresh);
+      refresh();
+      return dispose;
+    });
     ctx.effect(() => ctx.locale.register('playground', Object.fromEntries(
       Object.entries(locales).map(([language, messages]) => [language, Object.fromEntries(
         Object.entries(messages).flatMap(([key, value]) => typeof value === 'string'

@@ -31,6 +31,8 @@ function findAll(node, predicate, found = []) {
 
 async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
   let plugin;
+  const disposers = [];
+  const effectRegistrations = [];
   const states = new Map();
   const effects = [];
   const stateWrites = [];
@@ -104,18 +106,30 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
           value = next;
           for (const listener of listeners) listener();
         },
+        update: (change) => {
+          value = change(value);
+          for (const listener of listeners) listener();
+        },
       };
     } };
     throw Error(name);
   }); } } };
   await import(`../client.js?fixture=${fixtureId++}`);
   const registrations = new Map();
-  plugin.apply({ effect: () => {}, ...services, slots: {
+  t.after(() => { for (const dispose of disposers.reverse()) dispose?.(); });
+  plugin.apply({ effect: (register) => {
+    if (effectRegistrations.includes(register)) disposers.push(register());
+    else effectRegistrations.push(register);
+  }, sessions: { list: { getSnapshot: () => undefined, subscribe: () => () => {} }, ...services.sessions }, ...services, slots: {
     inject: (_name, fn) => { const result = fn(); if (result?.next) [...result]; },
     register: (definition, Component) => { registrations.set(definition.name === 'main' ? 'main' : definition.id || definition.key || definition.name, { definition, Component }); },
     entries: () => [],
     ...services.slots,
   } });
+  // Existing fixtures omit the required locale service. Keep that historical
+  // no-op without letting it hide lifecycle effects under test.
+  const [localeEffect] = effectRegistrations.splice(-1);
+  try { localeEffect(); } catch { /* fixture has no locale implementation */ }
   function find(node, predicate) {
     if (!node || typeof node !== 'object') return;
     if (predicate(node)) return node;
@@ -160,7 +174,50 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
     await settle();
     return render(element.type, element.props);
   }
-  return { plugin, registrations, find, render, renderScoped, unmount, effects, workbench, mount, stateWrites };
+  return { plugin, registrations, disposers, find, render, renderScoped, unmount, effects, workbench, mount, stateWrites,
+    installEffects: () => { for (const register of effectRegistrations.splice(0)) disposers.push(register()); },
+    disposeEffects: () => { for (const dispose of disposers.splice(0).reverse()) dispose?.(); } };
+}
+
+function projectionFeedFixture() {
+  const listeners = new Set();
+  const frames = new Map();
+  let value;
+  const rebuild = () => ({ projectionsBySession: Object.fromEntries([...frames].map(([sessionId, projections]) =>
+    [sessionId, { state: 'ready', values: Object.fromEntries([...projections].map(([key, row]) => [key, row.value])) }])) });
+  value = rebuild();
+  let pending = false;
+  let publishing = false;
+  const notify = () => {
+    pending = false;
+    if (publishing || listeners.size === 0) {
+      value = rebuild();
+      return;
+    }
+    publishing = true;
+    value = rebuild();
+    for (const listener of listeners) listener();
+    publishing = false;
+  };
+  return {
+    list: {
+      getSnapshot: () => value,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    },
+    listenerCount: () => listeners.size,
+    apply(frame) {
+      const { sessionId, key, seq, value: projection } = frame;
+      const projections = frames.get(sessionId) ?? new Map();
+      if (projections.get(key)?.seq >= seq) return;
+      frames.set(sessionId, projections);
+      projections.set(key, { seq, value: projection });
+      value = rebuild();
+      if (!pending) {
+        pending = true;
+        queueMicrotask(notify);
+      }
+    },
+  };
 }
 
 async function workbenchNoticeFixture(t, query, { view, workspaces = [], browser, onStoreChange } = {}) {
@@ -7354,7 +7411,7 @@ test('a native task opens its separate conversation while an external result sta
   assert.match(text(render()), /Codex result/);
 });
 
-async function controllerHandoffHarness(t, { workspaceId = '', inspections = {}, dispatch, navigate, pickDirectory, query, controllerTasks,
+async function controllerHandoffHarness(t, { workspaceId = '', inspections = {}, dispatch, navigate, pickDirectory, query, controllerTasks, controllerChallengeTasks,
   workspaceItems = [{ workspaceId: 'one', title: 'One', sessionIds: ['main-one'] }, { workspaceId: 'two', title: 'Two', sessionIds: ['main-two'] }],
 } = {}) {
   const calls = [];
@@ -7385,6 +7442,7 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
     openController: async (input) => { calls.push(['initialize', input]); return { kind: 'opened', sessionId: input.expectedSessionId || 'new-controller' }; },
     openControllerChat: async (sessionId) => { calls.push(['open', sessionId]); return navigate?.(sessionId); },
     controllerTasks,
+    controllerChallengeTasks,
     renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }),
   };
   const view = () => { f.effects.length = 0; return f.render(main.Component, props); };
@@ -7652,7 +7710,7 @@ test('a catalog opened by a bilingual notice follows the active language', async
 test('a linked alert opens the controller with its existing child task selected', async (t) => {
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
     query: noticeQuery(singleNotice), dispatch: ({ sessionId }) => ({ kind: 'linked', sessionId, childIds: ['original'] }),
-    controllerTasks: async ({ includeChallengeId }) => includeChallengeId === challengeCard.id
+    controllerChallengeTasks: async ({ challengeId }) => challengeId === challengeCard.id
       ? { kind: 'ready', linkedChildIds: ['original'], rows: [{ childId: 'original', label: 'Previous investigation', state: 'unknown' }] }
       : { kind: 'ready', rows: [] } });
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
@@ -7669,20 +7727,23 @@ test('a linked handoff shows its snapshot time before task polling returns', asy
   const now = Date.parse('2026-11-28T11:25:00+08:00');
   t.mock.method(Date, 'now', () => now);
   const poll = deferred();
-  let exactReads = 0;
+  const fullReads = [];
+  const lookups = [];
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
     query: noticeQuery(singleNotice), dispatch: ({ sessionId }) => ({ kind: 'linked', sessionId, childIds: ['original'] }),
-    controllerTasks: async ({ includeChallengeId }) => {
-      if (includeChallengeId !== challengeCard.id) return { kind: 'ready', rows: [] };
-      if (exactReads++) return poll.promise;
+    controllerTasks: (input) => { fullReads.push(input); return poll.promise; },
+    controllerChallengeTasks: async (input) => {
+      lookups.push(input);
       return { kind: 'ready', linkedChildIds: ['original'], rows: [{ childId: 'original', label: 'Previous investigation', state: 'unknown' }] };
     } });
   await h.refresh();
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   h.chooseModalWorkspace('one');
   await h.modalButton('确认交给主控').props.onClick();
+  assert.deepEqual(lookups, [{ workspaceId: 'one', sessionId: 'main-one', challengeId: challengeCard.id }]);
+  assert.deepEqual(fullReads, [], 'linked navigation performs only the targeted read before Controller opens');
   await h.refresh();
-  assert.equal(exactReads, 2);
+  assert.deepEqual(fullReads, [{ workspaceId: 'one', sessionId: 'main-one', includeChallengeId: challengeCard.id }]);
   const status = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-task-status');
   assert.equal(h.f.find(status, (node) => node.type === 'time')?.props.dateTime, new Date(now).toISOString());
 });
@@ -7735,7 +7796,7 @@ test('an alert stays pending when the linked work cannot be opened', async (t) =
 test('a child removed before native navigation finishes leaves its notice pending', async (t) => {
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
     query: noticeQuery(singleNotice), dispatch: ({ sessionId }) => ({ kind: 'linked', sessionId, childIds: ['previous'] }),
-    controllerTasks: async () => ({ kind: 'unavailable' }) });
+    controllerChallengeTasks: async () => ({ kind: 'unavailable' }) });
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   h.chooseModalWorkspace('one');
   await h.modalButton('确认交给主控').props.onClick();
@@ -7794,23 +7855,23 @@ for (const unavailable of [false, true]) {
       getChallenge: async (id) => ({ id, contentGated: false }),
     };
     const taskQueries = [];
-    const controllerTasks = async (input) => {
+    const controllerChallengeTasks = async (input) => {
       taskQueries.push(input);
-      return input.includeChallengeId === linkedChallengeId
+      return input.challengeId === linkedChallengeId
         ? { kind: 'ready', linkedChildIds: ['original'], rows: [{ childId: 'original', label: 'Previous investigation', state: 'unknown' }] }
         : { kind: 'ready', rows: [] };
     };
     const prompts = [];
     const agent = { id: sessionId, session: {} };
     const { dispatch } = createControllerHandoff({ client, enqueue: (_id, run) => run(), inspect: () => existingController(sessionId),
-      markerOf: () => ({ workspaceId: 'one' }), tasks: controllerTasks, ctx: {
+      markerOf: () => ({ workspaceId: 'one' }), challengeTasks: controllerChallengeTasks, ctx: {
         agents: { get: () => agent }, workingDirectory: { get: () => 'chosen' },
         sessionProjections: { stateOf: (_session, name) => name === controllerKey
           ? { taskChallenges: { original: { id: linkedChallengeId, baseUrl: noticeScope } } } : undefined },
         workspaceRegistry: { resolveByPath: async () => ({ id: 'one', sessionIds: [sessionId] }), archivedSessionIds: [] },
         sessionController: { prompt: async (input) => { prompts.push(input); return { accepted: true }; } },
       } });
-    const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController(sessionId) }, dispatch, controllerTasks,
+    const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController(sessionId) }, dispatch, controllerChallengeTasks,
       query: (input) => {
         if (input.action === 'catalog' && input.group === 'r8' && unavailable) return { ok: false, error: { reason: 'group_not_available' } };
         const result = query(input);
@@ -7833,7 +7894,7 @@ for (const unavailable of [false, true]) {
     assert.equal(h.modal(), undefined);
     assert.equal(prompts.length, unavailable ? 0 : 1);
     if (unavailable) {
-      assert.ok(taskQueries.some((input) => input.includeChallengeId === linkedChallengeId));
+      assert.ok(taskQueries.some((input) => input.challengeId === linkedChallengeId));
       const pane = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-detail');
       assert.equal(text(h.f.find(pane, (node) => node.type === 'h3')), 'Previous investigation');
     }
@@ -7981,34 +8042,33 @@ test('handoff opens a cancellable native dialog with focus on its title and regi
 });
 
 test('handoff counts old linked tasks without widening the sidebar feed', async (t) => {
-  const recent = Array.from({ length: 100 }, (_, i) => ({ childId: `recent-${i}`, state: 'unknown' }));
   const challenge = { id: challengeCard.id, baseUrl: noticeScope };
   const history = [
     { childId: 'old-one', state: 'unknown', challenge },
-    { childId: 'old-two', state: 'unknown', challenge },
-    { childId: 'other-platform', state: 'unknown', challenge: { ...challenge, baseUrl: 'https://other.example' } },
-    ...recent,
+    { childId: 'old-two', state: 'unknown', challenge: { ...challenge, baseUrl: `${noticeScope}/api` } },
   ];
   const reads = [];
-  const controllerTasks = async (input, signal) => {
+  let fullReads = 0;
+  const controllerChallengeTasks = async (input, signal) => {
     reads.push([input, signal]);
-    return { kind: 'ready', rows: input.includeChallengeId === challengeCard.id ? history : recent };
+    return { kind: 'ready', rows: history };
   };
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
-    query: noticeQuery(singleNotice), dispatch: admittedController, controllerTasks });
+    query: noticeQuery(singleNotice), dispatch: admittedController, controllerChallengeTasks,
+    controllerTasks: async () => { fullReads++; return { kind: 'ready', rows: [] }; } });
   await h.refresh();
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   h.chooseModalWorkspace('one');
   await h.refresh();
   assert.match(text(h.modal()), /此题已有 2 个主控任务/);
-  const scoped = reads.filter(([input]) => input.includeChallengeId);
-  assert.deepEqual(scoped.map(([input]) => input), [{ workspaceId: 'one', sessionId: 'main-one', includeChallengeId: challengeCard.id }]);
-  assert.equal(scoped[0][1].aborted, false);
+  assert.deepEqual(reads.map(([input]) => input), [{ workspaceId: 'one', sessionId: 'main-one', challengeId: challengeCard.id, webBase: noticeScope }]);
+  assert.equal(reads[0][1].aborted, false);
   const catalogSlot = h.f.find(h.view(), (node) => node.props?.data?.section === 'catalog');
-  assert.deepEqual(catalogSlot.props.data.controllerRows, recent);
+  assert.equal(catalogSlot.props.data.controllerRows, undefined);
+  assert.equal(fullReads, 0, 'the full feed stays inactive while the dialog looks up one challenge');
   h.modalButton('取消').props.onClick();
   await h.refresh();
-  assert.equal(scoped[0][1].aborted, true);
+  assert.equal(reads[0][1].aborted, true);
 });
 
 test('handoff can register and select its first workspace without sending a challenge', async (t) => {
@@ -8995,22 +9055,33 @@ async function codexSidebarFixture(t, codexChats, { browser, taskRows, inspectCo
     { childId: 'legacy', label: 'Legacy task', state: 'settled' },
     { childId: 'maintenance', label: 'Maintenance task', category: 'maintenance', state: 'settled' },
   ];
-  const props = { controllerSelection: { view: 'controller', workspaceId: 'ws', showTasks: true }, useControllerTarget: (select) => select(null),
+  const props = { ...f.registrations.get('main').definition.inject(), controllerSelection: { view: 'controller', workspaceId: 'ws', showTasks: true }, useControllerTarget: (select) => select(null),
+    usePanelInfo: (select) => select({ activePanelId: 'playground' }),
     useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }] }),
     useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null, openControllerChat: async () => {},
     inspectController,
     controllerTasks: async () => ({ kind: 'ready', rows: typeof rows === 'function' ? rows() : rows }), codexChats };
   const cleanups = [];
-  t.after(() => cleanups.reverse().forEach((cleanup) => cleanup?.()));
+  t.after(() => cleanups.reverse().forEach(({ cleanup }) => cleanup?.()));
   const runEffects = (predicate = () => true) => {
-    for (const effect of f.effects.splice(0).filter(predicate)) cleanups.push(effect());
+    for (const effect of f.effects.splice(0).filter(predicate)) cleanups.push({ cleanup: effect(), deps: effect.deps });
   };
+  const refreshTaskReader = () => runEffects((effect) => effect.deps?.[2] === props.controllerTasks);
   const render = () => {
     f.effects.length = 0;
     return f.render(Main, props);
   };
   render(); runEffects(); await settle();
   render(); runEffects((effect) => effect.deps?.[2] === props.controllerTasks); await settle();
+  let taskEvents = 0;
+  const notifyTasks = async () => {
+    props.controllerTaskChanges.set(++taskEvents);
+    await settle();
+    // Own every synchronous main-render effect. Retain the task subscription
+    // across data completions, as React does for unchanged effect inputs.
+    runEffects((effect) => effect.deps?.[2] !== props.controllerTasks);
+    runEffects((effect) => effect.deps?.[2] === props.controllerTasks && !cleanups.some(({ deps }) => deps === effect.deps));
+  };
   const sidebar = () => f.find(render(), (node) => node.type === 'aside' && node.props.id === 'pg-controller-tasks');
   const external = (tree = sidebar()) => f.find(tree, (node) => node.type?.name === 'ExternalCodexChats');
   const renderExternal = (element = external()) => {
@@ -9049,7 +9120,7 @@ async function codexSidebarFixture(t, codexChats, { browser, taskRows, inspectCo
       node.type === 'button' && ['任务详情', 'Task details'].includes(text(node))).props.onClick();
     return details(render());
   };
-  return { f, props, render, sidebar, taskDetails, external, renderExternal, renderChats, refresh, runEffects };
+  return { f, props, render, sidebar, taskDetails, external, renderExternal, renderChats, refresh, runEffects, refreshTaskReader, notifyTasks };
 }
 
 test('task sidebar hides external chats during detection and when detection is unavailable or fails', async (t) => {
@@ -12349,7 +12420,7 @@ test('[right-rail-r2] retries a rejected projection when Refresh tasks is clicke
   view.unmount();
 });
 
-test('[right-rail-r2] refreshes recent results after a task poll and a completed rail submission', async (t) => {
+test('[right-rail-r2] refreshes recent results after a task change and a completed rail submission', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   let count = 0;
   let state = 'running';
@@ -12366,7 +12437,7 @@ test('[right-rail-r2] refreshes recent results after a task poll and a completed
   await settle();
   assert.match(text(view.update(props())), /Result revision 1/);
   state = 'ended';
-  t.mock.timers.tick(4000);
+  await f.rail.notifyTasks();
   await settle();
   view.update(props());
   await settle();
@@ -12394,32 +12465,48 @@ test('[right-rail-r2] shows active round elapsed time, latest tool and the creat
   assert.doesNotMatch(text(running()), /private value/);
 });
 
-test('[right-rail-r2] automatically retries a projection on the next controller poll', async (t) => {
+test('[controller-poll] unchanged projection errors wait for a child change or explicit retry', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 29, 12) });
-  const child = { childId: railSession, mode: 'continuable', challenge: railChallenge };
-  const f = await codexSidebarFixture(t, undefined, { taskRows: [child] });
+  let childState = 'running';
+  let projectionState = 'error';
+  const f = await codexSidebarFixture(t, undefined, { taskRows: () => [
+    { childId: railSession, mode: 'continuable', challenge: railChallenge, state: childState },
+  ] });
   let reads = 0;
-  let projectionsBySession = {};
-  const ready = { state: 'ready', values: { workingDirectory: '/workspace', playgroundTask: {
+  const values = { workingDirectory: '/workspace', playgroundTask: {
     task: { challengeId: railChallenge.id, baseUrl: railBase }, submission: railQuota,
-  } } };
+  } };
   Object.assign(f.props, { useSessionAccess: () => true,
-    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession }),
+    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: {
+      [railSession]: { state: projectionState, ...(projectionState === 'ready' && { values }) },
+    } }),
     refreshProjections: async () => {
-      if (++reads === 1) throw new Error('transient projection failure');
-      projectionsBySession = { [railSession]: ready };
+      if (++reads === 2) throw Error('unavailable');
+      if (reads === 3) projectionState = 'ready';
     } });
   const reader = () => f.f.find(f.sidebar(), (node) => node.type?.name === 'RailProjectionReader');
-  const element = reader();
-  const view = renderWithEffects({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
-  view.update({});
-  await settle();
-  assert.match(text(view.update({})), /无法读取任务状态/);
-  t.mock.timers.tick(4000);
-  await settle();
-  view.update(reader().props);
-  await settle();
+  const view = renderWithEffects(f.f, reader(), (node, props) => f.f.render(node.type, { ...node.props, ...props }));
+  const update = async (ms = 0) => {
+    if (ms) await f.notifyTasks();
+    f.f.render(f.f.registrations.get('main').Component, f.props);
+    const tree = view.update(reader().props);
+    await settle();
+    return tree;
+  };
+  await update();
+  projectionState = 'loading';
+  await update();
+  projectionState = 'error';
+  for (let poll = 0; poll < 3; poll++) assert.match(text(await update(4000)), /无法读取任务状态/);
+  assert.equal(reads, 1, 'a resolved read with a persistent DSH error stays quiet');
+  childState = 'ended';
+  await update(4000);
   assert.equal(reads, 2);
+  for (let poll = 0; poll < 3; poll++) await update(4000);
+  assert.equal(reads, 2, 'a rejected read also stays quiet');
+  f.f.find(f.sidebar(), (node) => node.props?.['aria-label'] === '刷新任务').props.onClick();
+  await update();
+  assert.equal(reads, 3);
   const attention = f.f.find(f.sidebar(), (node) => node.type?.name === 'ControllerAttention');
   assert.equal(attention.props.tasks[0].state.submission.requestId, railQuota.requestId);
   assert.equal(reader(), undefined);
@@ -12455,6 +12542,313 @@ function review146ControllerState(panel, projection, extra = {}) {
 const review146Ready = (submission) => ({ state: 'ready', values: { workingDirectory: '/workspace', playgroundTask: {
   task: { challengeId: railChallenge.id, title: railChallenge.title, cwd: '/workspace', baseUrl: railBase }, submission,
 } } });
+
+test('[controller-poll] only the visible controller polls; cold library tabs use native child addresses', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 30, 12) });
+  const page = fakeDocument(t);
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  let reads = 0;
+  let activePanelId = 'playground';
+  const rows = [{ childId: 'child', mode: 'continuable', state: 'running', challenge: railChallenge },
+    { childId: 'maintenance', mode: 'continuable', state: 'settled', category: 'maintenance' }];
+  const maintenance = { id: 'maintenance', parentId: 'controller', projectionValues: review146Ready(undefined).values };
+  const child = { id: 'child', parentId: 'controller', projectionValues: review146Ready(undefined).values };
+  const props = { controllerSelection: { view: 'home', workspaceId: 'ws', showTasks: true }, useControllerTarget: (select) => select(null),
+    usePanelInfo: (select) => select({ activePanelId }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }] }),
+    useSessions: (select) => select({ ids: ['controller'], byId: { child, maintenance, controller: { id: 'controller', projectionValues: {
+      subagentCatalog: [{ id: 'child', mode: 'continuable' }, { id: 'maintenance', mode: 'continuable' }],
+      playgroundController: { workspaceId: 'ws', sessionId: 'controller', taskChallenges: { child: railChallenge } },
+    } } } }), renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }), openControllerChat: async () => {},
+    inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }),
+    controllerTasks: async () => { reads++; return { kind: 'ready', rows }; } };
+  const view = renderWithEffects(f, { type: Main, props }, (element, next) => f.render(element.type, { ...element.props, ...next }));
+  const step = async (ms = 0) => { t.mock.timers.tick(ms); await settle(); view.update({}); await settle(); };
+  const minute = async () => { for (let i = 0; i < 15; i++) await step(4000); };
+  const tab = async (label) => {
+    f.find(view.update({}), (node) => node.props?.role === 'tab' && text(node) === label).props.onClick();
+    await step();
+  };
+  const home = () => f.find(view.update({}), (node) => node.type?.name === 'HomePanel');
+  await step();
+  await step();
+  assert.equal(home().props.taskRows, undefined);
+  assert.deepEqual(home().props.controllerRows, [{ childId: 'child', challenge: railChallenge, state: 'unknown' }]);
+  assert.match(text(view.update({})), /主控任务状态未知/);
+  await minute();
+  assert.equal(reads, 0, 'cold Home reads no controller tasks');
+  const address = { parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable' };
+  for (const label of ['提交', '赛题', '出题', '首页']) {
+    await tab(label);
+    if (label === '提交' || label === '赛题') {
+      const section = label === '提交' ? 'submissions' : 'catalog';
+      const slot = f.find(view.update({}), (node) => node.props?.data?.section === section);
+      assert.deepEqual(slot.props.data.controllerTaskAddresses.get('child'), address);
+      assert.equal(slot.props.data.controllerTaskAddresses.has('maintenance'), false);
+      if (section === 'submissions') {
+        const library = f.registrations.get('playground.library');
+        const rendered = f.render(library.Component, { ...library.definition.inject(), ...props, ...slot.props.data });
+        const submit = f.find(rendered, (node) => node.type?.name === 'SubmitPage');
+        assert.equal(submit.props.selected, 'child');
+        assert.deepEqual(submit.props.taskSessions.map((session) => session.id), ['child']);
+      }
+    }
+    assert.doesNotMatch(text(view.update({})), /刷新主控任务/);
+    await minute();
+    page.setVisibility('hidden');
+    page.setVisibility('visible');
+    await step();
+    assert.equal(reads, 0, label);
+  }
+  await tab('主控');
+  assert.equal(reads, 1, 'entry reads immediately');
+  await step(3999);
+  assert.equal(reads, 1, 'the fallback waits four seconds');
+  await step(1);
+  assert.equal(reads, 2, 'without a session feed the visible controller polls every four seconds');
+  await minute();
+  assert.equal(reads, 17, 'the fallback keeps reading while the controller is visible');
+  page.setVisibility('hidden');
+  await minute();
+  assert.equal(reads, 17);
+  page.setVisibility('visible');
+  await step();
+  assert.equal(reads, 18);
+  activePanelId = 'another-panel';
+  await step();
+  await minute();
+  assert.equal(reads, 18);
+  activePanelId = 'playground';
+  await step();
+  assert.equal(reads, 19);
+  f.find(view.update({}), (node) => node.props?.className === 'pg-controller-connection').props.onClick();
+  await step();
+  await minute();
+  assert.equal(reads, 19, 'settings has no background reads');
+  view.unmount();
+
+  props.controllerSelection.view = 'submissions';
+  await step();
+  await step();
+  const submit = f.find(view.update({}), (node) => node.props?.data?.section === 'submissions');
+  assert.deepEqual(submit.props.data.controllerTaskAddresses.get('child'),
+    { parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable' });
+  assert.equal(submit.props.data.controllerTaskAddresses.has('maintenance'), false);
+  assert.equal(reads, 19, 'a remounted Submit needs no controller task read');
+  view.unmount();
+});
+
+test('[controller-poll] Submissions sees newly linked native tasks after caching controller rows', async (t) => {
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  const byId = { controller: { id: 'controller', projectionValues: {} } };
+  const children = [];
+  const taskChallenges = {};
+  const projectionsBySession = {};
+  let ids = ['controller'];
+  byId.controller.projectionValues = { subagentCatalog: children,
+    playgroundController: { workspaceId: 'ws', sessionId: 'controller', taskChallenges } };
+  const addChild = (id, { linked = true, member = true } = {}) => {
+    byId[id] = { id, parentId: 'controller', projectionValues: review146Ready(undefined).values };
+    if (member) children.push({ id, mode: 'continuable' });
+    if (linked) taskChallenges[id] = railChallenge;
+  };
+  addChild('cached', { linked: false });
+  addChild('maintenance');
+  let reads = 0;
+  const props = { controllerSelection: { view: 'controller', workspaceId: 'ws' }, useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws' }] }),
+    useSessions: (select) => select({ ids, byId, projectionsBySession }), renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }),
+    openControllerChat: async () => {}, inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }),
+    controllerTasks: async () => {
+      reads++;
+      return { kind: 'ready', rows: [{ childId: 'cached', mode: 'continuable' },
+        { childId: 'maintenance', mode: 'continuable', category: 'maintenance', challenge: railChallenge }] };
+    } };
+  const view = renderWithEffects(f, { type: Main, props }, (element, next) => f.render(element.type, { ...element.props, ...next }));
+  t.after(view.unmount);
+  view.update({});
+  await settle();
+  view.update({});
+  await settle();
+  f.find(view.update({}), (node) => node.props?.role === 'tab' && text(node) === '提交').props.onClick();
+  const submissions = () => f.find(view.update({}), (node) => node.props?.data?.section === 'submissions').props.data;
+  assert.deepEqual([...submissions().controllerTaskAddresses.keys()], ['cached']);
+  assert.equal(reads, 1);
+  taskChallenges.cached = railChallenge;
+  projectionsBySession.cached = { state: 'idle', values: byId.cached.projectionValues };
+  assert.deepEqual([...submissions().controllerTaskAddresses.keys()], ['cached'], 'the native feed still has the classified, linked task');
+
+  addChild('newly-linked');
+  addChild('unclassified', { linked: false });
+  addChild('non-member', { member: false });
+  byId['newly-linked'].retainedBy = { mainView: 1 };
+  byId['newly-linked'].projectionValues.playgroundTask.receipt = { attemptId: 101 };
+  ids = [...ids, 'newly-linked'];
+  const data = submissions();
+  const library = f.registrations.get('playground.library');
+  const submit = (slot) => f.find(f.render(library.Component, { ...library.definition.inject(), ...props, ...slot }),
+    (node) => node.type?.name === 'SubmitPage').props;
+  assert.deepEqual(submit(data).taskSessions.map(({ id }) => id).sort(), ['cached', 'newly-linked']);
+  assert.deepEqual(data.controllerTaskAddresses.get('newly-linked'),
+    { parentSessionId: 'controller', childSessionId: 'newly-linked', mode: 'continuable' });
+  submit(data).select('newly-linked');
+
+  ids = ['controller'];
+  const child = byId['newly-linked'];
+  byId[child.id] = { ...child, retainedBy: {}, running: true };
+  for (const state of ['idle', 'loading', 'ready']) {
+    projectionsBySession[child.id] = { state, values: child.projectionValues };
+    const running = submit(submissions());
+    assert.equal(running.selected, child.id);
+    assert.deepEqual(running.taskSessions.map(({ id }) => id).sort(), ['cached', 'newly-linked']);
+    const runningChild = running.taskSessions.find(({ id }) => id === child.id);
+    assert.equal(runningChild.running, true);
+    assert.equal(runningChild.projectionValues.playgroundTask.receipt.attemptId, 101);
+  }
+  assert.equal(reads, 1, 'native linking refreshed Submissions while the controller feed stayed inactive');
+});
+
+test('[controller-poll] DSH projection changes drive visible reads and changes during a request coalesce', async (t) => {
+  const page = fakeDocument(t);
+  const feed = projectionFeedFixture(t);
+  feed.apply({ type: 'projection', sessionId: 'controller', key: 'subagentCatalog', value: [{ id: 'child' }], seq: 1 });
+  const f = await clientFixture(t, { sessions: { list: feed.list } });
+  f.installEffects?.();
+  const Main = f.registrations.get('main').Component;
+  const actions = f.registrations.get('main').definition.inject();
+  let reads = 0;
+  const pending = [];
+  const props = { ...actions, controllerSelection: { view: 'controller', workspaceId: 'ws', showTasks: true },
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useControllerTarget: (select) => select(null),
+    usePanelInfo: (select) => select({ activePanelId: 'playground' }), renderSlot: () => null,
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws' }] }),
+    openControllerChat: async () => {}, inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }),
+    controllerTasks: () => {
+      reads++;
+      const result = deferred();
+      pending.push(result);
+      return result.promise;
+    } };
+  const view = renderWithEffects(f, { type: Main, props }, (element, next) => f.render(element.type, { ...element.props, ...next }));
+  view.update({});
+  await settle();
+  view.update({});
+  assert.equal(reads, 1, 'entry reads immediately after inspection');
+  feed.apply({ type: 'projection', sessionId: 'unrelated', key: 'playgroundTask', value: { attemptIds: [500] }, seq: 1 });
+  await settle();
+  assert.equal(reads, 1, 'an unrelated session does not consume another Host read');
+  feed.apply({ type: 'projection', sessionId: 'child', key: 'playgroundTask', value: {}, seq: 1 });
+  feed.apply({ type: 'projection', sessionId: 'child', key: 'playgroundTask', value: { attemptIds: [321] }, seq: 2 });
+  await settle();
+  assert.equal(reads, 1, 'burst events remain one request');
+  pending.shift().resolve({ kind: 'ready', rows: [] });
+  await settle();
+  assert.equal(reads, 2, 'a change during the request schedules exactly one following read');
+  pending.shift().resolve({ kind: 'ready', rows: [] });
+  await settle();
+  page.setVisibility('hidden');
+  feed.apply({ type: 'projection', sessionId: 'child', key: 'playgroundTask', value: { attemptIds: [321, 322] }, seq: 3 });
+  await settle();
+  assert.equal(reads, 2, 'a hidden tab consumes no Host read');
+  page.setVisibility('visible');
+  view.update({});
+  assert.equal(reads, 3, 'restoring visibility consolidates the pending work');
+  pending.shift().resolve({ kind: 'ready', rows: [] });
+  await settle();
+  view.unmount();
+  f.disposeEffects();
+  feed.apply({ type: 'projection', sessionId: 'child', key: 'playgroundTask', value: { attemptIds: [321, 322, 323] }, seq: 4 });
+  await settle();
+  assert.equal(reads, 3, 'unmount unsubscribes projection changes');
+});
+test('[controller-poll] an idle projection follows start and end, including a newly recorded attempt ID', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 29, 12) });
+  let state = 'unknown';
+  let stopReason;
+  let attemptIds = [];
+  let hostReads = 0;
+  const feed = projectionFeedFixture();
+  const f = await clientFixture(t, { sessions: { list: feed.list } });
+  f.installEffects();
+  const Main = f.registrations.get('main').Component;
+  const props = { ...f.registrations.get('main').definition.inject(),
+    controllerSelection: { view: 'controller', workspaceId: 'ws', showTasks: true },
+    useControllerTarget: (select) => select(null), usePanelInfo: (select) => select({ activePanelId: 'playground' }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws' }] }),
+    useSessions: (select) => {
+      const { projectionsBySession } = feed.list.getSnapshot();
+      const projection = projectionsBySession[railSession];
+      return select({ ids: [], byId: {}, projectionsBySession: {
+        [railSession]: projection?.values.playgroundTask ? projection : { state: 'idle' },
+      } });
+    },
+    renderSlot: () => null, openControllerChat: async () => {},
+    inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }),
+    useSessionAccess: () => true,
+    controllerTasks: async () => {
+      hostReads++;
+      return { kind: 'ready', rows: [{
+        childId: railSession, mode: 'continuable', state, attemptCount: attemptIds.length,
+        challenge: railChallenge, ...(stopReason && { liveEnd: { stopReason } }),
+      }] };
+    } };
+  const view = renderWithEffects(f, { type: Main, props }, (element, next) => f.render(element.type, { ...element.props, ...next }));
+  let reads = 0;
+  Object.assign(props, {
+    refreshProjections: async () => {
+      reads++;
+      if (state === 'ended') {
+        feed.apply({ type: 'projection', sessionId: railSession, key: 'workingDirectory', value: '/workspace', seq: 1 });
+        feed.apply({ type: 'projection', sessionId: railSession, key: 'playgroundTask',
+          value: { ...review146Ready(undefined).values.playgroundTask, attemptIds }, seq: attemptIds.length });
+      }
+    } });
+  const reader = () => f.find(view.update({}), (node) => node.type?.name === 'RailProjectionReader');
+  let readerView;
+  const renderReader = async () => {
+    await settle();
+    const next = reader();
+    if (!next && readerView) { readerView.unmount(); readerView = undefined; }
+    if (next && !readerView) readerView = renderWithEffects(f, next, (node, updated) => f.render(node.type, { ...node.props, ...updated }));
+    if (next) readerView.update(next.props);
+    await settle();
+  };
+  view.update({});
+  await settle();
+  await renderReader();
+  t.mock.timers.tick(60_000);
+  await renderReader();
+  assert.equal(hostReads, 1, 'one initial Host read and no extra reads in an idle minute');
+  assert.equal(reads, 1, 'no additional child reads in one idle minute');
+  state = 'running';
+  feed.apply({ type: 'projection', sessionId: railSession, key: 'subagentTiming', value: { settledMs: 0, active: { since: 1, through: 1 } }, seq: 1 });
+  await renderReader();
+  assert.equal(reads, 2);
+  assert.match(text(view.update({})), /运行中|正在跑/);
+  state = 'ended';
+  stopReason = 'error';
+  attemptIds = [321];
+  feed.apply({ type: 'projection', sessionId: railSession, key: 'subagentTiming', value: { settledMs: 100, lastTurnCompleted: true }, seq: 2 });
+  await renderReader();
+  assert.equal(reads, 3);
+  const attention = f.find(view.update({}), (node) => node.type?.name === 'ControllerAttention');
+  assert.equal(attention.props.failures[0].row.childId, railSession);
+  assert.deepEqual(attention.props.tasks[0].state.attemptIds, [321]);
+  assert.equal(reader(), undefined);
+  attemptIds = [321, 322];
+  feed.apply({ type: 'projection', sessionId: railSession, key: 'playgroundTask',
+    value: { ...review146Ready(undefined).values.playgroundTask, attemptIds }, seq: 2 });
+  await renderReader();
+  const next = f.find(view.update({}), (node) => node.type?.name === 'ControllerAttention');
+  assert.deepEqual(next.props.tasks[0].state.attemptIds, [321, 322], 'the new ID arrives without another lifecycle change');
+  assert.equal(reader(), undefined);
+  assert.equal(reads, 3, 'the already-pushed projection does not need an extra read');
+  view.unmount();
+  f.disposeEffects();
+});
 
 test('[review-146] task detail blocks another account from confirming or cancelling a quota request', async (t) => {
   const panel = await rightRailFixture(t);
@@ -12569,4 +12963,51 @@ test('[review-146c] a Host reply advances the controller detail after leaving Su
   projected = { ...railQuota, requestId: 'new-confirmation' };
   assert.match(detailText(), /等待配额答复/);
   f.refreshing.resolve();
+});
+
+test('[controller-poll] ignores subagentTiming.active.through churn and rate-limits event bursts to the 4s window', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 30, 12) });
+  const f = await codexSidebarFixture(t, undefined, { taskRows: () => [
+    { childId: railSession, mode: 'continuable', challenge: railChallenge, state: 'running' },
+  ] });
+  let reads = 0;
+  const original = f.props.controllerTasks;
+  f.props.controllerTasks = async (...args) => { reads += 1; return original(...args); };
+  const makeSnapshot = (through, outline) => ({
+    phase: 'ready',
+    byId: {
+      'controller-1': { id: 'controller-1', workspaceId: 'ws', projectionValues: { subagentCatalog: [{ id: railSession }] } },
+      [railSession]: { id: railSession, running: true, updatedAt: '2026-11-30T12:00:00Z' },
+    },
+    projectionsBySession: {
+      [railSession]: { state: 'ready', values: {
+        subagentTiming: { settledMs: 0, active: { since: 1000, through } },
+        turnOutline: outline,
+      } },
+    },
+  });
+  f.props.controllerTaskChanges.set(makeSnapshot(1000, 'step-0'));
+  f.props.taskRetry = 1;
+  f.render();
+  f.runEffects((effect) => effect.deps?.[2] === f.props.controllerTasks);
+  await settle();
+  const baseline = reads;
+  assert.equal(baseline, 1);
+
+  // 50 active.through heartbeat updates should trigger zero extra scans
+  for (let i = 1; i <= 50; i += 1) {
+    f.props.controllerTaskChanges.set(makeSnapshot(1000 + i * 100, 'step-0'));
+    await settle();
+  }
+  assert.equal(reads, baseline, 'active.through updates must not trigger rescans');
+
+  // 50 real turnOutline updates inside one 4s window coalesce to 1 immediate scan + 1 trailing scan at 4s
+  for (let i = 1; i <= 50; i += 1) {
+    f.props.controllerTaskChanges.set(makeSnapshot(6000 + i * 100, `step-${i}`));
+    await settle();
+  }
+  assert.equal(reads, baseline + 1, 'burst notifications within 4s must be rate-limited');
+  t.mock.timers.tick(4000);
+  await settle();
+  assert.equal(reads, baseline + 2, 'coalesced dirty updates flush once at the 4s tick');
 });
