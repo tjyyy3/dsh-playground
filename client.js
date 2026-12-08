@@ -4015,6 +4015,7 @@ function ChallengeActionBar({ challenge, workspaceId, baseUrl, active = true, ..
       key: identity,
       ...props,
       challenge,
+      baseUrl,
       initialTab: "statement",
       query: statementQuery,
       requestTask: props.requestTask && ((request) => props.requestTask({ ...request, workspaceId, sessionId: props.controllerId, baseUrl })),

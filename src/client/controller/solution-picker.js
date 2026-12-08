@@ -177,7 +177,7 @@ export function ChallengeActionBar({ challenge, workspaceId, baseUrl, active = t
       h('button', { type: 'button', className: 'pg-button', onClick: () => open('statement') }, msg('题面与规则', 'Statement and rules')),
       h('button', { type: 'button', className: 'pg-button', disabled: !workspaceId || !props.solutionPicker, onClick: () => open('preflight') }, msg('官方预检派发', 'Official validation')),
       h('button', { type: 'button', className: 'pg-button pg-primary', disabled: !workspaceId || !props.solutionPicker, onClick: () => open('submit') }, msg('请求提交', 'Request submission'))),
-    current === 'statement' ? h(ChallengeDetailDrawer, { key: identity, ...props, challenge, initialTab: 'statement',
+    current === 'statement' ? h(ChallengeDetailDrawer, { key: identity, ...props, challenge, baseUrl, initialTab: 'statement',
       query: statementQuery,
       requestTask: props.requestTask && ((request) => props.requestTask({ ...request, workspaceId, sessionId: props.controllerId, baseUrl })),
       close: () => setDrawer(null) }) : current ? h(SolutionPickerDrawer, { key: identity + current, ...props, challenge,

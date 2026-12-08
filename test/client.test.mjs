@@ -14805,6 +14805,7 @@ test('[four-phase] both stage headers open scoped drawers while retaining native
   bar = f.render(mapBar.type, mapBar.props);
   const statement = f.find(bar, (node) => node.type?.name === 'ChallengeDetailDrawer');
   assert.equal(statement.props.initialTab, 'statement');
+  assert.equal(statement.props.baseUrl, challenge.baseUrl);
   assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, false);
   statement.props.close();
   buttonLabeled(f, panel.map(), '冲榜对比 →').props.onClick();
