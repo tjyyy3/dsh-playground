@@ -1121,7 +1121,7 @@ function ControllerPanel(props) {
               return;
             }
             if (dispatchControls.busy) return;
-            if (event.target.value === '__add_workspace__') { setBusy(true); setError(''); try { await props.addTaskWorkspace(); } catch { setError('无法添加工作区，请重试。'); } finally { setBusy(false); } return; }
+            if (event.target.value === '__add_workspace__') { setBusy(true); setError(''); try { const created = await props.addTaskWorkspace(); if (created?.workspaceId) selectWorkspace(created.workspaceId); } catch { setError('无法添加工作区，请重试。'); } finally { setBusy(false); } return; }
             selectWorkspace(event.target.value);
           } }, h('option', { value: '' }, msg('选择工作区', 'Select workspace')), workspaceOptions(workspaces.items),
           authoringView ? null : h('option', { value: '__add_workspace__', disabled: busy }, msg('添加工作区…', 'Add workspace…')))),
