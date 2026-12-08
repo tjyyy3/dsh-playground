@@ -14234,6 +14234,64 @@ test('[phase2] telemetry excludes maintenance, preserves the full caption and op
   assert.equal(findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-card' && node.props['aria-pressed']).length, 0);
 });
 
+test('[phase2 capsule] the capsule toggles map and chat from every controller stage without changing navigation entries', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'worker', state: 'running', challenge: railChallenge }] });
+  const { f } = panel;
+  let content;
+  const renderSlot = panel.props.renderSlot;
+  panel.props.renderSlot = (name, input) => {
+    if (name === 'playground.controller.session') content = input;
+    return renderSlot(name, input);
+  };
+  const capsule = () => f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  for (const stage of ['chat', 'frontier', 'trajectory']) {
+    panel.render(); content.onStageChange(stage);
+    capsule().props.onClick();
+    panel.render();
+    assert.equal(content.stage, 'map', `${stage} enters map`);
+    capsule().props.onClick();
+    panel.render();
+    assert.equal(content.stage, 'chat', 'a second capsule click returns to chat');
+    assert.equal(capsule().props['aria-pressed'], false);
+    assert.match(capsule().props['aria-label'], /^打开协同图谱/);
+  }
+  capsule().props.onClick();
+  assert.equal(capsule().props['aria-pressed'], true);
+  assert.match(capsule().props['aria-label'], /^返回主控对话/);
+  buttonLabeled(f, panel.sidebar(), '查看协同图谱').props.onClick();
+  panel.render();
+  assert.equal(content.stage, 'map', 'explicit map navigation stays one-way');
+});
+
+test('[phase2 capsule] toggling retains map selection, filter and native chat adapter without focusing the map heading', async (t) => {
+  const second = { ...railChallenge, id: 'other-challenge', title: 'Other challenge' };
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'first', label: 'First worker', state: 'unknown', challenge: railChallenge },
+    { childId: 'second', label: 'Second worker', state: 'ended', challenge: second,
+      liveEnd: { stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'Keep this result' }] } },
+  ] });
+  const { f } = panel;
+  panel.selectTask('second');
+  const capsule = () => f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  const mapped = panel.stage();
+  const adapter = f.find(mapped, (node) => node.type === 'native-content').props.options.slots.views;
+  const picker = f.find(mapped, (node) => node.props?.className === 'pg-collaboration-selector').props.children.flat(Infinity).find((node) => node?.type === 'select');
+  picker.props.onChange({ target: { value: JSON.stringify([railBase, railChallenge.id]) } });
+  let headingFocus = 0;
+  f.find(mapped, (node) => node.type === 'h2' && text(node) === '协同图谱').props.ref({ focus: () => headingFocus++ });
+  capsule().props.onClick();
+  assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-native-stage').props.style.display, 'flex');
+  capsule().props.onClick();
+  const returned = panel.stage();
+  const choice = f.find(returned, (node) => node.props?.className === 'pg-collaboration-selector').props.children.flat(Infinity).find((node) => node?.type === 'select');
+  assert.equal(choice.props.value, JSON.stringify([railBase, railChallenge.id]));
+  assert.ok(f.find(returned, (node) => node.props?.['data-child-id'] === 'second').props['aria-pressed']);
+  assert.match(text(panel.inspector()), /Keep this result/);
+  assert.equal(f.find(returned, (node) => node.type === 'native-content').props.options.slots.views, adapter);
+  panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[2] === 'map');
+  assert.equal(headingFocus, 0, 'capsule toggling must not scroll the map back to its heading');
+});
+
 test('[phase2] telemetry pending quotas are scoped to the verified account and platform', async (t) => {
   const rows = ['same', 'other-account', 'other-platform'].map((childId) => ({ childId, mode: 'continuable', state: 'running', challenge: railChallenge }));
   const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
