@@ -9333,7 +9333,7 @@ function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections,
     void refresh();
   }, [scope, needsRead]);
   const failed = Boolean(allowed && (failure === scope || projectionState === "error"));
-  React21.useEffect(() => {
+  React23.useEffect(() => {
     if (!onErrorChange) return;
     onErrorChange(sessionId, failed);
     return () => onErrorChange(sessionId, false);
@@ -11679,8 +11679,8 @@ function ControllerPanel(props) {
     setSelectedTask("");
     selectTab("controller");
   }, "openValidationController");
-  const [projectionErrors, setProjectionErrors] = React25.useState(() => /* @__PURE__ */ new Set());
-  const reportProjectionError = React25.useCallback((id, failed) => {
+  const [projectionErrors, setProjectionErrors] = React27.useState(() => /* @__PURE__ */ new Set());
+  const reportProjectionError = React27.useCallback((id, failed) => {
     setProjectionErrors((previous) => {
       if (previous.has(id) === failed) return previous;
       const next = new Set(previous);
