@@ -39,16 +39,13 @@ const plugin = {
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = createSnapshotStore(null);
     const submissionChanges = createSnapshotStore(new Map());
-    const materialRevisions = createSnapshotStore(new Map());
-    const materialChanges = {
-      subscribe: (listener) => materialRevisions.subscribe(listener),
-      revision: (sessionId) => materialRevisions.getSnapshot().get(sessionId) ?? 0,
-      publish(sessionId) {
-        const next = new Map(materialRevisions.getSnapshot());
-        next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
-        materialRevisions.set(next);
-      },
-    };
+    const browser = globalThis.window;
+    let credentialChanges = browser?.BroadcastChannel && new browser.BroadcastChannel('dsh-playground.credentials');
+    ctx.effect(() => () => {
+      const channel = credentialChanges;
+      credentialChanges = undefined;
+      channel?.close();
+    });
     const controllerSelection = { workspaceId: '', sessionId: '' };
     const controllerDrafts = new Map();
     const appliedStarters = new WeakMap();
@@ -119,7 +116,7 @@ const plugin = {
     const releaseChecks = createReleaseChecks(query, () => globalThis.window?.localStorage);
     ctx.effect(() => () => releaseChecks.cancel());
     const actions = {
-      controllerSelection, retainControllerDraft,
+      controllerSelection, retainControllerDraft, credentialChanges,
       diagnostics: createDiagnostics(),
       authoringMemory: { workspaceId: '', workspaces: new Map() },
       pickAuthorDirectory: () => ctx.uiWorkspace.pickDirectory(),
@@ -158,17 +155,15 @@ const plugin = {
         ctx.layout.selectPanel('playground');
       },
       refreshProjections: (sessionId) => ctx.sessions.refreshProjections(sessionId),
-      materialChanges, submissionChanges,
+      submissionChanges,
       query, releaseChecks,
       setControllerCodexAccess: (enabled, signal) => requestHost('setControllerCodexAccess', { enabled }, signal),
       installRelease: version => requestHost('installRelease', { version }),
-      materials: (input) => requestHost('materials', input),
       submission: (input) => requestHost('submission', input),
       run: async (sessionId, input) => {
-        const result = await ctx.remote.commands.execute(sessionId, `/playground ${JSON.stringify(input)}`, []);
-        if (!result.ok) throw new Error(result.error.message);
-        if (!result.value) throw new Error(msg('Playground 命令未注册，请重启 DSH 加载插件。', 'Restart DSH to register the Playground command.'));
-        const text = result.value.result.text;
+        const result = await requestHost('taskCommand', { sessionId, input });
+        if (result.ok === false) throw new Error(result.error.message);
+        const text = result.text;
         if (!text?.startsWith('{')) throw new Error(text || msg('Playground 未返回操作结果。', 'Playground returned no result.'));
         return JSON.parse(text);
       },
@@ -180,6 +175,7 @@ const plugin = {
           const result = await ctx.connection.rpc.call('/api', 'playgroundQueries/login', { args: { input: { email } } })
             .catch(() => ({ ok: false, error: { code: 'transport' } }));
           if (!result.ok) throw new Error(queryFailure(result.error));
+          if (result.value?.ok !== false || result.value.error?.code === 'identity_unavailable') credentialChanges?.postMessage(null);
           if (result.value?.ok === false) throw new Error(safeMessage(result.value.error?.message) || msg('Playground 登录失败，请重试。', 'Playground sign-in failed. Please try again.'));
           return result.value;
         } finally {
@@ -188,7 +184,10 @@ const plugin = {
       },
       // The API token goes only to the DSH credential store, never into an RPC, a command or a conversation.
       // The Host reads it from there per operation, for its own requests and for the CLI it starts.
-      saveToken: async (value) => storeToken('PLAYGROUND_TOKEN', tokenInput(value)),
+      saveToken: async (value) => {
+        await storeToken('PLAYGROUND_TOKEN', tokenInput(value));
+        credentialChanges?.postMessage(null);
+      },
       previewToken: async (value) => {
         const token = tokenInput(value);
         const ticket = await requestHost('startAccountSwitch', {});
@@ -207,6 +206,7 @@ const plugin = {
       clearToken: async () => {
         try { await ctx.remote.credentials.unset('PLAYGROUND_TOKEN'); }
         catch { throw new Error(msg('无法清除 DSH 凭据存储中的令牌，请重试。', 'Could not remove the token from DSH. Please try again.')); }
+        credentialChanges?.postMessage(null);
       },
     };
     ctx.effect(() => ctx.locale.register('playground', Object.fromEntries(

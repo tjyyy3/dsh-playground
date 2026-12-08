@@ -248,6 +248,7 @@ function ControllerPanel(props) {
   };
   const [dispatchControls] = React.useState(() => ({ busy: false }));
   const [authStatus, setAuthStatus] = React.useState('checking');
+  const [authRevision, setAuthRevision] = React.useState(0);
   const [accountName, setAccountName] = React.useState('');
   const [accountId, setAccountId] = React.useState(undefined);
   const [configuredBase, setConfiguredBase] = React.useState('');
@@ -276,7 +277,10 @@ function ControllerPanel(props) {
   };
   const [updateAuthStatus] = React.useState(() => (status, user, baseUrl, update, reason) => {
     setAuthStatus(status);
-    if (status === 'checking') return;
+    if (status === 'checking') {
+      setAuthRevision((revision) => revision + 1);
+      return;
+    }
     setAuthReason(reason);
     setAccountName(status === 'authenticated' ? user?.name || user?.email || '' : '');
     setAccountId(status === 'authenticated' ? user?.id : undefined);
@@ -642,7 +646,7 @@ function ControllerPanel(props) {
   const taskActions = {
     workspaceId, controllerId: expectedId, account: taskAccount, platformBase: configuredBase,
     useSessionAccess: props.useSessionAccess, run: props.run, submission: props.submission,
-    materials: props.materials, materialChanges: props.materialChanges, submissionChanges: props.submissionChanges,
+    submissionChanges: props.submissionChanges,
     refreshProjections: props.refreshProjections, completionScope,
   };
   const workflowById = new Map(workflowTasks.map(({ session, state }) => [session.id, state]));
@@ -1070,7 +1074,7 @@ function ControllerPanel(props) {
         view === 'settings' ? h(ReleaseStatusPanel, { query: props.query, checks: props.releaseChecks,
           installRelease: props.installRelease, visit: releaseVisit, onAvailable: setReleaseAvailable,
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
-      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: taskAccount, accountName, authStatus, platformBase: configuredBase, controllerTaskAddresses, controllerTaskLinks,
+      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, ...(section === 'submissions' ? { account: taskAccount, accountName, authStatus, authRevision, platformBase: configuredBase, controllerTaskAddresses, controllerTaskLinks,
         controllerRowsPending: tasks?.kind !== 'ready', controllerWorkspaceId: workspaceId, submissionDestination, validationFlow, openValidationController,
         onSelectSubmission: selectSubmissionManually } : {}), ...(section === 'catalog' ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {}) })) : null),
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),

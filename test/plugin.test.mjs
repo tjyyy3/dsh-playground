@@ -8,7 +8,6 @@ import { apply, createTokenResolver, inject, name, normalizeSettings, presentati
 import { displayCredentialsPath } from '../lib/cli.js';
 import { PlaygroundApiError } from '../lib/api.js';
 import { workflowProjection } from '../lib/workflow.js';
-import { createMaterialAccess } from '../lib/material-access.js';
 import { controllerProjection } from '../lib/controller.js';
 import { credentialRecords, mountAccountHost } from './fixtures/account-credentials.mjs';
 

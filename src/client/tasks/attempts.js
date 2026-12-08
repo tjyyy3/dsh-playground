@@ -1,6 +1,6 @@
 import { msg } from '../shared/preferences.js';
 import { stateLabel, zhText } from '../shared/locale.js';
-import { ATTEMPT_STATE_FIELDS, attemptScore, compareAttemptRevisions, compareAttemptUpdates, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, taskAttemptScope } from '../../../lib/task/evidence.js';
+import { ATTEMPT_STATE_FIELDS, attemptScore, compareAttemptRevisions, compareAttemptUpdates, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, taskAttemptScope } from '../../../lib/task/evidence.js';
 
 const stageTones = { final: 'scored', finalLate: 'scored', failed: 'error', evaluating: 'evaluating', incomplete: 'error' };
 
@@ -100,8 +100,9 @@ function receiptProgress(receipt, t = zhText, { running = false, bundleMissing =
             : uploadFailed || states.includes('draft') ? 'incomplete'
               : 'submitted';
   const stage = running ? 'running' : receiptStage;
-  const scoreText = Number.isFinite(finalScore) ? `${finalScore} ${t('progress.points')}`
-    : referenceScore !== undefined ? `${t('progress.reference')} ${referenceScore}` : '—';
+  const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
+  const scoreText = Number.isFinite(finalScore) ? `${formatted} ${t('progress.points')}`
+    : referenceScore !== undefined ? `${t('progress.reference')} ${formatted}` : '—';
   const badgeText = !receipt ? t('progress.notSubmitted') : notReceived ? t('progress.notReceived')
     : notUploaded ? t('progress.notUploaded') : state ? stateLabel(state, t)
     : receipt.ok === false ? t('progress.notSubmitted') : t('unknown');
@@ -118,9 +119,10 @@ function receiptProgress(receipt, t = zhText, { running = false, bundleMissing =
 function scoreLabel(item, t) {
   const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(item);
   if ([scoring.state, item?.status].includes('draft')) return undefined;
-  if (scoreIsFinal) return `${t('finalScore')}: ${finalScore ?? '—'}`;
+  const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
+  if (scoreIsFinal) return `${t('finalScore')}: ${formatted}`;
   if (failed) return undefined;
-  if (referenceScore !== undefined) return `${t('referenceScore')}: ${referenceScore}`;
+  if (referenceScore !== undefined) return `${t('referenceScore')}: ${formatted}`;
   return t('awaitingScore');
 }
 
@@ -186,7 +188,7 @@ function withLatestAttempt(state, attempts, sessionId) {
 function overlayForReceipt(receipt, stored) {
   const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
   const receiptEvidence = JSON.stringify([parsePlatformTime(receipt.updatedAt), receipt.status, receipt.bundleStatus, receipt.bundleNotReceived === true,
-    platformReceivedBundle(receipt), scoring.state, scoring.workerStatus, scoreIsFinal, finalScore, referenceScore]);
+    platformReceivedBundle(receipt), scoring.state, scoring.workerStatus, scoreIsFinal, finalScore, referenceScore, scoring.scoreMax]);
   const receiptWorker = parsePlatformTime(receipt.scoringQueue?.workerReceivedAt ?? receipt.lastWorkerReceivedAt);
   if (stored?.receiptEvidence === receiptEvidence && (!Number.isFinite(receiptWorker) || receiptWorker === stored.receiptWorker)) return stored;
   const attempt = stored ? observeAttempt(stored, receipt) ?? stored : refreshedAttemptFields({}, receipt, 1);

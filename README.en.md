@@ -82,7 +82,7 @@ Use HTTPS for a custom remote API address. The technical reference describes the
 
 Select **Submit** in the task details or ask explicitly in that task's chat. The task's existing agent chooses the official CLI or API according to the current challenge requirements, links the submission ID to the task and checks the result. An ordinary submission needs no second confirmation. Expect a quota confirmation if the challenge states a limit, a submission from the current account is known to count toward today's quota, or the platform returns HTTP 429.
 
-The button passes known material references. It does not read file contents, calculate checksums or impose a generic ZIP size limit. For paths outside the workspace, including links that point outside it, grant access under **External material permissions** in the task details. Access defaults to the current operation. You can also grant access for the task and revoke it later. Permission to read a file and permission to submit are separate decisions. If the outcome is unknown, check existing submissions before making another attempt. [Material permissions](guide/material-access.md)
+The button passes known material references. It does not read file contents, calculate checksums or impose a generic ZIP size limit. Files outside the workspace can also be used as material references without a separate grant. Recording a material reference is not consent to submit. If the outcome is unknown, check existing submissions before making another attempt.
 
 ## Updates and feedback
 

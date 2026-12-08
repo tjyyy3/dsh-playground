@@ -65,6 +65,5 @@ export function HelpDialog({ close }) {
         'You choose the challenge, supply hypotheses and validation criteria, and check the results. The controller reads the challenge and assigns work. Subagents work in the selected workspace. When you want an evaluation, ask that challenge’s task to submit.')),
       usageSteps(), taskFaq(),
       h('p', { className: 'pg-help-docs' },
-        h('a', { ...externalLink, href: repository + '/blob/main/README.md#让主控处理一道题' }, msg('README 使用指南', 'README usage guide')),
-        h('a', { ...externalLink, href: repository + '/blob/main/guide/material-access.md' }, msg('材料访问说明', 'Material access guide')))));
+        h('a', { ...externalLink, href: repository + '/blob/main/README.md#让主控处理一道题' }, msg('README 使用指南', 'README usage guide')))));
 }

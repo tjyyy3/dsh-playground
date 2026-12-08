@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { attemptScore, compareAttemptRevisions, refreshedAttemptFields } from '../../../lib/task/evidence.js';
+import { attemptScore, compareAttemptRevisions, refreshedAttemptFields, formatAttemptScore } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { webRootOf } from '../shared/display.js';
@@ -30,7 +30,7 @@ export function controllerWorkflowTasks(rows, sessions, archivedIds, controllerI
 }
 
 export function RailTaskAction({ section, session, state, useSessionAccess, workspaceId, controllerId, selectedTask, account, platformBase,
-  run, submission, materials, materialChanges, submissionChanges, refreshProjections, completionScope, report, t }) {
+  run, submission, submissionChanges, refreshProjections, completionScope, report, t }) {
   const allowed = useSessionAccess(session.id, 'commands/execute');
   const reportAttention = React.useMemo(() => report && ((present) => report(`${section}:${session.id}`, present)),
     [report, section, session.id]);
@@ -39,12 +39,12 @@ export function RailTaskAction({ section, session, state, useSessionAccess, work
   const authorizationScope = useRequestScope([workspaceId, controllerId, selectedTask, session.id, session.workspaceId, cwd,
     account, platformBase, allowed, task.challengeId, task.baseUrl, task.mode]);
   if (!allowed) return null;
-  return h(TaskWorkflow, { sessionId: session.id, state, cwd, workspaceId: session.workspaceId ?? workspaceId, expectedWorkspaceId: workspaceId, running: session.running, allowed, run, submission, materials,
-    materialChanges, submissionChanges, refreshProjections, account, platformBase, authorizationScope, completionScope, reportAttention, t, rail: section, controllerDetail: section === undefined });
+  return h(TaskWorkflow, { sessionId: session.id, state, cwd, workspaceId: session.workspaceId ?? workspaceId, expectedWorkspaceId: workspaceId, running: session.running, allowed, run, submission,
+    submissionChanges, refreshProjections, account, platformBase, authorizationScope, completionScope, reportAttention, t, rail: section, controllerDetail: section === undefined });
 }
 
 export function ControllerAttention({ tasks, failures, useSessionAccess, workspaceId, controllerId, selectedTask, account, platformBase,
-  run, submission, materials, materialChanges, submissionChanges, refreshProjections, openConversation, completionScope }) {
+  run, submission, submissionChanges, refreshProjections, openConversation, completionScope }) {
   const language = usePluginLanguage();
   const [shown, setShown] = React.useState(() => new Set());
   const report = React.useMemo(() => (key, present) => {
@@ -58,9 +58,8 @@ export function ControllerAttention({ tasks, failures, useSessionAccess, workspa
   }, []);
   const actions = (section, entries) => typeof useSessionAccess === 'function' ? entries.map(({ session, state }) =>
     h(RailTaskAction, { key: `${section}:${session.id}`, section, session, state, useSessionAccess, workspaceId, controllerId, selectedTask,
-      account, platformBase, run, submission, materials, materialChanges, submissionChanges, refreshProjections, completionScope,
+      account, platformBase, run, submission, submissionChanges, refreshProjections, completionScope,
       report })) : [];
-  const material = materials ? actions('material', tasks) : [];
   const quota = submission && account != null ? actions('quota', tasks) : [];
   const cards = failures.map(({ row, reason }) => {
     const time = taskRowTime(row, language);
@@ -73,10 +72,10 @@ export function ControllerAttention({ tasks, failures, useSessionAccess, workspa
         onClick: () => openConversation(row) }, msg('打开对话', 'Open chat')) : null);
   });
   const empty = h('p', { className: 'pg-rail-quiet' }, msg('没有需要你处理的事', 'Nothing needs your attention'));
-  if (!material.length && !quota.length && !cards.length) return empty;
+  if (!quota.length && !cards.length) return empty;
   const hasAttention = Boolean(shown.size || cards.length);
   return h('section', { className: 'pg-rail-attention', 'data-rail-section': 'attention' },
-    hasAttention ? h('h2', null, msg('等你处理', 'Needs your attention')) : empty, material, quota, cards);
+    hasAttention ? h('h2', null, msg('等你处理', 'Needs your attention')) : empty, quota, cards);
 }
 
 function activityLine({ phase, toolName }) {
@@ -97,9 +96,11 @@ export function controllerRunning(rows, language) {
       const time = taskRunningTime(row, language);
       const timeLabel = time?.duration ? msg(`本轮用时 ${time.duration}`, `Current run ${time.duration}`) : time?.label;
       const provider = taskProvider(row.provider, language);
+      const challenge = row.label && row.challenge ? challengeName(row) : undefined;
       return h('li', { key: row.childId },
         h('span', { className: 'pg-rail-running-dot', 'aria-hidden': true }),
         h('div', { className: 'pg-rail-running-copy' }, h('strong', null, row.label || challengeName(row)),
+          challenge ? h('small', null, challenge) : null,
           provider || time ? h('small', null, provider, provider && time ? ' · ' : null,
             time ? h('time', { dateTime: time.dateTime, title: time.title }, timeLabel) : null) : null,
           row.activity ? activityLine(row.activity) : null));
@@ -211,7 +212,7 @@ export function ControllerRailResults({ snapshot, openScore }) {
       const score = attemptScore(item);
       const time = calendarTime(item.createdAt, language);
       return h('li', { key: item.id, className: 'pg-rail-result' }, h('strong', null, title),
-        h('small', null, score.finalScore ?? score.referenceScore ?? '—', ' · ', score.scoreIsFinal ? msg('最终分', 'Final score') : submissionStatus(item).label,
+        h('small', null, formatAttemptScore(score.finalScore ?? score.referenceScore, score.scoring.scoreMax), ' · ', score.scoreIsFinal ? msg('最终分', 'Final score') : submissionStatus(item).label,
           time ? h('time', { dateTime: time.dateTime, title: time.title }, ' · ', time.label) : null),
         h('button', { type: 'button', className: 'pg-button pg-rail-result-link',
           'aria-label': msg(`查看提交 #${item.id} 的评分`, `View score for submission #${item.id}`),

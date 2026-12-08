@@ -11,7 +11,7 @@ import { CatalogPanel } from './catalog/index.js';
 import { knownTaskStates, resolveControllerDestination, playgroundTaskSessions } from './tasks/sessions.js';
 import { ArchivedTaskRow, TaskDetailDrawer, TaskSummaryRow } from './tasks/list.js';
 
-function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, controllerRowsPending, controllerWorkspaceId, submissionDestination, account, accountName, authStatus, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
+function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, controllerRowsPending, controllerWorkspaceId, submissionDestination, account, accountName, authStatus, authRevision, catalogDestination, login, previewToken, saveToken, clearToken, credentialChanges, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
   const catalog = useSessions((state) => state);
   // DSH's archive set lives on the workspace list snapshot. Without it nothing counts as archived and
@@ -241,7 +241,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     } finally { action.finish(); }
   };
   if (section === 'submissions') return h(SubmitPage, {
-    active, account, accountName, authStatus, destination, resolution, owners: knownTaskStates(catalog, archivedIds), destinationError: lostTarget ? unavailable : '',
+    active, account, accountName, authStatus, authRevision, destination, resolution, owners: knownTaskStates(catalog, archivedIds), destinationError: lostTarget ? unavailable : '',
     workspaces: workspaceSnapshot?.items, taskSessions, archivedTasks, archive,
     byId: catalog.byId, projections: catalog.projectionsBySession, selected: session?.id, select: (id) => {
       const address = controllerTaskAddresses?.get(id);
@@ -269,7 +269,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         h('h1', null, msg('Playground 主控面板', 'Playground controller panel')),
         h('button', { className: 'pg-button', onClick: () => requestTask({ kind: 'controller' }) }, msg('打开工作区主控', 'Open workspace controller')),
         h('button', { className: 'pg-button', onClick: () => openable ? openTask(openable.id) : openChat() }, openable ? msg('返回所选任务对话', 'Return to selected task chat') : msg('打开 DSH 对话', 'Open DSH chat'))),
-      libraryOnly ? null : h(AuthStatusPanel, { query, login, previewToken, saveToken, clearToken }),
+      libraryOnly ? null : h(AuthStatusPanel, { query, login, previewToken, saveToken, clearToken, credentialChanges }),
       h('p', { className: 'pg-sr-only', role: 'status', 'aria-live': 'polite' }, announcement),
       section ? null : h('div', { className: 'pg-split-control' },
         h('span', null, msg('调整左右栏宽度', 'Adjust column widths')),

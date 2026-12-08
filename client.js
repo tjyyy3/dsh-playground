@@ -950,6 +950,7 @@ function stateLabel(state, t2) {
 }
 __name(stateLabel, "stateLabel");
 var zhText = /* @__PURE__ */ __name((key2) => key2.split(".").reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key2, "zhText");
+var metricLabel = /* @__PURE__ */ __name((label2, t2 = zhText) => Object.hasOwn(locales.en.metrics, label2) ? t2(`metrics.${label2}`) : label2, "metricLabel");
 
 // src/client/controller/index.js
 var React24 = __toESM(require("react"), 1);
@@ -1184,8 +1185,7 @@ function HelpDialog({ close }) {
       h(
         "p",
         { className: "pg-help-docs" },
-        h("a", { ...externalLink, href: repository + "/blob/main/README.md#让主控处理一道题" }, msg("README 使用指南", "README usage guide")),
-        h("a", { ...externalLink, href: repository + "/blob/main/guide/material-access.md" }, msg("材料访问说明", "Material access guide"))
+        h("a", { ...externalLink, href: repository + "/blob/main/README.md#让主控处理一道题" }, msg("README 使用指南", "README usage guide"))
       )
     )
   );
@@ -1702,7 +1702,7 @@ function savedSwitchNote(attempt, current) {
   return msg(`已验证当前账号 ${target}。`, `Verified the current account as ${target}.`);
 }
 __name(savedSwitchNote, "savedSwitchNote");
-function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
+function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, credentialChanges, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
   const [state, setState] = React6.useState(null);
   const [checking, setChecking] = React6.useState(true);
   const scope = useRequestScope([query]);
@@ -1727,10 +1727,14 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
   const firstSignIn = state?.reason === "no_token" && !latest.credential && (!state.tokenSource || state.tokenSource === "none");
   const verifyFirst = settings && state?.authenticated || editing || !state?.authenticated && !firstSignIn;
   const writingToken = scope.pending("write");
+  const beginChecking = /* @__PURE__ */ __name(() => {
+    setChecking(true);
+    onStatusChange?.("checking");
+  }, "beginChecking");
   const check = /* @__PURE__ */ __name(async () => {
     const request = scope.begin("auth");
     if (!request) return;
-    setChecking(true);
+    beginChecking();
     let next;
     try {
       next = await query({ action: "auth" }, request.signal);
@@ -1743,8 +1747,16 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
       latest.credential = { user: next.authenticated ? next.user : latest.credential?.user, source: next.tokenSource || latest.credential?.source };
     }
     if (next?.authenticated) latest.verifiedAt = Date.now();
-    setState(next && typeof next === "object" ? next : {});
+    const current2 = next && typeof next === "object" ? next : {};
+    setState(current2);
     setChecking(false);
+    onStatusChange?.(
+      current2.authenticated ? "authenticated" : current2.error || ["network", "unavailable"].includes(current2.reason) ? "unavailable" : "unauthenticated",
+      current2.user,
+      current2.baseUrl,
+      current2.cliUpdate,
+      current2.reason
+    );
   }, "check");
   const cancelDraft = /* @__PURE__ */ __name(() => {
     page.abort("preview");
@@ -1769,16 +1781,19 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     setLoginDone(false);
   }, [query, active]);
   React6.useEffect(() => {
-    check();
-  }, [scope]);
-  React6.useEffect(() => {
-    onStatusChange?.(!state || checking ? "checking" : state.authenticated ? "authenticated" : state.error || ["network", "unavailable"].includes(state.reason) ? "unavailable" : "unauthenticated", state?.user, state?.baseUrl, state?.cliUpdate, state?.reason);
-  }, [state, checking, onStatusChange]);
+    const recheck = /* @__PURE__ */ __name(() => {
+      void check();
+    }, "recheck");
+    credentialChanges?.addEventListener("message", recheck);
+    recheck();
+    return () => credentialChanges?.removeEventListener("message", recheck);
+  }, [scope, credentialChanges, onStatusChange]);
   const canWrite = /* @__PURE__ */ __name(() => active && page.isCurrent() && !scope.pending("write"), "canWrite");
   const writeCredential = /* @__PURE__ */ __name(async (action, onSuccess, onError) => {
     scope.abort("auth");
     const readAfterWrite = scope.begin("write");
     if (!readAfterWrite) return;
+    beginChecking();
     try {
       await action();
       if (!readAfterWrite.isCurrent()) return;
@@ -2320,7 +2335,7 @@ var settingsCss = `
   .pg-settings-page .pg-primary:not(:disabled) { padding:0 14px; border-color:transparent }
   .pg-settings-page .pg-input { min-width:0; width:100%; height:38px; padding:0 12px; background:var(--pg-inset); border-color:var(--pg-control-line); border-radius:var(--pg-r6); font:12.5px/1.55 var(--pg-font-mono) }
   .pg-settings-page .pg-input::placeholder { color:var(--pg-label) }
-  .pg-settings-header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:56px; padding:0 16px; border-bottom:1px solid var(--pg-line); background:var(--pg-bar) }
+  .pg-settings-header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:56px; padding:0 16px; padding-inline-start:max(16px, var(--dsh-frame-leading-clearance, 0px)); border-bottom:1px solid var(--pg-line); background:var(--pg-bar) }
   .pg-settings-header .pg-settings-back { min-height:34px; border-color:var(--pg-control-line) }
   .pg-settings-escape { margin-left:auto; color:var(--pg-label); font:11px/1.55 var(--pg-font-mono) }
   .pg-settings-scroll { flex:1; min-height:0; display:flex; overflow:auto; scrollbar-color:var(--pg-control-line) var(--pg-base) }
@@ -4497,7 +4512,7 @@ var embeddedThemeTokens = {
 var embeddedThemeCss = Object.entries(embeddedThemeTokens).flatMap(([color, tokens]) => tokens.map((token) => `    --${token}:var(--pg-${color});`)).join("\n");
 var controllerPanelCss = `
   .pg-controller { height:100%; min-height:0; display:flex; flex-direction:column; background:var(--pg-base); }
-  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
+  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); padding-inline-start:max(var(--pg-s16), var(--dsh-frame-leading-clearance, 0px)); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
   .pg-controller-brand { display:flex; align-items:center; gap:10px; padding:0; border:0; color:var(--pg-text); background:transparent; cursor:pointer; }
   .pg-controller-brand:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px; }
   .pg-controller-brand img { flex:none; }
@@ -4612,14 +4627,13 @@ ${embeddedThemeCss}
   .pg-controller-tasks .pg-rail-quiet { margin:0 4px var(--pg-s12); padding:7px 0; }
   .pg-rail-attention > .pg-rail-quiet { margin-inline:0; }
   .pg-rail-action { display:grid; align-items:start; gap:6px; padding:9px var(--pg-s12); border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-control); overflow-wrap:anywhere; }
-  .pg-rail-action[data-kind=material],.pg-rail-action[data-kind=quota] { border-inline-start-color:var(--pg-accent); }
+  .pg-rail-action[data-kind=quota] { border-inline-start-color:var(--pg-accent); }
   .pg-rail-action[data-kind=failure] { border-inline-start-color:var(--pg-error); }
   .pg-rail-action h3 { margin:0; font-size:12px; font-weight:600; }
   .pg-controller-tasks .pg-rail-action p,.pg-controller-tasks .pg-rail-section p { margin:0; font-size:11.5px; }
   .pg-rail-action > .pg-button { justify-self:start; }
   .pg-rail-action .pg-actions { display:flex; flex-wrap:wrap; gap:6px; margin:0; }
   .pg-rail-action .pg-button { min-height:27px; padding:4px 9px; font-size:11.5px; }
-  .pg-rail-material-paths { margin:0; padding-inline-start:16px; color:var(--pg-muted); font:11px/1.5 var(--pg-font-mono); }
   .pg-rail-section { border-top:1px solid var(--pg-line); }
   .pg-rail-section ul { display:grid; gap:5px; list-style:none; margin:0; padding:0; }
   .pg-rail-section li { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; font-size:12px; overflow-wrap:anywhere; }
@@ -4686,7 +4700,7 @@ ${embeddedThemeCss}
   .pg-controller-raw pre { margin:0; padding:10px var(--pg-s12); border-top:1px solid var(--pg-line); white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.55 var(--pg-font-mono); }
   .pg-controller-error,.pg-controller-tasks .pg-controller-error { color:var(--pg-error); }
   @media (max-width:600px) {
-    .pg-controller-bar { gap:4px 8px; padding:4px 8px; }
+    .pg-controller-bar { gap:4px 8px; padding:4px 8px; padding-inline-start:max(8px, var(--dsh-frame-leading-clearance, 0px)); }
     .pg-controller-tabs { min-height:36px; }
     .pg-controller-workspace { min-width:0; }
     .pg-controller-chat-head { padding-inline:var(--pg-s12); }
@@ -9478,6 +9492,24 @@ function attemptScore(item) {
   return { scoring, failed, scoreIsFinal, finalScore, referenceScore: Number.isFinite(reference) && (reference !== 0 || explicitZero) ? reference : void 0 };
 }
 __name(attemptScore, "attemptScore");
+function formatAttemptScore(score, scoreMax) {
+  if (!Number.isFinite(score)) return "—";
+  return Number.isFinite(scoreMax) && scoreMax > 0 && score <= scoreMax ? `${score} / ${scoreMax}` : String(score);
+}
+__name(formatAttemptScore, "formatAttemptScore");
+function scoreDimensions(attempt) {
+  if (!attempt?.scorecard || attempt.scorecardTruncated) return [];
+  let card;
+  try {
+    card = JSON.parse(attempt.scorecard);
+  } catch {
+    return [];
+  }
+  if (!card || typeof card !== "object" || Array.isArray(card)) return [];
+  const dimensions = card.dimensions && typeof card.dimensions === "object" && !Array.isArray(card.dimensions) ? card.dimensions : card;
+  return Object.entries(dimensions).filter(([label2, score]) => label2.trim() && Number.isFinite(score));
+}
+__name(scoreDimensions, "scoreDimensions");
 function taskAttemptIds(state) {
   const ids = Array.isArray(state?.attemptIds) ? state.attemptIds.map(attemptNumber) : [attemptNumber(state?.receipt?.attemptId)];
   return [...new Set(ids.filter((id) => id !== void 0))];
@@ -10647,247 +10679,6 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
 }
 __name(CatalogPanel, "CatalogPanel");
 
-// src/client/tasks/attempts.js
-var stageTones = { final: "scored", finalLate: "scored", failed: "error", evaluating: "evaluating", incomplete: "error" };
-var receiptBundleMissing2 = /* @__PURE__ */ __name((receipt) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && Number.isSafeInteger(Number(receipt?.attemptId)) && Number(receipt.attemptId) > 0 && !platformReceivedBundle(receipt), "receiptBundleMissing");
-function taskBundleMissingIds(state) {
-  const ids = Array.isArray(state?.bundleMissingIds) ? [...state.bundleMissingIds] : [];
-  if (receiptBundleMissing2(state?.receipt)) ids.push(state.receipt.attemptId);
-  return ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
-}
-__name(taskBundleMissingIds, "taskBundleMissingIds");
-function submissionLimitsOf(state, challengeId) {
-  if (!Array.isArray(state?.submissionLimits) || challengeId === void 0 || challengeId === null) return void 0;
-  return state.submissionLimits.filter((item) => item?.challengeId === String(challengeId));
-}
-__name(submissionLimitsOf, "submissionLimitsOf");
-function submissionCountsLine(counts, limits, { datedChallenge = false } = {}) {
-  if (!counts || typeof counts !== "object" || !Number.isInteger(counts.total)) return void 0;
-  const period = { day: msg("每天", " per day"), total: msg("每人", " per person") };
-  const known = (Array.isArray(limits) ? limits : Array.isArray(counts.limits) ? counts.limits : []).filter((item) => item && Number.isSafeInteger(item.limit) || item?.source === "platform").map((item) => item.source === "statement" ? msg(
-    `题面写明${period[item.period] || ""}最多 ${item.limit} 次${typeof item.excerpt === "string" ? `（原文：${item.excerpt}）` : ""}`,
-    `The statement allows up to ${item.limit} submissions${period[item.period] || ""}${typeof item.excerpt === "string" ? ` (“${item.excerpt}”)` : ""}`
-  ) : Number.isSafeInteger(item.limit) ? msg(`平台曾返回上限 ${item.limit} 次`, `The platform reported a limit of ${item.limit}`) : msg("平台曾返回已达提交上限", "The platform reported that the submission limit was reached"));
-  const limitText = known.length ? `Submission limits: ${known.join(". ")}.` : "No submission limit found.";
-  if (counts.scope === "current_account") {
-    const history = counts.partialReasons?.includes("history_incomplete");
-    const today = history || counts.partialReasons?.includes("time_unknown");
-    if (datedChallenge) {
-      const quotaUnknown = counts.counted == null;
-      return msg(
-        `当前账号在北京时间 ${counts.date} 为本题${today ? "已核实" : "已提交"} ${counts.total} 次，${quotaUnknown ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（记录可能不完整）" : ""}。${known.join("。")}`,
-        `On ${counts.date} (Beijing time), ${counts.total} ${today ? "verified submissions" : "submissions"} for this challenge by the current account. ${quotaUnknown ? "Quota usage unknown." : `${counts.counted} counted toward quota.`}${today ? " Records may be incomplete." : ""}${known.length ? " " + known.join(". ") + "." : ""}`
-      );
-    }
-    return msg(
-      `当前账号累计${history ? "已核实 " : " "}${counts.lifetime} 次；今天（北京时间 ${counts.date}）${today ? "已核实" : "已提交"} ${counts.total} 次，${counts.counted == null ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（数据不完整）" : ""}。${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
-      `Current account, lifetime submissions${history ? " verified" : ""}: ${counts.lifetime}. Today (Beijing time, ${counts.date}): ${counts.total}${today ? " verified" : " submitted"}. ${counts.counted == null ? "Quota usage unknown" : `Counted against quota: ${counts.counted}`}.${today ? " Data is incomplete." : ""} ${limitText}`
-    );
-  }
-  return msg(
-    `今天（北京时间 ${counts.date}）已提交 ${counts.total} 次，其中占名额 ${counts.counted} 次，本人与名下 Agent 账号合计${counts.partial ? "（可能不完整）" : ""}。${Array.isArray(counts.partialReasons) && counts.partialReasons.includes("agent_private_hidden") ? "Agent 账号未公开的提交看不到，没有计入。" : ""}${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
-    `Today (Beijing time, ${counts.date}): ${counts.total} submitted, ${counts.counted} counted against quota across your account and its Agent accounts.${counts.partial ? " Counts may be incomplete." : ""}${counts.partialReasons?.includes("agent_private_hidden") ? " Private Agent submissions are excluded." : ""} ${limitText}`
-  );
-}
-__name(submissionCountsLine, "submissionCountsLine");
-function bundleSummaryLine(summary2) {
-  if (!summary2 || typeof summary2 !== "object" || !Number.isFinite(summary2.files)) return void 0;
-  const size = /* @__PURE__ */ __name((bytes) => !Number.isFinite(bytes) ? "?" : bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`, "size");
-  const named = /* @__PURE__ */ __name((item) => `${String(item?.name ?? "").split("/").pop()}${msg("（", " (")}${size(item?.bytes)}${msg("）", ")")}`, "named");
-  const largest = Array.isArray(summary2.largest) ? summary2.largest.slice(0, 3).map(named).join(msg("、", ", ")) : "";
-  const nonText = Array.isArray(summary2.nonText) ? summary2.nonText.slice(0, 3).map(named).join(msg("、", ", ")) : "";
-  return [
-    msg(`历史 ZIP 目录信息：${summary2.files} 个文件，共 ${size(summary2.totalBytes)}`, `Historical ZIP directory: ${summary2.files} files, ${size(summary2.totalBytes)} total`),
-    largest ? msg(`最大：${largest}`, `Largest: ${largest}`) : "",
-    summary2.nonTextCount ? msg(`非文本文件（按扩展名）${summary2.nonTextCount} 个：${nonText}${summary2.nonTextCount > 3 ? " 等" : ""}`, `Non-text files by extension: ${summary2.nonTextCount} (${nonText}${summary2.nonTextCount > 3 ? ", …" : ""})`) : msg("非文本文件（按扩展名）0 个", "No non-text files by extension"),
-    summary2.symlinkCount ? msg(`符号链接 ${summary2.symlinkCount} 个`, `Symbolic links: ${summary2.symlinkCount}`) : "",
-    summary2.layout && typeof summary2.layout === "object" ? msg(`外层结构：outputs/ ${summary2.layout.hasOutputs ? "有文件" : "无文件"}，arm_manifest.json ${summary2.layout.hasManifest ? "有" : "缺失"}`, `Top level: outputs/ ${summary2.layout.hasOutputs ? "contains files" : "has no files"}, arm_manifest.json ${summary2.layout.hasManifest ? "present" : "missing"}`) : "",
-    summary2.complete === false ? msg("ZIP 目录未能读完", "ZIP directory listing incomplete") : ""
-  ].filter(Boolean).join(msg("；", ". "));
-}
-__name(bundleSummaryLine, "bundleSummaryLine");
-function receiptProgress(receipt, t2 = zhText, { running = false, bundleMissing = false } = {}) {
-  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
-  const states = [scoring.state, receipt?.status];
-  const known = /* @__PURE__ */ __name((value) => value && value !== "unknown" ? value : void 0, "known");
-  const state = known(scoring.state) || known(receipt?.bundleStatus) || known(receipt?.status);
-  const uploadFailed = receipt?.ok === false && !receipt.status && !scoring.state;
-  const notReceived = Boolean(receipt) && receipt.bundleNotReceived === true && !scoreIsFinal;
-  const notUploaded = Boolean(receipt) && !failed && !scoreIsFinal && !platformReceivedBundle(receipt) && (bundleMissing || receiptBundleMissing2(receipt));
-  const reported = !failed && !scoreIsFinal && !platformReceivedBundle(receipt) ? { created: ["已创建，上传未确认", "Created; upload unconfirmed"], uploaded: ["Agent 报告已上传", "Agent reports uploaded"], unknown: ["结果未知，先核对已有提交", "Outcome unknown; reconcile existing attempts"] }[receipt?.submissionState] : void 0;
-  const receiptStage = !receipt ? "created" : notReceived ? "incomplete" : failed ? "failed" : scoreIsFinal ? states.includes("late_scored") ? "finalLate" : "final" : notUploaded ? "incomplete" : reported ? "submitted" : states.some((value) => ["queued", "evaluating", "scoring", "provisional", "pending_review"].includes(value)) ? "evaluating" : uploadFailed || states.includes("draft") ? "incomplete" : "submitted";
-  const stage = running ? "running" : receiptStage;
-  const scoreText2 = Number.isFinite(finalScore) ? `${finalScore} ${t2("progress.points")}` : referenceScore !== void 0 ? `${t2("progress.reference")} ${referenceScore}` : "—";
-  const badgeText = !receipt ? t2("progress.notSubmitted") : notReceived ? t2("progress.notReceived") : notUploaded ? t2("progress.notUploaded") : state ? stateLabel(state, t2) : receipt.ok === false ? t2("progress.notSubmitted") : t2("unknown");
-  const badgeTone = !receipt ? running ? "running" : "neutral" : receiptStage === "submitted" && receipt.bundleStatus === "incomplete" ? "warning" : stageTones[receiptStage] || "neutral";
-  const reportText = reported?.[t2("progress.points") === "分" ? 0 : 1];
-  return {
-    stage,
-    stageText: !running && reportText ? reportText : t2(`progress.${stage}`),
-    state,
-    badgeText: reportText || badgeText,
-    badgeTone,
-    scoreIsFinal,
-    score: finalScore,
-    referenceScore,
-    scoreText: scoreText2
-  };
-}
-__name(receiptProgress, "receiptProgress");
-function scoreLabel(item, t2) {
-  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(item);
-  if ([scoring.state, item?.status].includes("draft")) return void 0;
-  if (scoreIsFinal) return `${t2("finalScore")}: ${finalScore ?? "—"}`;
-  if (failed) return void 0;
-  if (referenceScore !== void 0) return `${t2("referenceScore")}: ${referenceScore}`;
-  return t2("awaitingScore");
-}
-__name(scoreLabel, "scoreLabel");
-var attemptRefreshMs = 12e4;
-var unarchiveFocusMs = 2e3;
-var noArchiveError = Object.freeze({ id: "", message: "" });
-function receiptSettled(receipt) {
-  const { failed, scoreIsFinal } = attemptScore(receipt);
-  return receipt?.bundleNotReceived === true || failed || scoreIsFinal;
-}
-__name(receiptSettled, "receiptSettled");
-var receiptAttemptId = /* @__PURE__ */ __name((receipt) => {
-  const id = Number(receipt?.attemptId);
-  return Number.isSafeInteger(id) && id > 0 ? id : void 0;
-}, "receiptAttemptId");
-var refreshConcurrency = 4;
-var visibleRefreshGapMs = 3e4;
-function receiptPending(receipt) {
-  if (receiptAttemptId(receipt) === void 0 || receipt.bundleStatus === "incomplete") return false;
-  const { stage } = receiptProgress({ ...receipt, submissionState: void 0 }, zhText);
-  if (stage === "evaluating") return true;
-  if (stage === "incomplete" && receiptBundleMissing2(receipt) && receipt.bundleNotReceived !== true) return true;
-  const awaitingReview = [attemptScore(receipt).scoring.state, receipt.status].includes("awaiting_review");
-  return stage === "submitted" && ([void 0, "submitted"].includes(receipt.status) || awaitingReview);
-}
-__name(receiptPending, "receiptPending");
-var attemptKey = /* @__PURE__ */ __name((scope, id) => scope.conflict || id === void 0 ? void 0 : JSON.stringify([scope.baseUrl, scope.challengeId, id]), "attemptKey");
-var receiptKey = /* @__PURE__ */ __name((sessionId, receipt) => JSON.stringify([
-  sessionId,
-  receipt.trackedAt,
-  receipt.confirmedAt,
-  receipt.agentReport?.state,
-  receipt.agentReport?.message
-]), "receiptKey");
-function withLatestAttempt(state, attempts, sessionId) {
-  const receipt = state?.receipt;
-  if (!receipt) return receipt;
-  const entry = attempts?.[attemptKey(taskAttemptScope(state), receiptAttemptId(receipt))];
-  const stored = entry?.overlays?.get(receiptKey(sessionId, receipt));
-  return stored ? { ...receipt, ...overlayForReceipt(receipt, stored) } : receipt;
-}
-__name(withLatestAttempt, "withLatestAttempt");
-function overlayForReceipt(receipt, stored) {
-  const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
-  const receiptEvidence = JSON.stringify([
-    parsePlatformTime(receipt.updatedAt),
-    receipt.status,
-    receipt.bundleStatus,
-    receipt.bundleNotReceived === true,
-    platformReceivedBundle(receipt),
-    scoring.state,
-    scoring.workerStatus,
-    scoreIsFinal,
-    finalScore,
-    referenceScore
-  ]);
-  const receiptWorker = parsePlatformTime(receipt.scoringQueue?.workerReceivedAt ?? receipt.lastWorkerReceivedAt);
-  if (stored?.receiptEvidence === receiptEvidence && (!Number.isFinite(receiptWorker) || receiptWorker === stored.receiptWorker)) return stored;
-  const attempt = stored ? observeAttempt(stored, receipt) ?? stored : refreshedAttemptFields({}, receipt, 1);
-  return { ...attempt, receiptEvidence, receiptWorker };
-}
-__name(overlayForReceipt, "overlayForReceipt");
-function observeAttempt(previous, incoming) {
-  if (!incoming) return void 0;
-  const order = compareAttemptRevisions(previous, incoming);
-  if (order === -1) return void 0;
-  const attempt = refreshedAttemptFields(previous, incoming, order);
-  if (order !== 1) {
-    const settled = receiptSettled(attempt);
-    if (receiptSettled(previous) && (!settled || order === 0)) return void 0;
-    if (!settled && !keepsWorkerProgress(previous, attempt)) return void 0;
-  }
-  return attempt;
-}
-__name(observeAttempt, "observeAttempt");
-function withHistoryAttempt(item, attempt, { latest, closed }) {
-  const order = attempt && (latest ? compareAttemptRevisions(item, attempt) : compareAttemptUpdates(item.updatedAt, attempt.updatedAt));
-  if (latest && order === 1) return { ...item, ...refreshedAttemptFields(item, attempt, order) };
-  const row = (closed || attempt?.bundleNotReceived === true) && item.bundleNotReceived !== true && !platformReceivedBundle(item) && !attemptScore(item).scoreIsFinal ? { ...item, bundleNotReceived: true } : item;
-  if (!attempt || receiptSettled(row) || order === -1) return row;
-  const merged = { ...row };
-  for (const field of ATTEMPT_STATE_FIELDS) if (attempt[field] != null) merged[field] = attempt[field];
-  if (!receiptSettled(merged)) return row;
-  if (order === 1) merged.updatedAt = attempt.updatedAt;
-  return merged;
-}
-__name(withHistoryAttempt, "withHistoryAttempt");
-var clock = /* @__PURE__ */ __name((time) => `${String(new Date(time).getHours()).padStart(2, "0")}:${String(new Date(time).getMinutes()).padStart(2, "0")}`, "clock");
-async function refreshAttempts(store2, keys, scope) {
-  if (!keys.length || scope.pending("attempts")) return;
-  const round = scope.begin("attempts");
-  if (!round) return;
-  const { query } = store2;
-  const wanted = keys.flatMap((key2) => {
-    const receipt = store2.receipts.get(key2);
-    if (!receipt) return [];
-    const { scope: scope2, attemptId, snapshots } = receipt;
-    return [{ key: key2, input: { action: "attempt", attemptId, ...scope2 }, snapshots }];
-  });
-  store2.startedAt = Date.now();
-  store2.publish();
-  const fresh = [];
-  let next = 0;
-  const stillTracked = /* @__PURE__ */ __name(({ key: key2, snapshots }) => [...snapshots.keys()].some((id) => store2.receipts.get(key2)?.snapshots.has(id)), "stillTracked");
-  const worker = /* @__PURE__ */ __name(async () => {
-    while (next < wanted.length && round.isCurrent()) {
-      const request = wanted[next++];
-      if (!stillTracked(request)) continue;
-      const { input } = request;
-      try {
-        const attempt = await query(input, round.signal);
-        if (!round.isCurrent()) return;
-        if (attempt?.ok !== false && attempt?.id === input.attemptId && (!input.baseUrl || attempt.baseUrl === input.baseUrl) && (!input.challengeId || String(attempt.challengeId) === input.challengeId)) {
-          fresh.push({ ...request, attempt });
-        }
-      } catch {
-      }
-    }
-  }, "worker");
-  await Promise.all(Array.from({ length: Math.min(refreshConcurrency, wanted.length) }, worker));
-  if (!round.isCurrent()) return;
-  round.finish();
-  const updates = fresh.filter(stillTracked).map(({ key: key2, snapshots, attempt }) => {
-    const previous = store2.attempts[key2];
-    const current = store2.receipts.get(key2).snapshots;
-    const overlays = /* @__PURE__ */ new Map();
-    for (const [receiptId, receipt] of snapshots) {
-      const latest = current.get(receiptId);
-      if (!latest) continue;
-      const initial = overlayForReceipt(receipt, previous?.overlays.get(receiptId));
-      const overlay = latest === receipt ? initial : overlayForReceipt(latest, initial);
-      overlays.set(receiptId, { ...overlay, ...observeAttempt(overlay, attempt) });
-    }
-    return [key2, { attempt: observeAttempt(previous?.attempt ?? {}, attempt) ?? previous?.attempt, overlays }];
-  });
-  const tracked = wanted.filter(stillTracked).length;
-  if (tracked) {
-    store2.attempts = { ...store2.attempts, ...Object.fromEntries(updates) };
-    store2.failed = updates.length < tracked;
-    if (!store2.failed) {
-      store2.refreshedAt = Date.now();
-      store2.partial = false;
-    } else if (updates.length) store2.partial = true;
-  }
-  store2.publish();
-}
-__name(refreshAttempts, "refreshAttempts");
-
 // src/client/home/styles.js
 var homeCss = `
   .pg-home { flex:1; min-width:0; overflow:auto; padding:20px clamp(16px,3.25cqw,48px) 36px; scrollbar-width:thin; }
@@ -11177,7 +10968,8 @@ function readiness({ workspace, inspection, authStatus, actions }) {
 __name(readiness, "readiness");
 function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions }) {
   const running = taskRows?.filter((row) => row.state === "running").length;
-  const score = latest ? receiptProgress(latest).score : void 0;
+  const { finalScore, referenceScore, scoring } = attemptScore(latest);
+  const score = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
   const fact = /* @__PURE__ */ __name((label2, value) => h("div", null, h("dt", null, label2), h("dd", null, value)), "fact");
   return h(
     "section",
@@ -11197,7 +10989,7 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
         ),
         latest && fact(
           msg("最近提交", "Latest submission"),
-          "#" + latest.id + (Number.isFinite(score) ? " · " + formatHomeNumber(score) : "")
+          "#" + latest.id + (Number.isFinite(finalScore) ? " · " + score : referenceScore !== void 0 ? msg(" · 参考分 ", " · Reference score ") + score : "")
         )
       ),
       h(
@@ -11817,6 +11609,250 @@ function currentReply(row) {
 }
 __name(currentReply, "currentReply");
 
+// src/client/tasks/attempts.js
+var stageTones = { final: "scored", finalLate: "scored", failed: "error", evaluating: "evaluating", incomplete: "error" };
+var receiptBundleMissing2 = /* @__PURE__ */ __name((receipt) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && Number.isSafeInteger(Number(receipt?.attemptId)) && Number(receipt.attemptId) > 0 && !platformReceivedBundle(receipt), "receiptBundleMissing");
+function taskBundleMissingIds(state) {
+  const ids = Array.isArray(state?.bundleMissingIds) ? [...state.bundleMissingIds] : [];
+  if (receiptBundleMissing2(state?.receipt)) ids.push(state.receipt.attemptId);
+  return ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
+}
+__name(taskBundleMissingIds, "taskBundleMissingIds");
+function submissionLimitsOf(state, challengeId) {
+  if (!Array.isArray(state?.submissionLimits) || challengeId === void 0 || challengeId === null) return void 0;
+  return state.submissionLimits.filter((item) => item?.challengeId === String(challengeId));
+}
+__name(submissionLimitsOf, "submissionLimitsOf");
+function submissionCountsLine(counts, limits, { datedChallenge = false } = {}) {
+  if (!counts || typeof counts !== "object" || !Number.isInteger(counts.total)) return void 0;
+  const period = { day: msg("每天", " per day"), total: msg("每人", " per person") };
+  const known = (Array.isArray(limits) ? limits : Array.isArray(counts.limits) ? counts.limits : []).filter((item) => item && Number.isSafeInteger(item.limit) || item?.source === "platform").map((item) => item.source === "statement" ? msg(
+    `题面写明${period[item.period] || ""}最多 ${item.limit} 次${typeof item.excerpt === "string" ? `（原文：${item.excerpt}）` : ""}`,
+    `The statement allows up to ${item.limit} submissions${period[item.period] || ""}${typeof item.excerpt === "string" ? ` (“${item.excerpt}”)` : ""}`
+  ) : Number.isSafeInteger(item.limit) ? msg(`平台曾返回上限 ${item.limit} 次`, `The platform reported a limit of ${item.limit}`) : msg("平台曾返回已达提交上限", "The platform reported that the submission limit was reached"));
+  const limitText = known.length ? `Submission limits: ${known.join(". ")}.` : "No submission limit found.";
+  if (counts.scope === "current_account") {
+    const history = counts.partialReasons?.includes("history_incomplete");
+    const today = history || counts.partialReasons?.includes("time_unknown");
+    if (datedChallenge) {
+      const quotaUnknown = counts.counted == null;
+      return msg(
+        `当前账号在北京时间 ${counts.date} 为本题${today ? "已核实" : "已提交"} ${counts.total} 次，${quotaUnknown ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（记录可能不完整）" : ""}。${known.join("。")}`,
+        `On ${counts.date} (Beijing time), ${counts.total} ${today ? "verified submissions" : "submissions"} for this challenge by the current account. ${quotaUnknown ? "Quota usage unknown." : `${counts.counted} counted toward quota.`}${today ? " Records may be incomplete." : ""}${known.length ? " " + known.join(". ") + "." : ""}`
+      );
+    }
+    return msg(
+      `当前账号累计${history ? "已核实 " : " "}${counts.lifetime} 次；今天（北京时间 ${counts.date}）${today ? "已核实" : "已提交"} ${counts.total} 次，${counts.counted == null ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（数据不完整）" : ""}。${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
+      `Current account, lifetime submissions${history ? " verified" : ""}: ${counts.lifetime}. Today (Beijing time, ${counts.date}): ${counts.total}${today ? " verified" : " submitted"}. ${counts.counted == null ? "Quota usage unknown" : `Counted against quota: ${counts.counted}`}.${today ? " Data is incomplete." : ""} ${limitText}`
+    );
+  }
+  return msg(
+    `今天（北京时间 ${counts.date}）已提交 ${counts.total} 次，其中占名额 ${counts.counted} 次，本人与名下 Agent 账号合计${counts.partial ? "（可能不完整）" : ""}。${Array.isArray(counts.partialReasons) && counts.partialReasons.includes("agent_private_hidden") ? "Agent 账号未公开的提交看不到，没有计入。" : ""}${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
+    `Today (Beijing time, ${counts.date}): ${counts.total} submitted, ${counts.counted} counted against quota across your account and its Agent accounts.${counts.partial ? " Counts may be incomplete." : ""}${counts.partialReasons?.includes("agent_private_hidden") ? " Private Agent submissions are excluded." : ""} ${limitText}`
+  );
+}
+__name(submissionCountsLine, "submissionCountsLine");
+function bundleSummaryLine(summary2) {
+  if (!summary2 || typeof summary2 !== "object" || !Number.isFinite(summary2.files)) return void 0;
+  const size = /* @__PURE__ */ __name((bytes) => !Number.isFinite(bytes) ? "?" : bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`, "size");
+  const named = /* @__PURE__ */ __name((item) => `${String(item?.name ?? "").split("/").pop()}${msg("（", " (")}${size(item?.bytes)}${msg("）", ")")}`, "named");
+  const largest = Array.isArray(summary2.largest) ? summary2.largest.slice(0, 3).map(named).join(msg("、", ", ")) : "";
+  const nonText = Array.isArray(summary2.nonText) ? summary2.nonText.slice(0, 3).map(named).join(msg("、", ", ")) : "";
+  return [
+    msg(`历史 ZIP 目录信息：${summary2.files} 个文件，共 ${size(summary2.totalBytes)}`, `Historical ZIP directory: ${summary2.files} files, ${size(summary2.totalBytes)} total`),
+    largest ? msg(`最大：${largest}`, `Largest: ${largest}`) : "",
+    summary2.nonTextCount ? msg(`非文本文件（按扩展名）${summary2.nonTextCount} 个：${nonText}${summary2.nonTextCount > 3 ? " 等" : ""}`, `Non-text files by extension: ${summary2.nonTextCount} (${nonText}${summary2.nonTextCount > 3 ? ", …" : ""})`) : msg("非文本文件（按扩展名）0 个", "No non-text files by extension"),
+    summary2.symlinkCount ? msg(`符号链接 ${summary2.symlinkCount} 个`, `Symbolic links: ${summary2.symlinkCount}`) : "",
+    summary2.layout && typeof summary2.layout === "object" ? msg(`外层结构：outputs/ ${summary2.layout.hasOutputs ? "有文件" : "无文件"}，arm_manifest.json ${summary2.layout.hasManifest ? "有" : "缺失"}`, `Top level: outputs/ ${summary2.layout.hasOutputs ? "contains files" : "has no files"}, arm_manifest.json ${summary2.layout.hasManifest ? "present" : "missing"}`) : "",
+    summary2.complete === false ? msg("ZIP 目录未能读完", "ZIP directory listing incomplete") : ""
+  ].filter(Boolean).join(msg("；", ". "));
+}
+__name(bundleSummaryLine, "bundleSummaryLine");
+function receiptProgress(receipt, t2 = zhText, { running = false, bundleMissing = false } = {}) {
+  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
+  const states = [scoring.state, receipt?.status];
+  const known = /* @__PURE__ */ __name((value) => value && value !== "unknown" ? value : void 0, "known");
+  const state = known(scoring.state) || known(receipt?.bundleStatus) || known(receipt?.status);
+  const uploadFailed = receipt?.ok === false && !receipt.status && !scoring.state;
+  const notReceived = Boolean(receipt) && receipt.bundleNotReceived === true && !scoreIsFinal;
+  const notUploaded = Boolean(receipt) && !failed && !scoreIsFinal && !platformReceivedBundle(receipt) && (bundleMissing || receiptBundleMissing2(receipt));
+  const reported = !failed && !scoreIsFinal && !platformReceivedBundle(receipt) ? { created: ["已创建，上传未确认", "Created; upload unconfirmed"], uploaded: ["Agent 报告已上传", "Agent reports uploaded"], unknown: ["结果未知，先核对已有提交", "Outcome unknown; reconcile existing attempts"] }[receipt?.submissionState] : void 0;
+  const receiptStage = !receipt ? "created" : notReceived ? "incomplete" : failed ? "failed" : scoreIsFinal ? states.includes("late_scored") ? "finalLate" : "final" : notUploaded ? "incomplete" : reported ? "submitted" : states.some((value) => ["queued", "evaluating", "scoring", "provisional", "pending_review"].includes(value)) ? "evaluating" : uploadFailed || states.includes("draft") ? "incomplete" : "submitted";
+  const stage = running ? "running" : receiptStage;
+  const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
+  const scoreText = Number.isFinite(finalScore) ? `${formatted} ${t2("progress.points")}` : referenceScore !== void 0 ? `${t2("progress.reference")} ${formatted}` : "—";
+  const badgeText = !receipt ? t2("progress.notSubmitted") : notReceived ? t2("progress.notReceived") : notUploaded ? t2("progress.notUploaded") : state ? stateLabel(state, t2) : receipt.ok === false ? t2("progress.notSubmitted") : t2("unknown");
+  const badgeTone = !receipt ? running ? "running" : "neutral" : receiptStage === "submitted" && receipt.bundleStatus === "incomplete" ? "warning" : stageTones[receiptStage] || "neutral";
+  const reportText = reported?.[t2("progress.points") === "分" ? 0 : 1];
+  return {
+    stage,
+    stageText: !running && reportText ? reportText : t2(`progress.${stage}`),
+    state,
+    badgeText: reportText || badgeText,
+    badgeTone,
+    scoreIsFinal,
+    score: finalScore,
+    referenceScore,
+    scoreText
+  };
+}
+__name(receiptProgress, "receiptProgress");
+function scoreLabel(item, t2) {
+  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(item);
+  if ([scoring.state, item?.status].includes("draft")) return void 0;
+  const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
+  if (scoreIsFinal) return `${t2("finalScore")}: ${formatted}`;
+  if (failed) return void 0;
+  if (referenceScore !== void 0) return `${t2("referenceScore")}: ${formatted}`;
+  return t2("awaitingScore");
+}
+__name(scoreLabel, "scoreLabel");
+var attemptRefreshMs = 12e4;
+var unarchiveFocusMs = 2e3;
+var noArchiveError = Object.freeze({ id: "", message: "" });
+function receiptSettled(receipt) {
+  const { failed, scoreIsFinal } = attemptScore(receipt);
+  return receipt?.bundleNotReceived === true || failed || scoreIsFinal;
+}
+__name(receiptSettled, "receiptSettled");
+var receiptAttemptId = /* @__PURE__ */ __name((receipt) => {
+  const id = Number(receipt?.attemptId);
+  return Number.isSafeInteger(id) && id > 0 ? id : void 0;
+}, "receiptAttemptId");
+var refreshConcurrency = 4;
+var visibleRefreshGapMs = 3e4;
+function receiptPending(receipt) {
+  if (receiptAttemptId(receipt) === void 0 || receipt.bundleStatus === "incomplete") return false;
+  const { stage } = receiptProgress({ ...receipt, submissionState: void 0 }, zhText);
+  if (stage === "evaluating") return true;
+  if (stage === "incomplete" && receiptBundleMissing2(receipt) && receipt.bundleNotReceived !== true) return true;
+  const awaitingReview = [attemptScore(receipt).scoring.state, receipt.status].includes("awaiting_review");
+  return stage === "submitted" && ([void 0, "submitted"].includes(receipt.status) || awaitingReview);
+}
+__name(receiptPending, "receiptPending");
+var attemptKey = /* @__PURE__ */ __name((scope, id) => scope.conflict || id === void 0 ? void 0 : JSON.stringify([scope.baseUrl, scope.challengeId, id]), "attemptKey");
+var receiptKey = /* @__PURE__ */ __name((sessionId, receipt) => JSON.stringify([
+  sessionId,
+  receipt.trackedAt,
+  receipt.confirmedAt,
+  receipt.agentReport?.state,
+  receipt.agentReport?.message
+]), "receiptKey");
+function withLatestAttempt(state, attempts, sessionId) {
+  const receipt = state?.receipt;
+  if (!receipt) return receipt;
+  const entry = attempts?.[attemptKey(taskAttemptScope(state), receiptAttemptId(receipt))];
+  const stored = entry?.overlays?.get(receiptKey(sessionId, receipt));
+  return stored ? { ...receipt, ...overlayForReceipt(receipt, stored) } : receipt;
+}
+__name(withLatestAttempt, "withLatestAttempt");
+function overlayForReceipt(receipt, stored) {
+  const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
+  const receiptEvidence = JSON.stringify([
+    parsePlatformTime(receipt.updatedAt),
+    receipt.status,
+    receipt.bundleStatus,
+    receipt.bundleNotReceived === true,
+    platformReceivedBundle(receipt),
+    scoring.state,
+    scoring.workerStatus,
+    scoreIsFinal,
+    finalScore,
+    referenceScore,
+    scoring.scoreMax
+  ]);
+  const receiptWorker = parsePlatformTime(receipt.scoringQueue?.workerReceivedAt ?? receipt.lastWorkerReceivedAt);
+  if (stored?.receiptEvidence === receiptEvidence && (!Number.isFinite(receiptWorker) || receiptWorker === stored.receiptWorker)) return stored;
+  const attempt = stored ? observeAttempt(stored, receipt) ?? stored : refreshedAttemptFields({}, receipt, 1);
+  return { ...attempt, receiptEvidence, receiptWorker };
+}
+__name(overlayForReceipt, "overlayForReceipt");
+function observeAttempt(previous, incoming) {
+  if (!incoming) return void 0;
+  const order = compareAttemptRevisions(previous, incoming);
+  if (order === -1) return void 0;
+  const attempt = refreshedAttemptFields(previous, incoming, order);
+  if (order !== 1) {
+    const settled = receiptSettled(attempt);
+    if (receiptSettled(previous) && (!settled || order === 0)) return void 0;
+    if (!settled && !keepsWorkerProgress(previous, attempt)) return void 0;
+  }
+  return attempt;
+}
+__name(observeAttempt, "observeAttempt");
+function withHistoryAttempt(item, attempt, { latest, closed }) {
+  const order = attempt && (latest ? compareAttemptRevisions(item, attempt) : compareAttemptUpdates(item.updatedAt, attempt.updatedAt));
+  if (latest && order === 1) return { ...item, ...refreshedAttemptFields(item, attempt, order) };
+  const row = (closed || attempt?.bundleNotReceived === true) && item.bundleNotReceived !== true && !platformReceivedBundle(item) && !attemptScore(item).scoreIsFinal ? { ...item, bundleNotReceived: true } : item;
+  if (!attempt || receiptSettled(row) || order === -1) return row;
+  const merged = { ...row };
+  for (const field of ATTEMPT_STATE_FIELDS) if (attempt[field] != null) merged[field] = attempt[field];
+  if (!receiptSettled(merged)) return row;
+  if (order === 1) merged.updatedAt = attempt.updatedAt;
+  return merged;
+}
+__name(withHistoryAttempt, "withHistoryAttempt");
+var clock = /* @__PURE__ */ __name((time) => `${String(new Date(time).getHours()).padStart(2, "0")}:${String(new Date(time).getMinutes()).padStart(2, "0")}`, "clock");
+async function refreshAttempts(store2, keys, scope) {
+  if (!keys.length || scope.pending("attempts")) return;
+  const round = scope.begin("attempts");
+  if (!round) return;
+  const { query } = store2;
+  const wanted = keys.flatMap((key2) => {
+    const receipt = store2.receipts.get(key2);
+    if (!receipt) return [];
+    const { scope: scope2, attemptId, snapshots } = receipt;
+    return [{ key: key2, input: { action: "attempt", attemptId, ...scope2 }, snapshots }];
+  });
+  store2.startedAt = Date.now();
+  store2.publish();
+  const fresh = [];
+  let next = 0;
+  const stillTracked = /* @__PURE__ */ __name(({ key: key2, snapshots }) => [...snapshots.keys()].some((id) => store2.receipts.get(key2)?.snapshots.has(id)), "stillTracked");
+  const worker = /* @__PURE__ */ __name(async () => {
+    while (next < wanted.length && round.isCurrent()) {
+      const request = wanted[next++];
+      if (!stillTracked(request)) continue;
+      const { input } = request;
+      try {
+        const attempt = await query(input, round.signal);
+        if (!round.isCurrent()) return;
+        if (attempt?.ok !== false && attempt?.id === input.attemptId && (!input.baseUrl || attempt.baseUrl === input.baseUrl) && (!input.challengeId || String(attempt.challengeId) === input.challengeId)) {
+          fresh.push({ ...request, attempt });
+        }
+      } catch {
+      }
+    }
+  }, "worker");
+  await Promise.all(Array.from({ length: Math.min(refreshConcurrency, wanted.length) }, worker));
+  if (!round.isCurrent()) return;
+  round.finish();
+  const updates = fresh.filter(stillTracked).map(({ key: key2, snapshots, attempt }) => {
+    const previous = store2.attempts[key2];
+    const current = store2.receipts.get(key2).snapshots;
+    const overlays = /* @__PURE__ */ new Map();
+    for (const [receiptId, receipt] of snapshots) {
+      const latest = current.get(receiptId);
+      if (!latest) continue;
+      const initial = overlayForReceipt(receipt, previous?.overlays.get(receiptId));
+      const overlay = latest === receipt ? initial : overlayForReceipt(latest, initial);
+      overlays.set(receiptId, { ...overlay, ...observeAttempt(overlay, attempt) });
+    }
+    return [key2, { attempt: observeAttempt(previous?.attempt ?? {}, attempt) ?? previous?.attempt, overlays }];
+  });
+  const tracked = wanted.filter(stillTracked).length;
+  if (tracked) {
+    store2.attempts = { ...store2.attempts, ...Object.fromEntries(updates) };
+    store2.failed = updates.length < tracked;
+    if (!store2.failed) {
+      store2.refreshedAt = Date.now();
+      store2.partial = false;
+    } else if (updates.length) store2.partial = true;
+  }
+  store2.publish();
+}
+__name(refreshAttempts, "refreshAttempts");
+
 // src/client/tasks/submit-evidence.js
 var needsQuotaDecision = /* @__PURE__ */ __name((request) => request?.status === "awaiting_user" && request.policy?.askFirst !== false, "needsQuotaDecision");
 function submissionStatus(item, bundleMissing) {
@@ -11869,18 +11905,6 @@ function compareFinalScores(first, second) {
   return a.finalScore - b.finalScore;
 }
 __name(compareFinalScores, "compareFinalScores");
-function scoreDimensions(attempt) {
-  if (attempt?.scorecardTruncated) return [];
-  let dimensions;
-  try {
-    dimensions = JSON.parse(attempt?.scorecard ?? "null")?.dimensions;
-  } catch {
-    return [];
-  }
-  if (!dimensions || typeof dimensions !== "object" || Array.isArray(dimensions)) return [];
-  return Object.entries(dimensions).filter(([label2, score]) => label2.trim() && Number.isFinite(score));
-}
-__name(scoreDimensions, "scoreDimensions");
 var sortSubmissionRows = /* @__PURE__ */ __name((a, b) => (parsePlatformTime(b.createdAt) || 0) - (parsePlatformTime(a.createdAt) || 0) || b.id - a.id, "sortSubmissionRows");
 function attributedAttempt(state, attempt) {
   const scope = taskAttemptScope(state);
@@ -12383,7 +12407,7 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
         h("dl", { className: "pg-metrics" }, data.metrics.map((item) => h(
           "div",
           { key: item.label, className: "pg-metric" },
-          h("dt", null, Object.hasOwn(locales.en.metrics, item.label) ? t2(`metrics.${item.label}`) : item.label),
+          h("dt", null, metricLabel(item.label, t2)),
           h("dd", null, String(item.score))
         ))),
         h("p", { className: "pg-note" }, t2("metricHint"))
@@ -12420,333 +12444,6 @@ function submissionBelongsTo(request, account, platform, workspaceId) {
   return request?.expectedAccount?.id != null && account != null && String(request.expectedAccount.id) === String(account) && (!request.workspaceId || request.workspaceId === workspaceId) && (!request.baseUrl || webRootOf(request.baseUrl) === platform);
 }
 __name(submissionBelongsTo, "submissionBelongsTo");
-function MaterialPermissions({ sessionId, request, materials, resume, disabled, inline, owner, activeView, materialChanges, railTitle, reportAttention, controllerDetail, expanded }) {
-  const revision = React20.useSyncExternalStore(
-    materialChanges?.subscribe ?? noSubscription,
-    () => materialChanges?.revision(sessionId) ?? 0
-  );
-  const rail = railTitle !== void 0 || controllerDetail && !expanded;
-  const scope = useRequestScope([sessionId, rail ? void 0 : request?.requestId, rail ? void 0 : request?.operation, materials, owner]);
-  const [status, setStatus] = React20.useState({});
-  const latestRevision = /* @__PURE__ */ __name(() => materialChanges?.revision(sessionId) ?? 0, "latestRevision");
-  const { snapshot, error, explicitError } = status.scope === scope && (rail || status.revision === revision) ? status : {};
-  const hasRequests = Boolean(snapshot?.requests.length);
-  const visibleError = !rail || hasRequests || explicitError ? error : void 0;
-  const view = useRequestScope([scope, JSON.stringify(snapshot?.requests.map(({ requestId }) => requestId))]);
-  const controls = useRequestScope([view, disabled]);
-  const [selection, setSelection] = React20.useState({});
-  const choices = selection.scope === scope ? selection.choices : {};
-  useAttentionPresence(reportAttention, hasRequests);
-  const choose = /* @__PURE__ */ __name((requestId, change) => {
-    if (!controls.isCurrent() || disabled || scope.pending("action")) return;
-    setSelection((previous) => {
-      const choices2 = previous.scope === scope ? previous.choices : {};
-      return { scope, choices: { ...choices2, [requestId]: { ...choices2[requestId], ...change } } };
-    });
-  }, "choose");
-  const defaults = { scope: "operation", recursive: false };
-  const [busyScope, setBusyScope] = React20.useState(null);
-  const busy = busyScope === scope;
-  const setError = /* @__PURE__ */ __name((error2, at = latestRevision(), explicitError2 = false) => setStatus((previous) => ({
-    scope,
-    revision: at,
-    snapshot: previous.scope === scope && (rail || previous.revision === at) ? previous.snapshot : void 0,
-    error: error2,
-    explicitError: explicitError2
-  })), "setError");
-  const hint = rail ? request?.requestId : void 0;
-  const reading = React20.useRef(null);
-  const latestRead = React20.useRef(null);
-  const refresh = /* @__PURE__ */ __name((explicit = false) => {
-    if (activeView === false) return;
-    const at = latestRevision();
-    const currentRead = reading.current;
-    if (scope.pending("status") && currentRead?.scope === scope && (rail || currentRead.at === at)) {
-      currentRead.explicit ||= explicit;
-      return currentRead.done;
-    }
-    const read = scope.begin("status");
-    if (!read) return;
-    const flight = { scope, at, explicit, done: void 0 };
-    reading.current = flight;
-    const isCurrent = /* @__PURE__ */ __name(() => read.isCurrent() && at === latestRevision() && hint === latestRead.current?.hint, "isCurrent");
-    const run = /* @__PURE__ */ __name(async () => {
-      try {
-        const value = await materials({ action: "status", sessionId });
-        if (!isCurrent()) return;
-        if (value.ok === false) throw new Error(value.error.message);
-        const requests = !rail && request?.operation ? value.requests.filter((item) => item.operation !== request.operation || item.requestId === request.requestId) : value.requests;
-        setStatus({ scope, revision: at, snapshot: { ...value, requests } });
-      } catch (failure) {
-        if (isCurrent()) setError(failure.message, at, flight.explicit);
-      } finally {
-        const finishedCurrent = read.isCurrent();
-        read.finish();
-        if (reading.current === flight) {
-          reading.current = null;
-          const latest = latestRead.current;
-          if (finishedCurrent && latest?.scope === scope && (latest.hint !== hint || at !== latestRevision())) {
-            await latest.refresh(flight.explicit);
-          }
-        }
-      }
-    }, "run");
-    flight.done = run();
-    return flight.done;
-  }, "refresh");
-  React20.useLayoutEffect(() => {
-    latestRead.current = { scope, hint, refresh };
-  });
-  const requestHint = React20.useRef(null);
-  React20.useEffect(() => {
-    const hintChanged = requestHint.current !== hint;
-    requestHint.current = hint;
-    if (!snapshot || status.revision !== revision || hintChanged) void refresh();
-  }, [scope, activeView, revision, hint]);
-  const act = /* @__PURE__ */ __name(async (input) => {
-    if (!controls.isCurrent() || disabled || scope.pending("action") || revision !== latestRevision()) return;
-    const action = scope.begin("action");
-    if (!action) return;
-    const isCurrent = /* @__PURE__ */ __name(() => action.isCurrent() && view.isCurrent(), "isCurrent");
-    scope.abort("status");
-    setBusyScope(scope);
-    setError("");
-    let changed = false;
-    try {
-      const result = await materials({ ...input, sessionId });
-      if (result.ok === false) {
-        if (input.action === "revoke" && result.error.code === "identity_unknown") {
-          materialChanges?.publish(sessionId);
-          if (isCurrent()) await refresh(true);
-        }
-        throw new Error(result.error.message);
-      }
-      changed = true;
-      if (railTitle && !isCurrent()) return;
-      let continuation;
-      if (input.action === "authorize") {
-        if (result.input?.material_request_id !== input.requestId) throw new Error(msg("材料请求已变化，请刷新权限。", "The material request changed. Refresh access."));
-        continuation = await resume(result.input, isCurrent);
-      }
-      if (isCurrent()) {
-        materialChanges?.publish(sessionId);
-        if (rail && input.requestId) setStatus((previous) => ({
-          scope,
-          revision: latestRevision(),
-          snapshot: {
-            ...previous.snapshot,
-            requests: (previous.snapshot?.requests || []).filter(({ requestId }) => requestId !== input.requestId)
-          }
-        }));
-        changed = false;
-        await refresh(true);
-        if (rail && action.isCurrent() && continuation?.ok === false && continuation.error) setError(continuation.error.message, latestRevision(), true);
-      }
-    } catch (failure) {
-      if (isCurrent()) setError(failure.message, latestRevision(), true);
-    } finally {
-      const finishedCurrent = action.isCurrent();
-      action.finish();
-      if (finishedCurrent) setBusyScope(null);
-      if (changed) materialChanges?.publish(sessionId);
-    }
-  }, "act");
-  const refreshFromView = /* @__PURE__ */ __name(() => view.isCurrent() && !scope.pending("action") ? refresh(true) : void 0, "refreshFromView");
-  const deny = /* @__PURE__ */ __name((item) => h("button", {
-    type: "button",
-    className: "pg-button",
-    disabled: disabled || busy,
-    onClick: /* @__PURE__ */ __name(() => act({ action: "deny", requestId: item.requestId }), "onClick")
-  }, msg("拒绝本次请求", "Deny this request")), "deny");
-  const scopeText = /* @__PURE__ */ __name((item) => msg(`${item.kind === "directory" ? `目录（${item.recursive ? "含子目录" : "仅直接文件"}）` : "文件"}：${item.path}`, `${item.kind === "directory" ? `Directory (${item.recursive ? "including subfolders" : "direct files only"})` : "File"}: ${item.path}`), "scopeText");
-  const resumeHandoffLabel = msg("继续交接", "Resume handoff");
-  if (railTitle || controllerDetail && !expanded) {
-    const cards = h(
-      React20.Fragment,
-      null,
-      ...(snapshot?.requests || []).map((item) => h(
-        "article",
-        { key: item.requestId, className: "pg-rail-action", "data-kind": "material" },
-        h("h3", null, msg("材料授权", "Material access"), railTitle ? " · " + railTitle : ""),
-        h("p", null, item.resumable ? msg("这些材料已授权，可以继续交接。", "These materials are approved. You can resume the handoff.") : item.operation === "submit" ? msg("允许引用下列工作区外材料并继续提交请求。", "Allow the materials outside the workspace below and continue the submission request.") : msg("允许记录下列工作区外材料的引用。", "Allow the references below to materials outside the workspace.")),
-        h("ul", { className: "pg-rail-material-paths" }, item.scopes.map((entry) => h("li", { key: entry.path }, scopeText(entry)))),
-        h(
-          "div",
-          { className: "pg-actions" },
-          h("button", {
-            type: "button",
-            className: "pg-button pg-primary",
-            disabled: disabled || busy,
-            onClick: /* @__PURE__ */ __name(() => act({ action: "authorize", requestId: item.requestId, ...defaults }), "onClick")
-          }, item.resumable ? resumeHandoffLabel : msg("允许", "Allow")),
-          deny(item)
-        ),
-        item.resumable ? null : h("p", null, msg("授权范围为所列路径，仅限本次操作。", "Access covers the listed paths for this operation only."))
-      )),
-      visibleError ? h(
-        "p",
-        { className: "pg-error pg-rail-action", role: "alert" },
-        visibleError,
-        h("button", { type: "button", className: "pg-button", disabled: busy, onClick: refreshFromView }, msg("刷新权限", "Refresh access"))
-      ) : null
-    );
-    return controllerDetail && hasRequests ? h(
-      "details",
-      null,
-      h("summary", null, msg("等你处理 · 查看材料授权", "Needs your attention · Review material access")),
-      cards
-    ) : cards;
-  }
-  if (inline) return h(
-    "aside",
-    { className: "pg-submit-access", "aria-label": msg("外部材料权限", "External material permissions") },
-    h(
-      "header",
-      null,
-      h("h2", null, h("span", { className: "pg-submit-lock", "aria-hidden": true }), msg("外部材料权限", "External material permissions")),
-      snapshot?.requests.length ? h("span", { className: "pg-submit-pending" }, msg(`${snapshot.requests.length} 待处理`, `${snapshot.requests.length} pending`)) : null
-    ),
-    ...(snapshot?.requests || []).map((item) => {
-      const choice = { ...defaults, ...choices[item.requestId] };
-      return h(
-        "div",
-        { key: item.requestId, className: "pg-submit-access-card" },
-        h("p", null, item.resumable ? msg("这些材料已授权，可以继续交接。", "These materials are approved. You can resume the handoff.") : msg("Agent 请求引用工作区外的材料", "The Agent requests materials outside the workspace")),
-        ...item.scopes.map((entry) => h(
-          "div",
-          { key: entry.path, className: "pg-submit-path" },
-          h("code", null, entry.path),
-          h(
-            "small",
-            null,
-            entry.kind === "directory" ? msg("目录", "Directory") : msg("文件", "File"),
-            " · ",
-            item.operation === "submit" ? msg("用途：提交材料引用", "Purpose: submission materials") : msg("用途：记录材料引用", "Purpose: record material references")
-          )
-        )),
-        item.resumable ? null : h(
-          "fieldset",
-          { disabled: disabled || busy },
-          h("legend", null, msg("允许范围", "Allow access for")),
-          [
-            ["operation", msg("仅本次操作允许", "This operation only"), msg("默认 · 只用于这一次交接", "Default · This handoff only")],
-            ["task", msg("本次任务内允许", "This task"), msg("按路径和用途限定", "Limited to these paths and this purpose")]
-          ].map(([value, label2, hint2]) => h(
-            "label",
-            { key: value, className: "pg-submit-radio", "data-selected": value === choice.scope },
-            h("input", { type: "radio", name: `material-scope-${item.requestId}`, checked: choice.scope === value, onChange: /* @__PURE__ */ __name(() => choose(item.requestId, { scope: value }), "onChange") }),
-            h("span", null, label2, h("small", null, hint2))
-          )),
-          item.scopes.some((entry) => entry.kind === "directory") ? h(
-            "label",
-            { className: "pg-submit-recursive" },
-            h("input", { type: "checkbox", checked: choice.recursive, onChange: /* @__PURE__ */ __name((event) => choose(item.requestId, { recursive: event.target.checked }), "onChange") }),
-            msg("目录授权包含子目录", "Include subfolders in directory access")
-          ) : null
-        ),
-        h("p", null, msg("平台提交仍需单独请求。任务结束、切换工作区或宿主重启后授权失效。", "Submitting to the platform requires a separate request. Access expires when the task ends, the workspace changes, or the host restarts.")),
-        h(
-          "div",
-          { className: "pg-actions" },
-          h(
-            "button",
-            {
-              type: "button",
-              className: "pg-button pg-primary",
-              disabled: disabled || busy,
-              onClick: /* @__PURE__ */ __name(() => act({ action: "authorize", requestId: item.requestId, ...choice }), "onClick")
-            },
-            item.resumable ? resumeHandoffLabel : item.operation === "submit" ? msg("允许引用并继续交接", "Allow references and resume handoff") : msg("允许引用并继续记录", "Allow references and resume recording")
-          ),
-          deny(item)
-        )
-      );
-    }),
-    snapshot?.grants.length ? h(
-      "section",
-      { className: "pg-submit-grants" },
-      h("small", null, msg("本次任务已允许的范围", "Access granted for this task")),
-      ...snapshot.grants.map((entry, index) => h(
-        "div",
-        { key: `${entry.path}:${index}`, className: "pg-submit-path" },
-        h("code", null, entry.path),
-        h("small", null, entry.kind !== "directory" ? msg("文件", "File") : entry.recursive ? msg("目录 · 包含子目录", "Directory · Includes subfolders") : msg("目录 · 仅直接文件", "Directory · Direct files only"))
-      )),
-      h(
-        "button",
-        { type: "button", className: "pg-submit-link pg-submit-revoke", disabled: disabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") },
-        msg("撤销本任务全部材料授权", "Revoke all material access for this task")
-      )
-    ) : null,
-    snapshot && !snapshot.requests.length && !snapshot.grants.length ? h("p", null, msg("没有待授权的外部材料或任务级授权。", "No pending external materials or task grants.")) : null,
-    error ? h("p", { className: "pg-error", role: "alert" }, error, snapshot?.requests.length ? null : h("button", {
-      type: "button",
-      className: "pg-submit-link",
-      disabled: busy,
-      onClick: refreshFromView
-    }, msg("刷新权限", "Refresh access"))) : null,
-    snapshot?.requests.length ? h(
-      "footer",
-      null,
-      h(
-        "div",
-        null,
-        h("small", null, msg("结果未知时", "When the outcome is unknown")),
-        h("button", { type: "button", className: "pg-submit-link", disabled: busy, onClick: refreshFromView }, msg("刷新权限", "Refresh access"))
-      ),
-      h("p", null, msg("先核对已有提交，再决定是否新建。取消生成无法撤回已发生的服务器写入。", "Check existing submissions before creating another. Stopping generation cannot undo completed server writes."))
-    ) : null
-  );
-  return h(
-    "section",
-    { className: "pg-confirm", "aria-label": msg("外部材料权限", "External material permissions") },
-    h("h4", null, msg("外部材料权限", "External material permissions")),
-    h("p", { className: "pg-note" }, msg("仅用于当前任务所列比赛材料引用和后续读取。此授权不代表同意提交；平台提交仍需单独请求。任务结束、工作区切换或宿主重启后失效。", "Access covers the listed material references and subsequent reads for this task. Submitting to the platform requires a separate request. Access expires when the task ends, the workspace changes, or the host restarts.")),
-    ...(snapshot?.requests || []).map((item) => h(
-      "div",
-      { key: item.requestId, className: "pg-form" },
-      h("p", { className: "pg-note" }, item.resumable ? msg("这些材料已授权，可以继续交接。", "These materials are approved. You can resume the handoff.") : item.operation === "submit" ? msg("为已请求的提交传递材料引用。授权后继续交接，配额例外仍需答复。", "Pass material references for the requested submission. Granting access resumes the handoff. Quota exceptions still require your response.") : msg("记录材料引用。授权后继续记录，不会上传。", "Record material references. Granting access resumes recording without uploading files.")),
-      ...item.scopes.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
-      item.resumable ? null : h("label", { className: "pg-field" }, msg("允许范围", "Allow access for"), h(
-        "select",
-        { value: choices[item.requestId]?.scope ?? defaults.scope, disabled: disabled || busy, onChange: /* @__PURE__ */ __name((event) => choose(item.requestId, { scope: event.target.value }), "onChange") },
-        h("option", { value: "operation" }, msg("仅本次操作允许", "This operation only")),
-        h("option", { value: "task" }, msg("本次任务内允许", "This task"))
-      )),
-      !item.resumable && item.scopes.some((entry) => entry.kind === "directory") ? h(
-        "label",
-        { className: "pg-field" },
-        h("input", { type: "checkbox", checked: choices[item.requestId]?.recursive ?? defaults.recursive, disabled: disabled || busy, onChange: /* @__PURE__ */ __name((event) => choose(item.requestId, { recursive: event.target.checked }), "onChange") }),
-        msg("目录授权包含子目录", "Include subfolders in directory access")
-      ) : null,
-      h(
-        "div",
-        { className: "pg-actions" },
-        h(
-          "button",
-          {
-            className: "pg-button pg-primary",
-            disabled: disabled || busy,
-            onClick: /* @__PURE__ */ __name(() => act({ action: "authorize", requestId: item.requestId, ...defaults, ...choices[item.requestId] }), "onClick")
-          },
-          item.resumable ? resumeHandoffLabel : item.operation === "submit" ? msg("允许引用并继续交接", "Allow references and resume handoff") : msg("允许引用并继续记录", "Allow references and resume recording")
-        ),
-        deny(item)
-      )
-    )),
-    snapshot?.grants?.length ? h(
-      React20.Fragment,
-      null,
-      h("p", { className: "pg-note" }, msg("本次任务已允许的范围", "Access granted for this task")),
-      ...snapshot.grants.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
-      h("button", { className: "pg-button", disabled: disabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") }, msg("撤销本任务全部材料授权", "Revoke all material access for this task"))
-    ) : null,
-    snapshot && !snapshot.requests.length && !snapshot.grants.length ? h("p", { className: "pg-note" }, msg("没有待授权的外部材料，也没有任务级授权。", "No external materials await approval and this task has no active grants.")) : null,
-    h("button", { className: "pg-button", disabled: busy, onClick: refreshFromView }, msg("刷新材料权限", "Refresh permissions")),
-    error ? h("p", { className: "pg-error", role: "alert" }, error) : null
-  );
-}
-__name(MaterialPermissions, "MaterialPermissions");
 function useAttentionPresence(report, present) {
   React20.useLayoutEffect(() => {
     if (!report || !present) return;
@@ -12765,7 +12462,6 @@ function TaskWorkflow({
   allowed,
   run,
   submission,
-  materials,
   t: t2,
   inline,
   renderInline,
@@ -12776,7 +12472,6 @@ function TaskWorkflow({
   activeView = true,
   diagnostics,
   suppressError,
-  materialChanges,
   submissionChanges,
   rail,
   controllerDetail,
@@ -12804,7 +12499,7 @@ function TaskWorkflow({
   }, "readShared");
   const shared = React20.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, readShared);
   const sharedIsCurrent = /* @__PURE__ */ __name(() => readShared() === shared, "sharedIsCurrent");
-  const projection = JSON.stringify([state?.submission, state?.materialAccess]);
+  const projection = JSON.stringify(state?.submission);
   const operation = useRequestScope([identity, projection, allowed, run, submission]);
   const materialFields = JSON.stringify(state?.materials);
   const [draft, setDraft] = React20.useState({});
@@ -12828,47 +12523,7 @@ function TaskWorkflow({
   React20.useLayoutEffect(() => {
     committed.current = { submissionKey, requestId: state?.submission?.requestId };
   }, [submissionKey, state?.submission?.requestId]);
-  const accessRequest = current.accessRequest ?? state?.materialAccess;
-  const [accessVisibility, setAccessVisibility] = React20.useState({});
-  const showAccess = accessVisibility.operation === operation ? accessVisibility.visible : !controllerDetail && Boolean(accessRequest);
-  const controlsScope = useRequestScope([
-    operation,
-    running,
-    request?.requestId,
-    request?.status,
-    accessRequest?.requestId,
-    JSON.stringify(files),
-    review?.id,
-    review?.taskLabel,
-    review?.artifact,
-    review?.completedAt,
-    reviewedMaterialsVersion
-  ]);
-  const resumeIdentity = React20.useMemo(() => ({}), [
-    authorizationScope,
-    sessionId,
-    task?.challengeId,
-    task?.baseUrl,
-    task?.mode,
-    workspaceId,
-    cwd,
-    account,
-    platform,
-    allowed,
-    run,
-    submission,
-    materials,
-    request?.requestId,
-    request?.status,
-    accessRequest?.requestId,
-    accessRequest?.operation,
-    reviewInChat
-  ]);
-  const currentResume = React20.useRef(null);
-  React20.useLayoutEffect(() => {
-    currentResume.current = resumeIdentity;
-  }, [resumeIdentity]);
-  const permissionsOwner = useRequestScope([identity, resumeIdentity]);
+  const controlsScope = useRequestScope([operation, running, request?.requestId, request?.status, JSON.stringify(files), review?.id, review?.taskLabel, review?.artifact, review?.completedAt, reviewedMaterialsVersion]);
   const setFiles = /* @__PURE__ */ __name((files2) => {
     if (controlsScope.isCurrent() && !operation.pending("action")) setDraft({ identity, revision: materialFields, files: files2 });
   }, "setFiles");
@@ -12880,7 +12535,6 @@ function TaskWorkflow({
     const mutatesSubmission = submits || input.action === "cancel";
     try {
       const result = mutatesSubmission ? await submission({ ...input, sessionId }) : await run(sessionId, input);
-      const materialRequest = result.workflow?.kind === "material-access" ? result.workflow.request : void 0;
       if (!sharedIsCurrent() || input.requestId && result.submission && result.submission.requestId !== input.requestId) {
         if (isCurrent()) update({ busy: false });
         return;
@@ -12890,17 +12544,10 @@ function TaskWorkflow({
           busy: false,
           submissionFailure: result.ok === false && submits,
           error: result.ok === false ? result.error?.message || result.note || msg("操作未完成", "Operation did not finish") : "",
-          ...result.submission ? { request: result.submission } : {},
-          ...materialRequest ? { accessRequest: materialRequest } : {}
+          ...result.submission ? { request: result.submission } : {}
         });
-        if (materialRequest) setAccessVisibility({ operation, visible: true });
       }
-      if (!mutatesSubmission || !canPublish()) return result;
-      if (result.ok === false && !result.submission && !materialRequest) {
-        if (input.expectedMaterials && refreshProjections) void refreshProjections(sessionId).catch(() => {
-        });
-        return result;
-      }
+      if (!mutatesSubmission || !canPublish() || result.ok === false && !result.submission) return result;
       const { submissionKey: currentKey, requestId: projectedId } = committed.current;
       const resultId = result.submission?.requestId;
       if (currentKey === submissionKey && projectedId !== initialProjectedId && projectedId !== resultId) return;
@@ -12926,8 +12573,11 @@ function TaskWorkflow({
       return { ok: false, error: { message: failure.message } };
     }
   }, "execute");
+  const decisionDisabled = busy || !allowed || !taskInScope || !activeView;
+  const taskControlDisabled = decisionDisabled || running;
   const act = /* @__PURE__ */ __name(async (input) => {
-    if (!activeView || !allowed || !taskInScope || running && input.action !== "cancel" || !controlsScope.isCurrent() || !sharedIsCurrent() || operation.pending("action")) return;
+    const actionDisabled = ["cancel", "confirm_quota"].includes(input.action) ? decisionDisabled : taskControlDisabled;
+    if (actionDisabled || !controlsScope.isCurrent() || !sharedIsCurrent() || operation.pending("action")) return;
     if (input.action === "request" && (active || pendingQuota)) return;
     if (input.action === "confirm_quota" && (!showQuota || input.requestId !== request.requestId)) return;
     if (input.action === "confirm_quota" && review && (!reviewedMaterials || JSON.stringify(input.expectedMaterials) !== reviewedMaterialsVersion)) return;
@@ -12941,40 +12591,8 @@ function TaskWorkflow({
       action.finish();
     }
   }, "act");
-  const resume = /* @__PURE__ */ __name(async (input, permissionIsCurrent) => {
-    if (reviewInChat && input.action === "request") return;
-    const ownsResume = /* @__PURE__ */ __name(() => currentResume.current === resumeIdentity && (authorizationScope ?? permissionsOwner).isCurrent(), "ownsResume");
-    if (!allowed || !taskInScope || !ownsResume() || !sharedIsCurrent() || operation.pending("action")) return;
-    const action = permissionIsCurrent() ? operation.begin("action") : void 0;
-    const isCurrent = /* @__PURE__ */ __name(() => Boolean(action?.isCurrent() && permissionIsCurrent()), "isCurrent");
-    const canPublish = /* @__PURE__ */ __name(() => completionScope?.isCurrent() ?? (ownsResume() && (isCurrent() || !rail && authorizationScope && !identity.isCurrent())), "canPublish");
-    try {
-      return await execute(input, isCurrent, canPublish);
-    } finally {
-      action?.finish();
-    }
-  }, "resume");
-  const disabled = busy || running || !allowed || !taskInScope || !activeView;
-  const [snoozed, setSnoozed] = React20.useState(null);
-  const later = snoozed?.identity === identity && snoozed.requestId === request?.requestId;
-  useAttentionPresence(rail === "quota" ? reportAttention : void 0, Boolean(showQuota || error));
   const quotaCard = React20.useId();
-  const permissions = /* @__PURE__ */ __name((inline2, railTitle) => h(MaterialPermissions, {
-    sessionId,
-    request: accessRequest,
-    materials,
-    resume,
-    disabled,
-    inline: inline2,
-    owner: railTitle === void 0 ? permissionsOwner : identity,
-    activeView,
-    materialChanges,
-    railTitle,
-    reportAttention,
-    controllerDetail,
-    expanded: showAccess
-  }), "permissions");
-  if (rail === "material") return materials && taskInScope ? permissions(false, task.title || task.challengeId) : null;
+  useAttentionPresence(rail === "quota" ? reportAttention : void 0, Boolean(showQuota || error));
   if (rail === "quota") {
     if (!showQuota) {
       return error ? h("p", { className: "pg-error pg-rail-action", role: "alert" }, error) : null;
@@ -12987,31 +12605,21 @@ function TaskWorkflow({
       h("h3", null, msg("待确认的提交", "Submission awaiting confirmation"), " · ", task.title || task.challengeId),
       h("p", null, msg("今天已占名额", "Quota used today"), " ", counts?.counted ?? "—", " / ", limit ?? "—"),
       h("p", null, msg("本题累计提交", "Challenge submissions"), " ", counts?.lifetime ?? "—"),
-      later ? h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => {
-        if (controlsScope.isCurrent()) setSnoozed(null);
-      }, "onClick") }, msg("查看提交确认", "Review submission")) : h(
+      h(
         "div",
         { className: "pg-actions" },
         h("button", {
           type: "button",
           className: "pg-button pg-risk",
-          disabled,
+          disabled: decisionDisabled,
           onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick")
         }, msg("确认提交", "Confirm submission")),
         h("button", {
           type: "button",
           className: "pg-button",
-          disabled: busy || !allowed,
+          disabled: decisionDisabled,
           onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick")
-        }, msg("取消本次请求", "Cancel this request")),
-        h("button", {
-          type: "button",
-          className: "pg-button",
-          disabled: busy,
-          onClick: /* @__PURE__ */ __name(() => {
-            if (controlsScope.isCurrent()) setSnoozed({ identity, requestId: request.requestId });
-          }, "onClick")
-        }, msg("稍后", "Later"))
+        }, msg("取消本次请求", "Cancel this request"))
       ),
       error ? h("p", { className: "pg-error", role: "alert" }, error) : null
     );
@@ -13047,7 +12655,7 @@ function TaskWorkflow({
     }),
     h("small", null, description2)
   )), "materialReferenceInputs");
-  const materialReferenceNote = h("p", { className: "pg-note" }, msg("必需材料与格式以题面为准。留空不代表材料已经齐全。这里只传递路径，不读取内容或检查格式。外部材料需先授权。", "The statement specifies the required materials and formats. Leaving these blank does not confirm the materials are complete. Only paths are passed. Contents and formats are unchecked. External materials require permission."));
+  const materialReferenceNote = h("p", { className: "pg-note" }, msg("必需材料与格式以题面为准。留空不代表材料已经齐全。这里只传递路径，不读取内容或检查格式。", "The statement specifies the required materials and formats. Leaving these blank does not confirm the materials are complete. Only paths are passed. Contents and formats are unchecked."));
   const materialReferences = /* @__PURE__ */ __name((inputsDisabled) => h(
     "details",
     { className: inline ? "pg-submit-references" : "pg-advanced" },
@@ -13072,7 +12680,7 @@ function TaskWorkflow({
     ) : submissionCountsLine(counts);
     const riskText = msg("继续可能消耗提交名额。", "Continuing may use a submission slot.");
     const announcement = msg("提交会交给本任务的 Agent，按官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent uses the official CLI or API, then links the submission ID and tracks the result.");
-    const inputsDisabled = disabled || active || risk;
+    const inputsDisabled = taskControlDisabled || active || risk;
     const reviewAttributes = review ? { "data-evaluation-review": review.id } : {};
     const savedReferences = reviewPending ? h(
       "section",
@@ -13142,10 +12750,10 @@ function TaskWorkflow({
     const cancel = canCancel ? h("button", {
       type: "button",
       className: "pg-button",
-      disabled: busy || !allowed,
+      disabled: decisionDisabled,
       onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick")
     }, msg("取消本次请求", "Cancel this request")) : null;
-    const controls = task?.mode === "author" ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation")) : reviewInChat ? h(
+    const controls = task?.mode === "author" ? h("button", { className: "pg-button", disabled: taskControlDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation")) : reviewInChat ? h(
       "section",
       { className: "pg-submit-request", ...reviewAttributes },
       reviewHeader,
@@ -13209,7 +12817,7 @@ function TaskWorkflow({
           {
             type: "button",
             className: "pg-button pg-risk",
-            disabled,
+            disabled: decisionDisabled,
             onClick: /* @__PURE__ */ __name(() => act({
               action: "confirm_quota",
               requestId: request.requestId,
@@ -13233,7 +12841,7 @@ function TaskWorkflow({
           {
             type: "button",
             className: "pg-button pg-primary",
-            disabled: disabled || active || pendingQuota,
+            disabled: taskControlDisabled || active || pendingQuota,
             "data-action": review ? "confirm-evaluation-submission" : void 0,
             onClick: requestSubmission
           },
@@ -13244,15 +12852,7 @@ function TaskWorkflow({
       ),
       request?.message ? h("p", { className: "pg-note" }, request.message) : null
     ));
-    return renderInline({
-      state,
-      request,
-      controls,
-      error,
-      allowed,
-      showSubmissionCounts: Boolean(task && task.mode !== "author" && !risk),
-      permissions: task && materials && taskInScope && !reviewInChat ? permissions(true) : null
-    });
+    return renderInline({ state, request, controls, error, allowed, showSubmissionCounts: Boolean(task && task.mode !== "author" && !risk) });
   }
   return h(
     "section",
@@ -13265,30 +12865,22 @@ function TaskWorkflow({
       msg("等你处理 · 查看配额答复", "Needs your attention · Review quota decision")
     ) : null,
     task && !controllerDetail ? h("p", { className: "pg-note pg-path" }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
-    task && materials && taskInScope ? h(
-      React20.Fragment,
-      null,
-      h("button", { className: "pg-button", "aria-expanded": showAccess, onClick: /* @__PURE__ */ __name(() => {
-        if (controlsScope.isCurrent()) setAccessVisibility({ operation, visible: !showAccess });
-      }, "onClick") }, msg("外部材料权限", "External material permissions")),
-      showAccess || controllerDetail ? permissions(false) : null
-    ) : null,
     task?.mode === "author" ? h(
       React20.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("出题模式目前只支持本地准备。", "Authoring mode currently supports local preparation only.")),
-      h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation"))
+      h("button", { className: "pg-button", disabled: taskControlDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation"))
     ) : null,
     task && task.mode !== "author" ? h(
       React20.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.")),
-      materialReferences(disabled || active),
+      materialReferences(taskControlDisabled || active),
       h(
         "div",
         { className: "pg-actions" },
-        h("button", { className: "pg-button pg-primary", disabled: disabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
-        receipt?.attemptId ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "results" }), "onClick") }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null
+        h("button", { className: "pg-button pg-primary", disabled: taskControlDisabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
+        receipt?.attemptId ? h("button", { className: "pg-button", disabled: taskControlDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "results" }), "onClick") }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null
       ),
       historyCount && !showQuota ? h("p", { className: "pg-note pg-submission-counts" }, historyCount) : null
     ) : null,
@@ -13315,10 +12907,10 @@ function TaskWorkflow({
         h(
           "div",
           { className: "pg-actions" },
-          h("button", { className: "pg-button pg-risk", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue"))
+          h("button", { className: "pg-button pg-risk", disabled: decisionDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue"))
         )
       ) : null,
-      canCancel ? h("button", { className: "pg-button", disabled: busy || !allowed, onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick") }, msg("取消本次请求", "Cancel this request")) : null
+      canCancel ? h("button", { className: "pg-button", disabled: decisionDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick") }, msg("取消本次请求", "Cancel this request")) : null
     ) : null,
     receipt ? h(
       "details",
@@ -13412,8 +13004,6 @@ function RailTaskAction({
   platformBase,
   run,
   submission,
-  materials,
-  materialChanges,
   submissionChanges,
   refreshProjections,
   completionScope,
@@ -13452,8 +13042,6 @@ function RailTaskAction({
     allowed,
     run,
     submission,
-    materials,
-    materialChanges,
     submissionChanges,
     refreshProjections,
     account,
@@ -13478,8 +13066,6 @@ function ControllerAttention({
   platformBase,
   run,
   submission,
-  materials,
-  materialChanges,
   submissionChanges,
   refreshProjections,
   openConversation,
@@ -13509,14 +13095,11 @@ function ControllerAttention({
     platformBase,
     run,
     submission,
-    materials,
-    materialChanges,
     submissionChanges,
     refreshProjections,
     completionScope,
     report
   })) : [], "actions");
-  const material = materials ? actions("material", tasks) : [];
   const quota = submission && account != null ? actions("quota", tasks) : [];
   const cards = failures.map(({ row, reason }) => {
     const time = taskRowTime(row, language);
@@ -13539,13 +13122,12 @@ function ControllerAttention({
     );
   });
   const empty2 = h("p", { className: "pg-rail-quiet" }, msg("没有需要你处理的事", "Nothing needs your attention"));
-  if (!material.length && !quota.length && !cards.length) return empty2;
+  if (!quota.length && !cards.length) return empty2;
   const hasAttention = Boolean(shown.size || cards.length);
   return h(
     "section",
     { className: "pg-rail-attention", "data-rail-section": "attention" },
     hasAttention ? h("h2", null, msg("等你处理", "Needs your attention")) : empty2,
-    material,
     quota,
     cards
   );
@@ -13571,6 +13153,7 @@ function controllerRunning(rows, language) {
       const time = taskRunningTime(row, language);
       const timeLabel2 = time?.duration ? msg(`本轮用时 ${time.duration}`, `Current run ${time.duration}`) : time?.label;
       const provider = taskProvider(row.provider, language);
+      const challenge = row.label && row.challenge ? challengeName(row) : void 0;
       return h(
         "li",
         { key: row.childId },
@@ -13579,6 +13162,7 @@ function controllerRunning(rows, language) {
           "div",
           { className: "pg-rail-running-copy" },
           h("strong", null, row.label || challengeName(row)),
+          challenge ? h("small", null, challenge) : null,
           provider || time ? h(
             "small",
             null,
@@ -13717,7 +13301,7 @@ function ControllerRailResults({ snapshot, openScore }) {
         h(
           "small",
           null,
-          score.finalScore ?? score.referenceScore ?? "—",
+          formatAttemptScore(score.finalScore ?? score.referenceScore, score.scoring.scoreMax),
           " · ",
           score.scoreIsFinal ? msg("最终分", "Final score") : submissionStatus(item).label,
           time ? h("time", { dateTime: time.dateTime, title: time.title }, " · ", time.label) : null
@@ -14828,6 +14412,7 @@ function ControllerPanel(props) {
   }, "browse");
   const [dispatchControls] = React24.useState(() => ({ busy: false }));
   const [authStatus, setAuthStatus] = React24.useState("checking");
+  const [authRevision, setAuthRevision] = React24.useState(0);
   const [accountName, setAccountName] = React24.useState("");
   const [accountId, setAccountId] = React24.useState(void 0);
   const [configuredBase, setConfiguredBase] = React24.useState("");
@@ -14856,7 +14441,10 @@ function ControllerPanel(props) {
   }, "checkCli");
   const [updateAuthStatus] = React24.useState(() => (status, user, baseUrl, update, reason) => {
     setAuthStatus(status);
-    if (status === "checking") return;
+    if (status === "checking") {
+      setAuthRevision((revision) => revision + 1);
+      return;
+    }
     setAuthReason(reason);
     setAccountName(status === "authenticated" ? user?.name || user?.email || "" : "");
     setAccountId(status === "authenticated" ? user?.id : void 0);
@@ -15310,8 +14898,6 @@ function ControllerPanel(props) {
     useSessionAccess: props.useSessionAccess,
     run: props.run,
     submission: props.submission,
-    materials: props.materials,
-    materialChanges: props.materialChanges,
     submissionChanges: props.submissionChanges,
     refreshProjections: props.refreshProjections,
     completionScope
@@ -16059,6 +15645,7 @@ function ControllerPanel(props) {
         account: taskAccount,
         accountName,
         authStatus,
+        authRevision,
         platformBase: configuredBase,
         controllerTaskAddresses,
         controllerTaskLinks,
@@ -16610,8 +16197,8 @@ var submitCss = `
   .pg-submit-filters label:first-child { width:198px; }
   .pg-submit-filters label { white-space:nowrap; }
   .pg-submit-filters label:last-child { width:122px; }
-  .pg-submit-task-grid { flex:1; display:grid; grid-template-columns:minmax(215px,300px) minmax(0,1fr) minmax(270px,340px); min-height:0; }
-  .pg-submit-rail,.pg-submit-access { min-width:0; background:var(--pg-bar); overflow:auto; scrollbar-width:thin; }
+  .pg-submit-task-grid { flex:1; display:grid; grid-template-columns:minmax(215px,300px) minmax(0,1fr); min-height:0; }
+  .pg-submit-rail { min-width:0; background:var(--pg-bar); overflow:auto; scrollbar-width:thin; }
   .pg-submit-rail { padding:14px 10px; border-inline-end:1px solid var(--pg-line); }
   .pg-submit-task { width:100%; display:grid; min-width:0; text-align:start; gap:8px; margin:0 0 7px; padding:11px 12px 13px; border:1px solid transparent; border-radius:8px; background:transparent; font:inherit; color:inherit; cursor:pointer; }
   .pg-submit-task:is(:hover,[aria-pressed=true],[aria-current=true]) { background:var(--pg-hover); border-color:var(--pg-control-line); }
@@ -16692,31 +16279,7 @@ var submitCss = `
   .pg-submit-history-row time { margin-inline-start:auto; }
   .pg-submit-history-row strong { font:500 18px var(--pg-font-mono); }
   .pg-submit-history-row button { color:var(--pg-text); font:12.5px var(--pg-font-mono); }
-  .pg-submit-access { display:flex; flex-direction:column; gap:14px; padding:18px 16px; border-inline-start:1px solid var(--pg-line); }
-  .pg-submit-access header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-  .pg-submit-access header h2 { display:flex; align-items:center; gap:10px; }
-  .pg-submit-lock { display:inline-block; position:relative; width:11px; height:8px; border:1.5px solid currentColor; border-radius:2px; margin-top:3px; }
-  .pg-submit-lock::before { content:''; position:absolute; width:7px; height:6px; inset:-6px 0 auto 0; margin:auto; border:1.5px solid currentColor; border-bottom:0; border-radius:6px 6px 0 0; }
-  .pg-submit-access p { font-size:12px; color:var(--pg-muted); }
-  .pg-submit-access-card,.pg-submit-grants { display:grid; gap:10px; }
-  .pg-submit-access-card { padding:13px; border:1px solid var(--pg-line-strong); border-radius:10px; background:var(--pg-control); }
-  .pg-submit-access-card > button,.pg-submit-access > button,.pg-submit-grants > button { justify-self:start; align-self:start; }
-  .pg-submit-pending { padding:1px 6px; border-radius:3px; background:var(--pg-warning); color:var(--pg-on-accent); font:11px/1.5 var(--pg-font-mono); }
-  .pg-submit-path { display:grid; gap:4px; padding:9px 10px; border:1px solid var(--pg-line); border-radius:6px; background:var(--pg-inset); }
-  .pg-submit-path code { color:var(--pg-text); font-size:12px; overflow-wrap:anywhere; }
-  .pg-submit-path small { color:var(--pg-label); }
-  .pg-submit-access fieldset { display:grid; gap:6px; margin:0; padding:0; border:0; }
-  .pg-submit-access legend { color:var(--pg-muted); font-size:12px; padding:0 0 6px; }
-  .pg-submit-radio { display:flex; align-items:flex-start; gap:9px; padding:9px; border:1px solid var(--pg-line); border-radius:8px; }
-  .pg-submit-radio[data-selected=true] { background:var(--pg-accent-soft); border-color:var(--pg-accent); }
-  .pg-submit-radio small { display:block; color:var(--pg-label); }
-  .pg-submit-page input:is([type=radio],[type=checkbox]) { accent-color:var(--pg-accent); }
-  .pg-submit-recursive { font-size:11px; color:var(--pg-muted); }
-  .pg-submit-revoke { color:var(--pg-error); font-size:12px; }
-  .pg-submit-access footer { margin-top:auto; padding-top:12px; border-top:1px solid var(--pg-line); }
-  .pg-submit-access footer > div { display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; gap:6px; }
-  .pg-submit-access footer button { font-size:11px; }
-  .pg-submit-access footer small { color:var(--pg-label); }
+  .pg-submit-page input[type=checkbox] { accent-color:var(--pg-accent); }
   .pg-submit-empty { padding:24px; }
 
   .pg-submit-scoring { width:100%; max-width:1440px; margin:0 auto; padding:20px clamp(18px,4.45cqw,64px) 40px; overflow:auto; scrollbar-width:thin; }
@@ -16772,24 +16335,23 @@ var submitCss = `
   .pg-score-facts dd { margin:0; overflow-wrap:anywhere }
   .pg-submit-dimensions { list-style:none; padding:0; margin:0; display:grid; gap:5px }
   .pg-submit-dimensions li { display:grid; grid-template-columns:minmax(80px,1fr) 2fr auto; gap:12px; align-items:center; }
+  .pg-submit-feedback { overflow-wrap:anywhere; white-space:pre-wrap; }
+  .pg-submit-dimensions li > span { overflow-wrap:anywhere; }
   .pg-submit-dimensions meter { width:100%; accent-color:var(--pg-accent); }
   .pg-submit-dimensions strong { grid-column:3; }
   @container (max-width:1120px) {
-    .pg-submit-task-grid { grid-template-columns:215px minmax(0,1fr) 270px; }
+    .pg-submit-task-grid { grid-template-columns:215px minmax(0,1fr); }
     .pg-submit-task-inner { padding-inline:18px; }
     .pg-submit-scoring-grid { grid-template-columns:minmax(0,1fr) minmax(270px,32%); }
   }
   @container (max-width:900px) {
     .pg-submit-task-grid { grid-template-columns:200px minmax(0,1fr); min-height:max-content; }
-    .pg-submit-access { grid-column:2; border-top:1px solid var(--pg-line); }
-    .pg-submit-rail { grid-row:span 2; }
     .pg-submit-scoring-grid { grid-template-columns:minmax(0,1fr); }
   }
   @container (max-width:620px) {
     .pg-submit-task-grid { grid-template-columns:minmax(0,1fr); }
     .pg-submit-task-grid[data-linked-history] > .pg-submit-task-detail { grid-column:auto; }
     .pg-submit-rail { grid-row:auto; border-bottom:1px solid var(--pg-line); }
-    .pg-submit-access { grid-column:auto; }
     .pg-submit-totals { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .pg-submit-totals > div:nth-child(n+3) { border-top:1px solid var(--pg-line); }
   }
@@ -16811,17 +16373,23 @@ var displayTime = /* @__PURE__ */ __name((value) => {
   return Number.isFinite(time) ? briefTime.format(time).replace("/", ".").replace(", ", " ") : "—";
 }, "displayTime");
 var titleOf = /* @__PURE__ */ __name((session, task) => task?.title || session?.displayTitle?.replace(/^Playground · /, "") || msg("Playground 任务", "Playground task"), "titleOf");
-var scoreText = /* @__PURE__ */ __name((score) => Number.isFinite(score) ? Number.isInteger(score) ? score.toFixed(1) : String(score) : "—", "scoreText");
 var stateOf = /* @__PURE__ */ __name((session) => session?.projectionValues?.playgroundTask, "stateOf");
 var rowKey = /* @__PURE__ */ __name(({ id, challengeId, baseUrl }) => JSON.stringify([challengeId, id, baseUrl]), "rowKey");
 var button4 = /* @__PURE__ */ __name((label2, onClick, props) => h("button", { type: "button", className: "pg-button", onClick, ...props }, label2), "button");
 var historyContext = /* @__PURE__ */ __name(() => msg("当前账号 · 包括在终端或其他工具中完成的提交", "Current account · Includes submissions made in the terminal and other tools"), "historyContext");
 var description = /* @__PURE__ */ __name(() => msg("按时间从新到旧 · 包括在终端和其他工具中完成的提交", "Newest first · Includes submissions made in the terminal and other tools"), "description");
+var readerUnavailable = /* @__PURE__ */ __name((code) => ["account_changed", "authentication_required", "identity_unknown"].includes(code), "readerUnavailable");
 function useHistory(query, active, context, limit) {
-  const { account, challengeId, baseUrl, platformBase, stamp, sessionId } = context;
-  const scope = useRequestScope([query, active, account, sessionId, challengeId, baseUrl, platformBase, stamp, limit]);
+  const { account, authRevision, challengeId, baseUrl, platformBase, stamp, sessionId } = context;
+  const scope = useRequestScope([query, active, account, authRevision, sessionId, challengeId, baseUrl, platformBase, stamp, limit]);
   const [data, setData] = React26.useState({});
   const current = data.scope === scope ? data : {};
+  const invalidateReader = /* @__PURE__ */ __name((errorCode) => {
+    if (!scope.isCurrent()) return;
+    scope.abort("history");
+    const error = errorCode === "authentication_required" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : errorCode === "identity_unknown" ? msg("无法确认当前账号，请在连接设置中重新检测。", "Could not verify the account. Check sign-in again in Connection settings.") : msg("账号已更改，请在连接设置中重新检测。", "The account changed. Check sign-in again in Connection settings.");
+    setData({ scope, busy: false, errorCode, error, accountInvalid: true });
+  }, "invalidateReader");
   const load = /* @__PURE__ */ __name(async (cursor) => {
     if (!query || !active) return;
     const read = scope.begin("history");
@@ -16832,19 +16400,18 @@ function useHistory(query, active, context, limit) {
         action: "my_attempts",
         limit,
         ...challengeId ? { challengeId } : { allChallenges: true },
-        ...account != null && challengeId ? { expectedAccountId: String(account) } : {},
+        ...account != null ? { expectedAccountId: String(account) } : {},
         ...baseUrl ? { baseUrl } : {},
         ...cursor ? { cursor } : {}
       }, read.signal);
       if (!read.isCurrent()) return;
       const errorCode = result?.error?.code;
       if (errorCode === "platform_changed") {
-        setData({ scope, busy: false, errorCode, error: msg("任务平台已更改，请在连接设置中核对平台。", "The task platform changed. Check the platform in Connection settings.") });
+        setData({ scope, busy: false, errorCode, accountInvalid: current.accountInvalid, error: msg("任务平台已更改，请在连接设置中核对平台。", "The task platform changed. Check the platform in Connection settings.") });
         return;
       }
-      if (errorCode === "account_changed" || errorCode === "authentication_required") {
-        const error = errorCode === "authentication_required" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : msg("账号已更改，请在连接设置中重新检测。", "The account changed. Check sign-in again in Connection settings.");
-        setData({ scope, busy: false, errorCode, error });
+      if (readerUnavailable(errorCode)) {
+        invalidateReader(errorCode);
         return;
       }
       if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(safeMessage(result?.error?.message));
@@ -16877,7 +16444,7 @@ function useHistory(query, active, context, limit) {
     void load();
     return () => scope.abort("history");
   }, [scope]);
-  return { ...current, reload: /* @__PURE__ */ __name(() => load(), "reload"), loadMore: /* @__PURE__ */ __name(() => current.nextCursor && load(current.nextCursor), "loadMore"), isCurrent: scope.isCurrent };
+  return { ...current, reload: /* @__PURE__ */ __name(() => load(), "reload"), loadMore: /* @__PURE__ */ __name(() => current.nextCursor && load(current.nextCursor), "loadMore"), invalidateReader, isCurrent: scope.isCurrent };
 }
 __name(useHistory, "useHistory");
 function observationOf(attempt) {
@@ -16894,8 +16461,7 @@ function observationOf(attempt) {
     scoreIsFinal,
     finalScore,
     referenceScore,
-    attempt.scorecard,
-    attempt.scorecardTruncated
+    scoring.scoreMax
   ]);
 }
 __name(observationOf, "observationOf");
@@ -16922,14 +16488,8 @@ function relatedRow(item, tasks, attempts, owners, sessionId) {
   const attempt = {
     ...row,
     submissionState: row.submissionState ?? observed?.submissionState,
-    identity: row.identity ?? observed?.identity,
-    scorecard: row.scorecard,
-    scorecardTruncated: row.scorecardTruncated
+    identity: row.identity ?? observed?.identity
   };
-  if (observed && !olderDetail(attempt, observed)) {
-    attempt.scorecard ??= observed.scorecard;
-    attempt.scorecardTruncated ??= observed.scorecardTruncated;
-  }
   return { attempt, observation: observationOf(attempt), session, bundleMissing: taskBundleMissingIds(state).includes(item.id) };
 }
 __name(relatedRow, "relatedRow");
@@ -17002,7 +16562,7 @@ function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, o
       statusBadge(row),
       h("span", null, relationOf(row)),
       h("time", null, displayTime(row.attempt.createdAt)),
-      h("strong", null, scoreText(attemptScore(row.attempt).finalScore))
+      h("strong", null, formatAttemptScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax))
     )),
     history.nextCursor ? button4(msg("加载更多", "Load more"), history.loadMore, { disabled: history.busy }) : null
   );
@@ -17058,10 +16618,10 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
   );
 }
 __name(TaskRail, "TaskRail");
-function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, showSubmissionCounts, permissions, error, allowed, history: historyOptions, platformBase, nav, archived }) {
+function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, showSubmissionCounts, error, allowed, history: historyOptions, platformBase, nav, archived }) {
   const task = state.task;
   const scope = taskAttemptScope(state);
-  const { query, account, authStatus, active } = historyOptions;
+  const { query, account, authStatus, authRevision, active } = historyOptions;
   const conflict = scope.conflict || scope.baseUrl && platformBase && scope.baseUrl !== platformBase;
   const verified = account != null && authStatus === "authenticated";
   const history = useHistory(
@@ -17069,6 +16629,7 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
     active && verified && Boolean(scope.challengeId) && !conflict,
     {
       account,
+      authRevision,
       platformBase,
       challengeId: scope.challengeId,
       baseUrl: scope.baseUrl || platformBase,
@@ -17094,57 +16655,47 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
   const context = [task?.competitionName, task?.periodName, task?.categoryName].filter(Boolean);
   const meta2 = [session.modelName || session.modelId, task?.cwd || session.cwd || workspaceOf(session, task)?.path].filter(Boolean);
   return h(
-    React26.Fragment,
-    null,
+    "article",
+    { className: "pg-submit-task-detail" },
     h(
-      "article",
-      { className: "pg-submit-task-detail" },
+      "div",
+      { className: "pg-submit-task-inner" },
       h(
-        "div",
-        { className: "pg-submit-task-inner" },
+        "header",
+        { className: "pg-submit-task-header" },
         h(
-          "header",
-          { className: "pg-submit-task-header" },
-          h(
-            "div",
-            null,
-            h("small", { className: "pg-submit-kicker" }, [msg("参赛任务", "Participation tasks"), ...context].join(" · ")),
-            h("h1", { tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
-              nav.heading = node;
-            }, "ref") }, titleOf(session, task)),
-            h("p", null, [msg("任务 Agent", "Task Agent"), ...meta2].join(" · "))
-          ),
-          h(
-            "div",
-            { className: "pg-submit-task-actions" },
-            archived ? null : button4(msg("打开任务对话", "Open task chat"), () => openConversation(session.id)),
-            h(TaskArchiveControl, { session, archive: archive && { ...archive, archived, error: archiveError.id === session.id ? archiveError.message : "" } })
-          )
+          "div",
+          null,
+          h("small", { className: "pg-submit-kicker" }, [msg("参赛任务", "Participation tasks"), ...context].join(" · ")),
+          h("h1", { tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
+            nav.heading = node;
+          }, "ref") }, titleOf(session, task)),
+          h("p", null, [msg("任务 Agent", "Task Agent"), ...meta2].join(" · "))
         ),
-        openError || error ? h("p", { className: "pg-error", role: "alert" }, openError || error) : null,
-        h(Lifecycle, { session, state, request }),
-        controls,
-        countText ? h("p", { className: "pg-note pg-submission-counts" }, countText) : null,
-        allowed === false ? h("p", { className: "pg-note" }, msg("当前连接没有此会话的操作权限。", "This connection cannot perform actions in this chat.")) : null,
-        h(TaskHistory, { ...historyOptions, history, sessionId: session.id, attemptId: receiptAttemptId(state.receipt) })
-      )
-    ),
-    permissions || h(
-      "aside",
-      { className: "pg-submit-access", "aria-label": msg("外部材料权限", "External material permissions") },
-      h("h2", null, msg("外部材料权限", "External material permissions")),
-      h("p", null, msg("暂无可显示的材料权限。", "No material permissions available."))
+        h(
+          "div",
+          { className: "pg-submit-task-actions" },
+          archived ? null : button4(msg("打开任务对话", "Open task chat"), () => openConversation(session.id)),
+          h(TaskArchiveControl, { session, archive: archive && { ...archive, archived, error: archiveError.id === session.id ? archiveError.message : "" } })
+        )
+      ),
+      openError || error ? h("p", { className: "pg-error", role: "alert" }, openError || error) : null,
+      h(Lifecycle, { session, state, request }),
+      controls,
+      countText ? h("p", { className: "pg-note pg-submission-counts" }, countText) : null,
+      allowed === false ? h("p", { className: "pg-note" }, msg("当前连接没有此会话的操作权限。", "This connection cannot perform actions in this chat.")) : null,
+      h(TaskHistory, { ...historyOptions, history, sessionId: session.id, attemptId: receiptAttemptId(state.receipt) })
     )
   );
 }
 __name(TaskPane, "TaskPane");
-function LinkedTaskPane({ session, link, openConversation, openError, query, account, authStatus, active, nav, onSelectSubmission }) {
+function LinkedTaskPane({ session, link, openConversation, openError, query, account, authStatus, authRevision, active, nav, onSelectSubmission }) {
   const [picked, setPicked] = React26.useState(null);
   const { id: challengeId, baseUrl, title, titleZh } = link.challenge;
   const history = useHistory(
     query,
     active && authStatus === "authenticated" && account != null,
-    { account, platformBase: baseUrl, challengeId, baseUrl, sessionId: session.id },
+    { account, authRevision, platformBase: baseUrl, challengeId, baseUrl, sessionId: session.id },
     20
   );
   return h(
@@ -17172,22 +16723,29 @@ function LinkedTaskPane({ session, link, openConversation, openError, query, acc
         onSelectSubmission?.();
         setPicked(attempt);
       }, "openScore") }),
-      picked ? h(Scorecard, { row: relatedRow(picked, []), query, active, onRefresh: setPicked }) : null
+      picked && account != null && authStatus === "authenticated" && !history.accountInvalid ? h(Scorecard, { key: authRevision, row: relatedRow(picked, []), query, account, active: active && authStatus === "authenticated" && account != null && !history.accountInvalid, onRefresh: setPicked, invalidateReader: history.invalidateReader }) : null
     )
   );
 }
 __name(LinkedTaskPane, "LinkedTaskPane");
-function Scorecard({ row, comparison, query, account, active, openTask, onRefresh, headingRef, validationFlow, openValidationController, openEarlier, renderFactorySlot }) {
+function detailReadError(error) {
+  if (error?.code === "account_changed") return msg("账号已更改，请在连接设置中重新检测。", "The account changed. Check sign-in again in Connection settings.");
+  if (error?.code === "authentication_required") return msg("请登录后查看评分详情。", "Sign in to view score details.");
+  if (["forbidden", "not_found"].includes(error?.code)) return msg("无法查看这次提交的评分详情。", "Score details are unavailable for this submission.");
+  return msg("评分详情读取失败。", "Could not load score details.");
+}
+__name(detailReadError, "detailReadError");
+function Scorecard({ row, comparison, query, account, active, openTask, onRefresh, headingRef, validationFlow, openValidationController, openEarlier, renderFactorySlot, invalidateReader }) {
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React26.useState({});
   const [preview, setPreview] = React26.useState({});
   const [openedPreview, setOpenedPreview] = React26.useState(null);
   const load = /* @__PURE__ */ __name(async (refresh = false) => {
-    if (!query || !active) return;
+    if (!query || !active || account == null) return;
     const read = scope.begin("detail");
     if (!read) return;
-    setDetail((previous) => ({ scope, attempt: previous.scope === scope ? previous.attempt : void 0, busy: true }));
+    setDetail({ scope, busy: true });
     try {
       const value2 = await query({
         action: "attempt",
@@ -17198,15 +16756,22 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         ...attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}
       }, read.signal);
       if (!read.isCurrent()) return;
-      if (value2?.ok === false || Number(value2?.id) !== attempt.id || String(value2.challengeId) !== attempt.challengeId || attempt.baseUrl && value2.baseUrl && value2.baseUrl !== attempt.baseUrl) throw new Error();
-      if (olderDetail(attempt, value2)) {
-        setDetail({ scope });
+      if (value2?.ok === false) {
+        if (readerUnavailable(value2.error?.code)) invalidateReader?.(value2.error.code);
+        setDetail({ scope, error: detailReadError(value2.error) });
         return;
       }
-      setDetail({ scope, attempt: value2 });
-      if (refresh) onRefresh({ ...attempt, ...value2, baseUrl: attempt.baseUrl });
-    } catch {
-      if (read.isCurrent()) setDetail({ scope, error: msg("评分详情读取失败。", "Could not load score details.") });
+      if (Number(value2?.id) !== attempt.id || String(value2.challengeId) !== attempt.challengeId || attempt.baseUrl && value2.baseUrl && value2.baseUrl !== attempt.baseUrl) throw new Error();
+      const order = compareAttemptRevisions(attempt, value2);
+      const { scoreMax: scoreMax2 } = attemptScore(attempt).scoring;
+      const scoringState = value2.scoringState;
+      const observed = order === 0 && Number.isFinite(scoreMax2) && scoreMax2 > 0 && scoringState && typeof scoringState === "object" && scoringState.scoreMax == null ? { ...value2, scoringState: { ...scoringState, scoreMax: scoreMax2 } } : value2;
+      setDetail({ scope, attempt: observed });
+      if (refresh && !olderDetail(attempt, observed)) {
+        onRefresh({ ...attempt, ...refreshedAttemptFields(attempt, observed, order) });
+      }
+    } catch (error) {
+      if (read.isCurrent()) setDetail({ scope, error: detailReadError(error) });
     } finally {
       read.finish();
     }
@@ -17218,16 +16783,19 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       scope.abort("preview");
     };
   }, [scope]);
-  const observed = detail.scope === scope && detail.attempt && !olderDetail(attempt, detail.attempt) ? detail.attempt : void 0;
-  const value = observed ? { ...attempt, ...observed } : attempt;
+  const current = detail.scope === scope ? detail : {};
+  const fresh = current.attempt && !olderDetail(attempt, current.attempt) ? current.attempt : void 0;
+  const feedback2 = current.attempt?.scoringDetails;
+  const manual = feedback2?.redacted !== true && feedback2?.admin_set === true;
+  const value = fresh ? { ...attempt, ...fresh, ...refreshedAttemptFields(attempt, fresh, compareAttemptRevisions(attempt, fresh)) } : attempt;
   const compareAttempts = comparison?.map(({ attempt: candidate }) => rowKey(candidate) === rowKey(attempt) ? value : candidate);
   const delta = compareAttempts && compareFinalScores(...compareAttempts);
-  const dimensions = scoreDimensions(value);
+  const { finalScore, referenceScore, scoring } = attemptScore(value);
+  const dimensions = scoreDimensions(fresh);
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
   const received = platformReceivedBundle(value);
   const status = value.status || value.scoringState ? source.label : "—";
-  const finalScore = attemptScore(value).finalScore;
   const scoreMax = value.scoringState?.scoreMax;
   const scoringPlatformMatches = !attempt.baseUrl || attempt.baseUrl === validationFlow?.platformBase;
   const entry = scoringPlatformMatches ? validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId) : void 0;
@@ -17274,10 +16842,9 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     return result;
   } : void 0;
   const unavailableReason = !entry && !start && (!Number.isFinite(finalScore) ? msg("只能为已出最终评分的提交拟验证计划。", "A validation plan requires a published final score.") : canInspect ? void 0 : account == null ? msg("登录 Playground 后可拟验证计划。", "Sign in to Playground to draft a validation plan.") : !scoringPlatformMatches ? msg("请切换到这次提交所属的 Playground 平台。", "Switch to the Playground platform that owns this submission.") : !validationFlow?.enabled ? msg("请选择原任务所在的工作区。", "Choose the workspace that contains the original task.") : msg("请先核实这次提交对应的原任务。", "Verify the original task for this submission before drafting a plan."));
-  const publishedAt = parsePlatformTime(observed?.createdAt);
-  const verifiedScore = attemptScore(observed).finalScore;
+  const publishedAt = parsePlatformTime(fresh?.createdAt);
+  const verifiedScore = attemptScore(fresh).finalScore;
   const prior = Number.isFinite(verifiedScore) && row.session && scoringPlatformMatches ? validationFlow?.entries.filter((item) => item.status === "completed" && item.result && item.taskId === row.session.id && item.challengeId === attempt.challengeId && item.attemptId !== attempt.id && parsePlatformTime(item.sourceCreatedAt) < publishedAt && parsePlatformTime(item.completedAt) <= publishedAt).sort((a, b) => parsePlatformTime(b.sourceCreatedAt) - parsePlatformTime(a.sourceCreatedAt))[0] : void 0;
-  const feedback2 = observed?.scoringDetails;
   return h(
     "aside",
     { className: "pg-submit-scorecard", "aria-label": msg("评分详情", "Scorecard") },
@@ -17294,9 +16861,14 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         "div",
         { className: "pg-score-total" },
         h("span", { className: "pg-sr-only" }, msg("最终分数", "Final score")),
-        h("strong", null, scoreText(finalScore)),
-        Number.isFinite(scoreMax) ? h("small", null, `/ ${scoreMax}`) : null
-      ) : null
+        h("strong", null, formatAttemptScore(finalScore, scoreMax))
+      ) : referenceScore !== void 0 ? h(
+        "div",
+        { className: "pg-submit-reference-score" },
+        h("strong", null, formatAttemptScore(referenceScore, scoreMax)),
+        h("small", null, msg("参考分（非最终分）", "Reference score (not final)"))
+      ) : null,
+      fresh && manual ? h("small", null, msg("主办方手动设定", "Set manually by the organizer")) : null
     ),
     compareAttempts ? h(
       "div",
@@ -17311,18 +16883,17 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       dimensions.map(([label2, score]) => h(
         "li",
         { key: label2 },
-        h("span", null, label2),
-        score >= 0 && score <= 1 ? h("meter", { min: 0, max: 1, value: score, "aria-label": label2 }) : null,
+        h("span", null, metricLabel(label2)),
+        score >= 0 && score <= 1 ? h("meter", { min: 0, max: 1, value: score, "aria-label": metricLabel(label2) }) : null,
         h("strong", null, score)
       ))
     ) : null,
-    feedback2 && !feedback2.redacted && (feedback2.summary || feedback2.info || feedback2.milestones?.length || feedback2.details?.length) ? h(
-      "section",
-      { className: "pg-validation-official" },
-      h("h3", null, msg("平台评测反馈", "Platform feedback")),
-      feedback2.summary ? h("p", null, feedback2.summary) : null,
-      feedback2.info && feedback2.info !== feedback2.summary ? h("p", null, feedback2.info) : null,
-      feedback2.milestones?.length || feedback2.details?.length ? h(
+    current.error ? h("p", { className: "pg-error", role: "alert" }, current.error) : h(
+      "div",
+      { className: "pg-submit-feedback" },
+      feedback2?.redacted === true ? h("strong", null, msg("评测细节暂不可见", "Evaluation details are currently hidden")) : feedback2?.summary ? h(React26.Fragment, null, h("strong", null, msg("平台评分说明", "Platform scoring explanation")), h("p", null, feedback2.summary)) : null,
+      feedback2?.info ? h("p", null, feedback2.info) : null,
+      !feedback2?.redacted && (feedback2?.milestones?.length || feedback2?.details?.length) ? h(
         "details",
         { className: "pg-validation-details" },
         h("summary", null, msg("查看评分细目", "View rubric details")),
@@ -17340,15 +16911,21 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
             [label2, value2, score, note].filter((field) => field != null).join(" · ")
           ))
         )
+      ) : null,
+      !fresh && manual ? h("p", { className: "pg-note" }, msg("这份反馈对应主办方手动设定的结果。", "This feedback refers to a score set manually by the organizer.")) : null,
+      !feedback2?.redacted && !feedback2?.summary && !feedback2?.info && !manual ? h(
+        "p",
+        { className: "pg-note" },
+        current.attempt ? msg("当前记录暂无可见评分说明", "No visible scoring explanation for this record.") : current.busy ? msg("正在读取评分详情…", "Loading score details…") : msg("当前仅显示提交摘要。", "Showing the submission summary.")
       ) : null
-    ) : null,
+    ),
     prior ? h(
       "section",
       { className: "pg-validation-official" },
       h("h3", null, msg(`上次验证 · #${prior.attemptId}`, `Previous validation · #${prior.attemptId}`)),
       h("p", null, msg(
-        `验证前分数 ${scoreText(prior.score)} · 本次分数 ${scoreText(verifiedScore)}`,
-        `Score before validation ${scoreText(prior.score)} · This score ${scoreText(verifiedScore)}`
+        `验证前分数 ${formatAttemptScore(prior.score)} · 本次分数 ${formatAttemptScore(verifiedScore)}`,
+        `Score before validation ${formatAttemptScore(prior.score)} · This score ${formatAttemptScore(verifiedScore)}`
       )),
       h("p", { className: "pg-note" }, msg(
         "平台未提供各次评测时的满分，无法核实分数差值。",
@@ -17389,11 +16966,10 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         [msg("提交者", "Submitter"), value.authorName || relationOf(row)]
       ].map(([name2, fact]) => h("div", { key: name2 }, h("dt", null, name2), h("dd", null, fact))))
     ),
-    detail.scope === scope && detail.error ? h("p", { className: "pg-error", role: "alert" }, detail.error) : null,
     h(
       "div",
       { className: "pg-actions" },
-      button4(msg("刷新结果", "Refresh result"), () => load(true), { disabled: detail.scope === scope && detail.busy }),
+      button4(msg("刷新结果", "Refresh result"), () => load(true), { disabled: current.busy }),
       row.session ? button4(msg("打开参赛任务", "Open participation task"), () => {
         if (active && scope.isCurrent()) openTask(row.session.id);
       }) : null
@@ -17402,7 +16978,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
 }
 __name(Scorecard, "Scorecard");
 function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onSelectSubmission, renderFactorySlot }) {
-  const scope = useRequestScope([account, query, active]);
+  const scope = useRequestScope([account, query, active, history.accountInvalid]);
   const [updates, setUpdates] = React26.useState({});
   const focusScore = React26.useRef(null);
   const observedRow = /* @__PURE__ */ __name((item) => {
@@ -17426,7 +17002,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const available = new Map((loaded || []).map((row) => [rowKey(row.attempt), row]));
   const selectedRows = compare.map((key2) => available.get(key2)).filter(Boolean);
   const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));
-  const focused = requested || filtered[0];
+  const focused = history.accountInvalid ? void 0 : requested || filtered[0];
   const comparison = selectedRows.length === 2 ? selectedRows : void 0;
   const focusedKey = focused && rowKey(focused.attempt);
   React26.useLayoutEffect(() => {
@@ -17508,7 +17084,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
               h(
                 "td",
                 { className: scoring.referenceScore !== void 0 ? "pg-submit-reference-score" : void 0 },
-                scoreText(scoring.finalScore ?? scoring.referenceScore)
+                formatAttemptScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)
               )
             );
           }))
@@ -17526,6 +17102,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
         headingRef,
         validationFlow,
         openValidationController,
+        invalidateReader: history.invalidateReader,
         openEarlier: /* @__PURE__ */ __name((attempt) => pick(attempt, true), "openEarlier"),
         renderFactorySlot,
         onRefresh: /* @__PURE__ */ __name((value) => {
@@ -17545,6 +17122,7 @@ function SubmitPage({
   account,
   accountName,
   authStatus,
+  authRevision,
   platformBase,
   destination,
   resolution,
@@ -17573,8 +17151,6 @@ function SubmitPage({
   query,
   run,
   submission,
-  materials,
-  materialChanges,
   submissionChanges,
   t: t2,
   taskFeedback,
@@ -17588,8 +17164,9 @@ function SubmitPage({
   const failed = Boolean(destinationError);
   const pending = resolution?.kind === "pending";
   const linkedTask = resolution?.kind === "linked" ? resolution.link : void 0;
-  const arrived = destination && (tab.destination !== destination || tab.failed !== failed || destination.attempt && tab.pending !== pending);
-  const view = arrived ? !failed && !pending && destination.attempt ? "scores" : "tasks" : tab.view;
+  const arrived = destination && (tab.destination !== destination || tab.failed !== failed || destination.attempt && tab.pending && !pending && tab.view === "tasks");
+  const keepScoreView = tab.destination === destination && tab.view === "scores";
+  const view = arrived ? destination.attempt && (!failed && !pending || keepScoreView) ? "scores" : "tasks" : tab.view;
   const setView = /* @__PURE__ */ __name((view2) => setTab({ view: view2, destination, failed, pending }), "setView");
   const [picked, setPicked] = React26.useState(null);
   const [requestedReview, setRequestedReview] = React26.useState(null);
@@ -17601,7 +17178,24 @@ function SubmitPage({
   const [projectionAlert, setProjectionAlert] = React26.useState(null);
   const destinationFocus = React26.useRef({});
   const requestedTaskFocus = React26.useRef(null);
-  const accountScope = useRequestScope([account, platformBase, query]);
+  const verified = account != null && authStatus === "authenticated";
+  const accountScope = useRequestScope([account, authStatus, authRevision, platformBase, query]);
+  const lastScoreAccount = React26.useRef();
+  const scoreAccount = authStatus === "checking" ? lastScoreAccount.current : verified ? String(account) : void 0;
+  React26.useLayoutEffect(() => {
+    lastScoreAccount.current = scoreAccount;
+  }, [scoreAccount]);
+  const selectionScope = React26.useMemo(() => ({ account: scoreAccount, platformBase, query }), [scoreAccount, platformBase, query]);
+  const pickScore = /* @__PURE__ */ __name((attempt) => {
+    if (!attempt) {
+      setPicked(null);
+      return;
+    }
+    const { id, challengeId, baseUrl } = attempt;
+    setPicked({ selectionScope, accountScope, target: { id, challengeId, baseUrl }, attempt });
+  }, "pickScore");
+  const currentPick = picked?.selectionScope === selectionScope ? picked : void 0;
+  const pickedAttempt = currentPick?.accountScope === accountScope ? currentPick.attempt : currentPick?.target;
   React26.useLayoutEffect(() => {
     const focused = typeof document === "undefined" ? null : document.activeElement;
     if (destinationFocus.current.destination !== destination) {
@@ -17633,20 +17227,20 @@ function SubmitPage({
     if (!arrived) return;
     setView(view);
     setRequestedReview(destination.validationId ? { scope: validationFlow?.scope, id: destination.validationId } : null);
-    setPicked({ scope: accountScope, attempt: failed || pending ? void 0 : destination.attempt });
+    pickScore(failed || pending || !verified ? void 0 : destination.attempt);
     setComparison({ scope: accountScope, keys: [] });
     setFilters({ scope: accountScope, challenge: destination.challengeId });
   }, [destination, arrived, failed, pending, active, view]);
-  const scoreActive = active && view === "scores" && !pending;
+  const scoreActive = active && view === "scores" && !pending && verified;
   const taskActive = active && view === "tasks";
   React26.useLayoutEffect(() => {
     if (!taskActive || requestedTaskFocus.current !== selected || !nav.heading?.isConnected) return;
     requestedTaskFocus.current = null;
     nav.heading.focus();
   });
-  const viewScope = useRequestScope([active, account, view, selected, destination, resolution?.kind]);
+  const viewScope = useRequestScope([active, accountScope, view, selected, destination, resolution?.kind]);
   const feedback2 = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
-  const history = useHistory(query, scoreActive, { account }, 6);
+  const history = useHistory(query, scoreActive, { account, authRevision, platformBase }, 6);
   const session = byId[selected];
   const reviewRoute = arrived ? { id: destination.validationId, scope: validationFlow?.scope } : requestedReview;
   const sameReviewScope = reviewRoute?.scope === validationFlow?.scope;
@@ -17684,17 +17278,14 @@ function SubmitPage({
     state.task?.cwd,
     state.submission?.requestId,
     state.submission?.status,
-    state.materialAccess?.requestId,
-    state.materialAccess?.operation,
     run,
-    submission,
-    materials
+    submission
   ]);
   const completionScope = useRequestScope([account, platformBase, submission]);
   const openScore = /* @__PURE__ */ __name((attempt) => {
-    if (!taskActive || !viewScope.isCurrent()) return;
+    if (!taskActive || !verified || !viewScope.isCurrent()) return;
     onSelectSubmission?.();
-    setPicked({ scope: accountScope, attempt });
+    pickScore(attempt);
     setComparison({ scope: accountScope, keys: [] });
     setFilters({});
     setView("scores");
@@ -17734,7 +17325,7 @@ function SubmitPage({
     workspaceOf,
     nav,
     platformBase,
-    history: { query, account, authStatus, active: taskActive, tasks, attempts: store2.attempts, owners, openScore }
+    history: { query, account, authStatus, authRevision, active: taskActive, tasks, attempts: store2.attempts, owners, openScore }
   }), "pane");
   let taskContent;
   if (pending) {
@@ -17778,6 +17369,7 @@ function SubmitPage({
       query,
       account,
       authStatus,
+      authRevision,
       active: taskActive,
       nav,
       onSelectSubmission
@@ -17787,7 +17379,7 @@ function SubmitPage({
       React26.Fragment,
       null,
       pane({ state, request: state.submission }),
-      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store2.attempts, run, submission, materials, materialChanges, submissionChanges, t: t2, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null
+      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store2.attempts, run, submission, submissionChanges, t: t2, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null
     );
   } else if (session) {
     taskContent = h(SelectedTask, {
@@ -17799,8 +17391,6 @@ function SubmitPage({
       attempts: store2.attempts,
       run,
       submission,
-      materials,
-      materialChanges,
       submissionChanges,
       t: t2,
       account,
@@ -17845,7 +17435,7 @@ function SubmitPage({
     taskContent
   );
   const challengeOptions = history.challenges || [...new Map((history.items || []).map(({ challengeId, challengeTitle }) => [challengeId, challengeTitle])).entries()];
-  const filters = view === "scores" ? h(
+  const filters = view === "scores" && verified ? h(
     "div",
     { className: "pg-submit-filters" },
     h("label", null, msg("赛题", "Challenge"), h(
@@ -17891,16 +17481,20 @@ function SubmitPage({
           if (active && viewScope.isCurrent()) setView("scores");
         }, { ref: scoresTab, "aria-pressed": view === "scores" })
       ),
-      accountName || store2.refreshedAt ? h(
+      verified && accountName || store2.refreshedAt ? h(
         "span",
         { className: "pg-submit-kicker pg-submit-account" },
-        [accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : "", store2.refreshedAt ? msg(`状态更新于 ${clock(store2.refreshedAt)}`, `Updated at ${clock(store2.refreshedAt)}`) : ""].filter(Boolean).join(" · ")
+        [verified && accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : "", store2.refreshedAt ? msg(`状态更新于 ${clock(store2.refreshedAt)}`, `Updated at ${clock(store2.refreshedAt)}`) : ""].filter(Boolean).join(" · ")
       ) : null,
       filters
     ),
     destinationError && (!destination?.validationId || view === "tasks") ? h("p", { role: "alert", className: "pg-error", tabIndex: -1, ref: destinationAlert }, destinationError) : null,
-    view === "tasks" ? taskPane : h(ScoringPane, {
-      key: account ?? "",
+    view === "tasks" ? taskPane : !verified ? h(
+      "p",
+      { className: "pg-note", role: "status" },
+      authStatus === "checking" ? msg("正在核对当前账号…", "Checking the current account…") : authStatus === "unauthenticated" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : msg("暂时无法确认账号，请在连接设置中重新检测。", "Could not verify the account. Check sign-in again in Connection settings.")
+    ) : h(ScoringPane, {
+      key: JSON.stringify([account, authRevision]),
       account,
       history,
       challenge: activeChallenge,
@@ -17916,8 +17510,8 @@ function SubmitPage({
       onSelectSubmission,
       renderFactorySlot,
       headingRef: scoreHeading,
-      picked: arrived ? destination.attempt : picked?.scope === accountScope ? picked.attempt : void 0,
-      setPicked: /* @__PURE__ */ __name((attempt) => setPicked({ scope: accountScope, attempt }), "setPicked"),
+      picked: arrived && !failed && !pending ? destination.attempt : pickedAttempt,
+      setPicked: pickScore,
       compare: !arrived && comparison.scope === accountScope ? comparison.keys : [],
       setCompare: /* @__PURE__ */ __name((change) => setComparison((previous) => ({ scope: accountScope, keys: typeof change === "function" ? change(previous.scope === accountScope ? previous.keys : []) : change })), "setCompare")
     })
@@ -17926,7 +17520,7 @@ function SubmitPage({
 __name(SubmitPage, "SubmitPage");
 
 // src/client/workbench.js
-function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, controllerRowsPending, controllerWorkspaceId, submissionDestination, account, accountName, authStatus, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
+function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, controllerRowsPending, controllerWorkspaceId, submissionDestination, account, accountName, authStatus, authRevision, catalogDestination, login, previewToken, saveToken, clearToken, credentialChanges, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
   const catalog = useSessions((state) => state);
   const workspaceSnapshot = typeof useWorkspaces === "function" ? useWorkspaces((value) => value) : void 0;
@@ -18169,6 +17763,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     account,
     accountName,
     authStatus,
+    authRevision,
     destination,
     resolution,
     owners: knownTaskStates(catalog, archivedIds),
@@ -18230,7 +17825,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => requestTask({ kind: "controller" }), "onClick") }, msg("打开工作区主控", "Open workspace controller")),
         h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => openable ? openTask(openable.id) : openChat(), "onClick") }, openable ? msg("返回所选任务对话", "Return to selected task chat") : msg("打开 DSH 对话", "Open DSH chat"))
       ),
-      libraryOnly ? null : h(AuthStatusPanel, { query, login, previewToken, saveToken, clearToken }),
+      libraryOnly ? null : h(AuthStatusPanel, { query, login, previewToken, saveToken, clearToken, credentialChanges }),
       h("p", { className: "pg-sr-only", role: "status", "aria-live": "polite" }, announcement),
       section ? null : h(
         "div",
@@ -18485,16 +18080,13 @@ var plugin = {
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = (0, import_dsh_client_store2.createSnapshotStore)(null);
     const submissionChanges = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
-    const materialRevisions = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
-    const materialChanges = {
-      subscribe: /* @__PURE__ */ __name((listener) => materialRevisions.subscribe(listener), "subscribe"),
-      revision: /* @__PURE__ */ __name((sessionId) => materialRevisions.getSnapshot().get(sessionId) ?? 0, "revision"),
-      publish(sessionId) {
-        const next = new Map(materialRevisions.getSnapshot());
-        next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
-        materialRevisions.set(next);
-      }
-    };
+    const browser = globalThis.window;
+    let credentialChanges = browser?.BroadcastChannel && new browser.BroadcastChannel("dsh-playground.credentials");
+    ctx.effect(() => () => {
+      const channel = credentialChanges;
+      credentialChanges = void 0;
+      channel?.close();
+    });
     const controllerSelection = { workspaceId: "", sessionId: "" };
     const controllerDrafts = /* @__PURE__ */ new Map();
     const appliedStarters = /* @__PURE__ */ new WeakMap();
@@ -18579,6 +18171,7 @@ var plugin = {
     const actions = {
       controllerSelection,
       retainControllerDraft,
+      credentialChanges,
       diagnostics: createDiagnostics(),
       authoringMemory: { workspaceId: "", workspaces: /* @__PURE__ */ new Map() },
       pickAuthorDirectory: /* @__PURE__ */ __name(() => ctx.uiWorkspace.pickDirectory(), "pickAuthorDirectory"),
@@ -18619,19 +18212,16 @@ var plugin = {
         ctx.layout.selectPanel("playground");
       }, "openWorkbench"),
       refreshProjections: /* @__PURE__ */ __name((sessionId) => ctx.sessions.refreshProjections(sessionId), "refreshProjections"),
-      materialChanges,
       submissionChanges,
       query,
       releaseChecks,
       setControllerCodexAccess: /* @__PURE__ */ __name((enabled, signal) => requestHost("setControllerCodexAccess", { enabled }, signal), "setControllerCodexAccess"),
       installRelease: /* @__PURE__ */ __name((version2) => requestHost("installRelease", { version: version2 }), "installRelease"),
-      materials: /* @__PURE__ */ __name((input) => requestHost("materials", input), "materials"),
       submission: /* @__PURE__ */ __name((input) => requestHost("submission", input), "submission"),
       run: /* @__PURE__ */ __name(async (sessionId, input) => {
-        const result = await ctx.remote.commands.execute(sessionId, `/playground ${JSON.stringify(input)}`, []);
-        if (!result.ok) throw new Error(result.error.message);
-        if (!result.value) throw new Error(msg("Playground 命令未注册，请重启 DSH 加载插件。", "Restart DSH to register the Playground command."));
-        const text = result.value.result.text;
+        const result = await requestHost("taskCommand", { sessionId, input });
+        if (result.ok === false) throw new Error(result.error.message);
+        const text = result.text;
         if (!text?.startsWith("{")) throw new Error(text || msg("Playground 未返回操作结果。", "Playground returned no result."));
         return JSON.parse(text);
       }, "run"),
@@ -18642,6 +18232,7 @@ var plugin = {
           await ctx.remote.credentials.set("PLAYGROUND_PASSWORD", password);
           const result = await ctx.connection.rpc.call("/api", "playgroundQueries/login", { args: { input: { email } } }).catch(() => ({ ok: false, error: { code: "transport" } }));
           if (!result.ok) throw new Error(queryFailure(result.error));
+          if (result.value?.ok !== false || result.value.error?.code === "identity_unavailable") credentialChanges?.postMessage(null);
           if (result.value?.ok === false) throw new Error(safeMessage(result.value.error?.message) || msg("Playground 登录失败，请重试。", "Playground sign-in failed. Please try again."));
           return result.value;
         } finally {
@@ -18651,7 +18242,10 @@ var plugin = {
       }, "login"),
       // The API token goes only to the DSH credential store, never into an RPC, a command or a conversation.
       // The Host reads it from there per operation, for its own requests and for the CLI it starts.
-      saveToken: /* @__PURE__ */ __name(async (value) => storeToken("PLAYGROUND_TOKEN", tokenInput(value)), "saveToken"),
+      saveToken: /* @__PURE__ */ __name(async (value) => {
+        await storeToken("PLAYGROUND_TOKEN", tokenInput(value));
+        credentialChanges?.postMessage(null);
+      }, "saveToken"),
       previewToken: /* @__PURE__ */ __name(async (value) => {
         const token = tokenInput(value);
         const ticket = await requestHost("startAccountSwitch", {});
@@ -18672,6 +18266,7 @@ var plugin = {
         } catch {
           throw new Error(msg("无法清除 DSH 凭据存储中的令牌，请重试。", "Could not remove the token from DSH. Please try again."));
         }
+        credentialChanges?.postMessage(null);
       }, "clearToken")
     };
     ctx.effect(() => ctx.locale.register("playground", Object.fromEntries(

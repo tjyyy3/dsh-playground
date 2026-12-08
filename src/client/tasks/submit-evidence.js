@@ -58,14 +58,6 @@ export function compareFinalScores(first, second) {
   return a.finalScore - b.finalScore;
 }
 
-export function scoreDimensions(attempt) {
-  if (attempt?.scorecardTruncated) return [];
-  let dimensions;
-  try { dimensions = JSON.parse(attempt?.scorecard ?? 'null')?.dimensions; } catch { return []; }
-  if (!dimensions || typeof dimensions !== 'object' || Array.isArray(dimensions)) return [];
-  return Object.entries(dimensions).filter(([label, score]) => label.trim() && Number.isFinite(score));
-}
-
 export const sortSubmissionRows = (a, b) => (parsePlatformTime(b.createdAt) || 0) - (parsePlatformTime(a.createdAt) || 0) || b.id - a.id;
 
 function attributedAttempt(state, attempt) {
