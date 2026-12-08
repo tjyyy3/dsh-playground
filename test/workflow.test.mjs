@@ -94,6 +94,54 @@ test('creating a task uses a new native session and preserves the exploration se
   assert.equal(f.calls.some(([kind]) => kind === 'create' || kind === 'upload'), false);
 });
 
+test('task start rejects a stale expected platform before authentication or challenge reads', async () => {
+  const f = await fixture();
+  f.client.getCurrentUser = () => assert.fail('stale selection must not authenticate on another platform');
+  f.client.getChallenge = () => assert.fail('stale selection must not read another platform');
+  const result = await f.workflow.start({ challenge_id: 'challenge-a', workspace_id: 'workspace',
+    expected_base_url: 'https://another.example/api' }, f.exec);
+  assert.equal(result.error.code, 'platform_changed');
+  assert.deepEqual(f.calls, []);
+});
+
+test('task start accepts equivalent public and API bases', async () => {
+  for (const expected_base_url of ['https://playground.example/tenant/', 'https://PLAYGROUND.example:443/tenant/api/']) {
+    const f = await fixture();
+    f.client.baseUrl = 'https://playground.example/tenant/api';
+    const result = await f.workflow.start({ challenge_id: 'challenge-a', workspace_id: 'workspace', expected_base_url }, f.exec);
+    assert.equal(result.ok, true);
+    assert.equal(f.states.get('new-task').task.baseUrl, f.client.baseUrl);
+  }
+});
+
+for (const boundary of ['auth', 'workspace', 'challenge', 'competition']) {
+  test(`task start refuses a platform change while awaiting ${boundary}`, async () => {
+    const f = await fixture();
+    const expected_base_url = challengeWebBase(f.client.baseUrl);
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    f.client.getChallenge = async (id) => ({ id, title: 'Synthetic challenge', hackathonSeasonId: 'season' });
+    f.client.getCompetition = async () => ({ name: 'Competition' });
+    const service = boundary === 'workspace' ? f.ctx.workspaceRegistry : f.client;
+    const method = { auth: 'getCurrentUser', workspace: 'resolveByPath', challenge: 'getChallenge', competition: 'getCompetition' }[boundary];
+    const original = service[method].bind(service);
+    service[method] = async (...args) => {
+      const value = await original(...args);
+      entered.resolve();
+      await release.promise;
+      return value;
+    };
+    const pending = f.workflow.start({ challenge_id: 'challenge-a', cwd: f.cwd, expected_base_url }, f.exec);
+    await entered.promise;
+    f.client.baseUrl = 'https://another.example/api';
+    if (boundary === 'auth' || boundary === 'workspace') f.client.getChallenge = () => assert.fail('must stop before challenge read');
+    if (boundary === 'challenge') f.client.getCompetition = () => assert.fail('must stop before competition read');
+    release.resolve();
+    const result = await pending;
+    assert.equal(result.error.code, 'platform_changed');
+    assert.deepEqual(f.calls, []);
+  });
+}
+
 test('a task start reports its session when DSH declines or cannot confirm the opening prompt', async () => {
   for (const admission of [{ accepted: false }, undefined, new Error('lost admission reply')]) {
     const f = await fixture();

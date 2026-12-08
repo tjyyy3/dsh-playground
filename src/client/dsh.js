@@ -145,6 +145,7 @@ const plugin = {
       controllerChallengeTasks: (input, signal) => requestHost('controllerChallengeTasks', input, signal),
       dispatchChallenge: (input, signal) => requestHost('dispatchChallenge', input, signal),
       validation: (input, signal) => requestHost('validation', input, signal),
+      solutionPicker: (input, signal) => requestHost('solutionPicker', input, signal),
       inspectController: (input, signal) => requestHost('inspectController', input, signal),
       openController: (input) => requestHost('openController', input),
       // DSH's own archive, the one its sidebar uses. Running work is refused by the host, never stopped

@@ -1,4 +1,5 @@
 import { taskAttemptIds } from '../../../lib/task/evidence.js';
+import { ChallengeActionBar } from './solution-picker.js';
 import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import * as React from 'react';
 import { PlaygroundIcon } from '../shared/brand-icon.js';
@@ -861,6 +862,9 @@ function ControllerPanel(props) {
     const historyRow = address && resolveControllerDestination({ address, challengeId: challenge.id, baseUrl: challenge.baseUrl, workspaceId },
       sessions, controllerTaskAddresses, controllerTaskLinks, workspaces.archivedSessionIds).kind === 'bound' ? progress.row : undefined;
     return h('div', { className: 'pg-challenge-actions' },
+      h(ChallengeActionBar, { ...props, ...taskActions, challenge, workspaceId, baseUrl: challenge.baseUrl,
+        archivedSessionIds: workspaces.archivedSessionIds,
+        active: workbenchActive && view === 'controller' && controllerStage === 'map' }),
       h('div', { className: 'pg-challenge-progress' }, challengeMilestones(progress)),
       attempt ? h('button', { type: 'button', className: 'pg-button',
         onClick: () => showHistory(historyRow, challenge, milestones.at(-1) === 'scored' || !historyRow ? attempt : undefined) },
@@ -968,7 +972,7 @@ function ControllerPanel(props) {
           } }, h('option', { value: '' }, msg('选择工作区', 'Select workspace')), workspaceOptions(workspaces.items),
           authoringView ? null : h('option', { value: '__add_workspace__', disabled: busy }, msg('添加工作区…', 'Add workspace…')))),
       h('nav', { className: 'pg-controller-tabs', role: 'tablist', 'aria-label': msg('Playground 导航', 'Playground navigation'), onKeyDown: (event) => { const ids = PRIMARY_TABS; const index = Math.max(0, ids.indexOf(view)); if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length; selectTab(ids[next]); event.currentTarget.querySelectorAll('[role=tab]')[next]?.focus(); } },
-        [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')], ['author', msg('出题', 'Author')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, title))),
+        [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')], ['author', msg('出题', 'Author')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, ...(id === 'author' ? [title, h('small', { className: 'pg-author-beta', style: { fontSize: '10px', marginInlineStart: '5px', fontWeight: 400 }, 'aria-label': msg('测试版', 'Beta') }, 'Beta')] : [title])))),
       h('div', { className: 'pg-controller-account' },
         expectedId && ['home', 'catalog', 'submissions'].includes(view) ? h('div', { className: 'pg-controller-workspace-text' },
           h('small', null, controllerRows ? msg('主控任务 · 缓存', 'Controller tasks · saved') : msg('主控任务状态未知', 'Controller task status unknown'))) : null,

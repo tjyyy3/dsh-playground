@@ -23,7 +23,7 @@ function TaskStartOverlay(props) {
 function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorkspace, run, openTask, inspectController, openController, openControllerChat }) {
   const themeClass = useThemeClass('pg-task-modal');
   const workspaces = useWorkspaces((value) => value);
-  const [selectedId, setSelectedId] = React.useState('');
+  const [selectedId, setSelectedId] = React.useState(request.workspaceId || '');
   const [busy, setBusy] = React.useState(false);
   const [adding, setAdding] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -88,7 +88,8 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
     }
     let created;
     try {
-      const result = await run(request.sessionId, { action: 'start', challenge_id: request.id, mode: request.mode, workspace_id: workspace.workspaceId });
+      const result = await run(request.sessionId, { action: 'start', challenge_id: request.id, mode: request.mode,
+        workspace_id: workspace.workspaceId, ...(request.baseUrl ? { expected_base_url: request.baseUrl } : {}) });
       if (result.ok && result.sessionId) created = result.sessionId;
       else {
         const message = result.error?.message || msg('任务创建失败', 'Could not create the task');

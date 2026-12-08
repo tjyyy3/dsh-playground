@@ -7,6 +7,46 @@ import { registerWorkbenchQueries } from '../lib/queries.js';
 import { createWorkflow } from '../lib/workflow.js';
 import { credentialRecords, mountAccountHost } from './fixtures/account-credentials.mjs';
 
+test('[solution-picker] strict scoped browser contract preserves nested submission shapes', async () => {
+  let service, descriptor;
+  const browser = { signal: new AbortController().signal };
+  const ctx = { get: () => ({ browserPeer: browser }), invocation: { peer: {} },
+    provide: (_, value) => { service = value; }, typert: { register: ({ invocations }) => {
+      descriptor = invocations.find(({ method }) => method === 'solutionPicker');
+    } } };
+  registerWorkbenchQueries(ctx, {}, {});
+  const schema = descriptor.parameters[0].codec.create();
+  const scope = { workspaceId: 'workspace', baseUrl: 'https://example.test/tenant', challengeId: 'challenge' };
+  const requestId = crypto.randomUUID();
+  assert.equal(descriptor.cancellation.parameter, 'signal');
+  assert.deepEqual(schema.parse({ ...scope, action: 'list' }), { ...scope, action: 'list' });
+  assert.equal(schema.safeParse({ ...scope, action: 'preflight', sessionId: 'task', requestId }).success, true);
+  for (const submission of [{ action: 'request', bundle_path: 'result.zip', exactMaterials: true },
+    { action: 'status' }, { action: 'confirm_quota', requestId, expectedMaterials: { trace_path: 'trace.jsonl' } },
+    { action: 'cancel', requestId }]) {
+    for (const nested of [submission, { ...submission, sessionId: 'task' }]) {
+      assert.equal(schema.safeParse({ ...scope, action: 'submission', sessionId: 'task', submission: nested }).success, true);
+    }
+  }
+  for (const input of [{ ...scope, action: 'list', sessionId: 'task' },
+    { ...scope, action: 'list', controllerId: 'spoofed' }, { ...scope, action: 'list', baseUrl: undefined },
+    { ...scope, action: 'preflight', sessionId: 'task' },
+    { ...scope, action: 'preflight', sessionId: 'task', requestId, prompt: 'invented' },
+    { ...scope, action: 'submission', sessionId: 'task', submission: { action: 'request', sessionId: 'other' } },
+    { ...scope, action: 'submission', sessionId: 'task', submission: { action: 'request', user_confirmed_limit: true } }]) {
+    assert.equal(schema.safeParse(input).success, false, JSON.stringify(input));
+  }
+  for (const input of [{ ...scope, action: 'list' }, { ...scope, action: 'preflight', sessionId: 'task', requestId },
+    { ...scope, action: 'submission', sessionId: 'task', submission: { action: 'status' } }]) {
+    assert.equal((await service.solutionPicker(input)).error.code, 'user_action_required');
+  }
+  ctx.invocation.peer = browser;
+  const disconnected = new AbortController();
+  browser.signal = disconnected.signal;
+  disconnected.abort();
+  assert.equal((await service.solutionPicker({ ...scope, action: 'list' })).error.code, 'user_action_required');
+});
+
 test('the browser collects each Host account verification once and the Host clears its saved credential before checking it', async (t) => {
   const peer = {}, events = new Map(), saved = new Map(), ambient = new Map(), reads = [], cleanups = [];
   let work, service, invocations, cleanupBlocked = false, reservationBlocked = false;
@@ -1171,4 +1211,36 @@ test('[authoring-local] restricts local authoring to the admitted browser and ex
   assert.equal((await service.authoring(schema.parse(input), requestSignal)).status, 'ready');
   assert.equal((await service.authoring(schema.parse({ ...input, action: 'preview' }), requestSignal)).status, 'ready');
   assert.deepEqual(calls, ['prepare', 'preview']);
+});
+
+test('scoped statement reads reject another platform and a configuration change during loading', async () => {
+  let service;
+  let resolve;
+  let reads = 0;
+  const client = { baseUrl: 'https://play.example/tenant/api' };
+  registerWorkbenchQueries({ provide: (_, value) => { service = value; }, typert: { register() {} } }, {
+    challenge: async (id) => {
+      reads++;
+      await new Promise((done) => { resolve = done; });
+      return { id, content: 'Private tenant statement' };
+    },
+  }, {}, undefined, undefined, client);
+  const input = { action: 'challenge', challengeId: 'same-id', baseUrl: 'https://play.example/other/api' };
+  assert.equal((await service.query(input)).error.code, 'scope_changed');
+  assert.equal(reads, 0);
+  input.baseUrl = 'https://play.example/tenant/';
+  const pending = service.query(input);
+  client.baseUrl = 'https://play.example/new/api';
+  resolve();
+  assert.equal((await pending).error.code, 'scope_changed');
+  assert.equal(reads, 1);
+});
+
+test('scoped statement reads accept equivalent web and API roots', async () => {
+  let service;
+  registerWorkbenchQueries({ provide: (_, value) => { service = value; }, typert: { register() {} } }, {
+    challenge: async (id) => ({ id, content: 'Statement' }),
+  }, {}, undefined, undefined, { baseUrl: 'https://play.example/tenant/api' });
+  assert.deepEqual(await service.query({ action: 'challenge', challengeId: 'x', baseUrl: 'https://play.example/tenant/' }),
+    { id: 'x', content: 'Statement' });
 });
