@@ -12964,3 +12964,50 @@ test('[review-146c] a Host reply advances the controller detail after leaving Su
   assert.match(detailText(), /等待配额答复/);
   f.refreshing.resolve();
 });
+
+test('[controller-poll] ignores subagentTiming.active.through churn and rate-limits event bursts to the 4s window', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 30, 12) });
+  const f = await codexSidebarFixture(t, undefined, { taskRows: () => [
+    { childId: railSession, mode: 'continuable', challenge: railChallenge, state: 'running' },
+  ] });
+  let reads = 0;
+  const original = f.props.controllerTasks;
+  f.props.controllerTasks = async (...args) => { reads += 1; return original(...args); };
+  const makeSnapshot = (through, outline) => ({
+    phase: 'ready',
+    byId: {
+      'controller-1': { id: 'controller-1', workspaceId: 'ws', projectionValues: { subagentCatalog: [{ id: railSession }] } },
+      [railSession]: { id: railSession, running: true, updatedAt: '2026-11-30T12:00:00Z' },
+    },
+    projectionsBySession: {
+      [railSession]: { state: 'ready', values: {
+        subagentTiming: { settledMs: 0, active: { since: 1000, through } },
+        turnOutline: outline,
+      } },
+    },
+  });
+  f.props.controllerTaskChanges.set(makeSnapshot(1000, 'step-0'));
+  f.props.taskRetry = 1;
+  f.render();
+  f.runEffects((effect) => effect.deps?.[2] === f.props.controllerTasks);
+  await settle();
+  const baseline = reads;
+  assert.equal(baseline, 1);
+
+  // 50 active.through heartbeat updates should trigger zero extra scans
+  for (let i = 1; i <= 50; i += 1) {
+    f.props.controllerTaskChanges.set(makeSnapshot(1000 + i * 100, 'step-0'));
+    await settle();
+  }
+  assert.equal(reads, baseline, 'active.through updates must not trigger rescans');
+
+  // 50 real turnOutline updates inside one 4s window coalesce to 1 immediate scan + 1 trailing scan at 4s
+  for (let i = 1; i <= 50; i += 1) {
+    f.props.controllerTaskChanges.set(makeSnapshot(6000 + i * 100, `step-${i}`));
+    await settle();
+  }
+  assert.equal(reads, baseline + 1, 'burst notifications within 4s must be rate-limited');
+  t.mock.timers.tick(4000);
+  await settle();
+  assert.equal(reads, baseline + 2, 'coalesced dirty updates flush once at the 4s tick');
+});

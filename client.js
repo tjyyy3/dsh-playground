@@ -13394,54 +13394,86 @@ function ControllerPanel(props) {
       }
     }, "refresh");
     const changes = props.controllerTaskChanges;
-    const revisionOf = /* @__PURE__ */ __name((snapshot) => {
-      if (!snapshot || typeof snapshot !== "object") return snapshot;
+    const snapshotRevisions = /* @__PURE__ */ __name((snapshot) => {
+      if (!snapshot || typeof snapshot !== "object") return { structural: snapshot, activity: snapshot };
       const { byId, phase, projectionsBySession } = snapshot;
       const projection = /* @__PURE__ */ __name((id) => projectionsBySession?.[id]?.values ?? byId?.[id]?.projectionValues, "projection");
       const parent = projection(expectedId);
       const children = parent?.subagentCatalog ?? [];
       const saved = props.controllerSelection.taskSnapshot;
       const rows = saved?.workspaceId === workspaceId && saved.sessionId === expectedId ? saved.value.rows : [];
-      const taskIds = /* @__PURE__ */ new Set([
+      const taskIds = [.../* @__PURE__ */ new Set([
         ...children.map(({ id }) => id),
         ...(rows ?? []).map(({ childId }) => childId)
-      ]);
-      return JSON.stringify([
+      ])];
+      const structural = JSON.stringify([
         phase,
         parent?.subagentCatalog,
         parent?.playgroundController,
         parent?.playgroundControllerNotices,
         byId?.[expectedId]?.workspaceId,
-        [...taskIds].map((id) => {
+        taskIds.map((id) => {
           const child = projection(id);
           return [
             id,
             byId?.[id]?.running,
-            byId?.[id]?.updatedAt,
-            child?.subagentTiming,
-            child?.turnOutline,
+            child?.subagentTiming?.active?.since,
+            child?.subagentTiming?.lastTurnCompleted,
             taskAttemptIds(child?.playgroundTask)
           ];
         })
       ]);
-    }, "revisionOf");
-    let observed = changes?.getSnapshot();
+      const activity = JSON.stringify(taskIds.map((id) => {
+        const child = projection(id);
+        return [id, byId?.[id]?.updatedAt, child?.turnOutline];
+      }));
+      return { structural, activity };
+    }, "snapshotRevisions");
+    let observed = snapshotRevisions(changes?.getSnapshot());
+    let activityWindowOpen = true;
+    let dirty = false;
     const stop = changes?.subscribe(() => {
-      const next = changes.getSnapshot();
-      const changed = revisionOf(next) !== revisionOf(observed);
+      const next = snapshotRevisions(changes.getSnapshot());
+      const structuralChanged = next.structural !== observed.structural;
+      const activityChanged = next.activity !== observed.activity;
       observed = next;
-      if (changed) void refresh();
+      if (structuralChanged) {
+        dirty = false;
+        activityWindowOpen = false;
+        void refresh();
+        return;
+      }
+      if (!activityChanged) return;
+      if (activityWindowOpen) {
+        activityWindowOpen = false;
+        dirty = false;
+        void refresh();
+      } else {
+        dirty = true;
+      }
     });
     const timer = setInterval(() => {
-      if (!changes?.getSnapshot()) void refresh();
+      if (!changes?.getSnapshot() || dirty) {
+        dirty = false;
+        activityWindowOpen = false;
+        void refresh();
+      } else {
+        activityWindowOpen = true;
+      }
     }, 4e3);
-    if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", refresh);
+    const onVisibility = /* @__PURE__ */ __name(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      dirty = false;
+      activityWindowOpen = false;
+      void refresh();
+    }, "onVisibility");
+    if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", onVisibility);
     void refresh();
     return () => {
       stop?.();
       clearInterval(timer);
       taskReadScope.abort("tasks");
-      if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", refresh);
+      if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", onVisibility);
     };
   }, [workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskReadScope, props.controllerTaskChanges, props.controllerSelection]);
   const selectController = /* @__PURE__ */ __name((sessionId) => {
