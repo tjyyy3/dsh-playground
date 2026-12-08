@@ -1,3 +1,4 @@
+import { SotaFrontier, SotaSummary } from './sota-frontier.js';
 import { taskAttemptIds } from '../../../lib/task/evidence.js';
 import { ChallengeActionBar } from './solution-picker.js';
 import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
@@ -74,7 +75,7 @@ const controllerViews = [['chat', () => msg('对话', 'Chat')], [TRAJECTORY_VIEW
 }));
 const [chatView, trajectoryView] = controllerViews;
 
-function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry }) {
+function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, frontier, telemetry }) {
   usePluginLanguage();
   const session = useSession((value) => value);
   const conversation = useConversation((value) => value);
@@ -88,12 +89,12 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
   const settling = shellPhase === 'blank' && session.openState === 'loading' && blank !== true
     || session.subagent?.address.mode === 'continuable' && session.subagent.parentAvailable === undefined;
   const hero = shellPhase === 'blank' && (session.openState === 'open' || blank === true);
-  return renderSlot('playground.controller.content', { expectedId, stage, onStageChange, map, telemetry,
+  return renderSlot('playground.controller.content', { expectedId, stage, onStageChange, map, frontier, telemetry,
     phase: settling ? 'settling' : hero ? 'hero' : 'active', hero,
     canSwitchView: shellPhase === 'active' && !settling });
 }
 
-function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, frontier, telemetry }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
   const viewRequest = useStore?.((value) => value.viewRequest);
@@ -107,6 +108,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
   }, [sessionId, showTrajectory, viewRequest]);
   const view = displayed === 'trajectory' ? trajectoryView : chatView;
   const choices = [['chat', msg('对话', 'Chat')], ['map', msg('协同图谱', 'Collaboration map')],
+    ...(frontier ? [['frontier', msg('冲榜差距', 'SOTA Gap')]] : []),
     ...(showTrajectory ? [['trajectory', msg('轨迹', 'Trajectory')]] : [])];
   return h(React.Fragment, null,
     controllerHeader(sessionId, h('div', { className: 'pg-controller-view-switch', role: 'group', 'aria-label': msg('主控视图', 'Controller view') },
@@ -115,11 +117,12 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
         h('span', { className: 'pg-controller-view-label' }, label),
         h('span', { className: 'pg-controller-view-short', 'aria-hidden': true },
           id === 'map' ? msg('协同图谱', 'Map') : id === 'trajectory' ? msg('轨迹', 'Trace') : label)))), telemetry),
-    h('div', { className: 'pg-controller-native-stage', style: { display: displayed === 'map' ? 'none' : 'flex' } },
+    h('div', { className: 'pg-controller-native-stage', style: { display: ['map', 'frontier'].includes(displayed) ? 'none' : 'flex' } },
     h(ControllerStarterScope, { sessionId, initializeDraft,
       enabled: displayed === 'chat' && phase !== 'settling' && sessionId === expectedId },
     renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, { slots: view.slots }))),
-    h('div', { className: 'pg-controller-map-stage', hidden: displayed !== 'map' }, map));
+    h('div', { className: 'pg-controller-map-stage', hidden: displayed !== 'map' }, map),
+    h('div', { className: 'pg-controller-frontier-stage', hidden: displayed !== 'frontier' }, frontier));
 }
 
 const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'author'];
@@ -142,6 +145,7 @@ function ControllerPanel(props) {
   const [busy, setBusy] = React.useState(false);
   const [errorMessage, setError] = React.useState('');
   const [view, updateView] = React.useState(() => props.controllerSelection.view || 'home');
+  const [frontierChoice, setFrontierChoice] = React.useState(null);
   const homeView = view === 'home';
   const [homeSections, refreshHome, refreshingHome] = useHomeSections(homeView ? props.query : null);
   const homeRefreshLabelId = React.useId();
@@ -711,6 +715,17 @@ function ControllerPanel(props) {
     validationScoreChoice.current = { scope: validationScope, at: Date.now() };
   };
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
+  const frontierChallenges = [...new Map((taskRows ?? cachedTasks?.value.rows ?? knownLinks ?? []).flatMap((task) => task.challenge
+    ? [[JSON.stringify([task.challenge.baseUrl, task.challenge.id]), task.challenge]] : [])).values()];
+  const frontierChallenge = frontierChoice?.workspaceId === workspaceId
+    && frontierChallenges.find((challenge) => challenge.id === frontierChoice.challenge.id && challenge.baseUrl === frontierChoice.challenge.baseUrl)
+    || frontierChallenges[0];
+  const compareChallenge = (challenge) => {
+    setFrontierChoice({ workspaceId, challenge });
+    setControllerStage('frontier');
+    if (pane.body?.clientWidth <= 720) setShowTasks(false);
+    setView('controller');
+  };
   const taskRevision = JSON.stringify([
     Math.floor((taskSnapshot?.updatedAt ?? 0) / 30000),
     taskRows?.map(({ childId, state, challenge, liveEnd }) =>
@@ -868,7 +883,8 @@ function ControllerPanel(props) {
       h('div', { className: 'pg-challenge-progress' }, challengeMilestones(progress)),
       attempt ? h('button', { type: 'button', className: 'pg-button',
         onClick: () => showHistory(historyRow, challenge, milestones.at(-1) === 'scored' || !historyRow ? attempt : undefined) },
-      milestones.at(-1) === 'scored' ? msg('查看分数', 'View score') : msg('查看提交', 'View submission')) : null);
+      milestones.at(-1) === 'scored' ? msg('查看分数', 'View score') : msg('查看提交', 'View submission')) : null,
+      h('button', { type: 'button', className: 'pg-button', onClick: () => compareChallenge(challenge) }, msg('冲榜对比 →', 'Compare SOTA →')));
   };
   const workspaceLoadError = msg('无法读取工作区，请重启 DSH 后重试。', 'Could not load workspaces. Restart DSH and try again.');
   const workspaceLoading = msg('正在读取工作区…', 'Loading workspaces…');
@@ -927,7 +943,25 @@ function ControllerPanel(props) {
   const collaboration = {
     stage: controllerStage,
     onStageChange: setControllerStage,
-    telemetry: h(CollaborationTelemetry, { rows: taskRows, pendingCount: pendingIds.size, onOpen: openTaskList }),
+    telemetry: h(React.Fragment, null,
+      h(CollaborationTelemetry, { rows: taskRows, pendingCount: pendingIds.size, onOpen: openTaskList }),
+      controllerStage === 'chat' && frontierChallenge ? h(SotaSummary, { query: props.query, challenge: frontierChallenge,
+        account: taskAccount, active: workbenchActive && view === 'controller', revision: JSON.stringify([authRevision, taskRevision, taskRetry]) }) : null),
+    frontier: h(React.Fragment, null,
+      frontierChallenges.length ? h('div', { className: 'pg-frontier-toolbar' },
+        h('select', { 'aria-label': msg('冲榜赛题', 'Challenge to compare'),
+          value: JSON.stringify([frontierChallenge.baseUrl, frontierChallenge.id]), onChange: (event) => {
+            const challenge = frontierChallenges.find((item) => JSON.stringify([item.baseUrl, item.id]) === event.target.value);
+            if (challenge) setFrontierChoice({ workspaceId, challenge });
+          } }, frontierChallenges.map((challenge) => h('option', { key: JSON.stringify([challenge.baseUrl, challenge.id]),
+            value: JSON.stringify([challenge.baseUrl, challenge.id]) }, challenge.title || challenge.id)))) : null,
+      h(SotaFrontier, { key: JSON.stringify([workspaceId, expectedId, frontierChallenge?.baseUrl, frontierChallenge?.id, taskAccount]),
+        query: props.query, challenge: frontierChallenge, account: taskAccount, tasks: taskRows ?? [],
+        revision: JSON.stringify([authRevision, taskRevision, taskRetry]),
+        active: workbenchActive && view === 'controller' && controllerStage === 'frontier',
+        renderChallengeActions: (challenge) => h(ChallengeActionBar, { ...props, ...taskActions, challenge, workspaceId,
+          baseUrl: challenge.baseUrl, archivedSessionIds: workspaces.archivedSessionIds,
+          active: workbenchActive && view === 'controller' && controllerStage === 'frontier' }) })),
     map: h(CollaborationMap, { key: expectedId, rows: tasks?.kind === 'ready' ? tasks.rows : undefined,
       failed: tasks?.kind === 'unavailable', onRefresh: refreshTaskList, notice: !railVisible && controllerMessage(taskActionStatus),
       updatedAt: tasks?.kind === 'ready' ? taskSnapshot.updatedAt : undefined,
