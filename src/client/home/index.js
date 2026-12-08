@@ -6,7 +6,7 @@ import { useRequestScope } from '../shared/request-scope.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';
 import { competitionName, competitionStatusText, competitionValue, periodName, startingPeriod } from '../catalog/index.js';
 import { useChallengeDetailProgress } from '../catalog/detail-progress.js';
-import { receiptProgress } from '../tasks/attempts.js';
+import { attemptScore, formatAttemptScore } from '../../../lib/task/evidence.js';
 import { noticeScheduleDate } from '../controller/competition-notice-state.js';
 import { homeCss } from './styles.js';
 
@@ -202,7 +202,8 @@ function readiness({ workspace, inspection, authStatus, actions }) {
 
 function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions }) {
   const running = taskRows?.filter((row) => row.state === 'running').length;
-  const score = latest ? receiptProgress(latest).score : undefined;
+  const { finalScore, referenceScore, scoring } = attemptScore(latest);
+  const score = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
   const fact = (label, value) => h('div', null, h('dt', null, label), h('dd', null, value));
   return h('section', { className: 'pg-home-work' }, h('h2', null, msg('我的工作', 'My work')),
     controllerId
@@ -212,7 +213,8 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
         taskRows && fact(msg('派出的任务', 'Dispatched tasks'),
           msg(taskRows.length + ' 个 · ' + running + ' 运行中', taskRows.length + ' tasks · ' + running + ' running')),
         latest && fact(msg('最近提交', 'Latest submission'),
-          '#' + latest.id + (Number.isFinite(score) ? ' · ' + formatHomeNumber(score) : ''))),
+          '#' + latest.id + (Number.isFinite(finalScore) ? ' · ' + score
+            : referenceScore !== undefined ? msg(' · 参考分 ', ' · Reference score ') + score : ''))),
       h('div', { className: 'pg-home-actions' }, homeAction(msg('打开主控', 'Open controller'), actions.controller),
         homeAction(msg('看提交', 'View submissions'), actions.submissions)))
       : readiness({ workspace, inspection, authStatus, actions }));

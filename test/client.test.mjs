@@ -3,7 +3,8 @@ import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createPlaygroundClient } from '../lib/api.js';
+import { createPlaygroundClient, normalizeAttempt } from '../lib/api.js';
+import { presentationMeta } from '../lib/host/views.js';
 import { readCompetitionNotices } from '../lib/competition-notices.js';
 import { createControllerHandoff } from '../lib/controller/handoff.js';
 import { controllerKey } from '../lib/controller/projection.js';
@@ -8149,7 +8150,6 @@ test('controller login indicator follows verified auth status and opens connecti
   ]) {
     const auth = f.find(f.render(Main, props), (node) => node.type?.name === 'AuthStatusPanel');
     await f.mount({ ...auth, props: { ...auth.props, query: async () => answer } });
-    f.effects.at(-1)();
     assert.equal(indicator().props['data-status'], status);
     assert.equal(text(indicator()).trim(), label);
   }
@@ -8175,17 +8175,12 @@ test('the login indicator retains the account mark until a delayed recheck finis
   f.find(tree(), (node) => node.props?.title === '连接设置').props.onClick();
   const auth = f.find(tree(), (node) => node.type?.name === 'AuthStatusPanel');
   const panel = await f.mount(auth);
-  f.effects.at(-1)();
   assert.equal(text(mark()), 'IN');
   const checking = f.find(panel, buttonLabelled('重新检测')).props.onClick();
-  f.render(auth.type, auth.props);
-  f.effects.at(-1)();
   assert.equal(f.find(tree(), (node) => node.props?.title === '连接设置').props['data-status'], 'checking');
   assert.equal(text(mark()), 'IN');
   next.resolve({ authenticated: false, reason: 'rejected' });
   await checking;
-  f.render(auth.type, auth.props);
-  f.effects.at(-1)();
   assert.equal(mark(), undefined);
 });
 
@@ -8894,7 +8889,6 @@ test('controller groups use platform and challenge ids while retaining every chi
   render(); f.effects.splice(0).filter((effect) => effect.deps?.[2] === props.controllerTasks).forEach((effect) => cleanups.push(effect())); await settle();
   const auth = f.find(render(), (node) => node.type?.name === 'AuthStatusPanel');
   await f.mount(auth);
-  f.effects.at(-1)();
   buttonLabeled(f, render(), '任务详情').props.onClick();
   let tree = render();
   const groups = findAll(tree, (node) => node.props?.className === 'pg-controller-challenge');
@@ -9364,18 +9358,18 @@ async function homeFixture(t, reply = homeReply, extra = {}) {
   const controller = bindEffects({ type: Component });
   let content;
   const unmountHome = () => { content?.unmount(); content = undefined; };
-  const commit = () => {
+  const commit = (overrides) => {
     const tree = controller.update(props);
     const element = f.find(tree, (node) => node.type?.name === 'HomePanel');
-    if (element) (content ??= bindEffects(element)).update(element.props);
+    if (element) (content ??= bindEffects(element)).update({ ...element.props, ...overrides });
     else unmountHome();
   };
   const unmount = () => { unmountHome(); controller.unmount(); };
   t.after(unmount);
-  const mount = async () => {
-    commit();
+  const mount = async (overrides) => {
+    commit(overrides);
     await settle();
-    return renderHome();
+    return renderHome(overrides);
   };
   return { f, props, Component, calls, render, home, renderHome, mount, commit, unmount };
 }
@@ -9569,6 +9563,21 @@ test('[home] keeps entry points and all five readiness steps available when all 
   assert.equal(findAll(readiness, (node) => node.type === 'li').length, 5);
   buttonLabeled(page.f, tree, '创建主控').props.onClick();
   assert.ok(page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '主控').props['aria-selected']);
+});
+
+test('[scores] initialized Home shows the exact scale from current-account history', async (t) => {
+  const { createSubmissionOverview } = await import('../lib/submission/overview.js');
+  const account = 'reader';
+  const overview = createSubmissionOverview({
+    getCurrentUser: async () => ({ authenticated: true, user: { id: account } }),
+    getUserSubmissions: async () => [{ attemptId: 130696, authorId: account, challengeId: 'fixture',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 63.3333, scoreMax: 150 } }],
+  });
+  const page = await homeFixture(t, undefined, { query: async (input) => input.action === 'my_attempts_summary'
+    ? { ok: true, ...await overview.historySummary({}) } : homeSectionReply(homeReply, input) });
+  const tree = await page.mount({ controllerId: 'controller', workspace: { title: 'Fixture' },
+    authStatus: 'authenticated', account });
+  assert.match(text(tree), /最近提交 #130696 · 63\.3333 \/ 150/);
 });
 
 test('[home] shows a zero statistic alongside available counts and suppresses zero attempt counts', async (t) => {
@@ -9948,8 +9957,8 @@ const submitOlder = { ...submitFinal, id: 20, createdAt: '2026-11-26T15:59:59Z',
 const submitTaskState = { task: { challengeId: 'fixture', title: 'Test challenge', cwd: '/workspace' } };
 const submitRisk = { expectedAccount: { id: 'submit-account' }, requestId: 'quota-test', status: 'awaiting_user', latestAttemptId: 21, policy: { askFirst: true, reasons: ['quota_used_today'] } };
 
-async function submitFixture(t, { state = submitTaskState, query, submission, account = state.submission?.expectedAccount?.id, platformBase, workspaceId, refreshProjections = async () => {} } = {}) {
-  const f = await clientFixture(t);
+async function submitFixture(t, { state = submitTaskState, query, submission, account = state.submission?.expectedAccount?.id ?? 'submit-account', platformBase, workspaceId, refreshProjections = async () => {}, browser } = {}) {
+  const f = await clientFixture(t, {}, browser);
   const main = f.registrations.get('playground.library');
   const session = { ...submitSession(state), workspaceId };
   const projection = { state: 'ready', values: session.projectionValues };
@@ -10202,30 +10211,74 @@ for (const switchPlatform of [false, true]) {
     earlier.resolve({ ...first, challengeTitle: 'Old detail', authorName: 'Old submitter',
       scorecard: '{"dimensions":{"oldAccuracy":0.9}}', scoringState: { ...first.scoringState, displayScore: 99 } });
     await settle();
-    assert.match(text(renderScore(first)), /Old detail.*99\.0.*oldAccuracy.*Old submitter/);
+    assert.match(text(renderScore(first)), /Old detail.*99.*oldAccuracy.*Old submitter/);
 
     renderScore(next);
     await settle();
     const pending = text(renderScore(next));
-    assert.match(pending, /New summary.*63\.0/);
-    assert.doesNotMatch(pending, /Old detail|99\.0|oldAccuracy|Old submitter/);
+    assert.match(pending, /New summary.*63\b/);
+    assert.doesNotMatch(pending, /Old detail|\b99\b|oldAccuracy|Old submitter/);
     assert.deepEqual(inputs.map(({ attemptId, baseUrl }) => [attemptId, baseUrl]), [[first.id, first.baseUrl], [next.id, next.baseUrl]]);
 
     later.resolve({ ...next, challengeTitle: 'New detail' });
     await settle();
-    assert.match(text(renderScore(next)), /New detail.*63\.0/);
+    assert.match(text(renderScore(next)), /New detail.*63\b/);
     cleanup?.();
   });
 }
 
 test('[submit-page] shows explicitly supplied numeric dimensions and ignores narrative fields', async (t) => {
   const f = await submitFixture(t);
-  const view = f.renderElement(f.openScores(), { history: { items: [{ ...submitFinal, scorecard: '{"dimensions":{"accuracy":0,"trace":0.8,"note":"text"}}' }] } });
-  const card = f.renderElement(f.component(view, 'Scorecard'));
+  const view = f.renderElement(f.openScores(), { history: { items: [submitFinal] },
+    query: async () => ({ ...submitFinal, scorecard: '{"dimensions":{"accuracy":0,"trace":0.8,"note":"text"}}' }) });
+  const card = await f.mount(f.component(view, 'Scorecard'));
   const dimensions = f.find(card, (node) => node.props?.className === 'pg-submit-dimensions');
-  assert.match(text(dimensions), /accuracy.*0.*trace.*0.8/);
+  assert.match(text(dimensions), /准确率.*0.*trace.*0.8/);
   assert.equal(findAll(dimensions, (node) => node.type === 'meter').length, 2);
   assert.doesNotMatch(text(dimensions), /note/);
+});
+
+test('[scores] the full drawer shows every dimension while the compact tool card shows eight', async (t) => {
+  const f = await submitFixture(t);
+  const metrics = Array.from({ length: 10 }, (_, i) => ({ label: `metric_${i + 1}`, score: i + 1 }));
+  const attempt = { ...submitFinal, scorecard: JSON.stringify(Object.fromEntries(metrics.map(({ label, score }) => [label, score]))) };
+  const view = f.renderElement(f.openScores(), { history: { items: [submitFinal] }, query: async () => attempt });
+  const drawer = await f.mount(f.component(view, 'Scorecard'));
+  const dimensions = f.find(drawer, (node) => node.props?.className === 'pg-submit-dimensions');
+  assert.deepEqual(findAll(dimensions, (node) => node.type === 'li').map((row) => text(row).replace(/\s+/g, ' ')), metrics.map(({ label, score }) => `${label} ${score}`));
+  assert.deepEqual(presentationMeta({}, { ok: true, ...attempt }).playground.metrics, metrics.slice(0, 8));
+});
+
+test('[scores] detail and tool card replay the same scale and numeric dimensions', async (t) => {
+  const f = await submitFixture(t);
+  const tool = f.registrations.get('playground_get_attempt').Component;
+  const metrics = { executability: 0.5, packaging: 0.83, trace_quality: 1, custom: 17, note: 'text' };
+  const pane = f.openScores();
+  for (const [scorecard, truncated] of [[metrics, false], [{ dimensions: metrics }, false], [metrics, true]]) {
+    const value = normalizeAttempt({ id: 130696, challengeId: 'fixture',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 63.3333, scoreMax: 150 }, scorecard, scorecardTruncated: truncated });
+    const view = f.renderElement(pane, { history: { items: [{ ...value, scorecard: undefined }] }, query: async () => value });
+    const card = await f.mount(f.component(view, 'Scorecard'));
+    const snapshot = f.render(tool, { phase: 'result', toolName: 'playground_get_attempt', block: { meta: presentationMeta({}, { ok: true, ...value }) } });
+    for (const tree of [card, snapshot]) {
+      assert.match(text(tree), /63\.3333 \/ 150/);
+      if (truncated) assert.doesNotMatch(text(tree), /可执行性|包装完整性|轨迹质量|custom/);
+      else assert.match(text(tree), /可执行性\s+0\.5.*包装完整性\s+0\.83.*轨迹质量\s+1.*custom\s+17/);
+    }
+  }
+  for (const [displayScore, scoreMax, scoreIsFinal, expected] of [
+    [63.3333, undefined, true, '63.3333'], [103, 100, true, '103'], [0, true, true, '0'],
+    [12, 150, false, '12 / 150'], [12, -1, false, '12'],
+  ]) {
+    const item = normalizeAttempt({ id: 1, challengeId: 'fixture', scoringState: { state: scoreIsFinal ? 'final' : 'provisional',
+      scoreIsFinal, displayScore, scoreMax } });
+    const view = f.renderElement(pane, { history: { items: [item] } });
+    const card = f.renderElement(f.component(view, 'Scorecard'));
+    assert.equal(text(f.find(card, (node) => node.type === 'strong')), expected);
+    const snapshot = f.render(tool, { phase: 'result', toolName: 'playground_get_attempt', block: { meta: presentationMeta({}, { ok: true, ...item }) } });
+    assert.equal(text(f.find(snapshot, (node) => node.props?.className === 'pg-score')),
+      (scoreIsFinal ? '最终分数: ' : '参考分（未确认最终）: ') + expected);
+  }
 });
 
 function renderWithEffects(f, element, render = f.renderElement) {
@@ -10250,6 +10303,360 @@ function renderWithEffects(f, element, render = f.renderElement) {
     },
   };
 }
+
+test('[score feedback] only the open detail receives bounded plain text and the current manual marker', async (t) => {
+  const attempt = { ...submitFinal, id: 65600, scoringState: { ...submitFinal.scoringState, displayScore: 83, overrideInEffect: true } };
+  const content = '<b>Evaluator score: 83</b> https://example.test/review ';
+  let raw = { ...attempt, scoringDetails: { summary: content.repeat(70), info: content.repeat(70), admin_set: true, harbor_reward: 42 } };
+  let status = 200;
+  let reader = 'reader';
+  const client = createPlaygroundClient({ baseUrl: 'https://example.test', resolveToken: () => 'synthetic-reader-token',
+    fetchImpl: async (url, { method }) => {
+      assert.equal(method, 'GET');
+      if (url.pathname === '/api/auth/me') return Response.json({ id: reader });
+      assert.equal(url.pathname, '/api/attempts/65600');
+      return Response.json(raw, { status });
+    } });
+  assert.equal((await client.getAttempt(65600)).scoringDetails, undefined);
+  assert.equal(normalizeAttempt(raw, { detailed: false, includeScoringDetails: true }).scoringDetails, undefined);
+  const details = (await client.getAttempt(65600, { includeScoringDetails: true })).scoringDetails;
+  assert.deepEqual(Object.keys(details).sort(), ['admin_set', 'info', 'summary']);
+  for (const field of ['summary', 'info']) {
+    assert.equal(details[field].length, 2000);
+    assert.ok(details[field].startsWith(content) && details[field].endsWith('…'));
+  }
+  assert.equal(presentationMeta({}, raw).playground.scoringDetails, undefined);
+  const rpc = historyRpc(client, []);
+  const query = async (input, signal) => {
+    const result = await rpc('/api', 'playgroundQueries/query', { args: { input } }, signal);
+    if (!result.ok) throw new Error(result.error.message);
+    return result.value;
+  };
+  const f = await submitFixture(t, { query, account: 'reader' });
+  const pane = f.renderElement(f.openScores(), { history: { items: [attempt] } });
+  const card = f.component(pane, 'Scorecard');
+  const view = renderWithEffects(f, card);
+  assert.match(text(view.update()), /当前仅显示提交摘要/);
+  assert.match(text(view.update()), /正在读取评分详情/);
+  await settle();
+  const visible = view.update();
+  assert.match(text(visible), /83.*主办方手动设定.*平台评分说明/);
+  const feedback = f.find(visible, (node) => node.props?.className === 'pg-submit-feedback');
+  assert.deepEqual(findAll(feedback, (node) => node.type === 'p').map(text), [details.summary, details.info]);
+  assert.equal(findAll(feedback, (node) => ['a', 'b'].includes(node.type) || node.props?.dangerouslySetInnerHTML).length, 0);
+
+  const refresh = async () => {
+    const read = f.btn(view.update(), '刷新结果').props.onClick();
+    assert.doesNotMatch(text(view.update()), /主办方手动设定|Evaluator score|转人工评审/);
+    await read;
+    return text(view.update());
+  };
+  raw.scoringDetails = { ...raw.scoringDetails, redacted: true, info: '赛季结束后公开。' };
+  const redacted = await refresh();
+  assert.match(redacted, /评测细节暂不可见.*赛季结束后公开/);
+  assert.doesNotMatch(redacted, /主办方手动设定|Evaluator score|平台评分说明/);
+  raw = { ...attempt, scoringDetails: { gradable: false, info: '转人工评审' } };
+  const manual = await refresh();
+  assert.match(manual, /转人工评审/);
+  assert.doesNotMatch(manual, /主办方手动设定|暂不可见/);
+  raw = { ...attempt };
+  assert.match(await refresh(), /当前记录暂无可见评分说明/);
+
+  for (const denied of [401, 403, 404, 500]) {
+    status = 200;
+    raw = { ...attempt, author_name: 'Detail author', scoringDetails: { summary: content, admin_set: true } };
+    assert.match(await refresh(), /主办方手动设定/);
+    status = denied;
+    const error = await refresh();
+    assert.match(error, denied === 401 ? /请登录/ : denied === 500 ? /读取失败/ : /无法查看/);
+    assert.doesNotMatch(error, /Detail author|主办方手动设定|Evaluator score|当前记录暂无可见评分说明/);
+  }
+  reader = 'other-reader';
+  status = 200;
+  assert.match(await refresh(), /账号已更改.*重新检测/);
+  view.unmount();
+});
+
+test('[score feedback] switching readers or signing out invalidates detail for the same attempt immediately', async (t) => {
+  const summary = { ...submitFinal, id: 130696, updatedAt: '2026-11-27T00:02:00Z' };
+  const visible = { ...summary, scoringDetails: { summary: 'Reader A only', admin_set: true } };
+  const info = '比赛进行中，其他选手的提交内容暂不可见；赛季结束后公开。';
+  const hidden = normalizeAttempt({ ...visible, updatedAt: '2026-11-27T00:00:00Z', scoringState: { state: 'final', displayScore: 20, scoreIsFinal: true },
+    scoringDetails: { ...visible.scoringDetails, redacted: true, info } }, { includeScoringDetails: true });
+  assert.deepEqual(hidden.scoringDetails, { redacted: true, info });
+  const old = deferred(), newer = deferred();
+  const replies = [visible, old.promise, newer.promise, visible];
+  const signals = [];
+  const accounts = [];
+  const query = ({ attemptId, includeScoringDetails, expectedAccountId }, signal) => {
+    assert.equal(attemptId, summary.id);
+    assert.equal(includeScoringDetails, true);
+    signals.push(signal);
+    accounts.push(expectedAccountId);
+    return replies.shift();
+  };
+  const f = await submitFixture(t, { account: 'A', query });
+  const pane = f.openScores();
+  const card = (account) => f.component(f.renderElement(pane, { account, history: { items: [visible] } }), 'Scorecard');
+  const view = renderWithEffects(f, card('A'));
+  const render = (account) => view.update(card(account).props);
+  assert.doesNotMatch(text(render('A')), /Reader A only|主办方手动设定/);
+  await settle();
+  assert.match(text(render('A')), /主办方手动设定.*Reader A only/);
+  const pending = f.btn(render('A'), '刷新结果').props.onClick();
+  assert.doesNotMatch(text(render('B')), /Reader A only|主办方手动设定/);
+  assert.equal(signals[1].aborted, true);
+  newer.resolve(hidden);
+  await settle();
+  assert.match(text(render('B')), /71\.5.*评测细节暂不可见.*比赛进行中/);
+  const writes = f.stateWrites.length;
+  old.resolve(visible);
+  await pending;
+  assert.equal(f.stateWrites.length, writes);
+  assert.doesNotMatch(text(render('B')), /Reader A only|主办方手动设定/);
+  render('A');
+  await settle();
+  assert.match(text(render('A')), /Reader A only/);
+  assert.doesNotMatch(text(render(undefined)), /Reader A only|主办方手动设定/);
+  assert.deepEqual(accounts, ['A', 'A', 'B', 'A']);
+  view.unmount();
+});
+
+test('[score feedback] a credential write in another tab hides feedback until the account is checked again', async (t) => {
+  const channels = new Set(), notices = [];
+  class BroadcastChannel extends EventTarget {
+    constructor(name) {
+      super();
+      this.name = name;
+      channels.add(this);
+    }
+    postMessage(data) {
+      notices.push(data);
+      for (const channel of channels) {
+        if (channel !== this && channel.name === this.name) channel.dispatchEvent(new MessageEvent('message', { data }));
+      }
+    }
+  }
+  const browser = { BroadcastChannel };
+  const summary = { ...submitFinal, updatedAt: '2026-11-27T00:02:00Z' };
+  let authReply = { authenticated: true, user: { id: 'reader-a' } };
+  let detailReply = { ...summary, scoringDetails: { summary: 'Feedback for reader A' } };
+  const reads = [];
+  const f = await submitFixture(t, { browser, query: (input, signal) => {
+    if (input.action === 'auth') return authReply;
+    reads.push({ input, signal });
+    if (input.action === 'my_attempts') return { ok: true, items: [summary] };
+    return detailReply;
+  } });
+  let loginReply = { ok: true };
+  const writer = await clientFixture(t, {
+    remote: { credentials: { set: async () => {}, unset: async () => {} } },
+    connection: { rpc: { call: async () => ({ ok: true, value: loginReply }) } },
+  }, browser);
+  const actions = writer.registrations.get('main').definition.inject();
+
+  const main = f.registrations.get('main');
+  let supplied;
+  const controllerProps = { ...main.definition.inject(), query: f.page.props.query,
+    useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useControllerTarget: (select) => select(null),
+    renderSlot: (name, input) => {
+      if (name === 'playground.library' && input.section === 'submissions') supplied = input;
+      return null;
+    } };
+  const controller = () => f.render(main.Component, controllerProps);
+  f.find(controller(), buttonLabelled('提交')).props.onClick();
+  const auth = renderWithEffects(f, f.component(controller(), 'AuthStatusPanel'));
+  t.after(() => auth.unmount());
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  const showPage = () => { controller(); return page.update(supplied); };
+  const pane = () => f.component(showPage(), 'ScoringPane');
+  const card = () => f.component(f.renderElement(pane()), 'Scorecard');
+
+  auth.update();
+  await settle();
+  f.btn(showPage(), '提交记录与评分').props.onClick();
+  showPage();
+  await settle();
+  const first = renderWithEffects(f, card());
+  first.update();
+  await settle();
+  assert.match(text(first.update()), /Feedback for reader A/);
+
+  const late = deferred();
+  const next = deferred();
+  const oldFeedback = detailReply;
+  detailReply = late.promise;
+  const refresh = f.btn(first.update(), '刷新结果').props.onClick();
+  authReply = next.promise;
+  await actions.saveToken('synthetic-new-token');
+  assert.match(text(showPage()), /正在核对当前账号/);
+  assert.equal(pane(), undefined);
+  first.unmount();
+  assert.equal(reads.at(-1).signal.aborted, true);
+  late.resolve(oldFeedback);
+  await refresh;
+
+  detailReply = { ...summary, scoringDetails: { summary: 'Feedback for reader B' } };
+  next.resolve({ authenticated: true, user: { id: 'reader-b' } });
+  await settle();
+  showPage();
+  await settle();
+  const second = renderWithEffects(f, card());
+  second.update();
+  await settle();
+  assert.match(text(second.update()), /Feedback for reader B/);
+  assert.doesNotMatch(text(second.update()), /Feedback for reader A/);
+  assert.deepEqual(reads.map(({ input }) => [input.action, input.expectedAccountId]), [
+    ['my_attempts', 'reader-a'], ['attempt', 'reader-a'], ['attempt', 'reader-a'],
+    ['my_attempts', 'reader-b'], ['attempt', 'reader-b'],
+  ]);
+  authReply = { authenticated: true, user: { id: 'reader-b' } };
+  detailReply = summary;
+  await actions.saveToken('synthetic-token-for-same-reader');
+  await settle();
+  assert.ok(pane(), 'the same account has already been verified again');
+  assert.equal(card(), undefined, 'the previous scorecard is hidden before its history is reread');
+  second.unmount();
+  await settle();
+  const renewed = renderWithEffects(f, card());
+  renewed.update();
+  await settle();
+  assert.doesNotMatch(text(renewed.update()), /Feedback for reader B/);
+  renewed.unmount();
+
+  authReply = { authenticated: false, reason: 'no_token' };
+  await actions.clearToken();
+  await settle();
+  assert.match(text(showPage()), /登录后可查看提交历史/);
+  await actions.login('synthetic@example.test', 'synthetic-password');
+  assert.deepEqual(notices, [null, null, null, null]);
+  loginReply = { ok: false, error: { code: 'identity_unavailable', message: '无法确认 Playground 身份。' } };
+  await assert.rejects(actions.login('synthetic@example.test', 'synthetic-password'), /无法确认 Playground 身份/);
+  assert.deepEqual(notices, [null, null, null, null, null]);
+  loginReply = { ok: false, error: { code: 'login_failed', message: 'Playground 登录失败。' } };
+  await assert.rejects(actions.login('synthetic@example.test', 'synthetic-password'), /Playground 登录失败/);
+  assert.equal(notices.length, 5);
+});
+
+for (const [code, message] of [
+  ['account_changed', /账号已更改.*重新检测/],
+  ['authentication_required', /登录后可查看提交历史/],
+  ['identity_unknown', /无法确认当前账号.*重新检测/],
+]) {
+  test(`[score feedback] a history page reporting ${code} closes the picked scorecard`, async (t) => {
+    const late = deferred(), retry = deferred();
+    const history = [
+      { ok: true, items: [submitFinal, submitOlder], nextCursor: 'next-page' },
+      { ok: false, error: { code } },
+      retry.promise,
+    ];
+    const viewed = { ...submitOlder, scoringDetails: { summary: 'Previous reader feedback' } };
+    const detailReads = [];
+    const f = await submitFixture(t, { query: (input, signal) => {
+      if (input.action === 'my_attempts') return history.shift();
+      detailReads.push(signal);
+      return detailReads.length === 1 ? viewed : late.promise;
+    } });
+    const page = renderWithEffects(f, f.page);
+    t.after(() => page.unmount());
+    f.btn(page.update(), '提交记录与评分').props.onClick();
+    page.update();
+    await settle();
+    const scores = () => f.renderElement(f.component(page.update(), 'ScoringPane'));
+    f.btn(scores(), '#20').props.onClick();
+    const view = renderWithEffects(f, f.component(scores(), 'Scorecard'));
+    t.after(() => view.unmount());
+    view.update();
+    await settle();
+    assert.match(text(view.update()), /Previous reader feedback/);
+
+    const pending = f.btn(view.update(), '刷新结果').props.onClick();
+    await f.btn(scores(), '加载更多').props.onClick();
+    const blocked = scores();
+    const notice = f.renderElement(f.component(blocked, 'HistoryNotice'));
+    assert.match(text(notice), message);
+    assert.equal(f.component(blocked, 'Scorecard'), undefined);
+    view.unmount();
+    assert.equal(detailReads[1].aborted, true);
+    late.resolve(viewed);
+    await pending;
+
+    const retrying = f.btn(notice, '重试').props.onClick();
+    assert.equal(f.component(scores(), 'Scorecard'), undefined);
+    retry.resolve({ ok: false, error: { message: 'Temporary history failure' } });
+    await retrying;
+    assert.equal(f.component(scores(), 'Scorecard'), undefined);
+    assert.equal(detailReads.length, 2);
+  });
+}
+
+test('[score feedback] a detail response invalidating the account clears the entire scoring view', async (t) => {
+  let detail = { ...submitOlder, scoringDetails: { summary: 'Previous reader feedback' } };
+  const f = await submitFixture(t, { query: (input) => input.action === 'my_attempts'
+    ? { ok: true, items: [submitFinal, submitOlder] } : detail });
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  page.update();
+  await settle();
+  const scores = () => f.renderElement(f.component(page.update(), 'ScoringPane'));
+  f.btn(scores(), '#20').props.onClick();
+  const view = renderWithEffects(f, f.component(scores(), 'Scorecard'));
+  t.after(() => view.unmount());
+  view.update();
+  await settle();
+  assert.match(text(view.update()), /Previous reader feedback/);
+
+  detail = { ok: false, error: { code: 'account_changed' } };
+  await f.btn(view.update(), '刷新结果').props.onClick();
+  const blocked = scores();
+  assert.match(text(f.renderElement(f.component(blocked, 'HistoryNotice'))), /账号已更改.*重新检测/);
+  assert.equal(f.component(blocked, 'Scorecard'), undefined);
+  assert.doesNotMatch(text(blocked), /#20|#21/);
+});
+
+test('[score feedback] an older score can supply feedback and equal revisions keep the known scale', async (t) => {
+  const summary = { ...submitOlder, updatedAt: '2026-11-27T00:02:00Z', scoringState: { ...submitOlder.scoringState, scoreMax: 150 } };
+  const matching = { ...summary, scoringState: submitOlder.scoringState };
+  let detail = matching;
+  const f = await submitFixture(t, { query: async () => detail });
+  const element = f.openScores();
+  const history = { items: [summary] };
+  const pane = () => f.renderElement(element, { history });
+  const card = () => f.component(pane(), 'Scorecard');
+  const view = renderWithEffects(f, card());
+  const draw = () => view.update(card().props);
+  const header = (tree) => text(f.find(tree, (node) => node.type === 'header'));
+  const refresh = () => f.btn(draw(), '刷新结果').props.onClick();
+  draw();
+  await settle();
+  assert.match(header(draw()), /63 \/ 150/);
+
+  detail = { ...matching, updatedAt: '2026-11-27T00:01:00Z',
+    scoringState: { ...matching.scoringState, displayScore: 54 },
+    scoringDetails: { summary: 'Earlier scoring feedback', admin_set: true } };
+  await refresh();
+  assert.match(header(draw()), /63 \/ 150/);
+  assert.doesNotMatch(header(draw()), /主办方手动设定|\b54\b/);
+  assert.match(text(draw()), /Earlier scoring feedback.*这份反馈对应主办方手动设定/);
+
+  detail = matching;
+  const reread = refresh();
+  assert.doesNotMatch(text(draw()), /Earlier scoring feedback|主办方手动设定/);
+  await reread;
+  assert.match(header(draw()), /63 \/ 150/);
+  assert.match(text(pane()), /63 \/ 150/);
+
+  detail = { ...matching, updatedAt: '2026-11-27T00:03:00Z' };
+  await refresh();
+  assert.match(header(draw()), /\b63\b/);
+  assert.doesNotMatch(text(draw()), /\/ 150/);
+  assert.doesNotMatch(text(pane()), /\/ 150/);
+  view.unmount();
+});
 
 test('[submit-race] refreshes score details when the same attempt gains a final summary', async (t) => {
   const evaluating = { ...submitFinal, status: 'evaluating', updatedAt: '2026-11-27T00:00:00Z', scoringState: { state: 'evaluating' } };
@@ -10302,7 +10709,7 @@ test('[submit-race] ignores detail for A arriving after the user selects B', asy
   old.resolve({ ...a, authorName: 'Submitter A' });
   await settle();
   const result = text(view.update(card(b).props));
-  assert.match(result, /Submission B.*63\.0.*Submitter B/);
+  assert.match(result, /Submission B.*63\b.*Submitter B/);
   assert.doesNotMatch(result, /Submission A|Submitter A|71\.5/);
   assert.equal(f.stateWrites.length, writes);
   view.unmount();
@@ -11780,6 +12187,84 @@ test('[right-rail] updates a pending score and opens the exact submission', asyn
   assert.equal(opened[0]?.id, submitFinal.id);
   assert.equal(opened[0]?.baseUrl, railBase);
   view.unmount();
+});
+
+test('[right-rail] keeps the selected submission when the same account is verified again', async (t) => {
+  const rail = await rightRailFixture(t);
+  const { f, props, renderElement } = rail;
+  const mount = (element) => renderWithEffects({ ...f, renderElement }, element);
+  const component = (tree, name) => f.find(tree, (node) => node.type?.name === name);
+  const rows = [submitFinal, submitOlder].map((attempt) => ({ ...attempt, authorId: railAccount, baseUrl: railBase }));
+  const accountReply = (id) => ({ authenticated: true, user: { id }, baseUrl: railBase });
+  let auth = accountReply(railAccount);
+  const details = [];
+  props.query = async (input) => {
+    if (input.action === 'auth') return auth;
+    if (input.action === 'my_attempts') return { ok: true, items: rows, baseUrl: railBase };
+    details.push([input.attemptId, input.expectedAccountId]);
+    return rows.find(({ id }) => id === input.attemptId);
+  };
+  const credentialChanges = new EventTarget();
+  props.credentialChanges = credentialChanges;
+  let submissionProps;
+  props.renderSlot = (name, input) => {
+    if (name === 'playground.library' && input.section === 'submissions') submissionProps = input;
+    return null;
+  };
+
+  const settings = mount(component(rail.render(), 'AuthStatusPanel'));
+  t.after(() => settings.unmount());
+  settings.update();
+  await settle();
+  const recent = mount(component(rail.sidebar(), 'ControllerRailResults'));
+  recent.update();
+  await settle();
+  f.find(recent.update(), (node) => node.props?.['aria-label'] === '查看提交 #20 的评分').props.onClick();
+  recent.unmount();
+
+  const library = f.registrations.get('playground.library');
+  const submit = () => {
+    rail.render();
+    return component(f.render(library.Component, { ...library.definition.inject(), ...props, ...submissionProps }), 'SubmitPage');
+  };
+  const page = mount(submit());
+  t.after(() => page.unmount());
+  const showPage = () => page.update(submit().props);
+  const scores = () => renderElement(component(showPage(), 'ScoringPane'));
+  const readScore = async (id, account = railAccount) => {
+    const scorecard = mount(component(scores(), 'Scorecard'));
+    const before = details.length;
+    try {
+      scorecard.update();
+      await settle();
+      assert.deepEqual(details.slice(before), [[id, account]]);
+    } finally { scorecard.unmount(); }
+  };
+  const recheck = async (account = railAccount) => {
+    const pending = deferred();
+    auth = pending.promise;
+    credentialChanges.dispatchEvent(new MessageEvent('message'));
+    assert.match(text(showPage()), /正在核对当前账号/);
+    assert.equal(component(showPage(), 'ScoringPane'), undefined);
+    pending.resolve(accountReply(account));
+    await settle();
+    showPage();
+    await settle();
+  };
+
+  showPage();
+  await settle();
+  await readScore(20);
+  await recheck();
+  await readScore(20);
+
+  rail.button(scores(), '#21').props.onClick();
+  await recheck();
+  await readScore(21);
+
+  rail.button(scores(), '#20').props.onClick();
+  await recheck('other-account');
+  await readScore(21, 'other-account');
 });
 
 test('[right-rail] keeps task details independent of the rail toggle', async (t) => {

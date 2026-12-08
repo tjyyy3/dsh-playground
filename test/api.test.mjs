@@ -883,6 +883,21 @@ test('attempt formatters show scoring state and submission outcome', () => {
 
 });
 
+test('submission text keeps the final score and omits truncated scorecard metrics', () => {
+  const attempt = {
+    id: 130696, challengeId: 'fixture',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 63.3333, scoreMax: 150 },
+    scorecard: { executability: 0.5 },
+  };
+  const full = formatAttempt(normalizeAttempt(attempt));
+  assert.match(full, /"executability":0\.5/);
+
+  const truncated = formatAttempt(normalizeAttempt({ ...attempt, scorecardTruncated: true }));
+  assert.match(truncated, /final score: 63\.3333/);
+  assert.match(truncated, /Scorecard truncated/);
+  assert.doesNotMatch(truncated, /executability/);
+});
+
 test('getChallengeFacets reads the discipline counts and rejects a response without them', async () => {
   const requested = [];
   let body = { attempts: 48415, total: 6985, unclassified: 2354, formalDisciplines: { materials: 1411, ' physics ': 1307, zero: 0, '': 2 }, subDisciplines: {},

@@ -891,6 +891,7 @@ function stateLabel(state, t2) {
 }
 __name(stateLabel, "stateLabel");
 var zhText = /* @__PURE__ */ __name((key2) => key2.split(".").reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key2, "zhText");
+var metricLabel = /* @__PURE__ */ __name((label2, t2 = zhText) => Object.hasOwn(locales.en.metrics, label2) ? t2(`metrics.${label2}`) : label2, "metricLabel");
 
 // src/client/controller/index.js
 var React22 = __toESM(require("react"), 1);
@@ -1642,7 +1643,7 @@ function savedSwitchNote(attempt, current) {
   return msg(`已验证当前账号 ${target}。`, `Verified the current account as ${target}.`);
 }
 __name(savedSwitchNote, "savedSwitchNote");
-function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
+function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, credentialChanges, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
   const [state, setState] = React6.useState(null);
   const [checking, setChecking] = React6.useState(true);
   const scope = useRequestScope([query]);
@@ -1667,10 +1668,14 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
   const firstSignIn = state?.reason === "no_token" && !latest.credential && (!state.tokenSource || state.tokenSource === "none");
   const verifyFirst = settings && state?.authenticated || editing || !state?.authenticated && !firstSignIn;
   const writingToken = scope.pending("write");
+  const beginChecking = /* @__PURE__ */ __name(() => {
+    setChecking(true);
+    onStatusChange?.("checking");
+  }, "beginChecking");
   const check = /* @__PURE__ */ __name(async () => {
     const request = scope.begin("auth");
     if (!request) return;
-    setChecking(true);
+    beginChecking();
     let next;
     try {
       next = await query({ action: "auth" }, request.signal);
@@ -1683,8 +1688,16 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
       latest.credential = { user: next.authenticated ? next.user : latest.credential?.user, source: next.tokenSource || latest.credential?.source };
     }
     if (next?.authenticated) latest.verifiedAt = Date.now();
-    setState(next && typeof next === "object" ? next : {});
+    const current2 = next && typeof next === "object" ? next : {};
+    setState(current2);
     setChecking(false);
+    onStatusChange?.(
+      current2.authenticated ? "authenticated" : current2.error || ["network", "unavailable"].includes(current2.reason) ? "unavailable" : "unauthenticated",
+      current2.user,
+      current2.baseUrl,
+      current2.cliUpdate,
+      current2.reason
+    );
   }, "check");
   const cancelDraft = /* @__PURE__ */ __name(() => {
     page.abort("preview");
@@ -1709,16 +1722,19 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     setLoginDone(false);
   }, [query, active]);
   React6.useEffect(() => {
-    check();
-  }, [scope]);
-  React6.useEffect(() => {
-    onStatusChange?.(!state || checking ? "checking" : state.authenticated ? "authenticated" : state.error || ["network", "unavailable"].includes(state.reason) ? "unavailable" : "unauthenticated", state?.user, state?.baseUrl, state?.cliUpdate, state?.reason);
-  }, [state, checking, onStatusChange]);
+    const recheck = /* @__PURE__ */ __name(() => {
+      void check();
+    }, "recheck");
+    credentialChanges?.addEventListener("message", recheck);
+    recheck();
+    return () => credentialChanges?.removeEventListener("message", recheck);
+  }, [scope, credentialChanges, onStatusChange]);
   const canWrite = /* @__PURE__ */ __name(() => active && page.isCurrent() && !scope.pending("write"), "canWrite");
   const writeCredential = /* @__PURE__ */ __name(async (action, onSuccess, onError) => {
     scope.abort("auth");
     const readAfterWrite = scope.begin("write");
     if (!readAfterWrite) return;
+    beginChecking();
     try {
       await action();
       if (!readAfterWrite.isCurrent()) return;
@@ -2260,7 +2276,7 @@ var settingsCss = `
   .pg-settings-page .pg-primary:not(:disabled) { padding:0 14px; border-color:transparent }
   .pg-settings-page .pg-input { min-width:0; width:100%; height:38px; padding:0 12px; background:var(--pg-inset); border-color:var(--pg-control-line); border-radius:var(--pg-r6); font:12.5px/1.55 var(--pg-font-mono) }
   .pg-settings-page .pg-input::placeholder { color:var(--pg-label) }
-  .pg-settings-header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:56px; padding:0 16px; border-bottom:1px solid var(--pg-line); background:var(--pg-bar) }
+  .pg-settings-header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:56px; padding:0 16px; padding-inline-start:max(16px, var(--dsh-frame-leading-clearance, 0px)); border-bottom:1px solid var(--pg-line); background:var(--pg-bar) }
   .pg-settings-header .pg-settings-back { min-height:34px; border-color:var(--pg-control-line) }
   .pg-settings-escape { margin-left:auto; color:var(--pg-label); font:11px/1.55 var(--pg-font-mono) }
   .pg-settings-scroll { flex:1; min-height:0; display:flex; overflow:auto; scrollbar-color:var(--pg-control-line) var(--pg-base) }
@@ -4423,7 +4439,7 @@ var embeddedThemeTokens = {
 var embeddedThemeCss = Object.entries(embeddedThemeTokens).flatMap(([color, tokens]) => tokens.map((token) => `    --${token}:var(--pg-${color});`)).join("\n");
 var controllerPanelCss = `
   .pg-controller { height:100%; min-height:0; display:flex; flex-direction:column; background:var(--pg-base); }
-  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
+  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); padding-inline-start:max(var(--pg-s16), var(--dsh-frame-leading-clearance, 0px)); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
   .pg-controller-brand { display:flex; align-items:center; gap:10px; padding:0; border:0; color:var(--pg-text); background:transparent; cursor:pointer; }
   .pg-controller-brand:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px; }
   .pg-controller-brand img { flex:none; }
@@ -4592,7 +4608,7 @@ ${embeddedThemeCss}
   .pg-controller-raw pre { margin:0; padding:10px var(--pg-s12); border-top:1px solid var(--pg-line); white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.55 var(--pg-font-mono); }
   .pg-controller-error,.pg-controller-tasks .pg-controller-error { color:var(--pg-error); }
   @media (max-width:600px) {
-    .pg-controller-bar { gap:4px 8px; padding:4px 8px; }
+    .pg-controller-bar { gap:4px 8px; padding:4px 8px; padding-inline-start:max(8px, var(--dsh-frame-leading-clearance, 0px)); }
     .pg-controller-tabs { min-height:36px; }
     .pg-controller-workspace { min-width:0; }
     .pg-controller-chat-head { padding-inline:var(--pg-s12); }
@@ -9382,6 +9398,24 @@ function attemptScore(item) {
   return { scoring, failed, scoreIsFinal, finalScore, referenceScore: Number.isFinite(reference) && (reference !== 0 || explicitZero) ? reference : void 0 };
 }
 __name(attemptScore, "attemptScore");
+function formatAttemptScore(score, scoreMax) {
+  if (!Number.isFinite(score)) return "—";
+  return Number.isFinite(scoreMax) && scoreMax > 0 && score <= scoreMax ? `${score} / ${scoreMax}` : String(score);
+}
+__name(formatAttemptScore, "formatAttemptScore");
+function scoreDimensions(attempt) {
+  if (!attempt?.scorecard || attempt.scorecardTruncated) return [];
+  let card;
+  try {
+    card = JSON.parse(attempt.scorecard);
+  } catch {
+    return [];
+  }
+  if (!card || typeof card !== "object" || Array.isArray(card)) return [];
+  const dimensions = card.dimensions && typeof card.dimensions === "object" && !Array.isArray(card.dimensions) ? card.dimensions : card;
+  return Object.entries(dimensions).filter(([label2, score]) => label2.trim() && Number.isFinite(score));
+}
+__name(scoreDimensions, "scoreDimensions");
 function taskAttemptIds(state) {
   const ids = Array.isArray(state?.attemptIds) ? state.attemptIds.map(attemptNumber) : [attemptNumber(state?.receipt?.attemptId)];
   return [...new Set(ids.filter((id) => id !== void 0))];
@@ -10551,247 +10585,6 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
 }
 __name(CatalogPanel, "CatalogPanel");
 
-// src/client/tasks/attempts.js
-var stageTones = { final: "scored", finalLate: "scored", failed: "error", evaluating: "evaluating", incomplete: "error" };
-var receiptBundleMissing2 = /* @__PURE__ */ __name((receipt) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && Number.isSafeInteger(Number(receipt?.attemptId)) && Number(receipt.attemptId) > 0 && !platformReceivedBundle(receipt), "receiptBundleMissing");
-function taskBundleMissingIds(state) {
-  const ids = Array.isArray(state?.bundleMissingIds) ? [...state.bundleMissingIds] : [];
-  if (receiptBundleMissing2(state?.receipt)) ids.push(state.receipt.attemptId);
-  return ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
-}
-__name(taskBundleMissingIds, "taskBundleMissingIds");
-function submissionLimitsOf(state, challengeId) {
-  if (!Array.isArray(state?.submissionLimits) || challengeId === void 0 || challengeId === null) return void 0;
-  return state.submissionLimits.filter((item) => item?.challengeId === String(challengeId));
-}
-__name(submissionLimitsOf, "submissionLimitsOf");
-function submissionCountsLine(counts, limits, { datedChallenge = false } = {}) {
-  if (!counts || typeof counts !== "object" || !Number.isInteger(counts.total)) return void 0;
-  const period = { day: msg("每天", " per day"), total: msg("每人", " per person") };
-  const known = (Array.isArray(limits) ? limits : Array.isArray(counts.limits) ? counts.limits : []).filter((item) => item && Number.isSafeInteger(item.limit) || item?.source === "platform").map((item) => item.source === "statement" ? msg(
-    `题面写明${period[item.period] || ""}最多 ${item.limit} 次${typeof item.excerpt === "string" ? `（原文：${item.excerpt}）` : ""}`,
-    `The statement allows up to ${item.limit} submissions${period[item.period] || ""}${typeof item.excerpt === "string" ? ` (“${item.excerpt}”)` : ""}`
-  ) : Number.isSafeInteger(item.limit) ? msg(`平台曾返回上限 ${item.limit} 次`, `The platform reported a limit of ${item.limit}`) : msg("平台曾返回已达提交上限", "The platform reported that the submission limit was reached"));
-  const limitText = known.length ? `Submission limits: ${known.join(". ")}.` : "No submission limit found.";
-  if (counts.scope === "current_account") {
-    const history = counts.partialReasons?.includes("history_incomplete");
-    const today = history || counts.partialReasons?.includes("time_unknown");
-    if (datedChallenge) {
-      const quotaUnknown = counts.counted == null;
-      return msg(
-        `当前账号在北京时间 ${counts.date} 为本题${today ? "已核实" : "已提交"} ${counts.total} 次，${quotaUnknown ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（记录可能不完整）" : ""}。${known.join("。")}`,
-        `On ${counts.date} (Beijing time), ${counts.total} ${today ? "verified submissions" : "submissions"} for this challenge by the current account. ${quotaUnknown ? "Quota usage unknown." : `${counts.counted} counted toward quota.`}${today ? " Records may be incomplete." : ""}${known.length ? " " + known.join(". ") + "." : ""}`
-      );
-    }
-    return msg(
-      `当前账号累计${history ? "已核实 " : " "}${counts.lifetime} 次；今天（北京时间 ${counts.date}）${today ? "已核实" : "已提交"} ${counts.total} 次，${counts.counted == null ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（数据不完整）" : ""}。${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
-      `Current account, lifetime submissions${history ? " verified" : ""}: ${counts.lifetime}. Today (Beijing time, ${counts.date}): ${counts.total}${today ? " verified" : " submitted"}. ${counts.counted == null ? "Quota usage unknown" : `Counted against quota: ${counts.counted}`}.${today ? " Data is incomplete." : ""} ${limitText}`
-    );
-  }
-  return msg(
-    `今天（北京时间 ${counts.date}）已提交 ${counts.total} 次，其中占名额 ${counts.counted} 次，本人与名下 Agent 账号合计${counts.partial ? "（可能不完整）" : ""}。${Array.isArray(counts.partialReasons) && counts.partialReasons.includes("agent_private_hidden") ? "Agent 账号未公开的提交看不到，没有计入。" : ""}${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
-    `Today (Beijing time, ${counts.date}): ${counts.total} submitted, ${counts.counted} counted against quota across your account and its Agent accounts.${counts.partial ? " Counts may be incomplete." : ""}${counts.partialReasons?.includes("agent_private_hidden") ? " Private Agent submissions are excluded." : ""} ${limitText}`
-  );
-}
-__name(submissionCountsLine, "submissionCountsLine");
-function bundleSummaryLine(summary2) {
-  if (!summary2 || typeof summary2 !== "object" || !Number.isFinite(summary2.files)) return void 0;
-  const size = /* @__PURE__ */ __name((bytes) => !Number.isFinite(bytes) ? "?" : bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`, "size");
-  const named = /* @__PURE__ */ __name((item) => `${String(item?.name ?? "").split("/").pop()}${msg("（", " (")}${size(item?.bytes)}${msg("）", ")")}`, "named");
-  const largest = Array.isArray(summary2.largest) ? summary2.largest.slice(0, 3).map(named).join(msg("、", ", ")) : "";
-  const nonText = Array.isArray(summary2.nonText) ? summary2.nonText.slice(0, 3).map(named).join(msg("、", ", ")) : "";
-  return [
-    msg(`历史 ZIP 目录信息：${summary2.files} 个文件，共 ${size(summary2.totalBytes)}`, `Historical ZIP directory: ${summary2.files} files, ${size(summary2.totalBytes)} total`),
-    largest ? msg(`最大：${largest}`, `Largest: ${largest}`) : "",
-    summary2.nonTextCount ? msg(`非文本文件（按扩展名）${summary2.nonTextCount} 个：${nonText}${summary2.nonTextCount > 3 ? " 等" : ""}`, `Non-text files by extension: ${summary2.nonTextCount} (${nonText}${summary2.nonTextCount > 3 ? ", …" : ""})`) : msg("非文本文件（按扩展名）0 个", "No non-text files by extension"),
-    summary2.symlinkCount ? msg(`符号链接 ${summary2.symlinkCount} 个`, `Symbolic links: ${summary2.symlinkCount}`) : "",
-    summary2.layout && typeof summary2.layout === "object" ? msg(`外层结构：outputs/ ${summary2.layout.hasOutputs ? "有文件" : "无文件"}，arm_manifest.json ${summary2.layout.hasManifest ? "有" : "缺失"}`, `Top level: outputs/ ${summary2.layout.hasOutputs ? "contains files" : "has no files"}, arm_manifest.json ${summary2.layout.hasManifest ? "present" : "missing"}`) : "",
-    summary2.complete === false ? msg("ZIP 目录未能读完", "ZIP directory listing incomplete") : ""
-  ].filter(Boolean).join(msg("；", ". "));
-}
-__name(bundleSummaryLine, "bundleSummaryLine");
-function receiptProgress(receipt, t2 = zhText, { running = false, bundleMissing = false } = {}) {
-  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
-  const states = [scoring.state, receipt?.status];
-  const known = /* @__PURE__ */ __name((value) => value && value !== "unknown" ? value : void 0, "known");
-  const state = known(scoring.state) || known(receipt?.bundleStatus) || known(receipt?.status);
-  const uploadFailed = receipt?.ok === false && !receipt.status && !scoring.state;
-  const notReceived = Boolean(receipt) && receipt.bundleNotReceived === true && !scoreIsFinal;
-  const notUploaded = Boolean(receipt) && !failed && !scoreIsFinal && !platformReceivedBundle(receipt) && (bundleMissing || receiptBundleMissing2(receipt));
-  const reported = !failed && !scoreIsFinal && !platformReceivedBundle(receipt) ? { created: ["已创建，上传未确认", "Created; upload unconfirmed"], uploaded: ["Agent 报告已上传", "Agent reports uploaded"], unknown: ["结果未知，先核对已有提交", "Outcome unknown; reconcile existing attempts"] }[receipt?.submissionState] : void 0;
-  const receiptStage = !receipt ? "created" : notReceived ? "incomplete" : failed ? "failed" : scoreIsFinal ? states.includes("late_scored") ? "finalLate" : "final" : notUploaded ? "incomplete" : reported ? "submitted" : states.some((value) => ["queued", "evaluating", "scoring", "provisional", "pending_review"].includes(value)) ? "evaluating" : uploadFailed || states.includes("draft") ? "incomplete" : "submitted";
-  const stage = running ? "running" : receiptStage;
-  const scoreText2 = Number.isFinite(finalScore) ? `${finalScore} ${t2("progress.points")}` : referenceScore !== void 0 ? `${t2("progress.reference")} ${referenceScore}` : "—";
-  const badgeText = !receipt ? t2("progress.notSubmitted") : notReceived ? t2("progress.notReceived") : notUploaded ? t2("progress.notUploaded") : state ? stateLabel(state, t2) : receipt.ok === false ? t2("progress.notSubmitted") : t2("unknown");
-  const badgeTone = !receipt ? running ? "running" : "neutral" : receiptStage === "submitted" && receipt.bundleStatus === "incomplete" ? "warning" : stageTones[receiptStage] || "neutral";
-  const reportText = reported?.[t2("progress.points") === "分" ? 0 : 1];
-  return {
-    stage,
-    stageText: !running && reportText ? reportText : t2(`progress.${stage}`),
-    state,
-    badgeText: reportText || badgeText,
-    badgeTone,
-    scoreIsFinal,
-    score: finalScore,
-    referenceScore,
-    scoreText: scoreText2
-  };
-}
-__name(receiptProgress, "receiptProgress");
-function scoreLabel(item, t2) {
-  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(item);
-  if ([scoring.state, item?.status].includes("draft")) return void 0;
-  if (scoreIsFinal) return `${t2("finalScore")}: ${finalScore ?? "—"}`;
-  if (failed) return void 0;
-  if (referenceScore !== void 0) return `${t2("referenceScore")}: ${referenceScore}`;
-  return t2("awaitingScore");
-}
-__name(scoreLabel, "scoreLabel");
-var attemptRefreshMs = 12e4;
-var unarchiveFocusMs = 2e3;
-var noArchiveError = Object.freeze({ id: "", message: "" });
-function receiptSettled(receipt) {
-  const { failed, scoreIsFinal } = attemptScore(receipt);
-  return receipt?.bundleNotReceived === true || failed || scoreIsFinal;
-}
-__name(receiptSettled, "receiptSettled");
-var receiptAttemptId = /* @__PURE__ */ __name((receipt) => {
-  const id = Number(receipt?.attemptId);
-  return Number.isSafeInteger(id) && id > 0 ? id : void 0;
-}, "receiptAttemptId");
-var refreshConcurrency = 4;
-var visibleRefreshGapMs = 3e4;
-function receiptPending(receipt) {
-  if (receiptAttemptId(receipt) === void 0 || receipt.bundleStatus === "incomplete") return false;
-  const { stage } = receiptProgress({ ...receipt, submissionState: void 0 }, zhText);
-  if (stage === "evaluating") return true;
-  if (stage === "incomplete" && receiptBundleMissing2(receipt) && receipt.bundleNotReceived !== true) return true;
-  const awaitingReview = [attemptScore(receipt).scoring.state, receipt.status].includes("awaiting_review");
-  return stage === "submitted" && ([void 0, "submitted"].includes(receipt.status) || awaitingReview);
-}
-__name(receiptPending, "receiptPending");
-var attemptKey = /* @__PURE__ */ __name((scope, id) => scope.conflict || id === void 0 ? void 0 : JSON.stringify([scope.baseUrl, scope.challengeId, id]), "attemptKey");
-var receiptKey = /* @__PURE__ */ __name((sessionId, receipt) => JSON.stringify([
-  sessionId,
-  receipt.trackedAt,
-  receipt.confirmedAt,
-  receipt.agentReport?.state,
-  receipt.agentReport?.message
-]), "receiptKey");
-function withLatestAttempt(state, attempts, sessionId) {
-  const receipt = state?.receipt;
-  if (!receipt) return receipt;
-  const entry = attempts?.[attemptKey(taskAttemptScope(state), receiptAttemptId(receipt))];
-  const stored = entry?.overlays?.get(receiptKey(sessionId, receipt));
-  return stored ? { ...receipt, ...overlayForReceipt(receipt, stored) } : receipt;
-}
-__name(withLatestAttempt, "withLatestAttempt");
-function overlayForReceipt(receipt, stored) {
-  const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
-  const receiptEvidence = JSON.stringify([
-    parsePlatformTime(receipt.updatedAt),
-    receipt.status,
-    receipt.bundleStatus,
-    receipt.bundleNotReceived === true,
-    platformReceivedBundle(receipt),
-    scoring.state,
-    scoring.workerStatus,
-    scoreIsFinal,
-    finalScore,
-    referenceScore
-  ]);
-  const receiptWorker = parsePlatformTime(receipt.scoringQueue?.workerReceivedAt ?? receipt.lastWorkerReceivedAt);
-  if (stored?.receiptEvidence === receiptEvidence && (!Number.isFinite(receiptWorker) || receiptWorker === stored.receiptWorker)) return stored;
-  const attempt = stored ? observeAttempt(stored, receipt) ?? stored : refreshedAttemptFields({}, receipt, 1);
-  return { ...attempt, receiptEvidence, receiptWorker };
-}
-__name(overlayForReceipt, "overlayForReceipt");
-function observeAttempt(previous, incoming) {
-  if (!incoming) return void 0;
-  const order = compareAttemptRevisions(previous, incoming);
-  if (order === -1) return void 0;
-  const attempt = refreshedAttemptFields(previous, incoming, order);
-  if (order !== 1) {
-    const settled = receiptSettled(attempt);
-    if (receiptSettled(previous) && (!settled || order === 0)) return void 0;
-    if (!settled && !keepsWorkerProgress(previous, attempt)) return void 0;
-  }
-  return attempt;
-}
-__name(observeAttempt, "observeAttempt");
-function withHistoryAttempt(item, attempt, { latest, closed }) {
-  const order = attempt && (latest ? compareAttemptRevisions(item, attempt) : compareAttemptUpdates(item.updatedAt, attempt.updatedAt));
-  if (latest && order === 1) return { ...item, ...refreshedAttemptFields(item, attempt, order) };
-  const row = (closed || attempt?.bundleNotReceived === true) && item.bundleNotReceived !== true && !platformReceivedBundle(item) && !attemptScore(item).scoreIsFinal ? { ...item, bundleNotReceived: true } : item;
-  if (!attempt || receiptSettled(row) || order === -1) return row;
-  const merged = { ...row };
-  for (const field of ATTEMPT_STATE_FIELDS) if (attempt[field] != null) merged[field] = attempt[field];
-  if (!receiptSettled(merged)) return row;
-  if (order === 1) merged.updatedAt = attempt.updatedAt;
-  return merged;
-}
-__name(withHistoryAttempt, "withHistoryAttempt");
-var clock = /* @__PURE__ */ __name((time) => `${String(new Date(time).getHours()).padStart(2, "0")}:${String(new Date(time).getMinutes()).padStart(2, "0")}`, "clock");
-async function refreshAttempts(store2, keys, scope) {
-  if (!keys.length || scope.pending("attempts")) return;
-  const round = scope.begin("attempts");
-  if (!round) return;
-  const { query } = store2;
-  const wanted = keys.flatMap((key2) => {
-    const receipt = store2.receipts.get(key2);
-    if (!receipt) return [];
-    const { scope: scope2, attemptId, snapshots } = receipt;
-    return [{ key: key2, input: { action: "attempt", attemptId, ...scope2 }, snapshots }];
-  });
-  store2.startedAt = Date.now();
-  store2.publish();
-  const fresh = [];
-  let next = 0;
-  const stillTracked = /* @__PURE__ */ __name(({ key: key2, snapshots }) => [...snapshots.keys()].some((id) => store2.receipts.get(key2)?.snapshots.has(id)), "stillTracked");
-  const worker = /* @__PURE__ */ __name(async () => {
-    while (next < wanted.length && round.isCurrent()) {
-      const request = wanted[next++];
-      if (!stillTracked(request)) continue;
-      const { input } = request;
-      try {
-        const attempt = await query(input, round.signal);
-        if (!round.isCurrent()) return;
-        if (attempt?.ok !== false && attempt?.id === input.attemptId && (!input.baseUrl || attempt.baseUrl === input.baseUrl) && (!input.challengeId || String(attempt.challengeId) === input.challengeId)) {
-          fresh.push({ ...request, attempt });
-        }
-      } catch {
-      }
-    }
-  }, "worker");
-  await Promise.all(Array.from({ length: Math.min(refreshConcurrency, wanted.length) }, worker));
-  if (!round.isCurrent()) return;
-  round.finish();
-  const updates = fresh.filter(stillTracked).map(({ key: key2, snapshots, attempt }) => {
-    const previous = store2.attempts[key2];
-    const current = store2.receipts.get(key2).snapshots;
-    const overlays = /* @__PURE__ */ new Map();
-    for (const [receiptId, receipt] of snapshots) {
-      const latest = current.get(receiptId);
-      if (!latest) continue;
-      const initial = overlayForReceipt(receipt, previous?.overlays.get(receiptId));
-      const overlay = latest === receipt ? initial : overlayForReceipt(latest, initial);
-      overlays.set(receiptId, { ...overlay, ...observeAttempt(overlay, attempt) });
-    }
-    return [key2, { attempt: observeAttempt(previous?.attempt ?? {}, attempt) ?? previous?.attempt, overlays }];
-  });
-  const tracked = wanted.filter(stillTracked).length;
-  if (tracked) {
-    store2.attempts = { ...store2.attempts, ...Object.fromEntries(updates) };
-    store2.failed = updates.length < tracked;
-    if (!store2.failed) {
-      store2.refreshedAt = Date.now();
-      store2.partial = false;
-    } else if (updates.length) store2.partial = true;
-  }
-  store2.publish();
-}
-__name(refreshAttempts, "refreshAttempts");
-
 // src/client/home/styles.js
 var homeCss = `
   .pg-home { flex:1; min-width:0; overflow:auto; padding:20px clamp(16px,3.25cqw,48px) 36px; scrollbar-width:thin; }
@@ -11081,7 +10874,8 @@ function readiness({ workspace, inspection, authStatus, actions }) {
 __name(readiness, "readiness");
 function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions }) {
   const running = taskRows?.filter((row) => row.state === "running").length;
-  const score = latest ? receiptProgress(latest).score : void 0;
+  const { finalScore, referenceScore, scoring } = attemptScore(latest);
+  const score = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
   const fact = /* @__PURE__ */ __name((label2, value) => h("div", null, h("dt", null, label2), h("dd", null, value)), "fact");
   return h(
     "section",
@@ -11101,7 +10895,7 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
         ),
         latest && fact(
           msg("最近提交", "Latest submission"),
-          "#" + latest.id + (Number.isFinite(score) ? " · " + formatHomeNumber(score) : "")
+          "#" + latest.id + (Number.isFinite(finalScore) ? " · " + score : referenceScore !== void 0 ? msg(" · 参考分 ", " · Reference score ") + score : "")
         )
       ),
       h(
@@ -11720,6 +11514,250 @@ __name(taskRunningTime, "taskRunningTime");
 // src/client/controller/right-rail.js
 var React21 = __toESM(require("react"), 1);
 
+// src/client/tasks/attempts.js
+var stageTones = { final: "scored", finalLate: "scored", failed: "error", evaluating: "evaluating", incomplete: "error" };
+var receiptBundleMissing2 = /* @__PURE__ */ __name((receipt) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && Number.isSafeInteger(Number(receipt?.attemptId)) && Number(receipt.attemptId) > 0 && !platformReceivedBundle(receipt), "receiptBundleMissing");
+function taskBundleMissingIds(state) {
+  const ids = Array.isArray(state?.bundleMissingIds) ? [...state.bundleMissingIds] : [];
+  if (receiptBundleMissing2(state?.receipt)) ids.push(state.receipt.attemptId);
+  return ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
+}
+__name(taskBundleMissingIds, "taskBundleMissingIds");
+function submissionLimitsOf(state, challengeId) {
+  if (!Array.isArray(state?.submissionLimits) || challengeId === void 0 || challengeId === null) return void 0;
+  return state.submissionLimits.filter((item) => item?.challengeId === String(challengeId));
+}
+__name(submissionLimitsOf, "submissionLimitsOf");
+function submissionCountsLine(counts, limits, { datedChallenge = false } = {}) {
+  if (!counts || typeof counts !== "object" || !Number.isInteger(counts.total)) return void 0;
+  const period = { day: msg("每天", " per day"), total: msg("每人", " per person") };
+  const known = (Array.isArray(limits) ? limits : Array.isArray(counts.limits) ? counts.limits : []).filter((item) => item && Number.isSafeInteger(item.limit) || item?.source === "platform").map((item) => item.source === "statement" ? msg(
+    `题面写明${period[item.period] || ""}最多 ${item.limit} 次${typeof item.excerpt === "string" ? `（原文：${item.excerpt}）` : ""}`,
+    `The statement allows up to ${item.limit} submissions${period[item.period] || ""}${typeof item.excerpt === "string" ? ` (“${item.excerpt}”)` : ""}`
+  ) : Number.isSafeInteger(item.limit) ? msg(`平台曾返回上限 ${item.limit} 次`, `The platform reported a limit of ${item.limit}`) : msg("平台曾返回已达提交上限", "The platform reported that the submission limit was reached"));
+  const limitText = known.length ? `Submission limits: ${known.join(". ")}.` : "No submission limit found.";
+  if (counts.scope === "current_account") {
+    const history = counts.partialReasons?.includes("history_incomplete");
+    const today = history || counts.partialReasons?.includes("time_unknown");
+    if (datedChallenge) {
+      const quotaUnknown = counts.counted == null;
+      return msg(
+        `当前账号在北京时间 ${counts.date} 为本题${today ? "已核实" : "已提交"} ${counts.total} 次，${quotaUnknown ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（记录可能不完整）" : ""}。${known.join("。")}`,
+        `On ${counts.date} (Beijing time), ${counts.total} ${today ? "verified submissions" : "submissions"} for this challenge by the current account. ${quotaUnknown ? "Quota usage unknown." : `${counts.counted} counted toward quota.`}${today ? " Records may be incomplete." : ""}${known.length ? " " + known.join(". ") + "." : ""}`
+      );
+    }
+    return msg(
+      `当前账号累计${history ? "已核实 " : " "}${counts.lifetime} 次；今天（北京时间 ${counts.date}）${today ? "已核实" : "已提交"} ${counts.total} 次，${counts.counted == null ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（数据不完整）" : ""}。${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
+      `Current account, lifetime submissions${history ? " verified" : ""}: ${counts.lifetime}. Today (Beijing time, ${counts.date}): ${counts.total}${today ? " verified" : " submitted"}. ${counts.counted == null ? "Quota usage unknown" : `Counted against quota: ${counts.counted}`}.${today ? " Data is incomplete." : ""} ${limitText}`
+    );
+  }
+  return msg(
+    `今天（北京时间 ${counts.date}）已提交 ${counts.total} 次，其中占名额 ${counts.counted} 次，本人与名下 Agent 账号合计${counts.partial ? "（可能不完整）" : ""}。${Array.isArray(counts.partialReasons) && counts.partialReasons.includes("agent_private_hidden") ? "Agent 账号未公开的提交看不到，没有计入。" : ""}${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
+    `Today (Beijing time, ${counts.date}): ${counts.total} submitted, ${counts.counted} counted against quota across your account and its Agent accounts.${counts.partial ? " Counts may be incomplete." : ""}${counts.partialReasons?.includes("agent_private_hidden") ? " Private Agent submissions are excluded." : ""} ${limitText}`
+  );
+}
+__name(submissionCountsLine, "submissionCountsLine");
+function bundleSummaryLine(summary2) {
+  if (!summary2 || typeof summary2 !== "object" || !Number.isFinite(summary2.files)) return void 0;
+  const size = /* @__PURE__ */ __name((bytes) => !Number.isFinite(bytes) ? "?" : bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`, "size");
+  const named = /* @__PURE__ */ __name((item) => `${String(item?.name ?? "").split("/").pop()}${msg("（", " (")}${size(item?.bytes)}${msg("）", ")")}`, "named");
+  const largest = Array.isArray(summary2.largest) ? summary2.largest.slice(0, 3).map(named).join(msg("、", ", ")) : "";
+  const nonText = Array.isArray(summary2.nonText) ? summary2.nonText.slice(0, 3).map(named).join(msg("、", ", ")) : "";
+  return [
+    msg(`历史 ZIP 目录信息：${summary2.files} 个文件，共 ${size(summary2.totalBytes)}`, `Historical ZIP directory: ${summary2.files} files, ${size(summary2.totalBytes)} total`),
+    largest ? msg(`最大：${largest}`, `Largest: ${largest}`) : "",
+    summary2.nonTextCount ? msg(`非文本文件（按扩展名）${summary2.nonTextCount} 个：${nonText}${summary2.nonTextCount > 3 ? " 等" : ""}`, `Non-text files by extension: ${summary2.nonTextCount} (${nonText}${summary2.nonTextCount > 3 ? ", …" : ""})`) : msg("非文本文件（按扩展名）0 个", "No non-text files by extension"),
+    summary2.symlinkCount ? msg(`符号链接 ${summary2.symlinkCount} 个`, `Symbolic links: ${summary2.symlinkCount}`) : "",
+    summary2.layout && typeof summary2.layout === "object" ? msg(`外层结构：outputs/ ${summary2.layout.hasOutputs ? "有文件" : "无文件"}，arm_manifest.json ${summary2.layout.hasManifest ? "有" : "缺失"}`, `Top level: outputs/ ${summary2.layout.hasOutputs ? "contains files" : "has no files"}, arm_manifest.json ${summary2.layout.hasManifest ? "present" : "missing"}`) : "",
+    summary2.complete === false ? msg("ZIP 目录未能读完", "ZIP directory listing incomplete") : ""
+  ].filter(Boolean).join(msg("；", ". "));
+}
+__name(bundleSummaryLine, "bundleSummaryLine");
+function receiptProgress(receipt, t2 = zhText, { running = false, bundleMissing = false } = {}) {
+  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
+  const states = [scoring.state, receipt?.status];
+  const known = /* @__PURE__ */ __name((value) => value && value !== "unknown" ? value : void 0, "known");
+  const state = known(scoring.state) || known(receipt?.bundleStatus) || known(receipt?.status);
+  const uploadFailed = receipt?.ok === false && !receipt.status && !scoring.state;
+  const notReceived = Boolean(receipt) && receipt.bundleNotReceived === true && !scoreIsFinal;
+  const notUploaded = Boolean(receipt) && !failed && !scoreIsFinal && !platformReceivedBundle(receipt) && (bundleMissing || receiptBundleMissing2(receipt));
+  const reported = !failed && !scoreIsFinal && !platformReceivedBundle(receipt) ? { created: ["已创建，上传未确认", "Created; upload unconfirmed"], uploaded: ["Agent 报告已上传", "Agent reports uploaded"], unknown: ["结果未知，先核对已有提交", "Outcome unknown; reconcile existing attempts"] }[receipt?.submissionState] : void 0;
+  const receiptStage = !receipt ? "created" : notReceived ? "incomplete" : failed ? "failed" : scoreIsFinal ? states.includes("late_scored") ? "finalLate" : "final" : notUploaded ? "incomplete" : reported ? "submitted" : states.some((value) => ["queued", "evaluating", "scoring", "provisional", "pending_review"].includes(value)) ? "evaluating" : uploadFailed || states.includes("draft") ? "incomplete" : "submitted";
+  const stage = running ? "running" : receiptStage;
+  const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
+  const scoreText = Number.isFinite(finalScore) ? `${formatted} ${t2("progress.points")}` : referenceScore !== void 0 ? `${t2("progress.reference")} ${formatted}` : "—";
+  const badgeText = !receipt ? t2("progress.notSubmitted") : notReceived ? t2("progress.notReceived") : notUploaded ? t2("progress.notUploaded") : state ? stateLabel(state, t2) : receipt.ok === false ? t2("progress.notSubmitted") : t2("unknown");
+  const badgeTone = !receipt ? running ? "running" : "neutral" : receiptStage === "submitted" && receipt.bundleStatus === "incomplete" ? "warning" : stageTones[receiptStage] || "neutral";
+  const reportText = reported?.[t2("progress.points") === "分" ? 0 : 1];
+  return {
+    stage,
+    stageText: !running && reportText ? reportText : t2(`progress.${stage}`),
+    state,
+    badgeText: reportText || badgeText,
+    badgeTone,
+    scoreIsFinal,
+    score: finalScore,
+    referenceScore,
+    scoreText
+  };
+}
+__name(receiptProgress, "receiptProgress");
+function scoreLabel(item, t2) {
+  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(item);
+  if ([scoring.state, item?.status].includes("draft")) return void 0;
+  const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
+  if (scoreIsFinal) return `${t2("finalScore")}: ${formatted}`;
+  if (failed) return void 0;
+  if (referenceScore !== void 0) return `${t2("referenceScore")}: ${formatted}`;
+  return t2("awaitingScore");
+}
+__name(scoreLabel, "scoreLabel");
+var attemptRefreshMs = 12e4;
+var unarchiveFocusMs = 2e3;
+var noArchiveError = Object.freeze({ id: "", message: "" });
+function receiptSettled(receipt) {
+  const { failed, scoreIsFinal } = attemptScore(receipt);
+  return receipt?.bundleNotReceived === true || failed || scoreIsFinal;
+}
+__name(receiptSettled, "receiptSettled");
+var receiptAttemptId = /* @__PURE__ */ __name((receipt) => {
+  const id = Number(receipt?.attemptId);
+  return Number.isSafeInteger(id) && id > 0 ? id : void 0;
+}, "receiptAttemptId");
+var refreshConcurrency = 4;
+var visibleRefreshGapMs = 3e4;
+function receiptPending(receipt) {
+  if (receiptAttemptId(receipt) === void 0 || receipt.bundleStatus === "incomplete") return false;
+  const { stage } = receiptProgress({ ...receipt, submissionState: void 0 }, zhText);
+  if (stage === "evaluating") return true;
+  if (stage === "incomplete" && receiptBundleMissing2(receipt) && receipt.bundleNotReceived !== true) return true;
+  const awaitingReview = [attemptScore(receipt).scoring.state, receipt.status].includes("awaiting_review");
+  return stage === "submitted" && ([void 0, "submitted"].includes(receipt.status) || awaitingReview);
+}
+__name(receiptPending, "receiptPending");
+var attemptKey = /* @__PURE__ */ __name((scope, id) => scope.conflict || id === void 0 ? void 0 : JSON.stringify([scope.baseUrl, scope.challengeId, id]), "attemptKey");
+var receiptKey = /* @__PURE__ */ __name((sessionId, receipt) => JSON.stringify([
+  sessionId,
+  receipt.trackedAt,
+  receipt.confirmedAt,
+  receipt.agentReport?.state,
+  receipt.agentReport?.message
+]), "receiptKey");
+function withLatestAttempt(state, attempts, sessionId) {
+  const receipt = state?.receipt;
+  if (!receipt) return receipt;
+  const entry = attempts?.[attemptKey(taskAttemptScope(state), receiptAttemptId(receipt))];
+  const stored = entry?.overlays?.get(receiptKey(sessionId, receipt));
+  return stored ? { ...receipt, ...overlayForReceipt(receipt, stored) } : receipt;
+}
+__name(withLatestAttempt, "withLatestAttempt");
+function overlayForReceipt(receipt, stored) {
+  const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
+  const receiptEvidence = JSON.stringify([
+    parsePlatformTime(receipt.updatedAt),
+    receipt.status,
+    receipt.bundleStatus,
+    receipt.bundleNotReceived === true,
+    platformReceivedBundle(receipt),
+    scoring.state,
+    scoring.workerStatus,
+    scoreIsFinal,
+    finalScore,
+    referenceScore,
+    scoring.scoreMax
+  ]);
+  const receiptWorker = parsePlatformTime(receipt.scoringQueue?.workerReceivedAt ?? receipt.lastWorkerReceivedAt);
+  if (stored?.receiptEvidence === receiptEvidence && (!Number.isFinite(receiptWorker) || receiptWorker === stored.receiptWorker)) return stored;
+  const attempt = stored ? observeAttempt(stored, receipt) ?? stored : refreshedAttemptFields({}, receipt, 1);
+  return { ...attempt, receiptEvidence, receiptWorker };
+}
+__name(overlayForReceipt, "overlayForReceipt");
+function observeAttempt(previous, incoming) {
+  if (!incoming) return void 0;
+  const order = compareAttemptRevisions(previous, incoming);
+  if (order === -1) return void 0;
+  const attempt = refreshedAttemptFields(previous, incoming, order);
+  if (order !== 1) {
+    const settled = receiptSettled(attempt);
+    if (receiptSettled(previous) && (!settled || order === 0)) return void 0;
+    if (!settled && !keepsWorkerProgress(previous, attempt)) return void 0;
+  }
+  return attempt;
+}
+__name(observeAttempt, "observeAttempt");
+function withHistoryAttempt(item, attempt, { latest, closed }) {
+  const order = attempt && (latest ? compareAttemptRevisions(item, attempt) : compareAttemptUpdates(item.updatedAt, attempt.updatedAt));
+  if (latest && order === 1) return { ...item, ...refreshedAttemptFields(item, attempt, order) };
+  const row = (closed || attempt?.bundleNotReceived === true) && item.bundleNotReceived !== true && !platformReceivedBundle(item) && !attemptScore(item).scoreIsFinal ? { ...item, bundleNotReceived: true } : item;
+  if (!attempt || receiptSettled(row) || order === -1) return row;
+  const merged = { ...row };
+  for (const field of ATTEMPT_STATE_FIELDS) if (attempt[field] != null) merged[field] = attempt[field];
+  if (!receiptSettled(merged)) return row;
+  if (order === 1) merged.updatedAt = attempt.updatedAt;
+  return merged;
+}
+__name(withHistoryAttempt, "withHistoryAttempt");
+var clock = /* @__PURE__ */ __name((time) => `${String(new Date(time).getHours()).padStart(2, "0")}:${String(new Date(time).getMinutes()).padStart(2, "0")}`, "clock");
+async function refreshAttempts(store2, keys, scope) {
+  if (!keys.length || scope.pending("attempts")) return;
+  const round = scope.begin("attempts");
+  if (!round) return;
+  const { query } = store2;
+  const wanted = keys.flatMap((key2) => {
+    const receipt = store2.receipts.get(key2);
+    if (!receipt) return [];
+    const { scope: scope2, attemptId, snapshots } = receipt;
+    return [{ key: key2, input: { action: "attempt", attemptId, ...scope2 }, snapshots }];
+  });
+  store2.startedAt = Date.now();
+  store2.publish();
+  const fresh = [];
+  let next = 0;
+  const stillTracked = /* @__PURE__ */ __name(({ key: key2, snapshots }) => [...snapshots.keys()].some((id) => store2.receipts.get(key2)?.snapshots.has(id)), "stillTracked");
+  const worker = /* @__PURE__ */ __name(async () => {
+    while (next < wanted.length && round.isCurrent()) {
+      const request = wanted[next++];
+      if (!stillTracked(request)) continue;
+      const { input } = request;
+      try {
+        const attempt = await query(input, round.signal);
+        if (!round.isCurrent()) return;
+        if (attempt?.ok !== false && attempt?.id === input.attemptId && (!input.baseUrl || attempt.baseUrl === input.baseUrl) && (!input.challengeId || String(attempt.challengeId) === input.challengeId)) {
+          fresh.push({ ...request, attempt });
+        }
+      } catch {
+      }
+    }
+  }, "worker");
+  await Promise.all(Array.from({ length: Math.min(refreshConcurrency, wanted.length) }, worker));
+  if (!round.isCurrent()) return;
+  round.finish();
+  const updates = fresh.filter(stillTracked).map(({ key: key2, snapshots, attempt }) => {
+    const previous = store2.attempts[key2];
+    const current = store2.receipts.get(key2).snapshots;
+    const overlays = /* @__PURE__ */ new Map();
+    for (const [receiptId, receipt] of snapshots) {
+      const latest = current.get(receiptId);
+      if (!latest) continue;
+      const initial = overlayForReceipt(receipt, previous?.overlays.get(receiptId));
+      const overlay = latest === receipt ? initial : overlayForReceipt(latest, initial);
+      overlays.set(receiptId, { ...overlay, ...observeAttempt(overlay, attempt) });
+    }
+    return [key2, { attempt: observeAttempt(previous?.attempt ?? {}, attempt) ?? previous?.attempt, overlays }];
+  });
+  const tracked = wanted.filter(stillTracked).length;
+  if (tracked) {
+    store2.attempts = { ...store2.attempts, ...Object.fromEntries(updates) };
+    store2.failed = updates.length < tracked;
+    if (!store2.failed) {
+      store2.refreshedAt = Date.now();
+      store2.partial = false;
+    } else if (updates.length) store2.partial = true;
+  }
+  store2.publish();
+}
+__name(refreshAttempts, "refreshAttempts");
+
 // src/client/tasks/submit-evidence.js
 var needsQuotaDecision = /* @__PURE__ */ __name((request) => request?.status === "awaiting_user" && request.policy?.askFirst !== false, "needsQuotaDecision");
 function submissionStatus(item, bundleMissing) {
@@ -11772,18 +11810,6 @@ function compareFinalScores(first, second) {
   return a.finalScore - b.finalScore;
 }
 __name(compareFinalScores, "compareFinalScores");
-function scoreDimensions(attempt) {
-  if (attempt?.scorecardTruncated) return [];
-  let dimensions;
-  try {
-    dimensions = JSON.parse(attempt?.scorecard ?? "null")?.dimensions;
-  } catch {
-    return [];
-  }
-  if (!dimensions || typeof dimensions !== "object" || Array.isArray(dimensions)) return [];
-  return Object.entries(dimensions).filter(([label2, score]) => label2.trim() && Number.isFinite(score));
-}
-__name(scoreDimensions, "scoreDimensions");
 var sortSubmissionRows = /* @__PURE__ */ __name((a, b) => (parsePlatformTime(b.createdAt) || 0) - (parsePlatformTime(a.createdAt) || 0) || b.id - a.id, "sortSubmissionRows");
 function attributedAttempt(state, attempt) {
   const scope = taskAttemptScope(state);
@@ -12163,7 +12189,7 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
         h("dl", { className: "pg-metrics" }, data.metrics.map((item) => h(
           "div",
           { key: item.label, className: "pg-metric" },
-          h("dt", null, Object.hasOwn(locales.en.metrics, item.label) ? t2(`metrics.${item.label}`) : item.label),
+          h("dt", null, metricLabel(item.label, t2)),
           h("dd", null, String(item.score))
         ))),
         h("p", { className: "pg-note" }, t2("metricHint"))
@@ -12852,7 +12878,7 @@ function ControllerRailResults({ account, platformBase, query, refresh, taskRevi
         h(
           "small",
           null,
-          score.finalScore ?? score.referenceScore ?? "—",
+          formatAttemptScore(score.finalScore ?? score.referenceScore, score.scoring.scoreMax),
           " · ",
           score.scoreIsFinal ? msg("最终分", "Final score") : submissionStatus(item).label,
           time ? h("time", { dateTime: time.dateTime, title: time.title }, " · ", time.label) : null
@@ -13172,6 +13198,7 @@ function ControllerPanel(props) {
   }, "browse");
   const [dispatchControls] = React22.useState(() => ({ busy: false }));
   const [authStatus, setAuthStatus] = React22.useState("checking");
+  const [authRevision, setAuthRevision] = React22.useState(0);
   const [accountName, setAccountName] = React22.useState("");
   const [accountId, setAccountId] = React22.useState(void 0);
   const [configuredBase, setConfiguredBase] = React22.useState("");
@@ -13200,7 +13227,10 @@ function ControllerPanel(props) {
   }, "checkCli");
   const [updateAuthStatus] = React22.useState(() => (status, user, baseUrl, update, reason) => {
     setAuthStatus(status);
-    if (status === "checking") return;
+    if (status === "checking") {
+      setAuthRevision((revision) => revision + 1);
+      return;
+    }
     setAuthReason(reason);
     setAccountName(status === "authenticated" ? user?.name || user?.email || "" : "");
     setAccountId(status === "authenticated" ? user?.id : void 0);
@@ -14084,7 +14114,7 @@ function ControllerPanel(props) {
           onDiagnosticRelease: setDiagnosticRelease
         }) : null
       ),
-      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? { account: taskAccount, accountName, authStatus, platformBase: configuredBase, controllerTaskAddresses, scoreDestination } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {} })) : null),
+      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, ...section === "submissions" ? { account: taskAccount, accountName, authStatus, authRevision, platformBase: configuredBase, controllerTaskAddresses, scoreDestination } : {}, ...section === "catalog" ? { handoff, catalogDestination, controllerRows, account: taskAccount } : {} })) : null),
       authoringView ? h(AuthoringPanel, {
         key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : "",
@@ -14706,7 +14736,7 @@ var submitCss = `
   .pg-submit-table-card .pg-submit-status { border:0; padding:0; }
   .pg-submit-table-card footer { padding:12px; text-align:center; }
   .pg-submit-scorecard { padding:16px 18px 18px; }
-  .pg-submit-scorecard header { display:flex; justify-content:space-between; align-items:start; gap:12px; }
+  .pg-submit-scorecard header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:start; gap:12px; overflow-wrap:anywhere; }
   .pg-submit-scorecard header > div:last-child { display:grid; text-align:end; }
   .pg-submit-scorecard header strong { font:40px/1.1 var(--pg-font-mono); letter-spacing:-.03em; }
   .pg-submit-compared { display:flex; flex-wrap:wrap; gap:8px 12px; padding:11px 12px; margin:14px 0; border:1px solid var(--pg-control-line); border-radius:8px; background:var(--pg-inset); font:12px var(--pg-font-mono); }
@@ -14718,8 +14748,10 @@ var submitCss = `
   .pg-submit-scorecard dl > div { display:grid; grid-template-columns:80px minmax(0,1fr); gap:12px; }
   .pg-submit-scorecard dt { color:var(--pg-label); }
   .pg-submit-scorecard dd { overflow-wrap:anywhere; }
+  .pg-submit-feedback { overflow-wrap:anywhere; white-space:pre-wrap; }
   .pg-submit-dimensions { list-style:none; padding:0; display:grid; gap:7px; }
-  .pg-submit-dimensions li { display:grid; grid-template-columns:minmax(80px,1fr) 2fr auto; gap:12px; align-items:center; }
+  .pg-submit-dimensions li { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto; gap:12px; align-items:center; }
+  .pg-submit-dimensions li > span { overflow-wrap:anywhere; }
   .pg-submit-dimensions meter { width:100%; accent-color:var(--pg-accent); }
   .pg-submit-dimensions strong { grid-column:3; }
   @container (max-width:1120px) {
@@ -14755,17 +14787,23 @@ var displayTime = /* @__PURE__ */ __name((value) => {
   return Number.isFinite(time) ? briefTime.format(time).replace("/", ".").replace(", ", " ") : "—";
 }, "displayTime");
 var titleOf = /* @__PURE__ */ __name((session, task) => task?.title || session?.displayTitle?.replace(/^Playground · /, "") || msg("Playground 任务", "Playground task"), "titleOf");
-var scoreText = /* @__PURE__ */ __name((score) => Number.isFinite(score) ? Number.isInteger(score) ? score.toFixed(1) : String(score) : "—", "scoreText");
 var stateOf = /* @__PURE__ */ __name((session) => session?.projectionValues?.playgroundTask, "stateOf");
 var rowKey = /* @__PURE__ */ __name(({ id, challengeId, baseUrl }) => JSON.stringify([challengeId, id, baseUrl]), "rowKey");
 var button3 = /* @__PURE__ */ __name((label2, onClick, props) => h("button", { type: "button", className: "pg-button", onClick, ...props }, label2), "button");
 var historyContext = /* @__PURE__ */ __name(() => msg("当前账号 · 包括在终端或其他工具中完成的提交", "Current account · Includes submissions made in the terminal and other tools"), "historyContext");
 var description = /* @__PURE__ */ __name(() => msg("按时间从新到旧 · 包括在终端和其他工具中完成的提交", "Newest first · Includes submissions made in the terminal and other tools"), "description");
+var readerUnavailable = /* @__PURE__ */ __name((code) => ["account_changed", "authentication_required", "identity_unknown"].includes(code), "readerUnavailable");
 function useHistory(query, active, context, limit) {
-  const { account, challengeId, baseUrl, platformBase, stamp, sessionId } = context;
-  const scope = useRequestScope([query, active, account, sessionId, challengeId, baseUrl, platformBase, stamp, limit]);
+  const { account, authRevision, challengeId, baseUrl, platformBase, stamp, sessionId } = context;
+  const scope = useRequestScope([query, active, account, authRevision, sessionId, challengeId, baseUrl, platformBase, stamp, limit]);
   const [data, setData] = React24.useState({});
   const current = data.scope === scope ? data : {};
+  const invalidateReader = /* @__PURE__ */ __name((errorCode) => {
+    if (!scope.isCurrent()) return;
+    scope.abort("history");
+    const error = errorCode === "authentication_required" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : errorCode === "identity_unknown" ? msg("无法确认当前账号，请在连接设置中重新检测。", "Could not verify the account. Check sign-in again in Connection settings.") : msg("账号已更改，请在连接设置中重新检测。", "The account changed. Check sign-in again in Connection settings.");
+    setData({ scope, busy: false, errorCode, error, accountInvalid: true });
+  }, "invalidateReader");
   const load = /* @__PURE__ */ __name(async (cursor) => {
     if (!query || !active) return;
     const read = scope.begin("history");
@@ -14776,19 +14814,18 @@ function useHistory(query, active, context, limit) {
         action: "my_attempts",
         limit,
         ...challengeId ? { challengeId } : { allChallenges: true },
-        ...account != null && challengeId ? { expectedAccountId: String(account) } : {},
+        ...account != null ? { expectedAccountId: String(account) } : {},
         ...baseUrl ? { baseUrl } : {},
         ...cursor ? { cursor } : {}
       }, read.signal);
       if (!read.isCurrent()) return;
       const errorCode = result?.error?.code;
       if (errorCode === "platform_changed") {
-        setData({ scope, busy: false, errorCode, error: msg("任务平台已更改，请在连接设置中核对平台。", "The task platform changed. Check the platform in Connection settings.") });
+        setData({ scope, busy: false, errorCode, accountInvalid: current.accountInvalid, error: msg("任务平台已更改，请在连接设置中核对平台。", "The task platform changed. Check the platform in Connection settings.") });
         return;
       }
-      if (errorCode === "account_changed" || errorCode === "authentication_required") {
-        const error = errorCode === "authentication_required" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : msg("账号已更改，请在连接设置中重新检测。", "The account changed. Check sign-in again in Connection settings.");
-        setData({ scope, busy: false, errorCode, error });
+      if (readerUnavailable(errorCode)) {
+        invalidateReader(errorCode);
         return;
       }
       if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(safeMessage(result?.error?.message));
@@ -14819,7 +14856,7 @@ function useHistory(query, active, context, limit) {
     void load();
     return () => scope.abort("history");
   }, [scope]);
-  return { ...current, reload: /* @__PURE__ */ __name(() => load(), "reload"), loadMore: /* @__PURE__ */ __name(() => current.nextCursor && load(current.nextCursor), "loadMore"), isCurrent: scope.isCurrent };
+  return { ...current, reload: /* @__PURE__ */ __name(() => load(), "reload"), loadMore: /* @__PURE__ */ __name(() => current.nextCursor && load(current.nextCursor), "loadMore"), invalidateReader, isCurrent: scope.isCurrent };
 }
 __name(useHistory, "useHistory");
 function observationOf(attempt) {
@@ -14836,8 +14873,7 @@ function observationOf(attempt) {
     scoreIsFinal,
     finalScore,
     referenceScore,
-    attempt.scorecard,
-    attempt.scorecardTruncated
+    scoring.scoreMax
   ]);
 }
 __name(observationOf, "observationOf");
@@ -14863,14 +14899,8 @@ function relatedRow(item, tasks, attempts) {
   const attempt = {
     ...row,
     submissionState: row.submissionState ?? observed?.submissionState,
-    identity: row.identity ?? observed?.identity,
-    scorecard: row.scorecard,
-    scorecardTruncated: row.scorecardTruncated
+    identity: row.identity ?? observed?.identity
   };
-  if (observed && !olderDetail(attempt, observed)) {
-    attempt.scorecard ??= observed.scorecard;
-    attempt.scorecardTruncated ??= observed.scorecardTruncated;
-  }
   return { attempt, observation: observationOf(attempt), session, bundleMissing: taskBundleMissingIds(state).includes(item.id) };
 }
 __name(relatedRow, "relatedRow");
@@ -14943,7 +14973,7 @@ function TaskHistory({ history, attemptId, active, tasks, attempts, openScore })
       statusBadge(row),
       h("span", null, relationOf(row)),
       h("time", null, displayTime(row.attempt.createdAt)),
-      h("strong", null, scoreText(attemptScore(row.attempt).finalScore))
+      h("strong", null, formatAttemptScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax))
     )),
     history.nextCursor ? button3(msg("加载更多", "Load more"), history.loadMore, { disabled: history.busy }) : null
   );
@@ -14994,7 +15024,7 @@ __name(TaskRail, "TaskRail");
 function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, showSubmissionCounts, error, allowed, history: historyOptions, platformBase, nav, archived }) {
   const task = state.task;
   const scope = taskAttemptScope(state);
-  const { query, account, authStatus, active } = historyOptions;
+  const { query, account, authStatus, authRevision, active } = historyOptions;
   const conflict = scope.conflict || scope.baseUrl && platformBase && scope.baseUrl !== platformBase;
   const verified = account != null && authStatus === "authenticated";
   const history = useHistory(
@@ -15002,6 +15032,7 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
     active && verified && Boolean(scope.challengeId) && !conflict,
     {
       account,
+      authRevision,
       platformBase,
       challengeId: scope.challengeId,
       baseUrl: scope.baseUrl || platformBase,
@@ -15061,32 +15092,48 @@ function TaskPane({ session, archive, archiveError, openConversation, openError,
   );
 }
 __name(TaskPane, "TaskPane");
-function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
+function detailReadError(error) {
+  if (error?.code === "account_changed") return msg("账号已更改，请在连接设置中重新检测。", "The account changed. Check sign-in again in Connection settings.");
+  if (error?.code === "authentication_required") return msg("请登录后查看评分详情。", "Sign in to view score details.");
+  if (["forbidden", "not_found"].includes(error?.code)) return msg("无法查看这次提交的评分详情。", "Score details are unavailable for this submission.");
+  return msg("评分详情读取失败。", "Could not load score details.");
+}
+__name(detailReadError, "detailReadError");
+function Scorecard({ row, compared, account, query, active, openTask, onRefresh, invalidateReader }) {
   const attempt = row.attempt;
-  const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id]);
+  const scope = useRequestScope([account, rowKey(attempt), row.observation, active, query, row.session?.id]);
   const [detail, setDetail] = React24.useState({});
   const load = /* @__PURE__ */ __name(async (refresh = false) => {
-    if (!query || !active) return;
+    if (!query || !active || account == null) return;
     const read = scope.begin("detail");
     if (!read) return;
-    setDetail((previous) => ({ scope, attempt: previous.scope === scope ? previous.attempt : void 0, busy: true }));
+    setDetail({ scope, busy: true });
     try {
       const value2 = await query({
         action: "attempt",
+        includeScoringDetails: true,
         attemptId: attempt.id,
         challengeId: attempt.challengeId,
+        expectedAccountId: String(account),
         ...attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}
       }, read.signal);
       if (!read.isCurrent()) return;
-      if (value2?.ok === false || Number(value2?.id) !== attempt.id || String(value2.challengeId) !== attempt.challengeId || attempt.baseUrl && value2.baseUrl && value2.baseUrl !== attempt.baseUrl) throw new Error();
-      if (olderDetail(attempt, value2)) {
-        setDetail({ scope });
+      if (value2?.ok === false) {
+        if (readerUnavailable(value2.error?.code)) invalidateReader?.(value2.error.code);
+        setDetail({ scope, error: detailReadError(value2.error) });
         return;
       }
-      setDetail({ scope, attempt: value2 });
-      if (refresh) onRefresh({ ...attempt, ...value2, baseUrl: attempt.baseUrl });
-    } catch {
-      if (read.isCurrent()) setDetail({ scope, error: msg("评分详情读取失败。", "Could not load score details.") });
+      if (Number(value2?.id) !== attempt.id || String(value2.challengeId) !== attempt.challengeId || attempt.baseUrl && value2.baseUrl && value2.baseUrl !== attempt.baseUrl) throw new Error();
+      const order = compareAttemptRevisions(attempt, value2);
+      const { scoreMax } = attemptScore(attempt).scoring;
+      const scoringState = value2.scoringState;
+      const observed = order === 0 && Number.isFinite(scoreMax) && scoreMax > 0 && scoringState && typeof scoringState === "object" && scoringState.scoreMax == null ? { ...value2, scoringState: { ...scoringState, scoreMax } } : value2;
+      setDetail({ scope, attempt: observed });
+      if (refresh && !olderDetail(attempt, observed)) {
+        onRefresh({ ...attempt, ...refreshedAttemptFields(attempt, observed, order) });
+      }
+    } catch (error) {
+      if (read.isCurrent()) setDetail({ scope, error: detailReadError(error) });
     } finally {
       read.finish();
     }
@@ -15095,9 +15142,14 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
     void load();
     return () => scope.abort("detail");
   }, [scope]);
-  const value = detail.scope === scope && detail.attempt && !olderDetail(attempt, detail.attempt) ? { ...attempt, ...detail.attempt } : attempt;
+  const current = detail.scope === scope ? detail : {};
+  const fresh = current.attempt && !olderDetail(attempt, current.attempt) ? current.attempt : void 0;
+  const feedback2 = current.attempt?.scoringDetails;
+  const manual = feedback2?.redacted !== true && feedback2?.admin_set === true;
+  const value = fresh ? { ...attempt, ...fresh, ...refreshedAttemptFields(attempt, fresh, compareAttemptRevisions(attempt, fresh)) } : attempt;
   const delta = compareFinalScores(value, compared?.attempt);
-  const dimensions = scoreDimensions(value);
+  const { finalScore, referenceScore, scoring } = attemptScore(value);
+  const dimensions = scoreDimensions(fresh);
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
   const received = platformReceivedBundle(value);
@@ -15114,7 +15166,13 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
         h("span", { className: "pg-submit-kicker" }, `#${attempt.id}`, compared ? msg(" · 对比 2 次提交", " · Comparing 2 submissions") : ""),
         h("h2", null, value.challengeTitle || attempt.challengeTitle || attempt.challengeId)
       ),
-      h("div", null, h("strong", null, scoreText(attemptScore(value).finalScore)), h("small", null, msg("最终分数", "Final score")))
+      h(
+        "div",
+        null,
+        h("strong", null, formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax)),
+        h("small", null, referenceScore !== void 0 ? msg("参考分（未确认最终）", "Reference score (not final)") : msg("最终分数", "Final score")),
+        fresh && manual ? h("small", null, msg("主办方手动设定", "Set manually by the organizer")) : null
+      )
     ),
     compared ? h(
       "div",
@@ -15129,8 +15187,8 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
       dimensions.map(([label2, score]) => h(
         "li",
         { key: label2 },
-        h("span", null, label2),
-        score >= 0 && score <= 1 ? h("meter", { min: 0, max: 1, value: score, "aria-label": label2 }) : null,
+        h("span", null, metricLabel(label2)),
+        score >= 0 && score <= 1 ? h("meter", { min: 0, max: 1, value: score, "aria-label": metricLabel(label2) }) : null,
         h("strong", null, score)
       ))
     ) : null,
@@ -15139,11 +15197,22 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
       [msg("评测包", "Evaluation bundle"), missing ? msg("未收到", "Missing") : received ? msg("已接收", "Received") : "—"],
       [msg("提交者", "Submitter"), value.authorName || relationOf(row)]
     ].map(([name2, fact]) => h("div", { key: name2 }, h("dt", null, name2), h("dd", null, fact)))),
-    detail.scope === scope && detail.error ? h("p", { className: "pg-error", role: "alert" }, detail.error) : null,
+    current.error ? h("p", { className: "pg-error", role: "alert" }, current.error) : h(
+      "div",
+      { className: "pg-submit-feedback" },
+      feedback2?.redacted === true ? h("strong", null, msg("评测细节暂不可见", "Evaluation details are currently hidden")) : feedback2?.summary ? h(React24.Fragment, null, h("strong", null, msg("平台评分说明", "Platform scoring explanation")), h("p", null, feedback2.summary)) : null,
+      feedback2?.info ? h("p", null, feedback2.info) : null,
+      !fresh && manual ? h("p", { className: "pg-note" }, msg("这份反馈对应主办方手动设定的结果。", "This feedback refers to a score set manually by the organizer.")) : null,
+      !feedback2?.redacted && !feedback2?.summary && !feedback2?.info && !manual ? h(
+        "p",
+        { className: "pg-note" },
+        current.attempt ? msg("当前记录暂无可见评分说明", "No visible scoring explanation for this record.") : current.busy ? msg("正在读取评分详情…", "Loading score details…") : msg("当前仅显示提交摘要。", "Showing the submission summary.")
+      ) : null
+    ),
     h(
       "div",
       { className: "pg-actions" },
-      button3(msg("刷新结果", "Refresh result"), () => load(true), { disabled: detail.scope === scope && detail.busy }),
+      button3(msg("刷新结果", "Refresh result"), () => load(true), { disabled: current.busy }),
       row.session ? button3(msg("打开参赛任务", "Open participation task"), () => {
         if (active && scope.isCurrent()) openTask(row.session.id);
       }) : null
@@ -15152,7 +15221,7 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
 }
 __name(Scorecard, "Scorecard");
 function ScoringPane({ history, account, challenge, status, query, attempts, tasks, openTask, active, picked, setPicked, compare, setCompare }) {
-  const scope = useRequestScope([account, query, active]);
+  const scope = useRequestScope([account, query, active, history.accountInvalid]);
   const [updates, setUpdates] = React24.useState({});
   const observedRow = /* @__PURE__ */ __name((item) => {
     const row = relatedRow(item, tasks, attempts);
@@ -15175,7 +15244,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const available = new Map((loaded || []).map((row) => [rowKey(row.attempt), row]));
   const selectedRows = compare.map((key2) => available.get(key2)).filter(Boolean);
   const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));
-  const focused = selectedRows.length === 2 ? selectedRows[0] : requested || selectedRows[0] || filtered[0];
+  const focused = history.accountInvalid ? void 0 : selectedRows.length === 2 ? selectedRows[0] : requested || selectedRows[0] || filtered[0];
   const compared = selectedRows.length === 2 ? selectedRows[1] : void 0;
   const table = useRequestScope([scope, challenge, status, JSON.stringify(filtered.map(({ attempt }) => rowKey(attempt)))]);
   const toggle = /* @__PURE__ */ __name((key2) => {
@@ -15244,7 +15313,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
               h(
                 "td",
                 { className: scoring.referenceScore !== void 0 ? "pg-submit-reference-score" : void 0 },
-                scoreText(scoring.finalScore ?? scoring.referenceScore)
+                formatAttemptScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)
               )
             );
           }))
@@ -15255,9 +15324,11 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
       focused ? h(Scorecard, {
         row: focused,
         compared,
+        account,
         query,
         active,
         openTask,
+        invalidateReader: history.invalidateReader,
         onRefresh: /* @__PURE__ */ __name((value) => {
           if (!scope.isCurrent()) return;
           setUpdates((previous) => ({ scope, items: {
@@ -15275,6 +15346,7 @@ function SubmitPage({
   account,
   accountName,
   authStatus,
+  authRevision,
   platformBase,
   taskSessions,
   archivedTasks,
@@ -15308,23 +15380,36 @@ function SubmitPage({
   const [picked, setPicked] = React24.useState(null);
   const [comparison, setComparison] = React24.useState({});
   const [filtersByAccount, setFilters] = React24.useState({});
-  const accountScope = useRequestScope([account, platformBase, query]);
+  const verified = account != null && authStatus === "authenticated";
+  const accountScope = useRequestScope([account, authStatus, authRevision, platformBase, query]);
+  const lastScoreAccount = React24.useRef();
+  const scoreAccount = authStatus === "checking" ? lastScoreAccount.current : verified ? String(account) : void 0;
+  React24.useLayoutEffect(() => {
+    lastScoreAccount.current = scoreAccount;
+  }, [scoreAccount]);
+  const selectionScope = React24.useMemo(() => ({ account: scoreAccount, platformBase, query }), [scoreAccount, platformBase, query]);
+  const pickScore = /* @__PURE__ */ __name((attempt) => {
+    const { id, challengeId, baseUrl } = attempt;
+    setPicked({ selectionScope, accountScope, target: { id, challengeId, baseUrl }, attempt });
+  }, "pickScore");
+  const currentPick = picked?.selectionScope === selectionScope ? picked : void 0;
+  const pickedAttempt = currentPick?.accountScope === accountScope ? currentPick.attempt : currentPick?.target;
   const handledDestination = React24.useRef(null);
   React24.useLayoutEffect(() => {
     if (!active || !scoreDestination || handledDestination.current === scoreDestination) return;
     handledDestination.current = scoreDestination;
     const { attempt, account: owner } = scoreDestination;
-    if (account == null || String(owner) !== String(account) || webRootOf(attempt.baseUrl) !== webRootOf(platformBase)) return;
-    setPicked({ scope: accountScope, attempt });
+    if (!verified || String(owner) !== String(account) || webRootOf(attempt.baseUrl) !== webRootOf(platformBase)) return;
+    pickScore(attempt);
     setComparison({ scope: accountScope, keys: [] });
     setFilters({});
     setView("scores");
   }, [active, scoreDestination, accountScope]);
-  const scoreActive = active && view === "scores";
+  const scoreActive = active && view === "scores" && verified;
   const taskActive = active && view === "tasks";
-  const viewScope = useRequestScope([active, account, view, selected]);
+  const viewScope = useRequestScope([active, accountScope, view, selected]);
   const feedback2 = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
-  const history = useHistory(query, scoreActive, { account }, 6);
+  const history = useHistory(query, scoreActive, { account, authRevision, platformBase }, 6);
   const session = byId[selected];
   const projection = projections?.[selected];
   const state = projection?.state === "ready" ? projection.values?.playgroundTask || {} : stateOf(session) || {};
@@ -15335,8 +15420,8 @@ function SubmitPage({
   const workspaceId = session?.workspaceId ?? (session && workspaceOf(session, state.task)?.workspaceId);
   const completionScope = useRequestScope([account, platformBase, submission]);
   const openScore = /* @__PURE__ */ __name((attempt) => {
-    if (!taskActive || !viewScope.isCurrent()) return;
-    setPicked({ scope: accountScope, attempt });
+    if (!taskActive || !verified || !viewScope.isCurrent()) return;
+    pickScore(attempt);
     setComparison({ scope: accountScope, keys: [] });
     setFilters({});
     setView("scores");
@@ -15370,7 +15455,7 @@ function SubmitPage({
     workspaceOf,
     nav,
     platformBase,
-    history: { query, account, authStatus, active: taskActive, tasks, attempts: store2.attempts, openScore }
+    history: { query, account, authStatus, authRevision, active: taskActive, tasks, attempts: store2.attempts, openScore }
   }), "pane");
   const taskPane = session ? h(
     "div",
@@ -15411,7 +15496,7 @@ function SubmitPage({
     }, "ref") }, msg("暂无参赛任务。", "No participation tasks yet."))
   );
   const challengeOptions = history.challenges || [...new Map((history.items || []).map(({ challengeId, challengeTitle }) => [challengeId, challengeTitle])).entries()];
-  const filters = view === "scores" ? h(
+  const filters = view === "scores" && verified ? h(
     "div",
     { className: "pg-submit-filters" },
     h("label", null, msg("赛题", "Challenge"), h(
@@ -15457,15 +15542,19 @@ function SubmitPage({
           if (active && viewScope.isCurrent()) setView("scores");
         }, { "aria-pressed": view === "scores" })
       ),
-      accountName || store2.refreshedAt ? h(
+      verified && accountName || store2.refreshedAt ? h(
         "span",
         { className: "pg-submit-kicker pg-submit-account" },
-        [accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : "", store2.refreshedAt ? msg(`状态更新于 ${clock(store2.refreshedAt)}`, `Updated at ${clock(store2.refreshedAt)}`) : ""].filter(Boolean).join(" · ")
+        [verified && accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : "", store2.refreshedAt ? msg(`状态更新于 ${clock(store2.refreshedAt)}`, `Updated at ${clock(store2.refreshedAt)}`) : ""].filter(Boolean).join(" · ")
       ) : null,
       filters
     ),
-    view === "tasks" ? taskPane : h(ScoringPane, {
-      key: account ?? "",
+    view === "tasks" ? taskPane : !verified ? h(
+      "p",
+      { className: "pg-note", role: "status" },
+      authStatus === "checking" ? msg("正在核对当前账号…", "Checking the current account…") : authStatus === "unauthenticated" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : msg("暂时无法确认账号，请在连接设置中重新检测。", "Could not verify the account. Check sign-in again in Connection settings.")
+    ) : h(ScoringPane, {
+      key: JSON.stringify([account, authRevision]),
       account,
       history,
       challenge: activeChallenge,
@@ -15475,8 +15564,8 @@ function SubmitPage({
       tasks,
       active: scoreActive,
       openTask,
-      picked: picked?.scope === accountScope ? picked.attempt : void 0,
-      setPicked: /* @__PURE__ */ __name((attempt) => setPicked({ scope: accountScope, attempt }), "setPicked"),
+      picked: pickedAttempt,
+      setPicked: pickScore,
       compare: comparison.scope === accountScope ? comparison.keys : [],
       setCompare: /* @__PURE__ */ __name((change) => setComparison((previous) => ({ scope: accountScope, keys: typeof change === "function" ? change(previous.scope === accountScope ? previous.keys : []) : change })), "setCompare")
     })
@@ -15485,7 +15574,7 @@ function SubmitPage({
 __name(SubmitPage, "SubmitPage");
 
 // src/client/workbench.js
-function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
+function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, credentialChanges, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
   const catalog = useSessions((state) => state);
   const workspaceSnapshot = typeof useWorkspaces === "function" ? useWorkspaces((value) => value) : void 0;
@@ -15714,7 +15803,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => requestTask({ kind: "controller" }), "onClick") }, msg("打开工作区主控", "Open workspace controller")),
         h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => openable ? openTask(openable.id) : openChat(), "onClick") }, openable ? msg("返回所选任务对话", "Return to selected task chat") : msg("打开 DSH 对话", "Open DSH chat"))
       ),
-      libraryOnly ? null : h(AuthStatusPanel, { query, login, previewToken, saveToken, clearToken }),
+      libraryOnly ? null : h(AuthStatusPanel, { query, login, previewToken, saveToken, clearToken, credentialChanges }),
       h("p", { className: "pg-sr-only", role: "status", "aria-live": "polite" }, announcement),
       section ? null : h(
         "div",
@@ -15969,6 +16058,13 @@ var plugin = {
     const panelInfo = ctx.layout?.panelInfo;
     const controllerTarget = (0, import_dsh_client_store2.createSnapshotStore)(null);
     const submissionChanges = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
+    const browser = globalThis.window;
+    let credentialChanges = browser?.BroadcastChannel && new browser.BroadcastChannel("dsh-playground.credentials");
+    ctx.effect(() => () => {
+      const channel = credentialChanges;
+      credentialChanges = void 0;
+      channel?.close();
+    });
     const controllerSelection = { workspaceId: "", sessionId: "" };
     const controllerDrafts = /* @__PURE__ */ new Map();
     const appliedStarters = /* @__PURE__ */ new WeakMap();
@@ -16053,6 +16149,7 @@ var plugin = {
     const actions = {
       controllerSelection,
       retainControllerDraft,
+      credentialChanges,
       diagnostics: createDiagnostics(),
       authoringMemory: { workspaceId: "", workspaces: /* @__PURE__ */ new Map() },
       pickAuthorDirectory: /* @__PURE__ */ __name(() => ctx.uiWorkspace.pickDirectory(), "pickAuthorDirectory"),
@@ -16112,6 +16209,7 @@ var plugin = {
           await ctx.remote.credentials.set("PLAYGROUND_PASSWORD", password);
           const result = await ctx.connection.rpc.call("/api", "playgroundQueries/login", { args: { input: { email } } }).catch(() => ({ ok: false, error: { code: "transport" } }));
           if (!result.ok) throw new Error(queryFailure(result.error));
+          if (result.value?.ok !== false || result.value.error?.code === "identity_unavailable") credentialChanges?.postMessage(null);
           if (result.value?.ok === false) throw new Error(safeMessage(result.value.error?.message) || msg("Playground 登录失败，请重试。", "Playground sign-in failed. Please try again."));
           return result.value;
         } finally {
@@ -16121,7 +16219,10 @@ var plugin = {
       }, "login"),
       // The API token goes only to the DSH credential store, never into an RPC, a command or a conversation.
       // The Host reads it from there per operation, for its own requests and for the CLI it starts.
-      saveToken: /* @__PURE__ */ __name(async (value) => storeToken("PLAYGROUND_TOKEN", tokenInput(value)), "saveToken"),
+      saveToken: /* @__PURE__ */ __name(async (value) => {
+        await storeToken("PLAYGROUND_TOKEN", tokenInput(value));
+        credentialChanges?.postMessage(null);
+      }, "saveToken"),
       previewToken: /* @__PURE__ */ __name(async (value) => {
         const token = tokenInput(value);
         const ticket = await requestHost("startAccountSwitch", {});
@@ -16142,6 +16243,7 @@ var plugin = {
         } catch {
           throw new Error(msg("无法清除 DSH 凭据存储中的令牌，请重试。", "Could not remove the token from DSH. Please try again."));
         }
+        credentialChanges?.postMessage(null);
       }, "clearToken")
     };
     ctx.effect(() => ctx.locale.register("playground", Object.fromEntries(

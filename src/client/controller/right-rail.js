@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { attemptScore } from '../../../lib/task/evidence.js';
+import { attemptScore, formatAttemptScore } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { webRootOf } from '../shared/display.js';
@@ -180,7 +180,7 @@ export function ControllerRailResults({ account, platformBase, query, refresh, t
       const score = attemptScore(item);
       const time = calendarTime(item.createdAt, language);
       return h('li', { key: item.id, className: 'pg-rail-result' }, h('strong', null, title),
-        h('small', null, score.finalScore ?? score.referenceScore ?? '—', ' · ', score.scoreIsFinal ? msg('最终分', 'Final score') : submissionStatus(item).label,
+        h('small', null, formatAttemptScore(score.finalScore ?? score.referenceScore, score.scoring.scoreMax), ' · ', score.scoreIsFinal ? msg('最终分', 'Final score') : submissionStatus(item).label,
           time ? h('time', { dateTime: time.dateTime, title: time.title }, ' · ', time.label) : null),
         h('button', { type: 'button', className: 'pg-button pg-rail-result-link',
           'aria-label': msg(`查看提交 #${item.id} 的评分`, `View score for submission #${item.id}`),
