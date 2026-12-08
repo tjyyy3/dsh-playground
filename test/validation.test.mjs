@@ -582,3 +582,37 @@ test('retries a definite refusal only on an explicit browser retry and keeps the
   const note = `${'This is a separately verified observation. '.repeat(37)}The final line must survive.`;
   assert.equal(entry(await f.query('note', { id, note }), 'completed').note, note);
 });
+
+test('fresh review rebases a refused planning request after a score or updatedAt revision', async (t) => {
+  const f = await fixture(t);
+  f.state.child = async () => ({ accepted: false });
+  const { id } = entry(await f.start({ attemptId }), 'controller_received');
+  const refused = entry(await f.tool('forward', { id }), 'blocked');
+  assert.equal(refused.retryPlanning, true);
+
+  const stalePreview = await f.query('preview', { attemptId });
+  assert.equal(stalePreview.kind, 'preview');
+
+  f.state.updatedAt = '2026-11-02T14:00:00Z';
+  f.state.score = 4;
+
+  const staleRetry = await f.query('start', { attemptId, retryId: id, previewDigest: stalePreview.previewDigest });
+  assert.deepEqual(staleRetry, { kind: 'blocked', code: 'preview_changed' });
+
+  const freshPreview = await f.query('preview', { attemptId });
+  assert.equal(freshPreview.kind, 'preview');
+  assert.equal(freshPreview.context.score, 4);
+  assert.notEqual(freshPreview.previewDigest, stalePreview.previewDigest);
+
+  const retried = entry(await f.query('start', { attemptId, retryId: id, previewDigest: freshPreview.previewDigest }), 'controller_received');
+  assert.equal(retried.id, id);
+  assert.equal(retried.score, 4);
+  assert.equal(f.calls.wake.length, 2);
+
+  f.state.child = async () => ({ messageId: 'retry-after-rebase' });
+  entry(await f.tool('forward', { id }), 'planning');
+  entry(await f.plan(id), 'plan_ready');
+
+  f.state.score = 9;
+  assert.deepEqual(await f.query('confirm', { id }), { kind: 'blocked', code: 'attempt_result_changed' });
+});
