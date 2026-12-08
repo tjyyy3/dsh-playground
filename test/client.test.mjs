@@ -3561,7 +3561,7 @@ test('statement text is immediately readable verbatim when the factory is unavai
   }
 });
 
-test('statement formatting removes destinations and isolates literal examples before the factory', async (t) => {
+test('statement rendering sends the original content directly to the host factory', async (t) => {
   const inputs = [];
   const factory = (slot, input, { fallback }) => {
     assert.equal(slot, 'conversation.chat.reasoning.content');
@@ -3581,12 +3581,7 @@ test('statement formatting removes destinations and isolates literal examples be
     '```txt\n' + code + '\n```'].join('\n\n');
   await h.respond(0, challengeDetail({ content }));
   const tree = selectChallengeTab(h, '题面全文');
-  assert.deepEqual(inputs.filter(Boolean), [table, '- first\n- second', '$x_i$ and $y^2$', displayMath,
-    'figure · paper', 'ref · notes', '~~~\nexample\n  second line\n~~~', '~~~~txt\n' + code + '\n~~~~']);
-  const literal = findAll(tree, (n) => n.type === 'pre').map(text).join('');
-  for (const example of ['www.example.test', 'https://external.example.test', '`https://code.example.test`', '<img src="literal.png">']) {
-    assert.ok(literal.includes(example));
-  }
+  assert.deepEqual(inputs, [content]);
   assert.equal(findAll(tree, isOpenWeb).length, 1);
 });
 
@@ -8309,14 +8304,14 @@ test('the toolbar language menu follows DSH, remembers overrides, and closes aft
   assert.equal(text(first.tabs()[2]), '赛题');
   first.option(2).props.onClick();
   assert.equal(first.trigger().props['aria-expanded'], false);
-  assert.deepEqual(first.tabs().map(text), ['Home', 'Controller', 'Challenges', 'Submissions', 'Author']);
+  assert.deepEqual(first.tabs().map(text), ['Home', 'Controller', 'Challenges', 'Submissions', 'Author Beta']);
   assert.equal(first.tabs()[2].props['aria-selected'], true);
   const reopened = await panel();
   assert.equal(reopened.option(2).props['aria-checked'], true);
   assert.match(text(reopened.option(0)), /中文/);
   assert.equal(text(reopened.tabs()[2]), 'Challenges');
   reopened.option(0).props.onClick();
-  assert.deepEqual(reopened.tabs().map(text), ['首页', '主控', '赛题', '提交', '出题']);
+  assert.deepEqual(reopened.tabs().map(text), ['首页', '主控', '赛题', '提交', '出题 Beta']);
   changeHost('en-US');
   assert.equal(text(reopened.tabs()[2]), 'Challenges');
   assert.equal((await panel()).option(0).props['aria-checked'], true);
@@ -8956,7 +8951,7 @@ test('Instrument navigation exposes only the implemented primary tabs', async (t
     useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null,
   });
   const nav = find(tree, (node) => node.props?.role === 'tablist');
-  assert.deepEqual(findAll(nav, (node) => node.props?.role === 'tab').map(text), ['首页', '主控', '赛题', '提交', '出题']);
+  assert.deepEqual(findAll(nav, (node) => node.props?.role === 'tab').map(text), ['首页', '主控', '赛题', '提交', '出题 Beta']);
   assert.doesNotMatch(text(nav), /赛事/);
 });
 
@@ -9598,7 +9593,7 @@ test('[home] places the overview refresh immediately before Help and only on Hom
   assert.ok(help);
   assert.equal(overviewRefresh(page, actions[actions.indexOf(help) - 1]), refresh);
   assert.equal(page.f.find(refresh, (node) => node.type === 'svg').props['aria-hidden'], true);
-  for (const label of ['主控', '赛题', '提交', '出题']) {
+  for (const label of ['主控', '赛题', '提交', '出题 Beta']) {
     page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === label).props.onClick();
     assert.equal(overviewRefresh(page), undefined, label);
   }
@@ -11679,8 +11674,8 @@ test('[onboarding] help keeps the current task and copies feedback only when ope
     const element = h.f.find(h.root(), (node) => node.type?.name === 'HelpDialog');
     return h.f.render(element.type, element.props);
   };
-  for (const tab of ['首页', '主控', '赛题', '出题', '提交']) {
-    h.f.find(h.root(), buttonLabelled(tab)).props.onClick();
+  for (const tab of ['首页', '主控', '赛题', '出题 Beta', '提交']) {
+    h.f.find(h.root(), buttonLabelled(tab === '出题 Beta' ? '出题' : tab)).props.onClick();
     if (tab === '提交') {
       assert.equal(submissionPage().props.selected, 'first');
       submissionPage().props.select('second');
@@ -11689,7 +11684,7 @@ test('[onboarding] help keeps the current task and copies feedback only when ope
     assert.equal(findAll(help(), (node) => node.type === 'li').length, 4);
     assert.match(text(help()), /补充假设和验证标准.*主控负责读题和分派.*子智能体在所选工作区执行.*向该题任务明确提出提交/);
     assert.match(text(help()), /卡住了.*跑偏了.*想停下/);
-    assert.equal(h.f.find(h.root(), buttonLabelled(tab)).props['aria-selected'], true);
+    assert.equal(h.f.find(h.root(), buttonLabelled(tab === '出题 Beta' ? '出题' : tab)).props['aria-selected'], true);
     if (tab !== '提交') help().props.onClose();
   }
   const links = findAll(help(), (node) => node.type === 'a').map((node) => node.props.href);
@@ -12125,7 +12120,7 @@ test('[authoring-local] renders the selected draft, CLI findings and trusted pre
     useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work', title: 'Workspace' }] }),
     renderSlot: () => null };
   const top = () => f.render(main.Component, props);
-  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题').props.onClick();
+  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题 Beta').props.onClick();
   const view = () => f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
   const render = () => f.render(view().type, view().props);
   buttonLabeled(f, render(), '新建出题任务').props.onClick();
@@ -12151,7 +12146,7 @@ test('[authoring-local] ignores stale results after restart, workspace switch or
     useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work' }, { workspaceId: 'other' }] }),
     renderSlot: () => null };
   const top = () => f.render(main.Component, props);
-  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题').props.onClick();
+  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题 Beta').props.onClick();
   f.find(top(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: 'work' } });
   const view = () => f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
   const { type, props: panel } = view();
@@ -12199,7 +12194,7 @@ async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
     const element = f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
     return { ...element, props: { ...element.props, authoring, pickAuthorDirectory } };
   };
-  tab('出题');
+  tab('出题 Beta');
   const render = () => f.render(view().type, view().props);
   const click = (label) => buttonLabeled(f, render(), label).props.onClick();
   const report = () => {
@@ -12213,7 +12208,7 @@ async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
     tab('首页');
     assert.equal(f.find(top(), (node) => node.type === previous.type), undefined);
     f.unmount(previous.type);
-    tab('出题');
+    tab('出题 Beta');
     await f.mount(view());
   } };
 }
@@ -12966,7 +12961,7 @@ test('[controller-poll] only the visible controller polls; cold library tabs use
   await minute();
   assert.equal(reads, 0, 'cold Home reads no controller tasks');
   const address = { parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable' };
-  for (const label of ['提交', '赛题', '出题', '首页']) {
+  for (const label of ['提交', '赛题', '出题 Beta', '首页']) {
     await tab(label);
     if (label === '提交' || label === '赛题') {
       const section = label === '提交' ? 'submissions' : 'catalog';
