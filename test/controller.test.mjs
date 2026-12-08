@@ -1272,6 +1272,24 @@ test('[collaboration] challenge corrections require supersedes and cleared incom
   assert.equal(f.entry.marker.taskChallenges.solve.id, 'challenge-b');
 });
 
+test('[collaboration] removed reviewers and dependents do not block a challenge correction', async (t) => {
+  const f = await collaborationFixture(t);
+  f.record(await f.link('plan', { depends_on: ['solve'] }));
+  f.record(await f.link('review', { reviews: [{ child_id: 'solve' }] }));
+  const children = f.options.children;
+  const correct = () => f.link('solve', { challenge_id: 'challenge-b', supersedes: 'challenge-a' });
+
+  f.options.children = children.filter(({ id }) => id !== 'review');
+  assert.equal((await correct()).code, 'association_conflict');
+  f.options.children = children.filter(({ id }) => id !== 'plan');
+  assert.equal((await correct()).code, 'association_conflict');
+
+  f.options.children = children.filter(({ id }) => id !== 'plan' && id !== 'review');
+  f.record(await correct());
+  const { rows } = await f.restart().tasks({ workspaceId: 'one', sessionId: f.sessionId });
+  assert.equal(rows.find(({ childId }) => childId === 'solve').challenge.id, 'challenge-b');
+});
+
 test('[collaboration] recovery preserves earlier metadata when a partial update arrives after eviction', () => {
   const marker = { workspaceId: 'one', sessionId: 'controller' };
   const session = { id: marker.sessionId };
@@ -1350,6 +1368,50 @@ test('[collaboration] complete history validates old dependencies and cycles aft
   assert.equal(f.promptRequests.length, 1);
 });
 
+test('[collaboration] default rows recover evicted metadata without changing row limits or waking children', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const entry = f.live.get(sessionId);
+  const marker = { workspaceId: 'one', sessionId };
+  const { events } = entry;
+  const children = Array.from({ length: 101 }, (_, n) => ({ id: 'child-' + n, mode: 'external', createdAt: n }));
+  f.options.children = children;
+  for (const child of children.toReversed()) {
+    const association = { ...marker, childId: child.id, challenge: {
+      id: 'same', baseUrl: f.client.baseUrl, collaboration: { goal: 'Goal for ' + child.id },
+    } };
+    events.push({ seq: events.length, type: 'tool/result', data: { meta: { playgroundControllerAssociation: association } } });
+    entry.marker = controllerProjection.apply(entry.marker, events.at(-1));
+  }
+  const originalGet = f.ctx.get;
+  let historyReads = 0;
+  f.ctx.get = (name) => name === 'sessionQuery' ? { readSession: async (id) => {
+    assert.equal(id, sessionId);
+    historyReads++;
+    return { session: { id: sessionId }, inheritedEventCount: 0, events };
+  } } : originalGet(name);
+  const project = f.ctx.sessionController.projections;
+  f.ctx.sessionController.projections = async (...args) => ({ ...await project(...args), asOfSeq: events.at(-1).seq });
+  f.ctx.sessionController.resolveAgent = async () => assert.fail('Inspection must not wake an Agent');
+  f.ctx.sessionController.prompt = async () => assert.fail('Inspection must not send a prompt');
+  f.controller.observeStart({ id: 'child-100', runId: 'current', provider: 'codex' });
+  assert.equal(entry.marker.taskChallenges['child-100'], undefined);
+  const { rows } = await f.controller.tasks(marker);
+  assert.equal(rows.length, 100);
+  assert.equal(rows[0].childId, 'child-1');
+  assert.deepEqual(rows.at(-1).collaboration, { goal: 'Goal for child-100' });
+  assert.deepEqual(rows.at(-1).caption, { text: 'Goal for child-100', source: 'report' });
+  assert.deepEqual((await f.controller.tasks(marker)).rows, rows);
+  assert.equal(historyReads, 1);
+
+  f.ctx.get = originalGet;
+  const withoutHistory = createController(f.ctx, undefined, f.client);
+  const fallback = await withoutHistory.tasks(marker);
+  assert.equal(fallback.kind, 'ready');
+  assert.equal(fallback.rows.length, 100);
+  assert.deepEqual(fallback.rows[0].collaboration, { goal: 'Goal for child-1' });
+});
+
 for (const mode of ['continuable', 'external']) {
   test(`collaboration captions prioritize failure, output and running reports for ${mode} children`, async (t) => {
     const f = await fixture(t);
@@ -1401,10 +1463,12 @@ for (const mode of ['continuable', 'external']) {
     assert.equal(row.caption.text, '测'.repeat(139) + '…');
     assert.equal(row.caption.source, 'report');
     assert.deepEqual((await read()).caption, row.caption, 'Unchanged evidence produces identical captions');
-    for (const message of ['Background subagent retries were reproduced in 5/5 cases.', 'Family emoji remains intact: 👨‍👩‍👧‍👦']) {
+    for (const message of ['Background subagent retries were reproduced in 5/5 cases.', 'Background subagent child finished.', 'Family emoji remains intact: 👨‍👩‍👧‍👦']) {
       controller.observeEnd({ id: 'child', runId: 'current', stopReason: 'completed', lastAssistantMessage: message });
       assert.deepEqual((await read()).caption, { text: message, source: 'report' });
     }
+    controller.observeEnd({ id: 'child', runId: 'current', stopReason: 'completed', lastAssistantMessage: 'Background subagent child finished.\nIts closing message:\n\nSolver verified' });
+    assert.deepEqual((await read()).caption, { text: 'Solver verified', source: 'report' });
     controller.observeEnd({ id: 'child', runId: 'current', stopReason: 'completed', lastAssistantMessage: 'Background subagent child finished. It cannot receive follow-up messages.\nIt left no closing message.' });
     assert.deepEqual((await read()).caption, { text: '运行已结束', source: 'host' });
     for (const message of ['+\nUseful result', '1.\nUseful result', 'Score\t0.9']) {
@@ -1656,6 +1720,47 @@ test('[collaboration] an unconfirmed Host command returns an error and a retry r
   f.options.ignoreAssociationEvent = false;
   assert.equal((await f.link('solve', { status_line: 'Recorded report' })).kind, 'associated');
   assert.equal(f.entry.marker.taskChallenges.solve.collaboration.statusLine, 'Recorded report');
+});
+
+test('[collaboration] a failed flush leaves no cold update and retry persists without another event', async (t) => {
+  const f = await collaborationFixture(t);
+  const fields = { status_line: 'Review ready' };
+  const eventCount = f.entry.events.length;
+  f.options.flush = false;
+  const failed = await f.link('solve', fields);
+  assert.equal(failed.kind, 'blocked');
+  assert.equal(failed.code, 'association_unconfirmed');
+  assert.equal(f.entry.events.length, eventCount + 1);
+
+  const args = { workspaceId: 'one', sessionId: f.sessionId };
+  f.live.delete(f.sessionId);
+  try {
+    const cold = await f.controller.tasks(args);
+    assert.equal(cold.rows.find(({ childId }) => childId === 'solve').collaboration, undefined);
+  } finally {
+    f.live.set(f.sessionId, f.entry);
+  }
+
+  assert.equal((await f.link('solve', fields)).code, 'association_unconfirmed');
+  f.options.flush = true;
+  f.record(await f.link('solve', fields));
+  assert.equal(f.entry.events.length, eventCount + 1);
+  const cold = await f.restart().tasks(args);
+  assert.deepEqual(cold.rows.find(({ childId }) => childId === 'solve').collaboration, { statusLine: 'Review ready' });
+});
+
+test('[collaboration] unavailable session flush returns an unconfirmed association', async (t) => {
+  const f = await collaborationFixture(t);
+  const get = f.ctx.get;
+  f.ctx.get = (name) => name === 'sessions' ? {} : get(name);
+  const eventCount = f.entry.events.length;
+
+  for (const fields of [{}, { status_line: 'Review ready' }]) {
+    const result = await f.link('solve', fields);
+    assert.equal(result.kind, 'blocked');
+    assert.equal(result.code, 'association_unconfirmed');
+  }
+  assert.equal(f.entry.events.length, eventCount);
 });
 
 test('[collaboration] a pending old report cannot restore a corrected challenge after eviction', async (t) => {
