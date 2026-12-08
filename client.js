@@ -13413,6 +13413,7 @@ var collaborationMapCss = `
   .pg-collaboration-map h3 { margin:0; font-size:14px; overflow-wrap:anywhere; }
   .pg-collaboration-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; }
   .pg-collaboration-heading > time { margin-inline-end:auto; color:var(--pg-muted); font-size:12px; }
+  .pg-collaboration-scope { margin:0 0 var(--pg-s16); color:var(--pg-muted); font-size:12px; line-height:1.6; }
   .pg-collaboration-selector { display:flex; align-items:center; gap:8px; min-width:0; font-size:12px; }
   .pg-collaboration-selector select { min-width:0; max-width:100%; padding:6px; border:1px solid var(--pg-line); border-radius:4px; background:var(--pg-panel); color:var(--pg-text); font:inherit; }
   .pg-collaboration-challenge { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; margin-bottom:16px; }
@@ -13454,6 +13455,8 @@ var collaborationMapCss = `
   .pg-collaboration-telemetry-count[data-pending=true] .pg-collaboration-telemetry-dot { background:var(--pg-warning); }
   .pg-collaboration-telemetry-count { display:flex; align-items:center; gap:4px; flex:none; white-space:nowrap; }
   .pg-collaboration-telemetry .pg-collaboration-caption { flex:1; }
+  .pg-collaboration-telemetry-action { flex:none; color:var(--pg-text); }
+  @container pg-controller-stage (max-width:540px) { .pg-collaboration-telemetry-action { display:none; } }
   @container pg-collaboration (max-width:680px) {
     .pg-collaboration-graph { grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
     .pg-collaboration-hub { grid-column:1 / -1; grid-row:1; }
@@ -13692,7 +13695,7 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
           style: { "--pg-map-rows": Math.max(1, Math.ceil(rows.length / 2)) }
         },
         h("strong", null, msg("工作区主控", "Workspace controller")),
-        h("small", null, msg(`${rows.length} 个关联任务`, `${rows.length} linked tasks`))
+        h("small", null, msg(`${rows.length} 个关联 Agent 任务`, `${rows.length} linked agent ${rows.length === 1 ? "task" : "tasks"}`))
       ),
       ...labels2.map((label2, index) => explicit ? h("div", {
         key: `column-${index}`,
@@ -13794,6 +13797,10 @@ function CollaborationMap({ rows, selectedTask, onSelect, active = true, heading
         h("select", { value: shown, onChange: /* @__PURE__ */ __name((event) => setChosen(event.target.value), "onChange") }, entries.map((group) => h("option", { key: group.key, value: group.key }, `${challengeTitle(group.challenge)} · ${group.challenge.id} · ${group.challenge.baseUrl}`)))
       ) : null
     ),
+    h("p", { className: "pg-collaboration-scope" }, msg(
+      "这里展示当前工作区主控关联的 Agent 任务。一个任务可有多次提交，历史评测见「提交记录与评分」。",
+      "This map shows agent tasks linked to this workspace’s controller. One task may have multiple submissions. See Submission history & scores for evaluation records."
+    )),
     notice ? h("p", { className: "pg-collaboration-status", role: "status" }, notice) : null,
     projectionError ? h("p", { className: "pg-error", role: "alert", "data-projection-errors": true }, projectionError) : null,
     failed ? h("p", { className: "pg-collaboration-status", role: "alert" }, msg("无法读取任务，请刷新后重试。", "Could not load tasks. Refresh to retry.")) : rows === void 0 ? h("p", { className: "pg-collaboration-status", role: "status" }, msg("正在读取任务…", "Loading tasks…")) : !rows.length ? h("p", { className: "pg-collaboration-status", role: "status" }, msg("暂无任务", "No tasks yet")) : null,
@@ -13818,7 +13825,7 @@ function workerUpdated(row) {
   return Math.max(0, ...timestamps.map((stamp) => typeof stamp === "number" || typeof stamp === "string" ? new Date(stamp).getTime() || 0 : 0));
 }
 __name(workerUpdated, "workerUpdated");
-function CollaborationTelemetry({ rows, onOpen, pendingCount = 0 }) {
+function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = false }) {
   usePluginLanguage();
   const [observed, setObserved] = React22.useState(() => /* @__PURE__ */ new Map());
   React22.useEffect(() => {
@@ -13842,6 +13849,7 @@ function CollaborationTelemetry({ rows, onOpen, pendingCount = 0 }) {
   const relevant = (running.length ? running : workers).reduce((latest, row) => updated(row) > updated(latest) ? row : latest);
   const counts = msg(`${running.length} 运行中 / ${pendingCount} 待处理`, `${running.length} running / ${pendingCount} pending`);
   const caption = `${workerTitle(relevant)} · ${workerCaption(relevant)}`;
+  const action = mapOpen ? msg("返回主控对话", "Return to controller chat") : msg("打开协同图谱", "Open collaboration map");
   return h(
     React22.Fragment,
     null,
@@ -13852,7 +13860,9 @@ function CollaborationTelemetry({ rows, onOpen, pendingCount = 0 }) {
         type: "button",
         className: "pg-collaboration-telemetry",
         "data-running": Boolean(running.length),
-        "aria-label": `${msg("打开协同图谱", "Open collaboration map")} · ${counts} · ${caption}`,
+        "aria-pressed": mapOpen,
+        title: action,
+        "aria-label": `${action} · ${counts} · ${caption}`,
         onClick: /* @__PURE__ */ __name(() => onOpen(relevant), "onClick")
       },
       h(
@@ -13867,7 +13877,8 @@ function CollaborationTelemetry({ rows, onOpen, pendingCount = 0 }) {
         h("span", { className: "pg-collaboration-telemetry-dot", "aria-hidden": true }),
         msg(`${pendingCount} 待处理`, `${pendingCount} pending`)
       ),
-      h("span", { className: "pg-collaboration-caption", title: caption }, caption)
+      h("span", { className: "pg-collaboration-caption", title: caption }, caption),
+      h("span", { className: "pg-collaboration-telemetry-action" }, mapOpen ? msg("返回对话", "Back to chat") : msg("查看图谱", "View map"))
     )
   );
 }
@@ -15725,6 +15736,11 @@ function ControllerPanel(props) {
     setControllerStage("map");
     if (pane.body?.clientWidth <= 720) setShowTasks(false);
   }, "openTaskList");
+  const toggleCollaborationMap = /* @__PURE__ */ __name(() => {
+    pane.focus = "";
+    setControllerStage(controllerStage === "map" ? "chat" : "map");
+    if (controllerStage !== "map" && pane.body?.clientWidth <= 720) setShowTasks(false);
+  }, "toggleCollaborationMap");
   const closeInspector = /* @__PURE__ */ __name(() => {
     pane.focus = selectedTask;
     setSelectedTask("");
@@ -15755,7 +15771,7 @@ function ControllerPanel(props) {
   const collaboration = {
     stage: controllerStage,
     onStageChange: setControllerStage,
-    telemetry: h(CollaborationTelemetry, { rows: taskRows, pendingCount: pendingIds.size, onOpen: openTaskList }),
+    telemetry: h(CollaborationTelemetry, { rows: taskRows, pendingCount: pendingIds.size, mapOpen: controllerStage === "map", onOpen: toggleCollaborationMap }),
     map: h(CollaborationMap, {
       key: expectedId,
       rows: tasks?.kind === "ready" ? tasks.rows : void 0,

@@ -5,6 +5,7 @@ export const collaborationMapCss = `
   .pg-collaboration-map h3 { margin:0; font-size:14px; overflow-wrap:anywhere; }
   .pg-collaboration-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; }
   .pg-collaboration-heading > time { margin-inline-end:auto; color:var(--pg-muted); font-size:12px; }
+  .pg-collaboration-scope { margin:0 0 var(--pg-s16); color:var(--pg-muted); font-size:12px; line-height:1.6; }
   .pg-collaboration-selector { display:flex; align-items:center; gap:8px; min-width:0; font-size:12px; }
   .pg-collaboration-selector select { min-width:0; max-width:100%; padding:6px; border:1px solid var(--pg-line); border-radius:4px; background:var(--pg-panel); color:var(--pg-text); font:inherit; }
   .pg-collaboration-challenge { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; margin-bottom:16px; }
@@ -46,6 +47,8 @@ export const collaborationMapCss = `
   .pg-collaboration-telemetry-count[data-pending=true] .pg-collaboration-telemetry-dot { background:var(--pg-warning); }
   .pg-collaboration-telemetry-count { display:flex; align-items:center; gap:4px; flex:none; white-space:nowrap; }
   .pg-collaboration-telemetry .pg-collaboration-caption { flex:1; }
+  .pg-collaboration-telemetry-action { flex:none; color:var(--pg-text); }
+  @container pg-controller-stage (max-width:540px) { .pg-collaboration-telemetry-action { display:none; } }
   @container pg-collaboration (max-width:680px) {
     .pg-collaboration-graph { grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
     .pg-collaboration-hub { grid-column:1 / -1; grid-row:1; }

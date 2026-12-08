@@ -913,6 +913,11 @@ function ControllerPanel(props) {
     setControllerStage('map');
     if (pane.body?.clientWidth <= 720) setShowTasks(false);
   };
+  const toggleCollaborationMap = () => {
+    pane.focus = '';
+    setControllerStage(controllerStage === 'map' ? 'chat' : 'map');
+    if (controllerStage !== 'map' && pane.body?.clientWidth <= 720) setShowTasks(false);
+  };
   const closeInspector = () => {
     pane.focus = selectedTask;
     setSelectedTask('');
@@ -937,7 +942,7 @@ function ControllerPanel(props) {
   const collaboration = {
     stage: controllerStage,
     onStageChange: setControllerStage,
-    telemetry: h(CollaborationTelemetry, { rows: taskRows, pendingCount: pendingIds.size, onOpen: openTaskList }),
+    telemetry: h(CollaborationTelemetry, { rows: taskRows, pendingCount: pendingIds.size, mapOpen: controllerStage === 'map', onOpen: toggleCollaborationMap }),
     map: h(CollaborationMap, { key: expectedId, rows: tasks?.kind === 'ready' ? tasks.rows : undefined,
       failed: tasks?.kind === 'unavailable', onRefresh: refreshTaskList, notice: !railVisible && controllerMessage(taskActionStatus),
       projectionError: !railVisible && projectionError,
