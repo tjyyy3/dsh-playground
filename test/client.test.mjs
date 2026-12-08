@@ -1080,6 +1080,36 @@ test('adding a task workspace uses the native picker and workspace registry; pic
   assert.deepEqual(calls, [['pick'], ['pick'], ['register', { path }]]);
 });
 
+test('the top-bar workspace picker selects a newly registered workspace and preserves selection on cancellation', async (t) => {
+  let path = null;
+  let items = [{ workspaceId: 'one', title: 'One' }];
+  const f = await clientFixture(t, {
+    uiWorkspace: { pickDirectory: async () => path },
+    workspaces: { create: async ({ path }) => {
+      const created = { workspaceId: 'new', title: 'New workspace', path };
+      items = [...items, created];
+      return created;
+    } },
+  });
+  const main = f.registrations.get('main');
+  const actions = main.definition.inject();
+  Object.assign(actions.controllerSelection, { view: 'controller', workspaceId: 'one', sessionId: 'old-controller' });
+  const props = { ...actions, useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items }),
+    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null };
+  const picker = () => f.find(f.render(main.Component, props), (node) => node.props?.['aria-label'] === '工作区');
+  const add = () => picker().props.onChange({ target: { value: '__add_workspace__' } });
+  await add();
+  assert.equal(picker().props.value, 'one');
+  assert.equal(actions.controllerSelection.sessionId, 'old-controller');
+  path = '/new-workspace';
+  await add();
+  assert.equal(picker().props.value, 'new');
+  assert.equal(actions.controllerSelection.workspaceId, 'new');
+  assert.equal(actions.controllerSelection.sessionId, '');
+  assert.equal(picker().props.disabled, false);
+});
+
 test('task starts from chat cards request a workspace without creating a session', async (t) => {
   const { registrations, find, render } = await clientFixture(t);
   const requests = [];
@@ -10373,6 +10403,33 @@ test('[submit-page] the compact controller strip reveals a returned plan for exp
   const completed = show({ ...planned, status: 'completed', result: { summary: 'Reported result', changes: [], outcome: 'Verified' } });
   assert.equal(content(completed).props.hidden, true);
   assert.ok(f.component(header(completed), 'ValidationSubmissionReview'));
+});
+
+test('[submit-page] a definitively refused execution offers an explicit retry of the confirmed plan', async (t) => {
+  const f = await submitFixture(t);
+  const score = f.component(f.renderElement(f.openScores(), { history: { items: [submitFinal] } }), 'Scorecard');
+  const requests = [];
+  const entry = { id: 'plan-21', attemptId: 21, challengeId: 'fixture', status: 'blocked', code: 'child_delivery_unavailable', retryExecution: true,
+    plan: { summary: 'Check one example', steps: ['Run the check'] } };
+  const flow = { entries: [entry], update: async (input) => { requests.push(input); return { kind: 'ready', entries: [] }; } };
+  const panel = f.component(f.renderElement(score, { validationFlow: flow }), 'ValidationPanel');
+  const show = (current = entry, pending = false) => f.renderElement(f.component(
+    f.renderElement(panel, { entry: current, variant: 'controller', pending }), 'ValidationEntry'));
+  const refused = show();
+  assert.equal(f.find(refused, (node) => node.props?.className === 'pg-validation-content').props.hidden, false);
+  const plan = f.component(refused, 'ValidationPlan');
+  const retry = () => f.btn(f.renderElement(plan), '重试派工');
+  assert.ok(retry());
+  assert.deepEqual(requests, []);
+  await retry().props.onClick();
+  assert.deepEqual(requests, [{ action: 'confirm', id: entry.id }]);
+  const busyPlan = f.component(show(entry, true), 'ValidationPlan');
+  assert.equal(f.btn(f.renderElement(busyPlan), '重试派工').props.disabled, true);
+  for (const current of [{ ...entry, retryExecution: undefined }, { ...entry, status: 'unknown' }]) {
+    const unavailable = f.component(show(current), 'ValidationPlan');
+    assert.equal(f.btn(f.renderElement(unavailable), '重试派工'), undefined);
+    assert.equal(f.btn(f.renderElement(unavailable), '确认并派工'), undefined);
+  }
 });
 
 test('[submit-page] the evaluation destination carries only the exact completed validation report into its task form', async (t) => {

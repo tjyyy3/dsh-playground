@@ -175,7 +175,7 @@ function ValidationSubmissionReview({ entry, openSubmission }) {
       button(msg('取消', 'Cancel'), close))) : null);
 }
 
-function ValidationPlan({ plan, ready, confirm, busy, renderFactorySlot }) {
+function ValidationPlan({ plan, ready, retry, confirm, busy, renderFactorySlot }) {
   const steps = list(plan.steps, renderFactorySlot);
   const body = steps || plan.criterion ? fields([
     [msg('步骤', 'Steps'), steps],
@@ -186,7 +186,7 @@ function ValidationPlan({ plan, ready, confirm, busy, renderFactorySlot }) {
     h(ValidationContent, { text: plan.summary, renderFactorySlot }),
     ready || !body ? body : details(msg('查看计划详情', 'View plan details'), body),
     ready && confirm ? h('div', { className: 'pg-validation-actions' },
-      button(msg('确认并派工', 'Confirm and dispatch'), confirm, { primary: true, disabled: busy })) : null);
+      button(retry ? msg('重试派工', 'Retry dispatch') : msg('确认并派工', 'Confirm and dispatch'), confirm, { primary: true, disabled: busy })) : null);
 }
 
 function ValidationRecord({ result, note, saveNote, draft, setDraft, busy, renderFactorySlot }) {
@@ -269,7 +269,8 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
   const statusLabel = status === 'running' && entry.startedAt ? ['原任务已开始验证', 'The original task has started validation']
     : status && (Object.hasOwn(statuses, status) ? statuses[status] : statuses.unknown);
   const isController = variant === 'controller';
-  const needsApproval = status === 'plan_ready';
+  const retryExecution = status === 'blocked' && entry.retryExecution === true;
+  const needsApproval = status === 'plan_ready' || retryExecution;
   const expanded = !isController || (expansion?.needsApproval === needsApproval ? expansion.open : needsApproval);
   const canPrepare = Boolean(start || (previewRequest && (!entry || entry.retryPlanning)));
   const handoff = entry?.handoff;
@@ -383,7 +384,7 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
     !isController ? evaluationReview : null,
     status === 'completed' && !openSubmission ? h('p', { className: 'pg-validation-muted pg-validation-body' },
       msg('暂时无法从此处打开原任务的提交入口。', 'The original task’s submission page is unavailable here.')) : null,
-    entry?.plan ? h(ValidationPlan, { plan: entry.plan, ready: status === 'plan_ready', renderFactorySlot, busy,
+    entry?.plan ? h(ValidationPlan, { plan: entry.plan, ready: needsApproval, retry: retryExecution, renderFactorySlot, busy,
       confirm: confirm && (() => run(() => confirm(), true)) }) : null,
     entry?.result ? h(ValidationRecord, { result: entry.result, note: entry.note, busy, renderFactorySlot, draft: draft?.note,
       setDraft: saveDraft && ((value) => saveDraft('note', value)),

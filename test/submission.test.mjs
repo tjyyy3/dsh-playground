@@ -187,6 +187,39 @@ for (const action of ['confirm_quota', 'cancel']) {
   });
 }
 
+for (const changed of [false, true]) test(`quota confirmation rebuilds access after child reload with ${changed ? 'changed' : 'unchanged'} cwd`, async (t) => {
+  const f = await fixture(t, { content: '每天最多提交 3 次' });
+  const pending = await f.submit({ action: 'request', bundle_path: 'bundle.zip' });
+  const disposed = f.exec.agent.session;
+  const reloaded = { id: 'task', session: { id: 'task', header: { origin: 'subagent' } } };
+  const cwd = changed ? join(f.cwd, 'other') : f.cwd;
+  if (changed) await mkdir(cwd);
+  f.ctx.workingDirectory.get = (session) => session === disposed ? f.cwd : cwd;
+  f.ctx.agents.get = (id) => id === reloaded.id ? reloaded : undefined;
+  const deliveries = [];
+  f.ctx.get = (name) => name === 'subagents' ? { prompt: async (request) => {
+    deliveries.push(request);
+    return { messageId: 'reloaded-receipt' };
+  } } : { browserPeer: f.browserPeer };
+  f.ctx.commands.execute = async (target, line, _attachments, signal) => {
+    assert.equal(target, reloaded);
+    const result = await f.workflow.command({ agent: target, rawInput: line.slice('/playground '.length), signal });
+    f.setState(workflowProjection.apply(f.state(), { type: 'command/done', data: result }));
+    return { result };
+  };
+  const result = await f.submit({ action: 'confirm_quota', requestId: pending.submission.requestId });
+  const submissions = deliveries.filter(({ requestId }) => requestId.startsWith('playground-submit:'));
+  if (changed) {
+    assert.equal(result.error.code, 'request_changed');
+    assert.equal(result.submission.status, 'not_created');
+    assert.equal(submissions.length, 0);
+  } else {
+    assert.equal(result.status, 'dispatched');
+    assert.equal(result.submission.cwd, cwd);
+    assert.equal(submissions.length, 1);
+  }
+});
+
 test('[pr185] cancelling a handoff the child received tells it to stop, and a refused cancel tells it nothing', async (t) => {
   const f = await fixture(t);
   const dispatched = await f.submit();
