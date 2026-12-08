@@ -14386,6 +14386,20 @@ test('[phase2] a narrow inspector makes the mounted native stage inert and relea
   panel.render();
   assert.equal(chat.inert, false);
   assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, false);
+  panel.selectTask('child');
+  assert.equal(chat.inert, true);
+  const attempts = [];
+  f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'child').props.ref({
+    focus: () => attempts.push({ target: 'card', inert: chat.inert }),
+  });
+  f.find(panel.render(), (node) => node.props?.['aria-label'] === '隐藏任务侧栏').props.ref({
+    focus: () => attempts.push({ target: 'toggle', inert: chat.inert }),
+  });
+  panel.sidebar().props.onKeyDown({ key: 'Escape', preventDefault() {} });
+  assert.deepEqual(attempts, [], 'Escape waits for the pane to close before restoring focus');
+  panel.render();
+  panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[0] === 'child' && effect.deps[1] === false);
+  assert.deepEqual(attempts, [{ target: 'toggle', inert: false }]);
   f.unmount(f.registrations.get('main').Component);
   assert.equal(listeners.size, 0);
   assert.equal(observers.size, 0);

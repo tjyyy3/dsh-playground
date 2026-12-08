@@ -1025,8 +1025,7 @@ function ControllerPanel(props) {
            id: 'pg-controller-tasks', className: 'pg-controller-tasks', 'aria-label': msg('派出的任务', 'Dispatched tasks'), hidden: !showTaskPane,
            style: showTaskPane ? { width: taskWidth } : { display: 'none' },
            onKeyDown: (event) => { if (event.key === 'Escape' && pane.body?.clientWidth <= 720) {
-             event.preventDefault(); toggleTasks();
-             (controllerStage === 'map' ? pane.rows.get(selectedTask) || pane.toggle : pane.toggle)?.focus();
+             event.preventDefault(); pane.focus = 'rail-toggle'; toggleTasks();
            } },
          },
           h('header', { className: 'pg-controller-task-head' },

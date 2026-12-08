@@ -16024,8 +16024,8 @@ function ControllerPanel(props) {
             onKeyDown: /* @__PURE__ */ __name((event) => {
               if (event.key === "Escape" && pane.body?.clientWidth <= 720) {
                 event.preventDefault();
+                pane.focus = "rail-toggle";
                 toggleTasks();
-                (controllerStage === "map" ? pane.rows.get(selectedTask) || pane.toggle : pane.toggle)?.focus();
               }
             }, "onKeyDown")
           },
