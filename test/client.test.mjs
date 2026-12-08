@@ -8879,7 +8879,32 @@ test('Instrument cards map providers and preserve other provider names', async (
     const panel = await codexSidebarFixture(t, undefined, { browser: { localStorage: { getItem: () => language } }, taskRows: rows });
     const cards = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-card');
     for (const [index, provider] of ['Codex', language === 'en' ? 'DSH subagent' : 'DSH 子智能体', 'external-agent'].entries()) assert.ok(text(cards[index]).includes(provider));
-    assert.match(text(cards[3]), language === 'en' ? /DSH subagent/ : /DSH 子智能体/);
+    assert.match(text(cards[3]), language === 'en' ? /Unknown provider/ : /提供方未知/);
+  }
+});
+
+test('[phase2] historical external tasks retain unknown provider attribution in the map and inspector', async (t) => {
+  const rows = [
+    { childId: 'external', mode: 'external', state: 'settled', terminalText: 'Historical result' },
+    { childId: 'native', mode: 'continuable', state: 'unknown' },
+    { childId: 'one-shot', mode: 'one-shot', state: 'ended' },
+    { childId: 'codex', mode: 'external', provider: 'codex', state: 'settled', terminalText: 'Historical Codex result' },
+  ];
+  for (const language of ['zh-CN', 'en']) {
+    const panel = await codexSidebarFixture(t, undefined, { browser: { localStorage: { getItem: () => language } }, taskRows: rows });
+    const labels = language === 'en' ? ['Unknown provider', 'DSH subagent', 'DSH subagent', 'Codex']
+      : ['提供方未知', 'DSH 子智能体', 'DSH 子智能体', 'Codex'];
+    panel.f.find(panel.stage(), (node) => node.props?.['aria-label'] === (language === 'en' ? 'Collaboration map' : '协同图谱')).props.onClick();
+    for (const [index, row] of rows.entries()) {
+      const card = panel.f.find(panel.map(), (node) => node.props?.['data-child-id'] === row.childId);
+      assert.ok(text(card).includes(labels[index]));
+      card.props.onClick();
+      assert.ok(text(panel.inspector()).includes(labels[index]));
+      if (row.childId === 'external') {
+        assert.doesNotMatch(text(card), /DSH|Codex/);
+        assert.doesNotMatch(text(panel.inspector()), /DSH|Codex/);
+      }
+    }
   }
 });
 

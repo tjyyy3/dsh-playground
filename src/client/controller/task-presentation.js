@@ -26,10 +26,11 @@ export function taskTone(row) {
   return 'unknown';
 }
 
-export function taskProvider(provider, language) {
-  if (provider === 'codex') return 'Codex';
-  if (provider === 'dsh') return language === 'en' ? 'DSH subagent' : 'DSH 子智能体';
-  return provider;
+export function taskProvider({ provider, mode }, language) {
+  const known = provider || (mode === 'continuable' || mode === 'one-shot' ? 'dsh' : undefined);
+  if (known === 'codex') return 'Codex';
+  if (known === 'dsh') return language === 'en' ? 'DSH subagent' : 'DSH 子智能体';
+  return known || (language === 'en' ? 'Unknown provider' : '提供方未知');
 }
 
 export function challengeSubtitle({ id, baseUrl }, configuredBase) {

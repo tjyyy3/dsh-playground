@@ -47,7 +47,7 @@ export function SelectedTaskInspector({ row, selected, loading, failed, cwd, ope
         h('span', { className: 'pg-badge', 'data-tone': taskTone(row) }, taskState(row)),
         h('span', { className: 'pg-controller-evidence', 'data-evidence': evidence },
           { host: msg('宿主记录', 'Host record'), report: msg('Agent 报告', 'Agent report'), none: msg('无运行记录', 'No run record') }[evidence]),
-        h('span', null, taskProvider(row.provider, language) || msg('DSH 子智能体', 'DSH subagent'))),
+        h('span', null, taskProvider(row, language))),
       time ? h('time', { dateTime: time.dateTime, title: time.title },
         time.duration ? msg(`本轮开始于 ${time.title} · 本轮用时 ${time.duration}`, `Run started ${time.title} · Current run ${time.duration}`) : time.label) : null,
       row.caption?.text ? h('p', { className: 'pg-note' }, row.caption.text) : null,

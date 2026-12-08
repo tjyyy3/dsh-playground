@@ -62,7 +62,7 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
   const role = row.role ? `${msg('Agent 报告', 'Agent report')} · ${msg('角色', 'Role')}: ${row.role}` : null;
   const verdict = row.verdict ? `${msg('Agent 报告', 'Agent report')} · ${msg('结论', 'Verdict')}: ${row.verdict}` : null;
   const state = taskState(row) || msg('状态未知', 'Status unknown');
-  const provider = taskProvider(row.provider, language) || msg('DSH 子智能体', 'DSH subagent');
+  const provider = taskProvider(row, language);
   const time = stamp?.duration ? msg(`本轮用时 ${stamp.duration}`, `Current run ${stamp.duration}`) : stamp?.label;
   return h('button', { ref, type: 'button', className: 'pg-collaboration-card', style,
     'data-child-id': row.childId, 'aria-pressed': (selectedTask?.childId ?? selectedTask) === row.childId,
