@@ -52,10 +52,23 @@ the user choose a registered workspace and confirm. Creation and initialization
 require explicit confirmation. If the controller accepts the request and opening
 the conversation fails, the dialog offers to reopen it.
 
-Task rows show a title and observed execution state. Selecting one opens its
-details with a return action, formatted result, copy action and an expandable
-original notice. Missing execution evidence is not a failed task. Confirmed
-Mnemon maintenance tasks belong in a collapsed background-maintenance group.
+The compact conversation header contains a single-line task telemetry button.
+It opens the Collaboration Map in the main stage. Chat and Map remain mounted;
+Map hides the native conversation without discarding its draft. The native
+Trajectory option appears when available.
+
+The map groups tasks by challenge. Without collaboration metadata it connects
+a stationary workspace controller to worker cards. Explicit roles, dependencies
+and reviews use planning, solving and review columns. Only running edges animate,
+and reduced motion disables that animation. Agent-reported relationships and
+verdicts remain distinct from Host execution evidence. Unlinked tasks stay
+accessible; confirmed maintenance tasks live in a collapsed group below.
+
+Selecting a worker opens its inspector in the right rail with a formatted
+result, copy action, original-chat action and expandable raw notice. The rail
+puts pending user decisions first, followed by the inspector, schedule and
+opt-in external Codex chats. It does not repeat the map's worker lists.
+Missing execution evidence is not a failed task.
 
 The task toggle appears only on the conversation page. It resembles DSH’s
 sidebar control but does not claim the native right dock’s keyboard shortcut.

@@ -6,11 +6,10 @@ import { useDisplayedDiagnostic } from '../settings/diagnostics.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { receiptProgress, submissionCountsLine, submissionLimitsOf, withLatestAttempt } from './attempts.js';
 import { css } from '../shared/styles.js';
-import { needsQuotaDecision } from './submit-evidence.js';
+import { matchingSubmissionChange, needsQuotaDecision, submissionBelongsTo, submissionContext, submissionVersion } from './submit-evidence.js';
 import { PlaygroundToolCard } from '../cards/tool.js';
 
 const noSubscription = () => () => {};
-const submissionVersion = (request) => JSON.stringify([request?.requestId, request?.status]);
 const activeSubmissionStatuses = ['dispatching', 'dispatched', 'created', 'unknown'];
 const cancellableStatuses = ['awaiting_user', ...activeSubmissionStatuses];
 const materialReferenceKeys = ['outputs_path', 'bundle_path', 'trace_path', 'manifest_path'];
@@ -21,13 +20,6 @@ function savedMaterialReferences(materials) {
   if (entries.some(([key, path]) => !materialReferenceKeys.includes(key) || typeof path !== 'string'
     || !path.trim() || path.length > 32768 || /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(path))) return;
   return Object.fromEntries(entries);
-}
-
-function submissionBelongsTo(request, account, platform, workspaceId) {
-  return request?.expectedAccount?.id != null && account != null
-    && String(request.expectedAccount.id) === String(account)
-    && (!request.workspaceId || request.workspaceId === workspaceId)
-    && (!request.baseUrl || webRootOf(request.baseUrl) === platform);
 }
 
 function useAttentionPresence(report, present) {
@@ -50,14 +42,11 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
   const review = inline && task && task.mode !== 'author' && taskInScope && evaluationReview?.taskId === sessionId
     ? evaluationReview : undefined;
   const reviewInChat = Boolean(review && openEvaluationChat);
-  const context = [account == null ? null : String(account), platform || taskPlatform, workspaceId, sessionId, task?.challengeId, task?.mode];
+  const context = submissionContext({ account, platformBase, workspaceId, sessionId, task });
   const identity = useRequestScope([...context, taskPlatform, cwd, activeView, rail && authorizationScope]);
   const submissionKey = JSON.stringify(context);
   const projectedVersion = submissionVersion(state?.submission);
-  const readShared = () => {
-    const change = submissionChanges?.getSnapshot().get(submissionKey);
-    return change && (change.version === projectedVersion || change.previous.has(projectedVersion)) ? change : undefined;
-  };
+  const readShared = () => matchingSubmissionChange(submissionChanges?.getSnapshot(), submissionKey, projectedVersion);
   const shared = React.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, readShared);
   const sharedIsCurrent = () => readShared() === shared;
   const projection = JSON.stringify(state?.submission);
