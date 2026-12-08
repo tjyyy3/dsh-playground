@@ -88,6 +88,28 @@ test('the browser collects each Host account verification once and the Host clea
   assert.equal(reads.includes('synthetic-blocked'), false);
 });
 
+test('[onboarding] the local CLI query accepts no commands and runs independently of auth', async () => {
+  const peer = {};
+  const calls = [];
+  let service, invocations;
+  const ctx = { provide: (_, value) => { service = value; }, typert: { register: (descriptor) => { invocations = descriptor.invocations; } },
+    get: () => ({ browserPeer: peer }), invocation: { peer: {} } };
+  registerWorkbenchQueries(ctx, {}, {}, undefined, undefined, undefined, { cli: {
+    checkVersion: (signal, options) => {
+      calls.push({ signal, options });
+      return { status: 'runnable', version: '1.2.3', observedAt: 42 };
+    },
+  } });
+  const schema = invocations.find(({ method }) => method === 'query').parameters[0].codec.create();
+  assert.equal(schema.safeParse({ action: 'cli_version', command: 'custom' }).success, false);
+  const input = schema.parse({ action: 'cli_version' });
+  assert.deepEqual(await service.query(input), { status: 'failed' });
+  ctx.invocation.peer = peer;
+  const signal = new AbortController().signal;
+  assert.deepEqual(await service.query(input, signal), { status: 'runnable', version: '1.2.3', observedAt: 42 });
+  assert.deepEqual(calls, [{ signal, options: { includeObservation: true } }]);
+});
+
 test('only the admitted browser peer can request a DSH-managed update', async () => {
   const peer = {};
   let service, calls = 0;
@@ -330,13 +352,141 @@ test('the attempt query accepts a platform and challenge for the requested id an
     { id: 62532, status: 'queued', scoringState: { state: 'queued', scoreIsFinal: false } });
   assert.deepEqual(calls, [[62532, { signal }, input]]);
   assert.equal(schema.safeParse({ action: 'attempt', attemptId: 62532 }).success, true);
+  const scoringInput = { ...input, includeScoringDetails: true, expectedAccountId: '17' };
+  await services.get('playgroundQueries').query(schema.parse(scoringInput), signal);
+  assert.deepEqual(calls.at(-1), [62532, { signal }, scoringInput]);
   for (const invalid of [{ action: 'attempt' }, { action: 'attempt', attemptId: 0 }, { action: 'attempt', attemptId: -3 }, { action: 'attempt', attemptId: 1.5 },
     { action: 'attempt', attemptId: '12' }, { action: 'attempt', attemptId: null }, { action: 'attempt', attemptId: 2 ** 60 },
     { action: 'attempt', attemptId: 1, sessionId: 'A' }, { action: 'attempt', attemptId: 1, per_page: 10 }, { action: 'attempt', attempt_id: 1 },
     { action: 'attempt', attemptId: 1, confirm: true }, { action: 'attempt', attemptId: 1, challengeId: '' },
-    { action: 'attempt', attemptId: 1, baseUrl: 7 }]) {
+    { action: 'attempt', attemptId: 1, baseUrl: 7 }, { ...input, expectedAccountId: '17' },
+    { ...scoringInput, expectedAccountId: 17 }, { ...scoringInput, expectedAccountId: '' }]) {
     assert.equal(schema.safeParse(invalid).success, false, JSON.stringify(invalid));
   }
+});
+
+test('the Host score detail returns feedback for the displayed account or an anonymous reader', async (t) => {
+  let token = 'fixture-owner';
+  let credentialReads = 0;
+  let pausedAttempt;
+  let attemptStatus = 200;
+  let identityStatus = 200;
+  let identityHasId = true;
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, { method, headers, credentials }) => {
+    const { pathname } = url;
+    const { authorization } = headers;
+    requests.push({ pathname, method, authorization, credentials });
+    if (pathname === '/api/auth/me') {
+      if (identityStatus !== 200) return Response.json({ message: 'Identity failure' }, { status: identityStatus });
+      if (!identityHasId) return Response.json({ name: 'Known name' });
+      return Response.json({ id: authorization === 'Bearer fixture-owner' ? 17 : 42 });
+    }
+    assert.equal(pathname, '/api/attempts/62532');
+    if (pausedAttempt) {
+      pausedAttempt.started.resolve();
+      await pausedAttempt.release.promise;
+    }
+    if (attemptStatus !== 200) return Response.json({ message: 'Platform detail' }, { status: attemptStatus });
+    return Response.json({ id: 62532, challengeId: 'challenge-a', score: 70, scoringDetails: {
+      summary: authorization === 'Bearer fixture-owner' ? 'Owner feedback' : authorization ? 'Other account feedback' : 'Public feedback',
+    } });
+  });
+  const records = credentialRecords();
+  records.resolve = async (key) => {
+    assert.equal(key, 'PLAYGROUND_TOKEN');
+    credentialReads++;
+    return { value: token, source: 'file' };
+  };
+  const { service, dispose } = mountAccountHost(records, new Set());
+  t.after(dispose);
+  const input = { action: 'attempt', attemptId: 62532, challengeId: 'challenge-a' };
+  const feedback = { ...input, includeScoringDetails: true };
+  const ownFeedback = { ...feedback, expectedAccountId: '17' };
+
+  await t.test('ordinary lookup strips feedback and keeps the normal credential', async () => {
+    const before = requests.length;
+    const value = await service.query(input);
+    assert.equal(value.score, 70);
+    assert.equal(value.scoringDetails, undefined);
+    assert.deepEqual(requests.slice(before), [
+      { pathname: '/api/attempts/62532', method: 'GET', authorization: 'Bearer fixture-owner', credentials: undefined },
+    ]);
+  });
+
+  await t.test('anonymous lookup bypasses credential resolution and preserves public feedback', async () => {
+    const before = requests.length;
+    const reads = credentialReads;
+    const value = await service.query(feedback);
+    assert.deepEqual(value.scoringDetails, { summary: 'Public feedback' });
+    assert.deepEqual(requests.slice(before), [
+      { pathname: '/api/attempts/62532', method: 'GET', authorization: undefined, credentials: 'omit' },
+    ]);
+    assert.equal(credentialReads, reads);
+  });
+
+  await t.test('verified lookup uses one token for identity and feedback', async () => {
+    const before = requests.length;
+    const reads = credentialReads;
+    const value = await service.query(ownFeedback);
+    assert.deepEqual(value.scoringDetails, { summary: 'Owner feedback' });
+    assert.deepEqual(requests.slice(before), [
+      { pathname: '/api/auth/me', method: 'GET', authorization: 'Bearer fixture-owner', credentials: undefined },
+      { pathname: '/api/attempts/62532', method: 'GET', authorization: 'Bearer fixture-owner', credentials: undefined },
+    ]);
+    assert.equal(credentialReads - reads, 2);
+  });
+
+  await t.test('refuses a stale displayed account before requesting private feedback', async () => {
+    token = 'fixture-other';
+    const before = requests.length;
+    const value = await service.query(ownFeedback);
+    assert.equal(value.ok, false);
+    assert.equal(value.error.code, 'account_changed');
+    assert.equal(value.scoringDetails, undefined);
+    assert.deepEqual(requests.slice(before).map(({ pathname }) => pathname), ['/api/auth/me']);
+  });
+
+  await t.test('drops feedback when the credential changes before the response returns', async () => {
+    token = 'fixture-owner';
+    pausedAttempt = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+    const reading = service.query(ownFeedback);
+    await pausedAttempt.started.promise;
+    token = 'fixture-other';
+    pausedAttempt.release.resolve();
+    pausedAttempt = undefined;
+    const value = await reading;
+    assert.equal(value.ok, false);
+    assert.equal(value.error.code, 'account_changed');
+    assert.equal(value.scoringDetails, undefined);
+  });
+
+  await t.test('classifies score lookup and identity failures without exposing platform messages', async () => {
+    for (const [status, code] of [[401, 'authentication_required'], [403, 'forbidden'], [404, 'not_found'], [503, 'request_failed']]) {
+      attemptStatus = status;
+      assert.deepEqual(await service.query(feedback), { ok: false, error: { code, status } });
+    }
+    token = 'fixture-owner';
+    for (const [status, code] of [[401, 'authentication_required'], [403, 'forbidden']]) {
+      identityStatus = status;
+      const before = requests.length;
+      assert.deepEqual(await service.query(ownFeedback), { ok: false, error: { code, status } });
+      assert.deepEqual(requests.slice(before).map(({ pathname }) => pathname), ['/api/auth/me']);
+    }
+  });
+
+  await t.test('keeps an unverifiable reader distinct in both history and score detail queries', async () => {
+    identityStatus = 200;
+    identityHasId = false;
+    const before = requests.length;
+    const history = await service.query({ action: 'my_attempts', allChallenges: true, expectedAccountId: '17' });
+    const detail = await service.query(ownFeedback);
+    assert.equal(history.ok, false);
+    assert.equal(history.error.code, 'identity_unknown');
+    assert.equal(detail.ok, false);
+    assert.equal(detail.error.code, 'identity_unknown');
+    assert.deepEqual(requests.slice(before).map(({ pathname }) => pathname), ['/api/auth/me', '/api/auth/me']);
+  });
 });
 
 test('the challenge detail query accepts only a challengeId, trims it and forwards cancellation', async () => {
@@ -398,7 +548,7 @@ test('the catalog query forwards current and future period slugs so the Host can
     catalog: async (input) => { calls.push(input); return { ok: true, challenges: { items: [] } }; },
   });
   const schema = contribution.invocations.find((item) => item.method === 'query').parameters[0].codec.create();
-  for (const period of ['1', '2', '3', '4', '5', '12']) {
+  for (const period of ['1', '2', '3', '4', '5', '12', '2026-12', '2027-01']) {
     const input = { action: 'catalog', search: '', competition: 'bohr-product', period, sort: 'attempts', page: 2, per_page: 20 };
     await services.get('playgroundQueries').query(schema.parse(input), new AbortController().signal);
     assert.deepEqual(calls.at(-1), input);
@@ -407,11 +557,13 @@ test('the catalog query forwards current and future period slugs so the Host can
   assert.equal(schema.safeParse({ action: 'catalog', competition: 'pku', period: 'efficiency-2', refresh: true }).success, true);
   assert.equal(schema.safeParse({ action: 'catalog', competition: 'pku', period: '../science-1' }).success, false);
   assert.equal(schema.safeParse({ action: 'catalog', refresh: 'yes' }).success, false);
-  for (const period of ['', ' 1', '1 ', '01', '0', 'all', '第一期', '../1', '1'.repeat(41), 1, null, ['1'], {}]) {
+  for (const period of ['', ' 1', '1 ', '01', '0', 'all', '第一期', '../1', '1'.repeat(41), '2026-0', '2026-00',
+    '2026-13', '2026-12-01', '2026-12\n', 1, null, ['1'], {}]) {
     assert.equal(schema.safeParse({ action: 'catalog', competition: 'bohr-product', period }).success, false, JSON.stringify(period));
   }
   // A competition without periods, a season or no competition at all takes no period.
   for (const input of [{ competition: 'agent', period: '1' }, { competition: 'light-chasing', period: '1' }, { competition: 'knight-s4', period: '1' },
+    { competition: 'scientific-facilities', period: '2026-12' },
     { season: 's5', period: '1' }, { period: '1' }, { competition: 'nope', period: '1' }]) {
     assert.equal(schema.safeParse({ action: 'catalog', ...input }).success, false, JSON.stringify(input));
   }
@@ -420,7 +572,7 @@ test('the catalog query forwards current and future period slugs so the Host can
   assert.equal(periodMessage({ season: 's5', period: '1' }), 'period needs a competition');
   assert.equal(periodMessage({ competition: 'agent', period: '1' }), 'the chosen competition has no periods');
   assert.equal(schema.safeParse({ action: 'challenge', challengeId: 'c', period: '1' }).success, false);
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 8);
 });
 
 test('the catalog query forwards a group key only together with a period', async () => {

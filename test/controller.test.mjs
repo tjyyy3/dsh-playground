@@ -49,7 +49,8 @@ async function fixture(t) {
         signal.throwIfAborted();
         if (options.brokenRead === sessionId) throw Error('projection unreadable');
         const found = live.get(sessionId);
-        return found ? snapshot(found.marker && 'marker' in found.marker ? controllerProjection.wire.view(found.marker) : found.marker, undefined, found.blank) : disk.get(sessionId) ?? null;
+        const result = found ? snapshot(found.marker && 'marker' in found.marker ? controllerProjection.wire.view(found.marker) : found.marker, undefined, found.blank) : disk.get(sessionId) ?? null;
+        return result && options.children ? { ...result, values: { ...result.values, subagentCatalog: options.children } } : result;
       },
       async create(request) {
         createRequests.push(request);
@@ -166,14 +167,12 @@ test('competition handoff reopens an explicitly linked challenge and retries the
   f.put(workspaceId, sessionId, f.snapshot({ workspaceId, sessionId }));
   const children = [{ id: 'linked-child', mode: 'continuable', createdAt: 1 }];
   const historyReads = [];
-  const previous = f.ctx.get;
-  const services = (name) => name === 'subagents' ? { listChildren: async () => children } : previous(name);
-  f.ctx.get = services;
+  f.options.children = children;
   const { agent } = await f.ctx.sessionController.resolveAgent(sessionId);
   const { association } = await f.controller.linkTask({ child_id: 'linked-child', challenge_id: challengeId }, { agent, signal: new AbortController().signal });
   // Use fresh classification state so the earlier link does not satisfy the lookup's history read.
   const controller = createController(f.ctx, (name) => name === 'sessionQuery'
-    ? { readSession: async (id) => { historyReads.push(id); } } : services(name), f.client);
+    ? { readSession: async (id) => { historyReads.push(id); } } : f.ctx.get(name), f.client);
   const entry = f.live.get(sessionId);
   entry.marker = controllerProjection.apply(entry.marker, { seq: 5, type: 'tool/result', data: { meta: { playgroundControllerAssociation: association } } });
   const associate = (childId, challenge, seq) => {
@@ -237,9 +236,8 @@ test('a deleted or unverifiable linked child blocks the notice and preserves own
   const { workspaceId, sessionId, challengeId } = handoff;
   const challenge = { id: challengeId, baseUrl: f.client.baseUrl };
   f.put(workspaceId, sessionId, f.snapshot({ workspaceId, sessionId, taskChallenges: { orphan: challenge } }));
-  const previous = f.ctx.get;
   for (const children of [[], undefined]) {
-    f.ctx.get = (name) => name === 'subagents' ? children && { listChildren: async () => children } : previous(name);
+    f.options.children = children;
     const result = await f.controller.dispatch({ ...handoff, notice: { scope: 'https://playground.example.test', key: 'orphan-edition' } });
     assert.equal(result.code, 'linked_task_unavailable');
     assert.deepEqual(result.sessionIds, [sessionId]);
@@ -274,8 +272,8 @@ for (const history of ['complete', 'missing', 'truncated', 'wrong-session', 'dif
     f.ctx.sessionController.projections = async (...args) => ({ ...await projections(...args), asOfSeq: events.at(-1).seq });
     const previous = f.ctx.get;
     const reads = [];
-    f.ctx.get = (name) => name === 'subagents' ? { listChildren: async () => children }
-      : name === 'sessionQuery' ? { readSession: async (id) => {
+    f.options.children = children;
+    f.ctx.get = (name) => name === 'sessionQuery' ? { readSession: async (id) => {
         reads.push(id);
         if (history === 'missing') return;
         const recorded = history === 'different-projection' ? [...events.slice(0, -1), association(events.length - 1, 'different-child', 'other')] : events;
@@ -579,12 +577,12 @@ test('controller guidance delegates solution work to a separate DSH child when C
   assert.match(context, /preset that exposes subagent/);
   assert.match(context, /If Codex cannot start or ends with a failure.*delegate the unfinished work/);
   assert.match(context, /Never solve the challenge in this controller conversation/);
-  assert.match(context, /task conversation for the specific challenge.*playground_task materials.*authorized paths/);
-  assert.match(context, /Ask the user to grant access through Playground Workbench.*outside the workspace/);
+  assert.match(context, /task conversation for the specific challenge.*playground_task materials.*inside or outside the workspace/);
+  assert.doesNotMatch(context, /grant access/);
   assert.match(context, /The Agent in that task conversation submits only after an explicit user request/);
   assert.match(context, /official CLI or API.*inspection, packaging, and upload/);
   assert.match(context, /playground_task status.*submitPolicy\.announcement.*additional user confirmation/);
-  assert.match(context, /The plugin records authorized material references only/);
+  assert.match(context, /The plugin records material references only/);
   assert.match(context, /Do not delegate Playground submissions/);
   assert.equal(f.controller.initialize({ agent }).kind, 'error', 'chat commands cannot reinitialize the controller');
   agent.session.cwd = `${f.workspaces[0].path}/.`;
@@ -638,8 +636,7 @@ test('promotion refuses challenge evidence and serializes with creation', async 
 test('task rows require catalog membership and preserve notice and observed terminal evidence', async (t) => {
   const f = await fixture(t);
   const { sessionId } = await open(f.controller);
-  const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { getProvider: () => ({}), listChildren: async () => [{ id: 'child', createdAt: 1, mode: 'external', label: 'Work' }] } : previous(name);
+  f.options.children = [{ id: 'child', createdAt: 1, mode: 'external', label: 'Work' }];
   const previousRead = f.ctx.sessionController.projections;
   f.ctx.sessionController.projections = async (...args) => {
     const result = await previousRead(...args);
@@ -702,8 +699,7 @@ test('a failed promotion flush retries without renaming or prompting', async (t)
 test('verified cold controllers retain their direct task history', async (t) => {
   const f = await fixture(t);
   const { sessionId } = await open(f.controller);
-  const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { getProvider: () => ({}), listChildren: async () => [{ id: 'child', createdAt: 1, mode: 'external' }] } : previous(name);
+  f.options.children = [{ id: 'child', createdAt: 1, mode: 'external' }];
   f.disk.get(sessionId).values.playgroundControllerNotices = [{ childId: 'child', text: 'saved result' }];
   const result = await f.restart().tasks({ workspaceId: 'one', sessionId });
   assert.equal(result.kind, 'ready');
@@ -716,8 +712,7 @@ test('structured notice stop reasons survive projection replay and controller re
   const { sessionId } = await open(f.controller);
   const reasons = ['error', 'aborted', 'max-tokens', 'refusal', 'completed', 'provider-specific', undefined];
   const children = reasons.map((_, index) => ({ id: `child-${index}`, createdAt: index, mode: 'external' }));
-  const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { listChildren: async () => children } : previous(name);
+  f.options.children = children;
   let state = controllerNoticesProjection.init({ id: sessionId }, 0);
   for (const [index, stopReason] of reasons.entries()) {
     state = controllerNoticesProjection.apply(state, { seq: index, type: 'agent/inbox/spliced', data: { inserted: [{
@@ -751,8 +746,7 @@ test('notices without a structured string reason remain compatible and do not gu
 test('an earlier notice is historical while a newer round runs and after its observed end', async (t) => {
   const f = await fixture(t);
   const { sessionId } = await open(f.controller);
-  const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { listChildren: async () => [{ id: 'child', createdAt: 1, mode: 'continuable' }] } : previous(name);
+  f.options.children = [{ id: 'child', createdAt: 1, mode: 'continuable' }];
   const read = f.ctx.sessionController.projections;
   f.ctx.sessionController.projections = async (...args) => {
     const value = await read(...args);
@@ -787,8 +781,7 @@ test('passive resident local running evidence wins while idle, absent and extern
     { id: 'missing', createdAt: 1, mode: 'continuable' },
     { id: 'external', createdAt: 1, mode: 'external' },
   ];
-  const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { listChildren: async () => children } : previous(name);
+  f.options.children = children;
   const controller = f.restart();
   const read = f.ctx.sessionController.projections;
   f.ctx.sessionController.projections = async (...args) => {
@@ -809,8 +802,7 @@ test('passive resident local running evidence wins while idle, absent and extern
 test('a newer resident round keeps the previously observed end as history without dispatching', async (t) => {
   const f = await fixture(t);
   const { sessionId } = await open(f.controller);
-  const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { listChildren: async () => [{ id: 'child', createdAt: 1, mode: 'continuable' }] } : previous(name);
+  f.options.children = [{ id: 'child', createdAt: 1, mode: 'continuable' }];
   f.controller.observeEnd({ id: 'child', runId: 'previous', provider: 'dsh', stopReason: 'error', lastAssistantMessage: [{ type: 'text', text: 'previous output' }] });
   const before = (await f.controller.tasks({ workspaceId: 'one', sessionId })).rows[0];
   assert.equal(before.state, 'ended');
@@ -834,8 +826,8 @@ test('only owned first user input with the exact Mnemon marker is grouped as mai
     inherited: { inheritedEventCount: 1, events: [message(0, '[dsh-mnemon:delegated review]'), message(1, 'regular work')] },
   };
   const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { getProvider: () => ({}), listChildren: async () => children }
-    : name === 'sessionQuery' ? { readSession: async (id) => { reads.push(id); if (!records[id]) throw Error('unavailable'); return records[id]; } } : previous(name);
+  f.options.children = children;
+  f.ctx.get = (name) => name === 'sessionQuery' ? { readSession: async (id) => { reads.push(id); if (!records[id]) throw Error('unavailable'); return records[id]; } } : previous(name);
   let result = await f.controller.tasks({ workspaceId: 'one', sessionId });
   assert.deepEqual(result.rows.filter((row) => row.category === 'maintenance').map((row) => row.childId), ['marked']);
   result = await f.controller.tasks({ workspaceId: 'one', sessionId });
@@ -862,8 +854,7 @@ test('explicit child associations and separate results survive cold rereads with
   const children = ['first', 'second', 'other', 'legacy', 'external'].map((id, index) => ({
     id, createdAt: index, mode: id === 'external' ? 'external' : 'continuable', label: 'Same task title',
   }));
-  const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { listChildren: async () => children } : previous(name);
+  f.options.children = children;
   const entry = f.live.get(sessionId);
   const exec = { agent: entry.agent, signal: new AbortController().signal };
   const link = async (child_id, challenge_id) => {
@@ -925,8 +916,7 @@ test('association replay rejects inherited, foreign and malformed records and ne
 test('association validates a platform challenge and refuses an unknown id before recording', async (t) => {
   const f = await fixture(t);
   const { sessionId } = await open(f.controller);
-  const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { listChildren: async () => [{ id: 'child', mode: 'external', createdAt: 1 }] } : previous(name);
+  f.options.children = [{ id: 'child', mode: 'external', createdAt: 1 }];
   const entry = f.live.get(sessionId);
   const exec = { agent: entry.agent, signal: new AbortController().signal };
   const result = await f.controller.linkTask({ child_id: 'child', challenge_id: 'missing' }, exec);
@@ -941,8 +931,7 @@ test('association validates a platform challenge and refuses an unknown id befor
 test('an explicit correction names its predecessor and survives replay without weakening first-write-wins', async (t) => {
   const f = await fixture(t);
   const { sessionId } = await open(f.controller);
-  const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { listChildren: async () => [{ id: 'child', mode: 'external', createdAt: 1 }] } : previous(name);
+  f.options.children = [{ id: 'child', mode: 'external', createdAt: 1 }];
   const entry = f.live.get(sessionId);
   const exec = { agent: entry.agent, signal: new AbortController().signal };
   const initial = entry.marker;
@@ -977,8 +966,7 @@ test('an explicit correction names its predecessor and survives replay without w
 test('association uses the configured API base and canonical challenge title', async (t) => {
   const f = await fixture(t);
   const { sessionId } = await open(f.controller);
-  const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { listChildren: async () => [{ id: 'child', mode: 'external', createdAt: 1 }] } : previous(name);
+  f.options.children = [{ id: 'child', mode: 'external', createdAt: 1 }];
   const exec = { agent: f.live.get(sessionId).agent, signal: new AbortController().signal };
   f.client.getChallenge = async (id) => { f.challengeReads.push([id]); return { id, title: '  Same\n  title  ' }; };
   const args = { child_id: 'child', challenge_id: ' challenge-a ' };
@@ -1022,8 +1010,7 @@ test('association retention keeps the newest 100 inserts in order through correc
 test('association conflict identifies a stored platform mismatch even when the challenge id matches', async (t) => {
   const f = await fixture(t);
   const { sessionId } = await open(f.controller);
-  const previous = f.ctx.get;
-  f.ctx.get = (name) => name === 'subagents' ? { listChildren: async () => [{ id: 'child', mode: 'external', createdAt: 1 }] } : previous(name);
+  f.options.children = [{ id: 'child', mode: 'external', createdAt: 1 }];
   const entry = f.live.get(sessionId);
   entry.marker = controllerProjection.apply(entry.marker, { seq: 1, type: 'tool/result', data: { meta: { playgroundControllerAssociation: {
     workspaceId: 'one', sessionId, childId: 'child', challenge: { baseUrl: 'https://other.example.test/api', id: 'challenge-a' },
@@ -1043,11 +1030,10 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   const external = { id: 'external', session: { id: 'external' }, status: 'running' };
   const getAgent = f.ctx.agents.get;
   f.ctx.agents.get = (id) => id === native.id ? native : id === external.id ? external : getAgent(id);
-  const getService = f.ctx.get;
-  f.ctx.get = (key) => key === 'subagents' ? { listChildren: async () => [
+  f.options.children = [
     { id: native.id, mode: 'continuable', createdAt: 100 },
     { id: external.id, mode: 'external', createdAt: 200 },
-  ] } : getService(key);
+  ];
   const hooks = new Map();
   f.ctx.on = (name, callback) => hooks.set(name, callback);
   let since = 1000;
@@ -1066,7 +1052,7 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   const emit = hooks.get('session/event');
   assert.equal(typeof emit, 'function');
   const read = () => controller.tasks({ workspaceId: 'one', sessionId });
-  controller.observeStart({ id: native.id, runId: 'first', provider: 'dsh' });
+  controller.observeStart({ id: native.id, runId: 'first', provider: 'spawn' });
   emit(native.session, { type: 'turn/start' });
   emit(native.session, { type: 'tool/call', data: { input: { command: 'private invocation' } } });
   emit(external.session, { type: 'tool/result', data: { meta: { playgroundToolName: 'playground_task' } } });
@@ -1096,7 +1082,7 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   controller.observeEnd({ id: native.id, runId: 'first', stopReason: 'completed' });
   since = 2000;
   native.status = 'running';
-  controller.observeStart({ id: native.id, runId: 'second', provider: 'dsh' });
+  controller.observeStart({ id: native.id, runId: 'second', provider: 'spawn' });
   emit(native.session, { type: 'turn/start' });
   [row] = (await read()).rows;
   assert.equal(row.activeSince, 2000);
@@ -1107,6 +1093,25 @@ test('[right-rail-r2] native activity is scoped to its session, keeps only safe 
   assert.equal(row.createdAt, 100);
 });
 
+test('[review-144] running spawn activity is accepted before native child enumeration', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const native = { id: 'native', session: { id: 'native' }, status: 'running' };
+  const getAgent = f.ctx.agents.get;
+  f.ctx.agents.get = (id) => id === native.id ? native : getAgent(id);
+  f.options.children = [{ id: native.id, mode: 'continuable', createdAt: 100 }];
+  const hooks = new Map();
+  f.ctx.on = (name, callback) => hooks.set(name, callback);
+  f.ctx.sessionProjections.stateOf = (_session, key) => key === 'subagentTiming' ? { active: { since: 1000 } } : undefined;
+  const controller = createController(f.ctx, undefined, f.client);
+  controller.observeStart({ id: native.id, runId: 'first', provider: 'spawn' });
+  hooks.get('session/event')(native.session, { type: 'turn/start' });
+  const [row] = (await controller.tasks({ workspaceId: 'one', sessionId })).rows;
+  assert.equal(row.provider, 'spawn');
+  assert.equal(row.activeSince, 1000);
+  assert.deepEqual(row.activity, { phase: 'running' });
+});
+
 test('[review-146] independent DSH agent status events update only native child activity', async (t) => {
   const f = await fixture(t);
   const { sessionId } = await open(f.controller);
@@ -1114,11 +1119,10 @@ test('[review-146] independent DSH agent status events update only native child 
   const external = { id: 'external', session: { id: 'external' }, status: 'running' };
   const getAgent = f.ctx.agents.get;
   f.ctx.agents.get = (id) => [native, external].find((agent) => agent.id === id) ?? getAgent(id);
-  const getService = f.ctx.get;
-  f.ctx.get = (key) => key === 'subagents' ? { listChildren: async () => [
+  f.options.children = [
     { id: native.id, mode: 'continuable', createdAt: 100 },
     { id: external.id, mode: 'external', createdAt: 200 },
-  ] } : getService(key);
+  ];
   const hooks = new Map();
   f.ctx.on = (name, callback) => hooks.set(name, callback);
   const controller = createController(f.ctx, undefined, f.client);

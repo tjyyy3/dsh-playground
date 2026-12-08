@@ -3,11 +3,10 @@ import { msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { PreferenceSetting } from './appearance.js';
 import { DiagnosticsPanel } from './diagnostics.js';
+import { CliSettings, visibleCliAdvisory } from './cli.js';
 import { settingsCss, releaseSettingsCss, sectionScrollMargin } from './styles.js';
 
-const cliGuide = 'https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli';
-
-export function SettingsPage({ active, brand, onBack, checks, cliUpdate, configuredBase, authStatus, authReason, releaseAvailable, releaseVisit,
+export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResult, checkCli, configuredBase, authStatus, authReason, releaseAvailable, releaseVisit,
   diagnostics, diagnosticRelease, children }) {
   const id = React.useId();
   const root = React.useRef(null);
@@ -18,7 +17,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, configu
   const [selected, setSelected] = React.useState('account');
   const { version } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
-  const cliWarning = Boolean(cliUpdate?.current && cliUpdate?.latest);
+  const cliAdvisory = visibleCliAdvisory(cliUpdate, cliResult);
   const labels = {
     account: msg('账号与令牌', 'Account and token'),
     cli: msg('Playground CLI', 'Playground CLI'),
@@ -28,7 +27,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, configu
     diagnostics: msg('诊断与反馈', 'Diagnostics and feedback'),
   };
   const attention = {
-    cli: cliWarning ? ['warning', msg('CLI 需更新', 'CLI update needed')] : null,
+    cli: cliAdvisory ? ['warning', msg('CLI 需更新', 'CLI update needed')] : null,
     updates: (releaseAvailable ?? version) ? ['info', msg('有新版本', 'Update available')] : null,
   };
   function revealSection(key, focus) {
@@ -108,16 +107,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, configu
       h('div', { className: 'pg-settings-content' },
         section('account', auth),
         active ? h(React.Fragment, null,
-          section('cli',
-            h('div', { className: 'pg-settings-cli', 'data-tone': cliWarning ? 'warning' : undefined },
-              h('span', { className: 'pg-settings-cli-state' }, cliWarning
-                ? msg('CLI 需更新', 'CLI update needed')
-                : authStatus === 'checking' ? msg('正在检测…', 'Checking…')
-                  : msg('暂无 CLI 版本信息', 'CLI version not reported')),
-              cliWarning ? h('code', null, cliUpdate.current, ' → ', cliUpdate.latest) : null,
-              h('a', { className: 'pg-button', href: cliGuide, target: '_blank', rel: 'noopener noreferrer' },
-                msg('查看安装或更新说明', 'Installation and update instructions'))),
-          ),
+          section('cli', h(CliSettings, { advisory: cliAdvisory, result: cliResult, check: checkCli })),
           section('api',
             h('label', { className: 'pg-settings-field' },
               msg('远程 API 必须使用 HTTPS；本机 HTTP 仅用于调试。', 'Remote APIs require HTTPS. Local HTTP is for debugging.'),

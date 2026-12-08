@@ -11,8 +11,8 @@ var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
+  for (var name2 in all)
+    __defProp(target, name2, { get: all[name2], enumerable: true });
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
@@ -137,7 +137,7 @@ function diagnosedMessage(result) {
 __name(diagnosedMessage, "diagnosedMessage");
 
 // src/client/settings/diagnostics.js
-var React3 = __toESM(require("react"), 1);
+var React4 = __toESM(require("react"), 1);
 
 // lib/redaction.js
 var DETAIL_CHARS = 200;
@@ -158,14 +158,14 @@ var isScheme = /* @__PURE__ */ __name((word) => new RegExp(`^(?:${AUTH_SCHEMES})
 var AUTH_QUOTED = /\b((?:proxy-)?authorization)(\\?["']?\s*[:=]\s*)(\\?["'])(?!<)((?:(?!\3)[^])*)(\3|$)/gi;
 var AUTH_PARAM = `[\\w-]+=(?:\\\\?"[^"\\\\]*(?:\\\\?"|$)|[^\\s,;'"\\\\]*)`;
 var AUTH_HEADER = new RegExp(`\\b((?:proxy-)?authorization)(\\\\?["']?\\s*[:=]\\s*)(?!<)([^\\s,;'"\\\\]+)(?:(\\s+)(${AUTH_PARAM}(?:\\s*,\\s*${AUTH_PARAM})*|[^\\s,;'"\\\\]+))?`, "gi");
-function authHeader(match, key2, separator, first, space, rest) {
+function authHeader(match, key2, separator, first, space2, rest) {
   if (isScheme(first)) return rest && !rest.startsWith("<") ? `${key2}${separator}${first} ${HIDDEN}` : match;
   if (rest && /^[A-Za-z][A-Za-z-]*$/.test(first)) return `${key2}${separator}${HIDDEN}`;
-  return `${key2}${separator}${HIDDEN}${space || ""}${rest || ""}`;
+  return `${key2}${separator}${HIDDEN}${space2 || ""}${rest || ""}`;
 }
 __name(authHeader, "authHeader");
-function authQuoted(match, key2, separator, quote, content, close) {
-  const scheme = /^([^\s]+)\s+\S/.exec(content);
+function authQuoted(match, key2, separator, quote, content2, close) {
+  const scheme = /^([^\s]+)\s+\S/.exec(content2);
   return `${key2}${separator}${quote}${scheme && isScheme(scheme[1]) ? `${scheme[1]} ` : ""}${HIDDEN}${close}`;
 }
 __name(authQuoted, "authQuoted");
@@ -228,6 +228,9 @@ function cleanDetail(value) {
 }
 __name(cleanDetail, "cleanDetail");
 
+// src/client/shared/feedback.js
+var React3 = __toESM(require("react"), 1);
+
 // src/client/shared/request-scope.js
 var React2 = __toESM(require("react"), 1);
 function useRequestScope(dependencies) {
@@ -269,6 +272,82 @@ function useRequestScope(dependencies) {
 }
 __name(useRequestScope, "useRequestScope");
 
+// src/client/shared/feedback.js
+var repository = "https://github.com/tjyyy3/dsh-playground";
+var feedback = repository + "/issues";
+function useFeedbackLink({ copyOnOpenFailure = true } = {}) {
+  const scope = useRequestScope([]);
+  const [status, setStatus] = React3.useState(null);
+  const desktop = window.location?.protocol === "dsh-app:" && window.location.hostname === "app";
+  const openFeedback = /* @__PURE__ */ __name(async (event) => {
+    if (event.defaultPrevented || ![0, 1].includes(event.button)) return;
+    scope.abort("copy");
+    setStatus(null);
+    if (desktop || event.button === 1 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    let popup;
+    try {
+      popup = window.open("about:blank", "_blank");
+      if (popup && !popup.closed) {
+        popup.opener = null;
+        const link = popup.document.createElement("a");
+        link.href = feedback;
+        link.rel = "noreferrer";
+        link.click();
+        return;
+      }
+    } catch {
+      popup?.close();
+    }
+    if (!copyOnOpenFailure) {
+      setStatus("manual");
+      return;
+    }
+    const request = scope.begin("copy");
+    if (!request) return;
+    try {
+      await navigator.clipboard.writeText(feedback);
+      if (request.isCurrent()) setStatus("copied");
+    } catch {
+      if (request.isCurrent()) setStatus("manual");
+    } finally {
+      request.finish();
+    }
+  }, "openFeedback");
+  return {
+    link: h(
+      "a",
+      {
+        className: "pg-feedback-link",
+        href: feedback,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        onClick: openFeedback,
+        onAuxClick: openFeedback
+      },
+      msg("反馈问题", "Report an issue"),
+      h("span", { "aria-hidden": true }, " ↗")
+    ),
+    fallback: h(
+      React3.Fragment,
+      null,
+      h(
+        "div",
+        { className: "pg-feedback-status", role: "status" },
+        status ? msg("无法打开链接。", "Could not open the link. ") : null,
+        status ? status === "copied" ? msg("已复制反馈地址。", "Feedback address copied.") : msg("请选择下方地址手动复制。", "Select the address below to copy it.") : null
+      ),
+      status === "manual" && h("input", {
+        className: "pg-input pg-feedback-address",
+        readOnly: true,
+        value: feedback,
+        "aria-label": msg("反馈地址", "Feedback address")
+      })
+    )
+  };
+}
+__name(useFeedbackLink, "useFeedbackLink");
+
 // src/client/shared/web-address.js
 function webRootOf(apiBase) {
   let root = String(apiBase || "");
@@ -309,7 +388,7 @@ function createDiagnostics() {
       const cleaned = cleanDetail(displayedText);
       if (!cleaned) return;
       const [, zh, en] = failureReasons.find(([pattern]) => pattern.test(cleaned)) ?? [null, "操作失败", "Operation failed"];
-      const files = (cleaned.match(/(?<![\w./\\-])[\w.-]+\.(?:zip|json)(?![\w./\\-])/g) ?? []).filter((name) => conventionalFiles.includes(name));
+      const files = (cleaned.match(/(?<![\w./\\-])[\w.-]+\.(?:zip|json)(?![\w./\\-])/g) ?? []).filter((name2) => conventionalFiles.includes(name2));
       const detail = /* @__PURE__ */ __name((label2) => Array.from([label2, ...new Set(files)].join(" · ")).slice(0, 200).join(""), "detail");
       errors.unshift({ time: (/* @__PURE__ */ new Date()).toISOString(), source, detail: [detail(zh), detail(en)] });
       if (errors.length > 5) errors.pop();
@@ -321,8 +400,8 @@ function createDiagnostics() {
 }
 __name(createDiagnostics, "createDiagnostics");
 function useDisplayedDiagnostic(diagnostics, source, description2, event) {
-  const seen = React3.useMemo(() => /* @__PURE__ */ new WeakSet(), [diagnostics]);
-  React3.useLayoutEffect(() => {
+  const seen = React4.useMemo(() => /* @__PURE__ */ new WeakSet(), [diagnostics]);
+  React4.useLayoutEffect(() => {
     if (!description2 || !diagnostics || seen.has(event)) return;
     seen.add(event);
     diagnostics.recordDetail(source, description2);
@@ -366,22 +445,23 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
     [msg("界面语言", "Interface language"), currentLanguage()],
     [msg("系统", "System"), browserSystem(browser) ?? missing],
     [msg("DSH 版本", "DSH version"), msg("未提供，请手动补充", "Not provided. Please add it manually.")],
-    [msg("插件运行版本", "Running plugin version"), publicVersion(releaseInfo?.currentVersion) ?? releaseMissing],
-    [msg("磁盘上已安装版本", "Installed plugin version"), publicVersion(releaseInfo?.installedVersion) ?? releaseMissing],
+    [msg("插件运行版本", "Running plugin version"), publicVersion(releaseInfo?.currentVersion)],
+    [msg("磁盘上已安装版本", "Installed plugin version"), publicVersion(releaseInfo?.installedVersion)],
     [msg("是否待重启", "Restart required"), typeof releaseInfo?.restartRequired === "boolean" ? releaseInfo.restartRequired ? msg("是", "Yes") : msg("否", "No") : releaseMissing],
     [msg("安装来源", "Install source"), valueFor(installSources, releaseInfo?.source) ?? releaseMissing],
     [msg("更新渠道", "Update channel"), valueFor({ stable: msg("正式版", "Stable"), beta: "Beta" }, releaseInfo?.channel) ?? releaseMissing],
     [msg("API 地址", "API address"), !configuredBase ? missing : webRootOf(configuredBase) === "https://play.bohrium.com" ? msg("默认（play.bohrium.com）", "Default (play.bohrium.com)") : msg("自定义", "Custom")],
     [msg("登录状态", "Sign-in status"), valueFor(authLabels, authStatus) ?? missing],
     [msg("最近错误", "Recent errors"), recent.length ? "" : msg("无", "None")]
-  ].map(([label2, value]) => label2 + msg("：", ": ") + value).concat(
+  ].filter(([, value]) => value !== void 0).map(([label2, value]) => label2 + msg("：", ": ") + value).concat(
     recent.map(({ time, source, detail }) => `- ${time} · ${msg(...sourceLabels[source])} · ${msg(...detail)}`)
   ).join("\n");
 }
 __name(summary, "summary");
 function DiagnosticsPanel(props) {
   const scope = useRequestScope([]);
-  const [copyResult, setCopyResult] = React3.useState(null);
+  const [copyResult, setCopyResult] = React4.useState(null);
+  const feedback2 = useFeedbackLink({ copyOnOpenFailure: false });
   const copy = /* @__PURE__ */ __name(async () => {
     const request = scope.begin("copy");
     if (!request) return;
@@ -399,16 +479,26 @@ function DiagnosticsPanel(props) {
   }, "copy");
   const label2 = msg("诊断信息", "Diagnostics");
   return h(
-    React3.Fragment,
+    React4.Fragment,
     null,
     h(
       "div",
       { className: "pg-settings-diagnostics" },
-      h("p", null, msg(
-        "复制一份不含令牌的环境摘要（系统、DSH 与插件版本、安装来源、最近错误），附在 GitHub Issue 或试用群反馈里。",
-        "Copy a token-free environment summary (system, DSH and plugin versions, install source, and recent errors) for a GitHub issue or feedback in the trial group."
-      )),
-      h("button", { type: "button", className: "pg-button", onClick: copy }, msg("复制诊断信息", "Copy diagnostics"))
+      h(
+        "div",
+        { className: "pg-settings-diagnostics-row" },
+        h("p", null, msg(
+          "复制一份不含令牌的环境摘要（系统、DSH 与插件版本、安装来源、最近错误），附在 GitHub Issue 或试用群反馈里。",
+          "Copy a token-free environment summary (system, DSH and plugin versions, install source, and recent errors) for a GitHub issue or feedback in the trial group."
+        )),
+        h(
+          "div",
+          { className: "pg-settings-diagnostics-actions" },
+          h("button", { type: "button", className: "pg-button", onClick: copy }, msg("复制诊断信息", "Copy diagnostics")),
+          feedback2.link
+        )
+      ),
+      feedback2.fallback
     ),
     copyResult?.copied ? h("p", { className: "pg-note", role: "status" }, msg("已复制诊断信息", "Diagnostics copied")) : null,
     copyResult?.value ? h(
@@ -575,6 +665,7 @@ __name(createReleaseChecks, "createReleaseChecks");
 var locales = {
   zh: {
     tools: {
+      playground_controller_task_results: "任务成绩",
       playground_list_challenges: "赛题搜索",
       playground_get_challenge: "赛题详情",
       playground_list_attempts: "赛题提交",
@@ -672,6 +763,7 @@ var locales = {
   },
   en: {
     tools: {
+      playground_controller_task_results: "Task results",
       playground_list_challenges: "Challenge search",
       playground_get_challenge: "Challenge details",
       playground_list_attempts: "Challenge submissions",
@@ -794,11 +886,12 @@ var locales = {
     }
   }
 };
-function stateLabel(state, t) {
-  return Object.hasOwn(locales.en.states, state) ? t(`states.${state}`) : state || t("unknown");
+function stateLabel(state, t2) {
+  return Object.hasOwn(locales.en.states, state) ? t2(`states.${state}`) : state || t2("unknown");
 }
 __name(stateLabel, "stateLabel");
 var zhText = /* @__PURE__ */ __name((key2) => key2.split(".").reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key2, "zhText");
+var metricLabel = /* @__PURE__ */ __name((label2, t2 = zhText) => Object.hasOwn(locales.en.metrics, label2) ? t2(`metrics.${label2}`) : label2, "metricLabel");
 
 // lib/task/evidence.js
 var attemptNumber = /* @__PURE__ */ __name((value) => {
@@ -856,6 +949,24 @@ function attemptScore(item) {
   return { scoring, failed, scoreIsFinal, finalScore, referenceScore: Number.isFinite(reference) && (reference !== 0 || explicitZero) ? reference : void 0 };
 }
 __name(attemptScore, "attemptScore");
+function formatAttemptScore(score, scoreMax) {
+  if (!Number.isFinite(score)) return "—";
+  return Number.isFinite(scoreMax) && scoreMax > 0 && score <= scoreMax ? `${score} / ${scoreMax}` : String(score);
+}
+__name(formatAttemptScore, "formatAttemptScore");
+function scoreDimensions(attempt) {
+  if (!attempt?.scorecard || attempt.scorecardTruncated) return [];
+  let card;
+  try {
+    card = JSON.parse(attempt.scorecard);
+  } catch {
+    return [];
+  }
+  if (!card || typeof card !== "object" || Array.isArray(card)) return [];
+  const dimensions = card.dimensions && typeof card.dimensions === "object" && !Array.isArray(card.dimensions) ? card.dimensions : card;
+  return Object.entries(dimensions).filter(([label2, score]) => label2.trim() && Number.isFinite(score));
+}
+__name(scoreDimensions, "scoreDimensions");
 function taskAttemptIds(state) {
   const ids = Array.isArray(state?.attemptIds) ? state.attemptIds.map(attemptNumber) : [attemptNumber(state?.receipt?.attemptId)];
   return [...new Set(ids.filter((id) => id !== void 0))];
@@ -904,7 +1015,7 @@ function taskAttemptScope(state) {
 __name(taskAttemptScope, "taskAttemptScope");
 
 // src/client/controller/index.js
-var React21 = __toESM(require("react"), 1);
+var React22 = __toESM(require("react"), 1);
 
 // src/client/shared/workspaces.js
 function workspaceOptions(items) {
@@ -1033,8 +1144,118 @@ var taskModalCss = instrumentCss + `
     @media(max-width:600px){.pg-task-header{padding:22px 20px 0}.pg-task-header h2{font-size:19px}.pg-task-body{padding:20px;gap:20px}.pg-task-footer{padding:16px 20px 20px}.pg-task-summary{padding:14px}}
   `;
 
+// src/client/shared/help.js
+var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
+var helpCss = `
+  .pg-help-dialog .pg-task-header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding-inline-end:64px}
+  .pg-help-dialog .pg-task-header h2{padding:0}
+  .pg-help-dialog .pg-task-body{display:block;padding-block:16px 20px;font-size:13px;line-height:1.55}
+  .pg-help-dialog a{color:var(--pg-accent-strong);text-underline-offset:.18em}
+  .pg-help-dialog :is(a,summary,input):focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
+  .pg-help-dialog .pg-help-workflow{margin:0 0 10px}
+  .pg-help-dialog .pg-help-steps{margin:0 0 12px;padding-inline-start:22px}
+  .pg-help-dialog .pg-help-steps li+li{margin-block-start:6px}
+  .pg-help-dialog .pg-help-steps li::marker{color:var(--pg-muted)}
+  .pg-help-dialog summary{width:fit-content;cursor:pointer;font-weight:600}
+  .pg-help-dialog dl{margin:6px 0 0;padding-inline-start:18px}
+  .pg-help-dialog dt{font-weight:600}
+  .pg-help-dialog dd{margin:0 0 6px;color:var(--pg-muted)}
+  .pg-help-dialog .pg-help-docs{display:flex;flex-wrap:wrap;gap:4px 16px;margin:12px 0 0;padding-top:10px;border-top:1px solid var(--pg-line)}
+  .pg-help-dialog .pg-feedback-status{color:var(--pg-muted)}
+  .pg-help-dialog .pg-feedback-status:not(:empty){margin-bottom:8px}
+  .pg-help-dialog .pg-feedback-address{width:100%;margin-bottom:12px;user-select:text}
+`;
+function usageSteps() {
+  return h(
+    "ol",
+    { className: "pg-help-steps" },
+    h(
+      "li",
+      null,
+      h("strong", null, msg("选赛题", "Choose a challenge")),
+      " ",
+      msg("在「赛题」浏览比赛，读完题面后点「交给主控」。", "Browse Challenges, read a challenge statement, and select “Hand off to controller”.")
+    ),
+    h(
+      "li",
+      null,
+      h("strong", null, msg("选工作区", "Choose a workspace")),
+      " ",
+      msg("首次交接时选择工作区并确认，主控会在该工作区协调赛题工作。", "On the first handoff, choose and confirm a workspace. The controller coordinates work there.")
+    ),
+    h(
+      "li",
+      null,
+      h("strong", null, msg("提交方案", "Submit your solution")),
+      " ",
+      msg("检查方案后，在该题的任务详情点击「提交」。该任务的 Agent 会按官方要求执行并记录提交编号。", "After checking your solution, select “Submit” in that challenge’s task details. Its agent follows the official requirements and records the submission ID.")
+    ),
+    h(
+      "li",
+      null,
+      h("strong", null, msg("查评分", "Check your score")),
+      " ",
+      msg("在「提交」的「提交记录与评分」查看结果和指标。排队中的提交仍在等待评分。", "Open Submissions and select “Submissions and scores” for results and metrics. Queued submissions are waiting for a score.")
+    )
+  );
+}
+__name(usageSteps, "usageSteps");
+function taskFaq() {
+  return h(
+    "details",
+    null,
+    h("summary", null, msg("常见问题", "Common questions")),
+    h(
+      "dl",
+      null,
+      h("dt", null, msg("卡住了", "What if the task is stuck?")),
+      h("dd", null, msg("有子会话入口时打开它查看；没有入口时回主控对话核对。", "Open the subagent chat if available. Otherwise, check with the controller.")),
+      h("dt", null, msg("跑偏了", "What if the work goes off track?")),
+      h("dd", null, msg("在可续聊的子会话里纠正，或在主控对话里重新安排。", "Correct the subagent in its chat if you can continue there, or revise the assignment in the controller chat.")),
+      h("dt", null, msg("想停下", "How do I stop the work?")),
+      h("dd", null, msg("目标对话仍在运行且提供停止按钮时，在那里停止。已经发生的服务器写入不能撤回。", "If the target chat is running and has a stop button, stop it there. Server writes that already happened cannot be undone."))
+    )
+  );
+}
+__name(taskFaq, "taskFaq");
+function HelpDialog({ close }) {
+  const themeClass = useThemeClass("pg-task-modal pg-help-dialog");
+  const feedback2 = useFeedbackLink();
+  const title = msg("帮助", "Help");
+  const externalLink = { target: "_blank", rel: "noopener noreferrer" };
+  return h(
+    import_dsh_client_ui_primitives.Modal,
+    { open: true, headless: true, backdropBlur: true, className: themeClass, title, onClose: close },
+    h("style", null, taskModalCss + helpCss),
+    h(
+      "header",
+      { className: "pg-task-header" },
+      h("h2", { tabIndex: -1, "data-modal-autofocus": true }, title),
+      feedback2.link,
+      h("button", { type: "button", className: "pg-task-close", onClick: close, "aria-label": msg("关闭帮助", "Close help") }, "×")
+    ),
+    h(
+      "div",
+      { className: "pg-task-body" },
+      feedback2.fallback,
+      h("p", { className: "pg-help-workflow" }, msg(
+        "你选题、补充假设和验证标准，并检查结果。主控负责读题和分派，子智能体在所选工作区执行。需要评测时，由你向该题任务明确提出提交。",
+        "You choose the challenge, supply hypotheses and validation criteria, and check the results. The controller reads the challenge and assigns work. Subagents work in the selected workspace. When you want an evaluation, ask that challenge’s task to submit."
+      )),
+      usageSteps(),
+      taskFaq(),
+      h(
+        "p",
+        { className: "pg-help-docs" },
+        h("a", { ...externalLink, href: repository + "/blob/main/README.md#让主控处理一道题" }, msg("README 使用指南", "README usage guide"))
+      )
+    )
+  );
+}
+__name(HelpDialog, "HelpDialog");
+
 // src/client/settings/auth.js
-var React5 = __toESM(require("react"), 1);
+var React6 = __toESM(require("react"), 1);
 
 // src/client/shared/display.js
 function statusTone(state) {
@@ -1101,7 +1322,7 @@ function accountCard({
   cancelDraft,
   removeToken
 }) {
-  const name = user.name || user.email;
+  const name2 = user.name || user.email;
   const status = checking ? "checking" : current.authenticated ? "signed-in" : refused ? "invalid" : failedCheck || current.error ? "error" : "signed-out";
   const host = openableWebUrl(current.baseUrl);
   const platform = host ? new URL(host).host : "";
@@ -1117,7 +1338,7 @@ function accountCard({
   return h(
     "div",
     { className: "pg-settings-account-card", "data-status": status },
-    h("span", { className: "pg-settings-avatar", "aria-hidden": true }, name ? Array.from(name).slice(0, 2).join("").toLocaleUpperCase() : "—"),
+    h("span", { className: "pg-settings-avatar", "aria-hidden": true }, name2 ? Array.from(name2).slice(0, 2).join("").toLocaleUpperCase() : "—"),
     h(
       "div",
       { className: "pg-settings-account-info", role: "status", tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
@@ -1126,7 +1347,7 @@ function accountCard({
       h(
         "div",
         { className: "pg-settings-account-name" },
-        current.authenticated ? h("strong", null, name || msg("Playground 用户", "Playground user")) : null,
+        current.authenticated ? h("strong", null, name2 || msg("Playground 用户", "Playground user")) : null,
         h("span", { className: "pg-settings-account-state" }, summary2[status])
       ),
       sourceLabel ? h("span", null, msg(
@@ -1344,7 +1565,7 @@ function renderSettingsAuth(props) {
     otherLogin,
     lastUser,
     agent,
-    operator,
+    operator: operator2,
     operatorState
   } = props;
   return h(
@@ -1386,10 +1607,10 @@ function renderSettingsAuth(props) {
         ) : null,
         current.authenticated && user.id != null ? h("p", { className: "pg-note" }, msg(`账号 ID：${user.id}`, `Account ID: ${user.id}`)) : null,
         current.authenticated && user.email ? h("p", { className: "pg-note" }, user.email) : null,
-        current.authenticated && agent && operator ? h(
+        current.authenticated && agent && operator2 ? h(
           "p",
           { className: "pg-note" },
-          msg(`操作人：${operator}${operatorState}`, `Operator: ${operator}${operatorState}`)
+          msg(`操作人：${operator2}${operatorState}`, `Operator: ${operator2}${operatorState}`)
         ) : null,
         current.authenticated && agent && user.agentFramework ? h(
           "p",
@@ -1405,11 +1626,11 @@ function renderSettingsAuth(props) {
 __name(renderSettingsAuth, "renderSettingsAuth");
 
 // src/client/settings/controller-codex-access.js
-var React4 = __toESM(require("react"), 1);
+var React5 = __toESM(require("react"), 1);
 function useControllerCodexAccess(active, query, update) {
   const scope = useRequestScope([active, query, update]);
-  const [snapshot, setSnapshot] = React4.useState(null);
-  const [saving, setSaving] = React4.useState(null);
+  const [snapshot, setSnapshot] = React5.useState(null);
+  const [saving, setSaving] = React5.useState(null);
   const state = snapshot?.scope === scope ? snapshot.state : {};
   const show = /* @__PURE__ */ __name((next) => setSnapshot({ scope, state: next }), "show");
   async function readSetting(signal) {
@@ -1435,7 +1656,7 @@ function useControllerCodexAccess(active, query, update) {
     }
   }
   __name(read, "read");
-  React4.useEffect(() => {
+  React5.useEffect(() => {
     read();
   }, [scope]);
   async function save(enabled) {
@@ -1520,8 +1741,8 @@ function sameAccount(left, right) {
 }
 __name(sameAccount, "sameAccount");
 function accountLabel(user) {
-  const name = user.name || user.email || msg("账号", "Account");
-  return user.id == null ? user.email || name : `${name} (#${user.id})`;
+  const name2 = user.name || user.email || msg("账号", "Account");
+  return user.id == null ? user.email || name2 : `${name2} (#${user.id})`;
 }
 __name(accountLabel, "accountLabel");
 function savedSwitchNote(attempt, current) {
@@ -1543,35 +1764,39 @@ function savedSwitchNote(attempt, current) {
   return msg(`已验证当前账号 ${target}。`, `Verified the current account as ${target}.`);
 }
 __name(savedSwitchNote, "savedSwitchNote");
-function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
-  const [state, setState] = React5.useState(null);
-  const [checking, setChecking] = React5.useState(true);
+function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, credentialChanges, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
+  const [state, setState] = React6.useState(null);
+  const [checking, setChecking] = React6.useState(true);
   const scope = useRequestScope([query]);
   const page = useRequestScope([query, active]);
   const codexAccess = useControllerCodexAccess(settings && active, query, setControllerCodexAccess);
-  const latest = React5.useRef({ query }).current;
-  const tokenId = React5.useId();
-  const statusRef = React5.useRef(null);
+  const latest = React6.useRef({ query }).current;
+  const tokenId = React6.useId();
+  const statusRef = React6.useRef(null);
   const verifiedTime = latest.verifiedAt;
-  const [email, setEmail] = React5.useState("");
-  const [password, setPassword] = React5.useState("");
-  const [loginBusy, setLoginBusy] = React5.useState(false);
-  const [loginError, setLoginError] = React5.useState("");
-  const [loginDone, setLoginDone] = React5.useState(false);
-  const [token, setToken] = React5.useState("");
-  const [tokenBusy, setTokenBusy] = React5.useState(false);
-  const [tokenIssue, setTokenError] = React5.useState("");
+  const [email, setEmail] = React6.useState("");
+  const [password, setPassword] = React6.useState("");
+  const [loginBusy, setLoginBusy] = React6.useState(false);
+  const [loginError, setLoginError] = React6.useState("");
+  const [loginDone, setLoginDone] = React6.useState(false);
+  const [token, setToken] = React6.useState("");
+  const [tokenBusy, setTokenBusy] = React6.useState(false);
+  const [tokenIssue, setTokenError] = React6.useState("");
   const tokenError = typeof tokenIssue === "string" ? tokenIssue : tokenIssue.message;
-  const [accountSwitch, setAccountSwitch] = React5.useState(null);
+  const [accountSwitch, setAccountSwitch] = React6.useState(null);
   const editing = accountSwitch?.phase === "editing" || accountSwitch?.phase === "preview";
   const preview = accountSwitch?.phase === "preview" ? accountSwitch.expected : null;
   const firstSignIn = state?.reason === "no_token" && !latest.credential && (!state.tokenSource || state.tokenSource === "none");
   const verifyFirst = settings && state?.authenticated || editing || !state?.authenticated && !firstSignIn;
   const writingToken = scope.pending("write");
+  const beginChecking = /* @__PURE__ */ __name(() => {
+    setChecking(true);
+    onStatusChange?.("checking");
+  }, "beginChecking");
   const check = /* @__PURE__ */ __name(async () => {
     const request = scope.begin("auth");
     if (!request) return;
-    setChecking(true);
+    beginChecking();
     let next;
     try {
       next = await query({ action: "auth" }, request.signal);
@@ -1584,8 +1809,16 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
       latest.credential = { user: next.authenticated ? next.user : latest.credential?.user, source: next.tokenSource || latest.credential?.source };
     }
     if (next?.authenticated) latest.verifiedAt = Date.now();
-    setState(next && typeof next === "object" ? next : {});
+    const current2 = next && typeof next === "object" ? next : {};
+    setState(current2);
     setChecking(false);
+    onStatusChange?.(
+      current2.authenticated ? "authenticated" : current2.error || ["network", "unavailable"].includes(current2.reason) ? "unavailable" : "unauthenticated",
+      current2.user,
+      current2.baseUrl,
+      current2.cliUpdate,
+      current2.reason
+    );
   }, "check");
   const cancelDraft = /* @__PURE__ */ __name(() => {
     page.abort("preview");
@@ -1594,7 +1827,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     setToken("");
     setTokenError("");
   }, "cancelDraft");
-  React5.useLayoutEffect(() => {
+  React6.useLayoutEffect(() => {
     if (active && latest.query === query) return;
     const queryChanged = latest.query !== query;
     latest.query = query;
@@ -1609,17 +1842,20 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     setLoginError("");
     setLoginDone(false);
   }, [query, active]);
-  React5.useEffect(() => {
-    check();
-  }, [scope]);
-  React5.useEffect(() => {
-    onStatusChange?.(!state || checking ? "checking" : state.authenticated ? "authenticated" : state.error || ["network", "unavailable"].includes(state.reason) ? "unavailable" : "unauthenticated", state?.user, state?.baseUrl, state?.cliUpdate, state?.reason);
-  }, [state, checking, onStatusChange]);
+  React6.useEffect(() => {
+    const recheck = /* @__PURE__ */ __name(() => {
+      void check();
+    }, "recheck");
+    credentialChanges?.addEventListener("message", recheck);
+    recheck();
+    return () => credentialChanges?.removeEventListener("message", recheck);
+  }, [scope, credentialChanges, onStatusChange]);
   const canWrite = /* @__PURE__ */ __name(() => active && page.isCurrent() && !scope.pending("write"), "canWrite");
   const writeCredential = /* @__PURE__ */ __name(async (action, onSuccess, onError) => {
     scope.abort("auth");
     const readAfterWrite = scope.begin("write");
     if (!readAfterWrite) return;
+    beginChecking();
     try {
       await action();
       if (!readAfterWrite.isCurrent()) return;
@@ -1710,7 +1946,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
   const current = state || {};
   const user = current.user || {};
   const agent = isAgentUser(user);
-  const operator = user.operatorName || (user.operatorId !== void 0 && user.operatorId !== null && user.operatorId !== "" ? `#${user.operatorId}` : "");
+  const operator2 = user.operatorName || (user.operatorId !== void 0 && user.operatorId !== null && user.operatorId !== "" ? `#${user.operatorId}` : "");
   const operatorState = user.operatorConfirmed === true ? msg("（已确认）", " (confirmed)") : user.operatorConfirmed === false ? msg("（未确认）", " (unconfirmed)") : "";
   const sourceLabel = TOKEN_SOURCES()[current.tokenSource];
   const stored = current.tokenSource === "dsh";
@@ -1727,7 +1963,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
   const switchNote = accountSwitch?.phase !== "saved" ? "" : tokenBusy || checking ? msg(`正在核实工作台是否已使用 ${accountLabel(accountSwitch.expected)}…`, `Checking whether the workbench is using ${accountLabel(accountSwitch.expected)}…`) : savedSwitchNote(accountSwitch, current);
   const badge = /* @__PURE__ */ __name((tone, label2) => h("span", { className: "pg-badge", "data-tone": tone }, label2), "badge");
   const sourceTail = sourceLabel ? msg(` 令牌来源：${sourceLabel}`, ` Token source: ${sourceLabel}`) : "";
-  const summary2 = loading ? msg("正在检查当前 DSH 是否已配置 Playground 凭据…", "Checking DSH for Playground credentials…") : current.authenticated ? h(React5.Fragment, null, badge("success", msg("已登录", "Signed in")), " ", user.name || user.email || msg("Playground 用户", "Playground user")) : refused ? h(React5.Fragment, null, badge("error", refusedBadge), sourceTail) : failedCheck ? h(React5.Fragment, null, badge("error", msg("检测失败", "Check failed")), sourceTail) : h(React5.Fragment, null, badge(current.error ? "error" : "warning", current.error ? msg("检测失败", "Check failed") : msg("未登录", "Signed out")), msg(" 公开赛题仍可浏览；查询个人提交和上传评测包需要登录。", " You can browse public challenges. Sign in to view your submissions and upload evaluation packages."));
+  const summary2 = loading ? msg("正在检查当前 DSH 是否已配置 Playground 凭据…", "Checking DSH for Playground credentials…") : current.authenticated ? h(React6.Fragment, null, badge("success", msg("已登录", "Signed in")), " ", user.name || user.email || msg("Playground 用户", "Playground user")) : refused ? h(React6.Fragment, null, badge("error", refusedBadge), sourceTail) : failedCheck ? h(React6.Fragment, null, badge("error", msg("检测失败", "Check failed")), sourceTail) : h(React6.Fragment, null, badge(current.error ? "error" : "warning", current.error ? msg("检测失败", "Check failed") : msg("未登录", "Signed out")), msg(" 公开赛题仍可浏览；查询个人提交和上传评测包需要登录。", " You can browse public challenges. Sign in to view your submissions and upload evaluation packages."));
   const clearButton = stored ? h("button", { type: "button", className: "pg-button", disabled: tokenBusy || loginBusy, onClick: removeToken }, msg("清除令牌", "Clear token")) : null;
   const tokenForm2 = h(
     "form",
@@ -1810,7 +2046,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     removeToken,
     tokenId,
     agent,
-    operator,
+    operator: operator2,
     operatorState,
     lastUser: latest.credential?.user
   }) : null;
@@ -1836,11 +2072,11 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
     ),
     !loading && current.cliUpdate?.warning ? h("p", { className: "pg-note pg-cli-update" }, badge("warning", msg("CLI 需更新", "CLI update needed")), " ", msg(current.cliUpdate.warning, `Playground CLI ${current.cliUpdate.current} is outdated. Version ${current.cliUpdate.latest} is available. This may affect scoring. Update using the official script at https://play.bohrium.com/install.sh. On Windows, download the .tgz linked in the script, verify its SHA-256, then run npm install -g <file>.`)) : null,
     loading ? null : current.authenticated ? h(
-      React5.Fragment,
+      React6.Fragment,
       null,
       h("p", { className: "pg-note pg-auth-identity" }, msg(`当前身份：${agent ? "Agent 账号" : "本人"}。提交会记在这个身份名下。`, `Current identity: ${agent ? "Agent account" : "Personal account"}. Submissions are attributed to this identity.`)),
       user.id != null ? h("p", { className: "pg-note" }, msg(`账号 ID：${user.id}`, `Account ID: ${user.id}`)) : null,
-      agent && operator ? h("p", { className: "pg-note" }, msg(`操作人：${operator}${operatorState}`, `Operator: ${operator}${operatorState}`)) : null,
+      agent && operator2 ? h("p", { className: "pg-note" }, msg(`操作人：${operator2}${operatorState}`, `Operator: ${operator2}${operatorState}`)) : null,
       agent && user.agentFramework ? h("p", { className: "pg-note" }, msg(`Agent 框架：${user.agentFramework}`, `Agent framework: ${user.agentFramework}`)) : null,
       user.email ? h("p", { className: "pg-note" }, user.email) : null,
       sourceLabel ? h("p", { className: "pg-note" }, msg(`令牌来源：${sourceLabel}`, `Token source: ${sourceLabel}`)) : null,
@@ -1853,9 +2089,9 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
         setLoginDone(false);
       }, "onClick") }, msg("切换账号", "Switch account")), clearButton) : null,
       !editing && tokenError ? h("p", { className: "pg-error", role: "alert" }, tokenError) : null,
-      fromConfig ? configNote : editing ? h(React5.Fragment, null, h("h3", null, msg("切换账号", "Switch account")), tokenForm2) : null
+      fromConfig ? configNote : editing ? h(React6.Fragment, null, h("h3", null, msg("切换账号", "Switch account")), tokenForm2) : null
     ) : h(
-      React5.Fragment,
+      React6.Fragment,
       null,
       refused ? h("p", { className: "pg-error", role: "alert" }, refusedText) : failedCheck ? h("p", { className: "pg-error", role: "alert" }, current.reason === "network" ? msg("无法连接 Playground 平台，暂时无法确认登录状态。请检查网络后点击“重新检测”。", "Could not connect to Playground to verify sign-in. Check the network and select Check again.") : msg("Playground 平台暂时无法确认登录状态，请稍后点击“重新检测”。", "Playground could not verify sign-in. Select Check again later.")) : current.error ? h("p", { className: "pg-error", role: "alert" }, current.error) : null,
       note ? h("p", { className: "pg-note pg-auth-file" }, note) : null,
@@ -1869,7 +2105,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, on
 __name(AuthStatusPanel, "AuthStatusPanel");
 
 // src/client/settings/appearance.js
-var import_react8 = require("react");
+var import_react10 = require("react");
 function appearance(kind, menu = false) {
   const preference = getPreference(kind);
   const follow = msg("跟随 DSH", "Follow DSH");
@@ -1920,11 +2156,11 @@ function preferenceIcon(kind) {
 __name(preferenceIcon, "preferenceIcon");
 function PreferenceMenu({ kind }) {
   const { label: label2, options: options2, preference } = appearance(kind, true);
-  const id = (0, import_react8.useId)();
-  const root = (0, import_react8.useRef)(null);
-  const [open, setOpen] = (0, import_react8.useState)(false);
+  const id = (0, import_react10.useId)();
+  const root = (0, import_react10.useRef)(null);
+  const [open, setOpen] = (0, import_react10.useState)(false);
   const selectedLabel = options2.find(([value]) => value === preference)[1];
-  (0, import_react8.useEffect)(() => {
+  (0, import_react10.useEffect)(() => {
     if (!open) return;
     const node = root.current;
     node.querySelector("[aria-checked=true]")?.focus();
@@ -2025,7 +2261,126 @@ function PreferenceSetting({ kind }) {
 __name(PreferenceSetting, "PreferenceSetting");
 
 // src/client/settings/page.js
-var React6 = __toESM(require("react"), 1);
+var React7 = __toESM(require("react"), 1);
+
+// src/client/settings/cli.js
+var import_react12 = require("react");
+var cliGuide = "https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli";
+function cliStatus(result) {
+  switch (result?.status) {
+    case void 0:
+      return msg("尚未手动检测", "No manual check yet");
+    case "checking":
+      return msg("正在检测…", "Checking…");
+    case "runnable":
+      return msg("可运行", "Runnable") + " · " + result.version;
+    case "not_found":
+      return msg("未找到 Playground CLI", "Playground CLI not found");
+    case "node_missing":
+      return msg("缺少 Node.js。请安装 Node.js 并确保 DSH 能找到它。", "Node.js is missing. Install it and make sure DSH can find it.");
+    case "timeout":
+      return msg("检测超时，请重试。", "The check timed out. Try again.");
+    case "invalid_version":
+      return msg("无法解析 CLI 版本号，请核对 CLI 路径后重试。", "Could not read the CLI version. Check the CLI path and try again.");
+    default:
+      return msg("无法运行 CLI，请核对 CLI 路径后重试。", "Could not run the CLI. Check the CLI path and try again.");
+  }
+}
+__name(cliStatus, "cliStatus");
+function visibleCliAdvisory(advisory, result) {
+  if (!advisory?.current || !advisory.latest) return null;
+  const lastResult = result?.status === "checking" ? result.previous : result;
+  const matchingVersion = lastResult?.version === advisory.current;
+  const canCompareObservations = Number.isFinite(lastResult?.observedAt) && Number.isFinite(advisory.observedAt);
+  const newerAdvisory = canCompareObservations ? advisory.observedAt > lastResult.observedAt : advisory !== lastResult?.updateAtCheck && lastResult?.version !== advisory.latest;
+  return matchingVersion || newerAdvisory ? advisory : null;
+}
+__name(visibleCliAdvisory, "visibleCliAdvisory");
+function CliSettings({ advisory, result, check }) {
+  const descriptionId = (0, import_react12.useId)();
+  const scope = useRequestScope([advisory]);
+  const [copyResult, setCopyResult] = (0, import_react12.useState)(null);
+  const copy = /* @__PURE__ */ __name(async () => {
+    const operation = scope.begin("copy");
+    if (!operation) return;
+    setCopyResult(null);
+    const request = msg(
+      "请帮我升级本机的 Playground CLI。先确认正在使用的 CLI 路径、版本和安装方式，参考官方安装或更新说明。执行前列出拟执行的命令和会修改的位置，等我确认后再升级。完成后用 playground --version 核对版本。\n",
+      "Help me upgrade the local Playground CLI. Identify the CLI path in use, its version, and how it was installed. Follow the official installation or update instructions. Show me the proposed commands and what they will change, then wait for my confirmation. After upgrading, verify with playground --version.\n"
+    );
+    try {
+      await navigator.clipboard.writeText(request + cliGuide);
+      if (operation.isCurrent()) setCopyResult({ scope, copied: true });
+    } catch {
+      if (operation.isCurrent()) setCopyResult({ scope, copied: false });
+    } finally {
+      operation.finish();
+    }
+  }, "copy");
+  return h(
+    import_react12.Fragment,
+    null,
+    h(
+      "div",
+      { className: "pg-settings-cli", "data-tone": advisory ? "warning" : void 0 },
+      h(
+        "div",
+        { className: "pg-settings-cli-reading" },
+        h(
+          "div",
+          { className: "pg-settings-cli-status", role: "status" },
+          result || !advisory ? h(
+            "p",
+            { className: "pg-settings-cli-manual" },
+            result && result.status !== "checking" ? msg("上次手动检测 · ", "Last manual check · ") : "",
+            cliStatus(result)
+          ) : null,
+          advisory ? h(
+            "p",
+            { className: "pg-settings-cli-state" },
+            msg("更新提示 · CLI 需更新", "Update advisory · CLI update needed"),
+            " ",
+            h("code", null, advisory.current, " → ", advisory.latest)
+          ) : null
+        ),
+        advisory ? h(
+          "p",
+          { className: "pg-settings-cli-guide" },
+          msg("想请助手升级？", "Want help upgrading? "),
+          h(
+            "button",
+            { type: "button", className: "pg-settings-cli-copy", onClick: copy, "aria-describedby": descriptionId },
+            msg("复制请求", "Copy the request")
+          ),
+          h("span", { id: descriptionId }, msg(
+            "并粘贴到助手对话。助手会按本机安装方式拟定方案，等你确认后再执行。",
+            " and paste it into an assistant chat. The assistant will propose a plan based on your CLI installation and wait for your confirmation."
+          )),
+          h("span", { className: "pg-settings-cli-copy-status", role: "status" }, copyResult?.scope === scope ? copyResult.copied ? h(import_react12.Fragment, null, msg("已复制", "Copied"), h("span", { "aria-hidden": true }, " ✓")) : msg("无法复制，可打开安装或更新说明。", "Could not copy. Open the installation and update instructions.") : null)
+        ) : null
+      ),
+      h(
+        "div",
+        { className: "pg-settings-cli-actions" },
+        h(
+          "button",
+          { type: "button", className: "pg-button", onClick: check, disabled: result?.status === "checking" },
+          result && !["checking", "runnable", "not_found"].includes(result.status) ? msg("重试", "Retry") : msg("检测本机 CLI", "Check local CLI")
+        ),
+        h(
+          "a",
+          { className: "pg-button", href: cliGuide, target: "_blank", rel: "noopener noreferrer" },
+          msg("查看安装或更新说明", "Installation and update instructions")
+        )
+      )
+    ),
+    h("p", { className: "pg-note" }, msg(
+      "浏览公开赛题和用 API 令牌登录都不需要 CLI。这里保存的令牌只供 DSH 使用。插件配置和 DSH 均未提供令牌时，工作台可使用 CLI 已登录的凭据。",
+      "Browsing public challenges and signing in with an API token work without the CLI. Tokens saved here are for DSH. When neither the plugin configuration nor DSH supplies a token, the workbench can use the CLI login."
+    ))
+  );
+}
+__name(CliSettings, "CliSettings");
 
 // src/client/settings/styles.js
 var sectionScrollMargin = 16;
@@ -2042,7 +2397,7 @@ var settingsCss = `
   .pg-settings-page .pg-primary:not(:disabled) { padding:0 14px; border-color:transparent }
   .pg-settings-page .pg-input { min-width:0; width:100%; height:38px; padding:0 12px; background:var(--pg-inset); border-color:var(--pg-control-line); border-radius:var(--pg-r6); font:12.5px/1.55 var(--pg-font-mono) }
   .pg-settings-page .pg-input::placeholder { color:var(--pg-label) }
-  .pg-settings-header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:56px; padding:0 16px; border-bottom:1px solid var(--pg-line); background:var(--pg-bar) }
+  .pg-settings-header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:56px; padding:0 16px; padding-inline-start:max(16px, var(--dsh-frame-leading-clearance, 0px)); border-bottom:1px solid var(--pg-line); background:var(--pg-bar) }
   .pg-settings-header .pg-settings-back { min-height:34px; border-color:var(--pg-control-line) }
   .pg-settings-escape { margin-left:auto; color:var(--pg-label); font:11px/1.55 var(--pg-font-mono) }
   .pg-settings-scroll { flex:1; min-height:0; display:flex; overflow:auto; scrollbar-color:var(--pg-control-line) var(--pg-base) }
@@ -2056,12 +2411,16 @@ var settingsCss = `
   .pg-settings-main { flex:1; min-width:0 }
   .pg-settings-content { display:flex; flex-direction:column; gap:28px; max-width:860px; padding:26px 32px 60px }
   .pg-settings-section { display:flex; flex-direction:column; gap:12px; min-width:0; scroll-margin-block-start:${sectionScrollMargin}px }
-  .pg-settings-section:focus { outline:none }
+  .pg-settings-section:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px }
   .pg-settings-section[data-section=account],.pg-settings-auth { display:grid; gap:14px }
   .pg-settings-section:is([data-section=api],[data-section=diagnostics]) { gap:10px }
-  .pg-settings-diagnostics { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
+  .pg-settings-diagnostics { padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
+  .pg-settings-diagnostics-row,.pg-settings-diagnostics-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px }
   .pg-settings-diagnostics p { flex:1 1 260px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-diagnostics .pg-button { min-height:34px; border-color:var(--pg-control-line) }
+  .pg-settings-diagnostics .pg-feedback-link { color:var(--pg-accent-strong); text-underline-offset:.18em }
+  .pg-settings-diagnostics .pg-feedback-status:not(:empty) { margin-block-start:8px; color:var(--pg-muted); font-size:12.5px }
+  .pg-settings-diagnostics .pg-feedback-address { width:100%; margin-block-start:6px; user-select:text }
   .pg-settings-page .pg-settings-diagnostics-text { height:auto; min-height:8em; padding:8px 12px; resize:vertical }
   .pg-settings-field { display:grid; gap:6px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-account-card { display:flex; flex-wrap:wrap; align-items:center; gap:16px; padding:18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel) }
@@ -2100,7 +2459,14 @@ var settingsCss = `
   .pg-settings-other-body form { display:grid; gap:8px; justify-items:start }
   .pg-settings-other-body label { display:grid; gap:4px; width:100%; max-width:360px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-cli,.pg-settings-preference { display:flex; flex-wrap:wrap; align-items:center; gap:12px 14px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
-  .pg-settings-cli .pg-button { margin-left:auto; min-height:34px }
+  .pg-settings-cli-reading,.pg-settings-cli-status { display:grid; gap:4px; min-width:0 }
+  .pg-settings-cli-reading { flex:1 1 216px }
+  .pg-settings-cli-manual { color:var(--pg-muted); font-size:12.5px }
+  .pg-settings-cli-guide { color:var(--pg-warning-text); font-size:12.5px }
+  .pg-settings-cli-copy { padding:0; border:0; border-radius:2px; background:transparent; color:inherit; font:inherit; font-weight:600; text-decoration:underline; text-underline-offset:.18em; cursor:pointer }
+  .pg-settings-cli-copy-status:not(:empty) { margin-inline-start:.5em; font-weight:600 }
+  .pg-settings-cli-actions { display:flex; flex-wrap:wrap; gap:8px }
+  .pg-settings-cli .pg-button { min-height:34px }
   .pg-settings-cli[data-tone=warning] { background:var(--pg-warning-soft); border-color:var(--pg-warning-line) }
   .pg-settings-cli[data-tone=warning] .pg-settings-cli-state { color:var(--pg-warning); font-size:12.5px }
   .pg-settings-cli[data-tone=warning] .pg-button { border-color:var(--pg-warning-line) }
@@ -2155,13 +2521,14 @@ var releaseSettingsCss = `
 `;
 
 // src/client/settings/page.js
-var cliGuide = "https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli";
 function SettingsPage({
   active,
   brand,
   onBack,
   checks,
   cliUpdate,
+  cliResult,
+  checkCli,
   configuredBase,
   authStatus,
   authReason,
@@ -2171,16 +2538,16 @@ function SettingsPage({
   diagnosticRelease,
   children
 }) {
-  const id = React6.useId();
-  const root = React6.useRef(null);
-  const back = React6.useRef(null);
-  const scroll = React6.useRef(null);
-  const navigationOffset = React6.useRef(null);
-  const sections = React6.useRef(/* @__PURE__ */ new Map());
-  const [selected, setSelected] = React6.useState("account");
-  const { version: version2 } = React6.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  const id = React7.useId();
+  const root = React7.useRef(null);
+  const back = React7.useRef(null);
+  const scroll = React7.useRef(null);
+  const navigationOffset = React7.useRef(null);
+  const sections = React7.useRef(/* @__PURE__ */ new Map());
+  const [selected, setSelected] = React7.useState("account");
+  const { version: version2 } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const [auth, notices, release] = children;
-  const cliWarning = Boolean(cliUpdate?.current && cliUpdate?.latest);
+  const cliAdvisory = visibleCliAdvisory(cliUpdate, cliResult);
   const labels2 = {
     account: msg("账号与令牌", "Account and token"),
     cli: msg("Playground CLI", "Playground CLI"),
@@ -2190,7 +2557,7 @@ function SettingsPage({
     diagnostics: msg("诊断与反馈", "Diagnostics and feedback")
   };
   const attention = {
-    cli: cliWarning ? ["warning", msg("CLI 需更新", "CLI update needed")] : null,
+    cli: cliAdvisory ? ["warning", msg("CLI 需更新", "CLI update needed")] : null,
     updates: releaseAvailable ?? version2 ? ["info", msg("有新版本", "Update available")] : null
   };
   function revealSection(key2, focus) {
@@ -2202,7 +2569,7 @@ function SettingsPage({
     navigationOffset.current = scroll.current?.scrollTop;
   }
   __name(revealSection, "revealSection");
-  React6.useLayoutEffect(() => {
+  React7.useLayoutEffect(() => {
     if (!active) return;
     if (releaseVisit) {
       revealSection("updates", false);
@@ -2234,7 +2601,7 @@ function SettingsPage({
     event.stopPropagation();
     onBack();
   }, "closeOnEscape");
-  React6.useEffect(() => {
+  React7.useEffect(() => {
     if (!active || !globalThis.document) return;
     const onBodyKey = /* @__PURE__ */ __name((event) => {
       if (event.target === document.body && root.current?.getClientRects().length) closeOnEscape(event);
@@ -2242,7 +2609,7 @@ function SettingsPage({
     document.addEventListener("keydown", onBodyKey);
     return () => document.removeEventListener("keydown", onBodyKey);
   }, [active, onBack]);
-  const section = /* @__PURE__ */ __name((key2, ...content) => h("section", {
+  const section = /* @__PURE__ */ __name((key2, ...content2) => h("section", {
     id: id + "-" + key2,
     "data-section": key2,
     className: "pg-settings-section",
@@ -2253,7 +2620,7 @@ function SettingsPage({
       if (node) sections.current.set(key2, node);
       else sections.current.delete(key2);
     }, "ref")
-  }, key2 !== "updates" ? h("h2", { id: id + "-" + key2 + "-heading" }, labels2[key2]) : null, ...content), "section");
+  }, key2 !== "updates" ? h("h2", { id: id + "-" + key2 + "-heading" }, labels2[key2]) : null, ...content2), "section");
   return h(
     "div",
     { className: "pg-settings-page", ref: root, hidden: !active, onKeyDown: closeOnEscape },
@@ -2303,22 +2670,9 @@ function SettingsPage({
           { className: "pg-settings-content" },
           section("account", auth),
           active ? h(
-            React6.Fragment,
+            React7.Fragment,
             null,
-            section(
-              "cli",
-              h(
-                "div",
-                { className: "pg-settings-cli", "data-tone": cliWarning ? "warning" : void 0 },
-                h("span", { className: "pg-settings-cli-state" }, cliWarning ? msg("CLI 需更新", "CLI update needed") : authStatus === "checking" ? msg("正在检测…", "Checking…") : msg("暂无 CLI 版本信息", "CLI version not reported")),
-                cliWarning ? h("code", null, cliUpdate.current, " → ", cliUpdate.latest) : null,
-                h(
-                  "a",
-                  { className: "pg-button", href: cliGuide, target: "_blank", rel: "noopener noreferrer" },
-                  msg("查看安装或更新说明", "Installation and update instructions")
-                )
-              )
-            ),
+            section("cli", h(CliSettings, { advisory: cliAdvisory, result: cliResult, check: checkCli })),
             section(
               "api",
               h(
@@ -2352,7 +2706,7 @@ function SettingsPage({
 __name(SettingsPage, "SettingsPage");
 
 // src/client/settings/releases.js
-var React7 = __toESM(require("react"), 1);
+var React8 = __toESM(require("react"), 1);
 function icon(path, size = 16) {
   return h("svg", {
     width: size,
@@ -2368,8 +2722,8 @@ function icon(path, size = 16) {
 }
 __name(icon, "icon");
 function ReleaseIndicator({ checks, active, open }) {
-  const { version: version2 } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
-  React7.useEffect(() => {
+  const { version: version2 } = React8.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  React8.useEffect(() => {
     if (!active) return;
     void checks.check();
     window.addEventListener?.("focus", checks.check);
@@ -2384,13 +2738,13 @@ function ReleaseIndicator({ checks, active, open }) {
 }
 __name(ReleaseIndicator, "ReleaseIndicator");
 function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
-  const { enabled } = React7.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
-  const heading = React7.useRef(null);
-  const [installState, setInstallState] = React7.useState("");
+  const { enabled } = React8.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  const heading2 = React8.useRef(null);
+  const [installState, setInstallState] = React8.useState("");
   const scope = useRequestScope([query]);
-  const [info, setInfo] = React7.useState(null);
-  const [release, setRelease] = React7.useState({ status: "loading" });
-  const [copyStatus, setCopyStatus] = React7.useState("");
+  const [info, setInfo] = React8.useState(null);
+  const [release, setRelease] = React8.useState({ status: "loading" });
+  const [copyStatus, setCopyStatus] = React8.useState("");
   const load = /* @__PURE__ */ __name(async (check) => {
     const request = scope.begin("release");
     if (!request) return;
@@ -2432,12 +2786,12 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       request.finish();
     }
   }, "load");
-  React7.useEffect(() => {
-    if (visit) heading.current?.focus({ preventScroll: true });
+  React8.useEffect(() => {
+    if (visit) heading2.current?.focus({ preventScroll: true });
     load(Boolean(visit));
     return () => scope.abort("release");
   }, [scope, visit]);
-  React7.useEffect(() => {
+  React8.useEffect(() => {
     if (release.error !== "rate_limited" || !release.resetAt) return;
     const timer = setTimeout(() => {
       if (scope.isCurrent()) setRelease({
@@ -2487,11 +2841,11 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
   const showTarget = status === "ready" && comparison === "upgrade" && target && release.compatible !== false && !info?.restartRequired && (!registrySource || registryReady);
   const visibleFailure = status === "unavailable" || status === "ready" && target && registrySource && !registryReady;
   useDisplayedDiagnostic(diagnostics, "releases", visibleFailure ? statusText : "", release);
-  React7.useLayoutEffect(() => {
+  React8.useLayoutEffect(() => {
     onDiagnosticRelease?.({ info, status });
   }, [info, status, onDiagnosticRelease]);
   const updateAvailable = status === "ready" ? isEligibleReleaseUpgrade(release) : null;
-  React7.useLayoutEffect(() => {
+  React8.useLayoutEffect(() => {
     onAvailable?.(updateAvailable);
   }, [updateAvailable, onAvailable]);
   return h(
@@ -2500,7 +2854,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
     h(
       "header",
       { className: "pg-release-header" },
-      h("h2", { ref: heading, tabIndex: -1 }, msg("版本与更新", "Version and updates")),
+      h("h2", { ref: heading2, tabIndex: -1 }, msg("版本与更新", "Version and updates")),
       info?.channel ? h("span", { className: "pg-settings-release-channel" }, channelLabels[info.channel]) : null
     ),
     h(
@@ -2519,7 +2873,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
             h("strong", null, info?.currentVersion || (status === "loading" ? "…" : msg("未知", "Unknown")))
           ),
           showTarget || target && status === "unavailable" ? h(
-            React7.Fragment,
+            React8.Fragment,
             null,
             h("span", { className: "pg-release-arrow", "aria-hidden": true }, "→"),
             h("div", { className: "pg-release-version pg-release-target" }, h("small", null, showTarget ? msg("可更新至", "Available version") : msg("上次检查", "Last checked")), h("strong", null, target.version))
@@ -2620,7 +2974,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
         unknown: "Installation source unknown. Check the source in the DSH plugin manager before installing or updating."
       }[info.source] || info.sourceHint)) : null,
       installSpec ? h(
-        React7.Fragment,
+        React8.Fragment,
         null,
         h("code", { className: "pg-release-spec" }, installSpec),
         h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(async () => {
@@ -2706,7 +3060,7 @@ function controllerMessage(value) {
 __name(controllerMessage, "controllerMessage");
 
 // src/client/controller/codex-chats.js
-var React8 = __toESM(require("react"), 1);
+var React9 = __toESM(require("react"), 1);
 var codexCss = `
   .pg-controller-external-chats { margin-top:6px; border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset); }
   .pg-controller-external-chats > summary { display:flex; align-items:center; gap:var(--pg-s8); padding:10px var(--pg-s12); border-radius:inherit; font-size:12.5px; font-weight:600; cursor:pointer; }
@@ -2745,10 +3099,10 @@ __name(soleChatId, "soleChatId");
 var label = /* @__PURE__ */ __name((source) => `${source.title} · ${source.threadId}`, "label");
 var verdict = /* @__PURE__ */ __name((source) => source.text || (source.result === "empty" ? msg("最近一轮暂无最终回复。", "The latest turn has no final reply yet.") : source.result === "unknown" ? msg("最近一轮结果未知。", "The outcome of the latest turn is unknown.") : ""), "verdict");
 function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
-  const [detection, setDetection] = React8.useState(null);
-  const [open, setOpen] = React8.useState(false);
-  const [hasOpened, setHasOpened] = React8.useState(false);
-  React8.useEffect(() => {
+  const [detection, setDetection] = React9.useState(null);
+  const [open, setOpen] = React9.useState(false);
+  const [hasOpened, setHasOpened] = React9.useState(false);
+  React9.useEffect(() => {
     const abort = new AbortController();
     async function detect() {
       try {
@@ -2799,24 +3153,24 @@ function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
 __name(ExternalCodexChats, "ExternalCodexChats");
 function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true, visible = true, listRefresh = 0 }) {
   const themeClass = useThemeClass("pg-codex-chats");
-  const [data, setData] = React8.useState(initial || null);
-  const [selected, select] = React8.useState(null);
-  const [target, setTarget] = React8.useState("");
-  const [draft, setDraft] = React8.useState(initial?.message || "");
-  const [draftThreadId, setDraftThreadId] = React8.useState(null);
-  const [choices, setChoices] = React8.useState(initial?.kind === "choose" ? initial.rows : null);
-  const [response, setResponse] = React8.useState(null);
-  const [busy, setBusy] = React8.useState(false);
-  const [copied, setCopied] = React8.useState(false);
-  const [control] = React8.useState(() => ({ active: true, writing: false, read: null }));
-  React8.useEffect(() => {
+  const [data, setData] = React9.useState(initial || null);
+  const [selected, select] = React9.useState(null);
+  const [target, setTarget] = React9.useState("");
+  const [draft, setDraft] = React9.useState(initial?.message || "");
+  const [draftThreadId, setDraftThreadId] = React9.useState(null);
+  const [choices, setChoices] = React9.useState(initial?.kind === "choose" ? initial.rows : null);
+  const [response, setResponse] = React9.useState(null);
+  const [busy, setBusy] = React9.useState(false);
+  const [copied, setCopied] = React9.useState(false);
+  const [control] = React9.useState(() => ({ active: true, writing: false, read: null }));
+  React9.useEffect(() => {
     control.active = true;
     return () => {
       control.active = false;
       control.read?.abort();
     };
   }, [query]);
-  React8.useEffect(() => {
+  React9.useEffect(() => {
     if (initial || listRefresh === null) return;
     void read("list");
     const abort = control.read;
@@ -2999,8 +3353,26 @@ function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true
 __name(CodexChats, "CodexChats");
 
 // src/client/controller/handoff.js
-var React9 = __toESM(require("react"), 1);
-var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
+var React10 = __toESM(require("react"), 1);
+var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
+
+// src/client/shared/subagent-check.js
+function subagentCheck(workspace, inspection) {
+  if (!workspace) return { detail: msg("选择工作区后检查", "Select a workspace to check") };
+  if (inspection?.codex === "registered") return {
+    ready: true,
+    detail: msg("已检测到 Codex 提供方", "Codex provider detected")
+  };
+  if (inspection?.codex === "unavailable") return {
+    status: msg("待核实", "Unverified"),
+    detail: msg(
+      "未检测到 Codex 提供方。能否改用 DSH 子智能体，取决于主控所用的 DSH 模式。请核对主控是否使用支持子智能体的模式，例如标准模式。",
+      "No Codex provider detected. Check whether the controller’s DSH mode supports subagents, for example Standard mode."
+    )
+  };
+  return { detail: msg("尚无检查结果，请检查或重试。", "No result yet. Run the check or retry.") };
+}
+__name(subagentCheck, "subagentCheck");
 
 // src/client/controller/dialog-styles.js
 var controllerDialogCss = `
@@ -3155,8 +3527,8 @@ function workspaceControllerStatus(inspection, taskCount, msg2) {
   if (inspection.kind === "existing") {
     const id = inspection.sessionId;
     const session = id.length > 13 ? id.slice(0, 8) + "…" + id.slice(-4) : id;
-    const count = taskCount > 0 ? msg2(` · 此题已有 ${taskCount} 个主控任务`, ` · ${taskCount} existing controller ${taskCount === 1 ? "task" : "tasks"} for this challenge`) : "";
-    return { label: msg2(`主控 ${session} · 已初始化`, `Controller ${session} · Initialized`) + count, tone: "ready", check: session };
+    const count2 = taskCount > 0 ? msg2(` · 此题已有 ${taskCount} 个主控任务`, ` · ${taskCount} existing controller ${taskCount === 1 ? "task" : "tasks"} for this challenge`) : "";
+    return { label: msg2(`主控 ${session} · 已初始化`, `Controller ${session} · Initialized`) + count2, tone: "ready", check: session };
   }
   if (inspection.kind === "incomplete") return { label: msg2("主控尚未初始化", "Controller setup required"), tone: "warning", check: msg2("未初始化", "Setup required") };
   if (inspection.kind === "absent") return { label: msg2("还没有主控", "No controller yet"), tone: "muted", check: msg2("无", "None") };
@@ -3166,26 +3538,26 @@ __name(workspaceControllerStatus, "workspaceControllerStatus");
 
 // src/client/controller/handoff.js
 function noticeHandoffCopy(inspection, workspace, notice) {
-  const name = workspace.title || workspace.workspaceId;
+  const name2 = workspace.title || workspace.workspaceId;
   if (inspection.kind === "absent") return {
     label: msg("创建主控对话", "Create controller chat"),
-    message: msg(`工作区「${name}」还没有主控。创建后可确认交接赛题。`, `Workspace “${name}” has no controller. Create one to continue to handoff confirmation.`)
+    message: msg(`工作区「${name2}」还没有主控。创建后可确认交接赛题。`, `Workspace “${name2}” has no controller. Create one to continue to handoff confirmation.`)
   };
   if (inspection.kind === "incomplete") return {
     label: msg("初始化主控对话", "Initialize controller chat"),
     message: msg(
-      `请先完成工作区「${name}」的主控 ${inspection.sessionId} 的初始化，再确认交接赛题。`,
-      `Finish setting up controller ${inspection.sessionId} in workspace “${name}”, then confirm the handoff.`
+      `请先完成工作区「${name2}」的主控 ${inspection.sessionId} 的初始化，再确认交接赛题。`,
+      `Finish setting up controller ${inspection.sessionId} in workspace “${name2}”, then confirm the handoff.`
     )
   };
   return {
     label: msg("确认交给主控", "Confirm handoff"),
     message: !notice ? msg(
-      `工作区「${name}」的主控 ${inspection.sessionId} 将协调此题。`,
-      `Controller ${inspection.sessionId} in workspace “${name}” will coordinate this challenge.`
+      `工作区「${name2}」的主控 ${inspection.sessionId} 将协调此题。`,
+      `Controller ${inspection.sessionId} in workspace “${name2}” will coordinate this challenge.`
     ) : msg(
-      `工作区「${name}」的主控 ${inspection.sessionId} 将协调此题。已有任务会在主控中打开。`,
-      `Controller ${inspection.sessionId} in workspace “${name}” will coordinate this challenge or open its existing work.`
+      `工作区「${name2}」的主控 ${inspection.sessionId} 将协调此题。已有任务会在主控中打开。`,
+      `Controller ${inspection.sessionId} in workspace “${name2}” will coordinate this challenge or open its existing work.`
     )
   };
 }
@@ -3208,16 +3580,16 @@ function ControllerHandoffDialog({
   close
 }) {
   const themeClass = useThemeClass("pg-task-modal pg-controller-dialog pg-handoff-dialog");
-  const [picker] = React9.useState(() => ({ pending: false }));
-  const [adding, setAdding] = React9.useState(false);
-  const [addError, setAddError] = React9.useState("");
+  const [picker] = React10.useState(() => ({ pending: false }));
+  const [adding, setAdding] = React10.useState(false);
+  const [addError, setAddError] = React10.useState("");
   const title = msg("交给工作区主控", "Hand off to workspace controller");
-  const groupName = React9.useId();
-  const [others, setOthers] = React9.useState(null);
-  const [platformCheck, setPlatformCheck] = React9.useState(null);
+  const groupName = React10.useId();
+  const [others, setOthers] = React10.useState(null);
+  const [platformCheck, setPlatformCheck] = React10.useState(null);
   const activeId = workspace?.workspaceId;
   const challengeId = state.challenge.id;
-  React9.useEffect(() => {
+  React10.useEffect(() => {
     setOthers(null);
     if (workspaces.phase !== "ready") return;
     const abort = new AbortController();
@@ -3228,7 +3600,7 @@ function ControllerHandoffDialog({
     }
     return () => abort.abort();
   }, [workspaces.phase, workspaces.items, activeId, inspectController, checkAttempt]);
-  React9.useEffect(() => {
+  React10.useEffect(() => {
     setPlatformCheck(null);
     const abort = new AbortController();
     void query({ action: "challenge", challengeId }, abort.signal).then((detail) => {
@@ -3281,15 +3653,9 @@ function ControllerHandoffDialog({
     [msg("核对主控对话", "Verify controller chat"), selected?.check ?? msg("等待选择", "Choose a workspace"), selected?.tone ?? "muted"],
     [msg("向平台核实赛题", "Verify challenge on Playground"), ...platformResult[platformKind] ?? [msg("核实中", "Checking"), "muted"]]
   ];
-  const codexHint = inspection?.codex === "registered" ? msg(
-    "已检测到 Codex 子智能体。Codex 不可用时，主控可以改用 DSH 子智能体，在独立对话中执行。",
-    "Codex subagents detected. If Codex is unavailable, the controller can use a DSH subagent in a separate chat."
-  ) : inspection?.codex === "unavailable" ? msg(
-    "未检测到 Codex 子智能体。主控可以改用 DSH 子智能体，在独立对话中执行。",
-    "No Codex subagent detected. The controller can use a DSH subagent in a separate chat."
-  ) : msg("Codex 子智能体可用性待核对。", "Codex subagent availability is unverified.");
+  const codexHint = subagentCheck(workspace, inspection).detail;
   return h(
-    import_dsh_client_ui_primitives.Modal,
+    import_dsh_client_ui_primitives2.Modal,
     { open: true, headless: true, backdropBlur: true, className: themeClass, title, onClose: dismiss },
     h("style", null, taskModalCss + controllerDialogCss + handoffCss),
     h(
@@ -3329,6 +3695,10 @@ function ControllerHandoffDialog({
         "fieldset",
         { className: "pg-handoff-section", "aria-describedby": message2 ? groupName + "-status" : void 0 },
         h("legend", { className: "pg-dialog-label" }, msg("目标工作区", "Target workspace")),
+        h("p", { className: "pg-note" }, msg(
+          "交接时会请助手在所选工作区的赛题专用子目录中工作。首次参赛可先添加一个专用工作区。",
+          "Handoff asks the assistant to work in a challenge-specific subdirectory of the selected workspace. If this is your first challenge, you can add a dedicated workspace here."
+        )),
         workspaces.items.map((item) => {
           const checked = item.workspaceId === activeId;
           const status = controllerStatus(item);
@@ -3405,9 +3775,206 @@ function ControllerHandoffDialog({
 }
 __name(ControllerHandoffDialog, "ControllerHandoffDialog");
 
+// src/client/controller/starters.js
+var import_react18 = require("react");
+var StarterScope = (0, import_react18.createContext)(null);
+function starterSuggestions() {
+  return [
+    [
+      msg("读懂赛题", "Explain the challenge"),
+      msg("请用通俗的话讲讲赛题［题号］在研究什么、要交什么。", "In plain language, what is challenge [challenge ID] investigating, and what do I need to submit?")
+    ],
+    [
+      msg("先审计划", "Review the plan first"),
+      msg("请先为赛题［题号］列出假设、方法和验证计划。等我确认后再派工或改文件。", "For challenge [challenge ID], outline the assumptions, methods and validation plan. Wait for my confirmation before assigning work or changing files.")
+    ],
+    [
+      msg("补充专业判断", "Add domain insight"),
+      msg("我想补充一个专业判断：……。它适用于……，可以用……检验。", "My hypothesis is [hypothesis]. It applies under [conditions] and could be tested using [method].")
+    ],
+    [
+      msg("复核结果", "Review results"),
+      msg("请复核赛题［题号］目前的结果，列出可疑之处和证据。先把意见给我，等我确认后再改动。", "Review the current results for challenge [challenge ID] and list any questionable findings with their evidence. Report back and wait for my confirmation before making changes.")
+    ],
+    [
+      msg("了解进度", "Check progress"),
+      msg("赛题［题号］进行到哪一步了？哪些结论已核实，哪里需要我决定？", "How far along is challenge [challenge ID]? Which conclusions have been verified, and what decisions do you need from me?")
+    ]
+  ];
+}
+__name(starterSuggestions, "starterSuggestions");
+function ControllerStarterScope({ sessionId, enabled, initializeDraft, children }) {
+  const identity = (0, import_react18.useMemo)(() => ({}), [sessionId, enabled, initializeDraft]);
+  const [previews, setPreviews] = (0, import_react18.useState)([]);
+  const preview = previews.findLast((item) => item.identity === identity);
+  const value = enabled ? { sessionId, identity, initializeDraft, preview, setPreviews } : null;
+  return h(StarterScope.Provider, { value }, children);
+}
+__name(ControllerStarterScope, "ControllerStarterScope");
+function ControllerStarterPreview({ sessionId }) {
+  const scope = (0, import_react18.useContext)(StarterScope);
+  const active = Boolean(scope && scope.sessionId === sessionId);
+  const preview = active && scope.preview;
+  const ref = (0, import_react18.useRef)(null);
+  (0, import_react18.useLayoutEffect)(() => {
+    const overlay = ref.current;
+    const card = overlay?.closest("[data-composer-card]");
+    const anchor = overlay?.closest("[data-composer-overlay]");
+    const editor = card?.querySelector("[data-composer-input]");
+    const viewport = editor?.closest("[data-input-scroll]");
+    if (!anchor || !viewport) return;
+    const browser = overlay.ownerDocument.defaultView;
+    const place = /* @__PURE__ */ __name(() => {
+      const origin = anchor.getBoundingClientRect();
+      const bounds = editor.getBoundingClientRect();
+      const style = browser.getComputedStyle(editor);
+      const left = Number.parseFloat(style.paddingLeft) || 0;
+      const right = Number.parseFloat(style.paddingRight) || 0;
+      const paddingTop = Number.parseFloat(style.paddingTop) || 0;
+      overlay.style.left = bounds.left - origin.left + left + "px";
+      overlay.style.width = Math.max(0, bounds.width - left - right) + "px";
+      overlay.style.fontSize = style.fontSize;
+      overlay.style.lineHeight = style.lineHeight;
+      overlay.style.top = viewport.getBoundingClientRect().top + paddingTop - origin.top + "px";
+      card.style.setProperty("--pg-starter-preview-space", overlay.offsetHeight + paddingTop + "px");
+      overlay.dataset.positioned = "";
+    }, "place");
+    place();
+    const observer = new browser.ResizeObserver(place);
+    observer.observe(card);
+    observer.observe(editor);
+    observer.observe(viewport);
+    observer.observe(overlay);
+    return () => {
+      observer.disconnect();
+      delete overlay.dataset.positioned;
+      card.style.removeProperty("--pg-starter-preview-space");
+    };
+  }, [active]);
+  return active ? h(
+    "span",
+    {
+      ref,
+      className: "pg-starter-preview",
+      "data-previewing": Boolean(preview),
+      "aria-hidden": true
+    },
+    starterSuggestions().map(([label2, prompt]) => h("span", { key: label2, "data-visible": preview?.label === label2 }, prompt))
+  ) : null;
+}
+__name(ControllerStarterPreview, "ControllerStarterPreview");
+function ControllerStarterDock({ sessionId, input }) {
+  const scope = (0, import_react18.useContext)(StarterScope);
+  const requestScope = useRequestScope([scope?.identity, sessionId]);
+  const [feedback2, setFeedback] = (0, import_react18.useState)(null);
+  const dock = (0, import_react18.useRef)(null);
+  const matchesSession = Boolean(scope && scope.sessionId === sessionId);
+  const previewing = matchesSession && Boolean(scope.preview);
+  (0, import_react18.useLayoutEffect)(() => {
+    const seat = dock.current?.closest("[data-composer-seat]");
+    if (!previewing || !seat) return;
+    const onKeyDown = /* @__PURE__ */ __name((event) => {
+      const editor = event.target?.closest?.("[data-composer-input]");
+      const plainKey = !event.isComposing && event.keyCode !== 229 && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey;
+      if (event.key !== "Escape") {
+        if (!editor || ["Alt", "Control", "Meta", "Shift"].includes(event.key)) return;
+        scope.setPreviews([]);
+        if (event.key === "Enter" && plainKey) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
+      if (!plainKey || event.repeat || !editor && !event.target?.closest?.(".pg-starter-options")) return;
+      event.preventDefault();
+      scope.setPreviews([]);
+    }, "onKeyDown");
+    const revealDraft = /* @__PURE__ */ __name((event) => {
+      if (event.target?.closest?.("[data-composer-input]")) scope.setPreviews([]);
+    }, "revealDraft");
+    seat.addEventListener("keydown", onKeyDown, true);
+    seat.addEventListener("beforeinput", revealDraft, true);
+    return () => {
+      seat.removeEventListener("keydown", onKeyDown, true);
+      seat.removeEventListener("beforeinput", revealDraft, true);
+    };
+  }, [scope?.identity, previewing]);
+  if (!matchesSession) return null;
+  const selection = feedback2?.identity === scope.identity ? feedback2 : null;
+  const fallback = selection && !["applied", "appended", "replaced", "unchanged", "unchanged-with-copy"].includes(selection.result);
+  const offerCopy = fallback || selection?.copyAvailable;
+  const filled = msg("已填入草稿，可编辑后发送。", "Draft filled. Edit it before sending.");
+  const unchanged = msg("已保留当前草稿。", "Current draft kept.");
+  const status = {
+    applied: filled,
+    replaced: filled,
+    unchanged,
+    "unchanged-with-copy": unchanged,
+    appended: msg("已在原草稿末尾追加建议。", "Suggestion appended to your draft."),
+    preserved: msg("已保留原草稿。", "Your existing draft was kept."),
+    stale: msg("主控对话已切换。", "The controller chat changed."),
+    blocked: msg("输入框暂时无法预填。", "The composer is temporarily unavailable.")
+  };
+  const showPreview = /* @__PURE__ */ __name((label2, source) => scope.setPreviews((current) => [
+    ...current.filter((item) => item.source !== source),
+    { identity: scope.identity, label: label2, source }
+  ]), "showPreview");
+  const hidePreview = /* @__PURE__ */ __name((label2, source) => scope.setPreviews((current) => current.filter((item) => item.source !== source || item.identity !== scope.identity || item.label !== label2)), "hidePreview");
+  const copySuggestion = /* @__PURE__ */ __name(async () => {
+    const request = requestScope.begin("copy");
+    if (!request) return;
+    try {
+      await navigator.clipboard.writeText(selection.prompt);
+      if (request.isCurrent()) setFeedback((current) => current === selection ? { ...selection, copied: true } : current);
+    } catch {
+      if (request.isCurrent()) setFeedback((current) => current === selection ? { ...selection, copied: false } : current);
+    } finally {
+      request.finish();
+    }
+  }, "copySuggestion");
+  return h("div", { className: "pg-starter-seat" }, h(
+    "div",
+    { ref: dock, className: "pg-controller-starters" },
+    h(
+      "div",
+      { className: "pg-starter-options", role: "group", "aria-label": msg("起步语句", "Conversation starters") },
+      starterSuggestions().map(([label2, prompt]) => h("button", {
+        key: label2,
+        type: "button",
+        className: "pg-starter-button",
+        "aria-description": prompt,
+        onPointerEnter: /* @__PURE__ */ __name((event) => {
+          if (event.pointerType !== "touch") showPreview(label2, "pointer");
+        }, "onPointerEnter"),
+        onPointerLeave: /* @__PURE__ */ __name(() => hidePreview(label2, "pointer"), "onPointerLeave"),
+        onFocus: /* @__PURE__ */ __name((event) => {
+          if (event.currentTarget.matches(":focus-visible")) showPreview(label2, "keyboard");
+        }, "onFocus"),
+        onBlur: /* @__PURE__ */ __name(() => hidePreview(label2, "keyboard"), "onBlur"),
+        onClick: /* @__PURE__ */ __name(() => {
+          requestScope.abort("copy");
+          scope.setPreviews([]);
+          const result = scope.initializeDraft(sessionId, prompt);
+          const copyAvailable = Boolean(input?.attachmentIds?.length) || result === "appended" || result === "unchanged-with-copy";
+          setFeedback({ identity: scope.identity, prompt, result, copyAvailable });
+        }, "onClick")
+      }, label2))
+    ),
+    h("span", { className: fallback ? void 0 : "pg-sr-only", role: "status" }, selection && status[selection.result]),
+    offerCopy && h(
+      "div",
+      { className: "pg-starter-copy" },
+      h("button", { type: "button", className: "pg-starter-button pg-starter-copy-button", onClick: copySuggestion }, msg("复制建议", "Copy suggestion")),
+      h("span", { role: "status" }, selection.copied === true ? msg("已复制。", "Copied.") : selection.copied === false ? msg("请选中建议文字复制。", "Select the suggestion text and copy it.") : null),
+      selection.copied === false ? h("span", { className: "pg-starter-copy-text" }, selection.prompt) : null
+    )
+  ));
+}
+__name(ControllerStarterDock, "ControllerStarterDock");
+
 // src/client/controller/competition-notices.js
-var React10 = __toESM(require("react"), 1);
-var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
+var React11 = __toESM(require("react"), 1);
+var import_dsh_client_ui_primitives3 = require("@deepseek-ai/dsh-client-ui-primitives");
 
 // src/client/controller/competition-notice-state.js
 var version = 2;
@@ -3721,7 +4288,7 @@ function saveState(memory, state) {
 }
 __name(saveState, "saveState");
 function useNoticeEnabled(memory) {
-  const subscribe = React10.useMemo(() => (listener) => {
+  const subscribe = React11.useMemo(() => (listener) => {
     const page = window;
     const unsubscribe = memory.state.subscribe(listener);
     const onStorage = /* @__PURE__ */ __name(({ key: key2 }) => {
@@ -3733,7 +4300,7 @@ function useNoticeEnabled(memory) {
       unsubscribe();
     };
   }, [memory]);
-  return React10.useSyncExternalStore(subscribe, () => readState(memory).enabled);
+  return React11.useSyncExternalStore(subscribe, () => readState(memory).enabled);
 }
 __name(useNoticeEnabled, "useNoticeEnabled");
 function CompetitionNoticeSetting({ memory, enabled }) {
@@ -3754,7 +4321,7 @@ function CompetitionNoticeSetting({ memory, enabled }) {
 __name(CompetitionNoticeSetting, "CompetitionNoticeSetting");
 function useCompetitionNoticeReader(query, active) {
   const scope = useRequestScope([query, active]);
-  return React10.useMemo(() => {
+  return React11.useMemo(() => {
     let snapshot;
     return (freshAfter = -Infinity) => {
       if (snapshot?.request.isCurrent() && (snapshot.loadedAt === void 0 || snapshot.loadedAt > freshAfter)) return snapshot.promise;
@@ -3773,12 +4340,12 @@ function useCompetitionNoticeReader(query, active) {
 __name(useCompetitionNoticeReader, "useCompetitionNoticeReader");
 function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
   const themeClass = useThemeClass("pg-task-modal pg-controller-dialog pg-contest-notice");
-  const [view, setView] = React10.useState(null);
-  const [now, setNow] = React10.useState(Date.now);
-  const [readingKey, setReadingKey] = React10.useState("");
-  const reading = React10.useRef(null);
-  const hintId = React10.useId();
-  React10.useEffect(() => {
+  const [view, setView] = React11.useState(null);
+  const [now, setNow] = React11.useState(Date.now);
+  const [readingKey, setReadingKey] = React11.useState("");
+  const reading = React11.useRef(null);
+  const hintId = React11.useId();
+  React11.useEffect(() => {
     let mounted = true;
     void readNotices().then((snapshot) => {
       if (!mounted || !snapshot?.ok) return;
@@ -3795,7 +4362,7 @@ function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
       reading.current?.abort();
     };
   }, [memory, readNotices]);
-  React10.useEffect(() => {
+  React11.useEffect(() => {
     if (!view?.items.length) return;
     const boundaries = [...view.activityByKey.values()].flatMap((schedules) => schedules.flatMap(({ start, end }) => [start, end]).filter((time) => time !== null));
     let timer;
@@ -3843,9 +4410,9 @@ function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
   __name(coordinate, "coordinate");
   const unknown = msg("暂未公布", "Not announced");
   const title = view.kind === "overview" ? msg("正在进行的比赛", "Ongoing competitions") : view.kind === "reminder" ? msg("赛事提醒", "Competition reminders") : msg("新比赛提醒", "New competition alerts");
-  const count = view.items.length;
+  const count2 = view.items.length;
   return h(
-    import_dsh_client_ui_primitives2.Modal,
+    import_dsh_client_ui_primitives3.Modal,
     { open: true, headless: true, backdropBlur: true, className: themeClass, title, onClose: /* @__PURE__ */ __name(() => {
     }, "onClose") },
     h("style", null, taskModalCss + controllerDialogCss + noticeCss),
@@ -3855,7 +4422,7 @@ function CompetitionNotices({ memory, query, readNotices, onCoordinate }) {
       h(
         "div",
         { className: "pg-notice-heading" },
-        h("span", { className: "pg-dialog-label" }, msg(`EVENTS · ${count} 条 · 按最近截止排序`, `EVENTS · ${count} · Earliest deadlines first`)),
+        h("span", { className: "pg-dialog-label" }, msg(`EVENTS · ${count2} 条 · 按最近截止排序`, `EVENTS · ${count2} · Earliest deadlines first`)),
         h("h2", { tabIndex: -1, "data-modal-autofocus": true }, title),
         h("p", null, view.kind === "overview" ? msg("只列出能由官方状态或带时区赛程确认正在进行的比赛和赛期。", "Ongoing competitions and rounds are verified by official status or a schedule with a time zone.") : msg("查看比赛和赛期。进行中状态来自官方状态或带时区赛程。", "Explore competitions and rounds. Ongoing status comes from official status or a schedule with a time zone."))
       ),
@@ -3993,7 +4560,7 @@ var embeddedThemeTokens = {
 var embeddedThemeCss = Object.entries(embeddedThemeTokens).flatMap(([color, tokens]) => tokens.map((token) => `    --${token}:var(--pg-${color});`)).join("\n");
 var controllerPanelCss = `
   .pg-controller { height:100%; min-height:0; display:flex; flex-direction:column; background:var(--pg-base); }
-  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
+  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); padding-inline-start:max(var(--pg-s16), var(--dsh-frame-leading-clearance, 0px)); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
   .pg-controller-brand { display:flex; align-items:center; gap:10px; padding:0; border:0; color:var(--pg-text); background:transparent; cursor:pointer; }
   .pg-controller-brand:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px; }
   .pg-controller-brand img { flex:none; }
@@ -4034,6 +4601,8 @@ var controllerPanelCss = `
   .pg-preference-menu button:hover { background:var(--pg-hover); }
   .pg-preference-tip { visibility:hidden; padding:5px 8px; font-size:12px; pointer-events:none; }
   .pg-preference:hover .pg-preference-tip,.pg-preference button:focus-visible + .pg-preference-tip { visibility:visible; }
+  .pg-overview-refresh .pg-preference-tip { left:0; right:auto; }
+  .pg-controller-account .pg-controller-icon[aria-disabled=true] { color:var(--pg-label); cursor:default; }
   .pg-theme-moon { display:none; }
   :is(.pg-controller.pg-theme-dark,body[data-ds-dark-theme] .pg-controller:not(.pg-theme-light)) .pg-theme-sun { display:none; }
   :is(.pg-controller.pg-theme-dark,body[data-ds-dark-theme] .pg-controller:not(.pg-theme-light)) .pg-theme-moon { display:inline; }
@@ -4051,6 +4620,21 @@ ${embeddedThemeCss}
   .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-view-switch .pg-button { min-height:28px; padding:0 12px; border:0; border-radius:var(--pg-r4); font-size:12.5px; color:var(--pg-muted); }
   .pg-controller-view-switch .pg-button[aria-pressed=true] { background:var(--pg-selected); color:var(--pg-text); }
+  .pg-starter-seat { padding-inline:var(--dsh-composer-side-clearance, 0); }
+  .pg-controller-starters { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; max-width:var(--dsh-composer-card-max-width, 100%); margin-inline:auto; color:var(--pg-muted); font-size:12px; }
+  .pg-starter-options,.pg-starter-copy { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+  .pg-starter-button { min-height:30px; padding:4px 10px; border:0; border-radius:var(--pg-r8); background:var(--pg-panel); color:var(--pg-text); font:inherit; cursor:pointer; }
+  .pg-starter-button:is(:hover,:focus-visible) { background:var(--pg-hover); color:var(--pg-accent-strong); }
+  .pg-starter-button:focus-visible { outline:2px solid var(--pg-accent); outline-offset:1px; }
+  .pg-starter-copy-text { flex-basis:100%; user-select:text; }
+  .pg-starter-preview { position:absolute; display:grid; overflow-wrap:anywhere; pointer-events:none; color:var(--pg-muted); }
+  .pg-starter-preview > span { grid-area:1/1; visibility:hidden; }
+  .pg-starter-preview[data-positioned] > [data-visible=true] { visibility:visible; }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview) [data-composer-input] {
+    min-height:max(52px, var(--pg-starter-preview-space, 0px));
+  }
+  .pg-controller [data-composer-card]:has(.pg-starter-preview[data-positioned][data-previewing=true]) :is([data-composer-input], [data-composer-placeholder]) { opacity:0; }
+  .pg-starter-copy-button { padding-inline:4px; background:transparent; color:var(--pg-muted); text-decoration:underline; text-underline-offset:2px; }
   .pg-controller-placeholder { margin:auto; max-width:440px; padding:var(--pg-s24); line-height:1.6; }
   .pg-controller-resize { box-sizing:border-box; position:relative; z-index:1; flex:none; width:5px; margin-right:-5px; cursor:col-resize; touch-action:none; }
   .pg-controller-resize:hover { background:var(--pg-hover); }
@@ -4087,14 +4671,13 @@ ${embeddedThemeCss}
   .pg-controller-tasks .pg-rail-quiet { margin:0 4px var(--pg-s12); padding:7px 0; }
   .pg-rail-attention > .pg-rail-quiet { margin-inline:0; }
   .pg-rail-action { display:grid; align-items:start; gap:6px; padding:9px var(--pg-s12); border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-control); overflow-wrap:anywhere; }
-  .pg-rail-action[data-kind=material],.pg-rail-action[data-kind=quota] { border-inline-start-color:var(--pg-accent); }
+  .pg-rail-action[data-kind=quota] { border-inline-start-color:var(--pg-accent); }
   .pg-rail-action[data-kind=failure] { border-inline-start-color:var(--pg-error); }
   .pg-rail-action h3 { margin:0; font-size:12px; font-weight:600; }
   .pg-controller-tasks .pg-rail-action p,.pg-controller-tasks .pg-rail-section p { margin:0; font-size:11.5px; }
   .pg-rail-action > .pg-button { justify-self:start; }
   .pg-rail-action .pg-actions { display:flex; flex-wrap:wrap; gap:6px; margin:0; }
   .pg-rail-action .pg-button { min-height:27px; padding:4px 9px; font-size:11.5px; }
-  .pg-rail-material-paths { margin:0; padding-inline-start:16px; color:var(--pg-muted); font:11px/1.5 var(--pg-font-mono); }
   .pg-rail-section { border-top:1px solid var(--pg-line); }
   .pg-rail-section ul { display:grid; gap:5px; list-style:none; margin:0; padding:0; }
   .pg-rail-section li { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; font-size:12px; overflow-wrap:anywhere; }
@@ -4146,7 +4729,7 @@ ${embeddedThemeCss}
   .pg-controller-raw pre { margin:0; padding:10px var(--pg-s12); border-top:1px solid var(--pg-line); white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.55 var(--pg-font-mono); }
   .pg-controller-error,.pg-controller-tasks .pg-controller-error { color:var(--pg-error); }
   @media (max-width:600px) {
-    .pg-controller-bar { gap:4px 8px; padding:4px 8px; }
+    .pg-controller-bar { gap:4px 8px; padding:4px 8px; padding-inline-start:max(8px, var(--dsh-frame-leading-clearance, 0px)); }
     .pg-controller-tabs { min-height:36px; }
     .pg-controller-workspace { min-width:0; }
     .pg-controller-chat-head { padding-inline:var(--pg-s12); }
@@ -4159,13 +4742,13 @@ ${embeddedThemeCss}
 `;
 
 // src/client/home/index.js
-var React15 = __toESM(require("react"), 1);
+var React16 = __toESM(require("react"), 1);
 
 // src/client/catalog/detail.js
-var React12 = __toESM(require("react"), 1);
+var React13 = __toESM(require("react"), 1);
 
 // src/client/shared/drawer.js
-var React11 = __toESM(require("react"), 1);
+var React12 = __toESM(require("react"), 1);
 var tabbableSelector = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
 function tabbables(container) {
   return [...container.querySelectorAll?.(tabbableSelector) || []].filter((node) => node.tabIndex !== -1 && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0));
@@ -4174,7 +4757,7 @@ __name(tabbables, "tabbables");
 var DOCUMENT_POSITION_PRECEDING = 2;
 var DOCUMENT_POSITION_FOLLOWING = 4;
 function useDrawerFocus(fallback) {
-  const [focus] = React11.useState(() => ({ opener: typeof document === "undefined" ? null : document.activeElement, dialog: null, title: null, restored: false, dismiss: /* @__PURE__ */ __name(() => {
+  const [focus] = React12.useState(() => ({ opener: typeof document === "undefined" ? null : document.activeElement, dialog: null, title: null, restored: false, dismiss: /* @__PURE__ */ __name(() => {
   }, "dismiss") }));
   focus.fallback = fallback;
   focus.restore = () => {
@@ -4183,7 +4766,7 @@ function useDrawerFocus(fallback) {
     const body = typeof document === "undefined" ? void 0 : document.body;
     [focus.opener, focus.fallback?.()].flat().find((node) => node && node !== body && node.isConnected)?.focus?.();
   };
-  React11.useEffect(() => {
+  React12.useEffect(() => {
     focus.restored = false;
     focus.title?.focus?.();
     const inForeignDialog = /* @__PURE__ */ __name((target) => {
@@ -4219,6 +4802,4514 @@ function useDrawerFocus(fallback) {
   return focus;
 }
 __name(useDrawerFocus, "useDrawerFocus");
+
+// node_modules/@lezer/common/dist/index.js
+var DefaultBufferLength = 1024;
+var nextPropID = 0;
+var Range = class {
+  static {
+    __name(this, "Range");
+  }
+  constructor(from, to) {
+    this.from = from;
+    this.to = to;
+  }
+};
+var NodeProp = class {
+  static {
+    __name(this, "NodeProp");
+  }
+  /**
+  Create a new node prop type.
+  */
+  constructor(config = {}) {
+    this.id = nextPropID++;
+    this.perNode = !!config.perNode;
+    this.deserialize = config.deserialize || (() => {
+      throw new Error("This node type doesn't define a deserialize function");
+    });
+    this.combine = config.combine || null;
+  }
+  /**
+  This is meant to be used with
+  [`NodeSet.extend`](#common.NodeSet.extend) or
+  [`LRParser.configure`](#lr.ParserConfig.props) to compute
+  prop values for each node type in the set. Takes a [match
+  object](#common.NodeType^match) or function that returns undefined
+  if the node type doesn't get this prop, and the prop's value if
+  it does.
+  */
+  add(match) {
+    if (this.perNode)
+      throw new RangeError("Can't add per-node props to node types");
+    if (typeof match != "function")
+      match = NodeType.match(match);
+    return (type) => {
+      let result = match(type);
+      return result === void 0 ? null : [this, result];
+    };
+  }
+};
+NodeProp.closedBy = new NodeProp({ deserialize: /* @__PURE__ */ __name((str) => str.split(" "), "deserialize") });
+NodeProp.openedBy = new NodeProp({ deserialize: /* @__PURE__ */ __name((str) => str.split(" "), "deserialize") });
+NodeProp.group = new NodeProp({ deserialize: /* @__PURE__ */ __name((str) => str.split(" "), "deserialize") });
+NodeProp.isolate = new NodeProp({ deserialize: /* @__PURE__ */ __name((value) => {
+  if (value && value != "rtl" && value != "ltr" && value != "auto")
+    throw new RangeError("Invalid value for isolate: " + value);
+  return value || "auto";
+}, "deserialize") });
+NodeProp.contextHash = new NodeProp({ perNode: true });
+NodeProp.lookAhead = new NodeProp({ perNode: true });
+NodeProp.mounted = new NodeProp({ perNode: true });
+var MountedTree = class {
+  static {
+    __name(this, "MountedTree");
+  }
+  constructor(tree, overlay, parser2, bracketed = false) {
+    this.tree = tree;
+    this.overlay = overlay;
+    this.parser = parser2;
+    this.bracketed = bracketed;
+  }
+  /**
+  @internal
+  */
+  static get(tree) {
+    return tree && tree.props && tree.props[NodeProp.mounted.id];
+  }
+};
+var noProps = /* @__PURE__ */ Object.create(null);
+var NodeType = class _NodeType {
+  static {
+    __name(this, "NodeType");
+  }
+  /**
+  @internal
+  */
+  constructor(name2, props, id, flags = 0) {
+    this.name = name2;
+    this.props = props;
+    this.id = id;
+    this.flags = flags;
+  }
+  /**
+  Define a node type.
+  */
+  static define(spec) {
+    let props = spec.props && spec.props.length ? /* @__PURE__ */ Object.create(null) : noProps;
+    let flags = (spec.top ? 1 : 0) | (spec.skipped ? 2 : 0) | (spec.error ? 4 : 0) | (spec.name == null ? 8 : 0);
+    let type = new _NodeType(spec.name || "", props, spec.id, flags);
+    if (spec.props)
+      for (let src of spec.props) {
+        if (!Array.isArray(src))
+          src = src(type);
+        if (src) {
+          if (src[0].perNode)
+            throw new RangeError("Can't store a per-node prop on a node type");
+          props[src[0].id] = src[1];
+        }
+      }
+    return type;
+  }
+  /**
+  Retrieves a node prop for this type. Will return `undefined` if
+  the prop isn't present on this node.
+  */
+  prop(prop) {
+    return this.props[prop.id];
+  }
+  /**
+  True when this is the top node of a grammar.
+  */
+  get isTop() {
+    return (this.flags & 1) > 0;
+  }
+  /**
+  True when this node is produced by a skip rule.
+  */
+  get isSkipped() {
+    return (this.flags & 2) > 0;
+  }
+  /**
+  Indicates whether this is an error node.
+  */
+  get isError() {
+    return (this.flags & 4) > 0;
+  }
+  /**
+  When true, this node type doesn't correspond to a user-declared
+  named node, for example because it is used to cache repetition.
+  */
+  get isAnonymous() {
+    return (this.flags & 8) > 0;
+  }
+  /**
+  Returns true when this node's name or one of its
+  [groups](#common.NodeProp^group) matches the given string.
+  */
+  is(name2) {
+    if (typeof name2 == "string") {
+      if (this.name == name2)
+        return true;
+      let group = this.prop(NodeProp.group);
+      return group ? group.indexOf(name2) > -1 : false;
+    }
+    return this.id == name2;
+  }
+  /**
+  Create a function from node types to arbitrary values by
+  specifying an object whose property names are node or
+  [group](#common.NodeProp^group) names. Often useful with
+  [`NodeProp.add`](#common.NodeProp.add). You can put multiple
+  names, separated by spaces, in a single property name to map
+  multiple node names to a single value.
+  */
+  static match(map) {
+    let direct = /* @__PURE__ */ Object.create(null);
+    for (let prop in map)
+      for (let name2 of prop.split(" "))
+        direct[name2] = map[prop];
+    return (node) => {
+      for (let groups = node.prop(NodeProp.group), i = -1; i < (groups ? groups.length : 0); i++) {
+        let found = direct[i < 0 ? node.name : groups[i]];
+        if (found)
+          return found;
+      }
+    };
+  }
+};
+NodeType.none = new NodeType(
+  "",
+  /* @__PURE__ */ Object.create(null),
+  0,
+  8
+  /* NodeFlag.Anonymous */
+);
+var NodeSet = class _NodeSet {
+  static {
+    __name(this, "NodeSet");
+  }
+  /**
+  Create a set with the given types. The `id` property of each
+  type should correspond to its position within the array.
+  */
+  constructor(types) {
+    this.types = types;
+    for (let i = 0; i < types.length; i++)
+      if (types[i].id != i)
+        throw new RangeError("Node type ids should correspond to array positions when creating a node set");
+  }
+  /**
+  Create a copy of this set with some node properties added. The
+  arguments to this method can be created with
+  [`NodeProp.add`](#common.NodeProp.add).
+  */
+  extend(...props) {
+    let newTypes = [];
+    for (let type of this.types) {
+      let newProps = null;
+      for (let source of props) {
+        let add = source(type);
+        if (add) {
+          if (!newProps)
+            newProps = Object.assign({}, type.props);
+          let value = add[1], prop = add[0];
+          if (prop.combine && prop.id in newProps)
+            value = prop.combine(newProps[prop.id], value);
+          newProps[prop.id] = value;
+        }
+      }
+      newTypes.push(newProps ? new NodeType(type.name, newProps, type.id, type.flags) : type);
+    }
+    return new _NodeSet(newTypes);
+  }
+};
+var CachedNode = /* @__PURE__ */ new WeakMap();
+var CachedInnerNode = /* @__PURE__ */ new WeakMap();
+var IterMode;
+(function(IterMode2) {
+  IterMode2[IterMode2["ExcludeBuffers"] = 1] = "ExcludeBuffers";
+  IterMode2[IterMode2["IncludeAnonymous"] = 2] = "IncludeAnonymous";
+  IterMode2[IterMode2["IgnoreMounts"] = 4] = "IgnoreMounts";
+  IterMode2[IterMode2["IgnoreOverlays"] = 8] = "IgnoreOverlays";
+  IterMode2[IterMode2["EnterBracketed"] = 16] = "EnterBracketed";
+})(IterMode || (IterMode = {}));
+var Tree = class _Tree {
+  static {
+    __name(this, "Tree");
+  }
+  /**
+  Construct a new tree. See also [`Tree.build`](#common.Tree^build).
+  */
+  constructor(type, children, positions, length, props) {
+    this.type = type;
+    this.children = children;
+    this.positions = positions;
+    this.length = length;
+    this.props = null;
+    if (props && props.length) {
+      this.props = /* @__PURE__ */ Object.create(null);
+      for (let [prop, value] of props)
+        this.props[typeof prop == "number" ? prop : prop.id] = value;
+    }
+  }
+  /**
+  @internal
+  */
+  toString() {
+    let mounted = MountedTree.get(this);
+    if (mounted && !mounted.overlay)
+      return mounted.tree.toString();
+    let children = "";
+    for (let ch of this.children) {
+      let str = ch.toString();
+      if (str) {
+        if (children)
+          children += ",";
+        children += str;
+      }
+    }
+    return !this.type.name ? children : (/\W/.test(this.type.name) && !this.type.isError ? JSON.stringify(this.type.name) : this.type.name) + (children.length ? "(" + children + ")" : "");
+  }
+  /**
+  Get a [tree cursor](#common.TreeCursor) positioned at the top of
+  the tree. Mode can be used to [control](#common.IterMode) which
+  nodes the cursor visits.
+  */
+  cursor(mode = 0) {
+    return new TreeCursor(this.topNode, mode);
+  }
+  /**
+  Get a [tree cursor](#common.TreeCursor) pointing into this tree
+  at the given position and side (see
+  [`moveTo`](#common.TreeCursor.moveTo).
+  */
+  cursorAt(pos, side = 0, mode = 0) {
+    let scope = CachedNode.get(this) || this.topNode;
+    let cursor = new TreeCursor(scope);
+    cursor.moveTo(pos, side);
+    CachedNode.set(this, cursor._tree);
+    return cursor;
+  }
+  /**
+  Get a [syntax node](#common.SyntaxNode) object for the top of the
+  tree.
+  */
+  get topNode() {
+    return new TreeNode(this, 0, 0, null);
+  }
+  /**
+  Get the [syntax node](#common.SyntaxNode) at the given position.
+  If `side` is -1, this will move into nodes that end at the
+  position. If 1, it'll move into nodes that start at the
+  position. With 0, it'll only enter nodes that cover the position
+  from both sides.
+  
+  Note that this will not enter
+  [overlays](#common.MountedTree.overlay), and you often want
+  [`resolveInner`](#common.Tree.resolveInner) instead.
+  */
+  resolve(pos, side = 0) {
+    let node = resolveNode(CachedNode.get(this) || this.topNode, pos, side, false);
+    CachedNode.set(this, node);
+    return node;
+  }
+  /**
+  Like [`resolve`](#common.Tree.resolve), but will enter
+  [overlaid](#common.MountedTree.overlay) nodes, producing a syntax node
+  pointing into the innermost overlaid tree at the given position
+  (with parent links going through all parent structure, including
+  the host trees).
+  */
+  resolveInner(pos, side = 0) {
+    let node = resolveNode(CachedInnerNode.get(this) || this.topNode, pos, side, true);
+    CachedInnerNode.set(this, node);
+    return node;
+  }
+  /**
+  In some situations, it can be useful to iterate through all
+  nodes around a position, including those in overlays that don't
+  directly cover the position. This method gives you an iterator
+  that will produce all nodes, from small to big, around the given
+  position.
+  */
+  resolveStack(pos, side = 0) {
+    return stackIterator(this, pos, side);
+  }
+  /**
+  Iterate over the tree and its children, calling `enter` for any
+  node that touches the `from`/`to` region (if given) before
+  running over such a node's children, and `leave` (if given) when
+  leaving the node. When `enter` returns `false`, that node will
+  not have its children iterated over (or `leave` called).
+  */
+  iterate(spec) {
+    let { enter, leave, from = 0, to = this.length } = spec;
+    let mode = spec.mode || 0, anon = (mode & IterMode.IncludeAnonymous) > 0;
+    for (let c = this.cursor(mode | IterMode.IncludeAnonymous); ; ) {
+      let entered = false;
+      if (c.from <= to && c.to >= from && (!anon && c.type.isAnonymous || enter(c) !== false)) {
+        if (c.firstChild())
+          continue;
+        entered = true;
+      }
+      for (; ; ) {
+        if (entered && leave && (anon || !c.type.isAnonymous))
+          leave(c);
+        if (c.nextSibling())
+          break;
+        if (!c.parent())
+          return;
+        entered = true;
+      }
+    }
+  }
+  /**
+  Get the value of the given [node prop](#common.NodeProp) for this
+  node. Works with both per-node and per-type props.
+  */
+  prop(prop) {
+    return !prop.perNode ? this.type.prop(prop) : this.props ? this.props[prop.id] : void 0;
+  }
+  /**
+  Returns the node's [per-node props](#common.NodeProp.perNode) in a
+  format that can be passed to the [`Tree`](#common.Tree)
+  constructor.
+  */
+  get propValues() {
+    let result = [];
+    if (this.props)
+      for (let id in this.props)
+        result.push([+id, this.props[id]]);
+    return result;
+  }
+  /**
+  Balance the direct children of this tree, producing a copy of
+  which may have children grouped into subtrees with type
+  [`NodeType.none`](#common.NodeType^none).
+  */
+  balance(config = {}) {
+    return this.children.length <= 8 ? this : balanceRange(NodeType.none, this.children, this.positions, 0, this.children.length, 0, this.length, (children, positions, length) => new _Tree(this.type, children, positions, length, this.propValues), config.makeTree || ((children, positions, length) => new _Tree(NodeType.none, children, positions, length)));
+  }
+  /**
+  Build a tree from a postfix-ordered buffer of node information,
+  or a cursor over such a buffer.
+  */
+  static build(data) {
+    return buildTree(data);
+  }
+};
+Tree.empty = new Tree(NodeType.none, [], [], 0);
+var FlatBufferCursor = class _FlatBufferCursor {
+  static {
+    __name(this, "FlatBufferCursor");
+  }
+  constructor(buffer, index) {
+    this.buffer = buffer;
+    this.index = index;
+  }
+  get id() {
+    return this.buffer[this.index - 4];
+  }
+  get start() {
+    return this.buffer[this.index - 3];
+  }
+  get end() {
+    return this.buffer[this.index - 2];
+  }
+  get size() {
+    return this.buffer[this.index - 1];
+  }
+  get pos() {
+    return this.index;
+  }
+  next() {
+    this.index -= 4;
+  }
+  fork() {
+    return new _FlatBufferCursor(this.buffer, this.index);
+  }
+};
+var TreeBuffer = class _TreeBuffer {
+  static {
+    __name(this, "TreeBuffer");
+  }
+  /**
+  Create a tree buffer.
+  */
+  constructor(buffer, length, set) {
+    this.buffer = buffer;
+    this.length = length;
+    this.set = set;
+  }
+  /**
+  @internal
+  */
+  get type() {
+    return NodeType.none;
+  }
+  /**
+  @internal
+  */
+  toString() {
+    let result = [];
+    for (let index = 0; index < this.buffer.length; ) {
+      result.push(this.childString(index));
+      index = this.buffer[index + 3];
+    }
+    return result.join(",");
+  }
+  /**
+  @internal
+  */
+  childString(index) {
+    let id = this.buffer[index], endIndex = this.buffer[index + 3];
+    let type = this.set.types[id], result = type.name;
+    if (/\W/.test(result) && !type.isError)
+      result = JSON.stringify(result);
+    index += 4;
+    if (endIndex == index)
+      return result;
+    let children = [];
+    while (index < endIndex) {
+      children.push(this.childString(index));
+      index = this.buffer[index + 3];
+    }
+    return result + "(" + children.join(",") + ")";
+  }
+  /**
+  @internal
+  */
+  findChild(startIndex, endIndex, dir, pos, side) {
+    let { buffer } = this, pick = -1;
+    for (let i = startIndex; i != endIndex; i = buffer[i + 3]) {
+      if (checkSide(side, pos, buffer[i + 1], buffer[i + 2])) {
+        pick = i;
+        if (dir > 0)
+          break;
+      }
+    }
+    return pick;
+  }
+  /**
+  @internal
+  */
+  slice(startI, endI, from) {
+    let b = this.buffer;
+    let copy = new Uint16Array(endI - startI), len = 0;
+    for (let i = startI, j = 0; i < endI; ) {
+      copy[j++] = b[i++];
+      copy[j++] = b[i++] - from;
+      let to = copy[j++] = b[i++] - from;
+      copy[j++] = b[i++] - startI;
+      len = Math.max(len, to);
+    }
+    return new _TreeBuffer(copy, len, this.set);
+  }
+};
+function checkSide(side, pos, from, to) {
+  switch (side) {
+    case -2:
+      return from < pos;
+    case -1:
+      return to >= pos && from < pos;
+    case 0:
+      return from < pos && to > pos;
+    case 1:
+      return from <= pos && to > pos;
+    case 2:
+      return to > pos;
+    case 4:
+      return true;
+  }
+}
+__name(checkSide, "checkSide");
+function resolveNode(node, pos, side, overlays) {
+  var _a;
+  while (node.from == node.to || (side < 1 ? node.from >= pos : node.from > pos) || (side > -1 ? node.to <= pos : node.to < pos)) {
+    let parent = !overlays && node instanceof TreeNode && node.index < 0 ? null : node.parent;
+    if (!parent)
+      return node;
+    node = parent;
+  }
+  let mode = overlays ? 0 : IterMode.IgnoreOverlays;
+  if (overlays)
+    for (let scan = node, parent = scan.parent; parent; scan = parent, parent = scan.parent) {
+      if (scan instanceof TreeNode && scan.index < 0 && ((_a = parent.enter(pos, side, mode)) === null || _a === void 0 ? void 0 : _a.from) != scan.from)
+        node = parent;
+    }
+  for (; ; ) {
+    let inner = node.enter(pos, side, mode);
+    if (!inner)
+      return node;
+    node = inner;
+  }
+}
+__name(resolveNode, "resolveNode");
+var BaseNode = class {
+  static {
+    __name(this, "BaseNode");
+  }
+  cursor(mode = 0) {
+    return new TreeCursor(this, mode);
+  }
+  getChild(type, before = null, after = null) {
+    let r = getChildren(this, type, before, after);
+    return r.length ? r[0] : null;
+  }
+  getChildren(type, before = null, after = null) {
+    return getChildren(this, type, before, after);
+  }
+  resolve(pos, side = 0) {
+    return resolveNode(this, pos, side, false);
+  }
+  resolveInner(pos, side = 0) {
+    return resolveNode(this, pos, side, true);
+  }
+  matchContext(context) {
+    return matchNodeContext(this.parent, context);
+  }
+  enterUnfinishedNodesBefore(pos) {
+    let scan = this.childBefore(pos), node = this;
+    while (scan) {
+      let last = scan.lastChild;
+      if (!last || last.to != scan.to)
+        break;
+      if (last.type.isError && last.from == last.to) {
+        node = scan;
+        scan = last.prevSibling;
+      } else {
+        scan = last;
+      }
+    }
+    return node;
+  }
+  get node() {
+    return this;
+  }
+  get next() {
+    return this.parent;
+  }
+};
+var TreeNode = class _TreeNode extends BaseNode {
+  static {
+    __name(this, "TreeNode");
+  }
+  constructor(_tree, from, index, _parent) {
+    super();
+    this._tree = _tree;
+    this.from = from;
+    this.index = index;
+    this._parent = _parent;
+  }
+  get type() {
+    return this._tree.type;
+  }
+  get name() {
+    return this._tree.type.name;
+  }
+  get to() {
+    return this.from + this._tree.length;
+  }
+  nextChild(i, dir, pos, side, mode = 0) {
+    for (let parent = this; ; ) {
+      for (let { children, positions } = parent._tree, e = dir > 0 ? children.length : -1; i != e; i += dir) {
+        let next = children[i], start = positions[i] + parent.from, mounted;
+        if (!(mode & IterMode.EnterBracketed && next instanceof Tree && (mounted = MountedTree.get(next)) && !mounted.overlay && mounted.bracketed && pos >= start && pos <= start + next.length) && !checkSide(side, pos, start, start + next.length))
+          continue;
+        if (next instanceof TreeBuffer) {
+          if (mode & IterMode.ExcludeBuffers)
+            continue;
+          let index = next.findChild(0, next.buffer.length, dir, pos - start, side);
+          if (index > -1)
+            return new BufferNode(new BufferContext(parent, next, i, start), null, index);
+        } else if (mode & IterMode.IncludeAnonymous || (!next.type.isAnonymous || hasChild(next))) {
+          let mounted2;
+          if (!(mode & IterMode.IgnoreMounts) && (mounted2 = MountedTree.get(next)) && !mounted2.overlay)
+            return new _TreeNode(mounted2.tree, start, i, parent);
+          let inner = new _TreeNode(next, start, i, parent);
+          return mode & IterMode.IncludeAnonymous || !inner.type.isAnonymous ? inner : inner.nextChild(dir < 0 ? next.children.length - 1 : 0, dir, pos, side, mode);
+        }
+      }
+      if (mode & IterMode.IncludeAnonymous || !parent.type.isAnonymous)
+        return null;
+      if (parent.index >= 0)
+        i = parent.index + dir;
+      else
+        i = dir < 0 ? -1 : parent._parent._tree.children.length;
+      parent = parent._parent;
+      if (!parent)
+        return null;
+    }
+  }
+  get firstChild() {
+    return this.nextChild(
+      0,
+      1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  get lastChild() {
+    return this.nextChild(
+      this._tree.children.length - 1,
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  childAfter(pos) {
+    return this.nextChild(
+      0,
+      1,
+      pos,
+      2
+      /* Side.After */
+    );
+  }
+  childBefore(pos) {
+    return this.nextChild(
+      this._tree.children.length - 1,
+      -1,
+      pos,
+      -2
+      /* Side.Before */
+    );
+  }
+  prop(prop) {
+    return this._tree.prop(prop);
+  }
+  enter(pos, side, mode = 0) {
+    let mounted;
+    if (!(mode & IterMode.IgnoreOverlays) && (mounted = MountedTree.get(this._tree)) && mounted.overlay) {
+      let rPos = pos - this.from, enterBracketed = mode & IterMode.EnterBracketed && mounted.bracketed;
+      for (let { from, to } of mounted.overlay) {
+        if ((side > 0 || enterBracketed ? from <= rPos : from < rPos) && (side < 0 || enterBracketed ? to >= rPos : to > rPos))
+          return new _TreeNode(mounted.tree, mounted.overlay[0].from + this.from, -1, this);
+      }
+    }
+    return this.nextChild(0, 1, pos, side, mode);
+  }
+  nextSignificantParent() {
+    let val = this;
+    while (val.type.isAnonymous && val._parent)
+      val = val._parent;
+    return val;
+  }
+  get parent() {
+    return this._parent ? this._parent.nextSignificantParent() : null;
+  }
+  get nextSibling() {
+    return this._parent && this.index >= 0 ? this._parent.nextChild(
+      this.index + 1,
+      1,
+      0,
+      4
+      /* Side.DontCare */
+    ) : null;
+  }
+  get prevSibling() {
+    return this._parent && this.index >= 0 ? this._parent.nextChild(
+      this.index - 1,
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    ) : null;
+  }
+  get tree() {
+    return this._tree;
+  }
+  toTree() {
+    return this._tree;
+  }
+  /**
+  @internal
+  */
+  toString() {
+    return this._tree.toString();
+  }
+};
+function getChildren(node, type, before, after) {
+  let cur = node.cursor(), result = [];
+  if (!cur.firstChild())
+    return result;
+  if (before != null)
+    for (let found = false; !found; ) {
+      found = cur.type.is(before);
+      if (!cur.nextSibling())
+        return result;
+    }
+  for (; ; ) {
+    if (after != null && cur.type.is(after))
+      return result;
+    if (cur.type.is(type))
+      result.push(cur.node);
+    if (!cur.nextSibling())
+      return after == null ? result : [];
+  }
+}
+__name(getChildren, "getChildren");
+function matchNodeContext(node, context, i = context.length - 1) {
+  for (let p = node; i >= 0; p = p.parent) {
+    if (!p)
+      return false;
+    if (!p.type.isAnonymous) {
+      if (context[i] && context[i] != p.name)
+        return false;
+      i--;
+    }
+  }
+  return true;
+}
+__name(matchNodeContext, "matchNodeContext");
+var BufferContext = class {
+  static {
+    __name(this, "BufferContext");
+  }
+  constructor(parent, buffer, index, start) {
+    this.parent = parent;
+    this.buffer = buffer;
+    this.index = index;
+    this.start = start;
+  }
+};
+var BufferNode = class _BufferNode extends BaseNode {
+  static {
+    __name(this, "BufferNode");
+  }
+  get name() {
+    return this.type.name;
+  }
+  get from() {
+    return this.context.start + this.context.buffer.buffer[this.index + 1];
+  }
+  get to() {
+    return this.context.start + this.context.buffer.buffer[this.index + 2];
+  }
+  constructor(context, _parent, index) {
+    super();
+    this.context = context;
+    this._parent = _parent;
+    this.index = index;
+    this.type = context.buffer.set.types[context.buffer.buffer[index]];
+  }
+  child(dir, pos, side) {
+    let { buffer } = this.context;
+    let index = buffer.findChild(this.index + 4, buffer.buffer[this.index + 3], dir, pos - this.context.start, side);
+    return index < 0 ? null : new _BufferNode(this.context, this, index);
+  }
+  get firstChild() {
+    return this.child(
+      1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  get lastChild() {
+    return this.child(
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  childAfter(pos) {
+    return this.child(
+      1,
+      pos,
+      2
+      /* Side.After */
+    );
+  }
+  childBefore(pos) {
+    return this.child(
+      -1,
+      pos,
+      -2
+      /* Side.Before */
+    );
+  }
+  prop(prop) {
+    return this.type.prop(prop);
+  }
+  enter(pos, side, mode = 0) {
+    if (mode & IterMode.ExcludeBuffers)
+      return null;
+    let { buffer } = this.context;
+    let index = buffer.findChild(this.index + 4, buffer.buffer[this.index + 3], side > 0 ? 1 : -1, pos - this.context.start, side);
+    return index < 0 ? null : new _BufferNode(this.context, this, index);
+  }
+  get parent() {
+    return this._parent || this.context.parent.nextSignificantParent();
+  }
+  externalSibling(dir) {
+    return this._parent ? null : this.context.parent.nextChild(
+      this.context.index + dir,
+      dir,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  get nextSibling() {
+    let { buffer } = this.context;
+    let after = buffer.buffer[this.index + 3];
+    if (after < (this._parent ? buffer.buffer[this._parent.index + 3] : buffer.buffer.length))
+      return new _BufferNode(this.context, this._parent, after);
+    return this.externalSibling(1);
+  }
+  get prevSibling() {
+    let { buffer } = this.context;
+    let parentStart = this._parent ? this._parent.index + 4 : 0;
+    if (this.index == parentStart)
+      return this.externalSibling(-1);
+    return new _BufferNode(this.context, this._parent, buffer.findChild(
+      parentStart,
+      this.index,
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    ));
+  }
+  get tree() {
+    return null;
+  }
+  toTree() {
+    let children = [], positions = [];
+    let { buffer } = this.context;
+    let startI = this.index + 4, endI = buffer.buffer[this.index + 3];
+    if (endI > startI) {
+      let from = buffer.buffer[this.index + 1];
+      children.push(buffer.slice(startI, endI, from));
+      positions.push(0);
+    }
+    return new Tree(this.type, children, positions, this.to - this.from);
+  }
+  /**
+  @internal
+  */
+  toString() {
+    return this.context.buffer.childString(this.index);
+  }
+};
+function iterStack(heads) {
+  if (!heads.length)
+    return null;
+  let pick = 0, picked = heads[0];
+  for (let i = 1; i < heads.length; i++) {
+    let node = heads[i];
+    if (node.from > picked.from || node.to < picked.to) {
+      picked = node;
+      pick = i;
+    }
+  }
+  let next = picked instanceof TreeNode && picked.index < 0 ? null : picked.parent;
+  let newHeads = heads.slice();
+  if (next)
+    newHeads[pick] = next;
+  else
+    newHeads.splice(pick, 1);
+  return new StackIterator(newHeads, picked);
+}
+__name(iterStack, "iterStack");
+var StackIterator = class {
+  static {
+    __name(this, "StackIterator");
+  }
+  constructor(heads, node) {
+    this.heads = heads;
+    this.node = node;
+  }
+  get next() {
+    return iterStack(this.heads);
+  }
+};
+function stackIterator(tree, pos, side) {
+  let inner = tree.resolveInner(pos, side), layers = null;
+  for (let scan = inner instanceof TreeNode ? inner : inner.context.parent; scan; scan = scan.parent) {
+    if (scan.index < 0) {
+      let parent = scan.parent;
+      (layers || (layers = [inner])).push(parent.resolve(pos, side));
+      scan = parent;
+    } else {
+      let mount = MountedTree.get(scan.tree);
+      if (mount && mount.overlay && mount.overlay[0].from <= pos && mount.overlay[mount.overlay.length - 1].to >= pos) {
+        let root = new TreeNode(mount.tree, mount.overlay[0].from + scan.from, -1, scan);
+        (layers || (layers = [inner])).push(resolveNode(root, pos, side, false));
+      }
+    }
+  }
+  return layers ? iterStack(layers) : inner;
+}
+__name(stackIterator, "stackIterator");
+var TreeCursor = class {
+  static {
+    __name(this, "TreeCursor");
+  }
+  /**
+  Shorthand for `.type.name`.
+  */
+  get name() {
+    return this.type.name;
+  }
+  /**
+  @internal
+  */
+  constructor(node, mode = 0) {
+    this.buffer = null;
+    this.stack = [];
+    this.index = 0;
+    this.bufferNode = null;
+    this.mode = mode & ~IterMode.EnterBracketed;
+    if (node instanceof TreeNode) {
+      this.yieldNode(node);
+    } else {
+      this._tree = node.context.parent;
+      this.buffer = node.context;
+      for (let n = node._parent; n; n = n._parent)
+        this.stack.unshift(n.index);
+      this.bufferNode = node;
+      this.yieldBuf(node.index);
+    }
+  }
+  yieldNode(node) {
+    if (!node)
+      return false;
+    this._tree = node;
+    this.type = node.type;
+    this.from = node.from;
+    this.to = node.to;
+    return true;
+  }
+  yieldBuf(index, type) {
+    this.index = index;
+    let { start, buffer } = this.buffer;
+    this.type = type || buffer.set.types[buffer.buffer[index]];
+    this.from = start + buffer.buffer[index + 1];
+    this.to = start + buffer.buffer[index + 2];
+    return true;
+  }
+  /**
+  @internal
+  */
+  yield(node) {
+    if (!node)
+      return false;
+    if (node instanceof TreeNode) {
+      this.buffer = null;
+      return this.yieldNode(node);
+    }
+    this.buffer = node.context;
+    return this.yieldBuf(node.index, node.type);
+  }
+  /**
+  @internal
+  */
+  toString() {
+    return this.buffer ? this.buffer.buffer.childString(this.index) : this._tree.toString();
+  }
+  /**
+  @internal
+  */
+  enterChild(dir, pos, side) {
+    if (!this.buffer)
+      return this.yield(this._tree.nextChild(dir < 0 ? this._tree._tree.children.length - 1 : 0, dir, pos, side, this.mode));
+    let { buffer } = this.buffer;
+    let index = buffer.findChild(this.index + 4, buffer.buffer[this.index + 3], dir, pos - this.buffer.start, side);
+    if (index < 0)
+      return false;
+    this.stack.push(this.index);
+    return this.yieldBuf(index);
+  }
+  /**
+  Move the cursor to this node's first child. When this returns
+  false, the node has no child, and the cursor has not been moved.
+  */
+  firstChild() {
+    return this.enterChild(
+      1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  /**
+  Move the cursor to this node's last child.
+  */
+  lastChild() {
+    return this.enterChild(
+      -1,
+      0,
+      4
+      /* Side.DontCare */
+    );
+  }
+  /**
+  Move the cursor to the first child that ends after `pos`.
+  */
+  childAfter(pos) {
+    return this.enterChild(
+      1,
+      pos,
+      2
+      /* Side.After */
+    );
+  }
+  /**
+  Move to the last child that starts before `pos`.
+  */
+  childBefore(pos) {
+    return this.enterChild(
+      -1,
+      pos,
+      -2
+      /* Side.Before */
+    );
+  }
+  /**
+  Move the cursor to the child around `pos`. If side is -1 the
+  child may end at that position, when 1 it may start there. This
+  will also enter [overlaid](#common.MountedTree.overlay)
+  [mounted](#common.NodeProp^mounted) trees unless `overlays` is
+  set to false.
+  */
+  enter(pos, side, mode = this.mode) {
+    if (!this.buffer)
+      return this.yield(this._tree.enter(pos, side, mode));
+    return mode & IterMode.ExcludeBuffers ? false : this.enterChild(1, pos, side);
+  }
+  /**
+  Move to the node's parent node, if this isn't the top node.
+  */
+  parent() {
+    if (!this.buffer)
+      return this.yieldNode(this.mode & IterMode.IncludeAnonymous ? this._tree._parent : this._tree.parent);
+    if (this.stack.length)
+      return this.yieldBuf(this.stack.pop());
+    let parent = this.mode & IterMode.IncludeAnonymous ? this.buffer.parent : this.buffer.parent.nextSignificantParent();
+    this.buffer = null;
+    return this.yieldNode(parent);
+  }
+  /**
+  @internal
+  */
+  sibling(dir) {
+    if (!this.buffer)
+      return !this._tree._parent ? false : this.yield(this._tree.index < 0 ? null : this._tree._parent.nextChild(this._tree.index + dir, dir, 0, 4, this.mode));
+    let { buffer } = this.buffer, d = this.stack.length - 1;
+    if (dir < 0) {
+      let parentStart = d < 0 ? 0 : this.stack[d] + 4;
+      if (this.index != parentStart)
+        return this.yieldBuf(buffer.findChild(
+          parentStart,
+          this.index,
+          -1,
+          0,
+          4
+          /* Side.DontCare */
+        ));
+    } else {
+      let after = buffer.buffer[this.index + 3];
+      if (after < (d < 0 ? buffer.buffer.length : buffer.buffer[this.stack[d] + 3]))
+        return this.yieldBuf(after);
+    }
+    return d < 0 ? this.yield(this.buffer.parent.nextChild(this.buffer.index + dir, dir, 0, 4, this.mode)) : false;
+  }
+  /**
+  Move to this node's next sibling, if any.
+  */
+  nextSibling() {
+    return this.sibling(1);
+  }
+  /**
+  Move to this node's previous sibling, if any.
+  */
+  prevSibling() {
+    return this.sibling(-1);
+  }
+  atLastNode(dir) {
+    let index, parent, { buffer } = this;
+    if (buffer) {
+      if (dir > 0) {
+        if (this.index < buffer.buffer.buffer.length)
+          return false;
+      } else {
+        for (let i = 0; i < this.index; i++)
+          if (buffer.buffer.buffer[i + 3] < this.index)
+            return false;
+      }
+      ({ index, parent } = buffer);
+    } else {
+      ({ index, _parent: parent } = this._tree);
+    }
+    for (; parent; { index, _parent: parent } = parent) {
+      if (index > -1)
+        for (let i = index + dir, e = dir < 0 ? -1 : parent._tree.children.length; i != e; i += dir) {
+          let child = parent._tree.children[i];
+          if (this.mode & IterMode.IncludeAnonymous || child instanceof TreeBuffer || !child.type.isAnonymous || hasChild(child))
+            return false;
+        }
+    }
+    return true;
+  }
+  move(dir, enter) {
+    if (enter && this.enterChild(
+      dir,
+      0,
+      4
+      /* Side.DontCare */
+    ))
+      return true;
+    for (; ; ) {
+      if (this.sibling(dir))
+        return true;
+      if (this.atLastNode(dir) || !this.parent())
+        return false;
+    }
+  }
+  /**
+  Move to the next node in a
+  [pre-order](https://en.wikipedia.org/wiki/Tree_traversal#Pre-order,_NLR)
+  traversal, going from a node to its first child or, if the
+  current node is empty or `enter` is false, its next sibling or
+  the next sibling of the first parent node that has one.
+  */
+  next(enter = true) {
+    return this.move(1, enter);
+  }
+  /**
+  Move to the next node in a last-to-first pre-order traversal. A
+  node is followed by its last child or, if it has none, its
+  previous sibling or the previous sibling of the first parent
+  node that has one.
+  */
+  prev(enter = true) {
+    return this.move(-1, enter);
+  }
+  /**
+  Move the cursor to the innermost node that covers `pos`. If
+  `side` is -1, it will enter nodes that end at `pos`. If it is 1,
+  it will enter nodes that start at `pos`.
+  */
+  moveTo(pos, side = 0) {
+    while (this.from == this.to || (side < 1 ? this.from >= pos : this.from > pos) || (side > -1 ? this.to <= pos : this.to < pos))
+      if (!this.parent())
+        break;
+    while (this.enterChild(1, pos, side)) {
+    }
+    return this;
+  }
+  /**
+  Get a [syntax node](#common.SyntaxNode) at the cursor's current
+  position.
+  */
+  get node() {
+    if (!this.buffer)
+      return this._tree;
+    let cache = this.bufferNode, result = null, depth = 0;
+    if (cache && cache.context == this.buffer) {
+      scan: for (let index = this.index, d = this.stack.length; d >= 0; ) {
+        for (let c = cache; c; c = c._parent)
+          if (c.index == index) {
+            if (index == this.index)
+              return c;
+            result = c;
+            depth = d + 1;
+            break scan;
+          }
+        index = this.stack[--d];
+      }
+    }
+    for (let i = depth; i < this.stack.length; i++)
+      result = new BufferNode(this.buffer, result, this.stack[i]);
+    return this.bufferNode = new BufferNode(this.buffer, result, this.index);
+  }
+  /**
+  Get the [tree](#common.Tree) that represents the current node, if
+  any. Will return null when the node is in a [tree
+  buffer](#common.TreeBuffer).
+  */
+  get tree() {
+    return this.buffer ? null : this._tree._tree;
+  }
+  /**
+  Iterate over the current node and all its descendants, calling
+  `enter` when entering a node and `leave`, if given, when leaving
+  one. When `enter` returns `false`, any children of that node are
+  skipped, and `leave` isn't called for it.
+  */
+  iterate(enter, leave) {
+    for (let depth = 0; ; ) {
+      let mustLeave = false;
+      if (this.type.isAnonymous || enter(this) !== false) {
+        if (this.firstChild()) {
+          depth++;
+          continue;
+        }
+        if (!this.type.isAnonymous)
+          mustLeave = true;
+      }
+      for (; ; ) {
+        if (mustLeave && leave)
+          leave(this);
+        mustLeave = this.type.isAnonymous;
+        if (!depth)
+          return;
+        if (this.nextSibling())
+          break;
+        this.parent();
+        depth--;
+        mustLeave = true;
+      }
+    }
+  }
+  /**
+  Test whether the current node matches a given context—a sequence
+  of direct parent node names. Empty strings in the context array
+  are treated as wildcards.
+  */
+  matchContext(context) {
+    if (!this.buffer)
+      return matchNodeContext(this.node.parent, context);
+    let { buffer } = this.buffer, { types } = buffer.set;
+    for (let i = context.length - 1, d = this.stack.length - 1; i >= 0; d--) {
+      if (d < 0)
+        return matchNodeContext(this._tree, context, i);
+      let type = types[buffer.buffer[this.stack[d]]];
+      if (!type.isAnonymous) {
+        if (context[i] && context[i] != type.name)
+          return false;
+        i--;
+      }
+    }
+    return true;
+  }
+};
+function hasChild(tree) {
+  return tree.children.some((ch) => ch instanceof TreeBuffer || !ch.type.isAnonymous || hasChild(ch));
+}
+__name(hasChild, "hasChild");
+function buildTree(data) {
+  var _a;
+  let { buffer, nodeSet, maxBufferLength = DefaultBufferLength, reused = [], minRepeatType = nodeSet.types.length } = data;
+  let cursor = Array.isArray(buffer) ? new FlatBufferCursor(buffer, buffer.length) : buffer;
+  let types = nodeSet.types;
+  let contextHash = 0, lookAhead = 0;
+  function takeNode(parentStart, minPos, children2, positions2, inRepeat, depth) {
+    let { id, start, end, size } = cursor;
+    if (size < 0) {
+      cursor.next();
+      if (size == -1) {
+        let node2 = reused[id];
+        children2.push(node2);
+        positions2.push(start - parentStart);
+        return;
+      } else if (size == -3) {
+        contextHash = id;
+        return;
+      } else if (size == -4) {
+        lookAhead = id;
+        return;
+      } else {
+        throw new RangeError(`Unrecognized record size: ${size}`);
+      }
+    }
+    let type = types[id], node, buffer2;
+    let startPos = start - parentStart;
+    if (end - start <= maxBufferLength && (buffer2 = findBufferSize(cursor.pos - minPos, inRepeat))) {
+      let data2 = new Uint16Array(buffer2.size - buffer2.skip);
+      let endPos = cursor.pos - buffer2.size, index = data2.length;
+      while (cursor.pos > endPos)
+        index = copyToBuffer(buffer2.start, data2, index);
+      node = new TreeBuffer(data2, end - buffer2.start, nodeSet);
+      startPos = buffer2.start - parentStart;
+    } else {
+      let lookAheadAtStart = lookAhead, contextAtStart = contextHash;
+      let endPos = cursor.pos - size;
+      cursor.next();
+      let localChildren = [], localPositions = [];
+      let localInRepeat = id >= minRepeatType ? id : -1;
+      let lastGroup = 0, lastEnd = end, groupLookAhead = lookAheadAtStart;
+      while (cursor.pos > endPos) {
+        if (localInRepeat >= 0 && cursor.id == localInRepeat && cursor.size >= 0) {
+          if (cursor.end <= lastEnd - maxBufferLength) {
+            makeRepeatLeaf(localChildren, localPositions, start, lastGroup, cursor.end, lastEnd, localInRepeat, groupLookAhead, contextHash);
+            lastGroup = localChildren.length;
+            lastEnd = cursor.end;
+            groupLookAhead = lookAhead;
+          }
+          cursor.next();
+        } else if (depth > 2500) {
+          takeFlatNode(start, endPos, localChildren, localPositions);
+        } else {
+          if (localInRepeat >= 0 && cursor.size == -1 && reused[cursor.id].type == nodeSet.types[localInRepeat]) {
+            if (lastGroup < localChildren.length)
+              makeRepeatLeaf(localChildren, localPositions, start, lastGroup, cursor.end, lastEnd, localInRepeat, groupLookAhead, contextHash);
+            lastGroup = localChildren.length + 1;
+            lastEnd = cursor.start;
+            groupLookAhead = lookAhead;
+          }
+          takeNode(start, endPos, localChildren, localPositions, localInRepeat, depth + 1);
+        }
+      }
+      if (localInRepeat >= 0 && lastGroup > 0 && lastGroup < localChildren.length)
+        makeRepeatLeaf(localChildren, localPositions, start, lastGroup, start, lastEnd, localInRepeat, groupLookAhead, contextHash);
+      localChildren.reverse();
+      localPositions.reverse();
+      if (localInRepeat > -1 && lastGroup > 0) {
+        let make = makeBalanced(type);
+        node = balanceRange(type, localChildren, localPositions, 0, localChildren.length, 0, end - start, make, make);
+      } else {
+        node = makeTree(type, localChildren, localPositions, end - start, lookAheadAtStart - end, contextAtStart);
+      }
+    }
+    children2.push(node);
+    positions2.push(startPos);
+  }
+  __name(takeNode, "takeNode");
+  function takeFlatNode(parentStart, minPos, children2, positions2) {
+    let nodes = [];
+    let nodeCount = 0, stopAt = -1;
+    while (cursor.pos > minPos) {
+      let { id, start, end, size } = cursor;
+      if (size > 4) {
+        cursor.next();
+      } else if (stopAt > -1 && start < stopAt) {
+        break;
+      } else {
+        if (stopAt < 0)
+          stopAt = end - maxBufferLength;
+        nodes.push(id, start, end);
+        nodeCount++;
+        cursor.next();
+      }
+    }
+    if (nodeCount) {
+      let buffer2 = new Uint16Array(nodeCount * 4);
+      let start = nodes[nodes.length - 2];
+      for (let i = nodes.length - 3, j = 0; i >= 0; i -= 3) {
+        buffer2[j++] = nodes[i];
+        buffer2[j++] = nodes[i + 1] - start;
+        buffer2[j++] = nodes[i + 2] - start;
+        buffer2[j++] = j;
+      }
+      children2.push(new TreeBuffer(buffer2, nodes[2] - start, nodeSet));
+      positions2.push(start - parentStart);
+    }
+  }
+  __name(takeFlatNode, "takeFlatNode");
+  function makeBalanced(type) {
+    return (children2, positions2, length2) => {
+      var _a2;
+      let lookAhead2 = 0, lastI = children2.length - 1, last, lookAheadProp;
+      if (lastI >= 0 && (last = children2[lastI]) instanceof Tree) {
+        if (!lastI && last.type == type && last.length == length2)
+          return last;
+        if (lookAheadProp = last.prop(NodeProp.lookAhead))
+          lookAhead2 = positions2[lastI] + last.length + lookAheadProp - length2;
+      }
+      let contextHash2 = 0;
+      for (let i = 0; i < children2.length; i++)
+        if (children2[i] instanceof Tree) {
+          contextHash2 = (_a2 = children2[i].prop(NodeProp.contextHash)) !== null && _a2 !== void 0 ? _a2 : 0;
+          break;
+        }
+      return makeTree(type, children2, positions2, length2, lookAhead2, contextHash2);
+    };
+  }
+  __name(makeBalanced, "makeBalanced");
+  function makeRepeatLeaf(children2, positions2, base, i, from, to, type, lookAhead2, contextHash2) {
+    let localChildren = [], localPositions = [];
+    while (children2.length > i) {
+      localChildren.push(children2.pop());
+      localPositions.push(positions2.pop() + base - from);
+    }
+    children2.push(makeTree(nodeSet.types[type], localChildren, localPositions, to - from, lookAhead2 - to, contextHash2));
+    positions2.push(from - base);
+  }
+  __name(makeRepeatLeaf, "makeRepeatLeaf");
+  function makeTree(type, children2, positions2, length2, lookAhead2, contextHash2, props) {
+    if (contextHash2) {
+      let pair = [NodeProp.contextHash, contextHash2];
+      props = props ? [pair].concat(props) : [pair];
+    }
+    if (lookAhead2 > 25) {
+      let pair = [NodeProp.lookAhead, lookAhead2];
+      props = props ? [pair].concat(props) : [pair];
+    }
+    return new Tree(type, children2, positions2, length2, props);
+  }
+  __name(makeTree, "makeTree");
+  function findBufferSize(maxSize, inRepeat) {
+    let fork = cursor.fork();
+    let size = 0, start = 0, skip = 0, minStart = fork.end - maxBufferLength;
+    let result = { size: 0, start: 0, skip: 0 };
+    scan: for (let minPos = fork.pos - maxSize; fork.pos > minPos; ) {
+      let nodeSize2 = fork.size;
+      if (fork.id == inRepeat && nodeSize2 >= 0) {
+        result.size = size;
+        result.start = start;
+        result.skip = skip;
+        skip += 4;
+        size += 4;
+        fork.next();
+        continue;
+      }
+      let startPos = fork.pos - nodeSize2;
+      if (nodeSize2 < 0 || startPos < minPos || fork.start < minStart)
+        break;
+      let localSkipped = fork.id >= minRepeatType ? 4 : 0;
+      let nodeStart = fork.start;
+      fork.next();
+      while (fork.pos > startPos) {
+        if (fork.size < 0) {
+          if (fork.size == -3 || fork.size == -4)
+            localSkipped += 4;
+          else
+            break scan;
+        } else if (fork.id >= minRepeatType) {
+          localSkipped += 4;
+        }
+        fork.next();
+      }
+      start = nodeStart;
+      size += nodeSize2;
+      skip += localSkipped;
+    }
+    if (inRepeat < 0 || size == maxSize) {
+      result.size = size;
+      result.start = start;
+      result.skip = skip;
+    }
+    return result.size > 4 ? result : void 0;
+  }
+  __name(findBufferSize, "findBufferSize");
+  function copyToBuffer(bufferStart, buffer2, index) {
+    let { id, start, end, size } = cursor;
+    cursor.next();
+    if (size >= 0 && id < minRepeatType) {
+      let startIndex = index;
+      if (size > 4) {
+        let endPos = cursor.pos - (size - 4);
+        while (cursor.pos > endPos)
+          index = copyToBuffer(bufferStart, buffer2, index);
+      }
+      buffer2[--index] = startIndex;
+      buffer2[--index] = end - bufferStart;
+      buffer2[--index] = start - bufferStart;
+      buffer2[--index] = id;
+    } else if (size == -3) {
+      contextHash = id;
+    } else if (size == -4) {
+      lookAhead = id;
+    }
+    return index;
+  }
+  __name(copyToBuffer, "copyToBuffer");
+  let children = [], positions = [];
+  while (cursor.pos > 0)
+    takeNode(data.start || 0, data.bufferStart || 0, children, positions, -1, 0);
+  let length = (_a = data.length) !== null && _a !== void 0 ? _a : children.length ? positions[0] + children[0].length : 0;
+  return new Tree(types[data.topID], children.reverse(), positions.reverse(), length);
+}
+__name(buildTree, "buildTree");
+var nodeSizeCache = /* @__PURE__ */ new WeakMap();
+function nodeSize(balanceType, node) {
+  if (!balanceType.isAnonymous || node instanceof TreeBuffer || node.type != balanceType)
+    return 1;
+  let size = nodeSizeCache.get(node);
+  if (size == null) {
+    size = 1;
+    for (let child of node.children) {
+      if (child.type != balanceType || !(child instanceof Tree)) {
+        size = 1;
+        break;
+      }
+      size += nodeSize(balanceType, child);
+    }
+    nodeSizeCache.set(node, size);
+  }
+  return size;
+}
+__name(nodeSize, "nodeSize");
+function balanceRange(balanceType, children, positions, from, to, start, length, mkTop, mkTree) {
+  let total = 0;
+  for (let i = from; i < to; i++)
+    total += nodeSize(balanceType, children[i]);
+  let maxChild = Math.ceil(
+    total * 1.5 / 8
+    /* Balance.BranchFactor */
+  );
+  let localChildren = [], localPositions = [];
+  function divide(children2, positions2, from2, to2, offset) {
+    for (let i = from2; i < to2; ) {
+      let groupFrom = i, groupStart = positions2[i], groupSize = nodeSize(balanceType, children2[i]);
+      i++;
+      for (; i < to2; i++) {
+        let nextSize = nodeSize(balanceType, children2[i]);
+        if (groupSize + nextSize >= maxChild)
+          break;
+        groupSize += nextSize;
+      }
+      if (i == groupFrom + 1) {
+        if (groupSize > maxChild) {
+          let only = children2[groupFrom];
+          divide(only.children, only.positions, 0, only.children.length, positions2[groupFrom] + offset);
+          continue;
+        }
+        localChildren.push(children2[groupFrom]);
+      } else {
+        let length2 = positions2[i - 1] + children2[i - 1].length - groupStart;
+        localChildren.push(balanceRange(balanceType, children2, positions2, groupFrom, i, groupStart, length2, null, mkTree));
+      }
+      localPositions.push(groupStart + offset - start);
+    }
+  }
+  __name(divide, "divide");
+  divide(children, positions, from, to, 0);
+  return (mkTop || mkTree)(localChildren, localPositions, length);
+}
+__name(balanceRange, "balanceRange");
+var Parser = class {
+  static {
+    __name(this, "Parser");
+  }
+  /**
+  Start a parse, returning a [partial parse](#common.PartialParse)
+  object. [`fragments`](#common.TreeFragment) can be passed in to
+  make the parse incremental.
+  
+  By default, the entire input is parsed. You can pass `ranges`,
+  which should be a sorted array of non-empty, non-overlapping
+  ranges, to parse only those ranges. The tree returned in that
+  case will start at `ranges[0].from`.
+  */
+  startParse(input, fragments, ranges) {
+    if (typeof input == "string")
+      input = new StringInput(input);
+    ranges = !ranges ? [new Range(0, input.length)] : ranges.length ? ranges.map((r) => new Range(r.from, r.to)) : [new Range(0, 0)];
+    return this.createParse(input, fragments || [], ranges);
+  }
+  /**
+  Run a full parse, returning the resulting tree.
+  */
+  parse(input, fragments, ranges) {
+    let parse = this.startParse(input, fragments, ranges);
+    for (; ; ) {
+      let done = parse.advance();
+      if (done)
+        return done;
+    }
+  }
+};
+var StringInput = class {
+  static {
+    __name(this, "StringInput");
+  }
+  constructor(string2) {
+    this.string = string2;
+  }
+  get length() {
+    return this.string.length;
+  }
+  chunk(from) {
+    return this.string.slice(from);
+  }
+  get lineChunks() {
+    return false;
+  }
+  read(from, to) {
+    return this.string.slice(from, to);
+  }
+};
+var stoppedInner = new NodeProp({ perNode: true });
+
+// node_modules/@lezer/highlight/dist/index.js
+var nextTagID = 0;
+var Tag = class _Tag {
+  static {
+    __name(this, "Tag");
+  }
+  /**
+  @internal
+  */
+  constructor(name2, set, base, modified) {
+    this.name = name2;
+    this.set = set;
+    this.base = base;
+    this.modified = modified;
+    this.id = nextTagID++;
+  }
+  toString() {
+    let { name: name2 } = this;
+    for (let mod of this.modified)
+      if (mod.name)
+        name2 = `${mod.name}(${name2})`;
+    return name2;
+  }
+  static define(nameOrParent, parent) {
+    let name2 = typeof nameOrParent == "string" ? nameOrParent : "?";
+    if (nameOrParent instanceof _Tag)
+      parent = nameOrParent;
+    if (parent === null || parent === void 0 ? void 0 : parent.base)
+      throw new Error("Can not derive from a modified tag");
+    let tag = new _Tag(name2, [], null, []);
+    tag.set.push(tag);
+    if (parent)
+      for (let t2 of parent.set)
+        tag.set.push(t2);
+    return tag;
+  }
+  /**
+  Define a tag _modifier_, which is a function that, given a tag,
+  will return a tag that is a subtag of the original. Applying the
+  same modifier to a twice tag will return the same value (`m1(t1)
+  == m1(t1)`) and applying multiple modifiers will, regardless or
+  order, produce the same tag (`m1(m2(t1)) == m2(m1(t1))`).
+  
+  When multiple modifiers are applied to a given base tag, each
+  smaller set of modifiers is registered as a parent, so that for
+  example `m1(m2(m3(t1)))` is a subtype of `m1(m2(t1))`,
+  `m1(m3(t1)`, and so on.
+  */
+  static defineModifier(name2) {
+    let mod = new Modifier(name2);
+    return (tag) => {
+      if (tag.modified.indexOf(mod) > -1)
+        return tag;
+      return Modifier.get(tag.base || tag, tag.modified.concat(mod).sort((a, b) => a.id - b.id));
+    };
+  }
+};
+var nextModifierID = 0;
+var Modifier = class _Modifier {
+  static {
+    __name(this, "Modifier");
+  }
+  constructor(name2) {
+    this.name = name2;
+    this.instances = [];
+    this.id = nextModifierID++;
+  }
+  static get(base, mods) {
+    if (!mods.length)
+      return base;
+    let exists = mods[0].instances.find((t2) => t2.base == base && sameArray(mods, t2.modified));
+    if (exists)
+      return exists;
+    let set = [], tag = new Tag(base.name, set, base, mods);
+    for (let m of mods)
+      m.instances.push(tag);
+    let configs = powerSet(mods);
+    for (let parent of base.set)
+      if (!parent.modified.length)
+        for (let config of configs)
+          set.push(_Modifier.get(parent, config));
+    return tag;
+  }
+};
+function sameArray(a, b) {
+  return a.length == b.length && a.every((x, i) => x == b[i]);
+}
+__name(sameArray, "sameArray");
+function powerSet(array) {
+  let sets = [[]];
+  for (let i = 0; i < array.length; i++) {
+    for (let j = 0, e = sets.length; j < e; j++) {
+      sets.push(sets[j].concat(array[i]));
+    }
+  }
+  return sets.sort((a, b) => b.length - a.length);
+}
+__name(powerSet, "powerSet");
+function styleTags(spec) {
+  let byName = /* @__PURE__ */ Object.create(null);
+  for (let prop in spec) {
+    let tags2 = spec[prop];
+    if (!Array.isArray(tags2))
+      tags2 = [tags2];
+    for (let part of prop.split(" "))
+      if (part) {
+        let pieces = [], mode = 2, rest = part;
+        for (let pos = 0; ; ) {
+          if (rest == "..." && pos > 0 && pos + 3 == part.length) {
+            mode = 1;
+            break;
+          }
+          let m = /^"(?:[^"\\]|\\.)*?"|[^\/!]+/.exec(rest);
+          if (!m)
+            throw new RangeError("Invalid path: " + part);
+          pieces.push(m[0] == "*" ? "" : m[0][0] == '"' ? JSON.parse(m[0]) : m[0]);
+          pos += m[0].length;
+          if (pos == part.length)
+            break;
+          let next = part[pos++];
+          if (pos == part.length && next == "!") {
+            mode = 0;
+            break;
+          }
+          if (next != "/")
+            throw new RangeError("Invalid path: " + part);
+          rest = part.slice(pos);
+        }
+        let last = pieces.length - 1, inner = pieces[last];
+        if (!inner)
+          throw new RangeError("Invalid path: " + part);
+        let rule = new Rule(tags2, mode, last > 0 ? pieces.slice(0, last) : null);
+        byName[inner] = rule.sort(byName[inner]);
+      }
+  }
+  return ruleNodeProp.add(byName);
+}
+__name(styleTags, "styleTags");
+var ruleNodeProp = new NodeProp({
+  combine(a, b) {
+    let cur, root, take;
+    while (a || b) {
+      if (!a || b && a.depth <= b.depth) {
+        take = b;
+        b = b.next;
+      } else {
+        take = a;
+        a = a.next;
+      }
+      if (cur && cur.mode == take.mode && !take.context && !cur.context)
+        continue;
+      let copy = new Rule(take.tags, take.mode, take.context);
+      if (cur)
+        cur.next = copy;
+      else
+        root = copy;
+      cur = copy;
+    }
+    return root;
+  }
+});
+var Rule = class {
+  static {
+    __name(this, "Rule");
+  }
+  constructor(tags2, mode, context, next) {
+    this.tags = tags2;
+    this.mode = mode;
+    this.context = context;
+    this.next = next;
+  }
+  get opaque() {
+    return this.mode == 0;
+  }
+  get inherit() {
+    return this.mode == 1;
+  }
+  sort(other) {
+    if (!other || other.depth < this.depth) {
+      this.next = other;
+      return this;
+    }
+    other.next = this.sort(other.next);
+    return other;
+  }
+  get depth() {
+    return this.context ? this.context.length : 0;
+  }
+};
+Rule.empty = new Rule([], 2, null);
+function tagHighlighter(tags2, options2) {
+  let map = /* @__PURE__ */ Object.create(null);
+  for (let style of tags2) {
+    if (!Array.isArray(style.tag))
+      map[style.tag.id] = style.class;
+    else
+      for (let tag of style.tag)
+        map[tag.id] = style.class;
+  }
+  let { scope, all = null } = options2 || {};
+  return {
+    style: /* @__PURE__ */ __name((tags3) => {
+      let cls = all;
+      for (let tag of tags3) {
+        for (let sub of tag.set) {
+          let tagClass = map[sub.id];
+          if (tagClass) {
+            cls = cls ? cls + " " + tagClass : tagClass;
+            break;
+          }
+        }
+      }
+      return cls;
+    }, "style"),
+    scope
+  };
+}
+__name(tagHighlighter, "tagHighlighter");
+var t = Tag.define;
+var comment = t();
+var name = t();
+var typeName = t(name);
+var propertyName = t(name);
+var literal = t();
+var string = t(literal);
+var number = t(literal);
+var content = t();
+var heading = t(content);
+var keyword = t();
+var operator = t();
+var punctuation = t();
+var bracket = t(punctuation);
+var meta = t();
+var tags = {
+  /**
+  A comment.
+  */
+  comment,
+  /**
+  A line [comment](#highlight.tags.comment).
+  */
+  lineComment: t(comment),
+  /**
+  A block [comment](#highlight.tags.comment).
+  */
+  blockComment: t(comment),
+  /**
+  A documentation [comment](#highlight.tags.comment).
+  */
+  docComment: t(comment),
+  /**
+  Any kind of identifier.
+  */
+  name,
+  /**
+  The [name](#highlight.tags.name) of a variable.
+  */
+  variableName: t(name),
+  /**
+  A type [name](#highlight.tags.name).
+  */
+  typeName,
+  /**
+  A tag name (subtag of [`typeName`](#highlight.tags.typeName)).
+  */
+  tagName: t(typeName),
+  /**
+  A property or field [name](#highlight.tags.name).
+  */
+  propertyName,
+  /**
+  An attribute name (subtag of [`propertyName`](#highlight.tags.propertyName)).
+  */
+  attributeName: t(propertyName),
+  /**
+  The [name](#highlight.tags.name) of a class.
+  */
+  className: t(name),
+  /**
+  A label [name](#highlight.tags.name).
+  */
+  labelName: t(name),
+  /**
+  A namespace [name](#highlight.tags.name).
+  */
+  namespace: t(name),
+  /**
+  The [name](#highlight.tags.name) of a macro.
+  */
+  macroName: t(name),
+  /**
+  A literal value.
+  */
+  literal,
+  /**
+  A string [literal](#highlight.tags.literal).
+  */
+  string,
+  /**
+  A documentation [string](#highlight.tags.string).
+  */
+  docString: t(string),
+  /**
+  A character literal (subtag of [string](#highlight.tags.string)).
+  */
+  character: t(string),
+  /**
+  An attribute value (subtag of [string](#highlight.tags.string)).
+  */
+  attributeValue: t(string),
+  /**
+  A number [literal](#highlight.tags.literal).
+  */
+  number,
+  /**
+  An integer [number](#highlight.tags.number) literal.
+  */
+  integer: t(number),
+  /**
+  A floating-point [number](#highlight.tags.number) literal.
+  */
+  float: t(number),
+  /**
+  A boolean [literal](#highlight.tags.literal).
+  */
+  bool: t(literal),
+  /**
+  Regular expression [literal](#highlight.tags.literal).
+  */
+  regexp: t(literal),
+  /**
+  An escape [literal](#highlight.tags.literal), for example a
+  backslash escape in a string.
+  */
+  escape: t(literal),
+  /**
+  A color [literal](#highlight.tags.literal).
+  */
+  color: t(literal),
+  /**
+  A URL [literal](#highlight.tags.literal).
+  */
+  url: t(literal),
+  /**
+  A language keyword.
+  */
+  keyword,
+  /**
+  The [keyword](#highlight.tags.keyword) for the self or this
+  object.
+  */
+  self: t(keyword),
+  /**
+  The [keyword](#highlight.tags.keyword) for null.
+  */
+  null: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) denoting some atomic value.
+  */
+  atom: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) that represents a unit.
+  */
+  unit: t(keyword),
+  /**
+  A modifier [keyword](#highlight.tags.keyword).
+  */
+  modifier: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) that acts as an operator.
+  */
+  operatorKeyword: t(keyword),
+  /**
+  A control-flow related [keyword](#highlight.tags.keyword).
+  */
+  controlKeyword: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) that defines something.
+  */
+  definitionKeyword: t(keyword),
+  /**
+  A [keyword](#highlight.tags.keyword) related to defining or
+  interfacing with modules.
+  */
+  moduleKeyword: t(keyword),
+  /**
+  An operator.
+  */
+  operator,
+  /**
+  An [operator](#highlight.tags.operator) that dereferences something.
+  */
+  derefOperator: t(operator),
+  /**
+  Arithmetic-related [operator](#highlight.tags.operator).
+  */
+  arithmeticOperator: t(operator),
+  /**
+  Logical [operator](#highlight.tags.operator).
+  */
+  logicOperator: t(operator),
+  /**
+  Bit [operator](#highlight.tags.operator).
+  */
+  bitwiseOperator: t(operator),
+  /**
+  Comparison [operator](#highlight.tags.operator).
+  */
+  compareOperator: t(operator),
+  /**
+  [Operator](#highlight.tags.operator) that updates its operand.
+  */
+  updateOperator: t(operator),
+  /**
+  [Operator](#highlight.tags.operator) that defines something.
+  */
+  definitionOperator: t(operator),
+  /**
+  Type-related [operator](#highlight.tags.operator).
+  */
+  typeOperator: t(operator),
+  /**
+  Control-flow [operator](#highlight.tags.operator).
+  */
+  controlOperator: t(operator),
+  /**
+  Program or markup punctuation.
+  */
+  punctuation,
+  /**
+  [Punctuation](#highlight.tags.punctuation) that separates
+  things.
+  */
+  separator: t(punctuation),
+  /**
+  Bracket-style [punctuation](#highlight.tags.punctuation).
+  */
+  bracket,
+  /**
+  Angle [brackets](#highlight.tags.bracket) (usually `<` and `>`
+  tokens).
+  */
+  angleBracket: t(bracket),
+  /**
+  Square [brackets](#highlight.tags.bracket) (usually `[` and `]`
+  tokens).
+  */
+  squareBracket: t(bracket),
+  /**
+  Parentheses (usually `(` and `)` tokens). Subtag of
+  [bracket](#highlight.tags.bracket).
+  */
+  paren: t(bracket),
+  /**
+  Braces (usually `{` and `}` tokens). Subtag of
+  [bracket](#highlight.tags.bracket).
+  */
+  brace: t(bracket),
+  /**
+  Content, for example plain text in XML or markup documents.
+  */
+  content,
+  /**
+  [Content](#highlight.tags.content) that represents a heading.
+  */
+  heading,
+  /**
+  A level 1 [heading](#highlight.tags.heading).
+  */
+  heading1: t(heading),
+  /**
+  A level 2 [heading](#highlight.tags.heading).
+  */
+  heading2: t(heading),
+  /**
+  A level 3 [heading](#highlight.tags.heading).
+  */
+  heading3: t(heading),
+  /**
+  A level 4 [heading](#highlight.tags.heading).
+  */
+  heading4: t(heading),
+  /**
+  A level 5 [heading](#highlight.tags.heading).
+  */
+  heading5: t(heading),
+  /**
+  A level 6 [heading](#highlight.tags.heading).
+  */
+  heading6: t(heading),
+  /**
+  A prose [content](#highlight.tags.content) separator (such as a horizontal rule).
+  */
+  contentSeparator: t(content),
+  /**
+  [Content](#highlight.tags.content) that represents a list.
+  */
+  list: t(content),
+  /**
+  [Content](#highlight.tags.content) that represents a quote.
+  */
+  quote: t(content),
+  /**
+  [Content](#highlight.tags.content) that is emphasized.
+  */
+  emphasis: t(content),
+  /**
+  [Content](#highlight.tags.content) that is styled strong.
+  */
+  strong: t(content),
+  /**
+  [Content](#highlight.tags.content) that is part of a link.
+  */
+  link: t(content),
+  /**
+  [Content](#highlight.tags.content) that is styled as code or
+  monospace.
+  */
+  monospace: t(content),
+  /**
+  [Content](#highlight.tags.content) that has a strike-through
+  style.
+  */
+  strikethrough: t(content),
+  /**
+  Inserted text in a change-tracking format.
+  */
+  inserted: t(),
+  /**
+  Deleted text.
+  */
+  deleted: t(),
+  /**
+  Changed text.
+  */
+  changed: t(),
+  /**
+  An invalid or unsyntactic element.
+  */
+  invalid: t(),
+  /**
+  Metadata or meta-instruction.
+  */
+  meta,
+  /**
+  [Metadata](#highlight.tags.meta) that applies to the entire
+  document.
+  */
+  documentMeta: t(meta),
+  /**
+  [Metadata](#highlight.tags.meta) that annotates or adds
+  attributes to a given syntactic element.
+  */
+  annotation: t(meta),
+  /**
+  Processing instruction or preprocessor directive. Subtag of
+  [meta](#highlight.tags.meta).
+  */
+  processingInstruction: t(meta),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) that indicates that a
+  given element is being defined. Expected to be used with the
+  various [name](#highlight.tags.name) tags.
+  */
+  definition: Tag.defineModifier("definition"),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) that indicates that
+  something is constant. Mostly expected to be used with
+  [variable names](#highlight.tags.variableName).
+  */
+  constant: Tag.defineModifier("constant"),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) used to indicate that
+  a [variable](#highlight.tags.variableName) or [property
+  name](#highlight.tags.propertyName) is being called or defined
+  as a function.
+  */
+  function: Tag.defineModifier("function"),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) that can be applied to
+  [names](#highlight.tags.name) to indicate that they belong to
+  the language's standard environment.
+  */
+  standard: Tag.defineModifier("standard"),
+  /**
+  [Modifier](#highlight.Tag^defineModifier) that indicates a given
+  [names](#highlight.tags.name) is local to some scope.
+  */
+  local: Tag.defineModifier("local"),
+  /**
+  A generic variant [modifier](#highlight.Tag^defineModifier) that
+  can be used to tag language-specific alternative variants of
+  some common tag. It is recommended for themes to define special
+  forms of at least the [string](#highlight.tags.string) and
+  [variable name](#highlight.tags.variableName) tags, since those
+  come up a lot.
+  */
+  special: Tag.defineModifier("special")
+};
+for (let name2 in tags) {
+  let val = tags[name2];
+  if (val instanceof Tag)
+    val.name = name2;
+}
+var classHighlighter = tagHighlighter([
+  { tag: tags.link, class: "tok-link" },
+  { tag: tags.heading, class: "tok-heading" },
+  { tag: tags.emphasis, class: "tok-emphasis" },
+  { tag: tags.strong, class: "tok-strong" },
+  { tag: tags.keyword, class: "tok-keyword" },
+  { tag: tags.atom, class: "tok-atom" },
+  { tag: tags.bool, class: "tok-bool" },
+  { tag: tags.url, class: "tok-url" },
+  { tag: tags.labelName, class: "tok-labelName" },
+  { tag: tags.inserted, class: "tok-inserted" },
+  { tag: tags.deleted, class: "tok-deleted" },
+  { tag: tags.literal, class: "tok-literal" },
+  { tag: tags.string, class: "tok-string" },
+  { tag: tags.number, class: "tok-number" },
+  { tag: [tags.regexp, tags.escape, tags.special(tags.string)], class: "tok-string2" },
+  { tag: tags.variableName, class: "tok-variableName" },
+  { tag: tags.local(tags.variableName), class: "tok-variableName tok-local" },
+  { tag: tags.definition(tags.variableName), class: "tok-variableName tok-definition" },
+  { tag: tags.special(tags.variableName), class: "tok-variableName2" },
+  { tag: tags.definition(tags.propertyName), class: "tok-propertyName tok-definition" },
+  { tag: tags.typeName, class: "tok-typeName" },
+  { tag: tags.namespace, class: "tok-namespace" },
+  { tag: tags.className, class: "tok-className" },
+  { tag: tags.macroName, class: "tok-macroName" },
+  { tag: tags.propertyName, class: "tok-propertyName" },
+  { tag: tags.operator, class: "tok-operator" },
+  { tag: tags.comment, class: "tok-comment" },
+  { tag: tags.meta, class: "tok-meta" },
+  { tag: tags.invalid, class: "tok-invalid" },
+  { tag: tags.punctuation, class: "tok-punctuation" }
+]);
+
+// node_modules/@lezer/markdown/dist/index.js
+var CompositeBlock = class _CompositeBlock {
+  static {
+    __name(this, "CompositeBlock");
+  }
+  static create(type, value, from, parentHash, end) {
+    let hash = parentHash + (parentHash << 8) + type + (value << 4) | 0;
+    return new _CompositeBlock(type, value, from, hash, end, [], []);
+  }
+  constructor(type, value, from, hash, end, children, positions) {
+    this.type = type;
+    this.value = value;
+    this.from = from;
+    this.hash = hash;
+    this.end = end;
+    this.children = children;
+    this.positions = positions;
+    this.blank = false;
+    this.hashProp = [[NodeProp.contextHash, hash]];
+  }
+  addChild(child, pos) {
+    if (child.prop(NodeProp.contextHash) != this.hash)
+      child = new Tree(child.type, child.children, child.positions, child.length, this.hashProp);
+    this.children.push(child);
+    this.positions.push(pos);
+  }
+  toTree(nodeSet, end = this.end) {
+    let last = this.children.length - 1;
+    if (last >= 0)
+      end = Math.max(end, this.positions[last] + this.children[last].length + this.from);
+    return new Tree(nodeSet.types[this.type], this.children, this.positions, end - this.from).balance({
+      makeTree: /* @__PURE__ */ __name((children, positions, length) => new Tree(NodeType.none, children, positions, length, this.hashProp), "makeTree")
+    });
+  }
+};
+var Type;
+(function(Type2) {
+  Type2[Type2["Document"] = 1] = "Document";
+  Type2[Type2["CodeBlock"] = 2] = "CodeBlock";
+  Type2[Type2["FencedCode"] = 3] = "FencedCode";
+  Type2[Type2["Blockquote"] = 4] = "Blockquote";
+  Type2[Type2["HorizontalRule"] = 5] = "HorizontalRule";
+  Type2[Type2["BulletList"] = 6] = "BulletList";
+  Type2[Type2["OrderedList"] = 7] = "OrderedList";
+  Type2[Type2["ListItem"] = 8] = "ListItem";
+  Type2[Type2["ATXHeading1"] = 9] = "ATXHeading1";
+  Type2[Type2["ATXHeading2"] = 10] = "ATXHeading2";
+  Type2[Type2["ATXHeading3"] = 11] = "ATXHeading3";
+  Type2[Type2["ATXHeading4"] = 12] = "ATXHeading4";
+  Type2[Type2["ATXHeading5"] = 13] = "ATXHeading5";
+  Type2[Type2["ATXHeading6"] = 14] = "ATXHeading6";
+  Type2[Type2["SetextHeading1"] = 15] = "SetextHeading1";
+  Type2[Type2["SetextHeading2"] = 16] = "SetextHeading2";
+  Type2[Type2["HTMLBlock"] = 17] = "HTMLBlock";
+  Type2[Type2["LinkReference"] = 18] = "LinkReference";
+  Type2[Type2["Paragraph"] = 19] = "Paragraph";
+  Type2[Type2["CommentBlock"] = 20] = "CommentBlock";
+  Type2[Type2["ProcessingInstructionBlock"] = 21] = "ProcessingInstructionBlock";
+  Type2[Type2["Escape"] = 22] = "Escape";
+  Type2[Type2["Entity"] = 23] = "Entity";
+  Type2[Type2["HardBreak"] = 24] = "HardBreak";
+  Type2[Type2["Emphasis"] = 25] = "Emphasis";
+  Type2[Type2["StrongEmphasis"] = 26] = "StrongEmphasis";
+  Type2[Type2["Link"] = 27] = "Link";
+  Type2[Type2["Image"] = 28] = "Image";
+  Type2[Type2["InlineCode"] = 29] = "InlineCode";
+  Type2[Type2["HTMLTag"] = 30] = "HTMLTag";
+  Type2[Type2["Comment"] = 31] = "Comment";
+  Type2[Type2["ProcessingInstruction"] = 32] = "ProcessingInstruction";
+  Type2[Type2["Autolink"] = 33] = "Autolink";
+  Type2[Type2["HeaderMark"] = 34] = "HeaderMark";
+  Type2[Type2["QuoteMark"] = 35] = "QuoteMark";
+  Type2[Type2["ListMark"] = 36] = "ListMark";
+  Type2[Type2["LinkMark"] = 37] = "LinkMark";
+  Type2[Type2["EmphasisMark"] = 38] = "EmphasisMark";
+  Type2[Type2["CodeMark"] = 39] = "CodeMark";
+  Type2[Type2["CodeText"] = 40] = "CodeText";
+  Type2[Type2["CodeInfo"] = 41] = "CodeInfo";
+  Type2[Type2["LinkTitle"] = 42] = "LinkTitle";
+  Type2[Type2["LinkLabel"] = 43] = "LinkLabel";
+  Type2[Type2["URL"] = 44] = "URL";
+})(Type || (Type = {}));
+var LeafBlock = class {
+  static {
+    __name(this, "LeafBlock");
+  }
+  /**
+  @internal
+  */
+  constructor(start, content2) {
+    this.start = start;
+    this.content = content2;
+    this.marks = [];
+    this.parsers = [];
+  }
+};
+var Line = class {
+  static {
+    __name(this, "Line");
+  }
+  constructor() {
+    this.text = "";
+    this.baseIndent = 0;
+    this.basePos = 0;
+    this.depth = 0;
+    this.markers = [];
+    this.pos = 0;
+    this.indent = 0;
+    this.next = -1;
+  }
+  /**
+  @internal
+  */
+  forward() {
+    if (this.basePos > this.pos)
+      this.forwardInner();
+  }
+  /**
+  @internal
+  */
+  forwardInner() {
+    let newPos = this.skipSpace(this.basePos);
+    this.indent = this.countIndent(newPos, this.pos, this.indent);
+    this.pos = newPos;
+    this.next = newPos == this.text.length ? -1 : this.text.charCodeAt(newPos);
+  }
+  /**
+  Skip whitespace after the given position, return the position of
+  the next non-space character or the end of the line if there's
+  only space after `from`.
+  */
+  skipSpace(from) {
+    return skipSpace(this.text, from);
+  }
+  /**
+  @internal
+  */
+  reset(text) {
+    this.text = text;
+    this.baseIndent = this.basePos = this.pos = this.indent = 0;
+    this.forwardInner();
+    this.depth = 1;
+    while (this.markers.length)
+      this.markers.pop();
+  }
+  /**
+  Move the line's base position forward to the given position.
+  This should only be called by composite [block
+  parsers](#BlockParser.parse) or [markup skipping
+  functions](#NodeSpec.composite).
+  */
+  moveBase(to) {
+    this.basePos = to;
+    this.baseIndent = this.countIndent(to, this.pos, this.indent);
+  }
+  /**
+  Move the line's base position forward to the given _column_.
+  */
+  moveBaseColumn(indent) {
+    this.baseIndent = indent;
+    this.basePos = this.findColumn(indent);
+  }
+  /**
+  Store a composite-block-level marker. Should be called from
+  [markup skipping functions](#NodeSpec.composite) when they
+  consume any non-whitespace characters.
+  */
+  addMarker(elt2) {
+    this.markers.push(elt2);
+  }
+  /**
+  Find the column position at `to`, optionally starting at a given
+  position and column.
+  */
+  countIndent(to, from = 0, indent = 0) {
+    for (let i = from; i < to; i++)
+      indent += this.text.charCodeAt(i) == 9 ? 4 - indent % 4 : 1;
+    return indent;
+  }
+  /**
+  Find the position corresponding to the given column.
+  */
+  findColumn(goal) {
+    let i = 0;
+    for (let indent = 0; i < this.text.length && indent < goal; i++)
+      indent += this.text.charCodeAt(i) == 9 ? 4 - indent % 4 : 1;
+    return i;
+  }
+  /**
+  @internal
+  */
+  scrub() {
+    if (!this.baseIndent)
+      return this.text;
+    let result = "";
+    for (let i = 0; i < this.basePos; i++)
+      result += " ";
+    return result + this.text.slice(this.basePos);
+  }
+};
+function skipForList(bl, cx, line) {
+  if (line.pos == line.text.length || bl != cx.block && line.indent >= cx.stack[line.depth + 1].value + line.baseIndent)
+    return true;
+  if (line.indent >= line.baseIndent + 4)
+    return false;
+  let size = (bl.type == Type.OrderedList ? isOrderedList : isBulletList)(line, cx, false);
+  return size > 0 && (bl.type != Type.BulletList || isHorizontalRule(line, cx, false) < 0) && line.text.charCodeAt(line.pos + size - 1) == bl.value;
+}
+__name(skipForList, "skipForList");
+var DefaultSkipMarkup = {
+  [Type.Blockquote](bl, cx, line) {
+    if (line.next != 62)
+      return false;
+    line.markers.push(elt(Type.QuoteMark, cx.lineStart + line.pos, cx.lineStart + line.pos + 1));
+    line.moveBase(line.pos + (space(line.text.charCodeAt(line.pos + 1)) ? 2 : 1));
+    bl.end = cx.lineStart + line.text.length;
+    return true;
+  },
+  [Type.ListItem](bl, cx, line) {
+    if (line.next < 0) {
+      if (bl.blank)
+        return false;
+    } else {
+      if (line.indent < line.baseIndent + bl.value)
+        return false;
+      bl.blank = false;
+    }
+    line.moveBaseColumn(line.baseIndent + bl.value);
+    return true;
+  },
+  [Type.OrderedList]: skipForList,
+  [Type.BulletList]: skipForList,
+  [Type.Document]() {
+    return true;
+  }
+};
+function space(ch) {
+  return ch == 32 || ch == 9 || ch == 10 || ch == 13;
+}
+__name(space, "space");
+function skipSpace(line, i = 0) {
+  while (i < line.length && space(line.charCodeAt(i)))
+    i++;
+  return i;
+}
+__name(skipSpace, "skipSpace");
+function skipSpaceBack(line, i, to) {
+  while (i > to && space(line.charCodeAt(i - 1)))
+    i--;
+  return i;
+}
+__name(skipSpaceBack, "skipSpaceBack");
+function isFencedCode(line) {
+  if (line.next != 96 && line.next != 126)
+    return -1;
+  let pos = line.pos + 1;
+  while (pos < line.text.length && line.text.charCodeAt(pos) == line.next)
+    pos++;
+  if (pos < line.pos + 3)
+    return -1;
+  if (line.next == 96) {
+    for (let i = pos; i < line.text.length; i++)
+      if (line.text.charCodeAt(i) == 96)
+        return -1;
+  }
+  return pos;
+}
+__name(isFencedCode, "isFencedCode");
+function isBlockquote(line) {
+  return line.next != 62 ? -1 : line.text.charCodeAt(line.pos + 1) == 32 ? 2 : 1;
+}
+__name(isBlockquote, "isBlockquote");
+function isHorizontalRule(line, cx, breaking) {
+  if (line.next != 42 && line.next != 45 && line.next != 95)
+    return -1;
+  let count2 = 1;
+  for (let pos = line.pos + 1; pos < line.text.length; pos++) {
+    let ch = line.text.charCodeAt(pos);
+    if (ch == line.next)
+      count2++;
+    else if (!space(ch))
+      return -1;
+  }
+  if (breaking && line.next == 45 && isSetextUnderline(line) > -1 && line.depth == cx.stack.length && cx.parser.leafBlockParsers.indexOf(DefaultLeafBlocks.SetextHeading) > -1)
+    return -1;
+  return count2 < 3 ? -1 : 1;
+}
+__name(isHorizontalRule, "isHorizontalRule");
+function inList(cx, type) {
+  for (let i = cx.stack.length - 1; i >= 0; i--)
+    if (cx.stack[i].type == type)
+      return true;
+  return false;
+}
+__name(inList, "inList");
+function isBulletList(line, cx, breaking) {
+  return (line.next == 45 || line.next == 43 || line.next == 42) && (line.pos == line.text.length - 1 || space(line.text.charCodeAt(line.pos + 1))) && (!breaking || inList(cx, Type.BulletList) || line.skipSpace(line.pos + 2) < line.text.length) ? 1 : -1;
+}
+__name(isBulletList, "isBulletList");
+function isOrderedList(line, cx, breaking) {
+  let pos = line.pos, next = line.next;
+  for (; ; ) {
+    if (next >= 48 && next <= 57)
+      pos++;
+    else
+      break;
+    if (pos == line.text.length)
+      return -1;
+    next = line.text.charCodeAt(pos);
+  }
+  if (pos == line.pos || pos > line.pos + 9 || next != 46 && next != 41 || pos < line.text.length - 1 && !space(line.text.charCodeAt(pos + 1)) || breaking && !inList(cx, Type.OrderedList) && (line.skipSpace(pos + 1) == line.text.length || pos > line.pos + 1 || line.next != 49))
+    return -1;
+  return pos + 1 - line.pos;
+}
+__name(isOrderedList, "isOrderedList");
+function isAtxHeading(line) {
+  if (line.next != 35)
+    return -1;
+  let pos = line.pos + 1;
+  while (pos < line.text.length && line.text.charCodeAt(pos) == 35)
+    pos++;
+  if (pos < line.text.length && !space(line.text.charCodeAt(pos)))
+    return -1;
+  let size = pos - line.pos;
+  return size > 6 ? -1 : size;
+}
+__name(isAtxHeading, "isAtxHeading");
+function isSetextUnderline(line) {
+  if (line.next != 45 && line.next != 61 || line.indent >= line.baseIndent + 4)
+    return -1;
+  let pos = line.pos + 1;
+  while (pos < line.text.length && line.text.charCodeAt(pos) == line.next)
+    pos++;
+  let end = pos;
+  while (pos < line.text.length && space(line.text.charCodeAt(pos)))
+    pos++;
+  return pos == line.text.length ? end : -1;
+}
+__name(isSetextUnderline, "isSetextUnderline");
+var EmptyLine = /^[ \t]*$/;
+var CommentEnd = /-->/;
+var ProcessingEnd = /\?>/;
+var HTMLBlockStyle = [
+  [/^<(?:script|pre|style|textarea)(?:\s|>|$)/i, /<\/(?:script|pre|style|textarea)>/i],
+  [/^\s*<!--/, CommentEnd],
+  [/^\s*<\?/, ProcessingEnd],
+  [/^\s*<![A-Z]/, />/],
+  [/^\s*<!\[CDATA\[/, /\]\]>/],
+  [/^\s*<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$)/i, EmptyLine],
+  [/^\s*(?:<\/[a-z][\w-]*\s*>|<[a-z][\w-]*(\s+[a-z:_][\w-.]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*>)\s*$/i, EmptyLine]
+];
+function isHTMLBlock(line, _cx, breaking) {
+  if (line.next != 60)
+    return -1;
+  let rest = line.text.slice(line.pos);
+  for (let i = 0, e = HTMLBlockStyle.length - (breaking ? 1 : 0); i < e; i++)
+    if (HTMLBlockStyle[i][0].test(rest))
+      return i;
+  return -1;
+}
+__name(isHTMLBlock, "isHTMLBlock");
+function getListIndent(line, pos) {
+  let indentAfter = line.countIndent(pos, line.pos, line.indent);
+  let skipped = line.skipSpace(pos);
+  let indented = line.countIndent(skipped, pos, indentAfter);
+  return indented >= indentAfter + 5 || skipped == line.text.length ? indentAfter + 1 : indented;
+}
+__name(getListIndent, "getListIndent");
+function addCodeText(marks, from, to) {
+  let last = marks.length - 1;
+  if (last >= 0 && marks[last].to == from && marks[last].type == Type.CodeText)
+    marks[last].to = to;
+  else
+    marks.push(elt(Type.CodeText, from, to));
+}
+__name(addCodeText, "addCodeText");
+var DefaultBlockParsers = {
+  LinkReference: void 0,
+  IndentedCode(cx, line) {
+    let base = line.baseIndent + 4;
+    if (line.indent < base)
+      return false;
+    let start = line.findColumn(base);
+    let from = cx.lineStart + start, to = cx.lineStart + line.text.length;
+    let marks = [], pendingMarks = [];
+    addCodeText(marks, from, to);
+    while (cx.nextLine() && line.depth >= cx.stack.length) {
+      if (line.pos == line.text.length) {
+        addCodeText(pendingMarks, cx.lineStart - 1, cx.lineStart);
+        for (let m of line.markers)
+          pendingMarks.push(m);
+      } else if (line.indent < base) {
+        break;
+      } else {
+        if (pendingMarks.length) {
+          for (let m of pendingMarks) {
+            if (m.type == Type.CodeText)
+              addCodeText(marks, m.from, m.to);
+            else
+              marks.push(m);
+          }
+          pendingMarks = [];
+        }
+        addCodeText(marks, cx.lineStart - 1, cx.lineStart);
+        for (let m of line.markers)
+          marks.push(m);
+        to = cx.lineStart + line.text.length;
+        let codeStart = cx.lineStart + line.findColumn(line.baseIndent + 4);
+        if (codeStart < to)
+          addCodeText(marks, codeStart, to);
+      }
+    }
+    if (pendingMarks.length) {
+      pendingMarks = pendingMarks.filter((m) => m.type != Type.CodeText);
+      if (pendingMarks.length)
+        line.markers = pendingMarks.concat(line.markers);
+    }
+    cx.addNode(cx.buffer.writeElements(marks, -from).finish(Type.CodeBlock, to - from), from);
+    return true;
+  },
+  FencedCode(cx, line) {
+    let fenceEnd = isFencedCode(line);
+    if (fenceEnd < 0)
+      return false;
+    let from = cx.lineStart + line.pos, ch = line.next, len = fenceEnd - line.pos;
+    let infoFrom = line.skipSpace(fenceEnd), infoTo = skipSpaceBack(line.text, line.text.length, infoFrom);
+    let marks = [elt(Type.CodeMark, from, from + len)];
+    if (infoFrom < infoTo)
+      marks.push(elt(Type.CodeInfo, cx.lineStart + infoFrom, cx.lineStart + infoTo));
+    for (let first = true, empty = true, hasLine = false; cx.nextLine() && line.depth >= cx.stack.length; first = false) {
+      let i = line.pos;
+      if (line.indent - line.baseIndent < 4)
+        while (i < line.text.length && line.text.charCodeAt(i) == ch)
+          i++;
+      if (i - line.pos >= len && line.skipSpace(i) == line.text.length) {
+        for (let m of line.markers)
+          marks.push(m);
+        if (empty && hasLine)
+          addCodeText(marks, cx.lineStart - 1, cx.lineStart);
+        marks.push(elt(Type.CodeMark, cx.lineStart + line.pos, cx.lineStart + i));
+        cx.nextLine();
+        break;
+      } else {
+        hasLine = true;
+        if (!first) {
+          addCodeText(marks, cx.lineStart - 1, cx.lineStart);
+          empty = false;
+        }
+        for (let m of line.markers)
+          marks.push(m);
+        let textStart = cx.lineStart + line.basePos, textEnd = cx.lineStart + line.text.length;
+        if (textStart < textEnd) {
+          addCodeText(marks, textStart, textEnd);
+          empty = false;
+        }
+      }
+    }
+    cx.addNode(cx.buffer.writeElements(marks, -from).finish(Type.FencedCode, cx.prevLineEnd() - from), from);
+    return true;
+  },
+  Blockquote(cx, line) {
+    let size = isBlockquote(line);
+    if (size < 0)
+      return false;
+    cx.startContext(Type.Blockquote, line.pos);
+    cx.addNode(Type.QuoteMark, cx.lineStart + line.pos, cx.lineStart + line.pos + 1);
+    line.moveBase(line.pos + size);
+    return null;
+  },
+  HorizontalRule(cx, line) {
+    if (isHorizontalRule(line, cx, false) < 0)
+      return false;
+    let from = cx.lineStart + line.pos;
+    cx.nextLine();
+    cx.addNode(Type.HorizontalRule, from);
+    return true;
+  },
+  BulletList(cx, line) {
+    let size = isBulletList(line, cx, false);
+    if (size < 0)
+      return false;
+    if (cx.block.type != Type.BulletList)
+      cx.startContext(Type.BulletList, line.basePos, line.next);
+    let newBase = getListIndent(line, line.pos + 1);
+    cx.startContext(Type.ListItem, line.basePos, newBase - line.baseIndent);
+    cx.addNode(Type.ListMark, cx.lineStart + line.pos, cx.lineStart + line.pos + size);
+    line.moveBaseColumn(newBase);
+    cx.block.blank = line.basePos == line.text.length;
+    return null;
+  },
+  OrderedList(cx, line) {
+    let size = isOrderedList(line, cx, false);
+    if (size < 0)
+      return false;
+    if (cx.block.type != Type.OrderedList)
+      cx.startContext(Type.OrderedList, line.basePos, line.text.charCodeAt(line.pos + size - 1));
+    let newBase = getListIndent(line, line.pos + size);
+    cx.startContext(Type.ListItem, line.basePos, newBase - line.baseIndent);
+    cx.addNode(Type.ListMark, cx.lineStart + line.pos, cx.lineStart + line.pos + size);
+    line.moveBaseColumn(newBase);
+    cx.block.blank = line.basePos == line.text.length;
+    return null;
+  },
+  ATXHeading(cx, line) {
+    let size = isAtxHeading(line);
+    if (size < 0)
+      return false;
+    let off = line.pos, from = cx.lineStart + off;
+    let endOfSpace = skipSpaceBack(line.text, line.text.length, off), after = endOfSpace;
+    while (after > off && line.text.charCodeAt(after - 1) == line.next)
+      after--;
+    if (after == endOfSpace || after == off || !space(line.text.charCodeAt(after - 1)))
+      after = line.text.length;
+    let buf = cx.buffer.write(Type.HeaderMark, 0, size).writeElements(cx.parser.parseInline(line.text.slice(off + size + 1, after), from + size + 1), -from);
+    if (after < line.text.length)
+      buf.write(Type.HeaderMark, after - off, endOfSpace - off);
+    let node = buf.finish(Type.ATXHeading1 - 1 + size, line.text.length - off);
+    cx.nextLine();
+    cx.addNode(node, from);
+    return true;
+  },
+  HTMLBlock(cx, line) {
+    let type = isHTMLBlock(line, cx, false);
+    if (type < 0)
+      return false;
+    let from = cx.lineStart + line.pos, end = HTMLBlockStyle[type][1];
+    let marks = [], trailing = end != EmptyLine;
+    while (!end.test(line.text) && cx.nextLine()) {
+      if (line.depth < cx.stack.length) {
+        trailing = false;
+        break;
+      }
+      for (let m of line.markers)
+        marks.push(m);
+    }
+    if (trailing)
+      cx.nextLine();
+    let nodeType = end == CommentEnd ? Type.CommentBlock : end == ProcessingEnd ? Type.ProcessingInstructionBlock : Type.HTMLBlock;
+    let to = cx.prevLineEnd();
+    cx.addNode(cx.buffer.writeElements(marks, -from).finish(nodeType, to - from), from);
+    return true;
+  },
+  SetextHeading: void 0
+  // Specifies relative precedence for block-continue function
+};
+var LinkReferenceParser = class {
+  static {
+    __name(this, "LinkReferenceParser");
+  }
+  constructor(leaf) {
+    this.stage = 0;
+    this.elts = [];
+    this.pos = 0;
+    this.start = leaf.start;
+    this.advance(leaf.content);
+  }
+  nextLine(cx, line, leaf) {
+    if (this.stage == -1)
+      return false;
+    let content2 = leaf.content + "\n" + line.scrub();
+    let finish = this.advance(content2);
+    if (finish > -1 && finish < content2.length)
+      return this.complete(cx, leaf, finish);
+    return false;
+  }
+  finish(cx, leaf) {
+    if ((this.stage == 2 || this.stage == 3) && skipSpace(leaf.content, this.pos) == leaf.content.length)
+      return this.complete(cx, leaf, leaf.content.length);
+    return false;
+  }
+  complete(cx, leaf, len) {
+    cx.addLeafElement(leaf, elt(Type.LinkReference, this.start, this.start + len, this.elts));
+    return true;
+  }
+  nextStage(elt2) {
+    if (elt2) {
+      this.pos = elt2.to - this.start;
+      this.elts.push(elt2);
+      this.stage++;
+      return true;
+    }
+    if (elt2 === false)
+      this.stage = -1;
+    return false;
+  }
+  advance(content2) {
+    for (; ; ) {
+      if (this.stage == -1) {
+        return -1;
+      } else if (this.stage == 0) {
+        if (!this.nextStage(parseLinkLabel(content2, this.pos, this.start, true)))
+          return -1;
+        if (content2.charCodeAt(this.pos) != 58)
+          return this.stage = -1;
+        this.elts.push(elt(Type.LinkMark, this.pos + this.start, this.pos + this.start + 1));
+        this.pos++;
+      } else if (this.stage == 1) {
+        if (!this.nextStage(parseURL(content2, skipSpace(content2, this.pos), this.start)))
+          return -1;
+      } else if (this.stage == 2) {
+        let skip = skipSpace(content2, this.pos), end = 0;
+        if (skip > this.pos) {
+          let title = parseLinkTitle(content2, skip, this.start);
+          if (title) {
+            let titleEnd = lineEnd(content2, title.to - this.start);
+            if (titleEnd > 0) {
+              this.nextStage(title);
+              end = titleEnd;
+            }
+          }
+        }
+        if (!end)
+          end = lineEnd(content2, this.pos);
+        return end > 0 && end < content2.length ? end : -1;
+      } else {
+        return lineEnd(content2, this.pos);
+      }
+    }
+  }
+};
+function lineEnd(text, pos) {
+  for (; pos < text.length; pos++) {
+    let next = text.charCodeAt(pos);
+    if (next == 10)
+      break;
+    if (!space(next))
+      return -1;
+  }
+  return pos;
+}
+__name(lineEnd, "lineEnd");
+var SetextHeadingParser = class {
+  static {
+    __name(this, "SetextHeadingParser");
+  }
+  nextLine(cx, line, leaf) {
+    let underline = line.depth < cx.stack.length ? -1 : isSetextUnderline(line);
+    let next = line.next;
+    if (underline < 0)
+      return false;
+    let underlineMark = elt(Type.HeaderMark, cx.lineStart + line.pos, cx.lineStart + underline);
+    for (let m of line.markers)
+      leaf.marks.push(m);
+    cx.nextLine();
+    cx.addLeafElement(leaf, elt(next == 61 ? Type.SetextHeading1 : Type.SetextHeading2, leaf.start, cx.prevLineEnd(), [
+      ...cx.parser.parseInline(leaf.content, leaf.start),
+      underlineMark
+    ]));
+    return true;
+  }
+  finish() {
+    return false;
+  }
+};
+var DefaultLeafBlocks = {
+  LinkReference(_, leaf) {
+    return leaf.content.charCodeAt(0) == 91 ? new LinkReferenceParser(leaf) : null;
+  },
+  SetextHeading() {
+    return new SetextHeadingParser();
+  }
+};
+var DefaultEndLeaf = [
+  (_, line) => isAtxHeading(line) >= 0,
+  (_, line) => isFencedCode(line) >= 0,
+  (_, line) => isBlockquote(line) >= 0,
+  (p, line) => isBulletList(line, p, true) >= 0,
+  (p, line) => isOrderedList(line, p, true) >= 0,
+  (p, line) => isHorizontalRule(line, p, true) >= 0,
+  (p, line) => isHTMLBlock(line, p, true) >= 0
+];
+var scanLineResult = { text: "", end: 0 };
+var BlockContext = class {
+  static {
+    __name(this, "BlockContext");
+  }
+  /**
+  @internal
+  */
+  constructor(parser2, input, fragments, ranges) {
+    this.parser = parser2;
+    this.input = input;
+    this.ranges = ranges;
+    this.line = new Line();
+    this.atEnd = false;
+    this.reusePlaceholders = /* @__PURE__ */ new Map();
+    this.stoppedAt = null;
+    this.rangeI = 0;
+    this.to = ranges[ranges.length - 1].to;
+    this.lineStart = this.absoluteLineStart = this.absoluteLineEnd = ranges[0].from;
+    this.block = CompositeBlock.create(Type.Document, 0, this.lineStart, 0, 0);
+    this.stack = [this.block];
+    this.fragments = fragments.length ? new FragmentCursor(fragments, input) : null;
+    this.readLine();
+  }
+  get parsedPos() {
+    return this.absoluteLineStart;
+  }
+  advance() {
+    if (this.stoppedAt != null && this.absoluteLineStart > this.stoppedAt)
+      return this.finish();
+    let { line } = this;
+    for (; ; ) {
+      for (let markI = 0; ; ) {
+        let next = line.depth < this.stack.length ? this.stack[this.stack.length - 1] : null;
+        while (markI < line.markers.length && (!next || line.markers[markI].from < next.end)) {
+          let mark = line.markers[markI++];
+          this.addNode(mark.type, mark.from, mark.to);
+        }
+        if (!next)
+          break;
+        this.finishContext();
+      }
+      if (line.pos < line.text.length)
+        break;
+      if (!this.nextLine())
+        return this.finish();
+    }
+    if (this.fragments && this.reuseFragment(line.basePos))
+      return null;
+    start: for (; ; ) {
+      for (let type of this.parser.blockParsers)
+        if (type) {
+          let result = type(this, line);
+          if (result != false) {
+            if (result == true)
+              return null;
+            line.forward();
+            continue start;
+          }
+        }
+      break;
+    }
+    if (line.pos == line.text.length)
+      return this.nextLine() ? null : this.finish();
+    let leaf = new LeafBlock(this.lineStart + line.pos, line.text.slice(line.pos));
+    for (let parse of this.parser.leafBlockParsers)
+      if (parse) {
+        let parser2 = parse(this, leaf);
+        if (parser2)
+          leaf.parsers.push(parser2);
+      }
+    lines: while (this.nextLine()) {
+      if (line.pos == line.text.length)
+        break;
+      if (line.indent < line.baseIndent + 4) {
+        for (let stop of this.parser.endLeafBlock)
+          if (stop(this, line, leaf))
+            break lines;
+      }
+      for (let parser2 of leaf.parsers)
+        if (parser2.nextLine(this, line, leaf))
+          return null;
+      leaf.content += "\n" + line.scrub();
+      for (let m of line.markers)
+        leaf.marks.push(m);
+    }
+    this.finishLeaf(leaf);
+    return null;
+  }
+  stopAt(pos) {
+    if (this.stoppedAt != null && this.stoppedAt < pos)
+      throw new RangeError("Can't move stoppedAt forward");
+    this.stoppedAt = pos;
+  }
+  reuseFragment(start) {
+    if (!this.fragments.moveTo(this.absoluteLineStart + start, this.absoluteLineStart) || !this.fragments.matches(this.block.hash))
+      return false;
+    let taken = this.fragments.takeNodes(this);
+    if (!taken)
+      return false;
+    this.absoluteLineStart += taken;
+    this.lineStart = toRelative(this.absoluteLineStart, this.ranges);
+    this.moveRangeI();
+    if (this.absoluteLineStart < this.to) {
+      this.lineStart++;
+      this.absoluteLineStart++;
+      this.readLine();
+    } else {
+      this.atEnd = true;
+      this.readLine();
+    }
+    return true;
+  }
+  /**
+  The number of parent blocks surrounding the current block.
+  */
+  get depth() {
+    return this.stack.length;
+  }
+  /**
+  Get the type of the parent block at the given depth. When no
+  depth is passed, return the type of the innermost parent.
+  */
+  parentType(depth = this.depth - 1) {
+    return this.parser.nodeSet.types[this.stack[depth].type];
+  }
+  /**
+  Move to the next input line. This should only be called by
+  (non-composite) [block parsers](#BlockParser.parse) that consume
+  the line directly, or leaf block parser
+  [`nextLine`](#LeafBlockParser.nextLine) methods when they
+  consume the current line (and return true).
+  */
+  nextLine() {
+    this.lineStart += this.line.text.length;
+    if (this.absoluteLineEnd >= this.to) {
+      this.absoluteLineStart = this.absoluteLineEnd;
+      this.atEnd = true;
+      this.readLine();
+      return false;
+    } else {
+      this.lineStart++;
+      this.absoluteLineStart = this.absoluteLineEnd + 1;
+      this.moveRangeI();
+      this.readLine();
+      return true;
+    }
+  }
+  /**
+  Retrieve the text of the line after the current one, without
+  actually moving the context's current line forward.
+  */
+  peekLine() {
+    return this.scanLine(this.absoluteLineEnd + 1).text;
+  }
+  moveRangeI() {
+    while (this.rangeI < this.ranges.length - 1 && this.absoluteLineStart >= this.ranges[this.rangeI].to) {
+      this.rangeI++;
+      this.absoluteLineStart = Math.max(this.absoluteLineStart, this.ranges[this.rangeI].from);
+    }
+  }
+  /**
+  @internal
+  Collect the text for the next line.
+  */
+  scanLine(start) {
+    let r = scanLineResult;
+    r.end = start;
+    if (start >= this.to) {
+      r.text = "";
+    } else {
+      r.text = this.lineChunkAt(start);
+      r.end += r.text.length;
+      if (this.ranges.length > 1) {
+        let textOffset = this.absoluteLineStart, rangeI = this.rangeI;
+        while (this.ranges[rangeI].to < r.end) {
+          rangeI++;
+          let nextFrom = this.ranges[rangeI].from;
+          let after = this.lineChunkAt(nextFrom);
+          r.end = nextFrom + after.length;
+          r.text = r.text.slice(0, this.ranges[rangeI - 1].to - textOffset) + after;
+          textOffset = r.end - r.text.length;
+        }
+      }
+    }
+    return r;
+  }
+  /**
+  @internal
+  Populate this.line with the content of the next line. Skip
+  leading characters covered by composite blocks.
+  */
+  readLine() {
+    let { line } = this, { text, end } = this.scanLine(this.absoluteLineStart);
+    this.absoluteLineEnd = end;
+    line.reset(text);
+    for (; line.depth < this.stack.length; line.depth++) {
+      let cx = this.stack[line.depth], handler = this.parser.skipContextMarkup[cx.type];
+      if (!handler)
+        throw new Error("Unhandled block context " + Type[cx.type]);
+      let marks = this.line.markers.length;
+      if (!handler(cx, this, line)) {
+        if (this.line.markers.length > marks)
+          cx.end = this.line.markers[this.line.markers.length - 1].to;
+        line.forward();
+        break;
+      }
+      line.forward();
+    }
+  }
+  lineChunkAt(pos) {
+    let next = this.input.chunk(pos), text;
+    if (!this.input.lineChunks) {
+      let eol = next.indexOf("\n");
+      text = eol < 0 ? next : next.slice(0, eol);
+    } else {
+      text = next == "\n" ? "" : next;
+    }
+    return pos + text.length > this.to ? text.slice(0, this.to - pos) : text;
+  }
+  /**
+  The end position of the previous line.
+  */
+  prevLineEnd() {
+    return this.atEnd ? this.lineStart : this.lineStart - 1;
+  }
+  /**
+  @internal
+  */
+  startContext(type, start, value = 0) {
+    this.block = CompositeBlock.create(type, value, this.lineStart + start, this.block.hash, this.lineStart + this.line.text.length);
+    this.stack.push(this.block);
+  }
+  /**
+  Start a composite block. Should only be called from [block
+  parser functions](#BlockParser.parse) that return null.
+  */
+  startComposite(type, start, value = 0) {
+    this.startContext(this.parser.getNodeType(type), start, value);
+  }
+  /**
+  @internal
+  */
+  addNode(block, from, to) {
+    if (typeof block == "number")
+      block = new Tree(this.parser.nodeSet.types[block], none, none, (to !== null && to !== void 0 ? to : this.prevLineEnd()) - from);
+    this.block.addChild(block, from - this.block.from);
+  }
+  /**
+  Add a block element. Can be called by [block
+  parsers](#BlockParser.parse).
+  */
+  addElement(elt2) {
+    this.block.addChild(elt2.toTree(this.parser.nodeSet), elt2.from - this.block.from);
+  }
+  /**
+  Add a block element from a [leaf parser](#LeafBlockParser). This
+  makes sure any extra composite block markup (such as blockquote
+  markers) inside the block are also added to the syntax tree.
+  */
+  addLeafElement(leaf, elt2) {
+    this.addNode(this.buffer.writeElements(injectMarks(elt2.children, leaf.marks), -elt2.from).finish(elt2.type, elt2.to - elt2.from), elt2.from);
+  }
+  /**
+  @internal
+  */
+  finishContext() {
+    let cx = this.stack.pop();
+    let top = this.stack[this.stack.length - 1];
+    top.addChild(cx.toTree(this.parser.nodeSet), cx.from - top.from);
+    this.block = top;
+  }
+  finish() {
+    while (this.stack.length > 1)
+      this.finishContext();
+    return this.addGaps(this.block.toTree(this.parser.nodeSet, this.lineStart));
+  }
+  addGaps(tree) {
+    return this.ranges.length > 1 ? injectGaps(this.ranges, 0, tree.topNode, this.ranges[0].from, this.reusePlaceholders) : tree;
+  }
+  /**
+  @internal
+  */
+  finishLeaf(leaf) {
+    for (let parser2 of leaf.parsers)
+      if (parser2.finish(this, leaf))
+        return;
+    let inline = injectMarks(this.parser.parseInline(leaf.content, leaf.start), leaf.marks);
+    this.addNode(this.buffer.writeElements(inline, -leaf.start).finish(Type.Paragraph, leaf.content.length), leaf.start);
+  }
+  elt(type, from, to, children) {
+    if (typeof type == "string")
+      return elt(this.parser.getNodeType(type), from, to, children);
+    return new TreeElement(type, from);
+  }
+  /**
+  @internal
+  */
+  get buffer() {
+    return new Buffer2(this.parser.nodeSet);
+  }
+};
+function injectGaps(ranges, rangeI, tree, offset, dummies) {
+  let rangeEnd = ranges[rangeI].to;
+  let children = [], positions = [], start = tree.from + offset;
+  function movePastNext(upto, inclusive) {
+    while (inclusive ? upto >= rangeEnd : upto > rangeEnd) {
+      let size = ranges[rangeI + 1].from - rangeEnd;
+      offset += size;
+      upto += size;
+      rangeI++;
+      rangeEnd = ranges[rangeI].to;
+    }
+  }
+  __name(movePastNext, "movePastNext");
+  for (let ch = tree.firstChild; ch; ch = ch.nextSibling) {
+    movePastNext(ch.from + offset, true);
+    let from = ch.from + offset, node, reuse = dummies.get(ch.tree);
+    if (reuse) {
+      node = reuse;
+    } else if (ch.to + offset > rangeEnd) {
+      node = injectGaps(ranges, rangeI, ch, offset, dummies);
+      movePastNext(ch.to + offset, false);
+    } else {
+      node = ch.toTree();
+    }
+    children.push(node);
+    positions.push(from - start);
+  }
+  movePastNext(tree.to + offset, false);
+  return new Tree(tree.type, children, positions, tree.to + offset - start, tree.tree ? tree.tree.propValues : void 0);
+}
+__name(injectGaps, "injectGaps");
+var MarkdownParser = class _MarkdownParser extends Parser {
+  static {
+    __name(this, "MarkdownParser");
+  }
+  /**
+  @internal
+  */
+  constructor(nodeSet, blockParsers, leafBlockParsers, blockNames, endLeafBlock, skipContextMarkup, inlineParsers, inlineNames, wrappers) {
+    super();
+    this.nodeSet = nodeSet;
+    this.blockParsers = blockParsers;
+    this.leafBlockParsers = leafBlockParsers;
+    this.blockNames = blockNames;
+    this.endLeafBlock = endLeafBlock;
+    this.skipContextMarkup = skipContextMarkup;
+    this.inlineParsers = inlineParsers;
+    this.inlineNames = inlineNames;
+    this.wrappers = wrappers;
+    this.nodeTypes = /* @__PURE__ */ Object.create(null);
+    for (let t2 of nodeSet.types)
+      this.nodeTypes[t2.name] = t2.id;
+  }
+  createParse(input, fragments, ranges) {
+    let parse = new BlockContext(this, input, fragments, ranges);
+    for (let w of this.wrappers)
+      parse = w(parse, input, fragments, ranges);
+    return parse;
+  }
+  /**
+  Reconfigure the parser.
+  */
+  configure(spec) {
+    let config = resolveConfig(spec);
+    if (!config)
+      return this;
+    let { nodeSet, skipContextMarkup } = this;
+    let blockParsers = this.blockParsers.slice(), leafBlockParsers = this.leafBlockParsers.slice(), blockNames = this.blockNames.slice(), inlineParsers = this.inlineParsers.slice(), inlineNames = this.inlineNames.slice(), endLeafBlock = this.endLeafBlock.slice(), wrappers = this.wrappers;
+    if (nonEmpty(config.defineNodes)) {
+      skipContextMarkup = Object.assign({}, skipContextMarkup);
+      let nodeTypes2 = nodeSet.types.slice(), styles;
+      for (let s of config.defineNodes) {
+        let { name: name2, block, composite, style } = typeof s == "string" ? { name: s } : s;
+        if (nodeTypes2.some((t2) => t2.name == name2))
+          continue;
+        if (composite)
+          skipContextMarkup[nodeTypes2.length] = (bl, cx, line) => composite(cx, line, bl.value);
+        let id = nodeTypes2.length;
+        let group = composite ? ["Block", "BlockContext"] : !block ? void 0 : id >= Type.ATXHeading1 && id <= Type.SetextHeading2 ? ["Block", "LeafBlock", "Heading"] : ["Block", "LeafBlock"];
+        nodeTypes2.push(NodeType.define({
+          id,
+          name: name2,
+          props: group && [[NodeProp.group, group]]
+        }));
+        if (style) {
+          if (!styles)
+            styles = {};
+          if (Array.isArray(style) || style instanceof Tag)
+            styles[name2] = style;
+          else
+            Object.assign(styles, style);
+        }
+      }
+      nodeSet = new NodeSet(nodeTypes2);
+      if (styles)
+        nodeSet = nodeSet.extend(styleTags(styles));
+    }
+    if (nonEmpty(config.props))
+      nodeSet = nodeSet.extend(...config.props);
+    if (nonEmpty(config.remove)) {
+      for (let rm of config.remove) {
+        let block = this.blockNames.indexOf(rm), inline = this.inlineNames.indexOf(rm);
+        if (block > -1)
+          blockParsers[block] = leafBlockParsers[block] = void 0;
+        if (inline > -1)
+          inlineParsers[inline] = void 0;
+      }
+    }
+    if (nonEmpty(config.parseBlock)) {
+      for (let spec2 of config.parseBlock) {
+        let found = blockNames.indexOf(spec2.name);
+        if (found > -1) {
+          blockParsers[found] = spec2.parse;
+          leafBlockParsers[found] = spec2.leaf;
+        } else {
+          let pos = spec2.before ? findName(blockNames, spec2.before) : spec2.after ? findName(blockNames, spec2.after) + 1 : blockNames.length - 1;
+          blockParsers.splice(pos, 0, spec2.parse);
+          leafBlockParsers.splice(pos, 0, spec2.leaf);
+          blockNames.splice(pos, 0, spec2.name);
+        }
+        if (spec2.endLeaf)
+          endLeafBlock.push(spec2.endLeaf);
+      }
+    }
+    if (nonEmpty(config.parseInline)) {
+      for (let spec2 of config.parseInline) {
+        let found = inlineNames.indexOf(spec2.name);
+        if (found > -1) {
+          inlineParsers[found] = spec2.parse;
+        } else {
+          let pos = spec2.before ? findName(inlineNames, spec2.before) : spec2.after ? findName(inlineNames, spec2.after) + 1 : inlineNames.length - 1;
+          inlineParsers.splice(pos, 0, spec2.parse);
+          inlineNames.splice(pos, 0, spec2.name);
+        }
+      }
+    }
+    if (config.wrap)
+      wrappers = wrappers.concat(config.wrap);
+    return new _MarkdownParser(nodeSet, blockParsers, leafBlockParsers, blockNames, endLeafBlock, skipContextMarkup, inlineParsers, inlineNames, wrappers);
+  }
+  /**
+  @internal
+  */
+  getNodeType(name2) {
+    let found = this.nodeTypes[name2];
+    if (found == null)
+      throw new RangeError(`Unknown node type '${name2}'`);
+    return found;
+  }
+  /**
+  Parse the given piece of inline text at the given offset,
+  returning an array of [`Element`](#Element) objects representing
+  the inline content.
+  */
+  parseInline(text, offset) {
+    let cx = new InlineContext(this, text, offset);
+    outer: for (let pos = offset; pos < cx.end; ) {
+      let next = cx.char(pos);
+      for (let token of this.inlineParsers)
+        if (token) {
+          let result = token(cx, next, pos);
+          if (result >= 0) {
+            pos = result;
+            continue outer;
+          }
+        }
+      pos++;
+    }
+    return cx.resolveMarkers(0);
+  }
+};
+function nonEmpty(a) {
+  return a != null && a.length > 0;
+}
+__name(nonEmpty, "nonEmpty");
+function resolveConfig(spec) {
+  if (!Array.isArray(spec))
+    return spec;
+  if (spec.length == 0)
+    return null;
+  let conf = resolveConfig(spec[0]);
+  if (spec.length == 1)
+    return conf;
+  let rest = resolveConfig(spec.slice(1));
+  if (!rest || !conf)
+    return conf || rest;
+  let conc = /* @__PURE__ */ __name((a, b) => (a || none).concat(b || none), "conc");
+  let wrapA = conf.wrap, wrapB = rest.wrap;
+  return {
+    props: conc(conf.props, rest.props),
+    defineNodes: conc(conf.defineNodes, rest.defineNodes),
+    parseBlock: conc(conf.parseBlock, rest.parseBlock),
+    parseInline: conc(conf.parseInline, rest.parseInline),
+    remove: conc(conf.remove, rest.remove),
+    wrap: !wrapA ? wrapB : !wrapB ? wrapA : (inner, input, fragments, ranges) => wrapA(wrapB(inner, input, fragments, ranges), input, fragments, ranges)
+  };
+}
+__name(resolveConfig, "resolveConfig");
+function findName(names, name2) {
+  let found = names.indexOf(name2);
+  if (found < 0)
+    throw new RangeError(`Position specified relative to unknown parser ${name2}`);
+  return found;
+}
+__name(findName, "findName");
+var nodeTypes = [NodeType.none];
+for (let i = 1, name2; name2 = Type[i]; i++) {
+  nodeTypes[i] = NodeType.define({
+    id: i,
+    name: name2,
+    props: i >= Type.Escape ? [] : [[NodeProp.group, i in DefaultSkipMarkup ? ["Block", "BlockContext"] : ["Block", "LeafBlock"]]],
+    top: name2 == "Document"
+  });
+}
+var none = [];
+var Buffer2 = class {
+  static {
+    __name(this, "Buffer");
+  }
+  constructor(nodeSet) {
+    this.nodeSet = nodeSet;
+    this.content = [];
+    this.nodes = [];
+  }
+  write(type, from, to, children = 0) {
+    this.content.push(type, from, to, 4 + children * 4);
+    return this;
+  }
+  writeElements(elts, offset = 0) {
+    for (let e of elts)
+      e.writeTo(this, offset);
+    return this;
+  }
+  finish(type, length) {
+    return Tree.build({
+      buffer: this.content,
+      nodeSet: this.nodeSet,
+      reused: this.nodes,
+      topID: type,
+      length
+    });
+  }
+};
+var Element = class {
+  static {
+    __name(this, "Element");
+  }
+  /**
+  @internal
+  */
+  constructor(type, from, to, children = none) {
+    this.type = type;
+    this.from = from;
+    this.to = to;
+    this.children = children;
+  }
+  /**
+  @internal
+  */
+  writeTo(buf, offset) {
+    let startOff = buf.content.length;
+    buf.writeElements(this.children, offset);
+    buf.content.push(this.type, this.from + offset, this.to + offset, buf.content.length + 4 - startOff);
+  }
+  /**
+  @internal
+  */
+  toTree(nodeSet) {
+    return new Buffer2(nodeSet).writeElements(this.children, -this.from).finish(this.type, this.to - this.from);
+  }
+};
+var TreeElement = class {
+  static {
+    __name(this, "TreeElement");
+  }
+  constructor(tree, from) {
+    this.tree = tree;
+    this.from = from;
+  }
+  get to() {
+    return this.from + this.tree.length;
+  }
+  get type() {
+    return this.tree.type.id;
+  }
+  get children() {
+    return none;
+  }
+  writeTo(buf, offset) {
+    buf.nodes.push(this.tree);
+    buf.content.push(buf.nodes.length - 1, this.from + offset, this.to + offset, -1);
+  }
+  toTree() {
+    return this.tree;
+  }
+};
+function elt(type, from, to, children) {
+  return new Element(type, from, to, children);
+}
+__name(elt, "elt");
+var EmphasisUnderscore = { resolve: "Emphasis", mark: "EmphasisMark" };
+var EmphasisAsterisk = { resolve: "Emphasis", mark: "EmphasisMark" };
+var LinkStart = {};
+var ImageStart = {};
+var InlineDelimiter = class {
+  static {
+    __name(this, "InlineDelimiter");
+  }
+  constructor(type, from, to, side, size = to - from) {
+    this.type = type;
+    this.from = from;
+    this.to = to;
+    this.side = side;
+    this.size = size;
+  }
+};
+var Escapable = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+var Punctuation = /[!"#$%&'()*+,\-.\/:;<=>?@\[\\\]^_`{|}~\xA1\u2010-\u2027]/;
+try {
+  Punctuation = new RegExp("[\\p{S}|\\p{P}]", "u");
+} catch (_) {
+}
+var DefaultInline = {
+  Escape(cx, next, start) {
+    if (next != 92 || start == cx.end - 1)
+      return -1;
+    let escaped = cx.char(start + 1);
+    for (let i = 0; i < Escapable.length; i++)
+      if (Escapable.charCodeAt(i) == escaped)
+        return cx.append(elt(Type.Escape, start, start + 2));
+    return -1;
+  },
+  Entity(cx, next, start) {
+    if (next != 38)
+      return -1;
+    let m = /^(?:#\d+|#x[a-f\d]+|\w+);/i.exec(cx.slice(start + 1, start + 31));
+    return m ? cx.append(elt(Type.Entity, start, start + 1 + m[0].length)) : -1;
+  },
+  InlineCode(cx, next, start) {
+    if (next != 96 || start && cx.char(start - 1) == 96)
+      return -1;
+    let pos = start + 1;
+    while (pos < cx.end && cx.char(pos) == 96)
+      pos++;
+    let size = pos - start, curSize = 0;
+    for (; pos < cx.end; pos++) {
+      if (cx.char(pos) == 96) {
+        curSize++;
+        if (curSize == size && cx.char(pos + 1) != 96)
+          return cx.append(elt(Type.InlineCode, start, pos + 1, [
+            elt(Type.CodeMark, start, start + size),
+            elt(Type.CodeMark, pos + 1 - size, pos + 1)
+          ]));
+      } else {
+        curSize = 0;
+      }
+    }
+    return -1;
+  },
+  HTMLTag(cx, next, start) {
+    if (next != 60 || start == cx.end - 1)
+      return -1;
+    let after = cx.slice(start + 1, cx.end);
+    let url = /^(?:[a-z][-\w+.]+:[^\s>]+|[a-z\d.!#$%&'*+/=?^_`{|}~-]+@[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?)*)>/i.exec(after);
+    if (url) {
+      return cx.append(elt(Type.Autolink, start, start + 1 + url[0].length, [
+        elt(Type.LinkMark, start, start + 1),
+        // url[0] includes the closing bracket, so exclude it from this slice
+        elt(Type.URL, start + 1, start + url[0].length),
+        elt(Type.LinkMark, start + url[0].length, start + 1 + url[0].length)
+      ]));
+    }
+    let comment2 = /^!--(?:-?>|[^]*?-->)/.exec(after);
+    if (comment2)
+      return cx.append(elt(Type.Comment, start, start + 1 + comment2[0].length));
+    let procInst = /^\?[^]*?\?>/.exec(after);
+    if (procInst)
+      return cx.append(elt(Type.ProcessingInstruction, start, start + 1 + procInst[0].length));
+    let m = /^(?:![A-Z][^]*?>|!\[CDATA\[[^]*?\]\]>|\/[a-zA-Z][\w-]*\s*>|[a-zA-Z][\w-]*(\s+[a-zA-Z:_][\w-.:]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>)/.exec(after);
+    if (!m)
+      return -1;
+    return cx.append(elt(Type.HTMLTag, start, start + 1 + m[0].length));
+  },
+  Emphasis(cx, next, start) {
+    if (next != 95 && next != 42)
+      return -1;
+    let pos = start + 1;
+    while (cx.char(pos) == next)
+      pos++;
+    let before = cx.slice(start - 1, start), after = cx.slice(pos, pos + 1);
+    let pBefore = Punctuation.test(before), pAfter = Punctuation.test(after);
+    let sBefore = /\s|^$/.test(before), sAfter = /\s|^$/.test(after);
+    let leftFlanking = !sAfter && (!pAfter || sBefore || pBefore);
+    let rightFlanking = !sBefore && (!pBefore || sAfter || pAfter);
+    let canOpen = leftFlanking && (next == 42 || !rightFlanking || pBefore);
+    let canClose = rightFlanking && (next == 42 || !leftFlanking || pAfter);
+    return cx.append(new InlineDelimiter(next == 95 ? EmphasisUnderscore : EmphasisAsterisk, start, pos, (canOpen ? 1 : 0) | (canClose ? 2 : 0)));
+  },
+  HardBreak(cx, next, start) {
+    if (next == 92 && cx.char(start + 1) == 10)
+      return cx.append(elt(Type.HardBreak, start, start + 2));
+    if (next == 32) {
+      let pos = start + 1;
+      while (cx.char(pos) == 32)
+        pos++;
+      if (cx.char(pos) == 10 && pos >= start + 2)
+        return cx.append(elt(Type.HardBreak, start, pos + 1));
+    }
+    return -1;
+  },
+  Link(cx, next, start) {
+    return next == 91 ? cx.append(new InlineDelimiter(
+      LinkStart,
+      start,
+      start + 1,
+      1
+      /* Mark.Open */
+    )) : -1;
+  },
+  Image(cx, next, start) {
+    return next == 33 && cx.char(start + 1) == 91 ? cx.append(new InlineDelimiter(
+      ImageStart,
+      start,
+      start + 2,
+      1
+      /* Mark.Open */
+    )) : -1;
+  },
+  LinkEnd(cx, next, start) {
+    if (next != 93)
+      return -1;
+    for (let i = cx.parts.length - 1; i >= 0; i--) {
+      let part = cx.parts[i];
+      if (part instanceof InlineDelimiter && (part.type == LinkStart || part.type == ImageStart)) {
+        if (!part.side || cx.skipSpace(part.to) == start && !/[(\[]/.test(cx.slice(start + 1, start + 2))) {
+          cx.parts[i] = null;
+          return -1;
+        }
+        let content2 = cx.takeContent(i);
+        let link = cx.parts[i] = finishLink(cx, content2, part.type == LinkStart ? Type.Link : Type.Image, part.from, start + 1);
+        if (part.type == LinkStart)
+          for (let j = 0; j < i; j++) {
+            let p = cx.parts[j];
+            if (p instanceof InlineDelimiter && p.type == LinkStart)
+              p.side = 0;
+          }
+        return link.to;
+      }
+    }
+    return -1;
+  }
+};
+function finishLink(cx, content2, type, start, startPos) {
+  let { text } = cx, next = cx.char(startPos), endPos = startPos;
+  content2.unshift(elt(Type.LinkMark, start, start + (type == Type.Image ? 2 : 1)));
+  content2.push(elt(Type.LinkMark, startPos - 1, startPos));
+  if (next == 40) {
+    let pos = cx.skipSpace(startPos + 1);
+    let dest = parseURL(text, pos - cx.offset, cx.offset), title;
+    if (dest) {
+      pos = cx.skipSpace(dest.to);
+      if (pos != dest.to) {
+        title = parseLinkTitle(text, pos - cx.offset, cx.offset);
+        if (title)
+          pos = cx.skipSpace(title.to);
+      }
+    }
+    if (cx.char(pos) == 41) {
+      content2.push(elt(Type.LinkMark, startPos, startPos + 1));
+      endPos = pos + 1;
+      if (dest)
+        content2.push(dest);
+      if (title)
+        content2.push(title);
+      content2.push(elt(Type.LinkMark, pos, endPos));
+    }
+  } else if (next == 91) {
+    let label2 = parseLinkLabel(text, startPos - cx.offset, cx.offset, false);
+    if (label2) {
+      content2.push(label2);
+      endPos = label2.to;
+    }
+  }
+  return elt(type, start, endPos, content2);
+}
+__name(finishLink, "finishLink");
+function parseURL(text, start, offset) {
+  let next = text.charCodeAt(start);
+  if (next == 60) {
+    for (let pos = start + 1, esc = false; pos < text.length; pos++) {
+      let ch = text.charCodeAt(pos);
+      if (ch == 62 && !esc)
+        return elt(Type.URL, start + offset, pos + 1 + offset);
+      if (ch == 60 && !esc || ch == 10)
+        return false;
+      esc = !esc && ch == 92;
+    }
+    return null;
+  } else {
+    let depth = 0, pos = start;
+    for (let escaped = false; pos < text.length; pos++) {
+      let ch = text.charCodeAt(pos);
+      if (space(ch)) {
+        break;
+      } else if (escaped) {
+        escaped = false;
+      } else if (ch == 40) {
+        depth++;
+      } else if (ch == 41) {
+        if (!depth)
+          break;
+        depth--;
+      } else if (ch == 92) {
+        escaped = true;
+      }
+    }
+    return pos > start ? elt(Type.URL, start + offset, pos + offset) : pos == text.length ? null : false;
+  }
+}
+__name(parseURL, "parseURL");
+function parseLinkTitle(text, start, offset) {
+  let next = text.charCodeAt(start);
+  if (next != 39 && next != 34 && next != 40)
+    return false;
+  let end = next == 40 ? 41 : next;
+  for (let pos = start + 1, escaped = false; pos < text.length; pos++) {
+    let ch = text.charCodeAt(pos);
+    if (escaped)
+      escaped = false;
+    else if (ch == end)
+      return elt(Type.LinkTitle, start + offset, pos + 1 + offset);
+    else if (ch == 92)
+      escaped = true;
+  }
+  return null;
+}
+__name(parseLinkTitle, "parseLinkTitle");
+function parseLinkLabel(text, start, offset, requireNonWS) {
+  for (let escaped = false, pos = start + 1, end = Math.min(text.length, pos + 1e3); pos < end; pos++) {
+    let ch = text.charCodeAt(pos);
+    if (escaped)
+      escaped = false;
+    else if (ch == 93)
+      return requireNonWS ? false : elt(Type.LinkLabel, start + offset, pos + 1 + offset);
+    else {
+      if (requireNonWS && !space(ch))
+        requireNonWS = false;
+      if (ch == 91)
+        return false;
+      else if (ch == 92)
+        escaped = true;
+    }
+  }
+  return null;
+}
+__name(parseLinkLabel, "parseLinkLabel");
+var InlineContext = class {
+  static {
+    __name(this, "InlineContext");
+  }
+  /**
+  @internal
+  */
+  constructor(parser2, text, offset) {
+    this.parser = parser2;
+    this.text = text;
+    this.offset = offset;
+    this.parts = [];
+  }
+  /**
+  Get the character code at the given (document-relative)
+  position.
+  */
+  char(pos) {
+    return pos >= this.end ? -1 : this.text.charCodeAt(pos - this.offset);
+  }
+  /**
+  The position of the end of this inline section.
+  */
+  get end() {
+    return this.offset + this.text.length;
+  }
+  /**
+  Get a substring of this inline section. Again uses
+  document-relative positions.
+  */
+  slice(from, to) {
+    return this.text.slice(from - this.offset, to - this.offset);
+  }
+  /**
+  @internal
+  */
+  append(elt2) {
+    this.parts.push(elt2);
+    return elt2.to;
+  }
+  /**
+  Add a [delimiter](#DelimiterType) at this given position. `open`
+  and `close` indicate whether this delimiter is opening, closing,
+  or both. Returns the end of the delimiter, for convenient
+  returning from [parse functions](#InlineParser.parse).
+  */
+  addDelimiter(type, from, to, open, close) {
+    return this.append(new InlineDelimiter(type, from, to, (open ? 1 : 0) | (close ? 2 : 0)));
+  }
+  /**
+  Returns true when there is an unmatched link or image opening
+  token before the current position.
+  */
+  get hasOpenLink() {
+    for (let i = this.parts.length - 1; i >= 0; i--) {
+      let part = this.parts[i];
+      if (part instanceof InlineDelimiter && (part.type == LinkStart || part.type == ImageStart))
+        return true;
+    }
+    return false;
+  }
+  /**
+  Add an inline element. Returns the end of the element.
+  */
+  addElement(elt2) {
+    return this.append(elt2);
+  }
+  /**
+  Resolve markers between this.parts.length and from, wrapping matched markers in the
+  appropriate node and updating the content of this.parts. @internal
+  */
+  resolveMarkers(from) {
+    for (let i = from; i < this.parts.length; i++) {
+      let close = this.parts[i];
+      if (!(close instanceof InlineDelimiter && close.type.resolve && close.side & 2))
+        continue;
+      let emp = close.type == EmphasisUnderscore || close.type == EmphasisAsterisk;
+      let closeSize = close.to - close.from;
+      let open, j = i - 1;
+      for (; j >= from; j--) {
+        let part = this.parts[j];
+        if (part instanceof InlineDelimiter && part.side & 1 && part.type == close.type && // Ignore emphasis delimiters where the character count doesn't match
+        !(emp && (close.side & 1 || part.side & 2) && (part.size + close.size) % 3 == 0 && (part.size % 3 || close.size % 3))) {
+          open = part;
+          break;
+        }
+      }
+      if (!open)
+        continue;
+      let type = close.type.resolve, content2 = [];
+      let start = open.from, end = close.to;
+      if (emp) {
+        let size = Math.min(2, open.to - open.from, closeSize);
+        start = open.to - size;
+        end = close.from + size;
+        type = size == 1 ? "Emphasis" : "StrongEmphasis";
+      }
+      if (open.type.mark)
+        content2.push(this.elt(open.type.mark, start, open.to));
+      for (let k = j + 1; k < i; k++) {
+        if (this.parts[k] instanceof Element)
+          content2.push(this.parts[k]);
+        this.parts[k] = null;
+      }
+      if (close.type.mark)
+        content2.push(this.elt(close.type.mark, close.from, end));
+      let element = this.elt(type, start, end, content2);
+      this.parts[j] = emp && open.from != start ? new InlineDelimiter(open.type, open.from, start, open.side, open.size) : null;
+      let keep = this.parts[i] = emp && close.to != end ? new InlineDelimiter(close.type, end, close.to, close.side, close.size) : null;
+      if (keep)
+        this.parts.splice(i, 0, element);
+      else
+        this.parts[i] = element;
+    }
+    let result = [];
+    for (let i = from; i < this.parts.length; i++) {
+      let part = this.parts[i];
+      if (part instanceof Element)
+        result.push(part);
+    }
+    return result;
+  }
+  /**
+  Find an opening delimiter of the given type. Returns `null` if
+  no delimiter is found, or an index that can be passed to
+  [`takeContent`](#InlineContext.takeContent) otherwise.
+  */
+  findOpeningDelimiter(type) {
+    for (let i = this.parts.length - 1; i >= 0; i--) {
+      let part = this.parts[i];
+      if (part instanceof InlineDelimiter && part.type == type && part.side & 1)
+        return i;
+    }
+    return null;
+  }
+  /**
+  Remove all inline elements and delimiters starting from the
+  given index (which you should get from
+  [`findOpeningDelimiter`](#InlineContext.findOpeningDelimiter),
+  resolve delimiters inside of them, and return them as an array
+  of elements.
+  */
+  takeContent(startIndex) {
+    let content2 = this.resolveMarkers(startIndex);
+    this.parts.length = startIndex;
+    return content2;
+  }
+  /**
+  Return the delimiter at the given index. Mostly useful to get
+  additional info out of a delimiter index returned by
+  [`findOpeningDelimiter`](#InlineContext.findOpeningDelimiter).
+  Returns null if there is no delimiter at this index.
+  */
+  getDelimiterAt(index) {
+    let part = this.parts[index];
+    return part instanceof InlineDelimiter ? part : null;
+  }
+  /**
+  Skip space after the given (document) position, returning either
+  the position of the next non-space character or the end of the
+  section.
+  */
+  skipSpace(from) {
+    return skipSpace(this.text, from - this.offset) + this.offset;
+  }
+  elt(type, from, to, children) {
+    if (typeof type == "string")
+      return elt(this.parser.getNodeType(type), from, to, children);
+    return new TreeElement(type, from);
+  }
+};
+InlineContext.linkStart = LinkStart;
+InlineContext.imageStart = ImageStart;
+InlineContext.emphasisAsterisk = EmphasisAsterisk;
+InlineContext.emphasisUnderscore = EmphasisUnderscore;
+function injectMarks(elements, marks) {
+  if (!marks.length)
+    return elements;
+  if (!elements.length)
+    return marks;
+  let elts = elements.slice(), eI = 0;
+  for (let mark of marks) {
+    while (eI < elts.length && elts[eI].to < mark.to)
+      eI++;
+    if (eI < elts.length && elts[eI].from < mark.from) {
+      let e = elts[eI];
+      if (e instanceof Element)
+        elts[eI] = new Element(e.type, e.from, e.to, injectMarks(e.children, [mark]));
+    } else {
+      elts.splice(eI++, 0, mark);
+    }
+  }
+  return elts;
+}
+__name(injectMarks, "injectMarks");
+function findBlankLine(from, to, input) {
+  for (let pos = to, inBlank = false; pos > from; ) {
+    let start = Math.max(from, pos - 256);
+    let chunk = input.read(start, pos);
+    for (let i = chunk.length - 1; i >= 0; i--) {
+      let ch = chunk.charCodeAt(i);
+      if (ch == 10) {
+        if (inBlank)
+          return start + i;
+        inBlank = true;
+      } else if (!space(ch) && ch != 62) {
+        inBlank = false;
+      }
+    }
+    pos = start;
+  }
+  return from;
+}
+__name(findBlankLine, "findBlankLine");
+var NotLast = [Type.CodeBlock, Type.ListItem, Type.OrderedList, Type.BulletList];
+var FragmentCursor = class {
+  static {
+    __name(this, "FragmentCursor");
+  }
+  constructor(fragments, input) {
+    this.fragments = fragments;
+    this.input = input;
+    this.i = 0;
+    this.fragment = null;
+    this.fragmentEnd = -1;
+    this.cursor = null;
+    if (fragments.length)
+      this.fragment = fragments[this.i++];
+  }
+  nextFragment() {
+    this.fragment = this.i < this.fragments.length ? this.fragments[this.i++] : null;
+    this.cursor = null;
+    this.fragmentEnd = -1;
+  }
+  moveTo(pos, lineStart) {
+    while (this.fragment && this.fragment.to <= pos)
+      this.nextFragment();
+    if (!this.fragment || this.fragment.from > (pos ? pos - 1 : 0))
+      return false;
+    if (this.fragmentEnd < 0)
+      this.fragmentEnd = this.fragment.openEnd ? findBlankLine(this.fragment.from, this.fragment.to, this.input) : this.fragment.to;
+    let c = this.cursor;
+    if (!c) {
+      c = this.cursor = this.fragment.tree.cursor(IterMode.IncludeAnonymous | IterMode.IgnoreMounts);
+      c.firstChild();
+    }
+    let rPos = pos + this.fragment.offset;
+    while (c.to <= rPos)
+      if (!c.parent())
+        return false;
+    for (; ; ) {
+      if (c.from >= rPos)
+        return this.fragment.from <= lineStart;
+      if (!c.childAfter(rPos))
+        return false;
+    }
+  }
+  matches(hash) {
+    let tree = this.cursor.tree;
+    while (tree && tree.type.isAnonymous && tree.children[0] instanceof Tree)
+      tree = tree.children[0];
+    return tree && tree.prop(NodeProp.contextHash) == hash;
+  }
+  takeNodes(cx) {
+    let cur = this.cursor, off = this.fragment.offset, fragEnd = this.fragmentEnd - (this.fragment.openEnd ? 1 : 0);
+    let start = cx.absoluteLineStart, end = start, blockI = cx.block.children.length;
+    let maxAnonSize = cx.lineStart - cx.block.from >> 2;
+    let prevEnd = end, prevI = blockI;
+    scan: for (; ; ) {
+      if (cur.to - off > Math.min(fragEnd, cx.to) || cur.type.isAnonymous && cur.tree && (cur.to - cur.from > maxAnonSize || !canStopAfterLastChild(cur.tree))) {
+        if (cur.type.isAnonymous && cur.firstChild())
+          continue;
+        break;
+      }
+      let pos = toRelative(cur.from - off, cx.ranges);
+      if (cur.to - off <= cx.ranges[cx.rangeI].to) {
+        cx.addNode(cur.tree, pos);
+      } else {
+        let dummy = new Tree(cx.parser.nodeSet.types[Type.Paragraph], [], [], 0, cx.block.hashProp);
+        cx.reusePlaceholders.set(dummy, cur.tree);
+        cx.addNode(dummy, pos);
+      }
+      if (cur.type.isAnonymous || cur.type.is("Block")) {
+        if (cur.type.isAnonymous || NotLast.indexOf(cur.type.id) < 0) {
+          end = prevEnd = cur.to - off;
+          blockI = prevI = cx.block.children.length;
+        } else {
+          end = prevEnd;
+          blockI = prevI;
+          if (cur.type.id == Type.ListItem) {
+            prevEnd = cur.to - off;
+            prevI = cx.block.children.length;
+          }
+        }
+      }
+      for (; ; ) {
+        if (cur.nextSibling())
+          continue scan;
+        if (!cur.parent() || !cur.type.isAnonymous)
+          break scan;
+      }
+    }
+    while (cx.block.children.length > blockI) {
+      cx.block.children.pop();
+      cx.block.positions.pop();
+    }
+    return end - start;
+  }
+};
+function canStopAfterLastChild(tree) {
+  while (tree.type.isAnonymous) {
+    let last = tree.children[tree.children.length - 1];
+    if (last instanceof Tree)
+      tree = last;
+    else
+      return false;
+  }
+  return tree.type.is("Block") && NotLast.indexOf(tree.type.id) < 0;
+}
+__name(canStopAfterLastChild, "canStopAfterLastChild");
+function toRelative(abs, ranges) {
+  let pos = abs;
+  for (let i = 1; i < ranges.length; i++) {
+    let gapFrom = ranges[i - 1].to, gapTo = ranges[i].from;
+    if (gapFrom < abs)
+      pos -= gapTo - gapFrom;
+  }
+  return pos;
+}
+__name(toRelative, "toRelative");
+var markdownHighlighting = styleTags({
+  "Blockquote/...": tags.quote,
+  HorizontalRule: tags.contentSeparator,
+  "ATXHeading1/... SetextHeading1/...": tags.heading1,
+  "ATXHeading2/... SetextHeading2/...": tags.heading2,
+  "ATXHeading3/...": tags.heading3,
+  "ATXHeading4/...": tags.heading4,
+  "ATXHeading5/...": tags.heading5,
+  "ATXHeading6/...": tags.heading6,
+  "Comment CommentBlock": tags.comment,
+  Escape: tags.escape,
+  Entity: tags.character,
+  "Emphasis/...": tags.emphasis,
+  "StrongEmphasis/...": tags.strong,
+  "Link/... Image/...": tags.link,
+  "OrderedList/... BulletList/...": tags.list,
+  "BlockQuote/...": tags.quote,
+  "InlineCode CodeText": tags.monospace,
+  "URL Autolink": tags.url,
+  "HeaderMark HardBreak QuoteMark ListMark LinkMark EmphasisMark CodeMark": tags.processingInstruction,
+  "CodeInfo LinkLabel": tags.labelName,
+  LinkTitle: tags.string,
+  Paragraph: tags.content
+});
+var parser = new MarkdownParser(new NodeSet(nodeTypes).extend(markdownHighlighting), Object.keys(DefaultBlockParsers).map((n) => DefaultBlockParsers[n]), Object.keys(DefaultBlockParsers).map((n) => DefaultLeafBlocks[n]), Object.keys(DefaultBlockParsers), DefaultEndLeaf, DefaultSkipMarkup, Object.keys(DefaultInline).map((n) => DefaultInline[n]), Object.keys(DefaultInline), []);
+var StrikethroughDelim = { resolve: "Strikethrough", mark: "StrikethroughMark" };
+var Strikethrough = {
+  defineNodes: [{
+    name: "Strikethrough",
+    style: { "Strikethrough/...": tags.strikethrough }
+  }, {
+    name: "StrikethroughMark",
+    style: tags.processingInstruction
+  }],
+  parseInline: [{
+    name: "Strikethrough",
+    parse(cx, next, pos) {
+      if (next != 126 || cx.char(pos + 1) != 126 || cx.char(pos + 2) == 126)
+        return -1;
+      let before = cx.slice(pos - 1, pos), after = cx.slice(pos + 2, pos + 3);
+      let sBefore = /\s|^$/.test(before), sAfter = /\s|^$/.test(after);
+      let pBefore = Punctuation.test(before), pAfter = Punctuation.test(after);
+      return cx.addDelimiter(StrikethroughDelim, pos, pos + 2, !sAfter && (!pAfter || sBefore || pBefore), !sBefore && (!pBefore || sAfter || pAfter));
+    },
+    after: "Emphasis"
+  }]
+};
+function parseRow(cx, line, startI = 0, elts, offset = 0) {
+  let count2 = 0, first = true, cellStart = -1, cellEnd = -1, esc = false;
+  let parseCell = /* @__PURE__ */ __name(() => {
+    elts.push(cx.elt("TableCell", offset + cellStart, offset + cellEnd, cx.parser.parseInline(line.slice(cellStart, cellEnd), offset + cellStart)));
+  }, "parseCell");
+  for (let i = startI; i < line.length; i++) {
+    let next = line.charCodeAt(i);
+    if (next == 124 && !esc) {
+      if (!first || cellStart > -1)
+        count2++;
+      first = false;
+      if (elts) {
+        if (cellStart > -1)
+          parseCell();
+        elts.push(cx.elt("TableDelimiter", i + offset, i + offset + 1));
+      }
+      cellStart = cellEnd = -1;
+    } else if (esc || next != 32 && next != 9) {
+      if (cellStart < 0)
+        cellStart = i;
+      cellEnd = i + 1;
+    }
+    esc = !esc && next == 92;
+  }
+  if (cellStart > -1) {
+    count2++;
+    if (elts)
+      parseCell();
+  }
+  return count2;
+}
+__name(parseRow, "parseRow");
+function hasPipe(str, start) {
+  for (let i = start; i < str.length; i++) {
+    let next = str.charCodeAt(i);
+    if (next == 124)
+      return true;
+    if (next == 92)
+      i++;
+  }
+  return false;
+}
+__name(hasPipe, "hasPipe");
+var delimiterLine = /^(?:\s*>)*(?:\s*\|)?(\s*:?-+:?\s*\|)+(\s*:?-+:?\s*)?$/;
+var TableParser = class {
+  static {
+    __name(this, "TableParser");
+  }
+  constructor() {
+    this.rows = null;
+  }
+  nextLine(cx, line, leaf) {
+    if (this.rows == null) {
+      this.rows = false;
+      let lineText;
+      if ((line.next == 45 || line.next == 58 || line.next == 124) && delimiterLine.test(lineText = line.text.slice(line.pos))) {
+        let firstRow = [], firstCount = parseRow(cx, leaf.content, 0, firstRow, leaf.start);
+        if (firstCount == parseRow(cx, lineText, 0))
+          this.rows = [
+            cx.elt("TableHeader", leaf.start, leaf.start + leaf.content.length, firstRow),
+            cx.elt("TableDelimiter", cx.lineStart + line.pos, cx.lineStart + line.text.length)
+          ];
+      }
+    } else if (this.rows) {
+      let content2 = [];
+      parseRow(cx, line.text, line.pos, content2, cx.lineStart);
+      this.rows.push(cx.elt("TableRow", cx.lineStart + line.pos, cx.lineStart + line.text.length, content2));
+    }
+    return false;
+  }
+  finish(cx, leaf) {
+    if (!this.rows)
+      return false;
+    cx.addLeafElement(leaf, cx.elt("Table", leaf.start, leaf.start + leaf.content.length, this.rows));
+    return true;
+  }
+};
+var Table = {
+  defineNodes: [
+    { name: "Table", block: true },
+    { name: "TableHeader", style: { "TableHeader/...": tags.heading } },
+    "TableRow",
+    { name: "TableCell", style: tags.content },
+    { name: "TableDelimiter", style: tags.processingInstruction }
+  ],
+  parseBlock: [{
+    name: "Table",
+    leaf(_, leaf) {
+      return hasPipe(leaf.content, 0) ? new TableParser() : null;
+    },
+    endLeaf(cx, line, leaf) {
+      if (leaf.parsers.some((p) => p instanceof TableParser) || !hasPipe(line.text, line.basePos))
+        return false;
+      let next = cx.peekLine();
+      return delimiterLine.test(next) && parseRow(cx, line.text, line.basePos) == parseRow(cx, next, line.basePos);
+    },
+    before: "SetextHeading"
+  }]
+};
+var TaskParser = class {
+  static {
+    __name(this, "TaskParser");
+  }
+  nextLine() {
+    return false;
+  }
+  finish(cx, leaf) {
+    cx.addLeafElement(leaf, cx.elt("Task", leaf.start, leaf.start + leaf.content.length, [
+      cx.elt("TaskMarker", leaf.start, leaf.start + 3),
+      ...cx.parser.parseInline(leaf.content.slice(3), leaf.start + 3)
+    ]));
+    return true;
+  }
+};
+var TaskList = {
+  defineNodes: [
+    { name: "Task", block: true, style: tags.list },
+    { name: "TaskMarker", style: tags.atom }
+  ],
+  parseBlock: [{
+    name: "TaskList",
+    leaf(cx, leaf) {
+      return /^\[[ xX]\][ \t]/.test(leaf.content) && cx.parentType().name == "ListItem" ? new TaskParser() : null;
+    },
+    after: "SetextHeading"
+  }]
+};
+var autolinkRE = /(www\.)|(https?:\/\/)|([\w.+-]{1,100}@)|(mailto:|xmpp:)/gy;
+var urlRE = /[\w-]+(\.[\w-]+)+(:\d+)?(\/[^\s<]*)?/gy;
+var lastTwoDomainWords = /[\w-]+\.[\w-]+($|[/:])/;
+var emailRE = /[\w.+-]+@[\w-]+(\.[\w.-]+)+/gy;
+var xmppResourceRE = /\/[a-zA-Z\d@.]+/gy;
+function count(str, from, to, ch) {
+  let result = 0;
+  for (let i = from; i < to; i++)
+    if (str[i] == ch)
+      result++;
+  return result;
+}
+__name(count, "count");
+function autolinkURLEnd(text, from) {
+  urlRE.lastIndex = from;
+  let m = urlRE.exec(text);
+  if (!m || lastTwoDomainWords.exec(m[0])[0].indexOf("_") > -1)
+    return -1;
+  let end = from + m[0].length;
+  for (; ; ) {
+    let last = text[end - 1], m2;
+    if (/[?!.,:*_~]/.test(last) || last == ")" && count(text, from, end, ")") > count(text, from, end, "("))
+      end--;
+    else if (last == ";" && (m2 = /&(?:#\d+|#x[a-f\d]+|\w+);$/.exec(text.slice(from, end))))
+      end = from + m2.index;
+    else
+      break;
+  }
+  return end;
+}
+__name(autolinkURLEnd, "autolinkURLEnd");
+function autolinkEmailEnd(text, from) {
+  emailRE.lastIndex = from;
+  let m = emailRE.exec(text);
+  if (!m)
+    return -1;
+  let last = m[0][m[0].length - 1];
+  return last == "_" || last == "-" ? -1 : from + m[0].length - (last == "." ? 1 : 0);
+}
+__name(autolinkEmailEnd, "autolinkEmailEnd");
+var Autolink = {
+  parseInline: [{
+    name: "Autolink",
+    parse(cx, next, absPos) {
+      let pos = absPos - cx.offset;
+      if (pos && /\w/.test(cx.text[pos - 1]))
+        return -1;
+      autolinkRE.lastIndex = pos;
+      let m = autolinkRE.exec(cx.text), end = -1;
+      if (!m)
+        return -1;
+      if (m[1] || m[2]) {
+        end = autolinkURLEnd(cx.text, pos + m[0].length);
+        if (end > -1 && cx.hasOpenLink) {
+          let noBracket = /([^\[\]]|\[[^\]]*\])*/.exec(cx.text.slice(pos, end));
+          end = pos + noBracket[0].length;
+        }
+      } else if (m[3]) {
+        end = autolinkEmailEnd(cx.text, pos);
+      } else {
+        end = autolinkEmailEnd(cx.text, pos + m[0].length);
+        if (end > -1 && m[0] == "xmpp:") {
+          xmppResourceRE.lastIndex = end;
+          m = xmppResourceRE.exec(cx.text);
+          if (m)
+            end = m.index + m[0].length;
+        }
+      }
+      if (end < 0)
+        return -1;
+      cx.addElement(cx.elt("URL", absPos, end + cx.offset));
+      return end + cx.offset;
+    }
+  }]
+};
+var GFM = [Table, TaskList, Strikethrough, Autolink];
+function parseSubSuper(ch, node, mark) {
+  return (cx, next, pos) => {
+    if (next != ch || cx.char(pos + 1) == ch)
+      return -1;
+    let elts = [cx.elt(mark, pos, pos + 1)];
+    for (let i = pos + 1; i < cx.end; i++) {
+      let next2 = cx.char(i);
+      if (next2 == ch)
+        return cx.addElement(cx.elt(node, pos, i + 1, elts.concat(cx.elt(mark, i, i + 1))));
+      if (next2 == 92)
+        elts.push(cx.elt("Escape", i, i++ + 2));
+      if (space(next2))
+        break;
+    }
+    return -1;
+  };
+}
+__name(parseSubSuper, "parseSubSuper");
+var Superscript = {
+  defineNodes: [
+    { name: "Superscript", style: tags.special(tags.content) },
+    { name: "SuperscriptMark", style: tags.processingInstruction }
+  ],
+  parseInline: [{
+    name: "Superscript",
+    parse: parseSubSuper(94, "Superscript", "SuperscriptMark")
+  }]
+};
+var Subscript = {
+  defineNodes: [
+    { name: "Subscript", style: tags.special(tags.content) },
+    { name: "SubscriptMark", style: tags.processingInstruction }
+  ],
+  parseInline: [{
+    name: "Subscript",
+    parse: parseSubSuper(126, "Subscript", "SubscriptMark")
+  }]
+};
+var Emoji = {
+  defineNodes: [{ name: "Emoji", style: tags.character }],
+  parseInline: [{
+    name: "Emoji",
+    parse(cx, next, pos) {
+      let match;
+      if (next != 58 || !(match = /^[a-zA-Z_0-9]+:/.exec(cx.slice(pos + 1, cx.end))))
+        return -1;
+      return cx.addElement(cx.elt("Emoji", pos, pos + 1 + match[0].length));
+    }
+  }]
+};
+
+// src/client/catalog/statement.js
+var grammar = parser.configure(GFM);
+var slot = "conversation.chat.reasoning.content";
+var htmlNodes = /* @__PURE__ */ new Set(["HTMLBlock", "HTMLTag", "CommentBlock", "Comment", "ProcessingInstructionBlock", "ProcessingInstruction"]);
+function needsIsolation(text) {
+  if (/@|&(?:#|[a-z]\w*;)|https?:|www\.|!\[|\][(:]/i.test(text.replace(/[\\\t\r\n ]/g, ""))) return true;
+  if (!/<[a-z!?/]/i.test(text)) return false;
+  const syntax = grammar.parse(text).cursor();
+  do {
+    if (htmlNodes.has(syntax.name)) return true;
+  } while (syntax.next());
+  return false;
+}
+__name(needsIsolation, "needsIsolation");
+function literalBlock(value, language = "") {
+  const longest = (value.match(/~+/g) || []).reduce((length, run) => Math.max(length, run.length), 2);
+  const fence = "~".repeat(longest + 1);
+  return `${fence}${language}
+${value}
+${fence}`;
+}
+__name(literalBlock, "literalBlock");
+function referenceKey(label2) {
+  return label2.slice(1, -1).trim().replace(/\s+/g, " ").toLowerCase();
+}
+__name(referenceKey, "referenceKey");
+function blockMarkdown(source, block, definitions) {
+  const original = source.slice(block.from, block.to);
+  if (block.name === "LinkReference") return "";
+  if (block.name === "FencedCode" || block.name === "CodeBlock") {
+    const info = block.getChild("CodeInfo");
+    const language = info && source.slice(info.from, info.to);
+    const code = block.getChildren("CodeText").map((node) => source.slice(node.from, node.to)).join("");
+    return literalBlock(code, /^[\w+-]+$/.test(language || "") ? language : "");
+  }
+  if (!needsIsolation(original) && !original.includes("]")) return original;
+  let cursor = block.from;
+  let output = "";
+  const ambiguousInline = /\$|\\[([]/;
+  if (block.name === "Table" || !ambiguousInline.test(original)) {
+    block.cursor().iterate((node) => {
+      if (node.name === "TableCell" && ambiguousInline.test(source.slice(node.from, node.to))) return false;
+      if (node.name !== "Link" && node.name !== "Image") return;
+      const [open, close, destination] = node.node.getChildren("LinkMark");
+      if (!open || !close) return;
+      const label2 = source.slice(open.to, close.from);
+      const ref = node.node.getChild("LinkLabel");
+      const key2 = ref && source.slice(ref.from, ref.to);
+      if (!destination && !definitions.has(referenceKey(key2 && key2 !== "[]" ? key2 : "[" + label2 + "]"))) return;
+      output += source.slice(cursor, node.from) + label2;
+      cursor = node.to;
+      return false;
+    });
+  }
+  output += source.slice(cursor, block.to);
+  return needsIsolation(output) ? void 0 : output;
+}
+__name(blockMarkdown, "blockMarkdown");
+function renderStatementBody(content2, renderFactorySlot) {
+  const plain = /* @__PURE__ */ __name((source) => h("pre", { className: "pg-statement" }, source), "plain");
+  if (typeof renderFactorySlot !== "function") return plain(content2);
+  const render = /* @__PURE__ */ __name((markdown, source) => renderFactorySlot(slot, { text: markdown, running: false }, { fallback: plain(source) }) ?? plain(source), "render");
+  try {
+    if (!needsIsolation(content2)) return render(content2, content2);
+    const root = grammar.parse(content2).topNode;
+    const definitions = new Set(root.getChildren("LinkReference").map((node) => {
+      const label2 = node.getChild("LinkLabel");
+      return referenceKey(content2.slice(label2.from, label2.to));
+    }));
+    const parts = [];
+    let offset = 0;
+    for (let block = root.firstChild; block; block = block.nextSibling) {
+      const end = block.nextSibling ? content2.lastIndexOf("\n", block.nextSibling.from - 1) + 1 : content2.length;
+      const markdown = blockMarkdown(content2, block, definitions);
+      const source = content2.slice(offset, end);
+      parts.push(h("div", { key: block.from }, markdown === void 0 ? plain(source) : render(markdown, source)));
+      offset = end;
+    }
+    return parts.length ? parts : plain(content2);
+  } catch {
+    return plain(content2);
+  }
+}
+__name(renderStatementBody, "renderStatementBody");
 
 // src/client/catalog/styles.js
 var catalogCss = `
@@ -4402,19 +9493,19 @@ var STATEMENT_LIMIT_PATTERNS = [
   // daily limit of 5 (submissions)
   [/\bdaily (?:submission )?limit (?:of|is)\s+(\d{1,3})\b/i, () => "day", 1]
 ];
-var excerptOf = /* @__PURE__ */ __name((content, index, length) => {
+var excerptOf = /* @__PURE__ */ __name((content2, index, length) => {
   const start = Math.max(0, index - 20);
-  const text = content.slice(start, index + length + 40).replace(/[`*_#>|[\]]/g, "").replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim();
+  const text = content2.slice(start, index + length + 40).replace(/[`*_#>|[\]]/g, "").replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim();
   const chars = Array.from(text);
   return chars.length > 80 ? `${chars.slice(0, 79).join("")}…` : text;
 }, "excerptOf");
-function detectStatementLimit(content) {
-  if (typeof content !== "string" || !content) return void 0;
+function detectStatementLimit(content2) {
+  if (typeof content2 !== "string" || !content2) return void 0;
   for (const [pattern, periodOf, group, accept = /* @__PURE__ */ __name(() => true, "accept")] of STATEMENT_LIMIT_PATTERNS) {
-    const match = pattern.exec(content);
+    const match = pattern.exec(content2);
     const limit = Number(match?.[group]);
     if (match && accept(match) && Number.isSafeInteger(limit) && limit > 0) {
-      return { limit, period: periodOf(match), source: "statement", excerpt: excerptOf(content, match.index, match[0].length) };
+      return { limit, period: periodOf(match), source: "statement", excerpt: excerptOf(content2, match.index, match[0].length) };
     }
   }
   return void 0;
@@ -4453,26 +9544,41 @@ function missingDetail(text) {
   return h("p", { className: "pg-detail-note" }, h("span", { "aria-hidden": true }, "ⓘ"), text);
 }
 __name(missingDetail, "missingDetail");
-function challengeOverview(detail, progress) {
-  const content = !detail.contentGated && typeof detail.content === "string" ? detail.content : "";
-  const firstParagraph = content.trim().split(/\r?\n\s*\r?\n/, 1)[0] || "";
+var roundClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Shanghai",
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23"
+});
+function challengeOverview(detail, progress, showStatement) {
+  const content2 = !detail.contentGated && typeof detail.content === "string" ? detail.content : "";
+  const firstParagraph = content2.trim().split(/\r?\n\s*\r?\n/, 1)[0] || "";
   const excerpt = Array.from(firstParagraph);
   const summary2 = !detail.contentGated && excerpt.length ? excerpt.length > 240 ? `${excerpt.slice(0, 240).join("")}…` : firstParagraph : "";
   const { workspace, submissions, partial } = progress || {};
   const { controllers, running, unknown, participation } = workspace || {};
   const controllerLabel = running ? msg(`主控任务 · ${running} 个运行中`, `Controller tasks · ${running} running`) : unknown ? msg("主控任务 · 状态未知", "Controller tasks · Status unknown") : msg("主控任务", "Controller tasks");
-  const limit = detectStatementLimit(content);
-  const scope = limit?.period === "day" ? msg("每天", " per day") : limit?.period === "total" ? msg("每人", " per participant") : "";
+  let deadline2;
+  if (detail.roundEndAt) {
+    const parts = Object.fromEntries(roundClock.formatToParts(new Date(detail.roundEndAt)).map(({ type, value }) => [type, value]));
+    deadline2 = msg(
+      `本轮截止：${parts.month} 月 ${parts.day} 日 ${parts.hour}:${parts.minute}（北京时间）`,
+      `Round deadline: ${parts.month}/${parts.day} ${parts.hour}:${parts.minute} (Beijing time)`
+    );
+  }
+  const limit = detectStatementLimit(content2);
+  const scope = limit?.period === "day" ? msg("每天", " per day") : limit?.period === "total" ? msg("累计", " in total") : "";
   const submissionCount = partial && submissions !== void 0 ? `≥ ${submissions}` : submissions ?? "—";
   const metric = /* @__PURE__ */ __name((label2, value) => h("div", null, h("dt", null, label2), h("dd", null, value)), "metric");
   return [
     summary2 ? h("p", { key: "summary", className: "pg-detail-summary", "aria-label": msg("摘要", "Summary") }, summary2) : null,
-    h("div", { key: "scoring" }, overviewSection(msg("评分构成", "Scoring breakdown"), missingDetail(
-      msg("未查到评分构成。题面写明或平台返回后，这里会标出来源。", "No scoring breakdown was found. Its source will be shown once available in the statement or from the platform.")
-    ))),
-    h("div", { key: "limits" }, overviewSection(msg("提交物限制", "Artifact limits"), missingDetail(
-      msg("未查到提交物限制。题面写明或平台返回后，这里会标出来源。", "No artifact limits were found. Their source will be shown once available in the statement or from the platform.")
-    ))),
+    h("div", { key: "rules" }, overviewSection(msg("评分和交付", "Scoring and deliverables"), [
+      h("p", { key: "source", className: "pg-note" }, detail.contentGated ? msg("题面需要权限，请在网页中查看", "Access is required. Open the statement on the web.") : msg("评分方式和交付要求以题面为准。", "See the challenge statement for scoring and deliverable requirements.")),
+      !detail.contentGated && h("button", { key: "statement", type: "button", className: "pg-button", onClick: showStatement }, msg("查看题面", "View statement"))
+    ])),
+    deadline2 && h("p", { key: "deadline" }, h("time", { dateTime: detail.roundEndAt }, deadline2)),
     h("div", { key: "quota", "aria-label": msg("提交次数上限", "Submission limit") }, missingDetail(limit ? msg(`题面写明${scope}最多提交 ${limit.limit} 次。`, `The statement specifies a limit of ${limit.limit} submissions${scope}.`) : msg("未查到提交次数上限。题面写明或平台返回上限后，这里会标出来源。", "No submission limit was found. Its source will be shown once available in the statement or from the platform."))),
     h(
       "div",
@@ -4491,16 +9597,16 @@ function challengeOverview(detail, progress) {
   ];
 }
 __name(challengeOverview, "challengeOverview");
-function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competition, group, progress, close, focusFallback }) {
-  const [detail, setDetail] = React12.useState(null);
-  const [busy, setBusy] = React12.useState(false);
-  const [failed, setFailed] = React12.useState(false);
-  const [expanded, setExpanded] = React12.useState(false);
-  const [tab, setTab] = React12.useState("overview");
-  const [copyStatus, setCopyStatus] = React12.useState("");
-  const tabId = React12.useId();
-  const [status, setStatus] = React12.useState(null);
-  const [latest] = React12.useState(() => ({ controller: null, closed: false }));
+function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, competition, group, progress, close, focusFallback }) {
+  const [detail, setDetail] = React13.useState(null);
+  const [busy, setBusy] = React13.useState(false);
+  const [failed, setFailed] = React13.useState(false);
+  const statementTab = React13.useRef(null);
+  const [tab, setTab] = React13.useState("overview");
+  const [copyStatus, setCopyStatus] = React13.useState("");
+  const tabId = React13.useId();
+  const [status, setStatus] = React13.useState(null);
+  const [latest] = React13.useState(() => ({ controller: null, closed: false }));
   const challengeId = String(challenge.id);
   const load = /* @__PURE__ */ __name(async () => {
     latest.controller?.abort();
@@ -4540,7 +9646,7 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
     close();
   }, "dismiss");
   focus.dismiss = dismiss;
-  React12.useEffect(() => {
+  React13.useEffect(() => {
     latest.closed = false;
     load();
     return () => {
@@ -4568,9 +9674,9 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
     Number.isFinite(shown.difficulty) && msg(`难度 ${shown.difficulty} / 5`, `Difficulty ${shown.difficulty} / 5`),
     Number.isFinite(shown.attempts) && msg(`提交 ${shown.attempts}`, `Submissions ${shown.attempts}`)
   ].filter(Boolean);
-  const tags = Array.isArray(shown.tags) ? [...new Set(shown.tags.filter((tag) => typeof tag === "string" && tag))] : [];
+  const tags2 = Array.isArray(shown.tags) ? [...new Set(shown.tags.filter((tag) => typeof tag === "string" && tag))] : [];
   const resources = Array.isArray(detail?.resources) ? detail.resources.filter((item) => item && typeof item === "object") : [];
-  const content = typeof detail?.content === "string" ? detail.content : "";
+  const content2 = typeof detail?.content === "string" ? detail.content : "";
   const tabs = [
     ["overview", msg("概览", "Overview")],
     ["statement", msg("题面全文", "Full statement")],
@@ -4594,15 +9700,10 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
   }, "copyId");
   const renderStatement = /* @__PURE__ */ __name(() => {
     if (detail.contentGated) return h("p", { className: "pg-note" }, msg("题面需要权限，请在网页中查看", "Access is required. Open the statement on the web."));
-    if (!content) return h("p", { className: "pg-note" }, msg("这道题没有题面文字。", "No statement text is available."));
+    if (!content2.trim()) return h("p", { className: "pg-note" }, msg("暂无可读题面，请在网页中查看。", "No statement text is available. Open the challenge on the web."));
     return [
-      h(
-        "button",
-        { key: "toggle", type: "button", className: "pg-button", "aria-expanded": expanded, onClick: /* @__PURE__ */ __name(() => setExpanded(!expanded), "onClick") },
-        expanded ? msg("收起题面", "Collapse statement") : msg("展开题面", "Expand statement")
-      ),
-      expanded ? h("pre", { key: "statement", className: "pg-statement", tabIndex: 0, "aria-label": msg("题面全文", "Full challenge statement") }, content) : null,
-      expanded && detail.truncated ? h("p", { key: "truncated", className: "pg-detail-note" }, Number.isSafeInteger(detail.contentLimit) && detail.contentLimit > 0 ? msg(`题面超过 ${detail.contentLimit} 字，这里只显示前 ${detail.contentLimit} 字；完整题面请在网页中查看。`, `Showing the first ${detail.contentLimit} characters. Open the challenge on the web to read the full statement.`) : msg("题面过长，这里只显示前一部分；完整题面请在网页中查看。", "Only the beginning of the statement is shown. Open the challenge on the web to read the rest.")) : null
+      h("div", { key: "statement", className: "pg-statement-body" }, renderStatementBody(content2, renderFactorySlot)),
+      detail.truncated ? h("p", { key: "truncated", className: "pg-detail-note" }, Number.isSafeInteger(detail.contentLimit) && detail.contentLimit > 0 ? msg(`题面超过 ${detail.contentLimit} 字，这里只显示前 ${detail.contentLimit} 字；完整题面请在网页中查看。`, `Showing the first ${detail.contentLimit} characters. Open the challenge on the web to read the full statement.`) : msg("题面过长，这里只显示前一部分；完整题面请在网页中查看。", "Only the beginning of the statement is shown. Open the challenge on the web to read the rest.")) : null
     ];
   }, "renderStatement");
   const renderResources = /* @__PURE__ */ __name(() => resources.length ? h("ul", { className: "pg-detail-resources" }, resources.map((item, index) => h(
@@ -4661,6 +9762,7 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
           className: "pg-button",
           key: id,
           id: `${tabId}-${id}`,
+          ref: id === "statement" ? statementTab : void 0,
           role: "tab",
           "aria-selected": tab === id,
           "aria-controls": `${tabId}-panel-${id}`,
@@ -4679,13 +9781,16 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
           h("button", { type: "button", className: "pg-button", disabled: busy, onClick: load }, busy ? msg("正在读取…", "Loading…") : msg("重试", "Retry"))
         ) : null,
         busy && !detail && !failed ? h("p", { className: "pg-note" }, msg("正在读取赛题详情…", "Loading challenge details…")) : null,
-        detail && tab === "overview" ? challengeOverview(detail, progress) : null,
+        detail && tab === "overview" ? challengeOverview(detail, progress, () => {
+          setTab("statement");
+          statementTab.current?.focus();
+        }) : null,
         detail && tab === "statement" ? renderStatement() : null,
         detail && tab === "resources" ? renderResources() : null,
-        tab === "overview" && tags.length ? h(
+        tab === "overview" && tags2.length ? h(
           "ul",
           { className: "pg-detail-tags", "aria-label": msg("标签", "Tags") },
-          tags.map((tag) => h("li", { key: tag, className: "pg-badge" }, tag))
+          tags2.map((tag) => h("li", { key: tag, className: "pg-badge" }, tag))
         ) : null
       ),
       h(
@@ -4709,7 +9814,7 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
 __name(ChallengeDetailDrawer, "ChallengeDetailDrawer");
 
 // src/client/catalog/index.js
-var React14 = __toESM(require("react"), 1);
+var React15 = __toESM(require("react"), 1);
 
 // src/client/catalog/progress.js
 var samePlatform = /* @__PURE__ */ __name((base, other) => Boolean(base && other && webRootOf(base) === webRootOf(other)), "samePlatform");
@@ -4746,20 +9851,20 @@ function progressSummary(progress, msg2) {
     });
   }
   if (submissions > 0) {
-    const count = partial ? msg2(`至少已提交 ${submissions} 次`, `At least ${submissions} submissions`) : msg2(`已提交 ${submissions} 次`, `${submissions} ${submissions === 1 ? "submission" : "submissions"}`);
+    const count2 = partial ? msg2(`至少已提交 ${submissions} 次`, `At least ${submissions} submissions`) : msg2(`已提交 ${submissions} 次`, `${submissions} ${submissions === 1 ? "submission" : "submissions"}`);
     const latest = score === void 0 ? "" : msg2(` · 最近 ${score} 分（最终）`, ` · Latest score ${score} (final)`);
-    lines.push({ text: msg2("本账号 · ", "Signed-in account · ") + count + latest, tone: "result" });
+    lines.push({ text: msg2("本账号 · ", "Signed-in account · ") + count2 + latest, tone: "result" });
   }
   return lines;
 }
 __name(progressSummary, "progressSummary");
 
 // src/client/catalog/detail-progress.js
-var React13 = __toESM(require("react"), 1);
+var React14 = __toESM(require("react"), 1);
 function useChallengeDetailProgress({ detail, active = true, account, webBase, query, controllerRows, taskSessions }) {
-  const [history, setHistory] = React13.useState(null);
+  const [history, setHistory] = React14.useState(null);
   const signedIn = account != null && account !== "";
-  React13.useEffect(() => {
+  React14.useEffect(() => {
     if (!signedIn || !active || !webBase || !detail) {
       setHistory(null);
       return;
@@ -4857,32 +9962,32 @@ var pageFacts = /* @__PURE__ */ __name((page) => ({
   pageSignature: page?.pageSignature,
   missing: Number.isSafeInteger(page?.missing) && page.missing > 0 ? page.missing : 0
 }), "pageFacts");
-function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, account, destination, active = true, taskSessions = [], webBase }) {
+function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTask, controllerRows, account, destination, active = true, taskSessions = [], webBase }) {
   const catalogNotice = handoff?.catalogNotice;
   const target = catalogNotice?.target;
   const noticeTitle = catalogNotice && msg(catalogNotice.titleZh || catalogNotice.title, catalogNotice.title || catalogNotice.titleZh);
   const noticeCompetition = target?.competition ? `competition:${target.competition}` : target?.season ? `season:${target.season}` : "";
-  const [gatedIds] = React14.useState(() => new Set(target?.gatedChallengeId ? [target.gatedChallengeId] : []));
-  const [search, setSearch] = React14.useState("");
-  const [season, setSeason] = React14.useState(noticeCompetition || destination?.value || "");
-  const [period, setPeriod] = React14.useState(target?.period ?? destination?.period ?? "");
-  const [group, setGroup] = React14.useState(target?.group ?? "");
-  const [origin, setOrigin] = React14.useState("");
-  const [disciplineChoice, setDisciplineChoice] = React14.useState("");
-  const [otherDiscipline, setOtherDiscipline] = React14.useState("");
-  const [appliedOther, setAppliedOther] = React14.useState(null);
-  const [sort, setSort] = React14.useState("newest");
-  const [openOnly, setOpenOnly] = React14.useState(false);
-  const [competitionTable, setCompetitionTable] = React14.useState(null);
-  const [list, setList] = React14.useState(null);
-  const [facets, setFacets] = React14.useState(null);
-  const [busy, setBusy] = React14.useState("");
-  const [failure, setFailure] = React14.useState(null);
-  const [status, setStatus] = React14.useState(null);
-  const [notice, setNotice] = React14.useState(null);
-  const [latest] = React14.useState(() => ({ controller: null, metadataOnly: false, facets: null, heading: null, count: null, more: null, details: /* @__PURE__ */ new Map(), refocus: null }));
-  const [detail, setDetail] = React14.useState(null);
-  const [catalogHistory, setCatalogHistory] = React14.useState(null);
+  const [gatedIds] = React15.useState(() => new Set(target?.gatedChallengeId ? [target.gatedChallengeId] : []));
+  const [search, setSearch] = React15.useState("");
+  const [season, setSeason] = React15.useState(noticeCompetition || destination?.value || "");
+  const [period, setPeriod] = React15.useState(target?.period ?? destination?.period ?? "");
+  const [group, setGroup] = React15.useState(target?.group ?? "");
+  const [origin, setOrigin] = React15.useState("");
+  const [disciplineChoice, setDisciplineChoice] = React15.useState("");
+  const [otherDiscipline, setOtherDiscipline] = React15.useState("");
+  const [appliedOther, setAppliedOther] = React15.useState(null);
+  const [sort, setSort] = React15.useState("newest");
+  const [openOnly, setOpenOnly] = React15.useState(false);
+  const [competitionTable, setCompetitionTable] = React15.useState(null);
+  const [list, setList] = React15.useState(null);
+  const [facets, setFacets] = React15.useState(null);
+  const [busy, setBusy] = React15.useState("");
+  const [failure, setFailure] = React15.useState(null);
+  const [status, setStatus] = React15.useState(null);
+  const [notice, setNotice] = React15.useState(null);
+  const [latest] = React15.useState(() => ({ controller: null, metadataOnly: false, facets: null, heading: null, count: null, more: null, details: /* @__PURE__ */ new Map(), refocus: null }));
+  const [detail, setDetail] = React15.useState(null);
+  const [catalogHistory, setCatalogHistory] = React15.useState(null);
   const openDetail = /* @__PURE__ */ __name((item) => setDetail({ ...item }), "openDetail");
   const discipline = disciplineChoice === OTHER_DISCIPLINE ? appliedOther : disciplineChoice;
   const otherPending = discipline === null;
@@ -5012,14 +10117,14 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
     }
   }, "loadMore");
   const retry = /* @__PURE__ */ __name(() => failure?.kind === "more" ? canLoadMore ? loadMore() : load() : load(failure?.filters, { refresh: failure?.refresh }), "retry");
-  React14.useEffect(() => {
+  React15.useEffect(() => {
     load();
     return () => {
       latest.controller?.abort();
       latest.controller = null;
     };
   }, [query]);
-  React14.useEffect(() => {
+  React15.useEffect(() => {
     const ids = latest.refocus;
     if (!ids) return;
     latest.refocus = null;
@@ -5054,7 +10159,7 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
   }));
   const trackedIds = JSON.stringify(loaded.map(({ id }) => String(id)).filter((id) => tracked.has(id)));
   const signedIn = account != null && account !== "";
-  React14.useEffect(() => {
+  React15.useEffect(() => {
     if (!signedIn) {
       setCatalogHistory(null);
       return;
@@ -5073,8 +10178,8 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
   const historyById = matchesAccount(catalogHistory) ? catalogHistory.byId : void 0;
   const progressFor = /* @__PURE__ */ __name((item, history) => challengeProgress(item.id, controllerRows, taskSessions, history, webBase, account), "progressFor");
   const groupFor = /* @__PURE__ */ __name((item) => {
-    const tags = Array.isArray(item.tags) ? item.tags : [];
-    return groups.filter((entry) => entry.key === group || tags.includes(entry.key) || entry.labelZh && tags.includes(entry.labelZh)).map(groupLabel).join(" · ");
+    const tags2 = Array.isArray(item.tags) ? item.tags : [];
+    return groups.filter((entry) => entry.key === group || tags2.includes(entry.key) || entry.labelZh && tags2.includes(entry.labelZh)).map(groupLabel).join(" · ");
   }, "groupFor");
   const chooseCompetition = /* @__PURE__ */ __name((value) => {
     if (value === season) return;
@@ -5147,12 +10252,12 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
           const value = competitionValue(item);
           const current = value === season;
           const edition = current && selectedPeriod ? selectedPeriod : competitionPeriods(item).find((entry) => entry.slug === item.defaultPeriod);
-          const meta = edition ? [periodName(edition), current && periodTotal !== void 0 ? msg(`${periodTotal} 道`, `${periodTotal} challenges`) : competitionStatusText(edition.status)].filter(Boolean).join(" · ") : scheduleText(item.dateText) || competitionStatusText(item.status);
+          const meta2 = edition ? [periodName(edition), current && periodTotal !== void 0 ? msg(`${periodTotal} 道`, `${periodTotal} challenges`) : competitionStatusText(edition.status)].filter(Boolean).join(" · ") : scheduleText(item.dateText) || competitionStatusText(item.status);
           return h(
             "button",
             { type: "button", key: value, "aria-pressed": current, className: "pg-catalog-competition", onClick: /* @__PURE__ */ __name(() => chooseCompetition(value), "onClick") },
             h("span", { className: "pg-catalog-dot", "data-state": item.status }),
-            h("span", null, h("strong", null, competitionName(item)), meta ? h("small", null, meta) : null)
+            h("span", null, h("strong", null, competitionName(item)), meta2 ? h("small", null, meta2) : null)
           );
         }),
         h(
@@ -5466,6 +10571,7 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
     detail ? h(ChallengeDetailDrawer, {
       key: String(detail.id),
       challenge: detail,
+      renderFactorySlot,
       query,
       handoff: catalogHandoff,
       requestTask,
@@ -5478,240 +10584,6 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
   );
 }
 __name(CatalogPanel, "CatalogPanel");
-
-// src/client/tasks/attempts.js
-var stageTones = { final: "scored", finalLate: "scored", failed: "error", evaluating: "evaluating", incomplete: "error" };
-var receiptBundleMissing2 = /* @__PURE__ */ __name((receipt) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && Number.isSafeInteger(Number(receipt?.attemptId)) && Number(receipt.attemptId) > 0 && !platformReceivedBundle(receipt), "receiptBundleMissing");
-function taskBundleMissingIds(state) {
-  const ids = Array.isArray(state?.bundleMissingIds) ? [...state.bundleMissingIds] : [];
-  if (receiptBundleMissing2(state?.receipt)) ids.push(state.receipt.attemptId);
-  return ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
-}
-__name(taskBundleMissingIds, "taskBundleMissingIds");
-function submissionLimitsOf(state, challengeId) {
-  if (!Array.isArray(state?.submissionLimits) || challengeId === void 0 || challengeId === null) return void 0;
-  return state.submissionLimits.filter((item) => item?.challengeId === String(challengeId));
-}
-__name(submissionLimitsOf, "submissionLimitsOf");
-function submissionCountsLine(counts, limits) {
-  if (!counts || typeof counts !== "object" || !Number.isInteger(counts.total)) return void 0;
-  const period = { day: msg("每天", " per day"), total: msg("每人", " per person") };
-  const known = (Array.isArray(limits) ? limits : Array.isArray(counts.limits) ? counts.limits : []).filter((item) => item && Number.isSafeInteger(item.limit) || item?.source === "platform").map((item) => item.source === "statement" ? msg(
-    `题面写明${period[item.period] || ""}最多 ${item.limit} 次${typeof item.excerpt === "string" ? `（原文：${item.excerpt}）` : ""}`,
-    `The statement allows up to ${item.limit} submissions${period[item.period] || ""}${typeof item.excerpt === "string" ? ` (“${item.excerpt}”)` : ""}`
-  ) : Number.isSafeInteger(item.limit) ? msg(`平台曾返回上限 ${item.limit} 次`, `The platform reported a limit of ${item.limit}`) : msg("平台曾返回已达提交上限", "The platform reported that the submission limit was reached"));
-  const limitText = known.length ? `Submission limits: ${known.join(". ")}.` : "No submission limit found.";
-  if (counts.scope === "current_account") {
-    const history = counts.partialReasons?.includes("history_incomplete");
-    const today = history || counts.partialReasons?.includes("time_unknown");
-    return msg(
-      `当前账号累计${history ? "已核实 " : " "}${counts.lifetime} 次；今天（北京时间 ${counts.date}）${today ? "已核实" : "已提交"} ${counts.total} 次，${counts.counted == null ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（数据不完整）" : ""}。${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
-      `Current account, lifetime submissions${history ? " verified" : ""}: ${counts.lifetime}. Today (Beijing time, ${counts.date}): ${counts.total}${today ? " verified" : " submitted"}. ${counts.counted == null ? "Quota usage unknown" : `Counted against quota: ${counts.counted}`}.${today ? " Data is incomplete." : ""} ${limitText}`
-    );
-  }
-  return msg(
-    `今天（北京时间 ${counts.date}）已提交 ${counts.total} 次，其中占名额 ${counts.counted} 次，本人与名下 Agent 账号合计${counts.partial ? "（可能不完整）" : ""}。${Array.isArray(counts.partialReasons) && counts.partialReasons.includes("agent_private_hidden") ? "Agent 账号未公开的提交看不到，没有计入。" : ""}${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
-    `Today (Beijing time, ${counts.date}): ${counts.total} submitted, ${counts.counted} counted against quota across your account and its Agent accounts.${counts.partial ? " Counts may be incomplete." : ""}${counts.partialReasons?.includes("agent_private_hidden") ? " Private Agent submissions are excluded." : ""} ${limitText}`
-  );
-}
-__name(submissionCountsLine, "submissionCountsLine");
-function bundleSummaryLine(summary2) {
-  if (!summary2 || typeof summary2 !== "object" || !Number.isFinite(summary2.files)) return void 0;
-  const size = /* @__PURE__ */ __name((bytes) => !Number.isFinite(bytes) ? "?" : bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`, "size");
-  const named = /* @__PURE__ */ __name((item) => `${String(item?.name ?? "").split("/").pop()}${msg("（", " (")}${size(item?.bytes)}${msg("）", ")")}`, "named");
-  const largest = Array.isArray(summary2.largest) ? summary2.largest.slice(0, 3).map(named).join(msg("、", ", ")) : "";
-  const nonText = Array.isArray(summary2.nonText) ? summary2.nonText.slice(0, 3).map(named).join(msg("、", ", ")) : "";
-  return [
-    msg(`历史 ZIP 目录信息：${summary2.files} 个文件，共 ${size(summary2.totalBytes)}`, `Historical ZIP directory: ${summary2.files} files, ${size(summary2.totalBytes)} total`),
-    largest ? msg(`最大：${largest}`, `Largest: ${largest}`) : "",
-    summary2.nonTextCount ? msg(`非文本文件（按扩展名）${summary2.nonTextCount} 个：${nonText}${summary2.nonTextCount > 3 ? " 等" : ""}`, `Non-text files by extension: ${summary2.nonTextCount} (${nonText}${summary2.nonTextCount > 3 ? ", …" : ""})`) : msg("非文本文件（按扩展名）0 个", "No non-text files by extension"),
-    summary2.symlinkCount ? msg(`符号链接 ${summary2.symlinkCount} 个`, `Symbolic links: ${summary2.symlinkCount}`) : "",
-    summary2.layout && typeof summary2.layout === "object" ? msg(`外层结构：outputs/ ${summary2.layout.hasOutputs ? "有文件" : "无文件"}，arm_manifest.json ${summary2.layout.hasManifest ? "有" : "缺失"}`, `Top level: outputs/ ${summary2.layout.hasOutputs ? "contains files" : "has no files"}, arm_manifest.json ${summary2.layout.hasManifest ? "present" : "missing"}`) : "",
-    summary2.complete === false ? msg("ZIP 目录未能读完", "ZIP directory listing incomplete") : ""
-  ].filter(Boolean).join(msg("；", ". "));
-}
-__name(bundleSummaryLine, "bundleSummaryLine");
-function receiptProgress(receipt, t = zhText, { running = false, bundleMissing = false } = {}) {
-  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
-  const states = [scoring.state, receipt?.status];
-  const known = /* @__PURE__ */ __name((value) => value && value !== "unknown" ? value : void 0, "known");
-  const state = known(scoring.state) || known(receipt?.bundleStatus) || known(receipt?.status);
-  const uploadFailed = receipt?.ok === false && !receipt.status && !scoring.state;
-  const notReceived = Boolean(receipt) && receipt.bundleNotReceived === true && !scoreIsFinal;
-  const notUploaded = Boolean(receipt) && !failed && !scoreIsFinal && !platformReceivedBundle(receipt) && (bundleMissing || receiptBundleMissing2(receipt));
-  const reported = !failed && !scoreIsFinal && !platformReceivedBundle(receipt) ? { created: ["已创建，上传未确认", "Created; upload unconfirmed"], uploaded: ["Agent 报告已上传", "Agent reports uploaded"], unknown: ["结果未知，先核对已有提交", "Outcome unknown; reconcile existing attempts"] }[receipt?.submissionState] : void 0;
-  const receiptStage = !receipt ? "created" : notReceived ? "incomplete" : failed ? "failed" : scoreIsFinal ? states.includes("late_scored") ? "finalLate" : "final" : notUploaded ? "incomplete" : reported ? "submitted" : states.some((value) => ["queued", "evaluating", "scoring", "provisional", "pending_review"].includes(value)) ? "evaluating" : uploadFailed || states.includes("draft") ? "incomplete" : "submitted";
-  const stage = running ? "running" : receiptStage;
-  const scoreText2 = Number.isFinite(finalScore) ? `${finalScore} ${t("progress.points")}` : referenceScore !== void 0 ? `${t("progress.reference")} ${referenceScore}` : "—";
-  const badgeText = !receipt ? t("progress.notSubmitted") : notReceived ? t("progress.notReceived") : notUploaded ? t("progress.notUploaded") : state ? stateLabel(state, t) : receipt.ok === false ? t("progress.notSubmitted") : t("unknown");
-  const badgeTone = !receipt ? running ? "running" : "neutral" : receiptStage === "submitted" && receipt.bundleStatus === "incomplete" ? "warning" : stageTones[receiptStage] || "neutral";
-  const reportText = reported?.[t("progress.points") === "分" ? 0 : 1];
-  return {
-    stage,
-    stageText: !running && reportText ? reportText : t(`progress.${stage}`),
-    state,
-    badgeText: reportText || badgeText,
-    badgeTone,
-    scoreIsFinal,
-    score: finalScore,
-    referenceScore,
-    scoreText: scoreText2
-  };
-}
-__name(receiptProgress, "receiptProgress");
-function scoreLabel(item, t) {
-  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(item);
-  if ([scoring.state, item?.status].includes("draft")) return void 0;
-  if (scoreIsFinal) return `${t("finalScore")}: ${finalScore ?? "—"}`;
-  if (failed) return void 0;
-  if (referenceScore !== void 0) return `${t("referenceScore")}: ${referenceScore}`;
-  return t("awaitingScore");
-}
-__name(scoreLabel, "scoreLabel");
-var attemptRefreshMs = 12e4;
-var unarchiveFocusMs = 2e3;
-var noArchiveError = Object.freeze({ id: "", message: "" });
-function receiptSettled(receipt) {
-  const { failed, scoreIsFinal } = attemptScore(receipt);
-  return receipt?.bundleNotReceived === true || failed || scoreIsFinal;
-}
-__name(receiptSettled, "receiptSettled");
-var receiptAttemptId = /* @__PURE__ */ __name((receipt) => {
-  const id = Number(receipt?.attemptId);
-  return Number.isSafeInteger(id) && id > 0 ? id : void 0;
-}, "receiptAttemptId");
-var refreshConcurrency = 4;
-var visibleRefreshGapMs = 3e4;
-function receiptPending(receipt) {
-  if (receiptAttemptId(receipt) === void 0 || receipt.bundleStatus === "incomplete") return false;
-  const { stage } = receiptProgress({ ...receipt, submissionState: void 0 }, zhText);
-  if (stage === "evaluating") return true;
-  if (stage === "incomplete" && receiptBundleMissing2(receipt) && receipt.bundleNotReceived !== true) return true;
-  const awaitingReview = [attemptScore(receipt).scoring.state, receipt.status].includes("awaiting_review");
-  return stage === "submitted" && ([void 0, "submitted"].includes(receipt.status) || awaitingReview);
-}
-__name(receiptPending, "receiptPending");
-var attemptKey = /* @__PURE__ */ __name((scope, id) => scope.conflict || id === void 0 ? void 0 : JSON.stringify([scope.baseUrl, scope.challengeId, id]), "attemptKey");
-var receiptKey = /* @__PURE__ */ __name((sessionId, receipt) => JSON.stringify([
-  sessionId,
-  receipt.trackedAt,
-  receipt.confirmedAt,
-  receipt.agentReport?.state,
-  receipt.agentReport?.message
-]), "receiptKey");
-function withLatestAttempt(state, attempts, sessionId) {
-  const receipt = state?.receipt;
-  if (!receipt) return receipt;
-  const entry = attempts?.[attemptKey(taskAttemptScope(state), receiptAttemptId(receipt))];
-  const stored = entry?.overlays?.get(receiptKey(sessionId, receipt));
-  return stored ? { ...receipt, ...overlayForReceipt(receipt, stored) } : receipt;
-}
-__name(withLatestAttempt, "withLatestAttempt");
-function overlayForReceipt(receipt, stored) {
-  const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
-  const receiptEvidence = JSON.stringify([
-    parsePlatformTime(receipt.updatedAt),
-    receipt.status,
-    receipt.bundleStatus,
-    receipt.bundleNotReceived === true,
-    platformReceivedBundle(receipt),
-    scoring.state,
-    scoring.workerStatus,
-    scoreIsFinal,
-    finalScore,
-    referenceScore
-  ]);
-  const receiptWorker = parsePlatformTime(receipt.scoringQueue?.workerReceivedAt ?? receipt.lastWorkerReceivedAt);
-  if (stored?.receiptEvidence === receiptEvidence && (!Number.isFinite(receiptWorker) || receiptWorker === stored.receiptWorker)) return stored;
-  const attempt = stored ? observeAttempt(stored, receipt) ?? stored : refreshedAttemptFields({}, receipt, 1);
-  return { ...attempt, receiptEvidence, receiptWorker };
-}
-__name(overlayForReceipt, "overlayForReceipt");
-function observeAttempt(previous, incoming) {
-  if (!incoming) return void 0;
-  const order = compareAttemptRevisions(previous, incoming);
-  if (order === -1) return void 0;
-  const attempt = refreshedAttemptFields(previous, incoming, order);
-  if (order !== 1) {
-    const settled = receiptSettled(attempt);
-    if (receiptSettled(previous) && (!settled || order === 0)) return void 0;
-    if (!settled && !keepsWorkerProgress(previous, attempt)) return void 0;
-  }
-  return attempt;
-}
-__name(observeAttempt, "observeAttempt");
-function withHistoryAttempt(item, attempt, { latest, closed }) {
-  const order = attempt && (latest ? compareAttemptRevisions(item, attempt) : compareAttemptUpdates(item.updatedAt, attempt.updatedAt));
-  if (latest && order === 1) return { ...item, ...refreshedAttemptFields(item, attempt, order) };
-  const row = (closed || attempt?.bundleNotReceived === true) && item.bundleNotReceived !== true && !platformReceivedBundle(item) && !attemptScore(item).scoreIsFinal ? { ...item, bundleNotReceived: true } : item;
-  if (!attempt || receiptSettled(row) || order === -1) return row;
-  const merged = { ...row };
-  for (const field of ATTEMPT_STATE_FIELDS) if (attempt[field] != null) merged[field] = attempt[field];
-  if (!receiptSettled(merged)) return row;
-  if (order === 1) merged.updatedAt = attempt.updatedAt;
-  return merged;
-}
-__name(withHistoryAttempt, "withHistoryAttempt");
-var clock = /* @__PURE__ */ __name((time) => `${String(new Date(time).getHours()).padStart(2, "0")}:${String(new Date(time).getMinutes()).padStart(2, "0")}`, "clock");
-async function refreshAttempts(store2, keys, scope) {
-  if (!keys.length || scope.pending("attempts")) return;
-  const round = scope.begin("attempts");
-  if (!round) return;
-  const { query } = store2;
-  const wanted = keys.flatMap((key2) => {
-    const receipt = store2.receipts.get(key2);
-    if (!receipt) return [];
-    const { scope: scope2, attemptId, snapshots } = receipt;
-    return [{ key: key2, input: { action: "attempt", attemptId, ...scope2 }, snapshots }];
-  });
-  store2.startedAt = Date.now();
-  store2.publish();
-  const fresh = [];
-  let next = 0;
-  const stillTracked = /* @__PURE__ */ __name(({ key: key2, snapshots }) => [...snapshots.keys()].some((id) => store2.receipts.get(key2)?.snapshots.has(id)), "stillTracked");
-  const worker = /* @__PURE__ */ __name(async () => {
-    while (next < wanted.length && round.isCurrent()) {
-      const request = wanted[next++];
-      if (!stillTracked(request)) continue;
-      const { input } = request;
-      try {
-        const attempt = await query(input, round.signal);
-        if (!round.isCurrent()) return;
-        if (attempt?.ok !== false && attempt?.id === input.attemptId && (!input.baseUrl || attempt.baseUrl === input.baseUrl) && (!input.challengeId || String(attempt.challengeId) === input.challengeId)) {
-          fresh.push({ ...request, attempt });
-        }
-      } catch {
-      }
-    }
-  }, "worker");
-  await Promise.all(Array.from({ length: Math.min(refreshConcurrency, wanted.length) }, worker));
-  if (!round.isCurrent()) return;
-  round.finish();
-  const updates = fresh.filter(stillTracked).map(({ key: key2, snapshots, attempt }) => {
-    const previous = store2.attempts[key2];
-    const current = store2.receipts.get(key2).snapshots;
-    const overlays = /* @__PURE__ */ new Map();
-    for (const [receiptId, receipt] of snapshots) {
-      const latest = current.get(receiptId);
-      if (!latest) continue;
-      const initial = overlayForReceipt(receipt, previous?.overlays.get(receiptId));
-      const overlay = latest === receipt ? initial : overlayForReceipt(latest, initial);
-      overlays.set(receiptId, { ...overlay, ...observeAttempt(overlay, attempt) });
-    }
-    return [key2, { attempt: observeAttempt(previous?.attempt ?? {}, attempt) ?? previous?.attempt, overlays }];
-  });
-  const tracked = wanted.filter(stillTracked).length;
-  if (tracked) {
-    store2.attempts = { ...store2.attempts, ...Object.fromEntries(updates) };
-    store2.failed = updates.length < tracked;
-    if (!store2.failed) {
-      store2.refreshedAt = Date.now();
-      store2.partial = false;
-    } else if (updates.length) store2.partial = true;
-  }
-  store2.publish();
-}
-__name(refreshAttempts, "refreshAttempts");
 
 // src/client/home/styles.js
 var homeCss = `
@@ -5726,13 +10598,13 @@ var homeCss = `
   .pg-home-hero h1 { margin-top:10px; font-size:clamp(26px,3.15cqw,46px); line-height:1.15; letter-spacing:-.035em; }
   .pg-home .pg-home-tagline { margin-top:8px; color:var(--pg-muted); font-size:clamp(14px,1.45cqw,20px); line-height:1.45; }
   .pg-home-actions { display:flex; gap:var(--pg-s8); flex-wrap:wrap; margin-top:var(--pg-s16); }
+  .pg-home .pg-home-browse-hint { margin-top:var(--pg-s8); }
   .pg-home .pg-home-stats { width:100%; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; border-top:1px solid var(--pg-control-line); padding-top:var(--pg-s16); margin-top:var(--pg-s24); }
   .pg-home-stats > div { display:flex; flex-direction:column-reverse; gap:3px; }
   .pg-home-stats dt,.pg-home-work-facts dt { color:var(--pg-muted); font-size:12px; }
   .pg-home-stats dd { color:var(--pg-text); margin:0; font:600 clamp(13px,1.82cqw,26px)/1.15 var(--pg-font-mono); overflow-wrap:anywhere; }
   .pg-home-stats dd .pg-home-section-status { margin:4px 0 0; }
   .pg-home-section-status { display:flex; flex-wrap:wrap; align-items:center; gap:4px var(--pg-s8); margin-bottom:var(--pg-s8); color:var(--pg-muted); font:12px/1.4 var(--pg-font-mono); }
-  .pg-home-section-status .pg-button { min-height:24px; padding-inline:6px; }
   .pg-home-placeholder { min-width:0; padding:var(--pg-s12) var(--pg-s16); border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-control); }
   .pg-home-placeholder .pg-home-section-status { margin:var(--pg-s8) 0 0; }
   .pg-home-work { padding:var(--pg-s16); }
@@ -5824,11 +10696,11 @@ function deadline(schedule, now) {
   return status === "upcoming" ? hours < 24 ? msg("约 " + hours + " 小时后开始", "Starts in ~" + hours + " h") : msg(days + " 天后开始", "Starts in " + days + " d") : hours < 24 ? msg("约剩 " + hours + " 小时", "~" + hours + " h left") : msg("剩 " + days + " 天", days + " d left");
 }
 __name(deadline, "deadline");
-function homeAction(label2, onClick, primary = false, extra = {}) {
-  return h("button", { ...extra, type: "button", className: "pg-button" + (primary ? " pg-primary" : ""), onClick }, label2);
+function homeAction(label2, onClick, primary = false) {
+  return h("button", { type: "button", className: "pg-button" + (primary ? " pg-primary" : ""), onClick }, label2);
 }
 __name(homeAction, "homeAction");
-function sectionStatus(block, retry, label2) {
+function sectionStatus(block) {
   if (block?.status === "ready") return null;
   const updatedAt = block?.entry?.updatedAt;
   const time = Number.isFinite(updatedAt) ? updateTime.format(updatedAt) : null;
@@ -5837,16 +10709,11 @@ function sectionStatus(block, retry, label2) {
     "span",
     { className: "pg-home-section-status" },
     time && h("time", { dateTime: new Date(updatedAt).toISOString() }, msg("更新于 " + time, "Updated at " + time)),
-    ["failed", "partial"].includes(block?.status) ? h(
-      React15.Fragment,
-      null,
-      h("span", { role: "status" }, failure),
-      homeAction(msg("重试", "Retry"), retry, false, { "aria-label": msg("重试 " + label2, "Retry " + label2) })
-    ) : h("span", { role: "status" }, msg("加载中", "Loading"))
+    ["failed", "partial"].includes(block?.status) ? h("span", { role: "status" }, failure) : h("span", { role: "status" }, msg("加载中", "Loading"))
   );
 }
 __name(sectionStatus, "sectionStatus");
-function statsRow(sections, refresh) {
+function statsRow(sections) {
   const fields = [
     ["facets", "challenges", msg("开放挑战", "Open challenges")],
     ["facets", "disciplines", msg("学科", "Disciplines")],
@@ -5854,53 +10721,71 @@ function statsRow(sections, refresh) {
     ["discussions", null, msg("讨论", "Discussions")],
     ["participation", null, msg("骑士", "Knights")]
   ];
-  return h("dl", { className: "pg-home-stats" }, fields.map(([name, key2, label2]) => {
-    const block = sections[name];
+  return h("dl", { className: "pg-home-stats" }, fields.map(([name2, key2, label2]) => {
+    const block = sections[name2];
     const data = block?.entry?.value;
     const value = key2 ? data?.[key2] : data;
-    const count = Number.isSafeInteger(value) && value >= 0 ? formatHomeNumber(value) : null;
-    const status = !key2 || key2 === "challenges" ? sectionStatus(block, () => refresh(name), key2 ? msg("挑战统计", "Challenge statistics") : label2) : null;
+    const count2 = Number.isSafeInteger(value) && value >= 0 ? formatHomeNumber(value) : null;
+    const status = !key2 || key2 === "challenges" ? sectionStatus(block) : null;
     return h(
       "div",
-      { key: key2 ?? name },
+      { key: key2 ?? name2 },
       h("dt", null, label2),
-      h("dd", null, count ?? "—", status)
+      h("dd", null, count2 ?? "—", status)
     );
   }));
 }
 __name(statsRow, "statsRow");
 function useHomeSections(query) {
   const scope = useRequestScope([query]);
-  const [home, setHome] = React15.useState(null);
+  const [home, setHome] = React16.useState(null);
+  const [manualScope, setManualScope] = React16.useState(null);
   const update = /* @__PURE__ */ __name((change) => setHome((current) => ({
     scope,
     sections: change(current?.scope === scope ? current.sections : {})
   })), "update");
-  const setSection = /* @__PURE__ */ __name((name, change) => update((sections) => ({
+  const setSection = /* @__PURE__ */ __name((name2, change) => update((sections) => ({
     ...sections,
-    [name]: change(sections[name])
+    [name2]: change(sections[name2])
   })), "setSection");
-  async function refresh(name) {
-    const request = scope.begin(name);
+  async function refresh(name2) {
+    const request = scope.begin(name2);
     if (!request) return;
-    setSection(name, (previous) => ({ ...previous, status: "loading" }));
+    setSection(name2, (previous) => ({ ...previous, status: "loading" }));
     try {
-      const result = await query({ action: "home_section", section: name }, request.signal);
+      const result = await query({ action: "home_section", section: name2 }, request.signal);
       if (!request.isCurrent()) return;
       if (result?.value !== void 0) {
         const { value, updatedAt, metadataStale } = result;
-        setSection(name, () => ({ status: result.ok ? "ready" : "failed", entry: { value, updatedAt, metadataStale } }));
+        setSection(name2, () => ({ status: result.ok ? "ready" : "failed", entry: { value, updatedAt, metadataStale } }));
       } else {
-        setSection(name, (previous) => ({ ...previous, status: "failed" }));
+        setSection(name2, (previous) => ({ ...previous, status: "failed" }));
       }
     } catch {
-      if (request.isCurrent()) setSection(name, (previous) => ({ ...previous, status: "failed" }));
+      if (request.isCurrent()) setSection(name2, (previous) => ({ ...previous, status: "failed" }));
     } finally {
       request.finish();
     }
   }
   __name(refresh, "refresh");
-  React15.useEffect(() => {
+  const refreshAll = /* @__PURE__ */ __name(() => Promise.all(HOME_SECTIONS.map(refresh)), "refreshAll");
+  async function refreshHome() {
+    if (scope.pending("manual-refresh")) return;
+    const request = scope.begin("manual-refresh");
+    if (!request) return;
+    setManualScope(scope);
+    try {
+      await refreshAll();
+    } finally {
+      if (request.isCurrent()) {
+        request.finish();
+        setManualScope(null);
+      }
+    }
+  }
+  __name(refreshHome, "refreshHome");
+  React16.useEffect(() => {
+    if (!query) return;
     const request = scope.begin("cache");
     if (!request) return;
     const showCached = /* @__PURE__ */ __name(async () => {
@@ -5909,9 +10794,9 @@ function useHomeSections(query) {
         if (!request.isCurrent() || !result?.ok) return;
         update((sections) => {
           const next = { ...sections };
-          for (const name of HOME_SECTIONS) {
-            const entry = result.sections?.[name];
-            if (entry && !next[name]?.entry) next[name] = { ...next[name], entry };
+          for (const name2 of HOME_SECTIONS) {
+            const entry = result.sections?.[name2];
+            if (entry && !next[name2]?.entry) next[name2] = { ...next[name2], entry };
           }
           return next;
         });
@@ -5920,20 +10805,18 @@ function useHomeSections(query) {
         request.finish();
       }
     }, "showCached");
-    const refreshAll = /* @__PURE__ */ __name(() => HOME_SECTIONS.forEach((name) => {
-      void refresh(name);
-    }), "refreshAll");
     void showCached();
-    refreshAll();
-    const timer = setInterval(refreshAll, HOME_REFRESH_MS);
+    void refreshAll();
+    const timer = setInterval(() => {
+      if (!scope.pending("manual-refresh")) void refreshAll();
+    }, HOME_REFRESH_MS);
     return () => clearInterval(timer);
   }, [scope, query]);
-  return [home?.scope === scope ? home.sections : {}, refresh];
+  return [home?.scope === scope ? home.sections : {}, refreshHome, manualScope === scope];
 }
 __name(useHomeSections, "useHomeSections");
 function readiness({ workspace, inspection, authStatus, actions }) {
-  const codex = inspection?.codex;
-  const agentReady = codex === "registered" || codex === "unavailable";
+  const agent = subagentCheck(workspace, inspection);
   const signedIn = authStatus === "authenticated";
   const steps = [
     [
@@ -5944,16 +10827,17 @@ function readiness({ workspace, inspection, authStatus, actions }) {
       actions.versions
     ],
     [
-      agentReady,
-      msg("子智能体可用", "Subagents available"),
-      codex === "registered" ? msg("已检测到 Codex 子智能体", "Codex subagent detected") : codex === "unavailable" ? msg("可使用 DSH 子智能体", "DSH subagents are available") : msg("选择工作区后检查", "Select a workspace to check"),
+      agent.ready,
+      msg("子智能体检查", "Subagent check"),
+      agent.detail,
       msg("检查子智能体", "Check subagents"),
-      workspace ? actions.recheck : actions.focusWorkspace
+      workspace ? actions.recheck : actions.focusWorkspace,
+      agent.status
     ],
     [
       Boolean(workspace),
       msg("选择工作区", "Choose a workspace"),
-      workspace?.title || msg("选择已有 DSH 工作区，或添加一个专用目录", "Choose a DSH workspace or add a folder"),
+      [workspace?.title, msg("在 DSH 中登记、用于存放比赛文件的文件夹。", "A folder registered in DSH for your competition files.")].filter(Boolean).join(" · "),
       msg("选择工作区", "Choose workspace"),
       actions.focusWorkspace
     ],
@@ -5977,12 +10861,12 @@ function readiness({ workspace, inspection, authStatus, actions }) {
     "div",
     null,
     h("h3", null, msg("准备就绪检查", "Readiness check")),
-    h("ol", { className: "pg-home-readiness" }, steps.map(([done, title, detail, label2, run], index) => h(
+    h("ol", { className: "pg-home-readiness" }, steps.map(([done, title, detail, label2, run, status], index) => h(
       "li",
       { key: index, "data-state": done ? "done" : index === next ? "next" : "todo" },
       h("span", { className: "pg-home-step", "aria-hidden": true }, done ? "✓" : String(index + 1).padStart(2, "0")),
       h("div", null, h("strong", null, title), h("small", null, detail)),
-      h("span", { className: "pg-home-step-status" }, done ? msg("就绪", "Ready") : msg("待完成", "Pending")),
+      h("span", { className: "pg-home-step-status" }, status ?? (done ? msg("就绪", "Ready") : msg("待完成", "Pending"))),
       homeAction(label2, run)
     )))
   );
@@ -5990,14 +10874,15 @@ function readiness({ workspace, inspection, authStatus, actions }) {
 __name(readiness, "readiness");
 function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions }) {
   const running = taskRows?.filter((row) => row.state === "running").length;
-  const score = latest ? receiptProgress(latest).score : void 0;
+  const { finalScore, referenceScore, scoring } = attemptScore(latest);
+  const score = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
   const fact = /* @__PURE__ */ __name((label2, value) => h("div", null, h("dt", null, label2), h("dd", null, value)), "fact");
   return h(
     "section",
     { className: "pg-home-work" },
     h("h2", null, msg("我的工作", "My work")),
     controllerId ? h(
-      React15.Fragment,
+      React16.Fragment,
       null,
       h(
         "dl",
@@ -6010,7 +10895,7 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
         ),
         latest && fact(
           msg("最近提交", "Latest submission"),
-          "#" + latest.id + (Number.isFinite(score) ? " · " + formatHomeNumber(score) : "")
+          "#" + latest.id + (Number.isFinite(finalScore) ? " · " + score : referenceScore !== void 0 ? msg(" · 参考分 ", " · Reference score ") + score : "")
         )
       ),
       h(
@@ -6023,11 +10908,11 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
   );
 }
 __name(myWork, "myWork");
-function competitionsSection(block, now, actions, retry) {
+function competitionsSection(block, now, actions) {
   const title = msg("进行中的比赛", "Ongoing competitions");
   const items = block?.entry?.value;
   const partial = block?.status === "ready" && (block.entry?.metadataStale || items?.some(({ periodsStale }) => periodsStale));
-  const status = sectionStatus(partial ? { ...block, status: "partial" } : block, retry, title);
+  const status = sectionStatus(partial ? { ...block, status: "partial" } : block);
   if (!items?.length) return status && h(
     "section",
     { className: "pg-home-competitions pg-home-placeholder", "aria-label": title },
@@ -6050,7 +10935,7 @@ function competitionsSection(block, now, actions, retry) {
       const schedule = period || item;
       const status2 = schedule.status;
       const remaining = deadline(schedule, now);
-      const count = period ? period.count : item.count;
+      const count2 = period ? period.count : item.count;
       const start = noticeScheduleDate(schedule.startAt)?.ms;
       const end = noticeScheduleDate(schedule.endAt)?.ms;
       const progress = status2 === "live" && Number.isFinite(start) && Number.isFinite(end) && start < now && now < end ? (now - start) / (end - start) : void 0;
@@ -6064,7 +10949,7 @@ function competitionsSection(block, now, actions, retry) {
           h("span", { "data-status": status2 }, competitionStatusText(status2)),
           item.periodsStale && h("span", null, msg("赛程暂未同步", "Schedule out of date")),
           remaining && h("span", null, remaining),
-          positiveCount(count) && h("span", null, msg(formatHomeNumber(count) + " 道题", formatHomeNumber(count) + " challenges"))
+          positiveCount(count2) && h("span", null, msg(formatHomeNumber(count2) + " 道题", formatHomeNumber(count2) + " challenges"))
         ),
         progress !== void 0 ? h("progress", {
           className: "pg-home-contest-progress",
@@ -6078,8 +10963,8 @@ function competitionsSection(block, now, actions, retry) {
   );
 }
 __name(competitionsSection, "competitionsSection");
-function listSection(title, block, retry, list) {
-  const status = sectionStatus(block, retry, title);
+function listSection(title, block, list) {
+  const status = sectionStatus(block);
   if (!list && !status) return null;
   return h(
     "section",
@@ -6096,13 +10981,12 @@ function latestAttempt(result, account) {
   return Object.values(result.byId ?? {}).flatMap(({ items }) => items ?? []).filter((item) => positiveCount(item?.id) && (item.authorId == null || String(item.authorId) === String(account))).reduce((latest, item) => !latest || when(item) > when(latest) || when(item) === when(latest) && item.id > latest.id ? item : latest, void 0);
 }
 __name(latestAttempt, "latestAttempt");
-function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
-  const [sections, refresh] = useHomeSections(query);
-  const [attempt, setAttempt] = React15.useState(null);
-  const [detail, setDetail] = React15.useState(null);
-  const heading = React15.useRef(null);
-  const entries = React15.useRef(/* @__PURE__ */ new Map());
-  React15.useEffect(() => {
+function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
+  const [attempt, setAttempt] = React16.useState(null);
+  const [detail, setDetail] = React16.useState(null);
+  const heading2 = React16.useRef(null);
+  const entries = React16.useRef(/* @__PURE__ */ new Map());
+  React16.useEffect(() => {
     setAttempt(null);
     if (!controllerId || authStatus !== "authenticated" || account == null) return;
     const abort = new AbortController();
@@ -6149,8 +11033,8 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
       when ? h("time", { dateTime: item.time }, when) : null
     );
   })) : null;
-  const latestSection = listSection(msg("最新挑战", "Latest challenges"), sections.challenges, () => refresh("challenges"), latestList);
-  const feedSection = listSection(msg("实时动态", "Live activity"), sections.feed, () => refresh("feed"), feedList);
+  const latestSection = listSection(msg("最新挑战", "Latest challenges"), sections.challenges, latestList);
+  const feedSection = listSection(msg("实时动态", "Live activity"), sections.feed, feedList);
   return h(
     "main",
     { className: "pg-home", "aria-label": msg("Playground 首页", "Playground home") },
@@ -6162,7 +11046,7 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
         "section",
         { className: "pg-home-hero" },
         h("p", { className: "pg-home-kicker" }, msg("OPEN AGENTIC SCIENCE PLATFORM", "OPEN AGENTIC SCIENCE PLATFORM")),
-        h("h1", { tabIndex: -1, ref: heading }, msg("从一道题直击科研现场", "Start with a real research challenge")),
+        h("h1", { tabIndex: -1, ref: heading2 }, msg("从一道题直击科研现场", "Start with a real research challenge")),
         h("p", { className: "pg-home-tagline" }, msg("碳基硅基各显本领。", "A place for people and agents to do science.")),
         h(
           "div",
@@ -6170,7 +11054,8 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
           homeAction(msg("浏览赛题", "Browse challenges"), () => actions.browse(), true),
           homeAction(controllerId ? msg("继续主控对话", "Continue controller chat") : msg("创建主控", "Set up a controller"), actions.controller)
         ),
-        statsRow(sections, refresh)
+        h("p", { className: "pg-note pg-home-browse-hint" }, msg("浏览公开赛题无需登录。", "Browse public challenges without signing in.")),
+        statsRow(sections)
       ),
       myWork({
         workspace,
@@ -6182,7 +11067,7 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
         actions
       })
     ),
-    competitionsSection(sections.competitions, now, actions, () => refresh("competitions")),
+    competitionsSection(sections.competitions, now, actions),
     latestSection || feedSection ? h("div", { className: "pg-home-lists" }, latestSection, feedSection) : null,
     detail ? h(ChallengeDetailDrawer, {
       key: detail.id,
@@ -6190,9 +11075,10 @@ function HomePanel({ query, account, authStatus, workspace, inspection, controll
       query,
       handoff,
       requestTask,
+      renderFactorySlot,
       progress: detailProgress,
       close: /* @__PURE__ */ __name(() => setDetail(null), "close"),
-      focusFallback: /* @__PURE__ */ __name(() => [entries.current.get(detail.id), heading.current], "focusFallback")
+      focusFallback: /* @__PURE__ */ __name(() => [entries.current.get(detail.id), heading2.current], "focusFallback")
     }) : null
   );
 }
@@ -6210,7 +11096,7 @@ function playgroundTaskSessions(catalog, controllerTasks) {
 __name(playgroundTaskSessions, "playgroundTaskSessions");
 
 // src/client/authoring/index.js
-var React16 = __toESM(require("react"), 1);
+var React17 = __toESM(require("react"), 1);
 
 // lib/authoring-metadata.js
 var isRecord = /* @__PURE__ */ __name((value) => value !== null && typeof value === "object" && !Array.isArray(value), "isRecord");
@@ -6219,7 +11105,7 @@ function validPreflightMetadata(value) {
   if (value === void 0) return true;
   if (!isRecord(value)) return false;
   const { profile, title, workflowSteps, checks, claims, outputs } = value;
-  return [profile, title].every((text) => text === void 0 || typeof text === "string") && [workflowSteps, checks, claims].every((count) => count === void 0 || isCount(count)) && (outputs === void 0 || Array.isArray(outputs) && outputs.every((output) => isRecord(output) && typeof output.file === "string" && output.file.trim() !== "" && (output.format === void 0 || typeof output.format === "string") && (output.schema_declared === void 0 || typeof output.schema_declared === "boolean")));
+  return [profile, title].every((text) => text === void 0 || typeof text === "string") && [workflowSteps, checks, claims].every((count2) => count2 === void 0 || isCount(count2)) && (outputs === void 0 || Array.isArray(outputs) && outputs.every((output) => isRecord(output) && typeof output.file === "string" && output.file.trim() !== "" && (output.format === void 0 || typeof output.format === "string") && (output.schema_declared === void 0 || typeof output.schema_declared === "boolean")));
 }
 __name(validPreflightMetadata, "validPreflightMetadata");
 
@@ -6360,7 +11246,7 @@ function Preview({ result, prepare, enabled }) {
       archive ? button2(msg("重新打包", "Package again"), prepare, !enabled) : null
     ),
     archive ? h(
-      React16.Fragment,
+      React17.Fragment,
       null,
       h(
         "dl",
@@ -6377,7 +11263,7 @@ function Preview({ result, prepare, enabled }) {
         [msg("运行时", "Runtime"), archive.counts.runtime],
         [msg("隐藏评测", "Hidden grading"), archive.counts.hidden],
         ...archive.counts.unknown ? [[msg("未分类", "Unclassified"), archive.counts.unknown]] : []
-      ].map(([label2, count]) => h("div", { key: label2 }, h("dt", null, label2), h("dd", null, count))))
+      ].map(([label2, count2]) => h("div", { key: label2 }, h("dt", null, label2), h("dd", null, count2))))
     ) : h("p", { className: "pg-author-note" }, msg("预检通过后生成打包预览。", "A package preview appears after preflight passes."))
   );
 }
@@ -6385,19 +11271,19 @@ __name(Preview, "Preview");
 function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory }) {
   usePluginLanguage();
   const scope = useRequestScope([workspaceId]);
-  const [session] = React16.useState(() => {
+  const [session] = React17.useState(() => {
     const drafts = memory?.workspaces;
     if (!workspaceId || !drafts) return emptyDrafts();
     const saved = drafts.get(workspaceId) || emptyDrafts();
     drafts.set(workspaceId, saved);
     return saved;
   });
-  const [selected, setSelected] = React16.useState(session.selected);
-  const [result, setResult] = React16.useState(null);
-  const [state, setState] = React16.useState("");
-  const [picking, setPicking] = React16.useState(false);
-  const [error, setError] = React16.useState("");
-  const [, redraw] = React16.useState(0);
+  const [selected, setSelected] = React17.useState(session.selected);
+  const [result, setResult] = React17.useState(null);
+  const [state, setState] = React17.useState("");
+  const [picking, setPicking] = React17.useState(false);
+  const [error, setError] = React17.useState("");
+  const [, redraw] = React17.useState(0);
   const draft = session.items.find(({ id }) => id === selected);
   function select(next) {
     scope.abort("draft");
@@ -6441,7 +11327,7 @@ function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory })
     }
   }
   __name(request, "request");
-  React16.useEffect(() => {
+  React17.useEffect(() => {
     if (draft?.hasPreview) void request("preview");
   }, [selected]);
   const chooseDirectory = /* @__PURE__ */ __name(async () => {
@@ -6560,7 +11446,7 @@ function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory })
         [msg("输出文件", "Output files"), metadata.outputs?.map(({ file }) => file).join(", ") || void 0],
         [msg("评测检查", "Grading checks"), metadata.checks || void 0],
         [msg("评测主张", "Grading claims"), metadata.claims || void 0]
-      ].filter(([, value]) => value !== void 0).map(([name, value]) => h("div", { key: name }, h("dt", null, name), h("dd", null, value)))) : null
+      ].filter(([, value]) => value !== void 0).map(([name2, value]) => h("div", { key: name2 }, h("dt", null, name2), h("dd", null, value)))) : null
     )
   );
 }
@@ -6627,7 +11513,251 @@ function taskRunningTime(row, language, now = Date.now()) {
 __name(taskRunningTime, "taskRunningTime");
 
 // src/client/controller/right-rail.js
-var React20 = __toESM(require("react"), 1);
+var React21 = __toESM(require("react"), 1);
+
+// src/client/tasks/attempts.js
+var stageTones = { final: "scored", finalLate: "scored", failed: "error", evaluating: "evaluating", incomplete: "error" };
+var receiptBundleMissing2 = /* @__PURE__ */ __name((receipt) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && Number.isSafeInteger(Number(receipt?.attemptId)) && Number(receipt.attemptId) > 0 && !platformReceivedBundle(receipt), "receiptBundleMissing");
+function taskBundleMissingIds(state) {
+  const ids = Array.isArray(state?.bundleMissingIds) ? [...state.bundleMissingIds] : [];
+  if (receiptBundleMissing2(state?.receipt)) ids.push(state.receipt.attemptId);
+  return ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
+}
+__name(taskBundleMissingIds, "taskBundleMissingIds");
+function submissionLimitsOf(state, challengeId) {
+  if (!Array.isArray(state?.submissionLimits) || challengeId === void 0 || challengeId === null) return void 0;
+  return state.submissionLimits.filter((item) => item?.challengeId === String(challengeId));
+}
+__name(submissionLimitsOf, "submissionLimitsOf");
+function submissionCountsLine(counts, limits, { datedChallenge = false } = {}) {
+  if (!counts || typeof counts !== "object" || !Number.isInteger(counts.total)) return void 0;
+  const period = { day: msg("每天", " per day"), total: msg("每人", " per person") };
+  const known = (Array.isArray(limits) ? limits : Array.isArray(counts.limits) ? counts.limits : []).filter((item) => item && Number.isSafeInteger(item.limit) || item?.source === "platform").map((item) => item.source === "statement" ? msg(
+    `题面写明${period[item.period] || ""}最多 ${item.limit} 次${typeof item.excerpt === "string" ? `（原文：${item.excerpt}）` : ""}`,
+    `The statement allows up to ${item.limit} submissions${period[item.period] || ""}${typeof item.excerpt === "string" ? ` (“${item.excerpt}”)` : ""}`
+  ) : Number.isSafeInteger(item.limit) ? msg(`平台曾返回上限 ${item.limit} 次`, `The platform reported a limit of ${item.limit}`) : msg("平台曾返回已达提交上限", "The platform reported that the submission limit was reached"));
+  const limitText = known.length ? `Submission limits: ${known.join(". ")}.` : "No submission limit found.";
+  if (counts.scope === "current_account") {
+    const history = counts.partialReasons?.includes("history_incomplete");
+    const today = history || counts.partialReasons?.includes("time_unknown");
+    if (datedChallenge) {
+      const quotaUnknown = counts.counted == null;
+      return msg(
+        `当前账号在北京时间 ${counts.date} 为本题${today ? "已核实" : "已提交"} ${counts.total} 次，${quotaUnknown ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（记录可能不完整）" : ""}。${known.join("。")}`,
+        `On ${counts.date} (Beijing time), ${counts.total} ${today ? "verified submissions" : "submissions"} for this challenge by the current account. ${quotaUnknown ? "Quota usage unknown." : `${counts.counted} counted toward quota.`}${today ? " Records may be incomplete." : ""}${known.length ? " " + known.join(". ") + "." : ""}`
+      );
+    }
+    return msg(
+      `当前账号累计${history ? "已核实 " : " "}${counts.lifetime} 次；今天（北京时间 ${counts.date}）${today ? "已核实" : "已提交"} ${counts.total} 次，${counts.counted == null ? "占名额次数未知" : `其中占名额 ${counts.counted} 次`}${today ? "（数据不完整）" : ""}。${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
+      `Current account, lifetime submissions${history ? " verified" : ""}: ${counts.lifetime}. Today (Beijing time, ${counts.date}): ${counts.total}${today ? " verified" : " submitted"}. ${counts.counted == null ? "Quota usage unknown" : `Counted against quota: ${counts.counted}`}.${today ? " Data is incomplete." : ""} ${limitText}`
+    );
+  }
+  return msg(
+    `今天（北京时间 ${counts.date}）已提交 ${counts.total} 次，其中占名额 ${counts.counted} 次，本人与名下 Agent 账号合计${counts.partial ? "（可能不完整）" : ""}。${Array.isArray(counts.partialReasons) && counts.partialReasons.includes("agent_private_hidden") ? "Agent 账号未公开的提交看不到，没有计入。" : ""}${known.length ? `次数上限：${known.join("；")}。` : "未查到次数上限。"}`,
+    `Today (Beijing time, ${counts.date}): ${counts.total} submitted, ${counts.counted} counted against quota across your account and its Agent accounts.${counts.partial ? " Counts may be incomplete." : ""}${counts.partialReasons?.includes("agent_private_hidden") ? " Private Agent submissions are excluded." : ""} ${limitText}`
+  );
+}
+__name(submissionCountsLine, "submissionCountsLine");
+function bundleSummaryLine(summary2) {
+  if (!summary2 || typeof summary2 !== "object" || !Number.isFinite(summary2.files)) return void 0;
+  const size = /* @__PURE__ */ __name((bytes) => !Number.isFinite(bytes) ? "?" : bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`, "size");
+  const named = /* @__PURE__ */ __name((item) => `${String(item?.name ?? "").split("/").pop()}${msg("（", " (")}${size(item?.bytes)}${msg("）", ")")}`, "named");
+  const largest = Array.isArray(summary2.largest) ? summary2.largest.slice(0, 3).map(named).join(msg("、", ", ")) : "";
+  const nonText = Array.isArray(summary2.nonText) ? summary2.nonText.slice(0, 3).map(named).join(msg("、", ", ")) : "";
+  return [
+    msg(`历史 ZIP 目录信息：${summary2.files} 个文件，共 ${size(summary2.totalBytes)}`, `Historical ZIP directory: ${summary2.files} files, ${size(summary2.totalBytes)} total`),
+    largest ? msg(`最大：${largest}`, `Largest: ${largest}`) : "",
+    summary2.nonTextCount ? msg(`非文本文件（按扩展名）${summary2.nonTextCount} 个：${nonText}${summary2.nonTextCount > 3 ? " 等" : ""}`, `Non-text files by extension: ${summary2.nonTextCount} (${nonText}${summary2.nonTextCount > 3 ? ", …" : ""})`) : msg("非文本文件（按扩展名）0 个", "No non-text files by extension"),
+    summary2.symlinkCount ? msg(`符号链接 ${summary2.symlinkCount} 个`, `Symbolic links: ${summary2.symlinkCount}`) : "",
+    summary2.layout && typeof summary2.layout === "object" ? msg(`外层结构：outputs/ ${summary2.layout.hasOutputs ? "有文件" : "无文件"}，arm_manifest.json ${summary2.layout.hasManifest ? "有" : "缺失"}`, `Top level: outputs/ ${summary2.layout.hasOutputs ? "contains files" : "has no files"}, arm_manifest.json ${summary2.layout.hasManifest ? "present" : "missing"}`) : "",
+    summary2.complete === false ? msg("ZIP 目录未能读完", "ZIP directory listing incomplete") : ""
+  ].filter(Boolean).join(msg("；", ". "));
+}
+__name(bundleSummaryLine, "bundleSummaryLine");
+function receiptProgress(receipt, t2 = zhText, { running = false, bundleMissing = false } = {}) {
+  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
+  const states = [scoring.state, receipt?.status];
+  const known = /* @__PURE__ */ __name((value) => value && value !== "unknown" ? value : void 0, "known");
+  const state = known(scoring.state) || known(receipt?.bundleStatus) || known(receipt?.status);
+  const uploadFailed = receipt?.ok === false && !receipt.status && !scoring.state;
+  const notReceived = Boolean(receipt) && receipt.bundleNotReceived === true && !scoreIsFinal;
+  const notUploaded = Boolean(receipt) && !failed && !scoreIsFinal && !platformReceivedBundle(receipt) && (bundleMissing || receiptBundleMissing2(receipt));
+  const reported = !failed && !scoreIsFinal && !platformReceivedBundle(receipt) ? { created: ["已创建，上传未确认", "Created; upload unconfirmed"], uploaded: ["Agent 报告已上传", "Agent reports uploaded"], unknown: ["结果未知，先核对已有提交", "Outcome unknown; reconcile existing attempts"] }[receipt?.submissionState] : void 0;
+  const receiptStage = !receipt ? "created" : notReceived ? "incomplete" : failed ? "failed" : scoreIsFinal ? states.includes("late_scored") ? "finalLate" : "final" : notUploaded ? "incomplete" : reported ? "submitted" : states.some((value) => ["queued", "evaluating", "scoring", "provisional", "pending_review"].includes(value)) ? "evaluating" : uploadFailed || states.includes("draft") ? "incomplete" : "submitted";
+  const stage = running ? "running" : receiptStage;
+  const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
+  const scoreText = Number.isFinite(finalScore) ? `${formatted} ${t2("progress.points")}` : referenceScore !== void 0 ? `${t2("progress.reference")} ${formatted}` : "—";
+  const badgeText = !receipt ? t2("progress.notSubmitted") : notReceived ? t2("progress.notReceived") : notUploaded ? t2("progress.notUploaded") : state ? stateLabel(state, t2) : receipt.ok === false ? t2("progress.notSubmitted") : t2("unknown");
+  const badgeTone = !receipt ? running ? "running" : "neutral" : receiptStage === "submitted" && receipt.bundleStatus === "incomplete" ? "warning" : stageTones[receiptStage] || "neutral";
+  const reportText = reported?.[t2("progress.points") === "分" ? 0 : 1];
+  return {
+    stage,
+    stageText: !running && reportText ? reportText : t2(`progress.${stage}`),
+    state,
+    badgeText: reportText || badgeText,
+    badgeTone,
+    scoreIsFinal,
+    score: finalScore,
+    referenceScore,
+    scoreText
+  };
+}
+__name(receiptProgress, "receiptProgress");
+function scoreLabel(item, t2) {
+  const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(item);
+  if ([scoring.state, item?.status].includes("draft")) return void 0;
+  const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
+  if (scoreIsFinal) return `${t2("finalScore")}: ${formatted}`;
+  if (failed) return void 0;
+  if (referenceScore !== void 0) return `${t2("referenceScore")}: ${formatted}`;
+  return t2("awaitingScore");
+}
+__name(scoreLabel, "scoreLabel");
+var attemptRefreshMs = 12e4;
+var unarchiveFocusMs = 2e3;
+var noArchiveError = Object.freeze({ id: "", message: "" });
+function receiptSettled(receipt) {
+  const { failed, scoreIsFinal } = attemptScore(receipt);
+  return receipt?.bundleNotReceived === true || failed || scoreIsFinal;
+}
+__name(receiptSettled, "receiptSettled");
+var receiptAttemptId = /* @__PURE__ */ __name((receipt) => {
+  const id = Number(receipt?.attemptId);
+  return Number.isSafeInteger(id) && id > 0 ? id : void 0;
+}, "receiptAttemptId");
+var refreshConcurrency = 4;
+var visibleRefreshGapMs = 3e4;
+function receiptPending(receipt) {
+  if (receiptAttemptId(receipt) === void 0 || receipt.bundleStatus === "incomplete") return false;
+  const { stage } = receiptProgress({ ...receipt, submissionState: void 0 }, zhText);
+  if (stage === "evaluating") return true;
+  if (stage === "incomplete" && receiptBundleMissing2(receipt) && receipt.bundleNotReceived !== true) return true;
+  const awaitingReview = [attemptScore(receipt).scoring.state, receipt.status].includes("awaiting_review");
+  return stage === "submitted" && ([void 0, "submitted"].includes(receipt.status) || awaitingReview);
+}
+__name(receiptPending, "receiptPending");
+var attemptKey = /* @__PURE__ */ __name((scope, id) => scope.conflict || id === void 0 ? void 0 : JSON.stringify([scope.baseUrl, scope.challengeId, id]), "attemptKey");
+var receiptKey = /* @__PURE__ */ __name((sessionId, receipt) => JSON.stringify([
+  sessionId,
+  receipt.trackedAt,
+  receipt.confirmedAt,
+  receipt.agentReport?.state,
+  receipt.agentReport?.message
+]), "receiptKey");
+function withLatestAttempt(state, attempts, sessionId) {
+  const receipt = state?.receipt;
+  if (!receipt) return receipt;
+  const entry = attempts?.[attemptKey(taskAttemptScope(state), receiptAttemptId(receipt))];
+  const stored = entry?.overlays?.get(receiptKey(sessionId, receipt));
+  return stored ? { ...receipt, ...overlayForReceipt(receipt, stored) } : receipt;
+}
+__name(withLatestAttempt, "withLatestAttempt");
+function overlayForReceipt(receipt, stored) {
+  const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
+  const receiptEvidence = JSON.stringify([
+    parsePlatformTime(receipt.updatedAt),
+    receipt.status,
+    receipt.bundleStatus,
+    receipt.bundleNotReceived === true,
+    platformReceivedBundle(receipt),
+    scoring.state,
+    scoring.workerStatus,
+    scoreIsFinal,
+    finalScore,
+    referenceScore,
+    scoring.scoreMax
+  ]);
+  const receiptWorker = parsePlatformTime(receipt.scoringQueue?.workerReceivedAt ?? receipt.lastWorkerReceivedAt);
+  if (stored?.receiptEvidence === receiptEvidence && (!Number.isFinite(receiptWorker) || receiptWorker === stored.receiptWorker)) return stored;
+  const attempt = stored ? observeAttempt(stored, receipt) ?? stored : refreshedAttemptFields({}, receipt, 1);
+  return { ...attempt, receiptEvidence, receiptWorker };
+}
+__name(overlayForReceipt, "overlayForReceipt");
+function observeAttempt(previous, incoming) {
+  if (!incoming) return void 0;
+  const order = compareAttemptRevisions(previous, incoming);
+  if (order === -1) return void 0;
+  const attempt = refreshedAttemptFields(previous, incoming, order);
+  if (order !== 1) {
+    const settled = receiptSettled(attempt);
+    if (receiptSettled(previous) && (!settled || order === 0)) return void 0;
+    if (!settled && !keepsWorkerProgress(previous, attempt)) return void 0;
+  }
+  return attempt;
+}
+__name(observeAttempt, "observeAttempt");
+function withHistoryAttempt(item, attempt, { latest, closed }) {
+  const order = attempt && (latest ? compareAttemptRevisions(item, attempt) : compareAttemptUpdates(item.updatedAt, attempt.updatedAt));
+  if (latest && order === 1) return { ...item, ...refreshedAttemptFields(item, attempt, order) };
+  const row = (closed || attempt?.bundleNotReceived === true) && item.bundleNotReceived !== true && !platformReceivedBundle(item) && !attemptScore(item).scoreIsFinal ? { ...item, bundleNotReceived: true } : item;
+  if (!attempt || receiptSettled(row) || order === -1) return row;
+  const merged = { ...row };
+  for (const field of ATTEMPT_STATE_FIELDS) if (attempt[field] != null) merged[field] = attempt[field];
+  if (!receiptSettled(merged)) return row;
+  if (order === 1) merged.updatedAt = attempt.updatedAt;
+  return merged;
+}
+__name(withHistoryAttempt, "withHistoryAttempt");
+var clock = /* @__PURE__ */ __name((time) => `${String(new Date(time).getHours()).padStart(2, "0")}:${String(new Date(time).getMinutes()).padStart(2, "0")}`, "clock");
+async function refreshAttempts(store2, keys, scope) {
+  if (!keys.length || scope.pending("attempts")) return;
+  const round = scope.begin("attempts");
+  if (!round) return;
+  const { query } = store2;
+  const wanted = keys.flatMap((key2) => {
+    const receipt = store2.receipts.get(key2);
+    if (!receipt) return [];
+    const { scope: scope2, attemptId, snapshots } = receipt;
+    return [{ key: key2, input: { action: "attempt", attemptId, ...scope2 }, snapshots }];
+  });
+  store2.startedAt = Date.now();
+  store2.publish();
+  const fresh = [];
+  let next = 0;
+  const stillTracked = /* @__PURE__ */ __name(({ key: key2, snapshots }) => [...snapshots.keys()].some((id) => store2.receipts.get(key2)?.snapshots.has(id)), "stillTracked");
+  const worker = /* @__PURE__ */ __name(async () => {
+    while (next < wanted.length && round.isCurrent()) {
+      const request = wanted[next++];
+      if (!stillTracked(request)) continue;
+      const { input } = request;
+      try {
+        const attempt = await query(input, round.signal);
+        if (!round.isCurrent()) return;
+        if (attempt?.ok !== false && attempt?.id === input.attemptId && (!input.baseUrl || attempt.baseUrl === input.baseUrl) && (!input.challengeId || String(attempt.challengeId) === input.challengeId)) {
+          fresh.push({ ...request, attempt });
+        }
+      } catch {
+      }
+    }
+  }, "worker");
+  await Promise.all(Array.from({ length: Math.min(refreshConcurrency, wanted.length) }, worker));
+  if (!round.isCurrent()) return;
+  round.finish();
+  const updates = fresh.filter(stillTracked).map(({ key: key2, snapshots, attempt }) => {
+    const previous = store2.attempts[key2];
+    const current = store2.receipts.get(key2).snapshots;
+    const overlays = /* @__PURE__ */ new Map();
+    for (const [receiptId, receipt] of snapshots) {
+      const latest = current.get(receiptId);
+      if (!latest) continue;
+      const initial = overlayForReceipt(receipt, previous?.overlays.get(receiptId));
+      const overlay = latest === receipt ? initial : overlayForReceipt(latest, initial);
+      overlays.set(receiptId, { ...overlay, ...observeAttempt(overlay, attempt) });
+    }
+    return [key2, { attempt: observeAttempt(previous?.attempt ?? {}, attempt) ?? previous?.attempt, overlays }];
+  });
+  const tracked = wanted.filter(stillTracked).length;
+  if (tracked) {
+    store2.attempts = { ...store2.attempts, ...Object.fromEntries(updates) };
+    store2.failed = updates.length < tracked;
+    if (!store2.failed) {
+      store2.refreshedAt = Date.now();
+      store2.partial = false;
+    } else if (updates.length) store2.partial = true;
+  }
+  store2.publish();
+}
+__name(refreshAttempts, "refreshAttempts");
 
 // src/client/tasks/submit-evidence.js
 var needsQuotaDecision = /* @__PURE__ */ __name((request) => request?.status === "awaiting_user" && request.policy?.askFirst !== false, "needsQuotaDecision");
@@ -6681,18 +11811,6 @@ function compareFinalScores(first, second) {
   return a.finalScore - b.finalScore;
 }
 __name(compareFinalScores, "compareFinalScores");
-function scoreDimensions(attempt) {
-  if (attempt?.scorecardTruncated) return [];
-  let dimensions;
-  try {
-    dimensions = JSON.parse(attempt?.scorecard ?? "null")?.dimensions;
-  } catch {
-    return [];
-  }
-  if (!dimensions || typeof dimensions !== "object" || Array.isArray(dimensions)) return [];
-  return Object.entries(dimensions).filter(([label2, score]) => label2.trim() && Number.isFinite(score));
-}
-__name(scoreDimensions, "scoreDimensions");
 var sortSubmissionRows = /* @__PURE__ */ __name((a, b) => (parsePlatformTime(b.createdAt) || 0) - (parsePlatformTime(a.createdAt) || 0) || b.id - a.id, "sortSubmissionRows");
 function attributedAttempt(state, attempt) {
   const scope = taskAttemptScope(state);
@@ -6701,14 +11819,14 @@ function attributedAttempt(state, attempt) {
 __name(attributedAttempt, "attributedAttempt");
 
 // src/client/tasks/workflow.js
-var React19 = __toESM(require("react"), 1);
+var React20 = __toESM(require("react"), 1);
 
 // src/client/cards/tool.js
-var React18 = __toESM(require("react"), 1);
+var React19 = __toESM(require("react"), 1);
 
 // src/client/tasks/start.js
-var React17 = __toESM(require("react"), 1);
-var import_dsh_client_ui_primitives3 = require("@deepseek-ai/dsh-client-ui-primitives");
+var React18 = __toESM(require("react"), 1);
+var import_dsh_client_ui_primitives4 = require("@deepseek-ai/dsh-client-ui-primitives");
 function StartTaskButton({ id, title, mode = "participate", sessionId, requestTask, disabled = false, primary = false }) {
   return h(
     "button",
@@ -6731,18 +11849,18 @@ __name(TaskStartOverlay, "TaskStartOverlay");
 function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorkspace, run, openTask, inspectController, openController, openControllerChat }) {
   const themeClass = useThemeClass("pg-task-modal");
   const workspaces = useWorkspaces((value) => value);
-  const [selectedId, setSelectedId] = React17.useState("");
-  const [busy, setBusy] = React17.useState(false);
-  const [adding, setAdding] = React17.useState(false);
-  const [error, setError] = React17.useState("");
-  const [recovery, setRecovery] = React17.useState(null);
-  const [inspection, setInspection] = React17.useState(null);
+  const [selectedId, setSelectedId] = React18.useState("");
+  const [busy, setBusy] = React18.useState(false);
+  const [adding, setAdding] = React18.useState(false);
+  const [error, setError] = React18.useState("");
+  const [recovery, setRecovery] = React18.useState(null);
+  const [inspection, setInspection] = React18.useState(null);
   const controller = request.kind === "controller";
   const workspace = workspaces.items.find((item) => item.workspaceId === selectedId);
   const inspectId = controller && workspaces.phase === "ready" ? workspace?.workspaceId : void 0;
   const snapshot = inspectId && inspection?.workspaceId === inspectId ? inspection.snapshot : null;
   const checking = Boolean(inspectId && !snapshot);
-  React17.useEffect(() => {
+  React18.useEffect(() => {
     if (!inspectId) return;
     const abort = new AbortController();
     inspectController({ workspaceId: inspectId }, abort.signal).catch((failure) => ({ kind: "blocked", reason: failure.message })).then((value) => {
@@ -6814,7 +11932,7 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
     Promise.resolve(openTask(created)).catch((failure) => console.warn("Playground: failed to open the new task conversation", failure));
   }, "confirm");
   return h(
-    import_dsh_client_ui_primitives3.Modal,
+    import_dsh_client_ui_primitives4.Modal,
     {
       open: true,
       headless: true,
@@ -6885,7 +12003,7 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
         checking ? h("p", { className: "pg-task-hint", role: "status" }, msg("正在核对工作区的主控对话…", "Checking the workspace controller chat…")) : null,
         actionError ? h("p", { id: "pg-task-error", className: "pg-task-error", role: "alert" }, actionError) : null,
         needsInitialization ? h("p", { className: "pg-task-hint" }, msg("初始化会请当前 DSH 模型确认主控角色。", "Initialization asks the current DSH model to confirm its controller role.")) : null,
-        snapshot?.codex ? h("p", { className: "pg-task-hint" }, snapshot.codex === "registered" ? msg("已检测到 Codex 子智能体。Codex 不可用时，主控可以改用 DSH 子智能体。", "Codex subagents are available. The controller can use DSH subagents if Codex becomes unavailable.") : msg("未启用 Codex 时，主控可将工作交给 DSH 子智能体，在独立对话中执行。", "When Codex is disabled, the controller can delegate work to DSH subagents in separate chats.")) : null,
+        controller ? h("p", { className: "pg-task-hint" }, subagentCheck(workspace, snapshot).detail) : null,
         h("button", { type: "button", className: "pg-task-add", disabled: busy || adding, onClick: /* @__PURE__ */ __name(async () => {
           setAdding(true);
           setError("");
@@ -6946,18 +12064,18 @@ var challengeCardCss = `
   .pg-tool-challenge .pg-raw > summary { display:inline-flex; align-items:center; margin-bottom:var(--pg-s4); }
   .pg-tool-challenge footer { margin:0; color:var(--pg-label); font:10.5px/1.55 var(--pg-font-mono); }
 `;
-function challengeToolCard(data, text, t, sessionId, requestTask, themeClass) {
+function challengeToolCard(data, text, t2, sessionId, requestTask, themeClass) {
   const title = msg(data.titleZh || data.title, data.title || data.titleZh) || data.id;
-  const facts = [data.origin && t(`origins.${data.origin}`), data.discipline && t(`disciplines.${data.discipline}`)].filter(Boolean);
+  const facts = [data.origin && t2(`origins.${data.origin}`), data.discipline && t2(`disciplines.${data.discipline}`)].filter(Boolean);
   return h(
     "section",
-    { className: themeClass + " pg-tool-challenge", "aria-label": t("tools.playground_get_challenge") },
+    { className: themeClass + " pg-tool-challenge", "aria-label": t2("tools.playground_get_challenge") },
     h("style", null, css + challengeCardCss),
     h(
       "div",
       { className: "pg-tool-challenge-meta" },
       h("span", { className: "pg-tool-challenge-id" }, "CHALLENGE · ", data.id),
-      data.status ? h("span", { className: "pg-badge", "data-tone": statusTone(data.status) }, stateLabel(data.status, t)) : null
+      data.status ? h("span", { className: "pg-badge", "data-tone": statusTone(data.status) }, stateLabel(data.status, t2)) : null
     ),
     h(
       "div",
@@ -6972,10 +12090,10 @@ function challengeToolCard(data, text, t, sessionId, requestTask, themeClass) {
       text || data.content && !data.contentGated ? h(
         "details",
         { className: "pg-raw" },
-        h("summary", { className: "pg-button" }, data.contentGated ? t("raw") : msg("查看题面", "View challenge statement")),
+        h("summary", { className: "pg-button" }, data.contentGated ? t2("raw") : msg("查看题面", "View challenge statement")),
         h("pre", null, text || data.content)
       ) : null,
-      h("footer", null, t("snapshot"))
+      h("footer", null, t2("snapshot"))
     )
   );
 }
@@ -6983,37 +12101,38 @@ __name(challengeToolCard, "challengeToolCard");
 function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, requestTask, openTask, openControllerChat, openWorkbench, codexChats }) {
   const themeClass = useThemeClass("pg-card");
   const language = usePluginLanguage();
-  const t = getPreference("language") ? zhText : hostText || zhText;
+  const t2 = getPreference("language") ? zhText : hostText || zhText;
   const external = phase === "result" && block.meta?.codexChats;
   if (external && external.sessionId === sessionId) return h(CodexChats, { key: `${sessionId}:${block.id || ""}`, initial: external, workspaceId: external.workspaceId, sessionId, query: codexChats });
   const data = phase === "result" ? block.meta?.playground : void 0;
   const text = phase === "result" ? (block.content ?? []).filter((item) => item.type === "text").map((item) => item.text).join("\n") : "";
   const approvedSubmit = toolName === "playground_submit";
-  const isAttempt = toolName.includes("attempt") || approvedSubmit;
+  const isAttempt = toolName.includes("attempt") || approvedSubmit || toolName === "playground_controller_task_results";
   const failed = phase === "result" && (block.isError || data?.ok === false);
   const state = data?.scoringState?.state || data?.status || data?.bundleStatus;
   const receipt = approvedSubmit && data?.workflow?.kind === "receipt" ? data.workflow.receipt : void 0;
   const receiptId = receipt?.attemptId ?? data?.attemptId;
   const receiptState = receipt?.scoringState?.state || data?.scoringState?.state || receipt?.status || data?.status;
+  const site = webRootOf(data?.baseUrl);
   if (toolName === "playground_get_challenge" && data?.ok && !failed && data.id !== void 0) {
-    return challengeToolCard(data, text, t, sessionId, requestTask, themeClass);
+    return challengeToolCard(data, text, t2, sessionId, requestTask, themeClass);
   }
-  const receiptLine = approvedSubmit && receiptId !== void 0 ? `${t("progress.attempt")} #${receiptId} · ${receiptState ? stateLabel(receiptState, t) : t("awaitingScore")}` : "";
+  const receiptLine = approvedSubmit && receiptId !== void 0 ? `${t2("progress.attempt")} #${receiptId} · ${receiptState ? stateLabel(receiptState, t2) : t2("awaitingScore")}` : "";
   return h(
     "section",
-    { className: themeClass, "aria-label": t(`tools.${toolName}`) },
+    { className: themeClass, "aria-label": t2(`tools.${toolName}`) },
     h("style", null, css),
     h(
       "div",
       { className: "pg-head" },
-      h("h3", null, data?.title || t(`tools.${toolName}`)),
+      h("h3", null, data?.title || t2(`tools.${toolName}`)),
       h(
         "span",
         { className: "pg-badge", "data-tone": failed ? "error" : data?.scoringState?.scoreIsFinal ? "scored" : phase === "start" ? "running" : statusTone(state) },
-        failed ? t("failed") : phase === "preparing" ? t("preparing") : phase === "start" ? t(approvedSubmit ? "approving" : toolName === "playground_submit_attempt" ? "uploading" : "running") : state ? stateLabel(state, t) : t("loaded")
+        failed ? t2("failed") : phase === "preparing" ? t2("preparing") : phase === "start" ? t2(approvedSubmit ? "approving" : toolName === "playground_submit_attempt" ? "uploading" : "running") : state ? stateLabel(state, t2) : t2("loaded")
       )
     ),
-    failed ? h("p", { className: "pg-error", role: "alert" }, data?.error?.message || block.error?.message || text || t("failed")) : null,
+    failed ? h("p", { className: "pg-error", role: "alert" }, data?.error?.message || block.error?.message || text || t2("failed")) : null,
     receiptLine ? h("p", { className: "pg-note pg-receipt", role: "status" }, receiptLine) : null,
     phase === "result" && data?.ok && requestTask && toolName === "playground_list_challenges" ? h(
       "div",
@@ -7027,21 +12146,21 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
     ) : null,
     data?.status === "awaiting_confirmation" && openWorkbench ? h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => openWorkbench(sessionId), "onClick") }, msg("打开工作台", "Open workbench")) : null,
     data ? h(
-      React18.Fragment,
+      React19.Fragment,
       null,
       h(
         "div",
         { className: "pg-facts" },
-        data.attemptId !== void 0 || data.id !== void 0 ? h("span", null, `${t(isAttempt ? "submissionId" : "id")}: ${data.attemptId ?? data.id}`) : null,
-        data.challengeId ? h("span", null, `${t("challenge")}: ${data.challengeId}`) : null,
-        data.bundleStatus ? h("span", null, `${t("bundle")}: ${stateLabel(data.bundleStatus, t)}`) : null,
-        data.traceCount !== void 0 ? h("span", null, `${t("trace")}: ${data.traceCount}`) : null,
-        data.endAt ? h("span", null, `${t("deadline")}: ${new Date(data.endAt).toLocaleString(language)}`) : null,
-        data.challengeCount !== void 0 ? h("span", null, `${t("challengeCount")}: ${data.challengeCount}`) : null,
-        data.completionThreshold !== void 0 ? h("span", null, `${t("threshold")}: ${data.completionThreshold}`) : null,
-        data.total !== void 0 ? h("span", null, `${t("total")}: ${data.total}`) : null
+        data.attemptId !== void 0 || data.id !== void 0 ? h("span", null, `${t2(isAttempt ? "submissionId" : "id")}: ${data.attemptId ?? data.id}`) : null,
+        data.challengeId ? h("span", null, `${t2("challenge")}: ${data.challengeId}`) : null,
+        data.bundleStatus ? h("span", null, `${t2("bundle")}: ${stateLabel(data.bundleStatus, t2)}`) : null,
+        data.traceCount !== void 0 ? h("span", null, `${t2("trace")}: ${data.traceCount}`) : null,
+        data.endAt ? h("span", null, `${t2("deadline")}: ${new Date(data.endAt).toLocaleString(language)}`) : null,
+        data.challengeCount !== void 0 ? h("span", null, `${t2("challengeCount")}: ${data.challengeCount}`) : null,
+        data.completionThreshold !== void 0 ? h("span", null, `${t2("threshold")}: ${data.completionThreshold}`) : null,
+        data.total !== void 0 ? h("span", null, `${t2("total")}: ${data.total}`) : null
       ),
-      isAttempt && !data.items && data.ok && scoreLabel(data, t) ? h("div", { className: "pg-score" }, scoreLabel(data, t)) : null,
+      isAttempt && !data.items && data.ok && scoreLabel(data, t2) ? h("div", { className: "pg-score" }, scoreLabel(data, t2)) : null,
       data.items ? h("ul", { className: "pg-list" }, data.items.length ? data.items.map((item) => h(
         "li",
         { key: item.id, className: "pg-row" },
@@ -7052,39 +12171,40 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
           h(
             "div",
             { className: "pg-row-sub" },
-            `${t("id")}: ${item.id}`,
+            `${t2("id")}: ${item.id}`,
             item.endAt ? ` · ${new Date(item.endAt).toLocaleString(language)}` : "",
-            isAttempt && scoreLabel(item, t) ? h("div", null, scoreLabel(item, t)) : null
+            isAttempt && scoreLabel(item, t2) ? h("div", null, scoreLabel(item, t2)) : null
           )
         ),
         h(
           "span",
           { className: "pg-badge", "data-tone": item.scoringState?.scoreIsFinal ? "scored" : statusTone(item.scoringState?.state || item.status) },
-          stateLabel(item.scoringState?.state || item.status, t)
+          stateLabel(item.scoringState?.state || item.status, t2)
         )
-      )) : h("li", { className: "pg-note" }, t("empty"))) : null,
-      data.hasMore ? h("p", { className: "pg-note" }, t("more")) : null,
+      )) : h("li", { className: "pg-note" }, t2("empty"))) : null,
+      data.hasMore ? h("p", { className: "pg-note" }, t2("more")) : null,
       data.metrics?.length ? h(
-        React18.Fragment,
+        React19.Fragment,
         null,
-        h("p", { className: "pg-note" }, t("metricTitle")),
+        h("p", { className: "pg-note" }, t2("metricTitle")),
         h("dl", { className: "pg-metrics" }, data.metrics.map((item) => h(
           "div",
           { key: item.label, className: "pg-metric" },
-          h("dt", null, Object.hasOwn(locales.en.metrics, item.label) ? t(`metrics.${item.label}`) : item.label),
+          h("dt", null, metricLabel(item.label, t2)),
           h("dd", null, String(item.score))
         ))),
-        h("p", { className: "pg-note" }, t("metricHint"))
+        h("p", { className: "pg-note" }, t2("metricHint"))
       ) : null,
       data.violations?.length ? h("ul", { className: "pg-error" }, data.violations.slice(0, 5).map((item, index) => h("li", { key: index }, item.message || item.rule))) : null,
       // The checked bundle: a material check carries its summary, a failed confirmation the one it checked.
       bundleSummaryLine(data.bundleSummary || data.diagnosis?.bundle || data.workflow?.prepared?.bundleSummary) ? h("p", { className: "pg-note pg-bundle-summary" }, bundleSummaryLine(data.bundleSummary || data.diagnosis?.bundle || data.workflow?.prepared?.bundleSummary)) : null,
       typeof data.bundleWarning === "string" ? h("p", { className: "pg-note pg-bundle-warning", role: "status" }, h("span", { className: "pg-badge", "data-tone": "warning" }, msg("评测包未改动", "Bundle unchanged")), " ", data.bundleWarning) : null,
       submissionCountsLine(data.submissionCounts) ? h("p", { className: "pg-note pg-submission-counts" }, submissionCountsLine(data.submissionCounts)) : null,
-      isAttempt && (data.attemptId ?? data.id) ? h("p", { className: "pg-note" }, `${t("nextAttempt")} ${data.attemptId ?? data.id}`) : null
+      isAttempt && (data.attemptId ?? data.id) ? h("p", { className: "pg-note" }, `${t2("nextAttempt")} ${data.attemptId ?? data.id}`) : null
     ) : null,
-    phase === "result" && text ? h("details", { className: "pg-raw", open: !data }, h("summary", null, t("raw")), h("pre", null, text)) : null,
-    phase === "result" ? h("footer", null, t("snapshot")) : h("p", { className: "pg-note", role: "status" }, t("snapshot"))
+    isAttempt && !failed && site && Number.isSafeInteger(data?.id) && data.id > 0 ? openWebButton(`${site}/submission/${data.id}`, `#${data.id}`, { label: msg("查看提交详情", "View submission details") }) : null,
+    phase === "result" && text ? h("details", { className: "pg-raw", open: !data }, h("summary", null, t2("raw")), h("pre", null, text)) : null,
+    phase === "result" ? h("footer", null, t2("snapshot")) : h("p", { className: "pg-note", role: "status" }, t2("snapshot"))
   );
 }
 __name(PlaygroundToolCard, "PlaygroundToolCard");
@@ -7099,327 +12219,8 @@ function submissionBelongsTo(request, account, platform, workspaceId) {
   return request?.expectedAccount?.id != null && account != null && String(request.expectedAccount.id) === String(account) && (!request.workspaceId || request.workspaceId === workspaceId) && (!request.baseUrl || webRootOf(request.baseUrl) === platform);
 }
 __name(submissionBelongsTo, "submissionBelongsTo");
-function MaterialPermissions({ sessionId, request, materials, resume, disabled, inline, owner, activeView, materialChanges, railTitle, reportAttention }) {
-  const revision = React19.useSyncExternalStore(
-    materialChanges?.subscribe ?? noSubscription,
-    () => materialChanges?.revision(sessionId) ?? 0
-  );
-  const rail = railTitle !== void 0;
-  const scope = useRequestScope([sessionId, rail ? void 0 : request?.requestId, rail ? void 0 : request?.operation, materials, owner]);
-  const [status, setStatus] = React19.useState({});
-  const latestRevision = /* @__PURE__ */ __name(() => materialChanges?.revision(sessionId) ?? 0, "latestRevision");
-  const { snapshot, error, explicitError } = status.scope === scope && (rail || status.revision === revision) ? status : {};
-  const hasRequests = Boolean(snapshot?.requests.length);
-  const visibleError = !rail || hasRequests || explicitError ? error : void 0;
-  const view = useRequestScope([scope, JSON.stringify(snapshot?.requests.map(({ requestId }) => requestId))]);
-  const controls = useRequestScope([view, disabled]);
-  const [selection, setSelection] = React19.useState({});
-  const choices = selection.scope === scope ? selection.choices : {};
-  useAttentionPresence(reportAttention, hasRequests);
-  const choose = /* @__PURE__ */ __name((requestId, change) => {
-    if (!controls.isCurrent() || disabled || scope.pending("action")) return;
-    setSelection((previous) => {
-      const choices2 = previous.scope === scope ? previous.choices : {};
-      return { scope, choices: { ...choices2, [requestId]: { ...choices2[requestId], ...change } } };
-    });
-  }, "choose");
-  const defaults = { scope: "operation", recursive: false };
-  const [busyScope, setBusyScope] = React19.useState(null);
-  const busy = busyScope === scope;
-  const setError = /* @__PURE__ */ __name((error2, at = latestRevision(), explicitError2 = false) => setStatus((previous) => ({
-    scope,
-    revision: at,
-    snapshot: previous.scope === scope && (rail || previous.revision === at) ? previous.snapshot : void 0,
-    error: error2,
-    explicitError: explicitError2
-  })), "setError");
-  const hint = rail ? request?.requestId : void 0;
-  const reading = React19.useRef(null);
-  const latestRead = React19.useRef(null);
-  const refresh = /* @__PURE__ */ __name((explicit = false) => {
-    if (activeView === false) return;
-    const at = latestRevision();
-    const currentRead = reading.current;
-    if (scope.pending("status") && currentRead?.scope === scope && (rail || currentRead.at === at)) {
-      currentRead.explicit ||= explicit;
-      return currentRead.done;
-    }
-    const read = scope.begin("status");
-    if (!read) return;
-    const flight = { scope, at, explicit, done: void 0 };
-    reading.current = flight;
-    const isCurrent = /* @__PURE__ */ __name(() => read.isCurrent() && at === latestRevision() && hint === latestRead.current?.hint, "isCurrent");
-    const run = /* @__PURE__ */ __name(async () => {
-      try {
-        const value = await materials({ action: "status", sessionId });
-        if (!isCurrent()) return;
-        if (value.ok === false) throw new Error(value.error.message);
-        const requests = !rail && request?.operation ? value.requests.filter((item) => item.operation !== request.operation || item.requestId === request.requestId) : value.requests;
-        setStatus({ scope, revision: at, snapshot: { ...value, requests } });
-      } catch (failure) {
-        if (isCurrent()) setError(failure.message, at, flight.explicit);
-      } finally {
-        const finishedCurrent = read.isCurrent();
-        read.finish();
-        if (reading.current === flight) {
-          reading.current = null;
-          const latest = latestRead.current;
-          if (finishedCurrent && latest?.scope === scope && (latest.hint !== hint || at !== latestRevision())) {
-            await latest.refresh(flight.explicit);
-          }
-        }
-      }
-    }, "run");
-    flight.done = run();
-    return flight.done;
-  }, "refresh");
-  React19.useLayoutEffect(() => {
-    latestRead.current = { scope, hint, refresh };
-  });
-  const requestHint = React19.useRef(null);
-  React19.useEffect(() => {
-    const hintChanged = requestHint.current !== hint;
-    requestHint.current = hint;
-    if (!snapshot || status.revision !== revision || hintChanged) void refresh();
-  }, [scope, activeView, revision, hint]);
-  const act = /* @__PURE__ */ __name(async (input) => {
-    if (!controls.isCurrent() || disabled || scope.pending("action") || revision !== latestRevision()) return;
-    const action = scope.begin("action");
-    if (!action) return;
-    const isCurrent = /* @__PURE__ */ __name(() => action.isCurrent() && view.isCurrent(), "isCurrent");
-    scope.abort("status");
-    setBusyScope(scope);
-    setError("");
-    let changed = false;
-    try {
-      const result = await materials({ ...input, sessionId });
-      if (result.ok === false) {
-        if (input.action === "revoke" && result.error.code === "identity_unknown") {
-          materialChanges?.publish(sessionId);
-          if (isCurrent()) await refresh(true);
-        }
-        throw new Error(result.error.message);
-      }
-      changed = true;
-      if (railTitle && !isCurrent()) return;
-      let continuation;
-      if (input.action === "authorize") {
-        if (result.input?.material_request_id !== input.requestId) throw new Error(msg("材料请求已变化，请刷新权限。", "The material request changed. Refresh access."));
-        continuation = await resume(result.input, isCurrent);
-      }
-      if (isCurrent()) {
-        materialChanges?.publish(sessionId);
-        if (rail && input.requestId) setStatus((previous) => ({
-          scope,
-          revision: latestRevision(),
-          snapshot: {
-            ...previous.snapshot,
-            requests: (previous.snapshot?.requests || []).filter(({ requestId }) => requestId !== input.requestId)
-          }
-        }));
-        changed = false;
-        await refresh(true);
-        if (rail && action.isCurrent() && continuation?.ok === false && continuation.error) setError(continuation.error.message, latestRevision(), true);
-      }
-    } catch (failure) {
-      if (isCurrent()) setError(failure.message, latestRevision(), true);
-    } finally {
-      const finishedCurrent = action.isCurrent();
-      action.finish();
-      if (finishedCurrent) setBusyScope(null);
-      if (changed) materialChanges?.publish(sessionId);
-    }
-  }, "act");
-  const refreshFromView = /* @__PURE__ */ __name(() => view.isCurrent() && !scope.pending("action") ? refresh(true) : void 0, "refreshFromView");
-  const deny = /* @__PURE__ */ __name((item) => h("button", {
-    type: "button",
-    className: "pg-button",
-    disabled: disabled || busy,
-    onClick: /* @__PURE__ */ __name(() => act({ action: "deny", requestId: item.requestId }), "onClick")
-  }, msg("拒绝本次请求", "Deny this request")), "deny");
-  const scopeText = /* @__PURE__ */ __name((item) => msg(`${item.kind === "directory" ? `目录（${item.recursive ? "含子目录" : "仅直接文件"}）` : "文件"}：${item.path}`, `${item.kind === "directory" ? `Directory (${item.recursive ? "including subfolders" : "direct files only"})` : "File"}: ${item.path}`), "scopeText");
-  const resumeHandoffLabel = msg("继续交接", "Resume handoff");
-  if (railTitle) return h(
-    React19.Fragment,
-    null,
-    ...(snapshot?.requests || []).map((item) => h(
-      "article",
-      { key: item.requestId, className: "pg-rail-action", "data-kind": "material" },
-      h("h3", null, msg("材料授权", "Material access"), " · ", railTitle),
-      h("p", null, item.resumable ? msg("这些材料已授权，可以继续交接。", "These materials are approved. You can resume the handoff.") : item.operation === "submit" ? msg("允许引用下列工作区外材料并继续提交请求。", "Allow the materials outside the workspace below and continue the submission request.") : msg("允许记录下列工作区外材料的引用。", "Allow the references below to materials outside the workspace.")),
-      h("ul", { className: "pg-rail-material-paths" }, item.scopes.map((entry) => h("li", { key: entry.path }, scopeText(entry)))),
-      h(
-        "div",
-        { className: "pg-actions" },
-        h("button", {
-          type: "button",
-          className: "pg-button pg-primary",
-          disabled: disabled || busy,
-          onClick: /* @__PURE__ */ __name(() => act({ action: "authorize", requestId: item.requestId, ...defaults }), "onClick")
-        }, item.resumable ? resumeHandoffLabel : msg("允许", "Allow")),
-        deny(item)
-      ),
-      item.resumable ? null : h("p", null, msg("授权范围为所列路径，仅限本次操作。", "Access covers the listed paths for this operation only."))
-    )),
-    visibleError ? h(
-      "p",
-      { className: "pg-error pg-rail-action", role: "alert" },
-      visibleError,
-      h("button", { type: "button", className: "pg-button", disabled: busy, onClick: refreshFromView }, msg("刷新权限", "Refresh access"))
-    ) : null
-  );
-  if (inline) return h(
-    "aside",
-    { className: "pg-submit-access", "aria-label": msg("外部材料权限", "External material permissions") },
-    h(
-      "header",
-      null,
-      h("h2", null, h("span", { className: "pg-submit-lock", "aria-hidden": true }), msg("外部材料权限", "External material permissions")),
-      snapshot?.requests.length ? h("span", { className: "pg-submit-pending" }, msg(`${snapshot.requests.length} 待处理`, `${snapshot.requests.length} pending`)) : null
-    ),
-    ...(snapshot?.requests || []).map((item) => {
-      const choice = { ...defaults, ...choices[item.requestId] };
-      return h(
-        "div",
-        { key: item.requestId, className: "pg-submit-access-card" },
-        h("p", null, item.resumable ? msg("这些材料已授权，可以继续交接。", "These materials are approved. You can resume the handoff.") : msg("Agent 请求引用工作区外的材料", "The Agent requests materials outside the workspace")),
-        ...item.scopes.map((entry) => h(
-          "div",
-          { key: entry.path, className: "pg-submit-path" },
-          h("code", null, entry.path),
-          h(
-            "small",
-            null,
-            entry.kind === "directory" ? msg("目录", "Directory") : msg("文件", "File"),
-            " · ",
-            item.operation === "submit" ? msg("用途：提交材料引用", "Purpose: submission materials") : msg("用途：记录材料引用", "Purpose: record material references")
-          )
-        )),
-        item.resumable ? null : h(
-          "fieldset",
-          { disabled: disabled || busy },
-          h("legend", null, msg("允许范围", "Allow access for")),
-          [
-            ["operation", msg("仅本次操作允许", "This operation only"), msg("默认 · 只用于这一次交接", "Default · This handoff only")],
-            ["task", msg("本次任务内允许", "This task"), msg("按路径和用途限定", "Limited to these paths and this purpose")]
-          ].map(([value, label2, hint2]) => h(
-            "label",
-            { key: value, className: "pg-submit-radio", "data-selected": value === choice.scope },
-            h("input", { type: "radio", name: `material-scope-${item.requestId}`, checked: choice.scope === value, onChange: /* @__PURE__ */ __name(() => choose(item.requestId, { scope: value }), "onChange") }),
-            h("span", null, label2, h("small", null, hint2))
-          )),
-          item.scopes.some((entry) => entry.kind === "directory") ? h(
-            "label",
-            { className: "pg-submit-recursive" },
-            h("input", { type: "checkbox", checked: choice.recursive, onChange: /* @__PURE__ */ __name((event) => choose(item.requestId, { recursive: event.target.checked }), "onChange") }),
-            msg("目录授权包含子目录", "Include subfolders in directory access")
-          ) : null
-        ),
-        h("p", null, msg("平台提交仍需单独请求。任务结束、切换工作区或宿主重启后授权失效。", "Submitting to the platform requires a separate request. Access expires when the task ends, the workspace changes, or the host restarts.")),
-        h(
-          "div",
-          { className: "pg-actions" },
-          h(
-            "button",
-            {
-              type: "button",
-              className: "pg-button pg-primary",
-              disabled: disabled || busy,
-              onClick: /* @__PURE__ */ __name(() => act({ action: "authorize", requestId: item.requestId, ...choice }), "onClick")
-            },
-            item.resumable ? resumeHandoffLabel : item.operation === "submit" ? msg("允许引用并继续交接", "Allow references and resume handoff") : msg("允许引用并继续记录", "Allow references and resume recording")
-          ),
-          deny(item)
-        )
-      );
-    }),
-    snapshot?.grants.length ? h(
-      "section",
-      { className: "pg-submit-grants" },
-      h("small", null, msg("本次任务已允许的范围", "Access granted for this task")),
-      ...snapshot.grants.map((entry, index) => h(
-        "div",
-        { key: `${entry.path}:${index}`, className: "pg-submit-path" },
-        h("code", null, entry.path),
-        h("small", null, entry.kind !== "directory" ? msg("文件", "File") : entry.recursive ? msg("目录 · 包含子目录", "Directory · Includes subfolders") : msg("目录 · 仅直接文件", "Directory · Direct files only"))
-      )),
-      h(
-        "button",
-        { type: "button", className: "pg-submit-link pg-submit-revoke", disabled: disabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") },
-        msg("撤销本任务全部材料授权", "Revoke all material access for this task")
-      )
-    ) : null,
-    snapshot && !snapshot.requests.length && !snapshot.grants.length ? h("p", null, msg("没有待授权的外部材料或任务级授权。", "No pending external materials or task grants.")) : null,
-    error ? h("p", { className: "pg-error", role: "alert" }, error, snapshot?.requests.length ? null : h("button", {
-      type: "button",
-      className: "pg-submit-link",
-      disabled: busy,
-      onClick: refreshFromView
-    }, msg("刷新权限", "Refresh access"))) : null,
-    snapshot?.requests.length ? h(
-      "footer",
-      null,
-      h(
-        "div",
-        null,
-        h("small", null, msg("结果未知时", "When the outcome is unknown")),
-        h("button", { type: "button", className: "pg-submit-link", disabled: busy, onClick: refreshFromView }, msg("刷新权限", "Refresh access"))
-      ),
-      h("p", null, msg("先核对已有提交，再决定是否新建。取消生成无法撤回已发生的服务器写入。", "Check existing submissions before creating another. Stopping generation cannot undo completed server writes."))
-    ) : null
-  );
-  return h(
-    "section",
-    { className: "pg-confirm", "aria-label": msg("外部材料权限", "External material permissions") },
-    h("h4", null, msg("外部材料权限", "External material permissions")),
-    h("p", { className: "pg-note" }, msg("仅用于当前任务所列比赛材料引用和后续读取。此授权不代表同意提交；平台提交仍需单独请求。任务结束、工作区切换或宿主重启后失效。", "Access covers the listed material references and subsequent reads for this task. Submitting to the platform requires a separate request. Access expires when the task ends, the workspace changes, or the host restarts.")),
-    ...(snapshot?.requests || []).map((item) => h(
-      "div",
-      { key: item.requestId, className: "pg-form" },
-      h("p", { className: "pg-note" }, item.resumable ? msg("这些材料已授权，可以继续交接。", "These materials are approved. You can resume the handoff.") : item.operation === "submit" ? msg("为已请求的提交传递材料引用。授权后继续交接，配额例外仍需答复。", "Pass material references for the requested submission. Granting access resumes the handoff. Quota exceptions still require your response.") : msg("记录材料引用。授权后继续记录，不会上传。", "Record material references. Granting access resumes recording without uploading files.")),
-      ...item.scopes.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
-      item.resumable ? null : h("label", { className: "pg-field" }, msg("允许范围", "Allow access for"), h(
-        "select",
-        { value: choices[item.requestId]?.scope ?? defaults.scope, disabled: disabled || busy, onChange: /* @__PURE__ */ __name((event) => choose(item.requestId, { scope: event.target.value }), "onChange") },
-        h("option", { value: "operation" }, msg("仅本次操作允许", "This operation only")),
-        h("option", { value: "task" }, msg("本次任务内允许", "This task"))
-      )),
-      !item.resumable && item.scopes.some((entry) => entry.kind === "directory") ? h(
-        "label",
-        { className: "pg-field" },
-        h("input", { type: "checkbox", checked: choices[item.requestId]?.recursive ?? defaults.recursive, disabled: disabled || busy, onChange: /* @__PURE__ */ __name((event) => choose(item.requestId, { recursive: event.target.checked }), "onChange") }),
-        msg("目录授权包含子目录", "Include subfolders in directory access")
-      ) : null,
-      h(
-        "div",
-        { className: "pg-actions" },
-        h(
-          "button",
-          {
-            className: "pg-button pg-primary",
-            disabled: disabled || busy,
-            onClick: /* @__PURE__ */ __name(() => act({ action: "authorize", requestId: item.requestId, ...defaults, ...choices[item.requestId] }), "onClick")
-          },
-          item.resumable ? resumeHandoffLabel : item.operation === "submit" ? msg("允许引用并继续交接", "Allow references and resume handoff") : msg("允许引用并继续记录", "Allow references and resume recording")
-        ),
-        deny(item)
-      )
-    )),
-    snapshot?.grants?.length ? h(
-      React19.Fragment,
-      null,
-      h("p", { className: "pg-note" }, msg("本次任务已允许的范围", "Access granted for this task")),
-      ...snapshot.grants.map((entry) => h("p", { key: entry.path, className: "pg-note pg-path" }, scopeText(entry))),
-      h("button", { className: "pg-button", disabled: disabled || busy, onClick: /* @__PURE__ */ __name(() => act({ action: "revoke" }), "onClick") }, msg("撤销本任务全部材料授权", "Revoke all material access for this task"))
-    ) : null,
-    snapshot && !snapshot.requests.length && !snapshot.grants.length ? h("p", { className: "pg-note" }, msg("没有待授权的外部材料，也没有任务级授权。", "No external materials await approval and this task has no active grants.")) : null,
-    h("button", { className: "pg-button", disabled: busy, onClick: refreshFromView }, msg("刷新材料权限", "Refresh permissions")),
-    error ? h("p", { className: "pg-error", role: "alert" }, error) : null
-  );
-}
-__name(MaterialPermissions, "MaterialPermissions");
 function useAttentionPresence(report, present) {
-  React19.useLayoutEffect(() => {
+  React20.useLayoutEffect(() => {
     if (!report || !present) return;
     report(true);
     return () => report(false);
@@ -7436,17 +12237,16 @@ function TaskWorkflow({
   allowed,
   run,
   submission,
-  materials,
-  t,
+  t: t2,
   inline,
   renderInline,
+  historyCount,
   account,
   platformBase,
   authorizationScope,
   activeView = true,
   diagnostics,
   suppressError,
-  materialChanges,
   submissionChanges,
   rail,
   refreshProjections,
@@ -7455,7 +12255,7 @@ function TaskWorkflow({
 }) {
   const task = state?.task;
   const receipt = state?.receipt;
-  const progress = receiptProgress(receipt, t, { running });
+  const progress = receiptProgress(receipt, t2, { running });
   const platform = webRootOf(platformBase);
   const taskPlatform = webRootOf(task?.baseUrl);
   const taskInScope = (!platform || !taskPlatform || platform === taskPlatform) && (!expectedWorkspaceId || workspaceId === expectedWorkspaceId);
@@ -7467,14 +12267,14 @@ function TaskWorkflow({
     const change = submissionChanges?.getSnapshot().get(submissionKey);
     return change && (change.version === projectedVersion || change.previous.has(projectedVersion)) ? change : void 0;
   }, "readShared");
-  const shared = React19.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, readShared);
+  const shared = React20.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, readShared);
   const sharedIsCurrent = /* @__PURE__ */ __name(() => readShared() === shared, "sharedIsCurrent");
-  const projection = JSON.stringify([state?.submission, state?.materialAccess]);
+  const projection = JSON.stringify(state?.submission);
   const operation = useRequestScope([identity, projection, allowed, run, submission]);
   const materialFields = JSON.stringify(state?.materials);
-  const [draft, setDraft] = React19.useState({});
+  const [draft, setDraft] = React20.useState({});
   const files = draft.identity === identity && draft.revision === materialFields ? draft.files : state?.materials || {};
-  const [local, setLocal] = React19.useState({});
+  const [local, setLocal] = React20.useState({});
   const current = local.operation === operation ? local : {};
   const { busy, error, submissionFailure } = current;
   useDisplayedDiagnostic(diagnostics, "submission", activeView && !suppressError && submissionFailure ? error : "", current);
@@ -7486,45 +12286,11 @@ function TaskWorkflow({
   const pendingQuota = currentRequest?.status === "awaiting_user";
   const legacyRecovery = taskInScope && request?.expectedAccount?.id == null && !request?.workspaceId && !request?.baseUrl && request?.status !== "awaiting_user";
   const canCancel = Boolean(request?.requestId && (ownsRequest || legacyRecovery) && cancellableStatuses.includes(request.status));
-  const committed = React19.useRef(null);
-  React19.useLayoutEffect(() => {
+  const committed = React20.useRef(null);
+  React20.useLayoutEffect(() => {
     committed.current = { submissionKey, requestId: state?.submission?.requestId };
   }, [submissionKey, state?.submission?.requestId]);
-  const accessRequest = current.accessRequest ?? state?.materialAccess;
-  const [accessVisibility, setAccessVisibility] = React19.useState({});
-  const showAccess = accessVisibility.operation === operation ? accessVisibility.visible : Boolean(accessRequest);
-  const controlsScope = useRequestScope([
-    operation,
-    running,
-    request?.requestId,
-    request?.status,
-    accessRequest?.requestId,
-    JSON.stringify(files)
-  ]);
-  const resumeIdentity = React19.useMemo(() => ({}), [
-    authorizationScope,
-    sessionId,
-    task?.challengeId,
-    task?.baseUrl,
-    task?.mode,
-    workspaceId,
-    cwd,
-    account,
-    platform,
-    allowed,
-    run,
-    submission,
-    materials,
-    request?.requestId,
-    request?.status,
-    accessRequest?.requestId,
-    accessRequest?.operation
-  ]);
-  const currentResume = React19.useRef(null);
-  React19.useLayoutEffect(() => {
-    currentResume.current = resumeIdentity;
-  }, [resumeIdentity]);
-  const permissionsOwner = useRequestScope([identity, resumeIdentity]);
+  const controlsScope = useRequestScope([operation, running, request?.requestId, request?.status, JSON.stringify(files)]);
   const setFiles = /* @__PURE__ */ __name((files2) => {
     if (controlsScope.isCurrent() && !operation.pending("action")) setDraft({ identity, revision: materialFields, files: files2 });
   }, "setFiles");
@@ -7536,7 +12302,6 @@ function TaskWorkflow({
     const mutatesSubmission = submits || input.action === "cancel";
     try {
       const result = mutatesSubmission ? await submission({ ...input, sessionId }) : await run(sessionId, input);
-      const materialRequest = result.workflow?.kind === "material-access" ? result.workflow.request : void 0;
       if (!sharedIsCurrent() || input.requestId && result.submission && result.submission.requestId !== input.requestId) {
         if (isCurrent()) update({ busy: false });
         return;
@@ -7546,12 +12311,10 @@ function TaskWorkflow({
           busy: false,
           submissionFailure: result.ok === false && submits,
           error: result.ok === false ? result.error?.message || result.note || msg("操作未完成", "Operation did not finish") : "",
-          ...result.submission ? { request: result.submission } : {},
-          ...materialRequest ? { accessRequest: materialRequest } : {}
+          ...result.submission ? { request: result.submission } : {}
         });
-        if (materialRequest) setAccessVisibility({ operation, visible: true });
       }
-      if (!mutatesSubmission || !canPublish() || result.ok === false && !result.submission && !materialRequest) return result;
+      if (!mutatesSubmission || !canPublish() || result.ok === false && !result.submission) return result;
       const { submissionKey: currentKey, requestId: projectedId } = committed.current;
       const resultId = result.submission?.requestId;
       if (currentKey === submissionKey && projectedId !== initialProjectedId && projectedId !== resultId) return;
@@ -7577,8 +12340,11 @@ function TaskWorkflow({
       return { ok: false, error: { message: failure.message } };
     }
   }, "execute");
+  const decisionDisabled = busy || !allowed || !taskInScope || !activeView;
+  const taskControlDisabled = decisionDisabled || running;
   const act = /* @__PURE__ */ __name(async (input) => {
-    if (!activeView || !allowed || !taskInScope || running && input.action !== "cancel" || !controlsScope.isCurrent() || !sharedIsCurrent() || operation.pending("action")) return;
+    const actionDisabled = ["cancel", "confirm_quota"].includes(input.action) ? decisionDisabled : taskControlDisabled;
+    if (actionDisabled || !controlsScope.isCurrent() || !sharedIsCurrent() || operation.pending("action")) return;
     if (input.action === "request" && (active || pendingQuota)) return;
     if (input.action === "confirm_quota" && (!showQuota || input.requestId !== request.requestId)) return;
     if (input.action === "cancel" && (!canCancel || input.requestId !== request.requestId)) return;
@@ -7591,36 +12357,7 @@ function TaskWorkflow({
       action.finish();
     }
   }, "act");
-  const resume = /* @__PURE__ */ __name(async (input, permissionIsCurrent) => {
-    const ownsResume = /* @__PURE__ */ __name(() => currentResume.current === resumeIdentity && (authorizationScope ?? permissionsOwner).isCurrent(), "ownsResume");
-    if (!allowed || !taskInScope || !ownsResume() || !sharedIsCurrent() || operation.pending("action")) return;
-    const action = permissionIsCurrent() ? operation.begin("action") : void 0;
-    const isCurrent = /* @__PURE__ */ __name(() => Boolean(action?.isCurrent() && permissionIsCurrent()), "isCurrent");
-    const canPublish = /* @__PURE__ */ __name(() => completionScope?.isCurrent() ?? (ownsResume() && (isCurrent() || !rail && authorizationScope && !identity.isCurrent())), "canPublish");
-    try {
-      return await execute(input, isCurrent, canPublish);
-    } finally {
-      action?.finish();
-    }
-  }, "resume");
-  const disabled = busy || running || !allowed || !taskInScope || !activeView;
-  const [snoozed, setSnoozed] = React19.useState(null);
-  const later = snoozed?.identity === identity && snoozed.requestId === request?.requestId;
   useAttentionPresence(rail === "quota" ? reportAttention : void 0, Boolean(showQuota || error));
-  const permissions = /* @__PURE__ */ __name((inline2, railTitle) => h(MaterialPermissions, {
-    sessionId,
-    request: accessRequest,
-    materials,
-    resume,
-    disabled,
-    inline: inline2,
-    owner: railTitle === void 0 ? permissionsOwner : identity,
-    activeView,
-    materialChanges,
-    railTitle,
-    reportAttention
-  }), "permissions");
-  if (rail === "material") return materials && taskInScope ? permissions(false, task.title || task.challengeId) : null;
   if (rail === "quota") {
     if (!showQuota) {
       return error ? h("p", { className: "pg-error pg-rail-action", role: "alert" }, error) : null;
@@ -7633,31 +12370,21 @@ function TaskWorkflow({
       h("h3", null, msg("待确认的提交", "Submission awaiting confirmation"), " · ", task.title || task.challengeId),
       h("p", null, msg("今天已占名额", "Quota used today"), " ", counts?.counted ?? "—", " / ", limit ?? "—"),
       h("p", null, msg("本题累计提交", "Challenge submissions"), " ", counts?.lifetime ?? "—"),
-      later ? h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => {
-        if (controlsScope.isCurrent()) setSnoozed(null);
-      }, "onClick") }, msg("查看提交确认", "Review submission")) : h(
+      h(
         "div",
         { className: "pg-actions" },
         h("button", {
           type: "button",
           className: "pg-button pg-risk",
-          disabled,
+          disabled: decisionDisabled,
           onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick")
         }, msg("确认提交", "Confirm submission")),
         h("button", {
           type: "button",
           className: "pg-button",
-          disabled: busy || !allowed,
+          disabled: decisionDisabled,
           onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick")
-        }, msg("取消本次请求", "Cancel this request")),
-        h("button", {
-          type: "button",
-          className: "pg-button",
-          disabled: busy,
-          onClick: /* @__PURE__ */ __name(() => {
-            if (controlsScope.isCurrent()) setSnoozed({ identity, requestId: request.requestId });
-          }, "onClick")
-        }, msg("稍后", "Later"))
+        }, msg("取消本次请求", "Cancel this request"))
       ),
       error ? h("p", { className: "pg-error", role: "alert" }, error) : null
     );
@@ -7674,6 +12401,35 @@ function TaskWorkflow({
     running: msg("平台已接收，处理中", "Received by the platform and processing"),
     final: msg("平台已返回最终结果", "Final result received")
   };
+  const materialReferenceInputs = /* @__PURE__ */ __name((inputsDisabled) => [
+    ["outputs_path", msg("产物目录", "Output directory"), msg("解题输出所在的文件夹。", "The folder containing the solution outputs.")],
+    ["bundle_path", msg("评测包路径", "Evaluation bundle path"), msg("已准备好的评测文件包。", "The file packaged for evaluation.")],
+    ["trace_path", msg("执行轨迹路径", "Execution trace path"), msg("已有的解题过程记录。", "The existing record of the work performed.")],
+    ["manifest_path", msg("Manifest 路径", "Manifest path"), msg("列出提交材料的清单文件。", "The manifest listing the submission materials.")]
+  ].map(([key2, label2, description2]) => h(
+    "label",
+    { key: key2, className: inline ? void 0 : "pg-field" },
+    label2,
+    h("input", {
+      className: "pg-input",
+      value: files[key2] || "",
+      disabled: inputsDisabled,
+      onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
+    }),
+    h("small", null, description2)
+  )), "materialReferenceInputs");
+  const materialReferences = /* @__PURE__ */ __name((inputsDisabled) => h(
+    "details",
+    { className: inline ? "pg-submit-references" : "pg-advanced" },
+    h(
+      "summary",
+      null,
+      msg("材料引用（可选）", "Material references (optional)"),
+      h("small", null, msg("通常可以留空，由助手按题面处理。要指定已有文件的位置时再展开。", "Usually you can leave these blank. The assistant follows the challenge instructions. Expand to specify the location of existing files."))
+    ),
+    h("div", { className: inline ? void 0 : "pg-form" }, ...materialReferenceInputs(inputsDisabled)),
+    h("p", { className: "pg-note" }, msg("必需材料与格式以题面为准。留空不代表材料已经齐全。这里只传递路径，不读取内容或检查格式。", "The statement specifies the required materials and formats. Leaving these blank does not confirm the materials are complete. Only paths are passed. Contents and formats are unchecked."))
+  ), "materialReferences");
   if (inline) {
     const risk = showQuota;
     const counts = request?.counts;
@@ -7686,34 +12442,14 @@ function TaskWorkflow({
     ) : submissionCountsLine(counts);
     const riskText = msg("继续可能消耗提交名额。", "Continuing may use a submission slot.");
     const announcement = msg("提交会交给本任务的 Agent，按官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent uses the official CLI or API, then links the submission ID and tracks the result.");
-    const referenceFields = h(
-      "details",
-      { className: "pg-submit-references" },
-      h(
-        "summary",
-        null,
-        msg("材料引用（可选）", "Material references (optional)"),
-        h("small", null, msg("仅传递路径，不读取内容或检查格式", "Only paths are passed. Contents and formats are unchecked."))
-      ),
-      h("div", null, ...[
-        ["bundle_path", msg("评测包路径", "Evaluation bundle path")],
-        ["trace_path", msg("执行轨迹路径", "Execution trace path")],
-        ["outputs_path", msg("产物目录", "Output directory")],
-        ["manifest_path", msg("Manifest 路径", "Manifest path")]
-      ].map(([key2, label2]) => h("label", { key: key2 }, label2, h("input", {
-        className: "pg-input",
-        value: files[key2] || "",
-        disabled: disabled || active || risk,
-        onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
-      }))))
-    );
+    const referenceFields = materialReferences(taskControlDisabled || active || risk);
     const cancel = canCancel ? h("button", {
       type: "button",
       className: "pg-button",
-      disabled: busy || !allowed,
+      disabled: decisionDisabled,
       onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick")
     }, msg("取消本次请求", "Cancel this request")) : null;
-    const controls = task?.mode === "author" ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation")) : task && (risk ? h(
+    const controls = task?.mode === "author" ? h("button", { className: "pg-button", disabled: taskControlDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation")) : task && (risk ? h(
       "section",
       { className: "pg-submit-risk", "aria-label": msg("本次提交有配额风险", "Submission quota risk") },
       h("header", null, h("span", { "aria-hidden": true }, "⚠"), h(
@@ -7743,7 +12479,7 @@ function TaskWorkflow({
       h(
         "div",
         { className: "pg-submit-risk-actions" },
-        h("button", { type: "button", className: "pg-button pg-risk", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue")),
+        h("button", { type: "button", className: "pg-button pg-risk", disabled: decisionDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue")),
         cancel,
         h("small", null, announcement)
       )
@@ -7754,13 +12490,13 @@ function TaskWorkflow({
       h(
         "div",
         { className: "pg-actions" },
-        h("button", { type: "button", className: "pg-button pg-primary", disabled: disabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
+        h("button", { type: "button", className: "pg-button pg-primary", disabled: taskControlDisabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
         cancel,
         h("p", { className: "pg-note" }, stages2[request?.status] || announcement)
       ),
       request?.message ? h("p", { className: "pg-note" }, request.message) : null
     ));
-    return renderInline({ state, request, controls, error, allowed, permissions: task && materials && taskInScope ? permissions(true) : null });
+    return renderInline({ state, request, controls, error, allowed, showSubmissionCounts: Boolean(task && task.mode !== "author" && !risk) });
   }
   return h(
     "section",
@@ -7768,42 +12504,24 @@ function TaskWorkflow({
     h("style", null, css + ".pg-form{display:grid;gap:8px;margin-top:10px}.pg-field{display:grid;gap:4px;font-size:12px}.pg-input{width:100%}.pg-confirm{margin-top:10px;padding-top:10px;border-top:1px solid var(--pg-line)}.pg-path{overflow-wrap:anywhere;white-space:pre-line}.pg-advanced{margin-top:10px}"),
     h("h3", { className: "pg-brand" }, task ? `Playground · ${task.title}` : msg("Playground · 开始任务", "Playground · Start task")),
     task ? h("p", { className: "pg-note pg-path" }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
-    task && materials && taskInScope ? h(
-      React19.Fragment,
-      null,
-      h("button", { className: "pg-button", "aria-expanded": showAccess, onClick: /* @__PURE__ */ __name(() => {
-        if (controlsScope.isCurrent()) setAccessVisibility({ operation, visible: !showAccess });
-      }, "onClick") }, msg("外部材料权限", "External material permissions")),
-      showAccess ? permissions(false) : null
-    ) : null,
     task?.mode === "author" ? h(
-      React19.Fragment,
+      React20.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("出题模式目前只支持本地准备。", "Authoring mode currently supports local preparation only.")),
-      h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation"))
+      h("button", { className: "pg-button", disabled: taskControlDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "mode", mode: "participate" }), "onClick") }, msg("切回参赛", "Switch to participation"))
     ) : null,
     task && task.mode !== "author" ? h(
-      React19.Fragment,
+      React20.Fragment,
       null,
       h("p", { className: "pg-note" }, msg("提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。", "The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.")),
-      h(
-        "details",
-        { className: "pg-advanced" },
-        h("summary", null, msg("材料引用（可选）", "Material references (optional)")),
-        h("div", { className: "pg-form" }, ...[["outputs_path", msg("产物目录", "Output directory")], ["bundle_path", msg("评测包路径", "Evaluation bundle path")], ["trace_path", msg("执行轨迹路径", "Execution trace path")], ["manifest_path", msg("Manifest 路径", "Manifest path")]].map(([key2, label2]) => h("label", { key: key2, className: "pg-field" }, label2, h("input", {
-          className: "pg-input",
-          value: files[key2] || "",
-          disabled: disabled || active,
-          onChange: /* @__PURE__ */ __name((event) => setFiles({ ...files, [key2]: event.target.value }), "onChange")
-        })))),
-        h("p", { className: "pg-note" }, msg("仅传递路径，不读取内容或检查格式。留空时由 Agent 根据任务上下文处理，外部材料需先授权。", "Only paths are passed. The plugin does not read files or check their format. Leave the fields blank to use the task context. External materials require permission."))
-      ),
+      materialReferences(taskControlDisabled || active),
       h(
         "div",
         { className: "pg-actions" },
-        h("button", { className: "pg-button pg-primary", disabled: disabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
-        receipt?.attemptId ? h("button", { className: "pg-button", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "results" }), "onClick") }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null
-      )
+        h("button", { className: "pg-button pg-primary", disabled: taskControlDisabled || active || pendingQuota, onClick: /* @__PURE__ */ __name(() => act({ action: "request", ...files }), "onClick") }, msg("提交", "Submit")),
+        receipt?.attemptId ? h("button", { className: "pg-button", disabled: taskControlDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "results" }), "onClick") }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null
+      ),
+      historyCount && !showQuota ? h("p", { className: "pg-note pg-submission-counts" }, historyCount) : null
     ) : null,
     request ? h(
       "div",
@@ -7813,7 +12531,7 @@ function TaskWorkflow({
       submissionCountsLine(request.counts) ? h("p", { className: "pg-note" }, submissionCountsLine(request.counts)) : null,
       request.message ? h("p", { className: "pg-note" }, request.reportedBy === "agent" ? msg(`Agent 报告：${request.message}`, `Agent report: ${request.message}`) : request.message) : null,
       showQuota ? h(
-        React19.Fragment,
+        React20.Fragment,
         null,
         h(
           "p",
@@ -7824,16 +12542,16 @@ function TaskWorkflow({
         h(
           "div",
           { className: "pg-actions" },
-          h("button", { className: "pg-button pg-risk", disabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue"))
+          h("button", { className: "pg-button pg-risk", disabled: decisionDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "confirm_quota", requestId: request.requestId }), "onClick") }, msg("知悉配额风险，继续本次提交", "Accept quota risk and continue"))
         )
       ) : null,
-      canCancel ? h("button", { className: "pg-button", disabled: busy || !allowed, onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick") }, msg("取消本次请求", "Cancel this request")) : null
+      canCancel ? h("button", { className: "pg-button", disabled: decisionDisabled, onClick: /* @__PURE__ */ __name(() => act({ action: "cancel", requestId: request.requestId }), "onClick") }, msg("取消本次请求", "Cancel this request")) : null
     ) : null,
     receipt ? h(
       "details",
       { className: "pg-raw" },
-      h("summary", null, `${t("progress.attempt")} #${receipt.attemptId ?? "—"} · ${progress.badgeText} · ${progress.stageText} · ${progress.scoreText}`),
-      h(PlaygroundToolCard, { phase: "result", block: { meta: { playground: receipt } }, toolName: "playground_get_attempt", t })
+      h("summary", null, `${t2("progress.attempt")} #${receipt.attemptId ?? "—"} · ${progress.badgeText} · ${progress.stageText} · ${progress.scoreText}`),
+      h(PlaygroundToolCard, { phase: "result", block: { meta: { playground: receipt } }, toolName: "playground_get_attempt", t: t2 })
     ) : null,
     error ? h("p", { className: "pg-error", role: "alert" }, error) : null,
     running ? h("p", { className: "pg-note" }, msg("此会话正在执行任务。取消生成不能撤回已经发生的服务器写入。", "This chat is running a task. Stopping generation cannot undo completed server writes.")) : null,
@@ -7844,9 +12562,9 @@ __name(TaskWorkflow, "TaskWorkflow");
 function SelectedTask({ session, projection, attempts, useSessionAccess, refreshProjections, ...props }) {
   const allowed = useSessionAccess(session.id, "commands/execute");
   const scope = useRequestScope([session.id, props.account, props.activeView, refreshProjections]);
-  const [failure, setFailure] = React19.useState({});
+  const [failure, setFailure] = React20.useState({});
   const error = failure.scope === scope ? failure.message : "";
-  React19.useEffect(() => {
+  React20.useEffect(() => {
     if (props.activeView === false) return;
     const read = scope.begin("projection");
     if (!read) return;
@@ -7915,16 +12633,14 @@ function RailTaskAction({
   platformBase,
   run,
   submission,
-  materials,
-  materialChanges,
   submissionChanges,
   refreshProjections,
   completionScope,
   report,
-  t
+  t: t2
 }) {
   const allowed = useSessionAccess(session.id, "commands/execute");
-  const reportAttention = React20.useMemo(
+  const reportAttention = React21.useMemo(
     () => report && ((present) => report(`${section}:${session.id}`, present)),
     [report, section, session.id]
   );
@@ -7955,8 +12671,6 @@ function RailTaskAction({
     allowed,
     run,
     submission,
-    materials,
-    materialChanges,
     submissionChanges,
     refreshProjections,
     account,
@@ -7964,7 +12678,7 @@ function RailTaskAction({
     authorizationScope,
     completionScope,
     reportAttention,
-    t,
+    t: t2,
     rail: section
   });
 }
@@ -7980,16 +12694,14 @@ function ControllerAttention({
   platformBase,
   run,
   submission,
-  materials,
-  materialChanges,
   submissionChanges,
   refreshProjections,
   openConversation,
   completionScope
 }) {
   const language = usePluginLanguage();
-  const [shown, setShown] = React20.useState(() => /* @__PURE__ */ new Set());
-  const report = React20.useMemo(() => (key2, present) => {
+  const [shown, setShown] = React21.useState(() => /* @__PURE__ */ new Set());
+  const report = React21.useMemo(() => (key2, present) => {
     setShown((previous) => {
       if (previous.has(key2) === present) return previous;
       const next = new Set(previous);
@@ -8011,14 +12723,11 @@ function ControllerAttention({
     platformBase,
     run,
     submission,
-    materials,
-    materialChanges,
     submissionChanges,
     refreshProjections,
     completionScope,
     report
   })) : [], "actions");
-  const material = materials ? actions("material", tasks) : [];
   const quota = submission && account != null ? actions("quota", tasks) : [];
   const cards = failures.map(({ row, reason }) => {
     const time = taskRowTime(row, language);
@@ -8041,13 +12750,12 @@ function ControllerAttention({
     );
   });
   const empty = h("p", { className: "pg-rail-quiet" }, msg("没有需要你处理的事", "Nothing needs your attention"));
-  if (!material.length && !quota.length && !cards.length) return empty;
+  if (!quota.length && !cards.length) return empty;
   const hasAttention = Boolean(shown.size || cards.length);
   return h(
     "section",
     { className: "pg-rail-attention", "data-rail-section": "attention" },
     hasAttention ? h("h2", null, msg("等你处理", "Needs your attention")) : empty,
-    material,
     quota,
     cards
   );
@@ -8073,6 +12781,7 @@ function controllerRunning(rows, language) {
       const time = taskRunningTime(row, language);
       const timeLabel2 = time?.duration ? msg(`本轮用时 ${time.duration}`, `Current run ${time.duration}`) : time?.label;
       const provider = taskProvider(row.provider, language);
+      const challenge = row.label && row.challenge ? challengeName(row) : void 0;
       return h(
         "li",
         { key: row.childId },
@@ -8081,6 +12790,7 @@ function controllerRunning(rows, language) {
           "div",
           { className: "pg-rail-running-copy" },
           h("strong", null, row.label || challengeName(row)),
+          challenge ? h("small", null, challenge) : null,
           provider || time ? h(
             "small",
             null,
@@ -8098,13 +12808,13 @@ __name(controllerRunning, "controllerRunning");
 function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, childRevision, projectionState }) {
   const allowed = useSessionAccess(sessionId, "commands/execute");
   const scope = useRequestScope([allowed, sessionId, refreshProjections, childRevision, taskRetry]);
-  const [failure, setFailure] = React20.useState(null);
-  const attempted = React20.useRef(null);
+  const [failure, setFailure] = React21.useState(null);
+  const attempted = React21.useRef(null);
   const needsRead = !projectionState || ["idle", "error", "ready"].includes(projectionState);
-  React20.useEffect(() => () => {
+  React21.useEffect(() => () => {
     attempted.current = null;
   }, [scope]);
-  React20.useEffect(() => {
+  React21.useEffect(() => {
     if (!allowed || !needsRead || attempted.current === scope) return;
     const read = scope.begin("projection");
     if (!read) return;
@@ -8125,31 +12835,43 @@ function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections,
 __name(RailProjectionReader, "RailProjectionReader");
 var noSubscription2 = /* @__PURE__ */ __name(() => () => {
 }, "noSubscription");
-function ControllerRailResults({ account, platformBase, query, refresh, taskRevision, submissionChanges }) {
+function ControllerRailResults({ account, platformBase, query, refresh, taskRevision, submissionChanges, active, openScore }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
   const verified = (typeof account === "string" || typeof account === "number") && Boolean(String(account).trim()) && Boolean(root);
-  const submissionRevision = React20.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription2, () => JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version: version2 }) => request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && webRootOf(request.baseUrl) === root ? [version2] : [])));
-  const identity = useRequestScope([account, root, query]);
-  const scope = useRequestScope([identity, refresh, taskRevision, submissionRevision]);
-  const [snapshot, setSnapshot] = React20.useState(null);
-  React20.useEffect(() => {
-    if (!verified || !query) return;
+  const submissionRevision = React21.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription2, () => JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version: version2 }) => request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && webRootOf(request.baseUrl) === root ? [version2] : [])));
+  const identity = useRequestScope([account, platformBase, query]);
+  const scope = useRequestScope([identity, active, refresh, taskRevision, submissionRevision]);
+  const [snapshot, setSnapshot] = React21.useState(null);
+  const items = snapshot?.identity === identity ? snapshot.items : void 0;
+  const hasPending = items?.some((item) => receiptPending({ ...item, attemptId: item.id }));
+  const load = /* @__PURE__ */ __name(() => {
+    if (!active || !verified || !query || scope.pending("results") || globalThis.document?.visibilityState === "hidden") return;
     const read = scope.begin("results");
     if (!read) return;
-    void query({ action: "my_attempts", allChallenges: true, limit: 4 }, read.signal).then((value) => {
+    void query({ action: "my_attempts", allChallenges: true, expectedAccountId: String(account), limit: 4 }, read.signal).then((value) => {
       if (!read.isCurrent() || !value?.ok || webRootOf(value.baseUrl) !== root || !Array.isArray(value.items)) return;
-      const items = value.items.filter(({ authorId, challengeId, id }) => authorId != null && String(authorId) === String(account) && challengeId && Number.isSafeInteger(id));
-      setSnapshot({ identity, items: items.sort(sortSubmissionRows).slice(0, 4) });
+      const items2 = value.items.filter(({ authorId, challengeId, id }) => authorId != null && String(authorId) === String(account) && challengeId && Number.isSafeInteger(id) && id > 0).map((item) => ({ ...item, baseUrl: value.baseUrl }));
+      setSnapshot({ identity, items: items2.sort(sortSubmissionRows).slice(0, 4) });
     }).catch(() => {
     }).finally(read.finish);
+  }, "load");
+  React21.useEffect(() => {
+    load();
+    globalThis.document?.addEventListener?.("visibilitychange", load);
+    return () => globalThis.document?.removeEventListener?.("visibilitychange", load);
   }, [scope]);
-  if (!verified || snapshot?.identity !== identity) return null;
+  React21.useEffect(() => {
+    if (!active || !hasPending) return;
+    const timer = setInterval(load, attemptRefreshMs);
+    return () => clearInterval(timer);
+  }, [scope, hasPending]);
+  if (!verified || !items) return null;
   return h(
     "section",
     { className: "pg-rail-section", "data-rail-section": "results" },
     h("h2", null, msg("最近结果", "Recent results")),
-    snapshot.items.length ? h("ul", null, snapshot.items.map((item) => {
+    items.length ? h("ul", null, items.map((item) => {
       const title = item.challengeTitle || item.challengeId;
       const score = attemptScore(item);
       const time = calendarTime(item.createdAt, language);
@@ -8160,12 +12882,19 @@ function ControllerRailResults({ account, platformBase, query, refresh, taskRevi
         h(
           "small",
           null,
-          score.finalScore ?? score.referenceScore ?? "—",
+          formatAttemptScore(score.finalScore ?? score.referenceScore, score.scoring.scoreMax),
           " · ",
           score.scoreIsFinal ? msg("最终分", "Final score") : submissionStatus(item).label,
           time ? h("time", { dateTime: time.dateTime, title: time.title }, " · ", time.label) : null
         ),
-        openWebButton(taskWebUrl({ challengeId: item.challengeId }, root), title, { label: "↗", className: "pg-rail-result-link" })
+        h("button", {
+          type: "button",
+          className: "pg-button pg-rail-result-link",
+          "aria-label": msg(`查看提交 #${item.id} 的评分`, `View score for submission #${item.id}`),
+          onClick: /* @__PURE__ */ __name(() => {
+            if (active && identity.isCurrent()) openScore(item);
+          }, "onClick")
+        }, "↗")
       );
     })) : h("p", null, msg("暂无提交记录。", "No submissions yet."))
   );
@@ -8175,13 +12904,13 @@ var scheduleRefreshMs = 6e4;
 function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevision }) {
   const language = usePluginLanguage();
   const root = webRootOf(platformBase);
-  const [tick, setTick] = React20.useState(0);
-  const identity = React20.useMemo(() => ({}), [root, readNotices]);
+  const [tick, setTick] = React21.useState(0);
+  const identity = React21.useMemo(() => ({}), [root, readNotices]);
   const revision = JSON.stringify([refresh, taskRevision, tick]);
   const scope = useRequestScope([identity, revision]);
-  const lastRevision = React20.useRef(revision);
-  const [snapshot, setSnapshot] = React20.useState(null);
-  React20.useEffect(() => {
+  const lastRevision = React21.useRef(revision);
+  const [snapshot, setSnapshot] = React21.useState(null);
+  React21.useEffect(() => {
     if (!readNotices) return;
     const read = scope.begin("schedule");
     if (!read) return;
@@ -8193,7 +12922,7 @@ function ControllerRailSchedule({ platformBase, readNotices, refresh, taskRevisi
     }).catch(() => {
     }).finally(read.finish);
   }, [scope]);
-  React20.useEffect(() => {
+  React21.useEffect(() => {
     if (!readNotices) return;
     const timer = setInterval(() => setTick((previous) => previous + 1), scheduleRefreshMs);
     return () => clearInterval(timer);
@@ -8241,6 +12970,7 @@ function lineIcon(path, size = 16, viewBox = "0 0 16 16") {
   }, h("path", { d: path }));
 }
 __name(lineIcon, "lineIcon");
+var refreshIcon = /* @__PURE__ */ __name((size) => lineIcon("M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75", size), "refreshIcon");
 function controllerBrand(onClick, label2 = msg("Playground 首页", "Playground home")) {
   return h(
     "button",
@@ -8351,24 +13081,25 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
   const settling = shellPhase === "blank" && session.openState === "loading" && blank !== true || session.subagent?.address.mode === "continuable" && session.subagent.parentAvailable === void 0;
   const hero = shellPhase === "blank" && (session.openState === "open" || blank === true);
   return renderSlot("playground.controller.content", {
+    expectedId,
     phase: settling ? "settling" : hero ? "hero" : "active",
     hero,
     canSwitchView: shellPhase === "active" && !settling
   });
 }
 __name(ControllerSession, "ControllerSession");
-function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useControllerTrajectory, useStore, renderFactorySlot }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, canSwitchView, useControllerTrajectory, useStore, renderFactorySlot }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory((value) => value);
   const viewRequest = useStore?.((value) => value.viewRequest);
-  const [traceSessionId, setTraceSessionId] = React21.useState(null);
+  const [traceSessionId, setTraceSessionId] = React22.useState(null);
   const showViewSwitch = trajectoryAvailable && canSwitchView;
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     if (showViewSwitch && viewRequest?.view === TRAJECTORY_VIEW_ID) setTraceSessionId(sessionId);
   }, [sessionId, showViewSwitch, viewRequest]);
   const view = showViewSwitch && traceSessionId === sessionId ? trajectoryView : chatView;
   return h(
-    React21.Fragment,
+    React22.Fragment,
     null,
     controllerHeader(sessionId, showViewSwitch ? h(
       "div",
@@ -8381,7 +13112,15 @@ function ControllerSessionContent({ sessionId, phase, hero, canSwitchView, useCo
         onClick: /* @__PURE__ */ __name(() => setTraceSessionId(item === trajectoryView ? sessionId : null), "onClick")
       }, item.label()))
     ) : null),
-    renderFactorySlot("conversation.content", { variant: "embedded", phase, hero }, { slots: view.slots })
+    h(
+      ControllerStarterScope,
+      {
+        sessionId,
+        initializeDraft,
+        enabled: view === chatView && phase !== "settling" && sessionId === expectedId
+      },
+      renderFactorySlot("conversation.content", { variant: "embedded", phase, hero }, { slots: view.slots })
+    )
   );
 }
 __name(ControllerSessionContent, "ControllerSessionContent");
@@ -8398,23 +13137,27 @@ function ControllerPanel(props) {
   const controllerTarget = useControllerTarget((value) => value);
   const selectedSession = sessions.ids.map((id) => sessions.byId[id]).find((item) => (item?.retainedBy?.mainView ?? 0) > 0);
   const selectedMarker = selectedSession?.projectionValues?.playgroundController;
-  const [workspaceId, setWorkspaceId] = React21.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : "") || "");
-  const [inspection, setInspection] = React21.useState(null);
-  const [expectedId, setExpectedId] = React21.useState("");
-  const [busy, setBusy] = React21.useState(false);
-  const [errorMessage, setError] = React21.useState("");
-  const [view, updateView] = React21.useState(() => props.controllerSelection.view || "home");
+  const [workspaceId, setWorkspaceId] = React22.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : "") || "");
+  const [inspection, setInspection] = React22.useState(null);
+  const [expectedId, setExpectedId] = React22.useState("");
+  const [busy, setBusy] = React22.useState(false);
+  const [errorMessage, setError] = React22.useState("");
+  const [view, updateView] = React22.useState(() => props.controllerSelection.view || "home");
+  const homeView = view === "home";
+  const [homeSections, refreshHome, refreshingHome] = useHomeSections(homeView ? props.query : null);
+  const homeRefreshLabelId = React22.useId();
   const setView = /* @__PURE__ */ __name((next) => {
     props.controllerSelection.view = next;
     updateView(next);
   }, "setView");
-  const [authorWorkspaceId, setAuthorWorkspaceId] = React21.useState(() => props.authoringMemory?.workspaceId || "");
+  const [authorWorkspaceId, setAuthorWorkspaceId] = React22.useState(() => props.authoringMemory?.workspaceId || "");
   const authoringView = view === "author";
-  const [releaseVisit, setReleaseVisit] = React21.useState(0);
-  const [releaseAvailable, setReleaseAvailable] = React21.useState(null);
-  const connectionButton = React21.useRef(null);
-  const settingsOpener = React21.useRef(null);
-  const restoreSettingsFocus = React21.useRef(false);
+  const [releaseVisit, setReleaseVisit] = React22.useState(0);
+  const [helpOpen, setHelpOpen] = React22.useState(false);
+  const [releaseAvailable, setReleaseAvailable] = React22.useState(null);
+  const connectionButton = React22.useRef(null);
+  const settingsOpener = React22.useRef(null);
+  const restoreSettingsFocus = React22.useRef(false);
   const openSettings = /* @__PURE__ */ __name((event) => {
     if (view !== "settings") {
       props.controllerSelection.settingsReturnView = view;
@@ -8429,7 +13172,7 @@ function ControllerPanel(props) {
     const previous = props.controllerSelection.settingsReturnView;
     setView(PRIMARY_TABS.includes(previous) ? previous : "home");
   }, "closeSettings");
-  React21.useLayoutEffect(() => {
+  React22.useLayoutEffect(() => {
     if (view === "settings" || !restoreSettingsFocus.current) return;
     restoreSettingsFocus.current = false;
     const opener = settingsOpener.current;
@@ -8438,10 +13181,11 @@ function ControllerPanel(props) {
     settingsOpener.current = null;
   }, [view]);
   const error = controllerMessage(errorMessage);
-  const [dispatchState, setDispatchState] = React21.useState(null);
-  const [catalogNotice, setCatalogNotice] = React21.useState(null);
-  const [catalogDestination, setCatalogDestination] = React21.useState(null);
-  const workspacePicker = React21.useRef(null);
+  const [dispatchState, setDispatchState] = React22.useState(null);
+  const [catalogNotice, setCatalogNotice] = React22.useState(null);
+  const [catalogDestination, setCatalogDestination] = React22.useState(null);
+  const [scoreDestination, setScoreDestination] = React22.useState(null);
+  const workspacePicker = React22.useRef(null);
   const selectTab = /* @__PURE__ */ __name((tab) => {
     if (tab === "catalog" && view !== "catalog") setCatalogNotice(null);
     if (tab === "author" && !authorWorkspaceId) {
@@ -8456,39 +13200,67 @@ function ControllerPanel(props) {
     setCatalogDestination((previous) => ({ ...destination, visit: (previous?.visit ?? 0) + 1 }));
     setView("catalog");
   }, "browse");
-  const [dispatchControls] = React21.useState(() => ({ busy: false }));
-  const [authStatus, setAuthStatus] = React21.useState("checking");
-  const [accountName, setAccountName] = React21.useState("");
-  const [accountId, setAccountId] = React21.useState(void 0);
-  const [configuredBase, setConfiguredBase] = React21.useState("");
-  const [authReason, setAuthReason] = React21.useState("");
-  const [cliUpdate, setCliUpdate] = React21.useState(null);
-  const [updateAuthStatus] = React21.useState(() => (status, user, baseUrl, update, reason) => {
+  const [dispatchControls] = React22.useState(() => ({ busy: false }));
+  const [authStatus, setAuthStatus] = React22.useState("checking");
+  const [authRevision, setAuthRevision] = React22.useState(0);
+  const [accountName, setAccountName] = React22.useState("");
+  const [accountId, setAccountId] = React22.useState(void 0);
+  const [configuredBase, setConfiguredBase] = React22.useState("");
+  const [authReason, setAuthReason] = React22.useState("");
+  const selection = props.controllerSelection;
+  const [cliUpdate, setCliUpdate] = React22.useState(() => selection.cliUpdate);
+  const [cliResult, setCliResult] = React22.useState(() => selection.cliResult);
+  const cliScope = useRequestScope([props.query]);
+  const checkCli = /* @__PURE__ */ __name(async () => {
+    if (cliScope.pending("version")) return;
+    const request = cliScope.begin("version");
+    if (!request) return;
+    const updateAtCheck = selection.cliUpdate;
+    setCliResult({ status: "checking", previous: selection.cliResult });
+    let result;
+    try {
+      result = await props.query({ action: "cli_version" }, request.signal);
+    } catch {
+      result = { status: "failed" };
+    }
+    if (request.isCurrent()) {
+      selection.cliResult = { ...result, updateAtCheck };
+      setCliResult(selection.cliResult);
+    }
+    request.finish();
+  }, "checkCli");
+  const [updateAuthStatus] = React22.useState(() => (status, user, baseUrl, update, reason) => {
     setAuthStatus(status);
-    if (status === "checking") return;
+    if (status === "checking") {
+      setAuthRevision((revision) => revision + 1);
+      return;
+    }
     setAuthReason(reason);
     setAccountName(status === "authenticated" ? user?.name || user?.email || "" : "");
     setAccountId(status === "authenticated" ? user?.id : void 0);
     setConfiguredBase(baseUrl || "");
-    setCliUpdate(update);
+    if (selection.cliUpdate?.current !== update?.current || selection.cliUpdate?.latest !== update?.latest || selection.cliUpdate?.observedAt !== update?.observedAt) {
+      selection.cliUpdate = update;
+      setCliUpdate(update);
+    }
   });
-  const [diagnosticRelease, setDiagnosticRelease] = React21.useState(null);
-  const [visited] = React21.useState(() => /* @__PURE__ */ new Set());
+  const [diagnosticRelease, setDiagnosticRelease] = React22.useState(null);
+  const [visited] = React22.useState(() => /* @__PURE__ */ new Set());
   if (view === "catalog" || view === "submissions") visited.add(view);
-  const [preferences] = React21.useState(() => {
+  const [preferences] = React22.useState(() => {
     try {
       return JSON.parse(window.localStorage?.getItem("playground.controller.pane") || "{}");
     } catch {
       return {};
     }
   });
-  const [showTasks, setShowTasks] = React21.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.("(max-width: 600px)").matches);
-  const [taskWidth, setTaskWidth] = React21.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
-  const [selectedTask, setSelectedTask] = React21.useState("");
-  const [taskDetailsOpen, setTaskDetailsOpen] = React21.useState(false);
-  const [groupOpen, setGroupOpen] = React21.useState(() => /* @__PURE__ */ new Map());
-  const [taskActionStatus, setTaskActionStatus] = React21.useState("");
-  const [pane] = React21.useState(() => ({ toggle: null, body: null, heading: null, back: null, rows: /* @__PURE__ */ new Map(), focus: "", drag: null, details: null, detailsToggle: null }));
+  const [showTasks, setShowTasks] = React22.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.("(max-width: 600px)").matches);
+  const [taskWidth, setTaskWidth] = React22.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
+  const [selectedTask, setSelectedTask] = React22.useState("");
+  const [taskDetailsOpen, setTaskDetailsOpen] = React22.useState(false);
+  const [groupOpen, setGroupOpen] = React22.useState(() => /* @__PURE__ */ new Map());
+  const [taskActionStatus, setTaskActionStatus] = React22.useState("");
+  const [pane] = React22.useState(() => ({ toggle: null, body: null, heading: null, back: null, rows: /* @__PURE__ */ new Map(), focus: "", drag: null, details: null, detailsToggle: null }));
   const savePane = /* @__PURE__ */ __name((change) => {
     Object.assign(preferences, change);
     try {
@@ -8508,7 +13280,7 @@ function ControllerPanel(props) {
     savePane({ open: !showTasks });
     setShowTasks(!showTasks);
   }, "toggleTasks");
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     if (pane.focus === "heading") pane.heading?.focus();
     else if (pane.focus === "back") pane.back?.focus();
     else if (pane.focus === "details") pane.details?.focus();
@@ -8516,15 +13288,16 @@ function ControllerPanel(props) {
     else if (pane.focus) pane.rows.get(pane.focus)?.focus();
     pane.focus = "";
   }, [selectedTask, showTasks, taskDetailsOpen]);
-  const [taskSnapshot, setTaskSnapshot] = React21.useState(null);
+  const [taskSnapshot, setTaskSnapshot] = React22.useState(null);
   const savedTasks = props.controllerSelection.taskSnapshot;
   const cachedTasks = savedTasks?.workspaceId === workspaceId && savedTasks.sessionId === expectedId ? savedTasks : null;
-  const [includeChallengeId, setIncludeChallengeId] = React21.useState("");
+  const [includeChallengeId, setIncludeChallengeId] = React22.useState("");
   const tasks = taskSnapshot?.workspaceId === workspaceId && taskSnapshot.sessionId === expectedId ? taskSnapshot.value : null;
-  const [retry, setRetry] = React21.useState(0);
-  const [taskRetry, setTaskRetry] = React21.useState(0);
+  const [retry, setRetry] = React22.useState(0);
+  const [taskRetry, setTaskRetry] = React22.useState(0);
   const selectWorkspace = /* @__PURE__ */ __name((id) => {
     if (id === workspaceId) return;
+    props.retainControllerDraft?.(expectedId);
     props.controllerSelection.workspaceId = id;
     props.controllerSelection.sessionId = "";
     setExpectedId("");
@@ -8538,14 +13311,14 @@ function ControllerPanel(props) {
     setWorkspaceId(id);
   }, "selectWorkspace");
   const targetWorkspaceId = controllerTarget && (controllerTarget.workspaceId || workspaces.items.find((item) => item.sessionIds?.includes(controllerTarget.sessionId))?.workspaceId);
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     if (!targetWorkspaceId) return;
     setView("controller");
     if (targetWorkspaceId !== workspaceId) selectWorkspace(targetWorkspaceId);
     else if (controllerTarget.sessionId !== expectedId) setRetry(retry + 1);
     props.clearControllerTarget(controllerTarget);
   }, [controllerTarget, targetWorkspaceId]);
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     const media = window.matchMedia?.("(max-width: 600px)");
     if (!media) return;
     const changed = /* @__PURE__ */ __name((event) => {
@@ -8555,13 +13328,13 @@ function ControllerPanel(props) {
     media.addEventListener("change", changed);
     return () => media.removeEventListener("change", changed);
   }, []);
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     if (!workspaceId && selectedMarker?.sessionId === selectedSession?.id && selectedMarker?.workspaceId) {
       props.controllerSelection.workspaceId = selectedMarker.workspaceId;
       setWorkspaceId(selectedMarker.workspaceId);
     }
   }, [workspaceId, selectedSession?.id, selectedMarker?.workspaceId]);
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     setExpectedId("");
     setInspection(null);
     setError("");
@@ -8586,12 +13359,12 @@ function ControllerPanel(props) {
     });
     return () => abort.abort();
   }, [workspaceId, retry]);
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     setTaskSnapshot((current) => current?.workspaceId === workspaceId && current.sessionId === expectedId ? current : null);
   }, [workspaceId, expectedId]);
   const tasksVisible = workbenchActive && view === "controller";
   const taskReadScope = useRequestScope([workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskRetry]);
-  React21.useEffect(() => {
+  React22.useEffect(() => {
     if (!tasksVisible || !workspaceId || !expectedId || !controllerTasks) return;
     let queued = false;
     const refresh = /* @__PURE__ */ __name(async () => {
@@ -8659,10 +13432,14 @@ function ControllerPanel(props) {
       observed = next;
       if (changed) void refresh();
     });
+    const timer = setInterval(() => {
+      if (!changes?.getSnapshot()) void refresh();
+    }, 4e3);
     if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", refresh);
     void refresh();
     return () => {
       stop?.();
+      clearInterval(timer);
       taskReadScope.abort("tasks");
       if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", refresh);
     };
@@ -8875,8 +13652,8 @@ function ControllerPanel(props) {
   }
   const handoffBase = showHandoffDialog && webRootOf(dispatchState.context?.webBase || configuredBase);
   const handoffChallengeId = showHandoffDialog && handoffWorkspace ? dispatchState.challenge.id : "";
-  const [handoffTasks, setHandoffTasks] = React21.useState(null);
-  React21.useEffect(() => {
+  const [handoffTasks, setHandoffTasks] = React22.useState(null);
+  React22.useEffect(() => {
     setHandoffTasks(null);
     if (!handoffChallengeId || !handoffBase || !selectedController || !controllerChallengeTasks) return;
     const abort = new AbortController();
@@ -8927,6 +13704,10 @@ function ControllerPanel(props) {
   addressTasks.push(...controllerWorkflowTasks(catalogRows, sessions, workspaces.archivedSessionIds, { allowListValues: true }));
   const controllerTaskAddresses = new Map(addressTasks.filter(({ mode }) => mode === "continuable" || mode === "one-shot").map(({ session, mode }) => [session.id, { parentSessionId: expectedId, childSessionId: session.id, mode }]));
   const taskAccount = authStatus === "authenticated" ? accountId : void 0;
+  const openRecentScore = /* @__PURE__ */ __name((attempt) => {
+    setScoreDestination({ attempt, account: taskAccount });
+    setView("submissions");
+  }, "openRecentScore");
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
   const taskRevision = JSON.stringify([
     Math.floor((taskSnapshot?.updatedAt ?? 0) / 3e4),
@@ -8942,8 +13723,6 @@ function ControllerPanel(props) {
     useSessionAccess: props.useSessionAccess,
     run: props.run,
     submission: props.submission,
-    materials: props.materials,
-    materialChanges: props.materialChanges,
     submissionChanges: props.submissionChanges,
     refreshProjections: props.refreshProjections,
     completionScope
@@ -8979,7 +13758,7 @@ function ControllerPanel(props) {
     reason: taskState(item)
   }));
   const failureOpenScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, view]);
-  const [failureOpen, setFailureOpen] = React21.useState(null);
+  const [failureOpen, setFailureOpen] = React22.useState(null);
   const openFailedTask = /* @__PURE__ */ __name(async (item) => {
     if (!failureOpenScope.isCurrent()) return;
     setFailureOpen(null);
@@ -8989,7 +13768,7 @@ function ControllerPanel(props) {
       if (failureOpenScope.isCurrent()) setFailureOpen(failureOpenScope);
     }
   }, "openFailedTask");
-  const homeTaskSessions = view === "home" ? playgroundTaskSessions(sessions).filter(({ id }) => !workspaces.archivedSessionIds?.includes(id)) : void 0;
+  const homeTaskSessions = homeView ? playgroundTaskSessions(sessions).filter(({ id }) => !workspaces.archivedSessionIds?.includes(id)) : void 0;
   const childAddress = expectedId && (row?.mode === "continuable" || row?.mode === "one-shot") ? { parentSessionId: expectedId, childSessionId: row.childId, mode: row.mode } : null;
   const evidenceLabels = {
     host: msg("宿主记录", "Host record"),
@@ -9124,7 +13903,7 @@ function ControllerPanel(props) {
         disabled: !expectedId,
         "aria-label": msg("刷新任务", "Refresh tasks"),
         onClick: refreshTaskList
-      }, lineIcon("M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75", 14)),
+      }, refreshIcon(14)),
       h("button", { type: "button", className: "pg-button", onClick: toggleTaskDetails }, msg("返回主控对话", "Back to controller chat"))
     ),
     tasks?.kind === "ready" ? h(
@@ -9195,9 +13974,10 @@ function ControllerPanel(props) {
           }, "onClick") }, msg("复制结果", "Copy result"))
         ) : null,
         taskActionStatus ? h("p", { role: "status" }, controllerMessage(taskActionStatus)) : null,
-        row.terminalText ? h("details", { className: "pg-controller-raw" }, h("summary", null, row.state !== "ended" ? msg("历史原始通知", "Original notification from an earlier run") : msg("原始通知", "Original notification")), h("pre", null, row.terminalText)) : null
+        row.terminalText ? h("details", { className: "pg-controller-raw" }, h("summary", null, row.state !== "ended" ? msg("历史原始通知", "Original notification from an earlier run") : msg("原始通知", "Original notification")), h("pre", null, row.terminalText)) : null,
+        taskFaq()
       ) : h(
-        React21.Fragment,
+        React22.Fragment,
         null,
         [...challengeGroups].map(([key2, group]) => taskGroup(
           key2,
@@ -9292,6 +14072,25 @@ function ControllerPanel(props) {
           { className: "pg-controller-workspace-text" },
           h("small", null, controllerRows ? msg("主控任务 · 缓存", "Controller tasks · saved") : msg("主控任务状态未知", "Controller task status unknown"))
         ) : null,
+        homeView ? h(
+          "div",
+          { className: "pg-preference pg-overview-refresh" },
+          h("button", {
+            type: "button",
+            className: "pg-controller-icon",
+            "aria-labelledby": homeRefreshLabelId,
+            "aria-disabled": refreshingHome,
+            "aria-busy": refreshingHome,
+            onClick: refreshHome
+          }, refreshIcon(18)),
+          h("span", { id: homeRefreshLabelId, className: "pg-preference-tip", role: "tooltip" }, msg("刷新平台概览", "Refresh overview"))
+        ) : null,
+        h("button", {
+          type: "button",
+          className: "pg-button",
+          "aria-haspopup": "dialog",
+          onClick: /* @__PURE__ */ __name(() => setHelpOpen(true), "onClick")
+        }, msg("帮助", "Help")),
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === "controller", open: showVersion }),
         h(PreferenceMenu, { kind: "language" }),
         h(PreferenceMenu, { kind: "theme" }),
@@ -9326,7 +14125,9 @@ function ControllerPanel(props) {
       { className: "pg-controller-body", ref: /* @__PURE__ */ __name((node) => {
         pane.body = node;
       }, "ref") },
-      view === "home" ? h(HomePanel, {
+      homeView ? h(HomePanel, {
+        sections: homeSections,
+        renderFactorySlot,
         query: props.query,
         authStatus,
         account: accountId,
@@ -9389,6 +14190,8 @@ function ControllerPanel(props) {
           authStatus,
           authReason,
           cliUpdate,
+          cliResult,
+          checkCli,
           releaseAvailable,
           releaseVisit,
           diagnostics: props.diagnostics,
@@ -9406,7 +14209,7 @@ function ControllerPanel(props) {
           onDiagnosticRelease: setDiagnosticRelease
         }) : null
       ),
-      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, account: taskAccount, controllerTaskAddresses, ...section === "submissions" ? { accountName, platformBase: configuredBase } : { handoff, catalogDestination, controllerRows: progressRows } })) : null),
+      ["catalog", "submissions"].map((section) => visited.has(section) ? h("div", { key: section, style: { display: view === section ? "flex" : "none", flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot("playground.library", { libraryOnly: true, section, active: view === section, account: taskAccount, controllerTaskAddresses, ...section === "submissions" ? { accountName, authStatus, authRevision, platformBase: configuredBase, scoreDestination } : { handoff, catalogDestination, controllerRows: progressRows } })) : null),
       authoringView ? h(AuthoringPanel, {
         key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : "",
@@ -9415,7 +14218,7 @@ function ControllerPanel(props) {
         pickAuthorDirectory: props.pickAuthorDirectory
       }) : null,
       view === "controller" && showTasks ? h(
-        React21.Fragment,
+        React22.Fragment,
         null,
         h("div", {
           className: "pg-controller-resize",
@@ -9475,7 +14278,7 @@ function ControllerPanel(props) {
                 "aria-label": msg("刷新任务", "Refresh tasks"),
                 onClick: refreshTaskList
               },
-              lineIcon("M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75", 14)
+              refreshIcon(14)
             ),
             h(
               "details",
@@ -9512,7 +14315,16 @@ function ControllerPanel(props) {
               h("button", { type: "button", className: "pg-button pg-primary", onClick: /* @__PURE__ */ __name(() => browse(), "onClick") }, msg("浏览赛题", "Browse challenges"))
             ) : null,
             controllerRunning(taskRows || [], language),
-            h(ControllerRailResults, { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, taskRevision, submissionChanges: props.submissionChanges }),
+            h(ControllerRailResults, {
+              account: taskAccount,
+              platformBase: configuredBase,
+              query: props.query,
+              refresh: taskRetry,
+              taskRevision,
+              submissionChanges: props.submissionChanges,
+              active: workbenchActive,
+              openScore: openRecentScore
+            }),
             h(ControllerRailSchedule, { platformBase: configuredBase, readNotices: workbenchActive && props.query ? readNotices : null, refresh: taskRetry, taskRevision }),
             taskRailStatus ?? (emptyTaskRail || tasks?.kind === "ready" ? null : !tasks ? h("p", { role: "status" }, msg("正在读取任务…", "Loading tasks…")) : h("p", { role: "alert" }, msg("无法读取任务。", "Could not load tasks."), h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => setTaskRetry(taskRetry + 1), "onClick") }, msg("重试", "Retry")))),
             taskRows?.map((item) => showTaskDetails && item.childId === row?.childId ? null : projectionReader(item)),
@@ -9527,6 +14339,7 @@ function ControllerPanel(props) {
         )
       ) : null
     ),
+    helpOpen ? h(HelpDialog, { close: /* @__PURE__ */ __name(() => setHelpOpen(false), "close") }) : null,
     showHandoffDialog ? h(ControllerHandoffDialog, {
       state: dispatchState,
       workspaces,
@@ -9551,13 +14364,13 @@ function ControllerPanel(props) {
 __name(ControllerPanel, "ControllerPanel");
 
 // src/client/workbench.js
-var React24 = __toESM(require("react"), 1);
+var React25 = __toESM(require("react"), 1);
 
 // src/client/tasks/submit-page.js
-var React23 = __toESM(require("react"), 1);
+var React24 = __toESM(require("react"), 1);
 
 // src/client/tasks/list.js
-var React22 = __toESM(require("react"), 1);
+var React23 = __toESM(require("react"), 1);
 function TaskSummaryRow({ session, attempts, selected, onSelect, onOpen, selectRef }) {
   const state = session.projectionValues?.playgroundTask || {};
   const task = state.task;
@@ -9597,15 +14410,14 @@ function taskAttemptIds2(state) {
   return ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
 }
 __name(taskAttemptIds2, "taskAttemptIds");
-function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], limits, attempts, query, t }) {
-  const scope = useRequestScope([baseUrl, challengeId, query]);
-  const [history, setHistory] = React22.useState({ items: [], nextCursor: null, loaded: false });
-  const [overview, setOverview] = React22.useState({ counts: void 0, partial: "" });
-  const [busy, setBusy] = React22.useState(false);
-  const [error, setError] = React22.useState("");
-  const [signedOut, setSignedOut] = React22.useState(false);
-  const [status, setStatus] = React22.useState(null);
-  const [latest] = React22.useState(() => ({ list: null, heading: null, refocus: false }));
+function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], account, overview, setOverview, historyCount, attempts, query, t: t2 }) {
+  const scope = useRequestScope([baseUrl, challengeId, account, query]);
+  const [history, setHistory] = React23.useState({ items: [], nextCursor: null, loaded: false });
+  const [busy, setBusy] = React23.useState(false);
+  const [error, setError] = React23.useState("");
+  const [signedOut, setSignedOut] = React23.useState(false);
+  const [status, setStatus] = React23.useState(null);
+  const [latest] = React23.useState(() => ({ list: null, heading: null, refocus: false }));
   const refocusHeading = /* @__PURE__ */ __name(() => {
     if (latest.refocus) {
       latest.refocus = false;
@@ -9615,10 +14427,18 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
   const load = /* @__PURE__ */ __name(async (cursor) => {
     const read = scope.begin("history");
     if (!read) return;
+    if (!cursor) setOverview({});
     setBusy(true);
     setStatus(["正在读取提交历史…", "Loading submission history…"]);
     try {
-      const result = await query({ action: "my_attempts", challengeId, ...baseUrl ? { baseUrl } : {}, limit: 50, ...cursor ? { cursor } : {} }, read.signal);
+      const result = await query({
+        action: "my_attempts",
+        challengeId,
+        ...baseUrl ? { baseUrl } : {},
+        ...account != null ? { expectedAccountId: String(account) } : {},
+        limit: 50,
+        ...cursor ? { cursor } : {}
+      }, read.signal);
       if (!read.isCurrent()) return;
       if (result?.ok === false) {
         if (result.error?.code === "authentication_required") {
@@ -9660,7 +14480,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
       read.finish();
     }
   }, "load");
-  React22.useEffect(() => {
+  React23.useEffect(() => {
     load();
     return () => scope.abort("history");
   }, [scope]);
@@ -9677,7 +14497,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
       latest.heading = node;
     }, "ref") }, msg("提交历史", "Submission history")),
     h("p", { className: "pg-note" }, msg("当前账号在这道题上的提交，按时间从新到旧排列，包括在终端或其他工具中完成的提交。", "Submissions by this account for this challenge, newest first, including submissions made from the terminal or other tools.")),
-    submissionCountsLine(overview.counts, limits) ? h("p", { className: "pg-note pg-submission-counts" }, submissionCountsLine(overview.counts, limits)) : null,
+    historyCount ? h("p", { className: "pg-note pg-submission-counts" }, historyCount) : null,
     overview.partial ? h("p", { className: "pg-note pg-history-partial", role: "status" }, overview.partial) : null,
     signedOut ? h("p", { className: "pg-note" }, msg("登录后可查看提交历史。关闭任务详情后，在“Playground 连接状态”中登录。", "Close task details and sign in under Playground connection status to view submission history.")) : null,
     error ? h("p", { className: "pg-error", role: "alert" }, error) : null,
@@ -9703,7 +14523,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
       const id = Number(item.id);
       const latest2 = id === latestId;
       const attempt = latest2 ? receipt : attempts?.[attemptKey({ baseUrl, challengeId }, id)]?.attempt;
-      const progress = receiptProgress(withHistoryAttempt(item, attempt, { latest: latest2, closed: closedIds.includes(id) }), t, { bundleMissing: missing.has(id) });
+      const progress = receiptProgress(withHistoryAttempt(item, attempt, { latest: latest2, closed: closedIds.includes(id) }), t2, { bundleMissing: missing.has(id) });
       const created = Number.isFinite(Date.parse(item.createdAt)) ? new Date(item.createdAt).toLocaleString(msg("zh-CN", "en-US"), { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : msg("提交时间未知", "Submission time unknown");
       const own = linked.has(id);
       return h(
@@ -9805,6 +14625,18 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
   ])].filter((id) => Number.isSafeInteger(id) && id > 0);
   const openWeb = openWebButton(taskWebUrl(current.task?.challengeId ? current.task : state.task, webBase), title);
   const archived = Boolean(archive?.archived);
+  const historyKey = JSON.stringify([
+    session.id,
+    scope.baseUrl,
+    historyChallenge,
+    props.account,
+    attemptIds.at(-1),
+    current.receipt?.confirmedAt ?? current.receipt?.trackedAt
+  ]);
+  const [snapshot, setSnapshot] = React23.useState({});
+  const overview = snapshot.key === historyKey && snapshot.query === query ? snapshot.overview : {};
+  const historyCount = historyChallenge && query ? submissionCountsLine(overview.counts, submissionLimitsOf(current, historyChallenge)) : void 0;
+  const countBySubmit = !archived && projection?.state === "ready" && current.task && current.task.mode !== "author";
   return h(
     "div",
     { className: "pg-drawer-backdrop", onMouseDown: dismiss },
@@ -9838,19 +14670,19 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
       h(TaskArchiveControl, { session, archive }),
       // An archived task is read-only here: its state and history, without the check and confirm controls,
       // which would act on a conversation DSH has archived.
-      archived ? h("p", { className: "pg-note pg-archived-note" }, msg("此任务已归档。DSH 不会打开已归档的对话；撤销后才能向任务 Agent 请求提交。", "This task is archived. Unarchive it to open the chat in DSH and ask its Agent to submit.")) : h(SelectedTask, { key: session.id, session, projection, ...props }),
-      // The newest attributed id and the receipt's confirmation stamp are part of the key: a submission
-      // confirmed in this drawer, including a re-upload under the same id, remounts the list and reloads
-      // page one. "查询结果" keeps the stamp, so a results query does not remount it or drop loaded pages.
+      archived ? h("p", { className: "pg-note pg-archived-note" }, msg("此任务已归档。DSH 不会打开已归档的对话；撤销后才能向任务 Agent 请求提交。", "This task is archived. Unarchive it to open the chat in DSH and ask its Agent to submit.")) : h(SelectedTask, { key: session.id, session, projection, ...props, historyCount: countBySubmit ? historyCount : void 0 }),
       historyChallenge && query ? h(AttemptHistory, {
-        key: JSON.stringify([session.id, scope.baseUrl, historyChallenge, attemptIds.at(-1), current.receipt?.confirmedAt ?? current.receipt?.trackedAt]),
+        key: historyKey,
+        account: props.account,
+        overview,
+        setOverview: /* @__PURE__ */ __name((value) => setSnapshot({ key: historyKey, query, overview: value }), "setOverview"),
+        historyCount: countBySubmit ? void 0 : historyCount,
         baseUrl: scope.baseUrl,
         challengeId: historyChallenge,
         receipt: latestReceipt,
         attemptIds,
         bundleMissingIds: taskBundleMissingIds(current),
         closedIds,
-        limits: submissionLimitsOf(current, historyChallenge),
         attempts: props.attempts,
         query,
         t: props.t
@@ -9882,8 +14714,8 @@ var submitCss = `
   .pg-submit-filters label:first-child { width:198px; }
   .pg-submit-filters label { white-space:nowrap; }
   .pg-submit-filters label:last-child { width:122px; }
-  .pg-submit-task-grid { flex:1; display:grid; grid-template-columns:minmax(215px,300px) minmax(0,1fr) minmax(270px,340px); min-height:0; }
-  .pg-submit-rail,.pg-submit-access { min-width:0; background:var(--pg-bar); overflow:auto; scrollbar-width:thin; }
+  .pg-submit-task-grid { flex:1; display:grid; grid-template-columns:minmax(215px,300px) minmax(0,1fr); min-height:0; }
+  .pg-submit-rail { min-width:0; background:var(--pg-bar); overflow:auto; scrollbar-width:thin; }
   .pg-submit-rail { padding:14px 10px; border-inline-end:1px solid var(--pg-line); }
   .pg-submit-task { width:100%; display:grid; min-width:0; text-align:start; gap:8px; margin:0 0 7px; padding:11px 12px 13px; border:1px solid transparent; border-radius:8px; background:transparent; font:inherit; color:inherit; cursor:pointer; }
   .pg-submit-task:is(:hover,[aria-pressed=true]) { background:var(--pg-hover); border-color:var(--pg-control-line); }
@@ -9962,31 +14794,7 @@ var submitCss = `
   .pg-submit-history-row time { margin-inline-start:auto; }
   .pg-submit-history-row strong { font:500 18px var(--pg-font-mono); }
   .pg-submit-history-row button { color:var(--pg-text); font:12.5px var(--pg-font-mono); }
-  .pg-submit-access { display:flex; flex-direction:column; gap:14px; padding:18px 16px; border-inline-start:1px solid var(--pg-line); }
-  .pg-submit-access header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-  .pg-submit-access header h2 { display:flex; align-items:center; gap:10px; }
-  .pg-submit-lock { display:inline-block; position:relative; width:11px; height:8px; border:1.5px solid currentColor; border-radius:2px; margin-top:3px; }
-  .pg-submit-lock::before { content:''; position:absolute; width:7px; height:6px; inset:-6px 0 auto 0; margin:auto; border:1.5px solid currentColor; border-bottom:0; border-radius:6px 6px 0 0; }
-  .pg-submit-access p { font-size:12px; color:var(--pg-muted); }
-  .pg-submit-access-card,.pg-submit-grants { display:grid; gap:10px; }
-  .pg-submit-access-card { padding:13px; border:1px solid var(--pg-line-strong); border-radius:10px; background:var(--pg-control); }
-  .pg-submit-access-card > button,.pg-submit-access > button,.pg-submit-grants > button { justify-self:start; align-self:start; }
-  .pg-submit-pending { padding:1px 6px; border-radius:3px; background:var(--pg-warning); color:var(--pg-on-accent); font:11px/1.5 var(--pg-font-mono); }
-  .pg-submit-path { display:grid; gap:4px; padding:9px 10px; border:1px solid var(--pg-line); border-radius:6px; background:var(--pg-inset); }
-  .pg-submit-path code { color:var(--pg-text); font-size:12px; overflow-wrap:anywhere; }
-  .pg-submit-path small { color:var(--pg-label); }
-  .pg-submit-access fieldset { display:grid; gap:6px; margin:0; padding:0; border:0; }
-  .pg-submit-access legend { color:var(--pg-muted); font-size:12px; padding:0 0 6px; }
-  .pg-submit-radio { display:flex; align-items:flex-start; gap:9px; padding:9px; border:1px solid var(--pg-line); border-radius:8px; }
-  .pg-submit-radio[data-selected=true] { background:var(--pg-accent-soft); border-color:var(--pg-accent); }
-  .pg-submit-radio small { display:block; color:var(--pg-label); }
-  .pg-submit-page input:is([type=radio],[type=checkbox]) { accent-color:var(--pg-accent); }
-  .pg-submit-recursive { font-size:11px; color:var(--pg-muted); }
-  .pg-submit-revoke { color:var(--pg-error); font-size:12px; }
-  .pg-submit-access footer { margin-top:auto; padding-top:12px; border-top:1px solid var(--pg-line); }
-  .pg-submit-access footer > div { display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; gap:6px; }
-  .pg-submit-access footer button { font-size:11px; }
-  .pg-submit-access footer small { color:var(--pg-label); }
+  .pg-submit-page input[type=checkbox] { accent-color:var(--pg-accent); }
   .pg-submit-empty { padding:24px; }
 
   .pg-submit-scoring { width:100%; max-width:1440px; margin:0 auto; padding:20px clamp(18px,4.45cqw,64px) 40px; overflow:auto; scrollbar-width:thin; }
@@ -10023,7 +14831,7 @@ var submitCss = `
   .pg-submit-table-card .pg-submit-status { border:0; padding:0; }
   .pg-submit-table-card footer { padding:12px; text-align:center; }
   .pg-submit-scorecard { padding:16px 18px 18px; }
-  .pg-submit-scorecard header { display:flex; justify-content:space-between; align-items:start; gap:12px; }
+  .pg-submit-scorecard header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:start; gap:12px; overflow-wrap:anywhere; }
   .pg-submit-scorecard header > div:last-child { display:grid; text-align:end; }
   .pg-submit-scorecard header strong { font:40px/1.1 var(--pg-font-mono); letter-spacing:-.03em; }
   .pg-submit-compared { display:flex; flex-wrap:wrap; gap:8px 12px; padding:11px 12px; margin:14px 0; border:1px solid var(--pg-control-line); border-radius:8px; background:var(--pg-inset); font:12px var(--pg-font-mono); }
@@ -10035,25 +14843,24 @@ var submitCss = `
   .pg-submit-scorecard dl > div { display:grid; grid-template-columns:80px minmax(0,1fr); gap:12px; }
   .pg-submit-scorecard dt { color:var(--pg-label); }
   .pg-submit-scorecard dd { overflow-wrap:anywhere; }
+  .pg-submit-feedback { overflow-wrap:anywhere; white-space:pre-wrap; }
   .pg-submit-dimensions { list-style:none; padding:0; display:grid; gap:7px; }
-  .pg-submit-dimensions li { display:grid; grid-template-columns:minmax(80px,1fr) 2fr auto; gap:12px; align-items:center; }
+  .pg-submit-dimensions li { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto; gap:12px; align-items:center; }
+  .pg-submit-dimensions li > span { overflow-wrap:anywhere; }
   .pg-submit-dimensions meter { width:100%; accent-color:var(--pg-accent); }
   .pg-submit-dimensions strong { grid-column:3; }
   @container (max-width:1120px) {
-    .pg-submit-task-grid { grid-template-columns:215px minmax(0,1fr) 270px; }
+    .pg-submit-task-grid { grid-template-columns:215px minmax(0,1fr); }
     .pg-submit-task-inner { padding-inline:18px; }
     .pg-submit-scoring-grid { grid-template-columns:minmax(0,1fr) minmax(270px,32%); }
   }
   @container (max-width:900px) {
     .pg-submit-task-grid { grid-template-columns:200px minmax(0,1fr); min-height:max-content; }
-    .pg-submit-access { grid-column:2; border-top:1px solid var(--pg-line); }
-    .pg-submit-rail { grid-row:span 2; }
     .pg-submit-scoring-grid { grid-template-columns:minmax(0,1fr); }
   }
   @container (max-width:620px) {
     .pg-submit-task-grid { grid-template-columns:minmax(0,1fr); }
-    .pg-submit-rail { grid-row:auto; border-bottom:1px solid var(--pg-line); }
-    .pg-submit-access { grid-column:auto; }
+    .pg-submit-rail { border-bottom:1px solid var(--pg-line); }
     .pg-submit-totals { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .pg-submit-totals > div:nth-child(n+3) { border-top:1px solid var(--pg-line); }
   }
@@ -10075,32 +14882,48 @@ var displayTime = /* @__PURE__ */ __name((value) => {
   return Number.isFinite(time) ? briefTime.format(time).replace("/", ".").replace(", ", " ") : "—";
 }, "displayTime");
 var titleOf = /* @__PURE__ */ __name((session, task) => task?.title || session?.displayTitle?.replace(/^Playground · /, "") || msg("Playground 任务", "Playground task"), "titleOf");
-var scoreText = /* @__PURE__ */ __name((score) => Number.isFinite(score) ? Number.isInteger(score) ? score.toFixed(1) : String(score) : "—", "scoreText");
 var stateOf = /* @__PURE__ */ __name((session) => session?.projectionValues?.playgroundTask, "stateOf");
 var rowKey = /* @__PURE__ */ __name(({ id, challengeId, baseUrl }) => JSON.stringify([challengeId, id, baseUrl]), "rowKey");
 var button3 = /* @__PURE__ */ __name((label2, onClick, props) => h("button", { type: "button", className: "pg-button", onClick, ...props }, label2), "button");
 var historyContext = /* @__PURE__ */ __name(() => msg("当前账号 · 包括在终端或其他工具中完成的提交", "Current account · Includes submissions made in the terminal and other tools"), "historyContext");
 var description = /* @__PURE__ */ __name(() => msg("按时间从新到旧 · 包括在终端和其他工具中完成的提交", "Newest first · Includes submissions made in the terminal and other tools"), "description");
+var readerUnavailable = /* @__PURE__ */ __name((code) => ["account_changed", "authentication_required", "identity_unknown"].includes(code), "readerUnavailable");
 function useHistory(query, active, context, limit) {
-  const { account, challengeId, baseUrl, stamp, sessionId } = context;
-  const scope = useRequestScope([query, active, account, sessionId, challengeId, baseUrl, stamp, limit]);
-  const [data, setData] = React23.useState({});
+  const { account, authRevision, challengeId, baseUrl, platformBase, stamp, sessionId } = context;
+  const scope = useRequestScope([query, active, account, authRevision, sessionId, challengeId, baseUrl, platformBase, stamp, limit]);
+  const [data, setData] = React24.useState({});
   const current = data.scope === scope ? data : {};
+  const invalidateReader = /* @__PURE__ */ __name((errorCode) => {
+    if (!scope.isCurrent()) return;
+    scope.abort("history");
+    const error = errorCode === "authentication_required" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : errorCode === "identity_unknown" ? msg("无法确认当前账号，请在连接设置中重新检测。", "Could not verify the account. Check sign-in again in Connection settings.") : msg("账号已更改，请在连接设置中重新检测。", "The account changed. Check sign-in again in Connection settings.");
+    setData({ scope, busy: false, errorCode, error, accountInvalid: true });
+  }, "invalidateReader");
   const load = /* @__PURE__ */ __name(async (cursor) => {
     if (!query || !active) return;
     const read = scope.begin("history");
     if (!read) return;
-    setData({ ...current, scope, busy: true, error: "" });
+    setData({ ...current, scope, busy: true, errorCode: void 0, error: "" });
     try {
       const result = await query({
         action: "my_attempts",
         limit,
         ...challengeId ? { challengeId } : { allChallenges: true },
+        ...account != null ? { expectedAccountId: String(account) } : {},
         ...baseUrl ? { baseUrl } : {},
         ...cursor ? { cursor } : {}
       }, read.signal);
       if (!read.isCurrent()) return;
-      if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(result?.error?.code === "authentication_required" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : safeMessage(result?.error?.message));
+      const errorCode = result?.error?.code;
+      if (errorCode === "platform_changed") {
+        setData({ scope, busy: false, errorCode, accountInvalid: current.accountInvalid, error: msg("任务平台已更改，请在连接设置中核对平台。", "The task platform changed. Check the platform in Connection settings.") });
+        return;
+      }
+      if (readerUnavailable(errorCode)) {
+        invalidateReader(errorCode);
+        return;
+      }
+      if (!Array.isArray(result?.items) || result?.ok === false) throw new Error(safeMessage(result?.error?.message));
       const byKey = new Map((cursor ? current.items : []).map((item) => [rowKey(item), item]));
       for (const item of result.items) {
         if (!item || !Number.isSafeInteger(item.id)) continue;
@@ -10119,16 +14942,16 @@ function useHistory(query, active, context, limit) {
         partial: result.partial
       });
     } catch (failure) {
-      if (read.isCurrent()) setData({ ...current, scope, busy: false, error: failure?.message || msg("提交历史读取失败。", "Could not load submission history.") });
+      if (read.isCurrent()) setData({ ...current, scope, busy: false, errorCode: void 0, error: failure?.message || msg("提交历史读取失败。", "Could not load submission history.") });
     } finally {
       read.finish();
     }
   }, "load");
-  React23.useEffect(() => {
+  React24.useEffect(() => {
     void load();
     return () => scope.abort("history");
   }, [scope]);
-  return { ...current, reload: /* @__PURE__ */ __name(() => load(), "reload"), loadMore: /* @__PURE__ */ __name(() => current.nextCursor && load(current.nextCursor), "loadMore"), isCurrent: scope.isCurrent };
+  return { ...current, reload: /* @__PURE__ */ __name(() => load(), "reload"), loadMore: /* @__PURE__ */ __name(() => current.nextCursor && load(current.nextCursor), "loadMore"), invalidateReader, isCurrent: scope.isCurrent };
 }
 __name(useHistory, "useHistory");
 function observationOf(attempt) {
@@ -10145,8 +14968,7 @@ function observationOf(attempt) {
     scoreIsFinal,
     finalScore,
     referenceScore,
-    attempt.scorecard,
-    attempt.scorecardTruncated
+    scoring.scoreMax
   ]);
 }
 __name(observationOf, "observationOf");
@@ -10172,14 +14994,8 @@ function relatedRow(item, tasks, attempts) {
   const attempt = {
     ...row,
     submissionState: row.submissionState ?? observed?.submissionState,
-    identity: row.identity ?? observed?.identity,
-    scorecard: row.scorecard,
-    scorecardTruncated: row.scorecardTruncated
+    identity: row.identity ?? observed?.identity
   };
-  if (observed && !olderDetail(attempt, observed)) {
-    attempt.scorecard ??= observed.scorecard;
-    attempt.scorecardTruncated ??= observed.scorecardTruncated;
-  }
   return { attempt, observation: observationOf(attempt), session, bundleMissing: taskBundleMissingIds(state).includes(item.id) };
 }
 __name(relatedRow, "relatedRow");
@@ -10219,22 +15035,16 @@ function Lifecycle({ session, state, request }) {
 __name(Lifecycle, "Lifecycle");
 function HistoryNotice({ history }) {
   return h(
-    React23.Fragment,
+    React24.Fragment,
     null,
-    history.error ? h("p", { className: "pg-error", role: "alert" }, history.error, " ", button3(msg("重试", "Retry"), history.reload)) : null,
+    history.error ? h("p", { className: "pg-error", role: "alert" }, history.error, history.errorCode === "platform_changed" ? null : button3(msg("重试", "Retry"), history.reload)) : null,
     history.partial ? h("p", { className: "pg-note", role: "status" }, msg("平台记录不完整，仅显示可核实的提交。", "Platform history is incomplete. Showing verified submissions.")) : null,
     history.busy && !history.items ? h("p", { className: "pg-note", role: "status" }, msg("正在读取提交历史…", "Loading submission history…")) : null,
     history.items?.length === 0 ? h("p", { className: "pg-note" }, msg("暂无提交记录。", "No submissions yet.")) : null
   );
 }
 __name(HistoryNotice, "HistoryNotice");
-function TaskHistory({ scope, attemptId, stamp, sessionId, account, query, active, tasks, attempts, openScore }) {
-  const history = useHistory(
-    query,
-    active && Boolean(scope.challengeId) && !scope.conflict,
-    { account, challengeId: scope.challengeId, baseUrl: scope.baseUrl, stamp, sessionId },
-    20
-  );
+function TaskHistory({ history, attemptId, active, tasks, attempts, openScore }) {
   const pick = /* @__PURE__ */ __name((attempt) => {
     if (active && history.isCurrent()) openScore(attempt);
   }, "pick");
@@ -10258,7 +15068,7 @@ function TaskHistory({ scope, attemptId, stamp, sessionId, account, query, activ
       statusBadge(row),
       h("span", null, relationOf(row)),
       h("time", null, displayTime(row.attempt.createdAt)),
-      h("strong", null, scoreText(attemptScore(row.attempt).finalScore))
+      h("strong", null, formatAttemptScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax))
     )),
     history.nextCursor ? button3(msg("加载更多", "Load more"), history.loadMore, { disabled: history.busy }) : null
   );
@@ -10276,7 +15086,7 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
       const [label2, tone] = steps[2].current && state.submission?.status === "awaiting_user" ? [msg("等待配额答复", "Waiting for quota decision"), "warning"] : session.running ? [msg("Agent 执行中", "Agent running"), "active"] : state?.submission?.status === "unknown" ? [msg("状态未知 · 先核对已有提交", "Unknown · Reconcile existing attempts"), "neutral"] : status.key === "evaluating" && platformReceivedBundle(receipt) ? [msg("评测中 · 平台已接收", "Evaluating · Received"), status.tone] : [status.label, status.tone];
       return button3(
         h(
-          React23.Fragment,
+          React24.Fragment,
           null,
           h("strong", null, titleOf(session, state?.task)),
           h(
@@ -10291,7 +15101,7 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
       );
     }),
     archive && archivedTasks.length ? h(
-      React23.Fragment,
+      React24.Fragment,
       null,
       button3(msg(`已归档 ${archivedTasks.length} 个`, `Archived (${archivedTasks.length})`), () => setShowArchived(!showArchived), {
         className: "pg-archived-toggle",
@@ -10306,91 +15116,135 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
   );
 }
 __name(TaskRail, "TaskRail");
-function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, permissions, error, allowed, history, nav, archived }) {
+function TaskPane({ session, archive, archiveError, openConversation, openError, workspaceOf, state, request, controls, showSubmissionCounts, error, allowed, history: historyOptions, platformBase, nav, archived }) {
   const task = state.task;
+  const scope = taskAttemptScope(state);
+  const { query, account, authStatus, authRevision, active } = historyOptions;
+  const conflict = scope.conflict || scope.baseUrl && platformBase && scope.baseUrl !== platformBase;
+  const verified = account != null && authStatus === "authenticated";
+  const history = useHistory(
+    query,
+    active && verified && Boolean(scope.challengeId) && !conflict,
+    {
+      account,
+      authRevision,
+      platformBase,
+      challengeId: scope.challengeId,
+      baseUrl: scope.baseUrl || platformBase,
+      sessionId: session.id,
+      stamp: state.receipt?.trackedAt ?? state.receipt?.confirmedAt
+    },
+    20
+  );
+  const counts = history.counts;
+  let countText;
+  if (showSubmissionCounts) {
+    if (authStatus === "checking") countText = msg("正在核对当前账号…", "Checking the current account…");
+    else if (authStatus === "unavailable" || authStatus === "authenticated" && account == null) countText = msg("暂时无法确认账号，请在连接设置中重新检测。", "Could not verify the account. Check sign-in again in Connection settings.");
+    else if (account == null || history.errorCode === "authentication_required") countText = msg("登录后可查看本题提交次数。", "Sign in to see your submission count for this challenge.");
+    else if (conflict || !scope.challengeId) countText = msg("无法核对本题或平台，提交次数不可用。", "Cannot verify the challenge or platform for this count.");
+    else if (history.errorCode === "account_changed" || history.errorCode === "platform_changed") countText = history.error;
+    else if (history.error) countText = msg("本题提交次数读取失败。可在本题提交历史中重试。", "Could not load the submission count. Retry in challenge history.");
+    else if (history.busy && history.items) countText = msg("正在刷新本题提交次数…", "Refreshing the submission count…");
+    else if (counts?.scope === "current_account" && counts.date) countText = submissionCountsLine(counts, submissionLimitsOf(state, scope.challengeId), { datedChallenge: true });
+    else if (query && active && !history.items) countText = msg("正在读取本题提交次数…", "Loading the submission count for this challenge…");
+    countText ??= msg("本题提交次数暂不可用。", "The submission count for this challenge is unavailable.");
+  }
   const context = [task?.competitionName, task?.periodName, task?.categoryName].filter(Boolean);
-  const meta = [session.modelName || session.modelId, task?.cwd || session.cwd || workspaceOf(session, task)?.path].filter(Boolean);
+  const meta2 = [session.modelName || session.modelId, task?.cwd || session.cwd || workspaceOf(session, task)?.path].filter(Boolean);
   return h(
-    React23.Fragment,
-    null,
+    "article",
+    { className: "pg-submit-task-detail" },
     h(
-      "article",
-      { className: "pg-submit-task-detail" },
+      "div",
+      { className: "pg-submit-task-inner" },
       h(
-        "div",
-        { className: "pg-submit-task-inner" },
+        "header",
+        { className: "pg-submit-task-header" },
         h(
-          "header",
-          { className: "pg-submit-task-header" },
-          h(
-            "div",
-            null,
-            h("small", { className: "pg-submit-kicker" }, [msg("参赛任务", "Participation tasks"), ...context].join(" · ")),
-            h("h1", { tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
-              nav.heading = node;
-            }, "ref") }, titleOf(session, task)),
-            h("p", null, [msg("任务 Agent", "Task Agent"), ...meta].join(" · "))
-          ),
-          h(
-            "div",
-            { className: "pg-submit-task-actions" },
-            archived ? null : button3(msg("打开任务对话", "Open task chat"), () => openConversation(session.id)),
-            h(TaskArchiveControl, { session, archive: archive && { ...archive, archived, error: archiveError.id === session.id ? archiveError.message : "" } })
-          )
+          "div",
+          null,
+          h("small", { className: "pg-submit-kicker" }, [msg("参赛任务", "Participation tasks"), ...context].join(" · ")),
+          h("h1", { tabIndex: -1, ref: /* @__PURE__ */ __name((node) => {
+            nav.heading = node;
+          }, "ref") }, titleOf(session, task)),
+          h("p", null, [msg("任务 Agent", "Task Agent"), ...meta2].join(" · "))
         ),
-        openError || error ? h("p", { className: "pg-error", role: "alert" }, openError || error) : null,
-        h(Lifecycle, { session, state, request }),
-        controls,
-        allowed === false ? h("p", { className: "pg-note" }, msg("当前连接没有此会话的操作权限。", "This connection cannot perform actions in this chat.")) : null,
-        h(TaskHistory, { ...history, sessionId: session.id, scope: taskAttemptScope(state), stamp: state.receipt?.trackedAt ?? state.receipt?.confirmedAt, attemptId: receiptAttemptId(state.receipt) })
-      )
-    ),
-    permissions || h(
-      "aside",
-      { className: "pg-submit-access", "aria-label": msg("外部材料权限", "External material permissions") },
-      h("h2", null, msg("外部材料权限", "External material permissions")),
-      h("p", null, msg("暂无可显示的材料权限。", "No material permissions available."))
+        h(
+          "div",
+          { className: "pg-submit-task-actions" },
+          archived ? null : button3(msg("打开任务对话", "Open task chat"), () => openConversation(session.id)),
+          h(TaskArchiveControl, { session, archive: archive && { ...archive, archived, error: archiveError.id === session.id ? archiveError.message : "" } })
+        )
+      ),
+      openError || error ? h("p", { className: "pg-error", role: "alert" }, openError || error) : null,
+      h(Lifecycle, { session, state, request }),
+      controls,
+      countText ? h("p", { className: "pg-note pg-submission-counts" }, countText) : null,
+      allowed === false ? h("p", { className: "pg-note" }, msg("当前连接没有此会话的操作权限。", "This connection cannot perform actions in this chat.")) : null,
+      h(TaskHistory, { ...historyOptions, history, attemptId: receiptAttemptId(state.receipt) })
     )
   );
 }
 __name(TaskPane, "TaskPane");
-function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
+function detailReadError(error) {
+  if (error?.code === "account_changed") return msg("账号已更改，请在连接设置中重新检测。", "The account changed. Check sign-in again in Connection settings.");
+  if (error?.code === "authentication_required") return msg("请登录后查看评分详情。", "Sign in to view score details.");
+  if (["forbidden", "not_found"].includes(error?.code)) return msg("无法查看这次提交的评分详情。", "Score details are unavailable for this submission.");
+  return msg("评分详情读取失败。", "Could not load score details.");
+}
+__name(detailReadError, "detailReadError");
+function Scorecard({ row, compared, account, query, active, openTask, onRefresh, invalidateReader }) {
   const attempt = row.attempt;
-  const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id]);
-  const [detail, setDetail] = React23.useState({});
+  const scope = useRequestScope([account, rowKey(attempt), row.observation, active, query, row.session?.id]);
+  const [detail, setDetail] = React24.useState({});
   const load = /* @__PURE__ */ __name(async (refresh = false) => {
-    if (!query || !active) return;
+    if (!query || !active || account == null) return;
     const read = scope.begin("detail");
     if (!read) return;
-    setDetail((previous) => ({ scope, attempt: previous.scope === scope ? previous.attempt : void 0, busy: true }));
+    setDetail({ scope, busy: true });
     try {
       const value2 = await query({
         action: "attempt",
+        includeScoringDetails: true,
         attemptId: attempt.id,
         challengeId: attempt.challengeId,
+        expectedAccountId: String(account),
         ...attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}
       }, read.signal);
       if (!read.isCurrent()) return;
-      if (value2?.ok === false || Number(value2?.id) !== attempt.id || String(value2.challengeId) !== attempt.challengeId || attempt.baseUrl && value2.baseUrl && value2.baseUrl !== attempt.baseUrl) throw new Error();
-      if (olderDetail(attempt, value2)) {
-        setDetail({ scope });
+      if (value2?.ok === false) {
+        if (readerUnavailable(value2.error?.code)) invalidateReader?.(value2.error.code);
+        setDetail({ scope, error: detailReadError(value2.error) });
         return;
       }
-      setDetail({ scope, attempt: value2 });
-      if (refresh) onRefresh({ ...attempt, ...value2, baseUrl: attempt.baseUrl });
-    } catch {
-      if (read.isCurrent()) setDetail({ scope, error: msg("评分详情读取失败。", "Could not load score details.") });
+      if (Number(value2?.id) !== attempt.id || String(value2.challengeId) !== attempt.challengeId || attempt.baseUrl && value2.baseUrl && value2.baseUrl !== attempt.baseUrl) throw new Error();
+      const order = compareAttemptRevisions(attempt, value2);
+      const { scoreMax } = attemptScore(attempt).scoring;
+      const scoringState = value2.scoringState;
+      const observed = order === 0 && Number.isFinite(scoreMax) && scoreMax > 0 && scoringState && typeof scoringState === "object" && scoringState.scoreMax == null ? { ...value2, scoringState: { ...scoringState, scoreMax } } : value2;
+      setDetail({ scope, attempt: observed });
+      if (refresh && !olderDetail(attempt, observed)) {
+        onRefresh({ ...attempt, ...refreshedAttemptFields(attempt, observed, order) });
+      }
+    } catch (error) {
+      if (read.isCurrent()) setDetail({ scope, error: detailReadError(error) });
     } finally {
       read.finish();
     }
   }, "load");
-  React23.useEffect(() => {
+  React24.useEffect(() => {
     void load();
     return () => scope.abort("detail");
   }, [scope]);
-  const value = detail.scope === scope && detail.attempt && !olderDetail(attempt, detail.attempt) ? { ...attempt, ...detail.attempt } : attempt;
+  const current = detail.scope === scope ? detail : {};
+  const fresh = current.attempt && !olderDetail(attempt, current.attempt) ? current.attempt : void 0;
+  const feedback2 = current.attempt?.scoringDetails;
+  const manual = feedback2?.redacted !== true && feedback2?.admin_set === true;
+  const value = fresh ? { ...attempt, ...fresh, ...refreshedAttemptFields(attempt, fresh, compareAttemptRevisions(attempt, fresh)) } : attempt;
   const delta = compareFinalScores(value, compared?.attempt);
-  const dimensions = scoreDimensions(value);
+  const { finalScore, referenceScore, scoring } = attemptScore(value);
+  const dimensions = scoreDimensions(fresh);
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
   const received = platformReceivedBundle(value);
@@ -10404,10 +15258,16 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
       h(
         "div",
         null,
-        h("span", { className: "pg-submit-kicker" }, "SCORECARD", compared ? msg(" · 对比 2 次提交", " · Comparing 2 submissions") : ""),
+        h("span", { className: "pg-submit-kicker" }, `#${attempt.id}`, compared ? msg(" · 对比 2 次提交", " · Comparing 2 submissions") : ""),
         h("h2", null, value.challengeTitle || attempt.challengeTitle || attempt.challengeId)
       ),
-      h("div", null, h("strong", null, scoreText(attemptScore(value).finalScore)), h("small", null, msg("最终分数", "Final score")))
+      h(
+        "div",
+        null,
+        h("strong", null, formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax)),
+        h("small", null, referenceScore !== void 0 ? msg("参考分（未确认最终）", "Reference score (not final)") : msg("最终分数", "Final score")),
+        fresh && manual ? h("small", null, msg("主办方手动设定", "Set manually by the organizer")) : null
+      )
     ),
     compared ? h(
       "div",
@@ -10422,8 +15282,8 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
       dimensions.map(([label2, score]) => h(
         "li",
         { key: label2 },
-        h("span", null, label2),
-        score >= 0 && score <= 1 ? h("meter", { min: 0, max: 1, value: score, "aria-label": label2 }) : null,
+        h("span", null, metricLabel(label2)),
+        score >= 0 && score <= 1 ? h("meter", { min: 0, max: 1, value: score, "aria-label": metricLabel(label2) }) : null,
         h("strong", null, score)
       ))
     ) : null,
@@ -10431,12 +15291,23 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
       [msg("平台状态", "Platform status"), status],
       [msg("评测包", "Evaluation bundle"), missing ? msg("未收到", "Missing") : received ? msg("已接收", "Received") : "—"],
       [msg("提交者", "Submitter"), value.authorName || relationOf(row)]
-    ].map(([name, fact]) => h("div", { key: name }, h("dt", null, name), h("dd", null, fact)))),
-    detail.scope === scope && detail.error ? h("p", { className: "pg-error", role: "alert" }, detail.error) : null,
+    ].map(([name2, fact]) => h("div", { key: name2 }, h("dt", null, name2), h("dd", null, fact)))),
+    current.error ? h("p", { className: "pg-error", role: "alert" }, current.error) : h(
+      "div",
+      { className: "pg-submit-feedback" },
+      feedback2?.redacted === true ? h("strong", null, msg("评测细节暂不可见", "Evaluation details are currently hidden")) : feedback2?.summary ? h(React24.Fragment, null, h("strong", null, msg("平台评分说明", "Platform scoring explanation")), h("p", null, feedback2.summary)) : null,
+      feedback2?.info ? h("p", null, feedback2.info) : null,
+      !fresh && manual ? h("p", { className: "pg-note" }, msg("这份反馈对应主办方手动设定的结果。", "This feedback refers to a score set manually by the organizer.")) : null,
+      !feedback2?.redacted && !feedback2?.summary && !feedback2?.info && !manual ? h(
+        "p",
+        { className: "pg-note" },
+        current.attempt ? msg("当前记录暂无可见评分说明", "No visible scoring explanation for this record.") : current.busy ? msg("正在读取评分详情…", "Loading score details…") : msg("当前仅显示提交摘要。", "Showing the submission summary.")
+      ) : null
+    ),
     h(
       "div",
       { className: "pg-actions" },
-      button3(msg("刷新结果", "Refresh result"), () => load(true), { disabled: detail.scope === scope && detail.busy }),
+      button3(msg("刷新结果", "Refresh result"), () => load(true), { disabled: current.busy }),
       row.session ? button3(msg("打开参赛任务", "Open participation task"), () => {
         if (active && scope.isCurrent()) openTask(row.session.id);
       }) : null
@@ -10445,8 +15316,8 @@ function Scorecard({ row, compared, query, active, openTask, onRefresh }) {
 }
 __name(Scorecard, "Scorecard");
 function ScoringPane({ history, account, challenge, status, query, attempts, tasks, openTask, active, picked, setPicked, compare, setCompare }) {
-  const scope = useRequestScope([account, query, active]);
-  const [updates, setUpdates] = React23.useState({});
+  const scope = useRequestScope([account, query, active, history.accountInvalid]);
+  const [updates, setUpdates] = React24.useState({});
   const observedRow = /* @__PURE__ */ __name((item) => {
     const row = relatedRow(item, tasks, attempts);
     const update = updates.scope === scope ? updates.items[rowKey(item)] : void 0;
@@ -10468,7 +15339,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const available = new Map((loaded || []).map((row) => [rowKey(row.attempt), row]));
   const selectedRows = compare.map((key2) => available.get(key2)).filter(Boolean);
   const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));
-  const focused = selectedRows.length === 2 ? selectedRows[0] : requested || selectedRows[0] || filtered[0];
+  const focused = history.accountInvalid ? void 0 : selectedRows.length === 2 ? selectedRows[0] : requested || selectedRows[0] || filtered[0];
   const compared = selectedRows.length === 2 ? selectedRows[1] : void 0;
   const table = useRequestScope([scope, challenge, status, JSON.stringify(filtered.map(({ attempt }) => rowKey(attempt)))]);
   const toggle = /* @__PURE__ */ __name((key2) => {
@@ -10537,7 +15408,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
               h(
                 "td",
                 { className: scoring.referenceScore !== void 0 ? "pg-submit-reference-score" : void 0 },
-                scoreText(scoring.finalScore ?? scoring.referenceScore)
+                formatAttemptScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)
               )
             );
           }))
@@ -10548,9 +15419,11 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
       focused ? h(Scorecard, {
         row: focused,
         compared,
+        account,
         query,
         active,
         openTask,
+        invalidateReader: history.invalidateReader,
         onRefresh: /* @__PURE__ */ __name((value) => {
           if (!scope.isCurrent()) return;
           setUpdates((previous) => ({ scope, items: {
@@ -10567,6 +15440,8 @@ function SubmitPage({
   active,
   account,
   accountName,
+  authStatus,
+  authRevision,
   platformBase,
   taskSessions,
   archivedTasks,
@@ -10590,23 +15465,46 @@ function SubmitPage({
   query,
   run,
   submission,
-  materials,
-  materialChanges,
   submissionChanges,
-  t,
+  t: t2,
   taskFeedback,
-  diagnostics
+  diagnostics,
+  scoreDestination
 }) {
-  const [view, setView] = React23.useState("tasks");
-  const [picked, setPicked] = React23.useState(null);
-  const [comparison, setComparison] = React23.useState({});
-  const [filtersByAccount, setFilters] = React23.useState({});
-  const accountScope = useRequestScope([account, query]);
-  const scoreActive = active && view === "scores";
+  const [view, setView] = React24.useState("tasks");
+  const [picked, setPicked] = React24.useState(null);
+  const [comparison, setComparison] = React24.useState({});
+  const [filtersByAccount, setFilters] = React24.useState({});
+  const verified = account != null && authStatus === "authenticated";
+  const accountScope = useRequestScope([account, authStatus, authRevision, platformBase, query]);
+  const lastScoreAccount = React24.useRef();
+  const scoreAccount = authStatus === "checking" ? lastScoreAccount.current : verified ? String(account) : void 0;
+  React24.useLayoutEffect(() => {
+    lastScoreAccount.current = scoreAccount;
+  }, [scoreAccount]);
+  const selectionScope = React24.useMemo(() => ({ account: scoreAccount, platformBase, query }), [scoreAccount, platformBase, query]);
+  const pickScore = /* @__PURE__ */ __name((attempt) => {
+    const { id, challengeId, baseUrl } = attempt;
+    setPicked({ selectionScope, accountScope, target: { id, challengeId, baseUrl }, attempt });
+  }, "pickScore");
+  const currentPick = picked?.selectionScope === selectionScope ? picked : void 0;
+  const pickedAttempt = currentPick?.accountScope === accountScope ? currentPick.attempt : currentPick?.target;
+  const handledDestination = React24.useRef(null);
+  React24.useLayoutEffect(() => {
+    if (!active || !scoreDestination || handledDestination.current === scoreDestination) return;
+    handledDestination.current = scoreDestination;
+    const { attempt, account: owner } = scoreDestination;
+    if (!verified || String(owner) !== String(account) || webRootOf(attempt.baseUrl) !== webRootOf(platformBase)) return;
+    pickScore(attempt);
+    setComparison({ scope: accountScope, keys: [] });
+    setFilters({});
+    setView("scores");
+  }, [active, scoreDestination, accountScope]);
+  const scoreActive = active && view === "scores" && verified;
   const taskActive = active && view === "tasks";
-  const viewScope = useRequestScope([active, account, view, selected]);
-  const feedback = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
-  const history = useHistory(query, scoreActive, { account }, 6);
+  const viewScope = useRequestScope([active, accountScope, view, selected]);
+  const feedback2 = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
+  const history = useHistory(query, scoreActive, { account, authRevision, platformBase }, 6);
   const session = byId[selected];
   const projection = projections?.[selected];
   const state = projection?.state === "ready" ? projection.values?.playgroundTask || {} : stateOf(session) || {};
@@ -10615,30 +15513,10 @@ function SubmitPage({
   const tasks = [...taskSessions, ...archivedTasks];
   const workspaceOf = /* @__PURE__ */ __name((item, task) => workspaces?.find((workspace) => item.workspaceId && workspace.workspaceId === item.workspaceId || workspace.sessionIds?.includes(item.id) || (item.cwd || task?.cwd) && workspace.path === (item.cwd || task?.cwd)), "workspaceOf");
   const workspaceId = session?.workspaceId ?? (session && workspaceOf(session, state.task)?.workspaceId);
-  const authorizationScope = useRequestScope([
-    session?.id,
-    workspaceId,
-    account,
-    platformBase,
-    archived,
-    projection?.state,
-    projection?.values?.workingDirectory || session?.cwd,
-    state.task?.challengeId,
-    state.task?.baseUrl,
-    state.task?.mode,
-    state.task?.cwd,
-    state.submission?.requestId,
-    state.submission?.status,
-    state.materialAccess?.requestId,
-    state.materialAccess?.operation,
-    run,
-    submission,
-    materials
-  ]);
   const completionScope = useRequestScope([account, platformBase, submission]);
   const openScore = /* @__PURE__ */ __name((attempt) => {
-    if (!taskActive || !viewScope.isCurrent()) return;
-    setPicked({ scope: accountScope, attempt });
+    if (!taskActive || !verified || !viewScope.isCurrent()) return;
+    pickScore(attempt);
     setComparison({ scope: accountScope, keys: [] });
     setFilters({});
     setView("scores");
@@ -10655,7 +15533,7 @@ function SubmitPage({
   const toggleArchiveList = /* @__PURE__ */ __name((next) => {
     if (taskActive && viewScope.isCurrent()) setShowArchived(next);
   }, "toggleArchiveList");
-  const taskArchive = archive && { ...archive, busy: feedback.archiveBusy, change: /* @__PURE__ */ __name((id, next, options2) => {
+  const taskArchive = archive && { ...archive, busy: feedback2.archiveBusy, change: /* @__PURE__ */ __name((id, next, options2) => {
     if (taskActive && viewScope.isCurrent()) return archive.change(id, next, { ...options2, owner: viewScope });
   }, "change") };
   const openTaskConversation = /* @__PURE__ */ __name((id) => {
@@ -10666,22 +15544,23 @@ function SubmitPage({
     session,
     archived,
     archive: taskArchive,
-    archiveError: feedback.archiveError,
+    archiveError: feedback2.archiveError,
     openConversation: openTaskConversation,
-    openError: feedback.openError,
+    openError: feedback2.openError,
     workspaceOf,
     nav,
-    history: { query, account, active: taskActive, tasks, attempts: store2.attempts, openScore }
+    platformBase,
+    history: { query, account, authStatus, authRevision, active: taskActive, tasks, attempts: store2.attempts, openScore }
   }), "pane");
   const taskPane = session ? h(
     "div",
     { className: "pg-submit-task-grid" },
     h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: taskArchive, selected, select: selectTask, attempts: store2.attempts, workspaceOf, nav, refInto }),
     archived || projection?.state !== "ready" ? h(
-      React23.Fragment,
+      React24.Fragment,
       null,
       pane({ state, request: state.submission }),
-      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store2.attempts, run, submission, materials, materialChanges, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null
+      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store2.attempts, run, submission, submissionChanges, t: t2, account, platformBase, workspaceId, completionScope, activeView: taskActive }) : null
     ) : h(SelectedTask, {
       key: session.id,
       session,
@@ -10691,20 +15570,17 @@ function SubmitPage({
       attempts: store2.attempts,
       run,
       submission,
-      materials,
-      materialChanges,
       submissionChanges,
-      t,
+      t: t2,
       account,
       platformBase,
       workspaceId,
-      authorizationScope,
       completionScope,
       activeView: taskActive,
       inline: true,
       renderInline: pane,
       diagnostics,
-      suppressError: Boolean(feedback.openError)
+      suppressError: Boolean(feedback2.openError)
     })
   ) : h(
     "div",
@@ -10715,7 +15591,7 @@ function SubmitPage({
     }, "ref") }, msg("暂无参赛任务。", "No participation tasks yet."))
   );
   const challengeOptions = history.challenges || [...new Map((history.items || []).map(({ challengeId, challengeTitle }) => [challengeId, challengeTitle])).entries()];
-  const filters = view === "scores" ? h(
+  const filters = view === "scores" && verified ? h(
     "div",
     { className: "pg-submit-filters" },
     h("label", null, msg("赛题", "Challenge"), h(
@@ -10747,29 +15623,33 @@ function SubmitPage({
     "main",
     { className: "pg-workbench pg-submit-page", "aria-label": msg("Playground 提交", "Playground submissions") },
     h("style", null, css + submitCss),
-    h("p", { className: "pg-sr-only", role: "status", "aria-live": "polite" }, feedback.announcement),
+    h("p", { className: "pg-sr-only", role: "status", "aria-live": "polite" }, feedback2.announcement),
     h(
       "header",
       { className: "pg-submit-bar" },
       h(
         "div",
         { role: "group", "aria-label": msg("提交视图", "Submission view"), className: "pg-submit-tabs" },
-        button3(h(React23.Fragment, null, msg("参赛任务", "Participation tasks"), h("small", null, taskSessions.length)), () => {
+        button3(h(React24.Fragment, null, msg("参赛任务", "Participation tasks"), h("small", null, taskSessions.length)), () => {
           if (active && viewScope.isCurrent()) setView("tasks");
         }, { "aria-pressed": view === "tasks" }),
         button3(msg("提交记录与评分", "Submissions and scores"), () => {
           if (active && viewScope.isCurrent()) setView("scores");
         }, { "aria-pressed": view === "scores" })
       ),
-      accountName || store2.refreshedAt ? h(
+      verified && accountName || store2.refreshedAt ? h(
         "span",
         { className: "pg-submit-kicker pg-submit-account" },
-        [accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : "", store2.refreshedAt ? msg(`状态更新于 ${clock(store2.refreshedAt)}`, `Updated at ${clock(store2.refreshedAt)}`) : ""].filter(Boolean).join(" · ")
+        [verified && accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : "", store2.refreshedAt ? msg(`状态更新于 ${clock(store2.refreshedAt)}`, `Updated at ${clock(store2.refreshedAt)}`) : ""].filter(Boolean).join(" · ")
       ) : null,
       filters
     ),
-    view === "tasks" ? taskPane : h(ScoringPane, {
-      key: account ?? "",
+    view === "tasks" ? taskPane : !verified ? h(
+      "p",
+      { className: "pg-note", role: "status" },
+      authStatus === "checking" ? msg("正在核对当前账号…", "Checking the current account…") : authStatus === "unauthenticated" ? msg("登录后可查看提交历史。", "Sign in to view submissions.") : msg("暂时无法确认账号，请在连接设置中重新检测。", "Could not verify the account. Check sign-in again in Connection settings.")
+    ) : h(ScoringPane, {
+      key: JSON.stringify([account, authRevision]),
       account,
       history,
       challenge: activeChallenge,
@@ -10779,8 +15659,8 @@ function SubmitPage({
       tasks,
       active: scoreActive,
       openTask,
-      picked: picked?.scope === accountScope ? picked.attempt : void 0,
-      setPicked: /* @__PURE__ */ __name((attempt) => setPicked({ scope: accountScope, attempt }), "setPicked"),
+      picked: pickedAttempt,
+      setPicked: pickScore,
       compare: comparison.scope === accountScope ? comparison.keys : [],
       setCompare: /* @__PURE__ */ __name((change) => setComparison((previous) => ({ scope: accountScope, keys: typeof change === "function" ? change(previous.scope === accountScope ? previous.keys : []) : change })), "setCompare")
     })
@@ -10789,7 +15669,7 @@ function SubmitPage({
 __name(SubmitPage, "SubmitPage");
 
 // src/client/workbench.js
-function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
+function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, credentialChanges, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
   const catalog = useSessions((state) => state);
   const workspaceSnapshot = typeof useWorkspaces === "function" ? useWorkspaces((value) => value) : void 0;
@@ -10799,25 +15679,25 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses);
   const taskSessions = allTaskSessions.filter((session2) => !archivedSet.has(session2.id));
   const archivedTasks = allTaskSessions.filter((session2) => archivedSet.has(session2.id));
-  const [selected, setSelected] = React24.useState(() => taskSessions.find((session2) => (session2.retainedBy?.mainView ?? 0) > 0)?.id || taskSessions[0]?.id || "");
-  const [showArchived, setShowArchived] = React24.useState(false);
-  const [archiveStatus, setArchiveStatus] = React24.useState({});
+  const [selected, setSelected] = React25.useState(() => taskSessions.find((session2) => (session2.retainedBy?.mainView ?? 0) > 0)?.id || taskSessions[0]?.id || "");
+  const [showArchived, setShowArchived] = React25.useState(false);
+  const [archiveStatus, setArchiveStatus] = React25.useState({});
   const clearArchiveError = /* @__PURE__ */ __name(() => setArchiveStatus((previous) => ({ ...previous, error: void 0 })), "clearArchiveError");
-  const [split, setSplit] = React24.useState(50);
-  const [notice, setNotice] = React24.useState({});
+  const [split, setSplit] = React25.useState(50);
+  const [notice, setNotice] = React25.useState({});
   const setAnnouncement = /* @__PURE__ */ __name((text, owner) => setNotice({ text, owner, scope: actions }), "setAnnouncement");
-  const [drawerOpen, setDrawerOpen] = React24.useState(false);
-  const [nav] = React24.useState(() => ({ rows: /* @__PURE__ */ new Map(), archived: /* @__PURE__ */ new Map(), toggle: null, heading: null, restored: null }));
+  const [drawerOpen, setDrawerOpen] = React25.useState(false);
+  const [nav] = React25.useState(() => ({ rows: /* @__PURE__ */ new Map(), archived: /* @__PURE__ */ new Map(), toggle: null, heading: null, restored: null }));
   const refInto = /* @__PURE__ */ __name((map, id) => (node) => {
     if (node) map.set(id, node);
     else map.delete(id);
   }, "refInto");
-  const [webBase, setWebBase] = React24.useState("");
-  const [openFailure, setOpenFailure] = React24.useState({});
+  const [webBase, setWebBase] = React25.useState("");
+  const [openFailure, setOpenFailure] = React25.useState({});
   const clearOpenError = /* @__PURE__ */ __name(() => setOpenFailure({}), "clearOpenError");
-  const [, setVersion] = React24.useState(0);
+  const [, setVersion] = React25.useState(0);
   const polling = useRequestScope([active, section, account, query]);
-  const store2 = React24.useMemo(() => {
+  const store2 = React25.useMemo(() => {
     const holder = {
       attempts: {},
       refreshedAt: void 0,
@@ -10847,7 +15727,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     if (receiptPending(withLatestAttempt(state, store2.attempts, item.id))) pendingKeys.add(key2);
   }
   const anyPending = pendingKeys.size > 0;
-  React24.useLayoutEffect(() => {
+  React25.useLayoutEffect(() => {
     store2.query = query;
     store2.taskKeys = [...receipts.keys()];
     store2.pendingKeys = [...pendingKeys];
@@ -10855,11 +15735,11 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   });
   const refresh = /* @__PURE__ */ __name((keys) => refreshAttempts(store2, keys, polling), "refresh");
   const pageVisible = /* @__PURE__ */ __name(() => typeof document === "undefined" || document.visibilityState !== "hidden", "pageVisible");
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     if (active && pageVisible() && section !== "catalog") refresh(store2.pendingKeys);
     return () => polling.abort("attempts");
   }, [polling]);
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     if (!active || section === "catalog" || !anyPending) return void 0;
     const tick = /* @__PURE__ */ __name(() => {
       if (pageVisible()) refresh(store2.pendingKeys);
@@ -10876,13 +15756,13 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     };
   }, [polling, anyPending]);
   const refreshing = polling.pending("attempts");
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     if (selected && !allTaskSessions.some((session2) => session2.id === selected)) {
       setSelected(taskSessions[0]?.id || "");
       setDrawerOpen(false);
     } else if (!drawerOpen && archivedSet.has(selected)) setSelected(taskSessions[0]?.id || "");
   }, [selected, drawerOpen, allTaskSessions.map((session2) => session2.id).join(","), archivedTasks.map((session2) => session2.id).join(",")]);
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     const pending = nav.restored;
     if (!pending) return;
     if (!isVisible(pending)) {
@@ -11018,7 +15898,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => requestTask({ kind: "controller" }), "onClick") }, msg("打开工作区主控", "Open workspace controller")),
         h("button", { className: "pg-button", onClick: /* @__PURE__ */ __name(() => openable ? openTask(openable.id) : openChat(), "onClick") }, openable ? msg("返回所选任务对话", "Return to selected task chat") : msg("打开 DSH 对话", "Open DSH chat"))
       ),
-      libraryOnly ? null : h(AuthStatusPanel, { query, login, previewToken, saveToken, clearToken }),
+      libraryOnly ? null : h(AuthStatusPanel, { query, login, previewToken, saveToken, clearToken, credentialChanges }),
       h("p", { className: "pg-sr-only", role: "status", "aria-live": "polite" }, announcement),
       section ? null : h(
         "div",
@@ -11037,6 +15917,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
           h(CatalogPanel, {
             key: handoff?.catalogNotice ? "notice:" + handoff.catalogNotice.visit : "tab:" + (catalogDestination?.visit ?? 0),
             destination: catalogDestination,
+            renderFactorySlot: props.renderFactorySlot,
             query,
             handoff,
             requestTask,
@@ -11133,14 +16014,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         "details",
         { className: "pg-help" },
         h("summary", null, msg("如何使用", "How to use the workbench")),
-        h(
-          "ol",
-          null,
-          h("li", null, msg("搜索比赛和赛题，查看题目后点击“交给主控”。", "Find a competition or challenge, review its details, and select “Hand off to controller”.")),
-          h("li", null, msg("首次交接时选择工作区并确认，主控会在该工作区协调赛题工作。", "On the first handoff, choose and confirm a workspace. The controller will coordinate work there.")),
-          h("li", null, msg("完成方案后，在任务详情点击“提交”，由该任务 Agent 按官方要求执行并记录编号。", "When your solution is ready, select “Submit” in task details. The task Agent follows the official requirements and records the submission ID.")),
-          h("li", null, msg("查询结果与关键指标；排队状态表示尚未得到最终评分。", "Check results and metrics. Queued submissions are waiting for a final score."))
-        )
+        usageSteps()
       )
     )
   );
@@ -11251,7 +16125,7 @@ function ControllerWelcome({ node }) {
     { className: themeClass },
     h("style", null, css),
     h("h3", null, msg("Playground 工作区主控", "Playground workspace controller")),
-    h("p", { className: "pg-note" }, ready ? msg("在下方输入你要协调的工作。试试「请让 Codex 只读检查这个工作区的 README，并告诉我怎么运行测试」。", "Describe the work to coordinate below. Try “Ask Codex to read the workspace README and tell me how to run the tests.”") : msg("请从 Playground 工作台打开或创建工作区主控。", "Open or create a workspace controller from the Playground workbench."))
+    h("p", { className: "pg-note" }, ready ? msg("可以先和主控讨论题意、补充专业判断或审阅验证计划，再决定是否派工。", "Discuss the challenge, add domain insight or review a validation plan with the controller before deciding whether to assign work.") : msg("请从 Playground 工作台打开或创建工作区主控。", "Open or create a workspace controller from the Playground workbench."))
   );
 }
 __name(ControllerWelcome, "ControllerWelcome");
@@ -11280,17 +16154,61 @@ var plugin = {
     const controllerTarget = (0, import_dsh_client_store2.createSnapshotStore)(null);
     const controllerTaskChanges = (0, import_dsh_client_store2.createSnapshotStore)(void 0);
     const submissionChanges = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
-    const materialRevisions = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
-    const materialChanges = {
-      subscribe: /* @__PURE__ */ __name((listener) => materialRevisions.subscribe(listener), "subscribe"),
-      revision: /* @__PURE__ */ __name((sessionId) => materialRevisions.getSnapshot().get(sessionId) ?? 0, "revision"),
-      publish(sessionId) {
-        const next = new Map(materialRevisions.getSnapshot());
-        next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
-        materialRevisions.set(next);
-      }
-    };
+    const browser = globalThis.window;
+    let credentialChanges = browser?.BroadcastChannel && new browser.BroadcastChannel("dsh-playground.credentials");
+    ctx.effect(() => () => {
+      const channel = credentialChanges;
+      credentialChanges = void 0;
+      channel?.close();
+    });
     const controllerSelection = { workspaceId: "", sessionId: "" };
+    const controllerDrafts = /* @__PURE__ */ new Map();
+    const appliedStarters = /* @__PURE__ */ new WeakMap();
+    ctx.effect(() => () => {
+      for (const release of controllerDrafts.values()) release();
+    });
+    function retainControllerDraft(sessionId) {
+      if (!sessionId || controllerDrafts.has(sessionId) || !ctx.sessions?.retain) return;
+      const binding = ctx.sessions.binding?.(sessionId);
+      if (!binding || !ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView) return;
+      const resolver = ctx.get?.("conversation")?.input;
+      const input = resolver?.for?.(binding.ctx);
+      const hasAttachments = /* @__PURE__ */ __name(() => input.state.getSnapshot().attachmentIds.length > 0, "hasAttachments");
+      const submissionPending = /* @__PURE__ */ __name(() => {
+        try {
+          return resolver.requestDraftInitialization?.(binding, { whenDraftExists: "keep" }) === "blocked";
+        } catch {
+          return false;
+        }
+      }, "submissionPending");
+      if (!input || !hasAttachments() && !submissionPending()) return;
+      const ref = ctx.sessions.retain(sessionId, { source: "playgroundControllerDraft" });
+      let timer;
+      const unsubscribe = input.state.subscribe(update);
+      function update() {
+        clearTimeout(timer);
+        if (ctx.sessions.binding(sessionId) !== binding) {
+          release();
+          return;
+        }
+        if (hasAttachments()) return;
+        if (submissionPending()) timer = setTimeout(update, 250);
+        else release();
+      }
+      __name(update, "update");
+      function release() {
+        if (controllerDrafts.get(sessionId) !== release) return;
+        controllerDrafts.delete(sessionId);
+        clearTimeout(timer);
+        unsubscribe();
+        ref.release();
+      }
+      __name(release, "release");
+      controllerDrafts.set(sessionId, release);
+      void ref.ready.catch(release);
+      update();
+    }
+    __name(retainControllerDraft, "retainControllerDraft");
     const developerTools = ctx.configForms?.developerTools?.enabled;
     const controllerTrajectory = {
       getSnapshot: /* @__PURE__ */ __name(() => developerTools?.getSnapshot() === true && ctx.slots.entries("conversation.view").some(({ options: options2 }) => options2.id === TRAJECTORY_VIEW_ID), "getSnapshot"),
@@ -11315,9 +16233,9 @@ var plugin = {
       if (/\s/.test(token)) throw new Error(msg("令牌中不能有空格或换行，请从网站重新复制。", "Copy the token again without spaces or line breaks."));
       return token;
     }, "tokenInput");
-    const storeToken = /* @__PURE__ */ __name(async (name, token) => {
+    const storeToken = /* @__PURE__ */ __name(async (name2, token) => {
       try {
-        await ctx.remote.credentials.set(name, token);
+        await ctx.remote.credentials.set(name2, token);
       } catch {
         throw new Error(msg("无法把令牌保存到 DSH 凭据存储，请重试。", "Could not save the token in DSH. Please try again."));
       }
@@ -11327,6 +16245,8 @@ var plugin = {
     const actions = {
       controllerSelection,
       controllerTaskChanges,
+      retainControllerDraft,
+      credentialChanges,
       diagnostics: createDiagnostics(),
       authoringMemory: { workspaceId: "", workspaces: /* @__PURE__ */ new Map() },
       pickAuthorDirectory: /* @__PURE__ */ __name(() => ctx.uiWorkspace.pickDirectory(), "pickAuthorDirectory"),
@@ -11343,6 +16263,7 @@ var plugin = {
       }, "addTaskWorkspace"),
       openTask: /* @__PURE__ */ __name((sessionId) => ctx.uiWorkspace.openSession(sessionId), "openTask"),
       openControllerChat: /* @__PURE__ */ __name((sessionId, workspaceId) => {
+        if (sessionId !== controllerSelection.sessionId) retainControllerDraft(controllerSelection.sessionId);
         if (workspaceId) controllerSelection.workspaceId = workspaceId;
         if (workspaceId !== void 0) controllerTarget.set({ workspaceId, sessionId });
         const opened = ctx.uiWorkspace.openSession(sessionId);
@@ -11366,19 +16287,16 @@ var plugin = {
         ctx.layout.selectPanel("playground");
       }, "openWorkbench"),
       refreshProjections: /* @__PURE__ */ __name((sessionId) => ctx.sessions.refreshProjections(sessionId), "refreshProjections"),
-      materialChanges,
       submissionChanges,
       query,
       releaseChecks,
       setControllerCodexAccess: /* @__PURE__ */ __name((enabled, signal) => requestHost("setControllerCodexAccess", { enabled }, signal), "setControllerCodexAccess"),
       installRelease: /* @__PURE__ */ __name((version2) => requestHost("installRelease", { version: version2 }), "installRelease"),
-      materials: /* @__PURE__ */ __name((input) => requestHost("materials", input), "materials"),
       submission: /* @__PURE__ */ __name((input) => requestHost("submission", input), "submission"),
       run: /* @__PURE__ */ __name(async (sessionId, input) => {
-        const result = await ctx.remote.commands.execute(sessionId, `/playground ${JSON.stringify(input)}`, []);
-        if (!result.ok) throw new Error(result.error.message);
-        if (!result.value) throw new Error(msg("Playground 命令未注册，请重启 DSH 加载插件。", "Restart DSH to register the Playground command."));
-        const text = result.value.result.text;
+        const result = await requestHost("taskCommand", { sessionId, input });
+        if (result.ok === false) throw new Error(result.error.message);
+        const text = result.text;
         if (!text?.startsWith("{")) throw new Error(text || msg("Playground 未返回操作结果。", "Playground returned no result."));
         return JSON.parse(text);
       }, "run"),
@@ -11389,6 +16307,7 @@ var plugin = {
           await ctx.remote.credentials.set("PLAYGROUND_PASSWORD", password);
           const result = await ctx.connection.rpc.call("/api", "playgroundQueries/login", { args: { input: { email } } }).catch(() => ({ ok: false, error: { code: "transport" } }));
           if (!result.ok) throw new Error(queryFailure(result.error));
+          if (result.value?.ok !== false || result.value.error?.code === "identity_unavailable") credentialChanges?.postMessage(null);
           if (result.value?.ok === false) throw new Error(safeMessage(result.value.error?.message) || msg("Playground 登录失败，请重试。", "Playground sign-in failed. Please try again."));
           return result.value;
         } finally {
@@ -11398,7 +16317,10 @@ var plugin = {
       }, "login"),
       // The API token goes only to the DSH credential store, never into an RPC, a command or a conversation.
       // The Host reads it from there per operation, for its own requests and for the CLI it starts.
-      saveToken: /* @__PURE__ */ __name(async (value) => storeToken("PLAYGROUND_TOKEN", tokenInput(value)), "saveToken"),
+      saveToken: /* @__PURE__ */ __name(async (value) => {
+        await storeToken("PLAYGROUND_TOKEN", tokenInput(value));
+        credentialChanges?.postMessage(null);
+      }, "saveToken"),
       previewToken: /* @__PURE__ */ __name(async (value) => {
         const token = tokenInput(value);
         const ticket = await requestHost("startAccountSwitch", {});
@@ -11419,6 +16341,7 @@ var plugin = {
         } catch {
           throw new Error(msg("无法清除 DSH 凭据存储中的令牌，请重试。", "Could not remove the token from DSH. Please try again."));
         }
+        credentialChanges?.postMessage(null);
       }, "clearToken")
     };
     ctx.effect(() => {
@@ -11450,9 +16373,62 @@ var plugin = {
       return ctx.slots.register({
         name: "playground.controller.content",
         store: typeof store2 === "object" ? store2 : void 0,
-        inject: /* @__PURE__ */ __name(() => ({ hooks: { controllerTrajectory } }), "inject")
+        inject: /* @__PURE__ */ __name((sessionId) => {
+          const binding = ctx.sessions?.binding?.(sessionId);
+          return {
+            hooks: { controllerTrajectory },
+            initializeDraft(expectedId, prompt) {
+              if (!binding || binding.sessionId !== sessionId || expectedId !== sessionId || controllerSelection.sessionId !== sessionId || ctx.sessions.binding(sessionId) !== binding || !(ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView > 0)) return "stale";
+              const input = ctx.get?.("conversation")?.input;
+              if (typeof input?.requestDraftInitialization !== "function") return "blocked";
+              try {
+                const composer = input.for?.(binding.ctx);
+                const before = composer?.state?.getSnapshot?.();
+                const starter = appliedStarters.get(binding);
+                const currentStarter = starter && (before?.phase === "plain" || before?.phase === "claimed") && before.draft === starter.text && before.draftRev === starter.draftRev ? starter : null;
+                const repeated = currentStarter?.prompt === prompt;
+                const replaceStarter = before?.phase === "plain" && currentStarter?.onlyPreset;
+                const hasText = before && (before.draft !== "" || before.occurrences.length > 0);
+                const whenDraftExists = replaceStarter ? "replace" : hasText || before?.attachmentIds.length > 0 ? "append" : "keep";
+                const result = repeated ? "applied" : input.requestDraftInitialization(binding, { prompt, whenDraftExists });
+                if (result !== "applied") return result;
+                const appended = whenDraftExists === "append" && hasText;
+                const after = composer?.state?.getSnapshot?.();
+                if (!repeated) {
+                  if (after?.phase === "plain" || after?.phase === "claimed") {
+                    appliedStarters.set(binding, {
+                      prompt,
+                      text: after.draft,
+                      draftRev: after.draftRev,
+                      onlyPreset: after.phase === "plain" && !appended && after.draft === prompt && after.occurrences.length === 0
+                    });
+                  } else {
+                    appliedStarters.delete(binding);
+                  }
+                }
+                try {
+                  composer?.focus?.();
+                } catch {
+                }
+                if (repeated) return currentStarter.onlyPreset ? "unchanged" : "unchanged-with-copy";
+                if (replaceStarter) return "replaced";
+                return appended ? "appended" : "applied";
+              } catch {
+                return "blocked";
+              }
+            }
+          };
+        }, "inject")
       }, ControllerSessionContent);
     }));
+    ctx.slots.inject("conversation.input.dock", () => ctx.slots.register({
+      name: "conversation.input.dock",
+      id: "playground.controller.starters"
+    }, ControllerStarterDock));
+    ctx.slots.inject("conversation.input.overlay", () => ctx.slots.register({
+      name: "conversation.input.overlay",
+      id: "playground.controller.starter-preview"
+    }, ControllerStarterPreview));
     ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
       name: "sidebar.panellist",
       id: "playground",
@@ -11478,6 +16454,29 @@ var plugin = {
     });
   }
 };
+/* @lezer/common, @lezer/highlight, @lezer/markdown
+MIT License
+
+Copyright (C) 2018, 2020 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+*/
     return module.exports.plugin;
   },
 });

@@ -6,6 +6,7 @@ import { createDiagnostics } from './settings/diagnostics.js';
 import { createReleaseChecks } from './settings/release-checks.js';
 import { locales } from './shared/locale.js';
 import { ControllerPanel, ControllerSession, ControllerSessionContent, TRAJECTORY_VIEW_ID } from './controller/index.js';
+import { ControllerStarterDock, ControllerStarterPreview } from './controller/starters.js';
 import { PlaygroundWorkbench } from './workbench.js';
 import { TaskStartOverlay } from './tasks/start.js';
 import { PlaygroundToolCard } from './cards/tool.js';
@@ -39,17 +40,53 @@ const plugin = {
     const controllerTarget = createSnapshotStore(null);
     const controllerTaskChanges = createSnapshotStore(undefined);
     const submissionChanges = createSnapshotStore(new Map());
-    const materialRevisions = createSnapshotStore(new Map());
-    const materialChanges = {
-      subscribe: (listener) => materialRevisions.subscribe(listener),
-      revision: (sessionId) => materialRevisions.getSnapshot().get(sessionId) ?? 0,
-      publish(sessionId) {
-        const next = new Map(materialRevisions.getSnapshot());
-        next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
-        materialRevisions.set(next);
-      },
-    };
+    const browser = globalThis.window;
+    let credentialChanges = browser?.BroadcastChannel && new browser.BroadcastChannel('dsh-playground.credentials');
+    ctx.effect(() => () => {
+      const channel = credentialChanges;
+      credentialChanges = undefined;
+      channel?.close();
+    });
     const controllerSelection = { workspaceId: '', sessionId: '' };
+    const controllerDrafts = new Map();
+    const appliedStarters = new WeakMap();
+    ctx.effect(() => () => { for (const release of controllerDrafts.values()) release(); });
+    function retainControllerDraft(sessionId) {
+      if (!sessionId || controllerDrafts.has(sessionId) || !ctx.sessions?.retain) return;
+      const binding = ctx.sessions.binding?.(sessionId);
+      if (!binding || !ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView) return;
+      const resolver = ctx.get?.('conversation')?.input;
+      const input = resolver?.for?.(binding.ctx);
+      const hasAttachments = () => input.state.getSnapshot().attachmentIds.length > 0;
+      const submissionPending = () => {
+        // An attachment-only send clears the rail without changing the visible input phase.
+        // An initialization request without a prompt checks admission without editing the draft.
+        try { return resolver.requestDraftInitialization?.(binding, { whenDraftExists: 'keep' }) === 'blocked'; }
+        catch { return false; }
+      };
+      if (!input || (!hasAttachments() && !submissionPending())) return;
+      const ref = ctx.sessions.retain(sessionId, { source: 'playgroundControllerDraft' });
+      let timer;
+      const unsubscribe = input.state.subscribe(update);
+      function update() {
+        clearTimeout(timer);
+        if (ctx.sessions.binding(sessionId) !== binding) { release(); return; }
+        if (hasAttachments()) return;
+        // A successful attachment-only send can settle without another input snapshot.
+        if (submissionPending()) timer = setTimeout(update, 250);
+        else release();
+      }
+      function release() {
+        if (controllerDrafts.get(sessionId) !== release) return;
+        controllerDrafts.delete(sessionId);
+        clearTimeout(timer);
+        unsubscribe();
+        ref.release();
+      }
+      controllerDrafts.set(sessionId, release);
+      void ref.ready.catch(release);
+      update();
+    }
     const developerTools = ctx.configForms?.developerTools?.enabled;
     const controllerTrajectory = {
       getSnapshot: () => developerTools?.getSnapshot() === true
@@ -80,8 +117,7 @@ const plugin = {
     const releaseChecks = createReleaseChecks(query, () => globalThis.window?.localStorage);
     ctx.effect(() => () => releaseChecks.cancel());
     const actions = {
-      controllerSelection,
-      controllerTaskChanges,
+      controllerSelection, controllerTaskChanges, retainControllerDraft, credentialChanges,
       diagnostics: createDiagnostics(),
       authoringMemory: { workspaceId: '', workspaces: new Map() },
       pickAuthorDirectory: () => ctx.uiWorkspace.pickDirectory(),
@@ -96,6 +132,7 @@ const plugin = {
       },
       openTask: (sessionId) => ctx.uiWorkspace.openSession(sessionId),
       openControllerChat: (sessionId, workspaceId) => {
+        if (sessionId !== controllerSelection.sessionId) retainControllerDraft(controllerSelection.sessionId);
         if (workspaceId) controllerSelection.workspaceId = workspaceId;
         if (workspaceId !== undefined) controllerTarget.set({ workspaceId, sessionId });
         const opened = ctx.uiWorkspace.openSession(sessionId);
@@ -119,17 +156,15 @@ const plugin = {
         ctx.layout.selectPanel('playground');
       },
       refreshProjections: (sessionId) => ctx.sessions.refreshProjections(sessionId),
-      materialChanges, submissionChanges,
+      submissionChanges,
       query, releaseChecks,
       setControllerCodexAccess: (enabled, signal) => requestHost('setControllerCodexAccess', { enabled }, signal),
       installRelease: version => requestHost('installRelease', { version }),
-      materials: (input) => requestHost('materials', input),
       submission: (input) => requestHost('submission', input),
       run: async (sessionId, input) => {
-        const result = await ctx.remote.commands.execute(sessionId, `/playground ${JSON.stringify(input)}`, []);
-        if (!result.ok) throw new Error(result.error.message);
-        if (!result.value) throw new Error(msg('Playground 命令未注册，请重启 DSH 加载插件。', 'Restart DSH to register the Playground command.'));
-        const text = result.value.result.text;
+        const result = await requestHost('taskCommand', { sessionId, input });
+        if (result.ok === false) throw new Error(result.error.message);
+        const text = result.text;
         if (!text?.startsWith('{')) throw new Error(text || msg('Playground 未返回操作结果。', 'Playground returned no result.'));
         return JSON.parse(text);
       },
@@ -141,6 +176,7 @@ const plugin = {
           const result = await ctx.connection.rpc.call('/api', 'playgroundQueries/login', { args: { input: { email } } })
             .catch(() => ({ ok: false, error: { code: 'transport' } }));
           if (!result.ok) throw new Error(queryFailure(result.error));
+          if (result.value?.ok !== false || result.value.error?.code === 'identity_unavailable') credentialChanges?.postMessage(null);
           if (result.value?.ok === false) throw new Error(safeMessage(result.value.error?.message) || msg('Playground 登录失败，请重试。', 'Playground sign-in failed. Please try again.'));
           return result.value;
         } finally {
@@ -149,7 +185,10 @@ const plugin = {
       },
       // The API token goes only to the DSH credential store, never into an RPC, a command or a conversation.
       // The Host reads it from there per operation, for its own requests and for the CLI it starts.
-      saveToken: async (value) => storeToken('PLAYGROUND_TOKEN', tokenInput(value)),
+      saveToken: async (value) => {
+        await storeToken('PLAYGROUND_TOKEN', tokenInput(value));
+        credentialChanges?.postMessage(null);
+      },
       previewToken: async (value) => {
         const token = tokenInput(value);
         const ticket = await requestHost('startAccountSwitch', {});
@@ -168,6 +207,7 @@ const plugin = {
       clearToken: async () => {
         try { await ctx.remote.credentials.unset('PLAYGROUND_TOKEN'); }
         catch { throw new Error(msg('无法清除 DSH 凭据存储中的令牌，请重试。', 'Could not remove the token from DSH. Please try again.')); }
+        credentialChanges?.postMessage(null);
       },
     };
     ctx.effect(() => {
@@ -197,8 +237,58 @@ const plugin = {
       // Its owner has registered the shared Session store by the time it declares conversation.view.
       const store = ctx.slots.entries('conversation.session').find((entry) => entry.children?.['conversation.view'])?.store;
       return ctx.slots.register({ name: 'playground.controller.content', store: typeof store === 'object' ? store : undefined,
-        inject: () => ({ hooks: { controllerTrajectory } }) }, ControllerSessionContent);
+        inject: (sessionId) => {
+          const binding = ctx.sessions?.binding?.(sessionId);
+          return {
+            hooks: { controllerTrajectory },
+            initializeDraft(expectedId, prompt) {
+              if (!binding || binding.sessionId !== sessionId || expectedId !== sessionId
+                || controllerSelection.sessionId !== sessionId || ctx.sessions.binding(sessionId) !== binding
+                || !(ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView > 0)) return 'stale';
+              const input = ctx.get?.('conversation')?.input;
+              if (typeof input?.requestDraftInitialization !== 'function') return 'blocked';
+              try {
+                const composer = input.for?.(binding.ctx);
+                const before = composer?.state?.getSnapshot?.();
+                const starter = appliedStarters.get(binding);
+                const currentStarter = starter && (before?.phase === 'plain' || before?.phase === 'claimed')
+                  && before.draft === starter.text && before.draftRev === starter.draftRev ? starter : null;
+                const repeated = currentStarter?.prompt === prompt;
+                const replaceStarter = before?.phase === 'plain' && currentStarter?.onlyPreset;
+                const hasText = before && (before.draft !== '' || before.occurrences.length > 0);
+                const whenDraftExists = replaceStarter ? 'replace'
+                  : hasText || before?.attachmentIds.length > 0 ? 'append' : 'keep';
+                const result = repeated ? 'applied' : input.requestDraftInitialization(binding, { prompt, whenDraftExists });
+                if (result !== 'applied') return result;
+
+                const appended = whenDraftExists === 'append' && hasText;
+                const after = composer?.state?.getSnapshot?.();
+                if (!repeated) {
+                  if (after?.phase === 'plain' || after?.phase === 'claimed') {
+                    appliedStarters.set(binding, { prompt, text: after.draft, draftRev: after.draftRev,
+                      onlyPreset: after.phase === 'plain' && !appended && after.draft === prompt && after.occurrences.length === 0 });
+                  } else {
+                    appliedStarters.delete(binding);
+                  }
+                }
+                // Focus is best effort after the draft has already been applied.
+                try { composer?.focus?.(); } catch {}
+                if (repeated) return currentStarter.onlyPreset ? 'unchanged' : 'unchanged-with-copy';
+                if (replaceStarter) return 'replaced';
+                return appended ? 'appended' : 'applied';
+              } catch {
+                return 'blocked';
+              }
+            },
+          };
+        } }, ControllerSessionContent);
     }));
+    ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+      name: 'conversation.input.dock', id: 'playground.controller.starters',
+    }, ControllerStarterDock));
+    ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
+      name: 'conversation.input.overlay', id: 'playground.controller.starter-preview',
+    }, ControllerStarterPreview));
     ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
       name: 'sidebar.panellist', id: 'playground', order: 20, label: () => 'Playground', locale: 'playground',
     }, PlaygroundIcon));

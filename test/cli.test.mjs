@@ -8,6 +8,7 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 import { compareVersions, createPlaygroundCli, displayCredentialsPath, parseCliUpdate } from '../lib/cli.js';
 import { windowsJobLaunch } from '../lib/windows-process.js';
+import { normalizeSettings } from '../lib/host/settings.js';
 
 // Polling and watchdogs must keep real time while CLI deadlines are mocked.
 const realSetTimeout = setTimeout;
@@ -132,7 +133,7 @@ writeFileSync(${JSON.stringify(marker)}, 'started'); console.log('[]');`),
 
 test('a missing CLI is still reported as before', async () => {
   const command = `playground-missing-${process.pid}`;
-  const cli = createPlaygroundCli({ command });
+  const cli = createPlaygroundCli({ command, baseUrl: 'http://offline.invalid' });
   await assert.rejects(() => cli.authLogin('demo', 'synthetic-password', {}),
     (error) => error.code === (process.platform === 'win32' ? 'cli_not_found' : 'ENOENT') && error.started === false
       && (process.platform !== 'win32' || !error.message.includes(command)));
@@ -877,6 +878,87 @@ if (argv[0] === 'update-check') console.log(JSON.stringify(state.update));`);
 const minutes = (count) => count * 60 * 1000;
 const OUTDATED = { current: '0.1.43', latest: '0.1.47', checked: true, update_available: true };
 const UP_TO_DATE = { current: '0.1.47', latest: '0.1.47', checked: true, update_available: false };
+
+test('[onboarding] local CLI checks return version facts and classify failures without relaying command output', async () => {
+  const { cli, set, log } = await statefulCli('local version');
+  assert.deepEqual(await cli.checkVersion(), { status: 'runnable', version: '0.1.43' });
+  assert.deepEqual(await cli.updateStatus(), { current: '0.1.43', latest: '0.1.47' });
+  assert.deepEqual(await cli.checkVersion(), { status: 'runnable', version: '0.1.43' });
+  await set('unrecognized output', OUTDATED);
+  assert.deepEqual(await cli.checkVersion(), { status: 'invalid_version' });
+  await set('', OUTDATED, true);
+  assert.deepEqual(await cli.checkVersion(), { status: 'failed' });
+  assert.deepEqual(await loggedCalls(log), [['--version'], ['update-check'], ['--version'], ['--version'], ['--version']]);
+  const missing = createPlaygroundCli({ command: join(root, 'does-not-exist') });
+  assert.deepEqual(await missing.checkVersion(), { status: 'not_found' });
+  const command = await fakeCli(join(root, 'probe', 'slow.mjs'), HANG);
+  const slow = createPlaygroundCli({ command, timeoutMs: 100, killGraceMs: GRACE });
+  assert.deepEqual(await slow.checkVersion(), { status: 'timeout' });
+  await withEnv({ PATH: root }, async () => {
+    assert.deepEqual(await createPlaygroundCli({ command }).checkVersion(), { status: 'node_missing' });
+  });
+});
+
+test('[onboarding] configured CLI timeouts produce valid millisecond deadlines', async () => {
+  for (const [input, expected] of [[1200.5, 1200], ['1200.5', 1200], ['3000', 3000], [0.5, 1],
+    [2 ** 31, 2147483647], [0, 120000], [-1, 120000], [Infinity, 120000], ['invalid', 120000]]) {
+    assert.equal(normalizeSettings({ cliTimeoutMs: input }).cliTimeoutMs, expected);
+  }
+  const command = await fakeCli(join(root, 'probe', 'version.mjs'), "console.log('2.0.0');");
+  const { cliTimeoutMs } = normalizeSettings({ cliTimeoutMs: 1200.5 });
+  assert.deepEqual(await createPlaygroundCli({ command, timeoutMs: cliTimeoutMs }).checkVersion(), { status: 'runnable', version: '2.0.0' });
+});
+
+test('[onboarding] Windows cmd wrappers identify missing Node across localized diagnostics', { skip: process.platform !== 'win32' }, async (t) => {
+  const wrapperRoot = await mkdtemp(join(process.cwd(), '.cli-probe-'));
+  const command = join(wrapperRoot, 'probe.cmd');
+  t.after(async () => {
+    await rm(command, { force: true });
+    await rmdir(wrapperRoot);
+  });
+  const cli = createPlaygroundCli({ command, baseUrl: 'http://offline.invalid' });
+  await withEnv({ PATH: wrapperRoot }, async () => {
+    for (const [line, status] of [
+      ['node --version', 'node_missing'],
+      ["echo 'node.exe' 不是内部或外部命令，也不是可运行的程序 1>&2", 'node_missing'],
+      ['echo ""node.exe"" 不是内部或外部命令，也不是可运行的程序 1>&2', 'node_missing'],
+      ['other-missing-command --version', 'failed'],
+      ['echo node configuration failed 1>&2', 'failed'],
+    ]) {
+      await writeFile(command, `@echo off\r\n${line}\r\nexit /b 1\r\n`);
+      assert.deepEqual(await cli.checkVersion(), { status }, line);
+    }
+  });
+});
+
+test('[onboarding] cached advisories retain their version observation until a successful recheck', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+  const { cli, set } = await statefulCli('advisory-observation');
+  const showEvidence = { includeObservation: true };
+  const cached = await cli.updateStatus(showEvidence);
+  assert.equal(cached.current, OUTDATED.current);
+  await set(UP_TO_DATE.current, UP_TO_DATE);
+  const installed = await cli.checkVersion(undefined, showEvidence);
+  assert.equal(installed.version, UP_TO_DATE.current);
+  assert.ok(cached.observedAt < installed.observedAt);
+  assert.deepEqual(await cli.updateStatus(showEvidence), cached);
+
+  await set(OUTDATED.current, OUTDATED, true);
+  t.mock.timers.tick(31_000);
+  assert.deepEqual(await cli.updateStatus(showEvidence), cached);
+
+  await set('unparseable version', OUTDATED);
+  t.mock.timers.tick(31_000);
+  assert.deepEqual(await cli.updateStatus(showEvidence), cached);
+
+  await set(OUTDATED.current, OUTDATED);
+  t.mock.timers.tick(31_000);
+  const rechecked = await cli.updateStatus(showEvidence);
+  assert.equal(rechecked.current, cached.current);
+  assert.equal(rechecked.latest, cached.latest);
+  assert.ok(rechecked.observedAt > installed.observedAt);
+  assert.deepEqual(await cli.updateStatus(), { current: cached.current, latest: cached.latest });
+});
 
 test('updateStatus: a warning ends when the CLI is updated, and each result keeps its own lifetime', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });

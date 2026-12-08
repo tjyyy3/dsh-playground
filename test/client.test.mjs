@@ -3,7 +3,8 @@ import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createPlaygroundClient } from '../lib/api.js';
+import { createPlaygroundClient, normalizeAttempt } from '../lib/api.js';
+import { presentationMeta } from '../lib/host/views.js';
 import { readCompetitionNotices } from '../lib/competition-notices.js';
 import { createControllerHandoff } from '../lib/controller/handoff.js';
 import { controllerKey } from '../lib/controller/projection.js';
@@ -38,8 +39,15 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
   let hooks;
   let cursor;
   let layoutEffects;
+  const contexts = new Map();
   const sameDeps = (a, b) => Boolean(a && b) && a.length === b.length && a.every((dep, index) => Object.is(dep, b[index]));
   const React = {
+    createContext(initial) {
+      const context = { Provider: Symbol('provider'), value: initial };
+      contexts.set(context.Provider, context);
+      return context;
+    },
+    useContext: (context) => context.value,
     useId: () => 'fixture-id',
     useRef: (initial) => {
       const index = cursor++;
@@ -138,6 +146,13 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
     layoutEffects.forEach((effect) => effect());
     return tree;
   }
+  function renderScoped(provider, Component, props) {
+    const context = contexts.get(provider.type);
+    const previous = context.value;
+    context.value = provider.props.value;
+    try { return render(Component, props); }
+    finally { context.value = previous; }
+  }
   const unmount = (Component) => {
     states.get(Component)?.forEach((slot) => slot?.cleanup?.());
     states.delete(Component);
@@ -159,7 +174,7 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
     await settle();
     return render(element.type, element.props);
   }
-  return { plugin, registrations, disposers, find, render, unmount, effects, workbench, mount, stateWrites,
+  return { plugin, registrations, disposers, find, render, renderScoped, unmount, effects, workbench, mount, stateWrites,
     installEffects: () => { for (const register of effectRegistrations.splice(0)) disposers.push(register()); },
     disposeEffects: () => { for (const dispose of disposers.splice(0).reverse()) dispose?.(); } };
 }
@@ -792,11 +807,11 @@ test('F-01: opening a task drawer dispatches one submit request and closes corre
 });
 
 // Open the task drawer for one session in the given workflow state and render its TaskWorkflow.
-function taskDrawer(f, getState, run, { access = true, running = false, materials, submission } = {}) {
+function taskDrawer(f, getState, run, { access = true, running = false, submission } = {}) {
   const Main = f.registrations.get('playground.library').Component;
   const session = { id: 's', displayTitle: 'Playground · Fixture', retainedBy: { mainView: 1 }, running };
   const props = { useSessions: (select) => select({ ids: ['s'], byId: { s: session }, projectionsBySession: { s: { state: 'ready', values: { playgroundTask: getState() } } } }),
-    useSessionAccess: () => access, refreshProjections: async () => {}, run, materials, submission, openTask: () => {}, openChat: () => {}, login: async () => {}, t: (s) => s };
+    useSessionAccess: () => access, refreshProjections: async () => {}, run, submission, openTask: () => {}, openChat: () => {}, login: async () => {}, t: (s) => s };
   const row = f.find(f.render(Main, props), (n) => n.type?.name === 'TaskSummaryRow');
   f.find(f.render(row.type, row.props), (n) => n.props?.className === 'pg-task-row-select').props.onClick();
   return () => {
@@ -853,56 +868,6 @@ test('#74 r1: historical confirm commands use their registered sanitizing render
   assert.match(text(card), /确认提交/);
   assert.doesNotMatch(text(card), /historical-private-token|private-card-code|private-material-content/);
   assert.equal(f.find(card, (node) => node.type === 'button'), undefined);
-});
-
-test('external material UI defaults to one operation and only a click grants and resumes the check', async (t) => {
-  const f = await clientFixture(t);
-  const calls = [];
-  const request = { requestId: 'synthetic-request', operation: 'check', purpose: 'challenge-materials',
-    scopes: [{ path: '/synthetic/outside', kind: 'directory', recursive: false }] };
-  const state = { task: { challengeId: 'fixture', title: 'Fixture' }, materialAccess: request };
-  let pending = true;
-  const materials = async (input) => {
-    calls.push(input);
-    if (input.action === 'status') return { ok: true, requests: pending ? [request] : [], grants: [] };
-    pending = false;
-    return { ok: true, operation: 'check', input: { action: 'materials', challenge_id: 'fixture', material_request_id: request.requestId } };
-  };
-  const run = async (...args) => { calls.push(args); return { ok: true }; };
-  const workflow = taskDrawer(f, () => state, run, { materials });
-  const panel = f.find(workflow(), (node) => node.type?.name === 'MaterialPermissions');
-  const view = await f.mount(panel);
-  assert.equal(f.find(view, (node) => node.type === 'select').props.value, 'operation');
-  assert.equal(f.find(view, (node) => node.props?.type === 'checkbox').props.checked, false);
-  assert.match(text(view), /仅直接文件.*仅本次操作允许/s);
-  assert.match(text(view), /此授权不代表同意提交/);
-  assert.deepEqual(calls, [{ action: 'status', sessionId: 's' }]);
-  await buttonLabeled(f, view, '允许引用并继续记录').props.onClick();
-  assert.deepEqual(calls[1], { action: 'authorize', requestId: request.requestId, scope: 'operation', recursive: false, sessionId: 's' });
-  assert.deepEqual(calls[2], ['s', { action: 'materials', challenge_id: 'fixture', material_request_id: request.requestId }]);
-});
-
-test('external material UI names recursive task scope and lets the user revoke it', async (t) => {
-  const f = await clientFixture(t);
-  const calls = [];
-  const request = { requestId: 'synthetic-request', operation: 'check', scopes: [{ path: '/synthetic/outside', kind: 'directory', recursive: false }] };
-  const materials = async (input) => {
-    calls.push(input);
-    if (input.action === 'status') return { ok: true, requests: [request], grants: [{ ...request.scopes[0], recursive: true }] };
-    return { ok: true, operation: 'check', input: { action: 'check' } };
-  };
-  const workflow = taskDrawer(f, () => ({ task: { challengeId: 'fixture' }, materialAccess: request }), async () => ({ ok: true }), { materials });
-  const panel = f.find(workflow(), (node) => node.type?.name === 'MaterialPermissions');
-  let view = await f.mount(panel);
-  f.find(view, (node) => node.type === 'select').props.onChange({ target: { value: 'task' } });
-  f.find(view, (node) => node.props?.type === 'checkbox').props.onChange({ target: { checked: true } });
-  view = f.render(panel.type, panel.props);
-  await buttonLabeled(f, view, '允许引用并继续记录').props.onClick();
-  assert.equal(calls[1].scope, 'task');
-  assert.equal(calls[1].recursive, true);
-  assert.match(text(view), /目录（含子目录）/);
-  await buttonLabeled(f, f.render(panel.type, panel.props), '撤销本任务全部材料授权').props.onClick();
-  assert.ok(calls.some((input) => input.action === 'revoke' && input.sessionId === 's'));
 });
 
 test('task details offer no working-mode selector for a participation task', async (t) => {
@@ -1228,11 +1193,11 @@ test('a partial task start retries opening the created conversation without crea
   const instruction = '请打开已创建的对话 partial-task，并用 playground_bind_task 恢复。';
   const starts = [], opened = [];
   const { registrations, find, render } = await clientFixture(t, {
-    remote: { commands: { execute: async (sessionId, command) => {
-      assert.match(command, /^\/playground /);
-      starts.push([sessionId, JSON.parse(command.slice('/playground '.length))]);
+    connection: { rpc: { call: async (_route, method, { args: { input } }) => {
+      assert.equal(method, 'playgroundQueries/taskCommand');
+      starts.push([input.sessionId, input.input]);
       const text = JSON.stringify({ ok: false, sessionId: 'partial-task', error: { code: 'task_context_failed', message: instruction } });
-      return { ok: true, value: { result: { kind: 'error', text } } };
+      return { ok: true, value: { ok: true, text } };
     } } },
     uiWorkspace: { openSession: async (id) => {
       opened.push(id);
@@ -1323,7 +1288,7 @@ test('the controller dialog inspects the selected workspace and opens native cha
   }
   let { dialog, tree } = await inspectSelected();
   assert.match(text(tree), /\/workspace-b/);
-  assert.match(text(tree), /DSH 子智能体.*独立对话/);
+  assert.match(text(tree), /能否改用 DSH 子智能体.*主控所用的 DSH 模式/);
   assert.match(text(tree), /初始化会请当前 DSH 模型确认主控角色/);
   assert.deepEqual(calls, [['/api', 'playgroundQueries/inspectController', { workspaceId: 'b' }]]);
   await button(tree, '创建主控对话').props.onClick();
@@ -1357,11 +1322,11 @@ test('the controller dialog inspects the selected workspace and opens native cha
   assert.deepEqual(calls.at(-2), ['native', 'controller']);
 });
 
-test('the native controller welcome offers a task the user can type without starting an agent turn', async (t) => {
+test('the native controller welcome invites discussion before assigning work', async (t) => {
   const { registrations, render } = await clientFixture(t);
   const { Component } = registrations.get('playground-controller');
   const tree = render(Component, { node: { outcome: { kind: 'success' } } });
-  assert.match(text(tree), /在下方输入.*让 Codex 只读检查/);
+  assert.match(text(tree), /讨论题意.*审阅验证计划.*决定是否派工/);
 });
 
 test('workbench reads, re-entry, search, filters and source-session changes never execute a command', async (t) => {
@@ -2673,7 +2638,7 @@ async function historyFixture(t, respond, state, options) {
   const main = f.registrations.get('playground.library');
   const session = { id: 's', displayTitle: 'Playground · Fixture', retainedBy: { mainView: 1 }, projectionValues: { playgroundTask: state } };
   // The host's real zh translator, so rows render the same `progress.*` text as the task row and drawer.
-  const props = { ...main.definition.inject(), t: f.zh, useSessionAccess: () => true, refreshProjections: async () => {},
+  const props = { ...main.definition.inject(), t: f.zh, account: options?.account, useSessionAccess: () => true, refreshProjections: async () => {},
     useSessions: (select) => select({ ids: ['s'], byId: { s: session }, projectionsBySession: { s: { state: 'ready', values: { playgroundTask: state } } } }) };
   const row = f.find(f.render(main.Component, props), (node) => node.type?.name === 'TaskSummaryRow');
   f.find(f.render(row.type, row.props), (node) => node.props?.className === 'pg-task-row-select').props.onClick();
@@ -3178,7 +3143,7 @@ const buttonLabelled = (label) => (node) => node.type === 'button' && (node.prop
 
 // The catalog panel with one card. Detail reads stay pending until a test resolves them, so each
 // test controls the order in which reads settle. `open` clicks "查看详情" and mounts the drawer.
-async function challengeDrawerHarness(t) {
+async function challengeDrawerHarness(t, renderFactorySlot) {
   const reads = [];
   const call = (_path, _method, { args: { input } }, signal) => {
     if (input.action === 'catalog') return Promise.resolve({ ok: true, value: { webBase: 'https://play.bohrium.com', competitions: { items: [] }, challenges: { items: [challengeCard] } } });
@@ -3192,6 +3157,7 @@ async function challengeDrawerHarness(t) {
   t.after(() => { delete globalThis.document; });
   const handoffs = [];
   const catalogElement = f.workbench(undefined, false, { start: (challenge) => handoffs.push(challenge) }).catalog;
+  catalogElement.props.renderFactorySlot = renderFactorySlot;
   await f.mount(catalogElement);
   const catalog = () => f.render(catalogElement.type, catalogElement.props);
   const drawerElement = () => f.find(catalog(), (node) => node.type?.name === 'ChallengeDetailDrawer');
@@ -3500,18 +3466,40 @@ test('"查看详情" opens a challenge drawer that reads the detail once and sho
   assert.deepEqual(opened, [['https://play.bohrium.com/challenge/a%20b%2Fc', '_blank', 'noopener,noreferrer']]);
 });
 
-test('challenge overview identifies missing scoring and artifact limits and has no discussion tab', async (t) => {
-  const harness = await challengeDrawerHarness(t);
-  harness.open();
-  await harness.respond(0, challengeDetail());
-  const tree = harness.view();
-  const tabs = findAll(tree, (node) => node.props?.role === 'tab');
-  assert.deepEqual(tabs.map((node) => text(node)), ['概览', '题面全文', '资源 · 1']);
-  for (const section of ['评分构成', '提交物限制', '提交次数上限']) {
-    const panel = harness.f.find(tree, (node) => node.props?.['aria-label'] === section);
-    assert.ok(panel, section);
-    assert.match(text(panel), /未查到/);
-    assert.doesNotMatch(text(panel), /\d/);
+test('the overview opens the selected statement tab and reports the round deadline in Beijing', async (t) => {
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail({ roundEndAt: '2026-12-04T12:00:00+00:00' }));
+  const tree = h.view();
+  assert.deepEqual(findAll(tree, (n) => n.props?.role === 'tab').map(text), ['概览', '题面全文', '资源 · 1']);
+  assert.match(text(tree), /评分方式和交付要求以题面为准/);
+  assert.match(text(tree), /本轮截止：12 月 4 日 20:00（北京时间）/);
+  let focused = false;
+  h.f.find(tree, (n) => n.props?.role === 'tab' && text(n) === '题面全文').props.ref.current = { focus() { focused = true; } };
+  h.f.find(tree, buttonLabelled('查看题面')).props.onClick();
+  assert.ok(focused);
+  const shown = h.view();
+  assert.equal(text(h.f.find(shown, (n) => n.props?.role === 'tab' && n.props['aria-selected'])), '题面全文');
+  assert.equal(text(h.f.find(shown, (n) => n.type === 'pre')), challengeDetail().content);
+});
+
+test('an empty statement retains the official web entry and a null deadline stays absent', async (t) => {
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail({ content: '  ', roundEndAt: null }));
+  assert.doesNotMatch(text(h.view()), /本轮截止/);
+  h.f.find(h.view(), buttonLabelled('查看题面')).props.onClick();
+  assert.match(text(h.view()), /暂无可读题面/);
+  assert.equal(findAll(h.view(), isOpenWeb).length, 1);
+});
+
+test('statement quota keeps total and unspecified periods distinct', async (t) => {
+  for (const [content, expected] of [['每人限 5 次', '累计最多提交 5 次'], ['at most 2 submissions', '题面写明最多提交 2 次']]) {
+    const h = await challengeDrawerHarness(t);
+    h.open();
+    await h.respond(0, challengeDetail({ content }));
+    assert.ok(text(h.f.find(h.view(), (n) => n.props?.['aria-label'] === '提交次数上限')).includes(expected));
+    h.unmountDrawer();
   }
 });
 
@@ -3530,27 +3518,46 @@ test('the detail drawer labels a stated daily limit and opens the existing parti
   assert.equal(h.handoffs.length, 0);
 });
 
-test('the challenge statement is collapsed until "展开题面" and then shows plain text with its line breaks', async (t) => {
-  const h = await challengeDrawerHarness(t);
+test('statement text is immediately readable verbatim when the factory is unavailable', async (t) => {
+  const content = '# Heading\r\n\r\n  [file](./notes.md)  \r\n\r\n~~literal~~\n';
+  for (const factory of [undefined, () => null, (_name, _input, { fallback }) => fallback, () => { throw Error('unavailable'); }]) {
+    const h = await challengeDrawerHarness(t, factory);
+    h.open();
+    await h.respond(0, challengeDetail({ content, truncated: true, contentLimit: 1234 }));
+    const tree = selectChallengeTab(h, '题面全文');
+    assert.equal(findAll(tree, (node) => node.type === 'pre').map(text).join(''), content);
+    assert.match(text(tree), /题面超过 1234 字，这里只显示前 1234 字/);
+    h.unmountDrawer();
+  }
+});
+
+test('statement formatting removes destinations and isolates literal examples before the factory', async (t) => {
+  const inputs = [];
+  const factory = (slot, input, { fallback }) => {
+    assert.equal(slot, 'conversation.chat.reasoning.content');
+    assert.equal(input.running, false);
+    inputs.push(input.text);
+    return { type: 'markdown', props: { children: [input.text] } };
+  };
+  const h = await challengeDrawerHarness(t, factory);
   h.open();
-  // The note's number is the Host's `contentLimit`, not a number written into the Client.
-  await h.respond(0, challengeDetail({ content: '# Heading\n\n**bold** line 2', truncated: true, contentLimit: 1234 }));
-  let tree = selectChallengeTab(h, '题面全文');
-  assert.equal(h.f.find(tree, (node) => node.type === 'pre'), undefined);
-  assert.doesNotMatch(text(tree), /Heading/);
-  const toggle = h.f.find(tree, buttonLabelled('展开题面'));
-  assert.equal(toggle.props['aria-expanded'], false);
-  toggle.props.onClick();
-  tree = h.view();
-  const statement = h.f.find(tree, (node) => node.type === 'pre');
-  assert.equal(statement.props.className, 'pg-statement');
-  // The statement is one text child, unchanged: no markdown rendering, line breaks kept.
-  assert.deepEqual(statement.props.children, ['# Heading\n\n**bold** line 2']);
-  assert.equal(h.f.find(tree, buttonLabelled('收起题面')).props['aria-expanded'], true);
-  assert.match(text(tree), /题面超过 1234 字，这里只显示前 1234 字/);
-  assert.doesNotMatch(text(tree), /50000/);
-  h.f.find(tree, buttonLabelled('收起题面')).props.onClick();
-  assert.equal(h.f.find(h.view(), (node) => node.type === 'pre'), undefined);
+  const table = '| Item | Score |\n|-|-|\n| Error < 5 | $x < y$ |';
+  const displayMath = '$$\nx < y\n$$';
+  const code = '![example](https://images.example.test/demo.png)\n~~~';
+  const content = [table, '- first\n- second', '$x_i$ and $y^2$', displayMath,
+    '![figure](https://images.example.test/plot.png) · [paper](./paper.pdf)',
+    '![ref][image] · [notes][file]', '[image]: https://images.example.test/ref.png', '[file]: file:///notes',
+    'www.example.test', 'https://external.example.test', '    example\n      second line', '`https://code.example.test`', '<img src="literal.png">',
+    '```txt\n' + code + '\n```'].join('\n\n');
+  await h.respond(0, challengeDetail({ content }));
+  const tree = selectChallengeTab(h, '题面全文');
+  assert.deepEqual(inputs.filter(Boolean), [table, '- first\n- second', '$x_i$ and $y^2$', displayMath,
+    'figure · paper', 'ref · notes', '~~~\nexample\n  second line\n~~~', '~~~~txt\n' + code + '\n~~~~']);
+  const literal = findAll(tree, (n) => n.type === 'pre').map(text).join('');
+  for (const example of ['www.example.test', 'https://external.example.test', '`https://code.example.test`', '<img src="literal.png">']) {
+    assert.ok(literal.includes(example));
+  }
+  assert.equal(findAll(tree, isOpenWeb).length, 1);
 });
 
 test('a truncated statement without a usable contentLimit names no number', async (t) => {
@@ -3558,7 +3565,7 @@ test('a truncated statement without a usable contentLimit names no number', asyn
     const h = await challengeDrawerHarness(t);
     h.open();
     await h.respond(0, challengeDetail({ truncated: true, ...(contentLimit === undefined ? {} : { contentLimit }) }));
-    h.f.find(selectChallengeTab(h, '题面全文'), buttonLabelled('展开题面')).props.onClick();
+    selectChallengeTab(h, '题面全文');
     const content = text(h.view());
     assert.match(content, /题面过长，这里只显示前一部分；完整题面请在网页中查看。/, String(contentLimit));
     assert.doesNotMatch(content, /题面超过/, String(contentLimit));
@@ -3592,13 +3599,18 @@ test('the challenge drawer subscribes to Escape once and calls the newest close'
   assert.equal(h.reads[0].signal.aborted, true);
 });
 
-test('a gated challenge statement asks the user to read it on the web', async (t) => {
-  const h = await challengeDrawerHarness(t);
+test('a gated statement never reaches the overview, the read action, or the factory', async (t) => {
+  let rendered = 0;
+  const h = await challengeDrawerHarness(t, () => { rendered++; });
   h.open();
-  await h.respond(0, challengeDetail({ contentGated: true, content: '' }));
+  await h.respond(0, challengeDetail({ contentGated: true, content: 'private fixture' }));
+  assert.match(text(h.view()), /题面需要权限，请在网页中查看/);
+  assert.equal(h.f.find(h.view(), buttonLabelled('查看题面')), undefined);
+  assert.doesNotMatch(text(h.view()), /private fixture/);
   const tree = selectChallengeTab(h, '题面全文');
   assert.match(text(tree), /题面需要权限，请在网页中查看/);
-  assert.equal(h.f.find(tree, buttonLabelled('展开题面')), undefined);
+  assert.doesNotMatch(text(tree), /private fixture/);
+  assert.equal(rendered, 0);
   assert.equal(findAll(tree, isOpenWeb).length, 1);
 });
 
@@ -6901,15 +6913,25 @@ test('#58: a submission whose upload failed is polled until the platform closes 
 // #57: playground_submit gets its own tool card; an approved submission shows its receipt like the 确认提交 card.
 
 
-test('drawer shows only current account submissions and separates ordinary counts from quota usage', async (t) => {
+test('drawer shows the current account count below Submit using the same history read', async (t) => {
   const state = historyTask({ submissionLimits: [{ challengeId: 'fixture', source: 'platform', limit: 5 }] });
   const f = await historyFixture(t, () => attemptsPage([
     { id: 301, challenge_id: 'fixture', created_at: new Date().toISOString() },
     { id: 302, authorId: 'other', challenge_id: 'fixture', created_at: new Date().toISOString() },
-  ]), state);
+  ]), state, { account: 'test-user' });
   assert.deepEqual(historyRows(f.panel).map((row) => row.match(/#(\d+)/)[1]), ['301']);
-  const counts = text(f.find(f.panel, (node) => node.props?.className === 'pg-note pg-submission-counts'));
-  assert.match(counts, /当前账号累计 1 次.*已提交 1 次，占名额次数未知。次数上限：平台曾返回上限 5 次/);
+  const render = (element) => f.render(element.type, element.props);
+  const drawer = render(f.drawer);
+  const selected = f.find(drawer, (node) => node.type?.name === 'SelectedTask');
+  const workflow = render(render(selected));
+  const countLine = f.find(workflow, (node) => node.props?.className === 'pg-note pg-submission-counts');
+  assert.match(text(countLine), /当前账号累计 1 次.*已提交 1 次，占名额次数未知。次数上限：平台曾返回上限 5 次/);
+  const group = f.find(workflow, (node) => node.props?.children?.includes(countLine));
+  assert.ok(findButton(group.props.children[group.props.children.indexOf(countLine) - 1], '提交'));
+  assert.match(text(workflow), /留空不代表材料已经齐全/);
+  assert.equal(f.find(render(f.find(drawer, isHistory)), (node) => node.props?.className === 'pg-note pg-submission-counts'), undefined);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.calls[0][2].args.input.expectedAccountId, 'test-user');
 });
 
 test('the scoped controller renderer mounts native content only for the verified session', async (t) => {
@@ -6925,9 +6947,277 @@ test('the scoped controller renderer mounts native content only for the verified
   assert.equal(calls.length, 0);
   assert.equal(text(render(child, { ...props, sessionId: 'controller' })).trim(), 'native');
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], ['playground.controller.content', { phase: 'active', hero: false, canSwitchView: true }]);
+  assert.deepEqual(calls[0], ['playground.controller.content', { expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true }]);
   assert.notEqual(render(child, { ...props, sessionId: 'controller', useSession: (select) => select({ openState: 'error' }) }), 'native');
   assert.equal(calls.length, 1);
+});
+
+test('switching controllers retains the native owner of unsent attachments until the draft is cleared', async (t) => {
+  let attachmentIds = [];
+  let notify;
+  let held = 0;
+  const binding = { sessionId: 'A', ctx: {} };
+  const f = await clientFixture(t, {
+    sessions: {
+      binding: (id) => id === 'A' ? binding : undefined,
+      list: { getSnapshot: () => ({ byId: { A: { retainedBy: { mainView: 1 } } } }) },
+      retain(id) {
+        assert.equal(id, 'A');
+        held++;
+        return { ready: Promise.resolve(binding), release() { held--; } };
+      },
+    },
+    get: () => ({ input: { for(scope) {
+      assert.equal(scope, binding.ctx);
+      return { state: { getSnapshot: () => ({ attachmentIds }), subscribe(fn) { notify = fn; return () => { notify = undefined; }; } } };
+    } } }),
+  });
+  const { retainControllerDraft } = f.registrations.get('main').definition.inject();
+  retainControllerDraft('A');
+  assert.equal(held, 0);
+  attachmentIds = ['native-image'];
+  retainControllerDraft('A');
+  retainControllerDraft('A');
+  retainControllerDraft('different');
+  assert.equal(held, 1);
+  attachmentIds = [];
+  notify();
+  assert.equal(held, 0);
+  assert.equal(notify, undefined);
+});
+
+for (const outcome of ['failure', 'success']) {
+  test(`switching workspaces preserves the native attachment send through ${outcome}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const binding = { sessionId: 'A', ctx: {} };
+    const attachment = 'native-image';
+    const listeners = new Set();
+    let attachmentIds = [attachment];
+    let pending = false;
+    let mainView = true;
+    let retained = 0;
+    let disposed = false;
+    const publish = () => { for (const notify of listeners) notify(); };
+    const disposeIfUnowned = () => { if (!mainView && !retained) disposed = true; };
+    const f = await clientFixture(t, {
+      sessions: {
+        binding: (id) => id === 'A' && !disposed ? binding : undefined,
+        list: { getSnapshot: () => ({ byId: { A: { retainedBy: { mainView: Number(mainView) } } } }) },
+        retain(id) {
+          assert.equal(id, 'A');
+          retained++;
+          return { ready: Promise.resolve(binding), release() { retained--; disposeIfUnowned(); } };
+        },
+      },
+      get: () => ({ input: {
+        for: () => ({ state: {
+          getSnapshot: () => ({ attachmentIds, phase: 'plain' }),
+          subscribe(notify) { listeners.add(notify); return () => listeners.delete(notify); },
+        } }),
+        requestDraftInitialization(target, options) {
+          assert.equal(target, binding);
+          assert.equal(options.prompt, undefined);
+          assert.notEqual(options.whenDraftExists, 'replace');
+          return pending ? 'blocked' : 'preserved';
+        },
+      } }),
+      uiWorkspace: { async openSession(id) { mainView = id === 'A'; disposeIfUnowned(); } },
+      layout: { selectPanel() {} },
+    });
+    const actions = f.registrations.get('main').definition.inject();
+    actions.controllerSelection.sessionId = 'A';
+
+    pending = true;
+    attachmentIds = [];
+    publish();
+    await actions.openControllerChat('B', 'other-workspace');
+    pending = false;
+    if (outcome === 'failure') {
+      if (!disposed) {
+        attachmentIds = [attachment];
+        publish();
+      }
+      await actions.openControllerChat('A', 'original-workspace');
+      assert.deepEqual(attachmentIds, [attachment]);
+      attachmentIds = [];
+      publish();
+    } else {
+      assert.equal(disposed, false, 'the send must survive leaving the workspace');
+      t.mock.timers.tick(1000);
+      assert.equal(disposed, true, 'success can settle without publishing another draft event');
+    }
+    assert.equal(retained, 0);
+    assert.equal(listeners.size, 0);
+  });
+}
+
+test('starter clicks resolve the captured native binding against the current controller and main view', async (t) => {
+  const bindings = new Map(['A', 'B'].map((sessionId) => [sessionId, { sessionId }]));
+  let mainView = 'A';
+  const requests = [];
+  let input = { requestDraftInitialization(binding, options) { requests.push([binding, options]); return 'applied'; } };
+  const f = await clientFixture(t, {
+    sessions: { binding: (id) => bindings.get(id), list: { getSnapshot: () => ({ byId: { [mainView]: { retainedBy: { mainView: 1 } } } }) } },
+    get: (name) => { assert.equal(name, 'conversation'); return { input }; },
+  });
+  const selection = f.registrations.get('main').definition.inject().controllerSelection;
+  selection.sessionId = 'A';
+  const { inject } = f.registrations.get('playground.controller.content').definition;
+  const a = inject('A');
+  const b = inject('B');
+  assert.deepEqual(requests, []);
+  assert.equal(a.initializeDraft('A', 'plan'), 'applied');
+  assert.equal(a.initializeDraft('B', 'plan'), 'stale');
+  selection.sessionId = 'B';
+  assert.equal(a.initializeDraft('A', 'plan'), 'stale');
+  assert.equal(b.initializeDraft('B', 'plan'), 'stale');
+  mainView = 'B';
+  assert.equal(b.initializeDraft('B', 'review'), 'applied');
+  assert.deepEqual(requests, [[bindings.get('A'), { prompt: 'plan', whenDraftExists: 'keep' }],
+    [bindings.get('B'), { prompt: 'review', whenDraftExists: 'keep' }]]);
+  input = undefined;
+  assert.equal(b.initializeDraft('B', 'review'), 'blocked');
+  bindings.set('B', { sessionId: 'B' });
+  assert.equal(b.initializeDraft('B', 'review'), 'stale');
+  bindings.delete('B');
+  assert.equal(b.initializeDraft('B', 'review'), 'stale');
+  assert.equal(requests.length, 2);
+});
+
+test('controller starters only fill on selection and can copy without altering the draft', async (t) => {
+  const f = await clientFixture(t, {}, { localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null } });
+  const { Component } = f.registrations.get('playground.controller.content');
+  let result = 'applied';
+  const requests = [];
+  const props = { sessionId: 'A', expectedId: 'A', phase: 'hero', useControllerTrajectory: () => false, renderFactorySlot: () => null,
+    initializeDraft(id, prompt) { requests.push([id, prompt]); return result; } };
+  const element = f.find(f.render(Component, props), (node) => node.type?.name === 'ControllerStarterScope');
+  const provider = () => f.render(element.type, element.props);
+  const dock = f.registrations.get('playground.controller.starters').Component;
+  const preview = f.registrations.get('playground.controller.starter-preview').Component;
+  let input = { draft: '' };
+  const render = () => f.renderScoped(provider(), dock, { sessionId: 'A', input });
+  const overlay = (sessionId = 'A') => f.renderScoped(provider(), preview, { sessionId });
+  const renderPreview = (sessionId = 'A') => f.find(overlay(sessionId), (node) => node.props?.['data-visible'] === true);
+  const button = (label) => f.find(render(), buttonLabelled(label));
+  const click = (label) => button(label).props.onClick();
+  assert.equal(findAll(render(), (node) => node.type === 'button').length, 5);
+  assert.deepEqual(requests, []);
+  assert.equal(f.render(dock, { sessionId: 'A' }), null);
+  assert.equal(f.renderScoped(provider(), dock, { sessionId: 'B' }), null);
+  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
+  assert.match(text(renderPreview()), /\[challenge ID\]/);
+  assert.equal(overlay().props['aria-hidden'], true);
+  assert.equal(overlay('B'), null);
+  assert.deepEqual(requests, []);
+  button('Review results').props.onPointerLeave();
+  assert.equal(renderPreview(), undefined);
+  button('Review the plan first').props.onFocus({ currentTarget: { matches: () => true } });
+  assert.match(text(renderPreview()), /validation plan/);
+  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
+  assert.match(text(renderPreview()), /questionable findings/);
+  button('Review results').props.onPointerLeave();
+  assert.match(text(renderPreview()), /validation plan/);
+  button('Review the plan first').props.onBlur();
+  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
+  button('Review the plan first').props.onFocus({ currentTarget: { matches: () => true } });
+  assert.match(text(renderPreview()), /validation plan/);
+  button('Review the plan first').props.onBlur();
+  assert.match(text(renderPreview()), /questionable findings/);
+  click('Review the plan first');
+  assert.equal(renderPreview(), undefined);
+  const prompt = requests[0][1];
+  assert.match(prompt, /\[challenge ID\].*Wait for my confirmation/);
+  assert.match(text(render()), /Edit it before sending/);
+  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  click('Review results');
+  assert.match(requests.at(-1)[1], /\[challenge ID\].*Wait for my confirmation/i);
+  input = { draft: requests.at(-1)[1] };
+  result = 'replaced';
+  click('Check progress');
+  assert.match(requests.at(-1)[1], /\[challenge ID\].*conclusions/);
+  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  const copied = [];
+  let denied = false;
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
+    if (denied) throw Error('denied');
+    copied.push(value);
+  } } }));
+  input = { draft: 'User text' };
+  result = 'appended';
+  click('Review the plan first');
+  result = 'unchanged-with-copy';
+  click('Review the plan first');
+  await click('Copy suggestion');
+  input = { draft: '', attachmentIds: ['image'] };
+  result = 'applied';
+  click('Review the plan first');
+  result = 'unchanged';
+  click('Review the plan first');
+  await click('Copy suggestion');
+  assert.deepEqual(copied, [prompt, prompt]);
+  input = { draft: prompt, attachmentIds: [] };
+  click('Review the plan first');
+  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  copied.length = 0;
+  for (const fallback of ['preserved', 'blocked', 'stale']) {
+    result = fallback;
+    click('Review the plan first');
+    assert.ok(f.find(render(), buttonLabelled('Copy suggestion')));
+  }
+  assert.deepEqual(copied, []);
+  await click('Copy suggestion');
+  assert.deepEqual(copied, [prompt]);
+  denied = true;
+  await click('Copy suggestion');
+  assert.ok(text(render()).includes(prompt));
+  assert.equal(requests.length, 11);
+  assert.ok(requests.every(([id]) => id === 'A'));
+});
+
+test('starter switches replace an untouched preset and append after personal edits with attachments', async (t) => {
+  const binding = { sessionId: 'A', ctx: {} };
+  let snapshot = { draft: '', draftRev: 0, phase: 'plain', attachmentIds: ['native-image'], occurrences: [] };
+  let focused = 0;
+  const f = await clientFixture(t, {
+    sessions: { binding: () => binding, list: { getSnapshot: () => ({ byId: { A: { retainedBy: { mainView: 1 } } } }) } },
+    get: () => ({ input: {
+      for: () => ({ state: { getSnapshot: () => snapshot }, focus: () => { focused++; } }),
+      requestDraftInitialization(target, { prompt, whenDraftExists }) {
+        assert.equal(target, binding);
+        if (snapshot.phase !== 'plain' && snapshot.phase !== 'claimed') return 'blocked';
+        const draft = whenDraftExists === 'append' && snapshot.draft ? snapshot.draft + '\n\n' + prompt : prompt;
+        snapshot = { ...snapshot, draft, draftRev: snapshot.draftRev + 1 };
+        return 'applied';
+      },
+    } }),
+  });
+  f.registrations.get('main').definition.inject().controllerSelection.sessionId = 'A';
+  const select = f.registrations.get('playground.controller.content').definition.inject('A').initializeDraft;
+  assert.equal(select('A', 'first preset'), 'applied');
+  assert.equal(snapshot.draft, 'first preset');
+  const firstPreset = snapshot;
+  assert.equal(select('A', 'first preset'), 'unchanged');
+  assert.equal(snapshot, firstPreset);
+  assert.equal(select('A', 'second preset'), 'replaced');
+  assert.equal(snapshot.draft, 'second preset');
+  snapshot = { ...snapshot, draft: 'my own edited draft', draftRev: snapshot.draftRev + 1 };
+  assert.equal(select('A', 'third preset'), 'appended');
+  assert.equal(snapshot.draft, 'my own edited draft\n\nthird preset');
+  const appended = snapshot;
+  assert.equal(select('A', 'third preset'), 'unchanged-with-copy');
+  assert.equal(snapshot, appended);
+  assert.deepEqual(snapshot.attachmentIds, ['native-image']);
+  snapshot = { ...snapshot, draft: '/native-command', phase: 'claimed', draftRev: snapshot.draftRev + 1 };
+  assert.equal(select('A', 'fourth preset'), 'appended');
+  const claimed = snapshot;
+  assert.equal(select('A', 'fourth preset'), 'unchanged-with-copy');
+  assert.equal(snapshot, claimed);
+  assert.equal(select('A', 'fifth preset'), 'appended');
+  assert.equal(snapshot.draft, '/native-command\n\nfourth preset\n\nfifth preset');
+  snapshot = { ...snapshot, phase: 'submitting' };
+  assert.equal(select('A', 'not applied'), 'blocked');
+  assert.equal(focused, 8);
 });
 
 test('controller trajectory availability follows developer tools and registered views and disposes both subscriptions', async (t) => {
@@ -6983,7 +7273,7 @@ test('the embedded controller starts in chat and can switch to and from the nati
       inspect: (id) => { nativeViewRequest = { view: 'trajectory', focus: id }; } } };
   };
   const props = {
-    sessionId: 'controller', phase: 'active', hero: false, canSwitchView: true,
+    sessionId: 'controller', expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true,
     useControllerTrajectory: (select) => select(trajectory?.getSnapshot()),
     useStore: (select) => select({ view: 'trajectory', viewRequest: nativeViewRequest }),
     renderFactorySlot: (name, _input, options) => {
@@ -6992,21 +7282,27 @@ test('the embedded controller starts in chat and can switch to and from the nati
     },
   };
   const renderedView = (tree) => f.find(tree, (node) => node.type === 'native-view').props.view;
+  const starters = (tree) => f.find(tree, (node) => node.type?.name === 'ControllerStarterScope').props.enabled || undefined;
   const switcher = (tree) => f.find(tree, (node) => node.props?.['aria-label'] === '主控视图');
   const button = (tree, label) => f.find(switcher(tree), (node) => node.type === 'button' && text(node) === label);
   let tree = f.render(Component, props);
+  assert.ok(starters(tree));
+  assert.equal(starters(f.render(Component, { ...props, phase: 'settling' })), undefined);
+  assert.equal(starters(f.render(Component, { ...props, expectedId: 'other' })), undefined);
   assert.equal(renderedView(tree), 'chat');
   assert.equal(button(tree, '对话').props['aria-pressed'], true);
 
   button(tree, '轨迹').props.onClick();
   tree = f.render(Component, props);
   assert.equal(renderedView(tree), 'trajectory');
+  assert.equal(starters(tree), undefined);
   assert.equal(button(tree, '轨迹').props['aria-pressed'], true);
   assert.equal(renderedView(f.render(Component, { ...props, sessionId: 'second' })), 'chat');
 
   button(tree, '对话').props.onClick();
   tree = f.render(Component, props);
   assert.equal(renderedView(tree), 'chat');
+  assert.ok(starters(tree));
   f.effects.length = 0;
   f.find(tree, (node) => node.type === 'native-view').props.inspect('tool-call-123');
   f.render(Component, props);
@@ -7204,6 +7500,32 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
 }
 
 const existingController = (sessionId) => ({ kind: 'existing', sessionId, archived: false });
+
+test('[onboarding] Home and handoff report the same workspace-scoped provider check', async (t) => {
+  const h = await controllerHandoffHarness(t);
+  h.cardButton().props.onClick();
+  const dialog = h.f.find(h.view(), (node) => node.type?.name === 'ControllerHandoffDialog');
+  h.modal().props.onClose();
+  h.f.find(h.view(), buttonLabelled('首页')).props.onClick();
+  const home = h.f.find(h.view(), (node) => node.type?.name === 'HomePanel');
+  const workspace = { workspaceId: 'one', title: 'One' };
+  for (const [selected, codex, status, detail] of [
+    [workspace, 'registered', '就绪', /已检测到 Codex 提供方/],
+    [workspace, 'unavailable', '待核实', /取决于主控所用的 DSH 模式/],
+    [workspace, undefined, '待完成', /尚无检查结果/],
+    [undefined, 'registered', '待完成', /选择工作区后检查/],
+  ]) {
+    const inputs = { workspace: selected, inspection: codex && { kind: 'absent', codex } };
+    const tree = h.f.render(home.type, { ...home.props, ...inputs });
+    const row = h.f.find(tree, (node) => node.type === 'li' && text(node).includes('子智能体检查'));
+    assert.match(text(row), detail);
+    assert.equal(text(h.f.find(row, (node) => node.props?.className === 'pg-home-step-status')), status);
+    const modal = h.f.render(dialog.type, { ...dialog.props, ...inputs });
+    const hint = h.f.find(modal, (node) => node.props?.className === 'pg-handoff-codex');
+    assert.equal(text(hint).trim(), text(h.f.find(row, (node) => node.type === 'small')).trim());
+  }
+  assert.deepEqual(h.calls, []);
+});
 const admittedController = ({ sessionId, notice }) => ({ kind: 'accepted', sessionId, ...(notice && { noticeKey: notice.key }) });
 
 const noticeScope = 'https://play.example';
@@ -7239,6 +7561,7 @@ test('coordinate participation in a fresh install offers workspace registration 
     pickDirectory: async () => '/chosen-for-contest', query: noticeQuery(singleNotice), dispatch: admittedController });
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   assert.match(text(h.modal()), /还没有工作区/);
+  assert.match(text(h.modal()), /助手在所选工作区的赛题专用子目录中工作.*首次参赛可先添加一个专用工作区/);
   assert.equal(h.modalButton('确认交给主控'), undefined);
   await h.modalButton('添加工作区…').props.onClick();
   await h.refresh();
@@ -7887,7 +8210,6 @@ test('controller login indicator follows verified auth status and opens connecti
   ]) {
     const auth = f.find(f.render(Main, props), (node) => node.type?.name === 'AuthStatusPanel');
     await f.mount({ ...auth, props: { ...auth.props, query: async () => answer } });
-    f.effects.at(-1)();
     assert.equal(indicator().props['data-status'], status);
     assert.equal(text(indicator()).trim(), label);
   }
@@ -7913,17 +8235,12 @@ test('the login indicator retains the account mark until a delayed recheck finis
   f.find(tree(), (node) => node.props?.title === '连接设置').props.onClick();
   const auth = f.find(tree(), (node) => node.type?.name === 'AuthStatusPanel');
   const panel = await f.mount(auth);
-  f.effects.at(-1)();
   assert.equal(text(mark()), 'IN');
   const checking = f.find(panel, buttonLabelled('重新检测')).props.onClick();
-  f.render(auth.type, auth.props);
-  f.effects.at(-1)();
   assert.equal(f.find(tree(), (node) => node.props?.title === '连接设置').props['data-status'], 'checking');
   assert.equal(text(mark()), 'IN');
   next.resolve({ authenticated: false, reason: 'rejected' });
   await checking;
-  f.render(auth.type, auth.props);
-  f.effects.at(-1)();
   assert.equal(mark(), undefined);
 });
 
@@ -8632,7 +8949,6 @@ test('controller groups use platform and challenge ids while retaining every chi
   render(); f.effects.splice(0).filter((effect) => effect.deps?.[2] === props.controllerTasks).forEach((effect) => cleanups.push(effect())); await settle();
   const auth = f.find(render(), (node) => node.type?.name === 'AuthStatusPanel');
   await f.mount(auth);
-  f.effects.at(-1)();
   buttonLabeled(f, render(), '任务详情').props.onClick();
   let tree = render();
   const groups = findAll(tree, (node) => node.props?.className === 'pg-controller-challenge');
@@ -9074,6 +9390,7 @@ test('sending to the sole displayed Codex chat uses its ID even if another chat 
     expectedThreadId: original.threadId, message: 'Follow up here' });
 });
 
+
 const homeReply = {
   ok: true, stats: { challenges: 41, disciplines: 7, attempts: 321, discussions: 12, knights: 19 },
   competitions: [{ id: 'season:field-trial', kind: 'season', season: 'field-trial', nameZh: '野外测量练习赛',
@@ -9104,17 +9421,33 @@ async function homeFixture(t, reply = homeReply, extra = {}) {
     renderSlot: (name, input) => { calls.push([name, input]); return null; }, ...extra };
   const render = () => f.render(Component, props);
   const home = () => f.find(render(), (node) => node.type?.name === 'HomePanel');
-  const mount = async () => {
+  const renderHome = (overrides) => {
     const element = home();
-    assert.ok(element, 'home is mounted');
-    f.effects.length = 0;
-    f.render(element.type, element.props);
-    const cleanups = f.effects.splice(0).map((effect) => effect());
-    t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
-    await settle();
-    return f.render(element.type, element.props);
+    return element && f.render(element.type, { ...element.props, ...overrides });
   };
-  return { f, props, Component, calls, render, home, mount };
+  const bindEffects = (element) => renderWithEffects(f, element, (node, next) => f.render(node.type, next));
+  const controller = bindEffects({ type: Component });
+  let content;
+  const unmountHome = () => { content?.unmount(); content = undefined; };
+  const commit = (overrides) => {
+    const tree = controller.update(props);
+    const element = f.find(tree, (node) => node.type?.name === 'HomePanel');
+    if (element) (content ??= bindEffects(element)).update({ ...element.props, ...overrides });
+    else unmountHome();
+  };
+  const unmount = () => { unmountHome(); controller.unmount(); };
+  t.after(unmount);
+  const mount = async (overrides) => {
+    commit(overrides);
+    await settle();
+    return renderHome(overrides);
+  };
+  return { f, props, Component, calls, render, home, renderHome, mount, commit, unmount };
+}
+
+function overviewRefresh(page, tree = page.render()) {
+  const tooltip = page.f.find(tree, (node) => node.props?.role === 'tooltip' && text(node) === '刷新平台概览');
+  return tooltip && page.f.find(tree, (node) => node.type === 'button' && node.props['aria-labelledby'] === tooltip.props.id);
 }
 
 async function readHomeAndCatalogProgress(t, { participation = false } = {}) {
@@ -9144,9 +9477,8 @@ async function readHomeAndCatalogProgress(t, { participation = false } = {}) {
   globalThis.document = { addEventListener() {}, removeEventListener() {} };
   t.after(() => { delete globalThis.document; });
   f.find(page.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: account }, webBase);
-  const home = page.home();
   await page.mount();
-  const renderHome = () => f.render(home.type, { ...home.props, taskRows: controllerRows, controllerRows });
+  const renderHome = () => page.renderHome({ taskRows: controllerRows, controllerRows });
   buttonLabeled(f, renderHome(), challenge.titleZh).props.onClick();
 
   const library = f.registrations.get('playground.library');
@@ -9202,6 +9534,27 @@ test('[home] defaults to home, remembers a tab on remount, and the brand returns
   assert.equal(tab('首页').props['aria-selected'], true);
 });
 
+test('[home] places the overview refresh immediately before Help and only on Home', async (t) => {
+  const page = await homeFixture(t);
+  const tree = page.render();
+  const header = page.f.find(tree, (node) => node.type === 'header' && node.props.className === 'pg-controller-bar');
+  const actions = page.f.find(header, (node) => node.props?.className === 'pg-controller-account').props.children.filter(Boolean);
+  const refresh = overviewRefresh(page, header);
+  const help = buttonLabeled(page.f, header, '帮助');
+  assert.ok(refresh);
+  assert.ok(help);
+  assert.equal(overviewRefresh(page, actions[actions.indexOf(help) - 1]), refresh);
+  assert.equal(page.f.find(refresh, (node) => node.type === 'svg').props['aria-hidden'], true);
+  for (const label of ['主控', '赛题', '提交', '出题']) {
+    page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === label).props.onClick();
+    assert.equal(overviewRefresh(page), undefined, label);
+  }
+  page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '首页').props.onClick();
+  assert.ok(overviewRefresh(page));
+  page.f.find(page.render(), (node) => node.props?.title === '连接设置').props.onClick();
+  assert.equal(overviewRefresh(page), undefined);
+});
+
 test('[home] displays all home blocks and opens the existing challenge details drawer', async (t) => {
   const page = await homeFixture(t);
   const tree = await page.mount();
@@ -9209,21 +9562,93 @@ test('[home] displays all home blocks and opens the existing challenge details d
     assert.ok(text(tree).includes(label), label);
   }
   buttonLabeled(page.f, tree, '比较虚构地图').props.onClick();
-  const home = page.home();
-  const drawer = page.f.find(page.f.render(home.type, home.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
+  const drawer = page.f.find(page.renderHome(), (node) => node.type?.name === 'ChallengeDetailDrawer');
   assert.equal(drawer.props.challenge.id, 'fixture-maps');
+});
+
+test('Home and Catalog restore Escape focus after reading the formatted XRD statement', async (t) => {
+  const content = '平台用隐藏测试案例运行该 Skill，按固定检查点评测实际交付物。\n\n## GitHub 公开作品链接（5 分）';
+  for (const entry of ['home', 'catalog']) {
+    await t.test(entry, async (t) => {
+      const challenge = { id: 'xrd-60bd1981', titleZh: '科研绘图·XRD 图稿自查与修复' };
+      const reply = { ...homeReply, challenges: [challenge] };
+      const page = await homeFixture(t, reply, {
+        renderFactorySlot: (name, input) => ({ type: 'markdown', props: { name, children: [input.text] } }),
+        query: async (input) => {
+          if (input.action === 'catalog') return { ok: true, challenges: { items: [challenge] } };
+          if (input.action === 'challenge') return { ...challenge, content, contentGated: false };
+          return homeSectionReply(reply, input);
+        },
+      });
+      const { f } = page;
+      const dom = focusDom(t);
+      const library = f.registrations.get('playground.library');
+      const panel = entry === 'catalog' ? f.find(f.render(library.Component, {
+        ...page.props, libraryOnly: true, section: 'catalog',
+      }), (node) => node.type?.name === 'CatalogPanel') : undefined;
+      const owner = entry === 'home' ? () => page.renderHome() : () => f.render(panel.type, panel.props);
+      const initial = entry === 'home' ? await page.mount() : await f.mount(panel);
+      const heading = dom.node('heading');
+      const headingRef = f.find(initial, (n) => n.type === (entry === 'home' ? 'h1' : 'h2')).props.ref;
+      if (typeof headingRef === 'function') headingRef(heading);
+      else headingRef.current = heading;
+      for (const removed of [false, true]) {
+        const trigger = buttonLabeled(f, owner(), entry === 'home' ? challenge.titleZh : '查看详情');
+        const opener = dom.node('opener');
+        trigger.props.ref(opener);
+        dom.focus(opener);
+        trigger.props.onClick();
+        const drawerElement = () => f.find(owner(), (node) => node.type?.name === 'ChallengeDetailDrawer');
+        const drawer = drawerElement();
+        const view = () => f.render(drawer.type, drawer.props);
+        f.unmount(drawer.type);
+        f.effects.length = 0;
+        fakeDrawer(dom).attach(view());
+        const cleanups = f.effects.splice(0).map((effect) => effect());
+        await settle();
+        buttonLabeled(f, view(), '查看题面').props.onClick();
+        const markdown = f.find(view(), (n) => n.type === 'markdown');
+        assert.equal(markdown.props.name, 'conversation.chat.reasoning.content');
+        assert.equal(text(markdown), content);
+        if (removed) { trigger.props.ref(null); opener.isConnected = false; }
+        press(dom.listeners, 'Escape');
+        assert.equal(drawerElement(), undefined);
+        assert.equal(dom.active(), removed ? 'heading' : 'opener');
+        cleanups.forEach((cleanup) => cleanup?.());
+      }
+    });
+  }
 });
 
 test('[home] keeps entry points and all five readiness steps available when all public sources fail', async (t) => {
   const page = await homeFixture(t, Error('offline'));
   const tree = await page.mount();
   assert.match(text(tree), /浏览赛题.*创建主控.*我的工作.*准备就绪检查/);
+  assert.match(text(tree), /从一道题直击科研现场 碳基硅基各显本领。 浏览赛题.*浏览公开赛题无需登录/);
+  assert.doesNotMatch(text(tree), /补充假设和验证标准/);
+  assert.ok(buttonLabeled(page.f, tree, '浏览赛题'));
   assert.match(text(tree), /进行中的比赛.*读取失败.*最新挑战.*读取失败.*实时动态.*读取失败/);
-  assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '重试').length, 6);
+  assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '重试').length, 0);
+  assert.ok(overviewRefresh(page));
   const readiness = page.f.find(tree, (node) => node.props?.className === 'pg-home-readiness');
   assert.equal(findAll(readiness, (node) => node.type === 'li').length, 5);
   buttonLabeled(page.f, tree, '创建主控').props.onClick();
   assert.ok(page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '主控').props['aria-selected']);
+});
+
+test('[scores] initialized Home shows the exact scale from current-account history', async (t) => {
+  const { createSubmissionOverview } = await import('../lib/submission/overview.js');
+  const account = 'reader';
+  const overview = createSubmissionOverview({
+    getCurrentUser: async () => ({ authenticated: true, user: { id: account } }),
+    getUserSubmissions: async () => [{ attemptId: 130696, authorId: account, challengeId: 'fixture',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 63.3333, scoreMax: 150 } }],
+  });
+  const page = await homeFixture(t, undefined, { query: async (input) => input.action === 'my_attempts_summary'
+    ? { ok: true, ...await overview.historySummary({}) } : homeSectionReply(homeReply, input) });
+  const tree = await page.mount({ controllerId: 'controller', workspace: { title: 'Fixture' },
+    authStatus: 'authenticated', account });
+  assert.match(text(tree), /最近提交 #130696 · 63\.3333 \/ 150/);
 });
 
 test('[home] shows a zero statistic alongside available counts and suppresses zero attempt counts', async (t) => {
@@ -9288,8 +9713,7 @@ test('[review-145] Home refresh displays the newly published period, keeps it on
     if (input.section === 'competitions') return scheduleRead = service.query(input, signal);
     return homeSectionReply(homeReply, input);
   } });
-  const home = page.home();
-  const renderHome = () => page.f.render(home.type, home.props);
+  const { renderHome } = page;
   const periodHeading = (tree) => text(page.f.find(tree, (node) => node.type === 'h3' && /第[一二]期/.test(text(node))));
   await page.mount();
   await scheduleRead;
@@ -9319,7 +9743,7 @@ test('[review-145] Home refresh displays the newly published period, keeps it on
   await settle();
   const reconciled = renderHome();
   assert.doesNotMatch(text(reconciled), /模型部署赛/);
-  assert.match(text(reconciled), /读取失败.*重试/);
+  assert.match(text(reconciled), /读取失败/);
   assert.equal(page.f.find(reconciled, (node) => node.type === 'time')?.props.dateTime,
     new Date(otherView.updatedAt).toISOString());
   buttonLabeled(page.f, reconciled, '看赛题').props.onClick();
@@ -9337,7 +9761,7 @@ test('[review-145] Home refresh displays the newly published period, keeps it on
   assert.equal(reads[0].period, '2');
 });
 
-test('[review-145c] marks only the stale Home card and retries the competitions section', async (t) => {
+test('[review-145c] marks only the stale Home card and clears it on Home refresh', async (t) => {
   const stale = { id: 'scientific-facilities', nameZh: '赛程暂缓的比赛', status: 'live', periodsStale: true,
     periods: [{ slug: '1', labelZh: '第一期', status: 'live' }], defaultPeriod: '1' };
   const fresh = { id: 'bohr-product', nameZh: '赛程已更新的比赛', status: 'live',
@@ -9357,14 +9781,12 @@ test('[review-145c] marks only the stale Home card and retries the competitions 
 
   competitions = [{ ...stale, periodsStale: false }, fresh];
   const before = calls.length;
-  buttonLabeled(page.f, tree, '重试').props.onClick();
-  await settle();
-  assert.deepEqual(calls.slice(before), ['competitions']);
-  const home = page.home();
-  assert.doesNotMatch(text(page.f.render(home.type, home.props)), /赛程暂未同步/);
+  await overviewRefresh(page).props.onClick();
+  assert.deepEqual(calls.slice(before), homeSections);
+  assert.doesNotMatch(text(page.renderHome()), /赛程暂未同步/);
 });
 
-test('[review-145c] offers a competition-only retry when Home uses cached competition metadata', async (t) => {
+test('[review-145c] keeps cached competition metadata until Home refresh succeeds', async (t) => {
   const calls = [];
   let metadataStale = true;
   const page = await homeFixture(t, undefined, { query: async (input) => {
@@ -9379,11 +9801,9 @@ test('[review-145c] offers a competition-only retry when Home uses cached compet
 
   metadataStale = false;
   const before = calls.length;
-  buttonLabeled(page.f, tree, '重试').props.onClick();
-  await settle();
-  assert.deepEqual(calls.slice(before), ['competitions']);
-  const home = page.home();
-  assert.doesNotMatch(text(page.f.render(home.type, home.props)), /赛事信息暂未同步/);
+  await overviewRefresh(page).props.onClick();
+  assert.deepEqual(calls.slice(before), homeSections);
+  assert.doesNotMatch(text(page.renderHome()), /赛事信息暂未同步/);
 });
 
 test('[home] displays feed activity as text without active feed links or HTML', async (t) => {
@@ -9407,24 +9827,42 @@ test('[home-progressive] a pending participation count leaves the other stats an
   for (const content of ['野外测量练习赛', '比较虚构地图', '样例研究员']) assert.ok(text(tree).includes(content));
 });
 
-test('[home-progressive] a failed block can be retried without rereading other blocks', async (t) => {
+test('[home-progressive] one Home refresh reloads all public sections and recovers a failed block while background reads are pending', async (t) => {
   const calls = [];
-  const page = await homeFixture(t, undefined, { query: async (input) => {
+  let backgroundSignal;
+  const feedResponse = Promise.withResolvers();
+  const page = await homeFixture(t, undefined, { query: async (input, signal) => {
     calls.push(input.section ?? input.action);
-    if (input.section === 'feed' && calls.filter((section) => section === 'feed').length === 1) {
-      return { ok: false };
+    if (input.section === 'participation' && !backgroundSignal) {
+      backgroundSignal = signal;
+      return new Promise(() => {});
     }
+    if (input.section === 'feed') return calls.filter((section) => section === 'feed').length === 1
+      ? { ok: false } : feedResponse.promise;
     return homeSectionReply(homeReply, input);
   } });
   const tree = await page.mount();
   assert.match(text(tree), /读取失败/);
   assert.match(text(tree), /比较虚构地图/);
   const before = calls.length;
-  buttonLabeled(page.f, tree, '重试').props.onClick();
+  const refresh = overviewRefresh(page);
+  assert.equal(refresh.props['aria-disabled'], false);
+  const refreshed = refresh.props.onClick();
   await settle();
-  assert.deepEqual(calls.slice(before), ['feed']);
-  const element = page.home();
-  assert.match(text(page.f.render(element.type, element.props)), /样例研究员/);
+  assert.equal(backgroundSignal.aborted, true);
+  assert.deepEqual(calls.slice(before), homeSections);
+  const busy = overviewRefresh(page);
+  assert.equal(busy.props['aria-disabled'], true);
+  assert.equal(busy.props['aria-busy'], true);
+  assert.equal(busy.props.disabled, undefined);
+  assert.equal(busy.props.tabIndex, undefined);
+  await busy.props.onClick();
+  assert.deepEqual(calls.slice(before), homeSections);
+  assert.match(text(page.renderHome()), /比较虚构地图/);
+  feedResponse.resolve(homeSectionReply(homeReply, { section: 'feed' }));
+  await refreshed;
+  assert.equal(overviewRefresh(page).props['aria-disabled'], false);
+  assert.match(text(page.renderHome()), /样例研究员/);
 });
 
 test('[home-progressive] reopening shows the Host timestamp and cached rows while a new read runs', async (t) => {
@@ -9440,16 +9878,17 @@ test('[home-progressive] reopening shows the Host timestamp and cached rows whil
     }
     return new Promise((resolve) => { finish = resolve; });
   } });
-  const first = page.home();
   assert.match(text(await page.mount()), /比较虚构地图/);
-  page.f.unmount(first.type);
+  page.home().props.actions.browse();
+  page.commit();
+  page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '首页').props.onClick();
   const reopened = await page.mount();
   assert.equal(reads, 2);
   assert.match(text(reopened), /更新于 \d\d:\d\d/);
   assert.match(text(reopened), /比较虚构地图/);
   finish({ ok: true, value: [{ id: 'new', titleZh: '刷新后新题' }], updatedAt: Date.now() });
   await settle();
-  assert.match(text(page.f.render(first.type, first.props)), /刷新后新题/);
+  assert.match(text(page.renderHome()), /刷新后新题/);
 });
 
 test('[home-progressive] unmount aborts a pending section even if the transport returns a late result', async (t) => {
@@ -9459,9 +9898,8 @@ test('[home-progressive] unmount aborts a pending section even if the transport 
     signal = requestSignal;
     return new Promise((resolve) => { finish = resolve; });
   } });
-  const element = page.home();
   assert.match(text(await page.mount()), /加载中/);
-  page.f.unmount(element.type);
+  page.unmount();
   assert.equal(signal?.aborted, true);
   const before = page.f.stateWrites.length;
   finish(homeSectionReply(homeReply, { section: 'feed' }));
@@ -9542,21 +9980,15 @@ test('[home] refreshes all public sections at five minutes and stops when home i
     reads.push(input.section ?? input.action);
     return homeSectionReply(homeReply, input);
   } });
-  const home = page.home();
-  page.f.effects.length = 0;
-  page.f.render(home.type, home.props);
-  const cleanups = page.f.effects.splice(0).map((effect) => effect());
-  t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
-  await settle();
+  await page.mount();
   t.mock.timers.tick(299999);
   assert.deepEqual(reads, ['home_cache', ...homeSections]);
   t.mock.timers.tick(1);
   await settle();
   assert.deepEqual(reads, ['home_cache', ...homeSections, ...homeSections]);
-  home.props.actions.browse();
+  page.home().props.actions.browse();
+  page.commit();
   assert.equal(page.home(), undefined);
-  page.f.unmount(home.type);
-  cleanups.forEach((cleanup) => cleanup?.());
   t.mock.timers.tick(300000);
   assert.deepEqual(reads, ['home_cache', ...homeSections, ...homeSections]);
 });
@@ -9580,8 +10012,7 @@ test('[home-progressive] a refresh supersedes a pending section without letting 
   const before = page.f.stateWrites.length;
   finish({ ok: true, value: [{ text: '过期的结果' }], updatedAt: Date.now() });
   await settle();
-  const element = page.home();
-  const content = text(page.f.render(element.type, element.props));
+  const content = text(page.renderHome());
   assert.equal(page.f.stateWrites.length, before);
   assert.match(content, /样例研究员/);
   assert.doesNotMatch(content, /过期的结果/);
@@ -9597,15 +10028,15 @@ const submitOlder = { ...submitFinal, id: 20, createdAt: '2026-11-26T15:59:59Z',
 const submitTaskState = { task: { challengeId: 'fixture', title: 'Test challenge', cwd: '/workspace' } };
 const submitRisk = { expectedAccount: { id: 'submit-account' }, requestId: 'quota-test', status: 'awaiting_user', latestAttemptId: 21, policy: { askFirst: true, reasons: ['quota_used_today'] } };
 
-async function submitFixture(t, { state = submitTaskState, query, submission, materials, account = state.submission?.expectedAccount?.id, platformBase, materialChanges, workspaceId, refreshProjections = async () => {} } = {}) {
-  const f = await clientFixture(t);
+async function submitFixture(t, { state = submitTaskState, query, submission, account = state.submission?.expectedAccount?.id ?? 'submit-account', platformBase, workspaceId, refreshProjections = async () => {}, browser } = {}) {
+  const f = await clientFixture(t, {}, browser);
   const main = f.registrations.get('playground.library');
   const session = { ...submitSession(state), workspaceId };
   const projection = { state: 'ready', values: session.projectionValues };
   const tree = f.render(main.Component, { ...main.definition.inject(), section: 'submissions', active: true, libraryOnly: true,
     useSessions: (select) => select({ ids: [session.id], byId: { [session.id]: session }, projectionsBySession: { [session.id]: projection } }),
-    useSessionAccess: () => true, refreshProjections, query, submission, materials, account, platformBase,
-    ...(materialChanges && { materialChanges }) });
+    useSessionAccess: () => true, refreshProjections, query, submission, account, platformBase,
+    authStatus: account == null ? 'unauthenticated' : 'authenticated' });
   const page = f.find(tree, (node) => node.type?.name === 'SubmitPage');
   assert.ok(page, 'the Submit tab renders the Instrument submission page');
   const render = (node, props = {}) => f.render(node.type, { ...node.props, ...props });
@@ -9619,6 +10050,118 @@ async function submitFixture(t, { state = submitTaskState, query, submission, ma
   };
   return { ...f, renderElement: render, component, btn, page, task, workflow, openScores, session };
 }
+
+test('[submit-page] the count beside Submit shares one dated challenge history read and its pagination', async (t) => {
+  const requests = [];
+  const first = deferred();
+  const counts = { scope: 'current_account', date: '2026-11-30', lifetime: 23, total: 2, counted: null, partialReasons: ['quota_unknown'] };
+  const f = await submitFixture(t, { account: 'account-a', query: async (input) => {
+    requests.push(input);
+    if (!input.cursor) return first.promise;
+    return { ok: true, items: [], submissionCounts: counts };
+  } });
+  const pane = f.renderElement(f.workflow());
+  const view = renderWithEffects(f, pane);
+  assert.match(text(view.update({})), /正在读取本题提交次数/);
+  assert.deepEqual(requests, [{ action: 'my_attempts', challengeId: 'fixture', expectedAccountId: 'account-a', limit: 20 }]);
+  first.resolve({ ok: true, items: [], nextCursor: 'next', submissionCounts: counts });
+  await settle();
+  const tree = view.update({});
+  assert.match(text(tree), /2026-11-30 为本题已提交 2 次，占名额次数未知/);
+  assert.doesNotMatch(text(tree), /今天/);
+  const history = f.renderElement(f.component(tree, 'TaskHistory'));
+  await f.btn(history, '加载更多').props.onClick();
+  assert.match(text(view.update({})), /本题已提交 2 次/);
+  assert.deepEqual(requests.map(({ challengeId, cursor }) => [challengeId, cursor]), [['fixture', undefined], ['fixture', 'next']]);
+  view.unmount();
+});
+
+test('[submit-page] incomplete counts never claim zero and a late read cannot cross accounts', async (t) => {
+  const second = deferred();
+  const first = deferred();
+  const requests = [];
+  const f = await submitFixture(t, { account: 'account-a', query: (input) => {
+    requests.push(input.expectedAccountId);
+    return input.expectedAccountId === 'account-a' ? first.promise : second.promise;
+  } });
+  const pane = f.renderElement(f.workflow());
+  const view = renderWithEffects(f, pane);
+  view.update({});
+  const next = { history: { ...pane.props.history, account: 'account-b' } };
+  view.update(next);
+  second.resolve({ ok: true, items: [], submissionCounts: { scope: 'current_account', date: '2026-12-01', total: 0, counted: null, partialReasons: ['time_unknown'] } });
+  await settle();
+  assert.match(text(view.update(next)), /本题已核实 0 次/);
+  first.resolve({ ok: true, items: [], submissionCounts: { scope: 'current_account', date: '2026-12-01', total: 9, counted: 9 } });
+  await settle();
+  assert.deepEqual(requests, ['account-a', 'account-b']);
+  const tree = view.update(next);
+  assert.match(text(tree), /本题已核实 0 次，占名额次数未知（记录可能不完整）/);
+  assert.doesNotMatch(text(tree), /已提交 0 次|9 次/);
+  const expired = { history: { ...pane.props.history, query: async () => ({ ok: false, error: { code: 'authentication_required' } }) } };
+  view.update(expired);
+  await settle();
+  assert.match(text(view.update(expired)), /登录后可查看本题提交次数/);
+  const signedOut = view.update({ history: { ...pane.props.history, authStatus: 'unauthenticated', account: undefined } });
+  assert.match(text(signedOut), /登录后可查看本题提交次数/);
+  for (const [authStatus, message] of [['checking', /正在核对当前账号/], ['unavailable', /连接设置中重新检测/]]) {
+    assert.match(text(view.update({ history: { ...pane.props.history, account: undefined, authStatus } })), message);
+  }
+  const scopedTask = { ...pane.props.state, task: { ...pane.props.state.task, baseUrl: 'https://example.test/api' } };
+  assert.match(text(view.update({ state: scopedTask, platformBase: 'https://example.test/API' })), /无法核对本题或平台/);
+  view.unmount();
+});
+
+test('[submit-page] history waits for identity and reports the latest retry outcome', async (t) => {
+  const replies = [
+    { error: { code: 'authentication_required' } },
+    { error: { code: 'network_error', message: '读取失败' } },
+    { error: { code: 'platform_changed' } },
+  ];
+  const accounts = [];
+  const f = await submitFixture(t, { account: 'account-a', query: async (input) => {
+    accounts.push(input.expectedAccountId);
+    return { ok: false, ...replies.shift() };
+  } });
+  const pane = f.renderElement(f.workflow());
+  const view = renderWithEffects(f, pane);
+  for (const authStatus of ['checking', 'unavailable', 'unauthenticated']) {
+    view.update({ history: { ...pane.props.history, authStatus, account: undefined } });
+  }
+  assert.deepEqual(accounts, []);
+  view.update({});
+  await settle();
+  let tree = view.update({});
+  assert.match(text(tree), /登录后可查看本题提交次数/);
+  const history = () => f.component(tree, 'TaskHistory').props.history;
+  await history().reload();
+  tree = view.update({});
+  assert.match(text(tree), /本题提交次数读取失败/);
+  await history().reload();
+  tree = view.update({});
+  assert.match(text(tree), /核对平台/);
+  assert.deepEqual(accounts, ['account-a', 'account-a', 'account-a']);
+  view.unmount();
+});
+
+test('[submit-page] retry after a failed history page shows the count refreshing', async (t) => {
+  const refresh = deferred();
+  const counts = { scope: 'current_account', date: '2026-12-04', total: 2, counted: 1 };
+  const replies = [{ ok: true, items: [], nextCursor: 'next', submissionCounts: counts },
+    { ok: false, error: { message: '网络异常' } }, refresh.promise];
+  const f = await submitFixture(t, { account: 'account-a', query: async () => replies.shift() });
+  const view = renderWithEffects(f, f.renderElement(f.workflow()));
+  const history = () => f.component(view.update({}), 'TaskHistory').props.history;
+  view.update({});
+  await settle();
+  await history().loadMore();
+  const done = history().reload();
+  assert.match(text(view.update({})), /正在刷新本题提交次数/);
+  refresh.resolve({ ok: true, items: [], submissionCounts: { ...counts, total: 3 } });
+  await done;
+  assert.match(text(view.update({})), /本题已提交 3 次/);
+  view.unmount();
+});
 
 test('[submit-page] lifecycle uses evidence for the current request and excludes an older receipt', async (t) => {
   const f = await submitFixture(t, { state: { ...submitTaskState, submission: submitRisk, receipt: { ...submitFinal, attemptId: 21 } } });
@@ -9648,126 +10191,6 @@ test('[submit-page] confirmation and cancellation call the existing handoff with
   await f.btn(f.renderElement(workflow).props.controls, '知悉配额风险，继续本次提交').props.onClick();
   await f.btn(f.renderElement(workflow).props.controls, '取消本次请求').props.onClick();
   assert.deepEqual(calls, ['confirm_quota', 'cancel'].map((action) => ({ action, requestId: submitRisk.requestId, sessionId: f.session.id })));
-});
-
-test('[submit-page] material authorization resumes with the host ticket and keeps the one-operation default', async (t) => {
-  const calls = [];
-  const request = { requestId: 'material-test', operation: 'submit', scopes: [{ path: '/materials/bundle.zip', kind: 'file' }] };
-  const f = await submitFixture(t, {
-    materials: async (input) => {
-      calls.push(input);
-      return input.action === 'status' ? { ok: true, requests: [request], grants: [] }
-        : { ok: true, input: { action: 'request', material_request_id: request.requestId, bundle_path: request.scopes[0].path } };
-    },
-    submission: async (input) => { calls.push(input); return { ok: true }; },
-  });
-  const permission = f.renderElement(f.workflow()).props.permissions;
-  const sidebar = await f.mount(permission);
-  assert.match(text(sidebar), /结果未知时/);
-  assert.match(text(sidebar), /拒绝本次请求/);
-  await f.btn(sidebar, '允许引用并继续交接').props.onClick();
-  assert.deepEqual(calls.slice(1, 3), [
-    { action: 'authorize', requestId: request.requestId, scope: 'operation', recursive: false, sessionId: f.session.id },
-    { action: 'request', material_request_id: request.requestId, bundle_path: '/materials/bundle.zip', sessionId: f.session.id },
-  ]);
-});
-
-for (const oldRead of ['resolves', 'rejects']) {
-  test(`[submit-page] keeps the newest material request actionable when an older status read ${oldRead}`, async (t) => {
-    const materialRequest = (requestId) => ({ requestId, operation: 'submit', scopes: [{ path: `/materials/${requestId}`, kind: 'file' }] });
-    const snapshot = (request) => ({ ok: true, requests: [request], grants: [] });
-    const oldRequest = materialRequest('old');
-    const newRequest = materialRequest('new');
-    const older = deferred();
-    const newer = deferred();
-    const statusReads = [
-      older.promise.then((value) => {
-        if (oldRead === 'rejects') throw new Error('Old permissions read failed');
-        return value;
-      }),
-      newer.promise,
-    ];
-    const authorizations = [];
-    const f = await submitFixture(t, {
-      state: { ...submitTaskState, materialAccess: oldRequest },
-      materials: async (input) => {
-        if (input.action === 'status') return statusReads.shift() ?? snapshot(newRequest);
-        authorizations.push(input);
-        return { ok: true, input: { action: 'request', material_request_id: input.requestId } };
-      },
-      submission: async () => ({ ok: true }),
-    });
-    const permission = f.renderElement(f.workflow()).props.permissions;
-    let cleanup;
-    const changeRequest = (request) => {
-      cleanup?.();
-      f.effects.length = 0;
-      f.renderElement(permission, { request });
-      const [effect] = f.effects.splice(0);
-      cleanup = effect();
-    };
-    changeRequest(oldRequest);
-    changeRequest(newRequest);
-    newer.resolve(snapshot(newRequest));
-    await settle();
-    assert.match(text(f.renderElement(permission, { request: newRequest })), /\/materials\/new/);
-
-    older.resolve(snapshot(oldRequest));
-    await settle();
-    const sidebar = f.renderElement(permission, { request: newRequest });
-    assert.match(text(sidebar), /\/materials\/new/);
-    assert.doesNotMatch(text(sidebar), /\/materials\/old|Old permissions read failed/);
-    await f.btn(sidebar, '允许引用并继续交接').props.onClick();
-    assert.deepEqual(authorizations, [
-      { action: 'authorize', requestId: 'new', scope: 'operation', recursive: false, sessionId: f.session.id },
-    ]);
-    cleanup?.();
-  });
-}
-
-test('[submit-page] clears a previous permission card while reading the next request', async (t) => {
-  const oldRequest = { requestId: 'old', operation: 'submit', scopes: [{ path: '/materials/old', kind: 'file' }] };
-  const newRequest = { requestId: 'new', operation: 'submit', scopes: [{ path: '/materials/new', kind: 'file' }] };
-  const newer = deferred();
-  let reads = 0;
-  const f = await submitFixture(t, {
-    state: { ...submitTaskState, materialAccess: oldRequest },
-    materials: async () => ++reads === 1 ? { ok: true, requests: [oldRequest], grants: [] } : newer.promise,
-  });
-  const permission = f.renderElement(f.workflow()).props.permissions;
-  const oldSidebar = await f.mount(permission);
-  assert.ok(f.btn(oldSidebar, '允许引用并继续交接'));
-  f.effects.length = 0;
-  const next = f.renderElement(permission, { request: newRequest });
-  const [effect] = f.effects.splice(0);
-  effect();
-  assert.doesNotMatch(text(next), /\/materials\/old/);
-  assert.equal(f.btn(f.renderElement(permission, { request: newRequest }), '允许引用并继续交接'), undefined);
-  newer.resolve({ ok: true, requests: [newRequest], grants: [] });
-  await settle();
-  assert.match(text(f.renderElement(permission, { request: newRequest })), /\/materials\/new/);
-});
-
-test('[submit-page] shows the current grants and revokes them together when no requests are pending', async (t) => {
-  const calls = [];
-  let grants = [{ path: '/materials/bundle.zip', kind: 'file' }];
-  const f = await submitFixture(t, {
-    materials: async (input) => {
-      calls.push(input);
-      if (input.action === 'revoke') grants = [];
-      return { ok: true, requests: [], grants };
-    },
-  });
-  const permission = f.renderElement(f.workflow()).props.permissions;
-  const sidebar = await f.mount(permission);
-  assert.match(text(sidebar), /本次任务已允许的范围.*\/materials\/bundle\.zip/);
-  assert.doesNotMatch(text(sidebar), /结果未知时|允许引用并继续交接/);
-  assert.deepEqual(findAll(sidebar, (node) => node.type === 'button').map(text), ['撤销本任务全部材料授权']);
-  await f.btn(sidebar, '撤销本任务全部材料授权').props.onClick();
-  assert.deepEqual(calls, ['status', 'revoke', 'status'].map((action) => ({ action, sessionId: f.session.id })));
-  const empty = f.renderElement(permission);
-  assert.match(text(empty), /没有待授权的外部材料或任务级授权/);
-  assert.equal(findAll(empty, (node) => node.type === 'button').length, 0);
 });
 
 test('[submit-page] status labels and symbols preserve the five evidenced outcomes', async (t) => {
@@ -9859,30 +10282,74 @@ for (const switchPlatform of [false, true]) {
     earlier.resolve({ ...first, challengeTitle: 'Old detail', authorName: 'Old submitter',
       scorecard: '{"dimensions":{"oldAccuracy":0.9}}', scoringState: { ...first.scoringState, displayScore: 99 } });
     await settle();
-    assert.match(text(renderScore(first)), /Old detail.*99\.0.*oldAccuracy.*Old submitter/);
+    assert.match(text(renderScore(first)), /Old detail.*99.*oldAccuracy.*Old submitter/);
 
     renderScore(next);
     await settle();
     const pending = text(renderScore(next));
-    assert.match(pending, /New summary.*63\.0/);
-    assert.doesNotMatch(pending, /Old detail|99\.0|oldAccuracy|Old submitter/);
+    assert.match(pending, /New summary.*63\b/);
+    assert.doesNotMatch(pending, /Old detail|\b99\b|oldAccuracy|Old submitter/);
     assert.deepEqual(inputs.map(({ attemptId, baseUrl }) => [attemptId, baseUrl]), [[first.id, first.baseUrl], [next.id, next.baseUrl]]);
 
     later.resolve({ ...next, challengeTitle: 'New detail' });
     await settle();
-    assert.match(text(renderScore(next)), /New detail.*63\.0/);
+    assert.match(text(renderScore(next)), /New detail.*63\b/);
     cleanup?.();
   });
 }
 
 test('[submit-page] shows explicitly supplied numeric dimensions and ignores narrative fields', async (t) => {
   const f = await submitFixture(t);
-  const view = f.renderElement(f.openScores(), { history: { items: [{ ...submitFinal, scorecard: '{"dimensions":{"accuracy":0,"trace":0.8,"note":"text"}}' }] } });
-  const card = f.renderElement(f.component(view, 'Scorecard'));
+  const view = f.renderElement(f.openScores(), { history: { items: [submitFinal] },
+    query: async () => ({ ...submitFinal, scorecard: '{"dimensions":{"accuracy":0,"trace":0.8,"note":"text"}}' }) });
+  const card = await f.mount(f.component(view, 'Scorecard'));
   const dimensions = f.find(card, (node) => node.props?.className === 'pg-submit-dimensions');
-  assert.match(text(dimensions), /accuracy.*0.*trace.*0.8/);
+  assert.match(text(dimensions), /准确率.*0.*trace.*0.8/);
   assert.equal(findAll(dimensions, (node) => node.type === 'meter').length, 2);
   assert.doesNotMatch(text(dimensions), /note/);
+});
+
+test('[scores] the full drawer shows every dimension while the compact tool card shows eight', async (t) => {
+  const f = await submitFixture(t);
+  const metrics = Array.from({ length: 10 }, (_, i) => ({ label: `metric_${i + 1}`, score: i + 1 }));
+  const attempt = { ...submitFinal, scorecard: JSON.stringify(Object.fromEntries(metrics.map(({ label, score }) => [label, score]))) };
+  const view = f.renderElement(f.openScores(), { history: { items: [submitFinal] }, query: async () => attempt });
+  const drawer = await f.mount(f.component(view, 'Scorecard'));
+  const dimensions = f.find(drawer, (node) => node.props?.className === 'pg-submit-dimensions');
+  assert.deepEqual(findAll(dimensions, (node) => node.type === 'li').map((row) => text(row).replace(/\s+/g, ' ')), metrics.map(({ label, score }) => `${label} ${score}`));
+  assert.deepEqual(presentationMeta({}, { ok: true, ...attempt }).playground.metrics, metrics.slice(0, 8));
+});
+
+test('[scores] detail and tool card replay the same scale and numeric dimensions', async (t) => {
+  const f = await submitFixture(t);
+  const tool = f.registrations.get('playground_get_attempt').Component;
+  const metrics = { executability: 0.5, packaging: 0.83, trace_quality: 1, custom: 17, note: 'text' };
+  const pane = f.openScores();
+  for (const [scorecard, truncated] of [[metrics, false], [{ dimensions: metrics }, false], [metrics, true]]) {
+    const value = normalizeAttempt({ id: 130696, challengeId: 'fixture',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 63.3333, scoreMax: 150 }, scorecard, scorecardTruncated: truncated });
+    const view = f.renderElement(pane, { history: { items: [{ ...value, scorecard: undefined }] }, query: async () => value });
+    const card = await f.mount(f.component(view, 'Scorecard'));
+    const snapshot = f.render(tool, { phase: 'result', toolName: 'playground_get_attempt', block: { meta: presentationMeta({}, { ok: true, ...value }) } });
+    for (const tree of [card, snapshot]) {
+      assert.match(text(tree), /63\.3333 \/ 150/);
+      if (truncated) assert.doesNotMatch(text(tree), /可执行性|包装完整性|轨迹质量|custom/);
+      else assert.match(text(tree), /可执行性\s+0\.5.*包装完整性\s+0\.83.*轨迹质量\s+1.*custom\s+17/);
+    }
+  }
+  for (const [displayScore, scoreMax, scoreIsFinal, expected] of [
+    [63.3333, undefined, true, '63.3333'], [103, 100, true, '103'], [0, true, true, '0'],
+    [12, 150, false, '12 / 150'], [12, -1, false, '12'],
+  ]) {
+    const item = normalizeAttempt({ id: 1, challengeId: 'fixture', scoringState: { state: scoreIsFinal ? 'final' : 'provisional',
+      scoreIsFinal, displayScore, scoreMax } });
+    const view = f.renderElement(pane, { history: { items: [item] } });
+    const card = f.renderElement(f.component(view, 'Scorecard'));
+    assert.equal(text(f.find(card, (node) => node.type === 'strong')), expected);
+    const snapshot = f.render(tool, { phase: 'result', toolName: 'playground_get_attempt', block: { meta: presentationMeta({}, { ok: true, ...item }) } });
+    assert.equal(text(f.find(snapshot, (node) => node.props?.className === 'pg-score')),
+      (scoreIsFinal ? '最终分数: ' : '参考分（未确认最终）: ') + expected);
+  }
 });
 
 function renderWithEffects(f, element, render = f.renderElement) {
@@ -9908,180 +10375,359 @@ function renderWithEffects(f, element, render = f.renderElement) {
   };
 }
 
-const raceMaterial = (requestId) => ({ requestId, operation: 'submit', scopes: [{ path: '/materials/' + requestId, kind: 'file' }] });
-const racePermissions = (request) => ({ ok: true, requests: [request], grants: [] });
-const raceTicket = (request) => ({ ok: true, input: { action: 'request', material_request_id: request.requestId } });
-
-test('[review-138] an authorization confirmed before leaving Submit resumes the original handoff once', async (t) => {
-  const request = raceMaterial('original-material-request');
-  const authorization = deferred();
-  const calls = [];
-  const f = await submitFixture(t, {
-    state: { ...submitTaskState, materialAccess: request },
-    materials: (input) => {
-      calls.push(input);
-      return input.action === 'status' ? Promise.resolve(racePermissions(request)) : authorization.promise;
-    },
-    submission: async (input) => { calls.push(input); return { ok: true }; },
-  });
-  const workflow = f.workflow();
-  const permission = f.renderElement(workflow).props.permissions;
-  const view = renderWithEffects(f, permission);
-  view.update({});
+test('[score feedback] only the open detail receives bounded plain text and the current manual marker', async (t) => {
+  const attempt = { ...submitFinal, id: 65600, scoringState: { ...submitFinal.scoringState, displayScore: 83, overrideInEffect: true } };
+  const content = '<b>Evaluator score: 83</b> https://example.test/review ';
+  let raw = { ...attempt, scoringDetails: { summary: content.repeat(70), info: content.repeat(70), admin_set: true, harbor_reward: 42 } };
+  let status = 200;
+  let reader = 'reader';
+  const client = createPlaygroundClient({ baseUrl: 'https://example.test', resolveToken: () => 'synthetic-reader-token',
+    fetchImpl: async (url, { method }) => {
+      assert.equal(method, 'GET');
+      if (url.pathname === '/api/auth/me') return Response.json({ id: reader });
+      assert.equal(url.pathname, '/api/attempts/65600');
+      return Response.json(raw, { status });
+    } });
+  assert.equal((await client.getAttempt(65600)).scoringDetails, undefined);
+  assert.equal(normalizeAttempt(raw, { detailed: false, includeScoringDetails: true }).scoringDetails, undefined);
+  const details = (await client.getAttempt(65600, { includeScoringDetails: true })).scoringDetails;
+  assert.deepEqual(Object.keys(details).sort(), ['admin_set', 'info', 'summary']);
+  for (const field of ['summary', 'info']) {
+    assert.equal(details[field].length, 2000);
+    assert.ok(details[field].startsWith(content) && details[field].endsWith('…'));
+  }
+  assert.equal(presentationMeta({}, raw).playground.scoringDetails, undefined);
+  const rpc = historyRpc(client, []);
+  const query = async (input, signal) => {
+    const result = await rpc('/api', 'playgroundQueries/query', { args: { input } }, signal);
+    if (!result.ok) throw new Error(result.error.message);
+    return result.value;
+  };
+  const f = await submitFixture(t, { query, account: 'reader' });
+  const pane = f.renderElement(f.openScores(), { history: { items: [attempt] } });
+  const card = f.component(pane, 'Scorecard');
+  const view = renderWithEffects(f, card);
+  assert.match(text(view.update()), /当前仅显示提交摘要/);
+  assert.match(text(view.update()), /正在读取评分详情/);
   await settle();
-  const authorize = f.btn(view.update({}), '允许引用并继续交接').props.onClick;
-  const action = authorize();
-  await authorize();
-  assert.deepEqual(calls.filter(({ action }) => action === 'authorize').map(({ sessionId, requestId }) =>
-    [sessionId, requestId]), [[f.session.id, request.requestId]]);
+  const visible = view.update();
+  assert.match(text(visible), /83.*主办方手动设定.*平台评分说明/);
+  const feedback = f.find(visible, (node) => node.props?.className === 'pg-submit-feedback');
+  assert.deepEqual(findAll(feedback, (node) => node.type === 'p').map(text), [details.summary, details.info]);
+  assert.equal(findAll(feedback, (node) => ['a', 'b'].includes(node.type) || node.props?.dangerouslySetInnerHTML).length, 0);
 
-  assert.ok(f.openScores());
+  const refresh = async () => {
+    const read = f.btn(view.update(), '刷新结果').props.onClick();
+    assert.doesNotMatch(text(view.update()), /主办方手动设定|Evaluator score|转人工评审/);
+    await read;
+    return text(view.update());
+  };
+  raw.scoringDetails = { ...raw.scoringDetails, redacted: true, info: '赛季结束后公开。' };
+  const redacted = await refresh();
+  assert.match(redacted, /评测细节暂不可见.*赛季结束后公开/);
+  assert.doesNotMatch(redacted, /主办方手动设定|Evaluator score|平台评分说明/);
+  raw = { ...attempt, scoringDetails: { gradable: false, info: '转人工评审' } };
+  const manual = await refresh();
+  assert.match(manual, /转人工评审/);
+  assert.doesNotMatch(manual, /主办方手动设定|暂不可见/);
+  raw = { ...attempt };
+  assert.match(await refresh(), /当前记录暂无可见评分说明/);
+
+  for (const denied of [401, 403, 404, 500]) {
+    status = 200;
+    raw = { ...attempt, author_name: 'Detail author', scoringDetails: { summary: content, admin_set: true } };
+    assert.match(await refresh(), /主办方手动设定/);
+    status = denied;
+    const error = await refresh();
+    assert.match(error, denied === 401 ? /请登录/ : denied === 500 ? /读取失败/ : /无法查看/);
+    assert.doesNotMatch(error, /Detail author|主办方手动设定|Evaluator score|当前记录暂无可见评分说明/);
+  }
+  reader = 'other-reader';
+  status = 200;
+  assert.match(await refresh(), /账号已更改.*重新检测/);
   view.unmount();
-  f.unmount(workflow.type);
+});
+
+test('[score feedback] switching readers or signing out invalidates detail for the same attempt immediately', async (t) => {
+  const summary = { ...submitFinal, id: 130696, updatedAt: '2026-11-27T00:02:00Z' };
+  const visible = { ...summary, scoringDetails: { summary: 'Reader A only', admin_set: true } };
+  const info = '比赛进行中，其他选手的提交内容暂不可见；赛季结束后公开。';
+  const hidden = normalizeAttempt({ ...visible, updatedAt: '2026-11-27T00:00:00Z', scoringState: { state: 'final', displayScore: 20, scoreIsFinal: true },
+    scoringDetails: { ...visible.scoringDetails, redacted: true, info } }, { includeScoringDetails: true });
+  assert.deepEqual(hidden.scoringDetails, { redacted: true, info });
+  const old = deferred(), newer = deferred();
+  const replies = [visible, old.promise, newer.promise, visible];
+  const signals = [];
+  const accounts = [];
+  const query = ({ attemptId, includeScoringDetails, expectedAccountId }, signal) => {
+    assert.equal(attemptId, summary.id);
+    assert.equal(includeScoringDetails, true);
+    signals.push(signal);
+    accounts.push(expectedAccountId);
+    return replies.shift();
+  };
+  const f = await submitFixture(t, { account: 'A', query });
+  const pane = f.openScores();
+  const card = (account) => f.component(f.renderElement(pane, { account, history: { items: [visible] } }), 'Scorecard');
+  const view = renderWithEffects(f, card('A'));
+  const render = (account) => view.update(card(account).props);
+  assert.doesNotMatch(text(render('A')), /Reader A only|主办方手动设定/);
+  await settle();
+  assert.match(text(render('A')), /主办方手动设定.*Reader A only/);
+  const pending = f.btn(render('A'), '刷新结果').props.onClick();
+  assert.doesNotMatch(text(render('B')), /Reader A only|主办方手动设定/);
+  assert.equal(signals[1].aborted, true);
+  newer.resolve(hidden);
+  await settle();
+  assert.match(text(render('B')), /71\.5.*评测细节暂不可见.*比赛进行中/);
   const writes = f.stateWrites.length;
-  authorization.resolve(raceTicket(request));
-  await action;
-  assert.deepEqual(calls.filter(({ action }) => action === 'request'), [{
-    action: 'request', sessionId: f.session.id, material_request_id: request.requestId,
-  }]);
+  old.resolve(visible);
+  await pending;
   assert.equal(f.stateWrites.length, writes);
-});
-
-for (const [identity, change] of [
-  ['account', { account: 'account-b' }],
-  ['platform', { platformBase: 'https://other.example.test' }],
-  ['task', { selected: undefined }],
-]) {
-  test(`[review-138] a pending material authorization cannot resume after changing the ${identity}`, async (t) => {
-    const request = raceMaterial('original-material-request');
-    const authorization = deferred();
-    const submissions = [];
-    const f = await submitFixture(t, {
-      account: 'account-a', platformBase: 'https://play.example.test',
-      state: { ...submitTaskState, materialAccess: request },
-      materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(request)) : authorization.promise,
-      submission: async (input) => { submissions.push(input); return { ok: true }; },
-    });
-    const workflow = f.workflow();
-    const view = renderWithEffects(f, f.renderElement(workflow).props.permissions);
-    view.update({});
-    await settle();
-    const action = f.btn(view.update({}), '允许引用并继续交接').props.onClick();
-    assert.ok(f.openScores());
-    view.unmount();
-    f.unmount(workflow.type);
-    f.renderElement(f.page, change);
-
-    const writes = f.stateWrites.length;
-    authorization.resolve(raceTicket(request));
-    await action;
-    assert.deepEqual(submissions, []);
-    assert.equal(f.stateWrites.length, writes);
-  });
-}
-
-test('[review-138] a pending authorization cannot resume a replaced material request', async (t) => {
-  const request = raceMaterial('original-material-request');
-  const replacement = raceMaterial('replacement-material-request');
-  const authorization = deferred();
-  const submissions = [];
-  const f = await submitFixture(t, {
-    state: { ...submitTaskState, materialAccess: request },
-    materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(request)) : authorization.promise,
-    submission: async (input) => { submissions.push(input); return { ok: true }; },
-  });
-  const workflow = f.workflow();
-  const view = renderWithEffects(f, f.renderElement(workflow).props.permissions);
-  view.update({});
+  assert.doesNotMatch(text(render('B')), /Reader A only|主办方手动设定/);
+  render('A');
   await settle();
-  const action = f.btn(view.update({}), '允许引用并继续交接').props.onClick();
-  const next = f.renderElement(workflow, { state: { ...submitTaskState, materialAccess: replacement } }).props.permissions;
-  view.update(next.props);
-
-  authorization.resolve(raceTicket(request));
-  await action;
-  assert.deepEqual(submissions, []);
+  assert.match(text(render('A')), /Reader A only/);
+  assert.doesNotMatch(text(render(undefined)), /Reader A only|主办方手动设定/);
+  assert.deepEqual(accounts, ['A', 'A', 'B', 'A']);
   view.unmount();
 });
 
-for (const unmount of [false, true]) {
-  test('[submit-race] rejects a mismatched authorization after ' + (unmount ? 'unmount' : 'switching material requests'), async (t) => {
-    const a = raceMaterial('request-a'), b = raceMaterial('request-b');
-    const authorization = deferred();
-    const calls = [];
-    let projected = a;
-    const f = await submitFixture(t, {
-      state: { ...submitTaskState, materialAccess: a },
-      materials: (input) => {
-        calls.push(input);
-        return input.action === 'status' ? Promise.resolve(racePermissions(projected)) : authorization.promise;
-      },
-      submission: async (input) => { calls.push(input); return { ok: true }; },
-    });
-    const permission = f.renderElement(f.workflow()).props.permissions;
-    const view = renderWithEffects(f, permission);
-    view.update({ request: a });
+test('[score feedback] a credential write in another tab hides feedback until the account is checked again', async (t) => {
+  const channels = new Set(), notices = [];
+  class BroadcastChannel extends EventTarget {
+    constructor(name) {
+      super();
+      this.name = name;
+      channels.add(this);
+    }
+    postMessage(data) {
+      notices.push(data);
+      for (const channel of channels) {
+        if (channel !== this && channel.name === this.name) channel.dispatchEvent(new MessageEvent('message', { data }));
+      }
+    }
+  }
+  const browser = { BroadcastChannel };
+  const summary = { ...submitFinal, updatedAt: '2026-11-27T00:02:00Z' };
+  let authReply = { authenticated: true, user: { id: 'reader-a' } };
+  let detailReply = { ...summary, scoringDetails: { summary: 'Feedback for reader A' } };
+  const reads = [];
+  const f = await submitFixture(t, { browser, query: (input, signal) => {
+    if (input.action === 'auth') return authReply;
+    reads.push({ input, signal });
+    if (input.action === 'my_attempts') return { ok: true, items: [summary] };
+    return detailReply;
+  } });
+  let loginReply = { ok: true };
+  const writer = await clientFixture(t, {
+    remote: { credentials: { set: async () => {}, unset: async () => {} } },
+    connection: { rpc: { call: async () => ({ ok: true, value: loginReply }) } },
+  }, browser);
+  const actions = writer.registrations.get('main').definition.inject();
+
+  const main = f.registrations.get('main');
+  let supplied;
+  const controllerProps = { ...main.definition.inject(), query: f.page.props.query,
+    useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useControllerTarget: (select) => select(null),
+    renderSlot: (name, input) => {
+      if (name === 'playground.library' && input.section === 'submissions') supplied = input;
+      return null;
+    } };
+  const controller = () => f.render(main.Component, controllerProps);
+  f.find(controller(), buttonLabelled('提交')).props.onClick();
+  const auth = renderWithEffects(f, f.component(controller(), 'AuthStatusPanel'));
+  t.after(() => auth.unmount());
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  const showPage = () => { controller(); return page.update(supplied); };
+  const pane = () => f.component(showPage(), 'ScoringPane');
+  const card = () => f.component(f.renderElement(pane()), 'Scorecard');
+
+  auth.update();
+  await settle();
+  f.btn(showPage(), '提交记录与评分').props.onClick();
+  showPage();
+  await settle();
+  const first = renderWithEffects(f, card());
+  first.update();
+  await settle();
+  assert.match(text(first.update()), /Feedback for reader A/);
+
+  const late = deferred();
+  const next = deferred();
+  const oldFeedback = detailReply;
+  detailReply = late.promise;
+  const refresh = f.btn(first.update(), '刷新结果').props.onClick();
+  authReply = next.promise;
+  await actions.saveToken('synthetic-new-token');
+  assert.match(text(showPage()), /正在核对当前账号/);
+  assert.equal(pane(), undefined);
+  first.unmount();
+  assert.equal(reads.at(-1).signal.aborted, true);
+  late.resolve(oldFeedback);
+  await refresh;
+
+  detailReply = { ...summary, scoringDetails: { summary: 'Feedback for reader B' } };
+  next.resolve({ authenticated: true, user: { id: 'reader-b' } });
+  await settle();
+  showPage();
+  await settle();
+  const second = renderWithEffects(f, card());
+  second.update();
+  await settle();
+  assert.match(text(second.update()), /Feedback for reader B/);
+  assert.doesNotMatch(text(second.update()), /Feedback for reader A/);
+  assert.deepEqual(reads.map(({ input }) => [input.action, input.expectedAccountId]), [
+    ['my_attempts', 'reader-a'], ['attempt', 'reader-a'], ['attempt', 'reader-a'],
+    ['my_attempts', 'reader-b'], ['attempt', 'reader-b'],
+  ]);
+  authReply = { authenticated: true, user: { id: 'reader-b' } };
+  detailReply = summary;
+  await actions.saveToken('synthetic-token-for-same-reader');
+  await settle();
+  assert.ok(pane(), 'the same account has already been verified again');
+  assert.equal(card(), undefined, 'the previous scorecard is hidden before its history is reread');
+  second.unmount();
+  await settle();
+  const renewed = renderWithEffects(f, card());
+  renewed.update();
+  await settle();
+  assert.doesNotMatch(text(renewed.update()), /Feedback for reader B/);
+  renewed.unmount();
+
+  authReply = { authenticated: false, reason: 'no_token' };
+  await actions.clearToken();
+  await settle();
+  assert.match(text(showPage()), /登录后可查看提交历史/);
+  await actions.login('synthetic@example.test', 'synthetic-password');
+  assert.deepEqual(notices, [null, null, null, null]);
+  loginReply = { ok: false, error: { code: 'identity_unavailable', message: '无法确认 Playground 身份。' } };
+  await assert.rejects(actions.login('synthetic@example.test', 'synthetic-password'), /无法确认 Playground 身份/);
+  assert.deepEqual(notices, [null, null, null, null, null]);
+  loginReply = { ok: false, error: { code: 'login_failed', message: 'Playground 登录失败。' } };
+  await assert.rejects(actions.login('synthetic@example.test', 'synthetic-password'), /Playground 登录失败/);
+  assert.equal(notices.length, 5);
+});
+
+for (const [code, message] of [
+  ['account_changed', /账号已更改.*重新检测/],
+  ['authentication_required', /登录后可查看提交历史/],
+  ['identity_unknown', /无法确认当前账号.*重新检测/],
+]) {
+  test(`[score feedback] a history page reporting ${code} closes the picked scorecard`, async (t) => {
+    const late = deferred(), retry = deferred();
+    const history = [
+      { ok: true, items: [submitFinal, submitOlder], nextCursor: 'next-page' },
+      { ok: false, error: { code } },
+      retry.promise,
+    ];
+    const viewed = { ...submitOlder, scoringDetails: { summary: 'Previous reader feedback' } };
+    const detailReads = [];
+    const f = await submitFixture(t, { query: (input, signal) => {
+      if (input.action === 'my_attempts') return history.shift();
+      detailReads.push(signal);
+      return detailReads.length === 1 ? viewed : late.promise;
+    } });
+    const page = renderWithEffects(f, f.page);
+    t.after(() => page.unmount());
+    f.btn(page.update(), '提交记录与评分').props.onClick();
+    page.update();
     await settle();
-    const authorize = f.btn(view.update({ request: a }), '允许引用并继续交接').props.onClick;
-    const oldAction = authorize();
-    assert.equal(calls.at(-1).requestId, a.requestId);
-    if (unmount) {
-      view.unmount();
-    } else {
-      projected = b;
-      view.update({ request: b });
-      await settle();
-      assert.match(text(view.update({ request: b })), /\/materials\/request-b/);
-    }
-    const reads = calls.length;
-    const writes = f.stateWrites.length;
-    authorization.resolve(raceTicket(b));
-    await oldAction;
-    assert.equal(calls.length, reads, 'mismatched authorization cannot resume or refresh');
-    assert.equal(f.stateWrites.length, writes, 'the expired action cannot write state');
-    assert.ok(calls.every((input) => input.material_request_id !== a.requestId));
-    if (!unmount) {
-      await authorize();
-      assert.equal(calls.length, reads, 'the previous authorization button can no longer send an RPC');
-      view.unmount();
-    }
+    const scores = () => f.renderElement(f.component(page.update(), 'ScoringPane'));
+    f.btn(scores(), '#20').props.onClick();
+    const view = renderWithEffects(f, f.component(scores(), 'Scorecard'));
+    t.after(() => view.unmount());
+    view.update();
+    await settle();
+    assert.match(text(view.update()), /Previous reader feedback/);
+
+    const pending = f.btn(view.update(), '刷新结果').props.onClick();
+    await f.btn(scores(), '加载更多').props.onClick();
+    const blocked = scores();
+    const notice = f.renderElement(f.component(blocked, 'HistoryNotice'));
+    assert.match(text(notice), message);
+    assert.equal(f.component(blocked, 'Scorecard'), undefined);
+    view.unmount();
+    assert.equal(detailReads[1].aborted, true);
+    late.resolve(viewed);
+    await pending;
+
+    const retrying = f.btn(notice, '重试').props.onClick();
+    assert.equal(f.component(scores(), 'Scorecard'), undefined);
+    retry.resolve({ ok: false, error: { message: 'Temporary history failure' } });
+    await retrying;
+    assert.equal(f.component(scores(), 'Scorecard'), undefined);
+    assert.equal(detailReads.length, 2);
   });
 }
 
-for (const failure of [false, true]) {
-  test('[submit-race] keeps current permissions when the previous status read ' + (failure ? 'fails' : 'succeeds') + ' late', async (t) => {
-    const a = raceMaterial('request-a'), b = raceMaterial('request-b');
-    const old = deferred(), latest = deferred();
-    const reads = [old, latest];
-    const authorizations = [];
-    const f = await submitFixture(t, {
-      state: { ...submitTaskState, materialAccess: a },
-      materials: async (input) => {
-        if (input.action === 'status') return reads.shift()?.promise ?? racePermissions(b);
-        authorizations.push(input);
-        return raceTicket(b);
-      },
-      submission: async () => ({ ok: true }),
-    });
-    const permission = f.renderElement(f.workflow()).props.permissions;
-    const view = renderWithEffects(f, permission);
-    view.update({ request: a });
-    view.update({ request: b });
-    latest.resolve(racePermissions(b));
-    await settle();
-    const writes = f.stateWrites.length;
-    if (failure) old.reject(new Error('expired status read'));
-    else old.resolve(racePermissions(a));
-    await settle();
-    const sidebar = view.update({ request: b });
-    assert.match(text(sidebar), /\/materials\/request-b/);
-    assert.doesNotMatch(text(sidebar), /\/materials\/request-a|expired status read/);
-    assert.equal(f.stateWrites.length, writes);
-    await f.btn(sidebar, '允许引用并继续交接').props.onClick();
-    assert.deepEqual(authorizations.map(({ requestId }) => requestId), [b.requestId]);
-    view.unmount();
-  });
-}
+test('[score feedback] a detail response invalidating the account clears the entire scoring view', async (t) => {
+  let detail = { ...submitOlder, scoringDetails: { summary: 'Previous reader feedback' } };
+  const f = await submitFixture(t, { query: (input) => input.action === 'my_attempts'
+    ? { ok: true, items: [submitFinal, submitOlder] } : detail });
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  page.update();
+  await settle();
+  const scores = () => f.renderElement(f.component(page.update(), 'ScoringPane'));
+  f.btn(scores(), '#20').props.onClick();
+  const view = renderWithEffects(f, f.component(scores(), 'Scorecard'));
+  t.after(() => view.unmount());
+  view.update();
+  await settle();
+  assert.match(text(view.update()), /Previous reader feedback/);
+
+  detail = { ok: false, error: { code: 'account_changed' } };
+  await f.btn(view.update(), '刷新结果').props.onClick();
+  const blocked = scores();
+  assert.match(text(f.renderElement(f.component(blocked, 'HistoryNotice'))), /账号已更改.*重新检测/);
+  assert.equal(f.component(blocked, 'Scorecard'), undefined);
+  assert.doesNotMatch(text(blocked), /#20|#21/);
+});
+
+test('[score feedback] an older score can supply feedback and equal revisions keep the known scale', async (t) => {
+  const summary = { ...submitOlder, updatedAt: '2026-11-27T00:02:00Z', scoringState: { ...submitOlder.scoringState, scoreMax: 150 } };
+  const matching = { ...summary, scoringState: submitOlder.scoringState };
+  let detail = matching;
+  const f = await submitFixture(t, { query: async () => detail });
+  const element = f.openScores();
+  const history = { items: [summary] };
+  const pane = () => f.renderElement(element, { history });
+  const card = () => f.component(pane(), 'Scorecard');
+  const view = renderWithEffects(f, card());
+  const draw = () => view.update(card().props);
+  const header = (tree) => text(f.find(tree, (node) => node.type === 'header'));
+  const refresh = () => f.btn(draw(), '刷新结果').props.onClick();
+  draw();
+  await settle();
+  assert.match(header(draw()), /63 \/ 150/);
+
+  detail = { ...matching, updatedAt: '2026-11-27T00:01:00Z',
+    scoringState: { ...matching.scoringState, displayScore: 54 },
+    scoringDetails: { summary: 'Earlier scoring feedback', admin_set: true } };
+  await refresh();
+  assert.match(header(draw()), /63 \/ 150/);
+  assert.doesNotMatch(header(draw()), /主办方手动设定|\b54\b/);
+  assert.match(text(draw()), /Earlier scoring feedback.*这份反馈对应主办方手动设定/);
+
+  detail = matching;
+  const reread = refresh();
+  assert.doesNotMatch(text(draw()), /Earlier scoring feedback|主办方手动设定/);
+  await reread;
+  assert.match(header(draw()), /63 \/ 150/);
+  assert.match(text(pane()), /63 \/ 150/);
+
+  detail = { ...matching, updatedAt: '2026-11-27T00:03:00Z' };
+  await refresh();
+  assert.match(header(draw()), /\b63\b/);
+  assert.doesNotMatch(text(draw()), /\/ 150/);
+  assert.doesNotMatch(text(pane()), /\/ 150/);
+  view.unmount();
+});
 
 test('[submit-race] refreshes score details when the same attempt gains a final summary', async (t) => {
   const evaluating = { ...submitFinal, status: 'evaluating', updatedAt: '2026-11-27T00:00:00Z', scoringState: { state: 'evaluating' } };
@@ -10134,7 +10780,7 @@ test('[submit-race] ignores detail for A arriving after the user selects B', asy
   old.resolve({ ...a, authorName: 'Submitter A' });
   await settle();
   const result = text(view.update(card(b).props));
-  assert.match(result, /Submission B.*63\.0.*Submitter B/);
+  assert.match(result, /Submission B.*63\b.*Submitter B/);
   assert.doesNotMatch(result, /Submission A|Submitter A|71\.5/);
   assert.equal(f.stateWrites.length, writes);
   view.unmount();
@@ -10197,9 +10843,27 @@ async function settingsPageFixture(t, { version = null, cliUpdate, configuredBas
   open();
   const getPage = () => f.find(root(), (node) => node.type?.name === 'SettingsPage');
   const page = getPage();
+  const reportCliUpdate = (update) => f.find(getPage(), (node) => node.type?.name === 'AuthStatusPanel')
+    .props.onStatusChange('unauthenticated', undefined, configuredBase, update);
+  if (cliUpdate) reportCliUpdate(cliUpdate);
   const checks = { subscribe: () => () => {}, getSnapshot: () => ({ version }) };
-  return { f, main, props, root, page, connection, open, getPage,
-    render: () => f.render(page.type, { ...getPage().props, checks, cliUpdate, configuredBase }) };
+  let cliType;
+  const render = () => {
+    const tree = f.render(page.type, { ...getPage().props, checks, configuredBase });
+    if (cliType && !f.find(tree, (node) => node.type === cliType)) {
+      f.unmount(cliType);
+      cliType = undefined;
+    }
+    return tree;
+  };
+  const renderCli = () => {
+    const cli = f.find(render(), (node) => node.type?.name === 'CliSettings');
+    cliType = cli.type;
+    return f.render(cli.type, cli.props);
+  };
+  const checkLocalCli = () => f.find(renderCli(), (node) =>
+    buttonLabelled('检测本机 CLI')(node) || buttonLabelled('重试')(node)).props.onClick();
+  return { f, main, props, root, page, connection, open, getPage, reportCliUpdate, render, renderCli, checkLocalCli };
 }
 
 for (const authFailure of [false, true]) {
@@ -10430,10 +11094,291 @@ test('[settings-page] switch steps advance to confirmation and cancellation keep
 test('[settings-page] CLI advisory uses the reported versions and the API address is read-only', async (t) => {
   const h = await settingsPageFixture(t, { cliUpdate: { current: '0.5.0', latest: '0.6.0' }, configuredBase: 'https://example.test/api' });
   const tree = h.render();
-  assert.match(text(tree), /Playground CLI.*CLI 需更新.*0\.5\.0.*0\.6\.0.*查看安装或更新说明/);
+  assert.match(text(h.renderCli()), /CLI 需更新.*0\.5\.0.*0\.6\.0.*查看安装或更新说明/);
   const input = h.f.find(tree, (node) => node.type === 'input' && node.props.type === 'url');
   assert.equal(input.props.readOnly, true);
   assert.equal(input.props.value, 'https://example.test/api');
+});
+
+test('[onboarding] the CLI runs on click and its result stays in settings across tab changes', async (t) => {
+  const h = await settingsPageFixture(t, { view: 'home', cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
+  const reads = [];
+  let result;
+  h.props.query = async (input) => { reads.push(input); return result; };
+  const section = h.renderCli;
+  assert.match(text(section()), /CLI 需更新.*1\.0\.0.*1\.0\.1/);
+  assert.doesNotMatch(text(section()), /尚未手动检测/);
+  assert.deepEqual(reads, []);
+  for (const [response, label, warning] of [
+    [{ status: 'runnable', version: '1.0.0' }, /可运行.*1\.0\.0/, true],
+    [{ status: 'runnable', version: '1.0.1' }, /可运行.*1\.0\.1/, false],
+    [{ status: 'not_found' }, /未找到/, false],
+    [{ status: 'node_missing' }, /缺少 Node.js/, false],
+    [{ status: 'timeout' }, /检测超时/, false],
+    [{ status: 'invalid_version' }, /无法解析 CLI 版本号/, false],
+  ]) {
+    result = response;
+    const before = reads.length;
+    await h.checkLocalCli();
+    assert.match(text(section()), label);
+    assert.equal(text(section()).includes('CLI 需更新'), warning);
+    if (response.status === 'not_found') assert.ok(h.f.find(section(), (node) => node.type === 'a' && node.props.href.endsWith('#install-or-update-the-playground-cli')));
+    if (['node_missing', 'timeout', 'invalid_version'].includes(response.status)) assert.ok(h.f.find(section(), buttonLabelled('重试')));
+    h.getPage().props.onBack();
+    const home = h.f.find(h.root(), (node) => node.type?.name === 'HomePanel');
+    assert.doesNotMatch(text(h.f.render(home.type, home.props)), /本机 CLI（可选）|尚未手动检测/);
+    h.open();
+    assert.match(text(section()), label);
+    assert.deepEqual(reads.slice(before), [{ action: 'cli_version' }]);
+  }
+  h.f.unmount(h.main.Component);
+  assert.match(text(section()), /无法解析 CLI 版本号/);
+});
+
+test('[onboarding] copying the upgrade request leaves execution in the user’s hands', async (t) => {
+  let copied, denied = false, delayed;
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
+    if (denied) throw Error('clipboard denied');
+    copied = value;
+    await delayed;
+  } } }));
+  const h = await settingsPageFixture(t);
+  const section = h.renderCli;
+  const guide = () => h.f.find(section(), (node) => node.props?.className === 'pg-settings-cli-guide');
+  const copy = () => h.f.find(guide(), buttonLabelled('复制请求'));
+  const copyStatus = () => h.f.find(guide(), (node) => node.props?.role === 'status');
+  const guidance = /粘贴到助手对话.*按本机安装方式拟定方案.*等你确认后再执行/;
+  h.props.query = () => assert.fail('Copying the request must not call the Host');
+  assert.match(text(section()), /尚未手动检测/);
+  assert.doesNotMatch(text(section()), guidance);
+  assert.equal(copy(), undefined);
+
+  h.reportCliUpdate({ current: '1.0.0', latest: '1.0.1' });
+  assert.match(text(section()), /1\.0\.1.*想请助手升级/);
+  assert.ok(guide());
+  const actions = h.f.find(section(), (node) => node.props?.className === 'pg-settings-cli-actions');
+  assert.equal(findAll(actions, (node) => node.type === 'button').length, 1);
+  const descriptionId = copy().props['aria-describedby'];
+  assert.ok(descriptionId);
+  const description = h.f.find(guide(), (node) => node.props?.id === descriptionId);
+  assert.match(text(description), guidance);
+  const liveStatus = h.f.find(section(), (node) => node.props?.role === 'status');
+  assert.doesNotMatch(text(liveStatus), guidance);
+  assert.equal(copied, undefined);
+  await copy().props.onClick();
+  assert.match(copied, /CLI 路径、版本和安装方式/);
+  assert.match(copied, /等我确认后再升级/);
+  assert.match(copied, /playground --version/);
+  assert.match(copied, /guide\/reference\.md#install-or-update-the-playground-cli/);
+  assert.match(text(copyStatus()), /已复制.*✓/);
+
+  denied = true;
+  await copy().props.onClick();
+  assert.match(text(section()), /无法复制，可打开安装或更新说明/);
+  assert.doesNotMatch(text(section()), /已复制/);
+
+  denied = false;
+  await copy().props.onClick();
+  h.getPage().props.onBack();
+  h.render();
+  h.open();
+  assert.doesNotMatch(text(section()), /已复制/);
+
+  const pending = deferred();
+  delayed = pending.promise;
+  const previous = copy().props.onClick();
+  h.getPage().props.onBack();
+  h.render();
+  h.open();
+  pending.resolve();
+  await previous;
+  assert.doesNotMatch(text(section()), /已复制/);
+
+  h.props.query = async () => ({ status: 'runnable', version: '1.0.1' });
+  await h.checkLocalCli();
+  assert.match(text(section()), /可运行.*1\.0\.1/);
+  assert.doesNotMatch(text(section()), guidance);
+  assert.equal(copy(), undefined);
+});
+
+test('[onboarding] settings follow the order of manual CLI checks and changed Host advisories', async (t) => {
+  const h = await settingsPageFixture(t);
+  const section = h.renderCli;
+  const advisory = { current: '2.0.0', latest: '2.0.1' };
+  let version = '1.0.0';
+  const reads = [];
+  h.props.query = async (input) => { reads.push(input); return { status: 'runnable', version }; };
+  const probe = h.checkLocalCli;
+  await probe();
+  assert.match(text(section()), /可运行.*1\.0\.0/);
+  h.reportCliUpdate(advisory);
+  assert.match(text(section()), /CLI 需更新.*2\.0\.0.*2\.0\.1/);
+  assert.match(text(section()), /上次手动检测.*可运行.*1\.0\.0/);
+  version = '2.0.1';
+  await probe();
+  h.reportCliUpdate({ ...advisory });
+  assert.match(text(section()), /可运行.*2\.0\.1/);
+  assert.doesNotMatch(text(section()), /CLI 需更新/);
+  assert.deepEqual(reads, [{ action: 'cli_version' }, { action: 'cli_version' }]);
+  h.props.query = async () => ({ status: 'timeout' });
+  await probe();
+  h.reportCliUpdate({ current: '3.0.0', latest: '3.0.1' });
+  assert.match(text(section()), /检测超时/);
+  assert.match(text(section()), /CLI 需更新.*3\.0\.0.*3\.0\.1/);
+  assert.ok(h.f.find(section(), buttonLabelled('重试')));
+});
+
+test('[onboarding] a pending CLI check leaves the current advisory and copy result visible', async (t) => {
+  const clipboard = deferred();
+  const probe = deferred();
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: () => clipboard.promise } }));
+  const h = await settingsPageFixture(t, { cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
+  h.props.query = () => probe.promise;
+  const section = h.renderCli;
+  const copying = h.f.find(section(), buttonLabelled('复制请求')).props.onClick();
+  const checking = h.checkLocalCli();
+  assert.match(text(section()), /正在检测.*CLI 需更新.*复制请求/);
+  clipboard.resolve();
+  await copying;
+  assert.match(text(section()), /再执行。.*已复制/);
+  probe.resolve({ status: 'runnable', version: '1.0.0' });
+  await checking;
+  assert.match(text(section()), /可运行.*CLI 需更新.*已复制/);
+});
+
+for (const result of [{ status: 'runnable', version: '1.0.0' }, { status: 'timeout' }]) {
+  test(`[onboarding] a newer advisory survives an in-flight manual probe that reports ${result.status}`, async (t) => {
+    const h = await settingsPageFixture(t, { cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
+    const section = h.renderCli;
+    const response = deferred();
+    h.props.query = () => response.promise;
+
+    const checking = h.checkLocalCli();
+    h.reportCliUpdate({ current: '2.0.0', latest: '2.0.1' });
+    response.resolve(result);
+    await checking;
+
+    assert.match(text(section()), result.status === 'runnable' ? /可运行.*1\.0\.0/ : /检测超时/);
+    assert.match(text(section()), /CLI 需更新.*2\.0\.0.*2\.0\.1/);
+  });
+}
+
+test('[onboarding] a delayed cached advisory does not warn when its target version is already installed', async (t) => {
+  const h = await settingsPageFixture(t);
+  const section = h.renderCli;
+  h.props.query = async () => ({ status: 'runnable', version: '2.0.1' });
+
+  await h.checkLocalCli();
+  h.reportCliUpdate({ current: '2.0.0', latest: '2.0.1' });
+
+  assert.match(text(section()), /可运行.*2\.0\.1/);
+  assert.doesNotMatch(text(section()), /CLI 需更新/);
+});
+
+for (const version of ['2.0.1', '2.0.2']) {
+  test(`[onboarding] settings distinguish cached and freshly rechecked warnings after detecting ${version}`, async (t) => {
+    const h = await settingsPageFixture(t);
+    const section = h.renderCli;
+    const advisory = { current: '2.0.0', latest: '2.0.1', observedAt: 10 };
+    const response = deferred();
+    h.props.query = () => response.promise;
+
+    const checking = h.checkLocalCli();
+    h.reportCliUpdate(advisory);
+    response.resolve({ status: 'runnable', version, observedAt: 20 });
+    await checking;
+    assert.doesNotMatch(text(section()), /CLI 需更新/);
+
+    h.reportCliUpdate({ ...advisory, observedAt: 30 });
+    assert.match(text(section()), /CLI 需更新.*2\.0\.0.*2\.0\.1/);
+  });
+}
+
+test('[onboarding] help keeps the current task and copies feedback only when opening fails', async (t) => {
+  let copied, denied = false, delayed;
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
+    if (denied) throw Error('denied');
+    copied = value;
+    await delayed;
+  } } }));
+  const h = await settingsPageFixture(t);
+  const library = h.f.registrations.get('playground.library');
+  const sessions = ['first', 'second'].map((id) => ({ ...submitSession(submitTaskState), id }));
+  h.props.useSessions = (select) => select({ ids: sessions.map(({ id }) => id),
+    byId: Object.fromEntries(sessions.map((session) => [session.id, session])), projectionsBySession: {} });
+  h.props.renderSlot = (name, props) => name === 'playground.library' ? { type: library.Component, props } : null;
+  const submissionPage = () => {
+    const slot = h.f.find(h.root(), (node) => node.type === library.Component && node.props.section === 'submissions');
+    return h.f.render(slot.type, { ...h.props, ...slot.props });
+  };
+  h.getPage().props.onBack();
+  const help = () => {
+    const element = h.f.find(h.root(), (node) => node.type?.name === 'HelpDialog');
+    return h.f.render(element.type, element.props);
+  };
+  for (const tab of ['首页', '主控', '赛题', '出题', '提交']) {
+    h.f.find(h.root(), buttonLabelled(tab)).props.onClick();
+    if (tab === '提交') {
+      assert.equal(submissionPage().props.selected, 'first');
+      submissionPage().props.select('second');
+    }
+    h.f.find(h.root(), buttonLabelled('帮助')).props.onClick();
+    assert.equal(findAll(help(), (node) => node.type === 'li').length, 4);
+    assert.match(text(help()), /补充假设和验证标准.*主控负责读题和分派.*子智能体在所选工作区执行.*向该题任务明确提出提交/);
+    assert.match(text(help()), /卡住了.*跑偏了.*想停下/);
+    assert.equal(h.f.find(h.root(), buttonLabelled(tab)).props['aria-selected'], true);
+    if (tab !== '提交') help().props.onClose();
+  }
+  const links = findAll(help(), (node) => node.type === 'a').map((node) => node.props.href);
+  const address = 'https://github.com/tjyyy3/dsh-playground/issues';
+  assert.deepEqual(links.map((url) => new URL(url).pathname), [
+    '/tjyyy3/dsh-playground/issues', '/tjyyy3/dsh-playground/blob/main/README.md',
+  ]);
+  const feedback = () => h.f.find(help(), (node) => node.type === 'a' && node.props.href === address);
+  const event = () => ({ button: 0, preventDefault() {} });
+  const input = () => h.f.find(help(), (node) => node.type === 'input' && node.props.readOnly);
+  assert.equal(input(), undefined);
+  assert.equal(h.f.find(help(), buttonLabelled('查看诊断信息')), undefined);
+  let opened;
+  const popup = { opener: {}, document: { createElement: () => ({ click() { opened = [this.href, this.rel]; } }) } };
+  globalThis.window.open = () => popup;
+  await feedback().props.onClick(event());
+  assert.deepEqual(opened, [address, 'noreferrer']);
+  assert.equal(popup.opener, null);
+  assert.equal(copied, undefined);
+
+  globalThis.window.open = () => null;
+  await feedback().props.onClick(event());
+  assert.equal(copied, address);
+  assert.match(text(help()), /已复制反馈地址/);
+  assert.equal(input(), undefined);
+  denied = true;
+  await feedback().props.onClick(event());
+  assert.match(text(help()), /手动复制/);
+  assert.equal(input().props.value, address);
+
+  const pending = deferred();
+  delayed = pending.promise;
+  denied = false;
+  const previous = feedback().props.onClick(event());
+  await feedback().props.onClick({ ...event(), ctrlKey: true,
+    preventDefault() { assert.fail('Modified activation must preserve browser behavior'); } });
+  pending.reject(Error('late failure'));
+  await previous;
+  assert.doesNotMatch(text(help()), /无法打开链接/);
+  assert.equal(input(), undefined);
+  delayed = undefined;
+
+  globalThis.window.location = { protocol: 'dsh-app:', hostname: 'app' };
+  copied = undefined;
+  denied = false;
+  await feedback().props.onClick({ ...event(), preventDefault() { throw Error('Desktop uses native navigation'); } });
+  assert.equal(copied, undefined);
+  assert.equal(feedback().props.onContextMenu, undefined);
+  assert.equal(input(), undefined);
+  help().props.onClose();
+  assert.equal(h.f.find(h.root(), buttonLabelled('提交')).props['aria-selected'], true);
+  assert.equal(submissionPage().props.selected, 'second');
 });
 
 test('[settings-page] version card distinguishes checking, available and failed results', async (t) => {
@@ -10659,7 +11604,8 @@ test('[settings-diagnostics] handles unavailable environment and release fields'
   const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } },
     browserPlatform: 'corrupt platform field', configuredBase: '', authStatus: 'checking' });
   await h.copy();
-  assert.match(copied, /系统：未提供\n.*\n插件运行版本：读取中\n磁盘上已安装版本：读取中/s);
+  assert.match(copied, /系统：未提供\nDSH 版本：未提供，请手动补充/);
+  assert.doesNotMatch(copied, /插件运行版本|磁盘上已安装版本/);
   assert.match(copied, /API 地址：未提供\n登录状态：检测中\n最近错误：无/);
 });
 
@@ -10715,13 +11661,32 @@ test('[settings-diagnostics] exposes an accessible final navigation item and foc
   assert.deepEqual(events, [{ preventScroll: true }, { block: 'start', behavior: 'instant' }]);
 });
 
+test('[settings-diagnostics] puts the issue link with the diagnostics copy action', async (t) => {
+  const clipboard = [];
+  const h = await diagnosticsFixture(t, { clipboard: { async writeText(value) { clipboard.push(value); } } });
+  const actions = h.f.find(h.panel(), (node) => node.props?.className === 'pg-settings-diagnostics-actions');
+  assert.ok(h.f.find(actions, buttonLabelled('复制诊断信息')));
+  const feedback = h.f.find(actions, (node) => node.type === 'a');
+  assert.match(text(feedback), /反馈问题/);
+  assert.equal(feedback.props.href, 'https://github.com/tjyyy3/dsh-playground/issues');
+  await h.copy();
+  globalThis.window.open = () => null;
+  await feedback.props.onClick({ button: 0, preventDefault() {} });
+  assert.equal(clipboard.length, 1);
+  assert.match(clipboard[0], /最近错误/);
+  assert.match(text(h.panel()), /无法打开链接/);
+  const address = h.f.find(h.panel(), (node) => node.type === 'input' && node.props['aria-label'] === '反馈地址');
+  assert.equal(address.props.readOnly, true);
+  assert.equal(address.props.value, feedback.props.href);
+});
+
 test('[settings-diagnostics] announces clipboard success and renders the same read-only text on failure', async (t) => {
   let copied, fail;
   const h = await diagnosticsFixture(t, { clipboard: { async writeText(value) {
     copied = value;
     if (fail) throw new Error('clipboard denied');
   } } });
-  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status');
+  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status' && text(node) === '已复制诊断信息');
   await h.copy();
   assert.equal(text(status()), '已复制诊断信息');
   fail = true;
@@ -10740,7 +11705,7 @@ test('[settings-diagnostics] ignores the previous copy and completion after unmo
   await h.copy();
   first.reject(new Error('late'));
   await previous;
-  assert.equal(text(h.f.find(h.panel(), (node) => node.props?.role === 'status')), '已复制诊断信息');
+  assert.match(text(h.panel()), /已复制诊断信息/);
   assert.equal(h.f.find(h.panel(), (node) => node.type === 'textarea'), undefined);
 
   const latest = h.copy();
@@ -11054,12 +12019,11 @@ const railAccount = 'rail-account';
 const railBase = 'https://play.example.test';
 const railChallenge = { id: 'rail-challenge', title: 'Rail challenge', baseUrl: railBase };
 const railSession = 'submit-task';
-const railMaterial = { requestId: 'rail-material', operation: 'submit', scopes: [{ path: '/external/package.zip', kind: 'file' }] };
 const railQuota = { requestId: 'rail-quota', status: 'awaiting_user', policy: { askFirst: true },
   expectedAccount: { id: railAccount }, baseUrl: railBase, workspaceId: 'ws',
   counts: { scope: 'current_account', counted: 2, lifetime: 5 }, limits: [{ period: 'day', limit: 3 }] };
 
-async function rightRailFixture(t, { rows, state, materials, submission, query, run, materialChanges, submissionChanges, refreshProjections, account = railAccount } = {}) {
+async function rightRailFixture(t, { rows, state, submission, query, run, submissionChanges, refreshProjections, account = railAccount } = {}) {
   const child = { childId: railSession, label: 'Rail child', mode: 'continuable', challenge: railChallenge,
     state: 'ended', liveEnd: { stopReason: 'error' }, createdAt: '2026-11-26T10:00:00Z' };
   const panel = await codexSidebarFixture(t, undefined, { taskRows: rows ?? [child] });
@@ -11073,19 +12037,15 @@ async function rightRailFixture(t, { rows, state, materials, submission, query, 
   const session = { id: railSession, workspaceId: 'ws' };
   const access = () => true;
   const workflowProps = { session, state: workflowState(), useSessionAccess: access, workspaceId: 'ws', controllerId: 'controller',
-    account, platformBase: railBase, materials, submission, run, materialChanges, submissionChanges, refreshProjections };
-  const attentionTree = () => render(attention, { ...workflowProps, tasks: [{ session, state: workflowState() }] });
+    account, platformBase: railBase, submission, run, submissionChanges, refreshProjections };
+  const attentionTree = () => render(attention, { ...workflowProps, tasks: [{ session: { ...session, running: rows?.[0]?.state === 'running' }, state: workflowState() }] });
   const workflow = (section) => {
     const node = f.find(attentionTree(), (item) => item.type?.name === 'RailTaskAction' && item.props.section === section);
     return node && component(render(node), 'TaskWorkflow');
   };
-  const permissions = (overrides) => {
-    const element = workflow('material');
-    return element && component(render(element, overrides), 'MaterialPermissions');
-  };
   const results = component(rail, 'ControllerRailResults');
   const schedule = component(rail, 'ControllerRailSchedule');
-  return { ...panel, attentionTree, renderElement: render, button, rail, workflow, permissions,
+  return { ...panel, attentionTree, renderElement: render, button, rail, workflow,
     results: () => render(results, { query, account, platformBase: railBase }), schedule };
 }
 
@@ -11097,38 +12057,48 @@ test('[right-rail] puts attention ahead of running work, results and the schedul
     ['ControllerAttention', 'running', 'ControllerRailResults', 'ControllerRailSchedule']);
 });
 
+test('[review-144] running child rows keep their label and show the linked challenge', async (t) => {
+  const f = await rightRailFixture(t, { rows: [{ childId: 'running', label: 'Rail child', state: 'running', provider: 'spawn', challenge: railChallenge }] });
+  const running = f.f.find(f.rail, (node) => node.props?.['data-rail-section'] === 'running');
+  assert.match(text(running), /Rail child/);
+  assert.match(text(running), /Rail challenge/);
+});
+
+test('[review-144] running native children allow only the matching quota confirmation', async (t) => {
+  const calls = [];
+  const submission = async (input) => {
+    calls.push(input);
+    return { ok: true, submission: { ...railQuota, status: 'dispatched' } };
+  };
+  const f = await rightRailFixture(t, {
+    rows: [{ childId: railSession, mode: 'continuable', provider: 'spawn', state: 'running', challenge: railChallenge }],
+    state: () => ({ submission: railQuota }), submission,
+  });
+  const card = f.renderElement(f.workflow('quota'));
+  const confirm = f.button(card, '确认提交');
+  assert.equal(confirm.props.disabled, false);
+  await confirm.props.onClick();
+  assert.deepEqual(calls, [{ action: 'confirm_quota', requestId: railQuota.requestId, sessionId: railSession }]);
+});
+
+test('[review-144] running task details keep submission and result lookup disabled', async (t) => {
+  const f = await clientFixture(t);
+  const state = {
+    task: { challengeId: 'fixture', title: 'Fixture', mode: 'participate' },
+    receipt: { attemptId: 41, submissionState: 'created' },
+  };
+  const workflow = taskDrawer(f, () => state, async () => ({ ok: true }), { running: true });
+  const view = workflow();
+  for (const label of ['提交', '查询结果 #41']) {
+    const button = f.find(view, (node) => node.type === 'button' && text(node).trim() === label);
+    assert.equal(button.props.disabled, true, label);
+  }
+});
+
 test('[right-rail] renders only the quiet line when no action is required', async (t) => {
   const { rail, f, renderElement } = await rightRailFixture(t, { rows: [] });
   const attention = f.find(rail, (node) => node.type?.name === 'ControllerAttention');
   assert.equal(text(renderElement(attention)), '没有需要你处理的事');
-});
-
-test('[right-rail] authorizes via the original MaterialPermissions and the same Host ticket', async (t) => {
-  const calls = [];
-  const materials = async (input) => {
-    calls.push(input);
-    return input.action === 'status' ? racePermissions(railMaterial) : raceTicket(railMaterial);
-  };
-  const submission = async (input) => { calls.push(input); return { ok: true }; };
-  const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }), materials, submission });
-  const permissions = rail.permissions();
-  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, permissions);
-  view.update({});
-  await settle();
-  await rail.button(view.update({}), '允许').props.onClick();
-  const direct = calls.filter(({ action }) => action !== 'status');
-  calls.length = 0;
-  const detail = await submitFixture(t, { state: { ...submitTaskState, materialAccess: railMaterial }, materials, submission });
-  const original = detail.renderElement(detail.workflow()).props.permissions;
-  const detailView = renderWithEffects(detail, original);
-  detailView.update({});
-  await settle();
-  await detail.btn(detailView.update({}), '允许引用并继续交接').props.onClick();
-  assert.equal(permissions.type.name, original.type.name);
-  assert.deepEqual(direct, calls.filter(({ action }) => action !== 'status'));
-  assert.ok(direct.every(({ sessionId }) => sessionId === railSession));
-  view.unmount();
-  detailView.unmount();
 });
 
 test('[right-rail] confirms the existing quota request and displays the recorded count and limit', async (t) => {
@@ -11147,7 +12117,7 @@ test('[right-rail] confirms the existing quota request and displays the recorded
 const submitQuotaLabel = '知悉配额风险，继续本次提交';
 const railQuotaLabel = '确认提交';
 
-async function pairedSubmissionViews(t, { initial, reply, materials, rows }) {
+async function pairedSubmissionViews(t, { initial, reply, rows }) {
   const snapshot = () => Object.freeze({
     task: Object.freeze({ challengeId: railChallenge.id, title: railChallenge.title, cwd: '/workspace', baseUrl: railBase }),
     ...Object.fromEntries(Object.entries(structuredClone(initial)).map(([key, value]) => [key, Object.freeze(value)])),
@@ -11166,9 +12136,9 @@ async function pairedSubmissionViews(t, { initial, reply, materials, rows }) {
     return refreshing.promise;
   };
   const detail = await submitFixture(t, { state: detailState, account: railAccount, platformBase: railBase, workspaceId: 'ws',
-    submission, materials, refreshProjections: refresh('submit') });
-  const rail = await rightRailFixture(t, { rows, state: () => railState, submission, materials,
-    materialChanges: detail.page.props.materialChanges, submissionChanges: detail.page.props.submissionChanges,
+    submission, refreshProjections: refresh('submit') });
+  const rail = await rightRailFixture(t, { rows, state: () => railState, submission,
+    submissionChanges: detail.page.props.submissionChanges,
     refreshProjections: refresh('rail') });
   const detailWorkflow = detail.workflow();
   const submitButton = (label, overrides = {}) => {
@@ -11182,47 +12152,6 @@ async function pairedSubmissionViews(t, { initial, reply, materials, rows }) {
   // Ignore the initial DSH projection read from mounting SelectedTask.
   refreshes.length = 0;
   return { calls, refreshes, refreshing, detail, rail, detailState, detailWorkflow, submitButton, railButton };
-}
-
-for (const source of ['submit', 'rail']) {
-  test(`[right-rail] ${source} confirmation clears both independent snapshots while refresh is pending`, async (t) => {
-    const f = await pairedSubmissionViews(t, { initial: { submission: railQuota },
-      reply: { ok: true, submission: { ...railQuota, status: 'dispatched' } } });
-    const fromSubmit = f.submitButton(submitQuotaLabel);
-    const fromRail = f.railButton(railQuotaLabel);
-    assert.ok(fromSubmit && fromRail);
-    await (source === 'submit' ? fromSubmit : fromRail).props.onClick();
-    assert.deepEqual(f.refreshes, [[source, railSession]]);
-    // Exercise the other entry's already-rendered handler before its next commit.
-    await (source === 'submit' ? fromRail : fromSubmit).props.onClick();
-    assert.deepEqual(f.calls, [{ action: 'confirm_quota', requestId: railQuota.requestId, sessionId: railSession }]);
-    assert.equal(f.submitButton(submitQuotaLabel), undefined);
-    assert.equal(f.railButton(railQuotaLabel), undefined);
-    f.refreshing.resolve();
-  });
-
-  test(`[right-rail] ${source} material resume exposes the next quota decision in both independent snapshots`, async (t) => {
-    const materials = async ({ action }) => action === 'status' ? racePermissions(railMaterial) : raceTicket(railMaterial);
-    const f = await pairedSubmissionViews(t, { initial: { materialAccess: railMaterial }, materials,
-      reply: { ok: true, submission: railQuota } });
-    const fromRail = source === 'rail';
-    const fixture = fromRail ? { ...f.rail.f, renderElement: f.rail.renderElement } : f.detail;
-    const permissions = fromRail ? f.rail.permissions() : f.detail.renderElement(f.detailWorkflow).props.permissions;
-    const view = renderWithEffects(fixture, permissions);
-    t.after(() => view.unmount());
-    assert.equal(f.submitButton(submitQuotaLabel), undefined);
-    assert.equal(f.railButton(railQuotaLabel), undefined);
-    view.update({});
-    await settle();
-    const button = fromRail ? f.rail.button(view.update({}), '允许')
-      : f.detail.btn(view.update({}), '允许引用并继续交接');
-    await button.props.onClick();
-    assert.deepEqual(f.calls, [{ action: 'request', material_request_id: railMaterial.requestId, sessionId: railSession }]);
-    assert.deepEqual(f.refreshes, [[source, railSession]]);
-    assert.ok(f.submitButton(submitQuotaLabel));
-    assert.ok(f.railButton(railQuotaLabel));
-    f.refreshing.resolve();
-  });
 }
 
 for (const presentation of ['Submit', 'task detail']) {
@@ -11282,63 +12211,6 @@ test('[right-rail] merges season and hub deadlines and prefers the active round 
   assert.deepEqual(await read([season, { ...hub, officialStatus: 'ended' }]), []);
 });
 
-test('[right-rail] invalidates the Submit material status when the rail denies access', async (t) => {
-  const calls = [];
-  let requests = [railMaterial];
-  const grants = [{ path: '/external', kind: 'directory' }];
-  let revision = 0;
-  const materialChanges = {
-    subscribe: () => () => {},
-    revision: (sessionId) => sessionId === railSession ? revision : 0,
-    publish: (sessionId) => { assert.equal(sessionId, railSession); revision++; },
-  };
-  const materials = async (input) => {
-    calls.push(input);
-    if (input.action === 'deny') requests = requests.filter(({ requestId }) => requestId !== input.requestId);
-    return { ok: true, requests, grants };
-  };
-  const state = { ...submitTaskState, materialAccess: railMaterial };
-  const rail = await rightRailFixture(t, { state: () => state, materials, materialChanges });
-  const detail = await submitFixture(t, { state, materials, materialChanges });
-  const railView = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
-  const detailView = renderWithEffects(detail, detail.renderElement(detail.workflow()).props.permissions);
-  railView.update({});
-  detailView.update({});
-  await settle();
-  assert.ok(detail.btn(detailView.update({}), '允许引用并继续交接'));
-  assert.ok(detail.btn(detailView.update({}), '拒绝本次请求'));
-  await rail.button(railView.update({}), '拒绝本次请求').props.onClick();
-  assert.deepEqual(calls.filter(({ action }) => action !== 'status'),
-    [{ action: 'deny', sessionId: railSession, requestId: railMaterial.requestId }]);
-  assert.equal(revision, 1);
-  assert.equal(rail.button(railView.update({}), '允许'), undefined);
-  assert.equal(detail.btn(detailView.update({}), '允许引用并继续交接'), undefined);
-  await settle();
-  assert.match(text(detailView.update({})), /本次任务已允许的范围.*\/external/);
-  railView.unmount();
-  detailView.unmount();
-});
-
-test('[right-rail] drops a late material authorization after changing accounts', async (t) => {
-  const pending = Promise.withResolvers();
-  const submissions = [];
-  const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }),
-    materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(railMaterial)) : pending.promise,
-    submission: async (input) => { submissions.push(input); return { ok: true }; } });
-  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
-  view.update({});
-  await settle();
-  const authorization = rail.button(view.update({}), '允许').props.onClick();
-  view.update(rail.permissions({ account: 'other' }).props);
-  await settle();
-  const writes = rail.f.stateWrites.length;
-  pending.resolve(raceTicket(railMaterial));
-  await authorization;
-  assert.deepEqual(submissions, []);
-  assert.equal(rail.f.stateWrites.length, writes);
-  view.unmount();
-});
-
 test('[right-rail] shows recent results only for a verified account and filters foreign records', async (t) => {
   const calls = [];
   const query = async (input) => {
@@ -11354,9 +12226,116 @@ test('[right-rail] shows recent results only for a verified account and filters 
   assert.deepEqual(calls, []);
   const verified = await rightRailFixture(t, { query });
   verified.results(); verified.runEffects(); await settle();
-  assert.deepEqual(calls, [{ action: 'my_attempts', allChallenges: true, limit: 4 }]);
+  assert.deepEqual(calls, [{ action: 'my_attempts', allChallenges: true, expectedAccountId: String(railAccount), limit: 4 }]);
   assert.match(text(verified.results()), /最终分.*71\.5|71\.5.*最终分/);
   assert.doesNotMatch(text(verified.results()), /Foreign result/);
+});
+
+test('[right-rail] updates a pending score and opens the exact submission', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const fixture = await rightRailFixture(t);
+  const result = fixture.f.find(fixture.rail, (node) => node.type?.name === 'ControllerRailResults');
+  const view = renderWithEffects({ ...fixture.f, renderElement: fixture.renderElement }, result);
+  const opened = [];
+  let final = false;
+  const query = async () => ({ ok: true, baseUrl: railBase, items: [
+    { ...submitFinal, authorId: railAccount, status: final ? 'scored' : 'scoring', score: 0,
+      scoringState: { state: final ? 'final' : 'evaluating', scoreIsFinal: final, displayScore: 0 } },
+    { ...submitOlder, challengeId: submitFinal.challengeId, authorId: railAccount },
+  ] });
+  const props = { query, account: railAccount, platformBase: railBase, openScore: (item) => opened.push(item) };
+  view.update(props);
+  await settle();
+  const waiting = view.update(props);
+  assert.match(text(waiting), /评测中/);
+  final = true;
+  t.mock.timers.tick(120000);
+  await settle();
+  const scored = view.update(props);
+  const button = fixture.f.find(scored, (node) => node.props?.['aria-label'] === `查看提交 #${submitFinal.id} 的评分`);
+  assert.match(text(scored), /0\s*·\s*最终分/);
+  button.props.onClick();
+  assert.equal(opened[0]?.id, submitFinal.id);
+  assert.equal(opened[0]?.baseUrl, railBase);
+  view.unmount();
+});
+
+test('[right-rail] keeps the selected submission when the same account is verified again', async (t) => {
+  const rail = await rightRailFixture(t);
+  const { f, props, renderElement } = rail;
+  const mount = (element) => renderWithEffects({ ...f, renderElement }, element);
+  const component = (tree, name) => f.find(tree, (node) => node.type?.name === name);
+  const rows = [submitFinal, submitOlder].map((attempt) => ({ ...attempt, authorId: railAccount, baseUrl: railBase }));
+  const accountReply = (id) => ({ authenticated: true, user: { id }, baseUrl: railBase });
+  let auth = accountReply(railAccount);
+  const details = [];
+  props.query = async (input) => {
+    if (input.action === 'auth') return auth;
+    if (input.action === 'my_attempts') return { ok: true, items: rows, baseUrl: railBase };
+    details.push([input.attemptId, input.expectedAccountId]);
+    return rows.find(({ id }) => id === input.attemptId);
+  };
+  const credentialChanges = new EventTarget();
+  props.credentialChanges = credentialChanges;
+  let submissionProps;
+  props.renderSlot = (name, input) => {
+    if (name === 'playground.library' && input.section === 'submissions') submissionProps = input;
+    return null;
+  };
+
+  const settings = mount(component(rail.render(), 'AuthStatusPanel'));
+  t.after(() => settings.unmount());
+  settings.update();
+  await settle();
+  const recent = mount(component(rail.sidebar(), 'ControllerRailResults'));
+  recent.update();
+  await settle();
+  f.find(recent.update(), (node) => node.props?.['aria-label'] === '查看提交 #20 的评分').props.onClick();
+  recent.unmount();
+
+  const library = f.registrations.get('playground.library');
+  const submit = () => {
+    rail.render();
+    return component(f.render(library.Component, { ...library.definition.inject(), ...props, ...submissionProps }), 'SubmitPage');
+  };
+  const page = mount(submit());
+  t.after(() => page.unmount());
+  const showPage = () => page.update(submit().props);
+  const scores = () => renderElement(component(showPage(), 'ScoringPane'));
+  const readScore = async (id, account = railAccount) => {
+    const scorecard = mount(component(scores(), 'Scorecard'));
+    const before = details.length;
+    try {
+      scorecard.update();
+      await settle();
+      assert.deepEqual(details.slice(before), [[id, account]]);
+    } finally { scorecard.unmount(); }
+  };
+  const recheck = async (account = railAccount) => {
+    const pending = deferred();
+    auth = pending.promise;
+    credentialChanges.dispatchEvent(new MessageEvent('message'));
+    assert.match(text(showPage()), /正在核对当前账号/);
+    assert.equal(component(showPage(), 'ScoringPane'), undefined);
+    pending.resolve(accountReply(account));
+    await settle();
+    showPage();
+    await settle();
+  };
+
+  showPage();
+  await settle();
+  await readScore(20);
+  await recheck();
+  await readScore(20);
+
+  rail.button(scores(), '#21').props.onClick();
+  await recheck();
+  await readScore(21);
+
+  rail.button(scores(), '#20').props.onClick();
+  await recheck('other-account');
+  await readScore(21, 'other-account');
 });
 
 test('[right-rail] keeps task details independent of the rail toggle', async (t) => {
@@ -11383,24 +12362,6 @@ test('[right-rail-r2] opens the grouped task list in task details outside the ra
   assert.match(text(details), /Rail challenge.*Rail child/);
   f.find(details, (node) => node.props?.className === 'pg-controller-row').props.onClick();
   assert.ok(f.find(render(), (node) => node.props?.className === 'pg-controller-detail'));
-});
-
-test('[right-rail-r2] Later preserves the original confirmation in task details', async (t) => {
-  const f = await pairedSubmissionViews(t, { initial: { submission: railQuota },
-    reply: { ok: true, submission: { ...railQuota, status: 'dispatched' } } });
-  const later = f.railButton('稍后');
-  assert.ok(later);
-  later.props.onClick();
-  assert.deepEqual(f.calls, []);
-  assert.ok(f.submitButton(submitQuotaLabel));
-  assert.equal(f.railButton(railQuotaLabel), undefined);
-  f.railButton('查看提交确认').props.onClick();
-  assert.ok(f.railButton(railQuotaLabel));
-  await f.submitButton(submitQuotaLabel).props.onClick();
-  assert.deepEqual(f.calls.map(({ requestId }) => requestId), [railQuota.requestId]);
-  assert.equal(f.railButton(railQuotaLabel), undefined);
-  assert.equal(f.railButton('稍后'), undefined);
-  f.refreshing.resolve();
 });
 
 test('[right-rail-r2] hides the empty message while a failure needs attention', async (t) => {
@@ -11504,26 +12465,6 @@ test('[right-rail-r2] shows active round elapsed time, latest tool and the creat
   assert.doesNotMatch(text(running()), /private value/);
 });
 
-test('[right-rail-r2] invalidates a completed material grant after the rail closes without resuming it', async (t) => {
-  const approval = deferred();
-  const invalidations = [];
-  const submissions = [];
-  const materialChanges = { subscribe: () => () => {}, revision: () => invalidations.length,
-    publish: (sessionId) => invalidations.push(sessionId) };
-  const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }), materialChanges,
-    materials: ({ action }) => action === 'status' ? Promise.resolve(racePermissions(railMaterial)) : approval.promise,
-    submission: async (input) => { submissions.push(input); return { ok: true }; } });
-  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
-  view.update({});
-  await settle();
-  const grant = rail.button(view.update({}), '允许').props.onClick();
-  view.unmount();
-  approval.resolve(raceTicket(railMaterial));
-  await grant;
-  assert.deepEqual(submissions, []);
-  assert.deepEqual(invalidations, [railSession]);
-});
-
 test('[controller-poll] unchanged projection errors wait for a child change or explicit retry', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 29, 12) });
   let childState = 'running';
@@ -11532,9 +12473,17 @@ test('[controller-poll] unchanged projection errors wait for a child change or e
     { childId: railSession, mode: 'continuable', challenge: railChallenge, state: childState },
   ] });
   let reads = 0;
+  const values = { workingDirectory: '/workspace', playgroundTask: {
+    task: { challengeId: railChallenge.id, baseUrl: railBase }, submission: railQuota,
+  } };
   Object.assign(f.props, { useSessionAccess: () => true,
-    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: { [railSession]: { state: projectionState } } }),
-    refreshProjections: async () => { if (++reads > 1) throw Error('unavailable'); } });
+    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: {
+      [railSession]: { state: projectionState, ...(projectionState === 'ready' && { values }) },
+    } }),
+    refreshProjections: async () => {
+      if (++reads === 2) throw Error('unavailable');
+      if (reads === 3) projectionState = 'ready';
+    } });
   const reader = () => f.f.find(f.sidebar(), (node) => node.type?.name === 'RailProjectionReader');
   const view = renderWithEffects(f.f, reader(), (node, props) => f.f.render(node.type, { ...node.props, ...props }));
   const update = async (ms = 0) => {
@@ -11558,6 +12507,9 @@ test('[controller-poll] unchanged projection errors wait for a child change or e
   f.f.find(f.sidebar(), (node) => node.props?.['aria-label'] === '刷新任务').props.onClick();
   await update();
   assert.equal(reads, 3);
+  const attention = f.f.find(f.sidebar(), (node) => node.type?.name === 'ControllerAttention');
+  assert.equal(attention.props.tasks[0].state.submission.requestId, railQuota.requestId);
+  assert.equal(reader(), undefined);
   view.unmount();
 });
 
@@ -11651,25 +12603,29 @@ test('[controller-poll] only the visible controller polls; cold library tabs use
   }
   await tab('主控');
   assert.equal(reads, 1, 'entry reads immediately');
+  await step(3999);
+  assert.equal(reads, 1, 'the fallback waits four seconds');
+  await step(1);
+  assert.equal(reads, 2, 'without a session feed the visible controller polls every four seconds');
   await minute();
-  assert.equal(reads, 1, 'an unchanged controller performs no periodic reads');
+  assert.equal(reads, 17, 'the fallback keeps reading while the controller is visible');
   page.setVisibility('hidden');
   await minute();
-  assert.equal(reads, 1);
+  assert.equal(reads, 17);
   page.setVisibility('visible');
   await step();
-  assert.equal(reads, 2);
+  assert.equal(reads, 18);
   activePanelId = 'another-panel';
   await step();
   await minute();
-  assert.equal(reads, 2);
+  assert.equal(reads, 18);
   activePanelId = 'playground';
   await step();
-  assert.equal(reads, 3);
+  assert.equal(reads, 19);
   f.find(view.update({}), (node) => node.props?.className === 'pg-controller-connection').props.onClick();
   await step();
   await minute();
-  assert.equal(reads, 3, 'settings has no background reads');
+  assert.equal(reads, 19, 'settings has no background reads');
   view.unmount();
 
   props.controllerSelection.view = 'submissions';
@@ -11679,7 +12635,7 @@ test('[controller-poll] only the visible controller polls; cold library tabs use
   assert.deepEqual(submit.props.data.controllerTaskAddresses.get('child'),
     { parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable' });
   assert.equal(submit.props.data.controllerTaskAddresses.has('maintenance'), false);
-  assert.equal(reads, 3, 'a remounted Submit needs no controller task read');
+  assert.equal(reads, 19, 'a remounted Submit needs no controller task read');
   view.unmount();
 });
 
@@ -11984,43 +12940,6 @@ test('[review-146] a former account’s delayed Submit confirmation stays out of
   f.refreshing.resolve();
 });
 
-test('[review-146] the rail keeps the second Host material request after approval enters quota confirmation', async (t) => {
-  const record = { ...raceMaterial('record-reference'), operation: 'check' };
-  let projection = { materialAccess: railMaterial };
-  let requests = [railMaterial, record];
-  const decisions = [];
-  const submission = async () => {
-    projection = { materialAccess: null, submission: railQuota };
-    return { ok: true, submission: railQuota };
-  };
-  const materials = async ({ action, requestId }) => {
-    if (action === 'status') return { ok: true, requests, grants: [] };
-    decisions.push([action, requestId]);
-    requests = requests.filter((request) => request.requestId !== requestId);
-    return requestId === railMaterial.requestId ? raceTicket(railMaterial)
-      : { ok: true, input: { action: 'materials', material_request_id: record.requestId } };
-  };
-  const recorded = [];
-  const run = async (sessionId, input) => { recorded.push([sessionId, input]); return { ok: true }; };
-  const panel = await rightRailFixture(t, { state: () => projection, materials, submission, run });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  view.update({});
-  await settle();
-  const cardFor = (tree, entry) => panel.f.find(tree, (node) => node.type === 'article' && text(node).includes(entry.scopes[0].path));
-  await panel.button(cardFor(view.update({}), railMaterial), '允许').props.onClick();
-  const permissions = panel.permissions();
-  assert.ok(permissions, 'Host still has a material request after the projection cleared its hint');
-  view.update(permissions.props);
-  await settle();
-  const remaining = cardFor(view.update(permissions.props), record);
-  assert.ok(remaining);
-  await panel.button(remaining, '允许').props.onClick();
-  assert.deepEqual(decisions, [['authorize', railMaterial.requestId], ['authorize', record.requestId]]);
-  assert.deepEqual(recorded, [[railSession, { action: 'materials', material_request_id: record.requestId }]]);
-  assert.equal(cardFor(view.update(permissions.props), record), undefined);
-  view.unmount();
-});
-
 test('[review-146c] a Host reply advances the controller detail after leaving Submit for scoring', async (t) => {
   const reply = deferred();
   const f = await pairedSubmissionViews(t, { initial: { submission: railQuota }, reply: () => reply.promise });
@@ -12044,102 +12963,4 @@ test('[review-146c] a Host reply advances the controller detail after leaving Su
   projected = { ...railQuota, requestId: 'new-confirmation' };
   assert.match(detailText(), /等待配额答复/);
   f.refreshing.resolve();
-});
-
-test('[review-146c] a new material hint queues a status read behind the current read', async (t) => {
-  const oldRead = deferred();
-  const newRead = deferred();
-  const next = raceMaterial('new-material');
-  let hint = railMaterial;
-  let reads = 0;
-  const panel = await rightRailFixture(t, { state: () => ({ materialAccess: hint }),
-    materials: () => (++reads === 1 ? oldRead.promise : newRead.promise) });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  t.after(() => view.unmount());
-  const render = () => view.update(panel.permissions().props);
-  render();
-  await settle();
-  hint = next;
-  render();
-  assert.equal(reads, 1);
-  oldRead.resolve(racePermissions(railMaterial));
-  await settle();
-  assert.equal(reads, 2);
-  newRead.resolve(racePermissions(next));
-  await settle();
-  assert.match(text(render()), /\/materials\/new-material/);
-  assert.doesNotMatch(text(render()), /external\/package/);
-});
-
-test('[review-146c] the remaining material card unlocks when the first decision refresh finishes', async (t) => {
-  const refreshing = deferred();
-  const second = { ...raceMaterial('second-material'), operation: 'check' };
-  const decisions = [];
-  let reads = 0;
-  const panel = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }),
-    materials: async ({ action, requestId }) => {
-      if (action === 'status') {
-        if (++reads === 1) return { ok: true, requests: [railMaterial, second], grants: [] };
-        return reads === 2 ? refreshing.promise : { ok: true, requests: [], grants: [] };
-      }
-      decisions.push([action, requestId]);
-      return { ok: true };
-    } });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  t.after(() => view.unmount());
-  const render = () => view.update(panel.permissions().props);
-  const deny = (tree, request) => panel.button(panel.f.find(tree, (node) =>
-    node.type === 'article' && text(node).includes(request.scopes[0].path)), '拒绝本次请求');
-  render();
-  await settle();
-  const firstDenial = deny(render(), railMaterial).props.onClick();
-  await settle();
-  const waiting = render();
-  assert.doesNotMatch(text(waiting), /external\/package/);
-  assert.equal(deny(waiting, second).props.disabled, true);
-  refreshing.resolve(racePermissions(second));
-  await firstDenial;
-  const next = deny(render(), second);
-  assert.equal(next.props.disabled, false);
-  await next.props.onClick();
-  assert.deepEqual(decisions, [['deny', railMaterial.requestId], ['deny', second.requestId]]);
-});
-
-test('[review-146c] passive material status failure on an ended native task shows no attention item', async (t) => {
-  const panel = await rightRailFixture(t, {
-    rows: [{ childId: railSession, label: 'Historical child', mode: 'continuable', provider: 'dsh', state: 'ended', challenge: railChallenge }],
-    state: () => ({ materialAccess: railMaterial }),
-    materials: async () => ({ ok: false, error: { code: 'session_unavailable', message: '无法加载历史任务会话' } }),
-  });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  t.after(() => view.unmount());
-  view.update({});
-  await settle();
-  assert.doesNotMatch(text(view.update({})), /刷新权限|无法加载历史任务会话/);
-  assert.match(text(panel.attentionTree()), /没有需要你处理的事/);
-});
-
-test('[review-146c] the rail displays a material continuation conflict and retains the quota action', async (t) => {
-  let requests = [railMaterial];
-  const calls = [];
-  const panel = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial, submission: railQuota }),
-    materials: async ({ action }) => {
-      if (action === 'status') return { ok: true, requests, grants: [] };
-      requests = [];
-      return raceTicket(railMaterial);
-    },
-    submission: async (input) => {
-      calls.push(input);
-      requests = [{ ...railMaterial, resumable: true }];
-      return { ok: false, error: { code: 'quota_confirmation_pending', message: '请先处理当前的提交确认，再继续材料提交。' } };
-    } });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  t.after(() => view.unmount());
-  view.update({});
-  await settle();
-  await panel.button(view.update({}), '允许').props.onClick();
-  assert.deepEqual(calls, [{ action: 'request', material_request_id: railMaterial.requestId, sessionId: railSession }]);
-  assert.match(text(view.update({})), /请先处理当前的提交确认/);
-  assert.ok(panel.button(view.update({}), '继续交接'));
-  assert.ok(panel.button(panel.renderElement(panel.workflow('quota')), '确认提交'));
 });

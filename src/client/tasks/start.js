@@ -5,6 +5,7 @@ import { controllerMessage } from '../controller/messages.js';
 import { h } from '../shared/react.js';
 import { taskModalCss } from '../shared/styles.js';
 import { workspaceOptions } from '../shared/workspaces.js';
+import { subagentCheck } from '../shared/subagent-check.js';
 
 function StartTaskButton({ id, title, mode = 'participate', sessionId, requestTask, disabled = false, primary = false }) {
   return h('button', { type: 'button', className: primary ? 'pg-button pg-primary' : 'pg-button pg-list-action', disabled, onClick: () => requestTask({ id: String(id), title: title || String(id), mode, sessionId }) },
@@ -131,8 +132,7 @@ function TaskStartDialog({ request, useWorkspaces, closeTaskStart, addTaskWorksp
       checking ? h('p', { className: 'pg-task-hint', role: 'status' }, msg('正在核对工作区的主控对话…', 'Checking the workspace controller chat…')) : null,
       actionError ? h('p', { id: 'pg-task-error', className: 'pg-task-error', role: 'alert' }, actionError) : null,
       needsInitialization ? h('p', { className: 'pg-task-hint' }, msg('初始化会请当前 DSH 模型确认主控角色。', 'Initialization asks the current DSH model to confirm its controller role.')) : null,
-      snapshot?.codex ? h('p', { className: 'pg-task-hint' }, snapshot.codex === 'registered'
-        ? msg('已检测到 Codex 子智能体。Codex 不可用时，主控可以改用 DSH 子智能体。', 'Codex subagents are available. The controller can use DSH subagents if Codex becomes unavailable.') : msg('未启用 Codex 时，主控可将工作交给 DSH 子智能体，在独立对话中执行。', 'When Codex is disabled, the controller can delegate work to DSH subagents in separate chats.')) : null,
+      controller ? h('p', { className: 'pg-task-hint' }, subagentCheck(workspace, snapshot).detail) : null,
       h('button', { type: 'button', className: 'pg-task-add', disabled: busy || adding, onClick: async () => {
         setAdding(true); setError('');
         try { const created = await addTaskWorkspace(); if (created) setSelectedId(created.workspaceId); }

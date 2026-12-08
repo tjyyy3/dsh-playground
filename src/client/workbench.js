@@ -1,3 +1,4 @@
+import { usageSteps } from './shared/help.js';
 import { msg, usePluginLanguage } from './shared/preferences.js';
 import * as React from 'react';
 import { attemptKey, attemptRefreshMs, clock, noArchiveError, receiptAttemptId, receiptKey, receiptPending, refreshAttempts, taskAttemptScope, unarchiveFocusMs, visibleRefreshGapMs, withLatestAttempt } from './tasks/attempts.js';
@@ -10,7 +11,7 @@ import { CatalogPanel } from './catalog/index.js';
 import { playgroundTaskSessions } from './tasks/sessions.js';
 import { ArchivedTaskRow, TaskDetailDrawer, TaskSummaryRow } from './tasks/list.js';
 
-function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
+function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, account, accountName, catalogDestination, login, previewToken, saveToken, clearToken, credentialChanges, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
   const catalog = useSessions((state) => state);
   // DSH's archive set lives on the workspace list snapshot. Without it nothing counts as archived and
@@ -200,7 +201,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         h('h1', null, msg('Playground 主控面板', 'Playground controller panel')),
         h('button', { className: 'pg-button', onClick: () => requestTask({ kind: 'controller' }) }, msg('打开工作区主控', 'Open workspace controller')),
         h('button', { className: 'pg-button', onClick: () => openable ? openTask(openable.id) : openChat() }, openable ? msg('返回所选任务对话', 'Return to selected task chat') : msg('打开 DSH 对话', 'Open DSH chat'))),
-      libraryOnly ? null : h(AuthStatusPanel, { query, login, previewToken, saveToken, clearToken }),
+      libraryOnly ? null : h(AuthStatusPanel, { query, login, previewToken, saveToken, clearToken, credentialChanges }),
       h('p', { className: 'pg-sr-only', role: 'status', 'aria-live': 'polite' }, announcement),
       section ? null : h('div', { className: 'pg-split-control' },
         h('span', null, msg('调整左右栏宽度', 'Adjust column widths')),
@@ -210,7 +211,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         section === 'submissions' ? null : h('section', { className: 'pg-workbench-column', 'aria-label': msg('Playground 赛题目录', 'Playground challenge catalog') },
           section === 'catalog' ? null : h('div', { className: 'pg-column-heading' }, h('h2', null, msg('赛题目录', 'Challenge catalog'))),
           h(CatalogPanel, { key: handoff?.catalogNotice ? 'notice:' + handoff.catalogNotice.visit : 'tab:' + (catalogDestination?.visit ?? 0),
-            destination: catalogDestination, query, handoff, requestTask, controllerRows, account, active, taskSessions, webBase, onWebBase: setWebBase })),
+            destination: catalogDestination, renderFactorySlot: props.renderFactorySlot, query, handoff, requestTask, controllerRows, account, active, taskSessions, webBase, onWebBase: setWebBase })),
         section === 'catalog' ? null : h('section', { className: 'pg-workbench-column', 'aria-label': msg('Playground 任务总览', 'Playground task overview') },
           h('div', { className: 'pg-column-heading' }, h('h2', { tabIndex: -1, ref: (node) => { nav.heading = node; } }, msg('任务总览', 'Task overview')),
             h('span', { className: 'pg-refresh-controls' }, h('span', { className: 'pg-badge' }, msg(`${taskSessions.length} 个任务`, `${taskSessions.length} task${taskSessions.length === 1 ? "" : "s"}`)),
@@ -238,12 +239,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       drawerOpen && session ? h(TaskDetailDrawer, { session, projection: catalog.projectionsBySession[session.id], close: closeDrawer, focusFallback: () => [nav.rows.get(session.id), nav.heading], attempts: store.attempts, useSessionAccess, refreshProjections, openTask, openConversation, run, query, webBase, account,
         archive: archive && { ...archive, archived: archivedSet.has(session.id), error: archiveError.id === session.id ? archiveError.message : '' }, ...props }) : null,
       section === 'submissions' ? null : h('details', { className: 'pg-help' }, h('summary', null, msg('如何使用', 'How to use the workbench')),
-        h('ol', null,
-          h('li', null, msg('搜索比赛和赛题，查看题目后点击“交给主控”。', 'Find a competition or challenge, review its details, and select “Hand off to controller”.')),
-          h('li', null, msg('首次交接时选择工作区并确认，主控会在该工作区协调赛题工作。', 'On the first handoff, choose and confirm a workspace. The controller will coordinate work there.')),
-          h('li', null, msg('完成方案后，在任务详情点击“提交”，由该任务 Agent 按官方要求执行并记录编号。', 'When your solution is ready, select “Submit” in task details. The task Agent follows the official requirements and records the submission ID.')),
-          h('li', null, msg('查询结果与关键指标；排队状态表示尚未得到最终评分。', 'Check results and metrics. Queued submissions are waiting for a final score.'))))));
+        usageSteps())));
 }
 
 export { PlaygroundWorkbench };
-
