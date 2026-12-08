@@ -1,9 +1,10 @@
 import * as React from 'react';
-import { attemptScore, formatAttemptScore } from '../../../lib/task/evidence.js';
+import { attemptScore, compareAttemptRevisions, refreshedAttemptFields, formatAttemptScore } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { webRootOf } from '../shared/display.js';
 import { useRequestScope } from '../shared/request-scope.js';
+import { controllerTaskProjection } from '../tasks/sessions.js';
 import { attemptRefreshMs, receiptPending } from '../tasks/attempts.js';
 import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
@@ -16,19 +17,15 @@ function challengeName(row) {
     || challenge?.id || row.label || msg('未命名任务', 'Untitled task');
 }
 
-export function controllerWorkflowTasks(rows, sessions, archivedIds, { allowListValues = false } = {}) {
+export function controllerWorkflowTasks(rows, sessions, archivedIds, controllerId, includeCached = false) {
   return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
     if (mode === 'external' || category === 'maintenance' || archivedIds?.includes(childId)) return [];
-    const projection = sessions.projectionsBySession?.[childId];
-    if (projection && projection.state !== 'ready'
-      && !(allowListValues && (projection.state === 'idle' || projection.state === 'loading'))) return [];
     const info = sessions.byId[childId];
-    const values = projection?.values ?? info?.projectionValues;
-    const state = values?.playgroundTask;
-    if (!state?.task || (challenge && (String(state.task.challengeId) !== String(challenge.id)
-      || (state.task.baseUrl && challenge.baseUrl && webRootOf(state.task.baseUrl) !== webRootOf(challenge.baseUrl))))) return [];
+    if (info?.parentId && info.parentId !== controllerId) return [];
+    const values = controllerTaskProjection(sessions, childId, challenge, includeCached);
+    if (!values) return [];
     return [{ session: { ...info, id: childId, cwd: values.workingDirectory ?? info?.cwd,
-      running: info?.running || rowState === 'running' }, state, mode }];
+      running: info?.running || rowState === 'running' }, state: values.playgroundTask, mode }];
   });
 }
 
@@ -43,7 +40,7 @@ export function RailTaskAction({ section, session, state, useSessionAccess, work
     account, platformBase, allowed, task.challengeId, task.baseUrl, task.mode]);
   if (!allowed) return null;
   return h(TaskWorkflow, { sessionId: session.id, state, cwd, workspaceId: session.workspaceId ?? workspaceId, expectedWorkspaceId: workspaceId, running: session.running, allowed, run, submission,
-    submissionChanges, refreshProjections, account, platformBase, authorizationScope, completionScope, reportAttention, t, rail: section });
+    submissionChanges, refreshProjections, account, platformBase, authorizationScope, completionScope, reportAttention, t, rail: section, controllerDetail: section === undefined });
 }
 
 export function ControllerAttention({ tasks, failures, useSessionAccess, workspaceId, controllerId, selectedTask, account, platformBase,
@@ -137,45 +134,79 @@ export function RailProjectionReader({ sessionId, useSessionAccess, refreshProje
 
 const noSubscription = () => () => {};
 
-export function ControllerRailResults({ account, platformBase, query, refresh, taskRevision, submissionChanges, active, openScore }) {
-  const language = usePluginLanguage();
-  const root = webRootOf(platformBase);
-  const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(root);
+export function mergeControllerResults(previous, current) {
+  const fresh = new Map([...current.evidence, ...current.items].map((item) => [item.id, item]));
+  const sameScope = previous?.account === current.account && previous?.baseUrl === current.baseUrl;
+  const prior = sameScope ? previous.observations : undefined;
+  const observations = new Map(prior);
+  for (const [id, item] of fresh) {
+    const before = prior?.get(id);
+    const latest = !before ? item : compareAttemptRevisions(before, item) === -1 ? before
+      : { ...item, ...refreshedAttemptFields(before, item, 1) };
+    observations.set(id, latest);
+  }
+  const items = current.items.map(({ id }) => observations.get(id));
+  const candidates = [...fresh.keys()].map((id) => observations.get(id));
+  if (current.partial && sameScope) {
+    candidates.push(...previous.candidates.filter((item) => !fresh.has(item.id) && Number.isFinite(attemptScore(item).finalScore)));
+  }
+  return { ...current, items, candidates, observations };
+}
+
+export function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, active, items, taskRevision, submissionChanges, onResults }) {
+  const handledRefresh = React.useRef(refresh);
+  const lastRead = React.useRef(null);
+  const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(webRootOf(platformBase));
   const submissionRevision = React.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, () =>
     JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version }) =>
-      request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && webRootOf(request.baseUrl) === root ? [version] : [])));
+      request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && request.baseUrl === platformBase ? [version] : [])));
   const identity = useRequestScope([account, platformBase, query]);
-  const scope = useRequestScope([identity, active, refresh, taskRevision, submissionRevision]);
-  const [snapshot, setSnapshot] = React.useState(null);
-  const items = snapshot?.identity === identity ? snapshot.items : undefined;
+  const scope = useRequestScope([identity, active, railVisible, refresh,
+    railVisible ? taskRevision : null, railVisible ? submissionRevision : null]);
   const hasPending = items?.some((item) => receiptPending({ ...item, attemptId: item.id }));
-  const load = () => {
-    if (!active || !verified || !query || scope.pending('results') || globalThis.document?.visibilityState === 'hidden') return;
+  const load = (force = false, explicit = false) => {
+    if (!active || (!railVisible && !explicit) || !verified || !query || scope.pending('results')
+      || globalThis.document?.visibilityState === 'hidden') return;
+    const prior = lastRead.current;
+    if (!force && !explicit && prior?.identity === identity && prior.taskRevision === taskRevision && prior.submissionRevision === submissionRevision) return;
     const read = scope.begin('results');
     if (!read) return;
-    void query({ action: 'my_attempts', allChallenges: true, expectedAccountId: String(account), limit: 4 }, read.signal)
+    lastRead.current = null;
+    void query({ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: String(account),
+      baseUrl: platformBase, includeAttemptEvidence: true }, read.signal)
       .then((value) => {
-        if (!read.isCurrent() || !value?.ok || webRootOf(value.baseUrl) !== root || !Array.isArray(value.items)) return;
-        const items = value.items.filter(({ authorId, challengeId, id }) => authorId != null
-          && String(authorId) === String(account) && challengeId && Number.isSafeInteger(id) && id > 0)
-          .map((item) => ({ ...item, baseUrl: value.baseUrl }));
-        setSnapshot({ identity, items: items.sort(sortSubmissionRows).slice(0, 4) });
+        if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
+        const verifiedAttempt = (item) => item.authorId != null && String(item.authorId) === String(account)
+          && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl);
+        const items = value.items.filter(verifiedAttempt).map((item) => ({ ...item, baseUrl: value.baseUrl }));
+        const evidence = (value.attemptEvidence ?? value.milestones ?? items).filter(verifiedAttempt);
+        lastRead.current = { identity, taskRevision, submissionRevision };
+        onResults({ account, baseUrl: value.baseUrl, items: items.sort(sortSubmissionRows).slice(0, 4),
+          evidence, partial: Boolean(value.partial) });
       }).catch(() => {}).finally(read.finish);
   };
   React.useEffect(() => {
-    load();
-    globalThis.document?.addEventListener?.('visibilitychange', load);
-    return () => globalThis.document?.removeEventListener?.('visibilitychange', load);
+    const explicit = refresh !== handledRefresh.current;
+    handledRefresh.current = refresh;
+    load(false, explicit);
+    const onVisible = () => load(true);
+    globalThis.document?.addEventListener?.('visibilitychange', onVisible);
+    return () => globalThis.document?.removeEventListener?.('visibilitychange', onVisible);
   }, [scope]);
   React.useEffect(() => {
-    if (!active || !hasPending) return;
-    const timer = setInterval(load, attemptRefreshMs);
+    if (!active || !railVisible || !hasPending) return;
+    const timer = setInterval(() => load(true), attemptRefreshMs);
     return () => clearInterval(timer);
   }, [scope, hasPending]);
-  if (!verified || !items) return null;
+  return null;
+}
+
+export function ControllerRailResults({ snapshot, openScore }) {
+  const language = usePluginLanguage();
+  if (!snapshot) return null;
   return h('section', { className: 'pg-rail-section', 'data-rail-section': 'results' },
     h('h2', null, msg('最近结果', 'Recent results')),
-    items.length ? h('ul', null, items.map((item) => {
+    snapshot.items.length ? h('ul', null, snapshot.items.map((item) => {
       const title = item.challengeTitle || item.challengeId;
       const score = attemptScore(item);
       const time = calendarTime(item.createdAt, language);
@@ -184,7 +215,7 @@ export function ControllerRailResults({ account, platformBase, query, refresh, t
           time ? h('time', { dateTime: time.dateTime, title: time.title }, ' · ', time.label) : null),
         h('button', { type: 'button', className: 'pg-button pg-rail-result-link',
           'aria-label': msg(`查看提交 #${item.id} 的评分`, `View score for submission #${item.id}`),
-          onClick: () => { if (active && identity.isCurrent()) openScore(item); } }, '↗'));
+          onClick: () => openScore(item) }, '↗'));
     })) : h('p', null, msg('暂无提交记录。', 'No submissions yet.')));
 }
 

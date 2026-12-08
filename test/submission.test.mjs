@@ -8,6 +8,7 @@ import { registerTaskTools } from '../lib/host/tools.js';
 import { createWorkflow, workflowProjection } from '../lib/workflow.js';
 import { createPlaygroundClient } from '../lib/api.js';
 import { createPlaygroundCli } from '../lib/cli.js';
+import { createSubmissionHandoff } from '../lib/submission/handoff.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
 
 async function fixture(t, { content = 'Submit using the official API.', counts = [], author = 5 } = {}) {
@@ -76,6 +77,22 @@ async function fixture(t, { content = 'Submit using the official API.', counts =
   const submit = (input = { action: 'request' }, signal = exec.signal) => ctx.queries.submission({ sessionId: 'task', ...input }, signal);
   return { root, cwd, ctx, client, workflow, exec, calls, browserPeer, submit, record, deliverPrompt, state: () => state, setState: (value) => { state = value; } };
 }
+
+test('authenticated score detail can read a published state or explicitly refresh the result', async (t) => {
+  const f = await fixture(t);
+  const syncModes = [];
+  f.client.getAttempt = async (id, options) => {
+    assert.equal(options.includeScoringDetails, true);
+    syncModes.push(options.sync);
+    return { id, challengeId: 'challenge-a', status: options.sync === false ? 'evaluating' : 'scored' };
+  };
+  const query = { action: 'attempt', attemptId: 7, challengeId: 'challenge-a', includeScoringDetails: true, expectedAccountId: '5' };
+  const passive = await f.ctx.queries.query({ ...query, sync: false }, f.exec.signal);
+  const requested = await f.ctx.queries.query(query, f.exec.signal);
+  assert.equal(passive.status, 'evaluating');
+  assert.equal(requested.status, 'scored');
+  assert.deepEqual(syncModes, [false, undefined]);
+});
 
 for (const route of ['CLI', 'API']) test('#74/#75: one click dispatches references to the existing Agent for an official ' + route + ' challenge', async (t) => {
   const f = await fixture(t, { content: 'Use the official ' + route + ' workflow.' });
@@ -304,6 +321,18 @@ test('#74/#75: external references dispatch directly without reading material co
   assert.match(f.calls[0].content[0].text, /outside\.zip/);
 });
 
+test('evaluation review dispatches only its listed external paths without a material grant', async (t) => {
+  const f = await fixture(t);
+  const bundle_path = join(f.root, 'reviewed.zip');
+  await writeFile(bundle_path, 'synthetic material');
+  f.setState({ ...f.state(), materials: { trace_path: join(f.cwd, 'trace.json'), manifest_path: join(f.cwd, 'manifest.json') } });
+  const done = await f.submit({ action: 'request', bundle_path, exactMaterials: true });
+  assert.equal(done.status, 'dispatched');
+  assert.deepEqual(done.submission.materials, { bundle_path });
+  assert.equal(f.calls.length, 1);
+  assert.doesNotMatch(f.calls[0].content[0].text, /trace\.json|manifest\.json/);
+});
+
 test('#74: track accepts official CLI/API IDs and preserves a created attempt when upload failed', async (t) => {
   const f = await fixture(t);
   await f.submit();
@@ -319,6 +348,36 @@ test('#74: track accepts official CLI/API IDs and preserves a created attempt wh
   f.record(await f.workflow.results({}, f.exec));
   assert.equal(f.state().submission.status, 'final');
   assert.equal(f.state().receipt.scoringState.finalScore, 0);
+});
+
+test('a confirmed Agent receipt retains the verifying account across results reads', async (t) => {
+  const f = await fixture(t, { author: 9 });
+  const tracked = await f.workflow.track({ attempt_id: 41 }, f.exec);
+  f.record(tracked);
+  assert.equal(f.state().receipt.authorId, 9);
+  assert.equal(f.state().receipt.verifiedAccountId, 5);
+
+  f.client.getCurrentUser = async () => ({ authenticated: true, user: { id: 6 } });
+  f.client.getAttempt = async (id) => ({ id, authorId: 9, challengeId: 'challenge-a', status: 'final' });
+  f.record(await f.workflow.results({}, f.exec));
+  assert.equal(f.state().receipt.status, 'final');
+  assert.equal(f.state().receipt.verifiedAccountId, 5);
+});
+
+test('retracking the latest legacy Agent receipt verifies its account without adding an attempt', async (t) => {
+  const f = await fixture(t, { author: 9 });
+  const tracked = await f.workflow.track({ attempt_id: 41, submission_state: 'created' }, f.exec);
+  f.record(tracked);
+  const { verifiedAccountId, ...legacy } = f.state().receipt;
+  f.setState({ ...f.state(), receipt: legacy });
+  const priorResults = await f.workflow.results({}, f.exec);
+  const retry = await f.workflow.track({ attempt_id: 41 }, f.exec);
+  assert.equal(retry.alreadyTracked, true);
+  f.record(retry);
+  f.record(priorResults);
+  assert.deepEqual(f.state().attemptIds, [41]);
+  assert.deepEqual(f.state().receipt, { ...legacy, verifiedAccountId: 5 });
+  assert.equal((await f.workflow.track({ attempt_id: 41 }, f.exec)).workflow, undefined);
 });
 
 test('reading a prior receipt keeps the new submission pending until its own attempt is tracked', async (t) => {
@@ -845,3 +904,69 @@ for (const ownerMatches of [true, false]) {
     }
   });
 }
+
+test('the Host checks the current and saved request before dispatching reviewed references', async () => {
+  const baseUrl = 'https://playground.example.test/api';
+  const task = { challengeId: 'challenge', title: 'Challenge', mode: 'participate', baseUrl };
+  const saved = { bundle_path: 'old.zip', trace_path: 'saved.json' };
+  const latest = { bundle_path: 'new.zip' };
+  let state = { task, materials: latest };
+  const prompts = [];
+  let changeDuringPolicy;
+  const access = {
+    resolveAll: async (paths) => paths.map(({ path }) => path),
+    references: () => [],
+  };
+  const { requestSubmission } = createSubmissionHandoff({
+    ctx: { sessionController: { prompt: async (prompt) => { prompts.push(prompt); return { accepted: true }; } } },
+    client: { baseUrl, getChallenge: async (id) => ({ id }) },
+    current: () => state,
+    requireAuth: async () => ({ authenticated: true, user: { id: 5 } }),
+    sessionToken: async () => undefined,
+    livePolicy: async () => {
+      changeDuringPolicy?.();
+      return { policy: { askFirst: true, reasons: ['statement_limit'] } };
+    },
+    resolveMaterials: async () => ({ access, materials: saved }),
+    record: async ({ submission }) => { state = { ...state, submission }; },
+  });
+  let service;
+  let schema;
+  const browserPeer = {};
+  const ctx = {
+    agents: new Map([['task', { id: 'task', session: { header: {} } }]]),
+    get: () => ({ browserPeer }),
+    invocation: { peer: browserPeer },
+    provide: (_name, value) => { service = value; },
+    typert: { register: ({ invocations }) => {
+      schema = invocations.find(({ method }) => method === 'submission').parameters[0].codec.create();
+    } },
+  };
+  registerWorkbenchQueries(ctx, { requestSubmission });
+  const submit = (input) => service.submission(schema.parse({ sessionId: 'task', ...input }));
+  const pending = (await submit({ action: 'request' })).submission;
+  const input = { action: 'confirm_quota', requestId: pending.requestId, expectedMaterials: saved };
+  assert.equal(schema.safeParse({ ...input, sessionId: 'task', expectedMaterials: { path: 'old.zip' } }).success, false);
+  assert.equal(schema.safeParse({ ...input, sessionId: 'task', expectedMaterials: { bundle_path: 'x'.repeat(32769) } }).success, false);
+  ctx.invocation.peer = {};
+  assert.equal((await submit(input)).error.code, 'user_action_required');
+  ctx.invocation.peer = browserPeer;
+  assert.equal((await submit({ ...input, expectedMaterials: latest })).error.code, 'request_changed');
+  assert.equal((await submit({ ...input, requestId: crypto.randomUUID() })).error.code, 'request_changed');
+  state = { ...state, submission: { ...pending, materials: latest } };
+  assert.equal((await submit({ ...input, expectedMaterials: latest })).error.code, 'request_changed');
+  state = { ...state, submission: pending };
+  changeDuringPolicy = () => { state = { ...state, submission: { ...pending, status: 'not_created' } }; };
+  assert.equal((await submit(input)).error.code, 'request_changed');
+  assert.equal(state.submission.status, 'not_created');
+  assert.equal(prompts.length, 0);
+
+  state = { ...state, submission: pending };
+  changeDuringPolicy = undefined;
+  assert.equal((await submit(input)).status, 'dispatched');
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0].content[0].text, /old\.zip/);
+  assert.doesNotMatch(prompts[0].content[0].text, /new\.zip/);
+  assert.equal((await submit(input)).error.code, 'request_changed');
+  assert.equal(prompts.length, 1);
+});

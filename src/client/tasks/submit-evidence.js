@@ -60,8 +60,18 @@ export function compareFinalScores(first, second) {
 
 export const sortSubmissionRows = (a, b) => (parsePlatformTime(b.createdAt) || 0) - (parsePlatformTime(a.createdAt) || 0) || b.id - a.id;
 
-export function attributedAttempt(state, attempt) {
+function attributedAttempt(state, attempt) {
   const scope = taskAttemptScope(state);
   return !scope.conflict && scope.challengeId === attempt.challengeId && taskAttemptIds(state).includes(attempt.id)
-    && (!scope.baseUrl || !attempt.baseUrl || scope.baseUrl === attempt.baseUrl);
+    && Boolean(scope.baseUrl) && scope.baseUrl === attempt.baseUrl;
+}
+
+export function uniqueAttemptOwner(owners, attempt) {
+  let owner;
+  for (const [id, state] of owners ?? []) {
+    if (!attributedAttempt(state, attempt)) continue;
+    if (owner !== undefined) return undefined;
+    owner = id;
+  }
+  return owner;
 }
