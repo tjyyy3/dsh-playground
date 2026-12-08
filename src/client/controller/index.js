@@ -809,6 +809,19 @@ function ControllerPanel(props) {
     setSelectedTask('');
     selectTab('controller');
   };
+  const [projectionErrors, setProjectionErrors] = React.useState(() => new Set());
+  const reportProjectionError = React.useCallback((id, failed) => {
+    setProjectionErrors((previous) => {
+      if (previous.has(id) === failed) return previous;
+      const next = new Set(previous);
+      if (failed) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const failedProjections = taskRows?.filter((item) => projectionErrors.has(item.childId)).length ?? 0;
+  const projectionError = failedProjections ? msg(`有 ${failedProjections} 个任务的详情暂时无法读取，请刷新任务重试。`,
+    `Details for ${failedProjections} tasks could not be loaded. Refresh tasks to retry.`) : '';
   const projectionReader = (item) => {
     if (!item || !taskActions.useSessionAccess || !taskActions.refreshProjections || item.mode === 'external'
       || item.category === 'maintenance' || workspaces.archivedSessionIds?.includes(item.childId)) return null;
@@ -818,6 +831,7 @@ function ControllerPanel(props) {
     const missingAttempt = state === 'ready' && item.attemptCount > taskAttemptIds(projection.values?.playgroundTask).length;
     if ((state === 'ready' && !missingAttempt) || state === 'migration-required') return null;
     return h(RailProjectionReader, { key: childId, sessionId: childId,
+      onErrorChange: reportProjectionError,
       useSessionAccess: taskActions.useSessionAccess, refreshProjections: taskActions.refreshProjections, taskRetry,
       childRevision: JSON.stringify([item.state, item.activeSince, item.attemptCount, item.liveEnd?.stopReason, item.noticeStopReason,
         item.challenge?.id, item.challenge?.baseUrl]), projectionState: state });
@@ -926,6 +940,7 @@ function ControllerPanel(props) {
     telemetry: h(CollaborationTelemetry, { rows: taskRows, pendingCount: pendingIds.size, onOpen: openTaskList }),
     map: h(CollaborationMap, { key: expectedId, rows: tasks?.kind === 'ready' ? tasks.rows : undefined,
       failed: tasks?.kind === 'unavailable', onRefresh: refreshTaskList, notice: !railVisible && controllerMessage(taskActionStatus),
+      projectionError: !railVisible && projectionError,
       updatedAt: tasks?.kind === 'ready' ? taskSnapshot.updatedAt : undefined,
       destination: stageSelection?.sessionId === expectedId ? stageSelection.challenge : undefined,
       active: workbenchActive && view === 'controller' && controllerStage === 'map', selectedTask,
@@ -1053,6 +1068,7 @@ function ControllerPanel(props) {
           h('div', { className: 'pg-controller-task-content' },
             showTaskPane ? h(React.Fragment, null,
               (controllerRows || emptyTaskRail) ? h(ControllerAttention, { ...taskActions, tasks: workflowTasks, failures: failureRows, openConversation: openFailedTask }) : null,
+              projectionError ? h('p', { className: 'pg-error', role: 'alert', 'data-projection-errors': true }, projectionError) : null,
               failureOpen && failureOpen === failureOpenScope ? h('p', { className: 'pg-error', role: 'alert' },
                 msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')) : null,
               taskInspector,

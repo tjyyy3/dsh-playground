@@ -13232,7 +13232,7 @@ function ControllerAttention({
   );
 }
 __name(ControllerAttention, "ControllerAttention");
-function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, childRevision, projectionState }) {
+function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, childRevision, projectionState, onErrorChange }) {
   const allowed = useSessionAccess(sessionId, "commands/execute");
   const scope = useRequestScope([allowed, sessionId, refreshProjections, childRevision, taskRetry]);
   const [failure, setFailure] = React21.useState(null);
@@ -13257,7 +13257,13 @@ function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections,
     }, "refresh");
     void refresh();
   }, [scope, needsRead]);
-  return allowed && (failure === scope || projectionState === "error") ? h("p", { className: "pg-error", role: "status" }, msg("无法读取任务状态。可点击“刷新任务”重试。", "Could not load task status. Select Refresh tasks to retry.")) : null;
+  const failed = Boolean(allowed && (failure === scope || projectionState === "error"));
+  React21.useEffect(() => {
+    if (!onErrorChange) return;
+    onErrorChange(sessionId, failed);
+    return () => onErrorChange(sessionId, false);
+  }, [onErrorChange, sessionId, failed]);
+  return !onErrorChange && failed ? h("p", { className: "pg-error", role: "status" }, msg("无法读取任务状态。可点击“刷新任务”重试。", "Could not load task status. Select Refresh tasks to retry.")) : null;
 }
 __name(RailProjectionReader, "RailProjectionReader");
 var noSubscription2 = /* @__PURE__ */ __name(() => () => {
@@ -13722,7 +13728,7 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
   );
 }
 __name(ChallengeGroup, "ChallengeGroup");
-function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, failed = false, onRefresh, notice, updatedAt, destination }) {
+function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
   const language = usePluginLanguage();
   const [chosen, setChosen] = React22.useState(null);
   const appliedDestination = React22.useRef(null);
@@ -13789,6 +13795,7 @@ function CollaborationMap({ rows, selectedTask, onSelect, active = true, heading
       ) : null
     ),
     notice ? h("p", { className: "pg-collaboration-status", role: "status" }, notice) : null,
+    projectionError ? h("p", { className: "pg-error", role: "alert", "data-projection-errors": true }, projectionError) : null,
     failed ? h("p", { className: "pg-collaboration-status", role: "alert" }, msg("无法读取任务，请刷新后重试。", "Could not load tasks. Refresh to retry.")) : rows === void 0 ? h("p", { className: "pg-collaboration-status", role: "status" }, msg("正在读取任务…", "Loading tasks…")) : !rows.length ? h("p", { className: "pg-collaboration-status", role: "status" }, msg("暂无任务", "No tasks yet")) : null,
     ...entries.map((group) => h(ChallengeGroup, { key: group.key, group, visible: group.key === shown, active, cardProps, renderChallengeActions })),
     unlinked.length ? h(
@@ -15585,6 +15592,21 @@ function ControllerPanel(props) {
     setSelectedTask("");
     selectTab("controller");
   }, "openValidationController");
+  const [projectionErrors, setProjectionErrors] = React25.useState(() => /* @__PURE__ */ new Set());
+  const reportProjectionError = React25.useCallback((id, failed) => {
+    setProjectionErrors((previous) => {
+      if (previous.has(id) === failed) return previous;
+      const next = new Set(previous);
+      if (failed) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const failedProjections = taskRows?.filter((item) => projectionErrors.has(item.childId)).length ?? 0;
+  const projectionError = failedProjections ? msg(
+    `有 ${failedProjections} 个任务的详情暂时无法读取，请刷新任务重试。`,
+    `Details for ${failedProjections} tasks could not be loaded. Refresh tasks to retry.`
+  ) : "";
   const projectionReader = /* @__PURE__ */ __name((item) => {
     if (!item || !taskActions.useSessionAccess || !taskActions.refreshProjections || item.mode === "external" || item.category === "maintenance" || workspaces.archivedSessionIds?.includes(item.childId)) return null;
     const { childId } = item;
@@ -15595,6 +15617,7 @@ function ControllerPanel(props) {
     return h(RailProjectionReader, {
       key: childId,
       sessionId: childId,
+      onErrorChange: reportProjectionError,
       useSessionAccess: taskActions.useSessionAccess,
       refreshProjections: taskActions.refreshProjections,
       taskRetry,
@@ -15739,6 +15762,7 @@ function ControllerPanel(props) {
       failed: tasks?.kind === "unavailable",
       onRefresh: refreshTaskList,
       notice: !railVisible && controllerMessage(taskActionStatus),
+      projectionError: !railVisible && projectionError,
       updatedAt: tasks?.kind === "ready" ? taskSnapshot.updatedAt : void 0,
       destination: stageSelection?.sessionId === expectedId ? stageSelection.challenge : void 0,
       active: workbenchActive && view === "controller" && controllerStage === "map",
@@ -16097,6 +16121,7 @@ function ControllerPanel(props) {
               React25.Fragment,
               null,
               controllerRows || emptyTaskRail ? h(ControllerAttention, { ...taskActions, tasks: workflowTasks, failures: failureRows, openConversation: openFailedTask }) : null,
+              projectionError ? h("p", { className: "pg-error", role: "alert", "data-projection-errors": true }, projectionError) : null,
               failureOpen && failureOpen === failureOpenScope ? h(
                 "p",
                 { className: "pg-error", role: "alert" },
