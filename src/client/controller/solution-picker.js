@@ -169,7 +169,7 @@ export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, so
 }
 
 // Both war-room views mount this bar in their active challenge header.
-export function ChallengeActionBar({ challenge, workspaceId, baseUrl, active = true, ...props }) {
+export function ChallengeActionBar({ challenge, workspaceId, baseUrl, requestTask, active = true, ...props }) {
   const [drawer, setDrawer] = React.useState(null);
   const identity = JSON.stringify([workspaceId, baseUrl, challenge?.id, props.account]);
   const current = active && drawer?.identity === identity ? drawer.mode : null;
@@ -185,7 +185,7 @@ export function ChallengeActionBar({ challenge, workspaceId, baseUrl, active = t
       h('button', { type: 'button', className: 'pg-button pg-primary', disabled: !workspaceId || !props.solutionPicker, onClick: () => open('submit') }, msg('请求提交', 'Request submission'))),
     current === 'statement' ? h(ChallengeDetailDrawer, { key: identity, ...props, challenge, baseUrl, initialTab: 'statement',
       query: statementQuery,
-      requestTask: props.requestTask && ((request) => props.requestTask({ ...request, workspaceId, sessionId: props.controllerId, baseUrl })),
+      onRequestSubmit: () => open('submit'), requestSubmitDisabled: !workspaceId || !props.solutionPicker,
       close: () => setDrawer(null) }) : current ? h(SolutionPickerDrawer, { key: identity + current, ...props, challenge,
-      workspaceId, baseUrl, mode: current, close: () => setDrawer(null) }) : null);
+      workspaceId, baseUrl, requestTask, mode: current, close: () => setDrawer(null) }) : null);
 }

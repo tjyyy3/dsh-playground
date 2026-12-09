@@ -1368,8 +1368,8 @@ var catalogCss = `
 var challengeDetailCss = `
   .pg-drawer-backdrop{position:fixed;inset:0;z-index:40;display:flex;justify-content:flex-end;background:rgba(15,23,42,.36)}
   .pg-drawer{box-sizing:border-box;width:min(640px,100vw);height:100%;overflow:auto;background:var(--pg-base);color:var(--pg-text);box-shadow:-12px 0 30px rgba(15,23,42,.18)}
-  .pg-drawer-backdrop[data-drawer=challenge]{background:rgba(4,5,7,.66);padding:8px}
-  .pg-challenge-drawer.pg-drawer{width:min(640px,100%);height:100%;padding:0;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--pg-line-strong);border-radius:var(--pg-r14);background:var(--pg-control);box-shadow:-12px 0 42px #0006}
+  .pg-drawer-backdrop[data-drawer=challenge]{background:rgba(4,5,7,.66);padding:0}
+  .pg-challenge-drawer.pg-drawer{width:min(640px,100%);height:100%;padding:0;padding-top:var(--dsh-frame-top-clearance,0px);display:flex;flex-direction:column;overflow:hidden;border:0;border-inline-start:1px solid var(--pg-line);border-radius:0;background:var(--pg-base);box-shadow:none}
   .pg-detail-top{display:flex;flex:none;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--pg-line)}
   .pg-detail-id,.pg-detail-copy-status{font:12px/1.5 var(--pg-font-mono);color:var(--pg-muted);overflow-wrap:anywhere}
   .pg-detail-copy-status{flex:1}
@@ -1382,27 +1382,36 @@ var challengeDetailCss = `
   .pg-detail-facts,.pg-detail-tags{display:flex;flex-wrap:wrap;gap:6px}
   .pg-detail-facts .pg-badge{min-height:22px;padding:0 8px;font-size:12px}
   .pg-detail-facts .pg-badge[data-tone=open]{border-color:var(--pg-success-line)}
-  .pg-detail-tabs{display:flex;gap:2px;flex:none;margin-top:15px;padding:0 14px;overflow-x:auto;border-bottom:1px solid var(--pg-line)}
-  .pg-detail-tabs .pg-button{min-height:40px;padding:0 10px;border:0;border-bottom:2px solid transparent;border-radius:0;white-space:nowrap;color:var(--pg-muted)}
-  .pg-detail-tabs .pg-button[aria-selected=true]{border-color:var(--pg-accent);color:var(--pg-text);font-weight:600}
-  .pg-detail-tabs .pg-button:focus-visible{outline-offset:-3px}
-  .pg-detail-body{box-sizing:border-box;flex:1;min-height:0;overflow:auto;padding:18px 22px 22px;scrollbar-width:thin;scrollbar-color:var(--pg-line) transparent}
+  .pg-detail-nav{display:flex;gap:2px;flex:none;margin-top:15px;padding:0 12px;overflow-x:auto;border-bottom:1px solid var(--pg-line)}
+  .pg-detail-nav .pg-button{min-height:42px;padding:0 10px;border:0;border-bottom:2px solid transparent;border-radius:0;white-space:nowrap;color:var(--pg-muted);background:transparent}
+  .pg-detail-nav .pg-button[aria-current=location]{border-bottom:2px solid var(--pg-accent);color:var(--pg-text);font-weight:600}
+  .pg-detail-nav .pg-button:hover{color:var(--pg-text);background:var(--pg-hover)}
+  .pg-detail-nav .pg-button:focus-visible{outline:2px solid var(--pg-accent);outline-offset:-3px}
+  .pg-detail-body{position:relative;box-sizing:border-box;flex:1;min-height:0;overflow:auto;padding:18px 22px 28px;scrollbar-width:thin;scrollbar-color:var(--pg-line) transparent}
   .pg-detail-body:focus-visible{outline:2px solid var(--pg-accent);outline-offset:-3px}
-  .pg-challenge-drawer .pg-detail-summary{margin:0 0 18px;color:var(--pg-text);font-size:14.5px;line-height:1.55}
+  .pg-detail-body>[data-section]+[data-section]{padding-top:32px}
+  .pg-detail-section-head{display:flex;align-items:center;gap:12px;margin:0 0 16px;color:var(--pg-text);font-size:16px;line-height:1.5;font-weight:600}
+  .pg-detail-section-head::after{content:"";flex:1;border-top:1px solid var(--pg-line)}
+  .pg-challenge-drawer .pg-detail-summary{margin:0 0 18px;color:var(--pg-text);font-size:14.5px;line-height:1.7}
   .pg-detail-section{margin:0 0 18px}
-  .pg-detail-rule{display:flex;align-items:center;gap:8px;margin:0 0 10px;color:var(--pg-label);font:10.5px/1.5 var(--pg-font-mono);letter-spacing:.08em}
+  .pg-detail-rule{display:flex;align-items:center;gap:8px;margin:0 0 10px;color:var(--pg-label);font-size:12px;line-height:1.5;font-weight:600}
   .pg-detail-rule::after{content:"";flex:1;border-top:1px solid var(--pg-line)}
-  .pg-detail-note{display:flex;align-items:flex-start;gap:9px;margin:0 0 10px;padding:10px 12px;border:1px dashed var(--pg-line-strong);border-radius:var(--pg-r8);color:var(--pg-muted);font-size:12.5px;line-height:1.5;overflow-wrap:anywhere}
+  .pg-detail-note{display:flex;align-items:flex-start;gap:9px;margin:0 0 16px;padding:0;border:0;color:var(--pg-muted);font-size:12.5px;line-height:1.7;overflow-wrap:anywhere}
   .pg-detail-note>span{color:var(--pg-label)}
   .pg-detail-progress-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:10px}
   .pg-detail-progress{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px;margin:0}
-  .pg-detail-progress>div{display:flex;flex-direction:column;gap:3px;padding:12px;border:1px solid var(--pg-line);border-radius:var(--pg-r8)}
+  .pg-detail-progress>div{display:flex;flex-direction:column;gap:3px;padding:8px 0;border:0;border-bottom:1px solid var(--pg-line)}
   .pg-detail-progress dt{order:1;color:var(--pg-muted);font-size:12px}
   .pg-detail-progress dd{margin:0;font:20px/1.35 var(--pg-font-mono)}
   .pg-detail-tags,.pg-detail-resources{margin:0;padding:0;list-style:none}
-  .pg-detail-resources{display:grid;gap:8px}
-  .pg-detail-resources li{padding:10px 12px;border:1px solid var(--pg-line);border-radius:var(--pg-r8);font-size:13px;overflow-wrap:anywhere}
-  .pg-statement{box-sizing:border-box;margin:8px 0;padding:10px 12px;border:1px solid var(--pg-line);border-radius:var(--pg-r8);white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px;line-height:1.7}
+  .pg-detail-resources{display:grid;gap:0}
+  .pg-detail-resources li{padding:12px 0;border:0;border-bottom:1px solid var(--pg-line);border-radius:0;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+  .pg-statement,.pg-statement-body{box-sizing:border-box;margin:0;padding:0;border:0;border-radius:0;background:transparent;overflow-wrap:anywhere;font:inherit;font-size:14px;line-height:1.7}
+  .pg-statement{white-space:pre-wrap}
+  .pg-statement-body{color:var(--pg-text);opacity:1}
+  .pg-challenge-drawer .pg-statement-body :is(h1,h2,h3,h4,h5,h6,p,li,strong,em,span,td,th,pre,code,.katex,.katex *){color:var(--pg-text);opacity:1}
+  .pg-challenge-drawer .pg-statement-body a{color:var(--pg-accent)}
+  .pg-challenge-drawer .pg-statement-body blockquote{color:var(--pg-muted)}
   .pg-detail-footer{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:8px;padding:14px 18px;border-top:1px solid var(--pg-line);background:var(--pg-panel)}
   .pg-detail-footer .pg-button{min-height:var(--pg-h42);white-space:normal}
   .pg-detail-footer .pg-primary{flex:1 1 200px}
@@ -1413,7 +1422,7 @@ var challengeDetailCss = `
     .pg-detail-body,.pg-detail-heading{padding-inline:16px}
     .pg-detail-progress-grid{grid-template-columns:1fr;gap:0}
     .pg-detail-progress{gap:6px}
-    .pg-detail-progress>div{padding:8px}
+    .pg-detail-progress>div{padding:8px 0}
   }
 `;
 
@@ -1489,7 +1498,7 @@ function overviewSection(title, children) {
   return h(
     "section",
     { className: "pg-detail-section", "aria-label": title },
-    h("h3", { className: "pg-detail-rule" }, title),
+    h("h4", { className: "pg-detail-rule" }, title),
     children
   );
 }
@@ -1506,11 +1515,21 @@ var roundClock = new Intl.DateTimeFormat("en-US", {
   minute: "2-digit",
   hourCycle: "h23"
 });
-function challengeOverview(detail, progress, showStatement) {
+function renderMarkdown(text, fallback, renderFactorySlot) {
+  if (typeof renderFactorySlot === "function") {
+    try {
+      return renderFactorySlot("conversation.chat.reasoning.content", { text, running: false }, { fallback }) || fallback;
+    } catch {
+    }
+  }
+  return fallback;
+}
+__name(renderMarkdown, "renderMarkdown");
+function challengeOverview(detail, progress, renderFactorySlot) {
   const content = !detail.contentGated && typeof detail.content === "string" ? detail.content : "";
   const firstParagraph = content.trim().split(/\r?\n\s*\r?\n/, 1)[0] || "";
   const excerpt = Array.from(firstParagraph);
-  const summary2 = !detail.contentGated && excerpt.length ? excerpt.length > 240 ? `${excerpt.slice(0, 240).join("")}…` : firstParagraph : "";
+  const summary2 = !detail.contentGated && !/^#{1,6}\s+/.test(firstParagraph) && excerpt.length ? excerpt.length > 240 ? `${excerpt.slice(0, 240).join("")}…` : firstParagraph : "";
   const { workspace, submissions, partial } = progress || {};
   const { controllers, running, unknown, participation } = workspace || {};
   const controllerLabel = running ? msg(`主控任务 · ${running} 个运行中`, `Controller tasks · ${running} running`) : unknown ? msg("主控任务 · 状态未知", "Controller tasks · Status unknown") : msg("主控任务", "Controller tasks");
@@ -1527,14 +1546,18 @@ function challengeOverview(detail, progress, showStatement) {
   const submissionCount = partial && submissions !== void 0 ? `≥ ${submissions}` : submissions ?? "—";
   const metric = /* @__PURE__ */ __name((label2, value) => h("div", null, h("dt", null, label2), h("dd", null, value)), "metric");
   return [
-    summary2 ? h("p", { key: "summary", className: "pg-detail-summary", "aria-label": msg("摘要", "Summary") }, summary2) : null,
-    h("div", { key: "rules" }, overviewSection(msg("评分和交付", "Scoring and deliverables"), [
-      h("p", { key: "source", className: "pg-note" }, detail.contentGated ? msg("题面需要权限，请在网页中查看", "Access is required. Open the statement on the web.") : msg("评分方式和交付要求以题面为准。", "See the challenge statement for scoring and deliverable requirements.")),
-      !detail.contentGated && h("button", { key: "statement", type: "button", className: "pg-button", onClick: showStatement }, msg("查看题面", "View statement"))
-    ])),
+    summary2 ? h(
+      "div",
+      { key: "summary", className: "pg-detail-summary pg-statement-body", "aria-label": msg("摘要", "Summary") },
+      renderMarkdown(summary2, h("p", { className: "pg-detail-summary" }, summary2), renderFactorySlot)
+    ) : null,
+    detail.contentGated === true ? h("div", { key: "rules" }, overviewSection(
+      msg("评分和交付", "Scoring and deliverables"),
+      h("p", { className: "pg-note" }, msg("题面需要权限，请在网页中查看", "Access is required. Open the statement on the web."))
+    )) : null,
     deadline2 && h("p", { key: "deadline" }, h("time", { dateTime: detail.roundEndAt }, deadline2)),
     h("div", { key: "quota", "aria-label": msg("提交次数上限", "Submission limit") }, missingDetail(limit ? msg(`题面写明${scope}最多提交 ${limit.limit} 次。`, `The statement specifies a limit of ${limit.limit} submissions${scope}.`) : msg("未查到提交次数上限。题面写明或平台返回上限后，这里会标出来源。", "No submission limit was found. Its source will be shown once available in the statement or from the platform."))),
-    h(
+    progress && h(
       "div",
       { key: "progress", className: "pg-detail-progress-grid" },
       overviewSection(
@@ -1551,14 +1574,19 @@ function challengeOverview(detail, progress, showStatement) {
   ];
 }
 __name(challengeOverview, "challengeOverview");
-function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, competition, group, progress, account, baseUrl, close, focusFallback, initialTab = "overview" }) {
+function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, onRequestSubmit, requestSubmitDisabled, onReturnToChat, competition, group, progress, account, baseUrl, close, focusFallback, initialTab = "overview" }) {
   const [detail, setDetail] = React7.useState(null);
   const [busy, setBusy] = React7.useState(false);
   const [failed, setFailed] = React7.useState(false);
-  const statementTab = React7.useRef(null);
-  const [tab, setTab] = React7.useState(() => ["statement", "resources"].includes(initialTab) ? initialTab : "overview");
+  const initialSection = ["statement", "resources"].includes(initialTab) ? initialTab : "overview";
+  const [activeSection, setActiveSection] = React7.useState(initialSection);
+  const bodyRef = React7.useRef(null);
+  const sectionRefs = React7.useRef({ overview: null, statement: null, resources: null });
+  const initialJump = React7.useRef(null);
+  const pendingJump = React7.useRef(initialSection !== "overview" ? initialSection : null);
+  const loadedChallenge = React7.useRef(null);
   const [copyStatus, setCopyStatus] = React7.useState("");
-  const tabId = React7.useId();
+  const sectionId = React7.useId();
   const [status, setStatus] = React7.useState(null);
   const [latest] = React7.useState(() => ({ controller: null, closed: false }));
   const challengeId = String(challenge.id);
@@ -1578,6 +1606,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
         if (result.contentGated === true) handoff.gatedIds.add(challengeId);
         else if (result.contentGated === false && String(result.id) === challengeId) handoff.gatedIds.delete(challengeId);
       }
+      loadedChallenge.current = challengeId;
       setDetail(result);
       setStatus(["赛题详情已读取。", "Challenge details loaded."]);
     } catch {
@@ -1602,6 +1631,10 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   focus.dismiss = dismiss;
   React7.useEffect(() => {
     latest.closed = false;
+    setDetail(null);
+    setActiveSection(initialSection);
+    initialJump.current = null;
+    pendingJump.current = initialSection !== "overview" ? initialSection : null;
     load();
     return () => {
       latest.closed = true;
@@ -1609,6 +1642,36 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
       latest.controller = null;
     };
   }, [query, challengeId]);
+  const jumpTo = /* @__PURE__ */ __name((id) => {
+    setActiveSection(id);
+    const body = bodyRef.current;
+    const target = sectionRefs.current[id];
+    if (!body || !target) {
+      pendingJump.current = id;
+      return;
+    }
+    pendingJump.current = null;
+    const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const behavior = reducedMotion ? "auto" : "smooth";
+    if (typeof body.scrollTo === "function") body.scrollTo({ top: target.offsetTop, behavior });
+    else target.scrollIntoView?.({ behavior, block: "start" });
+  }, "jumpTo");
+  React7.useEffect(() => {
+    if (!detail || loadedChallenge.current !== challengeId || initialJump.current === challengeId) return;
+    initialJump.current = challengeId;
+    if (pendingJump.current) jumpTo(pendingJump.current);
+  }, [detail, challengeId, initialSection]);
+  const onScroll = /* @__PURE__ */ __name(() => {
+    const body = bodyRef.current;
+    if (!body || !detail) return;
+    let current = "overview";
+    for (const id of ["overview", "statement", "resources"]) {
+      const target = sectionRefs.current[id];
+      if (target && target.offsetTop <= body.scrollTop + 1) current = id;
+    }
+    if (body.scrollHeight > body.clientHeight && body.scrollTop + body.clientHeight >= body.scrollHeight - 2) current = "resources";
+    if (current !== activeSection) setActiveSection(current);
+  }, "onScroll");
   const shown = detail || challenge;
   const title = msg(shown.titleZh || shown.title, shown.title || shown.titleZh) || challengeId;
   const statusLabel = shown.status && (locales[currentLanguage()].states[shown.status] || shown.status);
@@ -1631,19 +1694,19 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   const tags = Array.isArray(shown.tags) ? [...new Set(shown.tags.filter((tag) => typeof tag === "string" && tag))] : [];
   const resources = Array.isArray(detail?.resources) ? detail.resources.filter((item) => item && typeof item === "object") : [];
   const content = typeof detail?.content === "string" ? detail.content : "";
-  const tabs = [
+  const sections = [
     ["overview", msg("概览", "Overview")],
     ["statement", msg("题面全文", "Full statement")],
     ["resources", detail ? msg(`资源 · ${resources.length}`, `Resources · ${resources.length}`) : msg("资源", "Resources")]
   ];
-  const useTabKeys = /* @__PURE__ */ __name((event, index) => {
+  const useNavKeys = /* @__PURE__ */ __name((event, index) => {
     const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
     if (!keys.includes(event.key)) return;
-    const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? sections.length - 1 : (index + (event.key === "ArrowLeft" ? -1 : 1) + sections.length) % sections.length;
     event.preventDefault();
-    setTab(tabs[next][0]);
-    event.currentTarget.parentElement?.querySelectorAll('[role="tab"]')[next]?.focus();
-  }, "useTabKeys");
+    jumpTo(sections[next][0]);
+    event.currentTarget.parentElement?.querySelectorAll("button")[next]?.focus();
+  }, "useNavKeys");
   const copyText = /* @__PURE__ */ __name(async (value, success) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -1656,13 +1719,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
     if (detail.contentGated) return h("p", { className: "pg-note" }, msg("题面需要权限，请在网页中查看", "Access is required. Open the statement on the web."));
     if (!content.trim()) return h("p", { className: "pg-note" }, msg("暂无可读题面，请在网页中查看。", "No statement text is available. Open the challenge on the web."));
     const fallback = h("pre", { className: "pg-statement" }, content);
-    let body = fallback;
-    if (typeof renderFactorySlot === "function") {
-      try {
-        body = renderFactorySlot("conversation.chat.reasoning.content", { text: content, running: false }, { fallback }) ?? fallback;
-      } catch {
-      }
-    }
+    const body = renderMarkdown(content, fallback, renderFactorySlot);
     return [
       h("div", { key: "statement", className: "pg-statement-body" }, body),
       detail.truncated ? h("p", { key: "truncated", className: "pg-detail-note" }, Number.isSafeInteger(detail.contentLimit) && detail.contentLimit > 0 ? msg(`题面超过 ${detail.contentLimit} 字，这里只显示前 ${detail.contentLimit} 字；完整题面请在网页中查看。`, `Showing the first ${detail.contentLimit} characters. Open the challenge on the web to read the full statement.`) : msg("题面过长，这里只显示前一部分；完整题面请在网页中查看。", "Only the beginning of the statement is shown. Open the challenge on the web to read the rest.")) : null
@@ -1732,25 +1789,22 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
         )
       ),
       h(
-        "div",
-        { className: "pg-detail-tabs", role: "tablist", "aria-label": msg("赛题详情分区", "Challenge detail sections") },
-        tabs.map(([id, label2], index) => h("button", {
+        "nav",
+        { className: "pg-detail-nav", "aria-label": msg("赛题详情分区", "Challenge detail sections") },
+        sections.map(([id, label2], index) => h("button", {
           type: "button",
           className: "pg-button",
           key: id,
-          id: `${tabId}-${id}`,
-          ref: id === "statement" ? statementTab : void 0,
-          role: "tab",
-          "aria-selected": tab === id,
-          "aria-controls": `${tabId}-panel-${id}`,
-          tabIndex: tab === id ? 0 : -1,
-          onClick: /* @__PURE__ */ __name(() => setTab(id), "onClick"),
-          onKeyDown: /* @__PURE__ */ __name((event) => useTabKeys(event, index), "onKeyDown")
+          id: `${sectionId}-nav-${id}`,
+          "aria-current": activeSection === id ? "location" : void 0,
+          "aria-controls": `${sectionId}-${id}`,
+          onClick: /* @__PURE__ */ __name(() => jumpTo(id), "onClick"),
+          onKeyDown: /* @__PURE__ */ __name((event) => useNavKeys(event, index), "onKeyDown")
         }, label2))
       ),
       h(
         "div",
-        { className: "pg-detail-body", role: "tabpanel", id: `${tabId}-panel-${tab}`, "aria-labelledby": `${tabId}-${tab}`, tabIndex: 0 },
+        { className: "pg-detail-body", role: "region", "aria-label": msg("赛题详情正文", "Challenge detail content"), tabIndex: 0, ref: bodyRef, onScroll },
         failed ? h(
           "div",
           { className: "pg-detail-section" },
@@ -1758,30 +1812,57 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
           h("button", { type: "button", className: "pg-button", disabled: busy, onClick: load }, busy ? msg("正在读取…", "Loading…") : msg("重试", "Retry"))
         ) : null,
         busy && !detail && !failed ? h("p", { className: "pg-note" }, msg("正在读取赛题详情…", "Loading challenge details…")) : null,
-        detail && tab === "overview" ? challengeOverview(detail, progress, () => {
-          setTab("statement");
-          statementTab.current?.focus();
-        }) : null,
-        detail && tab === "overview" && !detail.contentGated && baseUrl ? h(SotaSummary, {
-          query,
-          challenge: { id: challengeId, baseUrl },
-          account
-        }) : null,
-        detail && tab === "statement" ? renderStatement() : null,
-        detail && tab === "resources" ? renderResources() : null,
-        tab === "overview" && tags.length ? h(
-          "ul",
-          { className: "pg-detail-tags", "aria-label": msg("标签", "Tags") },
-          tags.map((tag) => h("li", { key: tag, className: "pg-badge" }, tag))
-        ) : null
+        detail ? sections.map(([id, label2]) => h(
+          "section",
+          {
+            key: id,
+            id: `${sectionId}-${id}`,
+            "data-section": id,
+            "aria-labelledby": `${sectionId}-head-${id}`,
+            ref: /* @__PURE__ */ __name((node) => {
+              sectionRefs.current[id] = node;
+            }, "ref")
+          },
+          h(
+            "h3",
+            { className: "pg-detail-section-head", id: `${sectionId}-head-${id}` },
+            id === "resources" && !resources.length ? msg("资源", "Resources") : label2
+          ),
+          id === "overview" ? [
+            ...challengeOverview(detail, progress, renderFactorySlot),
+            !detail.contentGated && baseUrl ? h(SotaSummary, { key: "sota", query, challenge: { id: challengeId, baseUrl }, account }) : null,
+            tags.length ? h(
+              "ul",
+              { key: "tags", className: "pg-detail-tags", "aria-label": msg("标签", "Tags") },
+              tags.map((tag) => h("li", { key: tag, className: "pg-badge" }, tag))
+            ) : null
+          ] : id === "statement" ? renderStatement() : renderResources()
+        )) : null
       ),
       h(
         "footer",
         { className: "pg-detail-footer" },
+        onRequestSubmit ? h("button", {
+          type: "button",
+          className: "pg-button pg-primary",
+          disabled: requestSubmitDisabled || detail?.contentGated === true,
+          onClick: /* @__PURE__ */ __name(() => {
+            dismiss();
+            onRequestSubmit();
+          }, "onClick")
+        }, msg("请求提交", "Request submission")) : null,
+        onReturnToChat ? h("button", {
+          type: "button",
+          className: "pg-button",
+          onClick: /* @__PURE__ */ __name(() => {
+            dismiss();
+            onReturnToChat();
+          }, "onClick")
+        }, msg("回到主控对话", "Back to controller chat")) : null,
         handoff ? h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true }) : null,
         requestTask ? h("button", {
           type: "button",
-          className: "pg-button",
+          className: handoff ? "pg-button" : "pg-button pg-primary",
           disabled: detail?.contentGated === true || handoff?.gatedIds?.has(challengeId) || void 0,
           onClick: /* @__PURE__ */ __name(() => {
             dismiss();
@@ -3842,7 +3923,7 @@ function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, solutionP
   );
 }
 __name(SolutionPickerDrawer, "SolutionPickerDrawer");
-function ChallengeActionBar({ challenge, workspaceId, baseUrl, active = true, ...props }) {
+function ChallengeActionBar({ challenge, workspaceId, baseUrl, requestTask, active = true, ...props }) {
   const [drawer, setDrawer] = React12.useState(null);
   const identity = JSON.stringify([workspaceId, baseUrl, challenge?.id, props.account]);
   const current = active && drawer?.identity === identity ? drawer.mode : null;
@@ -3870,7 +3951,8 @@ function ChallengeActionBar({ challenge, workspaceId, baseUrl, active = true, ..
       baseUrl,
       initialTab: "statement",
       query: statementQuery,
-      requestTask: props.requestTask && ((request) => props.requestTask({ ...request, workspaceId, sessionId: props.controllerId, baseUrl })),
+      onRequestSubmit: /* @__PURE__ */ __name(() => open("submit"), "onRequestSubmit"),
+      requestSubmitDisabled: !workspaceId || !props.solutionPicker,
       close: /* @__PURE__ */ __name(() => setDrawer(null), "close")
     }) : current ? h(SolutionPickerDrawer, {
       key: identity + current,
@@ -3878,6 +3960,7 @@ function ChallengeActionBar({ challenge, workspaceId, baseUrl, active = true, ..
       challenge,
       workspaceId,
       baseUrl,
+      requestTask,
       mode: current,
       close: /* @__PURE__ */ __name(() => setDrawer(null), "close")
     }) : null
@@ -9328,7 +9411,7 @@ var collaborationMapCss = `
 .pg-collaboration-challenge small{font:11px var(--pg-font-mono);color:var(--pg-label);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100px}
 .pg-collaboration-challenge select{min-width:0;max-width:260px;flex:1;border:0;border-radius:4px;padding:4px;background:var(--pg-panel);color:var(--pg-text);font:inherit;font-size:13px}
 .pg-collaboration-toolbar .pg-solution-actions{flex-wrap:nowrap;gap:4px}
-.pg-collaboration-toolbar .pg-button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;padding:4px 7px;font-size:12px;white-space:nowrap;border-color:transparent}
+.pg-collaboration-toolbar > .pg-button, .pg-collaboration-toolbar > .pg-solution-actions > .pg-button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;padding:4px 7px;font-size:12px;white-space:nowrap;border-color:transparent}
 .pg-collaboration-best{color:var(--pg-accent);font-size:11px;white-space:nowrap}
 .pg-collaboration-group{overflow:auto;border:1px solid var(--pg-line);border-radius:12px;background:var(--pg-panel);scrollbar-color:var(--pg-line-strong) var(--pg-panel)}
 .pg-collaboration-graph{position:relative;isolation:isolate;box-sizing:border-box;display:grid;grid-template-columns:180px minmax(300px,1fr);min-width:540px;min-height:360px;gap:16px 70px;padding:36px 32px;align-items:center;background:var(--pg-grid)}
@@ -11586,6 +11669,7 @@ function ControllerPanel(props) {
         challenge,
         workspaceId,
         baseUrl: challenge.baseUrl,
+        onReturnToChat: /* @__PURE__ */ __name(() => setControllerStage("chat"), "onReturnToChat"),
         archivedSessionIds: workspaces.archivedSessionIds,
         active: workbenchActive && view === "controller" && controllerStage === "map"
       })

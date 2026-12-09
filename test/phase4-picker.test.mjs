@@ -174,7 +174,7 @@ test('ChallengeActionBar opens statements directly and selects the requested dra
   assert.equal(typeof statement.props.query, 'function');
   const drawer = h.element(statement);
   await settle();
-  assert.equal(text(find(drawer.view(), (node) => node.props?.role === 'tab' && node.props['aria-selected'])), 'Full statement');
+  assert.equal(text(find(drawer.view(), (node) => node.props?.['aria-current'] === 'location')), 'Full statement');
   assert.equal(text(find(drawer.view(), (node) => node.type === 'pre')), '# Official statement');
   drawer.unmount();
   for (const [label, mode] of [['Official validation', 'preflight'], ['Request submission', 'submit']]) {
@@ -193,6 +193,56 @@ test('ChallengeActionBar opens statements directly and selects the requested dra
   bar.update({ workspaceId: '' });
   assert.equal(button(bar.view(), 'Official validation').props.disabled, true);
   assert.equal(button(bar.view(), 'Request submission').props.disabled, true);
+});
+
+test('war-room statement footer opens submission or returns to chat without creating a task', async (t) => {
+  const h = sourceHarness(t);
+  let returned = 0;
+  const requestTask = () => assert.fail('statement footer must not create a task');
+  const bar = h.mount(ChallengeActionBar, propsFor(async () => ({ ok: true, tasks: [] }), {
+    query: async () => ({ ...challenge, content: '# Statement', contentGated: false }),
+    requestTask, onReturnToChat: () => { returned++; },
+  }));
+  for (const action of ['Request submission', 'Back to controller chat']) {
+    button(bar.view(), 'Statement and rules').props.onClick();
+    const statement = component(bar.view(), 'ChallengeDetailDrawer');
+    assert.equal(statement.props.requestTask, undefined);
+    const drawer = h.element(statement);
+    await settle();
+    const footer = find(drawer.view(), (node) => node.type === 'footer');
+    assert.equal(button(footer, 'Request submission').props.className, 'pg-button pg-primary');
+    assert.equal(button(footer, 'Back to controller chat').props.className, 'pg-button');
+    assert.ok(button(footer, 'View on the web'));
+    assert.equal(button(footer, 'Start participation task'), undefined);
+    button(footer, action).props.onClick();
+    assert.equal(component(bar.view(), 'ChallengeDetailDrawer'), undefined);
+    if (action === 'Request submission') {
+      const picker = component(bar.view(), 'SolutionPickerDrawer');
+      assert.equal(picker.props.mode, 'submit');
+      assert.equal(picker.props.requestTask, requestTask);
+      picker.props.close();
+    } else {
+      assert.equal(returned, 1);
+      assert.equal(component(bar.view(), 'SolutionPickerDrawer'), undefined);
+    }
+    drawer.unmount();
+  }
+});
+
+test('war-room statement submission is disabled without workspace, picker or statement access', async (t) => {
+  for (const overrides of [{ workspaceId: '' }, { solutionPicker: undefined }, { contentGated: true }]) {
+    await t.test(JSON.stringify(overrides), async (t) => {
+      const h = sourceHarness(t);
+      const bar = h.mount(ChallengeActionBar, propsFor(async () => ({ ok: true, tasks: [] }), {
+        query: async () => ({ ...challenge, content: '# Statement', contentGated: overrides.contentGated === true }),
+        ...overrides,
+      }));
+      button(bar.view(), 'Statement and rules').props.onClick();
+      const drawer = h.element(component(bar.view(), 'ChallengeDetailDrawer'));
+      await settle();
+      assert.equal(button(drawer.view(), 'Request submission').props.disabled, true);
+    });
+  }
 });
 
 test('ChallengeActionBar clears each drawer when workspace, base, challenge, account or visibility changes', async (t) => {
@@ -250,9 +300,9 @@ test('listing failures use a fixed explanation and Refresh retries; empty/extern
     workspaceId: scopeInput.workspaceId, sessionId: controllerId, baseUrl: scopeInput.baseUrl }]);
 });
 
-test('both drawers create a separate task through the controller and standard workspace confirmation', async (t) => {
+test('solution picker entries create a separate task through standard workspace confirmation', async (t) => {
   for (const [entry, drawerName, startLabel] of [
-    ['Statement and rules', 'ChallengeDetailDrawer', 'Start participation task'],
+    ['Statement and rules', 'SolutionPickerDrawer', 'Start participation task…'],
     ['Official validation', 'SolutionPickerDrawer', 'Start participation task…'],
     ['Request submission', 'SolutionPickerDrawer', 'Start participation task…'],
   ]) {
@@ -268,6 +318,12 @@ test('both drawers create a separate task through the controller and standard wo
         requestTask: (request) => requests.push(request),
       }));
       button(bar.view(), entry).props.onClick();
+      if (entry === 'Statement and rules') {
+        const statement = h.element(component(bar.view(), 'ChallengeDetailDrawer'));
+        await settle();
+        button(statement.view(), 'Request submission').props.onClick();
+        statement.unmount();
+      }
       const drawer = h.element(component(bar.view(), drawerName));
       await settle();
       if (drawerName === 'SolutionPickerDrawer') await service.reply(0, { ok: true, tasks: [] });
