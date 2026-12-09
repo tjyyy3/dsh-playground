@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { collaborationMapCss } from '../src/client/controller/collaboration-map-styles.js';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { createPlaygroundClient, normalizeAttempt } from '../lib/api.js';
 import { presentationMeta } from '../lib/host/views.js';
 import { readCompetitionNotices } from '../lib/competition-notices.js';
 import { createControllerHandoff } from '../lib/controller/handoff.js';
+import { createControllerTasks } from '../lib/controller/tasks.js';
 import { controllerKey } from '../lib/controller/projection.js';
 import { createTokenResolver, normalizeSettings } from '../lib/host/settings.js';
 import { publicChallengeUrl } from '../lib/links.js';
@@ -198,7 +200,7 @@ function controllerTree(f, Main, props) {
     return name === 'playground.controller.session'
       ? { type: 'controller-slot', props: { name, data, children: [native, data.map, data.telemetry] } } : native;
   } });
-  return f.expand(tree, ['CollaborationMap', 'ChallengeGroup', 'WorkerCard', 'SelectedTaskInspector'], 'controller');
+  return f.expand(tree, ['CollaborationMap', 'CollaborationTelemetry', 'ChallengeGroup', 'WorkerCard', 'SelectedTaskInspector'], 'controller');
 }
 
 function projectionFeedFixture() {
@@ -6994,7 +6996,7 @@ test('the scoped controller renderer mounts native content only for the verified
   assert.equal(calls.length, 0);
   assert.equal(text(render(child, { ...props, sessionId: 'controller' })).trim(), 'native');
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], ['playground.controller.content', { expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true, stage: undefined, onStageChange: undefined, map: undefined, frontier: undefined, telemetry: undefined }]);
+  assert.deepEqual(calls[0], ['playground.controller.content', { expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true, stage: undefined, onStageChange: undefined, map: undefined, telemetry: undefined }]);
   assert.notEqual(render(child, { ...props, sessionId: 'controller', useSession: (select) => select({ openState: 'error' }) }), 'native');
   assert.equal(calls.length, 1);
 });
@@ -7771,8 +7773,8 @@ test('a linked handoff shows its snapshot time before task polling returns', asy
   assert.deepEqual(fullReads, [{ workspaceId: 'one', sessionId: 'main-one', includeChallengeId: challengeCard.id }]);
   const map = h.f.find(h.view(), (node) => node.props?.className === 'pg-collaboration-map');
   assert.equal(map.props.hidden, false);
-  const updated = h.f.find(map, (node) => node.type === 'time' && node.props['data-map-updated']);
-  assert.equal(updated?.props.dateTime, new Date(now).toISOString());
+  const refresh = buttonLabeled(h.f, map, '刷新任务');
+  assert.match(refresh.props.title, /状态更新于/);
   assert.match(text(map), /Previous investigation/);
 });
 
@@ -8778,7 +8780,7 @@ test('task detail renders only the current reply as markdown and preserves raw h
     renderFactorySlot: (name, input, options) => { factory.push([name, input, options]); return { type: 'markdown', props: { children: [input.text] } }; } };
   controllerTree(f, Main, props); f.effects.splice(0).forEach((effect) => cleanups.push(effect())); await settle();
   controllerTree(f, Main, props); f.effects.splice(0).forEach((effect) => cleanups.push(effect())); await settle();
-  buttonLabeled(f, controllerTree(f, Main, props), '查看协同图谱').props.onClick();
+  f.find(controllerTree(f, Main, props), (node) => node.props?.className === 'pg-collaboration-telemetry').props.onClick();
   let tree = controllerTree(f, Main, props);
   f.find(tree, (node) => node.type === 'button' && text(node).includes('Work')).props.onClick();
   tree = controllerTree(f, Main, props);
@@ -8872,9 +8874,9 @@ test('Instrument cards map providers and preserve other provider names', async (
   for (const language of ['zh-CN', 'en']) {
     const rows = ['codex', 'dsh', 'external-agent', undefined].map((provider, i) => ({ childId: String(i), provider, state: 'unknown' }));
     const panel = await codexSidebarFixture(t, undefined, { browser: { localStorage: { getItem: () => language } }, taskRows: rows });
-    const cards = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-card');
-    for (const [index, provider] of ['Codex', language === 'en' ? 'DSH subagent' : 'DSH 子智能体', 'external-agent'].entries()) assert.ok(text(cards[index]).includes(provider));
-    assert.match(text(cards[3]), language === 'en' ? /Unknown provider/ : /提供方未知/);
+    const cards = findAll(panel.map(), (node) => node.props?.className === 'pg-constellation-node');
+    for (const [index, provider] of ['Codex', language === 'en' ? 'DSH subagent' : 'DSH 子智能体', 'external-agent'].entries()) assert.ok(cards[index].props['aria-label'].includes(provider));
+    assert.match(cards[3].props['aria-label'], language === 'en' ? /Unknown provider/ : /提供方未知/);
   }
 });
 
@@ -8892,7 +8894,7 @@ test('[phase2] historical external tasks retain unknown provider attribution in 
     panel.f.find(panel.stage(), (node) => node.props?.['aria-label'] === (language === 'en' ? 'Collaboration map' : '协同图谱')).props.onClick();
     for (const [index, row] of rows.entries()) {
       const card = panel.f.find(panel.map(), (node) => node.props?.['data-child-id'] === row.childId);
-      assert.ok(text(card).includes(labels[index]));
+      assert.ok(card.props['aria-label'].includes(labels[index]));
       card.props.onClick();
       assert.ok(text(panel.inspector()).includes(labels[index]));
       if (row.childId === 'external') {
@@ -8908,7 +8910,7 @@ test('Instrument map groups identify the platform and challenge even when titles
   const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
   const groups = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group');
   assert.equal(groups.length, 2);
-  for (const [index, platform] of ['one', 'two'].entries()) assert.ok(text(groups[index]).includes(`https://${platform}.example.test/api`));
+  for (const [index, platform] of ['one', 'two'].entries()) assert.ok(groups[index].props['aria-label'].includes(`https://${platform}.example.test/api`));
   assert.equal(findAll(panel.map(), (node) => node.type === 'option').length, 2);
 });
 
@@ -8925,7 +8927,7 @@ test('Instrument task times use row timestamps and the local calendar', async (t
     [{ state: 'ended', createdAt: 'invalid' }, ''], [{ state: 'running', updatedAt: now }, ''],
   ];
   const panel = await codexSidebarFixture(t, undefined, { taskRows: cases.map(([row], i) => ({ ...row, childId: String(i) })) });
-  const cards = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-card');
+  const cards = findAll(panel.map(), (node) => node.props?.className === 'pg-constellation-node');
   for (const [i, [, expected]] of cases.entries()) assert.equal(text(panel.f.find(cards[i], (node) => node.type === 'time')), expected);
 });
 
@@ -8984,9 +8986,9 @@ test('controller groups use platform and challenge ids while retaining every chi
   const ids = (tree) => findAll(tree, (node) => node.props?.['data-child-id']).map((node) => node.props['data-child-id']);
   assert.deepEqual(groups.map(ids), [['first', 'second'], ['different-id'], ['different-platform']]);
   assert.deepEqual(ids(panel.map()).sort(), rows.map((row) => row.childId).sort());
-  assert.match(text(groups[0]), /Same title.*challenge-a.*one.example.test/);
-  assert.match(text(groups[1]), /challenge-b/);
-  assert.match(text(groups[2]), /two.example.test/);
+  assert.match(groups[0].props['aria-label'], /Same title.*challenge-a.*one.example.test/);
+  assert.match(groups[1].props['aria-label'], /challenge-b/);
+  assert.match(groups[2].props['aria-label'], /two.example.test/);
   const maintenance = f.find(panel.map(), (node) => node.type === 'details');
   assert.match(text(maintenance), /后台维护.*1.*Maintenance task/);
   assert.ok(!maintenance.props.open);
@@ -9022,9 +9024,9 @@ test('workspace selection hides old controller tasks immediately and ignores a l
   const render = () => controllerTree(f, Main, props);
   render(); f.effects.splice(0).forEach((effect) => cleanups.push(effect())); await settle();
   render(); f.effects.splice(0).filter((effect) => effect.deps?.[2] === props.controllerTasks).forEach((effect) => cleanups.push(effect())); await settle();
-  buttonLabeled(f, render(), '查看协同图谱').props.onClick();
+  f.find(render(), (node) => node.props?.className === 'pg-collaboration-telemetry').props.onClick();
   assert.match(text(render()), /one-task/);
-  f.find(render(), (node) => node.props?.className === 'pg-collaboration-card' && node.props['data-child-id'] === 'one-task').props.onClick();
+  f.find(render(), (node) => node.props?.className === 'pg-constellation-node' && node.props['data-child-id'] === 'one-task').props.onClick();
   assert.match(text(render()), /one-task result/);
   f.find(render(), (node) => node.type === 'button' && node.props['aria-label'] === '刷新任务').props.onClick();
   f.effects.length = 0;
@@ -9041,7 +9043,7 @@ test('workspace selection hides old controller tasks immediately and ignores a l
   render(); f.effects.splice(0).filter((effect) => effect.deps?.length === 2 && effect.deps[0] === 'two').forEach((effect) => cleanups.push(effect())); await settle();
   f.effects.length = 0;
   render(); f.effects.splice(0).filter((effect) => effect.deps?.[2] === props.controllerTasks).forEach((effect) => cleanups.push(effect())); await settle();
-  buttonLabeled(f, render(), '查看协同图谱').props.onClick();
+  f.find(render(), (node) => node.props?.className === 'pg-collaboration-telemetry').props.onClick();
   assert.match(text(render()), /two-task/);
   assert.doesNotMatch(text(render()), /one-task/);
 });
@@ -9999,7 +10001,7 @@ test('[tasks-rail] summarizes each challenge and names the unassociated group', 
   const rows = [{ childId: 'a', state: 'running', challenge }, { childId: 'b', state: 'settled', terminalText: 'result', challenge },
     { childId: 'c', state: 'unknown' }];
   const { map } = await codexSidebarFixture(t, undefined, { taskRows: rows });
-  assert.match(text(map()), /2 个关联 Agent 任务/);
+  assert.match(text(map()), /2 个执行单元/);
   assert.match(text(map()), /没有对上赛题的任务.*状态未知/);
 });
 
@@ -12576,7 +12578,7 @@ test('[right-rail] shows recent results only for a verified account and filters 
   verified.results(); verified.runEffects(); await settle();
   assert.deepEqual(calls, [{ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: railAccount, baseUrl: railBase,
     includeAttemptEvidence: true }]);
-  assert.match(text(verified.results()), /最终分.*71\.5|71\.5.*最终分/);
+  assert.match(text(verified.results()), /最佳 71\.5/);
   assert.doesNotMatch(text(verified.results()), /Foreign result/);
 });
 
@@ -12594,16 +12596,12 @@ test('[right-rail] updates a pending map score and opens the exact submission', 
   const view = renderWithEffects(f, reader(), (node, props) => f.render(node.type, props));
   t.after(() => view.unmount());
   view.update(reader().props); await settle();
-  assert.match(text(panel.map()), /已提交.*#21/);
+  assert.doesNotMatch(text(panel.map()), /最佳/);
   view.update(reader().props);
   final = true;
   t.mock.timers.tick(120000); await settle();
-  assert.match(text(panel.map()), /已出分.*最终分 0/);
-  buttonLabeled(f, panel.map(), '查看分数').props.onClick();
-  const destination = f.find(panel.render(), (node) => node.props?.data?.section === 'submissions').props.data.submissionDestination;
-  assert.equal(destination.attempt.id, 21);
-  assert.equal(destination.baseUrl, railBase);
-  assert.equal(destination.account, railAccount);
+  assert.match(text(panel.map()), /最佳 0/);
+  assert.equal(buttonLabeled(f, panel.map(), '查看分数'), undefined);
 });
 
 test('[right-rail] keeps the selected submission when the same account is verified again', async (t) => {
@@ -12637,8 +12635,7 @@ test('[right-rail] keeps the selected submission when the same account is verifi
   reader.update();
   await settle();
   reader.unmount();
-  buttonLabeled(f, rail.map(), '查看分数').props.onClick();
-
+  f.find(rail.render(), (node) => node.props?.role === 'tab' && text(node) === '提交').props.onClick();
   const library = f.registrations.get('playground.library');
   const submit = () => {
     rail.render();
@@ -12671,6 +12668,8 @@ test('[right-rail] keeps the selected submission when the same account is verifi
 
   showPage();
   await settle();
+  buttonLabeled(f, showPage(), '提交记录与评分').props.onClick();
+  showPage(); await settle();
   rail.button(scores(), '#20').props.onClick();
   await readScore(20);
   await recheck();
@@ -12686,13 +12685,13 @@ test('[right-rail] keeps the selected submission when the same account is verifi
 });
 
 
-test('[right-rail] narrow map entry hides the rail and focuses the map while retaining native chat', async (t) => {
+test('[right-rail] narrow map entry hides the rail while retaining native chat', async (t) => {
   const panel = await rightRailFixture(t);
   const { f } = panel;
   f.find(panel.render(), (node) => node.props?.className === 'pg-controller-body').props.ref({ clientWidth: 600 });
   let focused = false;
   f.find(panel.map(), (node) => node.type === 'h2').props.ref({ focus: () => { focused = true; } });
-  buttonLabeled(f, panel.sidebar(), '查看协同图谱').props.onClick();
+  buttonLabeled(f, panel.stage(), '协同图谱').props.onClick();
   panel.render();
   panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[0] === '');
   assert.equal(focused, true);
@@ -12819,8 +12818,9 @@ test('[right-rail-r2] shows active round elapsed time, latest tool and the creat
   ];
   const f = await rightRailFixture(t, { rows });
   const running = () => f.map();
-  assert.match(text(running()), /本轮用时.*1.*05/);
-  assert.match(text(running()), /Legacy.*创建于/);
+  assert.match(text(running()), /1:05/);
+  const legacy = findAll(running(), (node) => node.props?.['data-child-id'] === 'older')[0];
+  assert.match(text(legacy), /Legacy.*创建于/);
   assert.doesNotMatch(text(running()), /private value/);
 });
 
@@ -13390,7 +13390,7 @@ test('[task-nav] exact child round trip, scoped attribution, and a disappearing 
   assert.equal(page().props.selected, 'b');
   click(render(page()), '提交记录与评分');
   tab('主控');
-  const selectSecond = () => f.find(panel.map(), (n) => n.props?.className === 'pg-collaboration-card' && n.props['data-child-id'] === 'a2').props.onClick();
+  const selectSecond = () => f.find(panel.map(), (n) => n.props?.className === 'pg-constellation-node' && n.props['data-child-id'] === 'a2').props.onClick();
   selectSecond();
   const auth = f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange;
   auth('checking', undefined, railBase);
@@ -13486,7 +13486,7 @@ test('[task-nav] exact child round trip, scoped attribution, and a disappearing 
 
   tab('主控');
   click(panel.inspector(), '关闭详情');
-  f.find(panel.map(), (n) => n.props?.className === 'pg-collaboration-card' && n.props['data-child-id'] === 'a1').props.onClick();
+  f.find(panel.map(), (n) => n.props?.className === 'pg-constellation-node' && n.props['data-child-id'] === 'a1').props.onClick();
   click(panel.inspector(), '查看提交记录');
   const retainedFirst = byId.a1;
   delete byId.a1;
@@ -13526,44 +13526,59 @@ test('[task-nav] exact child round trip, scoped attribution, and a disappearing 
   assert.equal(opened.length, 2);
 });
 
-for (const order of [['a1', 'a2'], ['a2', 'a1']]) {
-  test(`[task-nav] progress opens shared attempt #7 without selecting a child (${order.join(', ')})`, async (t) => {
-    const challenge = { id: 'a', title: 'Shared attempt', baseUrl: railBase };
-    const rows = order.map((childId) => ({ childId, challenge, mode: 'continuable', state: 'ended' }));
-    const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+for (const language of ['zh', 'en']) {
+  test(`[task-nav] map toolbar shows my highest verified final score in ${language}`, async (t) => {
+    const panel = await codexSidebarFixture(t, undefined, { browser: { localStorage: {
+      getItem: (key) => key.endsWith('ui-language') ? language : null,
+    } }, taskRows: [
+      { childId: 'linked', state: 'unknown', challenge: railChallenge },
+    ] });
     const { f } = panel;
-    const state = { task: { challengeId: 'a', baseUrl: railBase }, attemptIds: [7],
-      receipt: { attemptId: 7, authorId: railAccount } };
-    const byId = Object.fromEntries(order.map((id) => [id, { id, parentId: 'controller', projectionValues: { playgroundTask: state } }]));
-    const catalog = { ids: [...order], byId };
-    Object.assign(panel.props, { useSessions: (select) => select(catalog), renderSlot: (type, props) => ({ type, props }) });
-    f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
-    panel.openMap();
-  const card = () => f.find(panel.map(), (n) => n.props?.className === 'pg-collaboration-group');
-    const target = () => f.find(panel.render(), (n) => n.type === 'playground.library' && n.props.section === 'submissions').props.submissionDestination;
-    assert.match(text(card()), /已提交/);
-    buttonLabeled(f, card(), '查看提交').props.onClick();
-    assert.equal(target().address, undefined);
-    assert.equal(target().attempt.id, 7);
-    f.find(panel.render(), (n) => n.props?.role === 'tab' && text(n) === '主控').props.onClick();
-    const reader = f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader');
-    await f.mount({ ...reader, props: { ...reader.props, query: async () => ({ ok: true, baseUrl: railBase, items: [],
-      milestones: [{ ...submitFinal, id: 7, challengeId: 'a', authorId: railAccount }] }) } });
-    assert.match(text(card()), /已出分/);
-    buttonLabeled(f, card(), '查看分数').props.onClick();
-    assert.equal(target().address, undefined);
-    assert.equal(target().attempt.id, 7);
-    byId.a1.projectionValues = { playgroundTask: { ...state, attemptIds: [] } };
-    byId.standalone = { id: 'standalone', projectionValues: { playgroundTask: state } };
-    catalog.ids.push('standalone');
-    const revisit = () => f.find(panel.render(), (n) => n.props?.role === 'tab' && text(n) === '主控').props.onClick();
-    revisit();
-    buttonLabeled(f, card(), '查看分数').props.onClick();
-    assert.equal(target().address, undefined);
-    catalog.ids.pop();
-    revisit();
-    buttonLabeled(f, card(), '查看分数').props.onClick();
-    assert.deepEqual(target().address, { parentSessionId: 'controller', childSessionId: 'a2', mode: 'continuable' });
+    f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel')
+      .props.onStatusChange('authenticated', { id: railAccount }, railBase);
+    const milestones = [
+      { ...submitFinal, id: 21, challengeId: railChallenge.id, authorId: railAccount,
+        createdAt: '2026-11-25T12:00:00Z', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 90 } },
+      { ...submitFinal, id: 22, challengeId: railChallenge.id, authorId: railAccount,
+        createdAt: '2026-11-26T12:00:00Z', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 20 } },
+    ];
+    const reader = f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader');
+    const view = renderWithEffects(f, reader, (node, props) => f.render(node.type, { ...node.props, ...props }));
+    t.after(() => view.unmount());
+    view.update({ ...reader.props, query: async () => ({ ok: true, baseUrl: railBase, items: milestones, milestones }) });
+    await settle();
+    const toolbar = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-toolbar');
+    assert.match(text(toolbar), language === 'en' ? /My best 90/ : /我的最佳 90/);
+    assert.doesNotMatch(text(toolbar), language === 'en' ? /My best 20/ : /我的最佳 20/);
+  });
+}
+
+for (const [name, challenges, labels] of [
+  ['distinct titles', [{ ...railChallenge, id: 'a', title: 'Alpha', titleZh: 'Alpha' },
+    { ...railChallenge, id: 'b', title: 'Beta', titleZh: 'Beta' }], ['Alpha', 'Beta']],
+  ['duplicate titles', [{ ...railChallenge, id: 'a', title: 'Shared', titleZh: 'Shared' },
+    { ...railChallenge, id: 'b', title: 'Shared', titleZh: 'Shared' }], ['Shared (a)', 'Shared (b)']],
+  ['cross-platform IDs', [{ ...railChallenge, id: 'a', title: 'Alpha', titleZh: 'Alpha' },
+    { ...railChallenge, id: 'a', title: 'Beta', titleZh: 'Beta', baseUrl: 'https://other.example.test' }], null],
+]) {
+  test(`[task-nav] map challenge selector distinguishes ${name}`, async (t) => {
+    const panel = await codexSidebarFixture(t, undefined, { taskRows: challenges.map((challenge, index) =>
+      ({ childId: `linked-${index}`, state: 'unknown', challenge })) });
+    const { f } = panel;
+    const picker = () => f.find(panel.map(), (node) => node.type === 'select');
+    const options = findAll(picker(), (node) => node.type === 'option');
+    const actual = options.map(text);
+    assert.equal(new Set(actual).size, 2);
+    if (labels) assert.deepEqual(actual, labels);
+    else {
+      for (const [index, challenge] of challenges.entries()) {
+        assert.ok(actual[index].includes(challenge.baseUrl));
+        assert.ok(actual[index].includes('(a · '));
+        picker().props.onChange({ target: { value: options[index].props.value } });
+        const identity = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-challenge');
+        assert.equal(text(f.find(identity, (node) => node.type === 'small')), `a · ${challenge.baseUrl}`);
+      }
+    }
   });
 }
 
@@ -13578,8 +13593,8 @@ test('[task-nav] challenge progress uses host runs and verified platform milesto
     two: { state: 'ready', values: { playgroundTask: state } },
   } });
   f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
-  const cards = () => findAll(panel.map(), (n) => n.props?.className === 'pg-collaboration-group');
-  assert.match(text(cards()[0]), /在做/);
+  const cards = () => findAll(panel.map(), (n) => n.props?.className === 'pg-collaboration-toolbar');
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
   assert.doesNotMatch(text(f.find(cards()[0], (n) => n.props?.className === 'pg-challenge-progress')), /99|已提交|已出分/);
   const selectGroup = (id) => {
     const picker = f.find(panel.map(), (n) => n.type === 'select');
@@ -13587,12 +13602,12 @@ test('[task-nav] challenge progress uses host runs and verified platform milesto
     picker.props.onChange({ target: { value: choice.props.value } });
   };
   selectGroup('b');
-  assert.match(text(cards()[1]), /待核实/);
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
   selectGroup('a');
   state.attemptIds = [21];
   state.receipt = { attemptId: 21, challengeId: 'a', baseUrl: railBase, authorId: railAccount, scoringState: { state: 'evaluating' } };
-  assert.match(text(cards()[0]), /已提交/);
-  assert.equal(findAll(cards()[0], (n) => n.props?.className === 'pg-collaboration-card').length, 2);
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
+  assert.equal(findAll(panel.map(), (n) => n.props?.className === 'pg-constellation-node').length, 3);
   const read = async () => ({ ok: true, baseUrl: railBase, items: [], milestones: [
     { ...submitFinal, challengeId: 'a', authorId: railAccount, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 } },
     { ...submitFinal, challengeId: 'b', authorId: 'foreign' },
@@ -13602,21 +13617,21 @@ test('[task-nav] challenge progress uses host runs and verified platform milesto
   t.after(() => resultsView.unmount());
   resultsView.update({ ...reader.props, query: read });
   await settle();
-  assert.match(text(cards()[0]), /已出分.*最终分 0/);
+  assert.match(text(cards()[0]), /最佳 0/);
   selectGroup('b');
-  assert.match(text(cards()[1]), /待核实/);
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
   selectGroup('a');
   f.find(panel.sidebar(), (n) => n.props?.['aria-label'] === '刷新任务').props.onClick();
-  assert.match(text(cards()[0]), /最终分 0/);
+  assert.match(text(cards()[0]), /最佳 0/);
   state.receipt.scoringState = { state: 'final', scoreIsFinal: true, displayScore: 86 };
   f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'next-account' }, railBase);
-  assert.match(text(cards()[0]), /在做/);
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
   assert.doesNotMatch(text(cards()[0]), /#21|最终分 \d/);
   const nextReader = f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader');
   resultsView.update({ ...nextReader.props, query: async () => ({ ok: true, baseUrl: railBase, items: [],
     milestones: [{ id: 22, challengeId: 'a', authorId: 'next-account', status: 'scoring', scoringState: { state: 'evaluating' } }] }) });
   await settle();
-  assert.match(text(cards()[0]), /已提交.*#22/);
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
   assert.doesNotMatch(text(cards()[0]), /#21|最终分 \d/);
   assert.ok(panel.sidebar());
   assert.equal(f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader').props.railVisible, true);
@@ -13652,7 +13667,7 @@ test('[task-nav] a failed task read does not claim the selected child is missing
     return outcome === 'empty' ? [] : [row];
   } });
   const { f } = panel;
-  f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-card').props.onClick();
+  f.find(panel.map(), (node) => node.props?.className === 'pg-constellation-node').props.onClick();
   const refresh = async () => {
     f.find(panel.sidebar(), (node) => node.props?.['aria-label'] === '刷新任务').props.onClick();
     panel.render();
@@ -13714,26 +13729,21 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
   panel.props.query = async () => result;
   const reader = () => f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader');
   panel.openMap();
-  const card = () => f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-group');
+  const card = () => f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-toolbar');
   f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
   const view = renderWithEffects(f, reader(), (node, extra) => f.render(node.type, { ...node.props, ...extra }));
   t.after(() => view.unmount());
   view.update(reader().props);
   await settle();
-  assert.match(text(card()), /最终分 71\.5/);
-  const milestones = f.find(card(), (node) => node.props?.['aria-label'] === '赛题进度');
-  const steps = findAll(milestones, (node) => node.type === 'li');
-  assert.equal(steps.length, 2);
-  assert.match(text(steps[0]), /已提交/);
-  assert.equal(steps[1].props['aria-current'], 'step');
-  assert.doesNotMatch(text(milestones), /未开始|在做|\/4/);
+  assert.match(text(card()), /最佳 71\.5/);
+  assert.equal(f.find(card(), (node) => node.props?.['aria-label'] === '赛题进度'), undefined);
 
   const unscored = { ...scored, id: 27, status: 'scoring', scoringState: { state: 'evaluating' } };
   result = response([{ ...unscored, id: scored.id, updatedAt: '2026-11-26T16:30:00Z' }], true);
   panel.refresh();
   view.update(reader().props);
   await settle();
-  assert.match(text(card()), /最终分 71\.5/);
+  assert.match(text(card()), /最佳 71\.5/);
   assert.equal(f.find(panel.sidebar(), (node) => node.type?.name === 'ControllerRailResults'), undefined);
   assert.match(text(panel.map()), /71\.5/);
 
@@ -13741,7 +13751,7 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
   panel.refresh();
   view.update(reader().props);
   await settle();
-  assert.match(text(card()), /最终分 71\.5/);
+  assert.match(text(card()), /最佳 71\.5/);
 
   result = { ...response([unscored], true), items: [
     { ...unscored, id: scored.id }, unscored,
@@ -13749,8 +13759,8 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
   panel.refresh();
   view.update(reader().props);
   await settle();
-  assert.doesNotMatch(text(card()), /最终分 71\.5/);
-  assert.match(text(card()), /#27/);
+  assert.doesNotMatch(text(card()), /最佳 71\.5/);
+  assert.doesNotMatch(text(card()), /最佳/);
 
   catalog.projectionsBySession.linked = { state: 'loading' };
   result = response([unscored], true);
@@ -13762,38 +13772,38 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
   panel.refresh();
   view.update(reader().props);
   await settle();
-  assert.doesNotMatch(text(card()), /最终分 71\.5/);
-  assert.match(text(card()), /#27/);
+  assert.doesNotMatch(text(card()), /最佳 71\.5/);
+  assert.doesNotMatch(text(card()), /最佳/);
 
   const otherScore = { ...submitOlder, challengeId: railChallenge.id, authorId: railAccount };
   result = { ...response([scored]), items: [], attemptEvidence: [scored, otherScore] };
   panel.refresh();
   view.update(reader().props);
   await settle();
-  assert.match(text(card()), /最终分 71\.5/);
+  assert.match(text(card()), /最佳 71\.5/);
   result = response([], true);
   panel.refresh();
   view.update(reader().props);
   await settle();
-  assert.match(text(card()), /最终分 71\.5/);
+  assert.match(text(card()), /最佳 71\.5/);
   result = { ...response([unscored], true), attemptEvidence: [unscored, { ...unscored, id: scored.id }] };
   panel.refresh();
   view.update(reader().props);
   await settle();
-  assert.match(text(card()), /#20.*最终分 63/);
+  assert.match(text(card()), /最佳 63/);
 
   delete linked.projectionValues.playgroundTask.receipt;
   result = response([scored]);
   panel.refresh();
   view.update(reader().props);
   await settle();
-  assert.match(text(card()), /最终分 71\.5/);
+  assert.match(text(card()), /最佳 71\.5/);
   result = response([unscored]);
   panel.refresh();
   view.update(reader().props);
   await settle();
-  assert.doesNotMatch(text(card()), /最终分 71\.5/);
-  assert.match(text(card()), /#27/);
+  assert.doesNotMatch(text(card()), /最佳 71\.5/);
+  assert.doesNotMatch(text(card()), /最佳/);
 
   const evaluating = { ...unscored, id: 90, updatedAt: '2026-11-26T17:01:00Z', lastWorkerReceivedAt: '2026-11-26T17:14:00Z' };
   const olderJob = { ...evaluating, lastWorkerReceivedAt: '2026-11-26T17:08:00Z' };
@@ -13806,11 +13816,11 @@ test('[task-nav] a partial history refresh keeps the last verified score', async
   await publish([evaluating]);
   await publish([{ ...scored, id: 90, updatedAt: evaluating.updatedAt }]);
   await publish([olderJob], true);
-  assert.match(text(card()), /#90.*最终分 71\.5/);
+  assert.match(text(card()), /最佳 71\.5/);
   await publish([]);
   assert.doesNotMatch(text(card()), /#90/);
   await publish([olderJob], true);
-  assert.match(text(card()), /#90.*最终分 71\.5/);
+  assert.match(text(card()), /最佳 71\.5/);
 });
 
 test('[task-nav] details alone reads account results only after an explicit refresh', async (t) => {
@@ -13828,7 +13838,7 @@ test('[task-nav] details alone reads account results only after an explicit refr
   f.find(panel.render(), (n) => n.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
   assert.equal(readers().length, 0);
   panel.openMap();
-  assert.match(text(panel.map()), /在做/);
+  assert.match(text(panel.map()), /运行中/);
   assert.ok(!panel.sidebar() || panel.sidebar().props.hidden);
   assert.equal(readers().length, 1);
   const view = renderWithEffects(f, readers()[0], (node, extra) => f.render(node.type, { ...node.props, ...extra }));
@@ -13841,7 +13851,7 @@ test('[task-nav] details alone reads account results only after an explicit refr
   await settle();
   assert.deepEqual(reads, [{ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: railAccount, baseUrl: railBase,
     includeAttemptEvidence: true }]);
-  assert.match(text(panel.map()), /已出分/);
+  assert.match(text(panel.map()), /最佳/);
   buttonLabeled(f, panel.stage(), '对话').props.onClick();
   assert.equal(readers().length, 0);
   assert.equal(reads.length, 1);
@@ -13867,7 +13877,7 @@ test('[task-nav] opening the map with the narrow rail hidden stops automatic acc
   assert.equal(reads.length, 1);
 
   f.find(panel.render(), (n) => n.props?.className === 'pg-controller-body').props.ref({ clientWidth: 600 });
-  buttonLabeled(f, panel.sidebar(), '查看协同图谱').props.onClick();
+  buttonLabeled(f, panel.stage(), '协同图谱').props.onClick();
   view.update(reader().props);
   authAs('another-account');
   view.update({ ...reader().props, taskRevision: 'next-task-update' });
@@ -13920,7 +13930,7 @@ test('[task-nav] a verified unbound child opens read-only history and returns to
       },
     });
   };
-  f.find(panel.map(), (n) => n.props?.className === 'pg-collaboration-card' && n.props['data-child-id'] === 'linked').props.onClick();
+  f.find(panel.map(), (n) => n.props?.className === 'pg-constellation-node' && n.props['data-child-id'] === 'linked').props.onClick();
   buttonLabeled(f, panel.inspector(), '查看提交记录').props.onClick();
   const submit = page();
   assert.equal(submit.props.selected, 'linked');
@@ -13990,7 +14000,7 @@ test('[task-nav] current child directory, copy denial and current-run timing', a
   panel.props.useSessions = (select) => select(catalog);
   const copies = [];
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: async (value) => { copies.push(value); throw Error('denied'); } } }));
-  const select = (id) => f.find(panel.map(), (n) => n.props?.['data-child-id'] === id && n.props.className === 'pg-collaboration-card').props.onClick();
+  const select = (id) => f.find(panel.map(), (n) => n.props?.['data-child-id'] === id && n.props.className === 'pg-constellation-node').props.onClick();
   const directory = () => f.find(panel.inspector(), (n) => n.props?.className === 'pg-controller-directory');
   for (const [id, label] of [['one', '/first'], ['two', '/second'], ['unknown', '未知'], ['external', '未知']]) {
     select(id);
@@ -14026,57 +14036,22 @@ test('[progress ownership] an Agent receipt advances only its verifying account'
   const authAs = (id) => f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel')
     .props.onStatusChange('authenticated', { id }, railBase);
   panel.openMap();
-  const card = () => f.find(panel.map(), (n) => n.props?.className === 'pg-collaboration-group');
+  const card = () => f.find(panel.map(), (n) => n.props?.className === 'pg-collaboration-toolbar');
   authAs(railAccount);
-  assert.match(text(card()), /在做/);
+  assert.doesNotMatch(text(card()), /最佳/);
   receipt.verifiedAccountId = railAccount;
-  assert.match(text(card()), /已提交.*#9/);
+  assert.doesNotMatch(text(card()), /最佳/);
   receipt.scoringState = { state: 'final', scoreIsFinal: true, displayScore: 0 };
-  assert.match(text(card()), /已出分.*最终分 0/);
-  assert.equal((text(card()).match(/最终分 0/g) ?? []).length, 1);
+  assert.match(text(card()), /最佳 0/);
+  assert.equal((text(card()).match(/最佳 0/g) ?? []).length, 1);
   for (const state of ['idle', 'error']) {
     catalog.projectionsBySession.active = { state };
-    assert.match(text(card()), /已出分.*最终分 0/);
+    assert.match(text(card()), /最佳 0/);
   }
   authAs('different-account');
-  assert.match(text(card()), /在做/);
+  assert.doesNotMatch(text(card()), /最佳/);
   assert.doesNotMatch(text(card()), /#9|最终分 0/);
 });
-
-for (const parentId of ['controller', 'other-controller']) {
-  test('[progress ownership] duplicate owned by hidden child of ' + parentId + ' opens only its score', async (t) => {
-    const challenge = { ...railChallenge, id: 'same-attempt' };
-    const taskRows = [{ childId: 'active', challenge, mode: 'continuable', state: 'running' }];
-    const panel = await codexSidebarFixture(t, undefined, { taskRows });
-    const { f } = panel;
-    const state = { task: { challengeId: challenge.id, baseUrl: railBase }, attemptIds: [7], receipt: {
-      attemptId: 7, authorId: railAccount, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 25 },
-    } };
-    const byId = { active: { id: 'active', parentId: 'controller', projectionValues: { playgroundTask: state } },
-      hidden: { id: 'hidden', parentId, projectionValues: { playgroundTask: state } } };
-    const catalog = { ids: ['active'], byId };
-    Object.assign(panel.props, { useSessions: (select) => select(catalog), renderSlot: (type, props) => ({ type, props }) });
-    const useWorkspaces = panel.props.useWorkspaces;
-    if (parentId === 'controller') panel.props.useWorkspaces = (select) => useWorkspaces((value) => select({ ...value, archivedSessionIds: ['hidden'] }));
-    f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
-    panel.openMap();
-  const card = () => f.find(panel.map(), (n) => n.props?.className === 'pg-collaboration-group');
-    assert.match(text(card()), /已出分.*最终分 25/);
-    buttonLabeled(f, card(), '查看分数').props.onClick();
-    const slot = f.find(panel.render(), (n) => n.type === 'playground.library' && n.props.section === 'submissions');
-    assert.equal(slot.props.submissionDestination.address, undefined);
-    assert.equal(slot.props.submissionDestination.attempt.id, 7);
-    const library = f.registrations.get('playground.library');
-    const submission = f.render(library.Component, { ...library.definition.inject(), ...slot.props,
-      useSessions: panel.props.useSessions, useWorkspaces: panel.props.useWorkspaces });
-    const render = (element) => f.render(element.type, element.props);
-    const scoring = f.find(render(submission), (n) => n.type?.name === 'ScoringPane');
-    const scorecard = f.find(render(scoring), (n) => n.type?.name === 'Scorecard');
-    const score = render(scorecard);
-    assert.match(text(score), /25/);
-    assert.equal(buttonLabeled(f, score, '打开参赛任务'), undefined);
-  });
-}
 
 for (const ordered of [['newer', 'older'], ['older', 'newer']]) {
   test(`[progress ownership] a newer receipt wins when tasks are ordered ${ordered.join(', ')}`, async (t) => {
@@ -14104,26 +14079,26 @@ for (const ordered of [['newer', 'older'], ['older', 'newer']]) {
     view.update(reader.props);
     await settle();
     panel.openMap();
-    const card = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-group');
-    assert.match(text(card), /最终分 71\.5/);
+    const card = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-toolbar');
+    assert.match(text(card), /最佳 71\.5/);
     older.updatedAt = newer.updatedAt;
-    const tied = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-group');
-    assert.match(text(tied), /最终分 71\.5/);
+    const tied = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-toolbar');
+    assert.match(text(tied), /最佳 71\.5/);
     newer.updatedAt = undefined;
     older.status = 'scoring';
     older.scoringState = { state: 'evaluating' };
-    const dated = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-group');
-    assert.match(text(dated), /评测中/);
-    assert.doesNotMatch(text(dated), /最终分 71\.5/);
+    const dated = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-toolbar');
+    assert.doesNotMatch(text(dated), /最佳/);
+    assert.doesNotMatch(text(dated), /最佳 71\.5/);
     newer.lastWorkerReceivedAt = older.lastWorkerReceivedAt = '2026-11-26T12:30:00Z';
     newer.attemptId = older.attemptId = 900;
     attemptEvidence = [];
     panel.refresh();
     view.update(f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader').props);
     await settle();
-    const sameWorker = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-group');
-    assert.match(text(sameWorker), /#900.*评测中/);
-    assert.doesNotMatch(text(sameWorker), /最终分 71\.5/);
+    const sameWorker = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-toolbar');
+    assert.doesNotMatch(text(sameWorker), /最佳/);
+    assert.doesNotMatch(text(sameWorker), /最佳 71\.5/);
   });
 }
 
@@ -14198,7 +14173,7 @@ test('[phase2] header switching hides native content without replacing the nativ
   panel.selectTask('second');
   assert.match(text(panel.inspector()), /Second worker.*Second output/);
   assert.doesNotMatch(text(panel.inspector()), /First worker|First output/);
-  assert.equal(findAll(panel.inspector(), (node) => node.props?.className === 'pg-collaboration-card').length, 0);
+  assert.equal(findAll(panel.inspector(), (node) => node.props?.className === 'pg-constellation-node').length, 0);
   assert.equal(mapStage(panel.stage()).props.hidden, false);
   buttonLabeled(f, panel.stage(), '对话').props.onClick();
   assert.equal(native(panel.stage()).props.style.display, 'flex');
@@ -14226,7 +14201,7 @@ test('[phase2] telemetry excludes maintenance, preserves the full caption and op
   telemetry().props.onClick();
   assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, false);
   assert.match(text(panel.inspector()), /在协同图谱选择任务/);
-  assert.equal(findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-card' && node.props['aria-pressed']).length, 0);
+  assert.equal(findAll(panel.map(), (node) => node.props?.className === 'pg-constellation-node' && node.props['aria-pressed']).length, 0);
 });
 
 test('[phase2 capsule] the capsule toggles map and chat from every controller stage without changing navigation entries', async (t) => {
@@ -14239,7 +14214,7 @@ test('[phase2 capsule] the capsule toggles map and chat from every controller st
     return renderSlot(name, input);
   };
   const capsule = () => f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
-  for (const stage of ['chat', 'frontier', 'trajectory']) {
+  for (const stage of ['chat', 'trajectory']) {
     panel.render(); content.onStageChange(stage);
     capsule().props.onClick();
     panel.render();
@@ -14249,13 +14224,13 @@ test('[phase2 capsule] the capsule toggles map and chat from every controller st
     assert.equal(content.stage, 'chat', 'a second capsule click returns to chat');
     assert.equal(capsule().props['aria-pressed'], false);
     assert.match(capsule().props['aria-label'], /^打开协同图谱/);
-    assert.equal(text(f.find(capsule(), (node) => node.props?.className === 'pg-collaboration-telemetry-action-short')), '图谱');
+    assert.doesNotMatch(text(capsule()), /查看图谱|返回对话/);
   }
   capsule().props.onClick();
   assert.equal(capsule().props['aria-pressed'], true);
   assert.match(capsule().props['aria-label'], /^返回主控对话/);
-  assert.equal(text(f.find(capsule(), (node) => node.props?.className === 'pg-collaboration-telemetry-action-short')), '对话');
-  buttonLabeled(f, panel.sidebar(), '查看协同图谱').props.onClick();
+  assert.doesNotMatch(text(capsule()), /查看图谱|返回对话/);
+  buttonLabeled(f, panel.stage(), '协同图谱').props.onClick();
   panel.render();
   assert.equal(content.stage, 'map', 'explicit map navigation stays one-way');
 });
@@ -14272,7 +14247,7 @@ test('[phase2 capsule] toggling retains map selection, filter and native chat ad
   const capsule = () => f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
   const mapped = panel.stage();
   const adapter = f.find(mapped, (node) => node.type === 'native-content').props.options.slots.views;
-  const picker = f.find(mapped, (node) => node.props?.className === 'pg-collaboration-selector').props.children.flat(Infinity).find((node) => node?.type === 'select');
+  const picker = f.find(mapped, (node) => node.type === 'select' && node.props?.['aria-label'] === '赛题');
   picker.props.onChange({ target: { value: JSON.stringify([railBase, railChallenge.id]) } });
   let headingFocus = 0;
   f.find(mapped, (node) => node.type === 'h2' && text(node) === '协同图谱').props.ref({ focus: () => headingFocus++ });
@@ -14280,7 +14255,7 @@ test('[phase2 capsule] toggling retains map selection, filter and native chat ad
   assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-native-stage').props.style.display, 'flex');
   capsule().props.onClick();
   const returned = panel.stage();
-  const choice = f.find(returned, (node) => node.props?.className === 'pg-collaboration-selector').props.children.flat(Infinity).find((node) => node?.type === 'select');
+  const choice = f.find(returned, (node) => node.type === 'select' && node.props?.['aria-label'] === '赛题');
   assert.equal(choice.props.value, JSON.stringify([railBase, railChallenge.id]));
   assert.ok(f.find(returned, (node) => node.props?.['data-child-id'] === 'second').props['aria-pressed']);
   assert.match(text(panel.inspector()), /Keep this result/);
@@ -14295,9 +14270,9 @@ test('[phase2 capsule] map counts describe linked tasks independently of submiss
   ] });
   const { f } = panel;
   const map = panel.map();
-  assert.equal(findAll(map, (node) => node.props?.className === 'pg-collaboration-card').length, 1);
-  assert.match(text(f.find(map, (node) => node.props?.className === 'pg-collaboration-hub')), /1 个关联 Agent 任务/);
-  assert.match(text(f.find(map, (node) => node.props?.className === 'pg-collaboration-scope')), /当前工作区主控关联.*一个任务可有多次提交.*提交记录与评分/);
+  assert.equal(findAll(map, (node) => node.props?.className === 'pg-constellation-node').length, 1);
+  assert.match(text(f.find(map, (node) => node.props?.className === 'pg-collaboration-hub')), /1 个执行单元/);
+  assert.equal(f.find(map, (node) => node.props?.className === 'pg-collaboration-scope'), undefined);
 });
 
 test('[phase2] telemetry pending quotas are scoped to the verified account and platform', async (t) => {
@@ -14325,16 +14300,16 @@ test('[phase2 review] telemetry consumes a decision receipt before the old proje
   const controller = review146ControllerState(panel, () => review146Ready(projected));
   controller.signIn(railAccount);
   const label = () => panel.f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry').props['aria-label'];
-  assert.match(label(), /\/ 1 待处理/);
+  assert.match(label(), /· 1 待处理/);
   assert.ok(panel.button(panel.renderElement(controller.workflow()), railQuotaLabel));
   const version = (request) => JSON.stringify([request.requestId, request.status]);
   const request = { ...projected, status: 'dispatched' };
   const key = JSON.stringify([railAccount, railBase, 'ws', railSession, railChallenge.id, undefined]);
   panel.props.submissionChanges.set(new Map([[key, { version: version(request), previous: new Set([version(projected)]), request }]]));
   assert.equal(panel.button(panel.renderElement(controller.workflow()), railQuotaLabel), undefined);
-  assert.match(label(), /\/ 0 待处理/, 'accepted decision and attention count must agree while the projection is stale');
+  assert.match(label(), /· 0 待处理/, 'accepted decision and attention count must agree while the projection is stale');
   projected = { ...railQuota, requestId: 'next-confirmation' };
-  assert.match(label(), /\/ 1 待处理/, 'an earlier receipt cannot suppress a new decision');
+  assert.match(label(), /· 1 待处理/, 'an earlier receipt cannot suppress a new decision');
 });
 
 test('[phase2 review] telemetry excludes quota requests that the attention action cannot offer', async (t) => {
@@ -14346,7 +14321,7 @@ test('[phase2 review] telemetry excludes quota requests that the attention actio
   for (const fields of [{ workspaceId: 'other-workspace' }, { baseUrl: 'https://other.example.test' }, { policy: { askFirst: false } }]) {
     projected = { ...railQuota, ...fields };
     assert.equal(panel.button(panel.renderElement(controller.workflow()), railQuotaLabel), undefined);
-    assert.match(label(), /\/ 0 待处理/, JSON.stringify(fields));
+    assert.match(label(), /· 0 待处理/, JSON.stringify(fields));
   }
 });
 
@@ -14454,7 +14429,7 @@ test('[phase2] empty and maintenance-only maps do not invent competition workers
       const disclosure = f.find(panel.map(), (node) => node.type === 'details');
       assert.ok(!disclosure.props.open);
       assert.match(text(disclosure), /后台维护.*Background sync/);
-      assert.equal(findAll(disclosure, (node) => node.props?.className === 'pg-collaboration-card').length, 1);
+      assert.equal(findAll(disclosure, (node) => node.props?.className === 'pg-constellation-node').length, 1);
     }
   }
 });
@@ -14493,7 +14468,7 @@ function attachMapGeometry(f) {
     for (const node of findAll(tree, (node) => typeof node.type === 'string' && node.props?.ref)) {
       const isGraph = node.props.className === 'pg-collaboration-graph';
       const isHub = node.props.className === 'pg-collaboration-hub';
-      if (!isGraph && !isHub && node.props.className !== 'pg-collaboration-card') continue;
+      if (!isGraph && !isHub && node.props.className !== 'pg-constellation-node') continue;
       const bounds = isGraph ? rect(0, 0, 800, 600) : isHub ? rect(0, 100)
         : rect((node.props.style['--pg-map-column'] - 1) * 200, (node.props.style['--pg-map-row'] - 1) * 100);
       const dom = { ownerDocument: { defaultView: browser }, getBoundingClientRect: () => bounds };
@@ -14504,7 +14479,7 @@ function attachMapGeometry(f) {
   return () => { for (const observer of [...observers]) observer.callback(); };
 }
 
-test('[phase2] unannotated workers use a stationary controller hub and two worker columns', async (t) => {
+test('[phase2] unannotated workers use a stationary circular hub and a balanced fan of workers', async (t) => {
   const rows = ['a', 'b', 'c', 'd', 'e'].map((childId, index) => ({ childId, label: childId, challenge: railChallenge,
     state: index === 0 ? 'running' : 'unknown', caption: { text: `Caption ${childId}` } }));
   const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
@@ -14513,16 +14488,58 @@ test('[phase2] unannotated workers use a stationary controller hub and two worke
   panel.openMap(); panel.map(); resize();
   const map = panel.map();
   const hub = f.find(map, (node) => node.props?.className === 'pg-collaboration-hub');
-  assert.match(text(hub), /工作区主控.*5 个关联 Agent 任务/);
-  assert.equal(hub.props.style['--pg-map-rows'], 3);
+  assert.match(text(hub), /工作区主控.*5 个执行单元/);
+  assert.equal(hub.props.style['--pg-map-rows'], 5);
   assert.equal(f.find(map, (node) => node.props?.className === 'pg-collaboration-graph').props['data-explicit'], false);
-  const cards = findAll(map, (node) => node.props?.className === 'pg-collaboration-card');
-  assert.deepEqual(cards.map((node) => [node.props.style['--pg-map-column'], node.props.style['--pg-map-row']]), [[2, 1], [3, 1], [2, 2], [3, 2], [2, 3]]);
+  const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
+  assert.deepEqual(cards.map((node) => [node.props.style['--pg-map-column'], node.props.style['--pg-map-row']]), [[2, 1], [2, 2], [2, 3], [2, 4], [2, 5]]);
   const paths = findAll(map, (node) => node.type === 'path' && node.props['data-kind']);
   assert.equal(paths.length, 5);
   assert.ok(paths.every((node) => node.props['data-kind'] === 'delegation'));
   assert.equal(paths.filter((node) => node.props['data-running']).length, 1);
   assert.equal(findAll(hub, (node) => node.props?.['data-running']).length, 0);
+});
+
+test('[collaboration polish] actual controller.tasks rows render plan, solve and review columns with evidence-labelled edges', async (t) => {
+  const roles = [
+    ['baseline', { role: 'plan' }],
+    ['solve', { role: 'solve', dependsOn: ['baseline'], statusLine: 'Testing a candidate' }],
+    ['review', { role: 'review', reviews: [{ childId: 'solve', verdict: 'needs_fix' }] }],
+  ];
+  const controller = createControllerTasks({
+    ctx: {
+      agents: new Map(),
+      sessionController: { projections: async () => ({ kind: 'sequenced', asOfSeq: 1, values: {
+        subagentCatalog: roles.map(([id]) => ({ id, mode: 'external', label: id, createdAt: 100 })),
+        playgroundController: { taskChallenges: Object.fromEntries(roles.map(([id, collaboration]) => [id, { ...railChallenge, collaboration }])) },
+        playgroundControllerNotices: [],
+      } }) },
+    },
+    getService: () => undefined,
+    inspect: async () => ({ kind: 'existing', sessionId: 'controller' }),
+    baseUrl: railChallenge.baseUrl,
+  });
+  controller.observeStart({ id: 'solve', runId: 'test', provider: 'spawn' });
+  const result = await controller.tasks({ workspaceId: 'ws', sessionId: 'controller' });
+  assert.equal(result.kind, 'ready');
+  assert.deepEqual(result.rows.map((row) => row.collaboration.role), ['plan', 'solve', 'review']);
+  assert.ok(result.rows.every((row) => row.role === undefined));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: result.rows });
+  const resize = attachMapGeometry(panel.f);
+  panel.openMap(); panel.map(); resize();
+  const map = panel.map();
+  assert.equal(panel.f.find(map, (node) => node.props?.className === 'pg-collaboration-graph').props['data-explicit'], true);
+  const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
+  assert.deepEqual(cards.map((node) => node.props.style['--pg-map-column']), [1, 2, 3]);
+  assert.match(cards[0].props['aria-label'], /Agent 报告 · 拆解/);
+  assert.match(cards[1].props['aria-label'], /Testing a candidate.*Agent 报告 · 求解/);
+  assert.match(cards[2].props['aria-label'], /Agent 报告 · 核对/);
+  const paths = findAll(map, (node) => node.type === 'path' && node.props['data-kind']);
+  assert.deepEqual(paths.map((node) => node.props['data-kind']), ['depends', 'reviews']);
+  assert.ok(paths.every((node) => node.props.d.startsWith('M ')));
+  assert.equal(paths[0].props['data-running'], true);
+  const verdict = panel.f.find(map, (node) => node.props?.className === 'pg-collaboration-verdict');
+  assert.match(text(verdict), /Agent 报告.*needs_fix/);
 });
 
 test('[phase2] explicit graph relations preserve dependency direction and dashed review verdicts', async (t) => {
@@ -14540,14 +14557,14 @@ test('[phase2] explicit graph relations preserve dependency direction and dashed
   const map = panel.map();
   assert.equal(f.find(map, (node) => node.props?.className === 'pg-collaboration-hub'), undefined);
   assert.deepEqual(findAll(map, (node) => node.props?.className === 'pg-collaboration-column').map(text), ['拆解与基线', '并行求解', '交叉核对']);
-  const cards = findAll(map, (node) => node.props?.className === 'pg-collaboration-card');
+  const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
   assert.deepEqual(cards.map((node) => node.props.style['--pg-map-column']), [1, 2, 3]);
   assert.match(cards[1].props['aria-label'], /Agent 报告.*依赖: Baseline/);
   assert.match(cards[2].props['aria-label'], /核对: Solver.*needs_fix/);
   const paths = findAll(map, (node) => node.type === 'path' && node.props['data-kind']);
   assert.deepEqual(paths.map((node) => node.props['data-kind']), ['depends', 'reviews']);
   assert.match(paths[0].props.d, /^M 100 150 .*200 150$/);
-  assert.match(paths[1].props.d, /^M 450 200 .*300 150$/);
+  assert.match(paths[1].props.d, /^M 400 150 C .*300 150$/);
   assert.equal(paths[0].props['data-running'], true);
   assert.equal(paths[1].props['data-running'], false, 'a finished reviewer does not animate because the reviewed solver is running');
   const verdict = f.find(map, (node) => node.props?.className === 'pg-collaboration-verdict');
@@ -14600,7 +14617,7 @@ test('[phase2] a narrow inspector makes the mounted native stage inert and relea
   body.clientWidth = 600;
   for (const listener of [...listeners]) listener();
   assert.equal(chat.inert, true);
-  buttonLabeled(f, panel.sidebar(), '查看协同图谱').props.onClick();
+  buttonLabeled(f, panel.stage(), '协同图谱').props.onClick();
   panel.render();
   assert.equal(chat.inert, false);
   panel.selectTask('child');
@@ -14651,254 +14668,22 @@ test('[phase2] closing an inspector returns focus to the map heading if its sele
   assert.equal(findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group').length, 2, 'both challenge groups stay mounted');
 });
 
-async function frontierFixture(t, query) {
-  const challenge = { id: 'challenge', title: 'Comparison challenge', baseUrl: 'https://example.test/api' };
-  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'solver', label: 'Solver', state: 'running', challenge }] });
-  panel.openMap();
-  const action = panel.f.find(panel.map(), (node) => node.type === 'button' && text(node) === '冲榜对比 →');
-  assert.ok(action, 'the existing challenge card links to the frontier');
-  action.props.onClick();
-  const element = panel.f.find(panel.stage(), (node) => node.type?.name === 'SotaFrontier');
-  assert.ok(element, 'the comparison action opens the stage');
-  const props = { ...element.props, query, account: 'owner' };
-  const view = renderWithEffects(panel.f, element, (node, extra) => panel.f.render(node.type, { ...props, ...extra }));
-  t.after(() => view.unmount());
-  return { ...panel, challenge, view };
-}
-
-test('[frontier] compares only verified own final scores, finds rank beyond ten, and shows unscored running solvers', async (t) => {
-  const calls = [];
-  const own = { id: 21, challengeId: 'challenge', authorId: 'owner', score: 82, scoringState: { scoreIsFinal: true } };
-  const fixture = await frontierFixture(t, async (input) => {
-    calls.push(input);
-    if (input.action === 'challenge_leaderboard') return { ok: true, baseUrl: 'https://example.test', challengeId: 'challenge',
-      sota: { id: 1, score: 90 }, items: [{ id: 1, score: 90, authorName: 'Public author', modelTag: 'Test model', harness: 'Test harness' }],
-      ranks: [{ id: 21, rank: 21 }], hasMore: true };
-    assert.equal(input.expectedAccountId, 'owner');
-    return { ok: true, baseUrl: 'https://example.test/api', items: [own,
-      { ...own, id: 22, score: 100, authorId: 'other' }, { ...own, id: 23, score: 200, challengeId: 'other' },
-      { ...own, id: 24, score: 300, scoringState: { state: 'queued' } }], nextCursor: null };
-  });
-  fixture.view.update(); await settle();
-  const tree = fixture.view.update();
-  assert.match(text(tree), /公开榜 #21/);
-  assert.match(text(tree), /Solver.*运行中 · 等待最终分/);
-  assert.match(text(tree), /Public author.*Test model.*Test harness/);
-  assert.doesNotMatch(text(tree), /#22|#23|300/);
-  const readout = fixture.f.find(tree, (node) => node.type?.name === 'GapReadout');
-  assert.match(text(fixture.f.render(readout.type, readout.props)), /Best\s+82 \/ SOTA 90 \(-8\)/);
-  assert.deepEqual(new Set(calls.map((input) => input.action)), new Set(['challenge_leaderboard', 'my_attempts']));
-});
-
-test('[frontier] dimensions use read-only attempt detail, highlight returned maxima and retain missing cells', async (t) => {
-  const own = [1, 2].map((id) => ({ id, challengeId: 'challenge', authorId: 'owner', scoringState: { scoreIsFinal: true, displayScore: id } }));
-  const calls = [];
-  const query = async (input) => {
-    calls.push(input);
-    if (input.action === 'challenge_leaderboard') return { ok: true, baseUrl: 'https://example.test', challengeId: 'challenge', sota: null, items: [], ranks: [], hasMore: false };
-    if (input.action === 'my_attempts') return { ok: true, baseUrl: 'https://example.test/api', items: own, nextCursor: null };
-    return { ...own[input.attemptId - 1], baseUrl: 'https://example.test/api', scorecard: JSON.stringify(input.attemptId === 1 ? { dimensions: { accuracy: 0, cost: 5 } } : { dimensions: { cost: 8 } }) };
-  };
-  const fixture = await frontierFixture(t, query);
-  fixture.view.update(); await settle();
-  const tree = fixture.view.update();
-  const element = fixture.f.find(tree, (node) => node.type?.name === 'DimensionTable');
-  const table = renderWithEffects(fixture.f, element, (node) => fixture.f.render(node.type, node.props));
-  t.after(() => table.unmount());
-  table.update(); await settle();
-  const rendered = table.update();
-  assert.match(text(rendered), /accuracy.*0.*未返回/);
-  assert.match(text(rendered), /cost.*5.*8/);
-  const best = findAll(rendered, (node) => node.type === 'td' && node.props['data-best']).map(text);
-  assert.deepEqual(best, ['0', '8']);
-  assert.ok(calls.filter((input) => input.action === 'attempt').every((input) => input.sync === false && input.expectedAccountId === 'owner'));
-});
-
-test('[frontier] stale responses disappear on account changes and empty public results show no invented zero', async (t) => {
-  const pending = [];
-  const fixture = await frontierFixture(t, (input, signal) => new Promise((resolve) => pending.push({ input, signal, resolve })));
-  fixture.view.update(); await settle();
-  fixture.view.update({ account: 'next' }); await settle();
-  assert.ok(pending.slice(0, 2).every((request) => request.signal.aborted));
-  for (const request of pending.slice(0, 2)) request.resolve({ ok: true, baseUrl: 'https://example.test', challengeId: 'challenge',
-    sota: { id: 1, score: 999 }, items: [], nextCursor: null });
-  for (const request of pending.slice(2)) request.resolve({ ok: true, baseUrl: 'https://example.test', challengeId: 'challenge',
-    sota: null, items: [], ranks: [], nextCursor: null, hasMore: false });
-  await settle();
-  const tree = fixture.view.update({ account: 'next' });
-  assert.match(text(tree), /榜单未公开/);
-  assert.doesNotMatch(text(tree), /999|SOTA 0|公开榜 #0/);
-  const readout = fixture.f.find(tree, (node) => node.type?.name === 'GapReadout');
-  assert.match(text(fixture.f.render(readout.type, readout.props)), /Best.*—.*SOTA 未公开/);
-});
-test('[frontier] reads full owned evidence once and distinguishes outside-page, absent and failed leaderboards', async (t) => {
-  const reads = [];
-  let mode = 'page';
-  const fixture = await frontierFixture(t, async (input) => {
-    reads.push(input);
-    if (input.action === 'challenge_leaderboard') {
-      if (mode === 'failure') throw Error('offline');
-      return { ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge', sota: { id: 1, score: 95 },
-        items: [], ranks: [], hasMore: mode === 'page' };
-    }
-    assert.equal(input.includeAttemptEvidence, true);
-    const items = [50, 90].map((score, index) => ({ id: 41 + index, challengeId: 'challenge', authorId: 'owner',
-      scoringState: { scoreIsFinal: true, displayScore: score } }));
-    return { ok: true, baseUrl: 'https://example.test/api', items: items.slice(0, 1), attemptEvidence: items };
-  });
-  fixture.view.update(); await settle();
-  let tree = fixture.view.update();
-  assert.match(text(tree), /公开前 30 名外/);
-  const readout = fixture.f.find(tree, (node) => node.type?.name === 'GapReadout');
-  assert.match(text(fixture.f.render(readout.type, readout.props)), /Best\s+90 \/ SOTA 95 \(-5\)/);
-  assert.equal(reads.filter((input) => input.action === 'my_attempts').length, 1);
-  const refresh = () => fixture.f.find(tree, (node) => node.type === 'button' && text(node) === '刷新对比').props.onClick();
-  mode = 'complete'; refresh(); fixture.view.update(); await settle(); tree = fixture.view.update();
-  assert.match(text(tree), /未进入公开榜/);
-  assert.doesNotMatch(text(tree), /公开前 30 名外/);
-  mode = 'failure'; refresh(); fixture.view.update(); await settle(); tree = fixture.view.update();
-  assert.match(text(tree), /公开榜读取失败/);
-  assert.doesNotMatch(text(tree), /榜单未公开|公开榜 #/);
-});
-
-test('[frontier] public dimension detail omits account authority and renders flat scorecard metrics', async (t) => {
-  const calls = [];
-  const fixture = await frontierFixture(t, async (input) => {
-    calls.push(input);
-    if (input.action === 'challenge_leaderboard') return { ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge',
-      sota: { id: 99, score: 90 }, items: [{ id: 99, score: 90 }], ranks: [{ id: 99, rank: 1 }], hasMore: false };
-    if (input.action === 'my_attempts') return { ok: true, baseUrl: 'https://example.test/api', items: [], nextCursor: null };
-    return { id: 99, challengeId: 'challenge', authorId: 'public-author', scorecard: '{"quality":12}' };
-  });
-  fixture.view.update(); await settle();
-  const element = fixture.f.find(fixture.view.update(), (node) => node.type?.name === 'DimensionTable');
-  const table = renderWithEffects(fixture.f, element, (node) => fixture.f.render(node.type, node.props));
-  t.after(() => table.unmount());
-  table.update(); await settle();
-  assert.match(text(table.update()), /公开 #99.*quality.*12/);
-  const detail = calls.find((input) => input.action === 'attempt');
-  assert.equal(detail.expectedAccountId, undefined);
-  assert.equal(detail.sync, false);
-});
-
-test('[frontier review] an owned match replaces public detail authority and ignores its late response', async (t) => {
-  const history = deferred(), publicDetail = deferred(), calls = [];
-  const query = async (input) => {
-    calls.push(input);
-    if (input.action === 'challenge_leaderboard') return { ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge',
-      sota: { id: 9, score: 90 }, items: [{ id: 9, score: 90 }], ranks: [{ id: 9, rank: 1 }], hasMore: false };
-    if (input.action === 'my_attempts') return history.promise;
-    if (input.expectedAccountId === undefined) return publicDetail.promise;
-    return { id: 9, authorId: 'owner', challengeId: 'challenge', scorecard: '{"dimensions":{"quality":23}}' };
-  };
-  const fixture = await frontierFixture(t, query);
-  fixture.view.update(); await settle();
-  const element = fixture.f.find(fixture.view.update(), (node) => node.type?.name === 'DimensionTable');
-  const table = renderWithEffects(fixture.f, element, (node, extra) => fixture.f.render(node.type, { ...node.props, ...extra }));
-  t.after(() => table.unmount());
-  table.update(); await settle();
-  history.resolve({ ok: true, baseUrl: 'https://example.test/api', attemptEvidence: [
-    { id: 9, authorId: 'owner', challengeId: 'challenge', score: 90, updatedAt: '2026-12-08T12:00:00Z', scoringState: { scoreIsFinal: true } }], items: [] });
-  await settle();
-  const ownedProps = fixture.f.find(fixture.view.update(), (node) => node.type?.name === 'DimensionTable').props;
-  table.update(ownedProps); await settle();
-  assert.equal(calls.filter((input) => input.action === 'attempt' && input.expectedAccountId === 'owner').length, 1);
-  publicDetail.resolve({ id: 9, challengeId: 'challenge', scorecard: '{"dimensions":{"quality":999}}' });
-  await settle();
-  const rendered = table.update(ownedProps);
-  assert.match(text(rendered), /quality.*23/);
-  assert.doesNotMatch(text(rendered), /公开 #9|999/);
-});
-
-test('[frontier review] completion refreshes scores and hidden stages suspend reads', async (t) => {
-  const calls = [];
-  let score = 10;
-  const fixture = await frontierFixture(t, async (input) => {
-    calls.push(input);
-    if (input.action === 'challenge_leaderboard') return { ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge',
-      sota: { id: 9, score: 100 }, items: [], ranks: [], hasMore: false };
-    return { ok: true, baseUrl: 'https://example.test/api', attemptEvidence: [
-      { id: 8, challengeId: 'challenge', authorId: 'owner', score, scoringState: { scoreIsFinal: true } }], items: [] };
-  });
-  fixture.view.update(); await settle();
-  score = 90;
-  const ended = { tasks: [{ childId: 'solver', state: 'ended', challenge: fixture.challenge }] };
-  fixture.view.update(ended); await settle();
-  const tree = fixture.view.update(ended);
-  const readout = fixture.f.find(tree, (node) => node.type?.name === 'GapReadout');
-  assert.match(text(fixture.f.render(readout.type, readout.props)), /Best\s+90 \/ SOTA 100 \(-10\)/);
-  assert.equal(calls.filter((input) => input.action === 'my_attempts').length, 2);
-  assert.equal(calls.filter((input) => input.action === 'challenge_leaderboard').at(-1).refresh, true);
-  const before = calls.length;
-  fixture.view.update({ ...ended, active: false, revision: 'next' }); await settle();
-  assert.equal(calls.length, before);
-});
-
-test('[frontier review] stage navigation retains the comparison instance and dimension page', async (t) => {
-  const items = Array.from({ length: 8 }, (_, index) => ({ id: index + 1, challengeId: 'challenge', authorId: 'owner',
-    scorecard: '{"dimensions":{"quality":2}}' }));
-  const fixture = await frontierFixture(t, async (input) => input.action === 'challenge_leaderboard'
-    ? { ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge', sota: null, items: [], ranks: [], hasMore: false }
-    : { ok: true, baseUrl: 'https://example.test/api', attemptEvidence: items, items: [] });
-  fixture.view.update(); await settle();
-  const element = fixture.f.find(fixture.view.update(), (node) => node.type?.name === 'DimensionTable');
-  const table = renderWithEffects(fixture.f, element, (node, extra) => fixture.f.render(node.type, { ...node.props, ...extra }));
-  t.after(() => table.unmount());
-  fixture.f.find(table.update(), (node) => node.type === 'button' && text(node) === '下一组').props.onClick();
-  assert.match(text(table.update()), /2 \/ 2/);
-  const before = fixture.f.find(fixture.stage(), (node) => node.type?.name === 'SotaFrontier');
-  const switcher = fixture.f.find(fixture.stage(), (node) => node.props?.['aria-label'] === '主控视图');
-  fixture.f.find(switcher, (node) => node.type === 'button' && node.props['aria-label'] === '对话').props.onClick();
-  const hidden = fixture.f.find(fixture.stage(), (node) => node.type?.name === 'SotaFrontier');
-  assert.equal(hidden.type, before.type);
-  assert.equal(hidden.props.key, before.props.key);
-  assert.equal(hidden.props.active, false);
-  table.update({ active: false });
-  assert.match(text(table.update({ active: true })), /2 \/ 2/);
-});
-
-test('[frontier review] compact telemetry keeps either available score independently', async (t) => {
-  const fixture = await frontierFixture(t, async (input) => input.action === 'challenge_leaderboard'
-    ? { ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge', sota: { id: 1, score: 90 }, items: [], ranks: [], hasMore: false }
-    : { ok: true, baseUrl: 'https://example.test/api', items: [] });
-  fixture.view.update(); await settle();
-  const node = fixture.f.find(fixture.view.update(), (item) => item.type?.name === 'GapReadout');
-  assert.match(text(fixture.f.render(node.type, node.props)), /Best\s+— \/ SOTA 90 \(Gap —\)/);
-  assert.match(text(fixture.f.render(node.type, { best: { score: 85, scoringState: { scoreIsFinal: true } }, board: { sota: null } })), /Best\s+85 \/ SOTA 未公开 \(Gap —\)/);
-});
-
-test('[frontier review] returning with refresh pending preserves rows and loaded dimension content', async (t) => {
-  let delayed = false;
-  const fixture = await frontierFixture(t, (input) => {
-    if (delayed) return new Promise(() => {});
-    if (input.action === 'challenge_leaderboard') return Promise.resolve({ ok: true, baseUrl: 'https://example.test/api', challengeId: 'challenge',
-      sota: null, items: [], ranks: [], hasMore: false });
-    if (input.action === 'my_attempts') return Promise.resolve({ ok: true, baseUrl: 'https://example.test/api',
-      attemptEvidence: [{ id: 1, challengeId: 'challenge', authorId: 'owner' }], items: [] });
-    return Promise.resolve({ id: 1, challengeId: 'challenge', authorId: 'owner', scorecard: '{"dimensions":{"quality":7}}' });
-  });
-  fixture.view.update(); await settle();
-  let props = fixture.f.find(fixture.view.update(), (node) => node.type?.name === 'DimensionTable').props;
-  const element = { type: fixture.f.find(fixture.view.update(), (node) => node.type?.name === 'DimensionTable').type };
-  const table = renderWithEffects(fixture.f, element, (node, extra) => fixture.f.render(node.type, extra));
-  t.after(() => table.unmount());
-  table.update(props); await settle();
-  assert.match(text(table.update(props)), /quality.*7/);
-  fixture.view.update({ active: false }); table.update({ ...props, active: false });
-  delayed = true;
-  fixture.view.update({ active: true }); await settle();
-  props = fixture.f.find(fixture.view.update({ active: true }), (node) => node.type?.name === 'DimensionTable').props;
-  assert.equal(props.items.length, 1);
-  const retained = table.update(props);
-  assert.match(text(retained), /quality.*7/);
-  assert.ok(fixture.f.find(retained, (node) => node.props?.className === 'pg-frontier-scroll'));
-});
-
-test('[four-phase] both stage headers open scoped drawers while retaining native chat and map selection', async (t) => {
+test('[four-phase] the compact map toolbar open scoped drawers while retaining native chat and map selection', async (t) => {
   const challenge = { id: 'integrated', title: 'Integrated challenge', baseUrl: 'https://example.test/api' };
   const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'solver', label: 'Solver', state: 'running', challenge }] });
   const { f } = panel;
   panel.props.solutionPicker = async () => ({ ok: true, tasks: [] });
+  const assertOverlay = (element, drawer) => {
+    const tree = f.render(element.type, element.props);
+    assert.equal(tree.props['data-drawer'], drawer);
+    const css = findAll(tree, (node) => node.type === 'style').map((node) => node.props.children.join('')).join('\n');
+    const backdrop = css.match(/\.pg-drawer-backdrop\s*\{([^}]*)\}/)?.[1];
+    assert.ok(backdrop, `${drawer} injects its own overlay styles without Workbench`);
+    for (const declaration of ['position:fixed', 'inset:0', 'z-index:40', 'display:flex', 'justify-content:flex-end']) {
+      assert.ok(backdrop.split(';').includes(declaration), `${drawer}: ${declaration}`);
+    }
+    assert.match(css, /\.pg-drawer\{[^}]*box-sizing:border-box;[^}]*width:min\(640px,100vw\);[^}]*height:100%;[^}]*overflow:auto/);
+  };
   panel.selectTask('solver');
   const mapBar = f.find(panel.map(), (node) => node.type?.name === 'ChallengeActionBar');
   assert.equal(mapBar.props.active, true);
@@ -14911,24 +14696,159 @@ test('[four-phase] both stage headers open scoped drawers while retaining native
   const statement = f.find(bar, (node) => node.type?.name === 'ChallengeDetailDrawer');
   assert.equal(statement.props.initialTab, 'statement');
   assert.equal(statement.props.baseUrl, challenge.baseUrl);
+  assertOverlay(statement, 'challenge');
   assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, false);
   statement.props.close();
-  buttonLabeled(f, panel.map(), '冲榜对比 →').props.onClick();
-  const stage = panel.stage();
-  assert.equal(f.find(stage, (node) => node.props?.className === 'pg-controller-native-stage').props.style.display, 'none');
-  assert.equal(f.find(stage, (node) => node.props?.className === 'pg-controller-frontier-stage').props.hidden, false);
-  assert.ok(f.find(stage, (node) => node.type === 'native-content'));
-  const frontier = f.find(stage, (node) => node.type?.name === 'SotaFrontier');
-  const frontierBar = frontier.props.renderChallengeActions(challenge);
-  assert.equal(frontierBar.props.active, true);
-  assert.equal(frontierBar.props.workspaceId, mapBar.props.workspaceId);
-  bar = f.render(frontierBar.type, frontierBar.props);
+  bar = f.render(mapBar.type, mapBar.props);
   buttonLabeled(f, bar, '请求提交').props.onClick();
-  const picker = f.find(f.render(frontierBar.type, frontierBar.props), (node) => node.type?.name === 'SolutionPickerDrawer');
+  const picker = f.find(f.render(mapBar.type, mapBar.props), (node) => node.type?.name === 'SolutionPickerDrawer');
   assert.equal(picker.props.mode, 'submit');
   assert.equal(picker.props.challenge.id, challenge.id);
   assert.equal(picker.props.solutionPicker, panel.props.solutionPicker);
+  assertOverlay(picker, 'solution-picker');
   picker.props.close();
+  buttonLabeled(f, f.render(mapBar.type, mapBar.props), '官方预检').props.onClick();
+  const preflight = f.find(f.render(mapBar.type, mapBar.props), (node) => node.type?.name === 'SolutionPickerDrawer');
+  assert.equal(preflight.props.mode, 'preflight');
+  assertOverlay(preflight, 'solution-picker');
+  preflight.props.close();
   panel.openMap();
   assert.equal(f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'solver').props['aria-pressed'], true);
+});
+
+
+
+test('collaboration map keeps viewport drawers uncontained and telemetry neutral when pressed', () => {
+  assert.doesNotMatch(collaborationMapCss, /\bcontainer(?:-type)?\s*:/);
+  assert.doesNotMatch(collaborationMapCss, /@container/);
+  assert.match(collaborationMapCss, /@media \(max-width:960px\)\{\.pg-collaboration-toolbar\{flex-wrap:wrap\}/);
+  assert.doesNotMatch(collaborationMapCss, /\.pg-collaboration-telemetry\[aria-pressed=true\]/);
+  assert.match(collaborationMapCss, /\.pg-collaboration-telemetry:hover\{/);
+  assert.match(collaborationMapCss, /\.pg-collaboration-telemetry:focus-visible\{[^}]*outline:/);
+});
+
+async function compactSotaFixture(t, query) {
+  const drawer = await challengeDrawerHarness(t);
+  const opened = drawer.open();
+  opened.element.props.baseUrl = 'https://example.test/api';
+  await drawer.respond(0, challengeDetail());
+  const element = drawer.f.find(drawer.view(), (node) => node.type?.name === 'SotaSummary');
+  assert.ok(element, 'the overview owns the single-challenge score strip');
+  const props = { ...element.props, query, account: 'owner' };
+  const view = renderWithEffects(drawer.f, element, (node, extra) => drawer.f.render(node.type, { ...props, ...extra }));
+  drawer.unmountDrawer();
+  t.after(() => view.unmount());
+  return { ...drawer, view };
+}
+
+test('[constellation] compact SOTA uses only verified own final scores and proportional progress', async (t) => {
+  const calls = [];
+  const fixture = await compactSotaFixture(t, async (input) => {
+    calls.push(input);
+    return input.action === 'challenge_leaderboard'
+      ? { ok: true, challengeId: challengeCard.id, baseUrl: 'https://example.test', sota: { score: 84 } }
+      : { ok: true, baseUrl: 'https://example.test', items: [
+        { challengeId: challengeCard.id, authorId: 'owner', score: 61.6667, scoringState: { scoreIsFinal: true } },
+        { challengeId: challengeCard.id, authorId: 'foreign', score: 99, scoringState: { scoreIsFinal: true } },
+        { challengeId: challengeCard.id, authorId: 'owner', score: 90 },
+        { challengeId: 'other', authorId: 'owner', score: 100, scoringState: { scoreIsFinal: true } },
+      ] };
+  });
+  fixture.view.update(); await settle();
+  const tree = fixture.view.update();
+  assert.match(text(tree), /我的最佳\s+61.67 \/\s+榜首 SOTA\s+84/);
+  const track = fixture.f.find(tree, (node) => node.props?.className === 'pg-sota-track');
+  assert.ok(Math.abs(parseFloat(track.props.children[0].props.style.width) - 73.4127) < .01);
+  assert.deepEqual(calls.map(({ action }) => action).sort(), ['challenge_leaderboard', 'my_attempts']);
+  const history = calls.find(({ action }) => action === 'my_attempts');
+  assert.equal(history.expectedAccountId, 'owner');
+  assert.equal(history.includeAttemptEvidence, true);
+  assert.equal(findAll(tree, (node) => node.type === 'table').length, 0);
+});
+
+test('[constellation] compact SOTA discards delayed old-account results and suspends hidden reads', async (t) => {
+  const pending = [];
+  const fixture = await compactSotaFixture(t, (input, signal) => new Promise((resolve) => pending.push({ input, signal, resolve })));
+  fixture.view.update(); await settle();
+  fixture.view.update({ account: 'next' }); await settle();
+  assert.equal(pending[0].signal.aborted, true);
+  pending[0].resolve({ ok: true, baseUrl: 'https://example.test', items: [
+    { challengeId: challengeCard.id, authorId: 'owner', score: 99, scoringState: { scoreIsFinal: true } },
+  ] });
+  pending[3].resolve({ ok: true, challengeId: challengeCard.id, baseUrl: 'https://example.test', sota: null });
+  pending[2].resolve({ ok: true, baseUrl: 'https://example.test', items: [] });
+  await settle();
+  assert.match(text(fixture.view.update({ account: 'next' })), /我的最佳\s+— \/\s+榜首 SOTA\s+—/);
+  const count = pending.length;
+  fixture.view.update({ account: 'next', active: false }); await settle();
+  assert.equal(pending.length, count);
+  assert.equal(pending[2].signal.aborted, true);
+});
+
+test('[constellation] circular shapes and selected halo preserve keyboard focus', () => {
+  for (const selector of [
+    '.pg-constellation-orb',
+    '.pg-constellation-node[data-tone=running] .pg-constellation-orb::after',
+    '.pg-constellation-core', '.pg-constellation-core>span', '.pg-collaboration-telemetry-dot',
+  ]) {
+    const rule = collaborationMapCss.split(`${selector}{`)[1]?.split('}')[0];
+    assert.ok(rule, selector);
+    assert.match(rule, /border-radius:9999px/);
+    assert.match(rule, /corner-shape:round/);
+  }
+  const selected = collaborationMapCss.split('.pg-constellation-node[aria-pressed=true] .pg-constellation-orb{')[1].split('}')[0];
+  assert.match(selected, /border-color:var\(--pg-accent\)/);
+  assert.match(selected, /background:var\(--pg-accent-soft\)/);
+  assert.match(selected, /box-shadow:0 0 0 5px var\(--pg-accent-soft\)/);
+  assert.doesNotMatch(selected, /outline(?:-offset)?:/);
+  assert.match(collaborationMapCss, /\.pg-constellation-node:focus-visible[^{}]*\{[^}]*outline:2px solid var\(--pg-accent\)/);
+});
+
+for (const [language, state, evidenceLabel] of [
+  ['zh', '已收到历史结果', 'Agent 报告'],
+  ['en', 'Received a previous result', 'Agent report'],
+]) {
+  test(`[constellation] evidence omits repeated caption state in ${language}`, async (t) => {
+    const panel = await codexSidebarFixture(t, undefined, {
+      browser: { localStorage: { getItem: (key) => key.endsWith('ui-language') ? language : null } },
+      taskRows: [
+        { childId: 'same', state: 'settled', challenge: railChallenge,
+          terminalText: 'Historical report', caption: { text: state } },
+        { childId: 'different', state: 'settled', challenge: railChallenge,
+          terminalText: 'Historical report', caption: { text: 'Distinct summary' } },
+      ],
+    });
+    for (const id of ['same', 'different']) {
+      const card = panel.f.find(panel.map(), (node) => node.props?.['data-child-id'] === id);
+      const evidence = panel.f.find(card, (node) => node.props?.className === 'pg-constellation-evidence');
+      assert.equal(text(evidence).trim(), id === 'same' ? evidenceLabel : `${evidenceLabel}  · ${state}`);
+      assert.equal(panel.f.find(evidence, (node) => node.props?.['data-evidence'] === 'report').props.children[0], evidenceLabel);
+      assert.ok(card.props['aria-label'].includes(state));
+      assert.ok(card.props['aria-label'].includes(evidenceLabel));
+    }
+  });
+}
+
+test('[constellation] header has one caption toggle, scoped actions and no global score or frontier', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'worker', state: 'running', challenge: railChallenge, caption: { text: 'Checking candidate' } },
+  ] });
+  const { f } = panel;
+  const header = f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-chat-head');
+  assert.equal(f.find(header, (node) => node.type === 'h2').props.title, 'controller');
+  assert.doesNotMatch(text(header), /已初始化|SOTA|查看图谱|返回对话|冲榜差距/);
+  assert.equal(findAll(header, (node) => node.props?.className === 'pg-collaboration-telemetry').length, 1);
+  assert.equal(f.find(panel.sidebar(), (node) => node.props?.className === 'pg-controller-list-entry'), undefined);
+  const views = f.find(header, (node) => node.props?.className === 'pg-controller-view-switch');
+  assert.deepEqual(findAll(views, (node) => node.type === 'button').map((node) => node.props['aria-label']), ['对话', '协同图谱']);
+  panel.openMap();
+  const map = panel.map();
+  assert.doesNotMatch(text(map), /这里展示|https?:|已提交|已出分|查看分数|冲榜对比/);
+  const action = f.find(map, (node) => node.type?.name === 'ChallengeActionBar');
+  const bar = f.render(action.type, action.props);
+  assert.deepEqual(findAll(bar, (node) => node.type === 'button').map(text), ['题面与规则', '官方预检', '请求提交']);
+  const worker = f.find(map, (node) => node.props?.className === 'pg-constellation-node');
+  assert.equal(worker.props.type, 'button');
+  assert.equal(worker.props['data-tone'], 'running');
+  assert.ok(f.find(worker, (node) => node.props?.className === 'pg-constellation-orb'));
 });

@@ -8,13 +8,19 @@ import { TaskWorkflow } from '../tasks/workflow.js';
 import { webRootOf } from '../shared/web-address.js';
 
 const pickerCss = `
+.pg-drawer-backdrop{position:fixed;inset:0;z-index:40;display:flex;justify-content:flex-end;background:rgba(15,23,42,.36)}
+.pg-drawer{box-sizing:border-box;width:min(640px,100vw);height:100%;overflow:auto;background:var(--pg-base);color:var(--pg-text);box-shadow:-12px 0 30px rgba(15,23,42,.18)}
 .pg-solution-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.pg-solution-drawer{width:min(640px,100vw);overflow:auto;padding:20px}
+.pg-solution-drawer{width:min(640px,100vw);box-sizing:border-box;overflow:auto;padding:calc(var(--dsh-frame-top-clearance, 0px) + 20px) 20px 20px}
 .pg-solution-drawer header{display:flex;justify-content:space-between;gap:16px;align-items:start}
-.pg-solution-drawer h2{font-size:18px;margin:0}
+.pg-solution-drawer h2{min-width:0;overflow-wrap:anywhere;font-size:18px;line-height:1.4;font-weight:600;margin:0}
+.pg-solution-drawer header>.pg-button{flex:none;white-space:nowrap}
 .pg-solution-list{display:grid;gap:8px;padding:0;list-style:none}
-.pg-solution-list button{width:100%;text-align:start;white-space:normal;overflow-wrap:anywhere}
-.pg-solution-list small{display:block;color:var(--pg-muted)}
+.pg-solution-list button{display:flex;flex-direction:column;align-items:stretch;gap:6px;width:100%;padding:14px 16px;border:1px solid var(--pg-control-line);border-radius:var(--pg-r8);background:var(--pg-panel);text-align:start;white-space:normal;overflow-wrap:anywhere}
+.pg-solution-list button:hover{background:var(--pg-hover)}
+.pg-solution-list button[aria-pressed=true]{border-color:var(--pg-accent);background:var(--pg-accent-soft)}
+.pg-solution-list strong{font-size:13.5px;font-weight:600}
+.pg-solution-list small{display:block;color:var(--pg-muted);font:11px/1.5 var(--pg-font-mono)}
 .pg-solution-drawer .pg-actions{display:flex;flex-wrap:wrap;gap:8px}
 .pg-author-beta{font-size:10px;margin-inline-start:5px;color:var(--pg-muted);font-weight:400}
 `;
@@ -149,7 +155,7 @@ export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, so
           'External Codex children have no continuable DSH session. Choose an eligible task or create one through workspace confirmation.')) : null,
       h('ul', { className: 'pg-solution-list' }, tasks.map((task) => h('li', { key: task.sessionId },
         h('button', { type: 'button', className: 'pg-button', 'aria-pressed': selected?.sessionId === task.sessionId,
-          onClick: () => setPicked(task.sessionId) }, task.title || task.sessionId, h('small', null, task.sessionId))))),
+          onClick: () => setPicked(task.sessionId) }, h('strong', null, task.title || task.sessionId), h('small', null, task.sessionId))))),
       selected ? h(ChosenSolution, { key: JSON.stringify([workspaceId, baseUrl, challenge.id, selected.sessionId, mode, props.account]),
         ...props, task: selected, mode, scopeInput: input, solutionPicker, platformBase: baseUrl }) : null,
       h('div', { className: 'pg-actions' },
@@ -175,7 +181,7 @@ export function ChallengeActionBar({ challenge, workspaceId, baseUrl, active = t
     h('style', null, pickerCss),
     h('div', { className: 'pg-solution-actions', 'aria-label': msg('赛题操作', 'Challenge actions') },
       h('button', { type: 'button', className: 'pg-button', onClick: () => open('statement') }, msg('题面与规则', 'Statement and rules')),
-      h('button', { type: 'button', className: 'pg-button', disabled: !workspaceId || !props.solutionPicker, onClick: () => open('preflight') }, msg('官方预检派发', 'Official validation')),
+      h('button', { type: 'button', className: 'pg-button', disabled: !workspaceId || !props.solutionPicker, onClick: () => open('preflight') }, msg('官方预检', 'Official validation')),
       h('button', { type: 'button', className: 'pg-button pg-primary', disabled: !workspaceId || !props.solutionPicker, onClick: () => open('submit') }, msg('请求提交', 'Request submission'))),
     current === 'statement' ? h(ChallengeDetailDrawer, { key: identity, ...props, challenge, baseUrl, initialTab: 'statement',
       query: statementQuery,

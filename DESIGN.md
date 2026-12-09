@@ -54,20 +54,19 @@ the conversation fails, the dialog offers to reopen it.
 
 The compact conversation header contains a single-line task telemetry button.
 It opens the Collaboration Map from another stage and returns to Chat when
-activated again on the map. Its label and pressed state reflect that destination.
+activated again on the map. Its accessible label and pressed state reflect that destination; the visible pill contains only status counts and the latest caption. Session IDs stay in the heading tooltip. The header has no challenge score.
 Explicit map-navigation actions always open the map. Capsule toggling retains
 selection, filtering and scroll position without moving focus to the map heading.
 Chat and Map remain mounted;
 Map hides the native conversation without discarding its draft. The native
 Trajectory option appears when available.
 
-The map groups tasks by challenge. Counts describe agent tasks linked to the
+The map groups tasks by challenge. A compact toolbar holds the challenge title, ID, verified best score, statement, official validation, submission request and refresh actions. The controller switch offers Chat, Map and the native Trajectory when available. Leaderboard comparison is a compact best-versus-public-SOTA strip in the challenge overview; there is no global frontier stage or leaderboard table. Counts describe agent tasks linked to the
 current workspace controller, not platform submissions. One task may have
 multiple submissions; account history stays in Submission history & scores.
 Without collaboration metadata it connects
-a stationary workspace controller to worker cards. Explicit roles, dependencies
-and reviews use planning, solving and review columns. Only running edges animate,
-and reduced motion disables that animation. Agent-reported relationships and
+a stationary 48 px circular controller core to 38 px worker orbs with frameless side labels on a dot-matrix canvas. Smooth cubic splines connect the orbs; no rectangular node cards are used. Explicit roles, dependencies
+and reviews use planning, solving and review columns. Only a running orb has a calm expanding ring; reduced motion disables it. Nodes and spline edges stay stationary. Agent-reported relationships and
 verdicts remain distinct from Host execution evidence. Unlinked tasks stay
 accessible; confirmed maintenance tasks live in a collapsed group below.
 

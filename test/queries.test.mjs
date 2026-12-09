@@ -1249,7 +1249,7 @@ test('[frontier] public leaderboard filters final finite scores, keeps top-page 
   t.mock.timers.enable({ apis: ['Date'], now: 1000 });
   let service, schema, calls = 0;
   const rows = Array.from({ length: 30 }, (_, index) => ({ id: index + 1, challengeId: 'a', score: 100 - index,
-    scoringState: { scoreIsFinal: true }, authorName: 'Author', modelTag: 'Model', harness: 'Harness' }));
+    scoringState: { scoreIsFinal: true }, authorId: 'public-account', authorName: 'Author', modelTag: 'Model', harness: 'Harness' }));
   rows[0].scoringState = { state: 'queued' };
   rows[1].status = 'failed';
   rows[2].score = Infinity;
@@ -1270,7 +1270,7 @@ test('[frontier] public leaderboard filters final finite scores, keeps top-page 
   const input = { action: 'challenge_leaderboard', challengeId: 'a', baseUrl: 'https://a.example' };
   const read = () => service.query(schema.parse(input), signal);
   const result = await read();
-  assert.deepEqual(result.sota, { id: 6, score: 95, authorName: 'Author', modelTag: 'Model', harness: 'Harness' });
+  assert.deepEqual(result.sota, { id: 6, score: 95, authorId: 'public-account', authorName: 'Author', modelTag: 'Model', harness: 'Harness' });
   assert.equal(result.items.length, 10);
   assert.equal(result.hasMore, true);
   assert.deepEqual(result.ranks.at(-1), { id: 30, rank: 25 });

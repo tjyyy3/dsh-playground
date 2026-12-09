@@ -952,9 +952,6 @@ __name(stateLabel, "stateLabel");
 var zhText = /* @__PURE__ */ __name((key2) => key2.split(".").reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key2, "zhText");
 var metricLabel = /* @__PURE__ */ __name((label2, t = zhText) => Object.hasOwn(locales.en.metrics, label2) ? t(`metrics.${label2}`) : label2, "metricLabel");
 
-// src/client/controller/sota-frontier.js
-var React5 = __toESM(require("react"), 1);
-
 // lib/task/evidence.js
 var attemptNumber = /* @__PURE__ */ __name((value) => {
   const id = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : value;
@@ -1076,245 +1073,11 @@ function taskAttemptScope(state) {
 }
 __name(taskAttemptScope, "taskAttemptScope");
 
-// src/client/controller/sota-frontier.js
-var signed = /* @__PURE__ */ __name((value) => `${value > 0 ? "+" : ""}${value}`, "signed");
-var finalScore = /* @__PURE__ */ __name((item) => attemptScore(item).finalScore, "finalScore");
-var finalAttempts = /* @__PURE__ */ __name((items) => items.filter((item) => Number.isFinite(finalScore(item))), "finalAttempts");
-function useFrontier(query, challenge, account, active = true, revision) {
-  const id = challenge?.id == null ? "" : String(challenge.id);
-  const baseUrl = challenge?.baseUrl;
-  const scope = JSON.stringify([id, baseUrl, account]);
-  const [snapshot, setSnapshot] = React5.useState(null);
-  const [retry, setRetry] = React5.useState(0);
-  React5.useEffect(() => {
-    if (!active || !id || !baseUrl) return;
-    const abort = new AbortController();
-    const publish = /* @__PURE__ */ __name((fields2) => {
-      if (!abort.signal.aborted) setSnapshot((previous) => ({ ...previous?.scope === scope && previous.query === query ? previous : {}, scope, query, ...fields2 }));
-    }, "publish");
-    publish({ boardError: false, historyError: false });
-    Promise.resolve().then(() => query({ action: "challenge_leaderboard", challengeId: id, baseUrl, ...retry || revision ? { refresh: true } : {} }, abort.signal)).then((board) => {
-      if (!board?.ok || board.challengeId !== id || webRootOf(board.baseUrl) !== webRootOf(baseUrl)) throw Error("leaderboard unavailable");
-      publish({ board });
-    }).catch(() => publish({ boardError: true }));
-    if (account != null && account !== "") {
-      (async () => {
-        const history = await query({
-          action: "my_attempts",
-          challengeId: id,
-          expectedAccountId: String(account),
-          includeAttemptEvidence: true
-        }, abort.signal);
-        if (abort.signal.aborted) return;
-        if (!history?.ok || webRootOf(history.baseUrl) !== webRootOf(baseUrl)) throw Error("history unavailable");
-        const items = (history.attemptEvidence ?? history.items).filter((item) => String(item.challengeId) === id && String(item.authorId) === String(account));
-        publish({ items, apiBase: history.baseUrl, partial: Boolean(history.partial) });
-      })().catch(() => publish({ historyError: true }));
-    }
-    return () => abort.abort();
-  }, [query, scope, active, retry, revision]);
-  const current = snapshot?.scope === scope && snapshot.query === query ? snapshot : {};
-  const best = finalAttempts(current.items ?? []).sort((a, b) => finalScore(b) - finalScore(a))[0];
-  return { ...current, best, revision: JSON.stringify([retry, revision]), refresh: /* @__PURE__ */ __name(() => setRetry((value) => value + 1), "refresh") };
-}
-__name(useFrontier, "useFrontier");
-function GapReadout({ best, board, partial }) {
-  if (!best && !board) return null;
-  const score = finalScore(best);
-  const sota = board?.sota?.score;
-  const sotaLabel = sota ?? (board ? msg("未公开", "Unavailable") : "—");
-  const gap = Number.isFinite(score) && Number.isFinite(sota) ? signed(score - sota) : "Gap —";
-  return h(
-    "p",
-    { className: "pg-frontier-readout", "aria-label": "Best / SOTA (Gap)" },
-    partial ? msg("已核实 Best", "Verified Best") : "Best",
-    ` ${score ?? "—"} / SOTA ${sotaLabel} (${gap})`
-  );
-}
-__name(GapReadout, "GapReadout");
-function SotaSummary({ query, challenge, account, active = true, revision }) {
-  const data = useFrontier(query, challenge, account, active, revision);
-  return h(GapReadout, data);
-}
-__name(SotaSummary, "SotaSummary");
-function DimensionTable({ items, query, account, challenge, partial, active, revision }) {
-  const [page, setPage] = React5.useState(0);
-  const [loaded, setLoaded] = React5.useState(null);
-  const currentPage = Math.min(page, Math.max(0, Math.ceil(items.length / 6) - 1));
-  const visible = items.slice(currentPage * 6, (currentPage + 1) * 6);
-  const evidence = JSON.stringify(visible.map((item) => [
-    item.id,
-    item.public,
-    item.authorId,
-    item.updatedAt,
-    item.score,
-    item.scoringState,
-    item.scorecard,
-    item.scorecardTruncated
-  ]));
-  const identity = React5.useMemo(() => ({}), [query, account, challenge.id, challenge.baseUrl, evidence]);
-  const scope = useRequestScope([identity, active, revision]);
-  React5.useEffect(() => {
-    if (!active) return;
-    const request = scope.begin("dimensions");
-    Promise.all(visible.map(async (item) => {
-      if (item.scorecard != null) return item;
-      try {
-        const result = await query({
-          action: "attempt",
-          attemptId: item.id,
-          challengeId: String(challenge.id),
-          baseUrl: challenge.baseUrl,
-          includeScoringDetails: true,
-          ...item.public ? {} : { expectedAccountId: String(account) },
-          sync: false
-        }, request.signal);
-        const detail = result;
-        return result?.ok !== false && detail?.id === item.id && String(detail.challengeId) === String(challenge.id) && (item.public || String(detail.authorId) === String(account)) ? { ...item, scorecard: detail.scorecard, scorecardTruncated: detail.scorecardTruncated } : { ...item, dimensionError: true };
-      } catch {
-        return { ...item, dimensionError: true };
-      }
-    })).then((values2) => {
-      if (request.isCurrent()) setLoaded({ identity, values: values2 });
-    });
-    return () => request.finish();
-  }, [scope]);
-  const values = loaded?.identity === identity ? loaded.values : visible;
-  const maps = values.map((item) => new Map(scoreDimensions(item)));
-  const labels2 = [...new Set(maps.flatMap((map) => [...map.keys()]))];
-  if (!items.length) return null;
-  return h(
-    "section",
-    { className: "pg-frontier-dimensions", "aria-label": msg("评分维度对比", "Scorecard dimension comparison") },
-    h("h3", null, msg("评分维度对比", "Scorecard dimension comparison")),
-    h("p", { className: "pg-note" }, msg("突出本页最高值，维度优劣方向以题面为准。", "Highlights the highest value on this page. See the statement for metric direction.")),
-    partial ? h("p", null, msg("账号记录不完整，仅展示已核实提交。", "Account history is incomplete. Showing verified attempts.")) : null,
-    h("div", { className: "pg-frontier-scroll", tabIndex: 0 }, h(
-      "table",
-      null,
-      h("thead", null, h(
-        "tr",
-        null,
-        h("th", { scope: "col" }, msg("维度", "Dimension")),
-        values.map((item) => h("th", { scope: "col", key: item.id }, `${item.public ? msg("公开 ", "Public ") : ""}#${item.id}`))
-      )),
-      h("tbody", null, (labels2.length ? labels2 : [msg("评分维度", "Score dimensions")]).map((label2) => {
-        const maximum = Math.max(...maps.map((map) => map.get(label2)).filter(Number.isFinite));
-        return h("tr", { key: label2 }, h("th", { scope: "row" }, label2), ...maps.map((map, index) => {
-          const score = map.get(label2);
-          return h(
-            "td",
-            { key: values[index].id, "data-best": score === maximum || void 0 },
-            score === void 0 ? values[index].dimensionError ? msg("读取失败", "Read failed") : loaded?.identity !== identity && values[index].scorecard == null ? msg("读取中…", "Loading…") : msg("未返回", "Not returned") : h(score === maximum ? "strong" : "span", null, String(score))
-          );
-        }));
-      }))
-    )),
-    items.length > 6 ? h(
-      "nav",
-      { "aria-label": msg("维度表分页", "Dimension table pages") },
-      h("button", { className: "pg-button", disabled: currentPage === 0, onClick: /* @__PURE__ */ __name(() => setPage(currentPage - 1), "onClick") }, msg("上一组", "Previous")),
-      h("span", null, `${currentPage + 1} / ${Math.ceil(items.length / 6)}`),
-      h("button", { className: "pg-button", disabled: (currentPage + 1) * 6 >= items.length, onClick: /* @__PURE__ */ __name(() => setPage(currentPage + 1), "onClick") }, msg("下一组", "Next"))
-    ) : null
-  );
-}
-__name(DimensionTable, "DimensionTable");
-function SotaFrontier({ query, challenge, account, tasks = [], active = true, revision, renderChallengeActions }) {
-  const taskRevision = JSON.stringify([revision, tasks.map((task) => [task.childId, task.state, task.liveEnd])]);
-  const data = useFrontier(query, challenge, account, active, taskRevision);
-  const { board, best, items = [], boardError, historyError, partial } = data;
-  const attempts = finalAttempts(items);
-  const scores = [...attempts.map(finalScore), ...board?.sota ? [board.sota.score] : []];
-  const low = Math.min(...scores), high = Math.max(...scores);
-  const position = /* @__PURE__ */ __name((score) => high === low ? 50 : 5 + (score - low) / (high - low) * 90, "position");
-  const publicItems = (board?.items ?? []).filter((item) => !items.some((owned) => owned.id === item.id)).map((item) => ({ ...item, public: true, challengeId: challenge?.id }));
-  const comparisonItems = [...publicItems.slice(0, 1), ...items, ...publicItems.slice(1)];
-  const rank = best && board?.ranks?.find((entry) => entry.id === best.id)?.rank;
-  const rankLabel = board && !board.sota ? msg("榜单未公开", "Leaderboard unavailable") : rank ? msg(`公开榜 #${rank}`, `Public leaderboard #${rank}`) : best && board ? board.hasMore ? msg("公开前 30 名外", "Outside public top 30") : msg("未进入公开榜", "Not listed publicly") : "";
-  const running = tasks.filter((task) => task.state === "running" && String(task.challenge?.id) === String(challenge?.id) && webRootOf(task.challenge?.baseUrl) === webRootOf(challenge?.baseUrl));
-  return h(
-    "section",
-    { className: "pg-sota-frontier", "aria-label": msg("冲榜差距", "SOTA Gap Frontier") },
-    h("style", null, frontierCss),
-    h(
-      "header",
-      null,
-      h("h2", null, challenge?.title || msg("冲榜差距", "SOTA Gap Frontier")),
-      challenge ? renderChallengeActions?.(challenge) : null,
-      challenge ? h("button", { className: "pg-button", onClick: data.refresh }, msg("刷新对比", "Refresh comparison")) : null
-    ),
-    !challenge ? h("p", null, msg("从赛题任务卡片选择「冲榜对比」。", "Choose Compare on a challenge task card.")) : null,
-    boardError ? h("p", { role: "alert" }, msg("公开榜读取失败，请重试。", "Could not load the leaderboard. Retry.")) : null,
-    challenge && !board && !boardError ? h("p", { role: "status" }, msg("正在读取公开榜…", "Loading public leaderboard…")) : null,
-    h(GapReadout, data),
-    rankLabel ? h("p", null, rankLabel) : null,
-    board?.hasMore ? h("p", { className: "pg-note" }, msg("仅读取公开榜首 30 条记录。", "Only the first 30 public records were read.")) : null,
-    account == null || account === "" ? h("p", null, msg("登录后对比本人提交。", "Sign in to compare your attempts.")) : historyError ? h("p", { role: "alert" }, msg("本人提交读取失败，请重试。", "Could not load your attempts. Retry.")) : data.items && !best ? h("p", null, msg("暂无已核实最终分。", "No verified final score yet.")) : null,
-    board?.sota ? h(
-      "div",
-      { className: "pg-frontier-ruler", "aria-label": msg("SOTA 差距刻度", "SOTA gap ruler") },
-      h("div", { className: "pg-frontier-sota", style: { left: `${position(board.sota.score)}%` } }, h("strong", null, `榜首 SOTA ${board.sota.score}`)),
-      attempts.map((item) => h(
-        "div",
-        { key: item.id, className: "pg-frontier-lane" },
-        h(
-          "span",
-          { className: "pg-frontier-point", style: { left: `${position(finalScore(item))}%` }, title: `#${item.id} · ${finalScore(item)}` },
-          h("span", { className: "pg-frontier-dot", "aria-hidden": true }, "●"),
-          h("span", { className: "pg-frontier-label", "data-left": position(finalScore(item)) > 65 || void 0 }, `#${item.id} · ${finalScore(item)}`)
-        )
-      ))
-    ) : null,
-    running.length ? h(
-      "ul",
-      { className: "pg-frontier-running", "aria-label": msg("运行中解题任务", "Running solver tasks") },
-      running.map((task) => h("li", { key: task.childId }, `${task.label || task.childId} · `, msg("运行中 · 等待最终分", "Running · Awaiting a final score")))
-    ) : null,
-    challenge ? h(DimensionTable, { key: JSON.stringify([challenge.id, challenge.baseUrl, account]), items: comparisonItems, query, account, challenge: { ...challenge, baseUrl: data.apiBase || board?.baseUrl || challenge.baseUrl }, partial, active, revision: data.revision }) : null,
-    board?.items?.length ? h(
-      "section",
-      { className: "pg-frontier-public" },
-      h("h3", null, msg("公开榜前十参考", "Public top ten reference")),
-      h("ol", null, board.items.map((item) => h(
-        "li",
-        { key: item.id },
-        h("strong", null, String(item.score)),
-        h("span", null, item.authorName || msg("作者未返回", "Author not returned")),
-        h("span", null, item.modelTag || msg("模型未返回", "Model not returned")),
-        h("span", null, item.harness || msg("Harness 未返回", "Harness not returned"))
-      )))
-    ) : null
-  );
-}
-__name(SotaFrontier, "SotaFrontier");
-var frontierCss = `
-.pg-sota-frontier{padding:24px;overflow:auto;min-width:0;flex:1}
-.pg-sota-frontier header,.pg-frontier-dimensions nav{display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between}
-.pg-frontier-readout{font-variant-numeric:tabular-nums;margin:8px 0}
-.pg-frontier-ruler{position:relative;margin:36px 72px 20px 16px;padding-top:32px;min-height:80px;border-top:1px solid var(--pg-line)}
-.pg-frontier-sota{position:absolute;top:0;bottom:0;border-left:2px solid var(--pg-accent)}
-.pg-frontier-sota strong{position:absolute;bottom:100%;transform:translateX(-50%);white-space:nowrap;padding-bottom:8px}
-.pg-frontier-lane{position:relative;height:36px;border-bottom:1px dotted var(--pg-line)}
-.pg-frontier-point{position:absolute;width:0;white-space:nowrap;font-variant-numeric:tabular-nums}
-.pg-frontier-dot{position:absolute;transform:translateX(-50%)}
-.pg-frontier-label{position:absolute;left:12px}
-.pg-frontier-label[data-left]{left:auto;right:12px}
-.pg-sota-frontier h2{overflow-wrap:anywhere;min-width:0}
-
-.pg-frontier-scroll{overflow:auto}.pg-frontier-dimensions table{width:100%;border-collapse:collapse}
-.pg-frontier-dimensions th,.pg-frontier-dimensions td{padding:10px;text-align:right;border-bottom:1px solid var(--pg-line);white-space:nowrap}
-.pg-frontier-dimensions th:first-child{text-align:left}.pg-frontier-dimensions td[data-best]{color:var(--pg-accent)}
-.pg-frontier-public li{display:flex;flex-wrap:wrap;gap:16px;padding:8px;border-bottom:1px solid var(--pg-line)}
-.pg-frontier-public li span{overflow-wrap:anywhere}.pg-frontier-running{padding:12px 24px}
-@media(max-width:600px){.pg-sota-frontier{padding:12px}.pg-frontier-public li{gap:8px}}
-`;
-
 // src/client/controller/solution-picker.js
 var React12 = __toESM(require("react"), 1);
 
 // src/client/shared/drawer.js
-var React6 = __toESM(require("react"), 1);
+var React5 = __toESM(require("react"), 1);
 var tabbableSelector = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
 function tabbables(container) {
   return [...container.querySelectorAll?.(tabbableSelector) || []].filter((node) => node.tabIndex !== -1 && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0));
@@ -1323,7 +1086,7 @@ __name(tabbables, "tabbables");
 var DOCUMENT_POSITION_PRECEDING = 2;
 var DOCUMENT_POSITION_FOLLOWING = 4;
 function useDrawerFocus(fallback) {
-  const [focus] = React6.useState(() => ({ opener: typeof document === "undefined" ? null : document.activeElement, dialog: null, title: null, restored: false, dismiss: /* @__PURE__ */ __name(() => {
+  const [focus] = React5.useState(() => ({ opener: typeof document === "undefined" ? null : document.activeElement, dialog: null, title: null, restored: false, dismiss: /* @__PURE__ */ __name(() => {
   }, "dismiss") }));
   focus.fallback = fallback;
   focus.restore = () => {
@@ -1332,7 +1095,7 @@ function useDrawerFocus(fallback) {
     const body = typeof document === "undefined" ? void 0 : document.body;
     [focus.opener, focus.fallback?.()].flat().find((node) => node && node !== body && node.isConnected)?.focus?.();
   };
-  React6.useEffect(() => {
+  React5.useEffect(() => {
     focus.restored = false;
     focus.title?.focus?.();
     const inForeignDialog = /* @__PURE__ */ __name((target) => {
@@ -1368,6 +1131,87 @@ function useDrawerFocus(fallback) {
   return focus;
 }
 __name(useDrawerFocus, "useDrawerFocus");
+
+// src/client/controller/sota-frontier.js
+var React6 = __toESM(require("react"), 1);
+var finalScore = /* @__PURE__ */ __name((item) => attemptScore(item).finalScore, "finalScore");
+var finalAttempts = /* @__PURE__ */ __name((items) => items.filter((item) => Number.isFinite(finalScore(item))), "finalAttempts");
+function useFrontier(query, challenge, account, active = true, revision) {
+  const id = challenge?.id == null ? "" : String(challenge.id);
+  const baseUrl = challenge?.baseUrl;
+  const scope = JSON.stringify([id, baseUrl, account]);
+  const [snapshot, setSnapshot] = React6.useState(null);
+  const [retry, setRetry] = React6.useState(0);
+  React6.useEffect(() => {
+    if (!active || !query || !id || !baseUrl) return;
+    const abort = new AbortController();
+    const publish = /* @__PURE__ */ __name((fields2) => {
+      if (!abort.signal.aborted) setSnapshot((previous) => ({ ...previous?.scope === scope && previous.query === query ? previous : {}, scope, query, ...fields2 }));
+    }, "publish");
+    publish({ boardError: false, historyError: false });
+    Promise.resolve().then(() => query({ action: "challenge_leaderboard", challengeId: id, baseUrl, ...retry || revision ? { refresh: true } : {} }, abort.signal)).then((board) => {
+      if (!board?.ok || board.challengeId !== id || webRootOf(board.baseUrl) !== webRootOf(baseUrl)) throw Error("leaderboard unavailable");
+      publish({ board });
+    }).catch(() => publish({ boardError: true }));
+    if (account != null && account !== "") {
+      (async () => {
+        const history = await query({
+          action: "my_attempts",
+          challengeId: id,
+          expectedAccountId: String(account),
+          includeAttemptEvidence: true
+        }, abort.signal);
+        if (abort.signal.aborted) return;
+        if (!history?.ok || webRootOf(history.baseUrl) !== webRootOf(baseUrl)) throw Error("history unavailable");
+        const items = (history.attemptEvidence ?? history.items).filter((item) => String(item.challengeId) === id && String(item.authorId) === String(account));
+        publish({ items, apiBase: history.baseUrl, partial: Boolean(history.partial) });
+      })().catch(() => publish({ historyError: true }));
+    }
+    return () => abort.abort();
+  }, [query, scope, active, retry, revision]);
+  const current = snapshot?.scope === scope && snapshot.query === query ? snapshot : {};
+  const best = finalAttempts(current.items ?? []).sort((a, b) => finalScore(b) - finalScore(a))[0];
+  return { ...current, best, revision: JSON.stringify([retry, revision]), refresh: /* @__PURE__ */ __name(() => setRetry((value) => value + 1), "refresh") };
+}
+__name(useFrontier, "useFrontier");
+function SotaSummary({ query, challenge, account, active = true, revision }) {
+  const { best, board, partial, boardError, historyError } = useFrontier(query, challenge, account, active, revision);
+  if (!best && !board && !boardError && !historyError) return null;
+  const score = finalScore(best);
+  const sota = board?.sota?.score;
+  const format = /* @__PURE__ */ __name((value) => Number.isFinite(value) ? String(Number(value.toFixed(2))) : "—", "format");
+  const ratio = Number.isFinite(score) && Number.isFinite(sota) && sota > 0 && score >= 0 ? Math.min(100, score / sota * 100) : null;
+  const title = [
+    partial && msg("账号记录不完整，仅展示已核实提交", "Incomplete history; verified attempts only"),
+    boardError && msg("公开榜读取失败", "Leaderboard unavailable"),
+    historyError && msg("本人提交读取失败", "Your attempts unavailable")
+  ].filter(Boolean).join(" · ");
+  return h(
+    "div",
+    { className: "pg-sota-summary", title: title || void 0 },
+    h("style", null, summaryCss),
+    h(
+      "span",
+      null,
+      partial ? msg("我的最佳（已核实）", "My best (verified)") : msg("我的最佳", "My best"),
+      ` ${format(score)} / `,
+      msg("榜首 SOTA", "Public SOTA"),
+      ` ${format(sota)}`
+    ),
+    ratio !== null ? h(
+      "span",
+      { className: "pg-sota-track", "aria-hidden": true },
+      h("span", { style: { width: `${ratio}%` } })
+    ) : null
+  );
+}
+__name(SotaSummary, "SotaSummary");
+var summaryCss = `
+.pg-sota-summary{display:flex;align-items:center;gap:12px;min-width:0;margin:10px 0;color:var(--pg-muted);font:12px/1.5 var(--pg-font-body);font-variant-numeric:tabular-nums}
+.pg-sota-summary>span:first-of-type{white-space:nowrap}
+.pg-sota-track{flex:1;max-width:120px;min-width:32px;height:3px;border-radius:2px;background:var(--pg-line);overflow:hidden}
+.pg-sota-track>span{display:block;height:100%;background:var(--pg-accent)}
+`;
 
 // src/client/catalog/detail.js
 var React7 = __toESM(require("react"), 1);
@@ -1522,6 +1366,8 @@ var catalogCss = `
   }
 `;
 var challengeDetailCss = `
+  .pg-drawer-backdrop{position:fixed;inset:0;z-index:40;display:flex;justify-content:flex-end;background:rgba(15,23,42,.36)}
+  .pg-drawer{box-sizing:border-box;width:min(640px,100vw);height:100%;overflow:auto;background:var(--pg-base);color:var(--pg-text);box-shadow:-12px 0 30px rgba(15,23,42,.18)}
   .pg-drawer-backdrop[data-drawer=challenge]{background:rgba(4,5,7,.66);padding:8px}
   .pg-challenge-drawer.pg-drawer{width:min(640px,100%);height:100%;padding:0;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--pg-line-strong);border-radius:var(--pg-r14);background:var(--pg-control);box-shadow:-12px 0 42px #0006}
   .pg-detail-top{display:flex;flex:none;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--pg-line)}
@@ -3733,13 +3579,19 @@ __name(SelectedTask, "SelectedTask");
 
 // src/client/controller/solution-picker.js
 var pickerCss = `
+.pg-drawer-backdrop{position:fixed;inset:0;z-index:40;display:flex;justify-content:flex-end;background:rgba(15,23,42,.36)}
+.pg-drawer{box-sizing:border-box;width:min(640px,100vw);height:100%;overflow:auto;background:var(--pg-base);color:var(--pg-text);box-shadow:-12px 0 30px rgba(15,23,42,.18)}
 .pg-solution-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.pg-solution-drawer{width:min(640px,100vw);overflow:auto;padding:20px}
+.pg-solution-drawer{width:min(640px,100vw);box-sizing:border-box;overflow:auto;padding:calc(var(--dsh-frame-top-clearance, 0px) + 20px) 20px 20px}
 .pg-solution-drawer header{display:flex;justify-content:space-between;gap:16px;align-items:start}
-.pg-solution-drawer h2{font-size:18px;margin:0}
+.pg-solution-drawer h2{min-width:0;overflow-wrap:anywhere;font-size:18px;line-height:1.4;font-weight:600;margin:0}
+.pg-solution-drawer header>.pg-button{flex:none;white-space:nowrap}
 .pg-solution-list{display:grid;gap:8px;padding:0;list-style:none}
-.pg-solution-list button{width:100%;text-align:start;white-space:normal;overflow-wrap:anywhere}
-.pg-solution-list small{display:block;color:var(--pg-muted)}
+.pg-solution-list button{display:flex;flex-direction:column;align-items:stretch;gap:6px;width:100%;padding:14px 16px;border:1px solid var(--pg-control-line);border-radius:var(--pg-r8);background:var(--pg-panel);text-align:start;white-space:normal;overflow-wrap:anywhere}
+.pg-solution-list button:hover{background:var(--pg-hover)}
+.pg-solution-list button[aria-pressed=true]{border-color:var(--pg-accent);background:var(--pg-accent-soft)}
+.pg-solution-list strong{font-size:13.5px;font-weight:600}
+.pg-solution-list small{display:block;color:var(--pg-muted);font:11px/1.5 var(--pg-font-mono)}
 .pg-solution-drawer .pg-actions{display:flex;flex-wrap:wrap;gap:8px}
 .pg-author-beta{font-size:10px;margin-inline-start:5px;color:var(--pg-muted);font-weight:400}
 `;
@@ -3954,7 +3806,7 @@ function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, solutionP
           className: "pg-button",
           "aria-pressed": selected?.sessionId === task.sessionId,
           onClick: /* @__PURE__ */ __name(() => setPicked(task.sessionId), "onClick")
-        }, task.title || task.sessionId, h("small", null, task.sessionId))
+        }, h("strong", null, task.title || task.sessionId), h("small", null, task.sessionId))
       ))),
       selected ? h(ChosenSolution, {
         key: JSON.stringify([workspaceId, baseUrl, challenge.id, selected.sessionId, mode, props.account]),
@@ -4008,7 +3860,7 @@ function ChallengeActionBar({ challenge, workspaceId, baseUrl, active = true, ..
       "div",
       { className: "pg-solution-actions", "aria-label": msg("赛题操作", "Challenge actions") },
       h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => open("statement"), "onClick") }, msg("题面与规则", "Statement and rules")),
-      h("button", { type: "button", className: "pg-button", disabled: !workspaceId || !props.solutionPicker, onClick: /* @__PURE__ */ __name(() => open("preflight"), "onClick") }, msg("官方预检派发", "Official validation")),
+      h("button", { type: "button", className: "pg-button", disabled: !workspaceId || !props.solutionPicker, onClick: /* @__PURE__ */ __name(() => open("preflight"), "onClick") }, msg("官方预检", "Official validation")),
       h("button", { type: "button", className: "pg-button pg-primary", disabled: !workspaceId || !props.solutionPicker, onClick: /* @__PURE__ */ __name(() => open("submit"), "onClick") }, msg("请求提交", "Request submission"))
     ),
     current === "statement" ? h(ChallengeDetailDrawer, {
@@ -7032,8 +6884,6 @@ var embeddedThemeTokens = {
 };
 var embeddedThemeCss = Object.entries(embeddedThemeTokens).flatMap(([color, tokens]) => tokens.map((token) => `    --${token}:var(--pg-${color});`)).join("\n");
 var controllerPanelCss = `
-  .pg-frontier-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 20px;border-bottom:1px solid var(--pg-line)}
-  .pg-frontier-toolbar select{max-width:280px;background:var(--pg-control);color:inherit;border:1px solid var(--pg-control-line);padding:6px}
 
   .pg-controller { height:100%; min-height:0; display:flex; flex-direction:column; background:var(--pg-base); }
   .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); padding-inline-start:max(var(--pg-s16), var(--dsh-frame-leading-clearance, 0px)); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
@@ -7088,17 +6938,12 @@ var controllerPanelCss = `
 ${embeddedThemeCss}
     --shiki-token-function:light-dark(#6e348e,#ce9cf0);
   }
-  .pg-controller-chat-head { display:flex; flex:none; align-items:center; gap:var(--pg-s8); box-sizing:border-box; height:50px; padding:7px var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-base); }
+  .pg-controller-chat-head { display:flex; flex-wrap:nowrap; min-width:0; flex:none; align-items:center; gap:var(--pg-s8); box-sizing:border-box; height:50px; padding:7px var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-base); }
   .pg-controller-chat-head h2 { flex:none }
   .pg-controller-native-stage { flex:1; min-height:0; min-width:0; flex-direction:column }
   .pg-controller-map-stage { flex:1; min-height:0; padding:var(--pg-s16); overflow:auto; background:var(--pg-base) }
   .pg-controller-map-stage[hidden] { display:none }
-  .pg-controller-frontier-stage { display:flex; flex:1; min-height:0; min-width:0; flex-direction:column }
-  .pg-controller-frontier-stage[hidden] { display:none }
-  .pg-controller-chat-head h2 { font-weight:600; font-size:14px; margin:0; }
-  .pg-controller-chat-head .pg-badge { height:22px; padding:0 8px; border-color:var(--pg-success-line); background:var(--pg-success-soft); }
-  .pg-controller-chat-head .pg-badge::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
-  .pg-controller-session { font:11px/1.55 var(--pg-font-mono); color:var(--pg-label); }
+  .pg-controller-chat-head h2 { font-weight:600; font-size:15px; margin:0; }
   .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-view-switch { flex:none }
   .pg-controller-view-short { display:none }
@@ -7154,13 +6999,9 @@ ${embeddedThemeCss}
   .pg-rail-section li { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; font-size:12px; overflow-wrap:anywhere; }
   .pg-rail-section li small { color:var(--pg-muted); font-size:11px; }
   .pg-controller-tasks p { color:var(--pg-muted); font-size:13px; line-height:1.5; }
-  .pg-challenge-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:4px; }
+  .pg-challenge-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; flex:0 1 auto; min-width:0; padding:0; }
+  .pg-collaboration-challenge > div:first-child { min-width:0; }
   .pg-challenge-actions .pg-challenge-primary { margin-inline-start:auto; }
-  .pg-challenge-progress { flex:1 1 150px; min-width:0; font-size:12px; }
-  .pg-challenge-progress ol { display:flex; flex-wrap:wrap; gap:6px 12px; margin:0; padding:0; list-style:none; }
-  .pg-challenge-progress li { padding-block-start:3px; border-top:2px solid var(--pg-success); color:var(--pg-muted); overflow-wrap:anywhere; }
-  .pg-challenge-progress li > small { display:block; color:var(--pg-muted); font-size:inherit; font-weight:500; }
-  .pg-challenge-progress [aria-current] { border-color:currentColor; color:var(--pg-text); font-weight:700; }
   .pg-controller-directory code { user-select:all; overflow-wrap:anywhere; }
   .pg-controller-directory button { margin-inline-start:8px; }
   .pg-controller-external-chats > summary::-webkit-details-marker { display:none; }
@@ -7187,10 +7028,6 @@ ${embeddedThemeCss}
   .pg-controller-inspector .pg-controller-result h3 { margin:0; font-size:14px }
   .pg-controller-inspector :is(h2,summary):focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px }
   .pg-controller-inspector .pg-badge::before { animation:none }
-  @container pg-controller-stage (max-width:1100px) {
-    .pg-controller-chat-head .pg-controller-session { display:none }
-    .pg-controller-chat-head > .pg-badge { display:none }
-  }
   @container pg-controller-stage (max-width:540px) {
     .pg-controller-chat-head { gap:var(--pg-s4); padding-inline:var(--pg-s8) }
     .pg-controller-chat-head > h2 { display:none }
@@ -8964,8 +8801,9 @@ function challengeProgress2(challenge, rows, receiptStates, ownerStates, account
     const status = submissionStatus(best);
     milestones.push("submitted");
     if (Number.isFinite(score.finalScore)) {
+      const bestScore = Math.max(...[...candidates.values()].map((attempt) => attemptScore(attempt).finalScore).filter(Number.isFinite));
       milestones.push("scored");
-      return { row, attempt: best, milestones, detail: msg(`#${best.id} · 最终分 ${score.finalScore}`, `#${best.id} · Final score ${score.finalScore}`) };
+      return { row, attempt: best, bestScore, milestones, detail: msg(`#${best.id} · 最终分 ${score.finalScore}`, `#${best.id} · Final score ${score.finalScore}`) };
     }
     const label2 = {
       failed: msg("失败", "Failed"),
@@ -9482,75 +9320,64 @@ var React24 = __toESM(require("react"), 1);
 
 // src/client/controller/collaboration-map-styles.js
 var collaborationMapCss = `
-  .pg-collaboration-map { container:pg-collaboration / inline-size; min-width:0; color:var(--pg-text); }
-  .pg-collaboration-map[hidden],.pg-collaboration-group[hidden] { display:none; }
-  .pg-collaboration-map h2 { margin:0; font-size:15px; }
-  .pg-collaboration-map h3 { margin:0; font-size:14px; overflow-wrap:anywhere; }
-  .pg-collaboration-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; }
-  .pg-collaboration-heading > time { margin-inline-end:auto; color:var(--pg-muted); font-size:12px; }
-  .pg-collaboration-scope { margin:0 0 var(--pg-s16); color:var(--pg-muted); font-size:12px; line-height:1.6; }
-  .pg-collaboration-selector { display:flex; align-items:center; gap:8px; min-width:0; font-size:12px; }
-  .pg-collaboration-selector select { min-width:0; max-width:100%; padding:6px; border:1px solid var(--pg-line); border-radius:4px; background:var(--pg-panel); color:var(--pg-text); font:inherit; }
-  .pg-collaboration-challenge { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; margin-bottom:16px; }
-  .pg-collaboration-challenge small { display:block; margin-top:4px; color:var(--pg-muted); overflow-wrap:anywhere; }
-  .pg-collaboration-graph { position:relative; isolation:isolate; display:grid; grid-template-columns:minmax(150px,.8fr) repeat(2,minmax(0,1fr)); gap:20px 28px; padding:16px; align-items:start; }
-  .pg-collaboration-graph[data-explicit=true] { grid-template-columns:repeat(3,minmax(0,1fr)); }
-  .pg-collaboration-links { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; z-index:-1; }
-  .pg-collaboration-links path { fill:none; stroke:var(--pg-line-strong); stroke-width:1; vector-effect:non-scaling-stroke; }
-  .pg-collaboration-links path[data-kind=reviews] { stroke-dasharray:4 4; }
-  .pg-collaboration-links path[data-running=true] { stroke:var(--pg-accent); stroke-dasharray:5 5; animation:pg-collaboration-flow 1.2s linear infinite; }
-  .pg-collaboration-verdict rect { fill:var(--pg-panel); stroke:var(--pg-line); stroke-width:1; }
-  .pg-collaboration-verdict text { fill:var(--pg-muted); font:10px var(--pg-font-body); }
-  @keyframes pg-collaboration-flow { to { stroke-dashoffset:-20; } }
-  .pg-collaboration-hub { grid-column:1; grid-row:1 / span var(--pg-map-rows); align-self:center; padding:16px 12px; border:1px solid var(--pg-line); border-radius:8px; background:var(--pg-panel); overflow-wrap:anywhere; font-size:13px; }
-  .pg-collaboration-hub small { display:block; margin-top:8px; color:var(--pg-muted); font-size:12px; }
-  .pg-collaboration-column { grid-column:var(--pg-map-column); grid-row:1; color:var(--pg-muted); font-size:12px; font-weight:600; }
-  .pg-collaboration-card { box-sizing:border-box; grid-column:var(--pg-map-column); grid-row:var(--pg-map-row); display:flex; flex-direction:column; gap:8px; min-width:0; width:100%; padding:12px; border:1px solid var(--pg-line); border-radius:8px; background:var(--pg-panel); color:var(--pg-text); font:inherit; text-align:start; cursor:pointer; }
-  .pg-collaboration-card:hover { background:var(--pg-hover); }
-  .pg-collaboration-card[aria-pressed=true] { border-color:var(--pg-accent); }
-  .pg-collaboration-card:focus-visible,.pg-collaboration-selector select:focus-visible,.pg-collaboration-map summary:focus-visible,.pg-collaboration-map h2:focus-visible,.pg-collaboration-telemetry:focus-visible { outline:2px solid var(--pg-accent); outline-offset:3px; }
-  .pg-collaboration-card strong { font-size:14px; font-weight:600; overflow-wrap:anywhere; }
-  .pg-collaboration-meta { display:flex; flex-wrap:wrap; gap:4px 8px; color:var(--pg-muted); font-size:12px; }
-  .pg-collaboration-state { padding:0 4px; border:1px solid var(--pg-line); border-radius:var(--pg-r4); }
-  .pg-collaboration-state[data-tone=running] { color:var(--pg-accent); }
-  .pg-collaboration-state[data-tone=error] { color:var(--pg-error); }
-  .pg-collaboration-evidence { color:var(--pg-muted); font-size:12px; }
-  .pg-collaboration-caption { display:block; min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--pg-muted); font-size:12px; }
-  .pg-collaboration-report,.pg-collaboration-relations { font-size:12px; color:var(--pg-muted); overflow-wrap:anywhere; }
-  .pg-collaboration-extras { margin-top:24px; }
-  .pg-collaboration-extras h3,.pg-collaboration-extras summary { margin-bottom:12px; }
-  .pg-collaboration-extras summary { cursor:pointer; font-size:13px; }
-  .pg-collaboration-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-  .pg-collaboration-list .pg-collaboration-card { grid-column:auto; grid-row:auto; }
-  .pg-collaboration-status { margin:16px 0; color:var(--pg-muted); font-size:13px; }
-  .pg-collaboration-telemetry { box-sizing:border-box; display:flex; flex:1; align-items:center; gap:8px; min-width:0; height:32px; padding:0 8px; border:1px solid transparent; border-radius:var(--pg-r4); background:transparent; color:var(--pg-muted); font:inherit; font-size:12px; text-align:start; cursor:pointer; }
-  .pg-collaboration-telemetry:hover { background:var(--pg-hover); }
-  .pg-collaboration-telemetry-dot { flex:none; width:6px; height:6px; border-radius:50%; background:var(--pg-muted); }
-  .pg-collaboration-telemetry[data-running=true] .pg-collaboration-telemetry-count:first-child .pg-collaboration-telemetry-dot { background:var(--pg-accent); }
-  .pg-collaboration-telemetry-count[data-pending=true] .pg-collaboration-telemetry-dot { background:var(--pg-warning); }
-  .pg-collaboration-telemetry-count { display:flex; align-items:center; gap:4px; flex:none; white-space:nowrap; }
-  .pg-collaboration-telemetry .pg-collaboration-caption { flex:1; }
-  .pg-collaboration-telemetry-action { flex:none; color:var(--pg-text); }
-  .pg-collaboration-telemetry-action-short { display:none; }
-  @container pg-controller-stage (max-width:540px) {
-    .pg-collaboration-telemetry { gap:4px; padding-inline:4px; }
-    .pg-collaboration-telemetry-action-full { display:none; }
-    .pg-collaboration-telemetry-action-short { display:inline; }
-  }
-  @container pg-collaboration (max-width:680px) {
-    .pg-collaboration-graph { grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
-    .pg-collaboration-hub { grid-column:1 / -1; grid-row:1; }
-    .pg-collaboration-graph[data-explicit=false] .pg-collaboration-card { grid-column:var(--pg-map-mobile-column); grid-row:var(--pg-map-mobile-row); }
-    .pg-collaboration-graph[data-explicit=true] { grid-template-columns:minmax(0,1fr); }
-    .pg-collaboration-graph[data-explicit=true] .pg-collaboration-card,.pg-collaboration-column { grid-column:1; grid-row:var(--pg-map-stack-row); }
-  }
-  @container pg-collaboration (max-width:400px) {
-    .pg-collaboration-graph,.pg-collaboration-list { grid-template-columns:minmax(0,1fr); }
-    .pg-collaboration-graph[data-explicit=false] .pg-collaboration-card { grid-column:1; grid-row:var(--pg-map-stack-row); }
-    .pg-collaboration-selector { width:100%; }
-    .pg-collaboration-selector select { flex:1; }
-  }
-  @media (prefers-reduced-motion:reduce) { .pg-collaboration-links path[data-running=true] { animation:none; } }
+.pg-collaboration-map{min-width:0;color:var(--pg-text)}
+.pg-collaboration-map[hidden],.pg-collaboration-group[hidden]{display:none}
+.pg-collaboration-map h3{margin:0;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pg-collaboration-toolbar{display:flex;align-items:center;gap:8px;min-height:40px;margin-bottom:8px}
+.pg-collaboration-challenge{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+.pg-collaboration-challenge small{font:11px var(--pg-font-mono);color:var(--pg-label);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100px}
+.pg-collaboration-challenge select{min-width:0;max-width:260px;flex:1;border:0;border-radius:4px;padding:4px;background:var(--pg-panel);color:var(--pg-text);font:inherit;font-size:13px}
+.pg-collaboration-toolbar .pg-solution-actions{flex-wrap:nowrap;gap:4px}
+.pg-collaboration-toolbar .pg-button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;padding:4px 7px;font-size:12px;white-space:nowrap;border-color:transparent}
+.pg-collaboration-best{color:var(--pg-accent);font-size:11px;white-space:nowrap}
+.pg-collaboration-group{overflow:auto;border:1px solid var(--pg-line);border-radius:12px;background:var(--pg-panel);scrollbar-color:var(--pg-line-strong) var(--pg-panel)}
+.pg-collaboration-graph{position:relative;isolation:isolate;box-sizing:border-box;display:grid;grid-template-columns:180px minmax(300px,1fr);min-width:540px;min-height:360px;gap:16px 70px;padding:36px 32px;align-items:center;background:var(--pg-grid)}
+.pg-collaboration-graph[data-explicit=true]{grid-template-columns:repeat(3,minmax(240px,1fr));min-width:900px;column-gap:52px;align-items:start}
+.pg-collaboration-links{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:-1}
+.pg-collaboration-links path{fill:none;stroke:var(--pg-line-strong);stroke-width:1;vector-effect:non-scaling-stroke}
+.pg-collaboration-links path[data-kind=reviews]{stroke-dasharray:4 4}
+.pg-collaboration-links path[data-running=true]{stroke:var(--pg-accent)}
+.pg-collaboration-verdict rect{fill:var(--pg-panel);stroke:var(--pg-line);stroke-width:1}
+.pg-collaboration-verdict text{fill:var(--pg-muted);font:10px var(--pg-font-body)}
+.pg-collaboration-hub{grid-column:1;grid-row:1 / span var(--pg-map-rows);justify-self:center;align-self:center;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;font-size:13px}
+.pg-collaboration-hub small{color:var(--pg-label);font-size:11px}
+.pg-collaboration-column{grid-column:var(--pg-map-column);grid-row:1;color:var(--pg-label);font-size:12px;padding-inline-start:8px}
+.pg-constellation-node{--pg-orb-color:var(--pg-line-strong);box-sizing:border-box;grid-column:var(--pg-map-column);grid-row:var(--pg-map-row);display:flex;align-items:center;gap:12px;min-width:0;width:100%;max-width:330px;padding:8px;border:0;border-radius:40px;background:transparent;color:var(--pg-text);font:inherit;text-align:start;cursor:pointer}
+.pg-constellation-node[data-tone=running]{--pg-orb-color:var(--pg-accent)}
+.pg-constellation-node[data-tone=warning]{--pg-orb-color:var(--pg-warning)}
+.pg-constellation-node[data-tone=error]{--pg-orb-color:var(--pg-error)}
+.pg-constellation-node:hover{background:var(--pg-hover)}
+.pg-constellation-node:focus-visible,.pg-collaboration-challenge select:focus-visible,.pg-collaboration-map summary:focus-visible,.pg-collaboration-map h2:focus-visible,.pg-collaboration-telemetry:focus-visible{outline:2px solid var(--pg-accent);outline-offset:3px}
+.pg-constellation-orb{position:relative;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex:none;width:38px;height:38px;border:2px solid var(--pg-orb-color);border-radius:9999px;corner-shape:round;background:var(--pg-panel);color:var(--pg-text);font:600 10px var(--pg-font-body)}
+.pg-constellation-node[aria-pressed=true] .pg-constellation-orb{border-color:var(--pg-accent);background:var(--pg-accent-soft);box-shadow:0 0 0 5px var(--pg-accent-soft)}
+.pg-constellation-node[data-tone=running] .pg-constellation-orb::after{content:"";position:absolute;inset:-3px;border:1px solid var(--pg-accent);border-radius:9999px;corner-shape:round;animation:pg-constellation-pulse 3s ease-out infinite;pointer-events:none}
+.pg-constellation-core{border-radius:9999px;corner-shape:round;width:48px;height:48px;border-color:var(--pg-accent);background:radial-gradient(circle,var(--pg-accent-soft),var(--pg-panel) 70%)}
+.pg-constellation-core>span{width:10px;height:10px;border-radius:9999px;corner-shape:round;background:var(--pg-accent);box-shadow:0 0 14px var(--pg-accent)}
+.pg-constellation-copy{display:flex;flex-direction:column;gap:4px;min-width:0;max-width:260px;flex:1}
+.pg-constellation-title{display:flex;align-items:baseline;gap:8px;min-width:0}
+.pg-constellation-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600}
+.pg-constellation-title time{flex:none;color:var(--pg-label);font:10px var(--pg-font-mono);font-variant-numeric:tabular-nums}
+.pg-collaboration-role{flex:none;font-size:10px;color:var(--pg-label)}
+.pg-collaboration-caption{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--pg-muted);font-size:12px}
+.pg-constellation-node[data-tone=running] .pg-collaboration-caption{color:var(--pg-accent)}
+.pg-constellation-node[data-tone=error] .pg-collaboration-caption{color:var(--pg-error)}
+.pg-constellation-evidence{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--pg-label);font-size:11px}
+.pg-collaboration-extras{margin-top:12px}
+.pg-collaboration-extras h3,.pg-collaboration-extras summary{color:var(--pg-muted);font-size:12px;margin:0 0 4px}
+.pg-collaboration-extras summary{cursor:pointer}
+.pg-collaboration-list{display:flex;flex-wrap:wrap;gap:4px 16px}
+.pg-collaboration-list .pg-constellation-node{width:300px}
+.pg-collaboration-status{margin:12px 0;color:var(--pg-muted);font-size:12px}
+.pg-collaboration-telemetry{box-sizing:border-box;display:flex;flex:1;align-items:center;gap:8px;min-width:0;height:32px;padding:0 10px;border:1px solid var(--pg-control-line);border-radius:16px;background:transparent;color:var(--pg-muted);font:inherit;font-size:12px;text-align:start;cursor:pointer}
+.pg-collaboration-telemetry:hover{background:var(--pg-hover)}
+.pg-collaboration-telemetry-dot{flex:none;width:6px;height:6px;border-radius:9999px;corner-shape:round;background:var(--pg-muted)}
+.pg-collaboration-telemetry[data-running=true] .pg-collaboration-telemetry-count:first-child .pg-collaboration-telemetry-dot{background:var(--pg-accent)}
+.pg-collaboration-telemetry-count[data-pending=true] .pg-collaboration-telemetry-dot{background:var(--pg-warning)}
+.pg-collaboration-telemetry-count{display:flex;align-items:center;gap:4px;flex:none;white-space:nowrap}
+.pg-collaboration-telemetry .pg-collaboration-caption{flex:1}
+@keyframes pg-constellation-pulse{from{transform:scale(1);opacity:.45}to{transform:scale(1.5);opacity:0}}
+@media (max-width:960px){.pg-collaboration-toolbar{flex-wrap:wrap}.pg-collaboration-challenge{flex-basis:100%}.pg-collaboration-toolbar .pg-solution-actions{margin-inline-end:auto}}
+@media (prefers-reduced-motion:reduce){.pg-constellation-node[data-tone=running] .pg-constellation-orb::after{animation:none;opacity:0}}
 `;
 
 // src/client/controller/collaboration-map.js
@@ -9570,8 +9397,17 @@ function workerCaption(row) {
   return row.caption?.text || currentReply(row) || (row.terminalText ? msg("保留了历史报告，本轮情况待核实", "Historical report available; current run unverified") : msg("暂无任务摘要", "No task summary available"));
 }
 __name(workerCaption, "workerCaption");
+function collaboration(row) {
+  return {
+    role: row.collaboration?.role ?? row.role,
+    dependsOn: row.collaboration?.dependsOn ?? row.dependsOn,
+    reviews: row.collaboration?.reviews ?? row.reviews
+  };
+}
+__name(collaboration, "collaboration");
 function workerColumn(row) {
-  if (["baseline", "planner", "decompose"].includes(row.role)) return 1;
+  row = collaboration(row);
+  if (["plan", "baseline", "planner", "decompose"].includes(row.role)) return 1;
   if (["reviewer", "review"].includes(row.role) || row.reviews?.length) return 3;
   return 2;
 }
@@ -9579,8 +9415,8 @@ __name(workerColumn, "workerColumn");
 function groupRelations(rows) {
   const ids = new Set(rows.map((row) => row.childId));
   return rows.flatMap((row) => [
-    ...[...new Set(row.dependsOn ?? [])].filter((id) => id !== row.childId && ids.has(id)).map((id) => ({ key: JSON.stringify(["depends", row.childId, id]), from: id, to: row.childId, owner: row.childId, kind: "depends" })),
-    ...(row.reviews ?? []).map((review) => typeof review === "string" ? { childId: review } : review).filter((review, index, reviews) => review.childId !== row.childId && ids.has(review.childId) && reviews.findIndex((item) => item.childId === review.childId) === index).map((review) => ({
+    ...[...new Set(collaboration(row).dependsOn ?? [])].filter((id) => id !== row.childId && ids.has(id)).map((id) => ({ key: JSON.stringify(["depends", row.childId, id]), from: id, to: row.childId, owner: row.childId, kind: "depends" })),
+    ...(collaboration(row).reviews ?? []).map((review) => typeof review === "string" ? { childId: review } : review).filter((review, index, reviews) => review.childId !== row.childId && ids.has(review.childId) && reviews.findIndex((item) => item.childId === review.childId) === index).map((review) => ({
       key: JSON.stringify(["reviews", row.childId, review.childId]),
       from: row.childId,
       to: review.childId,
@@ -9608,7 +9444,9 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
   }[evidence];
   const stamp = row.state === "running" ? taskRunningTime(row, language, now) : taskRowTime(row, language, now);
   const caption = workerCaption(row);
-  const role = row.role ? `${msg("Agent 报告", "Agent report")} · ${msg("角色", "Role")}: ${row.role}` : null;
+  const reportedRole = collaboration(row).role;
+  const roleLabel = { plan: msg("拆解", "Plan"), solve: msg("求解", "Solve"), review: msg("核对", "Review") }[reportedRole] ?? reportedRole;
+  const role = roleLabel ? `${msg("Agent 报告", "Agent report")} · ${roleLabel}` : null;
   const verdict2 = row.verdict ? `${msg("Agent 报告", "Agent report")} · ${msg("结论", "Verdict")}: ${row.verdict}` : null;
   const state = taskState(row) || msg("状态未知", "Status unknown");
   const provider = taskProvider(row, language);
@@ -9618,39 +9456,51 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
     {
       ref,
       type: "button",
-      className: "pg-collaboration-card",
+      className: "pg-constellation-node",
       style,
+      "data-tone": ["waiting", "attention"].includes(row.state) ? "warning" : ["failed", "error"].includes(row.state) ? "error" : taskTone(row),
       "data-child-id": row.childId,
       "aria-pressed": (selectedTask?.childId ?? selectedTask) === row.childId,
       "aria-label": [workerTitle(row), provider, state, evidenceLabel, time, caption, role, verdict2, ...relations].filter(Boolean).join(" · "),
       onClick: /* @__PURE__ */ __name(() => onSelect(row), "onClick")
     },
-    h("strong", null, workerTitle(row)),
     h(
       "span",
-      { className: "pg-collaboration-meta" },
-      provider ? h("span", null, provider) : null,
-      h("span", { className: "pg-collaboration-state", "data-tone": taskTone(row) }, state)
+      { className: "pg-constellation-orb", "aria-hidden": true },
+      row.provider === "codex" ? "CX" : row.provider === "dsh" || ["continuable", "one-shot"].includes(row.mode) ? "DSH" : "?"
     ),
     h(
       "span",
-      { className: "pg-collaboration-meta" },
-      h("span", { className: "pg-collaboration-evidence", "data-evidence": evidence }, evidenceLabel),
-      stamp ? h("time", { dateTime: stamp.dateTime, title: stamp.title }, time) : h("span", null, msg("时间未记录", "Time not recorded"))
+      { className: "pg-constellation-copy" },
+      h(
+        "span",
+        { className: "pg-constellation-title" },
+        h("strong", null, workerTitle(row)),
+        stamp ? h("time", { dateTime: stamp.dateTime, title: stamp.title }, stamp.duration || stamp.label) : null,
+        role ? h("span", { className: "pg-collaboration-role", title: role }, roleLabel) : null
+      ),
+      h("span", { className: "pg-collaboration-caption", title: caption }, caption),
+      h(
+        "span",
+        { className: "pg-constellation-evidence" },
+        h("span", { "data-evidence": evidence }, evidenceLabel),
+        state && state !== caption ? ` · ${state}` : null
+      )
     ),
-    h("span", { className: "pg-collaboration-caption", title: caption }, caption),
-    verdict2 ? h("span", { className: "pg-collaboration-report" }, verdict2) : null,
-    relations.length ? h("span", { className: "pg-sr-only" }, relations.join("; ")) : null
+    verdict2 || relations.length ? h("span", { className: "pg-sr-only" }, [verdict2, ...relations].filter(Boolean).join("; ")) : null
   );
 }
 __name(WorkerCard, "WorkerCard");
-function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActions }) {
+function ChallengeGroup({ group, visible, active, cardProps }) {
   const graph = React24.useRef(null);
   const hub = React24.useRef(null);
   const nodes = React24.useRef(/* @__PURE__ */ new Map());
   const [paths, setPaths] = React24.useState([]);
   const { rows, challenge } = group;
-  const explicit = rows.some((row) => row.role || row.dependsOn?.length || row.reviews?.length);
+  const explicit = rows.some((row) => {
+    const info = collaboration(row);
+    return info.role || info.dependsOn?.length || info.reviews?.length;
+  });
   const relations = groupRelations(rows);
   const byId = new Map(rows.map((row) => [row.childId, row]));
   const edges = explicit ? relations : rows.map((row) => ({ key: row.childId, from: null, to: row.childId }));
@@ -9669,40 +9519,18 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
         const source = edge.from === null ? hub.current : nodes.current.get(edge.from);
         const target = nodes.current.get(edge.to);
         if (!source || !target) return [];
-        const a = source.getBoundingClientRect();
-        const b = target.getBoundingClientRect();
+        const a = (source.querySelector?.(".pg-constellation-orb") ?? source).getBoundingClientRect();
+        const b = (target.querySelector?.(".pg-constellation-orb") ?? target).getBoundingClientRect();
         if (!a.width || !b.width) return [];
-        const horizontal = a.right <= b.left || b.right <= a.left;
         const forward = a.left < b.left;
-        const x1 = (horizontal && !forward ? a.left : a.right) - origin.left;
+        const x1 = (forward ? a.right : a.left) - origin.left;
         const y1 = a.top + a.height / 2 - origin.top;
-        const x2 = (horizontal && forward ? b.left : b.right) - origin.left;
+        const x2 = (forward ? b.left : b.right) - origin.left;
         const y2 = b.top + b.height / 2 - origin.top;
-        const adjacent = horizontal && Math.abs(x2 - x1) <= 40;
-        const sourceLane = horizontal ? x1 + (forward ? 12 : -12) : origin.width - 4;
-        const targetLane = horizontal ? x2 + (forward ? -12 : 12) : origin.width - 4;
-        const labelIndex = edges.filter((item) => item.from === edge.from && item.verdict).findIndex((item) => item.key === edge.key);
-        const x = a.left + a.width / 2 - origin.left;
-        const y = a.bottom - origin.top + 14 + labelIndex * 24;
-        let d;
-        if (edge.verdict) {
-          d = `M ${x} ${a.bottom - origin.top} L ${x} ${y} L ${sourceLane} ${y}`;
-          if (horizontal && !adjacent) d += ` L ${sourceLane} 4 L ${targetLane} 4`;
-          d += ` C ${targetLane} ${y}, ${targetLane} ${y2}, ${x2} ${y2}`;
-        } else if (adjacent) {
-          const bend = (x1 + x2) / 2;
-          d = `M ${x1} ${y1} C ${bend} ${y1}, ${bend} ${y2}, ${x2} ${y2}`;
-        } else if (horizontal) {
-          d = `M ${x1} ${y1} Q ${sourceLane} ${y1} ${sourceLane} ${y1 - 12} L ${sourceLane} 4 L ${targetLane} 4 L ${targetLane} ${y2 - 12} Q ${targetLane} ${y2} ${x2} ${y2}`;
-        } else if (edge.from === null && b.width < (origin.width - 32) / 2) {
-          const middle = origin.width / 2;
-          const top = b.top - origin.top;
-          const targetCenter = b.left + b.width / 2 - origin.left;
-          d = `M ${a.left + a.width / 2 - origin.left} ${a.bottom - origin.top} L ${middle} ${top - 10} C ${middle} ${top - 10}, ${targetCenter} ${top - 10}, ${targetCenter} ${top}`;
-        } else {
-          d = `M ${x1} ${y1} C ${sourceLane} ${y1}, ${sourceLane} ${y2}, ${x2} ${y2}`;
-        }
-        return [{ key: edge.key, d, x, y, width: Math.min(184, a.width - 8) }];
+        const bend = Math.max(40, Math.abs(x2 - x1) * 0.5);
+        const direction = forward ? 1 : -1;
+        const d = `M ${x1} ${y1} C ${x1 + bend * direction} ${y1}, ${x2 - bend * direction} ${y2}, ${x2} ${y2}`;
+        return [{ key: edge.key, d, x: (x1 + x2) / 2, y: (y1 + y2) / 2, width: 150 }];
       }) : [];
       setPaths((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
     }, "measure");
@@ -9724,18 +9552,11 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
       if (fallback != null) browser.clearInterval(fallback);
     };
   }, [visible, active, layoutKey]);
-  const counts = [1, 2, 3].map((column) => rows.filter((row) => workerColumn(row) === column).length);
   const positions = [0, 0, 0];
   const labels2 = [msg("拆解与基线", "Planning & baseline"), msg("并行求解", "Parallel solving"), msg("交叉核对", "Cross-checking")];
   return h(
     "section",
-    { className: "pg-collaboration-group", hidden: !visible, "aria-label": challengeTitle(challenge) },
-    h(
-      "div",
-      { className: "pg-collaboration-challenge" },
-      h("div", null, h("h3", null, challengeTitle(challenge)), h("small", null, challenge.id, " · ", challenge.baseUrl)),
-      visible && renderChallengeActions ? renderChallengeActions({ challenge, rows }) : null
-    ),
+    { className: "pg-collaboration-group", hidden: !visible, "aria-label": `${challengeTitle(challenge)} · ${challenge.id} · ${challenge.baseUrl}` },
     h(
       "div",
       { className: "pg-collaboration-graph", ref: graph, "data-explicit": explicit },
@@ -9760,7 +9581,7 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
               "g",
               { className: "pg-collaboration-verdict", transform: `translate(${path.x},${path.y})` },
               h("title", null, label2),
-              h("rect", { x: -width / 2, y: -10, width, height: 20, rx: 4 }),
+              h("rect", { x: -width / 2, y: -10, width, height: 20, rx: 10 }),
               h("text", { textAnchor: "middle", dominantBaseline: "central" }, [...label2].length * 9 > width - 20 ? `${[...label2].slice(0, Math.max(1, Math.floor((width - 20) / 9) - 1)).join("")}…` : label2)
             ) : null
           );
@@ -9772,15 +9593,16 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
           key: "hub",
           ref: hub,
           className: "pg-collaboration-hub",
-          style: { "--pg-map-rows": Math.max(1, Math.ceil(rows.length / 2)) }
+          style: { "--pg-map-rows": Math.max(1, rows.length) }
         },
+        h("span", { className: "pg-constellation-orb pg-constellation-core", "aria-hidden": true }, h("span", null)),
         h("strong", null, msg("工作区主控", "Workspace controller")),
-        h("small", null, msg(`${rows.length} 个关联 Agent 任务`, `${rows.length} linked agent ${rows.length === 1 ? "task" : "tasks"}`))
+        h("small", null, msg(`${rows.length} 个执行单元`, `${rows.length} workers`))
       ),
       ...labels2.map((label2, index) => explicit ? h("div", {
         key: `column-${index}`,
         className: "pg-collaboration-column",
-        style: { "--pg-map-column": index + 1, "--pg-map-stack-row": index + 1 + counts.slice(0, index).reduce((sum, count) => sum + count, 0) }
+        style: { "--pg-map-column": index + 1 }
       }, label2) : null),
       ...rows.map((row, index) => {
         const column = workerColumn(row);
@@ -9798,12 +9620,8 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
           nodes: nodes.current,
           relations: relationText,
           style: {
-            marginBottom: relations.filter((edge) => edge.from === row.childId && edge.verdict).length * 24,
-            "--pg-map-column": explicit ? column : index % 2 + 2,
-            "--pg-map-row": explicit ? position + 1 : Math.floor(index / 2) + 1,
-            "--pg-map-mobile-column": index % 2 + 1,
-            "--pg-map-mobile-row": Math.floor(index / 2) + 2,
-            "--pg-map-stack-row": explicit ? column + position + counts.slice(0, column - 1).reduce((sum, count) => sum + count, 0) : index + 2
+            "--pg-map-column": explicit ? column : 2,
+            "--pg-map-row": explicit ? position + 1 : index + 1
           }
         });
       })
@@ -9834,6 +9652,8 @@ function CollaborationMap({ rows, selectedTask, onSelect, active = true, heading
     groups.get(key2).rows.push(row);
   }
   const entries = [...groups.values()];
+  const platformConflicts = new Set(entries.filter(({ challenge }) => entries.some((group) => group.challenge.id === challenge.id && group.challenge.baseUrl !== challenge.baseUrl)).map(({ challenge }) => challenge.id));
+  const challengeIdentity = /* @__PURE__ */ __name((challenge) => platformConflicts.has(challenge.id) ? `${challenge.id} · ${challenge.baseUrl.replace(/\/$/, "")}` : challenge.id, "challengeIdentity");
   const selectedId = selectedTask?.childId ?? selectedTask;
   const selectedGroup = entries.find((group) => group.rows.some((row) => row.childId === selectedId));
   const fallback = selectedGroup ?? entries.find((group) => group.rows.some((row) => row.state === "running")) ?? entries[0];
@@ -9859,32 +9679,45 @@ function CollaborationMap({ rows, selectedTask, onSelect, active = true, heading
     "section",
     { className: "pg-collaboration-map", hidden: !active },
     h("style", null, collaborationMapCss),
+    h("h2", { ref: headingRef, tabIndex: -1, className: "pg-sr-only" }, msg("协同图谱", "Collaboration map")),
     h(
       "div",
-      { className: "pg-collaboration-heading" },
-      h("h2", { ref: headingRef, tabIndex: -1 }, msg("协同图谱", "Collaboration map")),
-      updated && rows ? h(
-        "time",
-        { "data-map-updated": true, dateTime: updated.dateTime, title: updated.title },
-        msg("状态更新于 ", "Updated "),
-        updated.label
-      ) : null,
-      onRefresh ? h("button", { type: "button", className: "pg-button", onClick: onRefresh }, msg("刷新任务", "Refresh tasks")) : null,
-      entries.length > 1 ? h(
-        "label",
-        { className: "pg-collaboration-selector" },
-        msg("赛题", "Challenge"),
-        h("select", { value: shown, onChange: /* @__PURE__ */ __name((event) => setChosen(event.target.value), "onChange") }, entries.map((group) => h("option", { key: group.key, value: group.key }, `${challengeTitle(group.challenge)} · ${group.challenge.id} · ${group.challenge.baseUrl}`)))
+      { className: "pg-collaboration-toolbar" },
+      h(
+        "div",
+        { className: "pg-collaboration-challenge" },
+        entries.length > 1 ? h("select", {
+          "aria-label": msg("赛题", "Challenge"),
+          value: shown,
+          onChange: /* @__PURE__ */ __name((event) => setChosen(event.target.value), "onChange")
+        }, entries.map((group) => h(
+          "option",
+          { key: group.key, value: group.key },
+          entries.some((other) => other.key !== group.key && challengeTitle(other.challenge) === challengeTitle(group.challenge)) || platformConflicts.has(group.challenge.id) ? `${challengeTitle(group.challenge)} (${challengeIdentity(group.challenge)})` : challengeTitle(group.challenge)
+        ))) : h("h3", null, entries[0] ? challengeTitle(entries[0].challenge) : msg("协同图谱", "Collaboration map")),
+        shown ? h("small", { title: challengeIdentity(groups.get(shown).challenge) }, challengeIdentity(groups.get(shown).challenge)) : null
+      ),
+      shown && renderChallengeActions ? renderChallengeActions(groups.get(shown)) : null,
+      onRefresh ? h(
+        "button",
+        {
+          type: "button",
+          className: "pg-button",
+          onClick: onRefresh,
+          title: updated && rows ? msg(`状态更新于 ${updated.label}`, `Updated ${updated.label}`) : void 0
+        },
+        h(
+          "svg",
+          { width: 14, height: 14, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "aria-hidden": true },
+          h("path", { d: "M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75" })
+        ),
+        msg("刷新任务", "Refresh tasks")
       ) : null
     ),
-    h("p", { className: "pg-collaboration-scope" }, msg(
-      "这里展示当前工作区主控关联的 Agent 任务。一个任务可有多次提交，历史评测见「提交记录与评分」。",
-      "This map shows agent tasks linked to this workspace’s controller. One task may have multiple submissions. See Submission history & scores for evaluation records."
-    )),
     notice ? h("p", { className: "pg-collaboration-status", role: "status" }, notice) : null,
     projectionError ? h("p", { className: "pg-error", role: "alert", "data-projection-errors": true }, projectionError) : null,
     failed ? h("p", { className: "pg-collaboration-status", role: "alert" }, msg("无法读取任务，请刷新后重试。", "Could not load tasks. Refresh to retry.")) : rows === void 0 ? h("p", { className: "pg-collaboration-status", role: "status" }, msg("正在读取任务…", "Loading tasks…")) : !rows.length ? h("p", { className: "pg-collaboration-status", role: "status" }, msg("暂无任务", "No tasks yet")) : null,
-    ...entries.map((group) => h(ChallengeGroup, { key: group.key, group, visible: group.key === shown, active, cardProps, renderChallengeActions })),
+    ...entries.map((group) => h(ChallengeGroup, { key: group.key, group, visible: group.key === shown, active, cardProps })),
     unlinked.length ? h(
       "section",
       { className: "pg-collaboration-extras" },
@@ -9927,7 +9760,7 @@ function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = fals
   const running = workers.filter((row) => row.state === "running");
   const updated = /* @__PURE__ */ __name((row) => Math.max(workerUpdated(row), observed.get(row.childId)?.time ?? 0), "updated");
   const relevant = (running.length ? running : workers).reduce((latest, row) => updated(row) > updated(latest) ? row : latest);
-  const counts = msg(`${running.length} 运行中 / ${pendingCount} 待处理`, `${running.length} running / ${pendingCount} pending`);
+  const counts = msg(`${running.length} 运行中 · ${pendingCount} 待处理`, `${running.length} running · ${pendingCount} pending`);
   const caption = `${workerTitle(relevant)} · ${workerCaption(relevant)}`;
   const action = mapOpen ? msg("返回主控对话", "Return to controller chat") : msg("打开协同图谱", "Open collaboration map");
   return h(
@@ -9951,19 +9784,14 @@ function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = fals
         h("span", { className: "pg-collaboration-telemetry-dot", "aria-hidden": true }),
         msg(`${running.length} 运行中`, `${running.length} running`)
       ),
+      h("span", { "aria-hidden": true }, "·"),
       h(
         "span",
         { className: "pg-collaboration-telemetry-count", "data-pending": Boolean(pendingCount) },
         h("span", { className: "pg-collaboration-telemetry-dot", "aria-hidden": true }),
         msg(`${pendingCount} 待处理`, `${pendingCount} pending`)
       ),
-      h("span", { className: "pg-collaboration-caption", title: caption }, caption),
-      h(
-        "span",
-        { className: "pg-collaboration-telemetry-action" },
-        h("span", { className: "pg-collaboration-telemetry-action-full" }, mapOpen ? msg("返回对话", "Back to chat") : msg("查看图谱", "View map")),
-        h("span", { className: "pg-collaboration-telemetry-action-short" }, mapOpen ? msg("对话", "Chat") : msg("图谱", "Map"))
-      )
+      h("span", { className: "pg-collaboration-caption", title: caption }, caption)
     )
   );
 }
@@ -10766,34 +10594,11 @@ function controllerBrand(onClick, label2 = msg("Playground 首页", "Playground 
   );
 }
 __name(controllerBrand, "controllerBrand");
-function challengeMilestones({ milestones, detail }) {
-  if (!milestones.length) return h("strong", null, msg("待核实", "Unverified"));
-  const current = milestones.at(-1);
-  const labels2 = {
-    working: current === "working" ? msg("在做", "In progress") : msg("解题记录", "Work recorded"),
-    submitted: msg("已提交", "Submitted"),
-    scored: msg("已出分", "Scored")
-  };
-  return h("ol", { "aria-label": msg("赛题进度", "Challenge progress"), role: "list" }, milestones.map((milestone) => h(
-    "li",
-    { key: milestone, "aria-current": milestone === current ? "step" : void 0 },
-    labels2[milestone],
-    milestone === "submitted" && current === "scored" ? h("span", { className: "pg-sr-only" }, msg("，已完成", ", completed")) : null,
-    milestone === current && detail ? h("small", null, detail) : null
-  )));
-}
-__name(challengeMilestones, "challengeMilestones");
 function controllerHeader(sessionId, viewSwitch, telemetry) {
   return h(
     "div",
     { className: "pg-controller-chat-head" },
-    h("h2", null, msg("工作区主控", "Workspace controller")),
-    sessionId ? h("span", { className: "pg-badge", "data-tone": "open" }, msg("已初始化", "Initialized")) : null,
-    sessionId ? h(
-      "span",
-      { className: "pg-controller-session", title: sessionId },
-      sessionId.length > 18 ? `${sessionId.slice(0, 8)}…${sessionId.slice(-4)}` : sessionId
-    ) : null,
+    h("h2", { title: sessionId }, msg("工作区主控", "Workspace controller")),
     telemetry,
     viewSwitch
   );
@@ -10806,7 +10611,7 @@ var controllerViews = [["chat", () => msg("对话", "Chat")], [TRAJECTORY_VIEW_I
   slots: { views: /* @__PURE__ */ __name(({ renderSlot }) => renderSlot("conversation.session", { view: id }), "views") }
 }));
 var [chatView, trajectoryView] = controllerViews;
-function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, frontier, telemetry }) {
+function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry }) {
   usePluginLanguage();
   const session = useSession((value) => value);
   const conversation = useConversation((value) => value);
@@ -10823,7 +10628,6 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
     stage,
     onStageChange,
     map,
-    frontier,
     telemetry,
     phase: settling ? "settling" : hero ? "hero" : "active",
     hero,
@@ -10831,7 +10635,7 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
   });
 }
 __name(ControllerSession, "ControllerSession");
-function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, frontier, telemetry }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
   const viewRequest = useStore?.((value) => value.viewRequest);
@@ -10839,7 +10643,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
   const requested = stage ?? (localStage?.sessionId === sessionId ? localStage.view : "chat");
   const setStage = onStageChange ?? ((view2) => setLocalStage({ sessionId, view: view2 }));
   const showTrajectory = trajectoryAvailable;
-  const displayed = requested === "trajectory" && !showTrajectory ? "chat" : requested;
+  const displayed = requested === "map" || requested === "trajectory" && showTrajectory ? requested : "chat";
   React27.useEffect(() => {
     if (showTrajectory && viewRequest?.view === TRAJECTORY_VIEW_ID) setStage("trajectory");
   }, [sessionId, showTrajectory, viewRequest]);
@@ -10847,7 +10651,6 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
   const choices = [
     ["chat", msg("对话", "Chat")],
     ["map", msg("协同图谱", "Collaboration map")],
-    ...frontier ? [["frontier", msg("冲榜差距", "SOTA Gap")]] : [],
     ...showTrajectory ? [["trajectory", msg("轨迹", "Trajectory")]] : []
   ];
   return h(
@@ -10876,7 +10679,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
     ), telemetry),
     h(
       "div",
-      { className: "pg-controller-native-stage", style: { display: ["map", "frontier"].includes(displayed) ? "none" : "flex" } },
+      { className: "pg-controller-native-stage", style: { display: displayed === "map" ? "none" : "flex" } },
       h(
         ControllerStarterScope,
         {
@@ -10887,8 +10690,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
         renderFactorySlot("conversation.content", { variant: "embedded", phase, hero }, { slots: view.slots })
       )
     ),
-    h("div", { className: "pg-controller-map-stage", hidden: displayed !== "map" }, map),
-    h("div", { className: "pg-controller-frontier-stage", hidden: displayed !== "frontier" }, frontier)
+    h("div", { className: "pg-controller-map-stage", hidden: displayed !== "map" }, map)
   );
 }
 __name(ControllerSessionContent, "ControllerSessionContent");
@@ -10911,7 +10713,6 @@ function ControllerPanel(props) {
   const [busy, setBusy] = React27.useState(false);
   const [errorMessage, setError] = React27.useState("");
   const [view, updateView] = React27.useState(() => props.controllerSelection.view || "home");
-  const [frontierChoice, setFrontierChoice] = React27.useState(null);
   const homeView = view === "home";
   const [homeSections, refreshHome, refreshingHome] = useHomeSections(homeView ? props.query : null);
   const homeRefreshLabelId = React27.useId();
@@ -11563,14 +11364,6 @@ function ControllerPanel(props) {
     validationScoreChoice.current = { scope: validationScope, at: Date.now() };
   }, "selectSubmissionManually");
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
-  const frontierChallenges = [...new Map((taskRows ?? cachedTasks?.value.rows ?? knownLinks ?? []).flatMap((task) => task.challenge ? [[JSON.stringify([task.challenge.baseUrl, task.challenge.id]), task.challenge]] : [])).values()];
-  const frontierChallenge = frontierChoice?.workspaceId === workspaceId && frontierChallenges.find((challenge) => challenge.id === frontierChoice.challenge.id && challenge.baseUrl === frontierChoice.challenge.baseUrl) || frontierChallenges[0];
-  const compareChallenge = /* @__PURE__ */ __name((challenge) => {
-    setFrontierChoice({ workspaceId, challenge });
-    setControllerStage("frontier");
-    if (pane.body?.clientWidth <= 720) setShowTasks(false);
-    setView("controller");
-  }, "compareChallenge");
   const taskRevision = JSON.stringify([
     Math.floor((taskSnapshot?.updatedAt ?? 0) / 3e4),
     taskRows?.map(({ childId, state, challenge, liveEnd }) => [childId, state, challenge?.id, challenge?.baseUrl, liveEnd?.stopReason]),
@@ -11778,18 +11571,15 @@ function ControllerPanel(props) {
       challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : void 0,
       challenge.baseUrl === configuredBase ? accountResults?.observations : void 0
     );
-    const { attempt, milestones } = progress;
-    const address = attempt && controllerTaskAddresses.get(progress.row?.childId);
-    const historyRow = address && resolveControllerDestination(
-      { address, challengeId: challenge.id, baseUrl: challenge.baseUrl, workspaceId },
-      sessions,
-      controllerTaskAddresses,
-      controllerTaskLinks,
-      workspaces.archivedSessionIds
-    ).kind === "bound" ? progress.row : void 0;
+    const score = progress.bestScore;
     return h(
-      "div",
-      { className: "pg-challenge-actions" },
+      React27.Fragment,
+      null,
+      Number.isFinite(score) ? h(
+        "span",
+        { className: "pg-collaboration-best" },
+        msg(`我的最佳 ${Number(score.toFixed(2))}`, `My best ${Number(score.toFixed(2))}`)
+      ) : null,
       h(ChallengeActionBar, {
         ...props,
         ...taskActions,
@@ -11798,18 +11588,7 @@ function ControllerPanel(props) {
         baseUrl: challenge.baseUrl,
         archivedSessionIds: workspaces.archivedSessionIds,
         active: workbenchActive && view === "controller" && controllerStage === "map"
-      }),
-      h("div", { className: "pg-challenge-progress" }, challengeMilestones(progress)),
-      attempt ? h(
-        "button",
-        {
-          type: "button",
-          className: "pg-button",
-          onClick: /* @__PURE__ */ __name(() => showHistory(historyRow, challenge, milestones.at(-1) === "scored" || !historyRow ? attempt : void 0), "onClick")
-        },
-        milestones.at(-1) === "scored" ? msg("查看分数", "View score") : msg("查看提交", "View submission")
-      ) : null,
-      h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => compareChallenge(challenge), "onClick") }, msg("冲榜对比 →", "Compare SOTA →"))
+      })
     );
   }, "challengeActions");
   const workspaceLoadError = msg("无法读取工作区，请重启 DSH 后重试。", "Could not load workspaces. Restart DSH and try again.");
@@ -11838,11 +11617,6 @@ function ControllerPanel(props) {
   const showTaskPane = view === "controller" && railVisible;
   const hasExternalCodexChats = Boolean(workspaceId && expectedId && props.codexChats);
   const showExternalCodexChats = workbenchActive && showTaskPane;
-  const openTaskList = /* @__PURE__ */ __name(() => {
-    pane.focus = "list";
-    setControllerStage("map");
-    if (pane.body?.clientWidth <= 720) setShowTasks(false);
-  }, "openTaskList");
   const toggleCollaborationMap = /* @__PURE__ */ __name(() => {
     pane.focus = "";
     setControllerStage(controllerStage === "map" ? "chat" : "map");
@@ -11875,58 +11649,21 @@ function ControllerPanel(props) {
     const inScope = (!platform || !taskPlatform || platform === taskPlatform) && (!session.workspaceId || session.workspaceId === workspaceId);
     if (inScope && request?.requestId && needsQuotaDecision(request) && submissionBelongsTo(request, taskAccount, platform, workspaceId)) pendingIds.add(session.id);
   }
-  const collaboration = {
+  const collaboration2 = {
     stage: controllerStage,
-    onStageChange: setControllerStage,
-    telemetry: h(
-      React27.Fragment,
-      null,
-      h(CollaborationTelemetry, { rows: taskRows, pendingCount: pendingIds.size, mapOpen: controllerStage === "map", onOpen: toggleCollaborationMap }),
-      controllerStage === "chat" && frontierChallenge ? h(SotaSummary, {
-        query: props.query,
-        challenge: frontierChallenge,
-        account: taskAccount,
-        active: workbenchActive && view === "controller",
-        revision: JSON.stringify([authRevision, taskRevision, taskRetry])
-      }) : null
-    ),
-    frontier: h(
-      React27.Fragment,
-      null,
-      frontierChallenges.length ? h(
-        "div",
-        { className: "pg-frontier-toolbar" },
-        h("select", {
-          "aria-label": msg("冲榜赛题", "Challenge to compare"),
-          value: JSON.stringify([frontierChallenge.baseUrl, frontierChallenge.id]),
-          onChange: /* @__PURE__ */ __name((event) => {
-            const challenge = frontierChallenges.find((item) => JSON.stringify([item.baseUrl, item.id]) === event.target.value);
-            if (challenge) setFrontierChoice({ workspaceId, challenge });
-          }, "onChange")
-        }, frontierChallenges.map((challenge) => h("option", {
-          key: JSON.stringify([challenge.baseUrl, challenge.id]),
-          value: JSON.stringify([challenge.baseUrl, challenge.id])
-        }, challenge.title || challenge.id)))
-      ) : null,
-      h(SotaFrontier, {
-        key: JSON.stringify([workspaceId, expectedId, frontierChallenge?.baseUrl, frontierChallenge?.id, taskAccount]),
-        query: props.query,
-        challenge: frontierChallenge,
-        account: taskAccount,
-        tasks: taskRows ?? [],
-        revision: JSON.stringify([authRevision, taskRevision, taskRetry]),
-        active: workbenchActive && view === "controller" && controllerStage === "frontier",
-        renderChallengeActions: /* @__PURE__ */ __name((challenge) => h(ChallengeActionBar, {
-          ...props,
-          ...taskActions,
-          challenge,
-          workspaceId,
-          baseUrl: challenge.baseUrl,
-          archivedSessionIds: workspaces.archivedSessionIds,
-          active: workbenchActive && view === "controller" && controllerStage === "frontier"
-        }), "renderChallengeActions")
-      })
-    ),
+    onStageChange: /* @__PURE__ */ __name((stage) => {
+      setControllerStage(stage);
+      if (stage === "map") {
+        pane.focus = "list";
+        if (pane.body?.clientWidth <= 720) setShowTasks(false);
+      }
+    }, "onStageChange"),
+    telemetry: h(CollaborationTelemetry, {
+      rows: taskRows,
+      pendingCount: pendingIds.size,
+      mapOpen: controllerStage === "map",
+      onOpen: toggleCollaborationMap
+    }),
     map: h(CollaborationMap, {
       key: expectedId,
       rows: tasks?.kind === "ready" ? tasks.rows : void 0,
@@ -12170,7 +11907,7 @@ function ControllerPanel(props) {
             }
           }, "onPromote") }),
           error ? h("p", { className: "pg-controller-error", role: "alert" }, error) : null
-        ) : renderSlot("playground.controller.session", { expectedId, ...collaboration })
+        ) : renderSlot("playground.controller.session", { expectedId, ...collaboration2 })
       ),
       h(
         SettingsPage,
@@ -12299,14 +12036,6 @@ function ControllerPanel(props) {
                 msg("无法打开子智能体对话，请重试。", "Could not open the subagent chat. Try again.")
               ) : null,
               taskInspector,
-              !selectedTask && expectedId ? h("button", {
-                type: "button",
-                className: "pg-button pg-controller-list-entry",
-                ref: /* @__PURE__ */ __name((node) => {
-                  pane.listEntry = node;
-                }, "ref"),
-                onClick: openTaskList
-              }, msg("查看协同图谱", "View collaboration map")) : null,
               taskRailStatus,
               showOnboarding ? h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => browse(), "onClick") }, msg("浏览赛题", "Browse challenges")) : null,
               taskActionStatus ? h("p", { role: "status" }, controllerMessage(taskActionStatus)) : null,

@@ -1,4 +1,3 @@
-import { SotaFrontier, SotaSummary } from './sota-frontier.js';
 import { taskAttemptIds } from '../../../lib/task/evidence.js';
 import { ChallengeActionBar } from './solution-picker.js';
 import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
@@ -48,24 +47,9 @@ function controllerBrand(onClick, label = msg('Playground 首页', 'Playground h
     h('strong', null, 'Playground'), h('small', null, 'DSH'));
 }
 
-function challengeMilestones({ milestones, detail }) {
-  if (!milestones.length) return h('strong', null, msg('待核实', 'Unverified'));
-  const current = milestones.at(-1);
-  const labels = { working: current === 'working' ? msg('在做', 'In progress') : msg('解题记录', 'Work recorded'),
-    submitted: msg('已提交', 'Submitted'), scored: msg('已出分', 'Scored') };
-  return h('ol', { 'aria-label': msg('赛题进度', 'Challenge progress'), role: 'list' }, milestones.map((milestone) =>
-    h('li', { key: milestone, 'aria-current': milestone === current ? 'step' : undefined },
-      labels[milestone],
-      milestone === 'submitted' && current === 'scored' ? h('span', { className: 'pg-sr-only' }, msg('，已完成', ', completed')) : null,
-      milestone === current && detail ? h('small', null, detail) : null)));
-}
-
 function controllerHeader(sessionId, viewSwitch, telemetry) {
   return h('div', { className: 'pg-controller-chat-head' },
-    h('h2', null, msg('工作区主控', 'Workspace controller')),
-    sessionId ? h('span', { className: 'pg-badge', 'data-tone': 'open' }, msg('已初始化', 'Initialized')) : null,
-    sessionId ? h('span', { className: 'pg-controller-session', title: sessionId },
-      sessionId.length > 18 ? `${sessionId.slice(0, 8)}…${sessionId.slice(-4)}` : sessionId) : null,
+    h('h2', { title: sessionId }, msg('工作区主控', 'Workspace controller')),
     telemetry, viewSwitch);
 }
 
@@ -75,7 +59,7 @@ const controllerViews = [['chat', () => msg('对话', 'Chat')], [TRAJECTORY_VIEW
 }));
 const [chatView, trajectoryView] = controllerViews;
 
-function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, frontier, telemetry }) {
+function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry }) {
   usePluginLanguage();
   const session = useSession((value) => value);
   const conversation = useConversation((value) => value);
@@ -89,12 +73,12 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
   const settling = shellPhase === 'blank' && session.openState === 'loading' && blank !== true
     || session.subagent?.address.mode === 'continuable' && session.subagent.parentAvailable === undefined;
   const hero = shellPhase === 'blank' && (session.openState === 'open' || blank === true);
-  return renderSlot('playground.controller.content', { expectedId, stage, onStageChange, map, frontier, telemetry,
+  return renderSlot('playground.controller.content', { expectedId, stage, onStageChange, map, telemetry,
     phase: settling ? 'settling' : hero ? 'hero' : 'active', hero,
     canSwitchView: shellPhase === 'active' && !settling });
 }
 
-function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, frontier, telemetry }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
   const viewRequest = useStore?.((value) => value.viewRequest);
@@ -102,13 +86,12 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
   const requested = stage ?? (localStage?.sessionId === sessionId ? localStage.view : 'chat');
   const setStage = onStageChange ?? ((view) => setLocalStage({ sessionId, view }));
   const showTrajectory = trajectoryAvailable;
-  const displayed = requested === 'trajectory' && !showTrajectory ? 'chat' : requested;
+  const displayed = requested === 'map' || requested === 'trajectory' && showTrajectory ? requested : 'chat';
   React.useEffect(() => {
     if (showTrajectory && viewRequest?.view === TRAJECTORY_VIEW_ID) setStage('trajectory');
   }, [sessionId, showTrajectory, viewRequest]);
   const view = displayed === 'trajectory' ? trajectoryView : chatView;
   const choices = [['chat', msg('对话', 'Chat')], ['map', msg('协同图谱', 'Collaboration map')],
-    ...(frontier ? [['frontier', msg('冲榜差距', 'SOTA Gap')]] : []),
     ...(showTrajectory ? [['trajectory', msg('轨迹', 'Trajectory')]] : [])];
   return h(React.Fragment, null,
     controllerHeader(sessionId, h('div', { className: 'pg-controller-view-switch', role: 'group', 'aria-label': msg('主控视图', 'Controller view') },
@@ -117,12 +100,11 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
         h('span', { className: 'pg-controller-view-label' }, label),
         h('span', { className: 'pg-controller-view-short', 'aria-hidden': true },
           id === 'map' ? msg('协同图谱', 'Map') : id === 'trajectory' ? msg('轨迹', 'Trace') : label)))), telemetry),
-    h('div', { className: 'pg-controller-native-stage', style: { display: ['map', 'frontier'].includes(displayed) ? 'none' : 'flex' } },
+    h('div', { className: 'pg-controller-native-stage', style: { display: displayed === 'map' ? 'none' : 'flex' } },
     h(ControllerStarterScope, { sessionId, initializeDraft,
       enabled: displayed === 'chat' && phase !== 'settling' && sessionId === expectedId },
     renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, { slots: view.slots }))),
-    h('div', { className: 'pg-controller-map-stage', hidden: displayed !== 'map' }, map),
-    h('div', { className: 'pg-controller-frontier-stage', hidden: displayed !== 'frontier' }, frontier));
+    h('div', { className: 'pg-controller-map-stage', hidden: displayed !== 'map' }, map));
 }
 
 const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'author'];
@@ -145,7 +127,6 @@ function ControllerPanel(props) {
   const [busy, setBusy] = React.useState(false);
   const [errorMessage, setError] = React.useState('');
   const [view, updateView] = React.useState(() => props.controllerSelection.view || 'home');
-  const [frontierChoice, setFrontierChoice] = React.useState(null);
   const homeView = view === 'home';
   const [homeSections, refreshHome, refreshingHome] = useHomeSections(homeView ? props.query : null);
   const homeRefreshLabelId = React.useId();
@@ -715,17 +696,6 @@ function ControllerPanel(props) {
     validationScoreChoice.current = { scope: validationScope, at: Date.now() };
   };
   const completionScope = useRequestScope([workspaceId, expectedId, taskAccount, configuredBase, props.submission]);
-  const frontierChallenges = [...new Map((taskRows ?? cachedTasks?.value.rows ?? knownLinks ?? []).flatMap((task) => task.challenge
-    ? [[JSON.stringify([task.challenge.baseUrl, task.challenge.id]), task.challenge]] : [])).values()];
-  const frontierChallenge = frontierChoice?.workspaceId === workspaceId
-    && frontierChallenges.find((challenge) => challenge.id === frontierChoice.challenge.id && challenge.baseUrl === frontierChoice.challenge.baseUrl)
-    || frontierChallenges[0];
-  const compareChallenge = (challenge) => {
-    setFrontierChoice({ workspaceId, challenge });
-    setControllerStage('frontier');
-    if (pane.body?.clientWidth <= 720) setShowTasks(false);
-    setView('controller');
-  };
   const taskRevision = JSON.stringify([
     Math.floor((taskSnapshot?.updatedAt ?? 0) / 30000),
     taskRows?.map(({ childId, state, challenge, liveEnd }) =>
@@ -886,19 +856,13 @@ function ControllerPanel(props) {
       challenge.baseUrl === configuredBase ? taskAccount : undefined,
       challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : undefined,
       challenge.baseUrl === configuredBase ? accountResults?.observations : undefined);
-    const { attempt, milestones } = progress;
-    const address = attempt && controllerTaskAddresses.get(progress.row?.childId);
-    const historyRow = address && resolveControllerDestination({ address, challengeId: challenge.id, baseUrl: challenge.baseUrl, workspaceId },
-      sessions, controllerTaskAddresses, controllerTaskLinks, workspaces.archivedSessionIds).kind === 'bound' ? progress.row : undefined;
-    return h('div', { className: 'pg-challenge-actions' },
+    const score = progress.bestScore;
+    return h(React.Fragment, null,
+      Number.isFinite(score) ? h('span', { className: 'pg-collaboration-best' },
+        msg(`我的最佳 ${Number(score.toFixed(2))}`, `My best ${Number(score.toFixed(2))}`)) : null,
       h(ChallengeActionBar, { ...props, ...taskActions, challenge, workspaceId, baseUrl: challenge.baseUrl,
         archivedSessionIds: workspaces.archivedSessionIds,
-        active: workbenchActive && view === 'controller' && controllerStage === 'map' }),
-      h('div', { className: 'pg-challenge-progress' }, challengeMilestones(progress)),
-      attempt ? h('button', { type: 'button', className: 'pg-button',
-        onClick: () => showHistory(historyRow, challenge, milestones.at(-1) === 'scored' || !historyRow ? attempt : undefined) },
-      milestones.at(-1) === 'scored' ? msg('查看分数', 'View score') : msg('查看提交', 'View submission')) : null,
-      h('button', { type: 'button', className: 'pg-button', onClick: () => compareChallenge(challenge) }, msg('冲榜对比 →', 'Compare SOTA →')));
+        active: workbenchActive && view === 'controller' && controllerStage === 'map' }));
   };
   const workspaceLoadError = msg('无法读取工作区，请重启 DSH 后重试。', 'Could not load workspaces. Restart DSH and try again.');
   const workspaceLoading = msg('正在读取工作区…', 'Loading workspaces…');
@@ -928,11 +892,6 @@ function ControllerPanel(props) {
   const showTaskPane = view === 'controller' && railVisible;
   const hasExternalCodexChats = Boolean(workspaceId && expectedId && props.codexChats);
   const showExternalCodexChats = workbenchActive && showTaskPane;
-  const openTaskList = () => {
-    pane.focus = 'list';
-    setControllerStage('map');
-    if (pane.body?.clientWidth <= 720) setShowTasks(false);
-  };
   const toggleCollaborationMap = () => {
     pane.focus = '';
     setControllerStage(controllerStage === 'map' ? 'chat' : 'map');
@@ -961,26 +920,15 @@ function ControllerPanel(props) {
   }
   const collaboration = {
     stage: controllerStage,
-    onStageChange: setControllerStage,
-    telemetry: h(React.Fragment, null,
-      h(CollaborationTelemetry, { rows: taskRows, pendingCount: pendingIds.size, mapOpen: controllerStage === 'map', onOpen: toggleCollaborationMap }),
-      controllerStage === 'chat' && frontierChallenge ? h(SotaSummary, { query: props.query, challenge: frontierChallenge,
-        account: taskAccount, active: workbenchActive && view === 'controller', revision: JSON.stringify([authRevision, taskRevision, taskRetry]) }) : null),
-    frontier: h(React.Fragment, null,
-      frontierChallenges.length ? h('div', { className: 'pg-frontier-toolbar' },
-        h('select', { 'aria-label': msg('冲榜赛题', 'Challenge to compare'),
-          value: JSON.stringify([frontierChallenge.baseUrl, frontierChallenge.id]), onChange: (event) => {
-            const challenge = frontierChallenges.find((item) => JSON.stringify([item.baseUrl, item.id]) === event.target.value);
-            if (challenge) setFrontierChoice({ workspaceId, challenge });
-          } }, frontierChallenges.map((challenge) => h('option', { key: JSON.stringify([challenge.baseUrl, challenge.id]),
-            value: JSON.stringify([challenge.baseUrl, challenge.id]) }, challenge.title || challenge.id)))) : null,
-      h(SotaFrontier, { key: JSON.stringify([workspaceId, expectedId, frontierChallenge?.baseUrl, frontierChallenge?.id, taskAccount]),
-        query: props.query, challenge: frontierChallenge, account: taskAccount, tasks: taskRows ?? [],
-        revision: JSON.stringify([authRevision, taskRevision, taskRetry]),
-        active: workbenchActive && view === 'controller' && controllerStage === 'frontier',
-        renderChallengeActions: (challenge) => h(ChallengeActionBar, { ...props, ...taskActions, challenge, workspaceId,
-          baseUrl: challenge.baseUrl, archivedSessionIds: workspaces.archivedSessionIds,
-          active: workbenchActive && view === 'controller' && controllerStage === 'frontier' }) })),
+    onStageChange: (stage) => {
+      setControllerStage(stage);
+      if (stage === 'map') {
+        pane.focus = 'list';
+        if (pane.body?.clientWidth <= 720) setShowTasks(false);
+      }
+    },
+    telemetry: h(CollaborationTelemetry, { rows: taskRows, pendingCount: pendingIds.size,
+      mapOpen: controllerStage === 'map', onOpen: toggleCollaborationMap }),
     map: h(CollaborationMap, { key: expectedId, rows: tasks?.kind === 'ready' ? tasks.rows : undefined,
       failed: tasks?.kind === 'unavailable', onRefresh: refreshTaskList, notice: !railVisible && controllerMessage(taskActionStatus),
       projectionError: !railVisible && projectionError,
@@ -1115,8 +1063,6 @@ function ControllerPanel(props) {
               failureOpen && failureOpen === failureOpenScope ? h('p', { className: 'pg-error', role: 'alert' },
                 msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')) : null,
               taskInspector,
-              !selectedTask && expectedId ? h('button', { type: 'button', className: 'pg-button pg-controller-list-entry',
-                ref: (node) => { pane.listEntry = node; }, onClick: openTaskList }, msg('查看协同图谱', 'View collaboration map')) : null,
               taskRailStatus,
               showOnboarding ? h('button', { type: 'button', className: 'pg-button', onClick: () => browse() }, msg('浏览赛题', 'Browse challenges')) : null,
               taskActionStatus ? h('p', { role: 'status' }, controllerMessage(taskActionStatus)) : null,

@@ -23,8 +23,14 @@ function workerCaption(row) {
     : msg('暂无任务摘要', 'No task summary available'));
 }
 
+function collaboration(row) {
+  return { role: row.collaboration?.role ?? row.role, dependsOn: row.collaboration?.dependsOn ?? row.dependsOn,
+    reviews: row.collaboration?.reviews ?? row.reviews };
+}
+
 function workerColumn(row) {
-  if (['baseline', 'planner', 'decompose'].includes(row.role)) return 1;
+  row = collaboration(row);
+  if (['plan', 'baseline', 'planner', 'decompose'].includes(row.role)) return 1;
   if (['reviewer', 'review'].includes(row.role) || row.reviews?.length) return 3;
   return 2;
 }
@@ -32,9 +38,9 @@ function workerColumn(row) {
 function groupRelations(rows) {
   const ids = new Set(rows.map((row) => row.childId));
   return rows.flatMap((row) => [
-    ...[...new Set(row.dependsOn ?? [])].filter((id) => id !== row.childId && ids.has(id))
+    ...[...new Set(collaboration(row).dependsOn ?? [])].filter((id) => id !== row.childId && ids.has(id))
       .map((id) => ({ key: JSON.stringify(['depends', row.childId, id]), from: id, to: row.childId, owner: row.childId, kind: 'depends' })),
-    ...(row.reviews ?? []).map((review) => typeof review === 'string' ? { childId: review } : review)
+    ...(collaboration(row).reviews ?? []).map((review) => typeof review === 'string' ? { childId: review } : review)
       .filter((review, index, reviews) => review.childId !== row.childId && ids.has(review.childId)
         && reviews.findIndex((item) => item.childId === review.childId) === index)
       .map((review) => ({ key: JSON.stringify(['reviews', row.childId, review.childId]), from: row.childId,
@@ -59,34 +65,37 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
   }[evidence];
   const stamp = row.state === 'running' ? taskRunningTime(row, language, now) : taskRowTime(row, language, now);
   const caption = workerCaption(row);
-  const role = row.role ? `${msg('Agent 报告', 'Agent report')} · ${msg('角色', 'Role')}: ${row.role}` : null;
+  const reportedRole = collaboration(row).role;
+  const roleLabel = { plan: msg('拆解', 'Plan'), solve: msg('求解', 'Solve'), review: msg('核对', 'Review') }[reportedRole] ?? reportedRole;
+  const role = roleLabel ? `${msg('Agent 报告', 'Agent report')} · ${roleLabel}` : null;
   const verdict = row.verdict ? `${msg('Agent 报告', 'Agent report')} · ${msg('结论', 'Verdict')}: ${row.verdict}` : null;
   const state = taskState(row) || msg('状态未知', 'Status unknown');
   const provider = taskProvider(row, language);
   const time = stamp?.duration ? msg(`本轮用时 ${stamp.duration}`, `Current run ${stamp.duration}`) : stamp?.label;
-  return h('button', { ref, type: 'button', className: 'pg-collaboration-card', style,
+  return h('button', { ref, type: 'button', className: 'pg-constellation-node', style, 'data-tone': ['waiting', 'attention'].includes(row.state) ? 'warning' : ['failed', 'error'].includes(row.state) ? 'error' : taskTone(row),
     'data-child-id': row.childId, 'aria-pressed': (selectedTask?.childId ?? selectedTask) === row.childId,
     'aria-label': [workerTitle(row), provider, state, evidenceLabel, time, caption, role, verdict, ...relations].filter(Boolean).join(' · '),
     onClick: () => onSelect(row) },
-  h('strong', null, workerTitle(row)),
-  h('span', { className: 'pg-collaboration-meta' },
-    provider ? h('span', null, provider) : null,
-    h('span', { className: 'pg-collaboration-state', 'data-tone': taskTone(row) }, state)),
-  h('span', { className: 'pg-collaboration-meta' },
-    h('span', { className: 'pg-collaboration-evidence', 'data-evidence': evidence }, evidenceLabel),
-    stamp ? h('time', { dateTime: stamp.dateTime, title: stamp.title }, time) : h('span', null, msg('时间未记录', 'Time not recorded'))),
-  h('span', { className: 'pg-collaboration-caption', title: caption }, caption),
-  verdict ? h('span', { className: 'pg-collaboration-report' }, verdict) : null,
-  relations.length ? h('span', { className: 'pg-sr-only' }, relations.join('; ')) : null);
+  h('span', { className: 'pg-constellation-orb', 'aria-hidden': true },
+    row.provider === 'codex' ? 'CX' : row.provider === 'dsh' || ['continuable', 'one-shot'].includes(row.mode) ? 'DSH' : '?'),
+  h('span', { className: 'pg-constellation-copy' },
+    h('span', { className: 'pg-constellation-title' }, h('strong', null, workerTitle(row)),
+      stamp ? h('time', { dateTime: stamp.dateTime, title: stamp.title }, stamp.duration || stamp.label) : null,
+      role ? h('span', { className: 'pg-collaboration-role', title: role }, roleLabel) : null),
+    h('span', { className: 'pg-collaboration-caption', title: caption }, caption),
+    h('span', { className: 'pg-constellation-evidence' },
+      h('span', { 'data-evidence': evidence }, evidenceLabel), state && state !== caption ? ` · ${state}` : null)),
+  verdict || relations.length ? h('span', { className: 'pg-sr-only' }, [verdict, ...relations].filter(Boolean).join('; ')) : null);
+
 }
 
-function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActions }) {
+function ChallengeGroup({ group, visible, active, cardProps }) {
   const graph = React.useRef(null);
   const hub = React.useRef(null);
   const nodes = React.useRef(new Map());
   const [paths, setPaths] = React.useState([]);
   const { rows, challenge } = group;
-  const explicit = rows.some((row) => row.role || row.dependsOn?.length || row.reviews?.length);
+  const explicit = rows.some((row) => { const info = collaboration(row); return info.role || info.dependsOn?.length || info.reviews?.length; });
   const relations = groupRelations(rows);
   const byId = new Map(rows.map((row) => [row.childId, row]));
   const edges = explicit ? relations : rows.map((row) => ({ key: row.childId, from: null, to: row.childId }));
@@ -106,40 +115,18 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
         const source = edge.from === null ? hub.current : nodes.current.get(edge.from);
         const target = nodes.current.get(edge.to);
         if (!source || !target) return [];
-        const a = source.getBoundingClientRect();
-        const b = target.getBoundingClientRect();
+        const a = (source.querySelector?.('.pg-constellation-orb') ?? source).getBoundingClientRect();
+        const b = (target.querySelector?.('.pg-constellation-orb') ?? target).getBoundingClientRect();
         if (!a.width || !b.width) return [];
-        const horizontal = a.right <= b.left || b.right <= a.left;
         const forward = a.left < b.left;
-        const x1 = (horizontal && !forward ? a.left : a.right) - origin.left;
+        const x1 = (forward ? a.right : a.left) - origin.left;
         const y1 = a.top + a.height / 2 - origin.top;
-        const x2 = (horizontal && forward ? b.left : b.right) - origin.left;
+        const x2 = (forward ? b.left : b.right) - origin.left;
         const y2 = b.top + b.height / 2 - origin.top;
-        const adjacent = horizontal && Math.abs(x2 - x1) <= 40;
-        const sourceLane = horizontal ? x1 + (forward ? 12 : -12) : origin.width - 4;
-        const targetLane = horizontal ? x2 + (forward ? -12 : 12) : origin.width - 4;
-        const labelIndex = edges.filter((item) => item.from === edge.from && item.verdict).findIndex((item) => item.key === edge.key);
-        const x = a.left + a.width / 2 - origin.left;
-        const y = a.bottom - origin.top + 14 + labelIndex * 24;
-        let d;
-        if (edge.verdict) {
-          d = `M ${x} ${a.bottom - origin.top} L ${x} ${y} L ${sourceLane} ${y}`;
-          if (horizontal && !adjacent) d += ` L ${sourceLane} 4 L ${targetLane} 4`;
-          d += ` C ${targetLane} ${y}, ${targetLane} ${y2}, ${x2} ${y2}`;
-        } else if (adjacent) {
-          const bend = (x1 + x2) / 2;
-          d = `M ${x1} ${y1} C ${bend} ${y1}, ${bend} ${y2}, ${x2} ${y2}`;
-        } else if (horizontal) {
-          d = `M ${x1} ${y1} Q ${sourceLane} ${y1} ${sourceLane} ${y1 - 12} L ${sourceLane} 4 L ${targetLane} 4 L ${targetLane} ${y2 - 12} Q ${targetLane} ${y2} ${x2} ${y2}`;
-        } else if (edge.from === null && b.width < (origin.width - 32) / 2) {
-          const middle = origin.width / 2;
-          const top = b.top - origin.top;
-          const targetCenter = b.left + b.width / 2 - origin.left;
-          d = `M ${a.left + a.width / 2 - origin.left} ${a.bottom - origin.top} L ${middle} ${top - 10} C ${middle} ${top - 10}, ${targetCenter} ${top - 10}, ${targetCenter} ${top}`;
-        } else {
-          d = `M ${x1} ${y1} C ${sourceLane} ${y1}, ${sourceLane} ${y2}, ${x2} ${y2}`;
-        }
-        return [{ key: edge.key, d, x, y, width: Math.min(184, a.width - 8) }];
+        const bend = Math.max(40, Math.abs(x2 - x1) * .5);
+        const direction = forward ? 1 : -1;
+        const d = `M ${x1} ${y1} C ${x1 + bend * direction} ${y1}, ${x2 - bend * direction} ${y2}, ${x2} ${y2}`;
+        return [{ key: edge.key, d, x: (x1 + x2) / 2, y: (y1 + y2) / 2, width: 150 }];
       }) : [];
       setPaths((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
     };
@@ -163,13 +150,9 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
     };
   }, [visible, active, layoutKey]);
 
-  const counts = [1, 2, 3].map((column) => rows.filter((row) => workerColumn(row) === column).length);
   const positions = [0, 0, 0];
   const labels = [msg('拆解与基线', 'Planning & baseline'), msg('并行求解', 'Parallel solving'), msg('交叉核对', 'Cross-checking')];
-  return h('section', { className: 'pg-collaboration-group', hidden: !visible, 'aria-label': challengeTitle(challenge) },
-    h('div', { className: 'pg-collaboration-challenge' },
-      h('div', null, h('h3', null, challengeTitle(challenge)), h('small', null, challenge.id, ' · ', challenge.baseUrl)),
-      visible && renderChallengeActions ? renderChallengeActions({ challenge, rows }) : null),
+  return h('section', { className: 'pg-collaboration-group', hidden: !visible, 'aria-label': `${challengeTitle(challenge)} · ${challenge.id} · ${challenge.baseUrl}` },
     h('div', { className: 'pg-collaboration-graph', ref: graph, 'data-explicit': explicit },
       h('svg', { className: 'pg-collaboration-links', 'aria-hidden': true, focusable: false },
         paths.map((path) => {
@@ -183,16 +166,17 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
               'data-running': active && visible && byId.get(edge.owner ?? edge.to)?.state === 'running' }),
             label ? h('g', { className: 'pg-collaboration-verdict', transform: `translate(${path.x},${path.y})` },
               h('title', null, label),
-              h('rect', { x: -width / 2, y: -10, width, height: 20, rx: 4 }),
+              h('rect', { x: -width / 2, y: -10, width, height: 20, rx: 10 }),
               h('text', { textAnchor: 'middle', dominantBaseline: 'central' }, [...label].length * 9 > width - 20
                 ? `${[...label].slice(0, Math.max(1, Math.floor((width - 20) / 9) - 1)).join('')}…` : label)) : null);
         })),
       explicit ? null : h('div', { key: 'hub', ref: hub, className: 'pg-collaboration-hub',
-        style: { '--pg-map-rows': Math.max(1, Math.ceil(rows.length / 2)) } },
+        style: { '--pg-map-rows': Math.max(1, rows.length) } },
+      h('span', { className: 'pg-constellation-orb pg-constellation-core', 'aria-hidden': true }, h('span', null)),
       h('strong', null, msg('工作区主控', 'Workspace controller')),
-      h('small', null, msg(`${rows.length} 个关联 Agent 任务`, `${rows.length} linked agent ${rows.length === 1 ? 'task' : 'tasks'}`))),
+      h('small', null, msg(`${rows.length} 个执行单元`, `${rows.length} workers`))),
       ...labels.map((label, index) => explicit ? h('div', { key: `column-${index}`, className: 'pg-collaboration-column',
-        style: { '--pg-map-column': index + 1, '--pg-map-stack-row': index + 1 + counts.slice(0, index).reduce((sum, count) => sum + count, 0) } }, label) : null),
+        style: { '--pg-map-column': index + 1 } }, label) : null),
       ...rows.map((row, index) => {
         const column = workerColumn(row);
         const position = ++positions[column - 1];
@@ -203,11 +187,8 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
         });
         if (!explicit) relationText.push(msg(`所属赛题：${challengeTitle(challenge)}`, `Challenge: ${challengeTitle(challenge)}`));
         return h(WorkerCard, { ...cardProps, key: row.childId, row, nodes: nodes.current, relations: relationText,
-          style: { marginBottom: relations.filter((edge) => edge.from === row.childId && edge.verdict).length * 24,
-            '--pg-map-column': explicit ? column : index % 2 + 2,
-            '--pg-map-row': explicit ? position + 1 : Math.floor(index / 2) + 1,
-            '--pg-map-mobile-column': index % 2 + 1, '--pg-map-mobile-row': Math.floor(index / 2) + 2,
-            '--pg-map-stack-row': explicit ? column + position + counts.slice(0, column - 1).reduce((sum, count) => sum + count, 0) : index + 2 } });
+          style: { '--pg-map-column': explicit ? column : 2,
+            '--pg-map-row': explicit ? position + 1 : index + 1 } });
       })));
 }
 
@@ -231,6 +212,10 @@ export function CollaborationMap({ rows, selectedTask, onSelect, active = true, 
     groups.get(key).rows.push(row);
   }
   const entries = [...groups.values()];
+  const platformConflicts = new Set(entries.filter(({ challenge }) => entries.some((group) =>
+    group.challenge.id === challenge.id && group.challenge.baseUrl !== challenge.baseUrl)).map(({ challenge }) => challenge.id));
+  const challengeIdentity = (challenge) => platformConflicts.has(challenge.id)
+    ? `${challenge.id} · ${challenge.baseUrl.replace(/\/$/, '')}` : challenge.id;
   const selectedId = selectedTask?.childId ?? selectedTask;
   const selectedGroup = entries.find((group) => group.rows.some((row) => row.childId === selectedId));
   const fallback = selectedGroup ?? entries.find((group) => group.rows.some((row) => row.state === 'running')) ?? entries[0];
@@ -254,23 +239,28 @@ export function CollaborationMap({ rows, selectedTask, onSelect, active = true, 
   const cardProps = { selectedTask, onSelect, rowRefs, language, now };
   return h('section', { className: 'pg-collaboration-map', hidden: !active },
     h('style', null, collaborationMapCss),
-    h('div', { className: 'pg-collaboration-heading' },
-      h('h2', { ref: headingRef, tabIndex: -1 }, msg('协同图谱', 'Collaboration map')),
-      updated && rows ? h('time', { 'data-map-updated': true, dateTime: updated.dateTime, title: updated.title },
-        msg('状态更新于 ', 'Updated '), updated.label) : null,
-      onRefresh ? h('button', { type: 'button', className: 'pg-button', onClick: onRefresh }, msg('刷新任务', 'Refresh tasks')) : null,
-      entries.length > 1 ? h('label', { className: 'pg-collaboration-selector' }, msg('赛题', 'Challenge'),
-        h('select', { value: shown, onChange: (event) => setChosen(event.target.value) }, entries.map((group) =>
-          h('option', { key: group.key, value: group.key }, `${challengeTitle(group.challenge)} · ${group.challenge.id} · ${group.challenge.baseUrl}`)))) : null),
-    h('p', { className: 'pg-collaboration-scope' }, msg(
-      '这里展示当前工作区主控关联的 Agent 任务。一个任务可有多次提交，历史评测见「提交记录与评分」。',
-      'This map shows agent tasks linked to this workspace’s controller. One task may have multiple submissions. See Submission history & scores for evaluation records.')),
+    h('h2', { ref: headingRef, tabIndex: -1, className: 'pg-sr-only' }, msg('协同图谱', 'Collaboration map')),
+    h('div', { className: 'pg-collaboration-toolbar' },
+      h('div', { className: 'pg-collaboration-challenge' },
+        entries.length > 1 ? h('select', { 'aria-label': msg('赛题', 'Challenge'), value: shown,
+          onChange: (event) => setChosen(event.target.value) }, entries.map((group) =>
+          h('option', { key: group.key, value: group.key },
+            entries.some((other) => other.key !== group.key && challengeTitle(other.challenge) === challengeTitle(group.challenge))
+              || platformConflicts.has(group.challenge.id)
+              ? `${challengeTitle(group.challenge)} (${challengeIdentity(group.challenge)})` : challengeTitle(group.challenge))))
+          : h('h3', null, entries[0] ? challengeTitle(entries[0].challenge) : msg('协同图谱', 'Collaboration map')),
+        shown ? h('small', { title: challengeIdentity(groups.get(shown).challenge) }, challengeIdentity(groups.get(shown).challenge)) : null),
+      shown && renderChallengeActions ? renderChallengeActions(groups.get(shown)) : null,
+      onRefresh ? h('button', { type: 'button', className: 'pg-button', onClick: onRefresh,
+        title: updated && rows ? msg(`状态更新于 ${updated.label}`, `Updated ${updated.label}`) : undefined },
+        h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'aria-hidden': true },
+          h('path', { d: 'M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75' })), msg('刷新任务', 'Refresh tasks')) : null),
     notice ? h('p', { className: 'pg-collaboration-status', role: 'status' }, notice) : null,
     projectionError ? h('p', { className: 'pg-error', role: 'alert', 'data-projection-errors': true }, projectionError) : null,
     failed ? h('p', { className: 'pg-collaboration-status', role: 'alert' }, msg('无法读取任务，请刷新后重试。', 'Could not load tasks. Refresh to retry.'))
       : rows === undefined ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
       : !rows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('暂无任务', 'No tasks yet')) : null,
-    ...entries.map((group) => h(ChallengeGroup, { key: group.key, group, visible: group.key === shown, active, cardProps, renderChallengeActions })),
+    ...entries.map((group) => h(ChallengeGroup, { key: group.key, group, visible: group.key === shown, active, cardProps })),
     unlinked.length ? h('section', { className: 'pg-collaboration-extras' },
       h('h3', null, msg('没有对上赛题的任务', 'Tasks without a matched challenge')),
       h('div', { className: 'pg-collaboration-list' }, unlinked.map((row) => h(WorkerCard, { ...cardProps, key: row.childId, row })))) : null,
@@ -309,7 +299,7 @@ export function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen
   const running = workers.filter((row) => row.state === 'running');
   const updated = (row) => Math.max(workerUpdated(row), observed.get(row.childId)?.time ?? 0);
   const relevant = (running.length ? running : workers).reduce((latest, row) => updated(row) > updated(latest) ? row : latest);
-  const counts = msg(`${running.length} 运行中 / ${pendingCount} 待处理`, `${running.length} running / ${pendingCount} pending`);
+  const counts = msg(`${running.length} 运行中 · ${pendingCount} 待处理`, `${running.length} running · ${pendingCount} pending`);
   const caption = `${workerTitle(relevant)} · ${workerCaption(relevant)}`;
   const action = mapOpen ? msg('返回主控对话', 'Return to controller chat') : msg('打开协同图谱', 'Open collaboration map');
   return h(React.Fragment, null, h('style', null, collaborationMapCss),
@@ -318,11 +308,9 @@ export function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen
     h('span', { className: 'pg-collaboration-telemetry-count' },
       h('span', { className: 'pg-collaboration-telemetry-dot', 'aria-hidden': true }),
       msg(`${running.length} 运行中`, `${running.length} running`)),
+    h('span', { 'aria-hidden': true }, '·'),
     h('span', { className: 'pg-collaboration-telemetry-count', 'data-pending': Boolean(pendingCount) },
       h('span', { className: 'pg-collaboration-telemetry-dot', 'aria-hidden': true }),
       msg(`${pendingCount} 待处理`, `${pendingCount} pending`)),
-    h('span', { className: 'pg-collaboration-caption', title: caption }, caption),
-    h('span', { className: 'pg-collaboration-telemetry-action' },
-      h('span', { className: 'pg-collaboration-telemetry-action-full' }, mapOpen ? msg('返回对话', 'Back to chat') : msg('查看图谱', 'View map')),
-      h('span', { className: 'pg-collaboration-telemetry-action-short' }, mapOpen ? msg('对话', 'Chat') : msg('图谱', 'Map')))));
+    h('span', { className: 'pg-collaboration-caption', title: caption }, caption)));
 }
