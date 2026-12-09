@@ -1802,6 +1802,12 @@ function preferenceIcon(kind) {
     svg,
     h("path", { d: "M3 5h12M9 2v3m3 0c-.7 5.4-4.3 9.2-9 12m2-9c1.3 3.2 3.5 5.6 6.5 7.4M13 21l4.5-11L22 21m-7.4-3.5h5.8" })
   );
+  if (kind === "appearance") return h(
+    "svg",
+    svg,
+    h("path", { d: "m9.5 3-.5 2-1.5.9-2-.6-2.5 4.4L4 11v2l-1.5 1.3L5 18.7l2-.6L8.5 19l.5 2h5l.5-2 1.5-.9 2 .6 2.5-4.4L19 13v-2l1.5-1.3L18 5.3l-2 .6L14.5 5l-.5-2Z" }),
+    h("circle", { cx: 12, cy: 12, r: 3 })
+  );
   return h(
     "svg",
     svg,
@@ -1815,34 +1821,107 @@ function preferenceIcon(kind) {
   );
 }
 __name(preferenceIcon, "preferenceIcon");
+var openMenus = /* @__PURE__ */ new Set();
 function PreferenceMenu({ kind }) {
-  const { label: label2, options: options2, preference } = appearance(kind, true);
+  const combined = kind === "appearance";
+  const menus = (combined ? ["language", "theme"] : [kind]).map((kind2) => ({ kind: kind2, ...appearance(kind2, true) }));
+  const label2 = combined ? msg("语言和主题设置", "Language and theme settings") : menus[0].label;
   const id = (0, import_react8.useId)();
   const root = (0, import_react8.useRef)(null);
+  const leaveTimer = (0, import_react8.useRef)(null);
+  const focusOnOpen = (0, import_react8.useRef)(true);
   const [open, setOpen] = (0, import_react8.useState)(false);
-  const selectedLabel = options2.find(([value]) => value === preference)[1];
+  const selectedLabel = combined ? "" : menus[0].options.find(([value]) => value === menus[0].preference)[1];
+  function cancelLeave() {
+    clearTimeout(leaveTimer.current);
+    leaveTimer.current = null;
+  }
+  __name(cancelLeave, "cancelLeave");
+  const entry = (0, import_react8.useRef)({ dismiss: null });
+  entry.current.dismiss = () => {
+    cancelLeave();
+    setOpen(false);
+  };
+  function openMenu(focus = false) {
+    cancelLeave();
+    for (const peer of openMenus) {
+      if (peer !== entry.current) peer.dismiss?.();
+    }
+    focusOnOpen.current = focus;
+    setOpen(true);
+  }
+  __name(openMenu, "openMenu");
+  (0, import_react8.useEffect)(() => {
+    const current = entry.current;
+    openMenus.add(current);
+    return () => {
+      openMenus.delete(current);
+      cancelLeave();
+    };
+  }, []);
   (0, import_react8.useEffect)(() => {
     if (!open) return;
     const node = root.current;
-    node.querySelector("[aria-checked=true]")?.focus();
+    if (focusOnOpen.current) node.querySelector("[aria-checked=true]")?.focus();
     const dismissOutside = /* @__PURE__ */ __name((event) => {
-      if (!node.contains(event.target)) setOpen(false);
+      if (!node.contains(event.target)) {
+        cancelLeave();
+        setOpen(false);
+      }
     }, "dismissOutside");
+    const dismissEscape = /* @__PURE__ */ __name((event) => {
+      if (event.key === "Escape") {
+        cancelLeave();
+        setOpen(false);
+      }
+    }, "dismissEscape");
     node.ownerDocument.addEventListener("pointerdown", dismissOutside, true);
-    return () => node.ownerDocument.removeEventListener("pointerdown", dismissOutside, true);
+    node.ownerDocument.addEventListener("keydown", dismissEscape);
+    return () => {
+      node.ownerDocument.removeEventListener("pointerdown", dismissOutside, true);
+      node.ownerDocument.removeEventListener("keydown", dismissEscape);
+    };
   }, [open]);
   function close() {
+    cancelLeave();
     setOpen(false);
     root.current?.querySelector("[aria-haspopup=menu]")?.focus();
   }
   __name(close, "close");
+  function optionRows({ kind: kind2, options: options2, preference }) {
+    return options2.map(([value, text, lang]) => h("button", {
+      key: value ?? "follow",
+      type: "button",
+      role: "menuitemradio",
+      "aria-checked": preference === value,
+      tabIndex: -1,
+      onClick: /* @__PURE__ */ __name(() => {
+        setPreference(kind2, value);
+        close();
+      }, "onClick")
+    }, h("span", { lang }, text), h("span", { "aria-hidden": true }, preference === value ? "✓" : "")));
+  }
+  __name(optionRows, "optionRows");
   return h(
     "div",
     {
       className: "pg-preference",
       ref: root,
+      onPointerEnter: cancelLeave,
+      onPointerLeave: /* @__PURE__ */ __name((event) => {
+        if (combined || event.pointerType === "touch") return;
+        cancelLeave();
+        leaveTimer.current = setTimeout(() => {
+          leaveTimer.current = null;
+          if (root.current?.contains(root.current.ownerDocument.activeElement)) close();
+          else setOpen(false);
+        }, 150);
+      }, "onPointerLeave"),
       onBlur: /* @__PURE__ */ __name((event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          cancelLeave();
+          setOpen(false);
+        }
       }, "onBlur"),
       onKeyDown: /* @__PURE__ */ __name((event) => {
         if (open && event.key === "Escape") {
@@ -1860,11 +1939,21 @@ function PreferenceMenu({ kind }) {
       "aria-haspopup": "menu",
       "aria-expanded": open,
       "aria-controls": open ? id : void 0,
-      onClick: /* @__PURE__ */ __name(() => setOpen(!open), "onClick"),
+      onPointerEnter: /* @__PURE__ */ __name((event) => {
+        if (combined || event.pointerType === "touch") return;
+        openMenu(false);
+      }, "onPointerEnter"),
+      onClick: /* @__PURE__ */ __name(() => {
+        if (open) {
+          cancelLeave();
+          setOpen(false);
+        } else openMenu(true);
+      }, "onClick"),
       onKeyDown: /* @__PURE__ */ __name((event) => {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
-          setOpen(true);
+          openMenu(true);
+          if (open) root.current?.querySelector("[aria-checked=true]")?.focus();
         }
       }, "onKeyDown")
     }, preferenceIcon(kind)),
@@ -1874,7 +1963,7 @@ function PreferenceMenu({ kind }) {
       "aria-label": label2,
       className: "pg-preference-menu",
       onKeyDown: /* @__PURE__ */ __name((event) => {
-        const rows = Array.from(event.currentTarget.children);
+        const rows = Array.from(event.currentTarget.querySelectorAll("[role=menuitemradio]"));
         const index = rows.indexOf(event.target);
         const target = { ArrowDown: (index + 1) % rows.length, ArrowUp: (index + rows.length - 1) % rows.length, Home: 0, End: rows.length - 1 }[event.key];
         if (target !== void 0) {
@@ -1882,17 +1971,12 @@ function PreferenceMenu({ kind }) {
           rows[target].focus();
         }
       }, "onKeyDown")
-    }, options2.map(([value, text, lang]) => h("button", {
-      key: value ?? "follow",
-      type: "button",
-      role: "menuitemradio",
-      "aria-checked": preference === value,
-      tabIndex: -1,
-      onClick: /* @__PURE__ */ __name(() => {
-        setPreference(kind, value);
-        close();
-      }, "onClick")
-    }, h("span", { lang }, text), h("span", { "aria-hidden": true }, preference === value ? "✓" : "")))) : h("span", { className: "pg-preference-tip", role: "tooltip", id: id + "-tip" }, label2 + " · " + selectedLabel)
+    }, combined ? menus.map((menu) => h(
+      "div",
+      { key: menu.kind, role: "group", "aria-label": menu.label },
+      h("div", { className: "pg-preference-heading", "aria-hidden": true }, menu.label),
+      optionRows(menu)
+    )) : optionRows(menus[0])) : h("span", { className: "pg-preference-tip", role: "tooltip", id: id + "-tip" }, label2 + (selectedLabel ? " · " + selectedLabel : ""))
   );
 }
 __name(PreferenceMenu, "PreferenceMenu");
@@ -3889,31 +3973,30 @@ var embeddedThemeTokens = {
 };
 var embeddedThemeCss = Object.entries(embeddedThemeTokens).flatMap(([color, tokens]) => tokens.map((token) => `    --${token}:var(--pg-${color});`)).join("\n");
 var controllerPanelCss = `
-  .pg-controller { height:100%; min-height:0; display:flex; flex-direction:column; background:var(--pg-base); }
-  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
-  .pg-controller-brand { display:flex; align-items:center; gap:10px; padding:0; border:0; color:var(--pg-text); background:transparent; cursor:pointer; }
+  .pg-controller { height:100%; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--pg-base); container:pg-controller / inline-size; }
+  .pg-controller-bar { box-sizing:border-box; flex:none; display:flex; align-items:center; flex-wrap:nowrap; min-width:0; gap:8px 18px; min-height:56px; padding:0 var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-bar); }
+  .pg-controller-brand { display:flex; flex:none; align-items:center; gap:10px; padding:0; border:0; color:var(--pg-text); background:transparent; cursor:pointer; }
   .pg-controller-brand:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px; }
   .pg-controller-brand img { flex:none; }
   .pg-controller-brand strong { margin:0; font-size:15px; font-weight:600; letter-spacing:-.01em; }
   .pg-controller-brand small { font:10.5px/1.55 var(--pg-font-mono); color:var(--pg-label); border:1px solid var(--pg-control-line); border-radius:var(--pg-r4); padding:1px 5px; }
-  .pg-controller-workspace { position:relative; box-sizing:border-box; display:flex; align-items:center; gap:10px; height:var(--pg-h36); min-width:min(100%, 230px); max-width:min(100%, 280px); padding:0 10px 0 12px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
+  .pg-controller-workspace { position:relative; box-sizing:border-box; display:flex; flex:0 2 200px; align-items:center; gap:10px; height:var(--pg-h36); min-width:0; max-width:240px; padding:0 10px 0 12px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-workspace:not(:has(select:disabled)):hover { background:var(--pg-hover); border-color:var(--pg-input-outline); }
   .pg-controller-workspace > svg { color:var(--pg-muted); flex:none; }
-  .pg-controller-workspace-text { display:grid; flex:1; min-width:0; line-height:1.2; }
+  .pg-controller-workspace-text { display:block; flex:1; min-width:0; max-width:180px; line-height:1.2; }
   .pg-controller-workspace-text > span { font-size:13px; font-weight:500; }
-  .pg-controller-workspace-text small { font:10.5px/1.2 var(--pg-font-mono); color:var(--pg-label); }
-  .pg-controller-workspace-text > * { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pg-controller-workspace-text > span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .pg-controller-workspace select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
   .pg-controller-workspace select:disabled { cursor:default; }
   .pg-controller-workspace:has(select:disabled) { color:var(--pg-label); }
   .pg-controller-bar button { font-family:inherit; }
   .pg-controller-account-mark { display:grid; place-items:center; width:24px; height:24px; margin-left:-4px; border-radius:5px; background:var(--pg-hover); color:var(--pg-accent); font:10.5px/1 var(--pg-font-mono); }
   .pg-controller :is(.pg-controller-workspace:focus-within,.pg-controller-tab:focus-visible,.pg-controller-icon:focus-visible,.pg-controller-connection:focus-visible,.pg-release-indicator:focus-visible,.pg-preference-menu button:focus-visible,.pg-controller-resize:focus-visible,.pg-controller-tasks summary:focus-visible,.pg-controller-row:focus-visible) { outline:2px solid var(--pg-accent); outline-offset:-2px; }
-  .pg-controller-tabs { display:flex; align-self:stretch; min-height:54px; gap:2px; }
-  .pg-controller-tab { padding:0 12px; border:0; border-bottom:2px solid transparent; background:transparent; color:var(--pg-muted); font-size:14px; font-weight:500; cursor:pointer; }
+  .pg-controller-tabs { display:flex; flex:0 1 auto; min-width:0; align-self:stretch; min-height:54px; gap:2px; overflow-x:auto; scrollbar-width:none; }
+  .pg-controller-tab { flex:none; padding:0 12px; border:0; border-bottom:2px solid transparent; background:transparent; color:var(--pg-muted); font-size:14px; font-weight:500; white-space:nowrap; cursor:pointer; }
   .pg-controller-tab:hover,.pg-controller-tab[aria-selected=true] { color:var(--pg-text); }
   .pg-controller-tab[aria-selected=true] { border-bottom-color:var(--pg-accent); font-weight:600; }
-  .pg-controller-account { display:flex; align-items:center; flex-wrap:wrap; gap:var(--pg-s8); margin-left:auto; }
+  .pg-controller-account { display:flex; flex:none; align-items:center; flex-wrap:nowrap; gap:var(--pg-s8); margin-left:auto; }
   .pg-controller-account :is(.pg-controller-icon,.pg-controller-connection,.pg-release-indicator) { box-sizing:border-box; height:var(--pg-h36); border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); color:var(--pg-muted); cursor:pointer; }
   .pg-controller-account :is(.pg-controller-icon,.pg-controller-connection,.pg-release-indicator):hover { background:var(--pg-hover); border-color:var(--pg-input-outline); color:var(--pg-text); }
   .pg-controller-account .pg-release-indicator { display:inline-flex; align-items:center; gap:6px; padding:0 10px; font-size:12.5px; color:var(--pg-info); border-color:var(--pg-info-line); background:var(--pg-info-soft); white-space:nowrap; }
@@ -3924,9 +4007,14 @@ var controllerPanelCss = `
   .pg-controller-icon { display:grid; place-items:center; flex:none; width:var(--pg-h36); padding:0; }
   .pg-controller-account .pg-controller-icon[aria-expanded=true] { background:var(--pg-hover); }
   .pg-preference { position:relative; flex:none; }
-  .pg-preference-menu,.pg-preference-tip { position:absolute; z-index:20; top:calc(100% + 4px); right:0; width:max-content; max-width:calc(100vw - 16px); box-sizing:border-box; background:var(--pg-control); border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); box-shadow:0 4px 12px rgba(0,0,0,.24); }
-  .pg-preference-menu { padding:var(--pg-s4); }
-  .pg-preference-menu button { display:flex; align-items:center; justify-content:space-between; gap:var(--pg-s12); width:100%; min-height:var(--pg-h30); padding:4px 8px; text-align:start; border:0; border-radius:var(--pg-r4); background:transparent; color:inherit; cursor:pointer; }
+  .pg-preference-menu,.pg-preference-tip { position:absolute; z-index:20; top:calc(100% + 6px); right:0; width:max-content; max-width:calc(100vw - 16px); box-sizing:border-box; background:var(--pg-control); border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); box-shadow:0 8px 24px rgba(15,23,42,.14),0 1px 3px rgba(15,23,42,.08); }
+  .pg-preference-menu { min-width:148px; padding:6px; transform-origin:top right; animation:pg-menu-in 140ms cubic-bezier(.16,1,.3,1); }
+  @keyframes pg-menu-in { from { opacity:0; transform:translateY(-4px) scale(.98); } to { opacity:1; transform:translateY(0) scale(1); } }
+  @media(prefers-reduced-motion:reduce) { .pg-preference-menu { animation:none; } }
+  .pg-preference-menu::before { content:''; position:absolute; left:0; right:0; bottom:100%; height:8px; }
+  .pg-preference-heading { padding:6px 10px 4px; color:var(--pg-label); font-size:11.5px; font-weight:500; }
+  .pg-preference-menu [role=group] + [role=group] { margin-top:4px; padding-top:4px; border-top:1px solid var(--pg-control-line); }
+  .pg-preference-menu button { display:flex; align-items:center; justify-content:space-between; gap:var(--pg-s16); width:100%; min-height:32px; padding:5px 10px; text-align:start; font-size:13px; white-space:nowrap; border:0; border-radius:var(--pg-r6); background:transparent; color:inherit; cursor:pointer; transition:background-color 120ms ease,color 120ms ease; }
   .pg-preference-menu button[aria-checked=true] { color:var(--pg-accent); font-weight:600; }
   .pg-preference-menu button:hover { background:var(--pg-hover); }
   .pg-preference-tip { visibility:hidden; padding:5px 8px; font-size:12px; pointer-events:none; }
@@ -4042,10 +4130,24 @@ ${embeddedThemeCss}
   .pg-controller-raw summary { padding:9px var(--pg-s12); cursor:pointer; }
   .pg-controller-raw pre { margin:0; padding:10px var(--pg-s12); border-top:1px solid var(--pg-line); white-space:pre-wrap; overflow-wrap:anywhere; font:11px/1.55 var(--pg-font-mono); }
   .pg-controller-error,.pg-controller-tasks .pg-controller-error { color:var(--pg-error); }
-  @media (max-width:600px) {
-    .pg-controller-bar { gap:4px 8px; padding:4px 8px; }
+  .pg-controller-bar[data-compact=true] { gap:8px; }
+  .pg-controller-bar[data-compact=true] .pg-controller-workspace { flex-basis:160px; }
+  .pg-controller-bar[data-compact=true] .pg-controller-tab { padding-inline:8px; }
+  .pg-controller-bar[data-compact=true] :is(.pg-controller-brand small,.pg-controller-connection-status) { display:none; }
+  @media (width < 860px) {
+    .pg-controller-brand small,.pg-controller-connection-status { display:none; }
+  }
+  @container pg-controller (max-width:740px) {
+    .pg-controller-bar { gap:6px; padding:0 10px; }
+    .pg-controller-brand strong { display:none; }
+    .pg-controller-workspace { flex-basis:120px; padding:0 8px; gap:6px; }
+    .pg-controller-tab { padding-inline:6px; font-size:13px; }
+  }
+  @container pg-controller (max-width:600px) {
+    .pg-controller-bar { gap:4px 6px; padding:4px 8px; }
+    .pg-controller-brand strong { display:none; }
     .pg-controller-tabs { min-height:36px; }
-    .pg-controller-workspace { min-width:0; }
+    .pg-controller-bar[data-compact=true] .pg-controller-workspace { flex-basis:120px; min-width:72px; }
     .pg-controller-chat-head { padding-inline:var(--pg-s12); }
     .pg-controller-tasks { width:min(380px,90%); }
   }
@@ -8409,6 +8511,24 @@ function ControllerPanel(props) {
   const [releaseVisit, setReleaseVisit] = React21.useState(0);
   const [releaseAvailable, setReleaseAvailable] = React21.useState(null);
   const connectionButton = React21.useRef(null);
+  const topbar = React21.useRef(null);
+  const [compactTopbar, setCompactTopbar] = React21.useState(() => window.matchMedia?.("(width < 1060px)").matches ?? false);
+  React21.useEffect(() => {
+    const node = topbar.current;
+    if (!node) return;
+    const measure = /* @__PURE__ */ __name(() => {
+      const width = node.getBoundingClientRect().width;
+      if (width > 0) setCompactTopbar(width < 1060);
+    }, "measure");
+    measure();
+    if (window.ResizeObserver) {
+      const observer = new window.ResizeObserver(measure);
+      observer.observe(node);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
   const settingsOpener = React21.useRef(null);
   const restoreSettingsFocus = React21.useRef(false);
   const openSettings = /* @__PURE__ */ __name((event) => {
@@ -9130,6 +9250,7 @@ function ControllerPanel(props) {
       )
     ) : h("p", { className: "pg-note", role: "status" }, tasks?.kind === "unavailable" ? msg("无法读取任务。", "Could not load tasks.") : msg("正在读取任务…", "Loading tasks…"))
   ) : null;
+  const connectionStatus = { checking: msg("检查中…", "Checking…"), authenticated: msg("已登录", "Signed in"), unauthenticated: msg("未登录", "Signed out"), unavailable: msg("检测失败", "Check failed") }[authStatus];
   return h(
     "div",
     { className: themeClass },
@@ -9137,23 +9258,24 @@ function ControllerPanel(props) {
     workbenchActive && noticeEnabled ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
     h(
       "header",
-      { className: "pg-controller-bar", style: view === "settings" ? { display: "none" } : void 0 },
+      { className: "pg-controller-bar", ref: topbar, "data-compact": compactTopbar, style: view === "settings" ? { display: "none" } : void 0 },
       controllerBrand(() => selectTab("home")),
       h(
         "div",
-        { className: "pg-controller-workspace" },
+        { className: "pg-controller-workspace", title: activeWorkspace?.path },
         lineIcon("M1.75 4.25c0-.83.67-1.5 1.5-1.5h3l1.5 1.75h5c.83 0 1.5.67 1.5 1.5v6c0 .83-.67 1.5-1.5 1.5h-9.5c-.83 0-1.5-.67-1.5-1.5v-7.75Z"),
         h(
           "span",
           { className: "pg-controller-workspace-text" },
-          h("span", { "aria-hidden": true }, activeWorkspace ? activeWorkspace.title || msg("未命名工作区", "Untitled workspace") : msg("选择工作区", "Select workspace")),
-          activeWorkspace?.path ? h("small", { id: "pg-controller-workspace-path", title: activeWorkspace.path }, activeWorkspace.path) : null
+          h("span", { "aria-hidden": true }, activeWorkspace ? activeWorkspace.title || msg("未命名工作区", "Untitled workspace") : msg("选择工作区", "Select workspace"))
         ),
+        activeWorkspace?.path ? h("span", { id: "pg-controller-workspace-path", className: "pg-sr-only" }, activeWorkspace.path) : null,
         lineIcon("M3 4.5 6 7.5l3-3", 12, "0 0 12 12"),
         h(
           "select",
           {
             "aria-label": msg("工作区", "Workspace"),
+            title: activeWorkspace?.path,
             "aria-describedby": activeWorkspace?.path ? "pg-controller-workspace-path" : void 0,
             ref: workspacePicker,
             value: authoringView ? authorWorkspaceId : workspaceId,
@@ -9202,14 +9324,13 @@ function ControllerPanel(props) {
         "div",
         { className: "pg-controller-account" },
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === "controller", open: showVersion }),
-        h(PreferenceMenu, { kind: "language" }),
-        h(PreferenceMenu, { kind: "theme" }),
+        compactTopbar ? h(PreferenceMenu, { key: "appearance", kind: "appearance" }) : [h(PreferenceMenu, { key: "language", kind: "language" }), h(PreferenceMenu, { key: "theme", kind: "theme" })],
         h(
           "button",
-          { className: "pg-controller-connection", ref: connectionButton, title: msg("连接设置", "Connection settings"), "data-status": authStatus, onClick: openSettings },
+          { className: "pg-controller-connection", ref: connectionButton, title: msg("连接设置", "Connection settings"), "aria-label": msg("连接设置", "Connection settings") + " · " + connectionStatus, "data-status": authStatus, onClick: openSettings },
           accountName ? h("span", { className: "pg-controller-account-mark", title: accountName, "aria-hidden": true }, Array.from(accountName).slice(0, 2).join("").toLocaleUpperCase()) : null,
           h("span", { className: "pg-controller-connection-dot", "aria-hidden": true }),
-          { checking: msg("检查中…", "Checking…"), authenticated: msg("已登录", "Signed in"), unauthenticated: msg("未登录", "Signed out"), unavailable: msg("检测失败", "Check failed") }[authStatus]
+          h("span", { className: "pg-controller-connection-status" }, connectionStatus)
         ),
         view === "controller" && expectedId && (showTaskDetails || tasks?.rows?.length > 0) ? h("button", {
           type: "button",

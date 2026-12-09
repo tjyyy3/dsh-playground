@@ -19,35 +19,92 @@ function preferenceIcon(kind) {
     strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
   if (kind === 'language') return h('svg', svg,
     h('path', { d: 'M3 5h12M9 2v3m3 0c-.7 5.4-4.3 9.2-9 12m2-9c1.3 3.2 3.5 5.6 6.5 7.4M13 21l4.5-11L22 21m-7.4-3.5h5.8' }));
+  if (kind === 'appearance') return h('svg', svg,
+    h('path', { d: 'm9.5 3-.5 2-1.5.9-2-.6-2.5 4.4L4 11v2l-1.5 1.3L5 18.7l2-.6L8.5 19l.5 2h5l.5-2 1.5-.9 2 .6 2.5-4.4L19 13v-2l1.5-1.3L18 5.3l-2 .6L14.5 5l-.5-2Z' }),
+    h('circle', { cx: 12, cy: 12, r: 3 }));
   return h('svg', svg,
     h('g', { className: 'pg-theme-sun' }, h('circle', { cx: 12, cy: 12, r: 4 }),
       h('path', { d: 'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5' })),
     h('path', { className: 'pg-theme-moon', d: 'M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z' }));
 }
 
+const openMenus = new Set();
+
 export function PreferenceMenu({ kind }) {
-  const { label, options, preference } = appearance(kind, true);
+  const combined = kind === 'appearance';
+  const menus = (combined ? ['language', 'theme'] : [kind]).map((kind) => ({ kind, ...appearance(kind, true) }));
+  const label = combined ? msg('语言和主题设置', 'Language and theme settings') : menus[0].label;
   const id = useId();
   const root = useRef(null);
+  const leaveTimer = useRef(null);
+  const focusOnOpen = useRef(true);
   const [open, setOpen] = useState(false);
-  const selectedLabel = options.find(([value]) => value === preference)[1];
+  const selectedLabel = combined ? '' : menus[0].options.find(([value]) => value === menus[0].preference)[1];
+
+  function cancelLeave() {
+    clearTimeout(leaveTimer.current);
+    leaveTimer.current = null;
+  }
+
+  const entry = useRef({ dismiss: null });
+  entry.current.dismiss = () => { cancelLeave(); setOpen(false); };
+
+  function openMenu(focus = false) {
+    cancelLeave();
+    for (const peer of openMenus) {
+      if (peer !== entry.current) peer.dismiss?.();
+    }
+    focusOnOpen.current = focus;
+    setOpen(true);
+  }
+
+  useEffect(() => {
+    const current = entry.current;
+    openMenus.add(current);
+    return () => {
+      openMenus.delete(current);
+      cancelLeave();
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     const node = root.current;
-    node.querySelector('[aria-checked=true]')?.focus();
-    const dismissOutside = (event) => { if (!node.contains(event.target)) setOpen(false); };
+    if (focusOnOpen.current) node.querySelector('[aria-checked=true]')?.focus();
+    const dismissOutside = (event) => { if (!node.contains(event.target)) { cancelLeave(); setOpen(false); } };
+    const dismissEscape = (event) => { if (event.key === 'Escape') { cancelLeave(); setOpen(false); } };
     node.ownerDocument.addEventListener('pointerdown', dismissOutside, true);
-    return () => node.ownerDocument.removeEventListener('pointerdown', dismissOutside, true);
+    node.ownerDocument.addEventListener('keydown', dismissEscape);
+    return () => {
+      node.ownerDocument.removeEventListener('pointerdown', dismissOutside, true);
+      node.ownerDocument.removeEventListener('keydown', dismissEscape);
+    };
   }, [open]);
 
   function close() {
+    cancelLeave();
     setOpen(false);
     root.current?.querySelector('[aria-haspopup=menu]')?.focus();
   }
 
+  function optionRows({ kind, options, preference }) {
+    return options.map(([value, text, lang]) => h('button', { key: value ?? 'follow', type: 'button', role: 'menuitemradio',
+      'aria-checked': preference === value, tabIndex: -1, onClick: () => { setPreference(kind, value); close(); },
+    }, h('span', { lang }, text), h('span', { 'aria-hidden': true }, preference === value ? '✓' : '')));
+  }
+
   return h('div', { className: 'pg-preference', ref: root,
-    onBlur: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); },
+    onPointerEnter: cancelLeave,
+    onPointerLeave: (event) => {
+      if (combined || event.pointerType === 'touch') return;
+      cancelLeave();
+      leaveTimer.current = setTimeout(() => {
+        leaveTimer.current = null;
+        if (root.current?.contains(root.current.ownerDocument.activeElement)) close();
+        else setOpen(false);
+      }, 150);
+    },
+    onBlur: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) { cancelLeave(); setOpen(false); } },
     onKeyDown: (event) => {
       if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
     },
@@ -55,21 +112,27 @@ export function PreferenceMenu({ kind }) {
   h('button', { type: 'button', className: 'pg-controller-icon',
     'aria-label': label, 'aria-describedby': open ? undefined : id + '-tip', 'aria-haspopup': 'menu',
     'aria-expanded': open, 'aria-controls': open ? id : undefined,
-    onClick: () => setOpen(!open), onKeyDown: (event) => {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); }
+    onPointerEnter: (event) => {
+      if (combined || event.pointerType === 'touch') return;
+      openMenu(false);
+    },
+    onClick: () => { if (open) { cancelLeave(); setOpen(false); } else openMenu(true); }, onKeyDown: (event) => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault(); openMenu(true);
+        if (open) root.current?.querySelector('[aria-checked=true]')?.focus();
+      }
     },
   }, preferenceIcon(kind)),
   open ? h('div', { id, role: 'menu', 'aria-label': label, className: 'pg-preference-menu',
     onKeyDown: (event) => {
-      const rows = Array.from(event.currentTarget.children);
+      const rows = Array.from(event.currentTarget.querySelectorAll('[role=menuitemradio]'));
       const index = rows.indexOf(event.target);
       const target = { ArrowDown: (index + 1) % rows.length, ArrowUp: (index + rows.length - 1) % rows.length, Home: 0, End: rows.length - 1 }[event.key];
       if (target !== undefined) { event.preventDefault(); rows[target].focus(); }
     },
-  }, options.map(([value, text, lang]) => h('button', { key: value ?? 'follow', type: 'button', role: 'menuitemradio',
-    'aria-checked': preference === value, tabIndex: -1, onClick: () => { setPreference(kind, value); close(); },
-  }, h('span', { lang }, text), h('span', { 'aria-hidden': true }, preference === value ? '✓' : ''))))
-    : h('span', { className: 'pg-preference-tip', role: 'tooltip', id: id + '-tip' }, label + ' · ' + selectedLabel));
+  }, combined ? menus.map((menu) => h('div', { key: menu.kind, role: 'group', 'aria-label': menu.label },
+    h('div', { className: 'pg-preference-heading', 'aria-hidden': true }, menu.label), optionRows(menu))) : optionRows(menus[0]))
+    : h('span', { className: 'pg-preference-tip', role: 'tooltip', id: id + '-tip' }, label + (selectedLabel ? ' · ' + selectedLabel : '')));
 }
 
 export function PreferenceSetting({ kind }) {

@@ -167,6 +167,24 @@ function ControllerPanel(props) {
   const [releaseVisit, setReleaseVisit] = React.useState(0);
   const [releaseAvailable, setReleaseAvailable] = React.useState(null);
   const connectionButton = React.useRef(null);
+  const topbar = React.useRef(null);
+  const [compactTopbar, setCompactTopbar] = React.useState(() => window.matchMedia?.('(width < 1060px)').matches ?? false);
+  React.useEffect(() => {
+    const node = topbar.current;
+    if (!node) return;
+    const measure = () => {
+      const width = node.getBoundingClientRect().width;
+      if (width > 0) setCompactTopbar(width < 1060);
+    };
+    measure();
+    if (window.ResizeObserver) {
+      const observer = new window.ResizeObserver(measure);
+      observer.observe(node);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
   const settingsOpener = React.useRef(null);
   const restoreSettingsFocus = React.useRef(false);
   const openSettings = (event) => {
@@ -711,16 +729,17 @@ function ControllerPanel(props) {
         maintenance.length ? taskGroup('maintenance', maintenance, msg('后台维护', 'Background maintenance'), null, false, 'pg-controller-maintenance') : null))
       : h('p', { className: 'pg-note', role: 'status' }, tasks?.kind === 'unavailable'
         ? msg('无法读取任务。', 'Could not load tasks.') : msg('正在读取任务…', 'Loading tasks…'))) : null;
+  const connectionStatus = { checking: msg('检查中…', 'Checking…'), authenticated: msg('已登录', 'Signed in'), unauthenticated: msg('未登录', 'Signed out'), unavailable: msg('检测失败', 'Check failed') }[authStatus];
   return h('div', { className: themeClass }, h('style', null, css + controllerPanelCss + codexCss),
     workbenchActive && noticeEnabled ? h(CompetitionNotices, { query: props.query, readNotices, memory: props.noticeMemory, onCoordinate: coordinate }) : null,
-    h('header', { className: 'pg-controller-bar', style: view === 'settings' ? { display: 'none' } : undefined }, controllerBrand(() => selectTab('home')),
-      h('div', { className: 'pg-controller-workspace' },
+    h('header', { className: 'pg-controller-bar', ref: topbar, 'data-compact': compactTopbar, style: view === 'settings' ? { display: 'none' } : undefined }, controllerBrand(() => selectTab('home')),
+      h('div', { className: 'pg-controller-workspace', title: activeWorkspace?.path },
         lineIcon('M1.75 4.25c0-.83.67-1.5 1.5-1.5h3l1.5 1.75h5c.83 0 1.5.67 1.5 1.5v6c0 .83-.67 1.5-1.5 1.5h-9.5c-.83 0-1.5-.67-1.5-1.5v-7.75Z'),
         h('span', { className: 'pg-controller-workspace-text' },
-          h('span', { 'aria-hidden': true }, activeWorkspace ? activeWorkspace.title || msg('未命名工作区', 'Untitled workspace') : msg('选择工作区', 'Select workspace')),
-          activeWorkspace?.path ? h('small', { id: 'pg-controller-workspace-path', title: activeWorkspace.path }, activeWorkspace.path) : null),
+          h('span', { 'aria-hidden': true }, activeWorkspace ? activeWorkspace.title || msg('未命名工作区', 'Untitled workspace') : msg('选择工作区', 'Select workspace'))),
+        activeWorkspace?.path ? h('span', { id: 'pg-controller-workspace-path', className: 'pg-sr-only' }, activeWorkspace.path) : null,
         lineIcon('M3 4.5 6 7.5l3-3', 12, '0 0 12 12'),
-        h('select', { 'aria-label': msg('工作区', 'Workspace'), 'aria-describedby': activeWorkspace?.path ? 'pg-controller-workspace-path' : undefined,
+        h('select', { 'aria-label': msg('工作区', 'Workspace'), title: activeWorkspace?.path, 'aria-describedby': activeWorkspace?.path ? 'pg-controller-workspace-path' : undefined,
           ref: workspacePicker, value: authoringView ? authorWorkspaceId : workspaceId, disabled: busy || handoffBusy, onChange: async (event) => {
             if (authoringView) {
               setAuthorWorkspaceId(event.target.value);
@@ -735,11 +754,13 @@ function ControllerPanel(props) {
       h('nav', { className: 'pg-controller-tabs', role: 'tablist', 'aria-label': msg('Playground 导航', 'Playground navigation'), onKeyDown: (event) => { const ids = PRIMARY_TABS; const index = Math.max(0, ids.indexOf(view)); if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length; selectTab(ids[next]); event.currentTarget.querySelectorAll('[role=tab]')[next]?.focus(); } },
         [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')], ['author', msg('出题', 'Author')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, title))),
       h('div', { className: 'pg-controller-account' },
-        h(ReleaseIndicator, { checks: props.releaseChecks, active: view === 'controller', open: showVersion }), h(PreferenceMenu, { kind: 'language' }), h(PreferenceMenu, { kind: 'theme' }),
-        h('button', { className: 'pg-controller-connection', ref: connectionButton, title: msg('连接设置', 'Connection settings'), 'data-status': authStatus, onClick: openSettings },
+        h(ReleaseIndicator, { checks: props.releaseChecks, active: view === 'controller', open: showVersion }),
+        compactTopbar ? h(PreferenceMenu, { key: 'appearance', kind: 'appearance' })
+          : [h(PreferenceMenu, { key: 'language', kind: 'language' }), h(PreferenceMenu, { key: 'theme', kind: 'theme' })],
+        h('button', { className: 'pg-controller-connection', ref: connectionButton, title: msg('连接设置', 'Connection settings'), 'aria-label': msg('连接设置', 'Connection settings') + ' · ' + connectionStatus, 'data-status': authStatus, onClick: openSettings },
           accountName ? h('span', { className: 'pg-controller-account-mark', title: accountName, 'aria-hidden': true }, Array.from(accountName).slice(0, 2).join('').toLocaleUpperCase()) : null,
           h('span', { className: 'pg-controller-connection-dot', 'aria-hidden': true }),
-          { checking: msg('检查中…', 'Checking…'), authenticated: msg('已登录', 'Signed in'), unauthenticated: msg('未登录', 'Signed out'), unavailable: msg('检测失败', 'Check failed') }[authStatus]),
+          h('span', { className: 'pg-controller-connection-status' }, connectionStatus)),
         view === 'controller' && expectedId && (showTaskDetails || tasks?.rows?.length > 0) ? h('button', { type: 'button', className: 'pg-button',
           ref: (node) => { pane.detailsToggle = node; }, 'aria-controls': showTaskDetails ? 'pg-controller-task-details' : undefined,
           'aria-expanded': showTaskDetails, onClick: toggleTaskDetails }, msg('任务详情', 'Task details')) : null,

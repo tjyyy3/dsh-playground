@@ -7872,6 +7872,213 @@ function renderPreferenceMenu(fixture, view, kind) {
   return fixture.render(menu.type, menu.props);
 }
 
+async function preferenceMenuFixture(t, kind) {
+  const f = await clientFixture(t, {}, { matchMedia: () => ({ matches: kind === 'appearance' }) });
+  const main = f.registrations.get('main');
+  const view = f.render(main.Component, { controllerSelection: {}, useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null });
+  const element = f.find(view, (node) => node.type?.name === 'PreferenceMenu' && node.props.kind === kind);
+  const listeners = new Map();
+  let tree;
+  let focused;
+  let lastOpen;
+  let dismissCleanup;
+  const trigger = () => f.find(tree, (node) => node.props?.['aria-haspopup'] === 'menu');
+  const rows = () => findAll(tree, (node) => node.props?.role === 'menuitemradio');
+  const root = { contains: (node) => node === root || node === trigger() || rows().includes(node),
+    querySelector: (selector) => selector === '[aria-haspopup=menu]' ? trigger() : rows().find((node) => node.props['aria-checked']),
+    ownerDocument: {
+      addEventListener: (type, listener) => listeners.set(type, listener),
+      removeEventListener: (type, listener) => { if (listeners.get(type) === listener) listeners.delete(type); },
+    } };
+  const render = () => {
+    f.effects.length = 0;
+    tree = f.render(element.type, element.props);
+    tree.props.ref.current = root;
+    for (const node of [trigger(), ...rows()]) node.focus = () => { focused = node; root.ownerDocument.activeElement = node; };
+    const open = trigger().props['aria-expanded'];
+    if (open !== lastOpen) {
+      dismissCleanup?.();
+      dismissCleanup = f.effects.find((effect) => effect.deps?.length === 1 && effect.deps[0] === open)();
+      lastOpen = open;
+    }
+    return tree;
+  };
+  render();
+  const unmount = f.effects.find((effect) => effect.deps?.length === 0)();
+  t.after(() => { dismissCleanup?.(); unmount(); });
+  return { f, render, trigger, rows, root, listeners, focused: () => focused, unmount };
+}
+
+for (const kind of ['language', 'theme']) {
+  test(`the ${kind} menu opens on hover, bridges gaps, and debounces leaving`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const menu = await preferenceMenuFixture(t, kind);
+    menu.trigger().props.onPointerEnter({ pointerType: 'touch' });
+    menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], false);
+    menu.trigger().props.onPointerEnter({ pointerType: 'mouse' });
+    let tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true);
+    assert.equal(menu.focused(), undefined, 'hover does not steal keyboard focus');
+    tree.props.onPointerLeave({ pointerType: 'mouse' });
+    t.mock.timers.tick(149);
+    tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true);
+    tree.props.onPointerEnter({ pointerType: 'mouse' });
+    t.mock.timers.tick(200);
+    tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true, 'entering the dropdown cancels the close timer');
+    tree.props.onPointerLeave({ pointerType: 'touch' });
+    t.mock.timers.tick(200);
+    tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true);
+    tree.props.onPointerLeave({ pointerType: 'mouse' });
+    t.mock.timers.tick(150);
+    tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], false);
+    assert.equal(menu.listeners.size, 0);
+    menu.trigger().props.onPointerEnter({ pointerType: 'mouse' });
+    menu.render();
+    menu.listeners.get('keydown')({ key: 'Escape' });
+    menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], false, 'Escape also dismisses a hover menu while focus is elsewhere');
+    assert.equal(menu.focused(), undefined);
+    menu.trigger().props.onPointerEnter({ pointerType: 'mouse' });
+    tree = menu.render();
+    menu.trigger().props.onKeyDown({ key: 'ArrowDown', preventDefault() {} });
+    assert.equal(menu.focused().props['aria-checked'], true, 'keyboard navigation can enter a hover-open menu');
+    tree.props.onPointerLeave({ pointerType: 'mouse' });
+    t.mock.timers.tick(150);
+    assert.equal(menu.focused(), menu.trigger(), 'closing a focused dropdown restores its trigger');
+    menu.render();
+    menu.trigger().props.onPointerEnter({ pointerType: 'pen' });
+    tree = menu.render();
+    tree.props.onPointerLeave({ pointerType: 'pen' });
+    menu.unmount();
+    const writes = menu.f.stateWrites.length;
+    t.mock.timers.tick(150);
+    assert.equal(menu.f.stateWrites.length, writes, 'unmount cancels the pending close');
+  });
+}
+
+for (const kind of ['language', 'theme', 'appearance']) {
+  test(`the ${kind} menu preserves click, keyboard, focus and outside dismissal`, async (t) => {
+    const menu = await preferenceMenuFixture(t, kind);
+    menu.trigger().props.onClick();
+    let tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true);
+    assert.equal(menu.focused().props['aria-checked'], true);
+    menu.trigger().props.onClick();
+    menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], false);
+    let prevented = 0;
+    menu.trigger().props.onKeyDown({ key: 'ArrowDown', preventDefault: () => prevented++ });
+    tree = menu.render();
+    const rows = menu.rows();
+    const popup = menu.f.find(tree, (node) => node.props?.role === 'menu');
+    const key = (key, target) => popup.props.onKeyDown({ key, target,
+      currentTarget: { querySelectorAll: () => rows }, preventDefault: () => prevented++ });
+    key('ArrowUp', rows[0]);
+    assert.equal(menu.focused(), rows.at(-1));
+    key('ArrowDown', rows.at(-1));
+    assert.equal(menu.focused(), rows[0]);
+    key('End', rows[0]);
+    assert.equal(menu.focused(), rows.at(-1));
+    key('Home', rows.at(-1));
+    assert.equal(menu.focused(), rows[0]);
+    const handled = prevented;
+    key('Tab', rows[0]);
+    assert.equal(prevented, handled, 'Tab keeps its native focus movement');
+    tree.props.onBlur({ currentTarget: menu.root, relatedTarget: rows[1] });
+    tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true);
+    tree.props.onBlur({ currentTarget: menu.root, relatedTarget: {} });
+    menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], false);
+    menu.trigger().props.onKeyDown({ key: 'ArrowUp', preventDefault() {} });
+    tree = menu.render();
+    let stopped = false;
+    tree.props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation: () => { stopped = true; } });
+    assert.equal(menu.focused(), menu.trigger());
+    menu.render();
+    assert.equal(stopped, true);
+    assert.equal(menu.trigger().props['aria-expanded'], false);
+    menu.trigger().props.onClick();
+    menu.render();
+    menu.listeners.get('pointerdown')({ target: menu.rows()[0] });
+    menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true);
+    menu.listeners.get('pointerdown')({ target: {} });
+    menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], false);
+    assert.equal(menu.listeners.size, 0);
+  });
+}
+
+test('the topbar collapses language and theme by its own width and restores them on resize', async (t) => {
+  let resize;
+  let observed;
+  let disconnected = false;
+  let width = 1200;
+  const f = await clientFixture(t, {}, {
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    ResizeObserver: class {
+      constructor(callback) { resize = callback; }
+      observe(node) { observed = node; }
+      disconnect() { disconnected = true; }
+    },
+  });
+  const main = f.registrations.get('main');
+  const path = '/projects/long-workspace-name';
+  const props = { controllerSelection: { workspaceId: 'one' }, useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'one', title: 'Long workspace title', path }] }),
+    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null };
+  const view = () => f.render(main.Component, props);
+  const kinds = () => findAll(view(), (node) => node.type?.name === 'PreferenceMenu').map((node) => node.props.kind);
+  const header = f.find(view(), (node) => node.type === 'header');
+  const node = { getBoundingClientRect: () => ({ width }) };
+  header.props.ref.current = node;
+  const cleanups = f.effects.splice(0).filter((effect) => effect.deps?.length === 0).map((effect) => effect());
+  assert.equal(observed, node);
+  assert.deepEqual(kinds(), ['language', 'theme']);
+  width = 850;
+  resize();
+  assert.deepEqual(kinds(), ['appearance']);
+  assert.equal(f.find(view(), (node) => node.type === 'header').props['data-compact'], true);
+  const workspace = f.find(view(), (node) => node.props?.className === 'pg-controller-workspace');
+  const picker = f.find(workspace, (node) => node.type === 'select');
+  assert.equal(workspace.props.title, path);
+  assert.equal(picker.props.title, path);
+  assert.equal(text(f.find(workspace, (node) => node.props?.id === picker.props['aria-describedby'])), path);
+  assert.equal(f.find(workspace, (node) => node.type === 'small'), undefined);
+  const menu = renderPreferenceMenu(f, view(), 'appearance');
+  const trigger = f.find(menu, (node) => node.type === 'button');
+  assert.equal(trigger.props['aria-label'], '语言和主题设置');
+  assert.equal(trigger.props['aria-haspopup'], 'menu');
+  trigger.props.onClick();
+  let popup = renderPreferenceMenu(f, view(), 'appearance');
+  assert.deepEqual(findAll(popup, (node) => node.props?.role === 'group').map((node) => node.props['aria-label']), ['界面语言', '界面主题']);
+  assert.equal(findAll(popup, (node) => node.props?.role === 'menuitemradio').length, 6);
+  findAll(popup, (node) => node.props?.role === 'menuitemradio')[5].props.onClick();
+  assert.match(view().props.className, /pg-theme-dark/);
+  popup = renderPreferenceMenu(f, view(), 'appearance');
+  assert.equal(f.find(popup, (node) => node.type === 'button').props['aria-expanded'], false);
+  f.find(popup, (node) => node.type === 'button').props.onClick();
+  popup = renderPreferenceMenu(f, view(), 'appearance');
+  findAll(popup, (node) => node.props?.role === 'menuitemradio')[2].props.onClick();
+  assert.equal(text(f.find(view(), (node) => node.props?.role === 'tab')), 'Home');
+  width = 0;
+  resize();
+  assert.deepEqual(kinds(), ['appearance'], 'a temporarily hidden header keeps its mode');
+  width = 1200;
+  resize();
+  assert.deepEqual(kinds(), ['language', 'theme']);
+  cleanups.forEach((cleanup) => cleanup?.());
+  assert.equal(disconnected, true);
+});
+
 test('the toolbar language menu follows DSH, remembers overrides, and closes after selection', async (t) => {
   const values = new Map();
   const browser = { localStorage: { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) } };
