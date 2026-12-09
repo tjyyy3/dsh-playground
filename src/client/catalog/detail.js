@@ -1,10 +1,10 @@
+import { SotaSummary } from '../controller/sota-frontier.js';
 import { currentLanguage, msg } from '../shared/preferences.js';
 import * as React from 'react';
 import { useDrawerFocus } from '../shared/drawer.js';
 import { locales } from '../shared/locale.js';
 import { h } from '../shared/react.js';
 import { openWebButton, statusTone } from '../shared/display.js';
-import { renderStatementBody } from './statement.js';
 import { challengeDetailCss } from './styles.js';
 import { detectStatementLimit } from '../../../lib/submission/policy.js';
 
@@ -76,12 +76,12 @@ function challengeOverview(detail, progress, showStatement) {
   ];
 }
 
-function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, competition, group, progress, close, focusFallback }) {
+function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, competition, group, progress, account, baseUrl, close, focusFallback, initialTab = 'overview' }) {
   const [detail, setDetail] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const statementTab = React.useRef(null);
-  const [tab, setTab] = React.useState('overview');
+  const [tab, setTab] = React.useState(() => ['statement', 'resources'].includes(initialTab) ? initialTab : 'overview');
   const [copyStatus, setCopyStatus] = React.useState('');
   const tabId = React.useId();
   const [status, setStatus] = React.useState(null);
@@ -149,18 +149,25 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
     setTab(tabs[next][0]);
     event.currentTarget.parentElement?.querySelectorAll('[role="tab"]')[next]?.focus();
   };
-  const copyId = async () => {
+  const copyText = async (value, success) => {
     try {
-      await navigator.clipboard.writeText(challengeId);
-      setCopyStatus(msg('已复制题目编号', 'Challenge ID copied'));
+      await navigator.clipboard.writeText(value);
+      if (!latest.closed) setCopyStatus(success);
     } catch {
-      setCopyStatus(msg('复制失败，请选中编号后复制。', 'Copy failed. Select the ID to copy it.'));
+      if (!latest.closed) setCopyStatus(msg('复制失败，请选中文本后复制。', 'Copy failed. Select the text to copy it.'));
     }
   };
   const renderStatement = () => {
     if (detail.contentGated) return h('p', { className: 'pg-note' }, msg('题面需要权限，请在网页中查看', 'Access is required. Open the statement on the web.'));
     if (!content.trim()) return h('p', { className: 'pg-note' }, msg('暂无可读题面，请在网页中查看。', 'No statement text is available. Open the challenge on the web.'));
-    return [h('div', { key: 'statement', className: 'pg-statement-body' }, renderStatementBody(content, renderFactorySlot)),
+    const fallback = h('pre', { className: 'pg-statement' }, content);
+    let body = fallback;
+    if (typeof renderFactorySlot === 'function') {
+      try {
+        body = renderFactorySlot('conversation.chat.reasoning.content', { text: content, running: false }, { fallback }) ?? fallback;
+      } catch { /* Keep the statement readable when the host content factory is unavailable. */ }
+    }
+    return [h('div', { key: 'statement', className: 'pg-statement-body' }, body),
     detail.truncated ? h('p', { key: 'truncated', className: 'pg-detail-note' }, Number.isSafeInteger(detail.contentLimit) && detail.contentLimit > 0
       ? msg(`题面超过 ${detail.contentLimit} 字，这里只显示前 ${detail.contentLimit} 字；完整题面请在网页中查看。`, `Showing the first ${detail.contentLimit} characters. Open the challenge on the web to read the full statement.`)
       : msg('题面过长，这里只显示前一部分；完整题面请在网页中查看。', 'Only the beginning of the statement is shown. Open the challenge on the web to read the rest.')) : null];
@@ -170,7 +177,11 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
       h('strong', null, item.name || msg('未命名资源', 'Unnamed resource')),
       [item.kind, item.role].filter(Boolean).length ? h('span', { className: 'pg-note' }, ` · ${[item.kind, item.role].filter(Boolean).join(' · ')}`) : null,
       item.description ? h('p', { className: 'pg-note' }, item.description) : null,
-      item.source ? h('p', { className: 'pg-note pg-path' }, msg(`来源：${item.source}`, `Source: ${item.source}`)) : null)))
+      item.source ? h('div', null,
+        h('p', { className: 'pg-note pg-path' }, msg(`来源：${item.source}`, `Source: ${item.source}`)),
+        h('button', { type: 'button', className: 'pg-button',
+          'aria-label': msg(`复制来源：${item.name || '未命名资源'}`, `Copy source: ${item.name || 'Unnamed resource'}`),
+          onClick: () => copyText(item.source, msg('已复制资源来源', 'Resource source copied')) }, msg('复制来源', 'Copy source'))) : null)))
     : h('p', { className: 'pg-note' }, msg('这道题没有列出资源。', 'No resources are listed for this challenge.'));
   return h('div', { className: 'pg-drawer-backdrop', 'data-drawer': 'challenge', onMouseDown: dismiss },
     h('aside', { className: 'pg-drawer pg-challenge-drawer', role: 'dialog', 'aria-modal': true, 'aria-label': msg(`${title} 赛题详情`, `Challenge details: ${title}`), 'aria-busy': busy, onMouseDown: (event) => event.stopPropagation(), ref: (node) => { focus.dialog = node; } },
@@ -178,7 +189,8 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
       h('p', { className: 'pg-sr-only', role: 'status', 'aria-live': 'polite' }, status && msg(...status)),
       h('div', { className: 'pg-detail-top' },
         h('span', { className: 'pg-detail-id', 'aria-label': msg(`题目编号：${challengeId}`, `Challenge ID: ${challengeId}`) }, challengeId),
-        h('button', { className: 'pg-button pg-detail-copy', type: 'button', 'aria-label': msg('复制题目编号', 'Copy challenge ID'), onClick: copyId },
+        h('button', { className: 'pg-button pg-detail-copy', type: 'button', 'aria-label': msg('复制题目编号', 'Copy challenge ID'),
+          onClick: () => copyText(challengeId, msg('已复制题目编号', 'Challenge ID copied')) },
           h('span', { className: 'pg-detail-copy-icon', 'aria-hidden': true })),
         h('span', { className: 'pg-detail-copy-status', role: 'status' }, copyStatus),
         h('button', { type: 'button', className: 'pg-button pg-drawer-close', onClick: dismiss, 'aria-label': msg('关闭赛题详情', 'Close challenge details') },
@@ -198,6 +210,8 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
           h('button', { type: 'button', className: 'pg-button', disabled: busy, onClick: load }, busy ? msg('正在读取…', 'Loading…') : msg('重试', 'Retry'))) : null,
         busy && !detail && !failed ? h('p', { className: 'pg-note' }, msg('正在读取赛题详情…', 'Loading challenge details…')) : null,
         detail && tab === 'overview' ? challengeOverview(detail, progress, () => { setTab('statement'); statementTab.current?.focus(); }) : null,
+        detail && tab === 'overview' && !detail.contentGated && baseUrl ? h(SotaSummary, {
+          query, challenge: { id: challengeId, baseUrl }, account }) : null,
         detail && tab === 'statement' ? renderStatement() : null,
         detail && tab === 'resources' ? renderResources() : null,
         tab === 'overview' && tags.length ? h('ul', { className: 'pg-detail-tags', 'aria-label': msg('标签', 'Tags') },

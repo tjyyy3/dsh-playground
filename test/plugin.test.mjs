@@ -685,18 +685,39 @@ test('release install-source reads prefer ctx.get and fall back to the context p
   }
 });
 
-test('controller association tool saves checked child identity through presentation metadata only', async (t) => withSyntheticPlatform(async () => {
+test('controller association tool confirms the persisted command before returning success', async (t) => withSyntheticPlatform(async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'playground-association-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const sessionId = 'synthetic-agent';
   const marker = { workspaceId: 'workspace', sessionId };
   const config = { baseUrl: 'https://association.example.test', token: 'test-association-token' };
-  const { tools, scope, exec } = mountWorkflowScope({ task: null }, { cwd, config, controllerMarker: marker });
+  const { tools, scope, exec, commands, services } = mountWorkflowScope({ task: null }, { cwd, config, controllerMarker: marker });
+  let state = controllerProjection.apply(controllerProjection.init({ id: sessionId }, 0), {
+    seq: 0, type: 'command/done', data: { kind: 'success', text: JSON.stringify({ playgroundController: marker }) },
+  });
+  let persisted;
+  services.sessions = { async flush(session) {
+    assert.equal(session, exec.agent.session);
+    persisted = structuredClone(state);
+    return true;
+  } };
+  const stateOf = scope.sessionProjections.stateOf;
+  scope.sessionProjections.stateOf = (session, key) => key === 'playgroundController' ? state : stateOf(session, key);
+  const events = [];
+  scope.commands.execute = async (agent, input, _attachments, signal) => {
+    const space = input.indexOf(' ');
+    const command = commands.find(({ name }) => '/' + name === input.slice(0, space));
+    const result = await command.handler({ agent, rawInput: input.slice(space + 1), signal });
+    const event = { seq: events.length + 1, type: 'command/done', data: result };
+    events.push(event);
+    state = controllerProjection.apply(state, event);
+    return { result };
+  };
   const workspace = { id: 'workspace', path: cwd, sessionIds: [sessionId] };
   scope.workspaceRegistry = { list: () => [workspace], archivedSessionIds: [], resolveByPath: async () => workspace };
   scope.agents = { get: (id) => id === sessionId ? exec.agent : undefined };
   scope.sessionController = { projections: async () => ({ kind: 'sequenced', values: {
-    playgroundController: marker, playgroundTask: { task: null }, playgroundControllerNotices: [],
+    playgroundController: controllerProjection.wire.view(state), playgroundTask: { task: null }, playgroundControllerNotices: [],
     subagentCatalog: [{ id: 'actual-child', mode: 'external', createdAt: 1 }],
   } }), create: () => { throw Error('must not create'); }, prompt: () => { throw Error('must not prompt'); } };
   const tool = tools.find((item) => item.name === 'playground_controller_link_task');
@@ -705,21 +726,18 @@ test('controller association tool saves checked child identity through presentat
   assert.equal(Object.hasOwn(tool.parameters.properties, 'base_url'), false);
   const result = await tool.execute(input, exec);
   assert.equal(result.ok, true);
-  const meta = tool.output.presentationMeta(input, result);
-  let state = controllerProjection.apply(controllerProjection.init({ id: sessionId }, 0), {
-    seq: 0, type: 'command/done', data: { kind: 'success', text: JSON.stringify({ playgroundController: marker }) },
-  });
-  state = controllerProjection.apply(state, { seq: 1, type: 'tool/result', data: { meta } });
+  assert.deepEqual(persisted, state);
+  assert.equal(Object.hasOwn(tool.output.presentationMeta(input, result), 'playgroundControllerAssociation'), false);
+  assert.equal(events.length, 1);
   assert.deepEqual(controllerProjection.wire.view(state).taskChallenges, {
     'actual-child': { baseUrl: `${config.baseUrl}/api`, id: input.challenge_id, title: 'Synthetic challenge' },
   });
   const refused = await tool.execute({ ...input, child_id: 'not-a-child' }, exec);
   assert.equal(refused.error.code, 'child_not_found');
-  assert.deepEqual(tool.output.presentationMeta(input, refused), {});
   const missing = await tool.execute({ ...input, challenge_id: 'missing' }, exec);
   assert.equal(missing.error.code, 'not_found');
-  assert.deepEqual(tool.output.presentationMeta(input, missing), {});
-  assert.match(tool.description, /Correct it ONLY on the user's explicit request/);
+  assert.equal(events.length, 1);
+  assert.match(tool.description, /Correct the challenge ONLY on the user's explicit request/);
   assert.match(tool.parameters.properties.supersedes.description, /explicitly user-requested correction/);
   assert.equal(Object.hasOwn(tool.parameters.properties, 'title'), false);
 }));
@@ -772,13 +790,13 @@ test('the controller task query sees subagent events registered by the Host', as
 
   events.get('subagent/start')(event);
   assert.deepEqual(await tasks(), { kind: 'ready', rows: [
-    { childId: 'child', mode: 'external', createdAt: 1, provider: 'codex', state: 'running' },
+    { childId: 'child', mode: 'external', createdAt: 1, provider: 'codex', state: 'running', caption: { text: '运行中', source: 'host' } },
   ] });
 
   events.get('subagent/end')({ ...event, stopReason: 'completed' });
   assert.deepEqual(await tasks(), { kind: 'ready', rows: [
     { childId: 'child', mode: 'external', createdAt: 1, provider: 'codex', state: 'ended',
-      liveEnd: { stopReason: 'completed' } },
+      liveEnd: { stopReason: 'completed' }, caption: { text: '运行已结束', source: 'host' } },
   ] });
 });
 

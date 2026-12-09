@@ -2,5 +2,10 @@
   "meta": {
     "title": "Playground 比赛平台",
     "description": "浏览赛题，向当前任务 Agent 派发提交请求，并查看已关联提交的评测结果。"
+  },
+  "authoring": {
+    "tab": "出题",
+    "badge": "Beta",
+    "description": "出题功能处于 Beta 阶段。"
   }
 }

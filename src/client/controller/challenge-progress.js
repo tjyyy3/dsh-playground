@@ -45,8 +45,9 @@ export function challengeProgress(challenge, rows, receiptStates, ownerStates, a
     const status = submissionStatus(best);
     milestones.push('submitted');
     if (Number.isFinite(score.finalScore)) {
+      const bestScore = Math.max(...[...candidates.values()].map((attempt) => attemptScore(attempt).finalScore).filter(Number.isFinite));
       milestones.push('scored');
-      return { row, attempt: best, milestones, detail: msg(`#${best.id} · 最终分 ${score.finalScore}`, `#${best.id} · Final score ${score.finalScore}`) };
+      return { row, attempt: best, bestScore, milestones, detail: msg(`#${best.id} · 最终分 ${score.finalScore}`, `#${best.id} · Final score ${score.finalScore}`) };
     }
     const label = { failed: msg('失败', 'Failed'), missing: msg('未收到评测包', 'Bundle missing'), created: msg('上传待核实', 'Upload unconfirmed'),
       evaluating: msg('评测中', 'Evaluating') }[status.key] || msg('状态未知', 'Status unknown');

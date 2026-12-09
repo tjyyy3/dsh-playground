@@ -1,15 +1,77 @@
 import * as React from 'react';
-import { attemptScore, compareAttemptRevisions, refreshedAttemptFields, formatAttemptScore } from '../../../lib/task/evidence.js';
+import { attemptScore, compareAttemptRevisions, refreshedAttemptFields } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { webRootOf } from '../shared/display.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { controllerTaskProjection } from '../tasks/sessions.js';
 import { attemptRefreshMs, receiptPending } from '../tasks/attempts.js';
-import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
+import { sortSubmissionRows } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
-import { calendarTime, taskProvider, taskRowTime, taskRunningTime } from './task-presentation.js';
+import { calendarTime, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone, stopReasonLabels } from './task-presentation.js';
+import { currentReply, taskEvidence } from './task-evidence.js';
+
+export function SelectedTaskInspector({ row, selected, loading, failed, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot }) {
+  const language = usePluginLanguage();
+  const [feedback, setFeedback] = React.useState('');
+  const scope = useRequestScope([row?.childId, row?.liveEnd, row?.terminalText]);
+  const copy = async (value) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      if (scope.isCurrent()) setFeedback(msg('已复制', 'Copied'));
+    } catch {
+      if (scope.isCurrent()) setFeedback(msg('无法复制，请选择文本后复制。', 'Could not copy. Select the text to copy it.'));
+    }
+  };
+  const open = async () => {
+    setFeedback('');
+    try { await openConversation(); }
+    catch { if (scope.isCurrent()) setFeedback(msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')); }
+  };
+  const evidence = row && taskEvidence(row);
+  const output = row && currentReply(row);
+  const time = row && taskRunningTime(row, language);
+  const reason = row && stopReasonLabels()[row.state === 'ended' ? row.liveEnd?.stopReason
+    : row.state === 'settled' ? row.noticeStopReason : undefined];
+  return h('section', { className: 'pg-controller-inspector', 'data-rail-section': 'inspector', 'aria-label': msg('任务检查器', 'Task inspector') },
+    h('header', { className: 'pg-inspector-head' },
+      h('h2', { tabIndex: -1, ref: headingRef }, row?.label || msg('任务详情', 'Task details')),
+      selected ? h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: onClose }, msg('关闭详情', 'Close details')) : null),
+    !row ? h('p', { role: 'status', className: 'pg-note' }, loading ? msg('正在读取任务…', 'Loading tasks…')
+      : failed ? msg('无法读取任务，请刷新后重试。', 'Could not load tasks. Refresh to retry.')
+      : selected ? msg('所选子任务已不可见，请刷新任务或选择其他任务。', 'The selected task is unavailable. Refresh or choose another task.')
+      : msg('在协同图谱选择任务，查看它的进度与结果。', 'Select a task in the collaboration map to inspect its progress and results.')) : h(React.Fragment, null,
+      row.challenge ? h('p', { className: 'pg-note' }, challengeName(row), ' · ', row.challenge.id) : null,
+      h('div', { className: 'pg-inspector-meta' },
+        h('span', { className: 'pg-badge', 'data-tone': taskTone(row) }, taskState(row)),
+        h('span', { className: 'pg-controller-evidence', 'data-evidence': evidence },
+          { host: msg('宿主记录', 'Host record'), report: msg('Agent 报告', 'Agent report'), none: msg('无运行记录', 'No run record') }[evidence]),
+        h('span', null, taskProvider(row, language))),
+      time ? h('time', { dateTime: time.dateTime, title: time.title },
+        time.duration ? msg(`本轮开始于 ${time.title} · 本轮用时 ${time.duration}`, `Run started ${time.title} · Current run ${time.duration}`) : time.label) : null,
+      row.caption?.text ? h('p', { className: 'pg-note' }, row.caption.text) : null,
+      cwd ? h('details', { className: 'pg-controller-directory' },
+        h('summary', null, msg('工作目录', 'Working directory')),
+        h('code', null, cwd),
+        h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: () => copy(cwd) }, msg('复制路径', 'Copy path'))) : null,
+      h('div', { className: 'pg-actions' },
+        openConversation ? h('button', { type: 'button', className: 'pg-button', onClick: open }, msg('打开子智能体对话', 'Open subagent chat')) : null,
+        openHistory ? h('button', { type: 'button', className: 'pg-button', onClick: openHistory }, msg('查看提交记录', 'View submission history')) : null),
+      output ? h('section', { className: 'pg-controller-result' },
+        h('h3', null, msg('返回结果', 'Result')),
+        h('div', { className: 'pg-controller-markdown' }, typeof renderFactorySlot === 'function'
+          ? renderFactorySlot('conversation.chat.reasoning.content', { text: output, running: false }, { fallback: h('pre', null, output) }) : h('pre', null, output)),
+        h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: () => copy(output) }, msg('复制结果', 'Copy result'))) :
+        h('p', { className: 'pg-note' }, row.state === 'running' ? msg('原任务正在执行，结果将在回传后显示。', 'The task is running. Its result will appear after it returns.')
+          : row.state === 'ended' ? msg('本轮已结束，暂未取得回复正文。', 'This run ended without a readable reply.')
+          : row.terminalText ? msg('本轮运行尚未核实，可展开历史通知核对。', 'The current run is unverified. Check the earlier notification.')
+            : msg('尚未取得本轮运行记录，这不表示任务失败。', 'No current run record is available. This does not mean the task failed.')),
+      reason ? h('p', { className: 'pg-note' }, row.state === 'settled' ? msg('上次运行：', 'Previous run: ') : '', reason.detail) : null,
+      row.terminalText ? h('details', { className: 'pg-controller-raw' },
+        h('summary', null, msg('历史原始通知', 'Notification history')), h('pre', null, row.terminalText)) : null),
+    feedback ? h('p', { className: 'pg-note', role: 'status' }, feedback) : null);
+}
 
 function challengeName(row) {
   const { challenge } = row;
@@ -78,36 +140,7 @@ export function ControllerAttention({ tasks, failures, useSessionAccess, workspa
     hasAttention ? h('h2', null, msg('等你处理', 'Needs your attention')) : empty, quota, cards);
 }
 
-function activityLine({ phase, toolName }) {
-  const label = {
-    running: msg('运行中', 'Running'),
-    idle: msg('暂时空闲', 'Idle'),
-    'tool-running': msg('正在调用工具', 'Calling tool'),
-    'tool-result': msg('工具已返回', 'Tool returned'),
-  }[phase];
-  return label && h('small', { className: 'pg-rail-tool' }, label, toolName ? ` · ${toolName}` : null);
-}
-
-export function controllerRunning(rows, language) {
-  const running = rows.filter(({ state }) => state === 'running');
-  return running.length ? h('section', { className: 'pg-rail-section', 'data-rail-section': 'running' },
-    h('h2', null, msg('正在跑', 'Running')),
-    h('ul', null, running.map((row) => {
-      const time = taskRunningTime(row, language);
-      const timeLabel = time?.duration ? msg(`本轮用时 ${time.duration}`, `Current run ${time.duration}`) : time?.label;
-      const provider = taskProvider(row.provider, language);
-      const challenge = row.label && row.challenge ? challengeName(row) : undefined;
-      return h('li', { key: row.childId },
-        h('span', { className: 'pg-rail-running-dot', 'aria-hidden': true }),
-        h('div', { className: 'pg-rail-running-copy' }, h('strong', null, row.label || challengeName(row)),
-          challenge ? h('small', null, challenge) : null,
-          provider || time ? h('small', null, provider, provider && time ? ' · ' : null,
-            time ? h('time', { dateTime: time.dateTime, title: time.title }, timeLabel) : null) : null,
-          row.activity ? activityLine(row.activity) : null));
-    }))) : null;
-}
-
-export function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, childRevision, projectionState }) {
+export function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, childRevision, projectionState, onErrorChange }) {
   const allowed = useSessionAccess(sessionId, 'commands/execute');
   const scope = useRequestScope([allowed, sessionId, refreshProjections, childRevision, taskRetry]);
   const [failure, setFailure] = React.useState(null);
@@ -128,7 +161,13 @@ export function RailProjectionReader({ sessionId, useSessionAccess, refreshProje
     };
     void refresh();
   }, [scope, needsRead]);
-  return allowed && (failure === scope || projectionState === 'error') ?
+  const failed = Boolean(allowed && (failure === scope || projectionState === 'error'));
+  React.useEffect(() => {
+    if (!onErrorChange) return;
+    onErrorChange(sessionId, failed);
+    return () => onErrorChange(sessionId, false);
+  }, [onErrorChange, sessionId, failed]);
+  return !onErrorChange && failed ?
     h('p', { className: 'pg-error', role: 'status' }, msg('无法读取任务状态。可点击“刷新任务”重试。', 'Could not load task status. Select Refresh tasks to retry.')) : null;
 }
 
@@ -199,24 +238,6 @@ export function ControllerResultsReader({ account, platformBase, query, refresh,
     return () => clearInterval(timer);
   }, [scope, hasPending]);
   return null;
-}
-
-export function ControllerRailResults({ snapshot, openScore }) {
-  const language = usePluginLanguage();
-  if (!snapshot) return null;
-  return h('section', { className: 'pg-rail-section', 'data-rail-section': 'results' },
-    h('h2', null, msg('最近结果', 'Recent results')),
-    snapshot.items.length ? h('ul', null, snapshot.items.map((item) => {
-      const title = item.challengeTitle || item.challengeId;
-      const score = attemptScore(item);
-      const time = calendarTime(item.createdAt, language);
-      return h('li', { key: item.id, className: 'pg-rail-result' }, h('strong', null, title),
-        h('small', null, formatAttemptScore(score.finalScore ?? score.referenceScore, score.scoring.scoreMax), ' · ', score.scoreIsFinal ? msg('最终分', 'Final score') : submissionStatus(item).label,
-          time ? h('time', { dateTime: time.dateTime, title: time.title }, ' · ', time.label) : null),
-        h('button', { type: 'button', className: 'pg-button pg-rail-result-link',
-          'aria-label': msg(`查看提交 #${item.id} 的评分`, `View score for submission #${item.id}`),
-          onClick: () => openScore(item) }, '↗'));
-    })) : h('p', null, msg('暂无提交记录。', 'No submissions yet.')));
 }
 
 const scheduleRefreshMs = 60_000;

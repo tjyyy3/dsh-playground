@@ -2,8 +2,28 @@ import { attemptNumber, attemptScore, parsePlatformTime, platformReceivedBundle,
 import { beijingDate } from '../../../lib/submission/policy.js';
 import { msg } from '../shared/preferences.js';
 import { receiptAttemptId, receiptProgress } from './attempts.js';
+import { webRootOf } from '../shared/web-address.js';
 
 export const needsQuotaDecision = (request) => request?.status === 'awaiting_user' && request.policy?.askFirst !== false;
+
+export const submissionVersion = (request) => JSON.stringify([request?.requestId, request?.status]);
+
+export function submissionContext({ account, platformBase, workspaceId, sessionId, task }) {
+  return [account == null ? null : String(account), webRootOf(platformBase) || webRootOf(task?.baseUrl),
+    workspaceId, sessionId, task?.challengeId, task?.mode];
+}
+
+export function matchingSubmissionChange(changes, key, version) {
+  const change = changes?.get(key);
+  return change && (change.version === version || change.previous.has(version)) ? change : undefined;
+}
+
+export function submissionBelongsTo(request, account, platform, workspaceId) {
+  return request?.expectedAccount?.id != null && account != null
+    && String(request.expectedAccount.id) === String(account)
+    && (!request.workspaceId || request.workspaceId === workspaceId)
+    && (!request.baseUrl || webRootOf(request.baseUrl) === platform);
+}
 
 export function submissionStatus(item, bundleMissing) {
   const progress = receiptProgress(item, undefined, { bundleMissing });

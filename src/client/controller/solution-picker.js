@@ -1,0 +1,191 @@
+import * as React from 'react';
+import { h } from '../shared/react.js';
+import { msg } from '../shared/preferences.js';
+import { useDrawerFocus } from '../shared/drawer.js';
+import { useRequestScope } from '../shared/request-scope.js';
+import { ChallengeDetailDrawer } from '../catalog/detail.js';
+import { TaskWorkflow } from '../tasks/workflow.js';
+import { webRootOf } from '../shared/web-address.js';
+
+const pickerCss = `
+.pg-drawer-backdrop{position:fixed;inset:0;z-index:40;display:flex;justify-content:flex-end;background:rgba(15,23,42,.36)}
+.pg-drawer{box-sizing:border-box;width:min(640px,100vw);height:100%;overflow:auto;background:var(--pg-base);color:var(--pg-text);box-shadow:-12px 0 30px rgba(15,23,42,.18)}
+.pg-solution-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pg-solution-drawer{width:min(640px,100vw);box-sizing:border-box;overflow:auto;padding:calc(var(--dsh-frame-top-clearance, 0px) + 20px) 20px 20px}
+.pg-solution-drawer header{display:flex;justify-content:space-between;gap:16px;align-items:start}
+.pg-solution-drawer h2{min-width:0;overflow-wrap:anywhere;font-size:18px;line-height:1.4;font-weight:600;margin:0}
+.pg-solution-drawer header>.pg-button{flex:none;white-space:nowrap}
+.pg-solution-list{display:grid;gap:8px;padding:0;list-style:none}
+.pg-solution-list button{display:flex;flex-direction:column;align-items:stretch;gap:6px;width:100%;padding:14px 16px;border:1px solid var(--pg-control-line);border-radius:var(--pg-r8);background:var(--pg-panel);text-align:start;white-space:normal;overflow-wrap:anywhere}
+.pg-solution-list button:hover{background:var(--pg-hover)}
+.pg-solution-list button[aria-pressed=true]{border-color:var(--pg-accent);background:var(--pg-accent-soft)}
+.pg-solution-list strong{font-size:13.5px;font-weight:600}
+.pg-solution-list small{display:block;color:var(--pg-muted);font:11px/1.5 var(--pg-font-mono)}
+.pg-solution-drawer .pg-actions{display:flex;flex-wrap:wrap;gap:8px}
+.pg-author-beta{font-size:10px;margin-inline-start:5px;color:var(--pg-muted);font-weight:400}
+`;
+
+function ChosenSolution({ task, mode, scopeInput, solutionPicker, account, platformBase, useSessionAccess,
+  run, submissionChanges, refreshProjections, t, openTask, useSessions, archivedSessionIds }) {
+  const access = useSessionAccess(task.sessionId, 'commands/execute');
+  const catalog = useSessions?.((value) => value);
+  const session = catalog?.byId?.[task.sessionId];
+  const projection = catalog?.projectionsBySession?.[task.sessionId];
+  const projectionScope = useRequestScope([task.sessionId, scopeInput.workspaceId, scopeInput.baseUrl,
+    scopeInput.challengeId, account, useSessions, refreshProjections]);
+  const [projectionResult, setProjectionResult] = React.useState(null);
+  const refreshed = !useSessions || projectionResult?.scope === projectionScope && projectionResult.ok;
+  React.useEffect(() => {
+    if (!useSessions) return;
+    const read = projectionScope.begin('refresh');
+    if (!read) return;
+    Promise.resolve().then(() => refreshProjections(task.sessionId)).then(() => {
+      if (read.isCurrent()) setProjectionResult({ scope: projectionScope, ok: true });
+    }).catch(() => {
+      if (read.isCurrent()) setProjectionResult({ scope: projectionScope, ok: false });
+    }).finally(read.finish);
+    return () => read.finish();
+  }, [projectionScope]);
+  const cachedValues = projection?.state === 'ready' ? projection.values : session?.projectionValues;
+  const values = refreshed ? cachedValues : undefined;
+  const state = values?.playgroundTask ?? task.state;
+  const cwd = values?.workingDirectory ?? session?.cwd ?? task.cwd;
+  const eligible = !archivedSessionIds?.includes(task.sessionId) && !values?.playgroundController
+    && (!useSessions || projection?.state === 'ready')
+    && (!values || Boolean(values.playgroundTask?.task))
+    && state?.task?.mode !== 'author' && String(state?.task?.challengeId) === scopeInput.challengeId
+    && webRootOf(state?.task?.baseUrl) === webRootOf(scopeInput.baseUrl)
+    && (!session?.workspaceId || session.workspaceId === scopeInput.workspaceId)
+    && (!session?.parentId || session.parentId === task.address?.parentSessionId);
+  const allowed = access && eligible && Boolean(refreshed);
+  const scope = useRequestScope([task.sessionId, scopeInput.workspaceId, scopeInput.baseUrl, scopeInput.challengeId, account, mode, allowed, cwd]);
+  const [result, setResult] = React.useState(null);
+  const [openError, setOpenError] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const requestId = React.useRef(null);
+  const submission = React.useMemo(() => (input) => {
+    if (!allowed || !scope.isCurrent()) return Promise.resolve({ ok: false, error: { message: msg('任务范围已改变，请重新选择。', 'The task scope changed. Select it again.') } });
+    return solutionPicker({ ...scopeInput, action: 'submission', sessionId: task.sessionId, submission: input });
+  }, [solutionPicker, scope, task.sessionId]);
+  const preflight = async () => {
+    if (!allowed || !scope.isCurrent() || scope.pending('preflight') || result?.status === 'dispatched') return;
+    const operation = scope.begin('preflight');
+    if (!operation) return;
+    requestId.current ??= globalThis.crypto.randomUUID();
+    setBusy(true);
+    try {
+      const reply = await solutionPicker({ ...scopeInput, action: 'preflight', sessionId: task.sessionId,
+        requestId: requestId.current }, operation.signal);
+      if (operation.isCurrent()) {
+        if (reply.ok === false) requestId.current = null;
+        setResult(reply);
+      }
+    } catch {
+      if (operation.isCurrent()) setResult({ status: 'unknown' });
+    } finally {
+      if (operation.isCurrent()) setBusy(false);
+      operation.finish();
+    }
+  };
+  const open = async () => {
+    if (!eligible || !scope.isCurrent()) return;
+    setOpenError('');
+    try { await openTask(task.address || task.sessionId); }
+    catch { if (scope.isCurrent()) setOpenError(msg('无法打开任务对话，请重试。', 'Could not open the task chat. Try again.')); }
+  };
+  if (!refreshed) return h('p', { role: projectionResult?.scope === projectionScope ? 'alert' : 'status' },
+    projectionResult?.scope === projectionScope
+      ? msg('无法刷新任务状态，请刷新方案后重试。', 'Could not refresh task state. Refresh solutions and try again.')
+      : msg('正在刷新任务状态…', 'Refreshing task state…'));
+  if (!eligible) return h('p', { role: 'alert' }, msg('所选任务已变化，请刷新方案后重新选择。', 'The selected task changed. Refresh solutions and select it again.'));
+  return h('section', { 'aria-label': msg('所选方案', 'Selected solution') },
+    h('h3', null, task.title || task.sessionId),
+    h('p', { className: 'pg-path pg-note' }, cwd),
+    mode === 'submit' ? h(TaskWorkflow, {
+      sessionId: task.sessionId, state, cwd, workspaceId: task.workspaceId,
+      expectedWorkspaceId: scopeInput.workspaceId, account, platformBase, running: session?.running ?? task.running,
+      allowed, run, submission, submissionChanges, refreshProjections, t, activeView: true,
+    }) : h(React.Fragment, null,
+      h('p', null, msg('请此任务 Agent 按题面运行官方 CLI/API 校验，例如 trace validate，并在原会话报告结果。材料读取沿用已有授权；若校验会产生平台写入或消耗次数，先等待用户另行确认。',
+        'Ask this task Agent to run official CLI/API validation, such as trace validate, according to the statement and report in its existing chat. Material access follows existing grants. Validation that writes to the platform or consumes quota requires a separate user confirmation.')),
+      h('button', { type: 'button', className: 'pg-button pg-primary', disabled: !allowed || busy || result?.status === 'dispatched' || result?.status === 'unknown',
+        onClick: preflight }, busy ? msg('正在派发…', 'Dispatching…') : msg('派发官方预检', 'Dispatch official validation')),
+      result ? h('p', { role: result.ok === false ? 'alert' : 'status' }, result.status === 'dispatched'
+        ? msg('已派发，请在任务对话查看校验报告。', 'Dispatched. Read the validation report in the task chat.')
+        : result.status === 'unknown' ? msg('派发结果未知，请先查看任务对话。', 'Delivery is uncertain. Check the task chat first.')
+        : result.error?.message || msg('无法派发，请刷新并重新选择任务。', 'Dispatch failed. Refresh and select the task again.')) : null),
+    h('button', { type: 'button', className: 'pg-button', onClick: open }, msg('打开任务对话', 'Open task chat')),
+    openError ? h('p', { role: 'alert' }, openError) : null);
+}
+
+export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, solutionPicker, close, focusFallback, requestTask, ...props }) {
+  const focus = useDrawerFocus(focusFallback);
+  const scope = useRequestScope([workspaceId, baseUrl, String(challenge.id), props.account, mode, solutionPicker]);
+  const [snapshot, setSnapshot] = React.useState(null);
+  const [picked, setPicked] = React.useState('');
+  const [retry, setRetry] = React.useState(0);
+  const dismiss = () => { scope.close(); focus.restore(); close(); };
+  focus.dismiss = dismiss;
+  const input = { workspaceId, baseUrl, challengeId: String(challenge.id) };
+  React.useEffect(() => {
+    const request = scope.begin('list');
+    if (!request) return;
+    Promise.resolve().then(() => solutionPicker({ ...input, action: 'list' }, request.signal))
+      .then((value) => { if (request.isCurrent()) setSnapshot({ scope, value }); })
+      .catch(() => { if (request.isCurrent()) setSnapshot({ scope, value: { ok: false } }); })
+      .finally(request.finish);
+    return () => request.finish();
+  }, [scope, retry]);
+  const value = snapshot?.scope === scope ? snapshot.value : undefined;
+  const tasks = value?.ok ? value.tasks || [] : [];
+  const selected = tasks.find((task) => task.sessionId === picked);
+  return h('div', { className: 'pg-drawer-backdrop', 'data-drawer': 'solution-picker', onMouseDown: dismiss },
+    h('aside', { className: 'pg-drawer pg-solution-drawer', role: 'dialog', 'aria-modal': true,
+      'aria-label': msg('选择参赛方案', 'Choose a solution'), ref: (node) => { focus.dialog = node; }, onMouseDown: (event) => event.stopPropagation() },
+      h('style', null, pickerCss),
+      h('header', null, h('h2', { tabIndex: -1, ref: (node) => { focus.title = node; } },
+        msg(challenge.titleZh || challenge.title, challenge.title || challenge.titleZh) || challenge.id),
+      h('button', { className: 'pg-button', type: 'button', onClick: dismiss }, msg('关闭', 'Close'))),
+      h('p', null, msg('选择本工作区中绑定此赛题的既有任务对话。', 'Choose an existing task chat bound to this challenge in this workspace.')),
+      !value ? h('p', { role: 'status' }, msg('正在读取方案…', 'Loading solutions…')) : null,
+      value?.ok === false ? h('p', { role: 'alert' }, msg('无法读取方案，请重试。', 'Could not load solutions. Try again.')) : null,
+      value?.ok && !tasks.length ? h('p', null, msg('此工作区还没有可继续的参赛任务。', 'This workspace has no continuable task for this challenge.')) : null,
+      value?.external?.length ? h('p', { className: 'pg-note' },
+        msg('external 模式的 Codex 子任务没有可继续的 DSH 会话。请选择下方参赛任务，或通过工作区确认弹窗新建一个。',
+          'External Codex children have no continuable DSH session. Choose an eligible task or create one through workspace confirmation.')) : null,
+      h('ul', { className: 'pg-solution-list' }, tasks.map((task) => h('li', { key: task.sessionId },
+        h('button', { type: 'button', className: 'pg-button', 'aria-pressed': selected?.sessionId === task.sessionId,
+          onClick: () => setPicked(task.sessionId) }, h('strong', null, task.title || task.sessionId), h('small', null, task.sessionId))))),
+      selected ? h(ChosenSolution, { key: JSON.stringify([workspaceId, baseUrl, challenge.id, selected.sessionId, mode, props.account]),
+        ...props, task: selected, mode, scopeInput: input, solutionPicker, platformBase: baseUrl }) : null,
+      h('div', { className: 'pg-actions' },
+        h('button', { className: 'pg-button', type: 'button', onClick: () => { setSnapshot(null); setPicked(''); setRetry(retry + 1); } }, msg('刷新方案', 'Refresh solutions')),
+        requestTask ? h('button', { className: 'pg-button', type: 'button', disabled: value?.error?.code === 'scope_changed', onClick: () => {
+          if (!scope.isCurrent() || value?.error?.code === 'scope_changed') return;
+          dismiss();
+          requestTask({ id: String(challenge.id), title: challenge.title, mode: 'participate', workspaceId,
+            sessionId: props.controllerId, baseUrl });
+        } }, msg('新建参赛任务…', 'Start participation task…')) : null)));
+}
+
+// Both war-room views mount this bar in their active challenge header.
+export function ChallengeActionBar({ challenge, workspaceId, baseUrl, active = true, ...props }) {
+  const [drawer, setDrawer] = React.useState(null);
+  const identity = JSON.stringify([workspaceId, baseUrl, challenge?.id, props.account]);
+  const current = active && drawer?.identity === identity ? drawer.mode : null;
+  React.useEffect(() => { setDrawer(null); }, [identity, active]);
+  const statementQuery = React.useMemo(() => (input, signal) => props.query({ ...input, baseUrl }, signal), [props.query, baseUrl]);
+  if (!challenge?.id) return null;
+  const open = (mode) => setDrawer({ identity, mode });
+  return h(React.Fragment, null,
+    h('style', null, pickerCss),
+    h('div', { className: 'pg-solution-actions', 'aria-label': msg('赛题操作', 'Challenge actions') },
+      h('button', { type: 'button', className: 'pg-button', onClick: () => open('statement') }, msg('题面与规则', 'Statement and rules')),
+      h('button', { type: 'button', className: 'pg-button', disabled: !workspaceId || !props.solutionPicker, onClick: () => open('preflight') }, msg('官方预检', 'Official validation')),
+      h('button', { type: 'button', className: 'pg-button pg-primary', disabled: !workspaceId || !props.solutionPicker, onClick: () => open('submit') }, msg('请求提交', 'Request submission'))),
+    current === 'statement' ? h(ChallengeDetailDrawer, { key: identity, ...props, challenge, baseUrl, initialTab: 'statement',
+      query: statementQuery,
+      requestTask: props.requestTask && ((request) => props.requestTask({ ...request, workspaceId, sessionId: props.controllerId, baseUrl })),
+      close: () => setDrawer(null) }) : current ? h(SolutionPickerDrawer, { key: identity + current, ...props, challenge,
+      workspaceId, baseUrl, mode: current, close: () => setDrawer(null) }) : null);
+}

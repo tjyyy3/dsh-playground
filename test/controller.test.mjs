@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { controllerCommand, controllerProjection, controllerNoticesProjection, createController } from '../lib/controller.js';
+import { recoverControllerAssociations } from '../lib/controller/projection.js';
 
 async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'playground-controller-'));
@@ -87,10 +88,16 @@ async function fixture(t) {
     } },
     workingDirectory: { get: (session) => session.cwd },
     commands: { async execute(agent, input) {
-      assert.equal(input, `/${controllerCommand}`);
+      const [name, rawInput = ''] = input.split(' ', 2);
+      assert.equal(name, '/' + controllerCommand);
       const entry = live.get(agent.id);
-      const result = options.markerFails ? { kind: 'error', text: 'marker unavailable' } : controller.initialize({ agent });
-      entry.marker = controllerProjection.apply(entry.marker, { seq: 0, type: 'command/done', data: { commandId: 'cmd-1', ...result } });
+      const result = options.markerFails ? { kind: 'error', text: 'marker unavailable' } : controller.initialize({ agent, rawInput });
+      if (!rawInput || !options.ignoreAssociationEvent) {
+        const events = entry.events ??= [];
+        const event = { seq: events.length, type: 'command/done', data: { commandId: 'cmd-' + events.length, ...result } };
+        events.push(event);
+        entry.marker = controllerProjection.apply(entry.marker, event);
+      }
       return { commandId: 'cmd-1', result };
     } },
     get: (name) => ({
@@ -174,7 +181,6 @@ test('competition handoff reopens an explicitly linked challenge and retries the
   const controller = createController(f.ctx, (name) => name === 'sessionQuery'
     ? { readSession: async (id) => { historyReads.push(id); } } : f.ctx.get(name), f.client);
   const entry = f.live.get(sessionId);
-  entry.marker = controllerProjection.apply(entry.marker, { seq: 5, type: 'tool/result', data: { meta: { playgroundControllerAssociation: association } } });
   const associate = (childId, challenge, seq) => {
     children.push({ id: childId, mode: 'continuable', createdAt: seq });
     entry.marker = controllerProjection.apply(entry.marker, { seq, type: 'tool/result', data: {
@@ -767,7 +773,7 @@ test('an earlier notice is historical while a newer round runs and after its obs
   assert.equal(row.liveEnd.stopReason, 'completed');
   assert.equal(row.noticeStopReason, 'error');
   assert.equal(row.terminalText, 'earlier result');
-  assert.equal(row.noticeIsHistorical, false);
+  assert.equal(row.noticeIsHistorical, true, 'An unchanged notice from before this run remains historical after its end');
   assert.equal(f.createRequests.length, 1);
   assert.equal(f.promptRequests.length, 1);
 });
@@ -860,8 +866,6 @@ test('explicit child associations and separate results survive cold rereads with
   const link = async (child_id, challenge_id) => {
     const result = await f.controller.linkTask({ child_id, challenge_id }, exec);
     assert.equal(result.kind, 'associated');
-    entry.marker = controllerProjection.apply(entry.marker, { seq: 1, type: 'tool/result',
-      data: { meta: { playgroundControllerAssociation: result.association } } });
   };
   await link('first', 'challenge-a');
   await link('second', 'challenge-a');
@@ -942,7 +946,6 @@ test('an explicit correction names its predecessor and survives replay without w
     assert.equal(result.kind, 'associated');
     const event = { seq: events.length + 1, type: 'tool/result', data: { meta: { playgroundControllerAssociation: result.association } } };
     events.push(event);
-    entry.marker = controllerProjection.apply(entry.marker, event);
   };
   record(await call('challenge-a'));
   assert.equal((await call('challenge-b')).code, 'association_conflict');
@@ -950,7 +953,7 @@ test('an explicit correction names its predecessor and survives replay without w
   assert.equal(entry.marker.taskChallenges.child.id, 'challenge-a');
   record(await call('challenge-b', ' challenge-a '));
   assert.equal(entry.marker.taskChallenges.child.id, 'challenge-b');
-  assert.equal(events[1].data.meta.playgroundControllerAssociation.supersedes, 'challenge-a');
+  assert.equal(JSON.parse(entry.events.at(-1).data.text).playgroundControllerAssociation.supersedes, 'challenge-a');
   assert.equal((await call('challenge-c', 'challenge-a')).code, 'association_conflict');
   const before = entry.marker;
   const ordinary = { ...events[0], seq: 3 };
@@ -1138,4 +1141,672 @@ test('[review-146] independent DSH agent status events update only native child 
   emit({ agent: native, status: 'running' });
   [row] = (await read()).rows;
   assert.deepEqual(row.activity, { phase: 'running' });
+});
+
+
+async function collaborationFixture(t) {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  f.options.children = ['plan', 'solve', 'review', 'other', 'unlinked'].map((id, index) => ({
+    id, mode: index % 2 ? 'external' : 'continuable', createdAt: index, label: 'Same title',
+  }));
+  const entry = f.live.get(sessionId);
+  const exec = { agent: entry.agent, signal: new AbortController().signal };
+  const record = (result) => {
+    assert.equal(result.kind, 'associated');
+    return result;
+  };
+  const link = (child_id, fields = {}) => f.controller.linkTask({ child_id, challenge_id: 'challenge-a', ...fields }, exec);
+  for (const child of ['plan', 'solve', 'review']) record(await link(child));
+  record(await link('other', { challenge_id: 'challenge-b' }));
+  return { ...f, sessionId, entry, exec, record, link };
+}
+
+test('[collaboration] v2 snapshots and legacy duplicate associations keep their exact shape', () => {
+  const marker = { workspaceId: 'one', sessionId: 'controller' };
+  const challenge = { id: 'a', title: 'Original title', baseUrl: 'https://playground.example.test/api' };
+  const legacy = { sessionId: 'controller', inheritedEventCount: 0, marker, taskChallenges: { solve: challenge } };
+  assert.equal(controllerProjection.stateVersion, 2);
+  assert.deepEqual(controllerProjection.stateSchema.parse(legacy), legacy);
+  assert.deepEqual(controllerProjection.wire.viewSchema.parse({ ...marker, taskChallenges: legacy.taskChallenges }),
+    { ...marker, taskChallenges: legacy.taskChallenges });
+  const event = { seq: 4, type: 'tool/result', data: { meta: { playgroundControllerAssociation: {
+    ...marker, childId: 'solve', challenge: { ...challenge, title: 'A later title' },
+  } } } };
+  assert.equal(controllerProjection.apply(legacy, event), legacy);
+  assert.deepEqual(controllerProjection.wire.view(legacy), { ...marker, taskChallenges: { solve: challenge } });
+});
+
+test('[collaboration] same-challenge partial updates trim text, preserve omitted fields and are idempotent', async (t) => {
+  const f = await collaborationFixture(t);
+  f.record(await f.link('plan', { goal: '  Build the plan  ', role: 'plan' }));
+  const first = f.record(await f.link('solve', { goal: '  Solve the problem  ', role: 'solve',
+    depends_on: ['plan', 'plan'], status_line: '  Checking evidence  ' }));
+  const expected = { goal: 'Solve the problem', role: 'solve', dependsOn: ['plan'], statusLine: 'Checking evidence' };
+  assert.deepEqual(first.association.challenge.collaboration, expected);
+  const before = f.entry.marker;
+  const eventCount = f.entry.events.length;
+  f.record(await f.link('solve', { status_line: ' Checking evidence ' }));
+  assert.equal(f.entry.marker, before);
+  assert.equal(f.entry.events.length, eventCount);
+  f.record(await f.link('solve', { status_line: 'Reviewing evidence' }));
+  assert.deepEqual(f.entry.marker.taskChallenges.solve.collaboration, { ...expected, statusLine: 'Reviewing evidence' });
+  const review = f.record(await f.link('review', { role: 'review', reviews: [{ child_id: 'solve', verdict: '  Needs a citation  ' }] }));
+  assert.deepEqual(review.association.challenge.collaboration, { role: 'review', reviews: [{ childId: 'solve', verdict: 'Needs a citation' }] });
+  f.record(await f.link('solve', { depends_on: [] }));
+  f.record(await f.link('review', { reviews: [] }));
+  assert.deepEqual(f.entry.marker.taskChallenges.solve.collaboration.dependsOn, []);
+  assert.deepEqual(f.entry.marker.taskChallenges.review.collaboration, { role: 'review', reviews: [] });
+  const result = await f.controller.tasks({ workspaceId: 'one', sessionId: f.sessionId });
+  const row = result.rows.find(({ childId }) => childId === 'solve');
+  assert.equal(row.collaboration.statusLine, 'Reviewing evidence');
+  assert.equal(row.challenge.collaboration, undefined);
+  await f.ctx.get('sessions').flush(f.entry.agent.session);
+  const cold = await f.restart().tasks({ workspaceId: 'one', sessionId: f.sessionId });
+  assert.deepEqual(cold.rows.find(({ childId }) => childId === 'solve').collaboration, row.collaboration);
+  assert.equal(f.live.size, 0);
+  assert.equal(f.promptRequests.length, 1);
+});
+
+test('[collaboration] single-line and collection limits are validated before any association is returned', async (t) => {
+  const f = await collaborationFixture(t);
+  const invalid = [
+    { goal: 'x'.repeat(161) }, { goal: 'line\nline' }, { goal: 'a\rline' },
+    { goal: 'a\u2028line' }, { status_line: 'x'.repeat(141) }, { status_line: 'line\nline' },
+    { goal: 'a\vline' }, { status_line: 'a\fline' }, { reviews: [{ child_id: 'plan', verdict: 'a\u0085line' }] },
+    { reviews: [{ child_id: 'plan', verdict: 'x'.repeat(81) }] },
+    { reviews: [{ child_id: 'plan', verdict: 'line\u2029line' }] },
+    { role: 'worker' }, { depends_on: Array(17).fill('plan') },
+    { reviews: Array(17).fill({ child_id: 'plan' }) }, { depends_on: [''] },
+    { reviews: [{ child_id: 'plan', guessed: true }] },
+  ];
+  const before = f.entry.marker;
+  for (const fields of invalid) {
+    const result = await f.link('solve', fields);
+    assert.equal(result.code, 'invalid_association', JSON.stringify(fields));
+    assert.equal(result.association, undefined);
+  }
+  assert.equal(f.entry.marker, before);
+  const boundary = await f.link('solve', { goal: ' x'.trim().repeat(160), status_line: 's'.repeat(140),
+    reviews: [{ child_id: 'plan', verdict: 'v'.repeat(80) }] });
+  assert.equal(boundary.kind, 'associated');
+});
+
+test('[collaboration] dependency and review targets must be explicit linked direct children of the same challenge', async (t) => {
+  const f = await collaborationFixture(t);
+  for (const target of ['solve', 'unlinked', 'unknown', 'other', f.sessionId]) {
+    for (const fields of [{ depends_on: [target] }, { reviews: [{ child_id: target }] }]) {
+      const result = await f.link('solve', fields);
+      assert.equal(result.code, 'invalid_collaboration', JSON.stringify(fields));
+      assert.equal(result.association, undefined);
+    }
+  }
+  const foreign = { ...f.entry.marker.taskChallenges.plan, baseUrl: 'https://other.example.test/api' };
+  f.entry.marker = { ...f.entry.marker, taskChallenges: { ...f.entry.marker.taskChallenges, plan: foreign } };
+  assert.equal((await f.link('solve', { depends_on: ['plan'] })).code, 'invalid_collaboration');
+  assert.equal((await f.link('solve', { reviews: [{ child_id: 'plan' }] })).code, 'invalid_collaboration');
+  assert.equal(f.promptRequests.length, 1);
+});
+
+test('[collaboration] dependencies reject transitive cycles and explicit clearing permits a new order', async (t) => {
+  const f = await collaborationFixture(t);
+  f.record(await f.link('solve', { depends_on: ['plan'] }));
+  f.record(await f.link('review', { depends_on: ['solve'], reviews: [{ child_id: 'solve' }] }));
+  const before = f.entry.marker;
+  assert.equal((await f.link('plan', { depends_on: ['review'] })).code, 'dependency_cycle');
+  assert.equal(f.entry.marker, before);
+  f.record(await f.link('solve', { depends_on: [] }));
+  f.record(await f.link('plan', { depends_on: ['review'] }));
+  assert.deepEqual(f.entry.marker.taskChallenges.plan.collaboration.dependsOn, ['review']);
+});
+
+test('[collaboration] challenge corrections require supersedes and cleared incoming relationships', async (t) => {
+  const f = await collaborationFixture(t);
+  f.record(await f.link('solve', { goal: 'Solve A', depends_on: ['plan'] }));
+  f.record(await f.link('review', { reviews: [{ child_id: 'solve', verdict: 'Pass' }] }));
+  assert.equal((await f.link('solve', { challenge_id: 'challenge-b' })).code, 'association_conflict');
+  assert.equal((await f.link('solve', { challenge_id: 'challenge-b', supersedes: 'challenge-a' })).code, 'association_conflict');
+  f.record(await f.link('review', { reviews: [] }));
+  const corrected = f.record(await f.link('solve', { challenge_id: 'challenge-b', supersedes: 'challenge-a', goal: 'Solve B' }));
+  assert.deepEqual(corrected.association.challenge.collaboration, { goal: 'Solve B' });
+  assert.equal(f.entry.marker.taskChallenges.solve.id, 'challenge-b');
+});
+
+test('[collaboration] removed reviewers and dependents do not block a challenge correction', async (t) => {
+  const f = await collaborationFixture(t);
+  f.record(await f.link('plan', { depends_on: ['solve'] }));
+  f.record(await f.link('review', { reviews: [{ child_id: 'solve' }] }));
+  const children = f.options.children;
+  const correct = () => f.link('solve', { challenge_id: 'challenge-b', supersedes: 'challenge-a' });
+
+  f.options.children = children.filter(({ id }) => id !== 'review');
+  assert.equal((await correct()).code, 'association_conflict');
+  f.options.children = children.filter(({ id }) => id !== 'plan');
+  assert.equal((await correct()).code, 'association_conflict');
+
+  f.options.children = children.filter(({ id }) => id !== 'plan' && id !== 'review');
+  f.record(await correct());
+  const { rows } = await f.restart().tasks({ workspaceId: 'one', sessionId: f.sessionId });
+  assert.equal(rows.find(({ childId }) => childId === 'solve').challenge.id, 'challenge-b');
+});
+
+test('[collaboration] recovery preserves earlier metadata when a partial update arrives after eviction', () => {
+  const marker = { workspaceId: 'one', sessionId: 'controller' };
+  const session = { id: marker.sessionId };
+  const challenge = { id: 'same', baseUrl: 'https://playground.example.test/api' };
+  const events = [{ seq: 0, type: 'command/done', data: { kind: 'success', text: JSON.stringify({ playgroundController: marker }) } }];
+  const add = (childId, collaboration) => events.push({ seq: events.length, type: 'tool/result', data: { meta: {
+    playgroundControllerAssociation: { ...marker, childId, challenge: { ...challenge, ...(collaboration && { collaboration }) } },
+  } } });
+  add('old', { goal: 'Keep this goal', role: 'solve', dependsOn: ['plan'] });
+  for (let n = 0; n < 101; n++) add(`filler-${n}`);
+  add('old', { statusLine: 'New report' });
+  let projected = events.reduce((state, event) => controllerProjection.apply(state, event), controllerProjection.init(session, 0));
+  const recovered = recoverControllerAssociations({ session, inheritedEventCount: 0, events }, {
+    ...marker, asOfSeq: events.at(-1).seq, projected: projected.taskChallenges,
+  });
+  assert.deepEqual(recovered.old.collaboration, { goal: 'Keep this goal', role: 'solve', dependsOn: ['plan'], statusLine: 'New report' });
+  assert.deepEqual(recoverControllerAssociations({ session, inheritedEventCount: 0, events }, {
+    ...marker, asOfSeq: events.at(-1).seq, projected: projected.taskChallenges,
+  }), recovered);
+});
+
+test('[collaboration] legacy re-registration after eviction keeps the newly accepted canonical title', () => {
+  const marker = { workspaceId: 'one', sessionId: 'controller' };
+  const session = { id: marker.sessionId };
+  const events = [{ seq: 0, type: 'command/done', data: { kind: 'success', text: JSON.stringify({ playgroundController: marker }) } }];
+  const add = (childId, title) => events.push({ seq: events.length, type: 'tool/result', data: { meta: {
+    playgroundControllerAssociation: { ...marker, childId, challenge: { id: 'same', baseUrl: 'https://playground.example.test/api', title } },
+  } } });
+  add('old', 'Old title');
+  for (let n = 0; n < 100; n++) add(`filler-${n}`, 'Filler');
+  add('old', 'Updated title');
+  const state = events.reduce((previous, event) => controllerProjection.apply(previous, event), controllerProjection.init(session, 0));
+  const recovered = recoverControllerAssociations({ session, inheritedEventCount: 0, events }, {
+    ...marker, asOfSeq: events.at(-1).seq, projected: state.taskChallenges,
+  });
+  assert.equal(state.taskChallenges.old.title, 'Updated title');
+  assert.deepEqual(recovered.old, state.taskChallenges.old);
+});
+
+test('[collaboration] complete history validates old dependencies and cycles after more than 100 links', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const entry = f.live.get(sessionId);
+  const marker = { workspaceId: 'one', sessionId };
+  const { events } = entry;
+  const children = [];
+  const record = (childId, collaboration) => {
+    const association = { ...marker, childId, challenge: { id: 'same', baseUrl: f.client.baseUrl, ...(collaboration && { collaboration }) } };
+    events.push({ seq: events.length, type: 'tool/result', data: { meta: { playgroundControllerAssociation: association } } });
+    entry.marker = controllerProjection.apply(entry.marker, events.at(-1));
+  };
+  for (let n = 0; n < 102; n++) {
+    const childId = 'child-' + n;
+    children.push({ id: childId, mode: n % 2 ? 'external' : 'continuable', createdAt: n });
+    record(childId, n ? { dependsOn: ['child-' + (n - 1)] } : { goal: 'Original goal', role: 'plan' });
+  }
+  f.options.children = children;
+  const originalGet = f.ctx.get;
+  f.ctx.get = (name) => name === 'sessionQuery' ? { readSession: async (id) => id === sessionId
+    ? { session: { id: sessionId }, inheritedEventCount: 0, events } : undefined } : originalGet(name);
+  const read = f.ctx.sessionController.projections;
+  f.ctx.sessionController.projections = async (...args) => ({ ...await read(...args), asOfSeq: events.at(-1).seq });
+  const exec = { agent: entry.agent, signal: new AbortController().signal };
+  const link = (fields) => f.controller.linkTask({ child_id: 'child-0', challenge_id: 'same', ...fields }, exec);
+  assert.equal((await link({ depends_on: ['child-101'] })).code, 'dependency_cycle');
+  const updated = await link({ status_line: 'Ready for review' });
+  assert.equal(updated.kind, 'associated');
+  assert.deepEqual(updated.association.challenge.collaboration, { goal: 'Original goal', role: 'plan', statusLine: 'Ready for review' });
+  assert.equal(events.at(-1).type, 'command/done');
+  const lookup = await f.controller.tasks({ ...marker, includeChallengeId: 'same' });
+  assert.deepEqual(lookup.rows.find(({ childId }) => childId === 'child-0').collaboration, { goal: 'Original goal', role: 'plan', statusLine: 'Ready for review' });
+  const before = entry.marker;
+  children.shift();
+  assert.equal((await f.controller.linkTask({ child_id: 'child-101', challenge_id: 'same', depends_on: ['child-0'] }, exec)).code, 'invalid_collaboration');
+  assert.equal(entry.marker, before);
+  assert.equal(f.promptRequests.length, 1);
+});
+
+test('[collaboration] default rows recover evicted metadata without changing row limits or waking children', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const entry = f.live.get(sessionId);
+  const marker = { workspaceId: 'one', sessionId };
+  const { events } = entry;
+  const children = Array.from({ length: 101 }, (_, n) => ({ id: 'child-' + n, mode: 'external', createdAt: n }));
+  f.options.children = children;
+  for (const child of children.toReversed()) {
+    const association = { ...marker, childId: child.id, challenge: {
+      id: 'same', baseUrl: f.client.baseUrl, collaboration: { goal: 'Goal for ' + child.id },
+    } };
+    events.push({ seq: events.length, type: 'tool/result', data: { meta: { playgroundControllerAssociation: association } } });
+    entry.marker = controllerProjection.apply(entry.marker, events.at(-1));
+  }
+  const originalGet = f.ctx.get;
+  let historyReads = 0;
+  f.ctx.get = (name) => name === 'sessionQuery' ? { readSession: async (id) => {
+    assert.equal(id, sessionId);
+    historyReads++;
+    return { session: { id: sessionId }, inheritedEventCount: 0, events };
+  } } : originalGet(name);
+  const project = f.ctx.sessionController.projections;
+  f.ctx.sessionController.projections = async (...args) => ({ ...await project(...args), asOfSeq: events.at(-1).seq });
+  f.ctx.sessionController.resolveAgent = async () => assert.fail('Inspection must not wake an Agent');
+  f.ctx.sessionController.prompt = async () => assert.fail('Inspection must not send a prompt');
+  f.controller.observeStart({ id: 'child-100', runId: 'current', provider: 'codex' });
+  assert.equal(entry.marker.taskChallenges['child-100'], undefined);
+  const { rows } = await f.controller.tasks(marker);
+  assert.equal(rows.length, 100);
+  assert.equal(rows[0].childId, 'child-1');
+  assert.deepEqual(rows.at(-1).collaboration, { goal: 'Goal for child-100' });
+  assert.deepEqual(rows.at(-1).caption, { text: 'Goal for child-100', source: 'report' });
+  assert.deepEqual((await f.controller.tasks(marker)).rows, rows);
+  assert.equal(historyReads, 1);
+
+  f.ctx.get = originalGet;
+  const withoutHistory = createController(f.ctx, undefined, f.client);
+  const fallback = await withoutHistory.tasks(marker);
+  assert.equal(fallback.kind, 'ready');
+  assert.equal(fallback.rows.length, 100);
+  assert.deepEqual(fallback.rows[0].collaboration, { goal: 'Goal for child-1' });
+});
+
+for (const mode of ['continuable', 'external']) {
+  test(`collaboration captions prioritize failure, output and running reports for ${mode} children`, async (t) => {
+    const f = await fixture(t);
+    const { sessionId } = await open(f.controller);
+    const entry = f.live.get(sessionId);
+    const hooks = new Map();
+    f.ctx.on = (name, callback) => hooks.set(name, callback);
+    const controller = createController(f.ctx, undefined, f.client);
+    f.options.children = [{ id: 'child', mode, createdAt: 1, label: 'Misleading title: success' }];
+    const native = { id: 'child', session: { id: 'child' }, status: 'idle' };
+    const getAgent = f.ctx.agents.get;
+    f.ctx.agents.get = (id) => mode === 'continuable' && id === 'child' ? native : getAgent(id);
+    const collaboration = { goal: '实现求解器', role: 'solve', statusLine: '正在核对边界条件' };
+    entry.marker.taskChallenges = { child: { baseUrl: f.client.baseUrl, id: 'challenge-a', collaboration } };
+    f.ctx.sessionController.resolveAgent = async () => assert.fail('Inspection must not resolve an Agent');
+    f.ctx.sessionController.prompt = async () => assert.fail('Inspection must not prompt an Agent');
+    const read = async () => {
+      const result = await controller.tasks({ workspaceId: 'one', sessionId });
+      assert.equal(result.kind, 'ready');
+      return result.rows[0];
+    };
+    assert.deepEqual((await read()).caption, { text: '状态待确认', source: 'host' });
+    controller.observeStart({ id: 'child', runId: 'current', provider: mode === 'external' ? 'codex' : 'spawn' });
+    if (mode === 'continuable') hooks.get('session/event')(native.session, { type: 'turn/start' });
+    let row = await read();
+    assert.deepEqual(row.collaboration, collaboration);
+    assert.deepEqual(row.challenge, { baseUrl: f.client.baseUrl, id: 'challenge-a' });
+    assert.deepEqual(row.caption, { text: collaboration.statusLine, source: 'report' });
+    delete collaboration.statusLine;
+    assert.deepEqual((await read()).caption, mode === 'continuable'
+      ? { text: '运行中', source: 'host' } : { text: collaboration.goal, source: 'report' });
+    if (mode === 'continuable') {
+      hooks.get('session/event')(native.session, { type: 'tool/result', data: { meta: { playgroundToolName: 'playground_task' } } });
+      assert.deepEqual((await read()).caption, { text: '工具已返回 · playground_task', source: 'host' });
+    }
+    for (const [stopReason, text] of [['aborted', '已中止'], ['max-tokens', '达到输出上限'], ['refusal', '拒绝执行'], ['error', '运行出错']]) {
+      controller.observeEnd({ id: 'child', runId: 'current', stopReason, lastAssistantMessage: [{ type: 'text', text: 'Everything succeeded' }] });
+      assert.deepEqual((await read()).caption, { text, source: 'host' });
+    }
+    controller.observeEnd({ id: 'child', runId: 'current', stopReason: 'completed', lastAssistantMessage: [
+      { type: 'image', text: 'Ignore this non-text block' },
+      { type: 'text', text: '\n---\n```markdown\n# 求解器已通过检查\n其余内容' },
+    ] });
+    assert.deepEqual((await read()).caption, { text: '求解器已通过检查', source: 'report' });
+    const longText = '测'.repeat(160);
+    controller.observeEnd({ id: 'child', runId: 'current', stopReason: 'completed', lastAssistantMessage: `Background subagent child finished. It cannot receive follow-up messages.\r\nIts closing message:\r\n\r\n${longText}\nprivate trailing detail` });
+    row = await read();
+    assert.equal(Array.from(row.caption.text).length, 140);
+    assert.equal(row.caption.text, '测'.repeat(139) + '…');
+    assert.equal(row.caption.source, 'report');
+    assert.deepEqual((await read()).caption, row.caption, 'Unchanged evidence produces identical captions');
+    for (const message of ['Background subagent retries were reproduced in 5/5 cases.', 'Background subagent child finished.', 'Family emoji remains intact: 👨‍👩‍👧‍👦']) {
+      controller.observeEnd({ id: 'child', runId: 'current', stopReason: 'completed', lastAssistantMessage: message });
+      assert.deepEqual((await read()).caption, { text: message, source: 'report' });
+    }
+    controller.observeEnd({ id: 'child', runId: 'current', stopReason: 'completed', lastAssistantMessage: 'Background subagent child finished.\nIts closing message:\n\nSolver verified' });
+    assert.deepEqual((await read()).caption, { text: 'Solver verified', source: 'report' });
+    controller.observeEnd({ id: 'child', runId: 'current', stopReason: 'completed', lastAssistantMessage: 'Background subagent child finished. It cannot receive follow-up messages.\nIt left no closing message.' });
+    assert.deepEqual((await read()).caption, { text: '运行已结束', source: 'host' });
+    for (const message of ['+\nUseful result', '1.\nUseful result', 'Score\t0.9']) {
+      controller.observeEnd({ id: 'child', runId: 'current', stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: message }] });
+      assert.deepEqual((await read()).caption, { text: message.startsWith('Score') ? 'Score 0.9' : 'Useful result', source: 'report' });
+    }
+    controller.observeStart({ id: 'child', runId: 'next', provider: mode === 'external' ? 'codex' : 'spawn' });
+    collaboration.goal = '---';
+    assert.deepEqual((await read()).caption, { text: '运行中', source: 'host' });
+    collaboration.goal = '🙂'.repeat(160);
+    assert.deepEqual((await read()).caption, { text: '🙂'.repeat(139) + '…', source: 'report' }, 'Truncation preserves Unicode characters');
+    collaboration.goal = '核'.repeat(160);
+    assert.equal(Array.from((await read()).caption.text).length, 140);
+    delete collaboration.goal;
+    assert.deepEqual((await read()).caption, { text: '运行中', source: 'host' });
+  });
+
+  test(`collaboration captions preserve historical notice boundaries for ${mode} children`, async (t) => {
+    const f = await fixture(t);
+    const { sessionId } = await open(f.controller);
+    f.options.children = [{ id: 'child', mode, createdAt: 1 }];
+    let notice = { childId: 'child', stopReason: 'error', text: 'A stale report claims success' };
+    const project = f.ctx.sessionController.projections;
+    f.ctx.sessionController.projections = async (...args) => {
+      const snapshot = await project(...args);
+      snapshot.values.playgroundControllerNotices = [notice];
+      return snapshot;
+    };
+    const read = async () => (await f.controller.tasks({ workspaceId: 'one', sessionId })).rows[0];
+    assert.deepEqual((await read()).caption, { text: '上次运行：运行出错', source: 'host' });
+    notice = { ...notice, stopReason: 'completed' };
+    assert.deepEqual((await read()).caption, { text: '已收到历史结果', source: 'host' });
+    f.controller.observeStart({ id: 'child', runId: 'new', provider: mode === 'external' ? 'codex' : 'spawn' });
+    notice = { ...notice, stopReason: 'error' };
+    assert.deepEqual((await read()).caption, { text: '运行中', source: 'host' });
+    f.controller.observeEnd({ id: 'child', runId: 'new', stopReason: 'completed' });
+    assert.deepEqual((await read()).caption, { text: '运行已结束', source: 'host' }, 'An old report cannot become output merely because a new run ended');
+    notice = { ...notice, text: 'Background subagent child finished.\nIts closing message:\n\n完成误差分析\n第二行' };
+    f.controller.observeEnd({ id: 'child', runId: 'new', stopReason: 'completed' });
+    assert.deepEqual((await read()).caption, { text: '运行已结束', source: 'host' }, 'An uncorrelated notice remains historical even when its text changes');
+    f.controller.observeEnd({ id: 'child', runId: 'new', stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: '本轮实际结果' }] });
+    assert.deepEqual((await read()).caption, { text: '本轮实际结果', source: 'report' });
+    if (mode === 'continuable') {
+      const getAgent = f.ctx.agents.get;
+      f.ctx.agents.get = (id) => id === 'child' ? { id, status: 'running' } : getAgent(id);
+      f.controller.observeEnd({ id: 'child', runId: 'new', stopReason: 'error' });
+      assert.deepEqual((await read()).caption, { text: '运行中', source: 'host' }, 'Resident running evidence supersedes an old observed failure');
+    }
+  });
+}
+
+test('collaboration captions exclude maintenance and do not infer associations from labels', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  f.options.children = ['maintenance', 'task'].map((id) => ({ id, label: 'solve challenge-a after planner', mode: 'continuable', createdAt: 1 }));
+  const previous = f.ctx.get;
+  f.ctx.get = (name) => name === 'sessionQuery' ? { readSession: async (id) => ({ inheritedEventCount: 0, events: [
+    { seq: 0, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: id === 'maintenance' ? '[dsh-mnemon:delegated review]\nReview' : 'Read this problem' }] } },
+  ] }) } : previous(name);
+  const rows = (await f.controller.tasks({ workspaceId: 'one', sessionId })).rows;
+  assert.equal(rows[0].caption, undefined);
+  assert.deepEqual(rows[1].caption, { text: '状态待确认', source: 'host' });
+  assert.ok(rows.every((row) => row.challenge === undefined && row.collaboration === undefined));
+});
+
+test('completed runs keep uncorrelated notices historical regardless of polling timing', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  f.options.children = [{ id: 'child', mode: 'external', createdAt: 1 }];
+  const project = f.ctx.sessionController.projections;
+  let notices = [];
+  f.ctx.sessionController.projections = async (...args) => {
+    const snapshot = await project(...args);
+    snapshot.values.playgroundControllerNotices = notices;
+    return snapshot;
+  };
+  const read = async () => (await f.controller.tasks({ workspaceId: 'one', sessionId })).rows[0];
+  f.controller.observeStart({ id: 'child', runId: 'first', provider: 'codex' });
+  await read();
+  f.controller.observeEnd({ id: 'child', runId: 'first', stopReason: 'completed' });
+  notices = [{ childId: 'child', text: 'Previous run output', stopReason: 'completed' }];
+  f.controller.observeStart({ id: 'child', runId: 'second', provider: 'codex' });
+  await read();
+  f.controller.observeEnd({ id: 'child', runId: 'second', stopReason: 'completed' });
+  assert.deepEqual((await read()).caption, { text: '运行已结束', source: 'host' });
+  f.controller.observeStart({ id: 'child', runId: 'third', provider: 'codex' });
+  f.controller.observeEnd({ id: 'child', runId: 'third', stopReason: 'completed' });
+  assert.deepEqual((await read()).caption, { text: '运行已结束', source: 'host' }, 'No running observation keeps the notice historical');
+});
+
+for (const mode of ['continuable', 'external']) {
+  test(`a late prior-run notification stays historical for ${mode} children`, async (t) => {
+    const f = await fixture(t);
+    const { sessionId } = await open(f.controller);
+    f.options.children = [{ id: 'child', mode, createdAt: 1 }];
+    const project = f.ctx.sessionController.projections;
+    let notices = [];
+    f.ctx.sessionController.projections = async (...args) => {
+      const snapshot = await project(...args);
+      snapshot.values.playgroundControllerNotices = notices;
+      return snapshot;
+    };
+    const read = async () => (await f.controller.tasks({ workspaceId: 'one', sessionId })).rows[0];
+    f.controller.observeStart({ id: 'child', runId: 'first', provider: mode === 'external' ? 'codex' : 'spawn' });
+    f.controller.observeEnd({ id: 'child', runId: 'first', stopReason: 'completed' });
+    f.controller.observeStart({ id: 'child', runId: 'second', provider: mode === 'external' ? 'codex' : 'spawn' });
+    await read();
+    notices = [{ childId: 'child', text: 'Background subagent child finished.\nIts closing message:\nPrevious run output', stopReason: 'completed' }];
+    f.controller.observeEnd({ id: 'child', runId: 'second', stopReason: 'completed' });
+    const ended = await read();
+    assert.equal(ended.noticeIsHistorical, true);
+    assert.deepEqual(ended.caption, { text: '运行已结束', source: 'host' });
+    f.controller.observeEnd({ id: 'child', runId: 'second', stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'Current run output' }] });
+    assert.deepEqual((await read()).caption, { text: 'Current run output', source: 'report' });
+  });
+}
+
+
+test('[collaboration] parallel opposite dependencies return one success and one cycle error', async (t) => {
+  const f = await collaborationFixture(t);
+  const [first, second] = await Promise.all([
+    f.link('plan', { depends_on: ['solve'] }),
+    f.link('solve', { depends_on: ['plan'] }),
+  ]);
+  assert.equal(first.kind, 'associated');
+  assert.equal(second.code, 'dependency_cycle');
+  assert.deepEqual(f.entry.marker.taskChallenges.plan.collaboration.dependsOn, ['solve']);
+  assert.equal(f.entry.marker.taskChallenges.solve.collaboration, undefined);
+});
+
+test('[collaboration] a concurrent first challenge correction invalidates a stale dependency proposal', async (t) => {
+  const f = await collaborationFixture(t);
+  const [correction, dependency] = await Promise.all([
+    f.link('plan', { challenge_id: 'challenge-b', supersedes: 'challenge-a' }),
+    f.link('solve', { depends_on: ['plan'] }),
+  ]);
+  assert.equal(correction.kind, 'associated');
+  assert.equal(dependency.code, 'invalid_collaboration');
+  assert.equal(f.entry.marker.taskChallenges.plan.id, 'challenge-b');
+  assert.equal(f.entry.marker.taskChallenges.solve.collaboration, undefined);
+});
+
+
+test('[collaboration] parallel independent links and report patches all survive replay', async (t) => {
+  const f = await collaborationFixture(t);
+  f.options.children.push({ id: 'new-plan', mode: 'continuable', createdAt: 8 }, { id: 'new-solve', mode: 'external', createdAt: 9 });
+  const created = await Promise.all([
+    f.link('new-plan', { goal: 'Plan it', role: 'plan' }), f.link('new-solve', { goal: 'Solve it', role: 'solve' }),
+  ]);
+  for (const result of created) f.record(result);
+  assert.equal(f.entry.marker.taskChallenges['new-plan'].collaboration.goal, 'Plan it');
+  assert.equal(f.entry.marker.taskChallenges['new-solve'].collaboration.goal, 'Solve it');
+  const updates = await Promise.all([
+    f.link('new-solve', { goal: 'Refine it' }), f.link('new-solve', { status_line: 'Checking references' }),
+    f.link('new-plan', { status_line: 'Plan ready' }),
+  ]);
+  for (const result of updates) f.record(result);
+  assert.deepEqual(f.entry.marker.taskChallenges['new-solve'].collaboration,
+    { goal: 'Refine it', role: 'solve', statusLine: 'Checking references' });
+  assert.equal(f.entry.marker.taskChallenges['new-plan'].collaboration.statusLine, 'Plan ready');
+});
+
+test('[collaboration] a legacy same-id supersedes event still replaces the canonical challenge title', () => {
+  const marker = { workspaceId: 'one', sessionId: 'controller' };
+  const challenge = { baseUrl: 'https://playground.example.test/api', id: 'same', title: 'Old canonical title' };
+  const initial = { sessionId: 'controller', inheritedEventCount: 0, marker, taskChallenges: { child: challenge } };
+  const updated = controllerProjection.apply(initial, { seq: 5, type: 'tool/result', data: { meta: {
+    playgroundControllerAssociation: { ...marker, childId: 'child', supersedes: 'same', challenge: { ...challenge, title: 'New canonical title' } },
+  } } });
+  assert.deepEqual(updated, { ...initial, taskChallenges: { child: { ...challenge, title: 'New canonical title' } } });
+});
+
+test('[collaboration] explicit correction of an evicted child is recorded and recovered', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const entry = f.live.get(sessionId);
+  const marker = { workspaceId: 'one', sessionId };
+  const { events } = entry;
+  const children = [];
+  for (let n = 0; n < 102; n++) {
+    const childId = 'child-' + n;
+    children.push({ id: childId, mode: 'external', createdAt: n });
+    events.push({ seq: events.length, type: 'tool/result', data: { meta: { playgroundControllerAssociation: {
+      ...marker, childId, challenge: { id: 'old', baseUrl: f.client.baseUrl, title: 'Old title' },
+    } } } });
+    entry.marker = controllerProjection.apply(entry.marker, events.at(-1));
+  }
+  f.options.children = children;
+  const get = f.ctx.get;
+  f.ctx.get = (name) => name === 'sessionQuery' ? { readSession: async (id) => id === sessionId
+    ? { session: { id: sessionId }, inheritedEventCount: 0, events } : undefined } : get(name);
+  const read = f.ctx.sessionController.projections;
+  f.ctx.sessionController.projections = async (...args) => ({ ...await read(...args), asOfSeq: events.at(-1).seq });
+  const corrected = await f.controller.linkTask({ child_id: 'child-0', challenge_id: 'new', supersedes: 'old', goal: 'New goal' },
+    { agent: entry.agent, signal: new AbortController().signal });
+  assert.equal(corrected.kind, 'associated');
+  assert.equal(corrected.association.supersedes, 'old');
+  assert.equal(events.at(-1).type, 'command/done');
+  assert.equal(entry.marker.taskChallenges['child-0'].id, 'new');
+  const recovered = recoverControllerAssociations({ session: { id: sessionId }, inheritedEventCount: 0, events },
+    { ...marker, asOfSeq: events.at(-1).seq, projected: entry.marker.taskChallenges });
+  assert.deepEqual(recovered['child-0'], entry.marker.taskChallenges['child-0']);
+  assert.equal(recovered['child-1'].id, 'old');
+});
+
+test('[collaboration] updating a known direct child at the history limit needs no session query', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const entry = f.live.get(sessionId);
+  const marker = { workspaceId: 'one', sessionId };
+  const children = Array.from({ length: 101 }, (_, n) => ({ id: 'child-' + n, mode: 'external', createdAt: n }));
+  f.options.children = children;
+  for (const child of children.slice(0, -1)) {
+    entry.marker = controllerProjection.apply(entry.marker, { seq: child.createdAt + 1, type: 'tool/result', data: { meta: {
+      playgroundControllerAssociation: { ...marker, childId: child.id, challenge: { baseUrl: f.client.baseUrl, id: 'linked' } },
+    } } });
+  }
+  const result = await f.controller.linkTask({ child_id: 'child-0', challenge_id: 'linked', status_line: 'Review ready' },
+    { agent: entry.agent, signal: new AbortController().signal });
+  assert.equal(result.kind, 'associated');
+  assert.equal(entry.marker.taskChallenges['child-0'].collaboration.statusLine, 'Review ready');
+  assert.equal(f.promptRequests.length, 1);
+});
+
+test('[collaboration] parallel unrelated graph updates both commit before reporting success', async (t) => {
+  const f = await collaborationFixture(t);
+  f.record(await f.link('unlinked'));
+  const [dependency, review] = await Promise.all([
+    f.link('solve', { depends_on: ['plan'] }),
+    f.link('review', { reviews: [{ child_id: 'unlinked', verdict: 'Ready' }] }),
+  ]);
+  assert.equal(dependency.kind, 'associated');
+  assert.equal(review.kind, 'associated');
+  const { rows } = await f.controller.tasks({ workspaceId: 'one', sessionId: f.sessionId });
+  assert.deepEqual(rows.find(({ childId }) => childId === 'solve').collaboration?.dependsOn, ['plan']);
+  assert.deepEqual(rows.find(({ childId }) => childId === 'review').collaboration?.reviews, [{ childId: 'unlinked', verdict: 'Ready' }]);
+});
+
+
+
+test('[collaboration] an unconfirmed Host command returns an error and a retry records the update', async (t) => {
+  const f = await collaborationFixture(t);
+  f.options.ignoreAssociationEvent = true;
+  const before = f.entry.marker;
+  const result = await f.link('solve', { status_line: 'Recorded report' });
+  assert.equal(result.code, 'association_unconfirmed');
+  assert.equal(f.entry.marker, before);
+  assert.equal(f.controller.initialize({ agent: f.entry.agent, rawInput: 'invented-request' }).kind, 'error');
+  f.options.ignoreAssociationEvent = false;
+  assert.equal((await f.link('solve', { status_line: 'Recorded report' })).kind, 'associated');
+  assert.equal(f.entry.marker.taskChallenges.solve.collaboration.statusLine, 'Recorded report');
+});
+
+test('[collaboration] a failed flush leaves no cold update and retry persists without another event', async (t) => {
+  const f = await collaborationFixture(t);
+  const fields = { status_line: 'Review ready' };
+  const eventCount = f.entry.events.length;
+  f.options.flush = false;
+  const failed = await f.link('solve', fields);
+  assert.equal(failed.kind, 'blocked');
+  assert.equal(failed.code, 'association_unconfirmed');
+  assert.equal(f.entry.events.length, eventCount + 1);
+
+  const args = { workspaceId: 'one', sessionId: f.sessionId };
+  f.live.delete(f.sessionId);
+  try {
+    const cold = await f.controller.tasks(args);
+    assert.equal(cold.rows.find(({ childId }) => childId === 'solve').collaboration, undefined);
+  } finally {
+    f.live.set(f.sessionId, f.entry);
+  }
+
+  assert.equal((await f.link('solve', fields)).code, 'association_unconfirmed');
+  f.options.flush = true;
+  f.record(await f.link('solve', fields));
+  assert.equal(f.entry.events.length, eventCount + 1);
+  const cold = await f.restart().tasks(args);
+  assert.deepEqual(cold.rows.find(({ childId }) => childId === 'solve').collaboration, { statusLine: 'Review ready' });
+});
+
+test('[collaboration] unavailable session flush returns an unconfirmed association', async (t) => {
+  const f = await collaborationFixture(t);
+  const get = f.ctx.get;
+  f.ctx.get = (name) => name === 'sessions' ? {} : get(name);
+  const eventCount = f.entry.events.length;
+
+  for (const fields of [{}, { status_line: 'Review ready' }]) {
+    const result = await f.link('solve', fields);
+    assert.equal(result.kind, 'blocked');
+    assert.equal(result.code, 'association_unconfirmed');
+  }
+  assert.equal(f.entry.events.length, eventCount);
+});
+
+test('[collaboration] a pending old report cannot restore a corrected challenge after eviction', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const entry = f.live.get(sessionId);
+  const marker = { workspaceId: 'one', sessionId };
+  const { events } = entry;
+  const children = Array.from({ length: 100 }, (_, n) => ({ id: 'child-' + n, mode: 'external', createdAt: n }));
+  f.options.children = children;
+  for (const child of children) {
+    events.push({ seq: events.length, type: 'tool/result', data: { meta: { playgroundControllerAssociation: {
+      ...marker, childId: child.id, challenge: { baseUrl: f.client.baseUrl, id: 'old' },
+    } } } });
+    entry.marker = controllerProjection.apply(entry.marker, events.at(-1));
+  }
+  const get = f.ctx.get;
+  f.ctx.get = (name) => name === 'sessionQuery' ? { readSession: async (id) => id === sessionId
+    ? { session: { id: sessionId }, inheritedEventCount: 0, events } : undefined } : get(name);
+  const read = f.ctx.sessionController.projections;
+  f.ctx.sessionController.projections = async (...args) => ({ ...await read(...args), asOfSeq: events.at(-1).seq });
+  const exec = { agent: entry.agent, signal: new AbortController().signal };
+  const originalRead = f.client.getChallenge;
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  f.client.getChallenge = async (id, request) => {
+    f.client.getChallenge = originalRead;
+    entered.resolve();
+    await release.promise;
+    return originalRead(id, request);
+  };
+  const oldReport = f.controller.linkTask({ child_id: 'child-0', challenge_id: 'old', status_line: 'Old report' }, exec);
+  await entered.promise;
+  try {
+    const correction = await f.controller.linkTask({ child_id: 'child-0', challenge_id: 'corrected', supersedes: 'old' }, exec);
+    assert.equal(correction.kind, 'associated');
+    children.push({ id: 'child-100', mode: 'external', createdAt: 100 });
+    assert.equal((await f.controller.linkTask({ child_id: 'child-100', challenge_id: 'old' }, exec)).kind, 'associated');
+    assert.equal(Object.hasOwn(entry.marker.taskChallenges, 'child-0'), false);
+  } finally { release.resolve(); }
+  assert.equal((await oldReport).code, 'association_conflict');
+  const projected = entry.marker.taskChallenges;
+  assert.equal(Object.hasOwn(projected, 'child-0'), false);
+  const recover = () => recoverControllerAssociations({ session: { id: sessionId }, inheritedEventCount: 0, events },
+    { ...marker, asOfSeq: events.at(-1).seq, projected });
+  assert.deepEqual(recover()['child-0'], { baseUrl: f.client.baseUrl, id: 'corrected', title: 'Same title' });
+  assert.deepEqual(recover(), recover());
+  assert.equal(f.promptRequests.length, 1);
 });
