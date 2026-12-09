@@ -3,14 +3,16 @@ import { createPlaygroundClient } from '../../lib/api.js';
 import { registerWorkbenchQueries } from '../../lib/queries.js';
 import { createWorkflow, workflowProjection } from '../../lib/workflow.js';
 
-
 let fixtureId = 0;
+
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
 function text(node) {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
   if (node?.type === 'style') return '';
   return (node?.props?.children || []).flat(Infinity).map(text).join(' ');
 }
+
 function findAll(node, predicate, found = []) {
   if (!node || typeof node !== 'object') return found;
   if (predicate(node)) found.push(node);
@@ -20,14 +22,24 @@ function findAll(node, predicate, found = []) {
 
 async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
   let plugin;
+  const disposers = [];
+  const effectRegistrations = [];
   const states = new Map();
   const effects = [];
   const stateWrites = [];
   let hooks;
   let cursor;
   let layoutEffects;
+  let commitRefs;
+  const contexts = new Map();
   const sameDeps = (a, b) => Boolean(a && b) && a.length === b.length && a.every((dep, index) => Object.is(dep, b[index]));
   const React = {
+    createContext(initial) {
+      const context = { Provider: Symbol('provider'), value: initial };
+      contexts.set(context.Provider, context);
+      return context;
+    },
+    useContext: (context) => context.value,
     useId: () => 'fixture-id',
     useRef: (initial) => {
       const index = cursor++;
@@ -38,6 +50,7 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
       if (!sameDeps(hooks[index]?.deps, deps)) hooks[index] = { deps, value: factory() };
       return hooks[index].value;
     },
+    useCallback: (callback, deps) => React.useMemo(() => callback, deps),
     useLayoutEffect: (effect, deps) => {
       const index = cursor++;
       const values = hooks;
@@ -86,33 +99,62 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
           value = next;
           for (const listener of listeners) listener();
         },
+        update: (change) => {
+          value = change(value);
+          for (const listener of listeners) listener();
+        },
       };
     } };
     throw Error(name);
   }); } } };
   await import(`../../client.js?fixture=${fixtureId++}`);
   const registrations = new Map();
-  plugin.apply({ effect: () => {}, ...services, slots: {
+  t.after(() => { for (const dispose of disposers.reverse()) dispose?.(); });
+  plugin.apply({ effect: (register) => {
+    if (effectRegistrations.includes(register)) disposers.push(register());
+    else effectRegistrations.push(register);
+  }, sessions: { list: { getSnapshot: () => undefined, subscribe: () => () => {} }, ...services.sessions }, ...services, slots: {
     inject: (_name, fn) => { const result = fn(); if (result?.next) [...result]; },
     register: (definition, Component) => { registrations.set(definition.name === 'main' ? 'main' : definition.id || definition.key || definition.name, { definition, Component }); },
     entries: () => [],
     ...services.slots,
   } });
+  // Existing fixtures omit the required locale service. Keep that historical
+  // no-op without letting it hide lifecycle effects under test.
+  const [localeEffect] = effectRegistrations.splice(-1);
+  try { localeEffect(); } catch { /* fixture has no locale implementation */ }
   function find(node, predicate) {
     if (!node || typeof node !== 'object') return;
     if (predicate(node)) return node;
     for (const child of (node.props?.children || []).flat(Infinity)) { const found = find(child, predicate); if (found) return found; }
   }
-  function render(Component, props) {
+  function render(Component, props, identity = Component) {
     const main = registrations.get('main');
     if (Component === main.Component && !props.noticeMemory) props = { ...props, noticeMemory: main.definition.inject().noticeMemory };
-    if (!states.has(Component)) states.set(Component, []);
-    hooks = states.get(Component);
+    if (!states.has(identity)) states.set(identity, []);
+    hooks = states.get(identity);
     cursor = 0;
     layoutEffects = [];
     const tree = Component(props);
+    commitRefs?.(tree);
     layoutEffects.forEach((effect) => effect());
     return tree;
+  }
+  // Expand only the requested components, preserving keyed sibling hook state.
+  function expand(node, names, path = 'root') {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map((child, index) => expand(child, names, `${path}/${child?.props?.key ?? index}`));
+    if (typeof node.type === 'function' && names.includes(node.type.name)) {
+      return expand(render(node.type, node.props, `${path}/${node.type.name}:${node.props.key ?? ''}`), names, path);
+    }
+    return { ...node, props: { ...node.props, children: expand(node.props?.children ?? [], names, path) } };
+  }
+  function renderScoped(provider, Component, props) {
+    const context = contexts.get(provider.type);
+    const previous = context.value;
+    context.value = provider.props.value;
+    try { return render(Component, props); }
+    finally { context.value = previous; }
   }
   const unmount = (Component) => {
     states.get(Component)?.forEach((slot) => slot?.cleanup?.());
@@ -135,8 +177,78 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
     await settle();
     return render(element.type, element.props);
   }
-  return { plugin, registrations, find, render, unmount, effects, workbench, mount, stateWrites };
+  return { plugin, registrations, disposers, find, render, expand, renderScoped, unmount, effects, workbench, mount, stateWrites,
+    setCommitRefs: (commit) => { commitRefs = commit; },
+    installEffects: () => { for (const register of effectRegistrations.splice(0)) disposers.push(register()); },
+    disposeEffects: () => { for (const dispose of disposers.splice(0).reverse()) dispose?.(); } };
 }
+
+function controllerTree(f, Main, props) {
+  const tree = f.render(Main, { ...props, renderSlot: (name, data) => {
+    const native = props.renderSlot?.(name, data);
+    return name === 'playground.controller.session'
+      ? { type: 'controller-slot', props: { name, data, children: [native, data.map, data.telemetry] } } : native;
+  } });
+  return f.expand(tree, ['CollaborationMap', 'CollaborationTelemetry', 'ChallengeGroup', 'WorkerCard', 'SelectedTaskInspector'], 'controller');
+}
+
+function projectionFeedFixture() {
+  const listeners = new Set();
+  const frames = new Map();
+  let value;
+  const rebuild = () => ({ projectionsBySession: Object.fromEntries([...frames].map(([sessionId, projections]) =>
+    [sessionId, { state: 'ready', values: Object.fromEntries([...projections].map(([key, row]) => [key, row.value])) }])) });
+  value = rebuild();
+  let pending = false;
+  let publishing = false;
+  const notify = () => {
+    pending = false;
+    if (publishing || listeners.size === 0) {
+      value = rebuild();
+      return;
+    }
+    publishing = true;
+    value = rebuild();
+    for (const listener of listeners) listener();
+    publishing = false;
+  };
+  return {
+    list: {
+      getSnapshot: () => value,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    },
+    listenerCount: () => listeners.size,
+    apply(frame) {
+      const { sessionId, key, seq, value: projection } = frame;
+      const projections = frames.get(sessionId) ?? new Map();
+      if (projections.get(key)?.seq >= seq) return;
+      frames.set(sessionId, projections);
+      projections.set(key, { seq, value: projection });
+      value = rebuild();
+      if (!pending) {
+        pending = true;
+        queueMicrotask(notify);
+      }
+    },
+  };
+}
+
+// Open the task drawer for one session in the given workflow state and render its TaskWorkflow.
+function taskDrawer(f, getState, run, { access = true, running = false, submission } = {}) {
+  const Main = f.registrations.get('playground.library').Component;
+  const session = { id: 's', displayTitle: 'Playground · Fixture', retainedBy: { mainView: 1 }, running };
+  const props = { useSessions: (select) => select({ ids: ['s'], byId: { s: session }, projectionsBySession: { s: { state: 'ready', values: { playgroundTask: getState() } } } }),
+    useSessionAccess: () => access, refreshProjections: async () => {}, run, submission, openTask: () => {}, openChat: () => {}, login: async () => {}, t: (s) => s };
+  const row = f.find(f.render(Main, props), (n) => n.type?.name === 'TaskSummaryRow');
+  f.find(f.render(row.type, row.props), (n) => n.props?.className === 'pg-task-row-select').props.onClick();
+  return () => {
+    const drawer = f.find(f.render(Main, props), (n) => n.type?.name === 'TaskDetailDrawer');
+    const selected = f.find(f.render(drawer.type, drawer.props), (n) => n.type?.name === 'SelectedTask');
+    const task = f.render(selected.type, selected.props);
+    return f.render(task.type, task.props);
+  };
+}
+
 const buttonLabeled = (f, tree, label) => f.find(tree, (n) => n.type === 'button' && text(n).includes(label));
 
 // Runs the plugin's locale registration so tests can use the same zh/en messages as DSH.
@@ -166,9 +278,14 @@ function historyRpc(client, calls, options = {}) {
   };
 }
 
+// Expected row, drawer and attempt-card display for one receipt. `card` is the score line of the
+// drawer's attempt card; undefined means the card shows no score line.
+const view = (stage, badge, tone, score, card) => ({ stage, badge, tone, score, card });
+
 // Workbench refresh of unscored submissions. Time is a mock clock that starts at 09:05 local time;
 // `tick` advances both the two-minute interval and `Date`.
 const twoMinutes = 120000;
+
 const finalAttempt = (score) => ({ status: 'scored', score, scoringState: { state: 'final', scoreIsFinal: true, displayScore: score } });
 
 function fakeDocument(t) {
@@ -247,10 +364,12 @@ async function refreshHarness(t, receipts, platform, { visibility = 'visible', a
 }
 
 const fakeResponse = (body, status = 200) => new Response(JSON.stringify(body), { status });
+
 const attemptsPage = (items) => items.map((row) => ({ ...row, attemptId: row.id, authorId: row.authorId ?? 'test-user',
   challengeId: row.challenge_id, time: row.created_at, updatedAt: row.updated_at, scoringState: row.scoringState || (row.scoring_state ? {
     state: row.scoring_state, scoreIsFinal: ['final', 'late_scored'].includes(row.scoring_state),
     displayScore: ['final', 'late_scored'].includes(row.scoring_state) ? row.score : null, provisionalScore: row.score } : undefined) }));
+
 function attemptsClient(respond, requests, { token = 'test-token' } = {}) {
   return createPlaygroundClient({ baseUrl: 'https://example.test', token, fetchImpl: async (url, init) => {
     if (url.pathname === '/api/auth/me') return fakeResponse({ id: 'test-user', name: 'Tester' });
@@ -262,10 +381,15 @@ function attemptsClient(respond, requests, { token = 'test-token' } = {}) {
 }
 
 const isHistory = (node) => node.type?.name === 'AttemptHistory';
+
 // Row text with runs of whitespace collapsed, since text() joins every child with a space.
 const historyRows = (panel) => findAll(panel, (node) => node.type === 'li').map((li) => text(li).replace(/\s+/g, ' '));
+
 const findButton = (panel, label) => findAll(panel, (node) => node.type === 'button' && text(node) === label)[0];
+
 const liveStatus = (panel) => text(findAll(panel, (node) => node.props?.className === 'pg-sr-only')[0]);
+
+const alerts = (panel) => findAll(panel, (node) => node.props?.role === 'alert').map(text);
 
 async function historyFixture(t, respond, state, options) {
   const calls = [];
@@ -277,7 +401,7 @@ async function historyFixture(t, respond, state, options) {
   const main = f.registrations.get('playground.library');
   const session = { id: 's', displayTitle: 'Playground · Fixture', retainedBy: { mainView: 1 }, projectionValues: { playgroundTask: state } };
   // The host's real zh translator, so rows render the same `progress.*` text as the task row and drawer.
-  const props = { ...main.definition.inject(), t: f.zh, useSessionAccess: () => true, refreshProjections: async () => {},
+  const props = { ...main.definition.inject(), t: f.zh, account: options?.account, useSessionAccess: () => true, refreshProjections: async () => {},
     useSessions: (select) => select({ ids: ['s'], byId: { s: session }, projectionsBySession: { s: { state: 'ready', values: { playgroundTask: state } } } }) };
   const row = f.find(f.render(main.Component, props), (node) => node.type?.name === 'TaskSummaryRow');
   f.find(f.render(row.type, row.props), (node) => node.props?.className === 'pg-task-row-select').props.onClick();
@@ -305,23 +429,75 @@ function rerender(f, element, previous) {
 }
 
 const historyTask = (extra = {}) => ({ task: { challengeId: 'fixture', title: 'Fixture', mode: 'participate' }, prepared: null, receipt: null, ...extra });
+
 // A receipt shaped like confirm()'s CLI-path output, with the confirmedAt stamp receiptOf writes
 // (test/workflow.test.mjs checks that confirm writes it). withReceipt replays it as the
 // /playground-confirm command/done text, the way the projection receives a confirmed receipt.
 const confirmedReceipt = (attemptId, confirmedAt, extra = {}) => ({ ok: true, baseUrl: 'https://example.test/api', attemptId,
   status: 'submitted', bundleStatus: 'ready', traceCount: 1, challengeTitle: 'Fixture',
   args: { challenge_id: 'fixture', bundle_path: 'bundle.zip', trace_path: 'trace.json', attempt_id: attemptId }, confirmedAt, ...extra });
+
 const withReceipt = (state, receipt) => workflowProjection.apply(state,
   { type: 'command/done', data: { text: JSON.stringify({ playgroundWorkflow: { kind: 'receipt', receipt }, ...receipt }) } });
+
+const heading = (f, panel) => f.find(panel, (node) => node.type === 'h3');
 
 const isOpenWeb = (node) => node.type === 'button' && /^在网页中打开(?:：|$)/.test(node.props['aria-label'] || '');
 
 const challengeCard = { id: 'a b/c', title: 'Synthetic', titleZh: '合成赛题', discipline: 'physics', webUrl: 'https://play.bohrium.com/challenge/a%20b%2Fc' };
+
 const challengeDetail = (overrides = {}) => ({ ok: true, id: 'a b/c', title: 'Synthetic', titleZh: '合成赛题', discipline: 'physics', origin: 'github',
   difficulty: 3, status: 'open', attempts: 12, tags: ['optics', 'fitting'],
   resources: [{ name: 'data.csv', kind: 'dataset', description: 'Input table', role: 'input', source: 'https://example.test/data.csv' }],
   contentGated: false, content: 'line 1\nline 2', truncated: false, webUrl: 'https://play.bohrium.com/challenge/a%20b%2Fc', ...overrides });
+
 const buttonLabelled = (label) => (node) => node.type === 'button' && (node.props.children || []).flat(Infinity).includes(label);
+
+// The catalog panel with one card. Detail reads stay pending until a test resolves them, so each
+// test controls the order in which reads settle. `open` clicks "查看详情" and mounts the drawer.
+async function challengeDrawerHarness(t, renderFactorySlot) {
+  const reads = [];
+  const call = (_path, _method, { args: { input } }, signal) => {
+    if (input.action === 'catalog') return Promise.resolve({ ok: true, value: { webBase: 'https://play.bohrium.com', competitions: { items: [] }, challenges: { items: [challengeCard] } } });
+    if (input.action === 'challenge') return new Promise((resolve, reject) => reads.push({ input, signal, resolve, reject }));
+    return Promise.resolve({ ok: false, error: { code: 'transport' } });
+  };
+  const f = await clientFixture(t, { connection: { rpc: { call } } });
+  const listeners = new Set();
+  globalThis.document = { addEventListener: (type, listener) => { if (type === 'keydown') listeners.add(listener); },
+    removeEventListener: (type, listener) => { if (type === 'keydown') listeners.delete(listener); } };
+  t.after(() => { delete globalThis.document; });
+  const handoffs = [];
+  const catalogElement = f.workbench(undefined, false, { start: (challenge) => handoffs.push(challenge) }).catalog;
+  catalogElement.props.renderFactorySlot = renderFactorySlot;
+  await f.mount(catalogElement);
+  const catalog = () => f.render(catalogElement.type, catalogElement.props);
+  const drawerElement = () => f.find(catalog(), (node) => node.type?.name === 'ChallengeDetailDrawer');
+  let current;
+  // `attach(tree)` runs between the first render and the mount effects, where React attaches the refs.
+  const open = (attach) => {
+    f.find(catalog(), buttonLabelled('查看详情')).props.onClick();
+    const element = drawerElement();
+    f.unmount(element.type);
+    f.effects.length = 0;
+    const tree = f.render(element.type, element.props);
+    attach?.(tree);
+    const effects = f.effects.splice(0);
+    current = { element, effects, cleanups: effects.map((effect) => effect()) };
+    return current;
+  };
+  const view = () => f.render(current.element.type, current.element.props);
+  // What React does when the drawer leaves the tree.
+  const unmountDrawer = () => current.cleanups.forEach((cleanup) => cleanup?.());
+  const respond = async (index, value) => { reads[index].resolve({ ok: true, value }); await settle(); };
+  return { f, reads, listeners, handoffs, open, view, catalog, drawerElement, unmountDrawer, respond, escape: () => [...listeners].forEach((listener) => listener({ key: 'Escape' })) };
+}
+
+function jumpToChallengeSection(harness, label) {
+  const tab = harness.f.find(harness.view(), (node) => node.type === 'button' && text(node) === label);
+  tab.props.onClick();
+  return harness.view();
+}
 
 // Competition selector: grouped options, default, info row and the query each choice sends.
 const competitionTable = [
@@ -345,8 +521,10 @@ const competitionTable = [
 ];
 
 const cardIds = (panel) => findAll(panel, (node) => node.type === 'article').map((node) => node.props.key);
+
 // The info row's note with the spaces text() puts between children squashed.
 const squash = (value) => value.replace(/\s+/g, ' ').trim();
+
 const infoRow = (panel) => findAll(panel, (node) => node.props?.['aria-label'] === '比赛信息')[0];
 
 // Catalog paging and filters (#48).
@@ -361,9 +539,11 @@ async function pagedCatalog(t) {
   const count = () => text(findAll(view(), (node) => node.props?.className === 'pg-note pg-catalog-count')[0]);
   return { f, pending, view, control, button, count };
 }
+
 // `x…` ids are closed challenges, all others open.
 const catalogPage = (ids, facts = {}, extra = {}) => ({ ok: true, value: { competitions: { items: [] }, competitionTable,
   challenges: { items: ids.map((id) => ({ id, title: `Title ${id}`, status: id.startsWith('x') ? 'closed' : 'open' })), ...facts }, ...extra } });
+
 const range = (from, to) => Array.from({ length: to - from }, (_, index) => `c${from + index}`);
 
 // #12: the API token login. `auth` is what the Host's auth query answers; every RPC and credential call is recorded.
@@ -404,6 +584,7 @@ async function tokenPanel(t, auth, { credentials, call, language, settings, code
   };
   return view;
 }
+
 function deferred() {
   return Promise.withResolvers();
 }
@@ -426,6 +607,7 @@ function focusDom(t) {
     compareDocumentPosition(other) { return other.order < this.order ? 2 : other.order > this.order ? 4 : 0; }, ...extra });
   return { doc, body, node, listeners, active: () => doc.activeElement?.name, focus: (target) => { doc.activeElement = target; } };
 }
+
 // Dispatch a key to the document listeners, from the focused element by default; returns whether a listener
 // prevented the default action.
 function press(listeners, key, { shiftKey = false, target = globalThis.document?.activeElement, defaultPrevented = false } = {}) {
@@ -433,6 +615,7 @@ function press(listeners, key, { shiftKey = false, target = globalThis.document?
   [...listeners].forEach((listener) => listener({ key, shiftKey, target, defaultPrevented, preventDefault: () => { prevented = true; } }));
   return prevented;
 }
+
 // A drawer's DOM: the title, the tabbable items in document order (an item without a box, a hidden one, is skipped)
 // and, after them, a tabIndex -1 list that Tab does not stop at, like the submission history list.
 function fakeDrawer(dom) {
@@ -446,6 +629,115 @@ function fakeDrawer(dom) {
   };
   return { title, items, list, dialog, attach };
 }
+
+async function controllerHandoffHarness(t, { workspaceId = '', inspections = {}, dispatch, navigate, pickDirectory, query, controllerTasks, controllerChallengeTasks,
+  workspaceItems = [{ workspaceId: 'one', title: 'One', sessionIds: ['main-one'] }, { workspaceId: 'two', title: 'Two', sessionIds: ['main-two'] }],
+} = {}) {
+  const calls = [];
+  let activePanelId = 'playground';
+  const f = await clientFixture(t, { uiWorkspace: { openSession: (id) => calls.push(['native', id]), pickDirectory },
+    workspaces: { create: async ({ path }) => {
+      calls.push(['register', path]);
+      const created = { workspaceId: 'registered', title: 'Registered', path };
+      workspaceItems = [...workspaceItems, created];
+      return created;
+    } },
+    layout: { panelInfo: { getSnapshot: () => ({ activePanelId }) }, selectPanel: (panel) => calls.push(['panel', panel]) }, connection: { rpc: { call: async (_route, endpoint, { args: { input } }) => {
+    if (endpoint === 'playgroundQueries/query') {
+      return { ok: true, value: query ? await query(input) : { competitions: { items: [] }, challenges: { items: [challengeCard] } } };
+    }
+    calls.push([endpoint, input]);
+    return { ok: true, value: await dispatch(input) };
+  } } } });
+  const main = f.registrations.get('main');
+  const actions = main.definition.inject();
+  const selectedSession = { id: 'unrelated', retainedBy: { mainView: 1 } };
+  actions.controllerSelection.workspaceId = workspaceId;
+  const props = { ...actions, usePanelInfo: (select) => select(actions.hooks.panelInfo.getSnapshot()),
+    useControllerTarget: (select) => select(actions.hooks.controllerTarget.getSnapshot()),
+    useWorkspaces: (select) => select({ phase: 'ready', items: workspaceItems }),
+    useSessions: (select) => select({ ids: [selectedSession.id], byId: { [selectedSession.id]: selectedSession } }),
+    inspectController: async ({ workspaceId }) => inspections[workspaceId],
+    openController: async (input) => { calls.push(['initialize', input]); return { kind: 'opened', sessionId: input.expectedSessionId || 'new-controller' }; },
+    openControllerChat: async (sessionId) => { calls.push(['open', sessionId]); return navigate?.(sessionId); },
+    controllerTasks,
+    controllerChallengeTasks,
+    renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }),
+  };
+  const view = () => { f.effects.length = 0; return controllerTree(f, main.Component, props); };
+  const activeEffects = [];
+  t.after(() => activeEffects.forEach((effect) => effect?.cleanup?.()));
+  const runEffects = async () => {
+    f.effects.splice(0).forEach((effect, index) => {
+      const previous = activeEffects[index];
+      if (previous && effect.deps?.every((dep, i) => Object.is(dep, previous.deps[i]))) return;
+      previous?.cleanup?.();
+      activeEffects[index] = { deps: effect.deps, cleanup: effect() };
+    });
+    await settle();
+  };
+  view();
+  await runEffects();
+  f.find(view(), buttonLabelled('赛题')).props.onClick();
+  const catalogSlot = () => f.find(view(), (node) => node.props?.data?.section === 'catalog').props.data;
+  const library = f.registrations.get('playground.library');
+  const catalog = () => f.find(f.render(library.Component, { ...props, ...catalogSlot(), t: (key) => key }), (node) => node.type?.name === 'CatalogPanel');
+  await f.mount(catalog());
+  const cardButton = () => {
+    const panel = catalog();
+    const button = f.find(f.render(panel.type, panel.props), (node) => node.type?.name === 'DispatchChallengeButton');
+    return f.render(button.type, button.props);
+  };
+  const modal = () => {
+    const dialog = f.find(view(), (node) => node.type?.name === 'ControllerHandoffDialog');
+    return dialog ? f.render(dialog.type, dialog.props) : undefined;
+  };
+  const workspaceRadios = () => findAll(modal(), (node) => node.type === 'input' && node.props.type === 'radio');
+  const modalWorkspace = () => workspaceRadios().find((radio) => radio.props.checked)?.props.value ?? '';
+  const chooseModalWorkspace = (id) => workspaceRadios().find((radio) => radio.props.value === id).props.onChange();
+  const modalButton = (label) => f.find(modal(), buttonLabelled(label));
+  const checkStatement = () => f.mount(f.find(view(), (node) => node.type?.name === 'ControllerHandoffDialog'));
+  const refresh = async () => { view(); await runEffects(); };
+  const changeWorkspace = async (workspaceId) => {
+    f.find(view(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: workspaceId } });
+    await refresh();
+  };
+  const dispatchCalls = () => calls.filter(([name]) => name === 'playgroundQueries/dispatchChallenge').map(([, input]) => input);
+  calls.length = 0;
+  const remount = async () => {
+    activeEffects.splice(0).forEach((effect) => effect?.cleanup?.());
+    f.unmount(main.Component);
+    await refresh();
+  };
+  const notices = () => {
+    activePanelId = null;
+    view();
+    activePanelId = 'playground';
+    return f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'));
+  };
+  return { f, calls, view, notices, catalog, cardButton, modal, modalWorkspace, chooseModalWorkspace, workspaceRadios, modalButton, checkStatement, changeWorkspace, refresh, remount, dispatchCalls };
+}
+
+const existingController = (sessionId) => ({ kind: 'existing', sessionId, archived: false });
+
+const noticeScope = 'https://play.example';
+
+function noticeQuery(target, { detail = challengeCard, reads = [], key = 'edition' } = {}) {
+  return (input) => {
+    reads.push(input);
+    if (input.action === 'competition_notices') return { ok: true, scope: noticeScope, sources: ['test'], items: [
+      { source: 'test', key, officialStatus: 'active', title: 'Weekly contest', target, webUrl: noticeScope + '/competition/weekly' },
+      { source: 'test', key: 'other', officialStatus: 'active', title: 'Another contest', target: { kind: 'collection' } },
+    ] };
+    if (input.action === 'challenge') return { ok: true, ...detail };
+    assert.equal(input.action, 'catalog');
+    return { ok: true, competitionTable: [{ id: 'bohr-product', kind: 'competition', periods: [{ slug: '5' }] },
+      { id: 'knight-s4', kind: 'competition', groups: [{ key: 'r8', count: 2 }] }],
+      challenges: { items: [challengeCard] } };
+  };
+}
+
+const singleNotice = { kind: 'challenge', challengeId: challengeCard.id, title: challengeCard.id, competition: 'bohr-product', period: '5' };
 
 function renderPreferenceMenu(fixture, view, kind) {
   const menu = fixture.find(view, (node) => node.type?.name === 'PreferenceMenu' && node.props.kind === kind);
@@ -486,9 +778,9 @@ const releaseTarget = (version, extra = {}) => ({ version, prerelease: version.i
 const runningRelease = { currentVersion: '0.5.0-preview.7', currentChannel: 'beta', channel: 'stable',
   installedVersion: '0.5.1-beta.1', restartRequired: true, source: 'git_unpinned',
   sourceHint: '当前 Git spec 未固定完整 commit，DSH 无法更新该来源。用固定 spec 覆盖安装。仅当返回 already-installed 时才移除后重新安装。' };
+
 const releaseReply = (input, fields = {}) => ({ ok: true, value: { ...runningRelease,
   status: input.check ? 'ready' : 'unchecked', target: null, comparison: null, ...fields } });
-
 
 async function codexSidebarFixture(t, codexChats, { browser, taskRows, inspectController = async () => ({ kind: 'existing', sessionId: 'controller' }) } = {}) {
   const f = await clientFixture(t, {}, browser);
@@ -499,22 +791,37 @@ async function codexSidebarFixture(t, codexChats, { browser, taskRows, inspectCo
     { childId: 'legacy', label: 'Legacy task', state: 'settled' },
     { childId: 'maintenance', label: 'Maintenance task', category: 'maintenance', state: 'settled' },
   ];
-  const props = { controllerSelection: { view: 'controller', workspaceId: 'ws', showTasks: true }, useControllerTarget: (select) => select(null),
+  const props = { ...f.registrations.get('main').definition.inject(), controllerSelection: { view: 'controller', workspaceId: 'ws', showTasks: true }, useControllerTarget: (select) => select(null),
+    usePanelInfo: (select) => select({ activePanelId: 'playground' }),
     useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }] }),
-    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null, openControllerChat: async () => {},
+    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }), openControllerChat: async () => {},
     inspectController,
     controllerTasks: async () => ({ kind: 'ready', rows: typeof rows === 'function' ? rows() : rows }), codexChats };
   const cleanups = [];
-  t.after(() => cleanups.reverse().forEach((cleanup) => cleanup?.()));
+  t.after(() => cleanups.reverse().forEach(({ cleanup }) => cleanup?.()));
   const runEffects = (predicate = () => true) => {
-    for (const effect of f.effects.splice(0).filter(predicate)) cleanups.push(effect());
+    for (const effect of f.effects.splice(0).filter(predicate)) cleanups.push({ cleanup: effect(), deps: effect.deps });
   };
+  const refreshTaskReader = () => runEffects((effect) => effect.deps?.[2] === props.controllerTasks);
+  let collaboration;
   const render = () => {
     f.effects.length = 0;
-    return f.render(Main, props);
+    return f.render(Main, { ...props, renderSlot: (name, data) => {
+      if (name === 'playground.controller.session') collaboration = data;
+      return props.renderSlot(name, data);
+    } });
   };
   render(); runEffects(); await settle();
   render(); runEffects((effect) => effect.deps?.[2] === props.controllerTasks); await settle();
+  let taskEvents = 0;
+  const notifyTasks = async () => {
+    props.controllerTaskChanges.set(++taskEvents);
+    await settle();
+    // Own every synchronous main-render effect. Retain the task subscription
+    // across data completions, as React does for unchanged effect inputs.
+    runEffects((effect) => effect.deps?.[2] !== props.controllerTasks);
+    runEffects((effect) => effect.deps?.[2] === props.controllerTasks && !cleanups.some(({ deps }) => deps === effect.deps));
+  };
   const sidebar = () => f.find(render(), (node) => node.type === 'aside' && node.props.id === 'pg-controller-tasks');
   const external = (tree = sidebar()) => f.find(tree, (node) => node.type?.name === 'ExternalCodexChats');
   const renderExternal = (element = external()) => {
@@ -546,34 +853,110 @@ async function codexSidebarFixture(t, codexChats, { browser, taskRows, inspectCo
   };
   t.after(() => renderChats(null));
   const refresh = () => f.find(sidebar(), (node) => node.type === 'button' && node.props['aria-label'] === '刷新任务').props.onClick();
-  const taskDetails = () => {
-    const details = (tree) => f.find(tree, (node) => node.props?.id === 'pg-controller-task-details');
-    const tree = render();
-    if (!details(tree)) f.find(tree, (node) =>
-      node.type === 'button' && ['任务详情', 'Task details'].includes(text(node))).props.onClick();
-    return details(render());
+  const mapComponents = ['CollaborationMap', 'ChallengeGroup', 'WorkerCard'];
+  const map = () => { render(); return f.expand(collaboration.map, mapComponents, 'map'); };
+  const inspector = () => f.expand(f.find(sidebar(), (node) => node.type?.name === 'SelectedTaskInspector'), ['SelectedTaskInspector'], 'inspector');
+  const stage = () => {
+    render();
+    const session = f.registrations.get('playground.controller.session');
+    const content = f.registrations.get('playground.controller.content');
+    const element = f.render(session.Component, { ...collaboration, sessionId: 'controller',
+      useSession: (select) => select({ openState: 'open', blank: false }),
+      useConversation: (select) => select({ activeTargets: new Set() }),
+      useSessions: props.useSessions,
+      renderSlot: (name, input) => {
+        assert.equal(name, 'playground.controller.content');
+        return { type: content.Component, props: { ...input, sessionId: 'controller',
+          useControllerTrajectory: () => false,
+          renderFactorySlot: (slot, input, options) => ({ type: 'native-content', props: { slot, input, options } }) } };
+      },
+    });
+    return f.expand(element, ['ControllerSessionContent', 'CollaborationTelemetry', ...mapComponents], 'stage');
   };
-  return { f, props, render, sidebar, taskDetails, external, renderExternal, renderChats, refresh, runEffects };
+  const openMap = () => buttonLabeled(f, stage(), '协同图谱').props.onClick();
+  const selectTask = (id) => {
+    openMap();
+    const card = f.find(map(), (node) => node.props?.['data-child-id'] === id);
+    assert.ok(card, `task card ${id} exists`);
+    card.props.onClick();
+    return inspector();
+  };
+  return { f, props, render, sidebar, map, inspector, stage, openMap, selectTask, external, renderExternal, renderChats, refresh, runEffects, refreshTaskReader, notifyTasks };
+}
+
+const homeReply = {
+  ok: true, stats: { challenges: 41, disciplines: 7, attempts: 321, discussions: 12, knights: 19 },
+  competitions: [{ id: 'season:field-trial', kind: 'season', season: 'field-trial', nameZh: '野外测量练习赛',
+    status: 'live', endAt: '2035-01-04T12:00:00Z', count: 5 }],
+  challenges: [{ id: 'fixture-maps', titleZh: '比较虚构地图', attempts: 4 }],
+  feed: [{ text: '<strong>样例研究员</strong> 提交了比较虚构地图', time: '2035-01-03T12:00:00Z' }],
+};
+
+function homeSectionReply(reply, { action, section }) {
+  if (reply instanceof Error) throw reply;
+  if (action === 'home_cache') return { ok: true, sections: {} };
+  const { challenges, attempts, disciplines, discussions, knights } = reply.stats ?? {};
+  const values = { facets: { challenges, attempts, disciplines }, participation: knights, discussions,
+    competitions: reply.competitions ?? [], challenges: reply.challenges ?? [], feed: reply.feed ?? [] };
+  return { ok: true, value: values[section], updatedAt: Date.now() };
+}
+
+async function homeFixture(t, reply = homeReply, extra = {}) {
+  const f = await clientFixture(t);
+  const { Component, definition } = f.registrations.get('main');
+  const calls = [];
+  const props = { ...definition.inject(), useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    query: async (input) => homeSectionReply(reply, input),
+    renderSlot: (name, input) => { calls.push([name, input]); return null; }, ...extra };
+  const render = () => f.render(Component, props);
+  const home = () => f.find(render(), (node) => node.type?.name === 'HomePanel');
+  const renderHome = (overrides) => {
+    const element = home();
+    return element && f.render(element.type, { ...element.props, ...overrides });
+  };
+  const bindEffects = (element) => renderWithEffects(f, element, (node, next) => f.render(node.type, next));
+  const controller = bindEffects({ type: Component });
+  let content;
+  const unmountHome = () => { content?.unmount(); content = undefined; };
+  const commit = (overrides) => {
+    const tree = controller.update(props);
+    const element = f.find(tree, (node) => node.type?.name === 'HomePanel');
+    if (element) (content ??= bindEffects(element)).update({ ...element.props, ...overrides });
+    else unmountHome();
+  };
+  const unmount = () => { unmountHome(); controller.unmount(); };
+  t.after(unmount);
+  const mount = async (overrides) => {
+    commit(overrides);
+    await settle();
+    return renderHome(overrides);
+  };
+  return { f, props, Component, calls, render, home, renderHome, mount, commit, unmount };
 }
 
 function submitSession(state) {
   return { id: 'submit-task', displayTitle: 'Playground · Test challenge', createdAt: '2026-11-26T00:00:00Z',
     projectionValues: { playgroundTask: state } };
 }
+
 const submitFinal = { id: 21, challengeId: 'fixture', challengeTitle: 'Test challenge', identity: 'self',
   createdAt: '2026-11-26T16:00:00Z', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 71.5 } };
+
 const submitOlder = { ...submitFinal, id: 20, createdAt: '2026-11-26T15:59:59Z', scoringState: { ...submitFinal.scoringState, displayScore: 63 } };
+
 const submitTaskState = { task: { challengeId: 'fixture', title: 'Test challenge', cwd: '/workspace' } };
 
-async function submitFixture(t, { state = submitTaskState, query, submission, materials, account = state.submission?.expectedAccount?.id, platformBase, materialChanges, workspaceId, refreshProjections = async () => {} } = {}) {
-  const f = await clientFixture(t);
+async function submitFixture(t, { state = submitTaskState, query, submission, account = state.submission?.expectedAccount?.id ?? 'submit-account', platformBase, workspaceId, refreshProjections = async () => {}, browser } = {}) {
+  const f = await clientFixture(t, {}, browser);
   const main = f.registrations.get('playground.library');
   const session = { ...submitSession(state), workspaceId };
   const projection = { state: 'ready', values: session.projectionValues };
   const tree = f.render(main.Component, { ...main.definition.inject(), section: 'submissions', active: true, libraryOnly: true,
     useSessions: (select) => select({ ids: [session.id], byId: { [session.id]: session }, projectionsBySession: { [session.id]: projection } }),
-    useSessionAccess: () => true, refreshProjections, query, submission, materials, account, platformBase,
-    ...(materialChanges && { materialChanges }) });
+    useSessionAccess: () => true, refreshProjections, query, submission, account, platformBase,
+    authStatus: account == null ? 'unauthenticated' : 'authenticated' });
   const page = f.find(tree, (node) => node.type?.name === 'SubmitPage');
   assert.ok(page, 'the Submit tab renders the Instrument submission page');
   const render = (node, props = {}) => f.render(node.type, { ...node.props, ...props });
@@ -611,10 +994,6 @@ function renderWithEffects(f, element, render = f.renderElement) {
   };
 }
 
-const raceMaterial = (requestId) => ({ requestId, operation: 'submit', scopes: [{ path: '/materials/' + requestId, kind: 'file' }] });
-const racePermissions = (request) => ({ ok: true, requests: [request], grants: [] });
-const raceTicket = (request) => ({ ok: true, input: { action: 'request', material_request_id: request.requestId } });
-
 async function settingsPageFixture(t, { version = null, cliUpdate, configuredBase, view = 'controller' } = {}) {
   const f = await clientFixture(t);
   const main = f.registrations.get('main');
@@ -627,13 +1006,117 @@ async function settingsPageFixture(t, { version = null, cliUpdate, configuredBas
   open();
   const getPage = () => f.find(root(), (node) => node.type?.name === 'SettingsPage');
   const page = getPage();
+  const reportCliUpdate = (update) => f.find(getPage(), (node) => node.type?.name === 'AuthStatusPanel')
+    .props.onStatusChange('unauthenticated', undefined, configuredBase, update);
+  if (cliUpdate) reportCliUpdate(cliUpdate);
   const checks = { subscribe: () => () => {}, getSnapshot: () => ({ version }) };
-  return { f, main, props, root, page, connection, open, getPage,
-    render: () => f.render(page.type, { ...getPage().props, checks, cliUpdate, configuredBase }) };
+  let cliType;
+  const render = () => {
+    const tree = f.render(page.type, { ...getPage().props, checks, configuredBase });
+    if (cliType && !f.find(tree, (node) => node.type === cliType)) {
+      f.unmount(cliType);
+      cliType = undefined;
+    }
+    return tree;
+  };
+  const renderCli = () => {
+    const cli = f.find(render(), (node) => node.type?.name === 'CliSettings');
+    cliType = cli.type;
+    return f.render(cli.type, cli.props);
+  };
+  const checkLocalCli = () => f.find(renderCli(), (node) =>
+    buttonLabelled('检测本机 CLI')(node) || buttonLabelled('重试')(node)).props.onClick();
+  return { f, main, props, root, page, connection, open, getPage, reportCliUpdate, render, renderCli, checkLocalCli };
 }
 
+async function diagnosticsFixture(t, { clipboard, configuredBase = 'https://play.bohrium.com', authStatus = 'authenticated',
+  releaseInfo, browserPlatform = 'Linux x86_64' } = {}) {
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard, platform: browserPlatform }));
+  const h = await settingsPageFixture(t, { configuredBase });
+  const component = () => h.f.find(h.render(), (node) => node.type?.name === 'DiagnosticsPanel');
+  const render = () => {
+    const node = component();
+    assert.ok(node, 'settings contains the diagnostics panel');
+    return h.f.render(node.type, { ...node.props, authStatus, releaseInfo });
+  };
+  const copy = () => buttonLabeled(h.f, render(), '复制诊断信息').props.onClick();
+  return { ...h, component, copy, panel: render, store: h.props.diagnostics };
+}
+
+const railAccount = 'rail-account';
+
+const railBase = 'https://play.example.test';
+
+const railChallenge = { id: 'rail-challenge', title: 'Rail challenge', baseUrl: railBase };
+
+const railSession = 'submit-task';
+
+const railQuota = { requestId: 'rail-quota', status: 'awaiting_user', policy: { askFirst: true },
+  expectedAccount: { id: railAccount }, baseUrl: railBase, workspaceId: 'ws',
+  counts: { scope: 'current_account', counted: 2, lifetime: 5 }, limits: [{ period: 'day', limit: 3 }] };
+
+async function rightRailFixture(t, { rows, state, submission, query, run, submissionChanges, refreshProjections, account = railAccount } = {}) {
+  const child = { childId: railSession, label: 'Rail child', mode: 'continuable', challenge: railChallenge,
+    state: 'ended', liveEnd: { stopReason: 'error' }, createdAt: '2026-11-26T10:00:00Z' };
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows ?? [child] });
+  const { f } = panel;
+  const component = (tree, name) => f.find(tree, (node) => node.type?.name === name);
+  const render = (element, overrides) => f.render(element.type, { ...element.props, ...overrides });
+  const button = (tree, label) => f.find(tree, (node) => node.type === 'button' && text(node) === label);
+  const rail = panel.sidebar();
+  const attention = component(rail, 'ControllerAttention');
+  const workflowState = () => ({ task: { challengeId: railChallenge.id, title: railChallenge.title, cwd: '/workspace', baseUrl: railBase }, ...state?.() });
+  const session = { id: railSession, workspaceId: 'ws' };
+  const access = () => true;
+  const workflowProps = { session, state: workflowState(), useSessionAccess: access, workspaceId: 'ws', controllerId: 'controller',
+    account, platformBase: railBase, submission, run, submissionChanges, refreshProjections };
+  const attentionTree = () => render(attention, { ...workflowProps, tasks: [{ session: { ...session, running: rows?.[0]?.state === 'running' }, state: workflowState() }] });
+  const workflow = (section) => {
+    const node = f.find(attentionTree(), (item) => item.type?.name === 'RailTaskAction' && item.props.section === section);
+    return node && component(render(node), 'TaskWorkflow');
+  };
+  const reader = component(panel.render(), 'ControllerResultsReader');
+  const schedule = component(rail, 'ControllerRailSchedule');
+  return { ...panel, attentionTree, renderElement: render, button, rail, workflow,
+    results: () => {
+      f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange(account == null ? 'unauthenticated' : 'authenticated', { id: account }, railBase);
+      render(reader, { query, account, platformBase: railBase });
+      const effects = f.effects.splice(0);
+      const tree = account == null ? null : panel.map();
+      f.effects.push(...effects);
+      return tree;
+    }, schedule };
+}
+
+const railQuotaLabel = '确认提交';
+
+function review146ControllerState(panel, projection, extra = {}) {
+  const session = { id: railSession, workspaceId: 'ws', cwd: '/workspace',
+    projectionValues: review146Ready(undefined).values };
+  Object.assign(panel.props, {
+    useSessionAccess: () => true,
+    useSessions: (select) => select({ ids: [railSession], byId: { [railSession]: session },
+      projectionsBySession: { [railSession]: projection() } }),
+    ...extra,
+  });
+  const signIn = (account, platform = railBase) => {
+    const auth = panel.f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel');
+    auth.props.onStatusChange('authenticated', { id: account }, platform);
+  };
+  const details = () => { panel.selectTask(railSession); return panel.sidebar(); };
+  const workflow = () => {
+    const entry = panel.f.find(panel.f.expand(details(), ['ControllerAttention'], 'attention'), (node) => node.type?.name === 'RailTaskAction' && node.props.section === 'quota');
+    return entry && panel.f.find(panel.renderElement(entry), (node) => node.type?.name === 'TaskWorkflow');
+  };
+  return { signIn, details, workflow };
+}
+
+const review146Ready = (submission) => ({ state: 'ready', values: { workingDirectory: '/workspace', playgroundTask: {
+  task: { challengeId: railChallenge.id, title: railChallenge.title, cwd: '/workspace', baseUrl: railBase }, submission,
+} } });
+
 export {
-  attemptsClient,
+  alerts,
   attemptsPage,
   buttonLabeled,
   buttonLabelled,
@@ -641,33 +1124,48 @@ export {
   catalogPage,
   challengeCard,
   challengeDetail,
+  challengeDrawerHarness,
   clientFixture,
   codexSidebarFixture,
   competitionTable,
   confirmedReceipt,
+  controllerHandoffHarness,
+  controllerTree,
   deferred,
+  diagnosticsFixture,
+  existingController,
   fakeDocument,
   fakeDrawer,
   fakeResponse,
   finalAttempt,
   findAll,
   findButton,
-  fixtureId,
   focusDom,
+  heading,
   historyFixture,
   historyRows,
   historyRpc,
   historyTask,
+  homeFixture,
+  homeReply,
+  homeSectionReply,
   infoRow,
   isHistory,
   isOpenWeb,
+  jumpToChallengeSection,
   liveStatus,
   localizedFixture,
+  noticeQuery,
+  noticeScope,
   pagedCatalog,
   press,
-  raceMaterial,
-  racePermissions,
-  raceTicket,
+  projectionFeedFixture,
+  railAccount,
+  railBase,
+  railChallenge,
+  railQuota,
+  railQuotaLabel,
+  railSession,
   range,
   refreshHarness,
   releasePanel,
@@ -676,17 +1174,23 @@ export {
   renderPreferenceMenu,
   renderWithEffects,
   rerender,
+  review146ControllerState,
+  review146Ready,
+  rightRailFixture,
   runningRelease,
   settingsPageFixture,
   settle,
+  singleNotice,
   squash,
   submitFinal,
   submitFixture,
   submitOlder,
   submitSession,
   submitTaskState,
+  taskDrawer,
   text,
   tokenPanel,
   twoMinutes,
+  view,
   withReceipt,
 };

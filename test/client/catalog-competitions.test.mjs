@@ -17,8 +17,8 @@ import {
   settle,
   squash,
   text,
+  view,
 } from './harness.mjs';
-
 
 async function competitionPanel(t, table = competitionTable) {
   const calls = [];
@@ -561,7 +561,7 @@ test('the list says how many challenges match, and how many are shown when that 
 });
 
 test('the competition info row has its own layout rule', async () => {
-  const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
+  const source = await readFile(new URL("../../client.js", import.meta.url), 'utf8');
   assert.match(source, /\.pg-competition-info\{display:flex;flex-wrap:wrap;[^}]*gap:/);
   assert.match(source, /\.pg-competition-info \.pg-note\{[^}]*overflow-wrap:anywhere/);
 });

@@ -3,6 +3,7 @@ import { currentLanguage } from './preferences.js';
 const locales = {
   zh: {
     tools: {
+      playground_controller_task_results: '任务成绩',
       playground_list_challenges: '赛题搜索', playground_get_challenge: '赛题详情',
       playground_list_attempts: '赛题提交', playground_get_attempt: '评测结果',
       playground_submit_attempt: '提交与评测', playground_list_competitions: '比赛与赛季',
@@ -32,6 +33,7 @@ const locales = {
   },
   en: {
     tools: {
+      playground_controller_task_results: 'Task results',
       playground_list_challenges: 'Challenge search', playground_get_challenge: 'Challenge details',
       playground_list_attempts: 'Challenge submissions', playground_get_attempt: 'Evaluation results',
       playground_submit_attempt: 'Submit for evaluation', playground_list_competitions: 'Competitions',
@@ -78,6 +80,8 @@ function stateLabel(state, t) {
 }
 
 const zhText = (key) => key.split('.').reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key;
+
+export const metricLabel = (label, t = zhText) => Object.hasOwn(locales.en.metrics, label) ? t(`metrics.${label}`) : label;
 
 export { locales, stateLabel, zhText };
 

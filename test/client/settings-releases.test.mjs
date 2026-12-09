@@ -14,7 +14,6 @@ import {
   text,
 } from './harness.mjs';
 
-
 test('verified update entry opens the release panel and only Update now dispatches installation', async (t) => {
   const installs = [];
   const target = releaseTarget('0.6.0-beta.4');
@@ -41,6 +40,7 @@ test('verified update entry opens the release panel and only Update now dispatch
   assert.deepEqual(installs, [{ version: target.version }]);
   assert.match(text(f.render(panel.type, panel.props)), /下次重启 DSH 时生效/);
 });
+
 test('[review-139] a finished installation clears its update indicator after leaving Settings', async (t) => {
   const installation = deferred();
   const target = releaseTarget('0.7.0');
@@ -77,7 +77,7 @@ test('[review-139] a finished installation clears its update indicator after lea
 });
 
 test('[review-139] a late installation preserves an update for a newer version or another channel', async () => {
-  const { createReleaseChecks } = await import('../../src/client/settings/release-checks.js');
+  const { createReleaseChecks } = await import("../../src/client/settings/release-checks.js");
   const checks = createReleaseChecks(() => assert.fail('unexpected release query'), () => undefined);
   const offer = (channel, version) => ({ ...runningRelease, channel, source: 'registry', restartRequired: false,
     status: 'ready', target: releaseTarget(version), comparison: 'upgrade', compatible: true, registry: { status: 'ready' } });

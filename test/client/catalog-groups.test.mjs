@@ -12,31 +12,39 @@ import {
   historyRpc,
   liveStatus,
   pagedCatalog,
+  press,
   range,
   settle,
   squash,
   text,
+  view,
 } from './harness.mjs';
-
 
 // Official groups of a period: the 分类 row and the list identity it joins.
 const groupRow = (panel) => findAll(panel, (node) => node.props?.['aria-label'] === '按分类筛选')[0];
+
 const groupChips = (panel) => findAll(groupRow(panel) ?? {}, (node) => node.type === 'button')
   .map((node) => [node.props.children[0] === '全部' ? '全部' : squash(text(node)), node.props['aria-pressed']]);
+
 const chooseGroupChip = (panel, label) => findAll(groupRow(panel), (node) => node.type === 'button' && squash(text(node)).startsWith(label))[0].props.onClick();
 
 // Period 4 of the weekly contest as the website groups it (77 challenges, the live counts); the ids are made up.
 const FOURTH_TRACKS = [['search', '文献检索', 11], ['reading', '文献阅读', 14], ['writing', '学术写作', 17], ['library', '资料管理', 5],
   ['research', '深度研究与文献综述', 5], ['review', '学术审查', 5], ['analysis', '科研数据分析', 6], ['graphics', '科研绘图', 5],
   ['slides', '学术 PPT', 4], ['experiment', '实验方案设计', 5]];
+
 const fourthGroups = FOURTH_TRACKS.map(([key, labelZh, count]) => ({ key, labelZh,
   challengeIds: Array.from({ length: count }, (_, index) => `p4-${key}-${index + 1}`) }));
+
 const fourthPeriod = (groups) => ({ slug: '4', labelZh: '第四期', startAt: '2026-11-18T21:00:00+08:00', endAt: '2026-11-25T21:00:00+08:00',
   challengeIds: groups.flatMap((group) => group.challengeIds), groups });
+
 const thirdPeriod = { slug: '3', labelZh: '第三期', startAt: '2026-11-11T16:00:00+08:00', endAt: '2026-11-18T16:00:00+08:00',
   challengeIds: ['p3-reading', 'p3-bonus'], groups: [{ key: 'reading', labelZh: '文献阅读', challengeIds: ['p3-reading'] },
     { key: 'bonus', labelZh: '附加题', challengeIds: ['p3-bonus'] }] };
+
 const GRAPHICS = ['p4-graphics-1', 'p4-graphics-2', 'p4-graphics-3', 'p4-graphics-4', 'p4-graphics-5'];
+
 // The test competition table with made-up official groups on period 2 of bohr-product.
 const groupedTable = (groups) => competitionTable.map((item) => (item.id === 'bohr-product'
   ? { ...item, periods: item.periods.map((period) => (period.slug === '2' ? { ...period, groups } : period)) } : item));
@@ -402,7 +410,7 @@ test('switching the group pages that group from 1, 加载更多 keeps it, and a 
   await resolve(9, page(range(0, 20), { total: 36, hasMore: true }));
   assert.deepEqual(groupChips(view())[0], ['全部', true]);
 
-  const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
+  const source = await readFile(new URL("../../client.js", import.meta.url), 'utf8');
   assert.match(source, /\.pg-catalog-groups\{display:flex;flex-wrap:wrap;/, 'the 分类 row wraps in a narrow column');
 });
 

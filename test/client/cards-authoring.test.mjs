@@ -8,10 +8,11 @@ import {
   clientFixture,
   localizedFixture,
   text,
+  view,
 } from './harness.mjs';
 
-
 const legacyAuth = { playgroundAuth: { authenticated: false, user: { email: 'private@example.test' }, cli: { token: 'private-token' } } };
+
 const legacyCatalog = { playgroundCatalog: { competitions: { total: 2 }, challenges: { total: 1, items: [{ title: 'Synthetic challenge' }] } }, authorization: 'private-token' };
 
 test('legacy auth/catalog records from the playground command render nothing', async (t) => {
@@ -151,6 +152,7 @@ test('interrupted records, missing details and confirmation actions remain under
 const SUMMARY_58 = { files: 19, totalBytes: 1003000, nonTextCount: 1, symlinkCount: 0, symlinks: [],
   largest: [{ name: 'examples/minimal_demo/input/paper.pdf', bytes: 819383 }, { name: 'scripts/structure.py', bytes: 31321 }],
   nonText: [{ name: 'examples/minimal_demo/input/paper.pdf', bytes: 819383 }] };
+
 const SUMMARY_LINE_58 = '历史 ZIP 目录信息：19 个文件，共 979 KB；最大：paper.pdf（800 KB）、structure.py（31 KB）；非文本文件（按扩展名）1 个：paper.pdf（800 KB）';
 
 test('#61 r1: the bundle summary line shows the outer-layout check', async (t) => {
@@ -228,7 +230,7 @@ test('[authoring-local] renders the selected draft, CLI findings and trusted pre
     useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work', title: 'Workspace' }] }),
     renderSlot: () => null };
   const top = () => f.render(main.Component, props);
-  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题').props.onClick();
+  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题 Beta').props.onClick();
   const view = () => f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
   const render = () => f.render(view().type, view().props);
   buttonLabeled(f, render(), '新建出题任务').props.onClick();
@@ -254,7 +256,7 @@ test('[authoring-local] ignores stale results after restart, workspace switch or
     useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work' }, { workspaceId: 'other' }] }),
     renderSlot: () => null };
   const top = () => f.render(main.Component, props);
-  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题').props.onClick();
+  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题 Beta').props.onClick();
   f.find(top(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: 'work' } });
   const view = () => f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
   const { type, props: panel } = view();
@@ -288,7 +290,6 @@ test('[authoring-local] ignores stale results after restart, workspace switch or
   assert.doesNotMatch(text(render()), /Exited draft/);
 });
 
-
 async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
   const f = await clientFixture(t);
   const main = f.registrations.get('main');
@@ -302,7 +303,7 @@ async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
     const element = f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
     return { ...element, props: { ...element.props, authoring, pickAuthorDirectory } };
   };
-  tab('出题');
+  tab('出题 Beta');
   const render = () => f.render(view().type, view().props);
   const click = (label) => buttonLabeled(f, render(), label).props.onClick();
   const report = () => {
@@ -316,7 +317,7 @@ async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
     tab('首页');
     assert.equal(f.find(top(), (node) => node.type === previous.type), undefined);
     f.unmount(previous.type);
-    tab('出题');
+    tab('出题 Beta');
     await f.mount(view());
   } };
 }
@@ -400,16 +401,15 @@ test('[review-142b] displays a preflight response error for malformed authoring 
   assert.match(text(render()), /预检响应格式无效/);
 });
 
-
 test('[review-142c] shows the Forge output diagnosis for a blank file and blocks packaging', async (t) => {
-  const { createAuthoring } = await import('../../lib/authoring.js');
-  const { createPlaygroundCli } = await import('../../lib/cli.js');
+  const { createAuthoring } = await import("../../lib/authoring.js");
+  const { createPlaygroundCli } = await import("../../lib/cli.js");
   const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-forge-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const workspace = join(root, 'workspace');
   const taskDir = join(workspace, 'task');
   await mkdir(workspace);
-  await cp(new URL('../fixtures/authoring/', import.meta.url), taskDir, { recursive: true });
+  await cp(new URL("../fixtures/authoring/", import.meta.url), taskDir, { recursive: true });
   await writeFile(join(taskDir, 'instruction.md'), [
     '# Sum two', '## Task and scope', 'Goal: add two integer inputs.',
     '## Method and steps', '## Environment and assets', '## Deliverables', 'Write the output file.',

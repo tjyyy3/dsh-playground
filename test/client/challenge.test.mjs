@@ -1,21 +1,37 @@
 import assert from 'node:assert/strict';
+import { collaborationMapCss } from '../../src/client/controller/collaboration-map-styles.js';
+import { challengeDetailCss } from '../../src/client/catalog/styles.js';
 import test from 'node:test';
 import { publicChallengeUrl } from '../../lib/links.js';
 import {
+  buttonLabeled,
   buttonLabelled,
   challengeCard,
   challengeDetail,
+  challengeDrawerHarness,
   clientFixture,
+  codexSidebarFixture,
   fakeDrawer,
   findAll,
   focusDom,
+  heading,
+  homeFixture,
+  homeReply,
+  homeSectionReply,
   isOpenWeb,
+  jumpToChallengeSection,
   press,
+  railAccount,
+  railBase,
+  railChallenge,
+  renderWithEffects,
   rerender,
+  rightRailFixture,
   settle,
+  submitFinal,
   text,
+  view,
 } from './harness.mjs';
-
 
 test('catalog cards open the challenge web page in a new noopener window', async (t) => {
   const f = await clientFixture(t, { connection: { rpc: { call: async () => ({ ok: true, value: { webBase: 'https://play.bohrium.com',
@@ -162,51 +178,6 @@ test('legacy drawer tasks derive a web URL only for a non-empty string or finite
   }
 });
 
-// The catalog panel with one card. Detail reads stay pending until a test resolves them, so each
-// test controls the order in which reads settle. `open` clicks "查看详情" and mounts the drawer.
-async function challengeDrawerHarness(t) {
-  const reads = [];
-  const call = (_path, _method, { args: { input } }, signal) => {
-    if (input.action === 'catalog') return Promise.resolve({ ok: true, value: { webBase: 'https://play.bohrium.com', competitions: { items: [] }, challenges: { items: [challengeCard] } } });
-    if (input.action === 'challenge') return new Promise((resolve, reject) => reads.push({ input, signal, resolve, reject }));
-    return Promise.resolve({ ok: false, error: { code: 'transport' } });
-  };
-  const f = await clientFixture(t, { connection: { rpc: { call } } });
-  const listeners = new Set();
-  globalThis.document = { addEventListener: (type, listener) => { if (type === 'keydown') listeners.add(listener); },
-    removeEventListener: (type, listener) => { if (type === 'keydown') listeners.delete(listener); } };
-  t.after(() => { delete globalThis.document; });
-  const handoffs = [];
-  const catalogElement = f.workbench(undefined, false, { start: (challenge) => handoffs.push(challenge) }).catalog;
-  await f.mount(catalogElement);
-  const catalog = () => f.render(catalogElement.type, catalogElement.props);
-  const drawerElement = () => f.find(catalog(), (node) => node.type?.name === 'ChallengeDetailDrawer');
-  let current;
-  // `attach(tree)` runs between the first render and the mount effects, where React attaches the refs.
-  const open = (attach) => {
-    f.find(catalog(), buttonLabelled('查看详情')).props.onClick();
-    const element = drawerElement();
-    f.unmount(element.type);
-    f.effects.length = 0;
-    const tree = f.render(element.type, element.props);
-    attach?.(tree);
-    const effects = f.effects.splice(0);
-    current = { element, effects, cleanups: effects.map((effect) => effect()) };
-    return current;
-  };
-  const view = () => f.render(current.element.type, current.element.props);
-  // What React does when the drawer leaves the tree.
-  const unmountDrawer = () => current.cleanups.forEach((cleanup) => cleanup?.());
-  const respond = async (index, value) => { reads[index].resolve({ ok: true, value }); await settle(); };
-  return { f, reads, listeners, handoffs, open, view, catalog, drawerElement, unmountDrawer, respond, escape: () => [...listeners].forEach((listener) => listener({ key: 'Escape' })) };
-}
-
-function selectChallengeTab(harness, label) {
-  const tab = harness.f.find(harness.view(), (node) => node.props?.role === 'tab' && text(node) === label);
-  tab.props.onClick();
-  return harness.view();
-}
-
 test('"查看详情" opens a challenge drawer that reads the detail once and shows facts, tags, resources and the web button', async (t) => {
   const h = await challengeDrawerHarness(t);
   const opened = [];
@@ -229,7 +200,7 @@ test('"查看详情" opens a challenge drawer that reads the detail once and sho
   for (const expected of ['开放', 'physics', '来源 · github', '难度 3 / 5', '提交 12', 'optics', 'fitting']) {
     assert.ok(text(tree).includes(expected), expected);
   }
-  tree = selectChallengeTab(h, '资源 · 1');
+  tree = jumpToChallengeSection(h, '资源 · 1');
   for (const expected of ['data.csv', 'dataset', 'input', 'Input table', '来源：https://example.test/data.csv']) {
     assert.ok(text(tree).includes(expected), expected);
   }
@@ -242,18 +213,51 @@ test('"查看详情" opens a challenge drawer that reads the detail once and sho
   assert.deepEqual(opened, [['https://play.bohrium.com/challenge/a%20b%2Fc', '_blank', 'noopener,noreferrer']]);
 });
 
-test('challenge overview identifies missing scoring and artifact limits and has no discussion tab', async (t) => {
-  const harness = await challengeDrawerHarness(t);
-  harness.open();
-  await harness.respond(0, challengeDetail());
-  const tree = harness.view();
-  const tabs = findAll(tree, (node) => node.props?.role === 'tab');
-  assert.deepEqual(tabs.map((node) => text(node)), ['概览', '题面全文', '资源 · 1']);
-  for (const section of ['评分构成', '提交物限制', '提交次数上限']) {
-    const panel = harness.f.find(tree, (node) => node.props?.['aria-label'] === section);
-    assert.ok(panel, section);
-    assert.match(text(panel), /未查到/);
-    assert.doesNotMatch(text(panel), /\d/);
+test('statement contrast and toolbar button styling stay scoped to their intended elements', () => {
+  assert.match(challengeDetailCss, /\.pg-statement-body\{color:var\(--pg-text\);opacity:1\}/);
+  assert.match(challengeDetailCss, /\.pg-challenge-drawer \.pg-statement-body :is\(h1,h2,h3,h4,h5,h6,p,li,strong,em,span,td,th,pre,code,\.katex,\.katex \*\)\{color:var\(--pg-text\);opacity:1\}/);
+  assert.match(challengeDetailCss, /\.pg-challenge-drawer \.pg-statement-body a\{color:var\(--pg-accent\)\}/);
+  assert.match(challengeDetailCss, /\.pg-challenge-drawer \.pg-statement-body blockquote\{color:var\(--pg-muted\)\}/);
+  assert.match(collaborationMapCss, /\.pg-collaboration-toolbar > \.pg-button, \.pg-collaboration-toolbar > \.pg-solution-actions > \.pg-button\{[^}]*border-color:transparent/);
+  assert.doesNotMatch(collaborationMapCss, /\.pg-collaboration-toolbar\s+\.pg-button\s*\{/);
+});
+
+test('the overview jumps to the statement and reports the round deadline in Beijing', async (t) => {
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail({ roundEndAt: '2026-12-04T12:00:00+00:00' }));
+  const tree = h.view();
+  assert.deepEqual(findAll(h.f.find(tree, (n) => n.type === 'nav'), (n) => n.type === 'button').map(text), ['概览', '题面全文', '资源 · 1']);
+  assert.deepEqual(findAll(tree, (n) => n.props?.['data-section']).map((n) => n.props['data-section']), ['overview', 'statement', 'resources']);
+  assert.doesNotMatch(text(tree), /评分方式和交付要求以题面为准/);
+  assert.match(text(tree), /本轮截止：12 月 4 日 20:00（北京时间）/);
+  let scrolled = false;
+  h.f.find(tree, (n) => n.props?.className === 'pg-detail-body').props.ref.current = {};
+  h.f.find(tree, (n) => n.props?.['data-section'] === 'statement').props.ref({ scrollIntoView() { scrolled = true; } });
+  h.f.find(tree, buttonLabelled('题面全文')).props.onClick();
+  assert.ok(scrolled);
+  const shown = h.view();
+  assert.equal(text(h.f.find(shown, (n) => n.props?.['aria-current'] === 'location')), '题面全文');
+  assert.equal(text(h.f.find(shown, (n) => n.type === 'pre')), challengeDetail().content);
+});
+
+test('an empty statement retains the official web entry and a null deadline stays absent', async (t) => {
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail({ content: '  ', roundEndAt: null }));
+  assert.doesNotMatch(text(h.view()), /本轮截止/);
+  h.f.find(h.view(), buttonLabelled('题面全文')).props.onClick();
+  assert.match(text(h.view()), /暂无可读题面/);
+  assert.equal(findAll(h.view(), isOpenWeb).length, 1);
+});
+
+test('statement quota keeps total and unspecified periods distinct', async (t) => {
+  for (const [content, expected] of [['每人限 5 次', '累计最多提交 5 次'], ['at most 2 submissions', '题面写明最多提交 2 次']]) {
+    const h = await challengeDrawerHarness(t);
+    h.open();
+    await h.respond(0, challengeDetail({ content }));
+    assert.ok(text(h.f.find(h.view(), (n) => n.props?.['aria-label'] === '提交次数上限')).includes(expected));
+    h.unmountDrawer();
   }
 });
 
@@ -272,27 +276,42 @@ test('the detail drawer labels a stated daily limit and opens the existing parti
   assert.equal(h.handoffs.length, 0);
 });
 
-test('the challenge statement is collapsed until "展开题面" and then shows plain text with its line breaks', async (t) => {
-  const h = await challengeDrawerHarness(t);
+test('statement text is immediately readable verbatim when the factory is unavailable', async (t) => {
+  const content = '# Heading\r\n\r\n  [file](./notes.md)  \r\n\r\n~~literal~~\n';
+  for (const factory of [undefined, () => null, (_name, _input, { fallback }) => fallback, () => { throw Error('unavailable'); }]) {
+    const h = await challengeDrawerHarness(t, factory);
+    h.open();
+    await h.respond(0, challengeDetail({ content, truncated: true, contentLimit: 1234 }));
+    const tree = jumpToChallengeSection(h, '题面全文');
+    assert.equal(findAll(tree, (node) => node.type === 'pre').map(text).join(''), content);
+    assert.match(text(tree), /题面超过 1234 字，这里只显示前 1234 字/);
+    h.unmountDrawer();
+  }
+});
+
+test('statement rendering sends the original content directly to the host factory', async (t) => {
+  const inputs = [];
+  const factory = (slot, input, { fallback }) => {
+    assert.equal(slot, 'conversation.chat.reasoning.content');
+    assert.equal(input.running, false);
+    inputs.push(input.text);
+    return { type: 'markdown', props: { children: [input.text] } };
+  };
+  const h = await challengeDrawerHarness(t, factory);
   h.open();
-  // The note's number is the Host's `contentLimit`, not a number written into the Client.
-  await h.respond(0, challengeDetail({ content: '# Heading\n\n**bold** line 2', truncated: true, contentLimit: 1234 }));
-  let tree = selectChallengeTab(h, '题面全文');
-  assert.equal(h.f.find(tree, (node) => node.type === 'pre'), undefined);
-  assert.doesNotMatch(text(tree), /Heading/);
-  const toggle = h.f.find(tree, buttonLabelled('展开题面'));
-  assert.equal(toggle.props['aria-expanded'], false);
-  toggle.props.onClick();
-  tree = h.view();
-  const statement = h.f.find(tree, (node) => node.type === 'pre');
-  assert.equal(statement.props.className, 'pg-statement');
-  // The statement is one text child, unchanged: no markdown rendering, line breaks kept.
-  assert.deepEqual(statement.props.children, ['# Heading\n\n**bold** line 2']);
-  assert.equal(h.f.find(tree, buttonLabelled('收起题面')).props['aria-expanded'], true);
-  assert.match(text(tree), /题面超过 1234 字，这里只显示前 1234 字/);
-  assert.doesNotMatch(text(tree), /50000/);
-  h.f.find(tree, buttonLabelled('收起题面')).props.onClick();
-  assert.equal(h.f.find(h.view(), (node) => node.type === 'pre'), undefined);
+  const table = '| Item | Score |\n|-|-|\n| Error < 5 | $x < y$ |';
+  const displayMath = '$$\nx < y\n$$';
+  const code = '![example](https://images.example.test/demo.png)\n~~~';
+  const content = [table, '- first\n- second', '$x_i$ and $y^2$', displayMath,
+    '![figure](https://images.example.test/plot.png) · [paper](./paper.pdf)',
+    '![ref][image] · [notes][file]', '[image]: https://images.example.test/ref.png', '[file]: file:///notes',
+    'www.example.test', 'https://external.example.test', '    example\n      second line', '`https://code.example.test`', '<img src="literal.png">',
+    '```txt\n' + code + '\n```'].join('\n\n');
+  await h.respond(0, challengeDetail({ content }));
+  const tree = jumpToChallengeSection(h, '题面全文');
+  const summary = table;
+  assert.deepEqual(inputs, [summary, content, summary, content]);
+  assert.equal(findAll(tree, isOpenWeb).length, 1);
 });
 
 test('a truncated statement without a usable contentLimit names no number', async (t) => {
@@ -300,7 +319,7 @@ test('a truncated statement without a usable contentLimit names no number', asyn
     const h = await challengeDrawerHarness(t);
     h.open();
     await h.respond(0, challengeDetail({ truncated: true, ...(contentLimit === undefined ? {} : { contentLimit }) }));
-    h.f.find(selectChallengeTab(h, '题面全文'), buttonLabelled('展开题面')).props.onClick();
+    jumpToChallengeSection(h, '题面全文');
     const content = text(h.view());
     assert.match(content, /题面过长，这里只显示前一部分；完整题面请在网页中查看。/, String(contentLimit));
     assert.doesNotMatch(content, /题面超过/, String(contentLimit));
@@ -334,13 +353,18 @@ test('the challenge drawer subscribes to Escape once and calls the newest close'
   assert.equal(h.reads[0].signal.aborted, true);
 });
 
-test('a gated challenge statement asks the user to read it on the web', async (t) => {
-  const h = await challengeDrawerHarness(t);
+test('a gated statement never reaches the overview, the read action, or the factory', async (t) => {
+  let rendered = 0;
+  const h = await challengeDrawerHarness(t, () => { rendered++; });
   h.open();
-  await h.respond(0, challengeDetail({ contentGated: true, content: '' }));
-  const tree = selectChallengeTab(h, '题面全文');
+  await h.respond(0, challengeDetail({ contentGated: true, content: 'private fixture' }));
+  assert.match(text(h.view()), /题面需要权限，请在网页中查看/);
+  assert.equal(h.f.find(h.view(), buttonLabelled('查看题面')), undefined);
+  assert.doesNotMatch(text(h.view()), /private fixture/);
+  const tree = jumpToChallengeSection(h, '题面全文');
   assert.match(text(tree), /题面需要权限，请在网页中查看/);
-  assert.equal(h.f.find(tree, buttonLabelled('展开题面')), undefined);
+  assert.doesNotMatch(text(tree), /private fixture/);
+  assert.equal(rendered, 0);
   assert.equal(findAll(tree, isOpenWeb).length, 1);
 });
 
@@ -413,7 +437,7 @@ test('a failed challenge read shows a fixed message and "重试" without tokens 
   await h.respond(3, challengeDetail());
   tree = h.view();
   assert.equal(h.f.find(tree, (node) => node.props?.role === 'alert'), undefined);
-  assert.match(text(selectChallengeTab(h, '资源 · 1')), /data\.csv/);
+  assert.match(text(jumpToChallengeSection(h, '资源 · 1')), /data\.csv/);
 });
 
 test('the drawer handoff closes the drawer and sends the same catalog challenge', async (t) => {
@@ -657,4 +681,162 @@ test('#55: Escape closes the drawer only while it is displayed and focus is insi
     assert.equal(h.drawerElement(), undefined, `Escape from ${label} closes the drawer`);
     assert.equal(dom.active(), '查看详情', `Escape from ${label} gives focus back to 查看详情`);
   }
+});
+
+test('Instrument map groups identify the platform and challenge even when titles match', async (t) => {
+  const rows = ['one', 'two'].map((platform) => ({ childId: platform, state: 'unknown', challenge: { id: 'reading-01', title: 'Same title', baseUrl: `https://${platform}.example.test/api` } }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const groups = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group');
+  assert.equal(groups.length, 2);
+  for (const [index, platform] of ['one', 'two'].entries()) assert.ok(groups[index].props['aria-label'].includes(`https://${platform}.example.test/api`));
+  assert.equal(findAll(panel.map(), (node) => node.type === 'option').length, 2);
+});
+
+test('Home and Catalog restore Escape focus after reading the formatted XRD statement', async (t) => {
+  const content = '平台用隐藏测试案例运行该 Skill，按固定检查点评测实际交付物。\n\n## GitHub 公开作品链接（5 分）';
+  for (const entry of ['home', 'catalog']) {
+    await t.test(entry, async (t) => {
+      const challenge = { id: 'xrd-60bd1981', titleZh: '科研绘图·XRD 图稿自查与修复' };
+      const reply = { ...homeReply, challenges: [challenge] };
+      const page = await homeFixture(t, reply, {
+        renderFactorySlot: (name, input) => ({ type: 'markdown', props: { name, children: [input.text] } }),
+        query: async (input) => {
+          if (input.action === 'catalog') return { ok: true, challenges: { items: [challenge] } };
+          if (input.action === 'challenge') return { ...challenge, content, contentGated: false };
+          return homeSectionReply(reply, input);
+        },
+      });
+      const { f } = page;
+      const dom = focusDom(t);
+      const library = f.registrations.get('playground.library');
+      const panel = entry === 'catalog' ? f.find(f.render(library.Component, {
+        ...page.props, libraryOnly: true, section: 'catalog',
+      }), (node) => node.type?.name === 'CatalogPanel') : undefined;
+      const owner = entry === 'home' ? () => page.renderHome() : () => f.render(panel.type, panel.props);
+      const initial = entry === 'home' ? await page.mount() : await f.mount(panel);
+      const heading = dom.node('heading');
+      const headingRef = f.find(initial, (n) => n.type === (entry === 'home' ? 'h1' : 'h2')).props.ref;
+      if (typeof headingRef === 'function') headingRef(heading);
+      else headingRef.current = heading;
+      for (const removed of [false, true]) {
+        const trigger = buttonLabeled(f, owner(), entry === 'home' ? challenge.titleZh : '查看详情');
+        const opener = dom.node('opener');
+        trigger.props.ref(opener);
+        dom.focus(opener);
+        trigger.props.onClick();
+        const drawerElement = () => f.find(owner(), (node) => node.type?.name === 'ChallengeDetailDrawer');
+        const drawer = drawerElement();
+        const view = () => f.render(drawer.type, drawer.props);
+        f.unmount(drawer.type);
+        f.effects.length = 0;
+        fakeDrawer(dom).attach(view());
+        const cleanups = f.effects.splice(0).map((effect) => effect());
+        await settle();
+        buttonLabeled(f, view(), '题面全文').props.onClick();
+        const statement = f.find(view(), (n) => n.props?.['data-section'] === 'statement');
+        const markdown = f.find(statement, (n) => n.type === 'markdown');
+        assert.equal(markdown.props.name, 'conversation.chat.reasoning.content');
+        assert.equal(text(markdown), content);
+        if (removed) { trigger.props.ref(null); opener.isConnected = false; }
+        press(dom.listeners, 'Escape');
+        assert.equal(drawerElement(), undefined);
+        assert.equal(dom.active(), removed ? 'heading' : 'opener');
+        cleanups.forEach((cleanup) => cleanup?.());
+      }
+    });
+  }
+});
+
+test('[review-144] running map cards keep their label and show the linked challenge', async (t) => {
+  const panel = await rightRailFixture(t, { rows: [{ childId: 'running', label: 'Rail child', state: 'running', provider: 'spawn', challenge: railChallenge }] });
+  const card = panel.f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'running');
+  assert.match(text(card), /Rail child/);
+  assert.match(card.props['aria-label'], /Rail challenge/);
+});
+
+for (const [name, challenges, labels] of [
+  ['distinct titles', [{ ...railChallenge, id: 'a', title: 'Alpha', titleZh: 'Alpha' },
+    { ...railChallenge, id: 'b', title: 'Beta', titleZh: 'Beta' }], ['Alpha', 'Beta']],
+  ['duplicate titles', [{ ...railChallenge, id: 'a', title: 'Shared', titleZh: 'Shared' },
+    { ...railChallenge, id: 'b', title: 'Shared', titleZh: 'Shared' }], ['Shared (a)', 'Shared (b)']],
+  ['cross-platform IDs', [{ ...railChallenge, id: 'a', title: 'Alpha', titleZh: 'Alpha' },
+    { ...railChallenge, id: 'a', title: 'Beta', titleZh: 'Beta', baseUrl: 'https://other.example.test' }], null],
+]) {
+  test(`[task-nav] map challenge selector distinguishes ${name}`, async (t) => {
+    const panel = await codexSidebarFixture(t, undefined, { taskRows: challenges.map((challenge, index) =>
+      ({ childId: `linked-${index}`, state: 'unknown', challenge })) });
+    const { f } = panel;
+    const picker = () => f.find(panel.map(), (node) => node.type === 'select');
+    const options = findAll(picker(), (node) => node.type === 'option');
+    const actual = options.map(text);
+    assert.equal(new Set(actual).size, 2);
+    if (labels) assert.deepEqual(actual, labels);
+    else {
+      for (const [index, challenge] of challenges.entries()) {
+        assert.ok(actual[index].includes(challenge.baseUrl));
+        assert.ok(actual[index].includes('(a · '));
+        picker().props.onChange({ target: { value: options[index].props.value } });
+        const identity = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-challenge');
+        assert.equal(text(f.find(identity, (node) => node.type === 'small')), `a · ${challenge.baseUrl}`);
+      }
+    }
+  });
+}
+
+test('[task-nav] challenge progress uses host runs and verified platform milestones', async (t) => {
+  const challenge = { id: 'a', title: 'Challenge', baseUrl: railBase };
+  const rows = [{ childId: 'one', state: 'running', terminalText: 'submitted, scored 99', challenge },
+    { childId: 'two', state: 'unknown', challenge }, { childId: 'other', state: 'unknown', challenge: { ...challenge, id: 'b' } }];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const state = { task: { baseUrl: railBase, challengeId: 'a' } };
+  panel.props.useSessions = (select) => select({ ids: [], byId: {}, projectionsBySession: {
+    two: { state: 'ready', values: { playgroundTask: state } },
+  } });
+  f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  const cards = () => findAll(panel.map(), (n) => n.props?.className === 'pg-collaboration-toolbar');
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
+  assert.doesNotMatch(text(f.find(cards()[0], (n) => n.props?.className === 'pg-challenge-progress')), /99|已提交|已出分/);
+  const selectGroup = (id) => {
+    const picker = f.find(panel.map(), (n) => n.type === 'select');
+    const choice = findAll(picker, (n) => n.type === 'option').find((n) => JSON.parse(n.props.value)[1] === id);
+    picker.props.onChange({ target: { value: choice.props.value } });
+  };
+  selectGroup('b');
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
+  selectGroup('a');
+  state.attemptIds = [21];
+  state.receipt = { attemptId: 21, challengeId: 'a', baseUrl: railBase, authorId: railAccount, scoringState: { state: 'evaluating' } };
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
+  assert.equal(findAll(panel.map(), (n) => n.props?.className === 'pg-constellation-node').length, 3);
+  const read = async () => ({ ok: true, baseUrl: railBase, items: [], milestones: [
+    { ...submitFinal, challengeId: 'a', authorId: railAccount, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 } },
+    { ...submitFinal, challengeId: 'b', authorId: 'foreign' },
+  ] });
+  const reader = f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader');
+  const resultsView = renderWithEffects(f, reader, (node, props) => f.render(node.type, { ...node.props, ...props }));
+  t.after(() => resultsView.unmount());
+  resultsView.update({ ...reader.props, query: read });
+  await settle();
+  assert.match(text(cards()[0]), /最佳 0/);
+  selectGroup('b');
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
+  selectGroup('a');
+  f.find(panel.sidebar(), (n) => n.props?.['aria-label'] === '刷新任务').props.onClick();
+  assert.match(text(cards()[0]), /最佳 0/);
+  state.receipt.scoringState = { state: 'final', scoreIsFinal: true, displayScore: 86 };
+  f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'next-account' }, railBase);
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
+  assert.doesNotMatch(text(cards()[0]), /#21|最终分 \d/);
+  const nextReader = f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader');
+  resultsView.update({ ...nextReader.props, query: async () => ({ ok: true, baseUrl: railBase, items: [],
+    milestones: [{ id: 22, challengeId: 'a', authorId: 'next-account', status: 'scoring', scoringState: { state: 'evaluating' } }] }) });
+  await settle();
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
+  assert.doesNotMatch(text(cards()[0]), /#21|最终分 \d/);
+  assert.ok(panel.sidebar());
+  assert.equal(f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader').props.railVisible, true);
+  buttonLabeled(f, panel.stage(), '对话').props.onClick();
+  f.find(panel.render(), (n) => n.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
+  assert.equal(f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader'), undefined);
 });

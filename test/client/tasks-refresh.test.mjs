@@ -11,10 +11,12 @@ import {
   settle,
   text,
   twoMinutes,
+  view,
   withReceipt,
 } from './harness.mjs';
 
 const queuedAttempt = { status: 'queued', score: 0, scoringState: { state: 'queued', scoreIsFinal: false, provisionalScore: 0 } };
+
 const evaluatingAttempt = { status: 'scoring', score: 0, scoringState: { state: 'evaluating', scoreIsFinal: false, provisionalScore: 41 } };
 
 const receiptOf = (attemptId, attempt = queuedAttempt) => ({ attemptId, ok: true, ...attempt });

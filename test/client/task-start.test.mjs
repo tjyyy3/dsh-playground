@@ -5,9 +5,6 @@ import {
   text,
 } from './harness.mjs';
 
-
-
-
 test('adding a task workspace uses the native picker and workspace registry; picker cancellation registers nothing', async (t) => {
   const calls = [];
   let path = null;
@@ -136,11 +133,11 @@ test('a partial task start retries opening the created conversation without crea
   const instruction = '请打开已创建的对话 partial-task，并用 playground_bind_task 恢复。';
   const starts = [], opened = [];
   const { registrations, find, render } = await clientFixture(t, {
-    remote: { commands: { execute: async (sessionId, command) => {
-      assert.match(command, /^\/playground /);
-      starts.push([sessionId, JSON.parse(command.slice('/playground '.length))]);
+    connection: { rpc: { call: async (_route, method, { args: { input } }) => {
+      assert.equal(method, 'playgroundQueries/taskCommand');
+      starts.push([input.sessionId, input.input]);
       const text = JSON.stringify({ ok: false, sessionId: 'partial-task', error: { code: 'task_context_failed', message: instruction } });
-      return { ok: true, value: { result: { kind: 'error', text } } };
+      return { ok: true, value: { ok: true, text } };
     } } },
     uiWorkspace: { openSession: async (id) => {
       opened.push(id);

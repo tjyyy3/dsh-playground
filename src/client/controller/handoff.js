@@ -2,6 +2,7 @@ import { msg, useThemeClass } from '../shared/preferences.js';
 import * as React from 'react';
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives';
 import { h } from '../shared/react.js';
+import { subagentCheck } from '../shared/subagent-check.js';
 import { taskModalCss } from '../shared/styles.js';
 import { controllerDialogCss, handoffCss } from './dialog-styles.js';
 import { workspaceControllerStatus } from './handoff-status.js';
@@ -100,13 +101,7 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
     [msg('核对主控对话', 'Verify controller chat'), selected?.check ?? msg('等待选择', 'Choose a workspace'), selected?.tone ?? 'muted'],
     [msg('向平台核实赛题', 'Verify challenge on Playground'), ...(platformResult[platformKind] ?? [msg('核实中', 'Checking'), 'muted'])],
   ];
-  const codexHint = inspection?.codex === 'registered'
-    ? msg('已检测到 Codex 子智能体。Codex 不可用时，主控可以改用 DSH 子智能体，在独立对话中执行。',
-      'Codex subagents detected. If Codex is unavailable, the controller can use a DSH subagent in a separate chat.')
-    : inspection?.codex === 'unavailable'
-      ? msg('未检测到 Codex 子智能体。主控可以改用 DSH 子智能体，在独立对话中执行。',
-        'No Codex subagent detected. The controller can use a DSH subagent in a separate chat.')
-      : msg('Codex 子智能体可用性待核对。', 'Codex subagent availability is unverified.');
+  const codexHint = subagentCheck(workspace, inspection).detail;
 
   return h(Modal, { open: true, headless: true, backdropBlur: true, className: themeClass, title, onClose: dismiss },
     h('style', null, taskModalCss + controllerDialogCss + handoffCss),
@@ -123,6 +118,8 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
             h('p', null, [challengeId, state.context?.competition, state.context?.period].filter(Boolean).join(' · '))))),
       h('fieldset', { className: 'pg-handoff-section', 'aria-describedby': message ? groupName + '-status' : undefined },
         h('legend', { className: 'pg-dialog-label' }, msg('目标工作区', 'Target workspace')),
+        h('p', { className: 'pg-note' }, msg('交接时会请助手在所选工作区的赛题专用子目录中工作。首次参赛可先添加一个专用工作区。',
+          'Handoff asks the assistant to work in a challenge-specific subdirectory of the selected workspace. If this is your first challenge, you can add a dedicated workspace here.')),
         workspaces.items.map((item) => {
           const checked = item.workspaceId === activeId;
           const status = controllerStatus(item);

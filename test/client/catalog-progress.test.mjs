@@ -10,9 +10,8 @@ import {
   text,
 } from './harness.mjs';
 
-
 test('catalog progress uses linked controller rows and confirmed current-account history', async () => {
-  const { challengeProgress, progressSummary } = await import('../../src/client/catalog/progress.js');
+  const { challengeProgress, progressSummary } = await import("../../src/client/catalog/progress.js");
   const zh = (text) => text;
   const base = 'https://play.example.test';
   const rows = [
@@ -43,7 +42,7 @@ test('catalog progress uses linked controller rows and confirmed current-account
 });
 
 test('catalog progress shows only the sources with activity for the active account and workspace', async () => {
-  const { challengeProgress, progressSummary } = await import('../../src/client/catalog/progress.js');
+  const { challengeProgress, progressSummary } = await import("../../src/client/catalog/progress.js");
   const zh = (text) => text;
   const base = 'https://play.example.test';
   const rows = [{ challenge: { id: 'c', baseUrl: base }, state: 'ended' }];
@@ -238,7 +237,7 @@ test('catalog and drawer isolate account history when switching accounts on the 
 });
 
 test('catalog progress rejects unverified history returned during an account change', async () => {
-  const { challengeProgress } = await import('../../src/client/catalog/progress.js');
+  const { challengeProgress } = await import("../../src/client/catalog/progress.js");
   const item = { challengeId: 'c', authorId: 'account-a', scoringState: { scoreIsFinal: true, displayScore: 71.5 } };
   const history = { items: [item], submissionCounts: { lifetime: 2 } };
   const base = 'https://play.example.test';

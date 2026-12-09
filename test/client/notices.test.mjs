@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  alerts,
   buttonLabeled,
   buttonLabelled,
   clientFixture,
@@ -9,8 +10,8 @@ import {
   renderWithEffects,
   settle,
   text,
+  view,
 } from './harness.mjs';
-
 
 async function workbenchNoticeFixture(t, query, { view, workspaces = [], browser, onStoreChange } = {}) {
   let activePanelId = null;

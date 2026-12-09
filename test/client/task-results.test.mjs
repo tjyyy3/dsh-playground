@@ -12,9 +12,9 @@ import {
   refreshHarness,
   text,
   twoMinutes,
+  view,
   withReceipt,
 } from './harness.mjs';
-
 
 // Renders the workbench with one task session and returns the summary row, the drawer receipt
 // summary and the score line of the drawer's attempt card.
@@ -41,12 +41,10 @@ function taskViews(f, playgroundTask, t, { running = false } = {}) {
   };
 }
 
-
-// Expected row, drawer and attempt-card display for one receipt. `card` is the score line of the
-// drawer's attempt card; undefined means the card shows no score line.
-const view = (stage, badge, tone, score, card) => ({ stage, badge, tone, score, card });
 const awaiting = '等待评分，暂无最终分数';
+
 const finalLine = (score) => `最终分数: ${score}`;
+
 const referenceLine = (score) => `参考分（未确认最终）: ${score}`;
 
 test('task rows derive stage, badge and score from the platform state, consistently with the drawer', async (t) => {
@@ -237,8 +235,6 @@ test('#58: a submission the platform closed as "bundle missing" shows "未收到
     'Submission #63116 · Bundle not received, submit again · Submission incomplete · —');
 });
 
-
-
 test('#58: the history row of the task\'s submission the platform closed agrees with the task row; a submission made elsewhere shows the platform\'s failure', async (t) => {
   const closed = confirmedReceipt(63116, '2026-11-05T04:03:30.000Z', { ok: false, status: 'pending_review', bundleStatus: undefined, stage: 'upload', score: 0,
     scoringState: { state: 'failed', scoreIsFinal: false }, bundleNotReceived: true,
@@ -272,8 +268,6 @@ test('#58: an earlier submission of the task the platform closed keeps its histo
   assert.match(rows[1], /提交 #63116 .* · 提交未完成 · — 未收到评测包，需重新提交 本对话/);
 });
 
-
-
 test('#58: a submission whose upload failed is polled until the platform closes it as "bundle missing" or scores it', async (t) => {
   const awaitingReceipt = { status: 'submitted', score: 0, scoringState: { state: 'queued', scoreIsFinal: false }, scoringQueue: { stage: 'awaiting_receipt' } };
   const platform = new Map([[63167, awaitingReceipt], [63200, awaitingReceipt]]);
@@ -299,22 +293,4 @@ test('#58: a submission whose upload failed is polled until the platform closes 
   assert.equal(h.document.listeners.size, 0);
   h.tick(twoMinutes * 3);
   assert.equal(h.calls.length, 6);
-});
-
-
-
-
-
-// #57: playground_submit gets its own tool card; an approved submission shows its receipt like the 确认提交 card.
-
-
-test('drawer shows only current account submissions and separates ordinary counts from quota usage', async (t) => {
-  const state = historyTask({ submissionLimits: [{ challengeId: 'fixture', source: 'platform', limit: 5 }] });
-  const f = await historyFixture(t, () => attemptsPage([
-    { id: 301, challenge_id: 'fixture', created_at: new Date().toISOString() },
-    { id: 302, authorId: 'other', challenge_id: 'fixture', created_at: new Date().toISOString() },
-  ]), state);
-  assert.deepEqual(historyRows(f.panel).map((row) => row.match(/#(\d+)/)[1]), ['301']);
-  const counts = text(f.find(f.panel, (node) => node.props?.className === 'pg-note pg-submission-counts'));
-  assert.match(counts, /当前账号累计 1 次.*已提交 1 次，占名额次数未知。次数上限：平台曾返回上限 5 次/);
 });

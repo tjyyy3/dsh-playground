@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  alerts,
   attemptsPage,
   confirmedReceipt,
   fakeResponse,
   findAll,
   findButton,
+  heading,
   historyFixture,
   historyRows,
   historyTask,
@@ -18,7 +20,6 @@ import {
 } from './harness.mjs';
 
 const platformFailure = (message, status = 503) => ({ failure: fakeResponse({ error: message }, status) });
-const alerts = (panel) => findAll(panel, (node) => node.props?.role === 'alert').map(text);
 
 test('the task drawer lists every account submission for the challenge and marks only this conversation\'s', async (t) => {
   const f = await historyFixture(t, () => attemptsPage([
@@ -181,7 +182,6 @@ test('a failed first read offers 重试, which reads the first page again', asyn
 
 // A fake DOM node for a callback ref; counts focus() calls.
 const focusTarget = () => ({ focused: 0, focus() { this.focused++; } });
-const heading = (f, panel) => f.find(panel, (node) => node.type === 'h3');
 
 test('a successful 重试 moves focus to the list once it attaches, not to the heading', async (t) => {
   let failing = true;

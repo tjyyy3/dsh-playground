@@ -9,121 +9,309 @@ import {
   buttonLabelled,
   challengeCard,
   clientFixture,
+  controllerHandoffHarness,
   deferred,
+  existingController,
   findAll,
   focusDom,
+  noticeQuery,
+  noticeScope,
   renderPreferenceMenu,
   settle,
+  singleNotice,
+  submitFinal,
+  submitFixture,
   text,
+  view,
 } from './harness.mjs';
 
-
-async function controllerHandoffHarness(t, { workspaceId = '', inspections = {}, dispatch, navigate, pickDirectory, query, controllerTasks,
-  workspaceItems = [{ workspaceId: 'one', title: 'One', sessionIds: ['main-one'] }, { workspaceId: 'two', title: 'Two', sessionIds: ['main-two'] }],
-} = {}) {
-  const calls = [];
-  let activePanelId = 'playground';
-  const f = await clientFixture(t, { uiWorkspace: { openSession: (id) => calls.push(['native', id]), pickDirectory },
+test('the top-bar workspace picker selects a newly registered workspace and preserves selection on cancellation', async (t) => {
+  let path = null;
+  let items = [{ workspaceId: 'one', title: 'One' }];
+  const f = await clientFixture(t, {
+    uiWorkspace: { pickDirectory: async () => path },
     workspaces: { create: async ({ path }) => {
-      calls.push(['register', path]);
-      const created = { workspaceId: 'registered', title: 'Registered', path };
-      workspaceItems = [...workspaceItems, created];
+      const created = { workspaceId: 'new', title: 'New workspace', path };
+      items = [...items, created];
       return created;
     } },
-    layout: { panelInfo: { getSnapshot: () => ({ activePanelId }) }, selectPanel: (panel) => calls.push(['panel', panel]) }, connection: { rpc: { call: async (_route, endpoint, { args: { input } }) => {
-    if (endpoint === 'playgroundQueries/query') {
-      return { ok: true, value: query ? await query(input) : { competitions: { items: [] }, challenges: { items: [challengeCard] } } };
-    }
-    calls.push([endpoint, input]);
-    return { ok: true, value: await dispatch(input) };
-  } } } });
+  });
   const main = f.registrations.get('main');
   const actions = main.definition.inject();
-  const selectedSession = { id: 'unrelated', retainedBy: { mainView: 1 } };
-  actions.controllerSelection.workspaceId = workspaceId;
-  const props = { ...actions, usePanelInfo: (select) => select(actions.hooks.panelInfo.getSnapshot()),
-    useControllerTarget: (select) => select(actions.hooks.controllerTarget.getSnapshot()),
-    useWorkspaces: (select) => select({ phase: 'ready', items: workspaceItems }),
-    useSessions: (select) => select({ ids: [selectedSession.id], byId: { [selectedSession.id]: selectedSession } }),
-    inspectController: async ({ workspaceId }) => inspections[workspaceId],
-    openController: async (input) => { calls.push(['initialize', input]); return { kind: 'opened', sessionId: input.expectedSessionId || 'new-controller' }; },
-    openControllerChat: async (sessionId) => { calls.push(['open', sessionId]); return navigate?.(sessionId); },
-    controllerTasks,
-    renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }),
-  };
-  const view = () => { f.effects.length = 0; return f.render(main.Component, props); };
-  const activeEffects = [];
-  t.after(() => activeEffects.forEach((effect) => effect?.cleanup?.()));
-  const runEffects = async () => {
-    f.effects.splice(0).forEach((effect, index) => {
-      const previous = activeEffects[index];
-      if (previous && effect.deps?.every((dep, i) => Object.is(dep, previous.deps[i]))) return;
-      previous?.cleanup?.();
-      activeEffects[index] = { deps: effect.deps, cleanup: effect() };
+  Object.assign(actions.controllerSelection, { view: 'controller', workspaceId: 'one', sessionId: 'old-controller' });
+  const props = { ...actions, useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items }),
+    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null };
+  const picker = () => f.find(f.render(main.Component, props), (node) => node.props?.['aria-label'] === '工作区');
+  const add = () => picker().props.onChange({ target: { value: '__add_workspace__' } });
+  await add();
+  assert.equal(picker().props.value, 'one');
+  assert.equal(actions.controllerSelection.sessionId, 'old-controller');
+  path = '/new-workspace';
+  await add();
+  assert.equal(picker().props.value, 'new');
+  assert.equal(actions.controllerSelection.workspaceId, 'new');
+  assert.equal(actions.controllerSelection.sessionId, '');
+  assert.equal(picker().props.disabled, false);
+});
+
+test('the native controller welcome invites discussion before assigning work', async (t) => {
+  const { registrations, render } = await clientFixture(t);
+  const { Component } = registrations.get('playground-controller');
+  const tree = render(Component, { node: { outcome: { kind: 'success' } } });
+  assert.match(text(tree), /讨论题意.*审阅验证计划.*决定是否派工/);
+});
+
+test('switching controllers retains the native owner of unsent attachments until the draft is cleared', async (t) => {
+  let attachmentIds = [];
+  let notify;
+  let held = 0;
+  const binding = { sessionId: 'A', ctx: {} };
+  const f = await clientFixture(t, {
+    sessions: {
+      binding: (id) => id === 'A' ? binding : undefined,
+      list: { getSnapshot: () => ({ byId: { A: { retainedBy: { mainView: 1 } } } }) },
+      retain(id) {
+        assert.equal(id, 'A');
+        held++;
+        return { ready: Promise.resolve(binding), release() { held--; } };
+      },
+    },
+    get: () => ({ input: { for(scope) {
+      assert.equal(scope, binding.ctx);
+      return { state: { getSnapshot: () => ({ attachmentIds }), subscribe(fn) { notify = fn; return () => { notify = undefined; }; } } };
+    } } }),
+  });
+  const { retainControllerDraft } = f.registrations.get('main').definition.inject();
+  retainControllerDraft('A');
+  assert.equal(held, 0);
+  attachmentIds = ['native-image'];
+  retainControllerDraft('A');
+  retainControllerDraft('A');
+  retainControllerDraft('different');
+  assert.equal(held, 1);
+  attachmentIds = [];
+  notify();
+  assert.equal(held, 0);
+  assert.equal(notify, undefined);
+});
+
+for (const outcome of ['failure', 'success']) {
+  test(`switching workspaces preserves the native attachment send through ${outcome}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const binding = { sessionId: 'A', ctx: {} };
+    const attachment = 'native-image';
+    const listeners = new Set();
+    let attachmentIds = [attachment];
+    let pending = false;
+    let mainView = true;
+    let retained = 0;
+    let disposed = false;
+    const publish = () => { for (const notify of listeners) notify(); };
+    const disposeIfUnowned = () => { if (!mainView && !retained) disposed = true; };
+    const f = await clientFixture(t, {
+      sessions: {
+        binding: (id) => id === 'A' && !disposed ? binding : undefined,
+        list: { getSnapshot: () => ({ byId: { A: { retainedBy: { mainView: Number(mainView) } } } }) },
+        retain(id) {
+          assert.equal(id, 'A');
+          retained++;
+          return { ready: Promise.resolve(binding), release() { retained--; disposeIfUnowned(); } };
+        },
+      },
+      get: () => ({ input: {
+        for: () => ({ state: {
+          getSnapshot: () => ({ attachmentIds, phase: 'plain' }),
+          subscribe(notify) { listeners.add(notify); return () => listeners.delete(notify); },
+        } }),
+        requestDraftInitialization(target, options) {
+          assert.equal(target, binding);
+          assert.equal(options.prompt, undefined);
+          assert.notEqual(options.whenDraftExists, 'replace');
+          return pending ? 'blocked' : 'preserved';
+        },
+      } }),
+      uiWorkspace: { async openSession(id) { mainView = id === 'A'; disposeIfUnowned(); } },
+      layout: { selectPanel() {} },
     });
-    await settle();
-  };
-  view();
-  await runEffects();
-  f.find(view(), buttonLabelled('赛题')).props.onClick();
-  const catalogSlot = () => f.find(view(), (node) => node.props?.data?.section === 'catalog').props.data;
-  const library = f.registrations.get('playground.library');
-  const catalog = () => f.find(f.render(library.Component, { ...props, ...catalogSlot(), t: (key) => key }), (node) => node.type?.name === 'CatalogPanel');
-  await f.mount(catalog());
-  const cardButton = () => {
-    const panel = catalog();
-    const button = f.find(f.render(panel.type, panel.props), (node) => node.type?.name === 'DispatchChallengeButton');
-    return f.render(button.type, button.props);
-  };
-  const modal = () => {
-    const dialog = f.find(view(), (node) => node.type?.name === 'ControllerHandoffDialog');
-    return dialog ? f.render(dialog.type, dialog.props) : undefined;
-  };
-  const workspaceRadios = () => findAll(modal(), (node) => node.type === 'input' && node.props.type === 'radio');
-  const modalWorkspace = () => workspaceRadios().find((radio) => radio.props.checked)?.props.value ?? '';
-  const chooseModalWorkspace = (id) => workspaceRadios().find((radio) => radio.props.value === id).props.onChange();
-  const modalButton = (label) => f.find(modal(), buttonLabelled(label));
-  const checkStatement = () => f.mount(f.find(view(), (node) => node.type?.name === 'ControllerHandoffDialog'));
-  const refresh = async () => { view(); await runEffects(); };
-  const changeWorkspace = async (workspaceId) => {
-    f.find(view(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: workspaceId } });
-    await refresh();
-  };
-  const dispatchCalls = () => calls.filter(([name]) => name === 'playgroundQueries/dispatchChallenge').map(([, input]) => input);
-  calls.length = 0;
-  const remount = async () => {
-    activeEffects.splice(0).forEach((effect) => effect?.cleanup?.());
-    f.unmount(main.Component);
-    await refresh();
-  };
-  const notices = () => {
-    activePanelId = null;
-    view();
-    activePanelId = 'playground';
-    return f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'));
-  };
-  return { f, calls, view, notices, catalog, cardButton, modal, modalWorkspace, chooseModalWorkspace, workspaceRadios, modalButton, checkStatement, changeWorkspace, refresh, remount, dispatchCalls };
+    const actions = f.registrations.get('main').definition.inject();
+    actions.controllerSelection.sessionId = 'A';
+
+    pending = true;
+    attachmentIds = [];
+    publish();
+    await actions.openControllerChat('B', 'other-workspace');
+    pending = false;
+    if (outcome === 'failure') {
+      if (!disposed) {
+        attachmentIds = [attachment];
+        publish();
+      }
+      await actions.openControllerChat('A', 'original-workspace');
+      assert.deepEqual(attachmentIds, [attachment]);
+      attachmentIds = [];
+      publish();
+    } else {
+      assert.equal(disposed, false, 'the send must survive leaving the workspace');
+      t.mock.timers.tick(1000);
+      assert.equal(disposed, true, 'success can settle without publishing another draft event');
+    }
+    assert.equal(retained, 0);
+    assert.equal(listeners.size, 0);
+  });
 }
 
-const existingController = (sessionId) => ({ kind: 'existing', sessionId, archived: false });
+test('starter clicks resolve the captured native binding against the current controller and main view', async (t) => {
+  const bindings = new Map(['A', 'B'].map((sessionId) => [sessionId, { sessionId }]));
+  let mainView = 'A';
+  const requests = [];
+  let input = { requestDraftInitialization(binding, options) { requests.push([binding, options]); return 'applied'; } };
+  const f = await clientFixture(t, {
+    sessions: { binding: (id) => bindings.get(id), list: { getSnapshot: () => ({ byId: { [mainView]: { retainedBy: { mainView: 1 } } } }) } },
+    get: (name) => { assert.equal(name, 'conversation'); return { input }; },
+  });
+  const selection = f.registrations.get('main').definition.inject().controllerSelection;
+  selection.sessionId = 'A';
+  const { inject } = f.registrations.get('playground.controller.content').definition;
+  const a = inject('A');
+  const b = inject('B');
+  assert.deepEqual(requests, []);
+  assert.equal(a.initializeDraft('A', 'plan'), 'applied');
+  assert.equal(a.initializeDraft('B', 'plan'), 'stale');
+  selection.sessionId = 'B';
+  assert.equal(a.initializeDraft('A', 'plan'), 'stale');
+  assert.equal(b.initializeDraft('B', 'plan'), 'stale');
+  mainView = 'B';
+  assert.equal(b.initializeDraft('B', 'review'), 'applied');
+  assert.deepEqual(requests, [[bindings.get('A'), { prompt: 'plan', whenDraftExists: 'keep' }],
+    [bindings.get('B'), { prompt: 'review', whenDraftExists: 'keep' }]]);
+  input = undefined;
+  assert.equal(b.initializeDraft('B', 'review'), 'blocked');
+  bindings.set('B', { sessionId: 'B' });
+  assert.equal(b.initializeDraft('B', 'review'), 'stale');
+  bindings.delete('B');
+  assert.equal(b.initializeDraft('B', 'review'), 'stale');
+  assert.equal(requests.length, 2);
+});
+
+test('controller starters only fill on selection and can copy without altering the draft', async (t) => {
+  const f = await clientFixture(t, {}, { localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null } });
+  const { Component } = f.registrations.get('playground.controller.content');
+  let result = 'applied';
+  const requests = [];
+  const props = { sessionId: 'A', expectedId: 'A', phase: 'hero', useControllerTrajectory: () => false, renderFactorySlot: () => null,
+    initializeDraft(id, prompt) { requests.push([id, prompt]); return result; } };
+  const element = f.find(f.render(Component, props), (node) => node.type?.name === 'ControllerStarterScope');
+  const provider = () => f.render(element.type, element.props);
+  const dock = f.registrations.get('playground.controller.starters').Component;
+  const preview = f.registrations.get('playground.controller.starter-preview').Component;
+  let input = { draft: '' };
+  const render = () => f.renderScoped(provider(), dock, { sessionId: 'A', input });
+  const overlay = (sessionId = 'A') => f.renderScoped(provider(), preview, { sessionId });
+  const renderPreview = (sessionId = 'A') => f.find(overlay(sessionId), (node) => node.props?.['data-visible'] === true);
+  const button = (label) => f.find(render(), buttonLabelled(label));
+  const click = (label) => button(label).props.onClick();
+  assert.equal(findAll(render(), (node) => node.type === 'button').length, 5);
+  assert.deepEqual(requests, []);
+  assert.equal(f.render(dock, { sessionId: 'A' }), null);
+  assert.equal(f.renderScoped(provider(), dock, { sessionId: 'B' }), null);
+  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
+  assert.match(text(renderPreview()), /\[challenge ID\]/);
+  assert.equal(overlay().props['aria-hidden'], true);
+  assert.equal(overlay('B'), null);
+  assert.deepEqual(requests, []);
+  button('Review results').props.onPointerLeave();
+  assert.equal(renderPreview(), undefined);
+  button('Review the plan first').props.onFocus({ currentTarget: { matches: () => true } });
+  assert.match(text(renderPreview()), /validation plan/);
+  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
+  assert.match(text(renderPreview()), /questionable findings/);
+  button('Review results').props.onPointerLeave();
+  assert.match(text(renderPreview()), /validation plan/);
+  button('Review the plan first').props.onBlur();
+  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
+  button('Review the plan first').props.onFocus({ currentTarget: { matches: () => true } });
+  assert.match(text(renderPreview()), /validation plan/);
+  button('Review the plan first').props.onBlur();
+  assert.match(text(renderPreview()), /questionable findings/);
+  click('Review the plan first');
+  assert.equal(renderPreview(), undefined);
+  const prompt = requests[0][1];
+  assert.match(prompt, /\[challenge ID\].*Wait for my confirmation/);
+  assert.match(text(render()), /Edit it before sending/);
+  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  click('Review results');
+  assert.match(requests.at(-1)[1], /\[challenge ID\].*Wait for my confirmation/i);
+  input = { draft: requests.at(-1)[1] };
+  result = 'replaced';
+  click('Check progress');
+  assert.match(requests.at(-1)[1], /\[challenge ID\].*conclusions/);
+  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  const copied = [];
+  let denied = false;
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
+    if (denied) throw Error('denied');
+    copied.push(value);
+  } } }));
+  input = { draft: 'User text' };
+  result = 'appended';
+  click('Review the plan first');
+  result = 'unchanged-with-copy';
+  click('Review the plan first');
+  await click('Copy suggestion');
+  input = { draft: '', attachmentIds: ['image'] };
+  result = 'applied';
+  click('Review the plan first');
+  result = 'unchanged';
+  click('Review the plan first');
+  await click('Copy suggestion');
+  assert.deepEqual(copied, [prompt, prompt]);
+  input = { draft: prompt, attachmentIds: [] };
+  click('Review the plan first');
+  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  copied.length = 0;
+  for (const fallback of ['preserved', 'blocked', 'stale']) {
+    result = fallback;
+    click('Review the plan first');
+    assert.ok(f.find(render(), buttonLabelled('Copy suggestion')));
+  }
+  assert.deepEqual(copied, []);
+  await click('Copy suggestion');
+  assert.deepEqual(copied, [prompt]);
+  denied = true;
+  await click('Copy suggestion');
+  assert.ok(text(render()).includes(prompt));
+  assert.equal(requests.length, 11);
+  assert.ok(requests.every(([id]) => id === 'A'));
+});
+
+test('[onboarding] Home and handoff report the same workspace-scoped provider check', async (t) => {
+  const h = await controllerHandoffHarness(t);
+  h.cardButton().props.onClick();
+  const dialog = h.f.find(h.view(), (node) => node.type?.name === 'ControllerHandoffDialog');
+  h.modal().props.onClose();
+  h.f.find(h.view(), buttonLabelled('首页')).props.onClick();
+  const home = h.f.find(h.view(), (node) => node.type?.name === 'HomePanel');
+  const workspace = { workspaceId: 'one', title: 'One' };
+  for (const [selected, codex, status, detail] of [
+    [workspace, 'registered', '就绪', /已检测到 Codex 提供方/],
+    [workspace, 'unavailable', '待核实', /取决于主控所用的 DSH 模式/],
+    [workspace, undefined, '待完成', /尚无检查结果/],
+    [undefined, 'registered', '待完成', /选择工作区后检查/],
+  ]) {
+    const inputs = { workspace: selected, inspection: codex && { kind: 'absent', codex } };
+    const tree = h.f.render(home.type, { ...home.props, ...inputs });
+    const row = h.f.find(tree, (node) => node.type === 'li' && text(node).includes('子智能体检查'));
+    assert.match(text(row), detail);
+    assert.equal(text(h.f.find(row, (node) => node.props?.className === 'pg-home-step-status')), status);
+    const modal = h.f.render(dialog.type, { ...dialog.props, ...inputs });
+    const hint = h.f.find(modal, (node) => node.props?.className === 'pg-handoff-codex');
+    assert.equal(text(hint).trim(), text(h.f.find(row, (node) => node.type === 'small')).trim());
+  }
+  assert.deepEqual(h.calls, []);
+});
+
 const admittedController = ({ sessionId, notice }) => ({ kind: 'accepted', sessionId, ...(notice && { noticeKey: notice.key }) });
-
-const noticeScope = 'https://play.example';
-function noticeQuery(target, { detail = challengeCard, reads = [], key = 'edition' } = {}) {
-  return (input) => {
-    reads.push(input);
-    if (input.action === 'competition_notices') return { ok: true, scope: noticeScope, sources: ['test'], items: [
-      { source: 'test', key, officialStatus: 'active', title: 'Weekly contest', target, webUrl: noticeScope + '/competition/weekly' },
-      { source: 'test', key: 'other', officialStatus: 'active', title: 'Another contest', target: { kind: 'collection' } },
-    ] };
-    if (input.action === 'challenge') return { ok: true, ...detail };
-    assert.equal(input.action, 'catalog');
-    return { ok: true, competitionTable: [{ id: 'bohr-product', kind: 'competition', periods: [{ slug: '5' }] },
-      { id: 'knight-s4', kind: 'competition', groups: [{ key: 'r8', count: 2 }] }],
-      challenges: { items: [challengeCard] } };
-  };
-}
-const singleNotice = { kind: 'challenge', challengeId: challengeCard.id, title: challengeCard.id, competition: 'bohr-product', period: '5' };
 
 test('[review-136] a restricted statement cannot initialize a controller or dispatch a challenge', async (t) => {
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: { kind: 'absent' } },
@@ -141,6 +329,7 @@ test('coordinate participation in a fresh install offers workspace registration 
     pickDirectory: async () => '/chosen-for-contest', query: noticeQuery(singleNotice), dispatch: admittedController });
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   assert.match(text(h.modal()), /还没有工作区/);
+  assert.match(text(h.modal()), /助手在所选工作区的赛题专用子目录中工作.*首次参赛可先添加一个专用工作区/);
   assert.equal(h.modalButton('确认交给主控'), undefined);
   await h.modalButton('添加工作区…').props.onClick();
   await h.refresh();
@@ -289,16 +478,16 @@ test('a catalog opened by a bilingual notice follows the active language', async
 test('a linked alert opens the controller with its existing child task selected', async (t) => {
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
     query: noticeQuery(singleNotice), dispatch: ({ sessionId }) => ({ kind: 'linked', sessionId, childIds: ['original'] }),
-    controllerTasks: async ({ includeChallengeId }) => includeChallengeId === challengeCard.id
+    controllerChallengeTasks: async ({ challengeId }) => challengeId === challengeCard.id
       ? { kind: 'ready', linkedChildIds: ['original'], rows: [{ childId: 'original', label: 'Previous investigation', state: 'unknown' }] }
       : { kind: 'ready', rows: [] } });
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   h.chooseModalWorkspace('one');
   await h.modalButton('确认交给主控').props.onClick();
   await h.refresh();
-  const pane = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-detail');
-  assert.equal(text(h.f.find(pane, (node) => node.type === 'h3')), 'Previous investigation');
-  assert.ok(h.f.find(pane, buttonLabelled('返回任务')));
+  const pane = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-inspector');
+  assert.equal(text(h.f.find(pane, (node) => node.type === 'h2')), 'Previous investigation');
+  assert.ok(h.f.find(pane, buttonLabelled('关闭详情')));
   assert.deepEqual(h.calls.at(-1), ['open', 'main-one']);
 });
 
@@ -306,22 +495,28 @@ test('a linked handoff shows its snapshot time before task polling returns', asy
   const now = Date.parse('2026-11-28T11:25:00+08:00');
   t.mock.method(Date, 'now', () => now);
   const poll = deferred();
-  let exactReads = 0;
+  const fullReads = [];
+  const lookups = [];
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
     query: noticeQuery(singleNotice), dispatch: ({ sessionId }) => ({ kind: 'linked', sessionId, childIds: ['original'] }),
-    controllerTasks: async ({ includeChallengeId }) => {
-      if (includeChallengeId !== challengeCard.id) return { kind: 'ready', rows: [] };
-      if (exactReads++) return poll.promise;
+    controllerTasks: (input) => { fullReads.push(input); return poll.promise; },
+    controllerChallengeTasks: async (input) => {
+      lookups.push(input);
       return { kind: 'ready', linkedChildIds: ['original'], rows: [{ childId: 'original', label: 'Previous investigation', state: 'unknown' }] };
     } });
   await h.refresh();
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   h.chooseModalWorkspace('one');
   await h.modalButton('确认交给主控').props.onClick();
+  assert.deepEqual(lookups, [{ workspaceId: 'one', sessionId: 'main-one', challengeId: challengeCard.id }]);
+  assert.deepEqual(fullReads, [], 'linked navigation performs only the targeted read before Controller opens');
   await h.refresh();
-  assert.equal(exactReads, 2);
-  const status = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-task-status');
-  assert.equal(h.f.find(status, (node) => node.type === 'time')?.props.dateTime, new Date(now).toISOString());
+  assert.deepEqual(fullReads, [{ workspaceId: 'one', sessionId: 'main-one', includeChallengeId: challengeCard.id }]);
+  const map = h.f.find(h.view(), (node) => node.props?.className === 'pg-collaboration-map');
+  assert.equal(map.props.hidden, false);
+  const refresh = buttonLabeled(h.f, map, '刷新任务');
+  assert.match(refresh.props.title, /状态更新于/);
+  assert.match(text(map), /Previous investigation/);
 });
 
 test('an unreadable single alert keeps its original period, and an archived controller cannot receive its selection', async (t) => {
@@ -372,7 +567,7 @@ test('an alert stays pending when the linked work cannot be opened', async (t) =
 test('a child removed before native navigation finishes leaves its notice pending', async (t) => {
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
     query: noticeQuery(singleNotice), dispatch: ({ sessionId }) => ({ kind: 'linked', sessionId, childIds: ['previous'] }),
-    controllerTasks: async () => ({ kind: 'unavailable' }) });
+    controllerChallengeTasks: async () => ({ kind: 'unavailable' }) });
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   h.chooseModalWorkspace('one');
   await h.modalButton('确认交给主控').props.onClick();
@@ -431,23 +626,23 @@ for (const unavailable of [false, true]) {
       getChallenge: async (id) => ({ id, contentGated: false }),
     };
     const taskQueries = [];
-    const controllerTasks = async (input) => {
+    const controllerChallengeTasks = async (input) => {
       taskQueries.push(input);
-      return input.includeChallengeId === linkedChallengeId
+      return input.challengeId === linkedChallengeId
         ? { kind: 'ready', linkedChildIds: ['original'], rows: [{ childId: 'original', label: 'Previous investigation', state: 'unknown' }] }
         : { kind: 'ready', rows: [] };
     };
     const prompts = [];
     const agent = { id: sessionId, session: {} };
     const { dispatch } = createControllerHandoff({ client, enqueue: (_id, run) => run(), inspect: () => existingController(sessionId),
-      markerOf: () => ({ workspaceId: 'one' }), tasks: controllerTasks, ctx: {
+      markerOf: () => ({ workspaceId: 'one' }), challengeTasks: controllerChallengeTasks, ctx: {
         agents: { get: () => agent }, workingDirectory: { get: () => 'chosen' },
         sessionProjections: { stateOf: (_session, name) => name === controllerKey
           ? { taskChallenges: { original: { id: linkedChallengeId, baseUrl: noticeScope } } } : undefined },
         workspaceRegistry: { resolveByPath: async () => ({ id: 'one', sessionIds: [sessionId] }), archivedSessionIds: [] },
         sessionController: { prompt: async (input) => { prompts.push(input); return { accepted: true }; } },
       } });
-    const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController(sessionId) }, dispatch, controllerTasks,
+    const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController(sessionId) }, dispatch, controllerChallengeTasks,
       query: (input) => {
         if (input.action === 'catalog' && input.group === 'r8' && unavailable) return { ok: false, error: { reason: 'group_not_available' } };
         const result = query(input);
@@ -470,9 +665,9 @@ for (const unavailable of [false, true]) {
     assert.equal(h.modal(), undefined);
     assert.equal(prompts.length, unavailable ? 0 : 1);
     if (unavailable) {
-      assert.ok(taskQueries.some((input) => input.includeChallengeId === linkedChallengeId));
-      const pane = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-detail');
-      assert.equal(text(h.f.find(pane, (node) => node.type === 'h3')), 'Previous investigation');
+      assert.ok(taskQueries.some((input) => input.challengeId === linkedChallengeId));
+      const pane = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-inspector');
+      assert.equal(text(h.f.find(pane, (node) => node.type === 'h2')), 'Previous investigation');
     }
     const [sent] = h.dispatchCalls();
     assert.equal(sent.challengeId, challengeId);
@@ -618,34 +813,33 @@ test('handoff opens a cancellable native dialog with focus on its title and regi
 });
 
 test('handoff counts old linked tasks without widening the sidebar feed', async (t) => {
-  const recent = Array.from({ length: 100 }, (_, i) => ({ childId: `recent-${i}`, state: 'unknown' }));
   const challenge = { id: challengeCard.id, baseUrl: noticeScope };
   const history = [
     { childId: 'old-one', state: 'unknown', challenge },
-    { childId: 'old-two', state: 'unknown', challenge },
-    { childId: 'other-platform', state: 'unknown', challenge: { ...challenge, baseUrl: 'https://other.example' } },
-    ...recent,
+    { childId: 'old-two', state: 'unknown', challenge: { ...challenge, baseUrl: `${noticeScope}/api` } },
   ];
   const reads = [];
-  const controllerTasks = async (input, signal) => {
+  let fullReads = 0;
+  const controllerChallengeTasks = async (input, signal) => {
     reads.push([input, signal]);
-    return { kind: 'ready', rows: input.includeChallengeId === challengeCard.id ? history : recent };
+    return { kind: 'ready', rows: history };
   };
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
-    query: noticeQuery(singleNotice), dispatch: admittedController, controllerTasks });
+    query: noticeQuery(singleNotice), dispatch: admittedController, controllerChallengeTasks,
+    controllerTasks: async () => { fullReads++; return { kind: 'ready', rows: [] }; } });
   await h.refresh();
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   h.chooseModalWorkspace('one');
   await h.refresh();
   assert.match(text(h.modal()), /此题已有 2 个主控任务/);
-  const scoped = reads.filter(([input]) => input.includeChallengeId);
-  assert.deepEqual(scoped.map(([input]) => input), [{ workspaceId: 'one', sessionId: 'main-one', includeChallengeId: challengeCard.id }]);
-  assert.equal(scoped[0][1].aborted, false);
+  assert.deepEqual(reads.map(([input]) => input), [{ workspaceId: 'one', sessionId: 'main-one', challengeId: challengeCard.id, webBase: noticeScope }]);
+  assert.equal(reads[0][1].aborted, false);
   const catalogSlot = h.f.find(h.view(), (node) => node.props?.data?.section === 'catalog');
-  assert.deepEqual(catalogSlot.props.data.controllerRows, recent);
+  assert.equal(catalogSlot.props.data.controllerRows, undefined);
+  assert.equal(fullReads, 0, 'the full feed stays inactive while the dialog looks up one challenge');
   h.modalButton('取消').props.onClick();
   await h.refresh();
-  assert.equal(scoped[0][1].aborted, true);
+  assert.equal(reads[0][1].aborted, true);
 });
 
 test('handoff can register and select its first workspace without sending a challenge', async (t) => {
@@ -764,4 +958,69 @@ test('a stale controller refusal requires reinspection and confirmation before t
   await h.modalButton('确认交给主控').props.onClick();
   assert.equal(h.dispatchCalls()[1].sessionId, 'replacement');
   assert.notEqual(h.dispatchCalls()[1].requestId, h.dispatchCalls()[0].requestId);
+});
+
+test('[submit-page] the compact controller strip reveals a returned plan for explicit confirmation', async (t) => {
+  const f = await submitFixture(t);
+  const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
+  const score = f.component(history, 'Scorecard');
+  const shell = f.component(f.renderElement(score, { validationFlow: { entries: [] } }), 'ValidationPanel');
+  const entry = { id: 'plan-21', attemptId: 21, taskLabel: 'Original task', status: 'controller_received' };
+  const show = (entry) => f.renderElement(f.component(f.renderElement(shell, { entry, variant: 'controller',
+    openSubmission() {}, refresh: async () => false }), 'ValidationEntry'));
+  const content = (view) => f.find(view, (node) => node.props?.className === 'pg-validation-content');
+  const header = (view) => f.find(view, (node) => node.props?.className === 'pg-validation-header');
+  const waiting = show(entry);
+  assert.equal(content(waiting).props.hidden, true);
+  assert.match(text(waiting), /等待主控转交原任务/);
+  f.btn(waiting, '查看进度').props.onClick();
+  const progress = show(entry);
+  assert.equal(content(progress).props.hidden, false);
+  f.btn(progress, '收起验证').props.onClick();
+
+  const planned = { ...entry, status: 'plan_ready', plan: { summary: 'Verify a sample', steps: ['Run the check'] } };
+  const ready = show(planned);
+  assert.equal(content(ready).props.hidden, false);
+  assert.ok(f.component(ready, 'ValidationPlan')?.props.ready);
+  f.btn(ready, '收起验证').props.onClick();
+  const collapsed = show(planned);
+  assert.equal(content(collapsed).props.hidden, true);
+  f.btn(collapsed, '查看计划').props.onClick();
+  assert.equal(content(show(planned)).props.hidden, false);
+
+  const unknownEntry = { ...planned, status: 'unknown' };
+  const unknown = show(unknownEntry);
+  assert.ok(f.btn(header(unknown), '刷新验证状态'));
+  await f.btn(header(unknown), '刷新验证状态').props.onClick();
+  const refreshFailed = show(unknownEntry);
+  assert.equal(content(refreshFailed).props.hidden, true);
+  assert.ok(refreshFailed.props.children.some((child) => child?.props?.role === 'alert'));
+  const completed = show({ ...planned, status: 'completed', result: { summary: 'Reported result', changes: [], outcome: 'Verified' } });
+  assert.equal(content(completed).props.hidden, true);
+  assert.ok(f.component(header(completed), 'ValidationSubmissionReview'));
+});
+
+test('[submit-page] an exact preview can verify an unlinked score without sending and cannot survive a workspace change', async (t) => {
+  const f = await submitFixture(t, { account: 'account-a' });
+  const old = deferred();
+  const context = { attemptId: 21, challengeId: 'fixture', taskId: 'native-task', score: 71.5 };
+  const previewDigest = 'c'.repeat(64);
+  const requests = [];
+  const flow = { enabled: true, scope: {}, entries: [], inspect: (id) => { requests.push(id); return old.promise; },
+    update: () => assert.fail('preview must never send a plan') };
+  const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
+  const score = f.component(history, 'Scorecard');
+  const panel = (validationFlow) => f.component(f.renderElement(score, { validationFlow }), 'ValidationPanel');
+  assert.equal(panel(flow).props.start, undefined);
+  const wait = panel(flow).props.previewRequest();
+  const next = { ...flow, scope: {}, inspect: async (id) => { requests.push(id); return { kind: 'preview', context, previewDigest }; } };
+  panel(next);
+  old.resolve({ kind: 'preview', previewDigest, context: { ...context, taskId: 'old-task' } });
+  await wait;
+  assert.equal(panel(next).props.previewState, undefined);
+  assert.equal(panel(next).props.start, undefined);
+  await panel(next).props.previewRequest();
+  assert.equal(panel(next).props.previewState.value.context.taskId, 'native-task');
+  assert.equal(typeof panel(next).props.start, 'function');
+  assert.deepEqual(requests, [21, 21]);
 });

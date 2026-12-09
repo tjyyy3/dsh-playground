@@ -90,7 +90,7 @@ function ControllerWelcome({ node }) {
   return h('section', { className: themeClass }, h('style', null, css),
     h('h3', null, msg('Playground 工作区主控', 'Playground workspace controller')),
     h('p', { className: 'pg-note' }, ready
-      ? msg('在下方输入你要协调的工作。试试「请让 Codex 只读检查这个工作区的 README，并告诉我怎么运行测试」。', 'Describe the work to coordinate below. Try “Ask Codex to read the workspace README and tell me how to run the tests.”')
+      ? msg('可以先和主控讨论题意、补充专业判断或审阅验证计划，再决定是否派工。', 'Discuss the challenge, add domain insight or review a validation plan with the controller before deciding whether to assign work.')
       : msg('请从 Playground 工作台打开或创建工作区主控。', 'Open or create a workspace controller from the Playground workbench.')));
 }
 

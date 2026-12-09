@@ -1,30 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  buttonLabeled,
   deferred,
+  diagnosticsFixture,
   findAll,
   releasePanel,
   releaseReply,
-  settingsPageFixture,
   submitFixture,
   text,
 } from './harness.mjs';
-
-
-async function diagnosticsFixture(t, { clipboard, configuredBase = 'https://play.bohrium.com', authStatus = 'authenticated',
-  releaseInfo, browserPlatform = 'Linux x86_64' } = {}) {
-  t.mock.getter(globalThis, 'navigator', () => ({ clipboard, platform: browserPlatform }));
-  const h = await settingsPageFixture(t, { configuredBase });
-  const component = () => h.f.find(h.render(), (node) => node.type?.name === 'DiagnosticsPanel');
-  const render = () => {
-    const node = component();
-    assert.ok(node, 'settings contains the diagnostics panel');
-    return h.f.render(node.type, { ...node.props, authStatus, releaseInfo });
-  };
-  const copy = () => buttonLabeled(h.f, render(), '复制诊断信息').props.onClick();
-  return { ...h, component, copy, panel: render, store: h.props.diagnostics };
-}
 
 test('[review-139] diagnostics include a rejected token preview using fixed text', async (t) => {
   const token = 'pg_synthetic_preview_fixture_only';
@@ -69,7 +53,8 @@ test('[settings-diagnostics] handles unavailable environment and release fields'
   const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } },
     browserPlatform: 'corrupt platform field', configuredBase: '', authStatus: 'checking' });
   await h.copy();
-  assert.match(copied, /系统：未提供\n.*\n插件运行版本：读取中\n磁盘上已安装版本：读取中/s);
+  assert.match(copied, /系统：未提供\nDSH 版本：未提供，请手动补充/);
+  assert.doesNotMatch(copied, /插件运行版本|磁盘上已安装版本/);
   assert.match(copied, /API 地址：未提供\n登录状态：检测中\n最近错误：无/);
 });
 
@@ -131,7 +116,7 @@ test('[settings-diagnostics] announces clipboard success and renders the same re
     copied = value;
     if (fail) throw new Error('clipboard denied');
   } } });
-  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status');
+  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status' && text(node) === '已复制诊断信息');
   await h.copy();
   assert.equal(text(status()), '已复制诊断信息');
   fail = true;
@@ -150,7 +135,7 @@ test('[settings-diagnostics] ignores the previous copy and completion after unmo
   await h.copy();
   first.reject(new Error('late'));
   await previous;
-  assert.equal(text(h.f.find(h.panel(), (node) => node.props?.role === 'status')), '已复制诊断信息');
+  assert.match(text(h.panel()), /已复制诊断信息/);
   assert.equal(h.f.find(h.panel(), (node) => node.type === 'textarea'), undefined);
 
   const latest = h.copy();

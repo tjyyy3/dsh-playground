@@ -14,8 +14,8 @@ import {
   range,
   settle,
   text,
+  view,
 } from './harness.mjs';
-
 
 test('workbench reads, re-entry, search, filters and source-session changes never execute a command', async (t) => {
   const calls = [];
@@ -148,7 +148,7 @@ test('the filter bar names every control and wraps on narrow columns', async (t)
   assert.equal(checkbox.props.checked, false, '只看开放 starts unchecked');
   // The note is part of the checkbox's own label.
   assert.match(text(findAll(bar, (node) => node.type === 'label' && node.props.className === 'pg-filter-check')[0]), /只看开放.*仅筛选已加载的赛题/);
-  const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
+  const source = await readFile(new URL("../../client.js", import.meta.url), 'utf8');
   assert.match(source, /\.pg-catalog-filters\{display:flex;flex-wrap:wrap;/);
   assert.match(source, /\.pg-filter\{[^}]*min-width:0/);
   assert.match(source, /@media\(max-width:600px\)\{[^@]*\.pg-filter,\.pg-filter-other\{flex-basis:100%\}/);
@@ -448,6 +448,7 @@ function commitCatalog(f, view, attach) {
   f.effects.splice(0).filter((effect) => effect.deps === undefined).forEach((effect) => effect());
   return tree;
 }
+
 const detailsButton = (tree, id) => findAll(tree, (node) => node.type === 'button' && node.props['aria-label'] === `查看详情：Title ${id}`)[0];
 
 test('#55: the last 加载更多 moves focus to the first added card, keeping it on the button while pages load', async (t) => {

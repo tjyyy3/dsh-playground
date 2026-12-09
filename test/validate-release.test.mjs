@@ -79,7 +79,9 @@ test('manifest version is releasable and ships compatibility metadata with the h
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const compatibility = JSON.parse(readFileSync(new URL('../compatibility.json', import.meta.url), 'utf8'));
   assert.doesNotThrow(() => checkReleaseTag(manifest.version, `v${manifest.version}`));
-  assert.equal(manifest.engines.dsh, `>=${compatibility.recommendedHost}`);
+  const minimum = compatibility.supportedHosts.find((host) => host.track === 'minimum');
+  assert.equal(manifest.engines.dsh, `>=${minimum.version}`);
+  assert.ok(compatibility.supportedHosts.some((host) => host.version === compatibility.recommendedHost && host.track === 'recommended'));
   assert.equal(compatibility.schemaVersion, 1);
   assert.ok(manifest.files.includes('icon.svg'));
   assert.ok(manifest.files.includes('compatibility.json'));

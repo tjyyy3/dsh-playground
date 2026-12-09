@@ -4,10 +4,10 @@ import {
   buttonLabeled,
   clientFixture,
   codexSidebarFixture,
+  findAll,
   settle,
   text,
 } from './harness.mjs';
-
 
 test('task sidebar hides external chats during detection and when detection is unavailable or fails', async (t) => {
   const calls = [];
@@ -47,7 +47,7 @@ test('[review-134] the English sidebar and expanded region use External Codex ch
 
 test('external chats stay in the sidebar and only list when expanded', async (t) => {
   const calls = [];
-  const { f, sidebar, taskDetails, external, renderExternal, renderChats, refresh, runEffects } = await codexSidebarFixture(t, async ({ action }) => {
+  const { f, sidebar, map, stage, external, renderExternal, renderChats, refresh, runEffects } = await codexSidebarFixture(t, async ({ action }) => {
     calls.push(action);
     return action === 'detect' ? { kind: 'available' } : { kind: 'ready', rows: [] };
   });
@@ -55,9 +55,15 @@ test('external chats stay in the sidebar and only list when expanded', async (t)
   const content = f.find(tree, (node) => node.props?.className === 'pg-controller-task-content');
   const entry = external(tree);
   assert.ok(entry);
-  assert.equal(content.props.children.at(-1), entry);
+  const sections = findAll(content, (node) => node.type === entry.type || node.props?.['data-rail-section'] != null
+    || node.type?.name === 'ControllerRailResults' || node.type?.name === 'ControllerRailSchedule');
+  assert.equal(sections.at(-1), entry);
   assert.doesNotMatch(text(content), /Linked challenge.*没有对上赛题的任务.*后台维护/);
-  assert.match(text(taskDetails()), /Linked challenge.*没有对上赛题的任务.*后台维护/);
+  const listPanel = map();
+  assert.match(text(listPanel), /Linked challenge.*没有对上赛题的任务.*后台维护/);
+  const hiddenChats = f.find(listPanel, (node) => node.props?.hidden && external(node));
+  assert.equal(external(hiddenChats).props.key, entry.props.key);
+  buttonLabeled(f, stage(), '对话').props.onClick();
   renderExternal(entry); runEffects(); await settle();
   const collapsed = renderExternal();
   assert.equal(collapsed.type, 'details');
@@ -249,7 +255,6 @@ test('Codex summary reply goes back to its selected source and retains the draft
   tree = f.render(card.type, card.props);
   assert.equal(f.find(tree, (n) => n.type === 'textarea').props.value, 'Follow up');
 });
-
 
 test('sending to the sole displayed Codex chat uses its ID even if another chat takes its title', async (t) => {
   const f = await clientFixture(t);
