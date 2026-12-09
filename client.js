@@ -7932,11 +7932,13 @@ var homeCss = `
   .pg-home .pg-home-tagline { margin-top:8px; color:var(--pg-muted); font-size:clamp(14px,1.45cqw,20px); line-height:1.45; }
   .pg-home-actions { display:flex; gap:var(--pg-s8); flex-wrap:wrap; margin-top:var(--pg-s16); }
   .pg-home .pg-home-browse-hint { margin-top:var(--pg-s8); }
-  .pg-home .pg-home-stats { width:100%; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; border-top:1px solid var(--pg-control-line); padding-top:var(--pg-s16); margin-top:var(--pg-s24); }
-  .pg-home-stats > div { display:flex; flex-direction:column-reverse; gap:3px; }
+  .pg-home .pg-home-stats { width:100%; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); align-items:start; gap:10px; border-top:1px solid var(--pg-control-line); padding-top:var(--pg-s16); margin-top:var(--pg-s24); }
+  .pg-home-stats > div { display:flex; flex-direction:column; gap:3px; }
   .pg-home-stats dt,.pg-home-work-facts dt { color:var(--pg-muted); font-size:12px; }
-  .pg-home-stats dd { color:var(--pg-text); margin:0; font:600 clamp(13px,1.82cqw,26px)/1.15 var(--pg-font-mono); overflow-wrap:anywhere; }
-  .pg-home-stats dd .pg-home-section-status { margin:4px 0 0; }
+  .pg-home-stats dt { order:2; }
+  .pg-home-stats dd { order:1; color:var(--pg-text); margin:0; font:600 clamp(13px,1.82cqw,26px)/1.15 var(--pg-font-mono); overflow-wrap:anywhere; }
+  .pg-home-stats dd.pg-home-stat-status { order:3; font:12px/1.4 var(--pg-font-mono); }
+  .pg-home-stats .pg-home-stat-status .pg-home-section-status { margin:2px 0 0; }
   .pg-home-section-status { display:flex; flex-wrap:wrap; align-items:center; gap:4px var(--pg-s8); margin-bottom:var(--pg-s8); color:var(--pg-muted); font:12px/1.4 var(--pg-font-mono); }
   .pg-home-placeholder { min-width:0; padding:var(--pg-s12) var(--pg-s16); border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-control); }
   .pg-home-placeholder .pg-home-section-status { margin:var(--pg-s8) 0 0; }
@@ -7985,6 +7987,7 @@ var homeCss = `
   .pg-home-feed li > span { color:var(--pg-muted); }
   @container (max-width:820px) { .pg-home-top { grid-template-columns:minmax(0,1fr); } }
   @container (max-width:620px) { .pg-home-lists { grid-auto-flow:row; } }
+  @container (max-width:480px) { .pg-home .pg-home-stats { grid-template-columns:repeat(3,minmax(0,1fr)); } }
   @container (max-width:345px) { .pg-home-step-status { display:none; } }
 `;
 
@@ -8064,7 +8067,8 @@ function statsRow(sections) {
       "div",
       { key: key2 ?? name },
       h("dt", null, label2),
-      h("dd", null, count ?? "—", status)
+      h("dd", null, count ?? "—"),
+      status && h("dd", { className: "pg-home-stat-status" }, status)
     );
   }));
 }
@@ -8077,9 +8081,9 @@ function useHomeSections(query) {
     scope,
     sections: change(current?.scope === scope ? current.sections : {})
   })), "update");
-  const setSection = /* @__PURE__ */ __name((name, change) => update((sections) => ({
-    ...sections,
-    [name]: change(sections[name])
+  const setSection = /* @__PURE__ */ __name((name, change) => update((sections2) => ({
+    ...sections2,
+    [name]: change(sections2[name])
   })), "setSection");
   async function refresh(name) {
     const request = scope.begin(name);
@@ -8090,7 +8094,9 @@ function useHomeSections(query) {
       if (!request.isCurrent()) return;
       if (result?.value !== void 0) {
         const { value, updatedAt, metadataStale } = result;
-        setSection(name, () => ({ status: result.ok ? "ready" : "failed", entry: { value, updatedAt, metadataStale } }));
+        const partial = name === "competitions" && (metadataStale || value.some(({ periodsStale }) => periodsStale));
+        const status = result.ok ? partial ? "partial" : "ready" : "failed";
+        setSection(name, () => ({ status, entry: { value, updatedAt, metadataStale } }));
       } else {
         setSection(name, (previous) => ({ ...previous, status: "failed" }));
       }
@@ -8103,7 +8109,7 @@ function useHomeSections(query) {
   __name(refresh, "refresh");
   const refreshAll = /* @__PURE__ */ __name(() => Promise.all(HOME_SECTIONS.map(refresh)), "refreshAll");
   async function refreshHome() {
-    if (scope.pending("manual-refresh")) return;
+    if (scope.pending("manual-refresh") && !retryable) return;
     const request = scope.begin("manual-refresh");
     if (!request) return;
     setManualScope(scope);
@@ -8125,8 +8131,8 @@ function useHomeSections(query) {
       try {
         const result = await query({ action: "home_cache" }, request.signal);
         if (!request.isCurrent() || !result?.ok) return;
-        update((sections) => {
-          const next = { ...sections };
+        update((sections2) => {
+          const next = { ...sections2 };
           for (const name of HOME_SECTIONS) {
             const entry = result.sections?.[name];
             if (entry && !next[name]?.entry) next[name] = { ...next[name], entry };
@@ -8145,7 +8151,10 @@ function useHomeSections(query) {
     }, HOME_REFRESH_MS);
     return () => clearInterval(timer);
   }, [scope, query]);
-  return [home?.scope === scope ? home.sections : {}, refreshHome, manualScope === scope];
+  const sections = home?.scope === scope ? home.sections : {};
+  const retryable = HOME_SECTIONS.some((name) => ["failed", "partial"].includes(sections[name]?.status));
+  const refreshing = manualScope === scope;
+  return [sections, refreshHome, refreshing, refreshing && !retryable];
 }
 __name(useHomeSections, "useHomeSections");
 function readiness({ workspace, inspection, authStatus, actions }) {
@@ -8244,8 +8253,7 @@ __name(myWork, "myWork");
 function competitionsSection(block, now, actions) {
   const title = msg("进行中的比赛", "Ongoing competitions");
   const items = block?.entry?.value;
-  const partial = block?.status === "ready" && (block.entry?.metadataStale || items?.some(({ periodsStale }) => periodsStale));
-  const status = sectionStatus(partial ? { ...block, status: "partial" } : block);
+  const status = sectionStatus(block);
   if (!items?.length) return status && h(
     "section",
     { className: "pg-home-competitions pg-home-placeholder", "aria-label": title },
@@ -10797,7 +10805,7 @@ function ControllerPanel(props) {
   const [errorMessage, setError] = React27.useState("");
   const [view, updateView] = React27.useState(() => props.controllerSelection.view || "home");
   const homeView = view === "home";
-  const [homeSections, refreshHome, refreshingHome] = useHomeSections(homeView ? props.query : null);
+  const [homeSections, refreshHome, refreshingHome, homeRefreshDisabled] = useHomeSections(homeView ? props.query : null);
   const homeRefreshLabelId = React27.useId();
   const setView = /* @__PURE__ */ __name((next, { followValidation = true } = {}) => {
     if (followValidation && view === "controller" && next !== "controller") {
@@ -11880,7 +11888,7 @@ function ControllerPanel(props) {
             type: "button",
             className: "pg-controller-icon",
             "aria-labelledby": homeRefreshLabelId,
-            "aria-disabled": refreshingHome,
+            "aria-disabled": homeRefreshDisabled,
             "aria-busy": refreshingHome,
             onClick: refreshHome
           }, refreshIcon(18)),

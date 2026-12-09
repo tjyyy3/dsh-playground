@@ -89,7 +89,8 @@ function statsRow(sections) {
     const status = !key || key === 'challenges'
       ? sectionStatus(block) : null;
     return h('div', { key: key ?? name }, h('dt', null, label),
-      h('dd', null, count ?? '—', status));
+      h('dd', null, count ?? '—'),
+      status && h('dd', { className: 'pg-home-stat-status' }, status));
   }));
 }
 
@@ -113,7 +114,9 @@ export function useHomeSections(query) {
       if (!request.isCurrent()) return;
       if (result?.value !== undefined) {
         const { value, updatedAt, metadataStale } = result;
-        setSection(name, () => ({ status: result.ok ? 'ready' : 'failed', entry: { value, updatedAt, metadataStale } }));
+        const partial = name === 'competitions' && (metadataStale || value.some(({ periodsStale }) => periodsStale));
+        const status = result.ok ? partial ? 'partial' : 'ready' : 'failed';
+        setSection(name, () => ({ status, entry: { value, updatedAt, metadataStale } }));
       } else {
         setSection(name, (previous) => ({ ...previous, status: 'failed' }));
       }
@@ -127,7 +130,7 @@ export function useHomeSections(query) {
   const refreshAll = () => Promise.all(HOME_SECTIONS.map(refresh));
 
   async function refreshHome() {
-    if (scope.pending('manual-refresh')) return;
+    if (scope.pending('manual-refresh') && !retryable) return;
     const request = scope.begin('manual-refresh');
     if (!request) return;
     setManualScope(scope);
@@ -169,7 +172,10 @@ export function useHomeSections(query) {
     return () => clearInterval(timer);
   }, [scope, query]);
 
-  return [home?.scope === scope ? home.sections : {}, refreshHome, manualScope === scope];
+  const sections = home?.scope === scope ? home.sections : {};
+  const retryable = HOME_SECTIONS.some((name) => ['failed', 'partial'].includes(sections[name]?.status));
+  const refreshing = manualScope === scope;
+  return [sections, refreshHome, refreshing, refreshing && !retryable];
 }
 
 function readiness({ workspace, inspection, authStatus, actions }) {
@@ -223,9 +229,7 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
 function competitionsSection(block, now, actions) {
   const title = msg('进行中的比赛', 'Ongoing competitions');
   const items = block?.entry?.value;
-  const partial = block?.status === 'ready'
-    && (block.entry?.metadataStale || items?.some(({ periodsStale }) => periodsStale));
-  const status = sectionStatus(partial ? { ...block, status: 'partial' } : block);
+  const status = sectionStatus(block);
   if (!items?.length) return status && h('section', { className: 'pg-home-competitions pg-home-placeholder', 'aria-label': title },
     h('strong', null, title), status);
   return h('section', { className: 'pg-home-competitions', 'aria-label': title },

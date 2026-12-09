@@ -6,6 +6,7 @@ import {
   buttonLabeled,
   challengeDetail,
   competitionTable,
+  deferred,
   findAll,
   homeFixture,
   homeReply,
@@ -452,4 +453,66 @@ test('[home-progressive] a refresh supersedes a pending section without letting 
   assert.equal(page.f.stateWrites.length, before);
   assert.match(content, /样例研究员/);
   assert.doesNotMatch(content, /过期的结果/);
+});
+
+for (const failure of ['failed', 'metadataStale', 'periodsStale']) {
+  for (const late of ['resolve', 'reject']) {
+    test(`[pr207] ${failure} permits toolbar retry during a manual refresh and ignores late ${late}`, async (t) => {
+      const rounds = new Map();
+      const pending = deferred(), replacement = deferred();
+      let replacedSignal;
+      const page = await homeFixture(t, undefined, { query: async (input, signal) => {
+        if (input.action !== 'home_section') return homeSectionReply(homeReply, input);
+        const round = (rounds.get(input.section) ?? 0) + 1;
+        rounds.set(input.section, round);
+        if (round === 2 && input.section === 'participation') {
+          replacedSignal = signal;
+          return pending.promise;
+        }
+        if (round === 3 && input.section === 'feed') return replacement.promise;
+        if (round === 2 && input.section === 'competitions') {
+          if (failure === 'failed') return { ok: false };
+          const response = homeSectionReply(homeReply, input);
+          return failure === 'metadataStale' ? { ...response, metadataStale: true }
+            : { ...response, value: response.value.map((item) => ({ ...item, periodsStale: true })) };
+        }
+        return homeSectionReply(homeReply, input);
+      } });
+      await page.mount();
+      const original = overviewRefresh(page).props.onClick();
+      await settle();
+      assert.match(text(page.renderHome()), failure === 'failed' ? /读取失败/ : failure === 'metadataStale' ? /赛事信息暂未同步/ : /有赛程未更新/);
+      const retry = overviewRefresh(page);
+      assert.equal(retry.props['aria-busy'], true);
+      assert.equal(retry.props['aria-disabled'], false);
+      const retried = retry.props.onClick();
+      await settle();
+      assert.equal(replacedSignal.aborted, true);
+      assert.equal(overviewRefresh(page).props['aria-disabled'], true);
+      if (late === 'resolve') pending.resolve({ ok: true, value: 999999, updatedAt: Date.now() });
+      else pending.reject(Error('replaced read failed'));
+      await original;
+      assert.equal(overviewRefresh(page).props['aria-busy'], true);
+      assert.doesNotMatch(text(page.renderHome()), /999999/);
+      replacement.resolve(homeSectionReply(homeReply, { section: 'feed' }));
+      await retried;
+      assert.equal(overviewRefresh(page).props['aria-busy'], false);
+      assert.equal(overviewRefresh(page).props['aria-disabled'], false);
+      assert.doesNotMatch(text(page.renderHome()), /读取失败|赛事信息暂未同步|有赛程未更新/);
+      assert.ok(homeSections.every((name) => rounds.get(name) === 3));
+    });
+  }
+}
+
+test('[pr207] statistics keep the numeric value separate from per-stat loading status', async (t) => {
+  const page = await homeFixture(t, undefined, { query: async (input) =>
+    input.section === 'participation' ? new Promise(() => {}) : homeSectionReply(homeReply, input) });
+  const tree = await page.mount();
+  const stats = page.f.find(tree, (node) => node.type === 'dl' && node.props.className === 'pg-home-stats');
+  const row = findAll(stats, (node) => node.type === 'div').find((node) =>
+    findAll(node, (child) => child.type === 'dt').some((child) => text(child) === '骑士'));
+  const definitions = findAll(row, (node) => node.type === 'dd');
+  assert.equal(text(definitions[0]), '—');
+  assert.equal(definitions[1].props.className, 'pg-home-stat-status');
+  assert.match(text(definitions[1]), /加载中/);
 });

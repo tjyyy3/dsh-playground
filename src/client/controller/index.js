@@ -128,7 +128,7 @@ function ControllerPanel(props) {
   const [errorMessage, setError] = React.useState('');
   const [view, updateView] = React.useState(() => props.controllerSelection.view || 'home');
   const homeView = view === 'home';
-  const [homeSections, refreshHome, refreshingHome] = useHomeSections(homeView ? props.query : null);
+  const [homeSections, refreshHome, refreshingHome, homeRefreshDisabled] = useHomeSections(homeView ? props.query : null);
   const homeRefreshLabelId = React.useId();
   const setView = (next, { followValidation = true } = {}) => {
     if (followValidation && view === 'controller' && next !== 'controller') {
@@ -981,7 +981,7 @@ function ControllerPanel(props) {
           h('small', null, controllerRows ? msg('主控任务 · 缓存', 'Controller tasks · saved') : msg('主控任务状态未知', 'Controller task status unknown'))) : null,
         homeView ? h('div', { className: 'pg-preference pg-overview-refresh' },
           h('button', { type: 'button', className: 'pg-controller-icon', 'aria-labelledby': homeRefreshLabelId,
-            'aria-disabled': refreshingHome, 'aria-busy': refreshingHome, onClick: refreshHome }, refreshIcon(18)),
+            'aria-disabled': homeRefreshDisabled, 'aria-busy': refreshingHome, onClick: refreshHome }, refreshIcon(18)),
           h('span', { id: homeRefreshLabelId, className: 'pg-preference-tip', role: 'tooltip' }, msg('刷新平台概览', 'Refresh overview'))) : null,
         h('button', { type: 'button', className: 'pg-button', 'aria-haspopup': 'dialog',
           onClick: () => setHelpOpen(true) }, msg('帮助', 'Help')),
