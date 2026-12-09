@@ -7,7 +7,7 @@ export const collaborationMapCss = `
 .pg-collaboration-challenge small{font:11px var(--pg-font-mono);color:var(--pg-label);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100px}
 .pg-collaboration-challenge select{min-width:0;max-width:260px;flex:1;border:0;border-radius:4px;padding:4px;background:var(--pg-panel);color:var(--pg-text);font:inherit;font-size:13px}
 .pg-collaboration-toolbar .pg-solution-actions{flex-wrap:nowrap;gap:4px}
-.pg-collaboration-toolbar .pg-button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;padding:4px 7px;font-size:12px;white-space:nowrap;border-color:transparent}
+.pg-collaboration-toolbar > .pg-button, .pg-collaboration-toolbar > .pg-solution-actions > .pg-button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;padding:4px 7px;font-size:12px;white-space:nowrap;border-color:transparent}
 .pg-collaboration-best{color:var(--pg-accent);font-size:11px;white-space:nowrap}
 .pg-collaboration-group{overflow:auto;border:1px solid var(--pg-line);border-radius:12px;background:var(--pg-panel);scrollbar-color:var(--pg-line-strong) var(--pg-panel)}
 .pg-collaboration-graph{position:relative;isolation:isolate;box-sizing:border-box;display:grid;grid-template-columns:180px minmax(300px,1fr);min-width:540px;min-height:360px;gap:16px 70px;padding:36px 32px;align-items:center;background:var(--pg-grid)}

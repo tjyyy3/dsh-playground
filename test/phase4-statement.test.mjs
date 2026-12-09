@@ -44,7 +44,7 @@ function findAll(node, predicate) {
 const find = (tree, predicate) => findAll(tree, predicate)[0];
 const button = (tree, label) => find(tree, (node) => node.type === 'button'
   && (node.props['aria-label'] === label || text(node) === label));
-const selectedTab = (tree) => find(tree, (node) => node.props?.role === 'tab' && node.props['aria-selected']);
+const selectedSection = (tree) => find(tree, (node) => node.props?.['aria-current'] === 'location');
 function setGlobal(t, key, value) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, key);
   Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
@@ -118,6 +118,68 @@ function drawerHarness(t, options = {}) {
   };
 }
 
+test('overview passes introductory Markdown and inline math to the host factory', async (t) => {
+  const calls = [];
+  const summary = 'Vector space **intro** $\\mathbb{F}_2^n$';
+  const h = drawerHarness(t, { renderFactorySlot: (slot, input, { fallback }) => {
+    calls.push({ slot, input, fallback });
+    return react.createElement('host-markdown', null, input.text);
+  } });
+  await h.respond(0, { content: `${summary}\n\nRemaining statement.` });
+  const overview = find(h.view(), (node) => node.props?.['aria-label'] === 'Summary');
+  assert.equal(overview.type, 'div');
+  assert.equal(overview.props.className, 'pg-detail-summary pg-statement-body');
+  assert.equal(text(find(overview, (node) => node.type === 'host-markdown')), summary);
+  assert.equal(calls[0].slot, 'conversation.chat.reasoning.content');
+  assert.deepEqual(calls[0].input, { text: summary, running: false });
+  assert.equal(calls[0].fallback.type, 'p');
+  assert.equal(calls[0].fallback.props.className, 'pg-detail-summary');
+  assert.equal(text(calls[0].fallback), summary);
+});
+
+test('overview keeps a literal paragraph when its Markdown factory is unavailable or empty', async (t) => {
+  for (const renderFactorySlot of [undefined, () => null, () => undefined, () => '', () => false,
+    () => { throw Error('unavailable'); }, (_slot, _input, { fallback }) => fallback]) {
+    await t.test(String(renderFactorySlot), async (t) => {
+      const h = drawerHarness(t, { renderFactorySlot });
+      const summary = 'Literal $x$ <script>alert(1)</script>';
+      await h.respond(0, { content: `${summary}\n\nRest.` });
+      const overview = find(h.view(), (node) => node.props?.['aria-label'] === 'Summary');
+      const paragraph = find(overview, (node) => node.type === 'p');
+      assert.deepEqual(paragraph.props.children, [summary]);
+      assert.equal(find(overview, (node) => node.props?.dangerouslySetInnerHTML || node.type === 'script'), undefined);
+    });
+  }
+});
+
+test('overview omits heading-led summaries and absent progress without redundant statement links', async (t) => {
+  for (let level = 1; level <= 6; level++) {
+    await t.test(`heading level ${level}`, async (t) => {
+      const h = drawerHarness(t);
+      await h.respond(0, { content: `  ${'#'.repeat(level)} Heading\r\n\r\nShort introduction.` });
+      const tree = h.view();
+      assert.equal(find(tree, (node) => node.props?.['aria-label'] === 'Summary'), undefined);
+      assert.equal(find(tree, (node) => node.props?.className === 'pg-detail-progress-grid'), undefined);
+      assert.equal(button(tree, 'View statement'), undefined);
+      assert.doesNotMatch(text(tree), /Scoring and deliverables|My progress|Local tasks/);
+      assert.equal(text(find(tree, (node) => node.type === 'pre')), `  ${'#'.repeat(level)} Heading\r\n\r\nShort introduction.`);
+    });
+  }
+  const h = drawerHarness(t, { progress: { submissions: 2, workspace: { controllers: 1, participation: 3 } } });
+  await h.respond(0, { content: '# Heading' });
+  assert.ok(find(h.view(), (node) => node.props?.className === 'pg-detail-progress-grid'));
+});
+
+test('participation is primary only when the drawer has no controller handoff', async (t) => {
+  for (const handoff of [undefined, { start() {} }]) {
+    await t.test(handoff ? 'with handoff' : 'without handoff', (t) => {
+      const h = drawerHarness(t, { handoff, requestTask() {} });
+      assert.equal(button(h.view(), 'Start participation task').props.className,
+        handoff ? 'pg-button' : 'pg-button pg-primary');
+    });
+  }
+});
+
 test('statement opens directly and passes the complete original content to the host factory', async (t) => {
   const calls = [];
   const content = '# Statement\r\n\r\n| Rule | Formula |\n| --- | --- |\n| Error < 5 | $x < y$ |\n\n'
@@ -127,7 +189,7 @@ test('statement opens directly and passes the complete original content to the h
     calls.push({ slot, input, fallback });
     return react.createElement('host-markdown', null, input.text);
   } });
-  assert.equal(text(selectedTab(h.view())), 'Full statement');
+  assert.equal(text(selectedSection(h.view())), 'Full statement');
   assert.match(text(h.view()), /Loading challenge details/);
   assert.equal(calls.length, 0);
   await h.respond(0, { content, truncated: true, contentLimit: 1234 });
@@ -138,7 +200,8 @@ test('statement opens directly and passes the complete original content to the h
   assert.equal(calls[0].fallback.type, 'pre');
   assert.equal(text(calls[0].fallback), content);
   assert.equal(calls[0].fallback.props.dangerouslySetInnerHTML, undefined);
-  assert.equal(text(find(tree, (node) => node.type === 'host-markdown')), content);
+  const statement = find(tree, (node) => node.props?.['data-section'] === 'statement');
+  assert.equal(text(find(statement, (node) => node.type === 'host-markdown')), content);
   assert.match(text(tree), /Showing the first 1234 characters/);
   assert.equal(button(tree, 'Read statement'), undefined);
   assert.equal(h.reads.length, 1);
@@ -162,31 +225,133 @@ test('missing, empty, throwing, and fallback factories keep statement text liter
   }
 });
 
-test('default and invalid initial tabs preserve overview and keyboard tab navigation', async (t) => {
+test('default and invalid initial tabs preserve overview and keyboard quick-jump navigation', async (t) => {
   for (const initialTab of [undefined, 'invalid']) {
     await t.test(String(initialTab), async (t) => {
       const h = drawerHarness(t, { initialTab });
       await h.respond(0, { content: 'Readable statement' });
       let tree = h.view();
-      assert.equal(text(selectedTab(tree)), 'Overview');
-      let statementFocused = false;
-      button(tree, 'Full statement').props.ref.current = { focus: () => { statementFocused = true; } };
-      button(tree, 'View statement').props.onClick();
-      assert.ok(statementFocused);
+      assert.equal(text(selectedSection(tree)), 'Overview');
+      const scrolled = [];
+      find(tree, (node) => node.props?.className === 'pg-detail-body').props.ref.current = { scrollTo: (options) => scrolled.push(options) };
+      find(tree, (node) => node.props?.['data-section'] === 'statement').props.ref({ offsetTop: 500 });
+      button(tree, 'Full statement').props.onClick();
+      assert.deepEqual(scrolled, [{ top: 500, behavior: 'smooth' }]);
       tree = h.view();
-      const tabs = findAll(tree, (node) => node.props?.role === 'tab');
-      const panel = find(tree, (node) => node.props?.role === 'tabpanel');
-      assert.equal(panel.props['aria-labelledby'], selectedTab(tree).props.id);
-      assert.equal(panel.props.id, selectedTab(tree).props['aria-controls']);
-      assert.deepEqual(tabs.map((tab) => tab.props.tabIndex), [-1, 0, -1]);
+      const nav = find(tree, (node) => node.type === 'nav');
+      const tabs = findAll(nav, (node) => node.type === 'button');
+      const section = find(tree, (node) => node.props?.['data-section'] === 'statement');
+      assert.equal(section.props.id, selectedSection(tree).props['aria-controls']);
+      assert.ok(find(tree, (node) => node.props?.id === section.props['aria-labelledby']));
+      assert.ok(tabs.every((button) => button.props.tabIndex !== -1));
       let prevented = false;
       let focused = -1;
       tabs[1].props.onKeyDown({ key: 'End', preventDefault: () => { prevented = true; },
         currentTarget: { parentElement: { querySelectorAll: () => tabs.map((_tab, i) => ({ focus: () => { focused = i; } })) } } });
       assert.ok(prevented);
       assert.equal(focused, 2);
-      assert.match(text(selectedTab(h.view())), /^Resources/);
+      assert.match(text(selectedSection(h.view())), /^Resources/);
     });
+  }
+});
+
+function attachReader(tree, overrides = {}) {
+  const calls = [];
+  const body = { scrollTop: 0, clientHeight: 300, scrollHeight: 1400, scrollTo: (options) => calls.push(options), ...overrides };
+  const reader = find(tree, (node) => node.props?.className === 'pg-detail-body');
+  reader.props.ref.current = body;
+  const sections = findAll(reader, (node) => node.type === 'section' && node.props['data-section']);
+  sections.forEach((section, index) => section.props.ref({ offsetTop: [18, 500, 1200][index] }));
+  return { body, calls, reader, sections };
+}
+
+test('all three sections stay in the reader and nav clicks scroll only its body', async (t) => {
+  const h = drawerHarness(t, { baseUrl: 'https://example.test', account: 'reader' });
+  await h.respond(0, { content: 'Full text', resources: [{ name: 'Dataset' }], tags: ['physics'] });
+  const tree = h.view();
+  const { calls, sections, reader } = attachReader(tree);
+  assert.deepEqual(sections.map((section) => section.props['data-section']), ['overview', 'statement', 'resources']);
+  assert.match(text(sections[0]), /Full text.*physics/);
+  assert.doesNotMatch(text(sections[0]), /Scoring and deliverables|Lifetime submissions|Local tasks/);
+  assert.ok(find(sections[0], (node) => node.type?.name === 'SotaSummary'));
+  assert.equal(text(find(sections[1], (node) => node.type === 'pre')), 'Full text');
+  assert.match(text(sections[2]), /Resources · 1Dataset/);
+  assert.equal(reader.props.role, 'region');
+  assert.equal(reader.props.tabIndex, 0);
+  assert.ok(reader.props['aria-label']);
+  assert.equal(find(tree, (node) => ['tab', 'tabpanel'].includes(node.props?.role)), undefined);
+  button(tree, 'Full statement').props.onClick();
+  assert.equal(text(selectedSection(h.view())), 'Full statement');
+  button(h.view(), 'Resources · 1').props.onClick();
+  assert.equal(text(selectedSection(h.view())), 'Resources · 1');
+  assert.deepEqual(calls, [{ top: 500, behavior: 'smooth' }, { top: 1200, behavior: 'smooth' }]);
+});
+
+test('resources requested while loading become current and scroll into view after detail resolves', async (t) => {
+  const h = drawerHarness(t);
+  assert.match(text(h.view()), /Loading challenge details/);
+  h.select('Resources');
+  assert.equal(text(selectedSection(h.view())), 'Resources');
+  await h.respond(0, { content: 'Loaded statement', resources: [{ name: 'Dataset' }] });
+  const { calls } = attachReader(h.view());
+  h.commit();
+  assert.equal(text(selectedSection(h.view())), 'Resources · 1');
+  assert.deepEqual(calls, [{ top: 1200, behavior: 'smooth' }]);
+  h.view(); h.commit();
+  assert.equal(calls.length, 1);
+});
+
+test('initial section jumps once after loading and respects reduced motion', async (t) => {
+  setGlobal(t, 'window', { matchMedia: () => ({ matches: true }) });
+  for (const initialTab of ['statement', 'resources', undefined, 'invalid']) {
+    await t.test(String(initialTab), async (t) => {
+      const h = drawerHarness(t, { initialTab });
+      assert.equal(find(h.view(), (node) => node.props?.['data-section']), undefined);
+      await h.respond(0, { content: 'Loaded statement' });
+      const { calls } = attachReader(h.view());
+      h.commit();
+      const initial = ['statement', 'resources'].includes(initialTab) ? initialTab : 'overview';
+      assert.equal(selectedSection(h.view()).props['aria-controls'], `statement-fixture-${initial}`);
+      assert.deepEqual(calls, initial === 'overview' ? [] : [{ top: initial === 'statement' ? 500 : 1200, behavior: 'auto' }]);
+      button(h.view(), 'Overview').props.onClick();
+      h.view(); h.commit();
+      assert.equal(text(selectedSection(h.view())), 'Overview');
+      assert.equal(calls.length, initial === 'overview' ? 1 : 2);
+    });
+  }
+});
+
+test('scroll-spy follows section offsets and the bottom, without redundant state writes', async (t) => {
+  const h = drawerHarness(t);
+  await h.respond(0, { content: 'Loaded statement' });
+  const { body } = attachReader(h.view());
+  for (const [scrollTop, expected] of [[0, 'Overview'], [499, 'Full statement'], [800, 'Full statement'], [1100, 'Resources · 0'], [0, 'Overview']]) {
+    body.scrollTop = scrollTop;
+    find(h.view(), (node) => node.props?.className === 'pg-detail-body').props.onScroll();
+    assert.equal(text(selectedSection(h.view())), expected);
+    const writes = h.writes();
+    find(h.view(), (node) => node.props?.className === 'pg-detail-body').props.onScroll();
+    assert.equal(h.writes(), writes);
+  }
+  body.scrollHeight = body.clientHeight;
+  find(h.view(), (node) => node.props?.className === 'pg-detail-body').props.onScroll();
+  assert.equal(text(selectedSection(h.view())), 'Overview');
+});
+
+test('quick-jump arrow keys wrap and Home and End reach the first and last sections', async (t) => {
+  const h = drawerHarness(t);
+  await h.respond(0, { content: 'Text' });
+  attachReader(h.view());
+  for (const [index, key, expected] of [[0, 'ArrowLeft', 2], [2, 'ArrowRight', 0], [0, 'ArrowRight', 1], [1, 'Home', 0], [0, 'End', 2]]) {
+    const nav = find(h.view(), (node) => node.type === 'nav');
+    const buttons = findAll(nav, (node) => node.type === 'button');
+    let focused;
+    let prevented = false;
+    buttons[index].props.onKeyDown({ key, preventDefault: () => { prevented = true; },
+      currentTarget: { parentElement: { querySelectorAll: () => buttons.map((_button, i) => ({ focus: () => { focused = i; } })) } } });
+    assert.ok(prevented);
+    assert.equal(focused, expected);
+    assert.equal(text(selectedSection(h.view())), text(buttons[expected]));
   }
 });
 
@@ -205,7 +370,7 @@ test('gated and empty statements never reach the renderer; truncation remains ex
       const tree = h.view();
       assert.match(text(tree), expected);
       assert.doesNotMatch(text(tree), /private fixture/);
-      assert.equal(rendered, name === 'truncated' ? 1 : 0);
+      assert.equal(rendered, name === 'truncated' ? 2 : 0);
       assert.equal(handoff.gatedIds.has('safe-statement'), name === 'gated');
       assert.ok(button(tree, 'View on the web'));
     });
@@ -268,7 +433,7 @@ test('failed reads keep fixed retry messages and ignore superseded or closed res
   tree = h.view();
   assert.equal(text(find(tree, (node) => node.type === 'pre')), 'Newest content');
   assert.equal(find(tree, (node) => node.props?.role === 'alert'), undefined);
-  assert.equal(text(selectedTab(tree)), 'Full statement');
+  assert.equal(text(selectedSection(tree)), 'Full statement');
   retry.props.onClick();
   h.document.activeElement = h.document.body;
   for (const listener of h.listeners) listener({ key: 'Escape' });

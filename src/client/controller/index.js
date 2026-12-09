@@ -861,6 +861,7 @@ function ControllerPanel(props) {
       Number.isFinite(score) ? h('span', { className: 'pg-collaboration-best' },
         msg(`我的最佳 ${Number(score.toFixed(2))}`, `My best ${Number(score.toFixed(2))}`)) : null,
       h(ChallengeActionBar, { ...props, ...taskActions, challenge, workspaceId, baseUrl: challenge.baseUrl,
+        onReturnToChat: () => setControllerStage('chat'),
         archivedSessionIds: workspaces.archivedSessionIds,
         active: workbenchActive && view === 'controller' && controllerStage === 'map' }));
   };

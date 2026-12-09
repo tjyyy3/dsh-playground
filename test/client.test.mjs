@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { collaborationMapCss } from '../src/client/controller/collaboration-map-styles.js';
+import { challengeDetailCss } from '../src/client/catalog/styles.js';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -3235,8 +3236,8 @@ async function challengeDrawerHarness(t, renderFactorySlot) {
   return { f, reads, listeners, handoffs, open, view, catalog, drawerElement, unmountDrawer, respond, escape: () => [...listeners].forEach((listener) => listener({ key: 'Escape' })) };
 }
 
-function selectChallengeTab(harness, label) {
-  const tab = harness.f.find(harness.view(), (node) => node.props?.role === 'tab' && text(node) === label);
+function jumpToChallengeSection(harness, label) {
+  const tab = harness.f.find(harness.view(), (node) => node.type === 'button' && text(node) === label);
   tab.props.onClick();
   return harness.view();
 }
@@ -3507,7 +3508,7 @@ test('"查看详情" opens a challenge drawer that reads the detail once and sho
   for (const expected of ['开放', 'physics', '来源 · github', '难度 3 / 5', '提交 12', 'optics', 'fitting']) {
     assert.ok(text(tree).includes(expected), expected);
   }
-  tree = selectChallengeTab(h, '资源 · 1');
+  tree = jumpToChallengeSection(h, '资源 · 1');
   for (const expected of ['data.csv', 'dataset', 'input', 'Input table', '来源：https://example.test/data.csv']) {
     assert.ok(text(tree).includes(expected), expected);
   }
@@ -3520,20 +3521,31 @@ test('"查看详情" opens a challenge drawer that reads the detail once and sho
   assert.deepEqual(opened, [['https://play.bohrium.com/challenge/a%20b%2Fc', '_blank', 'noopener,noreferrer']]);
 });
 
-test('the overview opens the selected statement tab and reports the round deadline in Beijing', async (t) => {
+test('statement contrast and toolbar button styling stay scoped to their intended elements', () => {
+  assert.match(challengeDetailCss, /\.pg-statement-body\{color:var\(--pg-text\);opacity:1\}/);
+  assert.match(challengeDetailCss, /\.pg-challenge-drawer \.pg-statement-body :is\(h1,h2,h3,h4,h5,h6,p,li,strong,em,span,td,th,pre,code,\.katex,\.katex \*\)\{color:var\(--pg-text\);opacity:1\}/);
+  assert.match(challengeDetailCss, /\.pg-challenge-drawer \.pg-statement-body a\{color:var\(--pg-accent\)\}/);
+  assert.match(challengeDetailCss, /\.pg-challenge-drawer \.pg-statement-body blockquote\{color:var\(--pg-muted\)\}/);
+  assert.match(collaborationMapCss, /\.pg-collaboration-toolbar > \.pg-button, \.pg-collaboration-toolbar > \.pg-solution-actions > \.pg-button\{[^}]*border-color:transparent/);
+  assert.doesNotMatch(collaborationMapCss, /\.pg-collaboration-toolbar\s+\.pg-button\s*\{/);
+});
+
+test('the overview jumps to the statement and reports the round deadline in Beijing', async (t) => {
   const h = await challengeDrawerHarness(t);
   h.open();
   await h.respond(0, challengeDetail({ roundEndAt: '2026-12-04T12:00:00+00:00' }));
   const tree = h.view();
-  assert.deepEqual(findAll(tree, (n) => n.props?.role === 'tab').map(text), ['概览', '题面全文', '资源 · 1']);
-  assert.match(text(tree), /评分方式和交付要求以题面为准/);
+  assert.deepEqual(findAll(h.f.find(tree, (n) => n.type === 'nav'), (n) => n.type === 'button').map(text), ['概览', '题面全文', '资源 · 1']);
+  assert.deepEqual(findAll(tree, (n) => n.props?.['data-section']).map((n) => n.props['data-section']), ['overview', 'statement', 'resources']);
+  assert.doesNotMatch(text(tree), /评分方式和交付要求以题面为准/);
   assert.match(text(tree), /本轮截止：12 月 4 日 20:00（北京时间）/);
-  let focused = false;
-  h.f.find(tree, (n) => n.props?.role === 'tab' && text(n) === '题面全文').props.ref.current = { focus() { focused = true; } };
-  h.f.find(tree, buttonLabelled('查看题面')).props.onClick();
-  assert.ok(focused);
+  let scrolled = false;
+  h.f.find(tree, (n) => n.props?.className === 'pg-detail-body').props.ref.current = {};
+  h.f.find(tree, (n) => n.props?.['data-section'] === 'statement').props.ref({ scrollIntoView() { scrolled = true; } });
+  h.f.find(tree, buttonLabelled('题面全文')).props.onClick();
+  assert.ok(scrolled);
   const shown = h.view();
-  assert.equal(text(h.f.find(shown, (n) => n.props?.role === 'tab' && n.props['aria-selected'])), '题面全文');
+  assert.equal(text(h.f.find(shown, (n) => n.props?.['aria-current'] === 'location')), '题面全文');
   assert.equal(text(h.f.find(shown, (n) => n.type === 'pre')), challengeDetail().content);
 });
 
@@ -3542,7 +3554,7 @@ test('an empty statement retains the official web entry and a null deadline stay
   h.open();
   await h.respond(0, challengeDetail({ content: '  ', roundEndAt: null }));
   assert.doesNotMatch(text(h.view()), /本轮截止/);
-  h.f.find(h.view(), buttonLabelled('查看题面')).props.onClick();
+  h.f.find(h.view(), buttonLabelled('题面全文')).props.onClick();
   assert.match(text(h.view()), /暂无可读题面/);
   assert.equal(findAll(h.view(), isOpenWeb).length, 1);
 });
@@ -3578,7 +3590,7 @@ test('statement text is immediately readable verbatim when the factory is unavai
     const h = await challengeDrawerHarness(t, factory);
     h.open();
     await h.respond(0, challengeDetail({ content, truncated: true, contentLimit: 1234 }));
-    const tree = selectChallengeTab(h, '题面全文');
+    const tree = jumpToChallengeSection(h, '题面全文');
     assert.equal(findAll(tree, (node) => node.type === 'pre').map(text).join(''), content);
     assert.match(text(tree), /题面超过 1234 字，这里只显示前 1234 字/);
     h.unmountDrawer();
@@ -3604,8 +3616,9 @@ test('statement rendering sends the original content directly to the host factor
     'www.example.test', 'https://external.example.test', '    example\n      second line', '`https://code.example.test`', '<img src="literal.png">',
     '```txt\n' + code + '\n```'].join('\n\n');
   await h.respond(0, challengeDetail({ content }));
-  const tree = selectChallengeTab(h, '题面全文');
-  assert.deepEqual(inputs, [content]);
+  const tree = jumpToChallengeSection(h, '题面全文');
+  const summary = table;
+  assert.deepEqual(inputs, [summary, content, summary, content]);
   assert.equal(findAll(tree, isOpenWeb).length, 1);
 });
 
@@ -3614,7 +3627,7 @@ test('a truncated statement without a usable contentLimit names no number', asyn
     const h = await challengeDrawerHarness(t);
     h.open();
     await h.respond(0, challengeDetail({ truncated: true, ...(contentLimit === undefined ? {} : { contentLimit }) }));
-    selectChallengeTab(h, '题面全文');
+    jumpToChallengeSection(h, '题面全文');
     const content = text(h.view());
     assert.match(content, /题面过长，这里只显示前一部分；完整题面请在网页中查看。/, String(contentLimit));
     assert.doesNotMatch(content, /题面超过/, String(contentLimit));
@@ -3656,7 +3669,7 @@ test('a gated statement never reaches the overview, the read action, or the fact
   assert.match(text(h.view()), /题面需要权限，请在网页中查看/);
   assert.equal(h.f.find(h.view(), buttonLabelled('查看题面')), undefined);
   assert.doesNotMatch(text(h.view()), /private fixture/);
-  const tree = selectChallengeTab(h, '题面全文');
+  const tree = jumpToChallengeSection(h, '题面全文');
   assert.match(text(tree), /题面需要权限，请在网页中查看/);
   assert.doesNotMatch(text(tree), /private fixture/);
   assert.equal(rendered, 0);
@@ -3732,7 +3745,7 @@ test('a failed challenge read shows a fixed message and "重试" without tokens 
   await h.respond(3, challengeDetail());
   tree = h.view();
   assert.equal(h.f.find(tree, (node) => node.props?.role === 'alert'), undefined);
-  assert.match(text(selectChallengeTab(h, '资源 · 1')), /data\.csv/);
+  assert.match(text(jumpToChallengeSection(h, '资源 · 1')), /data\.csv/);
 });
 
 test('the drawer handoff closes the drawer and sends the same catalog challenge', async (t) => {
@@ -9640,8 +9653,9 @@ test('Home and Catalog restore Escape focus after reading the formatted XRD stat
         fakeDrawer(dom).attach(view());
         const cleanups = f.effects.splice(0).map((effect) => effect());
         await settle();
-        buttonLabeled(f, view(), '查看题面').props.onClick();
-        const markdown = f.find(view(), (n) => n.type === 'markdown');
+        buttonLabeled(f, view(), '题面全文').props.onClick();
+        const statement = f.find(view(), (n) => n.props?.['data-section'] === 'statement');
+        const markdown = f.find(statement, (n) => n.type === 'markdown');
         assert.equal(markdown.props.name, 'conversation.chat.reasoning.content');
         assert.equal(text(markdown), content);
         if (removed) { trigger.props.ref(null); opener.isConnected = false; }
@@ -14698,7 +14712,13 @@ test('[four-phase] the compact map toolbar open scoped drawers while retaining n
   assert.equal(statement.props.baseUrl, challenge.baseUrl);
   assertOverlay(statement, 'challenge');
   assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, false);
-  statement.props.close();
+  const statementTree = f.render(statement.type, statement.props);
+  assert.equal(f.find(statementTree, buttonLabelled('开始参赛任务')), undefined);
+  buttonLabeled(f, statementTree, '回到主控对话').props.onClick();
+  assert.equal(f.find(f.render(mapBar.type, mapBar.props), (node) => node.type?.name === 'ChallengeDetailDrawer'), undefined);
+  panel.render();
+  assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, true);
+  panel.openMap();
   bar = f.render(mapBar.type, mapBar.props);
   buttonLabeled(f, bar, '请求提交').props.onClick();
   const picker = f.find(f.render(mapBar.type, mapBar.props), (node) => node.type?.name === 'SolutionPickerDrawer');
