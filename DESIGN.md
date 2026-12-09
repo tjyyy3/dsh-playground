@@ -53,11 +53,18 @@ require explicit confirmation. If the controller accepts the request and opening
 the conversation fails, the dialog offers to reopen it.
 
 The compact conversation header contains a single-line task telemetry button.
-It opens the Collaboration Map in the main stage. Chat and Map remain mounted;
+It opens the Collaboration Map from another stage and returns to Chat when
+activated again on the map. Its label and pressed state reflect that destination.
+Explicit map-navigation actions always open the map. Capsule toggling retains
+selection, filtering and scroll position without moving focus to the map heading.
+Chat and Map remain mounted;
 Map hides the native conversation without discarding its draft. The native
 Trajectory option appears when available.
 
-The map groups tasks by challenge. Without collaboration metadata it connects
+The map groups tasks by challenge. Counts describe agent tasks linked to the
+current workspace controller, not platform submissions. One task may have
+multiple submissions; account history stays in Submission history & scores.
+Without collaboration metadata it connects
 a stationary workspace controller to worker cards. Explicit roles, dependencies
 and reviews use planning, solving and review columns. Only running edges animate,
 and reduced motion disables that animation. Agent-reported relationships and

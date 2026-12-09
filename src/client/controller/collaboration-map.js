@@ -190,7 +190,7 @@ function ChallengeGroup({ group, visible, active, cardProps, renderChallengeActi
       explicit ? null : h('div', { key: 'hub', ref: hub, className: 'pg-collaboration-hub',
         style: { '--pg-map-rows': Math.max(1, Math.ceil(rows.length / 2)) } },
       h('strong', null, msg('工作区主控', 'Workspace controller')),
-      h('small', null, msg(`${rows.length} 个关联任务`, `${rows.length} linked tasks`))),
+      h('small', null, msg(`${rows.length} 个关联 Agent 任务`, `${rows.length} linked agent ${rows.length === 1 ? 'task' : 'tasks'}`))),
       ...labels.map((label, index) => explicit ? h('div', { key: `column-${index}`, className: 'pg-collaboration-column',
         style: { '--pg-map-column': index + 1, '--pg-map-stack-row': index + 1 + counts.slice(0, index).reduce((sum, count) => sum + count, 0) } }, label) : null),
       ...rows.map((row, index) => {
@@ -262,6 +262,9 @@ export function CollaborationMap({ rows, selectedTask, onSelect, active = true, 
       entries.length > 1 ? h('label', { className: 'pg-collaboration-selector' }, msg('赛题', 'Challenge'),
         h('select', { value: shown, onChange: (event) => setChosen(event.target.value) }, entries.map((group) =>
           h('option', { key: group.key, value: group.key }, `${challengeTitle(group.challenge)} · ${group.challenge.id} · ${group.challenge.baseUrl}`)))) : null),
+    h('p', { className: 'pg-collaboration-scope' }, msg(
+      '这里展示当前工作区主控关联的 Agent 任务。一个任务可有多次提交，历史评测见「提交记录与评分」。',
+      'This map shows agent tasks linked to this workspace’s controller. One task may have multiple submissions. See Submission history & scores for evaluation records.')),
     notice ? h('p', { className: 'pg-collaboration-status', role: 'status' }, notice) : null,
     projectionError ? h('p', { className: 'pg-error', role: 'alert', 'data-projection-errors': true }, projectionError) : null,
     failed ? h('p', { className: 'pg-collaboration-status', role: 'alert' }, msg('无法读取任务，请刷新后重试。', 'Could not load tasks. Refresh to retry.'))
@@ -283,7 +286,7 @@ function workerUpdated(row) {
 }
 
 /** onOpen(row) receives the worker whose full caption labels the telemetry button. */
-export function CollaborationTelemetry({ rows, onOpen, pendingCount = 0 }) {
+export function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = false }) {
   usePluginLanguage();
   const [observed, setObserved] = React.useState(() => new Map());
   React.useEffect(() => {
@@ -308,14 +311,18 @@ export function CollaborationTelemetry({ rows, onOpen, pendingCount = 0 }) {
   const relevant = (running.length ? running : workers).reduce((latest, row) => updated(row) > updated(latest) ? row : latest);
   const counts = msg(`${running.length} 运行中 / ${pendingCount} 待处理`, `${running.length} running / ${pendingCount} pending`);
   const caption = `${workerTitle(relevant)} · ${workerCaption(relevant)}`;
+  const action = mapOpen ? msg('返回主控对话', 'Return to controller chat') : msg('打开协同图谱', 'Open collaboration map');
   return h(React.Fragment, null, h('style', null, collaborationMapCss),
     h('button', { type: 'button', className: 'pg-collaboration-telemetry', 'data-running': Boolean(running.length),
-      'aria-label': `${msg('打开协同图谱', 'Open collaboration map')} · ${counts} · ${caption}`, onClick: () => onOpen(relevant) },
+      'aria-pressed': mapOpen, title: action, 'aria-label': `${action} · ${counts} · ${caption}`, onClick: () => onOpen(relevant) },
     h('span', { className: 'pg-collaboration-telemetry-count' },
       h('span', { className: 'pg-collaboration-telemetry-dot', 'aria-hidden': true }),
       msg(`${running.length} 运行中`, `${running.length} running`)),
     h('span', { className: 'pg-collaboration-telemetry-count', 'data-pending': Boolean(pendingCount) },
       h('span', { className: 'pg-collaboration-telemetry-dot', 'aria-hidden': true }),
       msg(`${pendingCount} 待处理`, `${pendingCount} pending`)),
-    h('span', { className: 'pg-collaboration-caption', title: caption }, caption)));
+    h('span', { className: 'pg-collaboration-caption', title: caption }, caption),
+    h('span', { className: 'pg-collaboration-telemetry-action' },
+      h('span', { className: 'pg-collaboration-telemetry-action-full' }, mapOpen ? msg('返回对话', 'Back to chat') : msg('查看图谱', 'View map')),
+      h('span', { className: 'pg-collaboration-telemetry-action-short' }, mapOpen ? msg('对话', 'Chat') : msg('图谱', 'Map')))));
 }

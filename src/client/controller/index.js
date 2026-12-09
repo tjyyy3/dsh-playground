@@ -933,6 +933,11 @@ function ControllerPanel(props) {
     setControllerStage('map');
     if (pane.body?.clientWidth <= 720) setShowTasks(false);
   };
+  const toggleCollaborationMap = () => {
+    pane.focus = '';
+    setControllerStage(controllerStage === 'map' ? 'chat' : 'map');
+    if (controllerStage !== 'map' && pane.body?.clientWidth <= 720) setShowTasks(false);
+  };
   const closeInspector = () => {
     pane.focus = selectedTask;
     setSelectedTask('');
@@ -958,7 +963,7 @@ function ControllerPanel(props) {
     stage: controllerStage,
     onStageChange: setControllerStage,
     telemetry: h(React.Fragment, null,
-      h(CollaborationTelemetry, { rows: taskRows, pendingCount: pendingIds.size, onOpen: openTaskList }),
+      h(CollaborationTelemetry, { rows: taskRows, pendingCount: pendingIds.size, mapOpen: controllerStage === 'map', onOpen: toggleCollaborationMap }),
       controllerStage === 'chat' && frontierChallenge ? h(SotaSummary, { query: props.query, challenge: frontierChallenge,
         account: taskAccount, active: workbenchActive && view === 'controller', revision: JSON.stringify([authRevision, taskRevision, taskRetry]) }) : null),
     frontier: h(React.Fragment, null,

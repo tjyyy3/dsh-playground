@@ -9999,7 +9999,7 @@ test('[tasks-rail] summarizes each challenge and names the unassociated group', 
   const rows = [{ childId: 'a', state: 'running', challenge }, { childId: 'b', state: 'settled', terminalText: 'result', challenge },
     { childId: 'c', state: 'unknown' }];
   const { map } = await codexSidebarFixture(t, undefined, { taskRows: rows });
-  assert.match(text(map()), /2 个关联任务/);
+  assert.match(text(map()), /2 个关联 Agent 任务/);
   assert.match(text(map()), /没有对上赛题的任务.*状态未知/);
 });
 
@@ -14229,6 +14229,77 @@ test('[phase2] telemetry excludes maintenance, preserves the full caption and op
   assert.equal(findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-card' && node.props['aria-pressed']).length, 0);
 });
 
+test('[phase2 capsule] the capsule toggles map and chat from every controller stage without changing navigation entries', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'worker', state: 'running', challenge: railChallenge }] });
+  const { f } = panel;
+  let content;
+  const renderSlot = panel.props.renderSlot;
+  panel.props.renderSlot = (name, input) => {
+    if (name === 'playground.controller.session') content = input;
+    return renderSlot(name, input);
+  };
+  const capsule = () => f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  for (const stage of ['chat', 'frontier', 'trajectory']) {
+    panel.render(); content.onStageChange(stage);
+    capsule().props.onClick();
+    panel.render();
+    assert.equal(content.stage, 'map', `${stage} enters map`);
+    capsule().props.onClick();
+    panel.render();
+    assert.equal(content.stage, 'chat', 'a second capsule click returns to chat');
+    assert.equal(capsule().props['aria-pressed'], false);
+    assert.match(capsule().props['aria-label'], /^打开协同图谱/);
+    assert.equal(text(f.find(capsule(), (node) => node.props?.className === 'pg-collaboration-telemetry-action-short')), '图谱');
+  }
+  capsule().props.onClick();
+  assert.equal(capsule().props['aria-pressed'], true);
+  assert.match(capsule().props['aria-label'], /^返回主控对话/);
+  assert.equal(text(f.find(capsule(), (node) => node.props?.className === 'pg-collaboration-telemetry-action-short')), '对话');
+  buttonLabeled(f, panel.sidebar(), '查看协同图谱').props.onClick();
+  panel.render();
+  assert.equal(content.stage, 'map', 'explicit map navigation stays one-way');
+});
+
+test('[phase2 capsule] toggling retains map selection, filter and native chat adapter without focusing the map heading', async (t) => {
+  const second = { ...railChallenge, id: 'other-challenge', title: 'Other challenge' };
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'first', label: 'First worker', state: 'unknown', challenge: railChallenge },
+    { childId: 'second', label: 'Second worker', state: 'ended', challenge: second,
+      liveEnd: { stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'Keep this result' }] } },
+  ] });
+  const { f } = panel;
+  panel.selectTask('second');
+  const capsule = () => f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  const mapped = panel.stage();
+  const adapter = f.find(mapped, (node) => node.type === 'native-content').props.options.slots.views;
+  const picker = f.find(mapped, (node) => node.props?.className === 'pg-collaboration-selector').props.children.flat(Infinity).find((node) => node?.type === 'select');
+  picker.props.onChange({ target: { value: JSON.stringify([railBase, railChallenge.id]) } });
+  let headingFocus = 0;
+  f.find(mapped, (node) => node.type === 'h2' && text(node) === '协同图谱').props.ref({ focus: () => headingFocus++ });
+  capsule().props.onClick();
+  assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-native-stage').props.style.display, 'flex');
+  capsule().props.onClick();
+  const returned = panel.stage();
+  const choice = f.find(returned, (node) => node.props?.className === 'pg-collaboration-selector').props.children.flat(Infinity).find((node) => node?.type === 'select');
+  assert.equal(choice.props.value, JSON.stringify([railBase, railChallenge.id]));
+  assert.ok(f.find(returned, (node) => node.props?.['data-child-id'] === 'second').props['aria-pressed']);
+  assert.match(text(panel.inspector()), /Keep this result/);
+  assert.equal(f.find(returned, (node) => node.type === 'native-content').props.options.slots.views, adapter);
+  panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[2] === 'map');
+  assert.equal(headingFocus, 0, 'capsule toggling must not scroll the map back to its heading');
+});
+
+test('[phase2 capsule] map counts describe linked tasks independently of submission attempts', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'reading', label: 'Read challenge', mode: 'continuable', state: 'settled', attemptCount: 8, challenge: railChallenge },
+  ] });
+  const { f } = panel;
+  const map = panel.map();
+  assert.equal(findAll(map, (node) => node.props?.className === 'pg-collaboration-card').length, 1);
+  assert.match(text(f.find(map, (node) => node.props?.className === 'pg-collaboration-hub')), /1 个关联 Agent 任务/);
+  assert.match(text(f.find(map, (node) => node.props?.className === 'pg-collaboration-scope')), /当前工作区主控关联.*一个任务可有多次提交.*提交记录与评分/);
+});
+
 test('[phase2] telemetry pending quotas are scoped to the verified account and platform', async (t) => {
   const rows = ['same', 'other-account', 'other-platform'].map((childId) => ({ childId, mode: 'continuable', state: 'running', challenge: railChallenge }));
   const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
@@ -14442,7 +14513,7 @@ test('[phase2] unannotated workers use a stationary controller hub and two worke
   panel.openMap(); panel.map(); resize();
   const map = panel.map();
   const hub = f.find(map, (node) => node.props?.className === 'pg-collaboration-hub');
-  assert.match(text(hub), /工作区主控.*5 个关联任务/);
+  assert.match(text(hub), /工作区主控.*5 个关联 Agent 任务/);
   assert.equal(hub.props.style['--pg-map-rows'], 3);
   assert.equal(f.find(map, (node) => node.props?.className === 'pg-collaboration-graph').props['data-explicit'], false);
   const cards = findAll(map, (node) => node.props?.className === 'pg-collaboration-card');
