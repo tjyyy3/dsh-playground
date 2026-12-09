@@ -1,3 +1,4 @@
+import { SotaSummary } from '../controller/sota-frontier.js';
 import { currentLanguage, msg } from '../shared/preferences.js';
 import * as React from 'react';
 import { useDrawerFocus } from '../shared/drawer.js';
@@ -23,38 +24,57 @@ function DispatchChallengeButton({ challenge, handoff, beforeDispatch, primary =
 
 function overviewSection(title, children) {
   return h('section', { className: 'pg-detail-section', 'aria-label': title },
-    h('h3', { className: 'pg-detail-rule' }, title), children);
+    h('h4', { className: 'pg-detail-rule' }, title), children);
 }
 
 function missingDetail(text) {
   return h('p', { className: 'pg-detail-note' }, h('span', { 'aria-hidden': true }, 'ⓘ'), text);
 }
 
-function challengeOverview(detail, progress) {
+const roundClock = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function renderMarkdown(text, fallback, renderFactorySlot) {
+  if (typeof renderFactorySlot === 'function') {
+    try {
+      return renderFactorySlot('conversation.chat.reasoning.content', { text, running: false }, { fallback }) || fallback;
+    } catch { /* Keep text readable when the host content factory is unavailable. */ }
+  }
+  return fallback;
+}
+
+function challengeOverview(detail, progress, renderFactorySlot) {
   const content = !detail.contentGated && typeof detail.content === 'string' ? detail.content : '';
   const firstParagraph = content.trim().split(/\r?\n\s*\r?\n/, 1)[0] || '';
   const excerpt = Array.from(firstParagraph);
-  const summary = !detail.contentGated && excerpt.length
+  const summary = !detail.contentGated && !/^#{1,6}\s+/.test(firstParagraph) && excerpt.length
     ? (excerpt.length > 240 ? `${excerpt.slice(0, 240).join('')}…` : firstParagraph)
     : '';
   const { workspace, submissions, partial } = progress || {};
   const { controllers, running, unknown, participation } = workspace || {};
   const controllerLabel = running ? msg(`主控任务 · ${running} 个运行中`, `Controller tasks · ${running} running`)
     : unknown ? msg('主控任务 · 状态未知', 'Controller tasks · Status unknown') : msg('主控任务', 'Controller tasks');
+  let deadline;
+  if (detail.roundEndAt) {
+    const parts = Object.fromEntries(roundClock.formatToParts(new Date(detail.roundEndAt)).map(({ type, value }) => [type, value]));
+    deadline = msg(`本轮截止：${parts.month} 月 ${parts.day} 日 ${parts.hour}:${parts.minute}（北京时间）`,
+      `Round deadline: ${parts.month}/${parts.day} ${parts.hour}:${parts.minute} (Beijing time)`);
+  }
   const limit = detectStatementLimit(content);
-  const scope = limit?.period === 'day' ? msg('每天', ' per day') : limit?.period === 'total' ? msg('每人', ' per participant') : '';
+  const scope = limit?.period === 'day' ? msg('每天', ' per day') : limit?.period === 'total' ? msg('累计', ' in total') : '';
   const submissionCount = partial && submissions !== undefined ? `≥ ${submissions}` : submissions ?? '—';
   const metric = (label, value) => h('div', null, h('dt', null, label), h('dd', null, value));
   return [
-    summary ? h('p', { key: 'summary', className: 'pg-detail-summary', 'aria-label': msg('摘要', 'Summary') }, summary) : null,
-    h('div', { key: 'scoring' }, overviewSection(msg('评分构成', 'Scoring breakdown'), missingDetail(
-      msg('未查到评分构成。题面写明或平台返回后，这里会标出来源。', 'No scoring breakdown was found. Its source will be shown once available in the statement or from the platform.')))),
-    h('div', { key: 'limits' }, overviewSection(msg('提交物限制', 'Artifact limits'), missingDetail(
-      msg('未查到提交物限制。题面写明或平台返回后，这里会标出来源。', 'No artifact limits were found. Their source will be shown once available in the statement or from the platform.')))),
+    summary ? h('div', { key: 'summary', className: 'pg-detail-summary pg-statement-body', 'aria-label': msg('摘要', 'Summary') },
+      renderMarkdown(summary, h('p', { className: 'pg-detail-summary' }, summary), renderFactorySlot)) : null,
+    detail.contentGated === true ? h('div', { key: 'rules' }, overviewSection(msg('评分和交付', 'Scoring and deliverables'),
+      h('p', { className: 'pg-note' }, msg('题面需要权限，请在网页中查看', 'Access is required. Open the statement on the web.')))) : null,
+    deadline && h('p', { key: 'deadline' }, h('time', { dateTime: detail.roundEndAt }, deadline)),
     h('div', { key: 'quota', 'aria-label': msg('提交次数上限', 'Submission limit') }, missingDetail(limit
       ? msg(`题面写明${scope}最多提交 ${limit.limit} 次。`, `The statement specifies a limit of ${limit.limit} submissions${scope}.`)
       : msg('未查到提交次数上限。题面写明或平台返回上限后，这里会标出来源。', 'No submission limit was found. Its source will be shown once available in the statement or from the platform.'))),
-    h('div', { key: 'progress', className: 'pg-detail-progress-grid' },
+    progress && h('div', { key: 'progress', className: 'pg-detail-progress-grid' },
       overviewSection(msg('我的进度 · 当前账号', 'My progress · Current account'),
         h('dl', { className: 'pg-detail-progress' }, metric(msg('累计提交', 'Lifetime submissions'), submissionCount))),
       overviewSection(msg('本地任务', 'Local tasks'), h('dl', { className: 'pg-detail-progress' },
@@ -62,14 +82,19 @@ function challengeOverview(detail, progress) {
   ];
 }
 
-function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competition, group, progress, close, focusFallback }) {
+function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, onRequestSubmit, requestSubmitDisabled, onReturnToChat, competition, group, progress, account, baseUrl, close, focusFallback, initialTab = 'overview' }) {
   const [detail, setDetail] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
-  const [expanded, setExpanded] = React.useState(false);
-  const [tab, setTab] = React.useState('overview');
+  const initialSection = ['statement', 'resources'].includes(initialTab) ? initialTab : 'overview';
+  const [activeSection, setActiveSection] = React.useState(initialSection);
+  const bodyRef = React.useRef(null);
+  const sectionRefs = React.useRef({ overview: null, statement: null, resources: null });
+  const initialJump = React.useRef(null);
+  const pendingJump = React.useRef(initialSection !== 'overview' ? initialSection : null);
+  const loadedChallenge = React.useRef(null);
   const [copyStatus, setCopyStatus] = React.useState('');
-  const tabId = React.useId();
+  const sectionId = React.useId();
   const [status, setStatus] = React.useState(null);
   // Mutable holder (not render state): only the newest read may update the drawer, and none after closing.
   const [latest] = React.useState(() => ({ controller: null, closed: false }));
@@ -88,6 +113,7 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
         if (result.contentGated === true) handoff.gatedIds.add(challengeId);
         else if (result.contentGated === false && String(result.id) === challengeId) handoff.gatedIds.delete(challengeId);
       }
+      loadedChallenge.current = challengeId;
       setDetail(result); setStatus(['赛题详情已读取。', 'Challenge details loaded.']);
     } catch {
       if (latest.controller !== controller) return;
@@ -109,9 +135,44 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
   focus.dismiss = dismiss;
   React.useEffect(() => {
     latest.closed = false;
+    setDetail(null);
+    setActiveSection(initialSection);
+    initialJump.current = null;
+    pendingJump.current = initialSection !== 'overview' ? initialSection : null;
     load();
     return () => { latest.closed = true; latest.controller?.abort(); latest.controller = null; };
   }, [query, challengeId]);
+  const jumpTo = (id) => {
+    setActiveSection(id);
+    const body = bodyRef.current;
+    const target = sectionRefs.current[id];
+    if (!body || !target) {
+      pendingJump.current = id;
+      return;
+    }
+    pendingJump.current = null;
+    const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const behavior = reducedMotion ? 'auto' : 'smooth';
+    // The positioned body is the offset parent of each direct section. Scroll only this reader.
+    if (typeof body.scrollTo === 'function') body.scrollTo({ top: target.offsetTop, behavior });
+    else target.scrollIntoView?.({ behavior, block: 'start' });
+  };
+  React.useEffect(() => {
+    if (!detail || loadedChallenge.current !== challengeId || initialJump.current === challengeId) return;
+    initialJump.current = challengeId;
+    if (pendingJump.current) jumpTo(pendingJump.current);
+  }, [detail, challengeId, initialSection]);
+  const onScroll = () => {
+    const body = bodyRef.current;
+    if (!body || !detail) return;
+    let current = 'overview';
+    for (const id of ['overview', 'statement', 'resources']) {
+      const target = sectionRefs.current[id];
+      if (target && target.offsetTop <= body.scrollTop + 1) current = id;
+    }
+    if (body.scrollHeight > body.clientHeight && body.scrollTop + body.clientHeight >= body.scrollHeight - 2) current = 'resources';
+    if (current !== activeSection) setActiveSection(current);
+  };
   const shown = detail || challenge;
   const title = msg(shown.titleZh || shown.title, shown.title || shown.titleZh) || challengeId;
   const statusLabel = shown.status && (locales[currentLanguage()].states[shown.status] || shown.status);
@@ -124,32 +185,32 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
   const tags = Array.isArray(shown.tags) ? [...new Set(shown.tags.filter((tag) => typeof tag === 'string' && tag))] : [];
   const resources = Array.isArray(detail?.resources) ? detail.resources.filter((item) => item && typeof item === 'object') : [];
   const content = typeof detail?.content === 'string' ? detail.content : '';
-  const tabs = [['overview', msg('概览', 'Overview')], ['statement', msg('题面全文', 'Full statement')],
+  const sections = [['overview', msg('概览', 'Overview')], ['statement', msg('题面全文', 'Full statement')],
     ['resources', detail ? msg(`资源 · ${resources.length}`, `Resources · ${resources.length}`) : msg('资源', 'Resources')]];
-  const useTabKeys = (event, index) => {
+  const useNavKeys = (event, index) => {
     const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
     if (!keys.includes(event.key)) return;
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
-      : (index + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? sections.length - 1
+      : (index + (event.key === 'ArrowLeft' ? -1 : 1) + sections.length) % sections.length;
     event.preventDefault();
-    setTab(tabs[next][0]);
-    event.currentTarget.parentElement?.querySelectorAll('[role="tab"]')[next]?.focus();
+    jumpTo(sections[next][0]);
+    event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
   };
-  const copyId = async () => {
+  const copyText = async (value, success) => {
     try {
-      await navigator.clipboard.writeText(challengeId);
-      setCopyStatus(msg('已复制题目编号', 'Challenge ID copied'));
+      await navigator.clipboard.writeText(value);
+      if (!latest.closed) setCopyStatus(success);
     } catch {
-      setCopyStatus(msg('复制失败，请选中编号后复制。', 'Copy failed. Select the ID to copy it.'));
+      if (!latest.closed) setCopyStatus(msg('复制失败，请选中文本后复制。', 'Copy failed. Select the text to copy it.'));
     }
   };
   const renderStatement = () => {
     if (detail.contentGated) return h('p', { className: 'pg-note' }, msg('题面需要权限，请在网页中查看', 'Access is required. Open the statement on the web.'));
-    if (!content) return h('p', { className: 'pg-note' }, msg('这道题没有题面文字。', 'No statement text is available.'));
-    return [h('button', { key: 'toggle', type: 'button', className: 'pg-button', 'aria-expanded': expanded, onClick: () => setExpanded(!expanded) },
-      expanded ? msg('收起题面', 'Collapse statement') : msg('展开题面', 'Expand statement')),
-    expanded ? h('pre', { key: 'statement', className: 'pg-statement', tabIndex: 0, 'aria-label': msg('题面全文', 'Full challenge statement') }, content) : null,
-    expanded && detail.truncated ? h('p', { key: 'truncated', className: 'pg-detail-note' }, Number.isSafeInteger(detail.contentLimit) && detail.contentLimit > 0
+    if (!content.trim()) return h('p', { className: 'pg-note' }, msg('暂无可读题面，请在网页中查看。', 'No statement text is available. Open the challenge on the web.'));
+    const fallback = h('pre', { className: 'pg-statement' }, content);
+    const body = renderMarkdown(content, fallback, renderFactorySlot);
+    return [h('div', { key: 'statement', className: 'pg-statement-body' }, body),
+    detail.truncated ? h('p', { key: 'truncated', className: 'pg-detail-note' }, Number.isSafeInteger(detail.contentLimit) && detail.contentLimit > 0
       ? msg(`题面超过 ${detail.contentLimit} 字，这里只显示前 ${detail.contentLimit} 字；完整题面请在网页中查看。`, `Showing the first ${detail.contentLimit} characters. Open the challenge on the web to read the full statement.`)
       : msg('题面过长，这里只显示前一部分；完整题面请在网页中查看。', 'Only the beginning of the statement is shown. Open the challenge on the web to read the rest.')) : null];
   };
@@ -158,7 +219,11 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
       h('strong', null, item.name || msg('未命名资源', 'Unnamed resource')),
       [item.kind, item.role].filter(Boolean).length ? h('span', { className: 'pg-note' }, ` · ${[item.kind, item.role].filter(Boolean).join(' · ')}`) : null,
       item.description ? h('p', { className: 'pg-note' }, item.description) : null,
-      item.source ? h('p', { className: 'pg-note pg-path' }, msg(`来源：${item.source}`, `Source: ${item.source}`)) : null)))
+      item.source ? h('div', null,
+        h('p', { className: 'pg-note pg-path' }, msg(`来源：${item.source}`, `Source: ${item.source}`)),
+        h('button', { type: 'button', className: 'pg-button',
+          'aria-label': msg(`复制来源：${item.name || '未命名资源'}`, `Copy source: ${item.name || 'Unnamed resource'}`),
+          onClick: () => copyText(item.source, msg('已复制资源来源', 'Resource source copied')) }, msg('复制来源', 'Copy source'))) : null)))
     : h('p', { className: 'pg-note' }, msg('这道题没有列出资源。', 'No resources are listed for this challenge.'));
   return h('div', { className: 'pg-drawer-backdrop', 'data-drawer': 'challenge', onMouseDown: dismiss },
     h('aside', { className: 'pg-drawer pg-challenge-drawer', role: 'dialog', 'aria-modal': true, 'aria-label': msg(`${title} 赛题详情`, `Challenge details: ${title}`), 'aria-busy': busy, onMouseDown: (event) => event.stopPropagation(), ref: (node) => { focus.dialog = node; } },
@@ -166,7 +231,8 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
       h('p', { className: 'pg-sr-only', role: 'status', 'aria-live': 'polite' }, status && msg(...status)),
       h('div', { className: 'pg-detail-top' },
         h('span', { className: 'pg-detail-id', 'aria-label': msg(`题目编号：${challengeId}`, `Challenge ID: ${challengeId}`) }, challengeId),
-        h('button', { className: 'pg-button pg-detail-copy', type: 'button', 'aria-label': msg('复制题目编号', 'Copy challenge ID'), onClick: copyId },
+        h('button', { className: 'pg-button pg-detail-copy', type: 'button', 'aria-label': msg('复制题目编号', 'Copy challenge ID'),
+          onClick: () => copyText(challengeId, msg('已复制题目编号', 'Challenge ID copied')) },
           h('span', { className: 'pg-detail-copy-icon', 'aria-hidden': true })),
         h('span', { className: 'pg-detail-copy-status', role: 'status' }, copyStatus),
         h('button', { type: 'button', className: 'pg-button pg-drawer-close', onClick: dismiss, 'aria-label': msg('关闭赛题详情', 'Close challenge details') },
@@ -176,23 +242,32 @@ function ChallengeDetailDrawer({ challenge, query, handoff, requestTask, competi
         h('div', { className: 'pg-detail-facts' },
           statusLabel ? h('span', { className: 'pg-badge', 'data-tone': statusTone(shown.status) }, statusLabel) : null,
           facts.map((fact, index) => h('span', { key: index, className: 'pg-badge' }, fact)))),
-      h('div', { className: 'pg-detail-tabs', role: 'tablist', 'aria-label': msg('赛题详情分区', 'Challenge detail sections') },
-        tabs.map(([id, label], index) => h('button', { type: 'button', className: 'pg-button', key: id, id: `${tabId}-${id}`,
-          role: 'tab', 'aria-selected': tab === id, 'aria-controls': `${tabId}-panel-${id}`, tabIndex: tab === id ? 0 : -1,
-          onClick: () => setTab(id), onKeyDown: (event) => useTabKeys(event, index) }, label))),
-      h('div', { className: 'pg-detail-body', role: 'tabpanel', id: `${tabId}-panel-${tab}`, 'aria-labelledby': `${tabId}-${tab}`, tabIndex: 0 },
+      h('nav', { className: 'pg-detail-nav', 'aria-label': msg('赛题详情分区', 'Challenge detail sections') },
+        sections.map(([id, label], index) => h('button', { type: 'button', className: 'pg-button', key: id, id: `${sectionId}-nav-${id}`,
+          'aria-current': activeSection === id ? 'location' : undefined, 'aria-controls': `${sectionId}-${id}`,
+          onClick: () => jumpTo(id), onKeyDown: (event) => useNavKeys(event, index) }, label))),
+      h('div', { className: 'pg-detail-body', role: 'region', 'aria-label': msg('赛题详情正文', 'Challenge detail content'), tabIndex: 0, ref: bodyRef, onScroll },
         failed ? h('div', { className: 'pg-detail-section' },
           h('p', { className: 'pg-error', role: 'alert' }, msg('赛题详情读取失败，请稍后重试，或在网页中查看。', 'Could not load challenge details. Try again later or open the challenge on the web.')),
           h('button', { type: 'button', className: 'pg-button', disabled: busy, onClick: load }, busy ? msg('正在读取…', 'Loading…') : msg('重试', 'Retry'))) : null,
         busy && !detail && !failed ? h('p', { className: 'pg-note' }, msg('正在读取赛题详情…', 'Loading challenge details…')) : null,
-        detail && tab === 'overview' ? challengeOverview(detail, progress) : null,
-        detail && tab === 'statement' ? renderStatement() : null,
-        detail && tab === 'resources' ? renderResources() : null,
-        tab === 'overview' && tags.length ? h('ul', { className: 'pg-detail-tags', 'aria-label': msg('标签', 'Tags') },
-          tags.map((tag) => h('li', { key: tag, className: 'pg-badge' }, tag))) : null),
+        detail ? sections.map(([id, label]) => h('section', { key: id, id: `${sectionId}-${id}`, 'data-section': id,
+          'aria-labelledby': `${sectionId}-head-${id}`, ref: (node) => { sectionRefs.current[id] = node; } },
+          h('h3', { className: 'pg-detail-section-head', id: `${sectionId}-head-${id}` },
+            id === 'resources' && !resources.length ? msg('资源', 'Resources') : label),
+          id === 'overview' ? [
+            ...challengeOverview(detail, progress, renderFactorySlot),
+            !detail.contentGated && baseUrl ? h(SotaSummary, { key: 'sota', query, challenge: { id: challengeId, baseUrl }, account }) : null,
+            tags.length ? h('ul', { key: 'tags', className: 'pg-detail-tags', 'aria-label': msg('标签', 'Tags') },
+              tags.map((tag) => h('li', { key: tag, className: 'pg-badge' }, tag))) : null,
+          ] : id === 'statement' ? renderStatement() : renderResources())) : null),
       h('footer', { className: 'pg-detail-footer' },
+        onRequestSubmit ? h('button', { type: 'button', className: 'pg-button pg-primary', disabled: requestSubmitDisabled || detail?.contentGated === true,
+          onClick: () => { dismiss(); onRequestSubmit(); } }, msg('请求提交', 'Request submission')) : null,
+        onReturnToChat ? h('button', { type: 'button', className: 'pg-button',
+          onClick: () => { dismiss(); onReturnToChat(); } }, msg('回到主控对话', 'Back to controller chat')) : null,
         handoff ? h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true }) : null,
-        requestTask ? h('button', { type: 'button', className: 'pg-button', disabled: detail?.contentGated === true || handoff?.gatedIds?.has(challengeId) || undefined,
+        requestTask ? h('button', { type: 'button', className: handoff ? 'pg-button' : 'pg-button pg-primary', disabled: detail?.contentGated === true || handoff?.gatedIds?.has(challengeId) || undefined,
           onClick: () => { dismiss(); requestTask({ id: challengeId, title, mode: 'participate' }); } }, msg('开始参赛任务', 'Start participation task')) : null,
         openWebButton(detail?.webUrl || challenge.webUrl, title, { label: msg('在网页中查看', 'View on the web'), className: 'pg-detail-web' }))));
 }

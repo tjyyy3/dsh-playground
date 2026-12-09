@@ -7,6 +7,46 @@ import { registerWorkbenchQueries } from '../lib/queries.js';
 import { createWorkflow } from '../lib/workflow.js';
 import { credentialRecords, mountAccountHost } from './fixtures/account-credentials.mjs';
 
+test('[solution-picker] strict scoped browser contract preserves nested submission shapes', async () => {
+  let service, descriptor;
+  const browser = { signal: new AbortController().signal };
+  const ctx = { get: () => ({ browserPeer: browser }), invocation: { peer: {} },
+    provide: (_, value) => { service = value; }, typert: { register: ({ invocations }) => {
+      descriptor = invocations.find(({ method }) => method === 'solutionPicker');
+    } } };
+  registerWorkbenchQueries(ctx, {}, {});
+  const schema = descriptor.parameters[0].codec.create();
+  const scope = { workspaceId: 'workspace', baseUrl: 'https://example.test/tenant', challengeId: 'challenge' };
+  const requestId = crypto.randomUUID();
+  assert.equal(descriptor.cancellation.parameter, 'signal');
+  assert.deepEqual(schema.parse({ ...scope, action: 'list' }), { ...scope, action: 'list' });
+  assert.equal(schema.safeParse({ ...scope, action: 'preflight', sessionId: 'task', requestId }).success, true);
+  for (const submission of [{ action: 'request', bundle_path: 'result.zip', exactMaterials: true },
+    { action: 'status' }, { action: 'confirm_quota', requestId, expectedMaterials: { trace_path: 'trace.jsonl' } },
+    { action: 'cancel', requestId }]) {
+    for (const nested of [submission, { ...submission, sessionId: 'task' }]) {
+      assert.equal(schema.safeParse({ ...scope, action: 'submission', sessionId: 'task', submission: nested }).success, true);
+    }
+  }
+  for (const input of [{ ...scope, action: 'list', sessionId: 'task' },
+    { ...scope, action: 'list', controllerId: 'spoofed' }, { ...scope, action: 'list', baseUrl: undefined },
+    { ...scope, action: 'preflight', sessionId: 'task' },
+    { ...scope, action: 'preflight', sessionId: 'task', requestId, prompt: 'invented' },
+    { ...scope, action: 'submission', sessionId: 'task', submission: { action: 'request', sessionId: 'other' } },
+    { ...scope, action: 'submission', sessionId: 'task', submission: { action: 'request', user_confirmed_limit: true } }]) {
+    assert.equal(schema.safeParse(input).success, false, JSON.stringify(input));
+  }
+  for (const input of [{ ...scope, action: 'list' }, { ...scope, action: 'preflight', sessionId: 'task', requestId },
+    { ...scope, action: 'submission', sessionId: 'task', submission: { action: 'status' } }]) {
+    assert.equal((await service.solutionPicker(input)).error.code, 'user_action_required');
+  }
+  ctx.invocation.peer = browser;
+  const disconnected = new AbortController();
+  browser.signal = disconnected.signal;
+  disconnected.abort();
+  assert.equal((await service.solutionPicker({ ...scope, action: 'list' })).error.code, 'user_action_required');
+});
+
 test('the browser collects each Host account verification once and the Host clears its saved credential before checking it', async (t) => {
   const peer = {}, events = new Map(), saved = new Map(), ambient = new Map(), reads = [], cleanups = [];
   let work, service, invocations, cleanupBlocked = false, reservationBlocked = false;
@@ -88,6 +128,28 @@ test('the browser collects each Host account verification once and the Host clea
   assert.equal(reads.includes('synthetic-blocked'), false);
 });
 
+test('[onboarding] the local CLI query accepts no commands and runs independently of auth', async () => {
+  const peer = {};
+  const calls = [];
+  let service, invocations;
+  const ctx = { provide: (_, value) => { service = value; }, typert: { register: (descriptor) => { invocations = descriptor.invocations; } },
+    get: () => ({ browserPeer: peer }), invocation: { peer: {} } };
+  registerWorkbenchQueries(ctx, {}, {}, undefined, undefined, undefined, { cli: {
+    checkVersion: (signal, options) => {
+      calls.push({ signal, options });
+      return { status: 'runnable', version: '1.2.3', observedAt: 42 };
+    },
+  } });
+  const schema = invocations.find(({ method }) => method === 'query').parameters[0].codec.create();
+  assert.equal(schema.safeParse({ action: 'cli_version', command: 'custom' }).success, false);
+  const input = schema.parse({ action: 'cli_version' });
+  assert.deepEqual(await service.query(input), { status: 'failed' });
+  ctx.invocation.peer = peer;
+  const signal = new AbortController().signal;
+  assert.deepEqual(await service.query(input, signal), { status: 'runnable', version: '1.2.3', observedAt: 42 });
+  assert.deepEqual(calls, [{ signal, options: { includeObservation: true } }]);
+});
+
 test('only the admitted browser peer can request a DSH-managed update', async () => {
   const peer = {};
   let service, calls = 0;
@@ -125,7 +187,7 @@ test('challenge dispatch admits only the exact workspace, session, challenge and
   }
 });
 
-// Client-side behavior of the workbench reads is covered in client.test.mjs.
+// Client-side behavior of the workbench reads is covered in client/*.test.mjs.
 test('the session-free query contract admits only reads and forwards cancellation', async () => {
   const services = new Map();
   const calls = [];
@@ -330,13 +392,141 @@ test('the attempt query accepts a platform and challenge for the requested id an
     { id: 62532, status: 'queued', scoringState: { state: 'queued', scoreIsFinal: false } });
   assert.deepEqual(calls, [[62532, { signal }, input]]);
   assert.equal(schema.safeParse({ action: 'attempt', attemptId: 62532 }).success, true);
+  const scoringInput = { ...input, includeScoringDetails: true, expectedAccountId: '17' };
+  await services.get('playgroundQueries').query(schema.parse(scoringInput), signal);
+  assert.deepEqual(calls.at(-1), [62532, { signal }, scoringInput]);
   for (const invalid of [{ action: 'attempt' }, { action: 'attempt', attemptId: 0 }, { action: 'attempt', attemptId: -3 }, { action: 'attempt', attemptId: 1.5 },
     { action: 'attempt', attemptId: '12' }, { action: 'attempt', attemptId: null }, { action: 'attempt', attemptId: 2 ** 60 },
     { action: 'attempt', attemptId: 1, sessionId: 'A' }, { action: 'attempt', attemptId: 1, per_page: 10 }, { action: 'attempt', attempt_id: 1 },
     { action: 'attempt', attemptId: 1, confirm: true }, { action: 'attempt', attemptId: 1, challengeId: '' },
-    { action: 'attempt', attemptId: 1, baseUrl: 7 }]) {
+    { action: 'attempt', attemptId: 1, baseUrl: 7 }, { ...input, expectedAccountId: '17' },
+    { ...scoringInput, expectedAccountId: 17 }, { ...scoringInput, expectedAccountId: '' }]) {
     assert.equal(schema.safeParse(invalid).success, false, JSON.stringify(invalid));
   }
+});
+
+test('the Host score detail returns feedback for the displayed account or an anonymous reader', async (t) => {
+  let token = 'fixture-owner';
+  let credentialReads = 0;
+  let pausedAttempt;
+  let attemptStatus = 200;
+  let identityStatus = 200;
+  let identityHasId = true;
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, { method, headers, credentials }) => {
+    const { pathname } = url;
+    const { authorization } = headers;
+    requests.push({ pathname, method, authorization, credentials });
+    if (pathname === '/api/auth/me') {
+      if (identityStatus !== 200) return Response.json({ message: 'Identity failure' }, { status: identityStatus });
+      if (!identityHasId) return Response.json({ name: 'Known name' });
+      return Response.json({ id: authorization === 'Bearer fixture-owner' ? 17 : 42 });
+    }
+    assert.equal(pathname, '/api/attempts/62532');
+    if (pausedAttempt) {
+      pausedAttempt.started.resolve();
+      await pausedAttempt.release.promise;
+    }
+    if (attemptStatus !== 200) return Response.json({ message: 'Platform detail' }, { status: attemptStatus });
+    return Response.json({ id: 62532, challengeId: 'challenge-a', score: 70, scoringDetails: {
+      summary: authorization === 'Bearer fixture-owner' ? 'Owner feedback' : authorization ? 'Other account feedback' : 'Public feedback',
+    } });
+  });
+  const records = credentialRecords();
+  records.resolve = async (key) => {
+    assert.equal(key, 'PLAYGROUND_TOKEN');
+    credentialReads++;
+    return { value: token, source: 'file' };
+  };
+  const { service, dispose } = mountAccountHost(records, new Set());
+  t.after(dispose);
+  const input = { action: 'attempt', attemptId: 62532, challengeId: 'challenge-a' };
+  const feedback = { ...input, includeScoringDetails: true };
+  const ownFeedback = { ...feedback, expectedAccountId: '17' };
+
+  await t.test('ordinary lookup strips feedback and keeps the normal credential', async () => {
+    const before = requests.length;
+    const value = await service.query(input);
+    assert.equal(value.score, 70);
+    assert.equal(value.scoringDetails, undefined);
+    assert.deepEqual(requests.slice(before), [
+      { pathname: '/api/attempts/62532', method: 'GET', authorization: 'Bearer fixture-owner', credentials: undefined },
+    ]);
+  });
+
+  await t.test('anonymous lookup bypasses credential resolution and preserves public feedback', async () => {
+    const before = requests.length;
+    const reads = credentialReads;
+    const value = await service.query(feedback);
+    assert.deepEqual(value.scoringDetails, { summary: 'Public feedback' });
+    assert.deepEqual(requests.slice(before), [
+      { pathname: '/api/attempts/62532', method: 'GET', authorization: undefined, credentials: 'omit' },
+    ]);
+    assert.equal(credentialReads, reads);
+  });
+
+  await t.test('verified lookup uses one token for identity and feedback', async () => {
+    const before = requests.length;
+    const reads = credentialReads;
+    const value = await service.query(ownFeedback);
+    assert.deepEqual(value.scoringDetails, { summary: 'Owner feedback' });
+    assert.deepEqual(requests.slice(before), [
+      { pathname: '/api/auth/me', method: 'GET', authorization: 'Bearer fixture-owner', credentials: undefined },
+      { pathname: '/api/attempts/62532', method: 'GET', authorization: 'Bearer fixture-owner', credentials: undefined },
+    ]);
+    assert.equal(credentialReads - reads, 2);
+  });
+
+  await t.test('refuses a stale displayed account before requesting private feedback', async () => {
+    token = 'fixture-other';
+    const before = requests.length;
+    const value = await service.query(ownFeedback);
+    assert.equal(value.ok, false);
+    assert.equal(value.error.code, 'account_changed');
+    assert.equal(value.scoringDetails, undefined);
+    assert.deepEqual(requests.slice(before).map(({ pathname }) => pathname), ['/api/auth/me']);
+  });
+
+  await t.test('drops feedback when the credential changes before the response returns', async () => {
+    token = 'fixture-owner';
+    pausedAttempt = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+    const reading = service.query(ownFeedback);
+    await pausedAttempt.started.promise;
+    token = 'fixture-other';
+    pausedAttempt.release.resolve();
+    pausedAttempt = undefined;
+    const value = await reading;
+    assert.equal(value.ok, false);
+    assert.equal(value.error.code, 'account_changed');
+    assert.equal(value.scoringDetails, undefined);
+  });
+
+  await t.test('classifies score lookup and identity failures without exposing platform messages', async () => {
+    for (const [status, code] of [[401, 'authentication_required'], [403, 'forbidden'], [404, 'not_found'], [503, 'request_failed']]) {
+      attemptStatus = status;
+      assert.deepEqual(await service.query(feedback), { ok: false, error: { code, status } });
+    }
+    token = 'fixture-owner';
+    for (const [status, code] of [[401, 'authentication_required'], [403, 'forbidden']]) {
+      identityStatus = status;
+      const before = requests.length;
+      assert.deepEqual(await service.query(ownFeedback), { ok: false, error: { code, status } });
+      assert.deepEqual(requests.slice(before).map(({ pathname }) => pathname), ['/api/auth/me']);
+    }
+  });
+
+  await t.test('keeps an unverifiable reader distinct in both history and score detail queries', async () => {
+    identityStatus = 200;
+    identityHasId = false;
+    const before = requests.length;
+    const history = await service.query({ action: 'my_attempts', allChallenges: true, expectedAccountId: '17' });
+    const detail = await service.query(ownFeedback);
+    assert.equal(history.ok, false);
+    assert.equal(history.error.code, 'identity_unknown');
+    assert.equal(detail.ok, false);
+    assert.equal(detail.error.code, 'identity_unknown');
+    assert.deepEqual(requests.slice(before).map(({ pathname }) => pathname), ['/api/auth/me', '/api/auth/me']);
+  });
 });
 
 test('the challenge detail query accepts only a challengeId, trims it and forwards cancellation', async () => {
@@ -398,7 +588,7 @@ test('the catalog query forwards current and future period slugs so the Host can
     catalog: async (input) => { calls.push(input); return { ok: true, challenges: { items: [] } }; },
   });
   const schema = contribution.invocations.find((item) => item.method === 'query').parameters[0].codec.create();
-  for (const period of ['1', '2', '3', '4', '5', '12']) {
+  for (const period of ['1', '2', '3', '4', '5', '12', '2026-12', '2027-01']) {
     const input = { action: 'catalog', search: '', competition: 'bohr-product', period, sort: 'attempts', page: 2, per_page: 20 };
     await services.get('playgroundQueries').query(schema.parse(input), new AbortController().signal);
     assert.deepEqual(calls.at(-1), input);
@@ -407,11 +597,13 @@ test('the catalog query forwards current and future period slugs so the Host can
   assert.equal(schema.safeParse({ action: 'catalog', competition: 'pku', period: 'efficiency-2', refresh: true }).success, true);
   assert.equal(schema.safeParse({ action: 'catalog', competition: 'pku', period: '../science-1' }).success, false);
   assert.equal(schema.safeParse({ action: 'catalog', refresh: 'yes' }).success, false);
-  for (const period of ['', ' 1', '1 ', '01', '0', 'all', '第一期', '../1', '1'.repeat(41), 1, null, ['1'], {}]) {
+  for (const period of ['', ' 1', '1 ', '01', '0', 'all', '第一期', '../1', '1'.repeat(41), '2026-0', '2026-00',
+    '2026-13', '2026-12-01', '2026-12\n', 1, null, ['1'], {}]) {
     assert.equal(schema.safeParse({ action: 'catalog', competition: 'bohr-product', period }).success, false, JSON.stringify(period));
   }
   // A competition without periods, a season or no competition at all takes no period.
   for (const input of [{ competition: 'agent', period: '1' }, { competition: 'light-chasing', period: '1' }, { competition: 'knight-s4', period: '1' },
+    { competition: 'scientific-facilities', period: '2026-12' },
     { season: 's5', period: '1' }, { period: '1' }, { competition: 'nope', period: '1' }]) {
     assert.equal(schema.safeParse({ action: 'catalog', ...input }).success, false, JSON.stringify(input));
   }
@@ -420,7 +612,7 @@ test('the catalog query forwards current and future period slugs so the Host can
   assert.equal(periodMessage({ season: 's5', period: '1' }), 'period needs a competition');
   assert.equal(periodMessage({ competition: 'agent', period: '1' }), 'the chosen competition has no periods');
   assert.equal(schema.safeParse({ action: 'challenge', challengeId: 'c', period: '1' }).success, false);
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 8);
 });
 
 test('the catalog query forwards a group key only together with a period', async () => {
@@ -943,7 +1135,11 @@ test('[submit-page] reads account-wide pages and scoring totals without changing
   assert.deepEqual(first.scoringTotals, { final: 1, attention: 2 });
   assert.deepEqual(first.challenges.map(([id]) => id), ['gamma', 'beta', 'alpha']);
   assert.deepEqual(first.items.map(({ id }) => id), [3, 2]);
+  assert.equal(first.milestones.find(({ challengeId }) => challengeId === 'alpha').scoringState.displayScore, 71.5);
+  assert.deepEqual(first.milestones.map(({ authorId }) => authorId), ['member', 'member', 'member']);
   assert.equal(first.items[1].bundleNotReceived, true);
+  assert.equal(first.attemptEvidence, undefined);
+  assert.equal(query.safeParse({ ...input, baseUrl: client.baseUrl }).success, false);
   const next = await service.query(query.parse({ ...input, cursor: first.nextCursor }), signal);
   assert.deepEqual(next.items.map(({ id }) => id), [1]);
   assert.equal(next.nextCursor, null);
@@ -951,6 +1147,44 @@ test('[submit-page] reads account-wide pages and scoring totals without changing
   assert.equal(scoped.submissionCounts.lifetime, 1);
   assert.equal(scoped.scoringTotals, undefined);
   assert.equal(query.safeParse({ ...input, challengeId: 'beta' }).success, false);
+});
+
+test('controller history includes verified revisions outside the recent page', async () => {
+  let service, codec;
+  const ctx = { provide: (_, value) => { service = value; },
+    typert: { register: ({ invocations }) => { codec = invocations.find(({ method }) => method === 'query').parameters[0].codec.create(); } } };
+  const baseUrl = 'https://example.test/api';
+  const row = (attemptId, state, score) => ({
+    attemptId, challengeId: 'alpha', authorId: 'member', time: '2026-11-27T00:00:00Z', status: state,
+    scoringState: { state, ...(score !== undefined && { scoreIsFinal: true, displayScore: score }) },
+  });
+  const recent = [3, 4, 5, 6].map((id) => row(id, 'evaluating'));
+  let rows = [...recent, row(1, 'final', 61), row(2, 'final', 0), { ...row(7, 'final', 98), authorId: 'other-account' }];
+  let reads = 0;
+  const client = { baseUrl, getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => { reads++; return rows; } };
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const input = { action: 'my_attempts', allChallenges: true, limit: 4, baseUrl,
+    expectedAccountId: 'member', includeAttemptEvidence: true };
+  const read = (scope = {}) => service.query(codec.parse({ ...input, ...scope }), new AbortController().signal);
+  assert.equal((await read({ expectedAccountId: 'other-account' })).error.code, 'account_changed');
+  assert.equal((await read({ baseUrl: 'https://other.example.test/api' })).error.code, 'platform_changed');
+  assert.equal(reads, 0);
+  const first = await read();
+  assert.deepEqual(first.items.map(({ id }) => id), [6, 5, 4, 3]);
+  assert.deepEqual(Object.keys(first).sort(), ['attemptEvidence', 'baseUrl', 'items', 'ok']);
+  assert.deepEqual(first.items, first.attemptEvidence.slice(0, 4));
+  assert.deepEqual(first.attemptEvidence.filter(({ id }) => id < 3)
+    .map(({ id, scoringState }) => [id, scoringState.displayScore]), [[2, 0], [1, 61]]);
+  assert.ok(first.attemptEvidence.every(({ authorId }) => authorId === 'member'));
+
+  rows = [...recent, row(2, 'evaluating'), { ...row(1, 'final', 61), authorId: undefined }];
+  const partial = await read();
+  assert.ok(partial.partial);
+  assert.deepEqual(partial.items.map(({ id }) => id), [6, 5, 4, 3]);
+  assert.equal(partial.attemptEvidence.find(({ id }) => id === 2).scoringState.state, 'evaluating');
+  assert.equal(partial.attemptEvidence.some(({ id }) => id === 1), false);
+  assert.equal(reads, 2);
 });
 
 test('[authoring-local] restricts local authoring to the admitted browser and exact request fields', async () => {
@@ -977,4 +1211,183 @@ test('[authoring-local] restricts local authoring to the admitted browser and ex
   assert.equal((await service.authoring(schema.parse(input), requestSignal)).status, 'ready');
   assert.equal((await service.authoring(schema.parse({ ...input, action: 'preview' }), requestSignal)).status, 'ready');
   assert.deepEqual(calls, ['prepare', 'preview']);
+});
+
+test('scoped statement reads reject another platform and a configuration change during loading', async () => {
+  let service;
+  let resolve;
+  let reads = 0;
+  const client = { baseUrl: 'https://play.example/tenant/api' };
+  registerWorkbenchQueries({ provide: (_, value) => { service = value; }, typert: { register() {} } }, {
+    challenge: async (id) => {
+      reads++;
+      await new Promise((done) => { resolve = done; });
+      return { id, content: 'Private tenant statement' };
+    },
+  }, {}, undefined, undefined, client);
+  const input = { action: 'challenge', challengeId: 'same-id', baseUrl: 'https://play.example/other/api' };
+  assert.equal((await service.query(input)).error.code, 'scope_changed');
+  assert.equal(reads, 0);
+  input.baseUrl = 'https://play.example/tenant/';
+  const pending = service.query(input);
+  client.baseUrl = 'https://play.example/new/api';
+  resolve();
+  assert.equal((await pending).error.code, 'scope_changed');
+  assert.equal(reads, 1);
+});
+
+test('scoped statement reads accept equivalent web and API roots', async () => {
+  let service;
+  registerWorkbenchQueries({ provide: (_, value) => { service = value; }, typert: { register() {} } }, {
+    challenge: async (id) => ({ id, content: 'Statement' }),
+  }, {}, undefined, undefined, { baseUrl: 'https://play.example/tenant/api' });
+  assert.deepEqual(await service.query({ action: 'challenge', challengeId: 'x', baseUrl: 'https://play.example/tenant/' }),
+    { id: 'x', content: 'Statement' });
+});
+
+test('[frontier] public leaderboard filters final finite scores, keeps top-page ranks and caches per platform and challenge', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  let service, schema, calls = 0;
+  const rows = Array.from({ length: 30 }, (_, index) => ({ id: index + 1, challengeId: 'a', score: 100 - index,
+    scoringState: { scoreIsFinal: true }, authorId: 'public-account', authorName: 'Author', modelTag: 'Model', harness: 'Harness' }));
+  rows[0].scoringState = { state: 'queued' };
+  rows[1].status = 'failed';
+  rows[2].score = Infinity;
+  rows[3].score = '97';
+  rows[4].challengeId = 'other';
+  rows[29].score = 0;
+  const client = { baseUrl: 'https://a.example/api', async listAttempts(id, params, options) {
+    calls++;
+    assert.deepEqual(params, { sort: 'score', perPage: 30 });
+    assert.equal(options.signal, signal);
+    return { items: rows.map((row) => ({ ...row, challengeId: row.challengeId === 'a' ? id : row.challengeId })), total: 80 };
+  } };
+  const ctx = { provide: (_, value) => { service = value; }, typert: { register: ({ invocations }) => {
+    schema = invocations.find((item) => item.method === 'query').parameters[0].codec.create();
+  } } };
+  const signal = new AbortController().signal;
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const input = { action: 'challenge_leaderboard', challengeId: 'a', baseUrl: 'https://a.example' };
+  const read = () => service.query(schema.parse(input), signal);
+  const result = await read();
+  assert.deepEqual(result.sota, { id: 6, score: 95, authorId: 'public-account', authorName: 'Author', modelTag: 'Model', harness: 'Harness' });
+  assert.equal(result.items.length, 10);
+  assert.equal(result.hasMore, true);
+  assert.deepEqual(result.ranks.at(-1), { id: 30, rank: 25 });
+  assert.equal(result.totalRank, undefined);
+  result.sota.score = -100;
+  assert.equal((await read()).sota.score, 95);
+  assert.equal(calls, 1);
+  await service.query({ ...input, challengeId: 'b' }, signal);
+  assert.equal(calls, 2);
+  t.mock.timers.tick(30_001);
+  await read();
+  assert.equal(calls, 3);
+  client.baseUrl = 'https://b.example/api';
+  assert.equal((await read()).error.code, 'platform_changed');
+  assert.equal(calls, 3);
+  await service.query({ ...input, baseUrl: 'https://b.example/api' }, signal);
+  assert.equal(calls, 4);
+  for (const invalid of [{ ...input, challengeId: '' }, { ...input, challengeId: ' ' }, { ...input, token: 'not-accepted' }]) {
+    assert.equal(schema.safeParse(invalid).success, false);
+  }
+});
+
+test('[frontier] the real bounded API reader uses score ordering and preserves explicit pagination', async () => {
+  const client = createPlaygroundClient({ baseUrl: 'https://public.example/api', fetchImpl: async (url, options) => {
+    assert.equal(options.method, 'GET');
+    assert.equal(options.headers.authorization, undefined);
+    assert.equal(url.pathname, '/api/challenges/a/attempts');
+    assert.equal(url.searchParams.get('sync'), '0');
+    assert.equal(url.searchParams.get('sort'), 'score');
+    assert.equal(url.searchParams.get('limit'), '30');
+    return Response.json({ attempts: [{ id: 1, score: 0, scoringState: { scoreIsFinal: true } }], has_more: true });
+  } });
+  const workflow = createWorkflow({ ctx: {}, client });
+  const value = await workflow.challengeLeaderboard({ challengeId: 'a' });
+  assert.equal(value.sota.score, 0);
+  assert.equal(value.hasMore, true);
+});
+
+test('[frontier] empty, provisional, gated and failed reads never invent a score', async () => {
+  for (const page of [{ items: [], total: 0 }, { items: [{ id: 1, score: 0 }], total: 1 },
+    { contentGated: true, items: [{ id: 1, score: 90, scoringState: { scoreIsFinal: true } }], total: 1 }]) {
+    const workflow = createWorkflow({ ctx: {}, client: { baseUrl: 'https://public.example/api', listAttempts: async () => page } });
+    const value = await workflow.challengeLeaderboard({ challengeId: 'a' });
+    assert.equal(value.sota, null);
+    assert.deepEqual(value.items, []);
+    assert.deepEqual(value.ranks, []);
+  }
+  let status = 403;
+  const workflow = createWorkflow({ ctx: {}, client: { baseUrl: 'https://public.example/api', listAttempts: async () => { throw Object.assign(Error('unavailable'), { status }); } } });
+  assert.equal((await workflow.challengeLeaderboard({ challengeId: 'a' })).sota, null);
+  status = 503;
+  await assert.rejects(workflow.challengeLeaderboard({ challengeId: 'a' }), /unavailable/);
+  const abort = new AbortController(); abort.abort();
+  await assert.rejects(workflow.challengeLeaderboard({ challengeId: 'a' }, { signal: abort.signal }));
+});
+
+test('[frontier review] explicit page completion beats a full page and refresh bypasses cached scores', async () => {
+  const rows = Array.from({ length: 30 }, (_, index) => ({ id: index + 1, score: 100 - index, scoringState: { scoreIsFinal: true } }));
+  let page = { attempts: rows, total: 30, hasMore: false }, reads = 0;
+  const client = createPlaygroundClient({ baseUrl: 'https://public.example/api', fetchImpl: async () => {
+    reads++; return Response.json(page);
+  } });
+  const workflow = createWorkflow({ ctx: {}, client });
+  const read = (refresh = false) => workflow.challengeLeaderboard({ challengeId: 'a', refresh });
+  assert.equal((await read()).hasMore, false);
+  page = { attempts: [{ ...rows[0], score: 110 }], total: 1 };
+  assert.equal((await read()).sota.score, 100);
+  assert.equal((await read(true)).sota.score, 110);
+  assert.equal(reads, 2);
+  page = { attempts: rows };
+  assert.equal((await read(true)).hasMore, true);
+  page = { attempts: rows, total: 30 };
+  assert.equal((await read(true)).hasMore, false);
+  page = { attempts: rows, total: 31 };
+  assert.equal((await read(true)).hasMore, true);
+});
+
+test('[frontier review] scoped complete evidence returns over 100 attempts with one account history read', async () => {
+  let service, schema, reads = 0;
+  const ctx = { provide: (_, value) => { service = value; }, typert: { register: ({ invocations }) => {
+    schema = invocations.find((item) => item.method === 'query').parameters[0].codec.create();
+  } } };
+  const rows = Array.from({ length: 201 }, (_, index) => ({ attemptId: index + 1, challengeId: 'a', authorId: 'owner',
+    time: '2026-12-08T00:00:00Z', scoringState: { scoreIsFinal: true, displayScore: index } }));
+  const client = { baseUrl: 'https://public.example/api', getCurrentUser: async () => ({ authenticated: true, user: { id: 'owner' } }),
+    getUserSubmissions: async () => { reads++; return [...rows, { ...rows[0], challengeId: 'b' }, { ...rows[0], authorId: 'other' }]; } };
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const input = { action: 'my_attempts', challengeId: 'a', expectedAccountId: 'owner', includeAttemptEvidence: true };
+  const result = await service.query(schema.parse(input), new AbortController().signal);
+  assert.equal(reads, 1);
+  assert.equal(result.attemptEvidence.length, 201);
+  assert.ok(result.attemptEvidence.every((item) => item.challengeId === 'a' && item.authorId === 'owner'));
+  assert.equal(schema.safeParse({ ...input, expectedAccountId: undefined }).success, false);
+  assert.equal(schema.safeParse({ ...input, cursor: '1' }).success, false);
+  assert.equal(schema.safeParse({ ...input, allChallenges: true }).success, false);
+});
+
+test('[frontier review] gated refresh retires cached success and older in-flight results cannot revive it', async () => {
+  let status = 200, delayed;
+  const rows = { items: [{ id: 1, score: 90, scoringState: { scoreIsFinal: true } }], total: 1 };
+  const client = { baseUrl: 'https://public.example/api', listAttempts: async () => {
+    if (delayed) return delayed.promise;
+    if (status !== 200) throw Object.assign(Error('gated'), { status });
+    return rows;
+  } };
+  const workflow = createWorkflow({ ctx: {}, client });
+  const read = (refresh = false) => workflow.challengeLeaderboard({ challengeId: 'a', refresh });
+  assert.equal((await read()).sota.score, 90);
+  status = 403;
+  assert.equal((await read(true)).sota, null);
+  assert.equal((await read()).sota, null);
+  delayed = Promise.withResolvers();
+  const olderReply = delayed;
+  const older = read(true);
+  delayed = undefined;
+  assert.equal((await read(true)).sota, null);
+  olderReply.resolve(rows);
+  await older;
+  assert.equal((await read()).sota, null);
 });

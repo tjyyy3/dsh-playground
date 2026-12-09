@@ -778,6 +778,35 @@ test('keeps the weekly contest\'s official groups, their order and names, and th
     period.groups.every((group) => Object.isFrozen(group) && Object.isFrozen(group.challengeIds))));
 });
 
+test('lists the monthly edition alongside weekly periods and selects its challenges from the official links', async () => {
+  const monthlyBundle = (link = pageUrl.origin + '/challenge/month-01/guide') => weeklyBundle()
+    .replace('const Ss=', 'const month="2026-12",from="2026-12-02T21:00:00+08:00",until="2027-01-01T00:00:00+08:00";\n' +
+      'const rows=Object.freeze([{key:"reading",links:[' + JSON.stringify(pageUrl.origin + '/challenge/month-02') + ',' + JSON.stringify(link) + ']},' +
+        '{key:"writing",links:[' + JSON.stringify(pageUrl.origin + '/challenge/month-01') + ']}]);\n' +
+      'function fromLink(e){return e.match(/\\/challenge\\/([^/]+)/)[1]}\n' +
+      'const monthly=Object.freeze(rows.map(({key:e,links:n})=>Object.freeze({key:e,challengeIds:Object.freeze(n.map(fromLink))})));\n' +
+      'const Ss=')
+    .replace('slots:n2(t2,null)}]', 'slots:n2(t2,null)},' +
+      '{slug:month,labelZh:"12月赛",startAt:from,endAt:until,layout:"trackGroups",groups:monthly,bonusId:null,copy:"p4",slots:n2(monthly,null)}]');
+  const { query } = await catalogOver(monthlyBundle());
+  const period = { competition: bohrProduct, period: '2026-12' };
+  const listed = await query(period);
+  assert.equal(listed.ok, true);
+  assert.deepEqual(listed.challenges.items.map(({ id }) => id), ['month-02', 'month-01']);
+  const contest = listed.competitionTable.find(({ id }) => id === bohrProduct);
+  assert.equal(contest.periodsStale, undefined);
+  assert.deepEqual(contest.periods.map(({ slug }) => slug), ['3', '4', '2026-12']);
+  assert.deepEqual(groupCounts(listed, bohrProduct, '2026-12'), [['reading', 2], ['writing', 1]]);
+  assert.deepEqual(contest.periods.at(-1).webUrl, pageUrl.origin + '/competition/bohr-product?period=2026-12');
+  const writing = await query({ ...period, group: 'writing' });
+  assert.deepEqual(writing.challenges.items.map(({ id }) => id), ['month-01']);
+
+  for (const invalid of ['https://elsewhere.test/challenge/month-01', pageUrl.origin + '/challenge/month-01/extra',
+    pageUrl.origin + '/challenge/month-01?redirect=elsewhere', pageUrl.origin + '/challenge/month%2F01']) {
+    assert.deepEqual((await readBundle(monthlyBundle(invalid)))[bohrProduct], unavailable, invalid);
+  }
+});
+
 test('leaves weekly groups unnamed when their Chinese names cannot be told apart', async () => {
   const { library, ...withoutLibrary } = weeklyCopy.zh.p4.tracks;
   const cases = new Map([

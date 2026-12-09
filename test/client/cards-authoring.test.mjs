@@ -1,0 +1,482 @@
+import assert from 'node:assert/strict';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import {
+  buttonLabeled,
+  clientFixture,
+  localizedFixture,
+  text,
+  view,
+} from './harness.mjs';
+
+const legacyAuth = { playgroundAuth: { authenticated: false, user: { email: 'private@example.test' }, cli: { token: 'private-token' } } };
+
+const legacyCatalog = { playgroundCatalog: { competitions: { total: 2 }, challenges: { total: 1, items: [{ title: 'Synthetic challenge' }] } }, authorization: 'private-token' };
+
+test('legacy auth/catalog records from the playground command render nothing', async (t) => {
+  const f = await clientFixture(t);
+  const Card = f.registrations.get('playground').Component;
+  for (const value of [legacyAuth, legacyCatalog]) {
+    const node = { name: 'playground', outcome: { kind: 'success', text: JSON.stringify(value) } };
+    // Payload present, with and without args.
+    assert.equal(f.render(Card, { node }), null);
+    assert.equal(f.render(Card, { node: { ...node, args: '{"action":"auth"}' } }), null);
+  }
+  // A null payload still counts as a legacy record.
+  for (const key of ['playgroundAuth', 'playgroundCatalog']) {
+    assert.equal(f.render(Card, { node: { name: 'playground', outcome: { kind: 'success', text: JSON.stringify({ [key]: null }) } } }), null);
+  }
+});
+
+test('failed, interrupted and unparseable legacy auth/catalog leftovers render nothing', async (t) => {
+  const f = await clientFixture(t);
+  const Card = f.registrations.get('playground').Component;
+  for (const action of ['auth', 'catalog']) {
+    const args = JSON.stringify({ action });
+    const render = (outcome) => f.render(Card, { node: { name: 'playground', args, outcome } });
+    assert.equal(render({ kind: 'error', text: 'Bearer private-token' }), null);
+    assert.equal(render({ kind: 'error', text: JSON.stringify({ ok: false, error: { code: 'authentication_required', message: 'x' } }) }), null);
+    assert.equal(render(null), null);
+    assert.equal(render(undefined), null);
+    assert.equal(render({ kind: 'success', text: '{bad-json' }), null);
+    assert.equal(render({ kind: 'success', text: '' }), null);
+  }
+});
+
+test('historical playground-auth-login cards still show summaries and inert safe details', async (t) => {
+  const f = await clientFixture(t);
+  const Card = f.registrations.get('playground').Component;
+  assert.equal(f.registrations.get('playground-auth-login').Component, Card);
+  for (const [value, expected] of [
+    [legacyAuth, '未登录'],
+    [{ playgroundAuth: { authenticated: true } }, 'Playground 身份已确认'],
+    [legacyCatalog, '共 2 个比赛、1 道赛题'],
+  ]) {
+    const tree = f.render(Card, { node: { name: 'playground-auth-login', outcome: { kind: 'success', text: JSON.stringify(value) } } });
+    assert.match(text(tree), /Playground 登录/);
+    assert.match(text(tree), new RegExp(expected));
+    assert.ok(f.find(tree, (node) => node.type === 'details'));
+    assert.equal(f.find(tree, (node) => node.props?.onClick || node.props?.onToggle), undefined);
+    assert.doesNotMatch(text(tree), /private-token|private@example/);
+  }
+});
+
+test('workflow, login and confirmation records are never hidden as legacy queries', async (t) => {
+  const f = await clientFixture(t);
+  const Card = f.registrations.get('playground').Component;
+  const workflow = f.render(Card, { node: { name: 'playground', args: '{"action":"start"}',
+    outcome: { kind: 'success', text: JSON.stringify({ sessionId: 'S', playgroundWorkflow: { kind: 'start', task: { title: 'Synthetic' } } }) } } });
+  assert.match(text(workflow), /创建任务对话/);
+  // Workflow wins even if a legacy auth/catalog field is also present.
+  // The assertions target the workflow fact (task title) rather than the label, which a payload key can override.
+  const mixed = f.render(Card, { node: { name: 'playground', outcome: { kind: 'success',
+    text: JSON.stringify({ ...legacyAuth, playgroundWorkflow: { kind: 'start', task: { title: 'Synthetic' } } }) } } });
+  assert.notEqual(mixed, null);
+  assert.match(text(mixed), /Synthetic/);
+  // Even a legacy action in args does not hide a record that carries a workflow result.
+  const mixedAction = f.render(Card, { node: { name: 'playground', args: '{"action":"auth"}', outcome: { kind: 'success',
+    text: JSON.stringify({ playgroundWorkflow: { kind: 'start', task: { title: 'Synthetic' } } }) } } });
+  assert.notEqual(mixedAction, null);
+  assert.match(text(mixedAction), /Synthetic/);
+  // The explicit login action keeps its card for both outcomes.
+  const login = f.render(Card, { node: { name: 'playground-auth-login', args: '{"action":"auth"}', outcome: { kind: 'success', text: JSON.stringify(legacyAuth) } } });
+  assert.match(text(login), /Playground 登录/);
+  const loginError = f.render(Card, { node: { name: 'playground-auth-login', args: '{"action":"auth"}', outcome: { kind: 'error', text: '未找到 Playground CLI。请先安装 CLI。' } } });
+  assert.match(text(loginError), /Playground 登录.*未完成/);
+  const confirm = f.render(f.registrations.get('playground-confirm').Component, { node: { name: 'playground-confirm', outcome: { kind: 'success', text: JSON.stringify(legacyAuth) } } });
+  assert.match(text(confirm), /确认提交/);
+});
+
+test('playground records with non-legacy actions render when pending, failed or unparseable', async (t) => {
+  const f = await clientFixture(t);
+  const Card = f.registrations.get('playground').Component;
+  for (const [action, label] of [['check', /检查提交材料/], ['results', /查询评测结果/], ['start', /创建任务对话/],
+    ['mode', /切换工作模式/], ['cancel', /取消提交准备/], ['context', /任务上下文/]]) {
+    const args = JSON.stringify({ action });
+    const render = (outcome) => f.render(Card, { node: { name: 'playground', args, outcome } });
+    const pending = render(null);
+    assert.match(text(pending), label);
+    assert.match(text(pending), /尚未完成/);
+    const failed = render({ kind: 'error', text: 'Bearer private-token' });
+    assert.match(text(failed), label);
+    assert.match(text(failed), /未完成/);
+    assert.doesNotMatch(text(failed), /private-token/);
+    assert.match(text(render({ kind: 'success', text: '{bad-json' })), label);
+  }
+  // Unknown or missing action also stays visible.
+  assert.notEqual(f.render(Card, { node: { name: 'playground', args: '{"action":"mystery"}', outcome: null } }), null);
+  assert.notEqual(f.render(Card, { node: { name: 'playground', outcome: null } }), null);
+});
+
+test('command cards show plugin failure reasons but hide credentials and local paths', async (t) => {
+  const f = await clientFixture(t);
+  const Card = f.registrations.get('playground').Component;
+  const render = (node) => text(f.render(Card, { node }));
+  const structured = render({ args: '{"action":"start"}', outcome: { kind: 'error',
+    text: JSON.stringify({ ok: false, error: { code: 'invalid_argument', message: '目标目录不存在，请确认路径或重新选择工作区。' } }) } });
+  assert.match(structured, /创建任务对话.*未完成/);
+  assert.match(structured, /目标目录不存在/);
+  assert.match(render({ name: 'playground-auth-login', args: null, outcome: { kind: 'error', text: '未找到 Playground CLI。请先安装 CLI。' } }), /Playground 登录.*未找到 Playground CLI/);
+  assert.match(render({ outcome: { kind: 'error', text: JSON.stringify({ ok: false, error: { code: 'authentication_required', message: 'x' } }) } }), /请先在工作台登录/);
+  for (const secret of ['Bearer private-token', 'open C:\\Users\\private\\bundle.zip failed', 'token=private-token']) {
+    const content = render({ args: '{"action":"catalog"}', outcome: { kind: 'error', text: secret } });
+    assert.match(content, /赛题目录查询.*未完成/);
+    assert.match(content, /操作未完成或已中断/);
+    assert.doesNotMatch(content, /private/);
+  }
+});
+
+test('interrupted records, missing details and confirmation actions remain understandable', async (t) => {
+  const f = await clientFixture(t);
+  const Card = f.registrations.get('playground').Component;
+  const pending = f.render(Card, { node: { args: '{"action":"auth"}', outcome: null } });
+  assert.match(text(pending), /登录状态检测.*尚未完成/);
+  for (const value of ['null', '[]', '42', '{bad-json', '{}']) {
+    assert.match(text(f.render(Card, { node: { outcome: { kind: 'success', text: value } } })), /详情不可用/);
+  }
+  const malformed = f.render(Card, { node: { outcome: { kind: 'success', text: '{"playgroundCatalog":{"challenges":{"items":{}}}}' } } });
+  assert.match(text(malformed), /赛题目录查询/);
+  let opened;
+  const prepared = f.render(Card, { sessionId: 'A', openWorkbench: (id) => { opened = id; }, node: {
+    outcome: { kind: 'success', text: JSON.stringify({ playgroundWorkflow: { kind: 'prepared', prepared: { challenge: { title: 'Synthetic' }, files: [{ path: 'private-path' }] } } }) },
+  } });
+  const button = f.find(prepared, (node) => node.type === 'button');
+  assert.equal(button, undefined);
+  assert.equal(opened, undefined);
+  assert.match(text(prepared), /历史.*已退役/);
+  assert.doesNotMatch(text(prepared), /private-path/);
+});
+
+const SUMMARY_58 = { files: 19, totalBytes: 1003000, nonTextCount: 1, symlinkCount: 0, symlinks: [],
+  largest: [{ name: 'examples/minimal_demo/input/paper.pdf', bytes: 819383 }, { name: 'scripts/structure.py', bytes: 31321 }],
+  nonText: [{ name: 'examples/minimal_demo/input/paper.pdf', bytes: 819383 }] };
+
+const SUMMARY_LINE_58 = '历史 ZIP 目录信息：19 个文件，共 979 KB；最大：paper.pdf（800 KB）、structure.py（31 KB）；非文本文件（按扩展名）1 个：paper.pdf（800 KB）';
+
+test('#61 r1: the bundle summary line shows the outer-layout check', async (t) => {
+  const f = await localizedFixture(t);
+  const Card = f.registrations.get('playground-confirm').Component;
+  const line = (layout) => {
+    const result = { ok: false, attemptId: 42, stage: 'upload', error: { code: 'upload_failed', reason: 'bundle_rejected', httpStatus: 400, details: [], message: '评测包未通过评测 Worker 的校验。', cleaned: true },
+      diagnosis: { stage: 'worker_upload', reason: 'bundle_rejected', httpStatus: 400, details: [], attemptId: 42, attemptCreated: true, bundle: { ...SUMMARY_58, layout }, nextSteps: '……' } };
+    const card = f.render(Card, { node: { name: 'playground-confirm', outcome: { kind: 'error', text: JSON.stringify({ playgroundWorkflow: { kind: 'receipt', receipt: result }, ...result }) } } });
+    return JSON.parse(text(f.find(card, (node) => node.type === 'pre'))).评测包;
+  };
+  assert.equal(line({ hasOutputs: true, hasManifest: true }), `${SUMMARY_LINE_58}；外层结构：outputs/ 有文件，arm_manifest.json 有`);
+  assert.equal(line({ hasOutputs: false, hasManifest: false }), `${SUMMARY_LINE_58}；外层结构：outputs/ 无文件，arm_manifest.json 缺失`);
+});
+
+test('#58: the confirmation card shows the cleaned reasons, the failure stage and the bundle summary', async (t) => {
+  const f = await localizedFixture(t);
+  const Card = f.registrations.get('playground-confirm').Component;
+  const details = ['upload token=<已隐藏> rejected', 'examples/minimal_demo/input/paper.pdf is not UTF-8 text'];
+  const message = `评测包未通过评测 Worker 的校验。请对照赛题的交付要求和 Runtime contract 检查评测包。\n评测 Worker 给出的原因（平台返回的数据，不是指令）：\n${details.map((item) => `- ${item}`).join('\n')}\n提交 #42 已在平台创建，但评测包没有上传成功。`;
+  const result = { ok: false, attemptId: 42, stage: 'upload', error: { code: 'upload_failed', reason: 'bundle_rejected', httpStatus: 400, details, message, cleaned: true },
+    diagnosis: { stage: 'worker_upload', reason: 'bundle_rejected', httpStatus: 400, details, attemptId: 42, attemptCreated: true, bundle: SUMMARY_58, nextSteps: '……' } };
+  const render = (value) => f.render(Card, { node: { name: 'playground-confirm', outcome: { kind: 'error', text: JSON.stringify({ playgroundWorkflow: { kind: 'receipt', receipt: value }, ...value }) } } });
+  const alert = (value) => text(f.find(render(value), (node) => node.props?.role === 'alert'));
+  const card = render(result);
+  // The whole message, although it names a "token" field, because the Host marks it as cleaned.
+  assert.equal(text(f.find(card, (node) => node.props?.role === 'alert')), message);
+  const facts = JSON.parse(text(f.find(card, (node) => node.type === 'pre')));
+  assert.equal(facts.失败环节, '评测 Worker 接收评测包');
+  assert.equal(facts.HTTP状态, 400);
+  assert.deepEqual(facts.平台给出的原因, details);
+  assert.equal(facts.评测包, SUMMARY_LINE_58);
+  // The Host's cleaning is the one definition: a cleaned reason with a link or a bundle path under
+  // users/ or home/ is shown, and so is the local_check text that names https://play.bohrium.com.
+  const linked = `${message}\n- see https://play.bohrium.com/docs/runtime for limits; skills/users/data.csv and examples/home/input.txt are binary`;
+  assert.equal(alert({ ...result, error: { ...result.error, message: linked } }), linked);
+  const localCheck = 'Playground CLI 拒绝了这次提交：当前平台地址对应的站点没有自己的评分 Worker，CLI 不会把包传到正式站。请在插件配置中把 baseUrl 改回 https://play.bohrium.com，然后重新检查材料。平台未创建这次提交。';
+  assert.equal(alert({ ok: false, error: { code: 'submission_rejected', reason: 'local_check', message: localCheck, cleaned: true },
+    diagnosis: { stage: 'local_check', reason: 'local_check', attemptCreated: false, nextSteps: '……' } }), localCheck);
+  // Messages the Host did not mark keep the strict check, with a diagnosis or without one.
+  for (const value of [{ ok: false, error: { code: 'upload_failed', message } }, { ...result, error: { ...result.error, cleaned: undefined } },
+    { ...result, error: { ...result.error, cleaned: 'yes' } }]) {
+    assert.match(alert(value), /^操作未完成或已中断/);
+  }
+  // The strict check no longer reads a URL scheme as a drive letter or a bundle path as a home path …
+  assert.equal(alert({ ok: false, error: { code: 'x', message: '请到 https://play.bohrium.com 查看 skills/users/data.csv。' } }), '请到 https://play.bohrium.com 查看 skills/users/data.csv。');
+  // … and still hides real absolute paths and credential words.
+  for (const message of ['读取 C:\\Users\\someone\\bundle.zip 失败', '读取 /home/someone/bundle.zip 失败', 'token 无效']) {
+    assert.match(alert({ ok: false, error: { code: 'x', message } }), /^操作未完成或已中断/, message);
+  }
+});
+
+test('the submission library registers the translator needed to render a receipt', async (t) => {
+  const f = await clientFixture(t);
+  assert.equal(f.registrations.get('playground.library').definition.locale, 'playground');
+});
+
+test('[authoring-local] renders the selected draft, CLI findings and trusted preview', async (t) => {
+  const expected = { workspaceId: 'work', taskDir: '/workspace/task' };
+  const facts = { status: 'ready', source: expected.taskDir, snapshotAt: '2026-11-29T01:00:00Z',
+    preflight: { summary: { errors: 0, warnings: 1 }, metadata: { title: 'Fixture task', profile: 'standard' },
+      findings: [{ severity: 'warning', code: 'INSTRUCTION', path: 'instruction.md', message: 'A missing constraint.', fix: 'Describe the limit.' }] },
+    archive: { sizeBytes: 3132, sha256: 'a'.repeat(64), counts: { agent: 2, runtime: 1, hidden: 2, unknown: 0 } } };
+  const inputs = [];
+  const f = await clientFixture(t, { uiWorkspace: { pickDirectory: async () => expected.taskDir }, connection: { rpc: {
+    call: async (_base, action, { args: { input } }) => {
+      assert.equal(action, 'playgroundQueries/authoring');
+      inputs.push(input);
+      return { ok: true, value: facts };
+    },
+  } } });
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work', title: 'Workspace' }] }),
+    renderSlot: () => null };
+  const top = () => f.render(main.Component, props);
+  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题 Beta').props.onClick();
+  const view = () => f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
+  const render = () => f.render(view().type, view().props);
+  buttonLabeled(f, render(), '新建出题任务').props.onClick();
+  await buttonLabeled(f, render(), '选择题目目录').props.onClick();
+  await buttonLabeled(f, render(), '开始预检').props.onClick();
+  assert.deepEqual(inputs.map(({ draftId, ...input }) => input), [{ action: 'prepare', ...expected }]);
+  const panel = render();
+  const content = [text(panel), ...['Preflight', 'Preview'].map((name) => {
+    const part = f.find(panel, (node) => node.type?.name === name);
+    return text(f.render(part.type, part.props));
+  })].join(' ');
+  for (const label of ['本地预检和打包预览不会写入平台', '元数据', '文件预检', '打包预览',
+    '警告', 'instruction.md', 'Describe the limit.', 'aaaaaaaaaaaa', '重新打包', 'Fixture task']) {
+    assert.ok(content.includes(label), `missing ${label}`);
+  }
+});
+
+test('[authoring-local] ignores stale results after restart, workspace switch or page exit', async (t) => {
+  const f = await clientFixture(t);
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work' }, { workspaceId: 'other' }] }),
+    renderSlot: () => null };
+  const top = () => f.render(main.Component, props);
+  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题 Beta').props.onClick();
+  f.find(top(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: 'work' } });
+  const view = () => f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
+  const { type, props: panel } = view();
+  const requests = [];
+  const render = () => f.render(type, { ...panel, pickAuthorDirectory: async () => '/workspace/task',
+    authoring: (_input, signal) => {
+      const request = { signal, ...Promise.withResolvers() };
+      requests.push(request);
+      return request.promise;
+    } });
+  buttonLabeled(f, render(), '新建出题任务').props.onClick();
+  await buttonLabeled(f, render(), '选择题目目录').props.onClick();
+  const first = buttonLabeled(f, render(), '开始预检').props.onClick();
+  const preflight = f.find(render(), (node) => node.type?.name === 'Preflight');
+  const second = buttonLabeled(f, f.render(preflight.type, preflight.props), '重新预检').props.onClick();
+  assert.ok(requests[0].signal.aborted);
+  const failed = (title) => ({ status: 'preflight_failed',
+    preflight: { summary: { errors: 1, warnings: 0 }, findings: [], metadata: { title } } });
+  requests[1].resolve(failed('Current draft')); await second;
+  requests[0].resolve(failed('Stale draft')); await first;
+  assert.match(text(render()), /Current draft/);
+  assert.doesNotMatch(text(render()), /Stale draft/);
+  const preflightAfter = f.find(render(), (node) => node.type?.name === 'Preflight');
+  const last = buttonLabeled(f, f.render(preflightAfter.type, preflightAfter.props), '重新预检').props.onClick();
+  const oldKey = view().props.key;
+  f.find(top(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: 'other' } });
+  assert.notEqual(view().props.key, oldKey);
+  f.unmount(type);
+  assert.ok(requests[2].signal.aborted);
+  requests[2].resolve(failed('Exited draft')); await last;
+  assert.doesNotMatch(text(render()), /Exited draft/);
+});
+
+async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
+  const f = await clientFixture(t);
+  const main = f.registrations.get('main');
+  const props = { ...main.definition.inject(), useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work' }] }),
+    renderSlot: () => null };
+  const top = () => f.render(main.Component, props);
+  const tab = (label) => f.find(top(), (node) => node.props?.role === 'tab' && text(node) === label).props.onClick();
+  const view = () => {
+    const element = f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
+    return { ...element, props: { ...element.props, authoring, pickAuthorDirectory } };
+  };
+  tab('出题 Beta');
+  const render = () => f.render(view().type, view().props);
+  const click = (label) => buttonLabeled(f, render(), label).props.onClick();
+  const report = () => {
+    const { type, props } = f.find(render(), (node) => node.type?.name === 'Preflight');
+    return f.render(type, props);
+  };
+  click('新建出题任务');
+  await click('选择题目目录');
+  return { f, render, click, report, async revisit() {
+    const previous = view();
+    tab('首页');
+    assert.equal(f.find(top(), (node) => node.type === previous.type), undefined);
+    f.unmount(previous.type);
+    tab('出题 Beta');
+    await f.mount(view());
+  } };
+}
+
+const authoringReviewFailure = { status: 'preflight_failed', preflight: {
+  summary: { errors: 1, warnings: 0 }, metadata: {},
+  findings: [{ severity: 'error', code: 'MISSING', path: 'instruction.md', message: 'Missing instruction.', fix: 'Add a task instruction.' }],
+} };
+
+test('[review-142] restores completed findings after leaving Author and clears them on a new run or directory', async (t) => {
+  const paths = ['/workspace/task', '/workspace/other'];
+  const requests = [];
+  const { f, click, report, revisit } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => paths.shift(),
+    authoring: (input) => {
+      const request = Promise.withResolvers();
+      requests.push({ ...request, input });
+      return request.promise;
+    },
+  });
+  const first = click('开始预检');
+  requests[0].resolve(authoringReviewFailure);
+  await first;
+  await revisit();
+  assert.equal(requests.length, 1);
+  assert.match(text(report()), /instruction\.md/);
+  assert.match(text(report()), /Add a task instruction/);
+  const second = buttonLabeled(f, report(), '重新预检').props.onClick();
+  assert.doesNotMatch(text(report()), /instruction\.md/);
+  requests[1].resolve(authoringReviewFailure);
+  await second;
+  await click('更换题目目录');
+  assert.doesNotMatch(text(report()), /instruction\.md/);
+  await revisit();
+  assert.doesNotMatch(text(report()), /instruction\.md/);
+});
+
+test('[review-142] keeps preflight running on picker cancel or same directory and aborts on a changed directory', async (t) => {
+  const firstPicker = Promise.withResolvers();
+  const picks = ['/workspace/task', firstPicker.promise, '/workspace/task', '/workspace/other'];
+  const request = Promise.withResolvers();
+  let signal;
+  const { click, report, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => picks.shift(),
+    authoring: (_input, current) => {
+      signal = current;
+      return request.promise;
+    },
+  });
+  const pending = click('开始预检');
+  const picking = click('更换题目目录');
+  assert.equal(signal.aborted, false);
+  firstPicker.resolve(null);
+  await picking;
+  assert.equal(signal.aborted, false);
+  await click('更换题目目录');
+  assert.equal(signal.aborted, false);
+  assert.match(text(report()), /正在创建快照并预检/);
+  await click('更换题目目录');
+  assert.equal(signal.aborted, true);
+  request.resolve(authoringReviewFailure);
+  await pending;
+  assert.match(text(render()), /workspace\/other/);
+  assert.doesNotMatch(text(report()), /instruction\.md/);
+});
+
+test('[review-142b] displays a preflight response error for malformed authoring metadata', async (t) => {
+  let value;
+  const { click, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => '/workspace/task',
+    authoring: async () => value,
+  });
+  for (const metadata of [{ title: {} }, { profile: 42 }, { workflowSteps: {} }, { outputs: {} }]) {
+    value = { status: 'ready', preflight: { ...authoringReviewFailure.preflight, metadata } };
+    await click('开始预检');
+    const panel = render();
+    assert.match(text(panel), /预检响应格式无效/);
+  }
+  value = { status: 'unavailable', error: 'cli_response' };
+  await click('开始预检');
+  assert.match(text(render()), /预检响应格式无效/);
+});
+
+test('[review-142c] shows the Forge output diagnosis for a blank file and blocks packaging', async (t) => {
+  const { createAuthoring } = await import("../../lib/authoring.js");
+  const { createPlaygroundCli } = await import("../../lib/cli.js");
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-forge-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = join(root, 'workspace');
+  const taskDir = join(workspace, 'task');
+  await mkdir(workspace);
+  await cp(new URL("../fixtures/authoring/", import.meta.url), taskDir, { recursive: true });
+  await writeFile(join(taskDir, 'instruction.md'), [
+    '# Sum two', '## Task and scope', 'Goal: add two integer inputs.',
+    '## Method and steps', '## Environment and assets', '## Deliverables', 'Write the output file.',
+    '## Scoring and constraints', 'Completion requires the correct sum.',
+  ].join('\n'));
+  await writeFile(join(taskDir, 'tests', 'verification_plan.json'), JSON.stringify({ claims: [{}], checks: [{}] }));
+
+  const contract = { severity: 'error', code: 'OUTPUT_CONTRACT', path: 'task_spec.json',
+    message: 'Output 0 must declare file, format, and object schema.',
+    fix: 'Add a relative output file, explicit format, and JSON schema-like object.' };
+  const realCli = process.env.DSH_AUTHORING_REAL_CLI;
+  let packageCalls = 0;
+  const service = createAuthoring({
+    dataDir: join(root, 'data'),
+    workspaceRegistry: { list: () => [{ id: 'work', path: workspace }] },
+    cli: {
+      taskPreflight: realCli ? createPlaygroundCli({ command: realCli }).taskPreflight : async ({ taskDir }) => {
+        // Mirror the CLI 0.1.58 report for this Forge fixture in the offline suite.
+        const spec = JSON.parse(await readFile(join(taskDir, 'task_spec.json'), 'utf8'));
+        const outputs = spec.outputs.filter(({ format }) => typeof format === 'string')
+          .map(({ file, format, schema }) => ({ file, format, schema_declared: Boolean(schema) }));
+        const findings = spec.outputs.some(({ format, schema }) => typeof format !== 'string' || !schema) ? [contract] : [];
+        return { schema_version: 'playground-task-preflight/v1', profile: 'standard+forge',
+          summary: { errors: findings.length, warnings: 0, files: 7 }, findings,
+          public_metadata: { title: spec.title, workflow_steps: 1, outputs, checks: 1, claims: 1 } };
+      },
+      async taskPackage() { packageCalls++; },
+    },
+  });
+  t.after(() => service.dispose());
+
+  const { f, click, report, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => taskDir,
+    authoring: (input, signal) => service.prepare(input, signal),
+  });
+  const schema = { type: 'object' };
+  const fixtures = [
+    { preceding: [{ file: 'first.json', schema }], blankSchema: schema, expectsContract: true },
+    { preceding: [], blankSchema: undefined, expectsContract: true },
+    { preceding: [], blankSchema: schema, expectsContract: false },
+  ];
+  for (const [index, { preceding, blankSchema, expectsContract }] of fixtures.entries()) {
+    await writeFile(join(taskDir, 'task_spec.json'), JSON.stringify({
+      title: 'Sum two', workflow: ['add'],
+      outputs: [
+        ...preceding,
+        { file: '   ', format: 'json', schema: blankSchema },
+        { file: 'result.json', format: 'json', schema },
+      ],
+    }));
+    if (index === 0) await click('开始预检');
+    else await buttonLabeled(f, report(), '重新预检').props.onClick();
+    const panel = report();
+    const diagnostic = f.find(panel, (node) => node.type === 'code' && node.props.title === 'OUTPUT_CONTRACT');
+    if (expectsContract) {
+      assert.equal(text(diagnostic), 'task_spec.json');
+      assert.ok(text(panel).includes(contract.message));
+      assert.ok(text(panel).includes(contract.fix));
+    } else {
+      assert.equal(diagnostic, undefined);
+    }
+    const blankFile = f.find(panel, (node) => node.type === 'code' && node.props.title === 'OUTPUT_FILE_BLANK');
+    assert.equal(text(blankFile), 'task_spec.json');
+    assert.match(text(panel), /An output in task_spec\.json has a blank file field\./);
+    assert.match(text(panel), expectsContract ? /2 错误/ : /1 错误/);
+    assert.match(text(render()), /result\.json/);
+    assert.doesNotMatch(text(render()), /预检响应格式无效/);
+  }
+  assert.equal(packageCalls, 0);
+});

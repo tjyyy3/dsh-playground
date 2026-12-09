@@ -1,10 +1,10 @@
 import { getPreference, msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import { CodexChats } from '../controller/codex-chats.js';
 import * as React from 'react';
-import { locales, stateLabel, zhText } from '../shared/locale.js';
+import { metricLabel, stateLabel, zhText } from '../shared/locale.js';
 import { h } from '../shared/react.js';
 import { css } from '../shared/styles.js';
-import { statusTone } from '../shared/display.js';
+import { openWebButton, statusTone, webRootOf } from '../shared/display.js';
 import { StartTaskButton } from '../tasks/start.js';
 import { bundleSummaryLine, scoreLabel, submissionCountsLine } from '../tasks/attempts.js';
 
@@ -52,12 +52,13 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
   const text = phase === 'result' ? (block.content ?? []).filter((item) => item.type === 'text').map((item) => item.text).join('\n') : '';
   // playground_submit returns a confirmation's receipt, shown like the 确认提交 command card.
   const approvedSubmit = toolName === 'playground_submit';
-  const isAttempt = toolName.includes('attempt') || approvedSubmit;
+  const isAttempt = toolName.includes('attempt') || approvedSubmit || toolName === 'playground_controller_task_results';
   const failed = phase === 'result' && (block.isError || data?.ok === false);
   const state = data?.scoringState?.state || data?.status || data?.bundleStatus;
   const receipt = approvedSubmit && data?.workflow?.kind === 'receipt' ? data.workflow.receipt : undefined;
   const receiptId = receipt?.attemptId ?? data?.attemptId;
   const receiptState = receipt?.scoringState?.state || data?.scoringState?.state || receipt?.status || data?.status;
+  const site = webRootOf(data?.baseUrl);
   if (toolName === 'playground_get_challenge' && data?.ok && !failed && data.id !== undefined) {
     return challengeToolCard(data, text, t, sessionId, requestTask, themeClass);
   }
@@ -99,7 +100,7 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
       data.metrics?.length ? h(React.Fragment, null,
         h('p', { className: 'pg-note' }, t('metricTitle')),
         h('dl', { className: 'pg-metrics' }, data.metrics.map((item) => h('div', { key: item.label, className: 'pg-metric' },
-          h('dt', null, Object.hasOwn(locales.en.metrics, item.label) ? t(`metrics.${item.label}`) : item.label),
+          h('dt', null, metricLabel(item.label, t)),
           h('dd', null, String(item.score))))),
         h('p', { className: 'pg-note' }, t('metricHint'))) : null,
       data.violations?.length ? h('ul', { className: 'pg-error' }, data.violations.slice(0, 5).map((item, index) => h('li', { key: index }, item.message || item.rule))) : null,
@@ -109,6 +110,8 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
       typeof data.bundleWarning === 'string' ? h('p', { className: 'pg-note pg-bundle-warning', role: 'status' }, h('span', { className: 'pg-badge', 'data-tone': 'warning' }, msg('评测包未改动', 'Bundle unchanged')), ' ', data.bundleWarning) : null,
       submissionCountsLine(data.submissionCounts) ? h('p', { className: 'pg-note pg-submission-counts' }, submissionCountsLine(data.submissionCounts)) : null,
       isAttempt && (data.attemptId ?? data.id) ? h('p', { className: 'pg-note' }, `${t('nextAttempt')} ${data.attemptId ?? data.id}`) : null) : null,
+    isAttempt && !failed && site && Number.isSafeInteger(data?.id) && data.id > 0
+      ? openWebButton(`${site}/submission/${data.id}`, `#${data.id}`, { label: msg('查看提交详情', 'View submission details') }) : null,
     phase === 'result' && text ? h('details', { className: 'pg-raw', open: !data }, h('summary', null, t('raw')), h('pre', null, text)) : null,
     phase === 'result' ? h('footer', null, t('snapshot')) : h('p', { className: 'pg-note', role: 'status' }, t('snapshot')));
 }

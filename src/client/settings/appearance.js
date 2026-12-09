@@ -30,7 +30,7 @@ function preferenceIcon(kind) {
 
 const openMenus = new Set();
 
-export function PreferenceMenu({ kind }) {
+export function PreferenceMenu({ kind, onHelp }) {
   const combined = kind === 'appearance';
   const menus = (combined ? ['language', 'theme'] : [kind]).map((kind) => ({ kind, ...appearance(kind, true) }));
   const label = combined ? msg('语言和主题设置', 'Language and theme settings') : menus[0].label;
@@ -47,7 +47,7 @@ export function PreferenceMenu({ kind }) {
   }
 
   const entry = useRef({ dismiss: null });
-  entry.current.dismiss = () => { cancelLeave(); setOpen(false); };
+  entry.current.dismiss = () => close(root.current?.contains(root.current.ownerDocument.activeElement) ?? false);
 
   function openMenu(focus = false) {
     cancelLeave();
@@ -81,10 +81,10 @@ export function PreferenceMenu({ kind }) {
     };
   }, [open]);
 
-  function close() {
+  function close(restoreFocus = true) {
     cancelLeave();
+    if (restoreFocus) root.current?.querySelector('[aria-haspopup=menu]')?.focus();
     setOpen(false);
-    root.current?.querySelector('[aria-haspopup=menu]')?.focus();
   }
 
   function optionRows({ kind, options, preference }) {
@@ -93,15 +93,14 @@ export function PreferenceMenu({ kind }) {
     }, h('span', { lang }, text), h('span', { 'aria-hidden': true }, preference === value ? '✓' : '')));
   }
 
-  return h('div', { className: 'pg-preference', ref: root,
+  return h('div', { className: 'pg-preference', 'data-overflow-control': kind, ref: root,
     onPointerEnter: cancelLeave,
     onPointerLeave: (event) => {
       if (combined || event.pointerType === 'touch') return;
       cancelLeave();
       leaveTimer.current = setTimeout(() => {
         leaveTimer.current = null;
-        if (root.current?.contains(root.current.ownerDocument.activeElement)) close();
-        else setOpen(false);
+        entry.current.dismiss();
       }, 150);
     },
     onBlur: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) { cancelLeave(); setOpen(false); } },
@@ -125,13 +124,18 @@ export function PreferenceMenu({ kind }) {
   }, preferenceIcon(kind)),
   open ? h('div', { id, role: 'menu', 'aria-label': label, className: 'pg-preference-menu',
     onKeyDown: (event) => {
-      const rows = Array.from(event.currentTarget.querySelectorAll('[role=menuitemradio]'));
+      const rows = Array.from(event.currentTarget.querySelectorAll('[role=menuitemradio],[role=menuitem]'));
       const index = rows.indexOf(event.target);
       const target = { ArrowDown: (index + 1) % rows.length, ArrowUp: (index + rows.length - 1) % rows.length, Home: 0, End: rows.length - 1 }[event.key];
       if (target !== undefined) { event.preventDefault(); rows[target].focus(); }
     },
-  }, combined ? menus.map((menu) => h('div', { key: menu.kind, role: 'group', 'aria-label': menu.label },
-    h('div', { className: 'pg-preference-heading', 'aria-hidden': true }, menu.label), optionRows(menu))) : optionRows(menus[0]))
+  }, combined ? [
+    ...menus.map((menu) => h('div', { key: menu.kind, role: 'group', 'aria-label': menu.label, 'data-overflow-control': menu.kind },
+      h('div', { className: 'pg-preference-heading', 'aria-hidden': true }, menu.label), optionRows(menu))),
+    onHelp ? h('div', { key: 'help', role: 'group', 'aria-label': msg('帮助', 'Help') },
+      h('button', { type: 'button', role: 'menuitem', 'aria-haspopup': 'dialog', 'data-overflow-control': 'help', tabIndex: -1, onClick: () => { close(); onHelp(); } },
+        h('span', null, msg('帮助', 'Help')))) : null,
+  ] : optionRows(menus[0]))
     : h('span', { className: 'pg-preference-tip', role: 'tooltip', id: id + '-tip' }, label + (selectedLabel ? ' · ' + selectedLabel : '')));
 }
 

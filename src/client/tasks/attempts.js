@@ -1,6 +1,6 @@
 import { msg } from '../shared/preferences.js';
 import { stateLabel, zhText } from '../shared/locale.js';
-import { ATTEMPT_STATE_FIELDS, attemptScore, compareAttemptRevisions, compareAttemptUpdates, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, taskAttemptScope } from '../../../lib/task/evidence.js';
+import { ATTEMPT_STATE_FIELDS, attemptScore, compareAttemptRevisions, compareAttemptUpdates, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, taskAttemptScope } from '../../../lib/task/evidence.js';
 
 const stageTones = { final: 'scored', finalLate: 'scored', failed: 'error', evaluating: 'evaluating', incomplete: 'error' };
 
@@ -24,7 +24,7 @@ function submissionLimitsOf(state, challengeId) {
 
 // Today's submission counts (lib/workflow.js countSubmissions) and the known limits, each with its source.
 // `limits` overrides the counts' own list (the task state holds the latest). No remaining count is shown.
-function submissionCountsLine(counts, limits) {
+function submissionCountsLine(counts, limits, { datedChallenge = false } = {}) {
   if (!counts || typeof counts !== 'object' || !Number.isInteger(counts.total)) return undefined;
   const period = { day: msg('每天', ' per day'), total: msg('每人', ' per person') };
   const known = (Array.isArray(limits) ? limits : Array.isArray(counts.limits) ? counts.limits : [])
@@ -38,6 +38,11 @@ function submissionCountsLine(counts, limits) {
   if (counts.scope === 'current_account') {
     const history = counts.partialReasons?.includes('history_incomplete');
     const today = history || counts.partialReasons?.includes('time_unknown');
+    if (datedChallenge) {
+      const quotaUnknown = counts.counted == null;
+      return msg(`当前账号在北京时间 ${counts.date} 为本题${today ? '已核实' : '已提交'} ${counts.total} 次，${quotaUnknown ? '占名额次数未知' : `其中占名额 ${counts.counted} 次`}${today ? '（记录可能不完整）' : ''}。${known.join('。')}`,
+        `On ${counts.date} (Beijing time), ${counts.total} ${today ? 'verified submissions' : 'submissions'} for this challenge by the current account. ${quotaUnknown ? 'Quota usage unknown.' : `${counts.counted} counted toward quota.`}${today ? ' Records may be incomplete.' : ''}${known.length ? ' ' + known.join('. ') + '.' : ''}`);
+    }
     return msg(`当前账号累计${history ? '已核实 ' : ' '}${counts.lifetime} 次；今天（北京时间 ${counts.date}）${today ? '已核实' : '已提交'} ${counts.total} 次，${counts.counted == null ? '占名额次数未知' : `其中占名额 ${counts.counted} 次`}${today ? '（数据不完整）' : ''}。${known.length ? `次数上限：${known.join('；')}。` : '未查到次数上限。'}`,
       `Current account, lifetime submissions${history ? ' verified' : ''}: ${counts.lifetime}. Today (Beijing time, ${counts.date}): ${counts.total}${today ? ' verified' : ' submitted'}. ${counts.counted == null ? 'Quota usage unknown' : `Counted against quota: ${counts.counted}`}.${today ? ' Data is incomplete.' : ''} ${limitText}`);
   }
@@ -95,8 +100,9 @@ function receiptProgress(receipt, t = zhText, { running = false, bundleMissing =
             : uploadFailed || states.includes('draft') ? 'incomplete'
               : 'submitted';
   const stage = running ? 'running' : receiptStage;
-  const scoreText = Number.isFinite(finalScore) ? `${finalScore} ${t('progress.points')}`
-    : referenceScore !== undefined ? `${t('progress.reference')} ${referenceScore}` : '—';
+  const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
+  const scoreText = Number.isFinite(finalScore) ? `${formatted} ${t('progress.points')}`
+    : referenceScore !== undefined ? `${t('progress.reference')} ${formatted}` : '—';
   const badgeText = !receipt ? t('progress.notSubmitted') : notReceived ? t('progress.notReceived')
     : notUploaded ? t('progress.notUploaded') : state ? stateLabel(state, t)
     : receipt.ok === false ? t('progress.notSubmitted') : t('unknown');
@@ -113,9 +119,10 @@ function receiptProgress(receipt, t = zhText, { running = false, bundleMissing =
 function scoreLabel(item, t) {
   const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(item);
   if ([scoring.state, item?.status].includes('draft')) return undefined;
-  if (scoreIsFinal) return `${t('finalScore')}: ${finalScore ?? '—'}`;
+  const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
+  if (scoreIsFinal) return `${t('finalScore')}: ${formatted}`;
   if (failed) return undefined;
-  if (referenceScore !== undefined) return `${t('referenceScore')}: ${referenceScore}`;
+  if (referenceScore !== undefined) return `${t('referenceScore')}: ${formatted}`;
   return t('awaitingScore');
 }
 
@@ -181,7 +188,7 @@ function withLatestAttempt(state, attempts, sessionId) {
 function overlayForReceipt(receipt, stored) {
   const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
   const receiptEvidence = JSON.stringify([parsePlatformTime(receipt.updatedAt), receipt.status, receipt.bundleStatus, receipt.bundleNotReceived === true,
-    platformReceivedBundle(receipt), scoring.state, scoring.workerStatus, scoreIsFinal, finalScore, referenceScore]);
+    platformReceivedBundle(receipt), scoring.state, scoring.workerStatus, scoreIsFinal, finalScore, referenceScore, scoring.scoreMax]);
   const receiptWorker = parsePlatformTime(receipt.scoringQueue?.workerReceivedAt ?? receipt.lastWorkerReceivedAt);
   if (stored?.receiptEvidence === receiptEvidence && (!Number.isFinite(receiptWorker) || receiptWorker === stored.receiptWorker)) return stored;
   const attempt = stored ? observeAttempt(stored, receipt) ?? stored : refreshedAttemptFields({}, receipt, 1);

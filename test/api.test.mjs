@@ -503,6 +503,17 @@ test('getChallenge returns content and resources', async () => {
   assert.equal(detail.hackathonSeasonId, undefined);
 });
 
+test('challenge detail keeps only zoned ISO round deadlines with a valid calendar date', async () => {
+  for (const roundEndAt of [null, 1234, '12/4/2026', '2026-02-30T12:00:00Z', '2026-12-04T12:00:00',
+    '2026-12-04T12:00:00+00:00', '2026-12-04T20:00:00+08:00']) {
+    const client = createPlaygroundClient({ baseUrl: 'https://example.test', fetchImpl: async () =>
+      jsonResponse({ id: 'demo', title: 'Demo', roundEndAt, roundStartAt: '2026-01-01T00:00:00Z' }) });
+    const detail = await client.getChallenge('demo');
+    assert.equal(detail.roundEndAt, String(roundEndAt).includes('+') ? roundEndAt : undefined);
+    assert.equal(detail.roundStartAt, undefined);
+  }
+});
+
 test('getChallenge uses an explicit token or an explicit anonymous request without resolving credentials', async () => {
   const requests = [];
   let tokenLookups = 0;
@@ -624,6 +635,29 @@ test('personal history reads the authenticated unpaginated array and rejects oth
 });
 
 const normalizeListRows = (items) => items.map((item) => normalizeAttempt(item, { detailed: false }));
+
+test('read-only attempt details explicitly disable score synchronization', async () => {
+  const reads = [];
+  const client = createPlaygroundClient({ baseUrl: 'https://playground.example/api', fetchImpl: async (url) => {
+    reads.push(new URL(url).searchParams.get('sync'));
+    return jsonResponse({ id: 7 });
+  } });
+  await client.getAttempt(7, { token: 'fixture' });
+  await client.getAttempt(7, { token: 'fixture', includeScoringDetails: true, sync: false });
+  assert.deepEqual(reads, [null, '0']);
+});
+
+test('scoring detail includes only documented feedback when explicitly requested', () => {
+  const scoringDetails = { milestones: [{ id: 1, level: 'pass', weight_pct: 50, reason: 'Add a reproducible check', privateTrace: 'hidden' }],
+    details: { reproducibility: { value: 0, score: 0, note: 'No artifact' } }, privateTrace: 'hidden' };
+  assert.deepEqual(normalizeAttempt({ id: 7, scoringDetails }, { includeScoringDetails: true }).scoringDetails, {
+    milestones: [{ id: '1', level: 'pass', weightPct: 50, reason: 'Add a reproducible check' }],
+    details: [{ label: 'reproducibility', value: '0', score: 0, note: 'No artifact' }],
+  });
+  assert.equal(normalizeAttempt({ id: 7, scoringDetails }).scoringDetails, undefined);
+  assert.deepEqual(normalizeAttempt({ id: 7, scoringDetails: { ...scoringDetails, redacted: true } },
+    { includeScoringDetails: true }).scoringDetails, { redacted: true });
+});
 
 test('list rows with a snake_case scoring_state treat only final and late_scored as a final score', async () => {
   const rows = normalizeListRows([
@@ -870,6 +904,21 @@ test('attempt formatters show scoring state and submission outcome', () => {
   assert.match(attempt, /## Scorecard/);
 
 
+});
+
+test('submission text keeps the final score and omits truncated scorecard metrics', () => {
+  const attempt = {
+    id: 130696, challengeId: 'fixture',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 63.3333, scoreMax: 150 },
+    scorecard: { executability: 0.5 },
+  };
+  const full = formatAttempt(normalizeAttempt(attempt));
+  assert.match(full, /"executability":0\.5/);
+
+  const truncated = formatAttempt(normalizeAttempt({ ...attempt, scorecardTruncated: true }));
+  assert.match(truncated, /final score: 63\.3333/);
+  assert.match(truncated, /Scorecard truncated/);
+  assert.doesNotMatch(truncated, /executability/);
 });
 
 test('getChallengeFacets reads the discipline counts and rejects a response without them', async () => {
