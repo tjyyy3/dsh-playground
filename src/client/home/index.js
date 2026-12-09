@@ -57,7 +57,7 @@ function homeAction(label, onClick, primary = false, extra = {}) {
   return h('button', { ...extra, type: 'button', className: 'pg-button' + (primary ? ' pg-primary' : ''), onClick }, label);
 }
 
-function sectionStatus(block, retry, label) {
+function sectionStatus(block) {
   if (block?.status === 'ready') return null;
   const updatedAt = block?.entry?.updatedAt;
   const time = Number.isFinite(updatedAt) ? updateTime.format(updatedAt) : null;
@@ -68,12 +68,11 @@ function sectionStatus(block, retry, label) {
   return h('span', { className: 'pg-home-section-status' },
     time && h('time', { dateTime: new Date(updatedAt).toISOString() }, msg('更新于 ' + time, 'Updated at ' + time)),
     ['failed', 'partial'].includes(block?.status)
-      ? h(React.Fragment, null, h('span', { role: 'status' }, failure),
-        homeAction(msg('重试', 'Retry'), retry, false, { 'aria-label': msg('重试 ' + label, 'Retry ' + label) }))
+      ? h('span', { role: 'status' }, failure)
       : h('span', { role: 'status' }, msg('加载中', 'Loading')));
 }
 
-function statsRow(sections, refresh) {
+function statsRow(sections) {
   const fields = [
     ['facets', 'challenges', msg('开放挑战', 'Open challenges')],
     ['facets', 'disciplines', msg('学科', 'Disciplines')],
@@ -87,9 +86,10 @@ function statsRow(sections, refresh) {
     const value = key ? data?.[key] : data;
     const count = Number.isSafeInteger(value) && value >= 0 ? formatHomeNumber(value) : null;
     const status = !key || key === 'challenges'
-      ? sectionStatus(block, () => refresh(name), key ? msg('挑战统计', 'Challenge statistics') : label) : null;
+      ? sectionStatus(block) : null;
     return h('div', { key: key ?? name }, h('dt', null, label),
-      h('dd', null, count ?? '—', status));
+      h('dd', null, count ?? '—'),
+      status && h('dd', { className: 'pg-home-stat-status' }, status));
   }));
 }
 
@@ -123,6 +123,10 @@ function useHomeSections(query) {
     }
   }
 
+  function refreshAll() {
+    for (const name of HOME_SECTIONS) void refresh(name);
+  }
+
   React.useEffect(() => {
     const request = scope.begin('cache');
     if (!request) return;
@@ -139,19 +143,18 @@ function useHomeSections(query) {
           return next;
         });
       } catch {
-        // Each live section has its own failure state and retry.
+        // Live section reads report their own status.
       } finally {
         request.finish();
       }
     };
-    const refreshAll = () => HOME_SECTIONS.forEach((name) => { void refresh(name); });
     void showCached();
     refreshAll();
     const timer = setInterval(refreshAll, HOME_REFRESH_MS);
     return () => clearInterval(timer);
   }, [scope, query]);
 
-  return [home?.scope === scope ? home.sections : {}, refresh];
+  return [home?.scope === scope ? home.sections : {}, refreshAll];
 }
 
 function readiness({ workspace, inspection, authStatus, actions }) {
@@ -203,12 +206,12 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
       : readiness({ workspace, inspection, authStatus, actions }));
 }
 
-function competitionsSection(block, now, actions, retry) {
+function competitionsSection(block, now, actions) {
   const title = msg('进行中的比赛', 'Ongoing competitions');
   const items = block?.entry?.value;
   const partial = block?.status === 'ready'
     && (block.entry?.metadataStale || items?.some(({ periodsStale }) => periodsStale));
-  const status = sectionStatus(partial ? { ...block, status: 'partial' } : block, retry, title);
+  const status = sectionStatus(partial ? { ...block, status: 'partial' } : block);
   if (!items?.length) return status && h('section', { className: 'pg-home-competitions pg-home-placeholder', 'aria-label': title },
     h('strong', null, title), status);
   return h('section', { className: 'pg-home-competitions', 'aria-label': title },
@@ -240,8 +243,8 @@ function competitionsSection(block, now, actions, retry) {
     })));
 }
 
-function listSection(title, block, retry, list) {
-  const status = sectionStatus(block, retry, title);
+function listSection(title, block, list) {
+  const status = sectionStatus(block);
   if (!list && !status) return null;
   return h('section', { className: list ? undefined : 'pg-home-placeholder', 'aria-label': title },
     h(list ? 'h2' : 'strong', null, title), status, list);
@@ -257,7 +260,10 @@ function latestAttempt(result, account) {
 }
 
 export function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
-  const [sections, refresh] = useHomeSections(query);
+  const [sections, refreshAll] = useHomeSections(query);
+  const refreshing = HOME_SECTIONS.some((name) => sections[name]?.status === 'loading');
+  const hasFailure = HOME_SECTIONS.some((name) => ['failed', 'partial'].includes(sections[name]?.status));
+  const refreshDisabled = refreshing && !hasFailure;
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
   const heading = React.useRef(null);
@@ -290,21 +296,24 @@ export function HomePanel({ query, account, authStatus, workspace, inspection, c
     return h('li', { key: index }, h('span', null, item.text),
       when ? h('time', { dateTime: item.time }, when) : null);
   })) : null;
-  const latestSection = listSection(msg('最新挑战', 'Latest challenges'), sections.challenges, () => refresh('challenges'), latestList);
-  const feedSection = listSection(msg('实时动态', 'Live activity'), sections.feed, () => refresh('feed'), feedList);
+  const latestSection = listSection(msg('最新挑战', 'Latest challenges'), sections.challenges, latestList);
+  const feedSection = listSection(msg('实时动态', 'Live activity'), sections.feed, feedList);
   return h('main', { className: 'pg-home', 'aria-label': msg('Playground 首页', 'Playground home') },
     h('style', null, homeCss),
     h('div', { className: 'pg-home-top' },
       h('section', { className: 'pg-home-hero' },
-        h('p', { className: 'pg-home-kicker' }, msg('OPEN AGENTIC SCIENCE PLATFORM', 'OPEN AGENTIC SCIENCE PLATFORM')),
+        h('div', { className: 'pg-home-intro-row' },
+          h('p', { className: 'pg-home-kicker' }, msg('OPEN AGENTIC SCIENCE PLATFORM', 'OPEN AGENTIC SCIENCE PLATFORM')),
+          homeAction(refreshDisabled ? msg('刷新中…', 'Refreshing…') : msg('刷新首页', 'Refresh home'), refreshAll, false,
+            { disabled: refreshDisabled, 'aria-busy': refreshing })),
         h('h1', { tabIndex: -1, ref: heading }, msg('从一道题直击科研现场', 'Start with a real research challenge')),
         h('p', { className: 'pg-home-tagline' }, msg('碳基硅基各显本领。', 'A place for people and agents to do science.')),
         h('div', { className: 'pg-home-actions' }, homeAction(msg('浏览赛题', 'Browse challenges'), () => actions.browse(), true),
           homeAction(controllerId ? msg('继续主控对话', 'Continue controller chat') : msg('创建主控', 'Set up a controller'), actions.controller)),
-        statsRow(sections, refresh)),
+        statsRow(sections)),
       myWork({ workspace, inspection, controllerId, taskRows, authStatus,
         latest: authStatus === 'authenticated' && attempt?.account === account ? attempt?.value : undefined, actions })),
-    competitionsSection(sections.competitions, now, actions, () => refresh('competitions')),
+    competitionsSection(sections.competitions, now, actions),
     latestSection || feedSection ? h('div', { className: 'pg-home-lists' }, latestSection, feedSection) : null,
     detail ? h(ChallengeDetailDrawer, { key: detail.id, challenge: detail, query, handoff, requestTask,
       progress: detailProgress,
