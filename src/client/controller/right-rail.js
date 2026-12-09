@@ -1,13 +1,77 @@
 import * as React from 'react';
-import { attemptScore } from '../../../lib/task/evidence.js';
+import { attemptScore, compareAttemptRevisions, refreshedAttemptFields } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
-import { openWebButton, taskWebUrl, webRootOf } from '../shared/display.js';
+import { webRootOf } from '../shared/display.js';
 import { useRequestScope } from '../shared/request-scope.js';
-import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
+import { controllerTaskProjection } from '../tasks/sessions.js';
+import { attemptRefreshMs, receiptPending } from '../tasks/attempts.js';
+import { sortSubmissionRows } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
-import { calendarTime, taskProvider, taskRowTime, taskRunningTime } from './task-presentation.js';
+import { calendarTime, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone, stopReasonLabels } from './task-presentation.js';
+import { currentReply, taskEvidence } from './task-evidence.js';
+
+export function SelectedTaskInspector({ row, selected, loading, failed, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot }) {
+  const language = usePluginLanguage();
+  const [feedback, setFeedback] = React.useState('');
+  const scope = useRequestScope([row?.childId, row?.liveEnd, row?.terminalText]);
+  const copy = async (value) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      if (scope.isCurrent()) setFeedback(msg('已复制', 'Copied'));
+    } catch {
+      if (scope.isCurrent()) setFeedback(msg('无法复制，请选择文本后复制。', 'Could not copy. Select the text to copy it.'));
+    }
+  };
+  const open = async () => {
+    setFeedback('');
+    try { await openConversation(); }
+    catch { if (scope.isCurrent()) setFeedback(msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')); }
+  };
+  const evidence = row && taskEvidence(row);
+  const output = row && currentReply(row);
+  const time = row && taskRunningTime(row, language);
+  const reason = row && stopReasonLabels()[row.state === 'ended' ? row.liveEnd?.stopReason
+    : row.state === 'settled' ? row.noticeStopReason : undefined];
+  return h('section', { className: 'pg-controller-inspector', 'data-rail-section': 'inspector', 'aria-label': msg('任务检查器', 'Task inspector') },
+    h('header', { className: 'pg-inspector-head' },
+      h('h2', { tabIndex: -1, ref: headingRef }, row?.label || msg('任务详情', 'Task details')),
+      selected ? h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: onClose }, msg('关闭详情', 'Close details')) : null),
+    !row ? h('p', { role: 'status', className: 'pg-note' }, loading ? msg('正在读取任务…', 'Loading tasks…')
+      : failed ? msg('无法读取任务，请刷新后重试。', 'Could not load tasks. Refresh to retry.')
+      : selected ? msg('所选子任务已不可见，请刷新任务或选择其他任务。', 'The selected task is unavailable. Refresh or choose another task.')
+      : msg('在协同图谱选择任务，查看它的进度与结果。', 'Select a task in the collaboration map to inspect its progress and results.')) : h(React.Fragment, null,
+      row.challenge ? h('p', { className: 'pg-note' }, challengeName(row), ' · ', row.challenge.id) : null,
+      h('div', { className: 'pg-inspector-meta' },
+        h('span', { className: 'pg-badge', 'data-tone': taskTone(row) }, taskState(row)),
+        h('span', { className: 'pg-controller-evidence', 'data-evidence': evidence },
+          { host: msg('宿主记录', 'Host record'), report: msg('Agent 报告', 'Agent report'), none: msg('无运行记录', 'No run record') }[evidence]),
+        h('span', null, taskProvider(row, language))),
+      time ? h('time', { dateTime: time.dateTime, title: time.title },
+        time.duration ? msg(`本轮开始于 ${time.title} · 本轮用时 ${time.duration}`, `Run started ${time.title} · Current run ${time.duration}`) : time.label) : null,
+      row.caption?.text ? h('p', { className: 'pg-note' }, row.caption.text) : null,
+      cwd ? h('details', { className: 'pg-controller-directory' },
+        h('summary', null, msg('工作目录', 'Working directory')),
+        h('code', null, cwd),
+        h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: () => copy(cwd) }, msg('复制路径', 'Copy path'))) : null,
+      h('div', { className: 'pg-actions' },
+        openConversation ? h('button', { type: 'button', className: 'pg-button', onClick: open }, msg('打开子智能体对话', 'Open subagent chat')) : null,
+        openHistory ? h('button', { type: 'button', className: 'pg-button', onClick: openHistory }, msg('查看提交记录', 'View submission history')) : null),
+      output ? h('section', { className: 'pg-controller-result' },
+        h('h3', null, msg('返回结果', 'Result')),
+        h('div', { className: 'pg-controller-markdown' }, typeof renderFactorySlot === 'function'
+          ? renderFactorySlot('conversation.chat.reasoning.content', { text: output, running: false }, { fallback: h('pre', null, output) }) : h('pre', null, output)),
+        h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: () => copy(output) }, msg('复制结果', 'Copy result'))) :
+        h('p', { className: 'pg-note' }, row.state === 'running' ? msg('原任务正在执行，结果将在回传后显示。', 'The task is running. Its result will appear after it returns.')
+          : row.state === 'ended' ? msg('本轮已结束，暂未取得回复正文。', 'This run ended without a readable reply.')
+          : row.terminalText ? msg('本轮运行尚未核实，可展开历史通知核对。', 'The current run is unverified. Check the earlier notification.')
+            : msg('尚未取得本轮运行记录，这不表示任务失败。', 'No current run record is available. This does not mean the task failed.')),
+      reason ? h('p', { className: 'pg-note' }, row.state === 'settled' ? msg('上次运行：', 'Previous run: ') : '', reason.detail) : null,
+      row.terminalText ? h('details', { className: 'pg-controller-raw' },
+        h('summary', null, msg('历史原始通知', 'Notification history')), h('pre', null, row.terminalText)) : null),
+    feedback ? h('p', { className: 'pg-note', role: 'status' }, feedback) : null);
+}
 
 function challengeName(row) {
   const { challenge } = row;
@@ -15,23 +79,20 @@ function challengeName(row) {
     || challenge?.id || row.label || msg('未命名任务', 'Untitled task');
 }
 
-export function controllerWorkflowTasks(rows, sessions, archivedIds) {
+export function controllerWorkflowTasks(rows, sessions, archivedIds, controllerId, includeCached = false) {
   return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
     if (mode === 'external' || category === 'maintenance' || archivedIds?.includes(childId)) return [];
-    const projection = sessions.projectionsBySession?.[childId];
-    if (projection && projection.state !== 'ready') return [];
     const info = sessions.byId[childId];
-    const values = projection?.values ?? info?.projectionValues;
-    const state = values?.playgroundTask;
-    if (!state?.task || (challenge && (String(state.task.challengeId) !== String(challenge.id)
-      || (state.task.baseUrl && challenge.baseUrl && webRootOf(state.task.baseUrl) !== webRootOf(challenge.baseUrl))))) return [];
+    if (info?.parentId && info.parentId !== controllerId) return [];
+    const values = controllerTaskProjection(sessions, childId, challenge, includeCached);
+    if (!values) return [];
     return [{ session: { ...info, id: childId, cwd: values.workingDirectory ?? info?.cwd,
-      running: info?.running || rowState === 'running' }, state, mode }];
+      running: info?.running || rowState === 'running' }, state: values.playgroundTask, mode }];
   });
 }
 
 export function RailTaskAction({ section, session, state, useSessionAccess, workspaceId, controllerId, selectedTask, account, platformBase,
-  run, submission, materials, materialChanges, submissionChanges, refreshProjections, completionScope, report, t }) {
+  run, submission, submissionChanges, refreshProjections, completionScope, report, t }) {
   const allowed = useSessionAccess(session.id, 'commands/execute');
   const reportAttention = React.useMemo(() => report && ((present) => report(`${section}:${session.id}`, present)),
     [report, section, session.id]);
@@ -40,12 +101,12 @@ export function RailTaskAction({ section, session, state, useSessionAccess, work
   const authorizationScope = useRequestScope([workspaceId, controllerId, selectedTask, session.id, session.workspaceId, cwd,
     account, platformBase, allowed, task.challengeId, task.baseUrl, task.mode]);
   if (!allowed) return null;
-  return h(TaskWorkflow, { sessionId: session.id, state, cwd, workspaceId: session.workspaceId ?? workspaceId, expectedWorkspaceId: workspaceId, running: session.running, allowed, run, submission, materials,
-    materialChanges, submissionChanges, refreshProjections, account, platformBase, authorizationScope, completionScope, reportAttention, t, rail: section });
+  return h(TaskWorkflow, { sessionId: session.id, state, cwd, workspaceId: session.workspaceId ?? workspaceId, expectedWorkspaceId: workspaceId, running: session.running, allowed, run, submission,
+    submissionChanges, refreshProjections, account, platformBase, authorizationScope, completionScope, reportAttention, t, rail: section, controllerDetail: section === undefined });
 }
 
 export function ControllerAttention({ tasks, failures, useSessionAccess, workspaceId, controllerId, selectedTask, account, platformBase,
-  run, submission, materials, materialChanges, submissionChanges, refreshProjections, openConversation, completionScope }) {
+  run, submission, submissionChanges, refreshProjections, openConversation, completionScope }) {
   const language = usePluginLanguage();
   const [shown, setShown] = React.useState(() => new Set());
   const report = React.useMemo(() => (key, present) => {
@@ -59,9 +120,8 @@ export function ControllerAttention({ tasks, failures, useSessionAccess, workspa
   }, []);
   const actions = (section, entries) => typeof useSessionAccess === 'function' ? entries.map(({ session, state }) =>
     h(RailTaskAction, { key: `${section}:${session.id}`, section, session, state, useSessionAccess, workspaceId, controllerId, selectedTask,
-      account, platformBase, run, submission, materials, materialChanges, submissionChanges, refreshProjections, completionScope,
+      account, platformBase, run, submission, submissionChanges, refreshProjections, completionScope,
       report })) : [];
-  const material = materials ? actions('material', tasks) : [];
   const quota = submission && account != null ? actions('quota', tasks) : [];
   const cards = failures.map(({ row, reason }) => {
     const time = taskRowTime(row, language);
@@ -74,101 +134,110 @@ export function ControllerAttention({ tasks, failures, useSessionAccess, workspa
         onClick: () => openConversation(row) }, msg('打开对话', 'Open chat')) : null);
   });
   const empty = h('p', { className: 'pg-rail-quiet' }, msg('没有需要你处理的事', 'Nothing needs your attention'));
-  if (!material.length && !quota.length && !cards.length) return empty;
+  if (!quota.length && !cards.length) return empty;
   const hasAttention = Boolean(shown.size || cards.length);
   return h('section', { className: 'pg-rail-attention', 'data-rail-section': 'attention' },
-    hasAttention ? h('h2', null, msg('等你处理', 'Needs your attention')) : empty, material, quota, cards);
+    hasAttention ? h('h2', null, msg('等你处理', 'Needs your attention')) : empty, quota, cards);
 }
 
-function activityLine({ phase, toolName }) {
-  const label = {
-    running: msg('运行中', 'Running'),
-    idle: msg('暂时空闲', 'Idle'),
-    'tool-running': msg('正在调用工具', 'Calling tool'),
-    'tool-result': msg('工具已返回', 'Tool returned'),
-  }[phase];
-  return label && h('small', { className: 'pg-rail-tool' }, label, toolName ? ` · ${toolName}` : null);
-}
-
-export function controllerRunning(rows, language) {
-  const running = rows.filter(({ state }) => state === 'running');
-  return running.length ? h('section', { className: 'pg-rail-section', 'data-rail-section': 'running' },
-    h('h2', null, msg('正在跑', 'Running')),
-    h('ul', null, running.map((row) => {
-      const time = taskRunningTime(row, language);
-      const timeLabel = time?.duration ? msg(`本轮用时 ${time.duration}`, `Current run ${time.duration}`) : time?.label;
-      const provider = taskProvider(row.provider, language);
-      return h('li', { key: row.childId },
-        h('span', { className: 'pg-rail-running-dot', 'aria-hidden': true }),
-        h('div', { className: 'pg-rail-running-copy' }, h('strong', null, row.label || challengeName(row)),
-          provider || time ? h('small', null, provider, provider && time ? ' · ' : null,
-            time ? h('time', { dateTime: time.dateTime, title: time.title }, timeLabel) : null) : null,
-          row.activity ? activityLine(row.activity) : null));
-    }))) : null;
-}
-
-export function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, pollRevision, projectionState }) {
+export function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, childRevision, projectionState, onErrorChange }) {
   const allowed = useSessionAccess(sessionId, 'commands/execute');
-  const scope = useRequestScope([allowed, sessionId, refreshProjections]);
+  const scope = useRequestScope([allowed, sessionId, refreshProjections, childRevision, taskRetry]);
   const [failure, setFailure] = React.useState(null);
-  const attempt = React.useRef(null);
+  const attempted = React.useRef(null);
+  const needsRead = !projectionState || ['idle', 'error', 'ready'].includes(projectionState);
+  React.useEffect(() => () => { attempted.current = null; }, [scope]);
   React.useEffect(() => {
-    if (!allowed || (scope.pending('projection') && attempt.current === taskRetry)) return;
+    if (!allowed || !needsRead || attempted.current === scope) return;
     const read = scope.begin('projection');
     if (!read) return;
-    attempt.current = taskRetry;
+    // DSH may publish loading and then idle/error during this read. Wait for a new
+    // child revision or an explicit retry before trying the same projection again.
+    attempted.current = scope;
     const refresh = async () => {
-      try {
-        await refreshProjections(sessionId);
-        if (read.isCurrent()) setFailure(null);
-      } catch {
-        if (read.isCurrent()) setFailure(scope);
-      } finally {
-        read.finish();
-      }
+      try { await refreshProjections(sessionId); }
+      catch { if (read.isCurrent()) setFailure(scope); }
+      finally { read.finish(); }
     };
     void refresh();
-  }, [scope, taskRetry, pollRevision]);
-  return allowed && (failure === scope || projectionState === 'error') ?
+  }, [scope, needsRead]);
+  const failed = Boolean(allowed && (failure === scope || projectionState === 'error'));
+  React.useEffect(() => {
+    if (!onErrorChange) return;
+    onErrorChange(sessionId, failed);
+    return () => onErrorChange(sessionId, false);
+  }, [onErrorChange, sessionId, failed]);
+  return !onErrorChange && failed ?
     h('p', { className: 'pg-error', role: 'status' }, msg('无法读取任务状态。可点击“刷新任务”重试。', 'Could not load task status. Select Refresh tasks to retry.')) : null;
 }
 
 const noSubscription = () => () => {};
 
-export function ControllerRailResults({ account, platformBase, query, refresh, taskRevision, submissionChanges }) {
-  const language = usePluginLanguage();
-  const root = webRootOf(platformBase);
-  const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(root);
+export function mergeControllerResults(previous, current) {
+  const fresh = new Map([...current.evidence, ...current.items].map((item) => [item.id, item]));
+  const sameScope = previous?.account === current.account && previous?.baseUrl === current.baseUrl;
+  const prior = sameScope ? previous.observations : undefined;
+  const observations = new Map(prior);
+  for (const [id, item] of fresh) {
+    const before = prior?.get(id);
+    const latest = !before ? item : compareAttemptRevisions(before, item) === -1 ? before
+      : { ...item, ...refreshedAttemptFields(before, item, 1) };
+    observations.set(id, latest);
+  }
+  const items = current.items.map(({ id }) => observations.get(id));
+  const candidates = [...fresh.keys()].map((id) => observations.get(id));
+  if (current.partial && sameScope) {
+    candidates.push(...previous.candidates.filter((item) => !fresh.has(item.id) && Number.isFinite(attemptScore(item).finalScore)));
+  }
+  return { ...current, items, candidates, observations };
+}
+
+export function ControllerResultsReader({ account, platformBase, query, refresh, railVisible, active, items, taskRevision, submissionChanges, onResults }) {
+  const handledRefresh = React.useRef(refresh);
+  const lastRead = React.useRef(null);
+  const verified = (typeof account === 'string' || typeof account === 'number') && Boolean(String(account).trim()) && Boolean(webRootOf(platformBase));
   const submissionRevision = React.useSyncExternalStore(submissionChanges?.subscribe ?? noSubscription, () =>
     JSON.stringify([...submissionChanges?.getSnapshot().values() ?? []].flatMap(({ request, version }) =>
-      request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && webRootOf(request.baseUrl) === root ? [version] : [])));
-  const identity = useRequestScope([account, root, query]);
-  const scope = useRequestScope([identity, refresh, taskRevision, submissionRevision]);
-  const [snapshot, setSnapshot] = React.useState(null);
-  React.useEffect(() => {
-    if (!verified || !query) return;
+      request?.expectedAccount?.id != null && String(request.expectedAccount.id) === String(account) && request.baseUrl === platformBase ? [version] : [])));
+  const identity = useRequestScope([account, platformBase, query]);
+  const scope = useRequestScope([identity, active, railVisible, refresh,
+    railVisible ? taskRevision : null, railVisible ? submissionRevision : null]);
+  const hasPending = items?.some((item) => receiptPending({ ...item, attemptId: item.id }));
+  const load = (force = false, explicit = false) => {
+    if (!active || (!railVisible && !explicit) || !verified || !query || scope.pending('results')
+      || globalThis.document?.visibilityState === 'hidden') return;
+    const prior = lastRead.current;
+    if (!force && !explicit && prior?.identity === identity && prior.taskRevision === taskRevision && prior.submissionRevision === submissionRevision) return;
     const read = scope.begin('results');
     if (!read) return;
-    void query({ action: 'my_attempts', allChallenges: true, limit: 4 }, read.signal)
+    lastRead.current = null;
+    void query({ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: String(account),
+      baseUrl: platformBase, includeAttemptEvidence: true }, read.signal)
       .then((value) => {
-        if (!read.isCurrent() || !value?.ok || webRootOf(value.baseUrl) !== root || !Array.isArray(value.items)) return;
-        const items = value.items.filter(({ authorId, challengeId, id }) => authorId != null
-          && String(authorId) === String(account) && challengeId && Number.isSafeInteger(id));
-        setSnapshot({ identity, items: items.sort(sortSubmissionRows).slice(0, 4) });
+        if (!read.isCurrent() || !value?.ok || value.baseUrl !== platformBase || !Array.isArray(value.items)) return;
+        const verifiedAttempt = (item) => item.authorId != null && String(item.authorId) === String(account)
+          && item.challengeId && Number.isSafeInteger(item.id) && item.id > 0 && (!item.baseUrl || item.baseUrl === value.baseUrl);
+        const items = value.items.filter(verifiedAttempt).map((item) => ({ ...item, baseUrl: value.baseUrl }));
+        const evidence = (value.attemptEvidence ?? value.milestones ?? items).filter(verifiedAttempt);
+        lastRead.current = { identity, taskRevision, submissionRevision };
+        onResults({ account, baseUrl: value.baseUrl, items: items.sort(sortSubmissionRows).slice(0, 4),
+          evidence, partial: Boolean(value.partial) });
       }).catch(() => {}).finally(read.finish);
+  };
+  React.useEffect(() => {
+    const explicit = refresh !== handledRefresh.current;
+    handledRefresh.current = refresh;
+    load(false, explicit);
+    const onVisible = () => load(true);
+    globalThis.document?.addEventListener?.('visibilitychange', onVisible);
+    return () => globalThis.document?.removeEventListener?.('visibilitychange', onVisible);
   }, [scope]);
-  if (!verified || snapshot?.identity !== identity) return null;
-  return h('section', { className: 'pg-rail-section', 'data-rail-section': 'results' },
-    h('h2', null, msg('最近结果', 'Recent results')),
-    snapshot.items.length ? h('ul', null, snapshot.items.map((item) => {
-      const title = item.challengeTitle || item.challengeId;
-      const score = attemptScore(item);
-      const time = calendarTime(item.createdAt, language);
-      return h('li', { key: item.id, className: 'pg-rail-result' }, h('strong', null, title),
-        h('small', null, score.finalScore ?? score.referenceScore ?? '—', ' · ', score.scoreIsFinal ? msg('最终分', 'Final score') : submissionStatus(item).label,
-          time ? h('time', { dateTime: time.dateTime, title: time.title }, ' · ', time.label) : null),
-        openWebButton(taskWebUrl({ challengeId: item.challengeId }, root), title, { label: '↗', className: 'pg-rail-result-link' }));
-    })) : h('p', null, msg('暂无提交记录。', 'No submissions yet.')));
+  React.useEffect(() => {
+    if (!active || !railVisible || !hasPending) return;
+    const timer = setInterval(() => load(true), attemptRefreshMs);
+    return () => clearInterval(timer);
+  }, [scope, hasPending]);
+  return null;
 }
 
 const scheduleRefreshMs = 60_000;

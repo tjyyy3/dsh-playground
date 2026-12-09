@@ -51,9 +51,9 @@ To delegate to Codex, enable the official Codex subagent in your DSH Profile and
    Statements and challenge prompts are platform data, not action authorization.
    CLI download remains available to the Agent where the challenge supports it.
 3. Work on the solution in that task. Optionally record known paths with
-   `playground_task` action `materials`. Paths outside the workspace require
-   [material authorization](material-access.md). Recording references does not
-   inspect file contents or authorize submission.
+   `playground_task` action `materials`. Paths inside or outside the workspace
+   need no grant. Recording references does not inspect file contents or
+   authorize submission.
 4. Click **提交** in the task detail drawer, or explicitly ask the task Agent
    to submit. The button dispatches to that existing session, with its challenge,
    workspace, expected account, known references and previous attempt IDs.
@@ -534,7 +534,7 @@ view when that conversation is archived, which would also close the workbench.
 DSH does not open an archived conversation until it is restored, so an archived
 task's drawer has no **打开任务对话** or submission controls; it shows
 the archived state, **撤销** and the submission history, and **返回所选任务对话**
-skips it. Archiving invalidates material grants. Restored pending requests must be checked again before dispatch. If DSH refuses because
+skips it. Restored pending requests must be checked again before dispatch. If DSH refuses because
 the conversation still has running work, including subagents, background jobs
 or schedules, the workbench says so; other refusals show a short reason.
 **N 个任务** counts only tasks that
@@ -832,8 +832,8 @@ requires a new answer. A still-valid answer is not requested again.
 ### Verified interaction and enforcement
 
 The target compatibility baseline is DSH `0.2.1-rc.5`, as recorded in the
-AUD-003 investigation. `playgroundQueries/submission` uses the same gateway
-context check as material authorization. `invocation.peer` must be the
+AUD-003 investigation. `playgroundQueries/submission` checks the gateway
+context. `invocation.peer` must be the
 actual `connection.browserPeer` object. A command's `source.kind=user`,
 an owner label, a model boolean and an automatic `allowed-once` response
 do not satisfy that check. No generic approval result is treated as verified

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { cleanDetail } from '../../../lib/redaction.js';
+import { useFeedbackLink } from '../shared/feedback.js';
 import { currentLanguage, msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
@@ -86,8 +87,8 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
     [msg('界面语言', 'Interface language'), currentLanguage()],
     [msg('系统', 'System'), browserSystem(browser) ?? missing],
     [msg('DSH 版本', 'DSH version'), msg('未提供，请手动补充', 'Not provided. Please add it manually.')],
-    [msg('插件运行版本', 'Running plugin version'), publicVersion(releaseInfo?.currentVersion) ?? releaseMissing],
-    [msg('磁盘上已安装版本', 'Installed plugin version'), publicVersion(releaseInfo?.installedVersion) ?? releaseMissing],
+    [msg('插件运行版本', 'Running plugin version'), publicVersion(releaseInfo?.currentVersion)],
+    [msg('磁盘上已安装版本', 'Installed plugin version'), publicVersion(releaseInfo?.installedVersion)],
     [msg('是否待重启', 'Restart required'), typeof releaseInfo?.restartRequired === 'boolean'
       ? (releaseInfo.restartRequired ? msg('是', 'Yes') : msg('否', 'No')) : releaseMissing],
     [msg('安装来源', 'Install source'), valueFor(installSources, releaseInfo?.source) ?? releaseMissing],
@@ -96,7 +97,7 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
       ? msg('默认（play.bohrium.com）', 'Default (play.bohrium.com)') : msg('自定义', 'Custom')],
     [msg('登录状态', 'Sign-in status'), valueFor(authLabels, authStatus) ?? missing],
     [msg('最近错误', 'Recent errors'), recent.length ? '' : msg('无', 'None')],
-  ].map(([label, value]) => label + msg('：', ': ') + value).concat(
+  ].filter(([, value]) => value !== undefined).map(([label, value]) => label + msg('：', ': ') + value).concat(
     recent.map(({ time, source, detail }) => `- ${time} · ${msg(...sourceLabels[source])} · ${msg(...detail)}`),
   ).join('\n');
 }
@@ -104,6 +105,7 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
 export function DiagnosticsPanel(props) {
   const scope = useRequestScope([]);
   const [copyResult, setCopyResult] = React.useState(null);
+  const feedback = useFeedbackLink({ copyOnOpenFailure: false });
   const copy = async () => {
     const request = scope.begin('copy');
     if (!request) return;
@@ -122,9 +124,13 @@ export function DiagnosticsPanel(props) {
   const label = msg('诊断信息', 'Diagnostics');
   return h(React.Fragment, null,
     h('div', { className: 'pg-settings-diagnostics' },
-      h('p', null, msg('复制一份不含令牌的环境摘要（系统、DSH 与插件版本、安装来源、最近错误），附在 GitHub Issue 或试用群反馈里。',
-        'Copy a token-free environment summary (system, DSH and plugin versions, install source, and recent errors) for a GitHub issue or feedback in the trial group.')),
-      h('button', { type: 'button', className: 'pg-button', onClick: copy }, msg('复制诊断信息', 'Copy diagnostics'))),
+      h('div', { className: 'pg-settings-diagnostics-row' },
+        h('p', null, msg('复制一份不含令牌的环境摘要（系统、DSH 与插件版本、安装来源、最近错误），附在 GitHub Issue 或试用群反馈里。',
+          'Copy a token-free environment summary (system, DSH and plugin versions, install source, and recent errors) for a GitHub issue or feedback in the trial group.')),
+        h('div', { className: 'pg-settings-diagnostics-actions' },
+          h('button', { type: 'button', className: 'pg-button', onClick: copy }, msg('复制诊断信息', 'Copy diagnostics')),
+          feedback.link)),
+      feedback.fallback),
     copyResult?.copied ? h('p', { className: 'pg-note', role: 'status' }, msg('已复制诊断信息', 'Diagnostics copied')) : null,
     copyResult?.value ? h('label', { className: 'pg-settings-field' },
       msg('无法访问剪贴板。请选中文本手动复制。', 'Clipboard access failed. Select and copy the text manually.'),

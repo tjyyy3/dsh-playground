@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-[![Stable 0.6.0](https://img.shields.io/badge/stable-0.6.0-blue)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.6.0)
+[![Stable 0.7.0](https://img.shields.io/badge/stable-0.7.0-blue)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.7.0)
 
 Browse Playground challenges in DeepSeek Harness (DSH), hand a challenge to your workspace controller, and track the agents' results, submissions and scores.
 
@@ -76,11 +76,13 @@ Each workspace has one controller. To reuse an ordinary chat, choose **Use this 
 
 Open **Submissions** for linked tasks, submission history and scores. You can usually browse public challenges immediately. Before viewing personal submissions or requesting evaluation, open **Connection settings** in the top right and sign in. Some challenges also require the Playground CLI. [Sign in with an API token](guide/reference.md#log-in-with-an-api-token) · [Install the Playground CLI](guide/reference.md#install-or-update-the-playground-cli)
 
+Select a submission row to open its scorecard. For a final score, use **Preview handoff** to check the official statement, score, original task, and registered workspace material references. Ask the controller for a plan, or ask for one by submission number in the controller chat. Either view can confirm the same plan and show its receipts and result. After validation, use **Review evaluation submission** to check the task and reported artifact, then open the task to request evaluation separately.
+
 Use HTTPS for a custom remote API address. The technical reference describes the local HTTP debugging exception and redirect policy. [Configuration](guide/reference.md#configuration)
 
 Select **Submit** in the task details or ask explicitly in that task's chat. The task's existing agent chooses the official CLI or API according to the current challenge requirements, links the submission ID to the task and checks the result. An ordinary submission needs no second confirmation. Expect a quota confirmation if the challenge states a limit, a submission from the current account is known to count toward today's quota, or the platform returns HTTP 429.
 
-The button passes known material references. It does not read file contents, calculate checksums or impose a generic ZIP size limit. For paths outside the workspace, including links that point outside it, grant access under **External material permissions** in the task details. Access defaults to the current operation. You can also grant access for the task and revoke it later. Permission to read a file and permission to submit are separate decisions. If the outcome is unknown, check existing submissions before making another attempt. [Material permissions](guide/material-access.md)
+The button passes known material references. It does not read file contents, calculate checksums or impose a generic ZIP size limit. Files outside the workspace can also be used as material references without a separate grant. Recording a material reference is not consent to submit. If the outcome is unknown, check existing submissions before making another attempt.
 
 ## Updates and feedback
 

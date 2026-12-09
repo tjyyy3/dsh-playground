@@ -43,11 +43,15 @@ const label = (source) => `${source.title} · ${source.threadId}`;
 const verdict = (source) => source.text || (source.result === 'empty' ? msg('最近一轮暂无最终回复。', 'The latest turn has no final reply yet.') :
   source.result === 'unknown' ? msg('最近一轮结果未知。', 'The outcome of the latest turn is unknown.') : '');
 
-export function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
+export function ExternalCodexChats({ workspaceId, sessionId, query, refresh, active }) {
   const [detection, setDetection] = React.useState(null);
   const [open, setOpen] = React.useState(false);
   const [hasOpened, setHasOpened] = React.useState(false);
   React.useEffect(() => {
+    if (!active) {
+      setDetection(null);
+      return;
+    }
     const abort = new AbortController();
     async function detect() {
       try {
@@ -59,8 +63,8 @@ export function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
     }
     void detect();
     return () => abort.abort();
-  }, [workspaceId, sessionId, query, refresh]);
-  const available = detection?.available === true && detection.query === query && detection.refresh === refresh;
+  }, [workspaceId, sessionId, query, refresh, active]);
+  const available = active && detection?.available === true && detection.query === query && detection.refresh === refresh;
   if (!available && !hasOpened) return null;
   return h('details', { className: 'pg-controller-external-chats', hidden: !available, open,
     onToggle: (event) => {
@@ -72,8 +76,8 @@ export function ExternalCodexChats({ workspaceId, sessionId, query, refresh }) {
     h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
       h('path', { d: 'M2.5 4.5 6 8l-3.5 3.5M8 12h5.5', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })),
     msg('外部 Codex 对话', 'External Codex chats')) : null,
-  hasOpened ? h(CodexChats, { workspaceId, sessionId, query, showHeading: false, visible: available,
-    listRefresh: available && open ? refresh : null }) : null);
+  hasOpened ? h(CodexChats, { workspaceId, sessionId, query, showHeading: false, visible: available && open,
+    listRefresh: refresh }) : null);
 }
 
 export function CodexChats({ workspaceId, sessionId, query, initial, showHeading = true, visible = true, listRefresh = 0 }) {
@@ -87,18 +91,23 @@ export function CodexChats({ workspaceId, sessionId, query, initial, showHeading
   const [response, setResponse] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
-  const [control] = React.useState(() => ({ active: true, writing: false, read: null }));
+  const [control] = React.useState(() => ({ active: true, visible, writing: false, read: null }));
+  React.useLayoutEffect(() => {
+    control.visible = visible;
+    return () => { control.visible = false; control.read?.abort(); };
+  }, [visible]);
   React.useEffect(() => {
     control.active = true;
     return () => { control.active = false; control.read?.abort(); };
   }, [query]);
   React.useEffect(() => {
-    if (initial || listRefresh === null) return;
+    if (!visible || initial) return;
     void read('list');
     const abort = control.read;
-    return () => abort.abort();
-  }, [query, listRefresh]);
+    return () => abort?.abort();
+  }, [query, listRefresh, visible]);
   async function read(action, threadId) {
+    if (!control.visible) return;
     control.read?.abort();
     const abort = new AbortController();
     control.read = abort;
@@ -110,7 +119,7 @@ export function CodexChats({ workspaceId, sessionId, query, initial, showHeading
     }
   }
   async function send(source) {
-    if (!draft.trim() || control.writing) return;
+    if (!control.visible || !draft.trim() || control.writing) return;
     const rows = data?.rows || [];
     const named = target.trim();
     const boundId = source?.threadId ?? draftThreadId;

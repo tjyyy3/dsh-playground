@@ -13,7 +13,7 @@ export const settingsCss = `
   .pg-settings-page .pg-primary:not(:disabled) { padding:0 14px; border-color:transparent }
   .pg-settings-page .pg-input { min-width:0; width:100%; height:38px; padding:0 12px; background:var(--pg-inset); border-color:var(--pg-control-line); border-radius:var(--pg-r6); font:12.5px/1.55 var(--pg-font-mono) }
   .pg-settings-page .pg-input::placeholder { color:var(--pg-label) }
-  .pg-settings-header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:56px; padding:0 16px; border-bottom:1px solid var(--pg-line); background:var(--pg-bar) }
+  .pg-settings-header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; min-height:56px; padding:0 16px; padding-inline-start:max(16px, var(--dsh-frame-leading-clearance, 0px)); border-bottom:1px solid var(--pg-line); background:var(--pg-bar) }
   .pg-settings-header .pg-settings-back { min-height:34px; border-color:var(--pg-control-line) }
   .pg-settings-escape { margin-left:auto; color:var(--pg-label); font:11px/1.55 var(--pg-font-mono) }
   .pg-settings-scroll { flex:1; min-height:0; display:flex; overflow:auto; scrollbar-color:var(--pg-control-line) var(--pg-base) }
@@ -27,12 +27,16 @@ export const settingsCss = `
   .pg-settings-main { flex:1; min-width:0 }
   .pg-settings-content { display:flex; flex-direction:column; gap:28px; max-width:860px; padding:26px 32px 60px }
   .pg-settings-section { display:flex; flex-direction:column; gap:12px; min-width:0; scroll-margin-block-start:${sectionScrollMargin}px }
-  .pg-settings-section:focus { outline:none }
+  .pg-settings-section:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px }
   .pg-settings-section[data-section=account],.pg-settings-auth { display:grid; gap:14px }
   .pg-settings-section:is([data-section=api],[data-section=diagnostics]) { gap:10px }
-  .pg-settings-diagnostics { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
+  .pg-settings-diagnostics { padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
+  .pg-settings-diagnostics-row,.pg-settings-diagnostics-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px }
   .pg-settings-diagnostics p { flex:1 1 260px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-diagnostics .pg-button { min-height:34px; border-color:var(--pg-control-line) }
+  .pg-settings-diagnostics .pg-feedback-link { color:var(--pg-accent-strong); text-underline-offset:.18em }
+  .pg-settings-diagnostics .pg-feedback-status:not(:empty) { margin-block-start:8px; color:var(--pg-muted); font-size:12.5px }
+  .pg-settings-diagnostics .pg-feedback-address { width:100%; margin-block-start:6px; user-select:text }
   .pg-settings-page .pg-settings-diagnostics-text { height:auto; min-height:8em; padding:8px 12px; resize:vertical }
   .pg-settings-field { display:grid; gap:6px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-account-card { display:flex; flex-wrap:wrap; align-items:center; gap:16px; padding:18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel) }
@@ -71,7 +75,14 @@ export const settingsCss = `
   .pg-settings-other-body form { display:grid; gap:8px; justify-items:start }
   .pg-settings-other-body label { display:grid; gap:4px; width:100%; max-width:360px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-cli,.pg-settings-preference { display:flex; flex-wrap:wrap; align-items:center; gap:12px 14px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
-  .pg-settings-cli .pg-button { margin-left:auto; min-height:34px }
+  .pg-settings-cli-reading,.pg-settings-cli-status { display:grid; gap:4px; min-width:0 }
+  .pg-settings-cli-reading { flex:1 1 216px }
+  .pg-settings-cli-manual { color:var(--pg-muted); font-size:12.5px }
+  .pg-settings-cli-guide { color:var(--pg-warning-text); font-size:12.5px }
+  .pg-settings-cli-copy { padding:0; border:0; border-radius:2px; background:transparent; color:inherit; font:inherit; font-weight:600; text-decoration:underline; text-underline-offset:.18em; cursor:pointer }
+  .pg-settings-cli-copy-status:not(:empty) { margin-inline-start:.5em; font-weight:600 }
+  .pg-settings-cli-actions { display:flex; flex-wrap:wrap; gap:8px }
+  .pg-settings-cli .pg-button { min-height:34px }
   .pg-settings-cli[data-tone=warning] { background:var(--pg-warning-soft); border-color:var(--pg-warning-line) }
   .pg-settings-cli[data-tone=warning] .pg-settings-cli-state { color:var(--pg-warning); font-size:12.5px }
   .pg-settings-cli[data-tone=warning] .pg-button { border-color:var(--pg-warning-line) }

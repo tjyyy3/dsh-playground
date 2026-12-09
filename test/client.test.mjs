@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
+import { collaborationMapCss } from '../src/client/controller/collaboration-map-styles.js';
+import { challengeDetailCss } from '../src/client/catalog/styles.js';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createPlaygroundClient } from '../lib/api.js';
+import { createPlaygroundClient, normalizeAttempt } from '../lib/api.js';
+import { presentationMeta } from '../lib/host/views.js';
 import { readCompetitionNotices } from '../lib/competition-notices.js';
 import { createControllerHandoff } from '../lib/controller/handoff.js';
+import { createControllerTasks } from '../lib/controller/tasks.js';
 import { controllerKey } from '../lib/controller/projection.js';
 import { createTokenResolver, normalizeSettings } from '../lib/host/settings.js';
 import { publicChallengeUrl } from '../lib/links.js';
@@ -30,14 +34,24 @@ function findAll(node, predicate, found = []) {
 
 async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
   let plugin;
+  const disposers = [];
+  const effectRegistrations = [];
   const states = new Map();
   const effects = [];
   const stateWrites = [];
   let hooks;
   let cursor;
   let layoutEffects;
+  let commitRefs;
+  const contexts = new Map();
   const sameDeps = (a, b) => Boolean(a && b) && a.length === b.length && a.every((dep, index) => Object.is(dep, b[index]));
   const React = {
+    createContext(initial) {
+      const context = { Provider: Symbol('provider'), value: initial };
+      contexts.set(context.Provider, context);
+      return context;
+    },
+    useContext: (context) => context.value,
     useId: () => 'fixture-id',
     useRef: (initial) => {
       const index = cursor++;
@@ -48,6 +62,7 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
       if (!sameDeps(hooks[index]?.deps, deps)) hooks[index] = { deps, value: factory() };
       return hooks[index].value;
     },
+    useCallback: (callback, deps) => React.useMemo(() => callback, deps),
     useLayoutEffect: (effect, deps) => {
       const index = cursor++;
       const values = hooks;
@@ -96,33 +111,62 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
           value = next;
           for (const listener of listeners) listener();
         },
+        update: (change) => {
+          value = change(value);
+          for (const listener of listeners) listener();
+        },
       };
     } };
     throw Error(name);
   }); } } };
   await import(`../client.js?fixture=${fixtureId++}`);
   const registrations = new Map();
-  plugin.apply({ effect: () => {}, ...services, slots: {
+  t.after(() => { for (const dispose of disposers.reverse()) dispose?.(); });
+  plugin.apply({ effect: (register) => {
+    if (effectRegistrations.includes(register)) disposers.push(register());
+    else effectRegistrations.push(register);
+  }, sessions: { list: { getSnapshot: () => undefined, subscribe: () => () => {} }, ...services.sessions }, ...services, slots: {
     inject: (_name, fn) => { const result = fn(); if (result?.next) [...result]; },
     register: (definition, Component) => { registrations.set(definition.name === 'main' ? 'main' : definition.id || definition.key || definition.name, { definition, Component }); },
     entries: () => [],
     ...services.slots,
   } });
+  // Existing fixtures omit the required locale service. Keep that historical
+  // no-op without letting it hide lifecycle effects under test.
+  const [localeEffect] = effectRegistrations.splice(-1);
+  try { localeEffect(); } catch { /* fixture has no locale implementation */ }
   function find(node, predicate) {
     if (!node || typeof node !== 'object') return;
     if (predicate(node)) return node;
     for (const child of (node.props?.children || []).flat(Infinity)) { const found = find(child, predicate); if (found) return found; }
   }
-  function render(Component, props) {
+  function render(Component, props, identity = Component) {
     const main = registrations.get('main');
     if (Component === main.Component && !props.noticeMemory) props = { ...props, noticeMemory: main.definition.inject().noticeMemory };
-    if (!states.has(Component)) states.set(Component, []);
-    hooks = states.get(Component);
+    if (!states.has(identity)) states.set(identity, []);
+    hooks = states.get(identity);
     cursor = 0;
     layoutEffects = [];
     const tree = Component(props);
+    commitRefs?.(tree);
     layoutEffects.forEach((effect) => effect());
     return tree;
+  }
+  // Expand only the requested components, preserving keyed sibling hook state.
+  function expand(node, names, path = 'root') {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map((child, index) => expand(child, names, `${path}/${child?.props?.key ?? index}`));
+    if (typeof node.type === 'function' && names.includes(node.type.name)) {
+      return expand(render(node.type, node.props, `${path}/${node.type.name}:${node.props.key ?? ''}`), names, path);
+    }
+    return { ...node, props: { ...node.props, children: expand(node.props?.children ?? [], names, path) } };
+  }
+  function renderScoped(provider, Component, props) {
+    const context = contexts.get(provider.type);
+    const previous = context.value;
+    context.value = provider.props.value;
+    try { return render(Component, props); }
+    finally { context.value = previous; }
   }
   const unmount = (Component) => {
     states.get(Component)?.forEach((slot) => slot?.cleanup?.());
@@ -145,7 +189,60 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
     await settle();
     return render(element.type, element.props);
   }
-  return { plugin, registrations, find, render, unmount, effects, workbench, mount, stateWrites };
+  return { plugin, registrations, disposers, find, render, expand, renderScoped, unmount, effects, workbench, mount, stateWrites,
+    setCommitRefs: (commit) => { commitRefs = commit; },
+    installEffects: () => { for (const register of effectRegistrations.splice(0)) disposers.push(register()); },
+    disposeEffects: () => { for (const dispose of disposers.splice(0).reverse()) dispose?.(); } };
+}
+
+function controllerTree(f, Main, props) {
+  const tree = f.render(Main, { ...props, renderSlot: (name, data) => {
+    const native = props.renderSlot?.(name, data);
+    return name === 'playground.controller.session'
+      ? { type: 'controller-slot', props: { name, data, children: [native, data.map, data.telemetry] } } : native;
+  } });
+  return f.expand(tree, ['CollaborationMap', 'CollaborationTelemetry', 'ChallengeGroup', 'WorkerCard', 'SelectedTaskInspector'], 'controller');
+}
+
+function projectionFeedFixture() {
+  const listeners = new Set();
+  const frames = new Map();
+  let value;
+  const rebuild = () => ({ projectionsBySession: Object.fromEntries([...frames].map(([sessionId, projections]) =>
+    [sessionId, { state: 'ready', values: Object.fromEntries([...projections].map(([key, row]) => [key, row.value])) }])) });
+  value = rebuild();
+  let pending = false;
+  let publishing = false;
+  const notify = () => {
+    pending = false;
+    if (publishing || listeners.size === 0) {
+      value = rebuild();
+      return;
+    }
+    publishing = true;
+    value = rebuild();
+    for (const listener of listeners) listener();
+    publishing = false;
+  };
+  return {
+    list: {
+      getSnapshot: () => value,
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    },
+    listenerCount: () => listeners.size,
+    apply(frame) {
+      const { sessionId, key, seq, value: projection } = frame;
+      const projections = frames.get(sessionId) ?? new Map();
+      if (projections.get(key)?.seq >= seq) return;
+      frames.set(sessionId, projections);
+      projections.set(key, { seq, value: projection });
+      value = rebuild();
+      if (!pending) {
+        pending = true;
+        queueMicrotask(notify);
+      }
+    },
+  };
 }
 
 async function workbenchNoticeFixture(t, query, { view, workspaces = [], browser, onStoreChange } = {}) {
@@ -735,11 +832,11 @@ test('F-01: opening a task drawer dispatches one submit request and closes corre
 });
 
 // Open the task drawer for one session in the given workflow state and render its TaskWorkflow.
-function taskDrawer(f, getState, run, { access = true, running = false, materials, submission } = {}) {
+function taskDrawer(f, getState, run, { access = true, running = false, submission } = {}) {
   const Main = f.registrations.get('playground.library').Component;
   const session = { id: 's', displayTitle: 'Playground · Fixture', retainedBy: { mainView: 1 }, running };
   const props = { useSessions: (select) => select({ ids: ['s'], byId: { s: session }, projectionsBySession: { s: { state: 'ready', values: { playgroundTask: getState() } } } }),
-    useSessionAccess: () => access, refreshProjections: async () => {}, run, materials, submission, openTask: () => {}, openChat: () => {}, login: async () => {}, t: (s) => s };
+    useSessionAccess: () => access, refreshProjections: async () => {}, run, submission, openTask: () => {}, openChat: () => {}, login: async () => {}, t: (s) => s };
   const row = f.find(f.render(Main, props), (n) => n.type?.name === 'TaskSummaryRow');
   f.find(f.render(row.type, row.props), (n) => n.props?.className === 'pg-task-row-select').props.onClick();
   return () => {
@@ -796,56 +893,6 @@ test('#74 r1: historical confirm commands use their registered sanitizing render
   assert.match(text(card), /确认提交/);
   assert.doesNotMatch(text(card), /historical-private-token|private-card-code|private-material-content/);
   assert.equal(f.find(card, (node) => node.type === 'button'), undefined);
-});
-
-test('external material UI defaults to one operation and only a click grants and resumes the check', async (t) => {
-  const f = await clientFixture(t);
-  const calls = [];
-  const request = { requestId: 'synthetic-request', operation: 'check', purpose: 'challenge-materials',
-    scopes: [{ path: '/synthetic/outside', kind: 'directory', recursive: false }] };
-  const state = { task: { challengeId: 'fixture', title: 'Fixture' }, materialAccess: request };
-  let pending = true;
-  const materials = async (input) => {
-    calls.push(input);
-    if (input.action === 'status') return { ok: true, requests: pending ? [request] : [], grants: [] };
-    pending = false;
-    return { ok: true, operation: 'check', input: { action: 'materials', challenge_id: 'fixture', material_request_id: request.requestId } };
-  };
-  const run = async (...args) => { calls.push(args); return { ok: true }; };
-  const workflow = taskDrawer(f, () => state, run, { materials });
-  const panel = f.find(workflow(), (node) => node.type?.name === 'MaterialPermissions');
-  const view = await f.mount(panel);
-  assert.equal(f.find(view, (node) => node.type === 'select').props.value, 'operation');
-  assert.equal(f.find(view, (node) => node.props?.type === 'checkbox').props.checked, false);
-  assert.match(text(view), /仅直接文件.*仅本次操作允许/s);
-  assert.match(text(view), /此授权不代表同意提交/);
-  assert.deepEqual(calls, [{ action: 'status', sessionId: 's' }]);
-  await buttonLabeled(f, view, '允许引用并继续记录').props.onClick();
-  assert.deepEqual(calls[1], { action: 'authorize', requestId: request.requestId, scope: 'operation', recursive: false, sessionId: 's' });
-  assert.deepEqual(calls[2], ['s', { action: 'materials', challenge_id: 'fixture', material_request_id: request.requestId }]);
-});
-
-test('external material UI names recursive task scope and lets the user revoke it', async (t) => {
-  const f = await clientFixture(t);
-  const calls = [];
-  const request = { requestId: 'synthetic-request', operation: 'check', scopes: [{ path: '/synthetic/outside', kind: 'directory', recursive: false }] };
-  const materials = async (input) => {
-    calls.push(input);
-    if (input.action === 'status') return { ok: true, requests: [request], grants: [{ ...request.scopes[0], recursive: true }] };
-    return { ok: true, operation: 'check', input: { action: 'check' } };
-  };
-  const workflow = taskDrawer(f, () => ({ task: { challengeId: 'fixture' }, materialAccess: request }), async () => ({ ok: true }), { materials });
-  const panel = f.find(workflow(), (node) => node.type?.name === 'MaterialPermissions');
-  let view = await f.mount(panel);
-  f.find(view, (node) => node.type === 'select').props.onChange({ target: { value: 'task' } });
-  f.find(view, (node) => node.props?.type === 'checkbox').props.onChange({ target: { checked: true } });
-  view = f.render(panel.type, panel.props);
-  await buttonLabeled(f, view, '允许引用并继续记录').props.onClick();
-  assert.equal(calls[1].scope, 'task');
-  assert.equal(calls[1].recursive, true);
-  assert.match(text(view), /目录（含子目录）/);
-  await buttonLabeled(f, f.render(panel.type, panel.props), '撤销本任务全部材料授权').props.onClick();
-  assert.ok(calls.some((input) => input.action === 'revoke' && input.sessionId === 's'));
 });
 
 test('task details offer no working-mode selector for a participation task', async (t) => {
@@ -1058,6 +1105,36 @@ test('adding a task workspace uses the native picker and workspace registry; pic
   assert.deepEqual(calls, [['pick'], ['pick'], ['register', { path }]]);
 });
 
+test('the top-bar workspace picker selects a newly registered workspace and preserves selection on cancellation', async (t) => {
+  let path = null;
+  let items = [{ workspaceId: 'one', title: 'One' }];
+  const f = await clientFixture(t, {
+    uiWorkspace: { pickDirectory: async () => path },
+    workspaces: { create: async ({ path }) => {
+      const created = { workspaceId: 'new', title: 'New workspace', path };
+      items = [...items, created];
+      return created;
+    } },
+  });
+  const main = f.registrations.get('main');
+  const actions = main.definition.inject();
+  Object.assign(actions.controllerSelection, { view: 'controller', workspaceId: 'one', sessionId: 'old-controller' });
+  const props = { ...actions, useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items }),
+    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null };
+  const picker = () => f.find(f.render(main.Component, props), (node) => node.props?.['aria-label'] === '工作区');
+  const add = () => picker().props.onChange({ target: { value: '__add_workspace__' } });
+  await add();
+  assert.equal(picker().props.value, 'one');
+  assert.equal(actions.controllerSelection.sessionId, 'old-controller');
+  path = '/new-workspace';
+  await add();
+  assert.equal(picker().props.value, 'new');
+  assert.equal(actions.controllerSelection.workspaceId, 'new');
+  assert.equal(actions.controllerSelection.sessionId, '');
+  assert.equal(picker().props.disabled, false);
+});
+
 test('task starts from chat cards request a workspace without creating a session', async (t) => {
   const { registrations, find, render } = await clientFixture(t);
   const requests = [];
@@ -1171,11 +1248,11 @@ test('a partial task start retries opening the created conversation without crea
   const instruction = '请打开已创建的对话 partial-task，并用 playground_bind_task 恢复。';
   const starts = [], opened = [];
   const { registrations, find, render } = await clientFixture(t, {
-    remote: { commands: { execute: async (sessionId, command) => {
-      assert.match(command, /^\/playground /);
-      starts.push([sessionId, JSON.parse(command.slice('/playground '.length))]);
+    connection: { rpc: { call: async (_route, method, { args: { input } }) => {
+      assert.equal(method, 'playgroundQueries/taskCommand');
+      starts.push([input.sessionId, input.input]);
       const text = JSON.stringify({ ok: false, sessionId: 'partial-task', error: { code: 'task_context_failed', message: instruction } });
-      return { ok: true, value: { result: { kind: 'error', text } } };
+      return { ok: true, value: { ok: true, text } };
     } } },
     uiWorkspace: { openSession: async (id) => {
       opened.push(id);
@@ -1266,7 +1343,7 @@ test('the controller dialog inspects the selected workspace and opens native cha
   }
   let { dialog, tree } = await inspectSelected();
   assert.match(text(tree), /\/workspace-b/);
-  assert.match(text(tree), /DSH 子智能体.*独立对话/);
+  assert.match(text(tree), /能否改用 DSH 子智能体.*主控所用的 DSH 模式/);
   assert.match(text(tree), /初始化会请当前 DSH 模型确认主控角色/);
   assert.deepEqual(calls, [['/api', 'playgroundQueries/inspectController', { workspaceId: 'b' }]]);
   await button(tree, '创建主控对话').props.onClick();
@@ -1300,11 +1377,11 @@ test('the controller dialog inspects the selected workspace and opens native cha
   assert.deepEqual(calls.at(-2), ['native', 'controller']);
 });
 
-test('the native controller welcome offers a task the user can type without starting an agent turn', async (t) => {
+test('the native controller welcome invites discussion before assigning work', async (t) => {
   const { registrations, render } = await clientFixture(t);
   const { Component } = registrations.get('playground-controller');
   const tree = render(Component, { node: { outcome: { kind: 'success' } } });
-  assert.match(text(tree), /在下方输入.*让 Codex 只读检查/);
+  assert.match(text(tree), /讨论题意.*审阅验证计划.*决定是否派工/);
 });
 
 test('workbench reads, re-entry, search, filters and source-session changes never execute a command', async (t) => {
@@ -2616,7 +2693,7 @@ async function historyFixture(t, respond, state, options) {
   const main = f.registrations.get('playground.library');
   const session = { id: 's', displayTitle: 'Playground · Fixture', retainedBy: { mainView: 1 }, projectionValues: { playgroundTask: state } };
   // The host's real zh translator, so rows render the same `progress.*` text as the task row and drawer.
-  const props = { ...main.definition.inject(), t: f.zh, useSessionAccess: () => true, refreshProjections: async () => {},
+  const props = { ...main.definition.inject(), t: f.zh, account: options?.account, useSessionAccess: () => true, refreshProjections: async () => {},
     useSessions: (select) => select({ ids: ['s'], byId: { s: session }, projectionsBySession: { s: { state: 'ready', values: { playgroundTask: state } } } }) };
   const row = f.find(f.render(main.Component, props), (node) => node.type?.name === 'TaskSummaryRow');
   f.find(f.render(row.type, row.props), (node) => node.props?.className === 'pg-task-row-select').props.onClick();
@@ -3121,7 +3198,7 @@ const buttonLabelled = (label) => (node) => node.type === 'button' && (node.prop
 
 // The catalog panel with one card. Detail reads stay pending until a test resolves them, so each
 // test controls the order in which reads settle. `open` clicks "查看详情" and mounts the drawer.
-async function challengeDrawerHarness(t) {
+async function challengeDrawerHarness(t, renderFactorySlot) {
   const reads = [];
   const call = (_path, _method, { args: { input } }, signal) => {
     if (input.action === 'catalog') return Promise.resolve({ ok: true, value: { webBase: 'https://play.bohrium.com', competitions: { items: [] }, challenges: { items: [challengeCard] } } });
@@ -3135,6 +3212,7 @@ async function challengeDrawerHarness(t) {
   t.after(() => { delete globalThis.document; });
   const handoffs = [];
   const catalogElement = f.workbench(undefined, false, { start: (challenge) => handoffs.push(challenge) }).catalog;
+  catalogElement.props.renderFactorySlot = renderFactorySlot;
   await f.mount(catalogElement);
   const catalog = () => f.render(catalogElement.type, catalogElement.props);
   const drawerElement = () => f.find(catalog(), (node) => node.type?.name === 'ChallengeDetailDrawer');
@@ -3158,8 +3236,8 @@ async function challengeDrawerHarness(t) {
   return { f, reads, listeners, handoffs, open, view, catalog, drawerElement, unmountDrawer, respond, escape: () => [...listeners].forEach((listener) => listener({ key: 'Escape' })) };
 }
 
-function selectChallengeTab(harness, label) {
-  const tab = harness.f.find(harness.view(), (node) => node.props?.role === 'tab' && text(node) === label);
+function jumpToChallengeSection(harness, label) {
+  const tab = harness.f.find(harness.view(), (node) => node.type === 'button' && text(node) === label);
   tab.props.onClick();
   return harness.view();
 }
@@ -3430,7 +3508,7 @@ test('"查看详情" opens a challenge drawer that reads the detail once and sho
   for (const expected of ['开放', 'physics', '来源 · github', '难度 3 / 5', '提交 12', 'optics', 'fitting']) {
     assert.ok(text(tree).includes(expected), expected);
   }
-  tree = selectChallengeTab(h, '资源 · 1');
+  tree = jumpToChallengeSection(h, '资源 · 1');
   for (const expected of ['data.csv', 'dataset', 'input', 'Input table', '来源：https://example.test/data.csv']) {
     assert.ok(text(tree).includes(expected), expected);
   }
@@ -3443,18 +3521,51 @@ test('"查看详情" opens a challenge drawer that reads the detail once and sho
   assert.deepEqual(opened, [['https://play.bohrium.com/challenge/a%20b%2Fc', '_blank', 'noopener,noreferrer']]);
 });
 
-test('challenge overview identifies missing scoring and artifact limits and has no discussion tab', async (t) => {
-  const harness = await challengeDrawerHarness(t);
-  harness.open();
-  await harness.respond(0, challengeDetail());
-  const tree = harness.view();
-  const tabs = findAll(tree, (node) => node.props?.role === 'tab');
-  assert.deepEqual(tabs.map((node) => text(node)), ['概览', '题面全文', '资源 · 1']);
-  for (const section of ['评分构成', '提交物限制', '提交次数上限']) {
-    const panel = harness.f.find(tree, (node) => node.props?.['aria-label'] === section);
-    assert.ok(panel, section);
-    assert.match(text(panel), /未查到/);
-    assert.doesNotMatch(text(panel), /\d/);
+test('statement contrast and toolbar button styling stay scoped to their intended elements', () => {
+  assert.match(challengeDetailCss, /\.pg-statement-body\{color:var\(--pg-text\);opacity:1\}/);
+  assert.match(challengeDetailCss, /\.pg-challenge-drawer \.pg-statement-body :is\(h1,h2,h3,h4,h5,h6,p,li,strong,em,span,td,th,pre,code,\.katex,\.katex \*\)\{color:var\(--pg-text\);opacity:1\}/);
+  assert.match(challengeDetailCss, /\.pg-challenge-drawer \.pg-statement-body a\{color:var\(--pg-accent\)\}/);
+  assert.match(challengeDetailCss, /\.pg-challenge-drawer \.pg-statement-body blockquote\{color:var\(--pg-muted\)\}/);
+  assert.match(collaborationMapCss, /\.pg-collaboration-toolbar > \.pg-button, \.pg-collaboration-toolbar > \.pg-solution-actions > \.pg-button\{[^}]*border-color:transparent/);
+  assert.doesNotMatch(collaborationMapCss, /\.pg-collaboration-toolbar\s+\.pg-button\s*\{/);
+});
+
+test('the overview jumps to the statement and reports the round deadline in Beijing', async (t) => {
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail({ roundEndAt: '2026-12-04T12:00:00+00:00' }));
+  const tree = h.view();
+  assert.deepEqual(findAll(h.f.find(tree, (n) => n.type === 'nav'), (n) => n.type === 'button').map(text), ['概览', '题面全文', '资源 · 1']);
+  assert.deepEqual(findAll(tree, (n) => n.props?.['data-section']).map((n) => n.props['data-section']), ['overview', 'statement', 'resources']);
+  assert.doesNotMatch(text(tree), /评分方式和交付要求以题面为准/);
+  assert.match(text(tree), /本轮截止：12 月 4 日 20:00（北京时间）/);
+  let scrolled = false;
+  h.f.find(tree, (n) => n.props?.className === 'pg-detail-body').props.ref.current = {};
+  h.f.find(tree, (n) => n.props?.['data-section'] === 'statement').props.ref({ scrollIntoView() { scrolled = true; } });
+  h.f.find(tree, buttonLabelled('题面全文')).props.onClick();
+  assert.ok(scrolled);
+  const shown = h.view();
+  assert.equal(text(h.f.find(shown, (n) => n.props?.['aria-current'] === 'location')), '题面全文');
+  assert.equal(text(h.f.find(shown, (n) => n.type === 'pre')), challengeDetail().content);
+});
+
+test('an empty statement retains the official web entry and a null deadline stays absent', async (t) => {
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail({ content: '  ', roundEndAt: null }));
+  assert.doesNotMatch(text(h.view()), /本轮截止/);
+  h.f.find(h.view(), buttonLabelled('题面全文')).props.onClick();
+  assert.match(text(h.view()), /暂无可读题面/);
+  assert.equal(findAll(h.view(), isOpenWeb).length, 1);
+});
+
+test('statement quota keeps total and unspecified periods distinct', async (t) => {
+  for (const [content, expected] of [['每人限 5 次', '累计最多提交 5 次'], ['at most 2 submissions', '题面写明最多提交 2 次']]) {
+    const h = await challengeDrawerHarness(t);
+    h.open();
+    await h.respond(0, challengeDetail({ content }));
+    assert.ok(text(h.f.find(h.view(), (n) => n.props?.['aria-label'] === '提交次数上限')).includes(expected));
+    h.unmountDrawer();
   }
 });
 
@@ -3473,27 +3584,42 @@ test('the detail drawer labels a stated daily limit and opens the existing parti
   assert.equal(h.handoffs.length, 0);
 });
 
-test('the challenge statement is collapsed until "展开题面" and then shows plain text with its line breaks', async (t) => {
-  const h = await challengeDrawerHarness(t);
+test('statement text is immediately readable verbatim when the factory is unavailable', async (t) => {
+  const content = '# Heading\r\n\r\n  [file](./notes.md)  \r\n\r\n~~literal~~\n';
+  for (const factory of [undefined, () => null, (_name, _input, { fallback }) => fallback, () => { throw Error('unavailable'); }]) {
+    const h = await challengeDrawerHarness(t, factory);
+    h.open();
+    await h.respond(0, challengeDetail({ content, truncated: true, contentLimit: 1234 }));
+    const tree = jumpToChallengeSection(h, '题面全文');
+    assert.equal(findAll(tree, (node) => node.type === 'pre').map(text).join(''), content);
+    assert.match(text(tree), /题面超过 1234 字，这里只显示前 1234 字/);
+    h.unmountDrawer();
+  }
+});
+
+test('statement rendering sends the original content directly to the host factory', async (t) => {
+  const inputs = [];
+  const factory = (slot, input, { fallback }) => {
+    assert.equal(slot, 'conversation.chat.reasoning.content');
+    assert.equal(input.running, false);
+    inputs.push(input.text);
+    return { type: 'markdown', props: { children: [input.text] } };
+  };
+  const h = await challengeDrawerHarness(t, factory);
   h.open();
-  // The note's number is the Host's `contentLimit`, not a number written into the Client.
-  await h.respond(0, challengeDetail({ content: '# Heading\n\n**bold** line 2', truncated: true, contentLimit: 1234 }));
-  let tree = selectChallengeTab(h, '题面全文');
-  assert.equal(h.f.find(tree, (node) => node.type === 'pre'), undefined);
-  assert.doesNotMatch(text(tree), /Heading/);
-  const toggle = h.f.find(tree, buttonLabelled('展开题面'));
-  assert.equal(toggle.props['aria-expanded'], false);
-  toggle.props.onClick();
-  tree = h.view();
-  const statement = h.f.find(tree, (node) => node.type === 'pre');
-  assert.equal(statement.props.className, 'pg-statement');
-  // The statement is one text child, unchanged: no markdown rendering, line breaks kept.
-  assert.deepEqual(statement.props.children, ['# Heading\n\n**bold** line 2']);
-  assert.equal(h.f.find(tree, buttonLabelled('收起题面')).props['aria-expanded'], true);
-  assert.match(text(tree), /题面超过 1234 字，这里只显示前 1234 字/);
-  assert.doesNotMatch(text(tree), /50000/);
-  h.f.find(tree, buttonLabelled('收起题面')).props.onClick();
-  assert.equal(h.f.find(h.view(), (node) => node.type === 'pre'), undefined);
+  const table = '| Item | Score |\n|-|-|\n| Error < 5 | $x < y$ |';
+  const displayMath = '$$\nx < y\n$$';
+  const code = '![example](https://images.example.test/demo.png)\n~~~';
+  const content = [table, '- first\n- second', '$x_i$ and $y^2$', displayMath,
+    '![figure](https://images.example.test/plot.png) · [paper](./paper.pdf)',
+    '![ref][image] · [notes][file]', '[image]: https://images.example.test/ref.png', '[file]: file:///notes',
+    'www.example.test', 'https://external.example.test', '    example\n      second line', '`https://code.example.test`', '<img src="literal.png">',
+    '```txt\n' + code + '\n```'].join('\n\n');
+  await h.respond(0, challengeDetail({ content }));
+  const tree = jumpToChallengeSection(h, '题面全文');
+  const summary = table;
+  assert.deepEqual(inputs, [summary, content, summary, content]);
+  assert.equal(findAll(tree, isOpenWeb).length, 1);
 });
 
 test('a truncated statement without a usable contentLimit names no number', async (t) => {
@@ -3501,7 +3627,7 @@ test('a truncated statement without a usable contentLimit names no number', asyn
     const h = await challengeDrawerHarness(t);
     h.open();
     await h.respond(0, challengeDetail({ truncated: true, ...(contentLimit === undefined ? {} : { contentLimit }) }));
-    h.f.find(selectChallengeTab(h, '题面全文'), buttonLabelled('展开题面')).props.onClick();
+    jumpToChallengeSection(h, '题面全文');
     const content = text(h.view());
     assert.match(content, /题面过长，这里只显示前一部分；完整题面请在网页中查看。/, String(contentLimit));
     assert.doesNotMatch(content, /题面超过/, String(contentLimit));
@@ -3535,13 +3661,18 @@ test('the challenge drawer subscribes to Escape once and calls the newest close'
   assert.equal(h.reads[0].signal.aborted, true);
 });
 
-test('a gated challenge statement asks the user to read it on the web', async (t) => {
-  const h = await challengeDrawerHarness(t);
+test('a gated statement never reaches the overview, the read action, or the factory', async (t) => {
+  let rendered = 0;
+  const h = await challengeDrawerHarness(t, () => { rendered++; });
   h.open();
-  await h.respond(0, challengeDetail({ contentGated: true, content: '' }));
-  const tree = selectChallengeTab(h, '题面全文');
+  await h.respond(0, challengeDetail({ contentGated: true, content: 'private fixture' }));
+  assert.match(text(h.view()), /题面需要权限，请在网页中查看/);
+  assert.equal(h.f.find(h.view(), buttonLabelled('查看题面')), undefined);
+  assert.doesNotMatch(text(h.view()), /private fixture/);
+  const tree = jumpToChallengeSection(h, '题面全文');
   assert.match(text(tree), /题面需要权限，请在网页中查看/);
-  assert.equal(h.f.find(tree, buttonLabelled('展开题面')), undefined);
+  assert.doesNotMatch(text(tree), /private fixture/);
+  assert.equal(rendered, 0);
   assert.equal(findAll(tree, isOpenWeb).length, 1);
 });
 
@@ -3614,7 +3745,7 @@ test('a failed challenge read shows a fixed message and "重试" without tokens 
   await h.respond(3, challengeDetail());
   tree = h.view();
   assert.equal(h.f.find(tree, (node) => node.props?.role === 'alert'), undefined);
-  assert.match(text(selectChallengeTab(h, '资源 · 1')), /data\.csv/);
+  assert.match(text(jumpToChallengeSection(h, '资源 · 1')), /data\.csv/);
 });
 
 test('the drawer handoff closes the drawer and sends the same catalog challenge', async (t) => {
@@ -6844,15 +6975,25 @@ test('#58: a submission whose upload failed is polled until the platform closes 
 // #57: playground_submit gets its own tool card; an approved submission shows its receipt like the 确认提交 card.
 
 
-test('drawer shows only current account submissions and separates ordinary counts from quota usage', async (t) => {
+test('drawer shows the current account count below Submit using the same history read', async (t) => {
   const state = historyTask({ submissionLimits: [{ challengeId: 'fixture', source: 'platform', limit: 5 }] });
   const f = await historyFixture(t, () => attemptsPage([
     { id: 301, challenge_id: 'fixture', created_at: new Date().toISOString() },
     { id: 302, authorId: 'other', challenge_id: 'fixture', created_at: new Date().toISOString() },
-  ]), state);
+  ]), state, { account: 'test-user' });
   assert.deepEqual(historyRows(f.panel).map((row) => row.match(/#(\d+)/)[1]), ['301']);
-  const counts = text(f.find(f.panel, (node) => node.props?.className === 'pg-note pg-submission-counts'));
-  assert.match(counts, /当前账号累计 1 次.*已提交 1 次，占名额次数未知。次数上限：平台曾返回上限 5 次/);
+  const render = (element) => f.render(element.type, element.props);
+  const drawer = render(f.drawer);
+  const selected = f.find(drawer, (node) => node.type?.name === 'SelectedTask');
+  const workflow = render(render(selected));
+  const countLine = f.find(workflow, (node) => node.props?.className === 'pg-note pg-submission-counts');
+  assert.match(text(countLine), /当前账号累计 1 次.*已提交 1 次，占名额次数未知。次数上限：平台曾返回上限 5 次/);
+  const group = f.find(workflow, (node) => node.props?.children?.includes(countLine));
+  assert.ok(findButton(group.props.children[group.props.children.indexOf(countLine) - 1], '提交'));
+  assert.match(text(workflow), /留空不代表材料已经齐全/);
+  assert.equal(f.find(render(f.find(drawer, isHistory)), (node) => node.props?.className === 'pg-note pg-submission-counts'), undefined);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.calls[0][2].args.input.expectedAccountId, 'test-user');
 });
 
 test('the scoped controller renderer mounts native content only for the verified session', async (t) => {
@@ -6868,9 +7009,277 @@ test('the scoped controller renderer mounts native content only for the verified
   assert.equal(calls.length, 0);
   assert.equal(text(render(child, { ...props, sessionId: 'controller' })).trim(), 'native');
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], ['playground.controller.content', { phase: 'active', hero: false, canSwitchView: true }]);
+  assert.deepEqual(calls[0], ['playground.controller.content', { expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true, stage: undefined, onStageChange: undefined, map: undefined, telemetry: undefined }]);
   assert.notEqual(render(child, { ...props, sessionId: 'controller', useSession: (select) => select({ openState: 'error' }) }), 'native');
   assert.equal(calls.length, 1);
+});
+
+test('switching controllers retains the native owner of unsent attachments until the draft is cleared', async (t) => {
+  let attachmentIds = [];
+  let notify;
+  let held = 0;
+  const binding = { sessionId: 'A', ctx: {} };
+  const f = await clientFixture(t, {
+    sessions: {
+      binding: (id) => id === 'A' ? binding : undefined,
+      list: { getSnapshot: () => ({ byId: { A: { retainedBy: { mainView: 1 } } } }) },
+      retain(id) {
+        assert.equal(id, 'A');
+        held++;
+        return { ready: Promise.resolve(binding), release() { held--; } };
+      },
+    },
+    get: () => ({ input: { for(scope) {
+      assert.equal(scope, binding.ctx);
+      return { state: { getSnapshot: () => ({ attachmentIds }), subscribe(fn) { notify = fn; return () => { notify = undefined; }; } } };
+    } } }),
+  });
+  const { retainControllerDraft } = f.registrations.get('main').definition.inject();
+  retainControllerDraft('A');
+  assert.equal(held, 0);
+  attachmentIds = ['native-image'];
+  retainControllerDraft('A');
+  retainControllerDraft('A');
+  retainControllerDraft('different');
+  assert.equal(held, 1);
+  attachmentIds = [];
+  notify();
+  assert.equal(held, 0);
+  assert.equal(notify, undefined);
+});
+
+for (const outcome of ['failure', 'success']) {
+  test(`switching workspaces preserves the native attachment send through ${outcome}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const binding = { sessionId: 'A', ctx: {} };
+    const attachment = 'native-image';
+    const listeners = new Set();
+    let attachmentIds = [attachment];
+    let pending = false;
+    let mainView = true;
+    let retained = 0;
+    let disposed = false;
+    const publish = () => { for (const notify of listeners) notify(); };
+    const disposeIfUnowned = () => { if (!mainView && !retained) disposed = true; };
+    const f = await clientFixture(t, {
+      sessions: {
+        binding: (id) => id === 'A' && !disposed ? binding : undefined,
+        list: { getSnapshot: () => ({ byId: { A: { retainedBy: { mainView: Number(mainView) } } } }) },
+        retain(id) {
+          assert.equal(id, 'A');
+          retained++;
+          return { ready: Promise.resolve(binding), release() { retained--; disposeIfUnowned(); } };
+        },
+      },
+      get: () => ({ input: {
+        for: () => ({ state: {
+          getSnapshot: () => ({ attachmentIds, phase: 'plain' }),
+          subscribe(notify) { listeners.add(notify); return () => listeners.delete(notify); },
+        } }),
+        requestDraftInitialization(target, options) {
+          assert.equal(target, binding);
+          assert.equal(options.prompt, undefined);
+          assert.notEqual(options.whenDraftExists, 'replace');
+          return pending ? 'blocked' : 'preserved';
+        },
+      } }),
+      uiWorkspace: { async openSession(id) { mainView = id === 'A'; disposeIfUnowned(); } },
+      layout: { selectPanel() {} },
+    });
+    const actions = f.registrations.get('main').definition.inject();
+    actions.controllerSelection.sessionId = 'A';
+
+    pending = true;
+    attachmentIds = [];
+    publish();
+    await actions.openControllerChat('B', 'other-workspace');
+    pending = false;
+    if (outcome === 'failure') {
+      if (!disposed) {
+        attachmentIds = [attachment];
+        publish();
+      }
+      await actions.openControllerChat('A', 'original-workspace');
+      assert.deepEqual(attachmentIds, [attachment]);
+      attachmentIds = [];
+      publish();
+    } else {
+      assert.equal(disposed, false, 'the send must survive leaving the workspace');
+      t.mock.timers.tick(1000);
+      assert.equal(disposed, true, 'success can settle without publishing another draft event');
+    }
+    assert.equal(retained, 0);
+    assert.equal(listeners.size, 0);
+  });
+}
+
+test('starter clicks resolve the captured native binding against the current controller and main view', async (t) => {
+  const bindings = new Map(['A', 'B'].map((sessionId) => [sessionId, { sessionId }]));
+  let mainView = 'A';
+  const requests = [];
+  let input = { requestDraftInitialization(binding, options) { requests.push([binding, options]); return 'applied'; } };
+  const f = await clientFixture(t, {
+    sessions: { binding: (id) => bindings.get(id), list: { getSnapshot: () => ({ byId: { [mainView]: { retainedBy: { mainView: 1 } } } }) } },
+    get: (name) => { assert.equal(name, 'conversation'); return { input }; },
+  });
+  const selection = f.registrations.get('main').definition.inject().controllerSelection;
+  selection.sessionId = 'A';
+  const { inject } = f.registrations.get('playground.controller.content').definition;
+  const a = inject('A');
+  const b = inject('B');
+  assert.deepEqual(requests, []);
+  assert.equal(a.initializeDraft('A', 'plan'), 'applied');
+  assert.equal(a.initializeDraft('B', 'plan'), 'stale');
+  selection.sessionId = 'B';
+  assert.equal(a.initializeDraft('A', 'plan'), 'stale');
+  assert.equal(b.initializeDraft('B', 'plan'), 'stale');
+  mainView = 'B';
+  assert.equal(b.initializeDraft('B', 'review'), 'applied');
+  assert.deepEqual(requests, [[bindings.get('A'), { prompt: 'plan', whenDraftExists: 'keep' }],
+    [bindings.get('B'), { prompt: 'review', whenDraftExists: 'keep' }]]);
+  input = undefined;
+  assert.equal(b.initializeDraft('B', 'review'), 'blocked');
+  bindings.set('B', { sessionId: 'B' });
+  assert.equal(b.initializeDraft('B', 'review'), 'stale');
+  bindings.delete('B');
+  assert.equal(b.initializeDraft('B', 'review'), 'stale');
+  assert.equal(requests.length, 2);
+});
+
+test('controller starters only fill on selection and can copy without altering the draft', async (t) => {
+  const f = await clientFixture(t, {}, { localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null } });
+  const { Component } = f.registrations.get('playground.controller.content');
+  let result = 'applied';
+  const requests = [];
+  const props = { sessionId: 'A', expectedId: 'A', phase: 'hero', useControllerTrajectory: () => false, renderFactorySlot: () => null,
+    initializeDraft(id, prompt) { requests.push([id, prompt]); return result; } };
+  const element = f.find(f.render(Component, props), (node) => node.type?.name === 'ControllerStarterScope');
+  const provider = () => f.render(element.type, element.props);
+  const dock = f.registrations.get('playground.controller.starters').Component;
+  const preview = f.registrations.get('playground.controller.starter-preview').Component;
+  let input = { draft: '' };
+  const render = () => f.renderScoped(provider(), dock, { sessionId: 'A', input });
+  const overlay = (sessionId = 'A') => f.renderScoped(provider(), preview, { sessionId });
+  const renderPreview = (sessionId = 'A') => f.find(overlay(sessionId), (node) => node.props?.['data-visible'] === true);
+  const button = (label) => f.find(render(), buttonLabelled(label));
+  const click = (label) => button(label).props.onClick();
+  assert.equal(findAll(render(), (node) => node.type === 'button').length, 5);
+  assert.deepEqual(requests, []);
+  assert.equal(f.render(dock, { sessionId: 'A' }), null);
+  assert.equal(f.renderScoped(provider(), dock, { sessionId: 'B' }), null);
+  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
+  assert.match(text(renderPreview()), /\[challenge ID\]/);
+  assert.equal(overlay().props['aria-hidden'], true);
+  assert.equal(overlay('B'), null);
+  assert.deepEqual(requests, []);
+  button('Review results').props.onPointerLeave();
+  assert.equal(renderPreview(), undefined);
+  button('Review the plan first').props.onFocus({ currentTarget: { matches: () => true } });
+  assert.match(text(renderPreview()), /validation plan/);
+  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
+  assert.match(text(renderPreview()), /questionable findings/);
+  button('Review results').props.onPointerLeave();
+  assert.match(text(renderPreview()), /validation plan/);
+  button('Review the plan first').props.onBlur();
+  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
+  button('Review the plan first').props.onFocus({ currentTarget: { matches: () => true } });
+  assert.match(text(renderPreview()), /validation plan/);
+  button('Review the plan first').props.onBlur();
+  assert.match(text(renderPreview()), /questionable findings/);
+  click('Review the plan first');
+  assert.equal(renderPreview(), undefined);
+  const prompt = requests[0][1];
+  assert.match(prompt, /\[challenge ID\].*Wait for my confirmation/);
+  assert.match(text(render()), /Edit it before sending/);
+  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  click('Review results');
+  assert.match(requests.at(-1)[1], /\[challenge ID\].*Wait for my confirmation/i);
+  input = { draft: requests.at(-1)[1] };
+  result = 'replaced';
+  click('Check progress');
+  assert.match(requests.at(-1)[1], /\[challenge ID\].*conclusions/);
+  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  const copied = [];
+  let denied = false;
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
+    if (denied) throw Error('denied');
+    copied.push(value);
+  } } }));
+  input = { draft: 'User text' };
+  result = 'appended';
+  click('Review the plan first');
+  result = 'unchanged-with-copy';
+  click('Review the plan first');
+  await click('Copy suggestion');
+  input = { draft: '', attachmentIds: ['image'] };
+  result = 'applied';
+  click('Review the plan first');
+  result = 'unchanged';
+  click('Review the plan first');
+  await click('Copy suggestion');
+  assert.deepEqual(copied, [prompt, prompt]);
+  input = { draft: prompt, attachmentIds: [] };
+  click('Review the plan first');
+  assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
+  copied.length = 0;
+  for (const fallback of ['preserved', 'blocked', 'stale']) {
+    result = fallback;
+    click('Review the plan first');
+    assert.ok(f.find(render(), buttonLabelled('Copy suggestion')));
+  }
+  assert.deepEqual(copied, []);
+  await click('Copy suggestion');
+  assert.deepEqual(copied, [prompt]);
+  denied = true;
+  await click('Copy suggestion');
+  assert.ok(text(render()).includes(prompt));
+  assert.equal(requests.length, 11);
+  assert.ok(requests.every(([id]) => id === 'A'));
+});
+
+test('starter switches replace an untouched preset and append after personal edits with attachments', async (t) => {
+  const binding = { sessionId: 'A', ctx: {} };
+  let snapshot = { draft: '', draftRev: 0, phase: 'plain', attachmentIds: ['native-image'], occurrences: [] };
+  let focused = 0;
+  const f = await clientFixture(t, {
+    sessions: { binding: () => binding, list: { getSnapshot: () => ({ byId: { A: { retainedBy: { mainView: 1 } } } }) } },
+    get: () => ({ input: {
+      for: () => ({ state: { getSnapshot: () => snapshot }, focus: () => { focused++; } }),
+      requestDraftInitialization(target, { prompt, whenDraftExists }) {
+        assert.equal(target, binding);
+        if (snapshot.phase !== 'plain' && snapshot.phase !== 'claimed') return 'blocked';
+        const draft = whenDraftExists === 'append' && snapshot.draft ? snapshot.draft + '\n\n' + prompt : prompt;
+        snapshot = { ...snapshot, draft, draftRev: snapshot.draftRev + 1 };
+        return 'applied';
+      },
+    } }),
+  });
+  f.registrations.get('main').definition.inject().controllerSelection.sessionId = 'A';
+  const select = f.registrations.get('playground.controller.content').definition.inject('A').initializeDraft;
+  assert.equal(select('A', 'first preset'), 'applied');
+  assert.equal(snapshot.draft, 'first preset');
+  const firstPreset = snapshot;
+  assert.equal(select('A', 'first preset'), 'unchanged');
+  assert.equal(snapshot, firstPreset);
+  assert.equal(select('A', 'second preset'), 'replaced');
+  assert.equal(snapshot.draft, 'second preset');
+  snapshot = { ...snapshot, draft: 'my own edited draft', draftRev: snapshot.draftRev + 1 };
+  assert.equal(select('A', 'third preset'), 'appended');
+  assert.equal(snapshot.draft, 'my own edited draft\n\nthird preset');
+  const appended = snapshot;
+  assert.equal(select('A', 'third preset'), 'unchanged-with-copy');
+  assert.equal(snapshot, appended);
+  assert.deepEqual(snapshot.attachmentIds, ['native-image']);
+  snapshot = { ...snapshot, draft: '/native-command', phase: 'claimed', draftRev: snapshot.draftRev + 1 };
+  assert.equal(select('A', 'fourth preset'), 'appended');
+  const claimed = snapshot;
+  assert.equal(select('A', 'fourth preset'), 'unchanged-with-copy');
+  assert.equal(snapshot, claimed);
+  assert.equal(select('A', 'fifth preset'), 'appended');
+  assert.equal(snapshot.draft, '/native-command\n\nfourth preset\n\nfifth preset');
+  snapshot = { ...snapshot, phase: 'submitting' };
+  assert.equal(select('A', 'not applied'), 'blocked');
+  assert.equal(focused, 8);
 });
 
 test('controller trajectory availability follows developer tools and registered views and disposes both subscriptions', async (t) => {
@@ -6926,7 +7335,7 @@ test('the embedded controller starts in chat and can switch to and from the nati
       inspect: (id) => { nativeViewRequest = { view: 'trajectory', focus: id }; } } };
   };
   const props = {
-    sessionId: 'controller', phase: 'active', hero: false, canSwitchView: true,
+    sessionId: 'controller', expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true,
     useControllerTrajectory: (select) => select(trajectory?.getSnapshot()),
     useStore: (select) => select({ view: 'trajectory', viewRequest: nativeViewRequest }),
     renderFactorySlot: (name, _input, options) => {
@@ -6935,21 +7344,28 @@ test('the embedded controller starts in chat and can switch to and from the nati
     },
   };
   const renderedView = (tree) => f.find(tree, (node) => node.type === 'native-view').props.view;
+  const starters = (tree) => f.find(tree, (node) => node.type?.name === 'ControllerStarterScope').props.enabled || undefined;
   const switcher = (tree) => f.find(tree, (node) => node.props?.['aria-label'] === '主控视图');
-  const button = (tree, label) => f.find(switcher(tree), (node) => node.type === 'button' && text(node) === label);
+  const button = (tree, label) => f.find(switcher(tree), (node) => node.type === 'button' && node.props['aria-label'] === label);
   let tree = f.render(Component, props);
+  assert.ok(starters(tree));
+  assert.equal(starters(f.render(Component, { ...props, phase: 'settling' })), undefined);
+  assert.equal(starters(f.render(Component, { ...props, expectedId: 'other' })), undefined);
   assert.equal(renderedView(tree), 'chat');
   assert.equal(button(tree, '对话').props['aria-pressed'], true);
+  assert.ok(button(f.render(Component, { ...props, canSwitchView: false, phase: 'settling' }), '轨迹'), 'trajectory availability is controlled by its hook');
 
   button(tree, '轨迹').props.onClick();
   tree = f.render(Component, props);
   assert.equal(renderedView(tree), 'trajectory');
+  assert.equal(starters(tree), undefined);
   assert.equal(button(tree, '轨迹').props['aria-pressed'], true);
   assert.equal(renderedView(f.render(Component, { ...props, sessionId: 'second' })), 'chat');
 
   button(tree, '对话').props.onClick();
   tree = f.render(Component, props);
   assert.equal(renderedView(tree), 'chat');
+  assert.ok(starters(tree));
   f.effects.length = 0;
   f.find(tree, (node) => node.type === 'native-view').props.inspect('tool-call-123');
   f.render(Component, props);
@@ -6966,13 +7382,13 @@ test('the embedded controller starts in chat and can switch to and from the nati
   developerTools = false;
   tree = f.render(Component, props);
   assert.equal(renderedView(tree), 'chat');
-  assert.equal(switcher(tree), undefined);
+  assert.deepEqual(findAll(switcher(tree), (node) => node.type === 'button').map((node) => node.props['aria-label']), ['对话', '协同图谱']);
 
   developerTools = true;
   views = ['chat'];
   tree = f.render(Component, props);
   assert.equal(renderedView(tree), 'chat');
-  assert.equal(switcher(tree), undefined);
+  assert.deepEqual(findAll(switcher(tree), (node) => node.type === 'button').map((node) => node.props['aria-label']), ['对话', '协同图谱']);
 });
 
 test('controller tabs keep the chat occurrence while routing separate library sections and resizing the task pane', async (t) => {
@@ -7019,46 +7435,23 @@ test('controller tabs keep the chat occurrence while routing separate library se
   assert.ok(f.find(tree, (node) => node.type === 'div' && node.props?.key === 'submissions'));
 });
 
-test('a native task opens its separate conversation while an external result stays in the task pane', async (t) => {
+test('a native task opens its exact conversation while an external result stays in the inspector', async (t) => {
   const opened = [];
-  const f = await clientFixture(t, { uiWorkspace: { openSession: (address) => opened.push(address) } });
-  const main = f.registrations.get('main');
-  const actions = main.definition.inject();
-  actions.controllerSelection.workspaceId = 'one';
-  actions.controllerSelection.view = 'controller';
-  const props = { ...actions, useControllerTarget: (select) => select(null),
-    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'one', title: 'One' }] }),
-    useSessions: (select) => select({ ids: [], byId: {} }),
-    inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }),
-    openControllerChat: async () => {},
-    controllerTasks: async () => ({ kind: 'ready', rows: [
-      { childId: 'native', mode: 'continuable', label: 'DSH task', state: 'settled', terminalText: 'DSH result' },
-      { childId: 'external', mode: 'external', label: 'Codex task', state: 'settled', terminalText: 'Codex result' },
-    ] }),
-    renderSlot: () => null };
-  const render = () => f.render(main.Component, props);
-  render();
-  const mounted = f.effects.splice(0).map((effect) => effect());
-  t.after(() => mounted.forEach((cleanup) => cleanup?.()));
-  await settle();
-  render();
-  const refreshed = f.effects.splice(0).filter((effect) => effect.deps?.[1] === 'controller').map((effect) => effect());
-  t.after(() => refreshed.forEach((cleanup) => cleanup?.()));
-  await settle();
-  const button = (label) => f.find(render(), (node) => node.type === 'button' && text(node).includes(label));
-  button('任务详情').props.onClick();
-  button('DSH task').props.onClick();
-  assert.match(text(render()), /DSH result/);
-  await button('打开子智能体对话').props.onClick();
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'native', label: 'DSH task', mode: 'continuable', state: 'ended', liveEnd: { stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'DSH result' }] } },
+    { childId: 'external', label: 'Codex task', mode: 'external', state: 'settled', terminalText: 'Codex result' },
+  ] });
+  panel.props.openTask = async (address) => opened.push(address);
+  assert.match(text(panel.selectTask('native')), /DSH result/);
+  await buttonLabeled(panel.f, panel.inspector(), '打开子智能体对话').props.onClick();
   assert.deepEqual(opened, [{ parentSessionId: 'controller', childSessionId: 'native', mode: 'continuable' }]);
-  assert.equal(actions.controllerSelection.workspaceId, 'one');
-  button('返回任务').props.onClick();
-  button('Codex task').props.onClick();
-  assert.equal(button('打开子智能体对话'), undefined);
-  assert.match(text(render()), /Codex result/);
+  assert.equal(panel.props.controllerSelection.workspaceId, 'ws');
+  assert.match(text(panel.selectTask('external')), /Codex result/);
+  assert.equal(buttonLabeled(panel.f, panel.inspector(), '打开子智能体对话'), undefined);
+  assert.ok(panel.f.find(panel.stage(), (node) => node.type === 'native-content'));
 });
 
-async function controllerHandoffHarness(t, { workspaceId = '', inspections = {}, dispatch, navigate, pickDirectory, query, controllerTasks,
+async function controllerHandoffHarness(t, { workspaceId = '', inspections = {}, dispatch, navigate, pickDirectory, query, controllerTasks, controllerChallengeTasks,
   workspaceItems = [{ workspaceId: 'one', title: 'One', sessionIds: ['main-one'] }, { workspaceId: 'two', title: 'Two', sessionIds: ['main-two'] }],
 } = {}) {
   const calls = [];
@@ -7089,9 +7482,10 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
     openController: async (input) => { calls.push(['initialize', input]); return { kind: 'opened', sessionId: input.expectedSessionId || 'new-controller' }; },
     openControllerChat: async (sessionId) => { calls.push(['open', sessionId]); return navigate?.(sessionId); },
     controllerTasks,
+    controllerChallengeTasks,
     renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }),
   };
-  const view = () => { f.effects.length = 0; return f.render(main.Component, props); };
+  const view = () => { f.effects.length = 0; return controllerTree(f, main.Component, props); };
   const activeEffects = [];
   t.after(() => activeEffects.forEach((effect) => effect?.cleanup?.()));
   const runEffects = async () => {
@@ -7146,6 +7540,32 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
 }
 
 const existingController = (sessionId) => ({ kind: 'existing', sessionId, archived: false });
+
+test('[onboarding] Home and handoff report the same workspace-scoped provider check', async (t) => {
+  const h = await controllerHandoffHarness(t);
+  h.cardButton().props.onClick();
+  const dialog = h.f.find(h.view(), (node) => node.type?.name === 'ControllerHandoffDialog');
+  h.modal().props.onClose();
+  h.f.find(h.view(), buttonLabelled('首页')).props.onClick();
+  const home = h.f.find(h.view(), (node) => node.type?.name === 'HomePanel');
+  const workspace = { workspaceId: 'one', title: 'One' };
+  for (const [selected, codex, status, detail] of [
+    [workspace, 'registered', '就绪', /已检测到 Codex 提供方/],
+    [workspace, 'unavailable', '待核实', /取决于主控所用的 DSH 模式/],
+    [workspace, undefined, '待完成', /尚无检查结果/],
+    [undefined, 'registered', '待完成', /选择工作区后检查/],
+  ]) {
+    const inputs = { workspace: selected, inspection: codex && { kind: 'absent', codex } };
+    const tree = h.f.render(home.type, { ...home.props, ...inputs });
+    const row = h.f.find(tree, (node) => node.type === 'li' && text(node).includes('子智能体检查'));
+    assert.match(text(row), detail);
+    assert.equal(text(h.f.find(row, (node) => node.props?.className === 'pg-home-step-status')), status);
+    const modal = h.f.render(dialog.type, { ...dialog.props, ...inputs });
+    const hint = h.f.find(modal, (node) => node.props?.className === 'pg-handoff-codex');
+    assert.equal(text(hint).trim(), text(h.f.find(row, (node) => node.type === 'small')).trim());
+  }
+  assert.deepEqual(h.calls, []);
+});
 const admittedController = ({ sessionId, notice }) => ({ kind: 'accepted', sessionId, ...(notice && { noticeKey: notice.key }) });
 
 const noticeScope = 'https://play.example';
@@ -7181,6 +7601,7 @@ test('coordinate participation in a fresh install offers workspace registration 
     pickDirectory: async () => '/chosen-for-contest', query: noticeQuery(singleNotice), dispatch: admittedController });
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   assert.match(text(h.modal()), /还没有工作区/);
+  assert.match(text(h.modal()), /助手在所选工作区的赛题专用子目录中工作.*首次参赛可先添加一个专用工作区/);
   assert.equal(h.modalButton('确认交给主控'), undefined);
   await h.modalButton('添加工作区…').props.onClick();
   await h.refresh();
@@ -7329,16 +7750,16 @@ test('a catalog opened by a bilingual notice follows the active language', async
 test('a linked alert opens the controller with its existing child task selected', async (t) => {
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
     query: noticeQuery(singleNotice), dispatch: ({ sessionId }) => ({ kind: 'linked', sessionId, childIds: ['original'] }),
-    controllerTasks: async ({ includeChallengeId }) => includeChallengeId === challengeCard.id
+    controllerChallengeTasks: async ({ challengeId }) => challengeId === challengeCard.id
       ? { kind: 'ready', linkedChildIds: ['original'], rows: [{ childId: 'original', label: 'Previous investigation', state: 'unknown' }] }
       : { kind: 'ready', rows: [] } });
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   h.chooseModalWorkspace('one');
   await h.modalButton('确认交给主控').props.onClick();
   await h.refresh();
-  const pane = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-detail');
-  assert.equal(text(h.f.find(pane, (node) => node.type === 'h3')), 'Previous investigation');
-  assert.ok(h.f.find(pane, buttonLabelled('返回任务')));
+  const pane = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-inspector');
+  assert.equal(text(h.f.find(pane, (node) => node.type === 'h2')), 'Previous investigation');
+  assert.ok(h.f.find(pane, buttonLabelled('关闭详情')));
   assert.deepEqual(h.calls.at(-1), ['open', 'main-one']);
 });
 
@@ -7346,22 +7767,28 @@ test('a linked handoff shows its snapshot time before task polling returns', asy
   const now = Date.parse('2026-11-28T11:25:00+08:00');
   t.mock.method(Date, 'now', () => now);
   const poll = deferred();
-  let exactReads = 0;
+  const fullReads = [];
+  const lookups = [];
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
     query: noticeQuery(singleNotice), dispatch: ({ sessionId }) => ({ kind: 'linked', sessionId, childIds: ['original'] }),
-    controllerTasks: async ({ includeChallengeId }) => {
-      if (includeChallengeId !== challengeCard.id) return { kind: 'ready', rows: [] };
-      if (exactReads++) return poll.promise;
+    controllerTasks: (input) => { fullReads.push(input); return poll.promise; },
+    controllerChallengeTasks: async (input) => {
+      lookups.push(input);
       return { kind: 'ready', linkedChildIds: ['original'], rows: [{ childId: 'original', label: 'Previous investigation', state: 'unknown' }] };
     } });
   await h.refresh();
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   h.chooseModalWorkspace('one');
   await h.modalButton('确认交给主控').props.onClick();
+  assert.deepEqual(lookups, [{ workspaceId: 'one', sessionId: 'main-one', challengeId: challengeCard.id }]);
+  assert.deepEqual(fullReads, [], 'linked navigation performs only the targeted read before Controller opens');
   await h.refresh();
-  assert.equal(exactReads, 2);
-  const status = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-task-status');
-  assert.equal(h.f.find(status, (node) => node.type === 'time')?.props.dateTime, new Date(now).toISOString());
+  assert.deepEqual(fullReads, [{ workspaceId: 'one', sessionId: 'main-one', includeChallengeId: challengeCard.id }]);
+  const map = h.f.find(h.view(), (node) => node.props?.className === 'pg-collaboration-map');
+  assert.equal(map.props.hidden, false);
+  const refresh = buttonLabeled(h.f, map, '刷新任务');
+  assert.match(refresh.props.title, /状态更新于/);
+  assert.match(text(map), /Previous investigation/);
 });
 
 test('an unreadable single alert keeps its original period, and an archived controller cannot receive its selection', async (t) => {
@@ -7412,7 +7839,7 @@ test('an alert stays pending when the linked work cannot be opened', async (t) =
 test('a child removed before native navigation finishes leaves its notice pending', async (t) => {
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
     query: noticeQuery(singleNotice), dispatch: ({ sessionId }) => ({ kind: 'linked', sessionId, childIds: ['previous'] }),
-    controllerTasks: async () => ({ kind: 'unavailable' }) });
+    controllerChallengeTasks: async () => ({ kind: 'unavailable' }) });
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   h.chooseModalWorkspace('one');
   await h.modalButton('确认交给主控').props.onClick();
@@ -7471,23 +7898,23 @@ for (const unavailable of [false, true]) {
       getChallenge: async (id) => ({ id, contentGated: false }),
     };
     const taskQueries = [];
-    const controllerTasks = async (input) => {
+    const controllerChallengeTasks = async (input) => {
       taskQueries.push(input);
-      return input.includeChallengeId === linkedChallengeId
+      return input.challengeId === linkedChallengeId
         ? { kind: 'ready', linkedChildIds: ['original'], rows: [{ childId: 'original', label: 'Previous investigation', state: 'unknown' }] }
         : { kind: 'ready', rows: [] };
     };
     const prompts = [];
     const agent = { id: sessionId, session: {} };
     const { dispatch } = createControllerHandoff({ client, enqueue: (_id, run) => run(), inspect: () => existingController(sessionId),
-      markerOf: () => ({ workspaceId: 'one' }), tasks: controllerTasks, ctx: {
+      markerOf: () => ({ workspaceId: 'one' }), challengeTasks: controllerChallengeTasks, ctx: {
         agents: { get: () => agent }, workingDirectory: { get: () => 'chosen' },
         sessionProjections: { stateOf: (_session, name) => name === controllerKey
           ? { taskChallenges: { original: { id: linkedChallengeId, baseUrl: noticeScope } } } : undefined },
         workspaceRegistry: { resolveByPath: async () => ({ id: 'one', sessionIds: [sessionId] }), archivedSessionIds: [] },
         sessionController: { prompt: async (input) => { prompts.push(input); return { accepted: true }; } },
       } });
-    const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController(sessionId) }, dispatch, controllerTasks,
+    const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController(sessionId) }, dispatch, controllerChallengeTasks,
       query: (input) => {
         if (input.action === 'catalog' && input.group === 'r8' && unavailable) return { ok: false, error: { reason: 'group_not_available' } };
         const result = query(input);
@@ -7510,9 +7937,9 @@ for (const unavailable of [false, true]) {
     assert.equal(h.modal(), undefined);
     assert.equal(prompts.length, unavailable ? 0 : 1);
     if (unavailable) {
-      assert.ok(taskQueries.some((input) => input.includeChallengeId === linkedChallengeId));
-      const pane = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-detail');
-      assert.equal(text(h.f.find(pane, (node) => node.type === 'h3')), 'Previous investigation');
+      assert.ok(taskQueries.some((input) => input.challengeId === linkedChallengeId));
+      const pane = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-inspector');
+      assert.equal(text(h.f.find(pane, (node) => node.type === 'h2')), 'Previous investigation');
     }
     const [sent] = h.dispatchCalls();
     assert.equal(sent.challengeId, challengeId);
@@ -7658,34 +8085,33 @@ test('handoff opens a cancellable native dialog with focus on its title and regi
 });
 
 test('handoff counts old linked tasks without widening the sidebar feed', async (t) => {
-  const recent = Array.from({ length: 100 }, (_, i) => ({ childId: `recent-${i}`, state: 'unknown' }));
   const challenge = { id: challengeCard.id, baseUrl: noticeScope };
   const history = [
     { childId: 'old-one', state: 'unknown', challenge },
-    { childId: 'old-two', state: 'unknown', challenge },
-    { childId: 'other-platform', state: 'unknown', challenge: { ...challenge, baseUrl: 'https://other.example' } },
-    ...recent,
+    { childId: 'old-two', state: 'unknown', challenge: { ...challenge, baseUrl: `${noticeScope}/api` } },
   ];
   const reads = [];
-  const controllerTasks = async (input, signal) => {
+  let fullReads = 0;
+  const controllerChallengeTasks = async (input, signal) => {
     reads.push([input, signal]);
-    return { kind: 'ready', rows: input.includeChallengeId === challengeCard.id ? history : recent };
+    return { kind: 'ready', rows: history };
   };
   const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: existingController('main-one') },
-    query: noticeQuery(singleNotice), dispatch: admittedController, controllerTasks });
+    query: noticeQuery(singleNotice), dispatch: admittedController, controllerChallengeTasks,
+    controllerTasks: async () => { fullReads++; return { kind: 'ready', rows: [] }; } });
   await h.refresh();
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   h.chooseModalWorkspace('one');
   await h.refresh();
   assert.match(text(h.modal()), /此题已有 2 个主控任务/);
-  const scoped = reads.filter(([input]) => input.includeChallengeId);
-  assert.deepEqual(scoped.map(([input]) => input), [{ workspaceId: 'one', sessionId: 'main-one', includeChallengeId: challengeCard.id }]);
-  assert.equal(scoped[0][1].aborted, false);
+  assert.deepEqual(reads.map(([input]) => input), [{ workspaceId: 'one', sessionId: 'main-one', challengeId: challengeCard.id, webBase: noticeScope }]);
+  assert.equal(reads[0][1].aborted, false);
   const catalogSlot = h.f.find(h.view(), (node) => node.props?.data?.section === 'catalog');
-  assert.deepEqual(catalogSlot.props.data.controllerRows, recent);
+  assert.equal(catalogSlot.props.data.controllerRows, undefined);
+  assert.equal(fullReads, 0, 'the full feed stays inactive while the dialog looks up one challenge');
   h.modalButton('取消').props.onClick();
   await h.refresh();
-  assert.equal(scoped[0][1].aborted, true);
+  assert.equal(reads[0][1].aborted, true);
 });
 
 test('handoff can register and select its first workspace without sending a challenge', async (t) => {
@@ -7827,7 +8253,6 @@ test('controller login indicator follows verified auth status and opens connecti
   ]) {
     const auth = f.find(f.render(Main, props), (node) => node.type?.name === 'AuthStatusPanel');
     await f.mount({ ...auth, props: { ...auth.props, query: async () => answer } });
-    f.effects.at(-1)();
     assert.equal(indicator().props['data-status'], status);
     assert.equal(text(indicator()).trim(), label);
   }
@@ -7853,17 +8278,12 @@ test('the login indicator retains the account mark until a delayed recheck finis
   f.find(tree(), (node) => node.props?.title === '连接设置').props.onClick();
   const auth = f.find(tree(), (node) => node.type?.name === 'AuthStatusPanel');
   const panel = await f.mount(auth);
-  f.effects.at(-1)();
   assert.equal(text(mark()), 'IN');
   const checking = f.find(panel, buttonLabelled('重新检测')).props.onClick();
-  f.render(auth.type, auth.props);
-  f.effects.at(-1)();
   assert.equal(f.find(tree(), (node) => node.props?.title === '连接设置').props['data-status'], 'checking');
   assert.equal(text(mark()), 'IN');
   next.resolve({ authenticated: false, reason: 'rejected' });
   await checking;
-  f.render(auth.type, auth.props);
-  f.effects.at(-1)();
   assert.equal(mark(), undefined);
 });
 
@@ -7902,14 +8322,14 @@ test('the toolbar language menu follows DSH, remembers overrides, and closes aft
   assert.equal(text(first.tabs()[2]), '赛题');
   first.option(2).props.onClick();
   assert.equal(first.trigger().props['aria-expanded'], false);
-  assert.deepEqual(first.tabs().map(text), ['Home', 'Controller', 'Challenges', 'Submissions', 'Author']);
+  assert.deepEqual(first.tabs().map(text), ['Home', 'Controller', 'Challenges', 'Submissions', 'Author Beta']);
   assert.equal(first.tabs()[2].props['aria-selected'], true);
   const reopened = await panel();
   assert.equal(reopened.option(2).props['aria-checked'], true);
   assert.match(text(reopened.option(0)), /中文/);
   assert.equal(text(reopened.tabs()[2]), 'Challenges');
   reopened.option(0).props.onClick();
-  assert.deepEqual(reopened.tabs().map(text), ['首页', '主控', '赛题', '提交', '出题']);
+  assert.deepEqual(reopened.tabs().map(text), ['首页', '主控', '赛题', '提交', '出题 Beta']);
   changeHost('en-US');
   assert.equal(text(reopened.tabs()[2]), 'Challenges');
   assert.equal((await panel()).option(0).props['aria-checked'], true);
@@ -8359,7 +8779,7 @@ test('the initial release RPC times out and cannot leave the check button disabl
   assert.match(text(panel.render()), /当前版本/);
 });
 
-test('task detail renders recognized result text with a preserved raw notice and keeps unknown states honest', async (t) => {
+test('task detail renders only the current reply as markdown and preserves raw historical notifications', async (t) => {
   const f = await clientFixture(t);
   const cleanups = [];
   t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
@@ -8371,41 +8791,38 @@ test('task detail renders recognized result text with a preserved raw notice and
     inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }), openControllerChat: async () => {},
     controllerTasks: async () => ({ kind: 'ready', rows }), renderSlot: () => null,
     renderFactorySlot: (name, input, options) => { factory.push([name, input, options]); return { type: 'markdown', props: { children: [input.text] } }; } };
-  f.render(Main, props); f.effects.splice(0).forEach((effect) => cleanups.push(effect())); await settle();
-  f.render(Main, props); f.effects.splice(0).forEach((effect) => cleanups.push(effect())); await settle();
-  buttonLabeled(f, f.render(Main, props), '任务详情').props.onClick();
-  let tree = f.render(Main, props);
+  controllerTree(f, Main, props); f.effects.splice(0).forEach((effect) => cleanups.push(effect())); await settle();
+  controllerTree(f, Main, props); f.effects.splice(0).forEach((effect) => cleanups.push(effect())); await settle();
+  f.find(controllerTree(f, Main, props), (node) => node.props?.className === 'pg-collaboration-telemetry').props.onClick();
+  let tree = controllerTree(f, Main, props);
   f.find(tree, (node) => node.type === 'button' && text(node).includes('Work')).props.onClick();
-  tree = f.render(Main, props);
-  assert.equal(factory.at(-1)[1].text, '# Result\n- Complete');
-  assert.equal(factory.at(-1)[2].fallback.type, 'pre');
-  assert.match(text(f.render(Main, { ...props, renderFactorySlot: undefined })), /# Result/);
+  tree = controllerTree(f, Main, props);
+  assert.equal(factory.length, 0);
+  assert.match(text(controllerTree(f, Main, { ...props, renderFactorySlot: undefined })), /# Result/);
   assert.ok(f.find(tree, (node) => node.type === 'details' && text(node).includes(raw)));
-  f.find(tree, (node) => node.type === 'button' && text(node).includes('返回任务')).props.onClick();
-  tree = f.render(Main, props);
+  f.find(tree, (node) => node.type === 'button' && text(node).includes('关闭详情')).props.onClick();
+  tree = controllerTree(f, Main, props);
   f.find(tree, (node) => node.type === 'button' && text(node).includes('Pending')).props.onClick();
-  tree = f.render(Main, props);
+  tree = controllerTree(f, Main, props);
   assert.match(text(tree), /状态未知/);
-  assert.match(text(tree), /不表示任务失败/);
-  f.find(tree, (node) => node.type === 'button' && text(node).includes('返回任务')).props.onClick();
-  tree = f.render(Main, props);
+  assert.match(text(f.find(tree, (node) => node.props?.className === 'pg-controller-inspector')), /状态未知.*无运行记录.*不表示任务失败/);
+  f.find(tree, (node) => node.type === 'button' && text(node).includes('关闭详情')).props.onClick();
+  tree = controllerTree(f, Main, props);
   f.find(tree, (node) => node.type === 'button' && text(node).includes('Other')).props.onClick();
-  tree = f.render(Main, props);
-  assert.equal(factory.at(-1)[1].text, 'Unrecognized notification\nIts closing message:\nKeep everything');
-  f.find(tree, (node) => node.type === 'button' && text(node).includes('返回任务')).props.onClick();
-  tree = f.render(Main, props);
+  tree = controllerTree(f, Main, props);
+  assert.equal(factory.length, 0);
+  assert.match(text(tree), /Keep everything/);
+  f.find(tree, (node) => node.type === 'button' && text(node).includes('关闭详情')).props.onClick();
+  tree = controllerTree(f, Main, props);
   f.find(tree, (node) => node.type === 'button' && text(node).includes('Live')).props.onClick();
-  tree = f.render(Main, props);
+  tree = controllerTree(f, Main, props);
   assert.equal(factory.at(-1)[1].text, 'Actual output');
+  assert.equal(factory.at(-1)[2].fallback.type, 'pre');
   assert.match(text(tree), /运行出错/);
   assert.ok(f.find(tree, (node) => node.type === 'details' && text(node).includes(raw)));
 });
 
 test('controller stop reasons describe historical notices and never override a newer run', async (t) => {
-  const f = await clientFixture(t);
-  const cleanups = [];
-  t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
-  const Main = f.registrations.get('main').Component;
   const cases = [
     [{ childId: 'saved-error', state: 'settled', noticeStopReason: 'error' }, '上次运行出错'],
     [{ childId: 'saved-aborted', state: 'settled', noticeStopReason: 'aborted' }, '上次已中止'],
@@ -8416,53 +8833,42 @@ test('controller stop reasons describe historical notices and never override a n
     [{ childId: 'saved-legacy', state: 'settled' }, '已收到历史结果'],
     [{ childId: 'new-running', state: 'running', noticeStopReason: 'error' }, '运行中'],
     [{ childId: 'new-running-with-end', state: 'running', noticeStopReason: 'error', liveEnd: { stopReason: 'error', lastAssistantMessage: [{ type: 'text', text: 'earlier output' }] } }, '运行中'],
-    [{ childId: 'new-ended', state: 'ended', noticeStopReason: 'error', liveEnd: { stopReason: 'completed' } }, '已收到结果'],
-    [{ childId: 'finished-with-notice', state: 'ended', noticeStopReason: 'completed', liveEnd: { stopReason: 'completed' } }, '已收到结果'],
+    [{ childId: 'new-ended', state: 'ended', noticeStopReason: 'error', liveEnd: { stopReason: 'completed' } }, '本次运行已结束'],
+    [{ childId: 'blank-ended', state: 'ended', liveEnd: { stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: '   ' }] } }, '本次运行已结束'],
+    [{ childId: 'tool-ended', state: 'ended', liveEnd: { stopReason: 'completed', lastAssistantMessage: [{ type: 'tool' }] } }, '本次运行已结束'],
+    [{ childId: 'reply-only', state: 'ended', terminalText: '', liveEnd: { stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'This turn only' }] } }, '已收到结果'],
+    ...['aborted', 'error'].map((reason) => [{ childId: 'ended-' + reason, state: 'ended', liveEnd: { stopReason: reason } }, reason === 'error' ? '运行出错' : '已中止']),
     [{ childId: 'finished-without-notice', state: 'ended', terminalText: '', liveEnd: { stopReason: 'completed' } }, '本次运行已结束'],
     [{ childId: 'live-limit', state: 'ended', liveEnd: { stopReason: 'max-tokens' } }, '达到输出上限'],
     [{ childId: 'live-refusal', state: 'ended', liveEnd: { stopReason: 'refusal' } }, '拒绝执行'],
   ];
   const rows = cases.map(([row]) => ({ label: row.childId, terminalText: 'earlier result', ...row }));
-  const props = { controllerSelection: { view: 'controller', workspaceId: 'one' }, useControllerTarget: (select) => select(null),
-    useWorkspaces: (select) => select({ phase: 'ready', items: [] }), useSessions: (select) => select({ ids: [], byId: {} }),
-    inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }), openControllerChat: async () => {},
-    controllerTasks: async () => ({ kind: 'ready', rows }), renderSlot: () => null };
-  f.render(Main, props); f.effects.splice(0).forEach((effect) => cleanups.push(effect())); await settle();
-  f.render(Main, props); f.effects.splice(0).forEach((effect) => cleanups.push(effect())); await settle();
-  buttonLabeled(f, f.render(Main, props), '任务详情').props.onClick();
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const map = () => panel.map();
   for (const [row, label] of cases) {
-    let tree = f.render(Main, props);
-    const button = f.find(tree, (node) => node.type === 'button' && text(node).includes(row.childId));
+    const button = panel.f.find(map(), (node) => node.props?.['data-child-id'] === row.childId);
     assert.ok(text(button).includes(label), `${row.childId} shows ${label}`);
-    if (row.terminalText === '') assert.doesNotMatch(text(button), /已收到结果/);
-    button.props.onClick();
-    tree = f.render(Main, props);
-    if (row.state === 'settled') {
-      assert.match(text(tree), /历史结果通知/);
-      assert.match(text(tree), /当前执行状态未知/);
-      assert.equal(text(f.find(f.find(tree, (node) => node.props?.className === 'pg-controller-raw'), (node) => node.type === 'summary')), '历史原始通知');
-      if (typeof row.noticeStopReason === 'string') assert.match(text(tree), /历史通知的结束原因/);
-      else assert.doesNotMatch(text(tree), /结束原因/);
-    } else if (row.state === 'running') {
-      assert.match(text(tree), /正在运行。已收到的通知属于历史结果/);
-      assert.equal(text(f.find(f.find(tree, (node) => node.props?.className === 'pg-controller-raw'), (node) => node.type === 'summary')), '历史原始通知');
-      assert.equal(f.find(tree, (node) => node.props?.className === 'pg-controller-markdown'), undefined);
-      assert.equal(f.find(tree, (node) => node.type === 'button' && text(node) === '复制结果'), undefined);
-      assert.doesNotMatch(text(tree), /当前执行状态未知/);
+    if (row.childId !== 'reply-only') assert.doesNotMatch(text(button), /已收到结果/);
+    const tree = panel.selectTask(row.childId);
+    const raw = panel.f.find(tree, (node) => node.props?.className === 'pg-controller-raw');
+    assert.equal(Boolean(raw), row.terminalText !== '');
+    if (raw) assert.equal(text(panel.f.find(raw, (node) => node.type === 'summary')), '历史原始通知');
+    const result = panel.f.find(tree, (node) => node.props?.className === 'pg-controller-markdown');
+    if (row.state === 'running') {
+      assert.match(text(tree), /正在执行|正在运行/);
+      assert.equal(result, undefined);
+      assert.equal(buttonLabeled(panel.f, tree, '复制结果'), undefined);
+      assert.doesNotMatch(text(tree), /上次运行出错|本次运行结束|(?:^| )出错(?: |$)/, 'an old liveEnd must not diagnose the active run');
+    } else if (row.state === 'settled') {
+      assert.equal(result, undefined, 'historical notices are not presented as this run output');
+      assert.match(text(tree), /本轮运行尚未核实/);
+    } else if (row.childId === 'reply-only') {
+      assert.match(text(result), /This turn only/);
+      assert.ok(buttonLabeled(panel.f, tree, '复制结果'));
     } else {
-      assert.doesNotMatch(text(tree), /历史结果通知|当前执行状态未知|不能作为本次运行已结束|历史通知的结束原因|上次运行出错/);
-      assert.equal(text(f.find(f.find(tree, (node) => node.props?.className === 'pg-controller-raw'), (node) => node.type === 'summary')), row.terminalText === '' ? '' : '原始通知');
+      assert.equal(result, undefined);
+      assert.match(text(tree), /本轮已结束/);
     }
-    if (row.state === 'running' && row.liveEnd) {
-      assert.match(text(tree), /上次运行结束：出错/);
-      assert.doesNotMatch(text(tree), /本次运行结束/);
-    }
-    if (row.liveEnd?.stopReason === 'completed') {
-      assert.match(text(tree), /本次运行结束：完成/);
-      if (row.terminalText !== '') assert.match(text(tree), /本次运行已结束 · 已收到结果/);
-    }
-    if (row.noticeStopReason === 'provider-specific') assert.match(text(tree), /provider-specific/);
-    f.find(tree, (node) => node.type === 'button' && text(node).includes('返回任务')).props.onClick();
   }
 });
 
@@ -8477,59 +8883,89 @@ test('controller task evidence uses host observations before Agent notifications
   assert.equal(taskEvidence({ state: 'unknown', attemptId: 20 }), 'none');
 });
 
-test('Instrument maps the two observed providers and preserves other provider names', async () => {
-  const { taskProvider } = await import('../src/client/controller/task-presentation.js');
-  assert.equal(taskProvider('codex', 'zh-CN'), 'Codex');
-  assert.equal(taskProvider('dsh', 'zh-CN'), 'DSH 子智能体');
-  assert.equal(taskProvider('dsh', 'en'), 'DSH subagent');
-  assert.equal(taskProvider('external-agent', 'zh-CN'), 'external-agent');
-  assert.equal(taskProvider(undefined, 'zh-CN'), undefined);
+test('Instrument cards map providers and preserve other provider names', async (t) => {
+  for (const language of ['zh-CN', 'en']) {
+    const rows = ['codex', 'dsh', 'external-agent', undefined].map((provider, i) => ({ childId: String(i), provider, state: 'unknown' }));
+    const panel = await codexSidebarFixture(t, undefined, { browser: { localStorage: { getItem: () => language } }, taskRows: rows });
+    const cards = findAll(panel.map(), (node) => node.props?.className === 'pg-constellation-node');
+    for (const [index, provider] of ['Codex', language === 'en' ? 'DSH subagent' : 'DSH 子智能体', 'external-agent'].entries()) assert.ok(cards[index].props['aria-label'].includes(provider));
+    assert.match(cards[3].props['aria-label'], language === 'en' ? /Unknown provider/ : /提供方未知/);
+  }
 });
 
-test('Instrument group subtitles show a platform only when the configured platform differs', async () => {
-  const { challengeSubtitle } = await import('../src/client/controller/task-presentation.js');
-  const challenge = { id: 'reading-01', baseUrl: 'https://one.example.test/api' };
-  assert.equal(challengeSubtitle(challenge, 'https://one.example.test/'), 'reading-01');
-  assert.equal(challengeSubtitle(challenge, 'https://two.example.test/api'), 'reading-01 · https://one.example.test');
-  assert.equal(challengeSubtitle(challenge, undefined), 'reading-01');
-  assert.equal(challengeSubtitle({ id: 'reading-01' }, 'https://one.example.test/api'), 'reading-01');
+test('[phase2] historical external tasks retain unknown provider attribution in the map and inspector', async (t) => {
+  const rows = [
+    { childId: 'external', mode: 'external', state: 'settled', terminalText: 'Historical result' },
+    { childId: 'native', mode: 'continuable', state: 'unknown' },
+    { childId: 'one-shot', mode: 'one-shot', state: 'ended' },
+    { childId: 'codex', mode: 'external', provider: 'codex', state: 'settled', terminalText: 'Historical Codex result' },
+  ];
+  for (const language of ['zh-CN', 'en']) {
+    const panel = await codexSidebarFixture(t, undefined, { browser: { localStorage: { getItem: () => language } }, taskRows: rows });
+    const labels = language === 'en' ? ['Unknown provider', 'DSH subagent', 'DSH subagent', 'Codex']
+      : ['提供方未知', 'DSH 子智能体', 'DSH 子智能体', 'Codex'];
+    panel.f.find(panel.stage(), (node) => node.props?.['aria-label'] === (language === 'en' ? 'Collaboration map' : '协同图谱')).props.onClick();
+    for (const [index, row] of rows.entries()) {
+      const card = panel.f.find(panel.map(), (node) => node.props?.['data-child-id'] === row.childId);
+      assert.ok(card.props['aria-label'].includes(labels[index]));
+      card.props.onClick();
+      assert.ok(text(panel.inspector()).includes(labels[index]));
+      if (row.childId === 'external') {
+        assert.doesNotMatch(text(card), /DSH|Codex/);
+        assert.doesNotMatch(text(panel.inspector()), /DSH|Codex/);
+      }
+    }
+  }
 });
 
-test('Instrument task times use row timestamps and the local calendar', async () => {
-  const { taskRowTime } = await import('../src/client/controller/task-presentation.js');
+test('Instrument map groups identify the platform and challenge even when titles match', async (t) => {
+  const rows = ['one', 'two'].map((platform) => ({ childId: platform, state: 'unknown', challenge: { id: 'reading-01', title: 'Same title', baseUrl: `https://${platform}.example.test/api` } }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const groups = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group');
+  assert.equal(groups.length, 2);
+  for (const [index, platform] of ['one', 'two'].entries()) assert.ok(groups[index].props['aria-label'].includes(`https://${platform}.example.test/api`));
+  assert.equal(findAll(panel.map(), (node) => node.type === 'option').length, 2);
+});
+
+test('Instrument task times use row timestamps and the local calendar', async (t) => {
   const now = new Date(2026, 10, 28, 13, 42).getTime();
+  t.mock.method(Date, 'now', () => now);
   const at = (day, hour, minute) => new Date(2026, 10, day, hour, minute).getTime();
-  const time = (row) => taskRowTime(row, 'zh-CN', now)?.label;
-  assert.equal(time({ state: 'running', createdAt: at(28, 13, 30) }), '创建于 13:30');
-  assert.equal(time({ state: 'ended', createdAt: new Date(at(28, 13, 38)).toISOString() }), '创建于 13:38');
-  assert.equal(time({ state: 'settled', createdAt: at(27, 21, 14) }), '创建于 昨天 21:14');
-  assert.equal(time({ state: 'ended', createdAt: at(26, 18, 0) }), '创建于 2026/11/26');
-  assert.equal(time({ state: 'unknown', createdAt: at(27, 18, 0) }), '创建于 昨天 18:00');
-  assert.equal(time({ state: 'ended', createdAt: 'invalid' }), undefined);
-  assert.equal(time({ state: 'running', updatedAt: now }), undefined);
+  const cases = [
+    [{ state: 'running', createdAt: at(28, 13, 30) }, '创建于 13:30'],
+    [{ state: 'ended', createdAt: new Date(at(28, 13, 38)).toISOString() }, '创建于 13:38'],
+    [{ state: 'settled', createdAt: at(27, 21, 14) }, '创建于 昨天 21:14'],
+    [{ state: 'ended', createdAt: at(26, 18, 0) }, '创建于 2026/11/26'],
+    [{ state: 'unknown', createdAt: at(27, 18, 0) }, '创建于 昨天 18:00'],
+    [{ state: 'ended', createdAt: 'invalid' }, ''], [{ state: 'running', updatedAt: now }, ''],
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: cases.map(([row], i) => ({ ...row, childId: String(i) })) });
+  const cards = findAll(panel.map(), (node) => node.props?.className === 'pg-constellation-node');
+  for (const [i, [, expected]] of cases.entries()) assert.equal(text(panel.f.find(cards[i], (node) => node.type === 'time')), expected);
 });
 
 test('[review-134] a rerun with only a creation timestamp shows Created in the task list and detail', async (t) => {
   const now = new Date(2026, 10, 28, 13, 42).getTime();
   const createdAt = new Date(2026, 10, 27, 13, 38).toISOString();
   t.mock.method(Date, 'now', () => now);
-  const { f, taskDetails } = await codexSidebarFixture(t, undefined, {
+  const { f, map, inspector } = await codexSidebarFixture(t, undefined, {
     browser: { localStorage: { getItem: () => 'en' } },
     taskRows: [{ childId: 'rerun', label: 'Rerun fixture', state: 'running', createdAt }],
   });
-  const button = f.find(taskDetails(), (node) => node.type === 'button' && text(node).includes('Rerun fixture'));
+  const button = f.find(map(), (node) => node.type === 'button' && text(node).includes('Rerun fixture'));
   const readTime = (tree) => f.find(tree, (node) => node.type === 'time' && node.props.dateTime === createdAt);
   assert.equal(text(readTime(button)), 'Created Yesterday 13:38');
   button.props.onClick();
-  assert.equal(text(readTime(taskDetails())), 'Created Yesterday 13:38');
+  assert.equal(text(readTime(inspector())), 'Created Yesterday 13:38');
 });
 
-test('Instrument sidebar counts task rows and distinct linked challenges', async (t) => {
-  const { f, sidebar, taskDetails } = await codexSidebarFixture(t);
-  const heading = f.find(sidebar(), (node) => node.type === 'header');
-  assert.match(text(heading), /派出的任务.*2 个 · 1 道赛题/);
-  assert.doesNotMatch(text(heading), /3 个/);
-  assert.match(text(taskDetails()), /状态更新于/);
+test('Instrument telemetry excludes maintenance and the rail does not repeat the task inventory', async (t) => {
+  const { f, sidebar, map, stage } = await codexSidebarFixture(t);
+  const telemetry = f.find(stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  assert.match(text(telemetry), /0\s*运行中.*0\s*待处理/);
+  assert.doesNotMatch(text(telemetry), /Maintenance/);
+  assert.equal(findAll(map(), (node) => node.props?.className === 'pg-collaboration-group').length, 1);
+  assert.equal(findAll(sidebar(), (node) => node.props?.['data-child-id']).length, 0);
 });
 
 test('Instrument navigation exposes only the implemented primary tabs', async (t) => {
@@ -8540,15 +8976,11 @@ test('Instrument navigation exposes only the implemented primary tabs', async (t
     useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null,
   });
   const nav = find(tree, (node) => node.props?.role === 'tablist');
-  assert.deepEqual(findAll(nav, (node) => node.props?.role === 'tab').map(text), ['首页', '主控', '赛题', '提交', '出题']);
+  assert.deepEqual(findAll(nav, (node) => node.props?.role === 'tab').map(text), ['首页', '主控', '赛题', '提交', '出题 Beta']);
   assert.doesNotMatch(text(nav), /赛事/);
 });
 
 test('controller groups use platform and challenge ids while retaining every child and result', async (t) => {
-  const f = await clientFixture(t);
-  const Main = f.registrations.get('main').Component;
-  const cleanups = [];
-  t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
   const challenge = { baseUrl: 'https://one.example.test/api', id: 'challenge-a', title: 'Same title' };
   const rows = [
     { childId: 'first', label: 'First agent', provider: 'dsh', mode: 'continuable', state: 'ended', challenge, liveEnd: { stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'First result' }] } },
@@ -8558,72 +8990,32 @@ test('controller groups use platform and challenge ids while retaining every chi
     { childId: 'legacy', label: 'Legacy task', state: 'settled', terminalText: 'Legacy result' },
     { childId: 'maintenance', label: 'Maintenance task', category: 'maintenance', state: 'settled', terminalText: 'Maintenance result' },
   ];
-  const reads = [];
   const opened = [];
-  const props = { controllerSelection: { view: 'controller', workspaceId: 'one' }, useControllerTarget: (select) => select(null),
-    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'one', title: 'One' }] }), useSessions: (select) => select({ ids: [], byId: {} }),
-    inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }), openControllerChat: async () => {},
-    query: async () => ({ authenticated: true, baseUrl: challenge.baseUrl }),
-    controllerTasks: async (input) => { reads.push(input); return { kind: 'ready', rows }; }, renderSlot: () => null,
-    openTask: async (address) => opened.push(address), openController: () => assert.fail('created a session'), dispatchChallenge: () => assert.fail('dispatched work'),
-    run: () => assert.fail('ran a task command'), submission: () => assert.fail('submitted') };
-  const render = () => f.render(Main, props);
-  render(); f.effects.splice(0).forEach((effect) => cleanups.push(effect())); await settle();
-  render(); f.effects.splice(0).filter((effect) => effect.deps?.[2] === props.controllerTasks).forEach((effect) => cleanups.push(effect())); await settle();
-  const auth = f.find(render(), (node) => node.type?.name === 'AuthStatusPanel');
-  await f.mount(auth);
-  f.effects.at(-1)();
-  buttonLabeled(f, render(), '任务详情').props.onClick();
-  let tree = render();
-  const groups = findAll(tree, (node) => node.props?.className === 'pg-controller-challenge');
-  assert.equal(groups.length, 4);
-  const children = (group) => findAll(group, (node) => node.props?.className === 'pg-controller-row').map((node) => node.props.key);
-  assert.deepEqual(groups.map(children), [['first', 'second'], ['different-id'], ['different-platform'], ['legacy']]);
-  assert.match(text(groups[0]), /Same title.*challenge-a.*2/);
-  assert.doesNotMatch(text(groups[0]), /one.example.test/);
-  assert.match(text(groups[1]), /challenge-b/);
-  assert.match(text(groups[2]), /https:\/\/two\.example\.test/);
-  assert.match(text(groups[3]), /没有对上赛题的任务.*主控派活时没登记是哪道题/);
-  const maintenance = f.find(tree, (node) => node.props?.className === 'pg-controller-maintenance');
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  Object.assign(panel.props, { openTask: async (address) => opened.push(address),
+    dispatchChallenge: () => assert.fail('dispatched work'), run: () => assert.fail('ran a task command'), submission: () => assert.fail('submitted') });
+  const groups = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group');
+  const ids = (tree) => findAll(tree, (node) => node.props?.['data-child-id']).map((node) => node.props['data-child-id']);
+  assert.deepEqual(groups.map(ids), [['first', 'second'], ['different-id'], ['different-platform']]);
+  assert.deepEqual(ids(panel.map()).sort(), rows.map((row) => row.childId).sort());
+  assert.match(groups[0].props['aria-label'], /Same title.*challenge-a.*one.example.test/);
+  assert.match(groups[1].props['aria-label'], /challenge-b/);
+  assert.match(groups[2].props['aria-label'], /two.example.test/);
+  const maintenance = f.find(panel.map(), (node) => node.type === 'details');
   assert.match(text(maintenance), /后台维护.*1.*Maintenance task/);
-  assert.equal(groups[3].props.open, false);
-  assert.equal(maintenance.props.open, false);
-  const sources = (node) => findAll(node, (child) => child.props?.['data-evidence']).map((child) => child.props['data-evidence']);
-  assert.deepEqual(groups.map(sources), [['host', 'report'], ['none'], ['none'], ['report']]);
-  assert.deepEqual(findAll(tree, (node) => node.props?.className === 'pg-controller-row').map((node) => node.props.key).sort(), rows.map((row) => row.childId).sort());
-  groups[0].props.onToggle({ currentTarget: { open: false } });
-  assert.equal(findAll(render(), (node) => node.props?.className === 'pg-controller-challenge')[0].props.open, false);
-  findAll(render(), (node) => node.props?.className === 'pg-controller-challenge')[0].props.onToggle({ currentTarget: { open: true } });
-  assert.equal(findAll(render(), (node) => node.props?.className === 'pg-controller-challenge')[0].props.open, true);
-  const button = (label) => f.find(render(), (node) => node.type === 'button' && text(node) === label);
-  const task = (id) => f.find(render(), (node) => node.props?.className === 'pg-controller-row' && node.props.key === id);
-  task('first').props.onClick();
-  assert.match(text(render()), /First result/);
-  assert.doesNotMatch(text(render()), /Second result/);
-  await button('打开子智能体对话').props.onClick();
+  assert.ok(!maintenance.props.open);
+  const sources = (tree) => findAll(tree, (node) => node.props?.['data-evidence']).map((node) => node.props['data-evidence']);
+  assert.deepEqual(groups.map(sources), [['host', 'report'], ['none'], ['none']]);
+  assert.match(text(panel.selectTask('first')), /First result/);
+  assert.doesNotMatch(text(panel.inspector()), /Second result/);
+  await buttonLabeled(f, panel.inspector(), '打开子智能体对话').props.onClick();
   assert.deepEqual(opened, [{ parentSessionId: 'controller', childSessionId: 'first', mode: 'continuable' }]);
-  button('返回任务').props.onClick();
-  task('second').props.onClick();
-  assert.match(text(render()), /Second result/);
-  assert.match(text(render()), /当前执行状态未知.*历史通知的结束原因：出错/);
-  assert.equal(button('打开子智能体对话'), undefined);
-  button('返回任务').props.onClick();
-  findAll(render(), (node) => node.props?.className === 'pg-controller-challenge')[3].props.onToggle({ currentTarget: { open: true } });
-  task('legacy').props.onClick();
-  assert.match(text(render()), /没有对上赛题的任务.*Legacy result/);
-  button('返回任务').props.onClick();
-  f.find(render(), (node) => node.props?.className === 'pg-controller-maintenance').props.onToggle({ currentTarget: { open: true } });
-  task('maintenance').props.onClick();
-  assert.match(text(render()), /后台维护.*Maintenance result/);
-  button('返回任务').props.onClick();
-  const readsBefore = reads.length;
-  assert.equal(readsBefore, 1, 'browsing and toggling only use existing task data');
-  f.find(render(), (node) => node.type === 'button' && node.props['aria-label'] === '刷新任务').props.onClick();
-  f.effects.length = 0;
-  render(); f.effects.splice(0).filter((effect) => effect.deps?.[2] === props.controllerTasks).forEach((effect) => cleanups.push(effect())); await settle();
-  assert.equal(reads.length, readsBefore + 1);
-  assert.deepEqual(reads.at(-1), { workspaceId: 'one', sessionId: 'controller' });
-  assert.deepEqual(findAll(render(), (node) => node.props?.className === 'pg-controller-challenge').map(children), [['first', 'second'], ['different-id'], ['different-platform'], ['legacy']]);
+  for (const [id, result] of [['second', 'Second result'], ['legacy', 'Legacy result'], ['maintenance', 'Maintenance result']]) {
+    assert.ok(text(panel.selectTask(id)).includes(result));
+    assert.equal(buttonLabeled(f, panel.inspector(), '打开子智能体对话'), undefined);
+    assert.equal(findAll(panel.inspector(), (node) => node.props?.['data-child-id']).length, 0);
+  }
 });
 
 test('workspace selection hides old controller tasks immediately and ignores a late read', async (t) => {
@@ -8642,19 +9034,19 @@ test('workspace selection hides old controller tasks immediately and ignores a l
       if (workspaceId === 'one' && ++oldReads === 2) return new Promise((resolve) => { finishOldRead = resolve; });
       return { kind: 'ready', rows: rows(`${workspaceId}-task`) };
     } };
-  const render = () => f.render(Main, props);
+  const render = () => controllerTree(f, Main, props);
   render(); f.effects.splice(0).forEach((effect) => cleanups.push(effect())); await settle();
   render(); f.effects.splice(0).filter((effect) => effect.deps?.[2] === props.controllerTasks).forEach((effect) => cleanups.push(effect())); await settle();
-  buttonLabeled(f, render(), '任务详情').props.onClick();
+  f.find(render(), (node) => node.props?.className === 'pg-collaboration-telemetry').props.onClick();
   assert.match(text(render()), /one-task/);
-  f.find(render(), (node) => node.props?.className === 'pg-controller-row' && node.props.key === 'one-task').props.onClick();
+  f.find(render(), (node) => node.props?.className === 'pg-constellation-node' && node.props['data-child-id'] === 'one-task').props.onClick();
   assert.match(text(render()), /one-task result/);
   f.find(render(), (node) => node.type === 'button' && node.props['aria-label'] === '刷新任务').props.onClick();
   f.effects.length = 0;
   render(); f.effects.splice(0).filter((effect) => effect.deps?.[2] === props.controllerTasks).forEach((effect) => cleanups.push(effect()));
   assert.equal(typeof finishOldRead, 'function');
   assert.match(text(render()), /one-task result/);
-  assert.ok(f.find(render(), (node) => node.type === 'button' && text(node) === '返回任务'), 'refresh keeps the current detail open while reading');
+  assert.ok(f.find(render(), (node) => node.type === 'button' && text(node) === '关闭详情'), 'refresh keeps the current detail open while reading');
   await f.find(render(), (node) => node.props?.['aria-label'] === '工作区').props.onChange({ target: { value: 'two' } });
   assert.doesNotMatch(text(render()), /one-task/);
   finishOldRead({ kind: 'ready', rows: rows('one-task') });
@@ -8664,7 +9056,7 @@ test('workspace selection hides old controller tasks immediately and ignores a l
   render(); f.effects.splice(0).filter((effect) => effect.deps?.length === 2 && effect.deps[0] === 'two').forEach((effect) => cleanups.push(effect())); await settle();
   f.effects.length = 0;
   render(); f.effects.splice(0).filter((effect) => effect.deps?.[2] === props.controllerTasks).forEach((effect) => cleanups.push(effect())); await settle();
-  buttonLabeled(f, render(), '任务详情').props.onClick();
+  f.find(render(), (node) => node.props?.className === 'pg-collaboration-telemetry').props.onClick();
   assert.match(text(render()), /two-task/);
   assert.doesNotMatch(text(render()), /one-task/);
 });
@@ -8679,22 +9071,37 @@ async function codexSidebarFixture(t, codexChats, { browser, taskRows, inspectCo
     { childId: 'legacy', label: 'Legacy task', state: 'settled' },
     { childId: 'maintenance', label: 'Maintenance task', category: 'maintenance', state: 'settled' },
   ];
-  const props = { controllerSelection: { view: 'controller', workspaceId: 'ws', showTasks: true }, useControllerTarget: (select) => select(null),
+  const props = { ...f.registrations.get('main').definition.inject(), controllerSelection: { view: 'controller', workspaceId: 'ws', showTasks: true }, useControllerTarget: (select) => select(null),
+    usePanelInfo: (select) => select({ activePanelId: 'playground' }),
     useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }] }),
-    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null, openControllerChat: async () => {},
+    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }), openControllerChat: async () => {},
     inspectController,
     controllerTasks: async () => ({ kind: 'ready', rows: typeof rows === 'function' ? rows() : rows }), codexChats };
   const cleanups = [];
-  t.after(() => cleanups.reverse().forEach((cleanup) => cleanup?.()));
+  t.after(() => cleanups.reverse().forEach(({ cleanup }) => cleanup?.()));
   const runEffects = (predicate = () => true) => {
-    for (const effect of f.effects.splice(0).filter(predicate)) cleanups.push(effect());
+    for (const effect of f.effects.splice(0).filter(predicate)) cleanups.push({ cleanup: effect(), deps: effect.deps });
   };
+  const refreshTaskReader = () => runEffects((effect) => effect.deps?.[2] === props.controllerTasks);
+  let collaboration;
   const render = () => {
     f.effects.length = 0;
-    return f.render(Main, props);
+    return f.render(Main, { ...props, renderSlot: (name, data) => {
+      if (name === 'playground.controller.session') collaboration = data;
+      return props.renderSlot(name, data);
+    } });
   };
   render(); runEffects(); await settle();
   render(); runEffects((effect) => effect.deps?.[2] === props.controllerTasks); await settle();
+  let taskEvents = 0;
+  const notifyTasks = async () => {
+    props.controllerTaskChanges.set(++taskEvents);
+    await settle();
+    // Own every synchronous main-render effect. Retain the task subscription
+    // across data completions, as React does for unchanged effect inputs.
+    runEffects((effect) => effect.deps?.[2] !== props.controllerTasks);
+    runEffects((effect) => effect.deps?.[2] === props.controllerTasks && !cleanups.some(({ deps }) => deps === effect.deps));
+  };
   const sidebar = () => f.find(render(), (node) => node.type === 'aside' && node.props.id === 'pg-controller-tasks');
   const external = (tree = sidebar()) => f.find(tree, (node) => node.type?.name === 'ExternalCodexChats');
   const renderExternal = (element = external()) => {
@@ -8726,14 +9133,35 @@ async function codexSidebarFixture(t, codexChats, { browser, taskRows, inspectCo
   };
   t.after(() => renderChats(null));
   const refresh = () => f.find(sidebar(), (node) => node.type === 'button' && node.props['aria-label'] === '刷新任务').props.onClick();
-  const taskDetails = () => {
-    const details = (tree) => f.find(tree, (node) => node.props?.id === 'pg-controller-task-details');
-    const tree = render();
-    if (!details(tree)) f.find(tree, (node) =>
-      node.type === 'button' && ['任务详情', 'Task details'].includes(text(node))).props.onClick();
-    return details(render());
+  const mapComponents = ['CollaborationMap', 'ChallengeGroup', 'WorkerCard'];
+  const map = () => { render(); return f.expand(collaboration.map, mapComponents, 'map'); };
+  const inspector = () => f.expand(f.find(sidebar(), (node) => node.type?.name === 'SelectedTaskInspector'), ['SelectedTaskInspector'], 'inspector');
+  const stage = () => {
+    render();
+    const session = f.registrations.get('playground.controller.session');
+    const content = f.registrations.get('playground.controller.content');
+    const element = f.render(session.Component, { ...collaboration, sessionId: 'controller',
+      useSession: (select) => select({ openState: 'open', blank: false }),
+      useConversation: (select) => select({ activeTargets: new Set() }),
+      useSessions: props.useSessions,
+      renderSlot: (name, input) => {
+        assert.equal(name, 'playground.controller.content');
+        return { type: content.Component, props: { ...input, sessionId: 'controller',
+          useControllerTrajectory: () => false,
+          renderFactorySlot: (slot, input, options) => ({ type: 'native-content', props: { slot, input, options } }) } };
+      },
+    });
+    return f.expand(element, ['ControllerSessionContent', 'CollaborationTelemetry', ...mapComponents], 'stage');
   };
-  return { f, props, render, sidebar, taskDetails, external, renderExternal, renderChats, refresh, runEffects };
+  const openMap = () => buttonLabeled(f, stage(), '协同图谱').props.onClick();
+  const selectTask = (id) => {
+    openMap();
+    const card = f.find(map(), (node) => node.props?.['data-child-id'] === id);
+    assert.ok(card, `task card ${id} exists`);
+    card.props.onClick();
+    return inspector();
+  };
+  return { f, props, render, sidebar, map, inspector, stage, openMap, selectTask, external, renderExternal, renderChats, refresh, runEffects, refreshTaskReader, notifyTasks };
 }
 
 test('task sidebar hides external chats during detection and when detection is unavailable or fails', async (t) => {
@@ -8774,7 +9202,7 @@ test('[review-134] the English sidebar and expanded region use External Codex ch
 
 test('external chats stay in the sidebar and only list when expanded', async (t) => {
   const calls = [];
-  const { f, sidebar, taskDetails, external, renderExternal, renderChats, refresh, runEffects } = await codexSidebarFixture(t, async ({ action }) => {
+  const { f, sidebar, map, stage, external, renderExternal, renderChats, refresh, runEffects } = await codexSidebarFixture(t, async ({ action }) => {
     calls.push(action);
     return action === 'detect' ? { kind: 'available' } : { kind: 'ready', rows: [] };
   });
@@ -8782,9 +9210,15 @@ test('external chats stay in the sidebar and only list when expanded', async (t)
   const content = f.find(tree, (node) => node.props?.className === 'pg-controller-task-content');
   const entry = external(tree);
   assert.ok(entry);
-  assert.equal(content.props.children.at(-1), entry);
+  const sections = findAll(content, (node) => node.type === entry.type || node.props?.['data-rail-section'] != null
+    || node.type?.name === 'ControllerRailResults' || node.type?.name === 'ControllerRailSchedule');
+  assert.equal(sections.at(-1), entry);
   assert.doesNotMatch(text(content), /Linked challenge.*没有对上赛题的任务.*后台维护/);
-  assert.match(text(taskDetails()), /Linked challenge.*没有对上赛题的任务.*后台维护/);
+  const listPanel = map();
+  assert.match(text(listPanel), /Linked challenge.*没有对上赛题的任务.*后台维护/);
+  const hiddenChats = f.find(listPanel, (node) => node.props?.hidden && external(node));
+  assert.equal(external(hiddenChats).props.key, entry.props.key);
+  buttonLabeled(f, stage(), '对话').props.onClick();
   renderExternal(entry); runEffects(); await settle();
   const collapsed = renderExternal();
   assert.equal(collapsed.type, 'details');
@@ -9034,17 +9468,33 @@ async function homeFixture(t, reply = homeReply, extra = {}) {
     renderSlot: (name, input) => { calls.push([name, input]); return null; }, ...extra };
   const render = () => f.render(Component, props);
   const home = () => f.find(render(), (node) => node.type?.name === 'HomePanel');
-  const mount = async () => {
+  const renderHome = (overrides) => {
     const element = home();
-    assert.ok(element, 'home is mounted');
-    f.effects.length = 0;
-    f.render(element.type, element.props);
-    const cleanups = f.effects.splice(0).map((effect) => effect());
-    t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
-    await settle();
-    return f.render(element.type, element.props);
+    return element && f.render(element.type, { ...element.props, ...overrides });
   };
-  return { f, props, Component, calls, render, home, mount };
+  const bindEffects = (element) => renderWithEffects(f, element, (node, next) => f.render(node.type, next));
+  const controller = bindEffects({ type: Component });
+  let content;
+  const unmountHome = () => { content?.unmount(); content = undefined; };
+  const commit = (overrides) => {
+    const tree = controller.update(props);
+    const element = f.find(tree, (node) => node.type?.name === 'HomePanel');
+    if (element) (content ??= bindEffects(element)).update({ ...element.props, ...overrides });
+    else unmountHome();
+  };
+  const unmount = () => { unmountHome(); controller.unmount(); };
+  t.after(unmount);
+  const mount = async (overrides) => {
+    commit(overrides);
+    await settle();
+    return renderHome(overrides);
+  };
+  return { f, props, Component, calls, render, home, renderHome, mount, commit, unmount };
+}
+
+function overviewRefresh(page, tree = page.render()) {
+  const tooltip = page.f.find(tree, (node) => node.props?.role === 'tooltip' && text(node) === '刷新平台概览');
+  return tooltip && page.f.find(tree, (node) => node.type === 'button' && node.props['aria-labelledby'] === tooltip.props.id);
 }
 
 async function readHomeAndCatalogProgress(t, { participation = false } = {}) {
@@ -9074,9 +9524,8 @@ async function readHomeAndCatalogProgress(t, { participation = false } = {}) {
   globalThis.document = { addEventListener() {}, removeEventListener() {} };
   t.after(() => { delete globalThis.document; });
   f.find(page.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: account }, webBase);
-  const home = page.home();
   await page.mount();
-  const renderHome = () => f.render(home.type, { ...home.props, taskRows: controllerRows, controllerRows });
+  const renderHome = () => page.renderHome({ taskRows: controllerRows, controllerRows });
   buttonLabeled(f, renderHome(), challenge.titleZh).props.onClick();
 
   const library = f.registrations.get('playground.library');
@@ -9132,6 +9581,27 @@ test('[home] defaults to home, remembers a tab on remount, and the brand returns
   assert.equal(tab('首页').props['aria-selected'], true);
 });
 
+test('[home] places the overview refresh immediately before Help and only on Home', async (t) => {
+  const page = await homeFixture(t);
+  const tree = page.render();
+  const header = page.f.find(tree, (node) => node.type === 'header' && node.props.className === 'pg-controller-bar');
+  const actions = page.f.find(header, (node) => node.props?.className === 'pg-controller-account').props.children.filter(Boolean);
+  const refresh = overviewRefresh(page, header);
+  const help = buttonLabeled(page.f, header, '帮助');
+  assert.ok(refresh);
+  assert.ok(help);
+  assert.equal(overviewRefresh(page, actions[actions.indexOf(help) - 1]), refresh);
+  assert.equal(page.f.find(refresh, (node) => node.type === 'svg').props['aria-hidden'], true);
+  for (const label of ['主控', '赛题', '提交', '出题 Beta']) {
+    page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === label).props.onClick();
+    assert.equal(overviewRefresh(page), undefined, label);
+  }
+  page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '首页').props.onClick();
+  assert.ok(overviewRefresh(page));
+  page.f.find(page.render(), (node) => node.props?.title === '连接设置').props.onClick();
+  assert.equal(overviewRefresh(page), undefined);
+});
+
 test('[home] displays all home blocks and opens the existing challenge details drawer', async (t) => {
   const page = await homeFixture(t);
   const tree = await page.mount();
@@ -9139,22 +9609,94 @@ test('[home] displays all home blocks and opens the existing challenge details d
     assert.ok(text(tree).includes(label), label);
   }
   buttonLabeled(page.f, tree, '比较虚构地图').props.onClick();
-  const home = page.home();
-  const drawer = page.f.find(page.f.render(home.type, home.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
+  const drawer = page.f.find(page.renderHome(), (node) => node.type?.name === 'ChallengeDetailDrawer');
   assert.equal(drawer.props.challenge.id, 'fixture-maps');
+});
+
+test('Home and Catalog restore Escape focus after reading the formatted XRD statement', async (t) => {
+  const content = '平台用隐藏测试案例运行该 Skill，按固定检查点评测实际交付物。\n\n## GitHub 公开作品链接（5 分）';
+  for (const entry of ['home', 'catalog']) {
+    await t.test(entry, async (t) => {
+      const challenge = { id: 'xrd-60bd1981', titleZh: '科研绘图·XRD 图稿自查与修复' };
+      const reply = { ...homeReply, challenges: [challenge] };
+      const page = await homeFixture(t, reply, {
+        renderFactorySlot: (name, input) => ({ type: 'markdown', props: { name, children: [input.text] } }),
+        query: async (input) => {
+          if (input.action === 'catalog') return { ok: true, challenges: { items: [challenge] } };
+          if (input.action === 'challenge') return { ...challenge, content, contentGated: false };
+          return homeSectionReply(reply, input);
+        },
+      });
+      const { f } = page;
+      const dom = focusDom(t);
+      const library = f.registrations.get('playground.library');
+      const panel = entry === 'catalog' ? f.find(f.render(library.Component, {
+        ...page.props, libraryOnly: true, section: 'catalog',
+      }), (node) => node.type?.name === 'CatalogPanel') : undefined;
+      const owner = entry === 'home' ? () => page.renderHome() : () => f.render(panel.type, panel.props);
+      const initial = entry === 'home' ? await page.mount() : await f.mount(panel);
+      const heading = dom.node('heading');
+      const headingRef = f.find(initial, (n) => n.type === (entry === 'home' ? 'h1' : 'h2')).props.ref;
+      if (typeof headingRef === 'function') headingRef(heading);
+      else headingRef.current = heading;
+      for (const removed of [false, true]) {
+        const trigger = buttonLabeled(f, owner(), entry === 'home' ? challenge.titleZh : '查看详情');
+        const opener = dom.node('opener');
+        trigger.props.ref(opener);
+        dom.focus(opener);
+        trigger.props.onClick();
+        const drawerElement = () => f.find(owner(), (node) => node.type?.name === 'ChallengeDetailDrawer');
+        const drawer = drawerElement();
+        const view = () => f.render(drawer.type, drawer.props);
+        f.unmount(drawer.type);
+        f.effects.length = 0;
+        fakeDrawer(dom).attach(view());
+        const cleanups = f.effects.splice(0).map((effect) => effect());
+        await settle();
+        buttonLabeled(f, view(), '题面全文').props.onClick();
+        const statement = f.find(view(), (n) => n.props?.['data-section'] === 'statement');
+        const markdown = f.find(statement, (n) => n.type === 'markdown');
+        assert.equal(markdown.props.name, 'conversation.chat.reasoning.content');
+        assert.equal(text(markdown), content);
+        if (removed) { trigger.props.ref(null); opener.isConnected = false; }
+        press(dom.listeners, 'Escape');
+        assert.equal(drawerElement(), undefined);
+        assert.equal(dom.active(), removed ? 'heading' : 'opener');
+        cleanups.forEach((cleanup) => cleanup?.());
+      }
+    });
+  }
 });
 
 test('[home] keeps entry points and all five readiness steps available when all public sources fail', async (t) => {
   const page = await homeFixture(t, Error('offline'));
   const tree = await page.mount();
   assert.match(text(tree), /浏览赛题.*创建主控.*我的工作.*准备就绪检查/);
+  assert.match(text(tree), /从一道题直击科研现场 碳基硅基各显本领。 浏览赛题.*浏览公开赛题无需登录/);
+  assert.doesNotMatch(text(tree), /补充假设和验证标准/);
+  assert.ok(buttonLabeled(page.f, tree, '浏览赛题'));
   assert.match(text(tree), /进行中的比赛.*读取失败.*最新挑战.*读取失败.*实时动态.*读取失败/);
   assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '重试').length, 0);
-  assert.equal(findAll(tree, (node) => node.type === 'button' && text(node) === '刷新首页').length, 1);
+  assert.ok(overviewRefresh(page));
   const readiness = page.f.find(tree, (node) => node.props?.className === 'pg-home-readiness');
   assert.equal(findAll(readiness, (node) => node.type === 'li').length, 5);
   buttonLabeled(page.f, tree, '创建主控').props.onClick();
   assert.ok(page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '主控').props['aria-selected']);
+});
+
+test('[scores] initialized Home shows the exact scale from current-account history', async (t) => {
+  const { createSubmissionOverview } = await import('../lib/submission/overview.js');
+  const account = 'reader';
+  const overview = createSubmissionOverview({
+    getCurrentUser: async () => ({ authenticated: true, user: { id: account } }),
+    getUserSubmissions: async () => [{ attemptId: 130696, authorId: account, challengeId: 'fixture',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 63.3333, scoreMax: 150 } }],
+  });
+  const page = await homeFixture(t, undefined, { query: async (input) => input.action === 'my_attempts_summary'
+    ? { ok: true, ...await overview.historySummary({}) } : homeSectionReply(homeReply, input) });
+  const tree = await page.mount({ controllerId: 'controller', workspace: { title: 'Fixture' },
+    authStatus: 'authenticated', account });
+  assert.match(text(tree), /最近提交 #130696 · 63\.3333 \/ 150/);
 });
 
 test('[home] shows a zero statistic alongside available counts and suppresses zero attempt counts', async (t) => {
@@ -9219,8 +9761,7 @@ test('[review-145] Home refresh displays the newly published period, keeps it on
     if (input.section === 'competitions') return scheduleRead = service.query(input, signal);
     return homeSectionReply(homeReply, input);
   } });
-  const home = page.home();
-  const renderHome = () => page.f.render(home.type, home.props);
+  const { renderHome } = page;
   const periodHeading = (tree) => text(page.f.find(tree, (node) => node.type === 'h3' && /第[一二]期/.test(text(node))));
   await page.mount();
   await scheduleRead;
@@ -9288,11 +9829,9 @@ test('[review-145c] marks only the stale Home card and clears it on Home refresh
 
   competitions = [{ ...stale, periodsStale: false }, fresh];
   const before = calls.length;
-  buttonLabeled(page.f, tree, '刷新首页').props.onClick();
-  await settle();
+  await overviewRefresh(page).props.onClick();
   assert.deepEqual(calls.slice(before), homeSections);
-  const home = page.home();
-  assert.doesNotMatch(text(page.f.render(home.type, home.props)), /赛程暂未同步/);
+  assert.doesNotMatch(text(page.renderHome()), /赛程暂未同步/);
 });
 
 test('[review-145c] keeps cached competition metadata until Home refresh succeeds', async (t) => {
@@ -9310,11 +9849,9 @@ test('[review-145c] keeps cached competition metadata until Home refresh succeed
 
   metadataStale = false;
   const before = calls.length;
-  buttonLabeled(page.f, tree, '刷新首页').props.onClick();
-  await settle();
+  await overviewRefresh(page).props.onClick();
   assert.deepEqual(calls.slice(before), homeSections);
-  const home = page.home();
-  assert.doesNotMatch(text(page.f.render(home.type, home.props)), /赛事信息暂未同步/);
+  assert.doesNotMatch(text(page.renderHome()), /赛事信息暂未同步/);
 });
 
 test('[home] displays feed activity as text without active feed links or HTML', async (t) => {
@@ -9338,11 +9875,16 @@ test('[home-progressive] a pending participation count leaves the other stats an
   for (const content of ['野外测量练习赛', '比较虚构地图', '样例研究员']) assert.ok(text(tree).includes(content));
 });
 
-test('[home-progressive] one Home refresh reloads all public sections and recovers a failed block', async (t) => {
+test('[home-progressive] one Home refresh reloads all public sections and recovers a failed block while background reads are pending', async (t) => {
   const calls = [];
+  let backgroundSignal;
   const feedResponse = Promise.withResolvers();
-  const page = await homeFixture(t, undefined, { query: async (input) => {
+  const page = await homeFixture(t, undefined, { query: async (input, signal) => {
     calls.push(input.section ?? input.action);
+    if (input.section === 'participation' && !backgroundSignal) {
+      backgroundSignal = signal;
+      return new Promise(() => {});
+    }
     if (input.section === 'feed') return calls.filter((section) => section === 'feed').length === 1
       ? { ok: false } : feedResponse.promise;
     return homeSectionReply(homeReply, input);
@@ -9351,48 +9893,24 @@ test('[home-progressive] one Home refresh reloads all public sections and recove
   assert.match(text(tree), /读取失败/);
   assert.match(text(tree), /比较虚构地图/);
   const before = calls.length;
-  buttonLabeled(page.f, tree, '刷新首页').props.onClick();
+  const refresh = overviewRefresh(page);
+  assert.equal(refresh.props['aria-disabled'], false);
+  const refreshed = refresh.props.onClick();
   await settle();
+  assert.equal(backgroundSignal.aborted, true);
   assert.deepEqual(calls.slice(before), homeSections);
-  const element = page.home();
-  const during = page.f.render(element.type, element.props);
-  assert.equal(buttonLabeled(page.f, during, '刷新中…').props.disabled, true);
-  assert.match(text(during), /比较虚构地图/);
+  const busy = overviewRefresh(page);
+  assert.equal(busy.props['aria-disabled'], true);
+  assert.equal(busy.props['aria-busy'], true);
+  assert.equal(busy.props.disabled, undefined);
+  assert.equal(busy.props.tabIndex, undefined);
+  await busy.props.onClick();
+  assert.deepEqual(calls.slice(before), homeSections);
+  assert.match(text(page.renderHome()), /比较虚构地图/);
   feedResponse.resolve(homeSectionReply(homeReply, { section: 'feed' }));
-  await settle();
-  const after = page.f.render(element.type, element.props);
-  assert.equal(buttonLabeled(page.f, after, '刷新首页').props.disabled, false);
-  assert.match(text(after), /样例研究员/);
-});
-
-test('[home-progressive] Refresh home stays enabled to retry a failed block while another section is still loading', async (t) => {
-  const calls = [];
-  const signals = [];
-  let participationAttempt = 0;
-  let feedAttempt = 0;
-  const page = await homeFixture(t, undefined, { query: async (input, signal) => {
-    calls.push(input.section ?? input.action);
-    if (input.section === 'participation') {
-      signals.push(signal);
-      return ++participationAttempt === 1 ? new Promise(() => {}) : homeSectionReply(homeReply, input);
-    }
-    if (input.section === 'feed') return ++feedAttempt === 1 ? { ok: false } : homeSectionReply(homeReply, input);
-    return homeSectionReply(homeReply, input);
-  } });
-  const tree = await page.mount();
-  assert.match(text(tree), /读取失败/);
-  assert.match(text(tree), /加载中/);
-  const refresh = buttonLabeled(page.f, tree, '刷新首页');
-  assert.equal(refresh.props.disabled, false);
-  assert.equal(refresh.props['aria-busy'], true);
-  refresh.props.onClick();
-  await settle();
-  assert.equal(signals[0]?.aborted, true);
-  const element = page.home();
-  const after = page.f.render(element.type, element.props);
-  assert.equal(buttonLabeled(page.f, after, '刷新首页').props.disabled, false);
-  assert.match(text(after), /样例研究员/);
-  assert.doesNotMatch(text(after), /读取失败/);
+  await refreshed;
+  assert.equal(overviewRefresh(page).props['aria-disabled'], false);
+  assert.match(text(page.renderHome()), /样例研究员/);
 });
 
 test('[home-progressive] reopening shows the Host timestamp and cached rows while a new read runs', async (t) => {
@@ -9408,16 +9926,17 @@ test('[home-progressive] reopening shows the Host timestamp and cached rows whil
     }
     return new Promise((resolve) => { finish = resolve; });
   } });
-  const first = page.home();
   assert.match(text(await page.mount()), /比较虚构地图/);
-  page.f.unmount(first.type);
+  page.home().props.actions.browse();
+  page.commit();
+  page.f.find(page.render(), (node) => node.props?.role === 'tab' && text(node) === '首页').props.onClick();
   const reopened = await page.mount();
   assert.equal(reads, 2);
   assert.match(text(reopened), /更新于 \d\d:\d\d/);
   assert.match(text(reopened), /比较虚构地图/);
   finish({ ok: true, value: [{ id: 'new', titleZh: '刷新后新题' }], updatedAt: Date.now() });
   await settle();
-  assert.match(text(page.f.render(first.type, first.props)), /刷新后新题/);
+  assert.match(text(page.renderHome()), /刷新后新题/);
 });
 
 test('[home-progressive] unmount aborts a pending section even if the transport returns a late result', async (t) => {
@@ -9427,9 +9946,8 @@ test('[home-progressive] unmount aborts a pending section even if the transport 
     signal = requestSignal;
     return new Promise((resolve) => { finish = resolve; });
   } });
-  const element = page.home();
   assert.match(text(await page.mount()), /加载中/);
-  page.f.unmount(element.type);
+  page.unmount();
   assert.equal(signal?.aborted, true);
   const before = page.f.stateWrites.length;
   finish(homeSectionReply(homeReply, { section: 'feed' }));
@@ -9437,25 +9955,23 @@ test('[home-progressive] unmount aborts a pending section even if the transport 
   assert.equal(page.f.stateWrites.length, before);
 });
 
-test('[tasks-rail] names the rail and describes the grouped task list', async (t) => {
-  const { sidebar, taskDetails } = await codexSidebarFixture(t);
+test('[tasks-rail] names the inspector and map separately', async (t) => {
+  const { sidebar, map, inspector } = await codexSidebarFixture(t);
   assert.equal(sidebar().props['aria-label'], '派出的任务');
-  assert.match(text(taskDetails()), /按赛题查看主控派给 Codex 或 DSH 子智能体的任务与结果/);
+  assert.match(text(inspector()), /在协同图谱选择任务/);
+  assert.match(text(map()), /协同图谱.*Linked challenge/);
 });
 
-test('[tasks-rail] explains the three evidence sources and describes row markers', async (t) => {
-  const { f, sidebar, taskDetails } = await codexSidebarFixture(t);
-  assert.ok(f.find(sidebar(), (node) => node.type === 'summary' && text(node).includes('状态从哪来')));
-  assert.match(text(sidebar()), /DSH 亲眼看到的运行.*子智能体自己说的结果.*既没看到运行也没收到结果/);
-  assert.doesNotMatch(text(sidebar()), /平台回执/);
-  const row = f.find(taskDetails(), (node) => node.props?.className === 'pg-controller-row');
-  assert.ok(f.find(row, (node) => node.props?.['data-evidence']).props.title);
-  assert.match(text(row), /›/);
+test('[tasks-rail] marks host evidence, Agent reports and absent evidence on individual cards', async (t) => {
+  const rows = [{ childId: 'host', state: 'running' }, { childId: 'report', state: 'settled', terminalText: 'Old report' }, { childId: 'none', state: 'unknown' }];
+  const { map } = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const markers = findAll(map(), (node) => node.props?.['data-evidence']);
+  assert.deepEqual(markers.map((node) => [node.props['data-evidence'], text(node)]), [['host', '宿主记录'], ['report', 'Agent 报告'], ['none', '无运行记录']]);
 });
 
 test('[tasks-rail] guides an empty user to the catalog', async (t) => {
   const { sidebar } = await codexSidebarFixture(t, undefined, { taskRows: [] });
-  assert.match(text(sidebar()), /从这里开始.*交给主控.*派给智能体.*确认提交、查看分数.*浏览赛题/);
+  assert.match(text(sidebar()), /浏览赛题/);
 });
 
 test('[tasks-rail] offers an inspection retry when the controller lookup fails', async (t) => {
@@ -9491,16 +10007,16 @@ test('[tasks-rail] waits for the controller inspection before showing first-use 
   assert.doesNotMatch(text(sidebar()), /从这里开始|浏览赛题/);
   settleInspection({ kind: 'absent' });
   await settle();
-  assert.match(text(sidebar()), /从这里开始.*浏览赛题/);
+  assert.match(text(sidebar()), /浏览赛题/);
 });
 
 test('[tasks-rail] summarizes each challenge and names the unassociated group', async (t) => {
-  const challenge = { id: 'fixture-rail', title: 'Measurement exercise' };
+  const challenge = { id: 'fixture-rail', title: 'Measurement exercise', baseUrl: 'https://example.test' };
   const rows = [{ childId: 'a', state: 'running', challenge }, { childId: 'b', state: 'settled', terminalText: 'result', challenge },
     { childId: 'c', state: 'unknown' }];
-  const { taskDetails } = await codexSidebarFixture(t, undefined, { taskRows: rows });
-  assert.match(text(taskDetails()), /2 个任务 · 1 运行中 · 1 已回结果/);
-  assert.match(text(taskDetails()), /没有对上赛题的任务.*主控派活时没登记是哪道题/);
+  const { map } = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  assert.match(text(map()), /2 个执行单元/);
+  assert.match(text(map()), /没有对上赛题的任务.*状态未知/);
 });
 
 test('[home] refreshes all public sections at five minutes and stops when home is left', async (t) => {
@@ -9510,21 +10026,15 @@ test('[home] refreshes all public sections at five minutes and stops when home i
     reads.push(input.section ?? input.action);
     return homeSectionReply(homeReply, input);
   } });
-  const home = page.home();
-  page.f.effects.length = 0;
-  page.f.render(home.type, home.props);
-  const cleanups = page.f.effects.splice(0).map((effect) => effect());
-  t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
-  await settle();
+  await page.mount();
   t.mock.timers.tick(299999);
   assert.deepEqual(reads, ['home_cache', ...homeSections]);
   t.mock.timers.tick(1);
   await settle();
   assert.deepEqual(reads, ['home_cache', ...homeSections, ...homeSections]);
-  home.props.actions.browse();
+  page.home().props.actions.browse();
+  page.commit();
   assert.equal(page.home(), undefined);
-  page.f.unmount(home.type);
-  cleanups.forEach((cleanup) => cleanup?.());
   t.mock.timers.tick(300000);
   assert.deepEqual(reads, ['home_cache', ...homeSections, ...homeSections]);
 });
@@ -9548,8 +10058,7 @@ test('[home-progressive] a refresh supersedes a pending section without letting 
   const before = page.f.stateWrites.length;
   finish({ ok: true, value: [{ text: '过期的结果' }], updatedAt: Date.now() });
   await settle();
-  const element = page.home();
-  const content = text(page.f.render(element.type, element.props));
+  const content = text(page.renderHome());
   assert.equal(page.f.stateWrites.length, before);
   assert.match(content, /样例研究员/);
   assert.doesNotMatch(content, /过期的结果/);
@@ -9565,15 +10074,15 @@ const submitOlder = { ...submitFinal, id: 20, createdAt: '2026-11-26T15:59:59Z',
 const submitTaskState = { task: { challengeId: 'fixture', title: 'Test challenge', cwd: '/workspace' } };
 const submitRisk = { expectedAccount: { id: 'submit-account' }, requestId: 'quota-test', status: 'awaiting_user', latestAttemptId: 21, policy: { askFirst: true, reasons: ['quota_used_today'] } };
 
-async function submitFixture(t, { state = submitTaskState, query, submission, materials, account = state.submission?.expectedAccount?.id, platformBase, materialChanges, workspaceId, refreshProjections = async () => {} } = {}) {
-  const f = await clientFixture(t);
+async function submitFixture(t, { state = submitTaskState, query, submission, account = state.submission?.expectedAccount?.id ?? 'submit-account', platformBase, workspaceId, refreshProjections = async () => {}, browser } = {}) {
+  const f = await clientFixture(t, {}, browser);
   const main = f.registrations.get('playground.library');
   const session = { ...submitSession(state), workspaceId };
   const projection = { state: 'ready', values: session.projectionValues };
   const tree = f.render(main.Component, { ...main.definition.inject(), section: 'submissions', active: true, libraryOnly: true,
     useSessions: (select) => select({ ids: [session.id], byId: { [session.id]: session }, projectionsBySession: { [session.id]: projection } }),
-    useSessionAccess: () => true, refreshProjections, query, submission, materials, account, platformBase,
-    ...(materialChanges && { materialChanges }) });
+    useSessionAccess: () => true, refreshProjections, query, submission, account, platformBase,
+    authStatus: account == null ? 'unauthenticated' : 'authenticated' });
   const page = f.find(tree, (node) => node.type?.name === 'SubmitPage');
   assert.ok(page, 'the Submit tab renders the Instrument submission page');
   const render = (node, props = {}) => f.render(node.type, { ...node.props, ...props });
@@ -9587,6 +10096,118 @@ async function submitFixture(t, { state = submitTaskState, query, submission, ma
   };
   return { ...f, renderElement: render, component, btn, page, task, workflow, openScores, session };
 }
+
+test('[submit-page] the count beside Submit shares one dated challenge history read and its pagination', async (t) => {
+  const requests = [];
+  const first = deferred();
+  const counts = { scope: 'current_account', date: '2026-11-30', lifetime: 23, total: 2, counted: null, partialReasons: ['quota_unknown'] };
+  const f = await submitFixture(t, { account: 'account-a', query: async (input) => {
+    requests.push(input);
+    if (!input.cursor) return first.promise;
+    return { ok: true, items: [], submissionCounts: counts };
+  } });
+  const pane = f.renderElement(f.workflow());
+  const view = renderWithEffects(f, pane);
+  assert.match(text(view.update({})), /正在读取本题提交次数/);
+  assert.deepEqual(requests, [{ action: 'my_attempts', challengeId: 'fixture', expectedAccountId: 'account-a', limit: 20 }]);
+  first.resolve({ ok: true, items: [], nextCursor: 'next', submissionCounts: counts });
+  await settle();
+  const tree = view.update({});
+  assert.match(text(tree), /2026-11-30 为本题已提交 2 次，占名额次数未知/);
+  assert.doesNotMatch(text(tree), /今天/);
+  const history = f.renderElement(f.component(tree, 'TaskHistory'));
+  await f.btn(history, '加载更多').props.onClick();
+  assert.match(text(view.update({})), /本题已提交 2 次/);
+  assert.deepEqual(requests.map(({ challengeId, cursor }) => [challengeId, cursor]), [['fixture', undefined], ['fixture', 'next']]);
+  view.unmount();
+});
+
+test('[submit-page] incomplete counts never claim zero and a late read cannot cross accounts', async (t) => {
+  const second = deferred();
+  const first = deferred();
+  const requests = [];
+  const f = await submitFixture(t, { account: 'account-a', query: (input) => {
+    requests.push(input.expectedAccountId);
+    return input.expectedAccountId === 'account-a' ? first.promise : second.promise;
+  } });
+  const pane = f.renderElement(f.workflow());
+  const view = renderWithEffects(f, pane);
+  view.update({});
+  const next = { history: { ...pane.props.history, account: 'account-b' } };
+  view.update(next);
+  second.resolve({ ok: true, items: [], submissionCounts: { scope: 'current_account', date: '2026-12-01', total: 0, counted: null, partialReasons: ['time_unknown'] } });
+  await settle();
+  assert.match(text(view.update(next)), /本题已核实 0 次/);
+  first.resolve({ ok: true, items: [], submissionCounts: { scope: 'current_account', date: '2026-12-01', total: 9, counted: 9 } });
+  await settle();
+  assert.deepEqual(requests, ['account-a', 'account-b']);
+  const tree = view.update(next);
+  assert.match(text(tree), /本题已核实 0 次，占名额次数未知（记录可能不完整）/);
+  assert.doesNotMatch(text(tree), /已提交 0 次|9 次/);
+  const expired = { history: { ...pane.props.history, query: async () => ({ ok: false, error: { code: 'authentication_required' } }) } };
+  view.update(expired);
+  await settle();
+  assert.match(text(view.update(expired)), /登录后可查看本题提交次数/);
+  const signedOut = view.update({ history: { ...pane.props.history, authStatus: 'unauthenticated', account: undefined } });
+  assert.match(text(signedOut), /登录后可查看本题提交次数/);
+  for (const [authStatus, message] of [['checking', /正在核对当前账号/], ['unavailable', /连接设置中重新检测/]]) {
+    assert.match(text(view.update({ history: { ...pane.props.history, account: undefined, authStatus } })), message);
+  }
+  const scopedTask = { ...pane.props.state, task: { ...pane.props.state.task, baseUrl: 'https://example.test/api' } };
+  assert.match(text(view.update({ state: scopedTask, platformBase: 'https://example.test/API' })), /无法核对本题或平台/);
+  view.unmount();
+});
+
+test('[submit-page] history waits for identity and reports the latest retry outcome', async (t) => {
+  const replies = [
+    { error: { code: 'authentication_required' } },
+    { error: { code: 'network_error', message: '读取失败' } },
+    { error: { code: 'platform_changed' } },
+  ];
+  const accounts = [];
+  const f = await submitFixture(t, { account: 'account-a', query: async (input) => {
+    accounts.push(input.expectedAccountId);
+    return { ok: false, ...replies.shift() };
+  } });
+  const pane = f.renderElement(f.workflow());
+  const view = renderWithEffects(f, pane);
+  for (const authStatus of ['checking', 'unavailable', 'unauthenticated']) {
+    view.update({ history: { ...pane.props.history, authStatus, account: undefined } });
+  }
+  assert.deepEqual(accounts, []);
+  view.update({});
+  await settle();
+  let tree = view.update({});
+  assert.match(text(tree), /登录后可查看本题提交次数/);
+  const history = () => f.component(tree, 'TaskHistory').props.history;
+  await history().reload();
+  tree = view.update({});
+  assert.match(text(tree), /本题提交次数读取失败/);
+  await history().reload();
+  tree = view.update({});
+  assert.match(text(tree), /核对平台/);
+  assert.deepEqual(accounts, ['account-a', 'account-a', 'account-a']);
+  view.unmount();
+});
+
+test('[submit-page] retry after a failed history page shows the count refreshing', async (t) => {
+  const refresh = deferred();
+  const counts = { scope: 'current_account', date: '2026-12-04', total: 2, counted: 1 };
+  const replies = [{ ok: true, items: [], nextCursor: 'next', submissionCounts: counts },
+    { ok: false, error: { message: '网络异常' } }, refresh.promise];
+  const f = await submitFixture(t, { account: 'account-a', query: async () => replies.shift() });
+  const view = renderWithEffects(f, f.renderElement(f.workflow()));
+  const history = () => f.component(view.update({}), 'TaskHistory').props.history;
+  view.update({});
+  await settle();
+  await history().loadMore();
+  const done = history().reload();
+  assert.match(text(view.update({})), /正在刷新本题提交次数/);
+  refresh.resolve({ ok: true, items: [], submissionCounts: { ...counts, total: 3 } });
+  await done;
+  assert.match(text(view.update({})), /本题已提交 3 次/);
+  view.unmount();
+});
 
 test('[submit-page] lifecycle uses evidence for the current request and excludes an older receipt', async (t) => {
   const f = await submitFixture(t, { state: { ...submitTaskState, submission: submitRisk, receipt: { ...submitFinal, attemptId: 21 } } });
@@ -9616,126 +10237,6 @@ test('[submit-page] confirmation and cancellation call the existing handoff with
   await f.btn(f.renderElement(workflow).props.controls, '知悉配额风险，继续本次提交').props.onClick();
   await f.btn(f.renderElement(workflow).props.controls, '取消本次请求').props.onClick();
   assert.deepEqual(calls, ['confirm_quota', 'cancel'].map((action) => ({ action, requestId: submitRisk.requestId, sessionId: f.session.id })));
-});
-
-test('[submit-page] material authorization resumes with the host ticket and keeps the one-operation default', async (t) => {
-  const calls = [];
-  const request = { requestId: 'material-test', operation: 'submit', scopes: [{ path: '/materials/bundle.zip', kind: 'file' }] };
-  const f = await submitFixture(t, {
-    materials: async (input) => {
-      calls.push(input);
-      return input.action === 'status' ? { ok: true, requests: [request], grants: [] }
-        : { ok: true, input: { action: 'request', material_request_id: request.requestId, bundle_path: request.scopes[0].path } };
-    },
-    submission: async (input) => { calls.push(input); return { ok: true }; },
-  });
-  const permission = f.renderElement(f.workflow()).props.permissions;
-  const sidebar = await f.mount(permission);
-  assert.match(text(sidebar), /结果未知时/);
-  assert.match(text(sidebar), /拒绝本次请求/);
-  await f.btn(sidebar, '允许引用并继续交接').props.onClick();
-  assert.deepEqual(calls.slice(1, 3), [
-    { action: 'authorize', requestId: request.requestId, scope: 'operation', recursive: false, sessionId: f.session.id },
-    { action: 'request', material_request_id: request.requestId, bundle_path: '/materials/bundle.zip', sessionId: f.session.id },
-  ]);
-});
-
-for (const oldRead of ['resolves', 'rejects']) {
-  test(`[submit-page] keeps the newest material request actionable when an older status read ${oldRead}`, async (t) => {
-    const materialRequest = (requestId) => ({ requestId, operation: 'submit', scopes: [{ path: `/materials/${requestId}`, kind: 'file' }] });
-    const snapshot = (request) => ({ ok: true, requests: [request], grants: [] });
-    const oldRequest = materialRequest('old');
-    const newRequest = materialRequest('new');
-    const older = deferred();
-    const newer = deferred();
-    const statusReads = [
-      older.promise.then((value) => {
-        if (oldRead === 'rejects') throw new Error('Old permissions read failed');
-        return value;
-      }),
-      newer.promise,
-    ];
-    const authorizations = [];
-    const f = await submitFixture(t, {
-      state: { ...submitTaskState, materialAccess: oldRequest },
-      materials: async (input) => {
-        if (input.action === 'status') return statusReads.shift() ?? snapshot(newRequest);
-        authorizations.push(input);
-        return { ok: true, input: { action: 'request', material_request_id: input.requestId } };
-      },
-      submission: async () => ({ ok: true }),
-    });
-    const permission = f.renderElement(f.workflow()).props.permissions;
-    let cleanup;
-    const changeRequest = (request) => {
-      cleanup?.();
-      f.effects.length = 0;
-      f.renderElement(permission, { request });
-      const [effect] = f.effects.splice(0);
-      cleanup = effect();
-    };
-    changeRequest(oldRequest);
-    changeRequest(newRequest);
-    newer.resolve(snapshot(newRequest));
-    await settle();
-    assert.match(text(f.renderElement(permission, { request: newRequest })), /\/materials\/new/);
-
-    older.resolve(snapshot(oldRequest));
-    await settle();
-    const sidebar = f.renderElement(permission, { request: newRequest });
-    assert.match(text(sidebar), /\/materials\/new/);
-    assert.doesNotMatch(text(sidebar), /\/materials\/old|Old permissions read failed/);
-    await f.btn(sidebar, '允许引用并继续交接').props.onClick();
-    assert.deepEqual(authorizations, [
-      { action: 'authorize', requestId: 'new', scope: 'operation', recursive: false, sessionId: f.session.id },
-    ]);
-    cleanup?.();
-  });
-}
-
-test('[submit-page] clears a previous permission card while reading the next request', async (t) => {
-  const oldRequest = { requestId: 'old', operation: 'submit', scopes: [{ path: '/materials/old', kind: 'file' }] };
-  const newRequest = { requestId: 'new', operation: 'submit', scopes: [{ path: '/materials/new', kind: 'file' }] };
-  const newer = deferred();
-  let reads = 0;
-  const f = await submitFixture(t, {
-    state: { ...submitTaskState, materialAccess: oldRequest },
-    materials: async () => ++reads === 1 ? { ok: true, requests: [oldRequest], grants: [] } : newer.promise,
-  });
-  const permission = f.renderElement(f.workflow()).props.permissions;
-  const oldSidebar = await f.mount(permission);
-  assert.ok(f.btn(oldSidebar, '允许引用并继续交接'));
-  f.effects.length = 0;
-  const next = f.renderElement(permission, { request: newRequest });
-  const [effect] = f.effects.splice(0);
-  effect();
-  assert.doesNotMatch(text(next), /\/materials\/old/);
-  assert.equal(f.btn(f.renderElement(permission, { request: newRequest }), '允许引用并继续交接'), undefined);
-  newer.resolve({ ok: true, requests: [newRequest], grants: [] });
-  await settle();
-  assert.match(text(f.renderElement(permission, { request: newRequest })), /\/materials\/new/);
-});
-
-test('[submit-page] shows the current grants and revokes them together when no requests are pending', async (t) => {
-  const calls = [];
-  let grants = [{ path: '/materials/bundle.zip', kind: 'file' }];
-  const f = await submitFixture(t, {
-    materials: async (input) => {
-      calls.push(input);
-      if (input.action === 'revoke') grants = [];
-      return { ok: true, requests: [], grants };
-    },
-  });
-  const permission = f.renderElement(f.workflow()).props.permissions;
-  const sidebar = await f.mount(permission);
-  assert.match(text(sidebar), /本次任务已允许的范围.*\/materials\/bundle\.zip/);
-  assert.doesNotMatch(text(sidebar), /结果未知时|允许引用并继续交接/);
-  assert.deepEqual(findAll(sidebar, (node) => node.type === 'button').map(text), ['撤销本任务全部材料授权']);
-  await f.btn(sidebar, '撤销本任务全部材料授权').props.onClick();
-  assert.deepEqual(calls, ['status', 'revoke', 'status'].map((action) => ({ action, sessionId: f.session.id })));
-  const empty = f.renderElement(permission);
-  assert.match(text(empty), /没有待授权的外部材料或任务级授权/);
-  assert.equal(findAll(empty, (node) => node.type === 'button').length, 0);
 });
 
 test('[submit-page] status labels and symbols preserve the five evidenced outcomes', async (t) => {
@@ -9794,6 +10295,312 @@ test('[submit-page] compares two explicit final scores and omits dimensions with
   assert.equal(findAll(scorecard, (node) => node.props?.className === 'pg-submit-dimensions').length, 0);
 });
 
+test('[submit-page] clicking a submission row opens its score while the comparison checkbox remains independent', async (t) => {
+  const f = await submitFixture(t);
+  const opened = [];
+  let compare = [JSON.stringify(['fixture', 21, null])];
+  const pane = f.renderElement(f.openScores(), { history: { items: [submitFinal, submitOlder] }, compare,
+    setCompare: (update) => { compare = typeof update === 'function' ? update(compare) : update; },
+    setPicked: (attempt) => opened.push(attempt.id) });
+  const row = f.find(pane, (node) => node.type === 'tr' && text(node).includes('#20'));
+  row.props.onClick({ target: { closest: () => null } });
+  row.props.onClick({ target: { closest: () => ({ tagName: 'INPUT' }) } });
+  assert.deepEqual(opened, [20]);
+  assert.deepEqual(compare, [JSON.stringify(['fixture', 21, null])]);
+  const defaultCard = f.component(f.renderElement(f.openScores(), { history: { items: [submitFinal, submitOlder] },
+    picked: undefined, compare: [JSON.stringify(['fixture', 20, null])] }), 'Scorecard');
+  assert.equal(defaultCard.props.row.attempt.id, 21);
+  const third = { ...submitFinal, id: 22 };
+  const card = f.component(f.renderElement(f.openScores(), { history: { items: [submitFinal, submitOlder, third] },
+    compare: [JSON.stringify(['fixture', 21, null]), JSON.stringify(['fixture', 22, null])], picked: submitOlder }), 'Scorecard');
+  assert.equal(card.props.row.attempt.id, 20);
+  assert.deepEqual(card.props.comparison.map(({ attempt }) => attempt.id), [21, 22]);
+});
+
+test('[submit-page] the linked scorecard starts a validation for the exact attempt and reuses the shared plan', async (t) => {
+  const f = await submitFixture(t, { account: 'account-a' });
+  const requests = [];
+  const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
+  const score = f.component(history, 'Scorecard');
+  const row = { ...score.props.row, session: f.session };
+  const previewDigest = 'a'.repeat(64);
+  const context = { attemptId: 21, challengeId: 'fixture', taskId: f.session.id, score: 71.5 };
+  let observation = { kind: 'blocked', code: 'controller_unavailable' };
+  let startResult = { kind: 'blocked', code: 'preview_changed' };
+  const flow = { enabled: true, entries: [], inspect: async () => observation,
+    update: async (input) => { requests.push(input); return startResult; } };
+  const panel = () => f.component(f.renderElement(score, { row, validationFlow: flow }), 'ValidationPanel');
+  assert.equal(panel().props.start, undefined);
+  await panel().props.previewRequest();
+  assert.equal(panel().props.start, undefined);
+  observation = { kind: 'preview', previewDigest, context: { ...context, score: 80 } };
+  await panel().props.previewRequest();
+  assert.equal(panel().props.start, undefined);
+  assert.equal(panel().props.previewState.value.code, 'attempt_result_changed');
+  observation = { kind: 'preview', previewDigest, context };
+  await panel().props.previewRequest();
+  await panel().props.start('只用 CPU');
+  assert.deepEqual(requests, [{ action: 'start', attemptId: 21, constraint: '只用 CPU', previewDigest }]);
+  assert.equal(panel().props.previewState.value.code, 'preview_changed');
+  assert.equal(panel().props.start, undefined);
+  startResult = { kind: 'ready' };
+  observation = { ...observation, previewDigest: 'b'.repeat(64) };
+  await panel().props.previewRequest();
+  await panel().props.start('只用 CPU');
+  assert.equal(requests.at(-1).previewDigest, observation.previewDigest);
+  const plan = { id: 'plan-21', attemptId: 21, challengeId: 'fixture', status: 'plan_ready',
+    plan: { summary: 'Reproduce one example', steps: ['Run the example'] } };
+  flow.entries = [{ ...plan, id: 'unrelated', attemptId: 20 }, plan];
+  const current = panel();
+  assert.equal(current.props.entry, plan);
+  assert.equal(current.props.start, undefined);
+  await current.props.confirm();
+  assert.deepEqual(requests.at(-1), { action: 'confirm', id: 'plan-21' });
+});
+
+test('[submit-page] the compact controller strip reveals a returned plan for explicit confirmation', async (t) => {
+  const f = await submitFixture(t);
+  const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
+  const score = f.component(history, 'Scorecard');
+  const shell = f.component(f.renderElement(score, { validationFlow: { entries: [] } }), 'ValidationPanel');
+  const entry = { id: 'plan-21', attemptId: 21, taskLabel: 'Original task', status: 'controller_received' };
+  const show = (entry) => f.renderElement(f.component(f.renderElement(shell, { entry, variant: 'controller',
+    openSubmission() {}, refresh: async () => false }), 'ValidationEntry'));
+  const content = (view) => f.find(view, (node) => node.props?.className === 'pg-validation-content');
+  const header = (view) => f.find(view, (node) => node.props?.className === 'pg-validation-header');
+  const waiting = show(entry);
+  assert.equal(content(waiting).props.hidden, true);
+  assert.match(text(waiting), /等待主控转交原任务/);
+  f.btn(waiting, '查看进度').props.onClick();
+  const progress = show(entry);
+  assert.equal(content(progress).props.hidden, false);
+  f.btn(progress, '收起验证').props.onClick();
+
+  const planned = { ...entry, status: 'plan_ready', plan: { summary: 'Verify a sample', steps: ['Run the check'] } };
+  const ready = show(planned);
+  assert.equal(content(ready).props.hidden, false);
+  assert.ok(f.component(ready, 'ValidationPlan')?.props.ready);
+  f.btn(ready, '收起验证').props.onClick();
+  const collapsed = show(planned);
+  assert.equal(content(collapsed).props.hidden, true);
+  f.btn(collapsed, '查看计划').props.onClick();
+  assert.equal(content(show(planned)).props.hidden, false);
+
+  const unknownEntry = { ...planned, status: 'unknown' };
+  const unknown = show(unknownEntry);
+  assert.ok(f.btn(header(unknown), '刷新验证状态'));
+  await f.btn(header(unknown), '刷新验证状态').props.onClick();
+  const refreshFailed = show(unknownEntry);
+  assert.equal(content(refreshFailed).props.hidden, true);
+  assert.ok(refreshFailed.props.children.some((child) => child?.props?.role === 'alert'));
+  const completed = show({ ...planned, status: 'completed', result: { summary: 'Reported result', changes: [], outcome: 'Verified' } });
+  assert.equal(content(completed).props.hidden, true);
+  assert.ok(f.component(header(completed), 'ValidationSubmissionReview'));
+});
+
+test('[submit-page] a definitively refused execution offers an explicit retry of the confirmed plan', async (t) => {
+  const f = await submitFixture(t);
+  const score = f.component(f.renderElement(f.openScores(), { history: { items: [submitFinal] } }), 'Scorecard');
+  const requests = [];
+  const entry = { id: 'plan-21', attemptId: 21, challengeId: 'fixture', status: 'blocked', code: 'child_delivery_unavailable', retryExecution: true,
+    plan: { summary: 'Check one example', steps: ['Run the check'] } };
+  const flow = { entries: [entry], update: async (input) => { requests.push(input); return { kind: 'ready', entries: [] }; } };
+  const panel = f.component(f.renderElement(score, { validationFlow: flow }), 'ValidationPanel');
+  const show = (current = entry, pending = false) => f.renderElement(f.component(
+    f.renderElement(panel, { entry: current, variant: 'controller', pending }), 'ValidationEntry'));
+  const refused = show();
+  assert.equal(f.find(refused, (node) => node.props?.className === 'pg-validation-content').props.hidden, false);
+  const plan = f.component(refused, 'ValidationPlan');
+  const retry = () => f.btn(f.renderElement(plan), '重试派工');
+  assert.ok(retry());
+  assert.deepEqual(requests, []);
+  await retry().props.onClick();
+  assert.deepEqual(requests, [{ action: 'confirm', id: entry.id }]);
+  const busyPlan = f.component(show(entry, true), 'ValidationPlan');
+  assert.equal(f.btn(f.renderElement(busyPlan), '重试派工').props.disabled, true);
+  for (const current of [{ ...entry, retryExecution: undefined }, { ...entry, status: 'unknown' }]) {
+    const unavailable = f.component(show(current), 'ValidationPlan');
+    assert.equal(f.btn(f.renderElement(unavailable), '重试派工'), undefined);
+    assert.equal(f.btn(f.renderElement(unavailable), '确认并派工'), undefined);
+  }
+});
+
+test('[submit-page] the evaluation destination carries only the exact completed validation report into its task form', async (t) => {
+  const f = await submitFixture(t);
+  const entry = { id: 'verified-plan', challengeId: 'fixture', taskId: f.session.id, taskLabel: 'Original task', status: 'completed',
+    result: { artifact: 'reported-output.zip' }, completedAt: '2026-12-01T10:00:00Z' };
+  const destination = { challengeId: 'fixture', validationId: entry.id };
+  const updates = [];
+  const flow = { scope: {}, enabled: true, update: (input) => updates.push(input) };
+  const render = (entries, scope = flow.scope, destinationError) => f.renderElement(f.page, { destination, destinationError, resolution: { kind: 'bound' },
+    validationFlow: { ...flow, scope, entries } });
+  assert.deepEqual(f.component(render([entry]), 'SelectedTask').props.evaluationReview, { id: entry.id, taskId: f.session.id, taskLabel: entry.taskLabel,
+    artifact: entry.result.artifact, completedAt: entry.completedAt });
+  for (const entries of [[], [{ ...entry, taskId: 'another-task' }], [{ ...entry, status: 'running' }]]) {
+    const missing = render(entries);
+    assert.match(text(missing), /暂时读不到这份验证记录或原任务/);
+    assert.equal(f.component(missing, 'SelectedTask'), undefined);
+    f.btn(missing, '重新读取验证记录').props.onClick();
+  }
+  assert.deepEqual(updates, Array.from({ length: 3 }, () => ({ action: 'list' })));
+  const changed = render([entry], {});
+  assert.match(text(changed), /账号或工作区已变化/);
+  assert.equal(f.component(changed, 'SelectedTask'), undefined);
+  const unavailable = render([], undefined, '原任务不可用');
+  assert.match(text(unavailable), /原任务不可用/);
+  assert.equal(f.component(unavailable, 'SelectedTask'), undefined);
+  f.btn(unavailable, '返回提交记录').props.onClick();
+  assert.ok(f.component(render([], undefined, '原任务不可用'), 'ScoringPane'));
+});
+
+test('[submit-page] evaluation review exposes current materials before the explicit existing submit request', async (t) => {
+  const sent = [];
+  const f = await submitFixture(t, { state: { ...submitTaskState, materials: { bundle_path: 'current.zip' } },
+    submission: async (input) => { sent.push(input); return { ok: true }; } });
+  const route = f.renderElement(f.workflow(), { evaluationReview: { id: 'completed-plan', taskId: f.session.id,
+    taskLabel: 'Original task', artifact: 'reported-output.zip', completedAt: '2026-12-01T10:00:00Z' } });
+  const review = f.find(route.props.controls, (node) => node.props?.['data-evaluation-review'] === 'completed-plan');
+  assert.match(text(review), /Original task.*reported-output\.zip/);
+  const bundle = f.find(review, (node) => node.type === 'input' && node.props.name === 'bundle_path');
+  assert.equal(bundle.props.value, 'current.zip');
+  assert.deepEqual(sent, []);
+  await f.btn(review, '确认提交评测').props.onClick();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, 'request');
+  assert.equal(sent[0].bundle_path, 'current.zip');
+  assert.equal(sent[0].exactMaterials, true);
+});
+
+test('[submit-page] evaluation review opens the exact native task without a browser submission', async (t) => {
+  const f = await submitFixture(t, { submission: () => assert.fail('Opening the native chat must not submit') });
+  let opened = false;
+  const route = f.renderElement(f.workflow(), { evaluationReview: { id: 'completed-plan', taskId: f.session.id,
+    taskLabel: 'Original task', artifact: 'reported-output.zip' }, openEvaluationChat: () => { opened = true; } });
+  assert.match(text(route.props.controls), /reported-output\.zip/);
+  assert.match(text(route.props.controls), /请提交当前评测产物/);
+  assert.doesNotMatch(text(route.props.controls), /确认提交评测/);
+  await f.btn(route.props.controls, '前往原任务对话提交').props.onClick();
+  assert.equal(opened, true);
+});
+
+test('[submit-page] a native evaluation review keeps an outstanding browser request separate', async (t) => {
+  const sent = [];
+  const state = { ...submitTaskState, submission: { ...submitRisk, materials: { bundle_path: 'previous.zip' } } };
+  const f = await submitFixture(t, { state,
+    submission: async (input) => { sent.push(input); return { ok: true }; } });
+  const route = f.renderElement(f.workflow(), { evaluationReview: { id: 'completed-plan', taskId: f.session.id,
+    taskLabel: 'Original task', artifact: 'reported-output.zip' }, openEvaluationChat() {} });
+  assert.match(text(route.props.controls), /现有提交请求.*previous\.zip/);
+  assert.match(text(route.props.controls), /查看原任务对话/);
+  assert.doesNotMatch(text(route.props.controls), /前往原任务对话提交|知悉配额风险，继续本次提交/);
+  await f.btn(route.props.controls, '取消本次请求').props.onClick();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, 'cancel');
+  assert.equal(sent[0].requestId, submitRisk.requestId);
+});
+
+test('[submit-page] evaluation quota review displays and confirms the existing request’s exact materials', async (t) => {
+  const sent = [];
+  const saved = { bundle_path: 'old.zip', trace_path: 'saved.json' };
+  const materialFields = { bundle_path: 'new.zip' };
+  const pending = { ...submitRisk, materials: saved };
+  const state = { ...submitTaskState, materials: materialFields, submission: pending };
+  const f = await submitFixture(t, { state, submission: async (input) => { sent.push(input); return { ok: true }; } });
+  const workflow = f.workflow();
+  const evaluationReview = { id: 'completed-plan', taskId: f.session.id, taskLabel: 'Original task', artifact: 'reported-output.zip' };
+  const review = (submission) => f.renderElement(workflow, { state: { ...state, submission }, evaluationReview }).props.controls;
+  const confirm = (node) => f.btn(node, '知悉配额风险，继续本次提交');
+  const first = review(pending);
+  assert.match(text(first), /现有提交请求.*old\.zip.*saved\.json/);
+  assert.doesNotMatch(text(first), /new\.zip/);
+  await confirm(first).props.onClick();
+  assert.equal(sent[0].action, 'confirm_quota');
+  assert.equal(sent[0].requestId, pending.requestId);
+  assert.deepEqual(sent[0].expectedMaterials, saved);
+  const replacement = review({ ...pending, requestId: 'another-request', materials: { bundle_path: 'queued-later.zip' } });
+  await confirm(first).props.onClick();
+  assert.match(text(replacement), /queued-later\.zip/);
+  assert.equal(sent.length, 1);
+  const unavailable = review({ ...pending, requestId: 'legacy-request', materials: undefined });
+  assert.match(text(unavailable), /无法核对现有请求的材料引用/);
+  assert.doesNotMatch(text(unavailable), /知悉配额风险，继续本次提交/);
+});
+
+test('[submit-page] an exact preview can verify an unlinked score without sending and cannot survive a workspace change', async (t) => {
+  const f = await submitFixture(t, { account: 'account-a' });
+  const old = deferred();
+  const context = { attemptId: 21, challengeId: 'fixture', taskId: 'native-task', score: 71.5 };
+  const previewDigest = 'c'.repeat(64);
+  const requests = [];
+  const flow = { enabled: true, scope: {}, entries: [], inspect: (id) => { requests.push(id); return old.promise; },
+    update: () => assert.fail('preview must never send a plan') };
+  const history = f.renderElement(f.openScores(), { history: { items: [submitFinal] } });
+  const score = f.component(history, 'Scorecard');
+  const panel = (validationFlow) => f.component(f.renderElement(score, { validationFlow }), 'ValidationPanel');
+  assert.equal(panel(flow).props.start, undefined);
+  const wait = panel(flow).props.previewRequest();
+  const next = { ...flow, scope: {}, inspect: async (id) => { requests.push(id); return { kind: 'preview', context, previewDigest }; } };
+  panel(next);
+  old.resolve({ kind: 'preview', previewDigest, context: { ...context, taskId: 'old-task' } });
+  await wait;
+  assert.equal(panel(next).props.previewState, undefined);
+  assert.equal(panel(next).props.start, undefined);
+  await panel(next).props.previewRequest();
+  assert.equal(panel(next).props.previewState.value.context.taskId, 'native-task');
+  assert.equal(typeof panel(next).props.start, 'function');
+  assert.deepEqual(requests, [21, 21]);
+});
+
+test('[submit-page] shows the prior validation and official scores without assuming a historical scale', async (t) => {
+  const f = await submitFixture(t, { account: 'account-a' });
+  const attempt = { ...submitFinal, createdAt: '2026-12-01T12:00:00Z',
+    scoringState: { ...submitFinal.scoringState, displayScore: 80, scoreMax: 100 } };
+  const pane = f.renderElement(f.openScores(), { history: { items: [attempt] }, query: async () => attempt });
+  const score = f.component(pane, 'Scorecard');
+  const card = renderWithEffects(f, score);
+  const prior = { attemptId: 10, score: 60, scoreMax: 100, taskId: f.session.id, challengeId: attempt.challengeId,
+    status: 'completed', sourceCreatedAt: '2026-11-29T12:00:00Z', completedAt: '2026-11-30T12:00:00Z',
+    result: { summary: 'Reran the example', changes: ['Pinned the input'], outcome: 'Matched the reference' } };
+  const render = (entry) => card.update({ row: { ...score.props.row, session: f.session }, validationFlow: { entries: [entry] } });
+  render(prior);
+  await settle();
+  const result = render(prior);
+  const comparable = text(result);
+  assert.match(comparable, /上次验证 · #10/);
+  assert.match(comparable, /验证前分数 60 · 本次分数 80/);
+  assert.match(comparable, /无法核实分数差值/);
+  assert.doesNotMatch(comparable, /\+20/);
+  assert.deepEqual(findAll(result, (node) => node.type?.name === 'ValidationContent').map((node) => text(f.renderElement(node))),
+    ['Reran the example', 'Pinned the input', 'Matched the reference']);
+  assert.doesNotMatch(text(render({ ...prior, scoreMax: 150 })), /\+20/);
+  for (const invalid of [{ taskId: 'another-task' }, { completedAt: '2026-12-02T12:00:00Z' }]) {
+    assert.doesNotMatch(text(render({ ...prior, ...invalid })), /上次验证 · #10/);
+  }
+  card.unmount();
+});
+
+for (const scoreDestination of [true, false]) {
+  test(`[submit-page] keyboard focus follows a recovered ${scoreDestination ? 'scorecard' : 'task'} destination`, async (t) => {
+    const dom = focusDom(t);
+    const f = await submitFixture(t);
+    const destination = { challengeId: 'fixture', ...(scoreDestination && { attempt: submitFinal }) };
+    const failed = { destination, destinationError: 'Fixture projection failed', resolution: { kind: 'pending' } };
+    const error = dom.node('temporary error');
+    const heading = dom.node('destination heading');
+    const pending = f.renderElement(f.page, failed);
+    f.find(pending, (node) => node.props?.role === 'alert' && text(node) === 'Fixture projection failed').props.ref.current = error;
+    f.renderElement(f.page, failed);
+    assert.equal(dom.active(), 'temporary error');
+
+    dom.focus(dom.body);
+    const recovered = { destination, resolution: { kind: 'bound' } };
+    if (scoreDestination) f.component(f.renderElement(f.page, recovered), 'ScoringPane').props.headingRef.current = heading;
+    else f.page.props.nav.heading = heading;
+    f.renderElement(f.page, recovered);
+    assert.equal(dom.active(), 'destination heading');
+  });
+}
+
 for (const switchPlatform of [false, true]) {
   test(`[submit-page] shows the new summary during a detail read after changing ${switchPlatform ? 'platform' : 'submission'}`, async (t) => {
     const first = { ...submitFinal, baseUrl: 'https://first.example' };
@@ -9827,30 +10634,74 @@ for (const switchPlatform of [false, true]) {
     earlier.resolve({ ...first, challengeTitle: 'Old detail', authorName: 'Old submitter',
       scorecard: '{"dimensions":{"oldAccuracy":0.9}}', scoringState: { ...first.scoringState, displayScore: 99 } });
     await settle();
-    assert.match(text(renderScore(first)), /Old detail.*99\.0.*oldAccuracy.*Old submitter/);
+    assert.match(text(renderScore(first)), /Old detail.*99.*oldAccuracy.*Old submitter/);
 
     renderScore(next);
     await settle();
     const pending = text(renderScore(next));
-    assert.match(pending, /New summary.*63\.0/);
-    assert.doesNotMatch(pending, /Old detail|99\.0|oldAccuracy|Old submitter/);
+    assert.match(pending, /New summary.*63\b/);
+    assert.doesNotMatch(pending, /Old detail|\b99\b|oldAccuracy|Old submitter/);
     assert.deepEqual(inputs.map(({ attemptId, baseUrl }) => [attemptId, baseUrl]), [[first.id, first.baseUrl], [next.id, next.baseUrl]]);
 
     later.resolve({ ...next, challengeTitle: 'New detail' });
     await settle();
-    assert.match(text(renderScore(next)), /New detail.*63\.0/);
+    assert.match(text(renderScore(next)), /New detail.*63\b/);
     cleanup?.();
   });
 }
 
 test('[submit-page] shows explicitly supplied numeric dimensions and ignores narrative fields', async (t) => {
   const f = await submitFixture(t);
-  const view = f.renderElement(f.openScores(), { history: { items: [{ ...submitFinal, scorecard: '{"dimensions":{"accuracy":0,"trace":0.8,"note":"text"}}' }] } });
-  const card = f.renderElement(f.component(view, 'Scorecard'));
+  const view = f.renderElement(f.openScores(), { history: { items: [submitFinal] },
+    query: async () => ({ ...submitFinal, scorecard: '{"dimensions":{"accuracy":0,"trace":0.8,"note":"text"}}' }) });
+  const card = await f.mount(f.component(view, 'Scorecard'));
   const dimensions = f.find(card, (node) => node.props?.className === 'pg-submit-dimensions');
-  assert.match(text(dimensions), /accuracy.*0.*trace.*0.8/);
+  assert.match(text(dimensions), /准确率.*0.*trace.*0.8/);
   assert.equal(findAll(dimensions, (node) => node.type === 'meter').length, 2);
   assert.doesNotMatch(text(dimensions), /note/);
+});
+
+test('[scores] the full drawer shows every dimension while the compact tool card shows eight', async (t) => {
+  const f = await submitFixture(t);
+  const metrics = Array.from({ length: 10 }, (_, i) => ({ label: `metric_${i + 1}`, score: i + 1 }));
+  const attempt = { ...submitFinal, scorecard: JSON.stringify(Object.fromEntries(metrics.map(({ label, score }) => [label, score]))) };
+  const view = f.renderElement(f.openScores(), { history: { items: [submitFinal] }, query: async () => attempt });
+  const drawer = await f.mount(f.component(view, 'Scorecard'));
+  const dimensions = f.find(drawer, (node) => node.props?.className === 'pg-submit-dimensions');
+  assert.deepEqual(findAll(dimensions, (node) => node.type === 'li').map((row) => text(row).replace(/\s+/g, ' ')), metrics.map(({ label, score }) => `${label} ${score}`));
+  assert.deepEqual(presentationMeta({}, { ok: true, ...attempt }).playground.metrics, metrics.slice(0, 8));
+});
+
+test('[scores] detail and tool card replay the same scale and numeric dimensions', async (t) => {
+  const f = await submitFixture(t);
+  const tool = f.registrations.get('playground_get_attempt').Component;
+  const metrics = { executability: 0.5, packaging: 0.83, trace_quality: 1, custom: 17, note: 'text' };
+  const pane = f.openScores();
+  for (const [scorecard, truncated] of [[metrics, false], [{ dimensions: metrics }, false], [metrics, true]]) {
+    const value = normalizeAttempt({ id: 130696, challengeId: 'fixture',
+      scoringState: { state: 'final', scoreIsFinal: true, displayScore: 63.3333, scoreMax: 150 }, scorecard, scorecardTruncated: truncated });
+    const view = f.renderElement(pane, { history: { items: [{ ...value, scorecard: undefined }] }, query: async () => value });
+    const card = await f.mount(f.component(view, 'Scorecard'));
+    const snapshot = f.render(tool, { phase: 'result', toolName: 'playground_get_attempt', block: { meta: presentationMeta({}, { ok: true, ...value }) } });
+    for (const tree of [card, snapshot]) {
+      assert.match(text(tree), /63\.3333 \/ 150/);
+      if (truncated) assert.doesNotMatch(text(tree), /可执行性|包装完整性|轨迹质量|custom/);
+      else assert.match(text(tree), /可执行性\s+0\.5.*包装完整性\s+0\.83.*轨迹质量\s+1.*custom\s+17/);
+    }
+  }
+  for (const [displayScore, scoreMax, scoreIsFinal, expected] of [
+    [63.3333, undefined, true, '63.3333'], [103, 100, true, '103'], [0, true, true, '0'],
+    [12, 150, false, '12 / 150'], [12, -1, false, '12'],
+  ]) {
+    const item = normalizeAttempt({ id: 1, challengeId: 'fixture', scoringState: { state: scoreIsFinal ? 'final' : 'provisional',
+      scoreIsFinal, displayScore, scoreMax } });
+    const view = f.renderElement(pane, { history: { items: [item] } });
+    const card = f.renderElement(f.component(view, 'Scorecard'));
+    assert.equal(text(f.find(card, (node) => node.type === 'strong')), expected);
+    const snapshot = f.render(tool, { phase: 'result', toolName: 'playground_get_attempt', block: { meta: presentationMeta({}, { ok: true, ...item }) } });
+    assert.equal(text(f.find(snapshot, (node) => node.props?.className === 'pg-score')),
+      (scoreIsFinal ? '最终分数: ' : '参考分（未确认最终）: ') + expected);
+  }
 });
 
 function renderWithEffects(f, element, render = f.renderElement) {
@@ -9876,180 +10727,359 @@ function renderWithEffects(f, element, render = f.renderElement) {
   };
 }
 
-const raceMaterial = (requestId) => ({ requestId, operation: 'submit', scopes: [{ path: '/materials/' + requestId, kind: 'file' }] });
-const racePermissions = (request) => ({ ok: true, requests: [request], grants: [] });
-const raceTicket = (request) => ({ ok: true, input: { action: 'request', material_request_id: request.requestId } });
-
-test('[review-138] an authorization confirmed before leaving Submit resumes the original handoff once', async (t) => {
-  const request = raceMaterial('original-material-request');
-  const authorization = deferred();
-  const calls = [];
-  const f = await submitFixture(t, {
-    state: { ...submitTaskState, materialAccess: request },
-    materials: (input) => {
-      calls.push(input);
-      return input.action === 'status' ? Promise.resolve(racePermissions(request)) : authorization.promise;
-    },
-    submission: async (input) => { calls.push(input); return { ok: true }; },
-  });
-  const workflow = f.workflow();
-  const permission = f.renderElement(workflow).props.permissions;
-  const view = renderWithEffects(f, permission);
-  view.update({});
+test('[score feedback] only the open detail receives bounded plain text and the current manual marker', async (t) => {
+  const attempt = { ...submitFinal, id: 65600, scoringState: { ...submitFinal.scoringState, displayScore: 83, overrideInEffect: true } };
+  const content = '<b>Evaluator score: 83</b> https://example.test/review ';
+  let raw = { ...attempt, scoringDetails: { summary: content.repeat(70), info: content.repeat(70), admin_set: true, harbor_reward: 42 } };
+  let status = 200;
+  let reader = 'reader';
+  const client = createPlaygroundClient({ baseUrl: 'https://example.test', resolveToken: () => 'synthetic-reader-token',
+    fetchImpl: async (url, { method }) => {
+      assert.equal(method, 'GET');
+      if (url.pathname === '/api/auth/me') return Response.json({ id: reader });
+      assert.equal(url.pathname, '/api/attempts/65600');
+      return Response.json(raw, { status });
+    } });
+  assert.equal((await client.getAttempt(65600)).scoringDetails, undefined);
+  assert.equal(normalizeAttempt(raw, { detailed: false, includeScoringDetails: true }).scoringDetails, undefined);
+  const details = (await client.getAttempt(65600, { includeScoringDetails: true })).scoringDetails;
+  assert.deepEqual(Object.keys(details).sort(), ['admin_set', 'info', 'summary']);
+  for (const field of ['summary', 'info']) {
+    assert.equal(details[field].length, 2000);
+    assert.ok(details[field].startsWith(content) && details[field].endsWith('…'));
+  }
+  assert.equal(presentationMeta({}, raw).playground.scoringDetails, undefined);
+  const rpc = historyRpc(client, []);
+  const query = async (input, signal) => {
+    const result = await rpc('/api', 'playgroundQueries/query', { args: { input } }, signal);
+    if (!result.ok) throw new Error(result.error.message);
+    return result.value;
+  };
+  const f = await submitFixture(t, { query, account: 'reader' });
+  const pane = f.renderElement(f.openScores(), { history: { items: [attempt] } });
+  const card = f.component(pane, 'Scorecard');
+  const view = renderWithEffects(f, card);
+  assert.match(text(view.update()), /当前仅显示提交摘要/);
+  assert.match(text(view.update()), /正在读取评分详情/);
   await settle();
-  const authorize = f.btn(view.update({}), '允许引用并继续交接').props.onClick;
-  const action = authorize();
-  await authorize();
-  assert.deepEqual(calls.filter(({ action }) => action === 'authorize').map(({ sessionId, requestId }) =>
-    [sessionId, requestId]), [[f.session.id, request.requestId]]);
+  const visible = view.update();
+  assert.match(text(visible), /83.*主办方手动设定.*平台评分说明/);
+  const feedback = f.find(visible, (node) => node.props?.className === 'pg-submit-feedback');
+  assert.deepEqual(findAll(feedback, (node) => node.type === 'p').map(text), [details.summary, details.info]);
+  assert.equal(findAll(feedback, (node) => ['a', 'b'].includes(node.type) || node.props?.dangerouslySetInnerHTML).length, 0);
 
-  assert.ok(f.openScores());
+  const refresh = async () => {
+    const read = f.btn(view.update(), '刷新结果').props.onClick();
+    assert.doesNotMatch(text(view.update()), /主办方手动设定|Evaluator score|转人工评审/);
+    await read;
+    return text(view.update());
+  };
+  raw.scoringDetails = { ...raw.scoringDetails, redacted: true, info: '赛季结束后公开。' };
+  const redacted = await refresh();
+  assert.match(redacted, /评测细节暂不可见.*赛季结束后公开/);
+  assert.doesNotMatch(redacted, /主办方手动设定|Evaluator score|平台评分说明/);
+  raw = { ...attempt, scoringDetails: { gradable: false, info: '转人工评审' } };
+  const manual = await refresh();
+  assert.match(manual, /转人工评审/);
+  assert.doesNotMatch(manual, /主办方手动设定|暂不可见/);
+  raw = { ...attempt };
+  assert.match(await refresh(), /当前记录暂无可见评分说明/);
+
+  for (const denied of [401, 403, 404, 500]) {
+    status = 200;
+    raw = { ...attempt, author_name: 'Detail author', scoringDetails: { summary: content, admin_set: true } };
+    assert.match(await refresh(), /主办方手动设定/);
+    status = denied;
+    const error = await refresh();
+    assert.match(error, denied === 401 ? /请登录/ : denied === 500 ? /读取失败/ : /无法查看/);
+    assert.doesNotMatch(error, /Detail author|主办方手动设定|Evaluator score|当前记录暂无可见评分说明/);
+  }
+  reader = 'other-reader';
+  status = 200;
+  assert.match(await refresh(), /账号已更改.*重新检测/);
   view.unmount();
-  f.unmount(workflow.type);
+});
+
+test('[score feedback] switching readers or signing out invalidates detail for the same attempt immediately', async (t) => {
+  const summary = { ...submitFinal, id: 130696, updatedAt: '2026-11-27T00:02:00Z' };
+  const visible = { ...summary, scoringDetails: { summary: 'Reader A only', admin_set: true } };
+  const info = '比赛进行中，其他选手的提交内容暂不可见；赛季结束后公开。';
+  const hidden = normalizeAttempt({ ...visible, updatedAt: '2026-11-27T00:00:00Z', scoringState: { state: 'final', displayScore: 20, scoreIsFinal: true },
+    scoringDetails: { ...visible.scoringDetails, redacted: true, info } }, { includeScoringDetails: true });
+  assert.deepEqual(hidden.scoringDetails, { redacted: true, info });
+  const old = deferred(), newer = deferred();
+  const replies = [visible, old.promise, newer.promise, visible];
+  const signals = [];
+  const accounts = [];
+  const query = ({ attemptId, includeScoringDetails, expectedAccountId }, signal) => {
+    assert.equal(attemptId, summary.id);
+    assert.equal(includeScoringDetails, true);
+    signals.push(signal);
+    accounts.push(expectedAccountId);
+    return replies.shift();
+  };
+  const f = await submitFixture(t, { account: 'A', query });
+  const pane = f.openScores();
+  const card = (account) => f.component(f.renderElement(pane, { account, history: { items: [visible] } }), 'Scorecard');
+  const view = renderWithEffects(f, card('A'));
+  const render = (account) => view.update(card(account).props);
+  assert.doesNotMatch(text(render('A')), /Reader A only|主办方手动设定/);
+  await settle();
+  assert.match(text(render('A')), /主办方手动设定.*Reader A only/);
+  const pending = f.btn(render('A'), '刷新结果').props.onClick();
+  assert.doesNotMatch(text(render('B')), /Reader A only|主办方手动设定/);
+  assert.equal(signals[1].aborted, true);
+  newer.resolve(hidden);
+  await settle();
+  assert.match(text(render('B')), /71\.5.*评测细节暂不可见.*比赛进行中/);
   const writes = f.stateWrites.length;
-  authorization.resolve(raceTicket(request));
-  await action;
-  assert.deepEqual(calls.filter(({ action }) => action === 'request'), [{
-    action: 'request', sessionId: f.session.id, material_request_id: request.requestId,
-  }]);
+  old.resolve(visible);
+  await pending;
   assert.equal(f.stateWrites.length, writes);
-});
-
-for (const [identity, change] of [
-  ['account', { account: 'account-b' }],
-  ['platform', { platformBase: 'https://other.example.test' }],
-  ['task', { selected: undefined }],
-]) {
-  test(`[review-138] a pending material authorization cannot resume after changing the ${identity}`, async (t) => {
-    const request = raceMaterial('original-material-request');
-    const authorization = deferred();
-    const submissions = [];
-    const f = await submitFixture(t, {
-      account: 'account-a', platformBase: 'https://play.example.test',
-      state: { ...submitTaskState, materialAccess: request },
-      materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(request)) : authorization.promise,
-      submission: async (input) => { submissions.push(input); return { ok: true }; },
-    });
-    const workflow = f.workflow();
-    const view = renderWithEffects(f, f.renderElement(workflow).props.permissions);
-    view.update({});
-    await settle();
-    const action = f.btn(view.update({}), '允许引用并继续交接').props.onClick();
-    assert.ok(f.openScores());
-    view.unmount();
-    f.unmount(workflow.type);
-    f.renderElement(f.page, change);
-
-    const writes = f.stateWrites.length;
-    authorization.resolve(raceTicket(request));
-    await action;
-    assert.deepEqual(submissions, []);
-    assert.equal(f.stateWrites.length, writes);
-  });
-}
-
-test('[review-138] a pending authorization cannot resume a replaced material request', async (t) => {
-  const request = raceMaterial('original-material-request');
-  const replacement = raceMaterial('replacement-material-request');
-  const authorization = deferred();
-  const submissions = [];
-  const f = await submitFixture(t, {
-    state: { ...submitTaskState, materialAccess: request },
-    materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(request)) : authorization.promise,
-    submission: async (input) => { submissions.push(input); return { ok: true }; },
-  });
-  const workflow = f.workflow();
-  const view = renderWithEffects(f, f.renderElement(workflow).props.permissions);
-  view.update({});
+  assert.doesNotMatch(text(render('B')), /Reader A only|主办方手动设定/);
+  render('A');
   await settle();
-  const action = f.btn(view.update({}), '允许引用并继续交接').props.onClick();
-  const next = f.renderElement(workflow, { state: { ...submitTaskState, materialAccess: replacement } }).props.permissions;
-  view.update(next.props);
-
-  authorization.resolve(raceTicket(request));
-  await action;
-  assert.deepEqual(submissions, []);
+  assert.match(text(render('A')), /Reader A only/);
+  assert.doesNotMatch(text(render(undefined)), /Reader A only|主办方手动设定/);
+  assert.deepEqual(accounts, ['A', 'A', 'B', 'A']);
   view.unmount();
 });
 
-for (const unmount of [false, true]) {
-  test('[submit-race] rejects a mismatched authorization after ' + (unmount ? 'unmount' : 'switching material requests'), async (t) => {
-    const a = raceMaterial('request-a'), b = raceMaterial('request-b');
-    const authorization = deferred();
-    const calls = [];
-    let projected = a;
-    const f = await submitFixture(t, {
-      state: { ...submitTaskState, materialAccess: a },
-      materials: (input) => {
-        calls.push(input);
-        return input.action === 'status' ? Promise.resolve(racePermissions(projected)) : authorization.promise;
-      },
-      submission: async (input) => { calls.push(input); return { ok: true }; },
-    });
-    const permission = f.renderElement(f.workflow()).props.permissions;
-    const view = renderWithEffects(f, permission);
-    view.update({ request: a });
+test('[score feedback] a credential write in another tab hides feedback until the account is checked again', async (t) => {
+  const channels = new Set(), notices = [];
+  class BroadcastChannel extends EventTarget {
+    constructor(name) {
+      super();
+      this.name = name;
+      channels.add(this);
+    }
+    postMessage(data) {
+      notices.push(data);
+      for (const channel of channels) {
+        if (channel !== this && channel.name === this.name) channel.dispatchEvent(new MessageEvent('message', { data }));
+      }
+    }
+  }
+  const browser = { BroadcastChannel };
+  const summary = { ...submitFinal, updatedAt: '2026-11-27T00:02:00Z' };
+  let authReply = { authenticated: true, user: { id: 'reader-a' } };
+  let detailReply = { ...summary, scoringDetails: { summary: 'Feedback for reader A' } };
+  const reads = [];
+  const f = await submitFixture(t, { browser, query: (input, signal) => {
+    if (input.action === 'auth') return authReply;
+    reads.push({ input, signal });
+    if (input.action === 'my_attempts') return { ok: true, items: [summary] };
+    return detailReply;
+  } });
+  let loginReply = { ok: true };
+  const writer = await clientFixture(t, {
+    remote: { credentials: { set: async () => {}, unset: async () => {} } },
+    connection: { rpc: { call: async () => ({ ok: true, value: loginReply }) } },
+  }, browser);
+  const actions = writer.registrations.get('main').definition.inject();
+
+  const main = f.registrations.get('main');
+  let supplied;
+  const controllerProps = { ...main.definition.inject(), query: f.page.props.query,
+    useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useControllerTarget: (select) => select(null),
+    renderSlot: (name, input) => {
+      if (name === 'playground.library' && input.section === 'submissions') supplied = input;
+      return null;
+    } };
+  const controller = () => f.render(main.Component, controllerProps);
+  f.find(controller(), buttonLabelled('提交')).props.onClick();
+  const auth = renderWithEffects(f, f.component(controller(), 'AuthStatusPanel'));
+  t.after(() => auth.unmount());
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  const showPage = () => { controller(); return page.update(supplied); };
+  const pane = () => f.component(showPage(), 'ScoringPane');
+  const card = () => f.component(f.renderElement(pane()), 'Scorecard');
+
+  auth.update();
+  await settle();
+  f.btn(showPage(), '提交记录与评分').props.onClick();
+  showPage();
+  await settle();
+  const first = renderWithEffects(f, card());
+  first.update();
+  await settle();
+  assert.match(text(first.update()), /Feedback for reader A/);
+
+  const late = deferred();
+  const next = deferred();
+  const oldFeedback = detailReply;
+  detailReply = late.promise;
+  const refresh = f.btn(first.update(), '刷新结果').props.onClick();
+  authReply = next.promise;
+  await actions.saveToken('synthetic-new-token');
+  assert.match(text(showPage()), /正在核对当前账号/);
+  assert.equal(pane(), undefined);
+  first.unmount();
+  assert.equal(reads.at(-1).signal.aborted, true);
+  late.resolve(oldFeedback);
+  await refresh;
+
+  detailReply = { ...summary, scoringDetails: { summary: 'Feedback for reader B' } };
+  next.resolve({ authenticated: true, user: { id: 'reader-b' } });
+  await settle();
+  showPage();
+  await settle();
+  const second = renderWithEffects(f, card());
+  second.update();
+  await settle();
+  assert.match(text(second.update()), /Feedback for reader B/);
+  assert.doesNotMatch(text(second.update()), /Feedback for reader A/);
+  assert.deepEqual(reads.map(({ input }) => [input.action, input.expectedAccountId]), [
+    ['my_attempts', 'reader-a'], ['attempt', 'reader-a'], ['attempt', 'reader-a'],
+    ['my_attempts', 'reader-b'], ['attempt', 'reader-b'],
+  ]);
+  authReply = { authenticated: true, user: { id: 'reader-b' } };
+  detailReply = summary;
+  await actions.saveToken('synthetic-token-for-same-reader');
+  await settle();
+  assert.ok(pane(), 'the same account has already been verified again');
+  assert.equal(card(), undefined, 'the previous scorecard is hidden before its history is reread');
+  second.unmount();
+  await settle();
+  const renewed = renderWithEffects(f, card());
+  renewed.update();
+  await settle();
+  assert.doesNotMatch(text(renewed.update()), /Feedback for reader B/);
+  renewed.unmount();
+
+  authReply = { authenticated: false, reason: 'no_token' };
+  await actions.clearToken();
+  await settle();
+  assert.match(text(showPage()), /登录后可查看提交历史/);
+  await actions.login('synthetic@example.test', 'synthetic-password');
+  assert.deepEqual(notices, [null, null, null, null]);
+  loginReply = { ok: false, error: { code: 'identity_unavailable', message: '无法确认 Playground 身份。' } };
+  await assert.rejects(actions.login('synthetic@example.test', 'synthetic-password'), /无法确认 Playground 身份/);
+  assert.deepEqual(notices, [null, null, null, null, null]);
+  loginReply = { ok: false, error: { code: 'login_failed', message: 'Playground 登录失败。' } };
+  await assert.rejects(actions.login('synthetic@example.test', 'synthetic-password'), /Playground 登录失败/);
+  assert.equal(notices.length, 5);
+});
+
+for (const [code, message] of [
+  ['account_changed', /账号已更改.*重新检测/],
+  ['authentication_required', /登录后可查看提交历史/],
+  ['identity_unknown', /无法确认当前账号.*重新检测/],
+]) {
+  test(`[score feedback] a history page reporting ${code} closes the picked scorecard`, async (t) => {
+    const late = deferred(), retry = deferred();
+    const history = [
+      { ok: true, items: [submitFinal, submitOlder], nextCursor: 'next-page' },
+      { ok: false, error: { code } },
+      retry.promise,
+    ];
+    const viewed = { ...submitOlder, scoringDetails: { summary: 'Previous reader feedback' } };
+    const detailReads = [];
+    const f = await submitFixture(t, { query: (input, signal) => {
+      if (input.action === 'my_attempts') return history.shift();
+      detailReads.push(signal);
+      return detailReads.length === 1 ? viewed : late.promise;
+    } });
+    const page = renderWithEffects(f, f.page);
+    t.after(() => page.unmount());
+    f.btn(page.update(), '提交记录与评分').props.onClick();
+    page.update();
     await settle();
-    const authorize = f.btn(view.update({ request: a }), '允许引用并继续交接').props.onClick;
-    const oldAction = authorize();
-    assert.equal(calls.at(-1).requestId, a.requestId);
-    if (unmount) {
-      view.unmount();
-    } else {
-      projected = b;
-      view.update({ request: b });
-      await settle();
-      assert.match(text(view.update({ request: b })), /\/materials\/request-b/);
-    }
-    const reads = calls.length;
-    const writes = f.stateWrites.length;
-    authorization.resolve(raceTicket(b));
-    await oldAction;
-    assert.equal(calls.length, reads, 'mismatched authorization cannot resume or refresh');
-    assert.equal(f.stateWrites.length, writes, 'the expired action cannot write state');
-    assert.ok(calls.every((input) => input.material_request_id !== a.requestId));
-    if (!unmount) {
-      await authorize();
-      assert.equal(calls.length, reads, 'the previous authorization button can no longer send an RPC');
-      view.unmount();
-    }
+    const scores = () => f.renderElement(f.component(page.update(), 'ScoringPane'));
+    f.btn(scores(), '#20').props.onClick();
+    const view = renderWithEffects(f, f.component(scores(), 'Scorecard'));
+    t.after(() => view.unmount());
+    view.update();
+    await settle();
+    assert.match(text(view.update()), /Previous reader feedback/);
+
+    const pending = f.btn(view.update(), '刷新结果').props.onClick();
+    await f.btn(scores(), '加载更多').props.onClick();
+    const blocked = scores();
+    const notice = f.renderElement(f.component(blocked, 'HistoryNotice'));
+    assert.match(text(notice), message);
+    assert.equal(f.component(blocked, 'Scorecard'), undefined);
+    view.unmount();
+    assert.equal(detailReads[1].aborted, true);
+    late.resolve(viewed);
+    await pending;
+
+    const retrying = f.btn(notice, '重试').props.onClick();
+    assert.equal(f.component(scores(), 'Scorecard'), undefined);
+    retry.resolve({ ok: false, error: { message: 'Temporary history failure' } });
+    await retrying;
+    assert.equal(f.component(scores(), 'Scorecard'), undefined);
+    assert.equal(detailReads.length, 2);
   });
 }
 
-for (const failure of [false, true]) {
-  test('[submit-race] keeps current permissions when the previous status read ' + (failure ? 'fails' : 'succeeds') + ' late', async (t) => {
-    const a = raceMaterial('request-a'), b = raceMaterial('request-b');
-    const old = deferred(), latest = deferred();
-    const reads = [old, latest];
-    const authorizations = [];
-    const f = await submitFixture(t, {
-      state: { ...submitTaskState, materialAccess: a },
-      materials: async (input) => {
-        if (input.action === 'status') return reads.shift()?.promise ?? racePermissions(b);
-        authorizations.push(input);
-        return raceTicket(b);
-      },
-      submission: async () => ({ ok: true }),
-    });
-    const permission = f.renderElement(f.workflow()).props.permissions;
-    const view = renderWithEffects(f, permission);
-    view.update({ request: a });
-    view.update({ request: b });
-    latest.resolve(racePermissions(b));
-    await settle();
-    const writes = f.stateWrites.length;
-    if (failure) old.reject(new Error('expired status read'));
-    else old.resolve(racePermissions(a));
-    await settle();
-    const sidebar = view.update({ request: b });
-    assert.match(text(sidebar), /\/materials\/request-b/);
-    assert.doesNotMatch(text(sidebar), /\/materials\/request-a|expired status read/);
-    assert.equal(f.stateWrites.length, writes);
-    await f.btn(sidebar, '允许引用并继续交接').props.onClick();
-    assert.deepEqual(authorizations.map(({ requestId }) => requestId), [b.requestId]);
-    view.unmount();
-  });
-}
+test('[score feedback] a detail response invalidating the account clears the entire scoring view', async (t) => {
+  let detail = { ...submitOlder, scoringDetails: { summary: 'Previous reader feedback' } };
+  const f = await submitFixture(t, { query: (input) => input.action === 'my_attempts'
+    ? { ok: true, items: [submitFinal, submitOlder] } : detail });
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  page.update();
+  await settle();
+  const scores = () => f.renderElement(f.component(page.update(), 'ScoringPane'));
+  f.btn(scores(), '#20').props.onClick();
+  const view = renderWithEffects(f, f.component(scores(), 'Scorecard'));
+  t.after(() => view.unmount());
+  view.update();
+  await settle();
+  assert.match(text(view.update()), /Previous reader feedback/);
+
+  detail = { ok: false, error: { code: 'account_changed' } };
+  await f.btn(view.update(), '刷新结果').props.onClick();
+  const blocked = scores();
+  assert.match(text(f.renderElement(f.component(blocked, 'HistoryNotice'))), /账号已更改.*重新检测/);
+  assert.equal(f.component(blocked, 'Scorecard'), undefined);
+  assert.doesNotMatch(text(blocked), /#20|#21/);
+});
+
+test('[score feedback] an older score can supply feedback and equal revisions keep the known scale', async (t) => {
+  const summary = { ...submitOlder, updatedAt: '2026-11-27T00:02:00Z', scoringState: { ...submitOlder.scoringState, scoreMax: 150 } };
+  const matching = { ...summary, scoringState: submitOlder.scoringState };
+  let detail = matching;
+  const f = await submitFixture(t, { query: async () => detail });
+  const element = f.openScores();
+  const history = { items: [summary] };
+  const pane = () => f.renderElement(element, { history });
+  const card = () => f.component(pane(), 'Scorecard');
+  const view = renderWithEffects(f, card());
+  const draw = () => view.update(card().props);
+  const header = (tree) => text(f.find(tree, (node) => node.type === 'header'));
+  const refresh = () => f.btn(draw(), '刷新结果').props.onClick();
+  draw();
+  await settle();
+  assert.match(header(draw()), /63 \/ 150/);
+
+  detail = { ...matching, updatedAt: '2026-11-27T00:01:00Z',
+    scoringState: { ...matching.scoringState, displayScore: 54 },
+    scoringDetails: { summary: 'Earlier scoring feedback', admin_set: true } };
+  await refresh();
+  assert.match(header(draw()), /63 \/ 150/);
+  assert.doesNotMatch(header(draw()), /主办方手动设定|\b54\b/);
+  assert.match(text(draw()), /Earlier scoring feedback.*这份反馈对应主办方手动设定/);
+
+  detail = matching;
+  const reread = refresh();
+  assert.doesNotMatch(text(draw()), /Earlier scoring feedback|主办方手动设定/);
+  await reread;
+  assert.match(header(draw()), /63 \/ 150/);
+  assert.match(text(pane()), /63 \/ 150/);
+
+  detail = { ...matching, updatedAt: '2026-11-27T00:03:00Z' };
+  await refresh();
+  assert.match(header(draw()), /\b63\b/);
+  assert.doesNotMatch(text(draw()), /\/ 150/);
+  assert.doesNotMatch(text(pane()), /\/ 150/);
+  view.unmount();
+});
 
 test('[submit-race] refreshes score details when the same attempt gains a final summary', async (t) => {
   const evaluating = { ...submitFinal, status: 'evaluating', updatedAt: '2026-11-27T00:00:00Z', scoringState: { state: 'evaluating' } };
@@ -10069,8 +11099,11 @@ test('[submit-race] refreshes score details when the same attempt gains a final 
   assert.match(text(view.update(card(evaluating).props)), /oldMetric/);
   const manual = f.btn(view.update(card(evaluating).props), '刷新结果').props.onClick();
   assert.equal(inputs.length, 2);
+  assert.equal(inputs[0].sync, false);
+  assert.equal(inputs[1].sync, undefined);
   const immediate = text(view.update(card(scored).props));
-  assert.match(immediate, /71\.5.*评分完成/);
+  assert.match(immediate, /评分完成/);
+  assert.match(immediate, /最终分数\s+71\.5/);
   assert.doesNotMatch(immediate, /oldMetric|Earlier submitter label/);
   assert.equal(inputs.length, 3, 'a newer observation of the same attempt triggers a detail read');
 
@@ -10080,7 +11113,8 @@ test('[submit-race] refreshes score details when the same attempt gains a final 
   await manual;
   await settle();
   const settled = text(view.update(card(scored).props));
-  assert.match(settled, /71\.5.*评分完成/);
+  assert.match(settled, /评分完成/);
+  assert.match(settled, /最终分数\s+71\.5/);
   assert.doesNotMatch(settled, /oldMetric|Earlier submitter label/);
   view.unmount();
 });
@@ -10102,7 +11136,7 @@ test('[submit-race] ignores detail for A arriving after the user selects B', asy
   old.resolve({ ...a, authorName: 'Submitter A' });
   await settle();
   const result = text(view.update(card(b).props));
-  assert.match(result, /Submission B.*63\.0.*Submitter B/);
+  assert.match(result, /Submission B.*63\b.*Submitter B/);
   assert.doesNotMatch(result, /Submission A|Submitter A|71\.5/);
   assert.equal(f.stateWrites.length, writes);
   view.unmount();
@@ -10165,9 +11199,27 @@ async function settingsPageFixture(t, { version = null, cliUpdate, configuredBas
   open();
   const getPage = () => f.find(root(), (node) => node.type?.name === 'SettingsPage');
   const page = getPage();
+  const reportCliUpdate = (update) => f.find(getPage(), (node) => node.type?.name === 'AuthStatusPanel')
+    .props.onStatusChange('unauthenticated', undefined, configuredBase, update);
+  if (cliUpdate) reportCliUpdate(cliUpdate);
   const checks = { subscribe: () => () => {}, getSnapshot: () => ({ version }) };
-  return { f, main, props, root, page, connection, open, getPage,
-    render: () => f.render(page.type, { ...getPage().props, checks, cliUpdate, configuredBase }) };
+  let cliType;
+  const render = () => {
+    const tree = f.render(page.type, { ...getPage().props, checks, configuredBase });
+    if (cliType && !f.find(tree, (node) => node.type === cliType)) {
+      f.unmount(cliType);
+      cliType = undefined;
+    }
+    return tree;
+  };
+  const renderCli = () => {
+    const cli = f.find(render(), (node) => node.type?.name === 'CliSettings');
+    cliType = cli.type;
+    return f.render(cli.type, cli.props);
+  };
+  const checkLocalCli = () => f.find(renderCli(), (node) =>
+    buttonLabelled('检测本机 CLI')(node) || buttonLabelled('重试')(node)).props.onClick();
+  return { f, main, props, root, page, connection, open, getPage, reportCliUpdate, render, renderCli, checkLocalCli };
 }
 
 for (const authFailure of [false, true]) {
@@ -10398,10 +11450,291 @@ test('[settings-page] switch steps advance to confirmation and cancellation keep
 test('[settings-page] CLI advisory uses the reported versions and the API address is read-only', async (t) => {
   const h = await settingsPageFixture(t, { cliUpdate: { current: '0.5.0', latest: '0.6.0' }, configuredBase: 'https://example.test/api' });
   const tree = h.render();
-  assert.match(text(tree), /Playground CLI.*CLI 需更新.*0\.5\.0.*0\.6\.0.*查看安装或更新说明/);
+  assert.match(text(h.renderCli()), /CLI 需更新.*0\.5\.0.*0\.6\.0.*查看安装或更新说明/);
   const input = h.f.find(tree, (node) => node.type === 'input' && node.props.type === 'url');
   assert.equal(input.props.readOnly, true);
   assert.equal(input.props.value, 'https://example.test/api');
+});
+
+test('[onboarding] the CLI runs on click and its result stays in settings across tab changes', async (t) => {
+  const h = await settingsPageFixture(t, { view: 'home', cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
+  const reads = [];
+  let result;
+  h.props.query = async (input) => { reads.push(input); return result; };
+  const section = h.renderCli;
+  assert.match(text(section()), /CLI 需更新.*1\.0\.0.*1\.0\.1/);
+  assert.doesNotMatch(text(section()), /尚未手动检测/);
+  assert.deepEqual(reads, []);
+  for (const [response, label, warning] of [
+    [{ status: 'runnable', version: '1.0.0' }, /可运行.*1\.0\.0/, true],
+    [{ status: 'runnable', version: '1.0.1' }, /可运行.*1\.0\.1/, false],
+    [{ status: 'not_found' }, /未找到/, false],
+    [{ status: 'node_missing' }, /缺少 Node.js/, false],
+    [{ status: 'timeout' }, /检测超时/, false],
+    [{ status: 'invalid_version' }, /无法解析 CLI 版本号/, false],
+  ]) {
+    result = response;
+    const before = reads.length;
+    await h.checkLocalCli();
+    assert.match(text(section()), label);
+    assert.equal(text(section()).includes('CLI 需更新'), warning);
+    if (response.status === 'not_found') assert.ok(h.f.find(section(), (node) => node.type === 'a' && node.props.href.endsWith('#install-or-update-the-playground-cli')));
+    if (['node_missing', 'timeout', 'invalid_version'].includes(response.status)) assert.ok(h.f.find(section(), buttonLabelled('重试')));
+    h.getPage().props.onBack();
+    const home = h.f.find(h.root(), (node) => node.type?.name === 'HomePanel');
+    assert.doesNotMatch(text(h.f.render(home.type, home.props)), /本机 CLI（可选）|尚未手动检测/);
+    h.open();
+    assert.match(text(section()), label);
+    assert.deepEqual(reads.slice(before), [{ action: 'cli_version' }]);
+  }
+  h.f.unmount(h.main.Component);
+  assert.match(text(section()), /无法解析 CLI 版本号/);
+});
+
+test('[onboarding] copying the upgrade request leaves execution in the user’s hands', async (t) => {
+  let copied, denied = false, delayed;
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
+    if (denied) throw Error('clipboard denied');
+    copied = value;
+    await delayed;
+  } } }));
+  const h = await settingsPageFixture(t);
+  const section = h.renderCli;
+  const guide = () => h.f.find(section(), (node) => node.props?.className === 'pg-settings-cli-guide');
+  const copy = () => h.f.find(guide(), buttonLabelled('复制请求'));
+  const copyStatus = () => h.f.find(guide(), (node) => node.props?.role === 'status');
+  const guidance = /粘贴到助手对话.*按本机安装方式拟定方案.*等你确认后再执行/;
+  h.props.query = () => assert.fail('Copying the request must not call the Host');
+  assert.match(text(section()), /尚未手动检测/);
+  assert.doesNotMatch(text(section()), guidance);
+  assert.equal(copy(), undefined);
+
+  h.reportCliUpdate({ current: '1.0.0', latest: '1.0.1' });
+  assert.match(text(section()), /1\.0\.1.*想请助手升级/);
+  assert.ok(guide());
+  const actions = h.f.find(section(), (node) => node.props?.className === 'pg-settings-cli-actions');
+  assert.equal(findAll(actions, (node) => node.type === 'button').length, 1);
+  const descriptionId = copy().props['aria-describedby'];
+  assert.ok(descriptionId);
+  const description = h.f.find(guide(), (node) => node.props?.id === descriptionId);
+  assert.match(text(description), guidance);
+  const liveStatus = h.f.find(section(), (node) => node.props?.role === 'status');
+  assert.doesNotMatch(text(liveStatus), guidance);
+  assert.equal(copied, undefined);
+  await copy().props.onClick();
+  assert.match(copied, /CLI 路径、版本和安装方式/);
+  assert.match(copied, /等我确认后再升级/);
+  assert.match(copied, /playground --version/);
+  assert.match(copied, /guide\/reference\.md#install-or-update-the-playground-cli/);
+  assert.match(text(copyStatus()), /已复制.*✓/);
+
+  denied = true;
+  await copy().props.onClick();
+  assert.match(text(section()), /无法复制，可打开安装或更新说明/);
+  assert.doesNotMatch(text(section()), /已复制/);
+
+  denied = false;
+  await copy().props.onClick();
+  h.getPage().props.onBack();
+  h.render();
+  h.open();
+  assert.doesNotMatch(text(section()), /已复制/);
+
+  const pending = deferred();
+  delayed = pending.promise;
+  const previous = copy().props.onClick();
+  h.getPage().props.onBack();
+  h.render();
+  h.open();
+  pending.resolve();
+  await previous;
+  assert.doesNotMatch(text(section()), /已复制/);
+
+  h.props.query = async () => ({ status: 'runnable', version: '1.0.1' });
+  await h.checkLocalCli();
+  assert.match(text(section()), /可运行.*1\.0\.1/);
+  assert.doesNotMatch(text(section()), guidance);
+  assert.equal(copy(), undefined);
+});
+
+test('[onboarding] settings follow the order of manual CLI checks and changed Host advisories', async (t) => {
+  const h = await settingsPageFixture(t);
+  const section = h.renderCli;
+  const advisory = { current: '2.0.0', latest: '2.0.1' };
+  let version = '1.0.0';
+  const reads = [];
+  h.props.query = async (input) => { reads.push(input); return { status: 'runnable', version }; };
+  const probe = h.checkLocalCli;
+  await probe();
+  assert.match(text(section()), /可运行.*1\.0\.0/);
+  h.reportCliUpdate(advisory);
+  assert.match(text(section()), /CLI 需更新.*2\.0\.0.*2\.0\.1/);
+  assert.match(text(section()), /上次手动检测.*可运行.*1\.0\.0/);
+  version = '2.0.1';
+  await probe();
+  h.reportCliUpdate({ ...advisory });
+  assert.match(text(section()), /可运行.*2\.0\.1/);
+  assert.doesNotMatch(text(section()), /CLI 需更新/);
+  assert.deepEqual(reads, [{ action: 'cli_version' }, { action: 'cli_version' }]);
+  h.props.query = async () => ({ status: 'timeout' });
+  await probe();
+  h.reportCliUpdate({ current: '3.0.0', latest: '3.0.1' });
+  assert.match(text(section()), /检测超时/);
+  assert.match(text(section()), /CLI 需更新.*3\.0\.0.*3\.0\.1/);
+  assert.ok(h.f.find(section(), buttonLabelled('重试')));
+});
+
+test('[onboarding] a pending CLI check leaves the current advisory and copy result visible', async (t) => {
+  const clipboard = deferred();
+  const probe = deferred();
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: () => clipboard.promise } }));
+  const h = await settingsPageFixture(t, { cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
+  h.props.query = () => probe.promise;
+  const section = h.renderCli;
+  const copying = h.f.find(section(), buttonLabelled('复制请求')).props.onClick();
+  const checking = h.checkLocalCli();
+  assert.match(text(section()), /正在检测.*CLI 需更新.*复制请求/);
+  clipboard.resolve();
+  await copying;
+  assert.match(text(section()), /再执行。.*已复制/);
+  probe.resolve({ status: 'runnable', version: '1.0.0' });
+  await checking;
+  assert.match(text(section()), /可运行.*CLI 需更新.*已复制/);
+});
+
+for (const result of [{ status: 'runnable', version: '1.0.0' }, { status: 'timeout' }]) {
+  test(`[onboarding] a newer advisory survives an in-flight manual probe that reports ${result.status}`, async (t) => {
+    const h = await settingsPageFixture(t, { cliUpdate: { current: '1.0.0', latest: '1.0.1' } });
+    const section = h.renderCli;
+    const response = deferred();
+    h.props.query = () => response.promise;
+
+    const checking = h.checkLocalCli();
+    h.reportCliUpdate({ current: '2.0.0', latest: '2.0.1' });
+    response.resolve(result);
+    await checking;
+
+    assert.match(text(section()), result.status === 'runnable' ? /可运行.*1\.0\.0/ : /检测超时/);
+    assert.match(text(section()), /CLI 需更新.*2\.0\.0.*2\.0\.1/);
+  });
+}
+
+test('[onboarding] a delayed cached advisory does not warn when its target version is already installed', async (t) => {
+  const h = await settingsPageFixture(t);
+  const section = h.renderCli;
+  h.props.query = async () => ({ status: 'runnable', version: '2.0.1' });
+
+  await h.checkLocalCli();
+  h.reportCliUpdate({ current: '2.0.0', latest: '2.0.1' });
+
+  assert.match(text(section()), /可运行.*2\.0\.1/);
+  assert.doesNotMatch(text(section()), /CLI 需更新/);
+});
+
+for (const version of ['2.0.1', '2.0.2']) {
+  test(`[onboarding] settings distinguish cached and freshly rechecked warnings after detecting ${version}`, async (t) => {
+    const h = await settingsPageFixture(t);
+    const section = h.renderCli;
+    const advisory = { current: '2.0.0', latest: '2.0.1', observedAt: 10 };
+    const response = deferred();
+    h.props.query = () => response.promise;
+
+    const checking = h.checkLocalCli();
+    h.reportCliUpdate(advisory);
+    response.resolve({ status: 'runnable', version, observedAt: 20 });
+    await checking;
+    assert.doesNotMatch(text(section()), /CLI 需更新/);
+
+    h.reportCliUpdate({ ...advisory, observedAt: 30 });
+    assert.match(text(section()), /CLI 需更新.*2\.0\.0.*2\.0\.1/);
+  });
+}
+
+test('[onboarding] help keeps the current task and copies feedback only when opening fails', async (t) => {
+  let copied, denied = false, delayed;
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { async writeText(value) {
+    if (denied) throw Error('denied');
+    copied = value;
+    await delayed;
+  } } }));
+  const h = await settingsPageFixture(t);
+  const library = h.f.registrations.get('playground.library');
+  const sessions = ['first', 'second'].map((id) => ({ ...submitSession(submitTaskState), id }));
+  h.props.useSessions = (select) => select({ ids: sessions.map(({ id }) => id),
+    byId: Object.fromEntries(sessions.map((session) => [session.id, session])), projectionsBySession: {} });
+  h.props.renderSlot = (name, props) => name === 'playground.library' ? { type: library.Component, props } : null;
+  const submissionPage = () => {
+    const slot = h.f.find(h.root(), (node) => node.type === library.Component && node.props.section === 'submissions');
+    return h.f.render(slot.type, { ...h.props, ...slot.props });
+  };
+  h.getPage().props.onBack();
+  const help = () => {
+    const element = h.f.find(h.root(), (node) => node.type?.name === 'HelpDialog');
+    return h.f.render(element.type, element.props);
+  };
+  for (const tab of ['首页', '主控', '赛题', '出题 Beta', '提交']) {
+    h.f.find(h.root(), buttonLabelled(tab === '出题 Beta' ? '出题' : tab)).props.onClick();
+    if (tab === '提交') {
+      assert.equal(submissionPage().props.selected, 'first');
+      submissionPage().props.select('second');
+    }
+    h.f.find(h.root(), buttonLabelled('帮助')).props.onClick();
+    assert.equal(findAll(help(), (node) => node.type === 'li').length, 4);
+    assert.match(text(help()), /补充假设和验证标准.*主控负责读题和分派.*子智能体在所选工作区执行.*向该题任务明确提出提交/);
+    assert.match(text(help()), /卡住了.*跑偏了.*想停下/);
+    assert.equal(h.f.find(h.root(), buttonLabelled(tab === '出题 Beta' ? '出题' : tab)).props['aria-selected'], true);
+    if (tab !== '提交') help().props.onClose();
+  }
+  const links = findAll(help(), (node) => node.type === 'a').map((node) => node.props.href);
+  const address = 'https://github.com/tjyyy3/dsh-playground/issues';
+  assert.deepEqual(links.map((url) => new URL(url).pathname), [
+    '/tjyyy3/dsh-playground/issues', '/tjyyy3/dsh-playground/blob/main/README.md',
+  ]);
+  const feedback = () => h.f.find(help(), (node) => node.type === 'a' && node.props.href === address);
+  const event = () => ({ button: 0, preventDefault() {} });
+  const input = () => h.f.find(help(), (node) => node.type === 'input' && node.props.readOnly);
+  assert.equal(input(), undefined);
+  assert.equal(h.f.find(help(), buttonLabelled('查看诊断信息')), undefined);
+  let opened;
+  const popup = { opener: {}, document: { createElement: () => ({ click() { opened = [this.href, this.rel]; } }) } };
+  globalThis.window.open = () => popup;
+  await feedback().props.onClick(event());
+  assert.deepEqual(opened, [address, 'noreferrer']);
+  assert.equal(popup.opener, null);
+  assert.equal(copied, undefined);
+
+  globalThis.window.open = () => null;
+  await feedback().props.onClick(event());
+  assert.equal(copied, address);
+  assert.match(text(help()), /已复制反馈地址/);
+  assert.equal(input(), undefined);
+  denied = true;
+  await feedback().props.onClick(event());
+  assert.match(text(help()), /手动复制/);
+  assert.equal(input().props.value, address);
+
+  const pending = deferred();
+  delayed = pending.promise;
+  denied = false;
+  const previous = feedback().props.onClick(event());
+  await feedback().props.onClick({ ...event(), ctrlKey: true,
+    preventDefault() { assert.fail('Modified activation must preserve browser behavior'); } });
+  pending.reject(Error('late failure'));
+  await previous;
+  assert.doesNotMatch(text(help()), /无法打开链接/);
+  assert.equal(input(), undefined);
+  delayed = undefined;
+
+  globalThis.window.location = { protocol: 'dsh-app:', hostname: 'app' };
+  copied = undefined;
+  denied = false;
+  await feedback().props.onClick({ ...event(), preventDefault() { throw Error('Desktop uses native navigation'); } });
+  assert.equal(copied, undefined);
+  assert.equal(feedback().props.onContextMenu, undefined);
+  assert.equal(input(), undefined);
+  help().props.onClose();
+  assert.equal(h.f.find(h.root(), buttonLabelled('提交')).props['aria-selected'], true);
+  assert.equal(submissionPage().props.selected, 'second');
 });
 
 test('[settings-page] version card distinguishes checking, available and failed results', async (t) => {
@@ -10627,7 +11960,8 @@ test('[settings-diagnostics] handles unavailable environment and release fields'
   const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } },
     browserPlatform: 'corrupt platform field', configuredBase: '', authStatus: 'checking' });
   await h.copy();
-  assert.match(copied, /系统：未提供\n.*\n插件运行版本：读取中\n磁盘上已安装版本：读取中/s);
+  assert.match(copied, /系统：未提供\nDSH 版本：未提供，请手动补充/);
+  assert.doesNotMatch(copied, /插件运行版本|磁盘上已安装版本/);
   assert.match(copied, /API 地址：未提供\n登录状态：检测中\n最近错误：无/);
 });
 
@@ -10683,13 +12017,32 @@ test('[settings-diagnostics] exposes an accessible final navigation item and foc
   assert.deepEqual(events, [{ preventScroll: true }, { block: 'start', behavior: 'instant' }]);
 });
 
+test('[settings-diagnostics] puts the issue link with the diagnostics copy action', async (t) => {
+  const clipboard = [];
+  const h = await diagnosticsFixture(t, { clipboard: { async writeText(value) { clipboard.push(value); } } });
+  const actions = h.f.find(h.panel(), (node) => node.props?.className === 'pg-settings-diagnostics-actions');
+  assert.ok(h.f.find(actions, buttonLabelled('复制诊断信息')));
+  const feedback = h.f.find(actions, (node) => node.type === 'a');
+  assert.match(text(feedback), /反馈问题/);
+  assert.equal(feedback.props.href, 'https://github.com/tjyyy3/dsh-playground/issues');
+  await h.copy();
+  globalThis.window.open = () => null;
+  await feedback.props.onClick({ button: 0, preventDefault() {} });
+  assert.equal(clipboard.length, 1);
+  assert.match(clipboard[0], /最近错误/);
+  assert.match(text(h.panel()), /无法打开链接/);
+  const address = h.f.find(h.panel(), (node) => node.type === 'input' && node.props['aria-label'] === '反馈地址');
+  assert.equal(address.props.readOnly, true);
+  assert.equal(address.props.value, feedback.props.href);
+});
+
 test('[settings-diagnostics] announces clipboard success and renders the same read-only text on failure', async (t) => {
   let copied, fail;
   const h = await diagnosticsFixture(t, { clipboard: { async writeText(value) {
     copied = value;
     if (fail) throw new Error('clipboard denied');
   } } });
-  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status');
+  const status = () => h.f.find(h.panel(), (node) => node.props?.role === 'status' && text(node) === '已复制诊断信息');
   await h.copy();
   assert.equal(text(status()), '已复制诊断信息');
   fail = true;
@@ -10708,7 +12061,7 @@ test('[settings-diagnostics] ignores the previous copy and completion after unmo
   await h.copy();
   first.reject(new Error('late'));
   await previous;
-  assert.equal(text(h.f.find(h.panel(), (node) => node.props?.role === 'status')), '已复制诊断信息');
+  assert.match(text(h.panel()), /已复制诊断信息/);
   assert.equal(h.f.find(h.panel(), (node) => node.type === 'textarea'), undefined);
 
   const latest = h.copy();
@@ -10765,7 +12118,7 @@ test('[authoring-local] renders the selected draft, CLI findings and trusted pre
     useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work', title: 'Workspace' }] }),
     renderSlot: () => null };
   const top = () => f.render(main.Component, props);
-  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题').props.onClick();
+  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题 Beta').props.onClick();
   const view = () => f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
   const render = () => f.render(view().type, view().props);
   buttonLabeled(f, render(), '新建出题任务').props.onClick();
@@ -10791,7 +12144,7 @@ test('[authoring-local] ignores stale results after restart, workspace switch or
     useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work' }, { workspaceId: 'other' }] }),
     renderSlot: () => null };
   const top = () => f.render(main.Component, props);
-  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题').props.onClick();
+  f.find(top(), (node) => node.props?.role === 'tab' && text(node) === '出题 Beta').props.onClick();
   f.find(top(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: 'work' } });
   const view = () => f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
   const { type, props: panel } = view();
@@ -10839,7 +12192,7 @@ async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
     const element = f.find(top(), (node) => node.type?.name === 'AuthoringPanel');
     return { ...element, props: { ...element.props, authoring, pickAuthorDirectory } };
   };
-  tab('出题');
+  tab('出题 Beta');
   const render = () => f.render(view().type, view().props);
   const click = (label) => buttonLabeled(f, render(), label).props.onClick();
   const report = () => {
@@ -10853,7 +12206,7 @@ async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
     tab('首页');
     assert.equal(f.find(top(), (node) => node.type === previous.type), undefined);
     f.unmount(previous.type);
-    tab('出题');
+    tab('出题 Beta');
     await f.mount(view());
   } };
 }
@@ -11022,12 +12375,11 @@ const railAccount = 'rail-account';
 const railBase = 'https://play.example.test';
 const railChallenge = { id: 'rail-challenge', title: 'Rail challenge', baseUrl: railBase };
 const railSession = 'submit-task';
-const railMaterial = { requestId: 'rail-material', operation: 'submit', scopes: [{ path: '/external/package.zip', kind: 'file' }] };
 const railQuota = { requestId: 'rail-quota', status: 'awaiting_user', policy: { askFirst: true },
   expectedAccount: { id: railAccount }, baseUrl: railBase, workspaceId: 'ws',
   counts: { scope: 'current_account', counted: 2, lifetime: 5 }, limits: [{ period: 'day', limit: 3 }] };
 
-async function rightRailFixture(t, { rows, state, materials, submission, query, run, materialChanges, submissionChanges, refreshProjections, account = railAccount } = {}) {
+async function rightRailFixture(t, { rows, state, submission, query, run, submissionChanges, refreshProjections, account = railAccount } = {}) {
   const child = { childId: railSession, label: 'Rail child', mode: 'continuable', challenge: railChallenge,
     state: 'ended', liveEnd: { stopReason: 'error' }, createdAt: '2026-11-26T10:00:00Z' };
   const panel = await codexSidebarFixture(t, undefined, { taskRows: rows ?? [child] });
@@ -11041,62 +12393,76 @@ async function rightRailFixture(t, { rows, state, materials, submission, query, 
   const session = { id: railSession, workspaceId: 'ws' };
   const access = () => true;
   const workflowProps = { session, state: workflowState(), useSessionAccess: access, workspaceId: 'ws', controllerId: 'controller',
-    account, platformBase: railBase, materials, submission, run, materialChanges, submissionChanges, refreshProjections };
-  const attentionTree = () => render(attention, { ...workflowProps, tasks: [{ session, state: workflowState() }] });
+    account, platformBase: railBase, submission, run, submissionChanges, refreshProjections };
+  const attentionTree = () => render(attention, { ...workflowProps, tasks: [{ session: { ...session, running: rows?.[0]?.state === 'running' }, state: workflowState() }] });
   const workflow = (section) => {
     const node = f.find(attentionTree(), (item) => item.type?.name === 'RailTaskAction' && item.props.section === section);
     return node && component(render(node), 'TaskWorkflow');
   };
-  const permissions = (overrides) => {
-    const element = workflow('material');
-    return element && component(render(element, overrides), 'MaterialPermissions');
-  };
-  const results = component(rail, 'ControllerRailResults');
+  const reader = component(panel.render(), 'ControllerResultsReader');
   const schedule = component(rail, 'ControllerRailSchedule');
-  return { ...panel, attentionTree, renderElement: render, button, rail, workflow, permissions,
-    results: () => render(results, { query, account, platformBase: railBase }), schedule };
+  return { ...panel, attentionTree, renderElement: render, button, rail, workflow,
+    results: () => {
+      f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange(account == null ? 'unauthenticated' : 'authenticated', { id: account }, railBase);
+      render(reader, { query, account, platformBase: railBase });
+      const effects = f.effects.splice(0);
+      const tree = account == null ? null : panel.map();
+      f.effects.push(...effects);
+      return tree;
+    }, schedule };
 }
 
-test('[right-rail] puts attention ahead of running work, results and the schedule', async (t) => {
+test('[right-rail] puts attention first, followed by the selected inspector and schedule without repeated task lists', async (t) => {
   const { f, rail } = await rightRailFixture(t, { rows: [{ childId: 'running', state: 'running', provider: 'dsh', challenge: railChallenge }] });
   const content = f.find(rail, (node) => node.props?.className === 'pg-controller-task-content');
-  const children = content.props.children.flat(Infinity).filter(Boolean);
-  assert.deepEqual(children.slice(0, 4).map(({ type, props }) => type.name ?? props['data-rail-section']),
-    ['ControllerAttention', 'running', 'ControllerRailResults', 'ControllerRailSchedule']);
+  const sections = findAll(content, (node) => ['ControllerAttention', 'SelectedTaskInspector', 'ControllerRailSchedule'].includes(node.type?.name));
+  assert.deepEqual(sections.map((node) => node.type.name), ['ControllerAttention', 'SelectedTaskInspector', 'ControllerRailSchedule']);
+  assert.equal(findAll(content, (node) => ['ControllerRailResults', 'CollaborationMap', 'WorkerCard'].includes(node.type?.name)).length, 0);
+  assert.equal(findAll(content, (node) => ['running', 'results', 'all'].includes(node.props?.['data-rail-section'])).length, 0);
+});
+
+test('[review-144] running map cards keep their label and show the linked challenge', async (t) => {
+  const panel = await rightRailFixture(t, { rows: [{ childId: 'running', label: 'Rail child', state: 'running', provider: 'spawn', challenge: railChallenge }] });
+  const card = panel.f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'running');
+  assert.match(text(card), /Rail child/);
+  assert.match(card.props['aria-label'], /Rail challenge/);
+});
+
+test('[review-144] running native children allow only the matching quota confirmation', async (t) => {
+  const calls = [];
+  const submission = async (input) => {
+    calls.push(input);
+    return { ok: true, submission: { ...railQuota, status: 'dispatched' } };
+  };
+  const f = await rightRailFixture(t, {
+    rows: [{ childId: railSession, mode: 'continuable', provider: 'spawn', state: 'running', challenge: railChallenge }],
+    state: () => ({ submission: railQuota }), submission,
+  });
+  const card = f.renderElement(f.workflow('quota'));
+  const confirm = f.button(card, '确认提交');
+  assert.equal(confirm.props.disabled, false);
+  await confirm.props.onClick();
+  assert.deepEqual(calls, [{ action: 'confirm_quota', requestId: railQuota.requestId, sessionId: railSession }]);
+});
+
+test('[review-144] running task details keep submission and result lookup disabled', async (t) => {
+  const f = await clientFixture(t);
+  const state = {
+    task: { challengeId: 'fixture', title: 'Fixture', mode: 'participate' },
+    receipt: { attemptId: 41, submissionState: 'created' },
+  };
+  const workflow = taskDrawer(f, () => state, async () => ({ ok: true }), { running: true });
+  const view = workflow();
+  for (const label of ['提交', '查询结果 #41']) {
+    const button = f.find(view, (node) => node.type === 'button' && text(node).trim() === label);
+    assert.equal(button.props.disabled, true, label);
+  }
 });
 
 test('[right-rail] renders only the quiet line when no action is required', async (t) => {
   const { rail, f, renderElement } = await rightRailFixture(t, { rows: [] });
   const attention = f.find(rail, (node) => node.type?.name === 'ControllerAttention');
   assert.equal(text(renderElement(attention)), '没有需要你处理的事');
-});
-
-test('[right-rail] authorizes via the original MaterialPermissions and the same Host ticket', async (t) => {
-  const calls = [];
-  const materials = async (input) => {
-    calls.push(input);
-    return input.action === 'status' ? racePermissions(railMaterial) : raceTicket(railMaterial);
-  };
-  const submission = async (input) => { calls.push(input); return { ok: true }; };
-  const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }), materials, submission });
-  const permissions = rail.permissions();
-  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, permissions);
-  view.update({});
-  await settle();
-  await rail.button(view.update({}), '允许').props.onClick();
-  const direct = calls.filter(({ action }) => action !== 'status');
-  calls.length = 0;
-  const detail = await submitFixture(t, { state: { ...submitTaskState, materialAccess: railMaterial }, materials, submission });
-  const original = detail.renderElement(detail.workflow()).props.permissions;
-  const detailView = renderWithEffects(detail, original);
-  detailView.update({});
-  await settle();
-  await detail.btn(detailView.update({}), '允许引用并继续交接').props.onClick();
-  assert.equal(permissions.type.name, original.type.name);
-  assert.deepEqual(direct, calls.filter(({ action }) => action !== 'status'));
-  assert.ok(direct.every(({ sessionId }) => sessionId === railSession));
-  view.unmount();
-  detailView.unmount();
 });
 
 test('[right-rail] confirms the existing quota request and displays the recorded count and limit', async (t) => {
@@ -11115,7 +12481,7 @@ test('[right-rail] confirms the existing quota request and displays the recorded
 const submitQuotaLabel = '知悉配额风险，继续本次提交';
 const railQuotaLabel = '确认提交';
 
-async function pairedSubmissionViews(t, { initial, reply, materials, rows }) {
+async function pairedSubmissionViews(t, { initial, reply, rows }) {
   const snapshot = () => Object.freeze({
     task: Object.freeze({ challengeId: railChallenge.id, title: railChallenge.title, cwd: '/workspace', baseUrl: railBase }),
     ...Object.fromEntries(Object.entries(structuredClone(initial)).map(([key, value]) => [key, Object.freeze(value)])),
@@ -11134,9 +12500,9 @@ async function pairedSubmissionViews(t, { initial, reply, materials, rows }) {
     return refreshing.promise;
   };
   const detail = await submitFixture(t, { state: detailState, account: railAccount, platformBase: railBase, workspaceId: 'ws',
-    submission, materials, refreshProjections: refresh('submit') });
-  const rail = await rightRailFixture(t, { rows, state: () => railState, submission, materials,
-    materialChanges: detail.page.props.materialChanges, submissionChanges: detail.page.props.submissionChanges,
+    submission, refreshProjections: refresh('submit') });
+  const rail = await rightRailFixture(t, { rows, state: () => railState, submission,
+    submissionChanges: detail.page.props.submissionChanges,
     refreshProjections: refresh('rail') });
   const detailWorkflow = detail.workflow();
   const submitButton = (label, overrides = {}) => {
@@ -11150,47 +12516,6 @@ async function pairedSubmissionViews(t, { initial, reply, materials, rows }) {
   // Ignore the initial DSH projection read from mounting SelectedTask.
   refreshes.length = 0;
   return { calls, refreshes, refreshing, detail, rail, detailState, detailWorkflow, submitButton, railButton };
-}
-
-for (const source of ['submit', 'rail']) {
-  test(`[right-rail] ${source} confirmation clears both independent snapshots while refresh is pending`, async (t) => {
-    const f = await pairedSubmissionViews(t, { initial: { submission: railQuota },
-      reply: { ok: true, submission: { ...railQuota, status: 'dispatched' } } });
-    const fromSubmit = f.submitButton(submitQuotaLabel);
-    const fromRail = f.railButton(railQuotaLabel);
-    assert.ok(fromSubmit && fromRail);
-    await (source === 'submit' ? fromSubmit : fromRail).props.onClick();
-    assert.deepEqual(f.refreshes, [[source, railSession]]);
-    // Exercise the other entry's already-rendered handler before its next commit.
-    await (source === 'submit' ? fromRail : fromSubmit).props.onClick();
-    assert.deepEqual(f.calls, [{ action: 'confirm_quota', requestId: railQuota.requestId, sessionId: railSession }]);
-    assert.equal(f.submitButton(submitQuotaLabel), undefined);
-    assert.equal(f.railButton(railQuotaLabel), undefined);
-    f.refreshing.resolve();
-  });
-
-  test(`[right-rail] ${source} material resume exposes the next quota decision in both independent snapshots`, async (t) => {
-    const materials = async ({ action }) => action === 'status' ? racePermissions(railMaterial) : raceTicket(railMaterial);
-    const f = await pairedSubmissionViews(t, { initial: { materialAccess: railMaterial }, materials,
-      reply: { ok: true, submission: railQuota } });
-    const fromRail = source === 'rail';
-    const fixture = fromRail ? { ...f.rail.f, renderElement: f.rail.renderElement } : f.detail;
-    const permissions = fromRail ? f.rail.permissions() : f.detail.renderElement(f.detailWorkflow).props.permissions;
-    const view = renderWithEffects(fixture, permissions);
-    t.after(() => view.unmount());
-    assert.equal(f.submitButton(submitQuotaLabel), undefined);
-    assert.equal(f.railButton(railQuotaLabel), undefined);
-    view.update({});
-    await settle();
-    const button = fromRail ? f.rail.button(view.update({}), '允许')
-      : f.detail.btn(view.update({}), '允许引用并继续交接');
-    await button.props.onClick();
-    assert.deepEqual(f.calls, [{ action: 'request', material_request_id: railMaterial.requestId, sessionId: railSession }]);
-    assert.deepEqual(f.refreshes, [[source, railSession]]);
-    assert.ok(f.submitButton(submitQuotaLabel));
-    assert.ok(f.railButton(railQuotaLabel));
-    f.refreshing.resolve();
-  });
 }
 
 for (const presentation of ['Submit', 'task detail']) {
@@ -11250,70 +12575,13 @@ test('[right-rail] merges season and hub deadlines and prefers the active round 
   assert.deepEqual(await read([season, { ...hub, officialStatus: 'ended' }]), []);
 });
 
-test('[right-rail] invalidates the Submit material status when the rail denies access', async (t) => {
-  const calls = [];
-  let requests = [railMaterial];
-  const grants = [{ path: '/external', kind: 'directory' }];
-  let revision = 0;
-  const materialChanges = {
-    subscribe: () => () => {},
-    revision: (sessionId) => sessionId === railSession ? revision : 0,
-    publish: (sessionId) => { assert.equal(sessionId, railSession); revision++; },
-  };
-  const materials = async (input) => {
-    calls.push(input);
-    if (input.action === 'deny') requests = requests.filter(({ requestId }) => requestId !== input.requestId);
-    return { ok: true, requests, grants };
-  };
-  const state = { ...submitTaskState, materialAccess: railMaterial };
-  const rail = await rightRailFixture(t, { state: () => state, materials, materialChanges });
-  const detail = await submitFixture(t, { state, materials, materialChanges });
-  const railView = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
-  const detailView = renderWithEffects(detail, detail.renderElement(detail.workflow()).props.permissions);
-  railView.update({});
-  detailView.update({});
-  await settle();
-  assert.ok(detail.btn(detailView.update({}), '允许引用并继续交接'));
-  assert.ok(detail.btn(detailView.update({}), '拒绝本次请求'));
-  await rail.button(railView.update({}), '拒绝本次请求').props.onClick();
-  assert.deepEqual(calls.filter(({ action }) => action !== 'status'),
-    [{ action: 'deny', sessionId: railSession, requestId: railMaterial.requestId }]);
-  assert.equal(revision, 1);
-  assert.equal(rail.button(railView.update({}), '允许'), undefined);
-  assert.equal(detail.btn(detailView.update({}), '允许引用并继续交接'), undefined);
-  await settle();
-  assert.match(text(detailView.update({})), /本次任务已允许的范围.*\/external/);
-  railView.unmount();
-  detailView.unmount();
-});
-
-test('[right-rail] drops a late material authorization after changing accounts', async (t) => {
-  const pending = Promise.withResolvers();
-  const submissions = [];
-  const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }),
-    materials: (input) => input.action === 'status' ? Promise.resolve(racePermissions(railMaterial)) : pending.promise,
-    submission: async (input) => { submissions.push(input); return { ok: true }; } });
-  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
-  view.update({});
-  await settle();
-  const authorization = rail.button(view.update({}), '允许').props.onClick();
-  view.update(rail.permissions({ account: 'other' }).props);
-  await settle();
-  const writes = rail.f.stateWrites.length;
-  pending.resolve(raceTicket(railMaterial));
-  await authorization;
-  assert.deepEqual(submissions, []);
-  assert.equal(rail.f.stateWrites.length, writes);
-  view.unmount();
-});
-
 test('[right-rail] shows recent results only for a verified account and filters foreign records', async (t) => {
   const calls = [];
   const query = async (input) => {
     if (input.action !== 'my_attempts') return {};
     calls.push(input);
     return { ok: true, baseUrl: railBase, items: [
-      { ...submitFinal, authorId: railAccount }, { ...submitOlder, authorId: 'other', challengeTitle: 'Foreign result' },
+      { ...submitFinal, challengeId: railChallenge.id, authorId: railAccount }, { ...submitOlder, authorId: 'other', challengeTitle: 'Foreign result' },
     ] };
   };
   const anonymous = await rightRailFixture(t, { account: null, query });
@@ -11322,53 +12590,147 @@ test('[right-rail] shows recent results only for a verified account and filters 
   assert.deepEqual(calls, []);
   const verified = await rightRailFixture(t, { query });
   verified.results(); verified.runEffects(); await settle();
-  assert.deepEqual(calls, [{ action: 'my_attempts', allChallenges: true, limit: 4 }]);
-  assert.match(text(verified.results()), /最终分.*71\.5|71\.5.*最终分/);
+  assert.deepEqual(calls, [{ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: railAccount, baseUrl: railBase,
+    includeAttemptEvidence: true }]);
+  assert.match(text(verified.results()), /最佳 71\.5/);
   assert.doesNotMatch(text(verified.results()), /Foreign result/);
 });
 
-test('[right-rail] keeps task details independent of the rail toggle', async (t) => {
-  const { f, render, taskDetails } = await rightRailFixture(t);
-  taskDetails();
-  f.find(render(), (node) => node.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
-  assert.equal(f.find(render(), (node) => node.props?.id === 'pg-controller-tasks'), undefined);
-  assert.match(text(f.find(render(), (node) => node.props?.id === 'pg-controller-task-details')), /Rail child/);
+test('[right-rail] updates a pending map score and opens the exact submission', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const panel = await rightRailFixture(t);
+  const { f } = panel;
+  f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  let final = false;
+  panel.props.query = async () => ({ ok: true, baseUrl: railBase, items: [
+    { ...submitFinal, challengeId: railChallenge.id, authorId: railAccount, status: final ? 'scored' : 'scoring', score: 0,
+      scoringState: { state: final ? 'final' : 'evaluating', scoreIsFinal: final, displayScore: 0 } },
+  ] });
+  const reader = () => f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader');
+  const view = renderWithEffects(f, reader(), (node, props) => f.render(node.type, props));
+  t.after(() => view.unmount());
+  view.update(reader().props); await settle();
+  assert.doesNotMatch(text(panel.map()), /最佳/);
+  view.update(reader().props);
+  final = true;
+  t.mock.timers.tick(120000); await settle();
+  assert.match(text(panel.map()), /最佳 0/);
+  assert.equal(buttonLabeled(f, panel.map(), '查看分数'), undefined);
+});
+
+test('[right-rail] keeps the selected submission when the same account is verified again', async (t) => {
+  const rail = await rightRailFixture(t, { rows: [{ childId: railSession, mode: 'continuable', state: 'unknown', challenge: { ...railChallenge, id: 'fixture' } }] });
+  const { f, props, renderElement } = rail;
+  const mount = (element) => renderWithEffects({ ...f, renderElement }, element);
+  const component = (tree, name) => f.find(tree, (node) => node.type?.name === name);
+  const rows = [submitFinal, submitOlder].map((attempt) => ({ ...attempt, authorId: railAccount, baseUrl: railBase }));
+  const accountReply = (id) => ({ authenticated: true, user: { id }, baseUrl: railBase });
+  let auth = accountReply(railAccount);
+  const details = [];
+  props.query = async (input) => {
+    if (input.action === 'auth') return auth;
+    if (input.action === 'my_attempts') return { ok: true, items: rows, baseUrl: railBase };
+    details.push([input.attemptId, input.expectedAccountId]);
+    return rows.find(({ id }) => id === input.attemptId);
+  };
+  const credentialChanges = new EventTarget();
+  props.credentialChanges = credentialChanges;
+  let submissionProps;
+  props.renderSlot = (name, input) => {
+    if (name === 'playground.library' && input.section === 'submissions') submissionProps = input;
+    return null;
+  };
+
+  const settings = mount(component(rail.render(), 'AuthStatusPanel'));
+  t.after(() => settings.unmount());
+  settings.update();
+  await settle();
+  const reader = mount(component(rail.render(), 'ControllerResultsReader'));
+  reader.update();
+  await settle();
+  reader.unmount();
+  f.find(rail.render(), (node) => node.props?.role === 'tab' && text(node) === '提交').props.onClick();
+  const library = f.registrations.get('playground.library');
+  const submit = () => {
+    rail.render();
+    return component(f.render(library.Component, { ...library.definition.inject(), ...props, ...submissionProps }), 'SubmitPage');
+  };
+  const page = mount(submit());
+  t.after(() => page.unmount());
+  const showPage = () => page.update(submit().props);
+  const scores = () => renderElement(component(showPage(), 'ScoringPane'));
+  const readScore = async (id, account = railAccount) => {
+    const scorecard = mount(component(scores(), 'Scorecard'));
+    const before = details.length;
+    try {
+      scorecard.update();
+      await settle();
+      assert.deepEqual(details.slice(before), [[id, account]]);
+    } finally { scorecard.unmount(); }
+  };
+  const recheck = async (account = railAccount) => {
+    const pending = deferred();
+    auth = pending.promise;
+    credentialChanges.dispatchEvent(new MessageEvent('message'));
+    assert.match(text(showPage()), /正在核对当前账号/);
+    assert.equal(component(showPage(), 'ScoringPane'), undefined);
+    pending.resolve(accountReply(account));
+    await settle();
+    showPage();
+    await settle();
+  };
+
+  showPage();
+  await settle();
+  buttonLabeled(f, showPage(), '提交记录与评分').props.onClick();
+  showPage(); await settle();
+  rail.button(scores(), '#20').props.onClick();
+  await readScore(20);
+  await recheck();
+  await readScore(20);
+
+  rail.button(scores(), '#21').props.onClick();
+  await recheck();
+  await readScore(21);
+
+  rail.button(scores(), '#20').props.onClick();
+  await recheck('other-account');
+  await readScore(21, 'other-account');
+});
+
+
+test('[right-rail] narrow map entry hides the rail while retaining native chat', async (t) => {
+  const panel = await rightRailFixture(t);
+  const { f } = panel;
+  f.find(panel.render(), (node) => node.props?.className === 'pg-controller-body').props.ref({ clientWidth: 600 });
+  let focused = false;
+  f.find(panel.map(), (node) => node.type === 'h2').props.ref({ focus: () => { focused = true; } });
+  buttonLabeled(f, panel.stage(), '协同图谱').props.onClick();
+  panel.render();
+  panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[0] === '');
+  assert.equal(focused, true);
+  assert.ok(!panel.sidebar() || panel.sidebar().props.hidden);
+  assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-native-stage').props.style.display, 'none');
+  assert.ok(f.find(panel.stage(), (node) => node.type === 'native-content'));
+  panel.selectTask(railSession);
+  assert.ok(panel.sidebar() && !panel.sidebar().props.hidden);
 });
 
 test('[right-rail] guides a new workspace to the challenge catalog', async (t) => {
   const { f, rail, button, render } = await rightRailFixture(t, { rows: [] });
-  assert.match(text(rail), /从这里开始/);
+  assert.ok(button(rail, '浏览赛题'));
   button(rail, '浏览赛题').props.onClick();
   assert.equal(f.find(render(), (node) => node.props?.role === 'tab' && text(node) === '赛题').props['aria-selected'], true);
 });
 
-test('[right-rail-r2] opens the grouped task list in task details outside the rail', async (t) => {
-  const { f, rail, render, button } = await rightRailFixture(t);
-  assert.equal(f.find(rail, (node) => node.props?.['data-rail-section'] === 'all'), undefined);
-  assert.doesNotMatch(text(rail), /Rail child/);
-  button(render(), '任务详情').props.onClick();
-  const details = f.find(render(), (node) => node.props?.id === 'pg-controller-task-details');
-  assert.match(text(details), /Rail challenge.*Rail child/);
-  f.find(details, (node) => node.props?.className === 'pg-controller-row').props.onClick();
-  assert.ok(f.find(render(), (node) => node.props?.className === 'pg-controller-detail'));
-});
-
-test('[right-rail-r2] Later preserves the original confirmation in task details', async (t) => {
-  const f = await pairedSubmissionViews(t, { initial: { submission: railQuota },
-    reply: { ok: true, submission: { ...railQuota, status: 'dispatched' } } });
-  const later = f.railButton('稍后');
-  assert.ok(later);
-  later.props.onClick();
-  assert.deepEqual(f.calls, []);
-  assert.ok(f.submitButton(submitQuotaLabel));
-  assert.equal(f.railButton(railQuotaLabel), undefined);
-  f.railButton('查看提交确认').props.onClick();
-  assert.ok(f.railButton(railQuotaLabel));
-  await f.submitButton(submitQuotaLabel).props.onClick();
-  assert.deepEqual(f.calls.map(({ requestId }) => requestId), [railQuota.requestId]);
-  assert.equal(f.railButton(railQuotaLabel), undefined);
-  assert.equal(f.railButton('稍后'), undefined);
-  f.refreshing.resolve();
+test('[right-rail-r2] opening a map card keeps the map and native slot mounted alongside the inspector', async (t) => {
+  const panel = await rightRailFixture(t);
+  const { f } = panel;
+  panel.selectTask(railSession);
+  assert.equal(text(f.find(panel.inspector(), (node) => node.type === 'h2')), 'Rail child');
+  assert.ok(f.find(panel.stage(), (node) => node.type === 'native-content'));
+  assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, false);
+  assert.equal(findAll(panel.render(), (node) => ['pg-controller-task-list', 'pg-controller-task-details'].includes(node.props?.id)).length, 0);
 });
 
 test('[right-rail-r2] hides the empty message while a failure needs attention', async (t) => {
@@ -11413,21 +12775,23 @@ test('[right-rail-r2] retries a rejected projection when Refresh tasks is clicke
   Object.assign(f.props, { useSessionAccess: () => true, refreshProjections: async () => {
     if (++reads === 1) throw new Error('transient projection failure');
   } });
-  const reader = () => f.f.find(f.sidebar(), (node) => node.type?.name === 'RailProjectionReader');
+  const reader = () => f.f.find(f.render(), (node) => node.type?.name === 'RailProjectionReader');
   const element = reader();
   const view = renderWithEffects({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
   view.update({});
   await settle();
-  assert.match(text(view.update({})), /无法读取任务状态/);
+  view.update({});
+  assert.match(text(f.sidebar()), /详情暂时无法读取/);
   f.f.find(f.sidebar(), (node) => node.props?.['aria-label'] === '刷新任务').props.onClick();
   view.update(reader().props);
   await settle();
   assert.equal(reads, 2);
-  assert.doesNotMatch(text(view.update(reader().props)), /无法读取任务状态/);
+  view.update(reader().props);
+  assert.doesNotMatch(text(f.sidebar()), /详情暂时无法读取/);
   view.unmount();
 });
 
-test('[right-rail-r2] refreshes recent results after a task poll and a completed rail submission', async (t) => {
+test('[right-rail-r2] refreshes recent results after a task change and a completed rail submission', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   let count = 0;
   let state = 'running';
@@ -11436,23 +12800,24 @@ test('[right-rail-r2] refreshes recent results after a task poll and a completed
   const f = await pairedSubmissionViews(t, { initial: { submission: railQuota },
     rows: () => [{ childId: railSession, mode: 'continuable', state, challenge: railChallenge }],
     reply: { ok: true, submission: { ...railQuota, status: 'dispatched' } } });
-  const results = () => f.rail.f.find(f.rail.sidebar(), (item) => item.type?.name === 'ControllerRailResults');
+  const results = () => f.rail.f.find(f.rail.render(), (item) => item.type?.name === 'ControllerResultsReader');
+  let snapshot;
   const view = renderWithEffects({ ...f.rail.f, renderElement: f.rail.renderElement }, results());
-  const props = () => ({ ...results().props, query, account: railAccount, platformBase: railBase,
+  const props = () => ({ ...results().props, onResults: (value) => { snapshot = value; }, query, account: railAccount, platformBase: railBase,
     submissionChanges: f.detail.page.props.submissionChanges });
   view.update(props());
   await settle();
-  assert.match(text(view.update(props())), /Result revision 1/);
+  assert.equal(snapshot.items[0].challengeTitle, 'Result revision 1');
   state = 'ended';
-  t.mock.timers.tick(4000);
+  await f.rail.notifyTasks();
   await settle();
   view.update(props());
   await settle();
-  assert.match(text(view.update(props())), /Result revision 2/);
+  assert.equal(snapshot.items[0].challengeTitle, 'Result revision 2');
   await f.railButton(railQuotaLabel).props.onClick();
   view.update(props());
   await settle();
-  assert.match(text(view.update(props())), /Result revision 3/);
+  assert.equal(snapshot.items[0].challengeTitle, 'Result revision 3');
   f.refreshing.resolve();
   view.unmount();
 });
@@ -11466,61 +12831,62 @@ test('[right-rail-r2] shows active round elapsed time, latest tool and the creat
     { childId: 'older', mode: 'external', label: 'Legacy', state: 'running', createdAt: now - 100000 },
   ];
   const f = await rightRailFixture(t, { rows });
-  const running = () => f.f.find(f.sidebar(), (node) => node.props?.['data-rail-section'] === 'running');
-  assert.match(text(running()), /本轮用时.*1.*05.*read_file/);
-  assert.match(text(running()), /Legacy.*创建于/);
+  const running = () => f.map();
+  assert.match(text(running()), /1:05/);
+  const legacy = findAll(running(), (node) => node.props?.['data-child-id'] === 'older')[0];
+  assert.match(text(legacy), /Legacy.*创建于/);
   assert.doesNotMatch(text(running()), /private value/);
 });
 
-test('[right-rail-r2] invalidates a completed material grant after the rail closes without resuming it', async (t) => {
-  const approval = deferred();
-  const invalidations = [];
-  const submissions = [];
-  const materialChanges = { subscribe: () => () => {}, revision: () => invalidations.length,
-    publish: (sessionId) => invalidations.push(sessionId) };
-  const rail = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }), materialChanges,
-    materials: ({ action }) => action === 'status' ? Promise.resolve(racePermissions(railMaterial)) : approval.promise,
-    submission: async (input) => { submissions.push(input); return { ok: true }; } });
-  const view = renderWithEffects({ ...rail.f, renderElement: rail.renderElement }, rail.permissions());
-  view.update({});
-  await settle();
-  const grant = rail.button(view.update({}), '允许').props.onClick();
-  view.unmount();
-  approval.resolve(raceTicket(railMaterial));
-  await grant;
-  assert.deepEqual(submissions, []);
-  assert.deepEqual(invalidations, [railSession]);
-});
-
-test('[right-rail-r2] automatically retries a projection on the next controller poll', async (t) => {
+test('[controller-poll] unchanged projection errors wait for a child change or explicit retry', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 29, 12) });
-  const child = { childId: railSession, mode: 'continuable', challenge: railChallenge };
-  const f = await codexSidebarFixture(t, undefined, { taskRows: [child] });
+  let childState = 'running';
+  let projectionState = 'error';
+  const f = await codexSidebarFixture(t, undefined, { taskRows: () => [
+    { childId: railSession, mode: 'continuable', challenge: railChallenge, state: childState },
+  ] });
   let reads = 0;
-  let projectionsBySession = {};
-  const ready = { state: 'ready', values: { workingDirectory: '/workspace', playgroundTask: {
-    task: { challengeId: railChallenge.id, baseUrl: railBase }, materialAccess: railMaterial,
-  } } };
+  const values = { workingDirectory: '/workspace', playgroundTask: {
+    task: { challengeId: railChallenge.id, baseUrl: railBase }, submission: railQuota,
+  } };
   Object.assign(f.props, { useSessionAccess: () => true,
-    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession }),
-    materials: async () => racePermissions(railMaterial),
+    useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: {
+      [railSession]: { state: projectionState, ...(projectionState === 'ready' && { values }) },
+    } }),
     refreshProjections: async () => {
-      if (++reads === 1) throw new Error('transient projection failure');
-      projectionsBySession = { [railSession]: ready };
+      if (++reads === 2) throw Error('unavailable');
+      if (reads === 3) projectionState = 'ready';
     } });
-  const reader = () => f.f.find(f.sidebar(), (node) => node.type?.name === 'RailProjectionReader');
-  const element = reader();
-  const view = renderWithEffects({ ...f.f, renderElement: (node, props) => f.f.render(node.type, { ...node.props, ...props }) }, element);
-  view.update({});
-  await settle();
-  assert.match(text(view.update({})), /无法读取任务状态/);
-  t.mock.timers.tick(4000);
-  await settle();
-  view.update(reader().props);
-  await settle();
+  const reader = () => f.f.find(f.render(), (node) => node.type?.name === 'RailProjectionReader');
+  const view = renderWithEffects(f.f, reader(), (node, props) => f.f.render(node.type, { ...node.props, ...props }));
+  const update = async (ms = 0) => {
+    if (ms) await f.notifyTasks();
+    f.f.render(f.f.registrations.get('main').Component, f.props);
+    const tree = view.update(reader().props);
+    await settle();
+    return tree;
+  };
+  await update();
+  projectionState = 'loading';
+  await update();
+  projectionState = 'error';
+  for (let poll = 0; poll < 3; poll++) {
+    await update(4000);
+    assert.match(text(f.sidebar()), /详情暂时无法读取/);
+    // Sampling the parent notice must not replay its already-owned setup effects.
+    f.f.effects.length = 0;
+  }
+  assert.equal(reads, 1, 'a resolved read with a persistent DSH error stays quiet');
+  childState = 'ended';
+  await update(4000);
   assert.equal(reads, 2);
+  for (let poll = 0; poll < 3; poll++) await update(4000);
+  assert.equal(reads, 2, 'a rejected read also stays quiet');
+  f.f.find(f.sidebar(), (node) => node.props?.['aria-label'] === '刷新任务').props.onClick();
+  await update();
+  assert.equal(reads, 3);
   const attention = f.f.find(f.sidebar(), (node) => node.type?.name === 'ControllerAttention');
-  assert.equal(attention.props.tasks[0].state.materialAccess.requestId, railMaterial.requestId);
+  assert.equal(attention.props.tasks[0].state.submission.requestId, railQuota.requestId);
   assert.equal(reader(), undefined);
   view.unmount();
 });
@@ -11538,14 +12904,9 @@ function review146ControllerState(panel, projection, extra = {}) {
     const auth = panel.f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel');
     auth.props.onStatusChange('authenticated', { id: account }, platform);
   };
-  const details = () => {
-    const tree = panel.taskDetails();
-    const row = panel.f.find(tree, (node) => node.props?.className === 'pg-controller-row');
-    if (row) row.props.onClick();
-    return panel.taskDetails();
-  };
+  const details = () => { panel.selectTask(railSession); return panel.sidebar(); };
   const workflow = () => {
-    const entry = panel.f.find(details(), (node) => node.type?.name === 'RailTaskAction');
+    const entry = panel.f.find(panel.f.expand(details(), ['ControllerAttention'], 'attention'), (node) => node.type?.name === 'RailTaskAction' && node.props.section === 'quota');
     return entry && panel.f.find(panel.renderElement(entry), (node) => node.type?.name === 'TaskWorkflow');
   };
   return { signIn, details, workflow };
@@ -11554,6 +12915,313 @@ function review146ControllerState(panel, projection, extra = {}) {
 const review146Ready = (submission) => ({ state: 'ready', values: { workingDirectory: '/workspace', playgroundTask: {
   task: { challengeId: railChallenge.id, title: railChallenge.title, cwd: '/workspace', baseUrl: railBase }, submission,
 } } });
+
+test('[controller-poll] only the visible controller polls; cold library tabs use native child addresses', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 30, 12) });
+  const page = fakeDocument(t);
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  let reads = 0;
+  let activePanelId = 'playground';
+  const rows = [{ childId: 'child', mode: 'continuable', state: 'running', challenge: railChallenge },
+    { childId: 'maintenance', mode: 'continuable', state: 'settled', category: 'maintenance' }];
+  const maintenance = { id: 'maintenance', parentId: 'controller', projectionValues: review146Ready(undefined).values };
+  const child = { id: 'child', parentId: 'controller', projectionValues: review146Ready(undefined).values };
+  const props = { controllerSelection: { view: 'home', workspaceId: 'ws', showTasks: true }, useControllerTarget: (select) => select(null),
+    usePanelInfo: (select) => select({ activePanelId }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }] }),
+    useSessions: (select) => select({ ids: ['controller'], byId: { child, maintenance, controller: { id: 'controller', projectionValues: {
+      subagentCatalog: [{ id: 'child', mode: 'continuable' }, { id: 'maintenance', mode: 'continuable' }],
+      playgroundController: { workspaceId: 'ws', sessionId: 'controller', taskChallenges: { child: railChallenge } },
+    } } } }), renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }), openControllerChat: async () => {},
+    inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }),
+    controllerTasks: async () => { reads++; return { kind: 'ready', rows }; } };
+  const view = renderWithEffects(f, { type: Main, props }, (element, next) => f.render(element.type, { ...element.props, ...next }));
+  const step = async (ms = 0) => { t.mock.timers.tick(ms); await settle(); view.update({}); await settle(); };
+  const minute = async () => { for (let i = 0; i < 15; i++) await step(4000); };
+  const tab = async (label) => {
+    f.find(view.update({}), (node) => node.props?.role === 'tab' && text(node) === label).props.onClick();
+    await step();
+  };
+  const home = () => f.find(view.update({}), (node) => node.type?.name === 'HomePanel');
+  await step();
+  await step();
+  assert.equal(home().props.taskRows, undefined);
+  assert.deepEqual(home().props.controllerRows, [{ childId: 'child', challenge: railChallenge, state: 'unknown' }]);
+  assert.match(text(view.update({})), /主控任务状态未知/);
+  await minute();
+  assert.equal(reads, 0, 'cold Home reads no controller tasks');
+  const address = { parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable' };
+  for (const label of ['提交', '赛题', '出题 Beta', '首页']) {
+    await tab(label);
+    if (label === '提交' || label === '赛题') {
+      const section = label === '提交' ? 'submissions' : 'catalog';
+      const slot = f.find(view.update({}), (node) => node.props?.data?.section === section);
+      assert.deepEqual(slot.props.data.controllerTaskAddresses.get('child'), address);
+      assert.equal(slot.props.data.controllerTaskAddresses.has('maintenance'), false);
+      if (section === 'submissions') {
+        const library = f.registrations.get('playground.library');
+        const rendered = f.render(library.Component, { ...library.definition.inject(), ...props, ...slot.props.data });
+        const submit = f.find(rendered, (node) => node.type?.name === 'SubmitPage');
+        assert.equal(submit.props.selected, 'child');
+        assert.deepEqual(submit.props.taskSessions.map((session) => session.id), ['child']);
+      }
+    }
+    assert.doesNotMatch(text(view.update({})), /刷新主控任务/);
+    await minute();
+    page.setVisibility('hidden');
+    page.setVisibility('visible');
+    await step();
+    assert.equal(reads, 0, label);
+  }
+  await tab('主控');
+  assert.equal(reads, 1, 'entry reads immediately');
+  await step(3999);
+  assert.equal(reads, 1, 'the fallback waits four seconds');
+  await step(1);
+  assert.equal(reads, 2, 'without a session feed the visible controller polls every four seconds');
+  await minute();
+  assert.equal(reads, 17, 'the fallback keeps reading while the controller is visible');
+  page.setVisibility('hidden');
+  await minute();
+  assert.equal(reads, 17);
+  page.setVisibility('visible');
+  await step();
+  assert.equal(reads, 18);
+  activePanelId = 'another-panel';
+  await step();
+  await minute();
+  assert.equal(reads, 18);
+  activePanelId = 'playground';
+  await step();
+  assert.equal(reads, 19);
+  f.find(view.update({}), (node) => node.props?.className === 'pg-controller-connection').props.onClick();
+  await step();
+  await minute();
+  assert.equal(reads, 19, 'settings has no background reads');
+  view.unmount();
+
+  props.controllerSelection.view = 'submissions';
+  await step();
+  await step();
+  const submit = f.find(view.update({}), (node) => node.props?.data?.section === 'submissions');
+  assert.deepEqual(submit.props.data.controllerTaskAddresses.get('child'),
+    { parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable' });
+  assert.equal(submit.props.data.controllerTaskAddresses.has('maintenance'), false);
+  assert.equal(reads, 19, 'a remounted Submit needs no controller task read');
+  view.unmount();
+});
+
+test('[controller-poll] Submissions sees newly linked native tasks after caching controller rows', async (t) => {
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  const byId = { controller: { id: 'controller', projectionValues: {} } };
+  const children = [];
+  const taskChallenges = {};
+  const projectionsBySession = {};
+  let ids = ['controller'];
+  byId.controller.projectionValues = { subagentCatalog: children,
+    playgroundController: { workspaceId: 'ws', sessionId: 'controller', taskChallenges } };
+  const addChild = (id, { linked = true, member = true } = {}) => {
+    byId[id] = { id, parentId: 'controller', projectionValues: review146Ready(undefined).values };
+    if (member) children.push({ id, mode: 'continuable' });
+    if (linked) taskChallenges[id] = railChallenge;
+  };
+  addChild('cached', { linked: false });
+  addChild('maintenance');
+  let reads = 0;
+  const props = { controllerSelection: { view: 'controller', workspaceId: 'ws' }, useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws' }] }),
+    useSessions: (select) => select({ ids, byId, projectionsBySession }), renderSlot: (name, data) => ({ type: 'slot', props: { name, data } }),
+    openControllerChat: async () => {}, inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }),
+    controllerTasks: async () => {
+      reads++;
+      return { kind: 'ready', rows: [{ childId: 'cached', mode: 'continuable' },
+        { childId: 'maintenance', mode: 'continuable', category: 'maintenance', challenge: railChallenge }] };
+    } };
+  const view = renderWithEffects(f, { type: Main, props }, (element, next) => f.render(element.type, { ...element.props, ...next }));
+  t.after(view.unmount);
+  view.update({});
+  await settle();
+  view.update({});
+  await settle();
+  f.find(view.update({}), (node) => node.props?.role === 'tab' && text(node) === '提交').props.onClick();
+  const submissions = () => f.find(view.update({}), (node) => node.props?.data?.section === 'submissions').props.data;
+  assert.deepEqual([...submissions().controllerTaskAddresses.keys()], ['cached']);
+  assert.equal(reads, 1);
+  taskChallenges.cached = railChallenge;
+  projectionsBySession.cached = { state: 'idle', values: byId.cached.projectionValues };
+  assert.deepEqual([...submissions().controllerTaskAddresses.keys()], ['cached'], 'the native feed still has the classified, linked task');
+
+  addChild('newly-linked');
+  addChild('unclassified', { linked: false });
+  addChild('non-member', { member: false });
+  byId['newly-linked'].retainedBy = { mainView: 1 };
+  byId['newly-linked'].projectionValues.playgroundTask.receipt = { attemptId: 101 };
+  ids = [...ids, 'newly-linked'];
+  const data = submissions();
+  const library = f.registrations.get('playground.library');
+  const submit = (slot) => f.find(f.render(library.Component, { ...library.definition.inject(), ...props, ...slot }),
+    (node) => node.type?.name === 'SubmitPage').props;
+  assert.deepEqual(submit(data).taskSessions.map(({ id }) => id).sort(), ['cached', 'newly-linked']);
+  assert.deepEqual(data.controllerTaskAddresses.get('newly-linked'),
+    { parentSessionId: 'controller', childSessionId: 'newly-linked', mode: 'continuable' });
+  submit(data).select('newly-linked');
+
+  ids = ['controller'];
+  const child = byId['newly-linked'];
+  byId[child.id] = { ...child, retainedBy: {}, running: true };
+  for (const state of ['idle', 'loading', 'ready']) {
+    projectionsBySession[child.id] = { state, values: child.projectionValues };
+    const running = submit(submissions());
+    assert.equal(running.selected, child.id);
+    assert.deepEqual(running.taskSessions.map(({ id }) => id).sort(), ['cached', 'newly-linked']);
+    const runningChild = running.taskSessions.find(({ id }) => id === child.id);
+    assert.equal(runningChild.running, true);
+    assert.equal(runningChild.projectionValues.playgroundTask.receipt.attemptId, 101);
+  }
+  assert.equal(reads, 1, 'native linking refreshed Submissions while the controller feed stayed inactive');
+});
+
+test('[controller-poll] DSH projection changes drive visible reads and changes during a request coalesce', async (t) => {
+  const page = fakeDocument(t);
+  const feed = projectionFeedFixture(t);
+  feed.apply({ type: 'projection', sessionId: 'controller', key: 'subagentCatalog', value: [{ id: 'child' }], seq: 1 });
+  const f = await clientFixture(t, { sessions: { list: feed.list } });
+  f.installEffects?.();
+  const Main = f.registrations.get('main').Component;
+  const actions = f.registrations.get('main').definition.inject();
+  let reads = 0;
+  const pending = [];
+  const props = { ...actions, controllerSelection: { view: 'controller', workspaceId: 'ws', showTasks: true },
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useControllerTarget: (select) => select(null),
+    usePanelInfo: (select) => select({ activePanelId: 'playground' }), renderSlot: () => null,
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws' }] }),
+    openControllerChat: async () => {}, inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }),
+    controllerTasks: () => {
+      reads++;
+      const result = deferred();
+      pending.push(result);
+      return result.promise;
+    } };
+  const view = renderWithEffects(f, { type: Main, props }, (element, next) => f.render(element.type, { ...element.props, ...next }));
+  view.update({});
+  await settle();
+  view.update({});
+  assert.equal(reads, 1, 'entry reads immediately after inspection');
+  feed.apply({ type: 'projection', sessionId: 'unrelated', key: 'playgroundTask', value: { attemptIds: [500] }, seq: 1 });
+  await settle();
+  assert.equal(reads, 1, 'an unrelated session does not consume another Host read');
+  feed.apply({ type: 'projection', sessionId: 'child', key: 'playgroundTask', value: {}, seq: 1 });
+  feed.apply({ type: 'projection', sessionId: 'child', key: 'playgroundTask', value: { attemptIds: [321] }, seq: 2 });
+  await settle();
+  assert.equal(reads, 1, 'burst events remain one request');
+  pending.shift().resolve({ kind: 'ready', rows: [] });
+  await settle();
+  assert.equal(reads, 2, 'a change during the request schedules exactly one following read');
+  pending.shift().resolve({ kind: 'ready', rows: [] });
+  await settle();
+  page.setVisibility('hidden');
+  feed.apply({ type: 'projection', sessionId: 'child', key: 'playgroundTask', value: { attemptIds: [321, 322] }, seq: 3 });
+  await settle();
+  assert.equal(reads, 2, 'a hidden tab consumes no Host read');
+  page.setVisibility('visible');
+  view.update({});
+  assert.equal(reads, 3, 'restoring visibility consolidates the pending work');
+  pending.shift().resolve({ kind: 'ready', rows: [] });
+  await settle();
+  view.unmount();
+  f.disposeEffects();
+  feed.apply({ type: 'projection', sessionId: 'child', key: 'playgroundTask', value: { attemptIds: [321, 322, 323] }, seq: 4 });
+  await settle();
+  assert.equal(reads, 3, 'unmount unsubscribes projection changes');
+});
+test('[controller-poll] an idle projection follows start and end, including a newly recorded attempt ID', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 29, 12) });
+  let state = 'unknown';
+  let stopReason;
+  let attemptIds = [];
+  let hostReads = 0;
+  const feed = projectionFeedFixture();
+  const f = await clientFixture(t, { sessions: { list: feed.list } });
+  f.installEffects();
+  const Main = f.registrations.get('main').Component;
+  const props = { ...f.registrations.get('main').definition.inject(),
+    controllerSelection: { view: 'controller', workspaceId: 'ws', showTasks: true },
+    useControllerTarget: (select) => select(null), usePanelInfo: (select) => select({ activePanelId: 'playground' }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws' }] }),
+    useSessions: (select) => {
+      const { projectionsBySession } = feed.list.getSnapshot();
+      const projection = projectionsBySession[railSession];
+      return select({ ids: [], byId: {}, projectionsBySession: {
+        [railSession]: projection?.values.playgroundTask ? projection : { state: 'idle' },
+      } });
+    },
+    renderSlot: () => null, openControllerChat: async () => {},
+    inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }),
+    useSessionAccess: () => true,
+    controllerTasks: async () => {
+      hostReads++;
+      return { kind: 'ready', rows: [{
+        childId: railSession, mode: 'continuable', state, attemptCount: attemptIds.length,
+        challenge: railChallenge, ...(stopReason && { liveEnd: { stopReason } }),
+      }] };
+    } };
+  const view = renderWithEffects(f, { type: Main, props }, (element, next) => controllerTree(f, element.type, { ...element.props, ...next }));
+  let reads = 0;
+  Object.assign(props, {
+    refreshProjections: async () => {
+      reads++;
+      if (state === 'ended') {
+        feed.apply({ type: 'projection', sessionId: railSession, key: 'workingDirectory', value: '/workspace', seq: 1 });
+        feed.apply({ type: 'projection', sessionId: railSession, key: 'playgroundTask',
+          value: { ...review146Ready(undefined).values.playgroundTask, attemptIds }, seq: attemptIds.length });
+      }
+    } });
+  const reader = () => f.find(view.update({}), (node) => node.type?.name === 'RailProjectionReader');
+  let readerView;
+  const renderReader = async () => {
+    await settle();
+    const next = reader();
+    if (!next && readerView) { readerView.unmount(); readerView = undefined; }
+    if (next && !readerView) readerView = renderWithEffects(f, next, (node, updated) => f.render(node.type, { ...node.props, ...updated }));
+    if (next) readerView.update(next.props);
+    await settle();
+  };
+  view.update({});
+  await settle();
+  await renderReader();
+  t.mock.timers.tick(60_000);
+  await renderReader();
+  assert.equal(hostReads, 1, 'one initial Host read and no extra reads in an idle minute');
+  assert.equal(reads, 1, 'no additional child reads in one idle minute');
+  state = 'running';
+  feed.apply({ type: 'projection', sessionId: railSession, key: 'subagentTiming', value: { settledMs: 0, active: { since: 1, through: 1 } }, seq: 1 });
+  await renderReader();
+  assert.equal(reads, 2);
+  assert.match(text(view.update({})), /运行中|正在跑/);
+  state = 'ended';
+  stopReason = 'error';
+  attemptIds = [321];
+  feed.apply({ type: 'projection', sessionId: railSession, key: 'subagentTiming', value: { settledMs: 100, lastTurnCompleted: true }, seq: 2 });
+  await renderReader();
+  assert.equal(reads, 3);
+  const attention = f.find(view.update({}), (node) => node.type?.name === 'ControllerAttention');
+  assert.equal(attention.props.failures[0].row.childId, railSession);
+  assert.deepEqual(attention.props.tasks[0].state.attemptIds, [321]);
+  assert.equal(reader(), undefined);
+  attemptIds = [321, 322];
+  feed.apply({ type: 'projection', sessionId: railSession, key: 'playgroundTask',
+    value: { ...review146Ready(undefined).values.playgroundTask, attemptIds }, seq: 2 });
+  await renderReader();
+  const next = f.find(view.update({}), (node) => node.type?.name === 'ControllerAttention');
+  assert.deepEqual(next.props.tasks[0].state.attemptIds, [321, 322], 'the new ID arrives without another lifecycle change');
+  assert.equal(reader(), undefined);
+  assert.equal(reads, 3, 'the already-pushed projection does not need an extra read');
+  view.unmount();
+  f.disposeEffects();
+});
 
 test('[review-146] task detail blocks another account from confirming or cancelling a quota request', async (t) => {
   const panel = await rightRailFixture(t);
@@ -11564,12 +13232,12 @@ test('[review-146] task detail blocks another account from confirming or cancell
   });
   controller.signIn(railAccount);
   const before = panel.renderElement(controller.workflow());
-  const staleConfirm = panel.button(before, submitQuotaLabel);
+  const staleConfirm = panel.button(before, railQuotaLabel);
   const staleCancel = panel.button(before, '取消本次请求');
   assert.ok(staleConfirm && staleCancel);
   controller.signIn('account-b');
   const next = panel.renderElement(controller.workflow());
-  for (const button of [staleConfirm, staleCancel, panel.button(next, submitQuotaLabel), panel.button(next, '取消本次请求')]) {
+  for (const button of [staleConfirm, staleCancel, panel.button(next, railQuotaLabel), panel.button(next, '取消本次请求')]) {
     await button?.props.onClick();
   }
   assert.deepEqual(calls, []);
@@ -11577,12 +13245,12 @@ test('[review-146] task detail blocks another account from confirming or cancell
     quota = { ...railQuota, workspaceId };
     controller.signIn(railAccount, platform);
     const detail = panel.renderElement(controller.workflow());
-    assert.equal(panel.button(detail, submitQuotaLabel), undefined);
+    assert.equal(panel.button(detail, railQuotaLabel), undefined);
     assert.equal(panel.button(detail, '取消本次请求'), undefined);
   }
 });
 
-test('[review-146] task detail reads and retries its projection with the right rail closed', async (t) => {
+test('[review-146] the map reads and retries its projection with the right rail closed', async (t) => {
   for (const [initial, retry] of [[undefined, false], [{ state: 'idle' }, false], [{ state: 'error' }, true]]) {
     const panel = await rightRailFixture(t);
     let projection = initial;
@@ -11597,20 +13265,21 @@ test('[review-146] task detail reads and retries its projection with the right r
     });
     controller.signIn(railAccount);
     panel.f.find(panel.render(), (node) => node.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
-    assert.equal(panel.sidebar(), undefined);
-    const reader = () => panel.f.find(controller.details(), (node) =>
+    assert.ok(!panel.sidebar() || panel.sidebar().props.hidden);
+    panel.openMap();
+    const reader = () => panel.f.find(panel.render(), (node) =>
       node.props?.sessionId === railSession && node.props?.refreshProjections === panel.props.refreshProjections);
-    assert.ok(reader(), `detail must read a projection in state ${initial?.state ?? 'missing'}`);
+    assert.ok(reader(), `the map must read a projection in state ${initial?.state ?? 'missing'}`);
     const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, reader());
     view.update({});
     await settle();
     if (retry) {
-      panel.f.find(controller.details(), (node) => node.props?.['aria-label'] === '刷新任务').props.onClick();
+      buttonLabeled(panel.f, panel.map(), '刷新任务').props.onClick();
       view.update(reader().props);
       await settle();
     }
     assert.deepEqual(reads, retry ? [railSession, railSession] : [railSession]);
-    assert.ok(panel.button(panel.renderElement(controller.workflow()), submitQuotaLabel));
+    assert.ok(panel.button(panel.renderElement(controller.workflow()), railQuotaLabel));
     view.unmount();
   }
 });
@@ -11645,44 +13314,7 @@ test('[review-146] a former account’s delayed Submit confirmation stays out of
   f.refreshing.resolve();
 });
 
-test('[review-146] the rail keeps the second Host material request after approval enters quota confirmation', async (t) => {
-  const record = { ...raceMaterial('record-reference'), operation: 'check' };
-  let projection = { materialAccess: railMaterial };
-  let requests = [railMaterial, record];
-  const decisions = [];
-  const submission = async () => {
-    projection = { materialAccess: null, submission: railQuota };
-    return { ok: true, submission: railQuota };
-  };
-  const materials = async ({ action, requestId }) => {
-    if (action === 'status') return { ok: true, requests, grants: [] };
-    decisions.push([action, requestId]);
-    requests = requests.filter((request) => request.requestId !== requestId);
-    return requestId === railMaterial.requestId ? raceTicket(railMaterial)
-      : { ok: true, input: { action: 'materials', material_request_id: record.requestId } };
-  };
-  const recorded = [];
-  const run = async (sessionId, input) => { recorded.push([sessionId, input]); return { ok: true }; };
-  const panel = await rightRailFixture(t, { state: () => projection, materials, submission, run });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  view.update({});
-  await settle();
-  const cardFor = (tree, entry) => panel.f.find(tree, (node) => node.type === 'article' && text(node).includes(entry.scopes[0].path));
-  await panel.button(cardFor(view.update({}), railMaterial), '允许').props.onClick();
-  const permissions = panel.permissions();
-  assert.ok(permissions, 'Host still has a material request after the projection cleared its hint');
-  view.update(permissions.props);
-  await settle();
-  const remaining = cardFor(view.update(permissions.props), record);
-  assert.ok(remaining);
-  await panel.button(remaining, '允许').props.onClick();
-  assert.deepEqual(decisions, [['authorize', railMaterial.requestId], ['authorize', record.requestId]]);
-  assert.deepEqual(recorded, [[railSession, { action: 'materials', material_request_id: record.requestId }]]);
-  assert.equal(cardFor(view.update(permissions.props), record), undefined);
-  view.unmount();
-});
-
-test('[review-146c] a Host reply advances the controller detail after leaving Submit for scoring', async (t) => {
+test('[review-146c] a Host reply suppresses a stale attention action after leaving Submit for scoring', async (t) => {
   const reply = deferred();
   const f = await pairedSubmissionViews(t, { initial: { submission: railQuota }, reply: () => reply.promise });
   let projected = { ...railQuota, status: 'dispatching' };
@@ -11693,114 +13325,1612 @@ test('[review-146c] a Host reply advances the controller detail after leaving Su
   const pending = f.submitButton(submitQuotaLabel).props.onClick();
   assert.ok(f.detail.openScores());
   f.detail.unmount(f.detailWorkflow.type);
-  const detailText = () => text(f.rail.renderElement(controller.workflow()));
-  assert.match(detailText(), /正在交接/);
+  assert.equal(f.rail.button(f.rail.renderElement(controller.workflow()), railQuotaLabel), undefined);
 
   reply.resolve({ ok: true, submission: { ...railQuota, status: 'dispatched' } });
   await pending;
   assert.deepEqual(f.refreshes, [['submit', railSession]]);
-  assert.match(detailText(), /已派发给 Agent/);
+  projected = railQuota;
+  assert.equal(f.rail.button(f.rail.renderElement(controller.workflow()), railQuotaLabel), undefined, 'the Host reply supersedes an old awaiting-user projection');
   projected = { ...railQuota, status: 'uploaded' };
-  assert.match(detailText(), /Agent 报告已上传/);
+  assert.equal(f.rail.button(f.rail.renderElement(controller.workflow()), railQuotaLabel), undefined);
   projected = { ...railQuota, requestId: 'new-confirmation' };
-  assert.match(detailText(), /等待配额答复/);
+  assert.ok(f.rail.button(f.rail.renderElement(controller.workflow()), railQuotaLabel), 'a new request must still require its own answer');
   f.refreshing.resolve();
 });
 
-test('[review-146c] a new material hint queues a status read behind the current read', async (t) => {
-  const oldRead = deferred();
-  const newRead = deferred();
-  const next = raceMaterial('new-material');
-  let hint = railMaterial;
-  let reads = 0;
-  const panel = await rightRailFixture(t, { state: () => ({ materialAccess: hint }),
-    materials: () => (++reads === 1 ? oldRead.promise : newRead.promise) });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  t.after(() => view.unmount());
-  const render = () => view.update(panel.permissions().props);
-  render();
-  await settle();
-  hint = next;
-  render();
-  assert.equal(reads, 1);
-  oldRead.resolve(racePermissions(railMaterial));
-  await settle();
-  assert.equal(reads, 2);
-  newRead.resolve(racePermissions(next));
-  await settle();
-  assert.match(text(render()), /\/materials\/new-material/);
-  assert.doesNotMatch(text(render()), /external\/package/);
-});
-
-test('[review-146c] the remaining material card unlocks when the first decision refresh finishes', async (t) => {
-  const refreshing = deferred();
-  const second = { ...raceMaterial('second-material'), operation: 'check' };
-  const decisions = [];
-  let reads = 0;
-  const panel = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial }),
-    materials: async ({ action, requestId }) => {
-      if (action === 'status') {
-        if (++reads === 1) return { ok: true, requests: [railMaterial, second], grants: [] };
-        return reads === 2 ? refreshing.promise : { ok: true, requests: [], grants: [] };
-      }
-      decisions.push([action, requestId]);
-      return { ok: true };
-    } });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  t.after(() => view.unmount());
-  const render = () => view.update(panel.permissions().props);
-  const deny = (tree, request) => panel.button(panel.f.find(tree, (node) =>
-    node.type === 'article' && text(node).includes(request.scopes[0].path)), '拒绝本次请求');
-  render();
-  await settle();
-  const firstDenial = deny(render(), railMaterial).props.onClick();
-  await settle();
-  const waiting = render();
-  assert.doesNotMatch(text(waiting), /external\/package/);
-  assert.equal(deny(waiting, second).props.disabled, true);
-  refreshing.resolve(racePermissions(second));
-  await firstDenial;
-  const next = deny(render(), second);
-  assert.equal(next.props.disabled, false);
-  await next.props.onClick();
-  assert.deepEqual(decisions, [['deny', railMaterial.requestId], ['deny', second.requestId]]);
-});
-
-test('[review-146c] passive material status failure on an ended native task shows no attention item', async (t) => {
-  const panel = await rightRailFixture(t, {
-    rows: [{ childId: railSession, label: 'Historical child', mode: 'continuable', provider: 'dsh', state: 'ended', challenge: railChallenge }],
-    state: () => ({ materialAccess: railMaterial }),
-    materials: async () => ({ ok: false, error: { code: 'session_unavailable', message: '无法加载历史任务会话' } }),
-  });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
-  t.after(() => view.unmount());
-  view.update({});
-  await settle();
-  assert.doesNotMatch(text(view.update({})), /刷新权限|无法加载历史任务会话/);
-  assert.match(text(panel.attentionTree()), /没有需要你处理的事/);
-});
-
-test('[review-146c] the rail displays a material continuation conflict and retains the quota action', async (t) => {
-  let requests = [railMaterial];
-  const calls = [];
-  const panel = await rightRailFixture(t, { state: () => ({ materialAccess: railMaterial, submission: railQuota }),
-    materials: async ({ action }) => {
-      if (action === 'status') return { ok: true, requests, grants: [] };
-      requests = [];
-      return raceTicket(railMaterial);
+test('[task-nav] pauses attempt polling until a pending destination has a verified account', async (t) => {
+  const f = await clientFixture(t);
+  const registered = f.registrations.get('playground.library');
+  const session = submitSession({ task: { challengeId: 'fixture', baseUrl: railBase },
+    receipt: { attemptId: 81, authorId: railAccount, baseUrl: railBase, scoringState: { state: 'evaluating' } } });
+  const reads = [];
+  const view = renderWithEffects(f, { type: registered.Component, props: { ...registered.definition.inject(),
+    section: 'submissions', active: true, libraryOnly: true, platformBase: railBase,
+    submissionDestination: { account: railAccount, baseUrl: railBase, challengeId: 'fixture' },
+    useSessions: (select) => select({ ids: [session.id], byId: { [session.id]: session } }),
+    query: async (input) => {
+      reads.push(input);
+      return { id: 81, challengeId: 'fixture', baseUrl: railBase, authorId: railAccount, scoringState: { state: 'evaluating' } };
     },
-    submission: async (input) => {
-      calls.push(input);
-      requests = [{ ...railMaterial, resumable: true }];
-      return { ok: false, error: { code: 'quota_confirmation_pending', message: '请先处理当前的提交确认，再继续材料提交。' } };
-    } });
-  const view = renderWithEffects({ ...panel.f, renderElement: panel.renderElement }, panel.permissions());
+  } }, (node, props) => f.render(node.type, { ...node.props, ...props }));
   t.after(() => view.unmount());
-  view.update({});
+  view.update({ authStatus: 'checking' });
   await settle();
-  await panel.button(view.update({}), '允许').props.onClick();
-  assert.deepEqual(calls, [{ action: 'request', material_request_id: railMaterial.requestId, sessionId: railSession }]);
-  assert.match(text(view.update({})), /请先处理当前的提交确认/);
-  assert.ok(panel.button(view.update({}), '继续交接'));
-  assert.ok(panel.button(panel.renderElement(panel.workflow('quota')), '确认提交'));
+  assert.deepEqual(reads, []);
+  view.update({ authStatus: 'authenticated', account: railAccount });
+  await settle();
+  assert.deepEqual(reads, [{ action: 'attempt', attemptId: 81, challengeId: 'fixture', baseUrl: railBase }]);
+});
+
+test('[task-nav] exact child round trip, scoped attribution, and a disappearing destination', async (t) => {
+  const challenge = { id: 'a', title: 'Same title', baseUrl: railBase };
+  const rows = ['a1', 'a2', 'b'].map((id) => ({
+    childId: id, mode: 'continuable', state: 'running', label: 'Same title',
+    challenge: id === 'b' ? { ...challenge, id: 'b' } : challenge,
+  }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const opened = [], queries = [];
+  const states = Object.fromEntries(rows.map(({ childId: id, challenge }, i) => [id, {
+    task: { challengeId: challenge.id, title: 'Same title', baseUrl: railBase }, attemptIds: [20 + i],
+  }]));
+  const byId = Object.fromEntries(rows.map(({ childId: id }) => [id, { id, parentId: 'controller', workspaceId: 'ws',
+    displayTitle: 'Same title', projectionValues: { playgroundTask: states[id] } }]));
+  const catalog = { ids: ['b', 'a1', 'a2'], byId, projectionsBySession: {} };
+  const items = [21, 20, 19].map((id) => ({ ...submitFinal, challengeId: 'a', authorId: railAccount, id }));
+  const read = async (input) => {
+    queries.push(input);
+    if (input.action === 'attempt') return { ...items[0], baseUrl: railBase };
+    assert.equal(input.action, 'my_attempts');
+    return { ok: true, items, baseUrl: railBase };
+  };
+  const fail = () => assert.fail('navigation attempted a write');
+  Object.assign(panel.props, { useSessions: (select) => select(catalog), renderSlot: (type, props) => ({ type, props }),
+    openTask: (address) => opened.push(address), dispatchChallenge: fail, submission: fail, run: fail });
+  f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  const click = (tree, title) => buttonLabeled(f, tree, title).props.onClick();
+  const tab = (label) => f.find(panel.render(), (n) => n.props?.role === 'tab' && text(n) === label).props.onClick();
+  const child = (tree, name) => f.find(tree, (n) => n.type?.name === name);
+  const render = (element, extra) => f.render(element.type, { ...element.props, ...extra });
+  const page = (extra) => {
+    const slot = f.find(panel.render(), (n) => n.type === 'playground.library' && n.props.section === 'submissions');
+    const library = f.registrations.get('playground.library');
+    return f.render(library.Component, { ...library.definition.inject(), ...slot.props,
+      useSessions: panel.props.useSessions, useWorkspaces: panel.props.useWorkspaces, query: read,
+      openTask: panel.props.openTask, useSessionAccess: () => true, refreshProjections: async () => {}, run: fail, submission: fail, ...extra });
+  };
+  tab('提交');
+  assert.equal(page().props.selected, 'b');
+  click(render(page()), '提交记录与评分');
+  tab('主控');
+  const selectSecond = () => f.find(panel.map(), (n) => n.props?.className === 'pg-constellation-node' && n.props['data-child-id'] === 'a2').props.onClick();
+  selectSecond();
+  const auth = f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange;
+  auth('checking', undefined, railBase);
+  click(panel.inspector(), '查看提交记录');
+  assert.match(text(panel.sidebar()), /正在核对连接身份/);
+  assert.equal(page().props.submissionDestination, undefined);
+  auth('authenticated', { id: railAccount }, railBase);
+  const oldLink = buttonLabeled(f, panel.inspector(), '查看提交记录');
+  byId.a2.parentId = 'another-controller';
+  panel.render();
+  oldLink.props.onClick();
+  assert.match(text(panel.sidebar()), /无法核对参赛任务或父子对话地址/);
+  assert.equal(page().props.selected, 'b');
+  byId.a2.parentId = 'controller';
+  catalog.ids = ['b', 'a1'];
+  click(panel.inspector(), '查看提交记录');
+  const taskPage = page();
+  assert.equal(taskPage.props.selected, 'a2');
+  const task = child(render(taskPage), 'TaskPane');
+  assert.equal(task.props.session.id, 'a2');
+  const mounted = render(child(await f.mount(task), 'TaskHistory'));
+  const historyRows = findAll(mounted, (n) => n.props?.className === 'pg-submit-history-row').map(text);
+  assert.equal(historyRows.length, 3);
+  assert.deepEqual(historyRows.filter((row) => row.includes('本对话')).map((row) => row.match(/#(\d+)/)[1]), ['21']);
+  click(mounted, '#21');
+  const scores = child(render(page()), 'ScoringPane');
+  const scorecard = child(render(scores), 'Scorecard');
+  assert.equal(scorecard.props.row.attempt.id, 21);
+  assert.match(text(await f.mount(scorecard)), /71.5/);
+  click(render(scorecard), '打开参赛任务');
+  const detail = child(render(page()), 'TaskPane');
+  await click(render(detail), '打开任务对话');
+  assert.deepEqual(opened, [{ parentSessionId: 'controller', childSessionId: 'a2', mode: 'continuable' }]);
+  assert.ok(queries.some((input) => input.challengeId === 'a' && input.action === 'my_attempts'));
+  assert.ok(queries.some((input) => input.challengeId === 'a' && input.attemptId === 21));
+  catalog.projectionsBySession.a2 = { state: 'loading' };
+  const pending = page();
+  assert.equal(pending.props.selected, 'a2');
+  assert.doesNotMatch(text(render(pending)), /参赛任务已不可见/);
+  assert.equal(child(render(pending), 'TaskPane'), undefined, 'a loading projection cannot expose task actions');
+  await click(render(detail), '打开任务对话');
+  assert.equal(opened.length, 1);
+  catalog.projectionsBySession.a2 = { state: 'ready', values: byId.a2.projectionValues };
+  assert.equal(page().props.selected, 'a2');
+  assert.doesNotMatch(text(render(page())), /参赛任务已不可见/);
+  const reconnecting = page({ account: undefined, authStatus: 'checking' });
+  assert.equal(reconnecting.props.selected, 'a2');
+  assert.match(text(render(reconnecting)), /正在读取任务状态/);
+  assert.doesNotMatch(text(render(reconnecting)), /参赛任务已不可见|打开任务对话/);
+  assert.equal(page({ authStatus: 'authenticated' }).props.selected, 'a2');
+  delete catalog.projectionsBySession.a2;
+  tab('主控');
+  click(panel.inspector(), '查看提交记录');
+  page();
+  const staleOpen = buttonLabeled(f, render(child(render(page()), 'TaskPane')), '打开任务对话');
+  const retainedChild = byId.a2;
+  delete byId.a2;
+  const lost = page();
+  assert.equal(lost.props.selected, 'b');
+  assert.match(text(render(lost)), /参赛任务已不可见/);
+  await staleOpen.props.onClick();
+  assert.equal(opened.length, 1);
+
+  const selectFromRail = (tree, id) => f.find(render(child(tree, 'TaskRail')), (n) => n.props?.key === id).props.onClick();
+  selectFromRail(render(lost), 'b');
+  byId.a2 = retainedChild;
+  catalog.ids.push('a2');
+  assert.equal(page().props.selected, 'b');
+  tab('主控');
+  click(panel.inspector(), '查看提交记录');
+  // The controller accepted A2, but Submissions first sees a catalog without it.
+  catalog.ids = ['b', 'a1'];
+  delete byId.a2;
+  for (const ids of [['b', 'a1'], ['a1', 'b'], ['b', 'a1', 'a2']]) {
+    catalog.ids = ids;
+    if (ids.includes('a2')) byId.a2 = retainedChild;
+    const failed = page();
+    assert.equal(failed.props.selected, 'b');
+    const tree = render(failed);
+    assert.match(text(tree), /参赛任务已不可见/);
+    assert.equal(child(tree, 'ScoringPane'), undefined);
+    assert.equal(f.find(render(child(tree, 'TaskRail')), (n) => n.props?.['aria-pressed'] === true).props.key, 'b');
+  }
+  assert.equal(opened.length, 1);
+  await click(render(child(render(page()), 'TaskPane')), '打开任务对话');
+  assert.deepEqual(opened[1], { parentSessionId: 'controller', childSessionId: 'b', mode: 'continuable' });
+  selectFromRail(render(page()), 'a1');
+  assert.equal(page().props.selected, 'a1');
+  assert.doesNotMatch(text(render(page())), /参赛任务已不可见/);
+  tab('主控');
+  click(panel.inspector(), '查看提交记录');
+  assert.equal(page().props.selected, 'a2');
+
+  tab('主控');
+  click(panel.inspector(), '关闭详情');
+  f.find(panel.map(), (n) => n.props?.className === 'pg-constellation-node' && n.props['data-child-id'] === 'a1').props.onClick();
+  click(panel.inspector(), '查看提交记录');
+  const retainedFirst = byId.a1;
+  delete byId.a1;
+  catalog.projectionsBySession.a2 = { state: 'idle' };
+  const recovering = page();
+  assert.equal(recovering.props.selected, 'a2');
+  const projectionReader = child(render(recovering), 'SelectedTask');
+  assert.equal(projectionReader.props.session.id, 'a2');
+  assert.equal(child(render(recovering), 'TaskPane'), undefined);
+  const refreshProjections = async () => { throw new Error('Projection temporarily unavailable'); };
+  const failedDetail = await f.mount({ ...projectionReader, props: { ...projectionReader.props, refreshProjections } });
+  assert.match(text(failedDetail), /Projection temporarily unavailable/);
+  catalog.projectionsBySession.a2 = { state: 'ready', values: byId.a2.projectionValues };
+  const restored = page();
+  assert.equal(restored.props.selected, 'a2');
+  const restoredTree = render(restored);
+  assert.match(text(restoredTree), /参赛任务已不可见/);
+  const restoredWorkflow = render(child(restoredTree, 'SelectedTask'), { refreshProjections });
+  assert.equal(child(render(restoredWorkflow), 'TaskPane').props.session.id, 'a2');
+  delete catalog.projectionsBySession.a2;
+  byId.a1 = retainedFirst;
+  tab('主控');
+  click(panel.inspector(), '关闭详情');
+  selectSecond();
+  click(panel.inspector(), '查看提交记录');
+  assert.equal(page().props.selected, 'a2');
+
+  const openBeforeArchive = buttonLabeled(f, render(child(render(page()), 'TaskPane')), '打开任务对话');
+  const useWorkspaces = panel.props.useWorkspaces;
+  panel.props.useWorkspaces = (select) => useWorkspaces((workspace) => select({ ...workspace, archivedSessionIds: ['controller'] }));
+  const archived = page();
+  assert.equal(archived.props.selected, undefined);
+  const archivedTree = render(archived);
+  assert.match(text(archivedTree), /参赛任务已不可见/);
+  assert.equal(child(archivedTree, 'TaskPane'), undefined);
+  await openBeforeArchive.props.onClick();
+  assert.equal(opened.length, 2);
+});
+
+for (const language of ['zh', 'en']) {
+  test(`[task-nav] map toolbar shows my highest verified final score in ${language}`, async (t) => {
+    const panel = await codexSidebarFixture(t, undefined, { browser: { localStorage: {
+      getItem: (key) => key.endsWith('ui-language') ? language : null,
+    } }, taskRows: [
+      { childId: 'linked', state: 'unknown', challenge: railChallenge },
+    ] });
+    const { f } = panel;
+    f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel')
+      .props.onStatusChange('authenticated', { id: railAccount }, railBase);
+    const milestones = [
+      { ...submitFinal, id: 21, challengeId: railChallenge.id, authorId: railAccount,
+        createdAt: '2026-11-25T12:00:00Z', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 90 } },
+      { ...submitFinal, id: 22, challengeId: railChallenge.id, authorId: railAccount,
+        createdAt: '2026-11-26T12:00:00Z', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 20 } },
+    ];
+    const reader = f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader');
+    const view = renderWithEffects(f, reader, (node, props) => f.render(node.type, { ...node.props, ...props }));
+    t.after(() => view.unmount());
+    view.update({ ...reader.props, query: async () => ({ ok: true, baseUrl: railBase, items: milestones, milestones }) });
+    await settle();
+    const toolbar = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-toolbar');
+    assert.match(text(toolbar), language === 'en' ? /My best 90/ : /我的最佳 90/);
+    assert.doesNotMatch(text(toolbar), language === 'en' ? /My best 20/ : /我的最佳 20/);
+  });
+}
+
+for (const [name, challenges, labels] of [
+  ['distinct titles', [{ ...railChallenge, id: 'a', title: 'Alpha', titleZh: 'Alpha' },
+    { ...railChallenge, id: 'b', title: 'Beta', titleZh: 'Beta' }], ['Alpha', 'Beta']],
+  ['duplicate titles', [{ ...railChallenge, id: 'a', title: 'Shared', titleZh: 'Shared' },
+    { ...railChallenge, id: 'b', title: 'Shared', titleZh: 'Shared' }], ['Shared (a)', 'Shared (b)']],
+  ['cross-platform IDs', [{ ...railChallenge, id: 'a', title: 'Alpha', titleZh: 'Alpha' },
+    { ...railChallenge, id: 'a', title: 'Beta', titleZh: 'Beta', baseUrl: 'https://other.example.test' }], null],
+]) {
+  test(`[task-nav] map challenge selector distinguishes ${name}`, async (t) => {
+    const panel = await codexSidebarFixture(t, undefined, { taskRows: challenges.map((challenge, index) =>
+      ({ childId: `linked-${index}`, state: 'unknown', challenge })) });
+    const { f } = panel;
+    const picker = () => f.find(panel.map(), (node) => node.type === 'select');
+    const options = findAll(picker(), (node) => node.type === 'option');
+    const actual = options.map(text);
+    assert.equal(new Set(actual).size, 2);
+    if (labels) assert.deepEqual(actual, labels);
+    else {
+      for (const [index, challenge] of challenges.entries()) {
+        assert.ok(actual[index].includes(challenge.baseUrl));
+        assert.ok(actual[index].includes('(a · '));
+        picker().props.onChange({ target: { value: options[index].props.value } });
+        const identity = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-challenge');
+        assert.equal(text(f.find(identity, (node) => node.type === 'small')), `a · ${challenge.baseUrl}`);
+      }
+    }
+  });
+}
+
+test('[task-nav] challenge progress uses host runs and verified platform milestones', async (t) => {
+  const challenge = { id: 'a', title: 'Challenge', baseUrl: railBase };
+  const rows = [{ childId: 'one', state: 'running', terminalText: 'submitted, scored 99', challenge },
+    { childId: 'two', state: 'unknown', challenge }, { childId: 'other', state: 'unknown', challenge: { ...challenge, id: 'b' } }];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const state = { task: { baseUrl: railBase, challengeId: 'a' } };
+  panel.props.useSessions = (select) => select({ ids: [], byId: {}, projectionsBySession: {
+    two: { state: 'ready', values: { playgroundTask: state } },
+  } });
+  f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  const cards = () => findAll(panel.map(), (n) => n.props?.className === 'pg-collaboration-toolbar');
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
+  assert.doesNotMatch(text(f.find(cards()[0], (n) => n.props?.className === 'pg-challenge-progress')), /99|已提交|已出分/);
+  const selectGroup = (id) => {
+    const picker = f.find(panel.map(), (n) => n.type === 'select');
+    const choice = findAll(picker, (n) => n.type === 'option').find((n) => JSON.parse(n.props.value)[1] === id);
+    picker.props.onChange({ target: { value: choice.props.value } });
+  };
+  selectGroup('b');
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
+  selectGroup('a');
+  state.attemptIds = [21];
+  state.receipt = { attemptId: 21, challengeId: 'a', baseUrl: railBase, authorId: railAccount, scoringState: { state: 'evaluating' } };
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
+  assert.equal(findAll(panel.map(), (n) => n.props?.className === 'pg-constellation-node').length, 3);
+  const read = async () => ({ ok: true, baseUrl: railBase, items: [], milestones: [
+    { ...submitFinal, challengeId: 'a', authorId: railAccount, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 } },
+    { ...submitFinal, challengeId: 'b', authorId: 'foreign' },
+  ] });
+  const reader = f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader');
+  const resultsView = renderWithEffects(f, reader, (node, props) => f.render(node.type, { ...node.props, ...props }));
+  t.after(() => resultsView.unmount());
+  resultsView.update({ ...reader.props, query: read });
+  await settle();
+  assert.match(text(cards()[0]), /最佳 0/);
+  selectGroup('b');
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
+  selectGroup('a');
+  f.find(panel.sidebar(), (n) => n.props?.['aria-label'] === '刷新任务').props.onClick();
+  assert.match(text(cards()[0]), /最佳 0/);
+  state.receipt.scoringState = { state: 'final', scoreIsFinal: true, displayScore: 86 };
+  f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'next-account' }, railBase);
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
+  assert.doesNotMatch(text(cards()[0]), /#21|最终分 \d/);
+  const nextReader = f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader');
+  resultsView.update({ ...nextReader.props, query: async () => ({ ok: true, baseUrl: railBase, items: [],
+    milestones: [{ id: 22, challengeId: 'a', authorId: 'next-account', status: 'scoring', scoringState: { state: 'evaluating' } }] }) });
+  await settle();
+  assert.doesNotMatch(text(cards()[0]), /最佳/);
+  assert.doesNotMatch(text(cards()[0]), /#21|最终分 \d/);
+  assert.ok(panel.sidebar());
+  assert.equal(f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader').props.railVisible, true);
+  buttonLabeled(f, panel.stage(), '对话').props.onClick();
+  f.find(panel.render(), (n) => n.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
+  assert.equal(f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader'), undefined);
+});
+
+test('[task-nav] selecting a map card preserves the stage and closing restores focus to the exact worker', async (t) => {
+  const rows = ['first', 'second'].map((childId) => ({ childId, label: childId, mode: 'continuable', state: 'running', challenge: railChallenge }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  f.find(panel.render(), (n) => n.props?.className === 'pg-controller-body').props.ref({ clientWidth: 1100 });
+  panel.selectTask('second');
+  assert.equal(text(f.find(panel.inspector(), (n) => n.type === 'h2')), 'second');
+  assert.ok(panel.sidebar());
+  assert.equal(f.find(panel.stage(), (n) => n.props?.className === 'pg-controller-map-stage').props.hidden, false);
+  assert.ok(f.find(panel.stage(), (n) => n.type === 'native-content'));
+  const focused = [];
+  f.find(panel.map(), (n) => n.props?.['data-child-id'] === 'second').props.ref({ focus: () => focused.push('second') });
+  buttonLabeled(f, panel.inspector(), '关闭详情').props.onClick();
+  panel.render();
+  panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[0] === '');
+  assert.deepEqual(focused, ['second']);
+  assert.match(text(panel.inspector()), /在协同图谱选择任务/);
+});
+
+test('[task-nav] a failed task read does not claim the selected child is missing', async (t) => {
+  let outcome = 'ready';
+  const row = { childId: 'linked', state: 'running', challenge: railChallenge, mode: 'continuable' };
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: () => {
+    if (outcome === 'error') throw new Error('Fixture read failed');
+    return outcome === 'empty' ? [] : [row];
+  } });
+  const { f } = panel;
+  f.find(panel.map(), (node) => node.props?.className === 'pg-constellation-node').props.onClick();
+  const refresh = async () => {
+    f.find(panel.sidebar(), (node) => node.props?.['aria-label'] === '刷新任务').props.onClick();
+    panel.render();
+    panel.runEffects((effect) => effect.deps?.[2] === panel.props.controllerTasks);
+    await settle();
+  };
+  outcome = 'error';
+  await refresh();
+  assert.match(text(panel.inspector()), /无法读取任务/);
+  assert.doesNotMatch(text(panel.inspector()), /所选子任务已不可见/);
+  outcome = 'empty';
+  await refresh();
+  assert.match(text(panel.inspector()), /所选子任务已不可见/);
+});
+
+test('[task-nav] excludes author-mode children with cached or ready projections', async (t) => {
+  const row = { childId: 'linked', mode: 'continuable', state: 'running', challenge: railChallenge };
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [row] });
+  const { f } = panel;
+  const state = (mode) => ({ playgroundTask: { task: { challengeId: railChallenge.id, baseUrl: railBase, mode } } });
+  const linked = { id: 'linked', parentId: 'controller', projectionValues: state('author') };
+  const catalog = { ids: ['linked'], byId: { linked }, projectionsBySession: {} };
+  const useSessions = (select) => select(catalog);
+  Object.assign(panel.props, { useSessions, renderSlot: (type, props) => ({ type, props }) });
+  assert.equal(f.find(panel.sidebar(), (node) => node.props?.['aria-label'] === '赛题进度'), undefined);
+  f.find(panel.render(), (node) => node.props?.role === 'tab' && text(node) === '提交').props.onClick();
+  const library = f.registrations.get('playground.library');
+  const visibleTasks = () => {
+    const slot = f.find(panel.render(), (node) => node.type === 'playground.library' && node.props.section === 'submissions');
+    return f.render(library.Component, { ...library.definition.inject(), ...slot.props, useSessions, useWorkspaces: panel.props.useWorkspaces })
+      .props.taskSessions.map(({ id }) => id);
+  };
+  for (const status of ['loading', 'error']) {
+    catalog.projectionsBySession.linked = { state: status };
+    assert.deepEqual(visibleTasks(), []);
+  }
+  linked.projectionValues = state('participate');
+  assert.deepEqual(visibleTasks(), ['linked']);
+  catalog.projectionsBySession.linked = { state: 'ready', values: state('author') };
+  assert.deepEqual(visibleTasks(), []);
+});
+
+test('[task-nav] a partial history refresh keeps the last verified score', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'linked', mode: 'continuable',
+    state: 'unknown', challenge: railChallenge }] });
+  const { f } = panel;
+  const scored = { ...submitFinal, challengeId: railChallenge.id, authorId: railAccount, updatedAt: '2026-11-26T17:00:00Z' };
+  const linked = { id: 'linked', parentId: 'controller', projectionValues: { playgroundTask: {
+    task: { challengeId: railChallenge.id, baseUrl: railBase },
+    receipt: { ...scored, attemptId: scored.id },
+  } } };
+  const catalog = { ids: ['linked'], byId: { linked }, projectionsBySession: {} };
+  panel.props.useSessions = (select) => select(catalog);
+  const response = (milestones, partial) => ({
+    ok: true, baseUrl: railBase, items: milestones, milestones,
+    ...(partial && { partial: { reasons: ['history_incomplete'] } }),
+  });
+  let result = response([scored]);
+  panel.props.query = async () => result;
+  const reader = () => f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader');
+  panel.openMap();
+  const card = () => f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-toolbar');
+  f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  const view = renderWithEffects(f, reader(), (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => view.unmount());
+  view.update(reader().props);
+  await settle();
+  assert.match(text(card()), /最佳 71\.5/);
+  assert.equal(f.find(card(), (node) => node.props?.['aria-label'] === '赛题进度'), undefined);
+
+  const unscored = { ...scored, id: 27, status: 'scoring', scoringState: { state: 'evaluating' } };
+  result = response([{ ...unscored, id: scored.id, updatedAt: '2026-11-26T16:30:00Z' }], true);
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.match(text(card()), /最佳 71\.5/);
+  assert.equal(f.find(panel.sidebar(), (node) => node.type?.name === 'ControllerRailResults'), undefined);
+  assert.match(text(panel.map()), /71\.5/);
+
+  result = response([unscored], true);
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.match(text(card()), /最佳 71\.5/);
+
+  result = { ...response([unscored], true), items: [
+    { ...unscored, id: scored.id }, unscored,
+  ] };
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.doesNotMatch(text(card()), /最佳 71\.5/);
+  assert.doesNotMatch(text(card()), /最佳/);
+
+  catalog.projectionsBySession.linked = { state: 'loading' };
+  result = response([unscored], true);
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  delete catalog.projectionsBySession.linked;
+  result = response([unscored], true);
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.doesNotMatch(text(card()), /最佳 71\.5/);
+  assert.doesNotMatch(text(card()), /最佳/);
+
+  const otherScore = { ...submitOlder, challengeId: railChallenge.id, authorId: railAccount };
+  result = { ...response([scored]), items: [], attemptEvidence: [scored, otherScore] };
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.match(text(card()), /最佳 71\.5/);
+  result = response([], true);
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.match(text(card()), /最佳 71\.5/);
+  result = { ...response([unscored], true), attemptEvidence: [unscored, { ...unscored, id: scored.id }] };
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.match(text(card()), /最佳 63/);
+
+  delete linked.projectionValues.playgroundTask.receipt;
+  result = response([scored]);
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.match(text(card()), /最佳 71\.5/);
+  result = response([unscored]);
+  panel.refresh();
+  view.update(reader().props);
+  await settle();
+  assert.doesNotMatch(text(card()), /最佳 71\.5/);
+  assert.doesNotMatch(text(card()), /最佳/);
+
+  const evaluating = { ...unscored, id: 90, updatedAt: '2026-11-26T17:01:00Z', lastWorkerReceivedAt: '2026-11-26T17:14:00Z' };
+  const olderJob = { ...evaluating, lastWorkerReceivedAt: '2026-11-26T17:08:00Z' };
+  const publish = async (rows, partial) => {
+    result = response(rows, partial);
+    panel.refresh();
+    view.update(reader().props);
+    await settle();
+  };
+  await publish([evaluating]);
+  await publish([{ ...scored, id: 90, updatedAt: evaluating.updatedAt }]);
+  await publish([olderJob], true);
+  assert.match(text(card()), /最佳 71\.5/);
+  await publish([]);
+  assert.doesNotMatch(text(card()), /#90/);
+  await publish([olderJob], true);
+  assert.match(text(card()), /最佳 71\.5/);
+});
+
+test('[task-nav] details alone reads account results only after an explicit refresh', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'linked', mode: 'continuable',
+    state: 'running', challenge: railChallenge }] });
+  const { f } = panel;
+  const reads = [];
+  panel.props.query = async (input) => {
+    reads.push(input);
+    return { ok: true, baseUrl: railBase, items: [], milestones: [{ ...submitFinal, challengeId: railChallenge.id, authorId: railAccount }] };
+  };
+  const readers = () => findAll(panel.render(), (n) => n.type?.name === 'ControllerResultsReader');
+  f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  f.find(panel.render(), (n) => n.props?.className === 'pg-controller-body').props.ref({ clientWidth: 600 });
+  f.find(panel.render(), (n) => n.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
+  assert.equal(readers().length, 0);
+  panel.openMap();
+  assert.match(text(panel.map()), /运行中/);
+  assert.ok(!panel.sidebar() || panel.sidebar().props.hidden);
+  assert.equal(readers().length, 1);
+  const view = renderWithEffects(f, readers()[0], (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => view.unmount());
+  view.update(readers()[0].props);
+  await settle();
+  assert.deepEqual(reads, []);
+  buttonLabeled(f, panel.map(), '刷新任务').props.onClick();
+  view.update(readers()[0].props);
+  await settle();
+  assert.deepEqual(reads, [{ action: 'my_attempts', allChallenges: true, limit: 4, expectedAccountId: railAccount, baseUrl: railBase,
+    includeAttemptEvidence: true }]);
+  assert.match(text(panel.map()), /最佳/);
+  buttonLabeled(f, panel.stage(), '对话').props.onClick();
+  assert.equal(readers().length, 0);
+  assert.equal(reads.length, 1);
+});
+
+test('[task-nav] opening the map with the narrow rail hidden stops automatic account history reads', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'linked', mode: 'continuable',
+    state: 'running', challenge: railChallenge }] });
+  const { f } = panel;
+  const reads = [];
+  panel.props.query = async (input) => {
+    reads.push(input);
+    return { ok: true, baseUrl: railBase, items: [], milestones: [] };
+  };
+  const authAs = (id) => f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel')
+    .props.onStatusChange('authenticated', { id }, railBase);
+  const reader = () => f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader');
+  authAs(railAccount);
+  const view = renderWithEffects(f, reader(), (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => view.unmount());
+  view.update(reader().props);
+  await settle();
+  assert.equal(reads.length, 1);
+
+  f.find(panel.render(), (n) => n.props?.className === 'pg-controller-body').props.ref({ clientWidth: 600 });
+  buttonLabeled(f, panel.stage(), '协同图谱').props.onClick();
+  view.update(reader().props);
+  authAs('another-account');
+  view.update({ ...reader().props, taskRevision: 'next-task-update' });
+  await settle();
+  assert.equal(reads.length, 1);
+
+  buttonLabeled(f, panel.map(), '刷新任务').props.onClick();
+  view.update(reader().props);
+  await settle();
+  assert.equal(reads.length, 2);
+  assert.deepEqual(reads.map(({ expectedAccountId, baseUrl }) => [expectedAccountId, baseUrl]),
+    [[railAccount, railBase], ['another-account', railBase]]);
+});
+
+test('[task-nav] a verified unbound child opens read-only history and returns to its exact native chat', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const challenge = { ...railChallenge, title: 'Linked challenge' };
+  const rows = ['bound', 'linked', 'decoy'].map((childId) => ({
+    childId, label: childId, mode: 'continuable', state: 'running', challenge,
+  }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: () => rows });
+  const { f } = panel;
+  const opened = [], reads = [];
+  const attempt = { ...submitFinal, id: 21, challengeId: challenge.id, authorId: railAccount };
+  const catalog = { ids: ['bound', 'decoy'], byId: Object.fromEntries(rows.map(({ childId }) =>
+    [childId, { id: childId, parentId: 'controller', workspaceId: 'ws' }])), projectionsBySession: {} };
+  catalog.byId.bound.projectionValues = { playgroundTask: {
+    task: { challengeId: challenge.id, baseUrl: railBase }, attemptIds: [21],
+  } };
+  catalog.byId.linked.projectionValues = { playgroundTask: { attemptIds: [21] } };
+  const fail = () => assert.fail('read-only history attempted a task action');
+  Object.assign(panel.props, {
+    useSessions: (select) => select(catalog), renderSlot: (type, props) => ({ type, props }),
+    openTask: (address) => opened.push(address), dispatchChallenge: fail, submission: fail, run: fail, materials: fail,
+  });
+  f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  const library = f.registrations.get('playground.library');
+  const render = (node) => f.render(node.type, node.props);
+  const component = (tree, name) => f.find(tree, (n) => n.type?.name === name);
+  const page = () => {
+    const slot = f.find(panel.render(), (n) => n.type === 'playground.library' && n.props.section === 'submissions');
+    return f.render(library.Component, { ...library.definition.inject(), ...slot.props,
+      useSessions: panel.props.useSessions, openTask: panel.props.openTask, useSessionAccess: () => true, refreshProjections: async () => {},
+      useWorkspaces: (select) => select({ archivedSessionIds: [] }), archiveTask: fail, unarchiveTask: fail,
+      run: fail, submission: fail, materials: fail, query: async (input) => {
+        reads.push(input);
+        if (input.action === 'attempt') return { ...attempt, baseUrl: railBase };
+        assert.equal(input.action, 'my_attempts');
+        return { ok: true, baseUrl: railBase, items: [attempt, { ...attempt, id: 22, challengeId: 'other' }] };
+      },
+    });
+  };
+  f.find(panel.map(), (n) => n.props?.className === 'pg-constellation-node' && n.props['data-child-id'] === 'linked').props.onClick();
+  buttonLabeled(f, panel.inspector(), '查看提交记录').props.onClick();
+  const submit = page();
+  assert.equal(submit.props.selected, 'linked');
+  const tree = render(submit);
+  assert.equal(component(tree, 'SelectedTask'), undefined);
+  assert.equal(component(tree, 'TaskPane'), undefined);
+  const rail = render(component(tree, 'TaskRail'));
+  assert.match(text(f.find(rail, (n) => n.props?.['aria-current'] === 'true')), /linked.*只读提交历史/);
+  const pane = component(tree, 'LinkedTaskPane');
+  const content = render(pane);
+  assert.match(text(content), /linked.*Linked challenge/);
+  assert.deepEqual(findAll(content, (n) => n.type === 'button').map(text), ['打开任务对话']);
+  const loaded = render(component(await f.mount(pane), 'TaskHistory'));
+  const historyRows = findAll(loaded, (n) => n.props?.className === 'pg-submit-history-row');
+  assert.equal(historyRows.length, 1);
+  assert.match(text(historyRows[0]), /#21.*71\.5/);
+  assert.doesNotMatch(text(historyRows[0]), /本对话/);
+  buttonLabeled(f, loaded, '#21').props.onClick();
+  const score = await f.mount(component(render(pane), 'Scorecard'));
+  assert.match(text(score), /71\.5/);
+  assert.doesNotMatch(text(score), /打开参赛任务/);
+  assert.deepEqual(reads, [
+    { action: 'my_attempts', limit: 20, challengeId: challenge.id, baseUrl: railBase, expectedAccountId: railAccount },
+    { action: 'attempt', attemptId: 21, challengeId: challenge.id, baseUrl: railBase, sync: false, includeScoringDetails: true, expectedAccountId: railAccount },
+  ]);
+  const open = buttonLabeled(f, render(pane), '打开任务对话');
+  await open.props.onClick();
+  assert.deepEqual(opened, [{ parentSessionId: 'controller', childSessionId: 'linked', mode: 'continuable' }]);
+  catalog.projectionsBySession.linked = { state: 'loading' };
+  assert.equal(page().props.selected, 'linked');
+  assert.doesNotMatch(text(render(page())), /参赛任务已不可见/);
+  assert.equal(component(render(page()), 'TaskPane'), undefined);
+  assert.equal(component(render(page()), 'LinkedTaskPane'), undefined);
+  await open.props.onClick();
+  assert.equal(opened.length, 1);
+  catalog.projectionsBySession.linked = { state: 'ready', values: { playgroundTask: {
+    task: { challengeId: challenge.id, baseUrl: railBase }, attemptIds: [21],
+  } } };
+  assert.equal(page().props.selected, 'linked');
+  assert.equal(component(render(page()), 'LinkedTaskPane'), undefined);
+  const selectedTask = component(render(page()), 'SelectedTask');
+  assert.equal(selectedTask.props.session.id, 'linked');
+  await buttonLabeled(f, render(render(render(selectedTask))), '打开任务对话').props.onClick();
+  assert.deepEqual(opened[1], opened[0]);
+  rows[1].challenge = { ...challenge, id: 'different' };
+  t.mock.timers.tick(4000);
+  await settle();
+  const lost = page();
+  assert.equal(lost.props.selected, 'bound');
+  assert.match(text(render(lost)), /参赛任务已不可见/);
+  await open.props.onClick();
+  assert.equal(opened.length, 2);
+});
+
+test('[task-nav] current child directory, copy denial and current-run timing', async (t) => {
+  const now = Date.now();
+  const rows = ['one', 'two', 'unknown', 'external'].map((childId) => ({
+    childId, label: childId, mode: childId === 'external' ? 'external' : 'continuable',
+    state: 'running', createdAt: now - 60_000, activeSince: childId === 'unknown' ? undefined : now - 3000,
+    liveEnd: { stopReason: 'error' },
+  }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const catalog = { ids: ['one', 'two', 'unknown', 'external', 'controller'], byId: {
+    controller: { cwd: '/controller' }, one: { cwd: '/first' }, two: { cwd: '/fallback' }, external: { cwd: '/unverified' },
+  }, projectionsBySession: { two: { state: 'ready', values: { workingDirectory: '/second' } } } };
+  panel.props.useSessions = (select) => select(catalog);
+  const copies = [];
+  t.mock.getter(globalThis, 'navigator', () => ({ clipboard: { writeText: async (value) => { copies.push(value); throw Error('denied'); } } }));
+  const select = (id) => f.find(panel.map(), (n) => n.props?.['data-child-id'] === id && n.props.className === 'pg-constellation-node').props.onClick();
+  const directory = () => f.find(panel.inspector(), (n) => n.props?.className === 'pg-controller-directory');
+  for (const [id, label] of [['one', '/first'], ['two', '/second'], ['unknown', '未知'], ['external', '未知']]) {
+    select(id);
+    const path = f.find(directory(), (n) => n.type === 'code');
+    assert.equal(text(path), label === '未知' ? '' : label);
+    assert.doesNotMatch(text(directory()), /controller|unverified/);
+    if (id === 'one' || id === 'two') {
+      assert.match(text(panel.inspector()), /本轮开始于.*本轮用时/);
+      await buttonLabeled(f, directory(), '复制路径').props.onClick();
+      assert.equal(text(f.find(directory(), (n) => n.type === 'code')), label);
+      assert.match(text(panel.inspector()), /请选择文本|选择文本后复制/);
+    } else {
+      if (id === 'unknown') assert.doesNotMatch(text(panel.inspector()), /本轮用时/);
+      assert.equal(directory(), undefined);
+      assert.doesNotMatch(text(directory()), /复制路径/);
+    }
+    buttonLabeled(f, panel.inspector(), '关闭详情').props.onClick();
+  }
+  assert.deepEqual(copies, ['/first', '/second']);
+});
+
+test('[progress ownership] an Agent receipt advances only its verifying account', async (t) => {
+  const challenge = { ...railChallenge, id: 'agent-attempt' };
+  const taskRows = [{ childId: 'active', challenge, mode: 'continuable', state: 'running' }];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows });
+  const { f } = panel;
+  const receipt = { attemptId: 9, authorId: 'agent-account', identity: 'agent', tracked: true,
+    scoringState: { state: 'evaluating' } };
+  const state = { task: { challengeId: challenge.id, baseUrl: railBase }, receipt, attemptIds: [9] };
+  const byId = { active: { id: 'active', parentId: 'controller', projectionValues: { playgroundTask: state } } };
+  const catalog = { ids: ['active'], byId, projectionsBySession: {} };
+  panel.props.useSessions = (select) => select(catalog);
+  const authAs = (id) => f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel')
+    .props.onStatusChange('authenticated', { id }, railBase);
+  panel.openMap();
+  const card = () => f.find(panel.map(), (n) => n.props?.className === 'pg-collaboration-toolbar');
+  authAs(railAccount);
+  assert.doesNotMatch(text(card()), /最佳/);
+  receipt.verifiedAccountId = railAccount;
+  assert.doesNotMatch(text(card()), /最佳/);
+  receipt.scoringState = { state: 'final', scoreIsFinal: true, displayScore: 0 };
+  assert.match(text(card()), /最佳 0/);
+  assert.equal((text(card()).match(/最佳 0/g) ?? []).length, 1);
+  for (const state of ['idle', 'error']) {
+    catalog.projectionsBySession.active = { state };
+    assert.match(text(card()), /最佳 0/);
+  }
+  authAs('different-account');
+  assert.doesNotMatch(text(card()), /最佳/);
+  assert.doesNotMatch(text(card()), /#9|最终分 0/);
+});
+
+for (const ordered of [['newer', 'older'], ['older', 'newer']]) {
+  test(`[progress ownership] a newer receipt wins when tasks are ordered ${ordered.join(', ')}`, async (t) => {
+    const taskRows = ordered.map((childId) => ({ childId, mode: 'continuable', state: 'unknown', challenge: railChallenge }));
+    const panel = await codexSidebarFixture(t, undefined, { taskRows });
+    const { f } = panel;
+    const observed = { ...submitFinal, challengeId: railChallenge.id, authorId: railAccount, status: 'scoring',
+      scoringState: { state: 'evaluating' }, updatedAt: '2026-11-26T12:00:00Z' };
+    const newer = { ...observed, attemptId: observed.id, status: 'final', scoringState: submitFinal.scoringState,
+      updatedAt: '2026-11-26T13:00:00Z' };
+    const older = { ...observed, attemptId: observed.id, status: 'failed', scoringState: { state: 'failed' },
+      updatedAt: '2026-11-26T11:00:00Z' };
+    const byId = Object.fromEntries(Object.entries({ newer, older }).map(([id, receipt]) => [id, {
+      id, parentId: 'controller', projectionValues: { playgroundTask: {
+        task: { challengeId: railChallenge.id, baseUrl: railBase }, receipt,
+      } },
+    }]));
+    panel.props.useSessions = (select) => select({ ids: ordered, byId });
+    let attemptEvidence = [observed];
+    panel.props.query = async () => ({ ok: true, baseUrl: railBase, items: [], attemptEvidence });
+    f.find(panel.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+    const reader = f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader');
+    const view = renderWithEffects(f, reader, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+    t.after(() => view.unmount());
+    view.update(reader.props);
+    await settle();
+    panel.openMap();
+    const card = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-toolbar');
+    assert.match(text(card), /最佳 71\.5/);
+    older.updatedAt = newer.updatedAt;
+    const tied = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-toolbar');
+    assert.match(text(tied), /最佳 71\.5/);
+    newer.updatedAt = undefined;
+    older.status = 'scoring';
+    older.scoringState = { state: 'evaluating' };
+    const dated = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-toolbar');
+    assert.doesNotMatch(text(dated), /最佳/);
+    assert.doesNotMatch(text(dated), /最佳 71\.5/);
+    newer.lastWorkerReceivedAt = older.lastWorkerReceivedAt = '2026-11-26T12:30:00Z';
+    newer.attemptId = older.attemptId = 900;
+    attemptEvidence = [];
+    panel.refresh();
+    view.update(f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader').props);
+    await settle();
+    const sameWorker = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-toolbar');
+    assert.doesNotMatch(text(sameWorker), /最佳/);
+    assert.doesNotMatch(text(sameWorker), /最佳 71\.5/);
+  });
+}
+
+test('[controller-poll] ignores subagentTiming.active.through churn and rate-limits event bursts to the 4s window', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 10, 30, 12) });
+  const f = await codexSidebarFixture(t, undefined, { taskRows: () => [
+    { childId: railSession, mode: 'continuable', challenge: railChallenge, state: 'running' },
+  ] });
+  let reads = 0;
+  const original = f.props.controllerTasks;
+  f.props.controllerTasks = async (...args) => { reads += 1; return original(...args); };
+  const makeSnapshot = (through, outline) => ({
+    phase: 'ready',
+    byId: {
+      'controller-1': { id: 'controller-1', workspaceId: 'ws', projectionValues: { subagentCatalog: [{ id: railSession }] } },
+      [railSession]: { id: railSession, running: true, updatedAt: '2026-11-30T12:00:00Z' },
+    },
+    projectionsBySession: {
+      [railSession]: { state: 'ready', values: {
+        subagentTiming: { settledMs: 0, active: { since: 1000, through } },
+        turnOutline: outline,
+      } },
+    },
+  });
+  f.props.controllerTaskChanges.set(makeSnapshot(1000, 'step-0'));
+  f.props.taskRetry = 1;
+  f.render();
+  f.runEffects((effect) => effect.deps?.[2] === f.props.controllerTasks);
+  await settle();
+  const baseline = reads;
+  assert.equal(baseline, 1);
+
+  // 50 active.through heartbeat updates should trigger zero extra scans
+  for (let i = 1; i <= 50; i += 1) {
+    f.props.controllerTaskChanges.set(makeSnapshot(1000 + i * 100, 'step-0'));
+    await settle();
+  }
+  assert.equal(reads, baseline, 'active.through updates must not trigger rescans');
+
+  // 50 real turnOutline updates inside one 4s window coalesce to 1 immediate scan + 1 trailing scan at 4s
+  for (let i = 1; i <= 50; i += 1) {
+    f.props.controllerTaskChanges.set(makeSnapshot(6000 + i * 100, `step-${i}`));
+    await settle();
+  }
+  assert.equal(reads, baseline + 1, 'burst notifications within 4s must be rate-limited');
+  t.mock.timers.tick(4000);
+  await settle();
+  assert.equal(reads, baseline + 2, 'coalesced dirty updates flush once at the 4s tick');
+});
+
+
+test('[phase2] header switching hides native content without replacing the native slot or inspector selection', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'first', label: 'First worker', state: 'ended', liveEnd: { stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'First output' }] } },
+    { childId: 'second', label: 'Second worker', state: 'ended', liveEnd: { stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'Second output' }] } },
+  ] });
+  const { f } = panel;
+  const slot = (tree) => f.find(tree, (node) => node.type === 'native-content');
+  const native = (tree) => f.find(tree, (node) => node.props?.className === 'pg-controller-native-stage');
+  const mapStage = (tree) => f.find(tree, (node) => node.props?.className === 'pg-controller-map-stage');
+  const before = panel.stage();
+  assert.equal(native(before).props.style.display, 'flex');
+  assert.equal(mapStage(before).props.hidden, true);
+  assert.equal(slot(before).props.slot, 'conversation.content');
+  assert.deepEqual(slot(before).props.input, { variant: 'embedded', phase: 'active', hero: false });
+  panel.openMap();
+  const mapped = panel.stage();
+  assert.equal(native(mapped).props.style.display, 'none');
+  assert.equal(mapStage(mapped).props.hidden, false);
+  assert.deepEqual(slot(mapped).props.input, slot(before).props.input);
+  assert.equal(slot(mapped).props.options.slots.views, slot(before).props.options.slots.views, 'map retains the native chat view adapter');
+  panel.selectTask('second');
+  assert.match(text(panel.inspector()), /Second worker.*Second output/);
+  assert.doesNotMatch(text(panel.inspector()), /First worker|First output/);
+  assert.equal(findAll(panel.inspector(), (node) => node.props?.className === 'pg-constellation-node').length, 0);
+  assert.equal(mapStage(panel.stage()).props.hidden, false);
+  buttonLabeled(f, panel.stage(), '对话').props.onClick();
+  assert.equal(native(panel.stage()).props.style.display, 'flex');
+  assert.equal(mapStage(panel.stage()).props.hidden, true);
+  assert.match(text(panel.inspector()), /Second output/);
+  panel.openMap();
+  assert.equal(f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'second').props['aria-pressed'], true);
+});
+
+test('[phase2] telemetry excludes maintenance, preserves the full caption and opens the map without selecting a worker', async (t) => {
+  const caption = 'Inspecting the newest verified candidate and its complete scientific result';
+  const rows = [
+    { childId: 'old', label: 'Older worker', state: 'running', updatedAt: '2026-12-01T10:00:00Z', caption: { text: 'Older caption' } },
+    { childId: 'new', label: 'Current worker', state: 'running', updatedAt: '2026-12-01T11:00:00Z', caption: { text: caption } },
+    { childId: 'ended', label: 'Ended worker', state: 'ended', updatedAt: '2026-12-01T12:00:00Z', caption: { text: 'Finished caption' } },
+    { childId: 'maintenance', label: 'Maintenance', category: 'maintenance', state: 'running', updatedAt: '2026-12-02T12:00:00Z', caption: { text: 'Do not show maintenance' } },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const telemetry = () => f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  assert.match(telemetry().props['aria-label'], /2.*运行中.*0.*待处理/);
+  assert.ok(telemetry().props['aria-label'].includes(caption));
+  assert.doesNotMatch(text(telemetry()), /Do not show maintenance|Older caption|Finished caption/);
+  assert.equal(f.find(telemetry(), (node) => node.props?.className === 'pg-collaboration-caption').props.title, `Current worker · ${caption}`);
+  telemetry().props.onClick();
+  assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, false);
+  assert.match(text(panel.inspector()), /在协同图谱选择任务/);
+  assert.equal(findAll(panel.map(), (node) => node.props?.className === 'pg-constellation-node' && node.props['aria-pressed']).length, 0);
+});
+
+test('[phase2 capsule] the capsule toggles map and chat from every controller stage without changing navigation entries', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'worker', state: 'running', challenge: railChallenge }] });
+  const { f } = panel;
+  let content;
+  const renderSlot = panel.props.renderSlot;
+  panel.props.renderSlot = (name, input) => {
+    if (name === 'playground.controller.session') content = input;
+    return renderSlot(name, input);
+  };
+  const capsule = () => f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  for (const stage of ['chat', 'trajectory']) {
+    panel.render(); content.onStageChange(stage);
+    capsule().props.onClick();
+    panel.render();
+    assert.equal(content.stage, 'map', `${stage} enters map`);
+    capsule().props.onClick();
+    panel.render();
+    assert.equal(content.stage, 'chat', 'a second capsule click returns to chat');
+    assert.equal(capsule().props['aria-pressed'], false);
+    assert.match(capsule().props['aria-label'], /^打开协同图谱/);
+    assert.doesNotMatch(text(capsule()), /查看图谱|返回对话/);
+  }
+  capsule().props.onClick();
+  assert.equal(capsule().props['aria-pressed'], true);
+  assert.match(capsule().props['aria-label'], /^返回主控对话/);
+  assert.doesNotMatch(text(capsule()), /查看图谱|返回对话/);
+  buttonLabeled(f, panel.stage(), '协同图谱').props.onClick();
+  panel.render();
+  assert.equal(content.stage, 'map', 'explicit map navigation stays one-way');
+});
+
+test('[phase2 capsule] toggling retains map selection, filter and native chat adapter without focusing the map heading', async (t) => {
+  const second = { ...railChallenge, id: 'other-challenge', title: 'Other challenge' };
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'first', label: 'First worker', state: 'unknown', challenge: railChallenge },
+    { childId: 'second', label: 'Second worker', state: 'ended', challenge: second,
+      liveEnd: { stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'Keep this result' }] } },
+  ] });
+  const { f } = panel;
+  panel.selectTask('second');
+  const capsule = () => f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  const mapped = panel.stage();
+  const adapter = f.find(mapped, (node) => node.type === 'native-content').props.options.slots.views;
+  const picker = f.find(mapped, (node) => node.type === 'select' && node.props?.['aria-label'] === '赛题');
+  picker.props.onChange({ target: { value: JSON.stringify([railBase, railChallenge.id]) } });
+  let headingFocus = 0;
+  f.find(mapped, (node) => node.type === 'h2' && text(node) === '协同图谱').props.ref({ focus: () => headingFocus++ });
+  capsule().props.onClick();
+  assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-native-stage').props.style.display, 'flex');
+  capsule().props.onClick();
+  const returned = panel.stage();
+  const choice = f.find(returned, (node) => node.type === 'select' && node.props?.['aria-label'] === '赛题');
+  assert.equal(choice.props.value, JSON.stringify([railBase, railChallenge.id]));
+  assert.ok(f.find(returned, (node) => node.props?.['data-child-id'] === 'second').props['aria-pressed']);
+  assert.match(text(panel.inspector()), /Keep this result/);
+  assert.equal(f.find(returned, (node) => node.type === 'native-content').props.options.slots.views, adapter);
+  panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[2] === 'map');
+  assert.equal(headingFocus, 0, 'capsule toggling must not scroll the map back to its heading');
+});
+
+test('[phase2 capsule] map counts describe linked tasks independently of submission attempts', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'reading', label: 'Read challenge', mode: 'continuable', state: 'settled', attemptCount: 8, challenge: railChallenge },
+  ] });
+  const { f } = panel;
+  const map = panel.map();
+  assert.equal(findAll(map, (node) => node.props?.className === 'pg-constellation-node').length, 1);
+  assert.match(text(f.find(map, (node) => node.props?.className === 'pg-collaboration-hub')), /1 个执行单元/);
+  assert.equal(f.find(map, (node) => node.props?.className === 'pg-collaboration-scope'), undefined);
+});
+
+test('[phase2] telemetry pending quotas are scoped to the verified account and platform', async (t) => {
+  const rows = ['same', 'other-account', 'other-platform'].map((childId) => ({ childId, mode: 'continuable', state: 'running', challenge: railChallenge }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const byId = Object.fromEntries(rows.map(({ childId }) => [childId, { id: childId, parentId: 'controller', workspaceId: 'ws', projectionValues: {
+    playgroundTask: { task: { challengeId: railChallenge.id, baseUrl: childId === 'other-platform' ? 'https://other.example.test' : railBase },
+      submission: { ...railQuota, requestId: childId, expectedAccount: { id: childId === 'other-account' ? 'someone-else' : railAccount } } },
+  } }]));
+  panel.props.useSessions = (select) => select({ ids: Object.keys(byId), byId, projectionsBySession: {} });
+  const signIn = (id, base = railBase) => f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id }, base);
+  const label = () => f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry').props['aria-label'];
+  signIn(railAccount);
+  assert.match(label(), /3.*运行中.*1.*待处理/);
+  signIn('unrelated-account');
+  assert.match(label(), /3.*运行中.*0.*待处理/);
+  signIn(railAccount, 'https://unrelated.example.test');
+  assert.match(label(), /3.*运行中.*0.*待处理/);
+});
+
+test('[phase2 review] telemetry consumes a decision receipt before the old projection refreshes', async (t) => {
+  const panel = await rightRailFixture(t, { rows: [{ childId: railSession, mode: 'continuable', state: 'ended', challenge: railChallenge }] });
+  let projected = { ...railQuota };
+  const controller = review146ControllerState(panel, () => review146Ready(projected));
+  controller.signIn(railAccount);
+  const label = () => panel.f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry').props['aria-label'];
+  assert.match(label(), /· 1 待处理/);
+  assert.ok(panel.button(panel.renderElement(controller.workflow()), railQuotaLabel));
+  const version = (request) => JSON.stringify([request.requestId, request.status]);
+  const request = { ...projected, status: 'dispatched' };
+  const key = JSON.stringify([railAccount, railBase, 'ws', railSession, railChallenge.id, undefined]);
+  panel.props.submissionChanges.set(new Map([[key, { version: version(request), previous: new Set([version(projected)]), request }]]));
+  assert.equal(panel.button(panel.renderElement(controller.workflow()), railQuotaLabel), undefined);
+  assert.match(label(), /· 0 待处理/, 'accepted decision and attention count must agree while the projection is stale');
+  projected = { ...railQuota, requestId: 'next-confirmation' };
+  assert.match(label(), /· 1 待处理/, 'an earlier receipt cannot suppress a new decision');
+});
+
+test('[phase2 review] telemetry excludes quota requests that the attention action cannot offer', async (t) => {
+  const panel = await rightRailFixture(t, { rows: [{ childId: railSession, mode: 'continuable', state: 'ended', challenge: railChallenge }] });
+  let projected = railQuota;
+  const controller = review146ControllerState(panel, () => review146Ready(projected));
+  controller.signIn(railAccount);
+  const label = () => panel.f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry').props['aria-label'];
+  for (const fields of [{ workspaceId: 'other-workspace' }, { baseUrl: 'https://other.example.test' }, { policy: { askFirst: false } }]) {
+    projected = { ...railQuota, ...fields };
+    assert.equal(panel.button(panel.renderElement(controller.workflow()), railQuotaLabel), undefined);
+    assert.match(label(), /· 0 待处理/, JSON.stringify(fields));
+  }
+});
+
+test('[phase2 review] map keeps child projections readable with the rail hidden and stops off the controller page', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{
+    childId: railSession, mode: 'continuable', state: 'ended', challenge: railChallenge,
+    liveEnd: { stopReason: 'completed' }, attemptCount: 1,
+  }] });
+  const { f } = panel;
+  const reads = [];
+  panel.props.useSessionAccess = () => true;
+  panel.props.refreshProjections = async (id) => reads.push(id);
+  panel.props.useSessions = (select) => select({ ids: [railSession], byId: {
+    [railSession]: { id: railSession, parentId: 'controller', workspaceId: 'ws' },
+  }, projectionsBySession: {} });
+  const readers = () => findAll(panel.render(), (node) => node.type?.name === 'RailProjectionReader');
+  assert.equal(readers().length, 1);
+  f.find(panel.render(), (node) => node.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
+  panel.openMap();
+  assert.equal(readers().length, 1);
+  const reader = readers()[0];
+  f.render(reader.type, reader.props);
+  panel.runEffects((effect) => effect.deps?.[0]?.pending);
+  await settle();
+  assert.deepEqual(reads, [railSession]);
+  buttonLabeled(f, panel.stage(), '对话').props.onClick();
+  assert.equal(readers().length, 0);
+  panel.openMap();
+  f.find(panel.render(), (node) => node.props?.role === 'tab' && text(node) === '赛题').props.onClick();
+  assert.equal(readers().length, 0);
+});
+
+test('[phase2 review] linked multi-task handoffs retain their challenge after the full task list arrives', async (t) => {
+  const firstChallenge = { id: 'unrelated-first', title: 'Unrelated first challenge', baseUrl: noticeScope };
+  const requestedChallenge = { id: challengeCard.id, title: 'Requested challenge', baseUrl: noticeScope };
+  const first = { childId: 'unrelated', label: 'Unrelated active worker', state: 'running', challenge: firstChallenge };
+  const targets = ['requested-1', 'requested-2'].map((childId) => ({ childId, label: childId, state: 'unknown', challenge: requestedChallenge }));
+  const fullPoll = deferred();
+  const h = await controllerHandoffHarness(t, {
+    workspaceId: 'one', inspections: { one: existingController('main-one') }, query: noticeQuery(singleNotice),
+    dispatch: ({ sessionId }) => ({ kind: 'linked', sessionId, childIds: targets.map(({ childId }) => childId) }),
+    controllerTasks: () => fullPoll.promise,
+    controllerChallengeTasks: async () => ({ kind: 'ready', linkedChildIds: targets.map(({ childId }) => childId), rows: targets }),
+  });
+  await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
+  h.chooseModalWorkspace('one');
+  await h.modalButton('确认交给主控').props.onClick();
+  const visibleGroup = () => h.f.find(h.view(), (node) => node.props?.className === 'pg-collaboration-group' && !node.props.hidden);
+  assert.match(text(visibleGroup()), /Requested challenge/);
+  await h.refresh();
+  fullPoll.resolve({ kind: 'ready', rows: [first, ...targets] });
+  await settle();
+  assert.match(text(visibleGroup()), /Requested challenge/);
+  const map = h.f.find(h.view(), (node) => node.type === 'controller-slot').props.data.map;
+  assert.deepEqual(map.props.destination, { baseUrl: noticeScope, id: challengeCard.id });
+  const delayedMap = () => {
+    h.f.effects.length = 0;
+    return h.f.expand(map, ['CollaborationMap', 'ChallengeGroup', 'WorkerCard'], 'delayed-native-map');
+  };
+  let mounted = delayedMap();
+  assert.match(text(h.f.find(mounted, (node) => node.props?.className === 'pg-collaboration-group' && !node.props.hidden)), /Requested challenge/);
+  const cleanups = h.f.effects.splice(0).map((effect) => effect());
+  t.after(() => cleanups.reverse().forEach((cleanup) => cleanup?.()));
+  h.f.find(mounted, (node) => node.type === 'select').props.onChange({ target: { value: JSON.stringify([noticeScope, 'unrelated-first']) } });
+  mounted = delayedMap();
+  assert.match(text(h.f.find(mounted, (node) => node.props?.className === 'pg-collaboration-group' && !node.props.hidden)), /Unrelated first challenge/,
+    'after reaching the handoff destination, the user can still select another challenge');
+});
+
+test('[phase2 review] multiple projection failures stay in one notice inside the scrolling pane', async (t) => {
+  const rows = Array.from({ length: 24 }, (_, index) => ({ childId: `worker-${index}`, mode: 'continuable', state: 'unknown', challenge: railChallenge }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  Object.assign(panel.props, {
+    useSessionAccess: () => true, refreshProjections: async () => {},
+    useSessions: (select) => select({ ids: rows.map((row) => row.childId),
+      byId: Object.fromEntries(rows.map(({ childId }) => [childId, { id: childId, parentId: 'controller', workspaceId: 'ws' }])),
+      projectionsBySession: Object.fromEntries(rows.map(({ childId }) => [childId, { state: 'error' }])) }),
+  });
+  const { f } = panel;
+  const rendered = f.expand(panel.render(), ['RailProjectionReader'], 'projection-layout');
+  assert.equal((rendered.props.children || []).flat(Infinity).filter((node) => node?.props?.className === 'pg-error').length, 0);
+  const disposers = f.effects.splice(0).filter((effect) => effect.deps?.[2] === true).map((effect) => effect());
+  t.after(() => disposers.forEach((dispose) => dispose?.()));
+  const notices = (tree) => findAll(tree, (node) => node.props?.['data-projection-errors']);
+  const content = f.find(panel.sidebar(), (node) => node.props?.className === 'pg-controller-task-content');
+  assert.equal(notices(content).length, 1);
+  assert.match(text(notices(content)[0]), /24 个任务/);
+  f.find(panel.render(), (node) => node.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
+  panel.openMap();
+  assert.equal(notices(panel.map()).length, 1);
+  assert.match(text(notices(panel.map())[0]), /24 个任务/);
+  assert.equal(notices(panel.sidebar()).length, 0);
+  disposers.forEach((dispose) => dispose?.());
+  assert.equal(notices(panel.map()).length, 0, 'resolved or unmounted readers clear their failure reports');
+});
+
+test('[phase2] empty and maintenance-only maps do not invent competition workers or telemetry', async (t) => {
+  for (const rows of [[], [{ childId: 'maintenance', category: 'maintenance', state: 'running', label: 'Background sync' }]]) {
+    const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+    const { f } = panel;
+    assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry'), undefined);
+    assert.equal(findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group').length, 0);
+    if (!rows.length) assert.match(text(panel.map()), /暂无任务/);
+    else {
+      const disclosure = f.find(panel.map(), (node) => node.type === 'details');
+      assert.ok(!disclosure.props.open);
+      assert.match(text(disclosure), /后台维护.*Background sync/);
+      assert.equal(findAll(disclosure, (node) => node.props?.className === 'pg-constellation-node').length, 1);
+    }
+  }
+});
+
+test('[phase2] map failure exposes a retry and recovers to the real empty state', async (t) => {
+  let failed = true;
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: () => {
+    if (failed) throw Error('fixture unavailable');
+    return [];
+  } });
+  const { f } = panel;
+  panel.openMap();
+  assert.match(text(panel.map()), /无法读取任务/);
+  assert.doesNotMatch(text(panel.map()), /正在读取任务|暂无任务/);
+  failed = false;
+  buttonLabeled(f, panel.map(), '刷新任务').props.onClick();
+  panel.render(); panel.refreshTaskReader(); await settle();
+  assert.match(text(panel.map()), /暂无任务/);
+  assert.doesNotMatch(text(panel.map()), /无法读取任务/);
+});
+
+function attachMapGeometry(f) {
+  const listeners = new Map();
+  const observers = new Set();
+  const browser = {
+    ResizeObserver: class {
+      constructor(callback) { this.callback = callback; observers.add(this); }
+      observe() {}
+      disconnect() { observers.delete(this); }
+    },
+    addEventListener: (name, callback) => listeners.set(name, callback),
+    removeEventListener: (name, callback) => { if (listeners.get(name) === callback) listeners.delete(name); },
+  };
+  const rect = (left, top, width = 100, height = 100) => ({ left, top, right: left + width, bottom: top + height, width, height });
+  f.setCommitRefs((tree) => {
+    for (const node of findAll(tree, (node) => typeof node.type === 'string' && node.props?.ref)) {
+      const isGraph = node.props.className === 'pg-collaboration-graph';
+      const isHub = node.props.className === 'pg-collaboration-hub';
+      if (!isGraph && !isHub && node.props.className !== 'pg-constellation-node') continue;
+      const bounds = isGraph ? rect(0, 0, 800, 600) : isHub ? rect(0, 100)
+        : rect((node.props.style['--pg-map-column'] - 1) * 200, (node.props.style['--pg-map-row'] - 1) * 100);
+      const dom = { ownerDocument: { defaultView: browser }, getBoundingClientRect: () => bounds };
+      if (typeof node.props.ref === 'function') node.props.ref(dom);
+      else node.props.ref.current = dom;
+    }
+  });
+  return () => { for (const observer of [...observers]) observer.callback(); };
+}
+
+test('[phase2] unannotated workers use a stationary circular hub and a balanced fan of workers', async (t) => {
+  const rows = ['a', 'b', 'c', 'd', 'e'].map((childId, index) => ({ childId, label: childId, challenge: railChallenge,
+    state: index === 0 ? 'running' : 'unknown', caption: { text: `Caption ${childId}` } }));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const resize = attachMapGeometry(f);
+  panel.openMap(); panel.map(); resize();
+  const map = panel.map();
+  const hub = f.find(map, (node) => node.props?.className === 'pg-collaboration-hub');
+  assert.match(text(hub), /工作区主控.*5 个执行单元/);
+  assert.equal(hub.props.style['--pg-map-rows'], 5);
+  assert.equal(f.find(map, (node) => node.props?.className === 'pg-collaboration-graph').props['data-explicit'], false);
+  const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
+  assert.deepEqual(cards.map((node) => [node.props.style['--pg-map-column'], node.props.style['--pg-map-row']]), [[2, 1], [2, 2], [2, 3], [2, 4], [2, 5]]);
+  const paths = findAll(map, (node) => node.type === 'path' && node.props['data-kind']);
+  assert.equal(paths.length, 5);
+  assert.ok(paths.every((node) => node.props['data-kind'] === 'delegation'));
+  assert.equal(paths.filter((node) => node.props['data-running']).length, 1);
+  assert.equal(findAll(hub, (node) => node.props?.['data-running']).length, 0);
+});
+
+test('[collaboration polish] actual controller.tasks rows render plan, solve and review columns with evidence-labelled edges', async (t) => {
+  const roles = [
+    ['baseline', { role: 'plan' }],
+    ['solve', { role: 'solve', dependsOn: ['baseline'], statusLine: 'Testing a candidate' }],
+    ['review', { role: 'review', reviews: [{ childId: 'solve', verdict: 'needs_fix' }] }],
+  ];
+  const controller = createControllerTasks({
+    ctx: {
+      agents: new Map(),
+      sessionController: { projections: async () => ({ kind: 'sequenced', asOfSeq: 1, values: {
+        subagentCatalog: roles.map(([id]) => ({ id, mode: 'external', label: id, createdAt: 100 })),
+        playgroundController: { taskChallenges: Object.fromEntries(roles.map(([id, collaboration]) => [id, { ...railChallenge, collaboration }])) },
+        playgroundControllerNotices: [],
+      } }) },
+    },
+    getService: () => undefined,
+    inspect: async () => ({ kind: 'existing', sessionId: 'controller' }),
+    baseUrl: railChallenge.baseUrl,
+  });
+  controller.observeStart({ id: 'solve', runId: 'test', provider: 'spawn' });
+  const result = await controller.tasks({ workspaceId: 'ws', sessionId: 'controller' });
+  assert.equal(result.kind, 'ready');
+  assert.deepEqual(result.rows.map((row) => row.collaboration.role), ['plan', 'solve', 'review']);
+  assert.ok(result.rows.every((row) => row.role === undefined));
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: result.rows });
+  const resize = attachMapGeometry(panel.f);
+  panel.openMap(); panel.map(); resize();
+  const map = panel.map();
+  assert.equal(panel.f.find(map, (node) => node.props?.className === 'pg-collaboration-graph').props['data-explicit'], true);
+  const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
+  assert.deepEqual(cards.map((node) => node.props.style['--pg-map-column']), [1, 2, 3]);
+  assert.match(cards[0].props['aria-label'], /Agent 报告 · 拆解/);
+  assert.match(cards[1].props['aria-label'], /Testing a candidate.*Agent 报告 · 求解/);
+  assert.match(cards[2].props['aria-label'], /Agent 报告 · 核对/);
+  const paths = findAll(map, (node) => node.type === 'path' && node.props['data-kind']);
+  assert.deepEqual(paths.map((node) => node.props['data-kind']), ['depends', 'reviews']);
+  assert.ok(paths.every((node) => node.props.d.startsWith('M ')));
+  assert.equal(paths[0].props['data-running'], true);
+  const verdict = panel.f.find(map, (node) => node.props?.className === 'pg-collaboration-verdict');
+  assert.match(text(verdict), /Agent 报告.*needs_fix/);
+});
+
+test('[phase2] explicit graph relations preserve dependency direction and dashed review verdicts', async (t) => {
+  const rows = [
+    { childId: 'baseline', label: 'Baseline', role: 'baseline', state: 'ended', challenge: railChallenge },
+    { childId: 'solve', label: 'Solver', role: 'solve', state: 'running', challenge: railChallenge,
+      dependsOn: ['baseline', 'baseline', 'missing', 'solve'], caption: { text: 'Running controlled experiment' } },
+    { childId: 'review', label: 'Reviewer', role: 'review', state: 'ended', challenge: railChallenge,
+      reviews: [{ childId: 'solve', verdict: 'needs_fix' }, { childId: 'solve', verdict: 'duplicate' }, { childId: 'missing' }, 'review'] },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const resize = attachMapGeometry(f);
+  panel.openMap(); panel.map(); resize();
+  const map = panel.map();
+  assert.equal(f.find(map, (node) => node.props?.className === 'pg-collaboration-hub'), undefined);
+  assert.deepEqual(findAll(map, (node) => node.props?.className === 'pg-collaboration-column').map(text), ['拆解与基线', '并行求解', '交叉核对']);
+  const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
+  assert.deepEqual(cards.map((node) => node.props.style['--pg-map-column']), [1, 2, 3]);
+  assert.match(cards[1].props['aria-label'], /Agent 报告.*依赖: Baseline/);
+  assert.match(cards[2].props['aria-label'], /核对: Solver.*needs_fix/);
+  const paths = findAll(map, (node) => node.type === 'path' && node.props['data-kind']);
+  assert.deepEqual(paths.map((node) => node.props['data-kind']), ['depends', 'reviews']);
+  assert.match(paths[0].props.d, /^M 100 150 .*200 150$/);
+  assert.match(paths[1].props.d, /^M 400 150 C .*300 150$/);
+  assert.equal(paths[0].props['data-running'], true);
+  assert.equal(paths[1].props['data-running'], false, 'a finished reviewer does not animate because the reviewed solver is running');
+  const verdict = f.find(map, (node) => node.props?.className === 'pg-collaboration-verdict');
+  assert.match(text(f.find(verdict, (node) => node.type === 'title')), /Agent 报告.*needs_fix/);
+  assert.doesNotMatch(text(verdict), /duplicate/);
+  const styles = findAll(map, (node) => node.type === 'style').flatMap((node) => node.props.children).join('');
+  assert.match(styles, /path\[data-kind=reviews\][^{]*\{[^}]*stroke-dasharray/);
+  assert.match(styles, /prefers-reduced-motion:reduce[^]*animation:none/);
+});
+
+
+test('[phase2] a narrow inspector makes the mounted native stage inert and releases it on close or resize', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'child', label: 'Child', state: 'running', challenge: railChallenge }] });
+  const { f } = panel;
+  const observers = new Set();
+  const listeners = new Set();
+  const focused = [];
+  const composer = {};
+  const browser = {
+    ResizeObserver: class {
+      constructor(callback) { this.callback = callback; observers.add(this); }
+      observe(target) { assert.equal(target, body); }
+      disconnect() { observers.delete(this); }
+    },
+    addEventListener: (name, callback) => { assert.equal(name, 'resize'); listeners.add(callback); },
+    removeEventListener: (name, callback) => { assert.equal(name, 'resize'); listeners.delete(callback); },
+  };
+  const document = { defaultView: browser, activeElement: composer };
+  const chat = { inert: false, contains: (element) => element === composer };
+  const body = { clientWidth: 600, ownerDocument: document, querySelector: (selector) => {
+    assert.equal(selector, '.pg-controller-chat'); return chat;
+  } };
+  const heading = { focus: () => { focused.push('inspector'); document.activeElement = heading; } };
+  const mountRefs = (tree) => {
+    f.find(tree, (node) => node.props?.className === 'pg-controller-body')?.props.ref(body);
+    for (const node of findAll(tree, (node) => node.type === 'h2' && typeof node.props?.ref === 'function')) node.props.ref(heading);
+  };
+  f.find(panel.render(), (node) => node.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
+  f.setCommitRefs(mountRefs);
+  panel.render();
+  assert.equal(chat.inert, false);
+  f.find(panel.render(), (node) => node.props?.['aria-label'] === '显示任务侧栏').props.onClick();
+  panel.render();
+  assert.equal(chat.inert, true);
+  assert.deepEqual(focused, ['inspector'], 'focus leaves the composer before its ancestor becomes inert');
+  assert.ok(f.find(panel.stage(), (node) => node.type === 'native-content'));
+  body.clientWidth = 1000;
+  for (const observer of [...observers]) observer.callback();
+  assert.equal(chat.inert, false);
+  body.clientWidth = 600;
+  for (const listener of [...listeners]) listener();
+  assert.equal(chat.inert, true);
+  buttonLabeled(f, panel.stage(), '协同图谱').props.onClick();
+  panel.render();
+  assert.equal(chat.inert, false);
+  panel.selectTask('child');
+  assert.equal(chat.inert, true);
+  buttonLabeled(f, panel.inspector(), '关闭详情').props.onClick();
+  panel.render();
+  assert.equal(chat.inert, false);
+  assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, false);
+  panel.selectTask('child');
+  assert.equal(chat.inert, true);
+  const attempts = [];
+  f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'child').props.ref({
+    focus: () => attempts.push({ target: 'card', inert: chat.inert }),
+  });
+  f.find(panel.render(), (node) => node.props?.['aria-label'] === '隐藏任务侧栏').props.ref({
+    focus: () => attempts.push({ target: 'toggle', inert: chat.inert }),
+  });
+  panel.sidebar().props.onKeyDown({ key: 'Escape', preventDefault() {} });
+  assert.deepEqual(attempts, [], 'Escape waits for the pane to close before restoring focus');
+  panel.render();
+  panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[0] === 'child' && effect.deps[1] === false);
+  assert.deepEqual(attempts, [{ target: 'toggle', inert: false }]);
+  f.unmount(f.registrations.get('main').Component);
+  assert.equal(listeners.size, 0);
+  assert.equal(observers.size, 0);
+});
+
+test('[phase2] closing an inspector returns focus to the map heading if its selected card is hidden', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'one', label: 'First worker', state: 'running', challenge: railChallenge },
+    { childId: 'two', label: 'Second worker', state: 'unknown', challenge: { ...railChallenge, id: 'second-challenge' } },
+  ] });
+  const { f } = panel;
+  panel.selectTask('one');
+  const selected = f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'one');
+  const focused = [];
+  selected.props.ref({ getClientRects: () => [], focus: () => focused.push('hidden-card') });
+  const picker = f.find(panel.map(), (node) => node.type === 'select');
+  picker.props.onChange({ target: { value: JSON.stringify([railBase, 'second-challenge']) } });
+  const groups = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group');
+  assert.equal(groups[0].props.hidden, true);
+  assert.equal(groups[1].props.hidden, false);
+  f.find(panel.map(), (node) => node.type === 'h2').props.ref({ focus: () => focused.push('map-heading') });
+  buttonLabeled(f, panel.inspector(), '关闭详情').props.onClick();
+  panel.render();
+  panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[0] === '');
+  assert.deepEqual(focused, ['map-heading']);
+  assert.equal(findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group').length, 2, 'both challenge groups stay mounted');
+});
+
+test('[four-phase] the compact map toolbar open scoped drawers while retaining native chat and map selection', async (t) => {
+  const challenge = { id: 'integrated', title: 'Integrated challenge', baseUrl: 'https://example.test/api' };
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'solver', label: 'Solver', state: 'running', challenge }] });
+  const { f } = panel;
+  panel.props.solutionPicker = async () => ({ ok: true, tasks: [] });
+  const assertOverlay = (element, drawer) => {
+    const tree = f.render(element.type, element.props);
+    assert.equal(tree.props['data-drawer'], drawer);
+    const css = findAll(tree, (node) => node.type === 'style').map((node) => node.props.children.join('')).join('\n');
+    const backdrop = css.match(/\.pg-drawer-backdrop\s*\{([^}]*)\}/)?.[1];
+    assert.ok(backdrop, `${drawer} injects its own overlay styles without Workbench`);
+    for (const declaration of ['position:fixed', 'inset:0', 'z-index:40', 'display:flex', 'justify-content:flex-end']) {
+      assert.ok(backdrop.split(';').includes(declaration), `${drawer}: ${declaration}`);
+    }
+    assert.match(css, /\.pg-drawer\{[^}]*box-sizing:border-box;[^}]*width:min\(640px,100vw\);[^}]*height:100%;[^}]*overflow:auto/);
+  };
+  panel.selectTask('solver');
+  const mapBar = f.find(panel.map(), (node) => node.type?.name === 'ChallengeActionBar');
+  assert.equal(mapBar.props.active, true);
+  assert.equal(mapBar.props.workspaceId, 'ws');
+  assert.equal(mapBar.props.controllerId, 'controller');
+  assert.equal(mapBar.props.baseUrl, challenge.baseUrl);
+  let bar = f.render(mapBar.type, mapBar.props);
+  buttonLabeled(f, bar, '题面与规则').props.onClick();
+  bar = f.render(mapBar.type, mapBar.props);
+  const statement = f.find(bar, (node) => node.type?.name === 'ChallengeDetailDrawer');
+  assert.equal(statement.props.initialTab, 'statement');
+  assert.equal(statement.props.baseUrl, challenge.baseUrl);
+  assertOverlay(statement, 'challenge');
+  assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, false);
+  const statementTree = f.render(statement.type, statement.props);
+  assert.equal(f.find(statementTree, buttonLabelled('开始参赛任务')), undefined);
+  buttonLabeled(f, statementTree, '回到主控对话').props.onClick();
+  assert.equal(f.find(f.render(mapBar.type, mapBar.props), (node) => node.type?.name === 'ChallengeDetailDrawer'), undefined);
+  panel.render();
+  assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, true);
+  panel.openMap();
+  bar = f.render(mapBar.type, mapBar.props);
+  buttonLabeled(f, bar, '请求提交').props.onClick();
+  const picker = f.find(f.render(mapBar.type, mapBar.props), (node) => node.type?.name === 'SolutionPickerDrawer');
+  assert.equal(picker.props.mode, 'submit');
+  assert.equal(picker.props.challenge.id, challenge.id);
+  assert.equal(picker.props.solutionPicker, panel.props.solutionPicker);
+  assertOverlay(picker, 'solution-picker');
+  picker.props.close();
+  buttonLabeled(f, f.render(mapBar.type, mapBar.props), '官方预检').props.onClick();
+  const preflight = f.find(f.render(mapBar.type, mapBar.props), (node) => node.type?.name === 'SolutionPickerDrawer');
+  assert.equal(preflight.props.mode, 'preflight');
+  assertOverlay(preflight, 'solution-picker');
+  preflight.props.close();
+  panel.openMap();
+  assert.equal(f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'solver').props['aria-pressed'], true);
+});
+
+
+
+test('collaboration map keeps viewport drawers uncontained and telemetry neutral when pressed', () => {
+  assert.doesNotMatch(collaborationMapCss, /\bcontainer(?:-type)?\s*:/);
+  assert.doesNotMatch(collaborationMapCss, /@container/);
+  assert.match(collaborationMapCss, /@media \(max-width:960px\)\{\.pg-collaboration-toolbar\{flex-wrap:wrap\}/);
+  assert.doesNotMatch(collaborationMapCss, /\.pg-collaboration-telemetry\[aria-pressed=true\]/);
+  assert.match(collaborationMapCss, /\.pg-collaboration-telemetry:hover\{/);
+  assert.match(collaborationMapCss, /\.pg-collaboration-telemetry:focus-visible\{[^}]*outline:/);
+});
+
+async function compactSotaFixture(t, query) {
+  const drawer = await challengeDrawerHarness(t);
+  const opened = drawer.open();
+  opened.element.props.baseUrl = 'https://example.test/api';
+  await drawer.respond(0, challengeDetail());
+  const element = drawer.f.find(drawer.view(), (node) => node.type?.name === 'SotaSummary');
+  assert.ok(element, 'the overview owns the single-challenge score strip');
+  const props = { ...element.props, query, account: 'owner' };
+  const view = renderWithEffects(drawer.f, element, (node, extra) => drawer.f.render(node.type, { ...props, ...extra }));
+  drawer.unmountDrawer();
+  t.after(() => view.unmount());
+  return { ...drawer, view };
+}
+
+test('[constellation] compact SOTA uses only verified own final scores and proportional progress', async (t) => {
+  const calls = [];
+  const fixture = await compactSotaFixture(t, async (input) => {
+    calls.push(input);
+    return input.action === 'challenge_leaderboard'
+      ? { ok: true, challengeId: challengeCard.id, baseUrl: 'https://example.test', sota: { score: 84 } }
+      : { ok: true, baseUrl: 'https://example.test', items: [
+        { challengeId: challengeCard.id, authorId: 'owner', score: 61.6667, scoringState: { scoreIsFinal: true } },
+        { challengeId: challengeCard.id, authorId: 'foreign', score: 99, scoringState: { scoreIsFinal: true } },
+        { challengeId: challengeCard.id, authorId: 'owner', score: 90 },
+        { challengeId: 'other', authorId: 'owner', score: 100, scoringState: { scoreIsFinal: true } },
+      ] };
+  });
+  fixture.view.update(); await settle();
+  const tree = fixture.view.update();
+  assert.match(text(tree), /我的最佳\s+61.67 \/\s+榜首 SOTA\s+84/);
+  const track = fixture.f.find(tree, (node) => node.props?.className === 'pg-sota-track');
+  assert.ok(Math.abs(parseFloat(track.props.children[0].props.style.width) - 73.4127) < .01);
+  assert.deepEqual(calls.map(({ action }) => action).sort(), ['challenge_leaderboard', 'my_attempts']);
+  const history = calls.find(({ action }) => action === 'my_attempts');
+  assert.equal(history.expectedAccountId, 'owner');
+  assert.equal(history.includeAttemptEvidence, true);
+  assert.equal(findAll(tree, (node) => node.type === 'table').length, 0);
+});
+
+test('[constellation] compact SOTA discards delayed old-account results and suspends hidden reads', async (t) => {
+  const pending = [];
+  const fixture = await compactSotaFixture(t, (input, signal) => new Promise((resolve) => pending.push({ input, signal, resolve })));
+  fixture.view.update(); await settle();
+  fixture.view.update({ account: 'next' }); await settle();
+  assert.equal(pending[0].signal.aborted, true);
+  pending[0].resolve({ ok: true, baseUrl: 'https://example.test', items: [
+    { challengeId: challengeCard.id, authorId: 'owner', score: 99, scoringState: { scoreIsFinal: true } },
+  ] });
+  pending[3].resolve({ ok: true, challengeId: challengeCard.id, baseUrl: 'https://example.test', sota: null });
+  pending[2].resolve({ ok: true, baseUrl: 'https://example.test', items: [] });
+  await settle();
+  assert.match(text(fixture.view.update({ account: 'next' })), /我的最佳\s+— \/\s+榜首 SOTA\s+—/);
+  const count = pending.length;
+  fixture.view.update({ account: 'next', active: false }); await settle();
+  assert.equal(pending.length, count);
+  assert.equal(pending[2].signal.aborted, true);
+});
+
+test('[constellation] circular shapes and selected halo preserve keyboard focus', () => {
+  for (const selector of [
+    '.pg-constellation-orb',
+    '.pg-constellation-node[data-tone=running] .pg-constellation-orb::after',
+    '.pg-constellation-core', '.pg-constellation-core>span', '.pg-collaboration-telemetry-dot',
+  ]) {
+    const rule = collaborationMapCss.split(`${selector}{`)[1]?.split('}')[0];
+    assert.ok(rule, selector);
+    assert.match(rule, /border-radius:9999px/);
+    assert.match(rule, /corner-shape:round/);
+  }
+  const selected = collaborationMapCss.split('.pg-constellation-node[aria-pressed=true] .pg-constellation-orb{')[1].split('}')[0];
+  assert.match(selected, /border-color:var\(--pg-accent\)/);
+  assert.match(selected, /background:var\(--pg-accent-soft\)/);
+  assert.match(selected, /box-shadow:0 0 0 5px var\(--pg-accent-soft\)/);
+  assert.doesNotMatch(selected, /outline(?:-offset)?:/);
+  assert.match(collaborationMapCss, /\.pg-constellation-node:focus-visible[^{}]*\{[^}]*outline:2px solid var\(--pg-accent\)/);
+});
+
+for (const [language, state, evidenceLabel] of [
+  ['zh', '已收到历史结果', 'Agent 报告'],
+  ['en', 'Received a previous result', 'Agent report'],
+]) {
+  test(`[constellation] evidence omits repeated caption state in ${language}`, async (t) => {
+    const panel = await codexSidebarFixture(t, undefined, {
+      browser: { localStorage: { getItem: (key) => key.endsWith('ui-language') ? language : null } },
+      taskRows: [
+        { childId: 'same', state: 'settled', challenge: railChallenge,
+          terminalText: 'Historical report', caption: { text: state } },
+        { childId: 'different', state: 'settled', challenge: railChallenge,
+          terminalText: 'Historical report', caption: { text: 'Distinct summary' } },
+      ],
+    });
+    for (const id of ['same', 'different']) {
+      const card = panel.f.find(panel.map(), (node) => node.props?.['data-child-id'] === id);
+      const evidence = panel.f.find(card, (node) => node.props?.className === 'pg-constellation-evidence');
+      assert.equal(text(evidence).trim(), id === 'same' ? evidenceLabel : `${evidenceLabel}  · ${state}`);
+      assert.equal(panel.f.find(evidence, (node) => node.props?.['data-evidence'] === 'report').props.children[0], evidenceLabel);
+      assert.ok(card.props['aria-label'].includes(state));
+      assert.ok(card.props['aria-label'].includes(evidenceLabel));
+    }
+  });
+}
+
+test('[constellation] header has one caption toggle, scoped actions and no global score or frontier', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'worker', state: 'running', challenge: railChallenge, caption: { text: 'Checking candidate' } },
+  ] });
+  const { f } = panel;
+  const header = f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-chat-head');
+  assert.equal(f.find(header, (node) => node.type === 'h2').props.title, 'controller');
+  assert.doesNotMatch(text(header), /已初始化|SOTA|查看图谱|返回对话|冲榜差距/);
+  assert.equal(findAll(header, (node) => node.props?.className === 'pg-collaboration-telemetry').length, 1);
+  assert.equal(f.find(panel.sidebar(), (node) => node.props?.className === 'pg-controller-list-entry'), undefined);
+  const views = f.find(header, (node) => node.props?.className === 'pg-controller-view-switch');
+  assert.deepEqual(findAll(views, (node) => node.type === 'button').map((node) => node.props['aria-label']), ['对话', '协同图谱']);
+  panel.openMap();
+  const map = panel.map();
+  assert.doesNotMatch(text(map), /这里展示|https?:|已提交|已出分|查看分数|冲榜对比/);
+  const action = f.find(map, (node) => node.type?.name === 'ChallengeActionBar');
+  const bar = f.render(action.type, action.props);
+  assert.deepEqual(findAll(bar, (node) => node.type === 'button').map(text), ['题面与规则', '官方预检', '请求提交']);
+  const worker = f.find(map, (node) => node.props?.className === 'pg-constellation-node');
+  assert.equal(worker.props.type, 'button');
+  assert.equal(worker.props['data-tone'], 'running');
+  assert.ok(f.find(worker, (node) => node.props?.className === 'pg-constellation-orb'));
+});
+
+for (const failure of ['failed', 'metadataStale', 'periodsStale']) {
+  for (const late of ['resolve', 'reject']) {
+    test(`[pr207] ${failure} permits toolbar retry during a manual refresh and ignores late ${late}`, async (t) => {
+      const rounds = new Map();
+      const pending = deferred(), replacement = deferred();
+      let replacedSignal;
+      const page = await homeFixture(t, undefined, { query: async (input, signal) => {
+        if (input.action !== 'home_section') return homeSectionReply(homeReply, input);
+        const round = (rounds.get(input.section) ?? 0) + 1;
+        rounds.set(input.section, round);
+        if (round === 2 && input.section === 'participation') {
+          replacedSignal = signal;
+          return pending.promise;
+        }
+        if (round === 3 && input.section === 'feed') return replacement.promise;
+        if (round === 2 && input.section === 'competitions') {
+          if (failure === 'failed') return { ok: false };
+          const response = homeSectionReply(homeReply, input);
+          return failure === 'metadataStale' ? { ...response, metadataStale: true }
+            : { ...response, value: response.value.map((item) => ({ ...item, periodsStale: true })) };
+        }
+        return homeSectionReply(homeReply, input);
+      } });
+      await page.mount();
+      const original = overviewRefresh(page).props.onClick();
+      await settle();
+      assert.match(text(page.renderHome()), failure === 'failed' ? /读取失败/ : failure === 'metadataStale' ? /赛事信息暂未同步/ : /有赛程未更新/);
+      const retry = overviewRefresh(page);
+      assert.equal(retry.props['aria-busy'], true);
+      assert.equal(retry.props['aria-disabled'], false);
+      const retried = retry.props.onClick();
+      await settle();
+      assert.equal(replacedSignal.aborted, true);
+      assert.equal(overviewRefresh(page).props['aria-disabled'], true);
+      if (late === 'resolve') pending.resolve({ ok: true, value: 999999, updatedAt: Date.now() });
+      else pending.reject(Error('replaced read failed'));
+      await original;
+      assert.equal(overviewRefresh(page).props['aria-busy'], true);
+      assert.doesNotMatch(text(page.renderHome()), /999999/);
+      replacement.resolve(homeSectionReply(homeReply, { section: 'feed' }));
+      await retried;
+      assert.equal(overviewRefresh(page).props['aria-busy'], false);
+      assert.equal(overviewRefresh(page).props['aria-disabled'], false);
+      assert.doesNotMatch(text(page.renderHome()), /读取失败|赛事信息暂未同步|有赛程未更新/);
+      assert.ok(homeSections.every((name) => rounds.get(name) === 3));
+    });
+  }
+}
+
+test('[pr207] statistics keep the numeric value separate from per-stat loading status', async (t) => {
+  const page = await homeFixture(t, undefined, { query: async (input) =>
+    input.section === 'participation' ? new Promise(() => {}) : homeSectionReply(homeReply, input) });
+  const tree = await page.mount();
+  const stats = page.f.find(tree, (node) => node.type === 'dl' && node.props.className === 'pg-home-stats');
+  const row = findAll(stats, (node) => node.type === 'div').find((node) =>
+    findAll(node, (child) => child.type === 'dt').some((child) => text(child) === '骑士'));
+  const definitions = findAll(row, (node) => node.type === 'dd');
+  assert.equal(text(definitions[0]), '—');
+  assert.equal(definitions[1].props.className, 'pg-home-stat-status');
+  assert.match(text(definitions[1]), /加载中/);
 });

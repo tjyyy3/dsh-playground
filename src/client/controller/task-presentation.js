@@ -1,9 +1,36 @@
 import { webRootOf } from '../shared/web-address.js';
+import { msg } from '../shared/preferences.js';
+import { currentReply } from './task-evidence.js';
 
-export function taskProvider(provider, language) {
-  if (provider === 'codex') return 'Codex';
-  if (provider === 'dsh') return language === 'en' ? 'DSH subagent' : 'DSH 子智能体';
-  return provider;
+export const stopReasonLabels = () => ({
+  completed: { detail: msg('完成', 'Completed') }, aborted: { detail: msg('已中止', 'Aborted'), state: msg('已中止', 'Aborted') },
+  'max-tokens': { detail: msg('达到输出上限', 'Output limit reached'), state: msg('达到输出上限', 'Output limit reached') },
+  refusal: { detail: msg('拒绝', 'Refused'), state: msg('拒绝执行', 'Task refused') }, error: { detail: msg('出错', 'Error'), state: msg('运行出错', 'Run failed') },
+});
+
+export function taskState(row) {
+  if (row.state === 'running') return msg('运行中', 'Running');
+  const reason = stopReasonLabels()[row.liveEnd?.stopReason || (row.state === 'settled' ? row.noticeStopReason : undefined)];
+  if (reason?.state) return `${row.state === 'settled' ? msg('上次', 'Previous run: ') : ''}${reason.state}`;
+  if (row.state === 'settled') return msg('已收到历史结果', 'Received a previous result');
+  if (currentReply(row)) return msg('本次运行已结束 · 已收到结果', 'Run ended · Result received');
+  return { ended: msg('本次运行已结束', 'Run ended'), unknown: msg('状态未知', 'Status unknown') }[row.state]
+    || msg('状态未知', 'Status unknown');
+}
+
+export function taskTone(row) {
+  if (row.state === 'running') return 'running';
+  const reason = row.liveEnd?.stopReason || (row.state === 'settled' ? row.noticeStopReason : undefined);
+  if (stopReasonLabels()[reason]?.state) return 'error';
+  if (row.terminalText || row.state === 'ended') return 'result';
+  return 'unknown';
+}
+
+export function taskProvider({ provider, mode }, language) {
+  const known = provider || (mode === 'continuable' || mode === 'one-shot' ? 'dsh' : undefined);
+  if (known === 'codex') return 'Codex';
+  if (known === 'dsh') return language === 'en' ? 'DSH subagent' : 'DSH 子智能体';
+  return known || (language === 'en' ? 'Unknown provider' : '提供方未知');
 }
 
 export function challengeSubtitle({ id, baseUrl }, configuredBase) {

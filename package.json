@@ -1,6 +1,6 @@
 {
   "name": "dsh-playground",
-  "version": "0.7.0-beta.2",
+  "version": "0.7.0",
   "license": "MIT",
   "type": "module",
   "description": "DSH plugin for Playground challenges: browse challenges, dispatch tasks to Agents, and track submissions and scores.",
@@ -46,7 +46,8 @@
     "build:client": "node scripts/build-client.mjs",
     "check:client": "node scripts/build-client.mjs --check",
     "verify:package": "npm run check:client && node scripts/verify-package.mjs",
-    "test": "npm run check:client && npm run build:client && node test/build-client.test.mjs && node test/api.test.mjs && node test/competition-schedules.test.mjs && node test/competitions.test.mjs && node test/challenge-groups.test.mjs && node test/plugin.test.mjs && node test/catalog-tools.test.mjs && node test/controller.test.mjs && node test/codex-chats.test.mjs && node test/workflow.test.mjs && node test/submission.test.mjs && node test/material-access.test.mjs && node test/client.test.mjs && node test/queries.test.mjs && node test/cli.test.mjs && node test/authoring.test.mjs && node test/releases.test.mjs && node test/validate-release.test.mjs",
+    "test": "npm run check:client && npm run build:client && node test/build-client.test.mjs && node test/api.test.mjs && node test/competition-schedules.test.mjs && node test/competitions.test.mjs && node test/challenge-groups.test.mjs && node test/plugin.test.mjs && node test/catalog-tools.test.mjs && node test/controller.test.mjs && node test/codex-chats.test.mjs && node test/workflow.test.mjs && node test/validation.test.mjs && node test/submission.test.mjs && node test/material-access.test.mjs && node test/phase4-statement.test.mjs && node test/phase4-picker.test.mjs && node test/client.test.mjs && node test/solution-picker.test.mjs && node test/queries.test.mjs && node test/cli.test.mjs && node test/authoring.test.mjs && node test/releases.test.mjs && node test/validate-release.test.mjs",
+    "test:statement-rendering": "node test/statement-rendering.mjs test/fixtures/statement-renderer",
     "smoke": "node scripts/smoke.mjs",
     "demo:local": "node scripts/demo-local.mjs"
   },
@@ -74,6 +75,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@lezer/markdown": "1.8.3",
     "esbuild": "0.28.2"
   }
 }

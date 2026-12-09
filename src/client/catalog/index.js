@@ -111,7 +111,7 @@ const pageFacts = (page) => ({ total: Number.isInteger(page?.total) ? page.total
   pageSignature: page?.pageSignature,
   missing: Number.isSafeInteger(page?.missing) && page.missing > 0 ? page.missing : 0 });
 
-function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, account, destination, active = true, taskSessions = [], webBase }) {
+function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTask, controllerRows, account, destination, active = true, taskSessions = [], webBase }) {
   const catalogNotice = handoff?.catalogNotice;
   const target = catalogNotice?.target;
   const noticeTitle = catalogNotice && msg(catalogNotice.titleZh || catalogNotice.title, catalogNotice.title || catalogNotice.titleZh);
@@ -533,8 +533,8 @@ function CatalogPanel({ query, handoff, onWebBase, requestTask, controllerRows, 
       canLoadMore ? h('button', { type: 'button', className: 'pg-button pg-load-more', 'aria-disabled': busy ? true : undefined, 'aria-busy': busy === 'more', onClick: loadMore,
         ref: (node) => { latest.more = node; } }, busy === 'more' ? msg('正在加载…', 'Loading…') : msg('加载更多', 'Load more')) : null),
     // Keyed by challenge, so opening another card (or reopening this one) mounts a fresh drawer that reads again.
-    detail ? h(ChallengeDetailDrawer, { key: String(detail.id), challenge: detail, query, handoff: catalogHandoff, requestTask, competition: infoName, group: groupFor(detail),
-      progress: detailProgress, close: () => setDetail(null),
+    detail ? h(ChallengeDetailDrawer, { key: String(detail.id), challenge: detail, renderFactorySlot, query, handoff: catalogHandoff, requestTask, competition: infoName, group: groupFor(detail),
+      progress: detailProgress, account, baseUrl: webBase, close: () => setDetail(null),
       focusFallback: () => [latest.details.get(String(detail.id)), latest.heading] }) : null);
 }
 

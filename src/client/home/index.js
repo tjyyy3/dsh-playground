@@ -1,11 +1,12 @@
 import * as React from 'react';
 import { currentLanguage, msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
+import { subagentCheck } from '../shared/subagent-check.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';
 import { competitionName, competitionStatusText, competitionValue, periodName, startingPeriod } from '../catalog/index.js';
 import { useChallengeDetailProgress } from '../catalog/detail-progress.js';
-import { receiptProgress } from '../tasks/attempts.js';
+import { attemptScore, formatAttemptScore } from '../../../lib/task/evidence.js';
 import { noticeScheduleDate } from '../controller/competition-notice-state.js';
 import { homeCss } from './styles.js';
 
@@ -53,8 +54,8 @@ function deadline(schedule, now) {
     : (hours < 24 ? msg('约剩 ' + hours + ' 小时', '~' + hours + ' h left') : msg('剩 ' + days + ' 天', days + ' d left'));
 }
 
-function homeAction(label, onClick, primary = false, extra = {}) {
-  return h('button', { ...extra, type: 'button', className: 'pg-button' + (primary ? ' pg-primary' : ''), onClick }, label);
+function homeAction(label, onClick, primary = false) {
+  return h('button', { type: 'button', className: 'pg-button' + (primary ? ' pg-primary' : ''), onClick }, label);
 }
 
 function sectionStatus(block) {
@@ -93,9 +94,10 @@ function statsRow(sections) {
   }));
 }
 
-function useHomeSections(query) {
+export function useHomeSections(query) {
   const scope = useRequestScope([query]);
   const [home, setHome] = React.useState(null);
+  const [manualScope, setManualScope] = React.useState(null);
   const update = (change) => setHome((current) => ({
     scope, sections: change(current?.scope === scope ? current.sections : {}),
   }));
@@ -112,7 +114,9 @@ function useHomeSections(query) {
       if (!request.isCurrent()) return;
       if (result?.value !== undefined) {
         const { value, updatedAt, metadataStale } = result;
-        setSection(name, () => ({ status: result.ok ? 'ready' : 'failed', entry: { value, updatedAt, metadataStale } }));
+        const partial = name === 'competitions' && (metadataStale || value.some(({ periodsStale }) => periodsStale));
+        const status = result.ok ? partial ? 'partial' : 'ready' : 'failed';
+        setSection(name, () => ({ status, entry: { value, updatedAt, metadataStale } }));
       } else {
         setSection(name, (previous) => ({ ...previous, status: 'failed' }));
       }
@@ -123,11 +127,25 @@ function useHomeSections(query) {
     }
   }
 
-  function refreshAll() {
-    for (const name of HOME_SECTIONS) void refresh(name);
+  const refreshAll = () => Promise.all(HOME_SECTIONS.map(refresh));
+
+  async function refreshHome() {
+    if (scope.pending('manual-refresh') && !retryable) return;
+    const request = scope.begin('manual-refresh');
+    if (!request) return;
+    setManualScope(scope);
+    try {
+      await refreshAll();
+    } finally {
+      if (request.isCurrent()) {
+        request.finish();
+        setManualScope(null);
+      }
+    }
   }
 
   React.useEffect(() => {
+    if (!query) return;
     const request = scope.begin('cache');
     if (!request) return;
     const showCached = async () => {
@@ -142,34 +160,34 @@ function useHomeSections(query) {
           }
           return next;
         });
-      } catch {
-        // Live section reads report their own status.
-      } finally {
+      } catch {} finally {
         request.finish();
       }
     };
     void showCached();
-    refreshAll();
-    const timer = setInterval(refreshAll, HOME_REFRESH_MS);
+    void refreshAll();
+    const timer = setInterval(() => {
+      if (!scope.pending('manual-refresh')) void refreshAll();
+    }, HOME_REFRESH_MS);
     return () => clearInterval(timer);
   }, [scope, query]);
 
-  return [home?.scope === scope ? home.sections : {}, refreshAll];
+  const sections = home?.scope === scope ? home.sections : {};
+  const retryable = HOME_SECTIONS.some((name) => ['failed', 'partial'].includes(sections[name]?.status));
+  const refreshing = manualScope === scope;
+  return [sections, refreshHome, refreshing, refreshing && !retryable];
 }
 
 function readiness({ workspace, inspection, authStatus, actions }) {
-  const codex = inspection?.codex;
-  const agentReady = codex === 'registered' || codex === 'unavailable';
+  const agent = subagentCheck(workspace, inspection);
   const signedIn = authStatus === 'authenticated';
   const steps = [
     [true, msg('插件已加载', 'Plugin loaded'), msg('Playground 工作台已就绪', 'Playground Workbench is ready'),
       msg('查看版本', 'View version'), actions.versions],
-    [agentReady, msg('子智能体可用', 'Subagents available'), codex === 'registered'
-      ? msg('已检测到 Codex 子智能体', 'Codex subagent detected') : codex === 'unavailable'
-        ? msg('可使用 DSH 子智能体', 'DSH subagents are available') : msg('选择工作区后检查', 'Select a workspace to check'),
-      msg('检查子智能体', 'Check subagents'), workspace ? actions.recheck : actions.focusWorkspace],
+    [agent.ready, msg('子智能体检查', 'Subagent check'), agent.detail,
+      msg('检查子智能体', 'Check subagents'), workspace ? actions.recheck : actions.focusWorkspace, agent.status],
     [Boolean(workspace), msg('选择工作区', 'Choose a workspace'),
-      workspace?.title || msg('选择已有 DSH 工作区，或添加一个专用目录', 'Choose a DSH workspace or add a folder'),
+      [workspace?.title, msg('在 DSH 中登记、用于存放比赛文件的文件夹。', 'A folder registered in DSH for your competition files.')].filter(Boolean).join(' · '),
       msg('选择工作区', 'Choose workspace'), actions.focusWorkspace],
     [false, msg('创建主控对话', 'Create a controller chat'),
       msg('主控会在选定工作区协调赛题工作', 'The controller coordinates challenges in your workspace'),
@@ -180,17 +198,18 @@ function readiness({ workspace, inspection, authStatus, actions }) {
   ];
   const next = steps.findIndex(([done], index) => !done && index > 1);
   return h('div', null, h('h3', null, msg('准备就绪检查', 'Readiness check')),
-    h('ol', { className: 'pg-home-readiness' }, steps.map(([done, title, detail, label, run], index) =>
+    h('ol', { className: 'pg-home-readiness' }, steps.map(([done, title, detail, label, run, status], index) =>
       h('li', { key: index, 'data-state': done ? 'done' : index === next ? 'next' : 'todo' },
         h('span', { className: 'pg-home-step', 'aria-hidden': true }, done ? '✓' : String(index + 1).padStart(2, '0')),
         h('div', null, h('strong', null, title), h('small', null, detail)),
-        h('span', { className: 'pg-home-step-status' }, done ? msg('就绪', 'Ready') : msg('待完成', 'Pending')),
+        h('span', { className: 'pg-home-step-status' }, status ?? (done ? msg('就绪', 'Ready') : msg('待完成', 'Pending'))),
         homeAction(label, run)))));
 }
 
 function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions }) {
   const running = taskRows?.filter((row) => row.state === 'running').length;
-  const score = latest ? receiptProgress(latest).score : undefined;
+  const { finalScore, referenceScore, scoring } = attemptScore(latest);
+  const score = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
   const fact = (label, value) => h('div', null, h('dt', null, label), h('dd', null, value));
   return h('section', { className: 'pg-home-work' }, h('h2', null, msg('我的工作', 'My work')),
     controllerId
@@ -200,7 +219,8 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
         taskRows && fact(msg('派出的任务', 'Dispatched tasks'),
           msg(taskRows.length + ' 个 · ' + running + ' 运行中', taskRows.length + ' tasks · ' + running + ' running')),
         latest && fact(msg('最近提交', 'Latest submission'),
-          '#' + latest.id + (Number.isFinite(score) ? ' · ' + formatHomeNumber(score) : ''))),
+          '#' + latest.id + (Number.isFinite(finalScore) ? ' · ' + score
+            : referenceScore !== undefined ? msg(' · 参考分 ', ' · Reference score ') + score : ''))),
       h('div', { className: 'pg-home-actions' }, homeAction(msg('打开主控', 'Open controller'), actions.controller),
         homeAction(msg('看提交', 'View submissions'), actions.submissions)))
       : readiness({ workspace, inspection, authStatus, actions }));
@@ -209,9 +229,7 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
 function competitionsSection(block, now, actions) {
   const title = msg('进行中的比赛', 'Ongoing competitions');
   const items = block?.entry?.value;
-  const partial = block?.status === 'ready'
-    && (block.entry?.metadataStale || items?.some(({ periodsStale }) => periodsStale));
-  const status = sectionStatus(partial ? { ...block, status: 'partial' } : block);
+  const status = sectionStatus(block);
   if (!items?.length) return status && h('section', { className: 'pg-home-competitions pg-home-placeholder', 'aria-label': title },
     h('strong', null, title), status);
   return h('section', { className: 'pg-home-competitions', 'aria-label': title },
@@ -259,11 +277,7 @@ function latestAttempt(result, account) {
       ? item : latest, undefined);
 }
 
-export function HomePanel({ query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask }) {
-  const [sections, refreshAll] = useHomeSections(query);
-  const refreshing = HOME_SECTIONS.some((name) => sections[name]?.status === 'loading');
-  const hasFailure = HOME_SECTIONS.some((name) => ['failed', 'partial'].includes(sections[name]?.status));
-  const refreshDisabled = refreshing && !hasFailure;
+export function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
   const heading = React.useRef(null);
@@ -302,20 +316,18 @@ export function HomePanel({ query, account, authStatus, workspace, inspection, c
     h('style', null, homeCss),
     h('div', { className: 'pg-home-top' },
       h('section', { className: 'pg-home-hero' },
-        h('div', { className: 'pg-home-intro-row' },
-          h('p', { className: 'pg-home-kicker' }, msg('OPEN AGENTIC SCIENCE PLATFORM', 'OPEN AGENTIC SCIENCE PLATFORM')),
-          homeAction(refreshDisabled ? msg('刷新中…', 'Refreshing…') : msg('刷新首页', 'Refresh home'), refreshAll, false,
-            { disabled: refreshDisabled, 'aria-busy': refreshing })),
+        h('p', { className: 'pg-home-kicker' }, msg('OPEN AGENTIC SCIENCE PLATFORM', 'OPEN AGENTIC SCIENCE PLATFORM')),
         h('h1', { tabIndex: -1, ref: heading }, msg('从一道题直击科研现场', 'Start with a real research challenge')),
         h('p', { className: 'pg-home-tagline' }, msg('碳基硅基各显本领。', 'A place for people and agents to do science.')),
         h('div', { className: 'pg-home-actions' }, homeAction(msg('浏览赛题', 'Browse challenges'), () => actions.browse(), true),
           homeAction(controllerId ? msg('继续主控对话', 'Continue controller chat') : msg('创建主控', 'Set up a controller'), actions.controller)),
+        h('p', { className: 'pg-note pg-home-browse-hint' }, msg('浏览公开赛题无需登录。', 'Browse public challenges without signing in.')),
         statsRow(sections)),
       myWork({ workspace, inspection, controllerId, taskRows, authStatus,
         latest: authStatus === 'authenticated' && attempt?.account === account ? attempt?.value : undefined, actions })),
     competitionsSection(sections.competitions, now, actions),
     latestSection || feedSection ? h('div', { className: 'pg-home-lists' }, latestSection, feedSection) : null,
-    detail ? h(ChallengeDetailDrawer, { key: detail.id, challenge: detail, query, handoff, requestTask,
+    detail ? h(ChallengeDetailDrawer, { key: detail.id, challenge: detail, query, handoff, requestTask, renderFactorySlot,
       progress: detailProgress,
       close: () => setDetail(null), focusFallback: () => [entries.current.get(detail.id), heading.current] }) : null);
 }

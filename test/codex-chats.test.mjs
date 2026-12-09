@@ -42,9 +42,10 @@ function fixture(threads, options = {}) {
     }
   };
   const chats = createCodexChats({ ctx: { agents: { get: () => ({ session: {} }) }, workingDirectory: { get: () => cwd },
-    workspaceRegistry: { resolveByPath: async () => options.workspace || workspace } }, markerOf: () => marker,
+    workspaceRegistry: { resolveByPath: async () => options.workspace || workspace },
+    sessionController: { projections: async () => options.projections === undefined
+      ? { kind: 'sequenced', values: { subagentCatalog: options.children || [] } } : options.projections } }, markerOf: () => marker,
     inspect: async () => options.snapshot || { kind: 'existing', sessionId: marker.sessionId },
-    getService: () => ({ listChildren: async () => options.children || [] }),
     findExecutable: options.findExecutable,
     connect: options.connect || (async (callback) => callback(rpc)) });
   return { calls, run: (input) => chats({ ...marker, ...input }) };
@@ -101,6 +102,15 @@ test('discover only interactive roots in the exact registered workspace and excl
   assert.equal(calls[0].params.currentAccountOnly, true);
   assert.equal(calls[0].params.archived, false);
   assert.equal(calls[0].params.cwd, cwd);
+});
+
+test('an unreadable controller child catalog never lists delegated chats as external', async () => {
+  const child = thread('DSH');
+  for (const projections of [null, { kind: 'sequenced', values: {} }]) {
+    const { run, calls } = fixture([child], { projections });
+    assert.deepEqual(await run({ action: 'list' }), { kind: 'unavailable', code: 'codex_unavailable' });
+    assert.deepEqual(calls, []);
+  }
 });
 
 test('summary attributes final messages, unknown and absent replies without resuming any thread', async () => {

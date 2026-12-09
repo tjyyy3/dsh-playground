@@ -2,8 +2,28 @@ import { attemptNumber, attemptScore, parsePlatformTime, platformReceivedBundle,
 import { beijingDate } from '../../../lib/submission/policy.js';
 import { msg } from '../shared/preferences.js';
 import { receiptAttemptId, receiptProgress } from './attempts.js';
+import { webRootOf } from '../shared/web-address.js';
 
 export const needsQuotaDecision = (request) => request?.status === 'awaiting_user' && request.policy?.askFirst !== false;
+
+export const submissionVersion = (request) => JSON.stringify([request?.requestId, request?.status]);
+
+export function submissionContext({ account, platformBase, workspaceId, sessionId, task }) {
+  return [account == null ? null : String(account), webRootOf(platformBase) || webRootOf(task?.baseUrl),
+    workspaceId, sessionId, task?.challengeId, task?.mode];
+}
+
+export function matchingSubmissionChange(changes, key, version) {
+  const change = changes?.get(key);
+  return change && (change.version === version || change.previous.has(version)) ? change : undefined;
+}
+
+export function submissionBelongsTo(request, account, platform, workspaceId) {
+  return request?.expectedAccount?.id != null && account != null
+    && String(request.expectedAccount.id) === String(account)
+    && (!request.workspaceId || request.workspaceId === workspaceId)
+    && (!request.baseUrl || webRootOf(request.baseUrl) === platform);
+}
 
 export function submissionStatus(item, bundleMissing) {
   const progress = receiptProgress(item, undefined, { bundleMissing });
@@ -58,18 +78,20 @@ export function compareFinalScores(first, second) {
   return a.finalScore - b.finalScore;
 }
 
-export function scoreDimensions(attempt) {
-  if (attempt?.scorecardTruncated) return [];
-  let dimensions;
-  try { dimensions = JSON.parse(attempt?.scorecard ?? 'null')?.dimensions; } catch { return []; }
-  if (!dimensions || typeof dimensions !== 'object' || Array.isArray(dimensions)) return [];
-  return Object.entries(dimensions).filter(([label, score]) => label.trim() && Number.isFinite(score));
-}
-
 export const sortSubmissionRows = (a, b) => (parsePlatformTime(b.createdAt) || 0) - (parsePlatformTime(a.createdAt) || 0) || b.id - a.id;
 
-export function attributedAttempt(state, attempt) {
+function attributedAttempt(state, attempt) {
   const scope = taskAttemptScope(state);
   return !scope.conflict && scope.challengeId === attempt.challengeId && taskAttemptIds(state).includes(attempt.id)
-    && (!scope.baseUrl || !attempt.baseUrl || scope.baseUrl === attempt.baseUrl);
+    && Boolean(scope.baseUrl) && scope.baseUrl === attempt.baseUrl;
+}
+
+export function uniqueAttemptOwner(owners, attempt) {
+  let owner;
+  for (const [id, state] of owners ?? []) {
+    if (!attributedAttempt(state, attempt)) continue;
+    if (owner !== undefined) return undefined;
+    owner = id;
+  }
+  return owner;
 }
