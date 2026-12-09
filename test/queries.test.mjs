@@ -125,7 +125,7 @@ test('challenge dispatch admits only the exact workspace, session, challenge and
   }
 });
 
-// Client-side behavior of the workbench reads is covered in client.test.mjs.
+// Client-side behavior of the workbench reads is covered in client/*.test.mjs.
 test('the session-free query contract admits only reads and forwards cancellation', async () => {
   const services = new Map();
   const calls = [];
