@@ -102,11 +102,16 @@ function groupUpdated(group) {
 
 const RECENT_COMPLETED_LIMIT = 3;
 
-function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now, style, relations = [], nodeCode = 'W1', active = true }) {
+function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now, style, relations = [], nodeCode = 'W1', active = true, openSummaryId, onSummaryChange }) {
   const popover = React.useRef(null);
   const trigger = React.useRef(null);
-  const [summaryOpen, setSummaryOpen] = React.useState(false);
+  const [localSummaryOpen, setLocalSummaryOpen] = React.useState(false);
   const [summaryDismissed, setSummaryDismissed] = React.useState(false);
+  const summaryOpen = onSummaryChange ? openSummaryId === row.childId : localSummaryOpen;
+  const setSummaryOpen = (open) => {
+    if (onSummaryChange) onSummaryChange(open ? row.childId : (previous) => previous === row.childId ? null : previous);
+    else setLocalSummaryOpen(open);
+  };
   const hideSummary = () => {
     popover.current?.hidePopover?.();
     setSummaryOpen(false);
@@ -243,7 +248,7 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
   }, [anchors, group.key]);
   const positions = [0, 0, 0];
   const activeColumns = [1, 2, 3].filter((column) => rows.some((row) => workerColumn(row) === column));
-  const hasColumnHeaders = activeColumns.length > 1 || rows.some((row) => Boolean(collaboration(row).role));
+  const hasColumnHeaders = activeColumns.length > 1;
   const labels = [msg('拆解与基线', 'Planning & baseline'), msg('并行求解', 'Parallel solving'), msg('交叉核对', 'Cross-checking')];
   const tone = groupTone(group);
   const formattedScore = Number.isFinite(bestScore) ? Number(bestScore.toFixed(2)) : null;
@@ -289,11 +294,12 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
 /** rowRefs is a Map<childId, HTMLButtonElement>, or a React ref containing that Map.
  * renderChallengeActions({ challenge, rows }) renders the parent's verified actions.
  */
-export function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, challengeBestScore, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
+export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelection, active = true, headingRef, rowRefs, renderChallengeActions, challengeBestScore, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
   const language = usePluginLanguage();
   const [chosen, setChosen] = React.useState(null);
   const [filter, setFilter] = React.useState('all');
   const [showOlder, setShowOlder] = React.useState(false);
+  const [openSummaryId, setOpenSummaryId] = React.useState(null);
   const appliedDestination = React.useRef(null);
   const graph = React.useRef(null);
   const hub = React.useRef(null);
@@ -378,7 +384,7 @@ export function CollaborationMap({ rows, selectedTask, onSelect, active = true, 
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [active, runningCount]);
-  const cardProps = { selectedTask, onSelect, rowRefs, language, now, active };
+  const cardProps = { selectedTask, onSelect, rowRefs, language, now, active, openSummaryId, onSummaryChange: setOpenSummaryId };
   const edges = visibleGroups.filter((group) => group.visible).flatMap((group) => {
     const relations = groupRelations(group.rows);
     const incoming = new Set(relations.map((edge) => edge.to));
@@ -539,7 +545,12 @@ export function CollaborationMap({ rows, selectedTask, onSelect, active = true, 
     failed ? h('p', { className: 'pg-collaboration-status', role: 'alert' }, msg('无法读取任务，请刷新后重试。', 'Could not load tasks. Refresh to retry.'))
       : rows === undefined ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
       : !rows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('暂无任务', 'No tasks yet')) : null,
-    totalWorkers ? h('div', { className: 'pg-collaboration-canvas', tabIndex: 0, role: 'region', 'aria-label': msg('协同任务拓扑', 'Collaboration task topology') },
+    totalWorkers ? h('div', { className: 'pg-collaboration-canvas', tabIndex: 0, role: 'region', 'aria-label': msg('协同任务拓扑', 'Collaboration task topology'),
+      onClick: (event) => {
+        if (!selectedId || typeof onClearSelection !== 'function') return;
+        if (event.target?.closest?.('button, a, input, select, summary, details')) return;
+        onClearSelection();
+      } },
       h('div', { className: 'pg-collaboration-graph', ref: graph },
         links,
         h('div', { ref: hub, className: 'pg-collaboration-hub', 'data-running': runningCount > 0 },

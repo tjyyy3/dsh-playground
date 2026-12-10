@@ -966,7 +966,7 @@ function ControllerPanel(props) {
       updatedAt: tasks?.kind === 'ready' ? taskSnapshot.updatedAt : undefined,
       destination: stageSelection?.sessionId === expectedId ? stageSelection.challenge : undefined,
       active: workbenchActive && view === 'controller' && controllerStage === 'map', selectedTask,
-      onSelect: openDetailsRow, headingRef: (node) => { pane.listHeading = node; }, rowRefs: pane.rows,
+      onSelect: openDetailsRow, onClearSelection: closeInspector, headingRef: (node) => { pane.listHeading = node; }, rowRefs: pane.rows,
       challengeBestScore, renderChallengeActions: challengeActions }),
   };
   const resultsProps = { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, railVisible,

@@ -542,8 +542,8 @@ for (const roles of [['plan'], ['solve'], ['review'], ['solve', 'review'], ['pla
     assert.equal(group.props.style['--pg-map-cols'], roles.length);
     assert.equal(group.props.style['--pg-branch-rows'], 2);
     const columns = findAll(map, (node) => node.props?.className === 'pg-collaboration-column');
-    assert.deepEqual(columns.map(text), roles.map((role) => ({ plan: '拆解与基线', solve: '并行求解', review: '交叉核对' })[role]));
-    assert.deepEqual(columns.map((node) => node.props.style['--pg-map-column']), roles.map((_, index) => index + 1));
+    assert.deepEqual(columns.map(text), roles.length > 1 ? roles.map((role) => ({ plan: '拆解与基线', solve: '并行求解', review: '交叉核对' })[role]) : []);
+    assert.deepEqual(columns.map((node) => node.props.style['--pg-map-column']), roles.length > 1 ? roles.map((_, index) => index + 1) : []);
     const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
     for (const [index, card] of cards.entries()) {
       assert.equal(card.type, 'button');
@@ -1301,4 +1301,42 @@ test('[hub] sticky toolbar, decoupled done color, branch score badge and post-re
   await settle();
   const scoreBadge = f.find(anchorFor(panel.map(), railChallenge), (node) => node.props?.className === 'pg-constellation-branch-score');
   assert.equal(text(scoreBadge), '最佳 77.33');
+});
+
+test('[hub] only one hover summary opens at a time and clicking blank canvas clears selection', async (t) => {
+  const rows = [
+    { childId: 'w1', label: 'First', role: 'solve', state: 'ended', challenge: railChallenge, caption: { text: 'First done' } },
+    { childId: 'w2', label: 'Second', role: 'solve', state: 'ended', challenge: { ...railChallenge, id: 'second-c', title: 'Second C' }, caption: { text: 'Second done' } },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  assert.equal(findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-column').length, 0, 'single-stage branches omit repeated stage headers even with explicit solve role');
+  const cardOf = (id) => f.find(panel.map(), (node) => node.props?.['data-child-id'] === id);
+  const attach = (id) => {
+    const card = cardOf(id);
+    const popup = f.find(card, (node) => node.props?.className === 'pg-constellation-popover');
+    const state = { open: false };
+    const target = { ownerDocument: { activeElement: null, defaultView: { innerWidth: 800, innerHeight: 600 } },
+      contains: () => false, matches: () => false,
+      querySelector: () => ({ getBoundingClientRect: () => ({ left: 200, top: 200, bottom: 242, width: 42 }) }) };
+    card.props.ref(target);
+    popup.props.ref.current = { matches: () => state.open, showPopover: () => { state.open = true; }, hidePopover: () => { state.open = false; },
+      getBoundingClientRect: () => ({ width: 320, height: 100 }), style: { setProperty() {} } };
+    return { target, state };
+  };
+  const first = attach('w1');
+  const second = attach('w2');
+  cardOf('w1').props.onMouseEnter({ currentTarget: first.target });
+  assert.equal(cardOf('w1').props['data-summary-open'], true);
+  assert.equal(cardOf('w2').props['data-summary-open'], false);
+  cardOf('w2').props.onMouseEnter({ currentTarget: second.target });
+  assert.equal(cardOf('w1').props['data-summary-open'], false, 'opening a second worker summary closes the first');
+  assert.equal(cardOf('w2').props['data-summary-open'], true);
+  cardOf('w1').props.onClick();
+  assert.equal(cardOf('w1').props['aria-pressed'], true);
+  const canvas = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-canvas');
+  canvas.props.onClick({ target: { closest: () => ({ tagName: 'BUTTON' }) } });
+  assert.equal(cardOf('w1').props['aria-pressed'], true, 'clicking a control inside canvas keeps selection');
+  canvas.props.onClick({ target: { closest: () => null } });
+  assert.equal(cardOf('w1').props['aria-pressed'], false, 'clicking blank canvas clears selection');
 });
