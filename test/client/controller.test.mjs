@@ -197,6 +197,90 @@ test('controller starter context follows task records, final scores and the focu
   panel.props.useWorkspaces = originalWorkspaces;
 });
 
+test('controller starter context distinguishes account history from local output and tracked scores', async (t) => {
+  const plan = { childId: 'plan', state: 'ended', collaboration: { role: 'planner' }, challenge: railChallenge };
+  let rows = [plan];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: () => rows });
+  const { f } = panel;
+  f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'account' }, railBase);
+  const context = () => f.find(panel.stage(), (node) => node.type?.name === 'ControllerStarterScope').props.starterContext;
+  const updateRows = async (next) => {
+    rows = next;
+    panel.refresh(); panel.render(); panel.refreshTaskReader(); await settle();
+  };
+  const results = (items) => f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader').props.onResults({
+    account: 'account', baseUrl: railBase, items, evidence: [],
+  });
+  const attempt = (id, score, createdAt) => ({ id, challengeId: railChallenge.id, authorId: 'account', score, createdAt,
+    scoringState: { state: 'final', scoreIsFinal: true } });
+  assert.equal(context().stage, 'idle', 'planning-only rows do not count as local solving output');
+  results([attempt(42, 61.67, '2026-12-01T00:00:00Z')]);
+  assert.equal(context().stage, 'account_scored', 'plan-only data remains local while account history has scored');
+  await updateRows([{ ...plan, role: 'decompose', collaboration: undefined }]);
+  assert.equal(context().hasLocalOutput, false);
+  assert.equal(context().stage, 'account_scored', 'legacy planning-role aliases have no local output');
+  await updateRows([{ ...plan, role: 'plan', collaboration: undefined }]);
+  assert.equal(context().stage, 'account_scored');
+  assert.deepEqual(context().accountAttempt, { id: 42, score: 61.67 });
+  assert.equal(context().hasLocalOutput, false);
+  await updateRows([{ ...plan, role: undefined, collaboration: undefined }]);
+  assert.equal(context().stage, 'account_scored');
+  assert.equal(context().hasLocalOutput, true, 'a non-plan child is local output');
+  await updateRows([plan]);
+  assert.equal(context().hasLocalOutput, false);
+  await updateRows([{ ...plan, attemptCount: 1 }]);
+  assert.equal(context().hasLocalOutput, true, 'tracked attempts are local progress without a loaded workflow');
+  await updateRows([{ ...plan, childId: 'baseline' }]);
+  results([attempt(40, 61.67, '2026-12-01T00:00:00Z'), attempt(42, 61.67, '2026-12-02T00:00:00Z')]);
+  assert.deepEqual(context().accountAttempt, { id: 42, score: 61.67 }, 'latest final score wins a tie');
+  results([attempt(40, 100, '2026-12-01T00:00:00Z'), attempt(42, 61.666, '2026-12-02T00:00:00Z')]);
+  assert.deepEqual(context().accountAttempt, { id: 40, score: 100 }, 'highest final score wins');
+  results([{ ...attempt(43, 100, '2026-12-01T00:00:00Z'), id: undefined }]);
+  assert.deepEqual(context().accountAttempt, { id: undefined, score: 100 });
+  assert.equal(context().stage, 'account_scored', 'a best account attempt still uses the mixed stage');
+  results([attempt(42, 61.67, '2026-12-02T00:00:00Z')]);
+  const originalWorkspaces = panel.props.useWorkspaces;
+  panel.props.useWorkspaces = (select) => select({ ...originalWorkspaces((value) => value), archivedSessionIds: ['baseline'] });
+  await updateRows([{ ...plan, childId: 'baseline' }]);
+  assert.equal(context().stage, 'idle', 'archived rows cannot supply a linked account score');
+  assert.equal(context().hasLocalOutput, false);
+  panel.props.useWorkspaces = originalWorkspaces;
+  await updateRows([{ ...plan, childId: 'solve', collaboration: { role: 'solve' } }]);
+  assert.equal(context().stage, 'account_scored');
+
+  const otherChallenge = { ...railChallenge, id: 'other-challenge' };
+  await updateRows([{ ...plan, childId: 'solve', collaboration: { role: 'solve' } },
+    { ...plan, childId: 'local-other', challenge: otherChallenge }]);
+  panel.selectTask('solve');
+  results([attempt(42, 61.67, '2026-12-02T00:00:00Z')]);
+  let workflow = { task: { challengeId: railChallenge.id, title: 'Local task', baseUrl: railBase + '/api' }, attemptIds: [42] };
+  panel.props.useSessions = (select) => select({ ids: ['solve'], byId: {
+    solve: { id: 'solve', parentId: 'controller', workspaceId: 'ws', projectionValues: { playgroundTask: workflow } },
+  } });
+  assert.equal(context().stage, 'scored', 'a tracked final account attempt belongs to this local task');
+  workflow = { ...workflow, attemptIds: [41], receipt: undefined };
+  assert.equal(context().stage, 'account_scored', 'different tracked IDs do not claim local credit');
+  workflow = { ...workflow, attemptIds: [], receipt: { attemptId: 41, score: 0, scoringState: { state: 'final', scoreIsFinal: true } } };
+  assert.equal(context().stage, 'scored', 'a local final zero wins over account history');
+});
+
+test('controller starter context uses linked validation scores without leaking other archived work', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'plan', collaboration: { role: 'plan' }, state: 'ended', challenge: railChallenge }] });
+  const { f, props } = panel;
+  const context = () => f.find(panel.stage(), (node) => node.type?.name === 'ControllerStarterScope').props.starterContext;
+  const validation = { id: 'validation', attemptId: 42, challengeId: railChallenge.id, controllerId: 'controller', taskId: 'solve', score: 0 };
+  f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'account' }, railBase);
+  props.usePanelInfo = (select) => select({ activePanelId: 'playground' });
+  props.validation = async () => ({ kind: 'ready', entries: [validation] });
+  f.effects.length = 0;
+  panel.render();
+  panel.runEffects();
+  await settle();
+  assert.equal(context().stage, 'scored', 'a validation belonging to this controller verifies its final score');
+  props.useWorkspaces = (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }], archivedSessionIds: ['solve'] });
+  assert.equal(context().stage, 'idle', 'archived validation tasks do not advance the stage');
+});
+
 test('controller starter context uses saved challenge links before task polling succeeds', async (t) => {
   const panel = await codexSidebarFixture(t, undefined, { taskRows: [] });
   panel.props.controllerTasks = async () => ({ kind: 'unavailable' });
@@ -225,7 +309,7 @@ test('controller starter context uses only linked platform scores from the curre
   results({ items: [pending] });
   assert.equal(context().stage, 'output');
   results({ items: [{ ...pending, scoringState: { state: 'final', scoreIsFinal: true } }] });
-  assert.equal(context().stage, 'scored');
+  assert.equal(context().stage, 'account_scored');
   f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'other-account' }, railBase);
   assert.equal(context().stage, 'output', 'a previous account snapshot is ignored');
 });

@@ -309,15 +309,21 @@ for (const language of ['zh', 'en']) {
     assert.ok(buttons()[0].props['aria-description'].includes(placeholder));
     const stages = language === 'zh' ? [
       ['idle', ['读懂赛题并列验证计划', '派给 Agent 跑一版基线']],
+      ['account_scored', ['派给 Agent 跑一版基线', '基于账号历史分 61.67 规划优化']],
+      ['account_scored', ['建本地代理评测并跑边界自检', '基于账号历史分 61.67 规划优化'], { hasLocalOutput: true }],
       ['output', ['建本地代理评测并跑边界自检', '复核产物并准备提交']],
       ['scored', ['基于本次得分规划下一轮优化', '对比上次提交改动']],
     ] : [
       ['idle', ['Explain & plan validation', 'Assign baseline run']],
+      ['account_scored', ['Assign baseline run', 'Plan from account score 61.67']],
+      ['account_scored', ['Build local proxy eval & checks', 'Plan from account score 61.67'], { hasLocalOutput: true }],
       ['output', ['Build local proxy eval & checks', 'Review artifacts for submission']],
       ['scored', ['Plan next iteration from score', 'Compare with last submission']],
     ];
-    for (const [stage, labels] of stages) {
-      props.starterContext = { stage, challengeId: 'challenge-one', challengeTitle: '  Boundary\n study  ', challengeTitleZh: '  边界\n研究  ' };
+    for (let index = 0; index < stages.length; index++) {
+      const [stage, labels, extra = {}] = stages[index];
+      props.starterContext = { stage, challengeId: 'challenge-one', challengeTitle: '  Boundary\n study  ', challengeTitleZh: '  边界\n研究  ',
+        ...(stage === 'account_scored' ? { accountAttempt: { id: 42, score: 61.67 } } : {}), ...extra };
       assert.equal(overlay().props['data-previewing'], false, 'a new starter set reveals the existing draft');
       assert.equal(f.find(overlay(), (node) => node.props?.['data-visible'] === true), undefined);
       assert.deepEqual(buttons().map(text), labels);
@@ -329,8 +335,14 @@ for (const language of ['zh', 'en']) {
       assert.ok(text(visible).includes(language === 'zh' ? '「边界 研究」（challenge-one）' : '"Boundary study" (challenge-one)'));
       assert.ok(text(visible).includes(note));
       assert.ok(!text(visible).includes(placeholder));
-      assert.equal(requests.length, stages.findIndex(([name]) => name === stage), 'hover never initializes or sends a draft');
+      assert.equal(requests.length, index, 'hover never initializes or sends a draft');
       const suggestion = buttons()[1];
+      if (stage === 'account_scored') {
+        assert.match(suggestion.props['aria-description'], /#42/);
+        assert.match(suggestion.props['aria-description'], language === 'zh'
+          ? /先自动检查当前工作区.*如未找到.*评分细项.*等我确认后再派工或改文件/
+          : /First check whether matching code or artifacts already exist in this workspace.*if not found.*scorecard feedback.*Wait for my confirmation/s);
+      }
       suggestion.props.onClick();
       assert.deepEqual(requests.at(-1), ['A', suggestion.props['aria-description']]);
       buttons()[0].props.onFocus({ currentTarget: { matches: () => true } });
@@ -343,6 +355,18 @@ for (const language of ['zh', 'en']) {
     props.starterContext = { stage: 'idle' };
     assert.ok(buttons()[0].props['aria-description'].includes(placeholder));
     assert.equal(overlay().props['data-previewing'], false, 'returning to a prior stage does not restore its old preview');
+    for (const [accountAttempt, scoreText] of [[{ id: 42, score: 61.67 }, '61.67'], [{ id: 43, score: 100 }, '100'],
+      [{ score: 0 }, '0'], [undefined, '']]) {
+      props.starterContext = { stage: 'account_scored', accountAttempt, hasLocalOutput: false };
+      const label = language === 'zh' ? `基于账号历史分 ${scoreText} 规划优化` : `Plan from account score ${scoreText}`;
+      assert.deepEqual(buttons().map(text), [language === 'zh' ? '派给 Agent 跑一版基线' : 'Assign baseline run', label]);
+      if (accountAttempt?.id == null) assert.doesNotMatch(buttons()[1].props['aria-description'], /#undefined/);
+    }
+    props.starterContext = { stage: 'account_scored', accountAttempt: { id: 42, score: 61.67 }, hasLocalOutput: false };
+    const baselinePrompt = buttons()[0].props['aria-description'];
+    props.starterContext = { ...props.starterContext, hasLocalOutput: true };
+    assert.notEqual(buttons()[0].props['aria-description'], baselinePrompt);
+    props.starterContext = { stage: 'scored', accountAttempt: { id: 42, score: 61.67 }, hasLocalOutput: true };
   });
 }
 

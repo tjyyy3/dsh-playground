@@ -6522,9 +6522,9 @@ __name(ControllerHandoffDialog, "ControllerHandoffDialog");
 // src/client/controller/starters.js
 var import_react26 = require("react");
 var StarterScope = (0, import_react26.createContext)(null);
-function resolveControllerStarterContext({ taskRows = [], workflowTasks = [], attemptsByChallenge = /* @__PURE__ */ new Map(), knownLinks = [], archivedSessionIds = [], focusedChallenge } = {}) {
+function resolveControllerStarterContext({ taskRows = [], workflowTasks = [], attemptsByChallenge = /* @__PURE__ */ new Map(), knownLinks = [], archivedSessionIds = [], focusedChallenge, validations = [] } = {}) {
   const archived = new Set(archivedSessionIds ?? []);
-  const rows = [...taskRows, ...knownLinks].filter(({ childId, category }) => category !== "maintenance" && !archived.has(childId));
+  const rows = [...taskRows, ...knownLinks].filter((row) => row && row.category !== "maintenance" && !archived.has(row.childId));
   const workflows = workflowTasks.filter(({ session }) => !archived.has(session?.id)).map(({ state }) => ({ state, challenge: {
     id: state.task.challengeId,
     title: state.task.title,
@@ -6543,12 +6543,26 @@ function resolveControllerStarterContext({ taskRows = [], workflowTasks = [], at
   const relevantRows = challenge ? rows.filter((row) => matches(row.challenge, challenge)) : rows;
   const relevantWorkflows = challenge ? workflows.filter((item) => matches(item.challenge, challenge)) : workflows;
   const attempts = linked.flatMap((item) => (attemptsByChallenge.get(item.id) ?? []).filter((attempt) => !item.baseUrl || webRootOf(attempt.baseUrl) === webRootOf(item.baseUrl)));
-  const scored = [...attempts, ...relevantWorkflows.map(({ state }) => state.receipt)].some((attempt) => Number.isFinite(attemptScore(attempt).finalScore));
+  const scoredAttempts = attempts.flatMap((attempt) => {
+    const score = attemptScore(attempt).finalScore;
+    return Number.isFinite(score) ? [{ attempt, score }] : [];
+  });
+  const locallyScoredAttempt = attempts.some((attempt) => Number.isFinite(attemptScore(attempt).finalScore) && relevantWorkflows.some(({ state, challenge: challenge2 }) => matches(challenge2, { id: attempt.challengeId, baseUrl: attempt.baseUrl ?? challenge2.baseUrl }) && taskAttemptIds(state).includes(attempt.id)));
+  const locallyScored = relevantWorkflows.some(({ state }) => Number.isFinite(attemptScore(state.receipt).finalScore)) || locallyScoredAttempt || validations.some((entry) => !archived.has(entry.taskId) && Number.isFinite(entry.score) && linked.some((item) => item.id === entry.challengeId));
+  const accountAttempt = scoredAttempts.sort((a, b) => b.score - a.score || (parsePlatformTime(b.attempt.updatedAt ?? b.attempt.createdAt) || 0) - (parsePlatformTime(a.attempt.updatedAt ?? a.attempt.createdAt) || 0) || (b.attempt.id ?? 0) - (a.attempt.id ?? 0))[0];
+  const planningRoles = ["plan", "planner", "decompose"];
+  const hasLocalOutput = relevantWorkflows.length > 0 || relevantRows.some((row) => row.attemptCount > 0 || !planningRoles.includes(row.collaboration?.role ?? row.role));
+  const stage = locallyScored ? "scored" : accountAttempt ? "account_scored" : hasLocalOutput ? "output" : "idle";
   return {
-    stage: scored ? "scored" : relevantRows.length || relevantWorkflows.length || attempts.length ? "output" : "idle",
+    stage,
     challengeId: challenge?.id,
     challengeTitle: challenge?.title,
-    challengeTitleZh: challenge?.titleZh
+    challengeTitleZh: challenge?.titleZh,
+    hasLocalOutput,
+    ...stage === "account_scored" && { accountAttempt: {
+      id: accountAttempt.attempt.id,
+      score: accountAttempt.score
+    } }
   };
 }
 __name(resolveControllerStarterContext, "resolveControllerStarterContext");
@@ -6557,6 +6571,16 @@ function starterSuggestions(context = {}) {
   const title = msg(context.challengeTitleZh || context.challengeTitle, context.challengeTitle || context.challengeTitleZh)?.replace(/\s+/g, " ").trim();
   const reference = id ? title ? msg(`「${title}」（${id}）`, `"${title}" (${id})`) : id : msg("［题号］", "[challenge ID]");
   const note = msg("（我的补充判断：……）", "(my domain note: ...)");
+  const accountId = context.accountAttempt?.id;
+  const accountScore = context.accountAttempt?.score;
+  const scoreText = Number.isFinite(accountScore) ? accountScore.toFixed(2).replace(/\.0+$|(\.\d*[1-9])0+$/, "$1") : "";
+  const accountPrompt = accountId == null ? msg(
+    `我的账号在赛题${reference}已有历史提交（账号历史分 ${scoreText}）。请先自动检查当前工作区是否已有对应的代码或产物目录：如找到，先列出路径与我确认是否在此基础上修改；如未找到（或旧提交来自其他目录/已清理），请直接结合该历史提交的评分细项制定新的优化与验证计划。等我确认后再派工或改文件。${note}`,
+    `My account already has a historical submission (account score ${scoreText}) for challenge ${reference}. First check whether matching code or artifacts already exist in this workspace: if found, list the paths and confirm whether to build on them; if not found (for example, submitted elsewhere or cleaned up), use the historical submission's scorecard feedback to plan a fresh optimization and validation approach. Wait for my confirmation before assigning work or changing files. ${note}`
+  ) : msg(
+    `我的账号在赛题${reference}已有历史提交 #${accountId}（官方得分 ${scoreText}）。请先自动检查当前工作区是否已有对应的代码或产物目录：如找到，先列出路径与我确认是否在此基础上修改；如未找到（或旧提交来自其他目录/已清理），请直接结合 #${accountId} 的评分细项制定新的优化与验证计划。等我确认后再派工或改文件。${note}`,
+    `My account already has a historical submission #${accountId} (official score ${scoreText}) for challenge ${reference}. First check whether matching code or artifacts already exist in this workspace: if found, list the paths and confirm whether to build on them; if not found (for example, submitted elsewhere or cleaned up), use #${accountId}'s scorecard feedback to plan a fresh optimization and validation approach. Wait for my confirmation before assigning work or changing files. ${note}`
+  );
   const suggestions = {
     idle: [
       [
@@ -6607,6 +6631,10 @@ function starterSuggestions(context = {}) {
       ]
     ]
   };
+  suggestions.account_scored = [
+    (context.hasLocalOutput ? suggestions.output : suggestions.idle)[context.hasLocalOutput ? 0 : 1],
+    [msg(`基于账号历史分 ${scoreText} 规划优化`, `Plan from account score ${scoreText}`), accountPrompt]
+  ];
   return suggestions[context.stage] ?? suggestions.idle;
 }
 __name(starterSuggestions, "starterSuggestions");
@@ -6614,7 +6642,16 @@ function ControllerStarterScope({ sessionId, enabled, initializeDraft, starterCo
   const language = usePluginLanguage();
   const suggestions = (0, import_react26.useMemo)(
     () => starterSuggestions(starterContext),
-    [starterContext?.stage, starterContext?.challengeId, starterContext?.challengeTitle, starterContext?.challengeTitleZh, language]
+    [
+      starterContext?.stage,
+      starterContext?.challengeId,
+      starterContext?.challengeTitle,
+      starterContext?.challengeTitleZh,
+      starterContext?.hasLocalOutput,
+      starterContext?.accountAttempt?.id,
+      starterContext?.accountAttempt?.score,
+      language
+    ]
   );
   const identity = (0, import_react26.useMemo)(() => ({}), [sessionId, enabled, initializeDraft, suggestions]);
   const [previews, setPreviews] = (0, import_react26.useState)([]);
@@ -12515,6 +12552,7 @@ function ControllerPanel(props) {
       workflowTasks,
       attemptsByChallenge,
       knownLinks,
+      validations,
       archivedSessionIds: workspaces.archivedSessionIds,
       focusedChallenge: (row && !workspaces.archivedSessionIds?.includes(row.childId) ? row.challenge : void 0) ?? (stageSelection?.sessionId === expectedId ? stageSelection.challenge : void 0)
     }),

@@ -954,7 +954,7 @@ function ControllerPanel(props) {
   }
   const collaboration = {
     stage: controllerStage,
-    starterContext: resolveControllerStarterContext({ taskRows, workflowTasks, attemptsByChallenge, knownLinks,
+    starterContext: resolveControllerStarterContext({ taskRows, workflowTasks, attemptsByChallenge, knownLinks, validations,
       archivedSessionIds: workspaces.archivedSessionIds,
       focusedChallenge: (row && !workspaces.archivedSessionIds?.includes(row.childId) ? row.challenge : undefined)
         ?? (stageSelection?.sessionId === expectedId ? stageSelection.challenge : undefined) }),
