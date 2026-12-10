@@ -160,7 +160,7 @@ function relatedRow(item, tasks, attempts, owners, sessionId) {
   return { attempt, observation: observationOf(attempt), session, bundleMissing: taskBundleMissingIds(state).includes(item.id) };
 }
 
-function relationOf(row) {
+function relationText(row) {
   const identity = row.attempt.identity === 'agent' || row.attempt.authorIsAgent ? msg('Agent 账号', 'Agent account')
     : row.attempt.identity === 'self' ? msg('本人', 'My account') : msg('身份未知', 'Identity unknown');
   return row.session ? `${identity} · ${msg('本对话', 'Task chat')}` : identity;
@@ -169,13 +169,14 @@ function relationOf(row) {
 function relationLabel(row) {
   const identity = row.attempt.identity === 'agent' || row.attempt.authorIsAgent ? msg('Agent 账号', 'Agent account')
     : row.attempt.identity === 'self' ? msg('本人', 'My account') : msg('身份未知', 'Identity unknown');
-  return h('span', { className: 'pg-submit-relation', title: relationOf(row) }, h('span', null, identity),
+  return h('span', { className: 'pg-submit-relation', title: relationText(row) }, h('span', null, identity),
     row.session ? h('small', null, msg('本对话', 'Task chat')) : null);
 }
 
 function statusBadge(row) {
   const { tone, shape, label } = submissionStatus(row.attempt, row.bundleMissing);
-  return h('span', { className: 'pg-badge pg-submit-status', 'data-tone': tone, 'data-shape': shape }, label);
+  return h('span', { className: 'pg-badge pg-submit-status', title: label, 'data-tone': tone, 'data-shape': shape },
+    h('span', { className: 'pg-submit-status-label' }, label));
 }
 
 function historyScore(score, scoreMax) {
@@ -532,7 +533,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       h('summary', null, msg('提交详情', 'Submission details')),
       h('dl', null, ...[
         [msg('评测包', 'Evaluation bundle'), missing ? msg('未收到', 'Missing') : received ? msg('已接收', 'Received') : '—'],
-        [msg('提交者', 'Submitter'), value.authorName || relationOf(row)],
+        [msg('提交者', 'Submitter'), value.authorName || relationText(row)],
       ].map(([name, fact]) => h('div', { key: name }, h('dt', null, name), h('dd', null, fact))))),
     h('div', { className: 'pg-actions' },
       Number.isFinite(finalScore) ? button(h('span', null, copied ? msg('✓ 已复制', '✓ Copied') : msg('复制战绩摘要', 'Copy result summary')), copy,

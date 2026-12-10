@@ -11,6 +11,20 @@ function icon(path, size = 16) {
     strokeWidth: 1.65, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: path }));
 }
 
+function channelErrorMessage(channelState) {
+  const { channel, reason } = channelState;
+  if (reason === 'user_action_required') {
+    return msg('无法核实浏览器操作。请重新打开 Playground 工作台后重试。',
+      'Could not verify the browser action. Reopen Playground Workbench and try again.');
+  }
+  if (['editor_unavailable', 'entry_unavailable', 'editor_path_incompatible'].includes(reason)) {
+    return msg(`当前安装方式不支持从工作台直接修改更新渠道。请在插件配置中设置 releaseChannel: ${channel}。`,
+      `This installation cannot update the release channel from the workbench. Set releaseChannel: ${channel} in the plugin configuration.`);
+  }
+  return msg(`未能保存更新渠道（当前配置可能被只读覆写或暂时不可写）。请重试，或在插件配置中设置 releaseChannel: ${channel}。`,
+    `Could not save the update channel (the configuration may be overlaid as read-only or temporarily locked). Try again, or set releaseChannel: ${channel} in the plugin configuration.`);
+}
+
 function ReleaseIndicator({ checks, active, open }) {
   const { version } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   React.useEffect(() => {
@@ -180,8 +194,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
         ? msg('未能确认渠道是否保存，可能正在重载插件。请重载后核对；也可在插件配置中修改 releaseChannel。',
           'Could not confirm whether the channel was saved; the plugin may be reloading. Verify it after reloading, or change releaseChannel in the plugin configuration.')
         : ['error', 'read_only'].includes(channelState.status)
-          ? msg(`当前安装无法从工作台保存更新渠道（${channelState.reason}）。请在插件配置中设置 releaseChannel: ${channelState.channel}。`,
-            `This installation cannot save the update channel from the workbench (${channelState.reason}). Set releaseChannel: ${channelState.channel} in the plugin configuration.`)
+          ? channelErrorMessage(channelState)
           : '';
 
   return h('div', { className: 'pg-settings-release' },

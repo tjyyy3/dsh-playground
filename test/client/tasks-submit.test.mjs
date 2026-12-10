@@ -195,6 +195,18 @@ test('[submit-page] status labels and symbols preserve the five evidenced outcom
   const view = f.renderElement(f.openScores(), { history: { items } });
   const badges = findAll(view, (node) => node.props?.className === 'pg-badge pg-submit-status');
   assert.deepEqual(badges.map((badge) => [text(badge), badge.props['data-tone'], badge.props['data-shape']]), cases.map(([, ...expected]) => expected));
+  const longBadge = badges[2];
+  assert.equal(longBadge.props.title, '未收到评测包，需重新提交');
+  assert.equal(text(f.find(longBadge, (node) => node.props?.className === 'pg-submit-status-label')), '未收到评测包，需重新提交');
+  const { submitCss } = await import('../../src/client/tasks/submit-styles.js');
+  assert.match(submitCss, /\.pg-submit-table-card :is\(td,th\):nth-child\(4\) \{[^}]*width:172px/);
+  assert.match(submitCss, /\.pg-submit-table-card :is\(td,th\):nth-child\(5\) \{[^}]*width:126px/);
+  assert.match(submitCss, /\.pg-submit-table-card :is\(td,th\):nth-child\(6\) \{[^}]*width:104px/);
+  assert.match(submitCss, /\.pg-submit-table-card td:not\(:first-child\) \{[^}]*overflow:hidden/);
+  assert.match(submitCss, /\.pg-submit-status \{[^}]*max-width:100%[^}]*overflow:hidden/);
+  assert.match(submitCss, /\.pg-submit-status-label \{[^}]*min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap/);
+  assert.match(submitCss, /\.pg-submit-relation \{[^}]*max-width:100%; overflow:hidden/);
+  assert.match(submitCss, /\.pg-submit-relation > span \{[^}]*min-width:0; overflow:hidden; text-overflow:ellipsis/);
 });
 
 test('[submit-page] history uses concise scores, raw rounded tooltips and non-wrapping association markup', async (t) => {

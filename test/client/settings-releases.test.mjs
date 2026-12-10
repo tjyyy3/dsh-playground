@@ -387,11 +387,22 @@ test('the segmented channel control saves once, disables in flight, and checks t
 });
 
 test('the channel switch reports read-only and save failures with manual plugin config guidance', async (t) => {
-  for (const reason of ['editor_unavailable', 'entry_unavailable', 'editor_path_incompatible', 'save_failed']) {
+  for (const reason of ['user_action_required', 'editor_unavailable', 'entry_unavailable', 'editor_path_incompatible', 'save_failed', 'unexpected_internal_code']) {
     const panel = await releasePanel(t, (_input, method) => method?.endsWith('/setReleaseChannel')
       ? { ok: true, value: { ok: false, reason } } : releaseReply(_input, { channel: 'stable', currentVersion: '0.8.0' }));
     await buttonLabeled(panel, panel.render(), '测试版(Beta)').props.onClick();
-    assert.match(text(panel.render()), new RegExp(`当前安装无法从工作台保存更新渠道.*${reason}.*releaseChannel: beta`));
+    const message = text(panel.render());
+    const expected = {
+      user_action_required: /无法核实浏览器操作。请重新打开 Playground 工作台后重试。/,
+      editor_unavailable: /当前安装方式不支持从工作台直接修改更新渠道。请在插件配置中设置 releaseChannel: beta。/,
+      entry_unavailable: /当前安装方式不支持从工作台直接修改更新渠道。请在插件配置中设置 releaseChannel: beta。/,
+      editor_path_incompatible: /当前安装方式不支持从工作台直接修改更新渠道。请在插件配置中设置 releaseChannel: beta。/,
+      save_failed: /未能保存更新渠道（当前配置可能被只读覆写或暂时不可写）。请重试，或在插件配置中设置 releaseChannel: beta。/,
+      unexpected_internal_code: /未能保存更新渠道（当前配置可能被只读覆写或暂时不可写）。请重试，或在插件配置中设置 releaseChannel: beta。/,
+    }[reason];
+    assert.match(message, expected);
+    assert.doesNotMatch(message, /save_failed|editor_unavailable|entry_unavailable|editor_path_incompatible|unexpected_internal_code/);
+    assert.equal(message.includes(reason), false);
     assert.equal(panel.calls.filter(({ input }) => input.check).length, 0);
     assert.equal(buttonLabeled(panel, panel.render(), '正式版').props['aria-pressed'], true);
     assert.doesNotMatch(text(panel.render()), /当前运行的是 Beta 测试版/);

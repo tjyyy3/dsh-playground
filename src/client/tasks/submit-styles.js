@@ -106,7 +106,8 @@ export const submitCss = `
   .pg-submit-history-row .pg-submit-score-cell { flex:none; }
   .pg-submit-task-history > footer { border-top:1px solid var(--pg-line); padding-top:10px; text-align:center; }
   .pg-submit-task-history > footer .pg-button { width:100%; min-height:34px; border-color:var(--pg-line); background:var(--pg-control); color:var(--pg-muted); }
-  .pg-submit-relation { display:inline-flex; align-items:center; gap:7px; white-space:nowrap; color:var(--pg-muted); font-size:12px; }
+  .pg-submit-relation { display:inline-flex; align-items:center; gap:7px; max-width:100%; overflow:hidden; white-space:nowrap; color:var(--pg-muted); font-size:12px; }
+  .pg-submit-relation > span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
   .pg-submit-relation small { flex:none; padding:1px 6px; border:1px solid var(--pg-line); border-radius:999px; background:var(--pg-inset); color:var(--pg-label); font-size:10.5px; line-height:1.5; }
   .pg-submit-score-cell { display:inline-flex; align-items:baseline; justify-content:flex-end; gap:5px; white-space:nowrap; font-variant-numeric:tabular-nums; }
   .pg-submit-score-cell strong { font-family:var(--pg-font-mono); font-size:14px; font-weight:600; }
@@ -134,13 +135,14 @@ export const submitCss = `
   .pg-submit-table-card :is(td,th):last-child { padding-inline-end:16px; text-align:end; }
   .pg-submit-table-card :is(td,th):nth-child(2) { width:70px; white-space:nowrap; font-weight:500; }
   .pg-submit-table-card :is(td,th):nth-child(3) { width:auto; }
-  .pg-submit-table-card :is(td,th):nth-child(4) { width:152px; white-space:nowrap; }
-  .pg-submit-table-card :is(td,th):nth-child(5) { width:130px; white-space:nowrap; }
-  .pg-submit-table-card :is(td,th):nth-child(6) { width:160px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(4) { width:172px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(5) { width:126px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(6) { width:104px; white-space:nowrap; }
   .pg-submit-table-card :is(td,th):nth-child(7) { width:102px; white-space:nowrap; }
   .pg-submit-table-card thead { position:sticky; inset-block-start:0; z-index:1; }
   .pg-submit-table-card th { color:var(--pg-label); background:var(--pg-inset); border-bottom:1px solid var(--pg-line); font-size:11px; font-weight:500; }
   .pg-submit-table-card td { border-bottom:1px solid var(--pg-line); vertical-align:middle; }
+  .pg-submit-table-card td:not(:first-child) { overflow:hidden; }
   .pg-submit-table-card tbody tr:last-child td { border-bottom:0; }
   .pg-submit-table-card tbody tr { transition:background-color 140ms ease; }
   .pg-submit-table-card tbody tr:hover { background:var(--pg-hover); }
@@ -157,7 +159,8 @@ export const submitCss = `
   .pg-submit-table-card tr[data-selected=true] td { border-bottom-color:color-mix(in srgb,var(--pg-accent) 32%,var(--pg-line)); }
   .pg-submit-table-card tr[data-selected=true] td button,.pg-submit-table-card tr[data-selected=true] .pg-submit-score-cell strong { color:var(--pg-accent); }
   .pg-submit-table-card tr[data-selected=true] td:first-child { box-shadow:inset 3px 0 0 var(--pg-accent); }
-  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status { display:inline-flex; align-items:center; gap:6px; min-height:24px; padding:3px 9px; border:1px solid var(--pg-control-line); border-radius:999px; background:var(--pg-inset); color:var(--pg-muted); white-space:nowrap; font-size:12px; font-weight:500; line-height:1.35; }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status { display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:24px; overflow:hidden; padding:3px 9px; border:1px solid var(--pg-control-line); border-radius:999px; background:var(--pg-inset); color:var(--pg-muted); white-space:nowrap; font-size:12px; font-weight:500; line-height:1.35; }
+  .pg-submit-status-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status:is([data-tone=scored],[data-tone=success],[data-tone=neutral]) { border-color:var(--pg-success-line); background:var(--pg-success-soft); color:var(--pg-success); }
   .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status:is([data-tone=info],[data-tone=evaluating],[data-tone=active],[data-tone=running]) { border-color:var(--pg-info-line); background:var(--pg-info-soft); color:var(--pg-info); }
   .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status[data-tone=warning] { border-color:var(--pg-warning-line); background:var(--pg-warning-soft); color:var(--pg-warning); }

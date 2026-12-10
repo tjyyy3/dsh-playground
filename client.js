@@ -5819,6 +5819,26 @@ function icon(path, size = 16) {
   }, h("path", { d: path }));
 }
 __name(icon, "icon");
+function channelErrorMessage(channelState) {
+  const { channel, reason } = channelState;
+  if (reason === "user_action_required") {
+    return msg(
+      "无法核实浏览器操作。请重新打开 Playground 工作台后重试。",
+      "Could not verify the browser action. Reopen Playground Workbench and try again."
+    );
+  }
+  if (["editor_unavailable", "entry_unavailable", "editor_path_incompatible"].includes(reason)) {
+    return msg(
+      `当前安装方式不支持从工作台直接修改更新渠道。请在插件配置中设置 releaseChannel: ${channel}。`,
+      `This installation cannot update the release channel from the workbench. Set releaseChannel: ${channel} in the plugin configuration.`
+    );
+  }
+  return msg(
+    `未能保存更新渠道（当前配置可能被只读覆写或暂时不可写）。请重试，或在插件配置中设置 releaseChannel: ${channel}。`,
+    `Could not save the update channel (the configuration may be overlaid as read-only or temporarily locked). Try again, or set releaseChannel: ${channel} in the plugin configuration.`
+  );
+}
+__name(channelErrorMessage, "channelErrorMessage");
 function ReleaseIndicator({ checks, active, open }) {
   const { version: version2 } = React16.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   React16.useEffect(() => {
@@ -5998,10 +6018,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
   ) : channelState.status === "unverified" ? msg(
     "未能确认渠道是否保存，可能正在重载插件。请重载后核对；也可在插件配置中修改 releaseChannel。",
     "Could not confirm whether the channel was saved; the plugin may be reloading. Verify it after reloading, or change releaseChannel in the plugin configuration."
-  ) : ["error", "read_only"].includes(channelState.status) ? msg(
-    `当前安装无法从工作台保存更新渠道（${channelState.reason}）。请在插件配置中设置 releaseChannel: ${channelState.channel}。`,
-    `This installation cannot save the update channel from the workbench (${channelState.reason}). Set releaseChannel: ${channelState.channel} in the plugin configuration.`
-  ) : "";
+  ) : ["error", "read_only"].includes(channelState.status) ? channelErrorMessage(channelState) : "";
   return h(
     "div",
     { className: "pg-settings-release" },
@@ -10434,18 +10451,18 @@ function ChallengeGroup({ group, visible, active, cardProps }) {
       ...rows.map((row, index) => {
         const column = workerColumn(row);
         const position = ++positions[column - 1];
-        const relationText = relations.filter((relation) => relation.owner === row.childId).map((relation) => {
+        const relationText2 = relations.filter((relation) => relation.owner === row.childId).map((relation) => {
           const target = byId.get(relation.kind === "depends" ? relation.from : relation.to);
           const label2 = relation.kind === "depends" ? msg("依赖", "Depends on") : msg("核对", "Reviews");
           return `${msg("Agent 报告", "Agent report")} · ${label2}: ${workerTitle(target)}${relation.verdict ? ` · ${msg("结论", "Verdict")}: ${relation.verdict}` : ""}`;
         });
-        if (!explicit) relationText.push(msg(`所属赛题：${challengeTitle(challenge)}`, `Challenge: ${challengeTitle(challenge)}`));
+        if (!explicit) relationText2.push(msg(`所属赛题：${challengeTitle(challenge)}`, `Challenge: ${challengeTitle(challenge)}`));
         return h(WorkerCard, {
           ...cardProps,
           key: row.childId,
           row,
           nodes: nodes.current,
-          relations: relationText,
+          relations: relationText2,
           nodeCode: `${["P", "S", "R"][column - 1]}${position}`,
           active: active && visible,
           style: {
@@ -13398,7 +13415,8 @@ var submitCss = `
   .pg-submit-history-row .pg-submit-score-cell { flex:none; }
   .pg-submit-task-history > footer { border-top:1px solid var(--pg-line); padding-top:10px; text-align:center; }
   .pg-submit-task-history > footer .pg-button { width:100%; min-height:34px; border-color:var(--pg-line); background:var(--pg-control); color:var(--pg-muted); }
-  .pg-submit-relation { display:inline-flex; align-items:center; gap:7px; white-space:nowrap; color:var(--pg-muted); font-size:12px; }
+  .pg-submit-relation { display:inline-flex; align-items:center; gap:7px; max-width:100%; overflow:hidden; white-space:nowrap; color:var(--pg-muted); font-size:12px; }
+  .pg-submit-relation > span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
   .pg-submit-relation small { flex:none; padding:1px 6px; border:1px solid var(--pg-line); border-radius:999px; background:var(--pg-inset); color:var(--pg-label); font-size:10.5px; line-height:1.5; }
   .pg-submit-score-cell { display:inline-flex; align-items:baseline; justify-content:flex-end; gap:5px; white-space:nowrap; font-variant-numeric:tabular-nums; }
   .pg-submit-score-cell strong { font-family:var(--pg-font-mono); font-size:14px; font-weight:600; }
@@ -13426,13 +13444,14 @@ var submitCss = `
   .pg-submit-table-card :is(td,th):last-child { padding-inline-end:16px; text-align:end; }
   .pg-submit-table-card :is(td,th):nth-child(2) { width:70px; white-space:nowrap; font-weight:500; }
   .pg-submit-table-card :is(td,th):nth-child(3) { width:auto; }
-  .pg-submit-table-card :is(td,th):nth-child(4) { width:152px; white-space:nowrap; }
-  .pg-submit-table-card :is(td,th):nth-child(5) { width:130px; white-space:nowrap; }
-  .pg-submit-table-card :is(td,th):nth-child(6) { width:160px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(4) { width:172px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(5) { width:126px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(6) { width:104px; white-space:nowrap; }
   .pg-submit-table-card :is(td,th):nth-child(7) { width:102px; white-space:nowrap; }
   .pg-submit-table-card thead { position:sticky; inset-block-start:0; z-index:1; }
   .pg-submit-table-card th { color:var(--pg-label); background:var(--pg-inset); border-bottom:1px solid var(--pg-line); font-size:11px; font-weight:500; }
   .pg-submit-table-card td { border-bottom:1px solid var(--pg-line); vertical-align:middle; }
+  .pg-submit-table-card td:not(:first-child) { overflow:hidden; }
   .pg-submit-table-card tbody tr:last-child td { border-bottom:0; }
   .pg-submit-table-card tbody tr { transition:background-color 140ms ease; }
   .pg-submit-table-card tbody tr:hover { background:var(--pg-hover); }
@@ -13449,7 +13468,8 @@ var submitCss = `
   .pg-submit-table-card tr[data-selected=true] td { border-bottom-color:color-mix(in srgb,var(--pg-accent) 32%,var(--pg-line)); }
   .pg-submit-table-card tr[data-selected=true] td button,.pg-submit-table-card tr[data-selected=true] .pg-submit-score-cell strong { color:var(--pg-accent); }
   .pg-submit-table-card tr[data-selected=true] td:first-child { box-shadow:inset 3px 0 0 var(--pg-accent); }
-  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status { display:inline-flex; align-items:center; gap:6px; min-height:24px; padding:3px 9px; border:1px solid var(--pg-control-line); border-radius:999px; background:var(--pg-inset); color:var(--pg-muted); white-space:nowrap; font-size:12px; font-weight:500; line-height:1.35; }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status { display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:24px; overflow:hidden; padding:3px 9px; border:1px solid var(--pg-control-line); border-radius:999px; background:var(--pg-inset); color:var(--pg-muted); white-space:nowrap; font-size:12px; font-weight:500; line-height:1.35; }
+  .pg-submit-status-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status:is([data-tone=scored],[data-tone=success],[data-tone=neutral]) { border-color:var(--pg-success-line); background:var(--pg-success-soft); color:var(--pg-success); }
   .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status:is([data-tone=info],[data-tone=evaluating],[data-tone=active],[data-tone=running]) { border-color:var(--pg-info-line); background:var(--pg-info-soft); color:var(--pg-info); }
   .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status[data-tone=warning] { border-color:var(--pg-warning-line); background:var(--pg-warning-soft); color:var(--pg-warning); }
@@ -13672,16 +13692,16 @@ function relatedRow(item, tasks, attempts, owners, sessionId) {
   return { attempt, observation: observationOf(attempt), session, bundleMissing: taskBundleMissingIds(state).includes(item.id) };
 }
 __name(relatedRow, "relatedRow");
-function relationOf(row) {
+function relationText(row) {
   const identity = row.attempt.identity === "agent" || row.attempt.authorIsAgent ? msg("Agent 账号", "Agent account") : row.attempt.identity === "self" ? msg("本人", "My account") : msg("身份未知", "Identity unknown");
   return row.session ? `${identity} · ${msg("本对话", "Task chat")}` : identity;
 }
-__name(relationOf, "relationOf");
+__name(relationText, "relationText");
 function relationLabel(row) {
   const identity = row.attempt.identity === "agent" || row.attempt.authorIsAgent ? msg("Agent 账号", "Agent account") : row.attempt.identity === "self" ? msg("本人", "My account") : msg("身份未知", "Identity unknown");
   return h(
     "span",
-    { className: "pg-submit-relation", title: relationOf(row) },
+    { className: "pg-submit-relation", title: relationText(row) },
     h("span", null, identity),
     row.session ? h("small", null, msg("本对话", "Task chat")) : null
   );
@@ -13689,7 +13709,11 @@ function relationLabel(row) {
 __name(relationLabel, "relationLabel");
 function statusBadge(row) {
   const { tone, shape, label: label2 } = submissionStatus(row.attempt, row.bundleMissing);
-  return h("span", { className: "pg-badge pg-submit-status", "data-tone": tone, "data-shape": shape }, label2);
+  return h(
+    "span",
+    { className: "pg-badge pg-submit-status", title: label2, "data-tone": tone, "data-shape": shape },
+    h("span", { className: "pg-submit-status-label" }, label2)
+  );
 }
 __name(statusBadge, "statusBadge");
 function historyScore(score, scoreMax) {
@@ -14215,7 +14239,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       h("summary", null, msg("提交详情", "Submission details")),
       h("dl", null, ...[
         [msg("评测包", "Evaluation bundle"), missing ? msg("未收到", "Missing") : received ? msg("已接收", "Received") : "—"],
-        [msg("提交者", "Submitter"), value.authorName || relationOf(row)]
+        [msg("提交者", "Submitter"), value.authorName || relationText(row)]
       ].map(([name, fact]) => h("div", { key: name }, h("dt", null, name), h("dd", null, fact))))
     ),
     h(
