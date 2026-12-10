@@ -50,7 +50,8 @@ export function resolveControllerStarterContext({ taskRows = [], workflowTasks =
     || relevantRows.some((row) => row.attemptCount > 0 || !planningRoles.includes(row.collaboration?.role ?? row.role));
   const stage = locallyScored ? 'scored' : accountAttempt ? 'account_scored' : hasLocalOutput ? 'output' : 'idle';
   return { stage, challengeId: challenge?.id, challengeTitle: challenge?.title, challengeTitleZh: challenge?.titleZh,
-    hasLocalOutput, ...(stage === 'account_scored' && { accountAttempt: {
+    hasLocalOutput, ...(challenges.size > 1 && !challenge ? { multiChallenge: true } : {}),
+    ...(stage === 'account_scored' && { accountAttempt: {
       id: accountAttempt.attempt.id, score: accountAttempt.score,
     } }) };
 }
@@ -58,42 +59,43 @@ export function resolveControllerStarterContext({ taskRows = [], workflowTasks =
 export function starterSuggestions(context = {}) {
   const id = context.challengeId?.trim();
   const title = msg(context.challengeTitleZh || context.challengeTitle, context.challengeTitle || context.challengeTitleZh)?.replace(/\s+/g, ' ').trim();
-  const reference = id ? title ? msg(`「${title}」（${id}）`, `"${title}" (${id})`) : id : msg('［题号］', '[challenge ID]');
+  const reference = id ? title ? msg(`「${title}」（${id}）`, `"${title}" (${id})`) : id
+    : context.multiChallenge ? msg('当前目标赛题', 'the target challenge') : msg('［题号］', '[challenge ID]');
   const note = msg('（我的补充判断：……）', '(my domain note: ...)');
   const accountId = context.accountAttempt?.id;
   const accountScore = context.accountAttempt?.score;
   const scoreText = Number.isFinite(accountScore) ? accountScore.toFixed(2).replace(/\.0+$|(\.\d*[1-9])0+$/, '$1') : '';
   const accountPrompt = accountId == null ? msg(
-    `我的账号在赛题${reference}已有历史提交（账号历史分 ${scoreText}）。请先自动检查当前工作区是否已有对应的代码或产物目录：如找到，先列出路径与我确认是否在此基础上修改；如未找到（或旧提交来自其他目录/已清理），请直接结合该历史提交的评分细项制定新的优化与验证计划。等我确认后再派工或改文件。${note}`,
-    `My account already has a historical submission (account score ${scoreText}) for challenge ${reference}. First check whether matching code or artifacts already exist in this workspace: if found, list the paths and confirm whether to build on them; if not found (for example, submitted elsewhere or cleaned up), use the historical submission's scorecard feedback to plan a fresh optimization and validation approach. Wait for my confirmation before assigning work or changing files. ${note}`,
+    `赛题${reference}已有账号历史提交（${scoreText} 分）。请先查当前工作区是否已有对应代码；没有就按历史评分细项拟优化计划，等我确认再动手。${note}`,
+    `Challenge ${reference} has an account score (${scoreText}). Check this workspace for matching code first; otherwise plan improvements from its scorecard and wait for my confirmation. ${note}`,
   ) : msg(
-    `我的账号在赛题${reference}已有历史提交 #${accountId}（官方得分 ${scoreText}）。请先自动检查当前工作区是否已有对应的代码或产物目录：如找到，先列出路径与我确认是否在此基础上修改；如未找到（或旧提交来自其他目录/已清理），请直接结合 #${accountId} 的评分细项制定新的优化与验证计划。等我确认后再派工或改文件。${note}`,
-    `My account already has a historical submission #${accountId} (official score ${scoreText}) for challenge ${reference}. First check whether matching code or artifacts already exist in this workspace: if found, list the paths and confirm whether to build on them; if not found (for example, submitted elsewhere or cleaned up), use #${accountId}'s scorecard feedback to plan a fresh optimization and validation approach. Wait for my confirmation before assigning work or changing files. ${note}`,
+    `赛题${reference}已有账号历史提交 #${accountId}（${scoreText} 分）。请先查当前工作区是否已有对应代码；没有就按 #${accountId} 评分细项拟优化计划，等我确认再动手。${note}`,
+    `Challenge ${reference} has account attempt #${accountId} (${scoreText}). Check this workspace for matching code first; otherwise plan improvements from #${accountId}'s scorecard and wait for my confirmation. ${note}`,
   );
   const suggestions = {
     idle: [
       [msg('读懂赛题并列验证计划', 'Explain & plan validation'),
-        msg(`请用通俗的话讲清赛题${reference}的目标和交付要求，列出假设、方法和验证计划。等我确认后再派工或改文件。${note}`,
-          `Explain the goals and deliverables for challenge ${reference} in plain language, then outline assumptions, methods and a validation plan. Wait for my confirmation before assigning work or changing files. ${note}`)],
+        msg(`请讲清赛题${reference}的目标与交付要求，并给出一份验证计划，等我确认再动手。${note}`,
+          `Explain the goals and deliverables for ${reference}, then propose a validation plan. Wait for my confirmation. ${note}`)],
       [msg('派给 Agent 跑一版基线', 'Assign baseline run'),
-        msg(`请为赛题${reference}派给 Agent 跑一版基线，在当前已登记工作区记录方法、产物路径和验证证据，标明尚未验证的假设。${note}`,
-          `Assign an Agent a baseline run for challenge ${reference}. Record the method, artifact paths and validation evidence in the current registered workspace, and flag unverified assumptions. ${note}`)],
+        msg(`请派 Agent 在当前工作区为赛题${reference}跑一版基线，记录方法、产物路径与验证结果。${note}`,
+          `Assign an Agent a baseline run for ${reference} in the registered workspace, recording the method, artifact paths and verification evidence. ${note}`)],
     ],
     output: [
       [msg('建本地代理评测并跑边界自检', 'Build local proxy eval & checks'),
-        msg(`请为赛题${reference}建立本地代理评测并运行边界自检，检查失败案例、适用条件和证据缺口。盲评或长评测尚未出分时，明确代理指标与官方得分的区别。${note}`,
-          `Build a local proxy evaluation and run boundary checks for challenge ${reference}. Examine failure cases, assumptions and evidence gaps. For blind scoring or long evaluations, distinguish proxy metrics from official scores. ${note}`)],
+        msg(`请为赛题${reference}建本地代理评测并跑边界自检，区分代理指标与官方得分。${note}`,
+          `Build a local proxy evaluation and boundary checks for ${reference}, keeping proxy metrics separate from official scores. ${note}`)],
       [msg('复核产物并准备提交', 'Review artifacts for submission'),
-        msg(`请复核赛题${reference}的产物与交付要求，列出可疑之处、证据和提交准备清单。先报告缺口，等我明确要求后再提交评测。${note}`,
-          `Review the artifacts for challenge ${reference} against its requirements. List questionable findings, evidence and a submission preparation checklist. Report gaps and wait for my explicit request before submitting for evaluation. ${note}`)],
+        msg(`请复核赛题${reference}的产物与缺口清单，等我明确要求再提交评测。${note}`,
+          `Review the artifacts and gaps for ${reference}, and wait for my explicit request before submitting. ${note}`)],
     ],
     scored: [
       [msg('基于本次得分规划下一轮优化', 'Plan next iteration from score'),
-        msg(`请基于赛题${reference}本次官方得分和已有证据，分析失分原因，规划下一轮优化与验证，标明不确定之处和需要我判断的取舍。先给计划，等我确认后再改动。${note}`,
-          `Use the official score and existing evidence for challenge ${reference} to analyze weaknesses and plan the next iteration and validation. Flag uncertainties and tradeoffs needing my judgment. Wait for my confirmation before making changes. ${note}`)],
+        msg(`请结合赛题${reference}本次官方得分分析失分原因，给下一轮优化计划，等我确认再改动。${note}`,
+          `Analyze weaknesses from the official score for ${reference}, propose the next iteration plan, and wait for my confirmation. ${note}`)],
       [msg('对比上次提交改动', 'Compare with last submission'),
-        msg(`请对比赛题${reference}本次与上次提交的方法、产物和得分变化，区分已验证的原因和推测。若没有上次提交，说明还缺哪些对比证据。${note}`,
-          `Compare the method, artifacts and score of the current and previous submissions for challenge ${reference}. Separate verified causes from hypotheses. If no earlier submission exists, list the comparison evidence still needed. ${note}`)],
+        msg(`请对比赛题${reference}本次与上次提交的方法、产物和得分变化，标出已验证原因与推测。${note}`,
+          `Compare the method, artifacts and score between the latest and previous submissions for ${reference}, separating verified causes from guesses. ${note}`)],
     ],
   };
   suggestions.account_scored = [
@@ -107,7 +109,7 @@ export function ControllerStarterScope({ sessionId, enabled, initializeDraft, st
   const language = usePluginLanguage();
   const suggestions = useMemo(() => starterSuggestions(starterContext),
     [starterContext?.stage, starterContext?.challengeId, starterContext?.challengeTitle, starterContext?.challengeTitleZh,
-      starterContext?.hasLocalOutput, starterContext?.accountAttempt?.id, starterContext?.accountAttempt?.score, language]);
+      starterContext?.hasLocalOutput, starterContext?.multiChallenge, starterContext?.accountAttempt?.id, starterContext?.accountAttempt?.score, language]);
   const identity = useMemo(() => ({}), [sessionId, enabled, initializeDraft, suggestions]);
   const [previews, setPreviews] = useState([]);
   const preview = previews.findLast((item) => item.identity === identity && suggestions.some(([label]) => label === item.label));

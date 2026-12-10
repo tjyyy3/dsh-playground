@@ -340,8 +340,8 @@ for (const language of ['zh', 'en']) {
       if (stage === 'account_scored') {
         assert.match(suggestion.props['aria-description'], /#42/);
         assert.match(suggestion.props['aria-description'], language === 'zh'
-          ? /先自动检查当前工作区.*如未找到.*评分细项.*等我确认后再派工或改文件/
-          : /First check whether matching code or artifacts already exist in this workspace.*if not found.*scorecard feedback.*Wait for my confirmation/s);
+          ? /先查当前工作区.*评分细项.*等我确认再动手/
+          : /Check this workspace for matching code first.*scorecard.*wait for my confirmation/s);
       }
       suggestion.props.onClick();
       assert.deepEqual(requests.at(-1), ['A', suggestion.props['aria-description']]);
@@ -355,6 +355,9 @@ for (const language of ['zh', 'en']) {
     props.starterContext = { stage: 'idle' };
     assert.ok(buttons()[0].props['aria-description'].includes(placeholder));
     assert.equal(overlay().props['data-previewing'], false, 'returning to a prior stage does not restore its old preview');
+    props.starterContext = { stage: 'output', multiChallenge: true };
+    assert.ok(buttons()[0].props['aria-description'].includes(language === 'zh' ? '当前目标赛题' : 'the target challenge'));
+    assert.ok(!buttons()[0].props['aria-description'].includes(placeholder));
     for (const [accountAttempt, scoreText] of [[{ id: 42, score: 61.67 }, '61.67'], [{ id: 43, score: 100 }, '100'],
       [{ score: 0 }, '0'], [undefined, '']]) {
       props.starterContext = { stage: 'account_scored', accountAttempt, hasLocalOutput: false };
