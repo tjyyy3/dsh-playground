@@ -8,6 +8,7 @@ import {
   competitionTable,
   deferred,
   findAll,
+  focusDom,
   homeFixture,
   homeReply,
   homeSectionReply,
@@ -515,4 +516,28 @@ test('[pr207] statistics keep the numeric value separate from per-stat loading s
   assert.equal(text(definitions[0]), '—');
   assert.equal(definitions[1].props.className, 'pg-home-stat-status');
   assert.match(text(definitions[1]), /加载中/);
+});
+
+test('signed-out Home and its challenge details use only public reads without opening login', async (t) => {
+  const reads = [];
+  const page = await homeFixture(t, undefined, { query: async (input) => {
+    reads.push(input.action);
+    if (input.action === 'challenge') return challengeDetail({ id: 'fixture-maps' });
+    assert.ok(['home_cache', 'home_section'].includes(input.action));
+    return homeSectionReply(homeReply, input);
+  } });
+  const auth = page.f.find(page.render(), (node) => node.type?.name === 'AuthStatusPanel');
+  auth.props.onStatusChange('unauthenticated');
+  assert.equal(page.f.render(auth.type, auth.props), null);
+  const tree = await page.mount();
+  assert.ok(buttonLabeled(page.f, tree, '浏览赛题'));
+  buttonLabeled(page.f, tree, '比较虚构地图').props.onClick();
+  const home = page.home();
+  const drawer = page.f.find(page.f.render(home.type, home.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
+  focusDom(t);
+  const detail = await page.f.mount(drawer);
+  assert.match(text(detail), /合成赛题/);
+  assert.equal(page.f.find(detail, (node) => node.type === 'form'), undefined);
+  assert.ok(reads.includes('challenge'));
+  assert.equal(page.props.controllerSelection.view, undefined);
 });

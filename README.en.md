@@ -40,7 +40,7 @@ Challenge titles and groups use the platform's translation when available. Chall
 
 The first time you open Playground Workbench, it defaults to Home and lists competitions and rounds whose official status or time-zone-aware schedule confirms they are in progress. The nearest deadline appears first. Each later visit checks the public contest APIs, supported schedules, and website overview for new competitions and rounds. You can see alerts before you select a workspace or bind a controller.
 
-Select **Coordinate participation** on an alert. A round with one verified challenge takes you to workspace selection. For other competitions, choose a challenge in the catalog or visit the official page. Create or initialize a controller if needed, then confirm the workspace and controller shown. The controller opens existing linked work for that challenge. Submitting for evaluation requires a separate request.
+Select **Coordinate participation** on an alert. A round with one verified challenge takes you to workspace selection. For other competitions, choose a challenge in the catalog or visit the official page. Check the workspace and controller in the handoff dialog, then confirm the handoff. If the controller needs to be created or initialized, the challenge request itself completes setup. The controller opens existing linked work for that challenge. Submitting for evaluation requires a separate request.
 
 Choose **Remind me tomorrow** to see the still-valid entries in this batch the next time you open Playground Workbench on or after the next day in Beijing time. **Got it** acknowledges only this batch. New rounds can still trigger an alert after either choice. **Turn off competition alerts** in the lower left disables all alerts. Turn them back on in **Connection settings**. The client stores your preference and alert history locally.
 
@@ -59,6 +59,8 @@ The host looks for `codex` on your PATH (`codex.exe` on Windows). On Windows it 
 1. Open **Playground → Challenges**, pick a challenge and select **Hand off to controller**.
 2. Choose a workspace. On first use, select **Create controller and hand off**. If the workspace already has a controller, it receives the challenge in its existing chat.
 3. Continue in **Chat**. Expand the challenge under **Tasks** on the right to inspect each agent's progress and reply. Multiple tasks for one challenge keep separate records.
+
+When only one workspace is registered, it is preselected. Creating or initializing a controller still requires confirmation. The first handoff initializes the controller with the challenge request; selecting **Create controller chat** separately still sends a welcome message. Public challenge browsing, handoff and local solution work require no Playground sign-in. Sign in when you explicitly request evaluation submission or personal history.
 
 For example, ask the controller:
 

@@ -631,6 +631,7 @@ function fakeDrawer(dom) {
 }
 
 async function controllerHandoffHarness(t, { workspaceId = '', inspections = {}, dispatch, navigate, pickDirectory, query, controllerTasks, controllerChallengeTasks,
+  workspacePhase = 'ready', workspaceState,
   workspaceItems = [{ workspaceId: 'one', title: 'One', sessionIds: ['main-one'] }, { workspaceId: 'two', title: 'Two', sessionIds: ['main-two'] }],
 } = {}) {
   const calls = [];
@@ -655,7 +656,7 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
   actions.controllerSelection.workspaceId = workspaceId;
   const props = { ...actions, usePanelInfo: (select) => select(actions.hooks.panelInfo.getSnapshot()),
     useControllerTarget: (select) => select(actions.hooks.controllerTarget.getSnapshot()),
-    useWorkspaces: (select) => select({ phase: 'ready', items: workspaceItems }),
+    useWorkspaces: (select) => select({ phase: workspacePhase, state: workspaceState, items: workspaceItems }),
     useSessions: (select) => select({ ids: [selectedSession.id], byId: { [selectedSession.id]: selectedSession } }),
     inspectController: async ({ workspaceId }) => inspections[workspaceId],
     openController: async (input) => { calls.push(['initialize', input]); return { kind: 'opened', sessionId: input.expectedSessionId || 'new-controller' }; },
@@ -715,7 +716,8 @@ async function controllerHandoffHarness(t, { workspaceId = '', inspections = {},
     activePanelId = 'playground';
     return f.mount(f.find(view(), (node) => node.type?.name === 'CompetitionNotices'));
   };
-  return { f, calls, view, notices, catalog, cardButton, modal, modalWorkspace, chooseModalWorkspace, workspaceRadios, modalButton, checkStatement, changeWorkspace, refresh, remount, dispatchCalls };
+  const setWorkspaces = (items, phase = 'ready', state) => { workspaceItems = items; workspacePhase = phase; workspaceState = state; };
+  return { f, calls, view, notices, catalog, cardButton, modal, modalWorkspace, chooseModalWorkspace, workspaceRadios, modalButton, checkStatement, changeWorkspace, setWorkspaces, refresh, remount, dispatchCalls };
 }
 
 const existingController = (sessionId) => ({ kind: 'existing', sessionId, archived: false });

@@ -121,7 +121,8 @@ function ControllerPanel(props) {
   const controllerTarget = useControllerTarget((value) => value);
   const selectedSession = sessions.ids.map((id) => sessions.byId[id]).find((item) => (item?.retainedBy?.mainView ?? 0) > 0);
   const selectedMarker = selectedSession?.projectionValues?.playgroundController;
-  const [workspaceId, setWorkspaceId] = React.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : '') || '');
+  const [workspaceId, setWorkspaceId] = React.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : '')
+    || (workspaces.phase === 'ready' && workspaces.state !== 'error' && workspaces.items.length === 1 ? workspaces.items[0].workspaceId : ''));
   const [inspection, setInspection] = React.useState(null);
   const [expectedId, setExpectedId] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -359,11 +360,16 @@ function ControllerPanel(props) {
     return () => media.removeEventListener('change', changed);
   }, []);
   React.useEffect(() => {
-    if (!workspaceId && selectedMarker?.sessionId === selectedSession?.id && selectedMarker?.workspaceId) {
-      props.controllerSelection.workspaceId = selectedMarker.workspaceId;
-      setWorkspaceId(selectedMarker.workspaceId);
+    if (workspaceId) {
+      if (!props.controllerSelection.workspaceId) props.controllerSelection.workspaceId = workspaceId;
+      return;
     }
-  }, [workspaceId, selectedSession?.id, selectedMarker?.workspaceId]);
+    const id = (selectedMarker?.sessionId === selectedSession?.id && selectedMarker?.workspaceId)
+      || (workspaces.phase === 'ready' && workspaces.state !== 'error' && workspaces.items.length === 1 ? workspaces.items[0].workspaceId : '');
+    if (!id) return;
+    props.controllerSelection.workspaceId = id;
+    setWorkspaceId(id);
+  }, [workspaceId, selectedSession?.id, selectedMarker?.workspaceId, workspaces.phase, workspaces.state, workspaces.items]);
   React.useEffect(() => {
     setExpectedId(''); setInspection(null); setError('');
     if (!workspaceId) return;
@@ -509,7 +515,7 @@ function ControllerPanel(props) {
   const needsRecheck = dispatchState?.phase === 'error' && dispatchState.workspaceId === workspaceId &&
     (['controller_changed', 'controller_missing', 'controller_init_required', 'controller_archived', 'workspace_mismatch'].includes(dispatchState.code) ||
       dispatchState.coordination && ['controller_init_failed', 'controller_attach_failed', 'controller_open_failed'].includes(dispatchState.code) ||
-      dispatchState.sessionId && inspection && dispatchState.sessionId !== selectedController);
+      dispatchState.sessionId && inspection?.sessionId && dispatchState.sessionId !== inspection.sessionId);
   const recheckHandoff = () => {
     setDispatchState({ phase: 'guide', challenge: dispatchState.challenge, context: dispatchState.context, showDialog: true,
       ...(dispatchState.coordination && { coordination: dispatchState.coordination, workspaceId, showDialog: true }) });
@@ -551,33 +557,26 @@ function ControllerPanel(props) {
   const sendChallenge = async (state, target, initialize = false) => {
     if (busy || dispatchControls.busy || !selectedWorkspace || target.workspaceId !== workspaceId) return;
     dispatchControls.busy = true;
-    let attempt = { ...state, ...target, requestId: state.requestId || crypto.randomUUID(), phase: initialize && state.coordination ? 'initializing' : 'sending' };
+    const initializing = initialize || state.initialize === true;
+    let attempt = { ...state, ...target, initialize: initializing, requestId: state.requestId || crypto.randomUUID(),
+      phase: initializing && !state.prepared ? 'initializing' : 'sending' };
     setDispatchState(attempt);
     try {
-      if (initialize) {
+      if (initializing && !state.prepared) {
         const opened = await openController({ workspaceId: target.workspaceId, createIfMissing: true,
-          ...(state.coordination && { expectedSessionId: target.sessionId || null }) });
+          expectedSessionId: target.sessionId || null, deferWelcome: true });
         if (opened.kind !== 'opened') {
           setDispatchState({ ...attempt, phase: 'error', code: opened.code, message: opened.reason });
           return;
         }
-        attempt = { ...attempt, sessionId: opened.sessionId };
-        if (state.coordination) {
-          try { await openControllerChat(opened.sessionId); }
-          catch {
-            setExpectedId(''); setInspection(null); setError('无法打开主控对话，请重试。');
-            setDispatchState({ ...attempt, phase: 'error', code: 'controller_open_failed', message: '无法打开主控对话，请重试。' });
-            return;
-          }
-          selectController(opened.sessionId);
-          setDispatchState({ ...attempt, phase: 'guide' });
-          return;
-        }
-        setInspection({ kind: 'existing', sessionId: opened.sessionId, archived: false });
+        attempt = { ...attempt, sessionId: opened.sessionId, prepared: true };
+        setInspection({ kind: 'incomplete', sessionId: opened.sessionId, codex: inspection?.codex });
+        setDispatchState({ ...attempt, phase: 'sending' });
       }
       const notice = state.coordination?.notice;
       const result = await dispatchChallenge({ workspaceId: attempt.workspaceId, sessionId: attempt.sessionId,
         challengeId: attempt.challenge.id, requestId: attempt.requestId,
+        ...(initializing && { initialize: true }),
         ...(notice && { notice: { scope: notice.scope, key: notice.key } }) });
       if ((result.kind === 'accepted' || result.kind === 'linked') && result.sessionId === attempt.sessionId) {
         await openAfterDispatch({ ...attempt, linked: result.kind === 'linked', childIds: result.childIds, noticeKey: result.noticeKey });
@@ -645,10 +644,10 @@ function ControllerPanel(props) {
     } else if (selectedController || canInitialize) {
       const state = dispatchState.workspaceId && dispatchState.workspaceId !== workspaceId
         ? { challenge: dispatchState.challenge, context: dispatchState.context } : dispatchState;
-      const sessionId = state.sessionId || selectedController || (state.coordination && inspection.sessionId);
+      const sessionId = state.sessionId || selectedController || inspection.sessionId;
       const copy = state.coordination ? noticeHandoffCopy(inspection, handoffWorkspace, state.coordination.notice) : {
         label: selectedController ? msg('确认交给主控', 'Confirm handoff') : inspection.kind === 'incomplete' ? msg('初始化并交接', 'Initialize and hand off') : msg('创建主控并交接', 'Create controller and hand off'),
-        message: canInitialize ? msg('DSH 会发送一条初始化消息，再把赛题交给主控。', 'DSH will send a setup message before handing the challenge to the controller.')
+        message: canInitialize ? msg('确认后，DSH 会直接把赛题交给所选工作区的主控，并完成初始化。', 'After confirmation, DSH will hand the challenge directly to the selected workspace controller and finish setting it up.')
           : msg(`工作区「${handoffWorkspace.title || workspaceId}」的主控 ${selectedController} 将协调此题。交接后可在主控对话中查看派发进度。`,
             `Controller ${selectedController} in workspace “${handoffWorkspace.title || workspaceId}” will coordinate this challenge. Follow its progress in the controller chat.`),
       };

@@ -6189,14 +6189,17 @@ __name(workspaceControllerStatus, "workspaceControllerStatus");
 function noticeHandoffCopy(inspection, workspace, notice) {
   const name = workspace.title || workspace.workspaceId;
   if (inspection.kind === "absent") return {
-    label: msg("创建主控对话", "Create controller chat"),
-    message: msg(`工作区「${name}」还没有主控。创建后可确认交接赛题。`, `Workspace “${name}” has no controller. Create one to continue to handoff confirmation.`)
+    label: msg("创建主控并交接", "Create controller and hand off"),
+    message: msg(
+      `确认后，将为工作区「${name}」创建主控，并直接交接赛题完成初始化。`,
+      `After confirmation, a controller will be created in workspace “${name}” and initialized with this challenge handoff.`
+    )
   };
   if (inspection.kind === "incomplete") return {
-    label: msg("初始化主控对话", "Initialize controller chat"),
+    label: msg("初始化并交接", "Initialize and hand off"),
     message: msg(
-      `请先完成工作区「${name}」的主控 ${inspection.sessionId} 的初始化，再确认交接赛题。`,
-      `Finish setting up controller ${inspection.sessionId} in workspace “${name}”, then confirm the handoff.`
+      `确认后，将直接把赛题交给工作区「${name}」的主控 ${inspection.sessionId}，完成初始化。`,
+      `After confirmation, this challenge will be handed directly to controller ${inspection.sessionId} in workspace “${name}” to finish setup.`
     )
   };
   return {
@@ -6262,6 +6265,9 @@ function ControllerHandoffDialog({
     return () => abort.abort();
   }, [challengeId, query, checkAttempt]);
   const accepted = state.phase === "accepted" || state.phase === "opening";
+  React17.useEffect(() => {
+    if (!activeId && !state.workspaceId && !accepted && !busy && workspaces.phase === "ready" && workspaces.state !== "error" && workspaces.items.length === 1) selectWorkspace(workspaces.items[0].workspaceId);
+  }, [activeId, state.workspaceId, accepted, busy, workspaces.phase, workspaces.state, workspaces.items, selectWorkspace]);
   const canAdd = workspaces.phase === "ready" && !accepted;
   const canSelect = canAdd && workspaces.items.length > 0 && !busy && !adding;
   const failed = state.phase === "error" || state.phase === "accepted" || workspaces.state === "error";
@@ -11056,7 +11062,7 @@ function ControllerPanel(props) {
   const controllerTarget = useControllerTarget((value) => value);
   const selectedSession = sessions.ids.map((id) => sessions.byId[id]).find((item) => (item?.retainedBy?.mainView ?? 0) > 0);
   const selectedMarker = selectedSession?.projectionValues?.playgroundController;
-  const [workspaceId, setWorkspaceId] = React27.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : "") || "");
+  const [workspaceId, setWorkspaceId] = React27.useState(() => props.controllerSelection.workspaceId || (selectedMarker?.sessionId === selectedSession?.id ? selectedMarker?.workspaceId : "") || (workspaces.phase === "ready" && workspaces.state !== "error" && workspaces.items.length === 1 ? workspaces.items[0].workspaceId : ""));
   const [inspection, setInspection] = React27.useState(null);
   const [expectedId, setExpectedId] = React27.useState("");
   const [busy, setBusy] = React27.useState(false);
@@ -11325,11 +11331,15 @@ function ControllerPanel(props) {
     return () => media.removeEventListener("change", changed);
   }, []);
   React27.useEffect(() => {
-    if (!workspaceId && selectedMarker?.sessionId === selectedSession?.id && selectedMarker?.workspaceId) {
-      props.controllerSelection.workspaceId = selectedMarker.workspaceId;
-      setWorkspaceId(selectedMarker.workspaceId);
+    if (workspaceId) {
+      if (!props.controllerSelection.workspaceId) props.controllerSelection.workspaceId = workspaceId;
+      return;
     }
-  }, [workspaceId, selectedSession?.id, selectedMarker?.workspaceId]);
+    const id = selectedMarker?.sessionId === selectedSession?.id && selectedMarker?.workspaceId || (workspaces.phase === "ready" && workspaces.state !== "error" && workspaces.items.length === 1 ? workspaces.items[0].workspaceId : "");
+    if (!id) return;
+    props.controllerSelection.workspaceId = id;
+    setWorkspaceId(id);
+  }, [workspaceId, selectedSession?.id, selectedMarker?.workspaceId, workspaces.phase, workspaces.state, workspaces.items]);
   React27.useEffect(() => {
     setExpectedId("");
     setInspection(null);
@@ -11506,7 +11516,7 @@ function ControllerPanel(props) {
   const handoffWorkspace = dispatchState?.coordination && dispatchState.workspaceId !== workspaceId ? void 0 : selectedWorkspace;
   const selectedController = selectedWorkspace && inspection?.kind === "existing" && !inspection.archived ? inspection.sessionId : "";
   const canInitialize = selectedWorkspace && (inspection?.kind === "absent" || inspection?.kind === "incomplete");
-  const needsRecheck = dispatchState?.phase === "error" && dispatchState.workspaceId === workspaceId && (["controller_changed", "controller_missing", "controller_init_required", "controller_archived", "workspace_mismatch"].includes(dispatchState.code) || dispatchState.coordination && ["controller_init_failed", "controller_attach_failed", "controller_open_failed"].includes(dispatchState.code) || dispatchState.sessionId && inspection && dispatchState.sessionId !== selectedController);
+  const needsRecheck = dispatchState?.phase === "error" && dispatchState.workspaceId === workspaceId && (["controller_changed", "controller_missing", "controller_init_required", "controller_archived", "workspace_mismatch"].includes(dispatchState.code) || dispatchState.coordination && ["controller_init_failed", "controller_attach_failed", "controller_open_failed"].includes(dispatchState.code) || dispatchState.sessionId && inspection?.sessionId && dispatchState.sessionId !== inspection.sessionId);
   const recheckHandoff = /* @__PURE__ */ __name(() => {
     setDispatchState({
       phase: "guide",
@@ -11559,35 +11569,30 @@ function ControllerPanel(props) {
   const sendChallenge = /* @__PURE__ */ __name(async (state, target, initialize = false) => {
     if (busy || dispatchControls.busy || !selectedWorkspace || target.workspaceId !== workspaceId) return;
     dispatchControls.busy = true;
-    let attempt = { ...state, ...target, requestId: state.requestId || crypto.randomUUID(), phase: initialize && state.coordination ? "initializing" : "sending" };
+    const initializing = initialize || state.initialize === true;
+    let attempt = {
+      ...state,
+      ...target,
+      initialize: initializing,
+      requestId: state.requestId || crypto.randomUUID(),
+      phase: initializing && !state.prepared ? "initializing" : "sending"
+    };
     setDispatchState(attempt);
     try {
-      if (initialize) {
+      if (initializing && !state.prepared) {
         const opened = await openController({
           workspaceId: target.workspaceId,
           createIfMissing: true,
-          ...state.coordination && { expectedSessionId: target.sessionId || null }
+          expectedSessionId: target.sessionId || null,
+          deferWelcome: true
         });
         if (opened.kind !== "opened") {
           setDispatchState({ ...attempt, phase: "error", code: opened.code, message: opened.reason });
           return;
         }
-        attempt = { ...attempt, sessionId: opened.sessionId };
-        if (state.coordination) {
-          try {
-            await openControllerChat(opened.sessionId);
-          } catch {
-            setExpectedId("");
-            setInspection(null);
-            setError("无法打开主控对话，请重试。");
-            setDispatchState({ ...attempt, phase: "error", code: "controller_open_failed", message: "无法打开主控对话，请重试。" });
-            return;
-          }
-          selectController(opened.sessionId);
-          setDispatchState({ ...attempt, phase: "guide" });
-          return;
-        }
-        setInspection({ kind: "existing", sessionId: opened.sessionId, archived: false });
+        attempt = { ...attempt, sessionId: opened.sessionId, prepared: true };
+        setInspection({ kind: "incomplete", sessionId: opened.sessionId, codex: inspection?.codex });
+        setDispatchState({ ...attempt, phase: "sending" });
       }
       const notice = state.coordination?.notice;
       const result = await dispatchChallenge({
@@ -11595,6 +11600,7 @@ function ControllerPanel(props) {
         sessionId: attempt.sessionId,
         challengeId: attempt.challenge.id,
         requestId: attempt.requestId,
+        ...initializing && { initialize: true },
         ...notice && { notice: { scope: notice.scope, key: notice.key } }
       });
       if ((result.kind === "accepted" || result.kind === "linked") && result.sessionId === attempt.sessionId) {
@@ -11667,10 +11673,10 @@ function ControllerPanel(props) {
       handoffAction = { label: msg("重新核对", "Check again"), run: recheckHandoff };
     } else if (selectedController || canInitialize) {
       const state = dispatchState.workspaceId && dispatchState.workspaceId !== workspaceId ? { challenge: dispatchState.challenge, context: dispatchState.context } : dispatchState;
-      const sessionId = state.sessionId || selectedController || state.coordination && inspection.sessionId;
+      const sessionId = state.sessionId || selectedController || inspection.sessionId;
       const copy = state.coordination ? noticeHandoffCopy(inspection, handoffWorkspace, state.coordination.notice) : {
         label: selectedController ? msg("确认交给主控", "Confirm handoff") : inspection.kind === "incomplete" ? msg("初始化并交接", "Initialize and hand off") : msg("创建主控并交接", "Create controller and hand off"),
-        message: canInitialize ? msg("DSH 会发送一条初始化消息，再把赛题交给主控。", "DSH will send a setup message before handing the challenge to the controller.") : msg(
+        message: canInitialize ? msg("确认后，DSH 会直接把赛题交给所选工作区的主控，并完成初始化。", "After confirmation, DSH will hand the challenge directly to the selected workspace controller and finish setting it up.") : msg(
           `工作区「${handoffWorkspace.title || workspaceId}」的主控 ${selectedController} 将协调此题。交接后可在主控对话中查看派发进度。`,
           `Controller ${selectedController} in workspace “${handoffWorkspace.title || workspaceId}” will coordinate this challenge. Follow its progress in the controller chat.`
         )
