@@ -58,7 +58,7 @@ test('the top-bar workspace picker selects a newly registered workspace and pres
 test('the native controller welcome invites discussion before assigning work', async (t) => {
   const { registrations, render } = await clientFixture(t);
   const { Component } = registrations.get('playground-controller');
-  const tree = render(Component, { node: { outcome: { kind: 'success' } } });
+  const tree = render(Component, { node: { outcome: { kind: 'success', text: JSON.stringify({ playgroundController: { sessionId: 'controller' } }) } } });
   assert.match(text(tree), /讨论题意.*审阅验证计划.*决定是否派工/);
 });
 

@@ -87,6 +87,18 @@ function ControllerWelcome({ node }) {
   const themeClass = useThemeClass('pg-card');
   usePluginLanguage();
   const ready = node.outcome?.kind === 'success';
+  let result;
+  try { result = JSON.parse(node.outcome?.text); } catch { /* Historical outcomes can be plain text. */ }
+  if (ready && result && typeof result === 'object' && !Array.isArray(result) && 'playgroundControllerAssociation' in result) {
+    const association = result.playgroundControllerAssociation;
+    const detail = [commandFact(association?.challenge?.title) || commandFact(association?.challenge?.id),
+      commandFact(association?.collaboration?.statusLine) || commandFact(association?.collaboration?.goal)]
+      .filter((value) => value !== undefined && value !== '').join(' · ').replace(/\s+/g, ' ').trim();
+    return h('section', { className: themeClass + ' pg-controller-sync', role: 'status' }, h('style', null, css),
+      h('span', { className: 'pg-controller-sync-label' }, msg('已同步子任务协作关联', 'Synced subagent task link')),
+      detail ? h('span', { className: 'pg-controller-sync-detail', title: detail }, detail) : null);
+  }
+  if (ready && !result?.playgroundController) return null;
   return h('section', { className: themeClass }, h('style', null, css),
     h('h3', null, msg('Playground 工作区主控', 'Playground workspace controller')),
     h('p', { className: 'pg-note' }, ready

@@ -744,7 +744,7 @@ function renderPreferenceMenu(fixture, view, kind) {
   return fixture.render(menu.type, menu.props);
 }
 
-async function releasePanel(t, reply) {
+async function releasePanel(t, reply, { storage } = {}) {
   const calls = [];
   const writes = [];
   const f = await clientFixture(t, {
@@ -753,8 +753,8 @@ async function releasePanel(t, reply) {
       return reply(input);
     } } },
     remote: { commands: { execute: () => assert.fail('release settings must not run a command') } },
-  });
-  globalThis.window.localStorage = { getItem: () => assert.fail('release channel must come from plugin config'), setItem: (...args) => writes.push(args) };
+  }, storage ? { localStorage: storage } : {});
+  if (!storage) globalThis.window.localStorage = { getItem: () => assert.fail('release channel must come from plugin config'), setItem: (...args) => writes.push(args) };
   const Main = f.registrations.get('main');
   const props = { ...Main.definition.inject(), useControllerTarget: (fn) => fn(null), useWorkspaces: (fn) => fn({ phase: 'ready', items: [] }),
     useSessions: (fn) => fn({ ids: [], byId: {} }), renderSlot: () => null };

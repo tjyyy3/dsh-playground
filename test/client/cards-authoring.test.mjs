@@ -15,6 +15,84 @@ const legacyAuth = { playgroundAuth: { authenticated: false, user: { email: 'pri
 
 const legacyCatalog = { playgroundCatalog: { competitions: { total: 2 }, challenges: { total: 1, items: [{ title: 'Synthetic challenge' }] } }, authorization: 'private-token' };
 
+test('controller initialization keeps its welcome while association updates render a compact status', async (t) => {
+  const f = await clientFixture(t);
+  const Card = f.registrations.get('playground-controller').Component;
+  const render = (kind, value) => f.render(Card, { node: { outcome: { kind, text: JSON.stringify(value) } } });
+  const welcome = render('success', { playgroundController: { sessionId: 'controller' } });
+  assert.match(text(welcome), /Playground 工作区主控.*可以先和主控讨论题意/);
+  assert.ok(f.find(welcome, (node) => node.type === 'h3'));
+  const update = render('success', { playgroundControllerAssociation: {
+    challenge: { id: 'example', title: 'A challenge' }, collaboration: { statusLine: 'Reviewing\nresults', goal: 'Unused goal' },
+  } });
+  assert.match(text(update), /已同步子任务协作关联.*A challenge · Reviewing results/);
+  assert.doesNotMatch(text(update), /工作区主控|可以先和主控|Unused goal/);
+  assert.equal(f.find(update, (node) => node.type === 'h3' || node.type === 'p'), undefined);
+  assert.match(update.props.className, /pg-controller-sync/);
+  assert.match(text(render('error', { playgroundControllerAssociation: {} })), /请从 Playground 工作台打开或创建/);
+});
+
+test('controller status handles sparse associations and malformed outcomes without repeating the welcome', async (t) => {
+  const f = await clientFixture(t);
+  const Card = f.registrations.get('playground-controller').Component;
+  for (const association of [null, {}, { challenge: { id: 'example' }, collaboration: { goal: 'Review plan' } }]) {
+    const tree = f.render(Card, { node: { outcome: { kind: 'success', text: JSON.stringify({ playgroundControllerAssociation: association }) } } });
+    assert.match(text(tree), /已同步子任务协作关联/);
+    assert.doesNotMatch(text(tree), /工作区主控|可以先和主控/);
+  }
+  for (const value of ['bad-json', 'null', '[]', '{}']) {
+    assert.equal(f.render(Card, { node: { outcome: { kind: 'success', text: value } } }), null);
+    assert.match(text(f.render(Card, { node: { outcome: { kind: 'error', text: value } } })), /请从 Playground 工作台/);
+  }
+});
+
+test('challenge cards show a plain summary and concise actions without changing the task request', async (t) => {
+  const f = await clientFixture(t);
+  const requests = [];
+  const Card = f.registrations.get('playground_get_challenge').Component;
+  const data = { ok: true, id: 'example', title: 'A full challenge title', summary: '# Goal\nBuild **accurate** [models](https://example.test/docs).\n```js\nhidden code\n```\nUse `data`.',
+    description: 'Unused description', content: 'Full statement' };
+  const card = f.render(Card, { phase: 'result', toolName: 'playground_get_challenge', sessionId: 'source', requestTask: (value) => requests.push(value), block: { meta: { playground: data } } });
+  const excerpt = f.find(card, (node) => node.props?.className === 'pg-tool-challenge-excerpt');
+  assert.equal(text(excerpt), 'Goal Build accurate models. Use data.');
+  assert.equal(text(f.find(card, (node) => node.type === 'h3')), data.title);
+  const actions = f.find(card, (node) => node.props?.className === 'pg-tool-challenge-actions');
+  const start = f.find(actions, (node) => node.type?.name === 'StartTaskButton');
+  const button = f.render(start.type, start.props);
+  assert.equal(text(button).trim(), '开始参赛任务');
+  button.props.onClick();
+  assert.deepEqual(requests, [{ id: data.id, title: data.title, mode: 'participate', sessionId: 'source' }]);
+  const details = f.find(actions, (node) => node.type === 'details');
+  assert.equal(details.props.open, undefined);
+  assert.equal(text(f.find(details, (node) => node.type === 'summary')).trim(), '查看完整题面');
+  assert.equal(text(f.find(details, (node) => node.type === 'pre')), 'Full statement');
+});
+
+test('challenge excerpts respect access gating, text fallbacks and the character limit', async (t) => {
+  const f = await clientFixture(t);
+  const Card = f.registrations.get('playground_get_challenge').Component;
+  const excerpt = (fields) => f.find(f.render(Card, { phase: 'result', toolName: 'playground_get_challenge',
+    block: { meta: { playground: { ok: true, id: 'example', ...fields } } } }), (node) => node.props?.className === 'pg-tool-challenge-excerpt');
+  assert.equal(text(excerpt({ description: 'A **description**' })), 'A description');
+  assert.equal(text(excerpt({ summary: ' ', description: {}, content: '> Plain\n\ntext' })), 'Plain text');
+  assert.equal(excerpt({ summary: 'Private summary', contentGated: true }), undefined);
+  assert.equal(excerpt({ summary: {}, content: 42 }), undefined);
+  const long = text(excerpt({ summary: '🧪'.repeat(200) }));
+  assert.equal(Array.from(long).length, 160);
+  assert.ok(long.endsWith('…'));
+  assert.doesNotMatch(long, /\uFFFD/);
+});
+
+test('challenge list task buttons retain titles to distinguish their requests', async (t) => {
+  const f = await clientFixture(t);
+  const Card = f.registrations.get('playground_list_challenges').Component;
+  const tree = f.render(Card, { phase: 'result', toolName: 'playground_list_challenges', requestTask: () => {},
+    block: { meta: { playground: { ok: true, items: [{ id: 'a', title: 'First challenge' }, { id: 'b', title: 'Second challenge' }] } } } });
+  const actions = f.find(tree, (node) => node.props?.className === 'pg-actions');
+  const labels = actions.props.children.flat().map((node) => text(f.render(node.type, node.props)).trim());
+  assert.deepEqual(labels, ['开始参赛任务 · First challenge', '开始参赛任务 · Second challenge']);
+});
+
 test('legacy auth/catalog records from the playground command render nothing', async (t) => {
   const f = await clientFixture(t);
   const Card = f.registrations.get('playground').Component;

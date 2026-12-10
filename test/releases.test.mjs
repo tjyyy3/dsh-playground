@@ -172,7 +172,81 @@ test('a late check cannot redisplay an update after the user opts out', async ()
   checks.setEnabled(false);
   complete({ ...info, status: 'ready', comparison: 'upgrade', compatible: true, registry: { status: 'ready' }, target: { version: '2' } });
   await pending;
-  assert.deepEqual(checks.getSnapshot(), { enabled: false, version: null });
+  assert.deepEqual(checks.getSnapshot(), { enabled: false, version: null, upgradeNotice: null });
+});
+
+const pendingUpgradeKey = 'playground.pending-upgrade.v1';
+function upgradeStorage(pending, enabled = false) {
+  const values = new Map([['playground.release-checks.v1', JSON.stringify({ enabled })]]);
+  if (pending !== undefined) values.set(pendingUpgradeKey, JSON.stringify(pending));
+  return { values, getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) };
+}
+
+test('pending upgrades survive reload and confirm the running version using SemVer', async () => {
+  for (const currentVersion of ['0.8.0-beta.2', '0.8.0-beta.10', '0.8.0', '0.9.0']) {
+    const storage = upgradeStorage();
+    const initial = createReleaseChecks(() => assert.fail('no automatic installation or query'), () => storage, () => 1000);
+    const target = { version: '0.8.0-beta.2', notesUrl: 'https://example.test/release' };
+    initial.beginUpgrade({ currentVersion: '0.8.0-beta.1' }, target);
+    assert.deepEqual(JSON.parse(storage.values.get(pendingUpgradeKey)), {
+      from: '0.8.0-beta.1', to: target.version, startedAt: 1000, notesUrl: target.notesUrl,
+    });
+    const calls = [];
+    const reloaded = createReleaseChecks(async (input) => { calls.push(input); return { currentVersion }; }, () => storage);
+    await reloaded.checkPending();
+    assert.deepEqual(calls, [{ action: 'releases', check: false }]);
+    assert.deepEqual(reloaded.getSnapshot().upgradeNotice, { kind: 'applied', version: currentVersion, notesUrl: target.notesUrl });
+    assert.equal(storage.values.has(pendingUpgradeKey), false);
+    reloaded.dismissUpgrade();
+    assert.equal(reloaded.getSnapshot().upgradeNotice, null);
+    assert.equal(createReleaseChecks(() => {}, () => storage).getSnapshot().upgradeNotice, null);
+  }
+});
+
+test('stale upgrade hints wait two minutes and do not claim a restart-required update failed', async () => {
+  let time = 121000;
+  const pending = { from: '0.8.0-beta.2', to: '0.8.0-beta.10', startedAt: 1000 };
+  const storage = upgradeStorage(pending);
+  const checks = createReleaseChecks(() => {}, () => storage, () => time);
+  checks.observed({ currentVersion: pending.from });
+  assert.equal(checks.getSnapshot().upgradeNotice, null);
+  time++;
+  checks.observed({ currentVersion: pending.from, restartRequired: true });
+  assert.equal(checks.getSnapshot().upgradeNotice, null);
+  checks.observed({ currentVersion: '0.8.0-beta.1' });
+  assert.equal(checks.getSnapshot().upgradeNotice, null);
+  checks.observed({ currentVersion: pending.from, restartRequired: false });
+  assert.deepEqual(checks.getSnapshot().upgradeNotice, { kind: 'pending', version: pending.to });
+  assert.equal(storage.values.has(pendingUpgradeKey), true);
+  checks.dismissUpgrade();
+  assert.equal(storage.values.has(pendingUpgradeKey), false);
+});
+
+test('terminal installation failures clear pending upgrades while uncertain results remain reconcilable', () => {
+  for (const status of ['busy', 'restored', 'failed', 'unavailable', 'applied', 'restart-required', 'unverified']) {
+    const storage = upgradeStorage();
+    const checks = createReleaseChecks(() => {}, () => storage);
+    checks.beginUpgrade({ currentVersion: '0.7.0' }, { version: '0.8.0-beta.1' });
+    checks.finishUpgrade(status);
+    assert.equal(storage.values.has(pendingUpgradeKey), ['applied', 'restart-required', 'unverified'].includes(status));
+  }
+});
+
+test('pending upgrade reconciliation ignores invalid records and tolerates unavailable storage', async () => {
+  for (const pending of [null, [], {}, { from: 'bad', to: '0.8.0', startedAt: 0 },
+    { from: '0.8.0', to: '0.7.0', startedAt: 0 }, { from: '0.7.0', to: '0.8.0', startedAt: 'yesterday' }]) {
+    const checks = createReleaseChecks(() => assert.fail('invalid pending records must not trigger queries'), () => upgradeStorage(pending));
+    await checks.checkPending();
+    checks.observed({ currentVersion: '0.8.0' });
+    assert.equal(checks.getSnapshot().upgradeNotice, null);
+  }
+  const checks = createReleaseChecks(() => {}, () => { throw Error('storage blocked'); });
+  checks.beginUpgrade({ currentVersion: '0.7.0' }, { version: '0.8.0' });
+  checks.observed({ currentVersion: '0.8.0' });
+  assert.equal(checks.getSnapshot().upgradeNotice.version, '0.8.0');
+  checks.dismissUpgrade();
+  assert.equal(checks.getSnapshot().upgradeNotice, null);
 });
 
 test('an explicit upgrade revalidates the exact target and checks the installed version through DSH', async () => {
@@ -254,18 +328,216 @@ test('unchecked reads only local versions and host bundles, with distinct source
 });
 
 const npmVersion = '0.6.0-beta.2';
+const distTagsUrl = 'https://registry.npmjs.org/-/package/dsh-playground/dist-tags';
 const npmUrl = `https://registry.npmjs.org/dsh-playground/${npmVersion}`;
 const npmTarball = `https://registry.npmjs.org/dsh-playground/-/dsh-playground-${npmVersion}.tgz`;
-const npmMetadata = () => Response.json({ name: 'dsh-playground', version: npmVersion, dist: { tarball: npmTarball } });
+const npmDistTags = () => Response.json({ latest: '0.5.0', beta: npmVersion });
+const npmMetadata = (version = npmVersion) => Response.json({ name: 'dsh-playground', version,
+  dist: { tarball: `https://registry.npmjs.org/dsh-playground/-/dsh-playground-${version}.tgz` } });
 const registryQuery = (options) => query({ channel: 'beta',
   pluginManager: () => ({ listBundles: () => [{ name: 'dsh-playground', update: 'registry' }] }), ...options });
 
-test('registry version and tarball availability retry independently of the three-minute GitHub cache', async () => {
+test('an install reuses a fresh verified registry check and still requires the exact target', async () => {
+  const requests = [];
+  const installs = [];
+  let installed = '0.5.0';
+  const manager = { listBundles: () => [{ name: 'dsh-playground', update: 'registry', version: installed }],
+    updateBundle(name, version) { installs.push([name, version]); installed = version; return { result: { application: 'applied' } }; } };
+  const read = registryQuery({ readVersion: () => '0.5.0', pluginManager: () => manager, compatibility: () => true, canInstall: () => true,
+    fetchImpl: async (url) => {
+      requests.push(url);
+      if (url === distTagsUrl) return npmDistTags();
+      if (url === npmUrl) return npmMetadata();
+      assert.equal(url, npmTarball);
+      return new Response(null);
+    } });
+  await read({ check: true, verifyPackage: true });
+  const install = createReleaseInstaller(read, () => manager);
+  assert.equal((await install({ version: 'latest' })).status, 'unavailable');
+  assert.deepEqual(installs, []);
+  assert.equal((await install({ version: npmVersion })).status, 'applied');
+  assert.deepEqual(installs, [['dsh-playground', npmVersion]]);
+  assert.deepEqual(requests, [distTagsUrl, npmUrl, npmTarball]);
+});
+
+test('an expired registry check is refreshed before installation and cannot install an outdated target', async () => {
+  let time = 1000;
+  let selected = npmVersion;
+  const requests = [];
+  const read = registryQuery({ now: () => time, compatibility: () => true, canInstall: () => true,
+    fetchImpl: async (url) => {
+      requests.push(url);
+      if (url === distTagsUrl) return Response.json({ beta: selected });
+      if (url.endsWith('.tgz')) return new Response(null);
+      return npmMetadata(selected);
+    } });
+  await read({ check: true });
+  selected = '0.6.0-beta.3';
+  time += 180000;
+  const install = createReleaseInstaller(read, () => assert.fail('outdated targets must not reach DSH'));
+  assert.equal((await install({ version: npmVersion })).status, 'unavailable');
+  assert.equal(requests.length, 6);
+});
+
+test('registry upgrades cache full verification for three minutes without any GitHub requests', async () => {
+  const calls = [];
+  let time = 1000;
+  let version = '0.5.0-preview.7';
+  let compatibilityChecks = 0;
+  const read = registryQuery({ now: () => time, readVersion: () => version, canInstall: () => true,
+    compatibility: (metadata) => { compatibilityChecks++; assert.equal(metadata.version, npmVersion); return true; },
+    fetchImpl: async (url, init) => {
+      calls.push(url);
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.redirect, 'error');
+      assert.equal(new Headers(init.headers).has('authorization'), false);
+      assert.equal(new Headers(init.headers).has('cookie'), false);
+      assert.ok(init.signal);
+      if (url === distTagsUrl) {
+        assert.equal(init.method, 'GET');
+        assert.equal(new Headers(init.headers).get('accept'), 'application/json');
+        return npmDistTags();
+      }
+      if (url === npmUrl) return npmMetadata();
+      assert.equal(url, npmTarball);
+      assert.equal(init.method, 'HEAD');
+      return new Response(null);
+    } });
+  await read({ check: false });
+  assert.deepEqual(calls, []);
+  const first = await read({ check: true });
+  assert.equal(first.comparison, 'upgrade');
+  assert.equal(first.compatible, true);
+  assert.equal(first.canInstall, true);
+  assert.deepEqual(first.registry, { status: 'ready' });
+  assert.deepEqual(first.target, { version: npmVersion, prerelease: true,
+    notesUrl: `https://github.com/tjyyy3/dsh-playground/releases/tag/v${npmVersion}`, commit: null, gitSpec: null });
+  assert.deepEqual(await read({ check: true, verifyPackage: true }), first);
+  version = '0.5.1';
+  time += 179999;
+  const cached = await read({ check: true });
+  assert.equal(cached.currentVersion, first.currentVersion);
+  assert.equal(cached.installedVersion, version);
+  assert.equal(cached.restartRequired, true);
+  assert.equal(cached.canInstall, true);
+  assert.deepEqual(calls, [distTagsUrl, npmUrl, npmTarball]);
+  assert.equal(compatibilityChecks, 1);
+  time++;
+  await read({ check: true });
+  assert.deepEqual(calls, [distTagsUrl, npmUrl, npmTarball, distTagsUrl, npmUrl, npmTarball]);
+  assert.equal(compatibilityChecks, 2);
+});
+
+test('registry channels select dist-tags using SemVer and verify only the selected upgrade', async () => {
+  for (const [channel, tags, version] of [
+    ['stable', { latest: '0.6.0', beta: '0.7.0-beta.10' }, '0.6.0'],
+    ['beta', { latest: '0.6.0', beta: '0.7.0-beta.10' }, '0.7.0-beta.10'],
+    ['beta', { latest: '0.7.0', beta: '0.7.0-beta.10' }, '0.7.0'],
+    ['beta', { latest: '1.10.0', beta: '1.9.0-beta.99' }, '1.10.0'],
+    ['beta', { latest: '0.6.0' }, '0.6.0'],
+    ['beta', { beta: npmVersion }, npmVersion],
+    ['beta', { latest: 'invalid', beta: npmVersion }, npmVersion],
+    ['beta', { latest: '0.6.0', beta: '0.7.0-beta.01' }, '0.6.0'],
+  ]) {
+    const calls = [];
+    const read = registryQuery({ channel, compatibility: (metadata) => metadata.version === version, canInstall: () => true,
+      fetchImpl: async (url) => {
+        calls.push(url);
+        if (url === distTagsUrl) return Response.json(tags);
+        if (url === `https://registry.npmjs.org/dsh-playground/${encodeURIComponent(version)}`) return npmMetadata(version);
+        assert.equal(url, `https://registry.npmjs.org/dsh-playground/-/dsh-playground-${version}.tgz`);
+        return new Response(null);
+      } });
+    const result = await read({ check: true });
+    assert.equal(result.status, 'ready');
+    assert.equal(result.comparison, 'upgrade');
+    assert.equal(result.target.version, version);
+    assert.equal(result.target.prerelease, version.includes('-'));
+    assert.equal(result.compatible, true);
+    assert.equal(result.canInstall, true);
+    assert.deepEqual(result.registry, { status: 'ready' });
+    await read({ check: true, verifyPackage: true });
+    assert.equal(calls.length, 3);
+    assert.equal(calls.filter((url) => url === distTagsUrl).length, 1);
+  }
+});
+
+test('current and older registry versions skip package checks until verification is explicitly requested', async () => {
+  for (const [version, comparison] of [[`${npmVersion}+rebuild`, 'current'], ['0.5.0', 'downgrade']]) {
+    const calls = [];
+    const read = registryQuery({ readVersion: () => npmVersion, compatibility: () => true, canInstall: () => true,
+      fetchImpl: async (url) => {
+        calls.push(url);
+        if (url === distTagsUrl) return Response.json({ latest: version });
+        if (url === `https://registry.npmjs.org/dsh-playground/${encodeURIComponent(version)}`) return npmMetadata(version);
+        assert.equal(url, `https://registry.npmjs.org/dsh-playground/-/dsh-playground-${version}.tgz`);
+        return new Response(null);
+      } });
+    const result = await read({ check: true });
+    assert.equal(result.comparison, comparison);
+    assert.equal(result.target.version, version);
+    assert.equal(result.registry, undefined);
+    assert.equal(result.compatible, undefined);
+    assert.equal(result.canInstall, undefined);
+    await read({ check: true });
+    assert.deepEqual(calls, [distTagsUrl]);
+    const verified = await read({ check: true, verifyPackage: true });
+    assert.equal(verified.compatible, true);
+    assert.deepEqual(verified.registry, { status: 'ready' });
+    assert.deepEqual(await read({ check: true, verifyPackage: true }), verified);
+    assert.equal(calls.length, 3);
+  }
+});
+
+test('registry installation requires both compatible metadata and DSH installation support', async () => {
+  for (const [compatible, supported] of [[false, true], [undefined, true], [true, false]]) {
+    const result = await registryQuery({ compatibility: () => compatible, canInstall: () => supported,
+      fetchImpl: async (url) => url === distTagsUrl ? npmDistTags() : url === npmUrl ? npmMetadata() : new Response(null),
+    })({ check: true });
+    assert.deepEqual(result.registry, { status: 'ready' });
+    assert.equal(result.compatible, compatible);
+    assert.equal(result.canInstall, false);
+  }
+});
+
+test('invalid or unrelated dist-tag versions are ignored without package or GitHub requests', async () => {
+  for (const tags of [{}, { latest: 'v1.0.0' }, { latest: '1.0' }, { latest: '1.0.0\n' }, { latest: '1.0.0-beta.1' },
+    { latest: 1 }, { latest: null }, { latest: '1.0.0-beta.01' }, { beta: npmVersion }, { next: '9.0.0' }]) {
+    let calls = 0;
+    const result = await registryQuery({ channel: 'stable', fetchImpl: async (url) => {
+      calls++;
+      assert.equal(url, distTagsUrl);
+      return Response.json(tags);
+    } })({ check: true });
+    assert.equal(result.status, 'ready');
+    assert.equal(result.target, null);
+    assert.equal(result.comparison, null);
+    assert.equal(calls, 1);
+  }
+});
+
+test('failed dist-tags checks retry without falling back to GitHub or its rate-limit state', async () => {
+  for (const failure of [() => Response.json(null), () => Response.json([]), () => Response.json('invalid'),
+    () => new Response('{'), () => { throw Error('offline'); },
+    ...[404, 403, 429, 500].map((status) => () => new Response(null, { status,
+      headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '2000' } }))]) {
+    let calls = 0;
+    const read = registryQuery({ fetchImpl: async (url) => {
+      assert.equal(url, distTagsUrl);
+      return ++calls === 1 ? failure() : Response.json({ latest: '0.5.0-preview.7' });
+    } });
+    assert.equal((await read({ check: true })).error, 'failed');
+    assert.equal((await read({ check: true })).comparison, 'current');
+    assert.equal(calls, 2);
+  }
+});
+
+test('registry version and tarball availability retry independently of the cached dist-tags', async () => {
   const calls = [];
   let available = 'neither';
   const read = registryQuery({ fetchImpl: async (url, init) => {
     calls.push(url);
-    if (url.startsWith(api)) return Response.json([release(npmVersion)]);
+    if (url === distTagsUrl) return npmDistTags();
     assert.equal(new Headers(init.headers).has('authorization'), false);
     assert.equal(new Headers(init.headers).has('cookie'), false);
     assert.equal(init.credentials, 'omit');
@@ -286,7 +558,9 @@ test('registry version and tarball availability retry independently of the three
   assert.deepEqual((await read({ check: true })).registry, { status: 'pending', stage: 'tarball' });
   available = 'both';
   assert.deepEqual((await read({ check: true })).registry, { status: 'ready' });
-  assert.equal(calls.filter((url) => url.startsWith(api)).length, 1);
+  await read({ check: true });
+  assert.equal(calls.filter((url) => url === distTagsUrl).length, 1);
+  assert.equal(calls.filter((url) => url.startsWith(api)).length, 0);
   assert.equal(calls.filter((url) => url === npmUrl).length, 3);
 });
 
@@ -296,7 +570,7 @@ test('registry failures stay retryable and do not masquerade as pending publicat
       () => { throw Error('offline'); }, () => new Response(null, { status: 302 })]) {
       let broken = true;
       const read = registryQuery({ fetchImpl: async (url) => {
-        if (url.startsWith(api)) return Response.json([release(npmVersion)]);
+        if (url === distTagsUrl) return npmDistTags();
         if (broken && url === (stage === 'version' ? npmUrl : npmTarball)) return failure();
         return url === npmUrl ? npmMetadata() : new Response(null);
       } });
@@ -316,7 +590,7 @@ test('registry metadata must identify the exact package version and canonical pu
     const calls = [];
     const result = await registryQuery({ fetchImpl: async (url) => {
       calls.push(url);
-      return url.startsWith(api) ? Response.json([release(npmVersion)]) : Response.json(metadata);
+      return url === distTagsUrl ? npmDistTags() : Response.json(metadata);
     } })({ check: true });
     assert.equal(result.registry.status, 'error');
     assert.equal(calls.length, 2);
@@ -325,18 +599,121 @@ test('registry metadata must identify the exact package version and canonical pu
 
 test('Git, link, file and unknown installs never request registry readiness', async () => {
   for (const source of [`github:tjyyy3/dsh-playground#${sha}`, 'github:tjyyy3/dsh-playground', 'link:../plugin', 'file:../plugin', undefined]) {
+    let calls = 0;
     const read = query({ pluginManager: () => ({ listBundles: () => [{ name: 'dsh-playground', source }] }),
-      fetchImpl: async (url) => { assert.ok(url.startsWith(api)); return Response.json([release('1.0.0')]); } });
+      fetchImpl: async (url) => { calls++; assert.ok(url.startsWith(api)); return Response.json([release('1.0.0')]); } });
     const result = await read({ check: true });
     assert.equal(result.registry, undefined);
     assert.equal(result.target.gitSpec, `github:tjyyy3/dsh-playground#${sha}`);
+    assert.deepEqual(await read({ check: true }), result);
+    assert.equal(calls, 1);
   }
+});
+
+test('release caches stay separate when the install source changes between Git and npm', async () => {
+  let update = 'git';
+  const calls = [];
+  const read = query({ channel: 'beta',
+    pluginManager: () => ({ listBundles: () => [{ name: 'dsh-playground', update }] }),
+    fetchImpl: async (url) => {
+      calls.push(url);
+      if (url === `${api}?per_page=50&page=1`) return Response.json([release('0.7.0')]);
+      if (url === distTagsUrl) return npmDistTags();
+      if (url === npmUrl) return npmMetadata();
+      assert.equal(url, npmTarball);
+      return new Response(null);
+    } });
+  const git = await read({ check: true });
+  assert.equal(git.source, 'git_pinned');
+  assert.equal(git.target.version, '0.7.0');
+  assert.equal(git.target.gitSpec, `github:tjyyy3/dsh-playground#${sha}`);
+  update = 'registry';
+  const npm = await read({ check: true });
+  assert.equal(npm.source, 'registry');
+  assert.equal(npm.target.version, npmVersion);
+  assert.equal(npm.target.gitSpec, null);
+  assert.deepEqual(npm.registry, { status: 'ready' });
+  update = 'git';
+  assert.deepEqual(await read({ check: true }), git);
+  update = 'registry';
+  assert.deepEqual(await read({ check: true, verifyPackage: true }), npm);
+  assert.deepEqual(calls, [`${api}?per_page=50&page=1`, distTagsUrl, npmUrl, npmTarball]);
+});
+
+test('GitHub rate limits cannot block checks after switching to a registry install', async () => {
+  let update = 'git';
+  const calls = [];
+  const read = query({ channel: 'beta', now: () => 1000000,
+    pluginManager: () => ({ listBundles: () => [{ name: 'dsh-playground', update }] }),
+    fetchImpl: async (url) => {
+      calls.push(url);
+      if (url === `${api}?per_page=50&page=1`) return new Response(null, { status: 429,
+        headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '2000' } });
+      if (url === distTagsUrl) return npmDistTags();
+      if (url === npmUrl) return npmMetadata();
+      assert.equal(url, npmTarball);
+      return new Response(null);
+    } });
+  assert.equal((await read({ check: true })).error, 'rate_limited');
+  update = 'registry';
+  assert.equal((await read({ check: true })).registry.status, 'ready');
+  update = 'git';
+  assert.equal((await read({ check: true })).error, 'rate_limited');
+  assert.deepEqual(calls, [`${api}?per_page=50&page=1`, distTagsUrl, npmUrl, npmTarball]);
+});
+
+test('explicit Git package verification is cached while retaining the pinned Git spec', async () => {
+  const calls = [];
+  const read = query({ channel: 'beta', compatibility: () => true, canInstall: () => true,
+    pluginManager: () => ({ listBundles: () => [{ name: 'dsh-playground', update: 'git' }] }),
+    fetchImpl: async (url) => {
+      calls.push(url);
+      if (url === `${api}?per_page=50&page=1`) return Response.json([release(npmVersion)]);
+      if (url === npmUrl) return npmMetadata();
+      assert.equal(url, npmTarball);
+      return new Response(null);
+    } });
+  assert.equal((await read({ check: true })).registry, undefined);
+  const verified = await read({ check: true, verifyPackage: true });
+  assert.equal(verified.source, 'git_pinned');
+  assert.equal(verified.target.gitSpec, `github:tjyyy3/dsh-playground#${sha}`);
+  assert.equal(verified.compatible, true);
+  assert.equal(verified.canInstall, false);
+  assert.deepEqual(verified.registry, { status: 'ready' });
+  assert.deepEqual(await read({ check: true, verifyPackage: true }), verified);
+  assert.deepEqual(calls, [`${api}?per_page=50&page=1`, npmUrl, npmTarball]);
+});
+
+test('dist-tags response budgets cover oversized and stalled bodies', async () => {
+  let cancelled = false;
+  const oversized = await registryQuery({ fetchImpl: async (url) => {
+    assert.equal(url, distTagsUrl);
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(DEFAULT_MAX_RESPONSE_BYTES + 1)); },
+      cancel() { cancelled = true; },
+    }));
+  } })({ check: true });
+  assert.equal(oversized.error, 'failed');
+  assert.equal(cancelled, true);
+  const keepAlive = setTimeout(() => {}, 1000);
+  try {
+    let hung = true;
+    const read = registryQuery({ timeoutMs: 10, fetchImpl: async (url, { signal }) => {
+      assert.equal(url, distTagsUrl);
+      return hung ? new Response(new ReadableStream({
+        start(controller) { signal.addEventListener('abort', () => controller.error(signal.reason), { once: true }); },
+      })) : Response.json({ latest: '0.5.0-preview.7' });
+    } });
+    assert.equal((await read({ check: true })).error, 'timeout');
+    hung = false;
+    assert.equal((await read({ check: true })).comparison, 'current');
+  } finally { clearTimeout(keepAlive); }
 });
 
 test('registry metadata is bounded and registry requests obey timeout and caller cancellation', async () => {
   let cancelled = false;
-  const oversized = await registryQuery({ fetchImpl: async (url) => url.startsWith(api)
-    ? Response.json([release(npmVersion)]) : new Response(new ReadableStream({
+  const oversized = await registryQuery({ fetchImpl: async (url) => url === distTagsUrl
+    ? npmDistTags() : new Response(new ReadableStream({
       start(controller) { controller.enqueue(new Uint8Array(DEFAULT_MAX_RESPONSE_BYTES + 1)); },
       cancel() { cancelled = true; },
     })) })({ check: true });
@@ -344,21 +721,22 @@ test('registry metadata is bounded and registry requests obey timeout and caller
   assert.equal(cancelled, true);
   const keepAlive = setTimeout(() => {}, 1000);
   try {
-    for (const stage of ['version', 'tarball']) {
+    for (const stage of ['dist-tags', 'version', 'tarball']) {
       const result = await registryQuery({ timeoutMs: 10, fetchImpl: async (url, { signal }) => {
-        if (url.startsWith(api)) return Response.json([release(npmVersion)]);
+        if (stage !== 'dist-tags' && url === distTagsUrl) return npmDistTags();
         if (stage === 'tarball' && url === npmUrl) return npmMetadata();
         return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
       } })({ check: true });
-      assert.deepEqual(result.registry, { status: 'error', stage, error: 'timeout' });
+      if (stage === 'dist-tags') assert.equal(result.error, 'timeout');
+      else assert.deepEqual(result.registry, { status: 'error', stage, error: 'timeout' });
     }
   } finally { clearTimeout(keepAlive); }
-  for (const urlToCancel of [npmUrl, npmTarball]) {
+  for (const urlToCancel of [distTagsUrl, npmUrl, npmTarball]) {
     const controller = new AbortController();
     const reason = Error('panel closed');
     const read = registryQuery({ fetchImpl: async (url, { signal }) => {
-      if (url.startsWith(api)) return Response.json([release(npmVersion)]);
       if (url === urlToCancel) { controller.abort(reason); signal.throwIfAborted(); }
+      if (url === distTagsUrl) return npmDistTags();
       return npmMetadata();
     } });
     await assert.rejects(read({ check: true }, { signal: controller.signal }), (error) => error === reason);
@@ -544,7 +922,7 @@ test('importing the release module never reads the package version or fails on a
   t.after(() => rm(directory, { recursive: true, force: true }));
   await mkdir(join(directory, 'lib', 'task'), { recursive: true });
   await writeFile(join(directory, 'package.json'), '{"type":"module","version":"broken"}');
-  for (const file of ['releases.js', 'api.js', 'timestamp.js', 'task/evidence.js']) await copyFile(new URL(`../lib/${file}`, import.meta.url), join(directory, 'lib', file));
+  for (const file of ['releases.js', 'release-versions.js', 'api.js', 'timestamp.js', 'task/evidence.js']) await copyFile(new URL(`../lib/${file}`, import.meta.url), join(directory, 'lib', file));
   const imported = await import(pathToFileURL(join(directory, 'lib/releases.js')).href);
   await writeFile(join(directory, 'package.json'), '{"type":"module","version":"1.0.0"}');
   assert.equal((await imported.queryReleases({ check: false })).currentVersion, '1.0.0');

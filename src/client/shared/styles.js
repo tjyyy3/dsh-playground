@@ -42,6 +42,14 @@ const css = instrumentCss + `
   .pg-guide,.pg-card{box-sizing:border-box;max-width:100%;line-height:1.55;color:var(--pg-text);border:1px solid var(--pg-line);border-radius:var(--pg-r10);background:var(--pg-panel);padding:12px 14px}
   .pg-guide{margin:4px 0 8px}
   .pg-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .pg-card.pg-controller-sync { display:flex; align-items:center; gap:8px; padding:7px 12px; color:var(--pg-muted); font-size:12px; min-width:0 }
+  .pg-controller-sync-label { flex-shrink:0 }
+  .pg-controller-sync-detail { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+  .pg-upgrade-notices:empty { display:none }
+  .pg-upgrade-notice { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 16px; border-bottom:1px solid var(--pg-line); background:var(--pg-control); color:var(--pg-text); font-size:13px }
+  .pg-upgrade-notice > span { flex:1 1 240px; overflow-wrap:anywhere }
+  .pg-upgrade-notice > a { color:var(--pg-info); text-underline-offset:3px }
+  .pg-upgrade-notice .pg-button { min-height:32px }
   .pg-brand{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere;font-weight:600;font-size:14px;line-height:1.4;margin:0}
   .pg-column-heading h2{margin:0}
   .pg-confirm-title{margin:0;font:inherit;font-size:14px;line-height:1.4}
