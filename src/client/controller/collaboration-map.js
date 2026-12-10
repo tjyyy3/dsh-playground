@@ -61,6 +61,26 @@ function groupRelations(rows) {
   ]);
 }
 
+function groupRunning(group) {
+  return group.rows.filter((row) => row.state === 'running').length;
+}
+
+function groupTone(group) {
+  if (groupRunning(group)) return 'running';
+  if (group.rows.some((row) => ['failed', 'error'].includes(row.state) || taskTone(row) === 'error')) return 'error';
+  return 'done';
+}
+
+function groupHistorical(group) {
+  return group.rows.every((row) => !['running', 'waiting', 'attention', 'failed', 'error'].includes(row.state));
+}
+
+function groupUpdated(group) {
+  return Math.max(0, ...group.rows.map(workerUpdated));
+}
+
+const RECENT_COMPLETED_LIMIT = 3;
+
 function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now, style, relations = [], nodeCode = 'W1', active = true }) {
   const popover = React.useRef(null);
   const trigger = React.useRef(null);
@@ -191,149 +211,41 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
 
 }
 
-function ChallengeGroup({ group, visible, active, cardProps }) {
-  const markerId = `pg-collaboration-${React.useId()}`;
-  const graph = React.useRef(null);
-  const hub = React.useRef(null);
-  const nodes = React.useRef(new Map());
-  const [paths, setPaths] = React.useState([]);
+function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, focused, ghosting, onFocus }) {
   const { rows, challenge } = group;
-  const explicit = rows.some((row) => { const info = collaboration(row); return info.role || info.dependsOn?.length || info.reviews?.length; });
   const relations = groupRelations(rows);
   const byId = new Map(rows.map((row) => [row.childId, row]));
-  const edges = explicit ? relations : rows.map((row) => ({ key: row.childId, from: null, to: row.childId }));
-  const layoutKey = JSON.stringify([explicit, rows.map((row) => [row.childId, workerColumn(row)]), edges]);
-
-  React.useLayoutEffect(() => {
-    if (!visible || !active || !graph.current) return;
-    const element = graph.current;
-    const browser = element.ownerDocument.defaultView;
-    if (!browser) return;
-    let frame;
-    let disposed = false;
-    const measure = () => {
-      if (disposed) return;
-      const origin = element.getBoundingClientRect();
-      const next = origin.width && origin.height ? edges.flatMap((edge) => {
-        const source = edge.from === null ? hub.current : nodes.current.get(edge.from);
-        const target = nodes.current.get(edge.to);
-        if (!source || !target) return [];
-        const sourceBox = source.getBoundingClientRect();
-        const targetBox = target.getBoundingClientRect();
-        const a = (source.querySelector?.('.pg-constellation-orb') ?? source).getBoundingClientRect();
-        const b = (target.querySelector?.('.pg-constellation-orb') ?? target).getBoundingClientRect();
-        if (!a.width || !b.width) return [];
-        const sameColumn = edge.from !== null && Math.abs(a.left - b.left) < 20;
-        const forward = edge.from === null || a.left < b.left;
-        const x1 = (sameColumn || !forward ? a.left - 5 : a.right + 5) - origin.left;
-        const y1 = a.top + a.height / 2 - origin.top;
-        const x2 = (sameColumn || forward ? b.left - 5 : b.right + 5) - origin.left;
-        const y2 = b.top + b.height / 2 - origin.top;
-        const direction = forward ? 1 : -1;
-        if (sameColumn) {
-          const gutter = Math.min(sourceBox.left, targetBox.left) - origin.left - 20;
-          const vertical = Math.sign(y2 - y1);
-          const turn = Math.min(20, Math.abs(y2 - y1) / 2) * vertical;
-          return [{ key: edge.key, x1, y1, x2, y2,
-            d: `M ${x1} ${y1} C ${gutter} ${y1}, ${gutter} ${y1}, ${gutter} ${y1 + turn} L ${gutter} ${y2 - turn} C ${gutter} ${y2}, ${gutter} ${y2}, ${x2} ${y2}`,
-            x: gutter, y: (y1 + y2) / 2, width: Math.min(40, Math.max(0, (gutter - 8) * 2)) }];
-        }
-        const level = Math.abs(y2 - y1) < 1;
-        const depart = level ? x1 : (forward ? sourceBox.right + 5 : sourceBox.left - 5) - origin.left;
-        const arrive = level ? x2 : (forward ? targetBox.left - 5 : targetBox.right + 5) - origin.left;
-        const bend = Math.abs(arrive - depart) * .5;
-        const lift = edge.kind === 'reviews' && !forward && level ? 28 : 0;
-        const curve = `C ${depart + bend * direction} ${y1 - lift}, ${arrive - bend * direction} ${y2 - lift}, ${arrive} ${y2}`;
-        return [{ key: edge.key, x1, y1, x2, y2, d: level ? `M ${x1} ${y1} ${curve}`
-          : `M ${x1} ${y1} L ${depart} ${y1} ${curve} L ${x2} ${y2}`,
-        x: (depart + arrive) / 2, y: (y1 + y2) / 2 - lift * .75,
-        width: Math.min(150, Math.abs(arrive - depart) - 12) }];
-      }) : [];
-      setPaths((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
-    };
-    const schedule = () => {
-      if (frame != null) browser.cancelAnimationFrame(frame);
-      if (browser.requestAnimationFrame) frame = browser.requestAnimationFrame(measure);
-      else measure();
-    };
-    measure();
-    const observer = browser.ResizeObserver ? new browser.ResizeObserver(schedule) : null;
-    for (const node of [element, hub.current, ...nodes.current.values()]) if (node) observer?.observe(node);
-    browser.addEventListener('resize', schedule);
-    // A split pane can resize without a window resize on older hosts.
-    const fallback = observer ? null : browser.setInterval(measure, 1000);
-    return () => {
-      disposed = true;
-      observer?.disconnect();
-      browser.removeEventListener('resize', schedule);
-      if (frame != null) browser.cancelAnimationFrame(frame);
-      if (fallback != null) browser.clearInterval(fallback);
-    };
-  }, [visible, active, layoutKey]);
-
+  const running = groupRunning(group);
+  const anchorRef = React.useCallback((node) => {
+    if (node) anchors.set(group.key, node);
+    else anchors.delete(group.key);
+  }, [anchors, group.key]);
   const positions = [0, 0, 0];
   const activeColumns = [1, 2, 3].filter((column) => rows.some((row) => workerColumn(row) === column));
   const labels = [msg('拆解与基线', 'Planning & baseline'), msg('并行求解', 'Parallel solving'), msg('交叉核对', 'Cross-checking')];
-  return h('section', { className: 'pg-collaboration-group', hidden: !visible, 'aria-label': `${challengeTitle(challenge)} · ${challenge.id} · ${challenge.baseUrl}` },
-    h('div', { className: 'pg-collaboration-graph', ref: graph, 'data-explicit': explicit,
-      style: { '--pg-map-cols': activeColumns.length } },
-      h('svg', { className: 'pg-collaboration-links', 'aria-hidden': true, focusable: false },
-        h('defs', null,
-          ['default', 'running'].map((tone) => h('marker', { key: tone, id: `${markerId}-${tone}`,
-            viewBox: '0 0 6.5 6', refX: 6, refY: 3, markerWidth: 7.5, markerHeight: 7, markerUnits: 'userSpaceOnUse', orient: 'auto',
-            fill: tone === 'running' ? 'var(--pg-accent)' : 'var(--pg-line-strong)' }, h('path', { d: 'M 0.3 0.6 L 6 3 L 0.3 5.4 L 1.7 3 Z' }))),
-          paths.map((path, index) => {
-            const edge = edges.find((item) => item.key === path.key);
-            if (!edge || edge.kind === 'reviews' || Math.hypot(path.x2 - path.x1, path.y2 - path.y1) <= 1) return null;
-            const fromRow = edge.from ? byId.get(edge.from) : null;
-            const toRow = byId.get(edge.to);
-            const colorOf = (row) => {
-              if (!row) return 'var(--pg-accent)';
-              if (['waiting', 'attention'].includes(row.state)) return 'var(--pg-warning)';
-              if (['failed', 'error'].includes(row.state)) return 'var(--pg-error)';
-              const role = collaboration(row).role;
-              if (['review', 'reviewer'].includes(role)) return 'var(--pg-info)';
-              if (role === 'solve' || row.state === 'running') return 'var(--pg-accent)';
-              return 'var(--pg-line-strong)';
-            };
-            return h('linearGradient', { key: `grad-${index}`, id: `${markerId}-grad-${index}`, gradientUnits: 'userSpaceOnUse',
-              x1: path.x1, y1: path.y1, x2: path.x2, y2: path.y2 },
-              h('stop', { offset: '0%', stopColor: colorOf(fromRow), stopOpacity: 0.7 }),
-              h('stop', { offset: '50%', stopColor: 'var(--pg-line-strong)', stopOpacity: 0.55 }),
-              h('stop', { offset: '100%', stopColor: colorOf(toRow), stopOpacity: 0.85 }));
-          })),
-        paths.map((path, index) => {
-          const edge = edges.find((edge) => edge.key === path.key);
-          if (!edge) return null;
-          const label = edge.verdict ? `${msg('Agent 报告', 'Agent report')} · ${edge.verdict}`
-            : edge.kind === 'depends' ? msg('依赖', 'Depends') : edge.kind === 'reviews' ? msg('核对', 'Reviews') : null;
-          const badge = edge.verdict || label;
-          const badgeWidth = badge && [...badge].reduce((width, character) => width + (character.codePointAt(0) > 255 ? 10 : 6), 0);
-          const width = label && Math.min(path.width, 16 + badgeWidth);
-          const running = active && visible && byId.get(edge.owner ?? edge.to)?.state === 'running';
-          const useGradient = !running && edge.kind !== 'reviews' && Math.hypot(path.x2 - path.x1, path.y2 - path.y1) > 1;
-          return h('g', { key: path.key },
-            h('path', { d: path.d, 'data-kind': edge.kind ?? 'delegation',
-              'data-running': running,
-              style: useGradient ? { stroke: `url(#${markerId}-grad-${index})` } : undefined,
-              markerEnd: `url(#${markerId}-${running || edge.kind === 'reviews' ? 'running' : 'default'})` },
-            label ? h('title', null, label) : null),
-            h('circle', { className: 'pg-collaboration-port', cx: path.x1, cy: path.y1, r: 2.25,
-              'data-kind': edge.kind ?? 'delegation', 'data-running': running }),
-            label && width > 20 ? h('g', { className: edge.verdict ? 'pg-collaboration-verdict' : 'pg-collaboration-edge-label',
-              'data-kind': edge.kind, 'data-running': running, transform: `translate(${path.x},${path.y})` },
-              h('title', null, label),
-              h('rect', { x: -width / 2, y: -10, width, height: 20, rx: 10 }),
-              h('text', { textAnchor: 'middle', dominantBaseline: 'central' }, badgeWidth > width - 12
-                ? `${[...badge].slice(0, Math.max(1, Math.floor((width - 12) / 10) - 1)).join('')}…` : badge)) : null);
-        })),
-      explicit ? null : h('div', { key: 'hub', ref: hub, className: 'pg-collaboration-hub',
-        style: { '--pg-map-rows': Math.max(1, rows.length) } },
-      h('span', { className: 'pg-constellation-orb pg-constellation-core', 'aria-hidden': true }, h('span', null)),
-      h('strong', null, msg('工作区主控', 'Workspace controller')),
-      h('small', null, msg(`${rows.length} 个执行单元`, `${rows.length} workers`))),
-      ...activeColumns.map((column, index) => explicit ? h('div', { key: `column-${column}`, className: 'pg-collaboration-column',
-        style: { '--pg-map-column': index + 1 } }, labels[column - 1]) : null),
+  const tone = groupTone(group);
+  return h('section', { className: 'pg-collaboration-group pg-constellation-branch', hidden: !visible,
+    'data-challenge-key': group.key, 'data-running': Boolean(running), 'data-focused': focused,
+    'data-ghost': ghosting && groupHistorical(group) && !focused,
+    'aria-label': `${challengeTitle(challenge)} · ${challenge.id} · ${challenge.baseUrl}`,
+    style: { '--pg-map-cols': activeColumns.length,
+      '--pg-branch-rows': Math.max(1, ...rows.reduce((counts, row) => {
+        counts[workerColumn(row) - 1] += 1;
+        return counts;
+      }, [0, 0, 0])) } },
+    h('button', { ref: anchorRef,
+      type: 'button', className: 'pg-constellation-branch-anchor', 'data-tone': tone,
+      'aria-pressed': focused, title: challengeTitle(challenge),
+      onClick: () => onFocus(group) },
+      h('span', { className: 'pg-constellation-branch-title' },
+        h('span', { className: 'pg-constellation-branch-dot', 'data-tone': tone, 'aria-hidden': true }),
+        h('strong', null, challengeTitle(challenge))),
+      h('span', { className: 'pg-constellation-branch-meta' },
+        h('span', null, group.identity),
+        h('span', null, running ? msg(`${running} 运行中`, `${running} running`) : msg(`${rows.length} 任务`, `${rows.length} task${rows.length === 1 ? '' : 's'}`)))),
+    h('div', { className: 'pg-constellation-branch-workers' },
+      ...activeColumns.map((column, index) => h('div', { key: `column-${column}`, className: 'pg-collaboration-column',
+        style: { '--pg-map-column': index + 2 } }, labels[column - 1])),
       ...rows.map((row, index) => {
         const column = workerColumn(row);
         const position = ++positions[column - 1];
@@ -342,11 +254,10 @@ function ChallengeGroup({ group, visible, active, cardProps }) {
           const label = relation.kind === 'depends' ? msg('依赖', 'Depends on') : msg('核对', 'Reviews');
           return `${msg('Agent 报告', 'Agent report')} · ${label}: ${workerTitle(target)}${relation.verdict ? ` · ${msg('结论', 'Verdict')}: ${relation.verdict}` : ''}`;
         });
-        if (!explicit) relationText.push(msg(`所属赛题：${challengeTitle(challenge)}`, `Challenge: ${challengeTitle(challenge)}`));
         return h(WorkerCard, { ...cardProps, key: row.childId, row, nodes: nodes.current, relations: relationText,
           nodeCode: `${['P', 'S', 'R'][column - 1]}${position}`, active: active && visible,
-          style: { '--pg-map-column': explicit ? activeColumns.indexOf(column) + 1 : 2,
-            '--pg-map-row': explicit ? position + 1 : index + 1 } });
+          onSelect: (selected) => { onFocus(group, false); cardProps.onSelect(selected); },
+          style: { '--pg-map-column': activeColumns.indexOf(column) + 2, '--pg-map-row': position + 1 } });
       })));
 }
 
@@ -356,7 +267,15 @@ function ChallengeGroup({ group, visible, active, cardProps }) {
 export function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
   const language = usePluginLanguage();
   const [chosen, setChosen] = React.useState(null);
+  const [filter, setFilter] = React.useState('all');
+  const [showOlder, setShowOlder] = React.useState(false);
   const appliedDestination = React.useRef(null);
+  const graph = React.useRef(null);
+  const hub = React.useRef(null);
+  const nodes = React.useRef(new Map());
+  const anchors = React.useRef(new Map());
+  const [paths, setPaths] = React.useState([]);
+  const markerId = `pg-collaboration-${React.useId()}`;
   const [now, setNow] = React.useState(Date.now);
   const updated = calendarTime(updatedAt, language, now);
   const groups = new Map();
@@ -369,46 +288,223 @@ export function CollaborationMap({ rows, selectedTask, onSelect, active = true, 
     if (!groups.has(key)) groups.set(key, { key, challenge: row.challenge, rows: [] });
     groups.get(key).rows.push(row);
   }
-  const entries = [...groups.values()];
+  const entries = [...groups.values()].map((group, index) => ({ ...group, running: groupRunning(group), index }))
+    .sort((a, b) => Number(b.running > 0) - Number(a.running > 0) || a.index - b.index);
   const platformConflicts = new Set(entries.filter(({ challenge }) => entries.some((group) =>
     group.challenge.id === challenge.id && group.challenge.baseUrl !== challenge.baseUrl)).map(({ challenge }) => challenge.id));
   const challengeIdentity = (challenge) => platformConflicts.has(challenge.id)
     ? `${challenge.id} · ${challenge.baseUrl.replace(/\/$/, '')}` : challenge.id;
   const selectedId = selectedTask?.childId ?? selectedTask;
   const selectedGroup = entries.find((group) => group.rows.some((row) => row.childId === selectedId));
-  const fallback = selectedGroup ?? entries.find((group) => group.rows.some((row) => row.state === 'running')) ?? entries[0];
+  const runningCount = entries.reduce((count, group) => count + group.running, 0) + unlinked.filter((row) => row.state === 'running').length;
+  const totalWorkers = entries.reduce((count, group) => count + group.rows.length, 0) + unlinked.length;
+  const runningGroups = entries.filter((group) => group.running);
+  const recentHistoricalKeys = new Set(
+    entries.filter(groupHistorical)
+      .sort((a, b) => groupUpdated(b) - groupUpdated(a) || a.index - b.index)
+      .slice(0, RECENT_COMPLETED_LIMIT)
+      .map((group) => group.key),
+  );
+  const fallback = selectedGroup ?? runningGroups[0]
+    ?? entries.find((group) => !groupHistorical(group))
+    ?? entries.find((group) => recentHistoricalKeys.has(group.key))
+    ?? entries[0];
   const destinationKey = challengeKey(destination);
   const destinationPending = destination && destination !== appliedDestination.current && groups.has(destinationKey);
   const shown = destinationPending ? destinationKey : groups.has(chosen) ? chosen : fallback?.key;
+  const focusedGroup = groups.get(shown);
+  const explicitNavigation = filter === 'running' && ((destinationPending && !groups.get(destinationKey)?.running)
+    || (!destinationPending && selectedGroup && !selectedGroup.running));
+  const noRunningBranches = filter === 'running' && runningGroups.length === 0;
+  const effectiveFilter = explicitNavigation || noRunningBranches ? 'all' : filter;
+  const effectiveFocusKey = destinationPending ? destinationKey : explicitNavigation ? selectedGroup?.key ?? fallback?.key : shown;
+  const shownGroup = groups.get(effectiveFocusKey);
+  const pinnedKeys = new Set([effectiveFocusKey, selectedGroup?.key, destinationKey].filter(Boolean));
+  const isOlderCompleted = (group) => groupHistorical(group) && !recentHistoricalKeys.has(group.key) && !pinnedKeys.has(group.key);
+  const olderGroups = entries.filter(isOlderCompleted);
+  const visibleGroups = entries.map((group) => ({ ...group, identity: challengeIdentity(group.challenge) }))
+    .map((group) => ({ ...group, visible: effectiveFilter === 'all' ? (showOlder || !isOlderCompleted(group)) : group.running > 0 }));
+  const focusChallenge = (group, selectPrimary = true) => {
+    const selected = group.rows.find((row) => row.childId === selectedId)
+      ?? (selectPrimary ? group.rows.find((row) => row.state === 'running') ?? group.rows[0] : null);
+    setChosen(group.key);
+    if (selected) onSelect(selected);
+  };
+  const setRunningFilter = () => {
+    if (!runningGroups.length) return;
+    setFilter('running');
+    if (!focusedGroup?.running) setChosen(runningGroups[0]?.key);
+    if (selectedGroup && !selectedGroup.running && runningGroups[0]) setChosen(runningGroups[0].key);
+  };
   React.useEffect(() => {
     if (shown && chosen !== shown) setChosen(shown);
     if (destinationPending) appliedDestination.current = destination;
-  }, [shown, chosen, destination, destinationPending]);
+    if (explicitNavigation || noRunningBranches) setFilter('all');
+  }, [shown, chosen, destination, destinationPending, explicitNavigation, noRunningBranches]);
   React.useEffect(() => {
     if (selectedGroup) setChosen(selectedGroup.key);
   }, [selectedId, selectedGroup?.key]);
-  const running = (rows ?? []).some((row) => row.state === 'running');
   React.useEffect(() => {
-    if (!active || !running) return;
+    if (filter === 'running' && !focusedGroup?.running) setChosen(runningGroups[0]?.key);
+  }, [filter, focusedGroup?.running]);
+  React.useEffect(() => {
+    if (!active || !runningCount) return;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [active, running]);
+  }, [active, runningCount]);
   const cardProps = { selectedTask, onSelect, rowRefs, language, now, active };
+  const edges = visibleGroups.filter((group) => group.visible).flatMap((group) => {
+    const relations = groupRelations(group.rows);
+    const incoming = new Set(relations.map((edge) => edge.to));
+    return [{ key: `hub:${group.key}`, kind: 'hub', group, from: 'hub', to: `group:${group.key}` },
+      ...group.rows.filter((row) => !incoming.has(row.childId)).map((row) => ({ key: `entry:${group.key}:${row.childId}`,
+        kind: 'entry', group, from: `group:${group.key}`, to: row.childId, owner: row.childId })),
+      ...relations.map((relation) => ({ ...relation, key: `${group.key}:${relation.key}`, group }))];
+  });
+  const layoutKey = JSON.stringify([active, effectiveFilter, effectiveFocusKey, visibleGroups.map((group) =>
+    [group.key, group.visible, group.rows.map((row) => [row.childId, workerColumn(row)])]), edges]);
+  React.useLayoutEffect(() => {
+    if (!active || !graph.current) return;
+    const element = graph.current;
+    const browser = element.ownerDocument.defaultView;
+    if (!browser) return;
+    let frame;
+    let disposed = false;
+    const measure = () => {
+      if (disposed) return;
+      const origin = element.getBoundingClientRect();
+      const next = origin.width && origin.height ? edges.flatMap((edge) => {
+        const source = edge.from === 'hub' ? hub.current
+          : edge.from?.startsWith('group:') ? anchors.current.get(edge.group.key) : nodes.current.get(edge.from);
+        const target = edge.to?.startsWith('group:') ? anchors.current.get(edge.group.key) : nodes.current.get(edge.to);
+        if (!source || !target) return [];
+        const sourceBox = source.getBoundingClientRect();
+        const targetBox = target.getBoundingClientRect();
+        const a = (source.querySelector?.('.pg-constellation-orb') ?? source).getBoundingClientRect();
+        const b = (target.querySelector?.('.pg-constellation-orb') ?? target).getBoundingClientRect();
+        if (!a.width || !b.width) return [];
+        const sameColumn = !['hub', 'entry'].includes(edge.kind) && Math.abs(a.left - b.left) < 20;
+        const forward = ['hub', 'entry'].includes(edge.kind) || a.left < b.left;
+        const x1 = (sameColumn || !forward ? a.left - 5 : a.right + 5) - origin.left;
+        const y1 = a.top + a.height / 2 - origin.top;
+        const x2 = (sameColumn || forward ? b.left - 5 : b.right + 5) - origin.left;
+        const y2 = b.top + b.height / 2 - origin.top;
+        const direction = forward ? 1 : -1;
+        if (sameColumn) {
+          const gutter = Math.min(sourceBox.left, targetBox.left) - origin.left - 20;
+          const vertical = Math.sign(y2 - y1);
+          const turn = Math.min(20, Math.abs(y2 - y1) / 2) * vertical;
+          return [{ ...edge, x1, y1, x2, y2,
+            d: `M ${x1} ${y1} C ${gutter} ${y1}, ${gutter} ${y1}, ${gutter} ${y1 + turn} L ${gutter} ${y2 - turn} C ${gutter} ${y2}, ${gutter} ${y2}, ${x2} ${y2}`,
+            x: gutter, y: (y1 + y2) / 2, width: Math.min(40, Math.max(0, (gutter - 8) * 2)) }];
+        }
+        if (edge.kind === 'entry') {
+          const gutter = targetBox.left - origin.left - 20;
+          const vertical = Math.sign(y2 - y1);
+          const turn = Math.min(20, Math.abs(y2 - y1) / 2) * vertical;
+          return [{ ...edge, x1, y1, x2, y2,
+            d: `M ${x1} ${y1} C ${gutter} ${y1}, ${gutter} ${y1}, ${gutter} ${y1 + turn} L ${gutter} ${y2 - turn} C ${gutter} ${y2}, ${gutter} ${y2}, ${x2} ${y2}`,
+            x: gutter, y: (y1 + y2) / 2, width: 0 }];
+        }
+        const level = Math.abs(y2 - y1) < 1;
+        const direct = edge.kind === 'hub';
+        const depart = level || direct ? x1 : (direction > 0 ? sourceBox.right + 5 : sourceBox.left - 5) - origin.left;
+        const arrive = level || direct ? x2 : (direction > 0 ? targetBox.left - 5 : targetBox.right + 5) - origin.left;
+        const bend = Math.max(direct ? 24 : 0, Math.abs(arrive - depart) * .5);
+        const lift = edge.kind === 'reviews' && !forward && level ? 28 : 0;
+        const curve = `C ${depart + bend * direction} ${y1 - lift}, ${arrive - bend * direction} ${y2 - lift}, ${arrive} ${y2}`;
+        return [{ ...edge, x1, y1, x2, y2, d: `M ${x1} ${y1} ${direct ? curve : `L ${depart} ${y1} ${curve} L ${x2} ${y2}`}`,
+          x: (depart + arrive) / 2, y: (y1 + y2) / 2 - lift * .75,
+          width: Math.min(150, Math.abs(arrive - depart) - 12) }];
+      }) : [];
+      setPaths((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+    };
+    const schedule = () => {
+      if (frame != null) browser.cancelAnimationFrame(frame);
+      if (browser.requestAnimationFrame) frame = browser.requestAnimationFrame(measure);
+      else measure();
+    };
+    measure();
+    const observer = browser.ResizeObserver ? new browser.ResizeObserver(schedule) : null;
+    for (const node of [element, hub.current, ...anchors.current.values(), ...nodes.current.values()]) {
+      if (node) observer?.observe(node);
+    }
+    browser.addEventListener('resize', schedule);
+    const fallbackObserver = observer ? null : browser.setInterval(measure, 1000);
+    return () => {
+      disposed = true;
+      observer?.disconnect();
+      browser.removeEventListener('resize', schedule);
+      if (frame != null) browser.cancelAnimationFrame(frame);
+      if (fallbackObserver != null) browser.clearInterval(fallbackObserver);
+    };
+  }, [active, layoutKey]);
+  const links = totalWorkers ? h('svg', { className: 'pg-collaboration-links', 'aria-hidden': true, focusable: false },
+    h('defs', null,
+      ['default', 'running'].map((tone) => h('marker', { key: tone, id: `${markerId}-${tone}`,
+        viewBox: '0 0 6.5 6', refX: 6, refY: 3, markerWidth: 7.5, markerHeight: 7, markerUnits: 'userSpaceOnUse', orient: 'auto',
+        fill: tone === 'running' ? 'var(--pg-accent)' : 'var(--pg-line-strong)' }, h('path', { d: 'M 0.3 0.6 L 6 3 L 0.3 5.4 L 1.7 3 Z' }))),
+      paths.map((path, index) => {
+        if (path.kind === 'reviews' || Math.hypot(path.x2 - path.x1, path.y2 - path.y1) <= 1) return null;
+        const fromRow = nodes.current.has(path.from) ? path.group.rows.find((row) => row.childId === path.from) : null;
+        const toRow = path.group.rows.find((row) => row.childId === path.to);
+        const colorOf = (row) => {
+          if (!row) return 'var(--pg-accent)';
+          if (['waiting', 'attention'].includes(row.state)) return 'var(--pg-warning)';
+          if (['failed', 'error'].includes(row.state)) return 'var(--pg-error)';
+          const role = collaboration(row).role;
+          if (['review', 'reviewer'].includes(role)) return 'var(--pg-info)';
+          if (role === 'solve' || row.state === 'running') return 'var(--pg-accent)';
+          return 'var(--pg-line-strong)';
+        };
+        return h('linearGradient', { key: `grad-${index}`, id: `${markerId}-grad-${index}`, gradientUnits: 'userSpaceOnUse',
+          x1: path.x1, y1: path.y1, x2: path.x2, y2: path.y2 },
+          h('stop', { offset: '0%', stopColor: colorOf(fromRow), stopOpacity: 0.7 }),
+          h('stop', { offset: '50%', stopColor: 'var(--pg-line-strong)', stopOpacity: 0.55 }),
+          h('stop', { offset: '100%', stopColor: colorOf(toRow), stopOpacity: 0.85 }));
+      })),
+    paths.map((path, index) => {
+      const label = path.verdict ? `${msg('Agent 报告', 'Agent report')} · ${path.verdict}`
+        : path.kind === 'depends' ? msg('依赖', 'Depends') : path.kind === 'reviews' ? msg('核对', 'Reviews') : null;
+      const badge = path.verdict || label;
+      const badgeWidth = badge && [...badge].reduce((width, character) => width + (character.codePointAt(0) > 255 ? 10 : 6), 0);
+      const width = label && Math.min(path.width, 16 + badgeWidth);
+      const running = path.kind === 'hub' ? active && path.group.running > 0
+        : active && path.group.rows.some((row) => row.childId === (path.owner ?? path.to) && row.state === 'running');
+      const useGradient = !running && path.kind !== 'reviews' && Math.hypot(path.x2 - path.x1, path.y2 - path.y1) > 1;
+      return h('g', { key: path.key },
+        h('path', { d: path.d, 'data-kind': path.kind, 'data-running': running,
+          style: useGradient ? { stroke: `url(#${markerId}-grad-${index})` } : undefined,
+          markerEnd: `url(#${markerId}-${running || path.kind === 'reviews' ? 'running' : 'default'})` },
+          label ? h('title', null, label) : null),
+        h('circle', { className: 'pg-collaboration-port', cx: path.x1, cy: path.y1, r: 2.25,
+          'data-kind': path.kind, 'data-running': running }),
+        running ? h('path', { className: 'pg-constellation-fiber-pulse', d: path.d, 'aria-hidden': true }) : null,
+        label && width > 20 ? h('g', { className: path.verdict ? 'pg-collaboration-verdict' : 'pg-collaboration-edge-label',
+          'data-kind': path.kind, 'data-running': running, transform: `translate(${path.x},${path.y})` },
+          h('title', null, label),
+          h('rect', { x: -width / 2, y: -10, width, height: 20, rx: 10 }),
+          h('text', { textAnchor: 'middle', dominantBaseline: 'central' }, badgeWidth > width - 12
+            ? `${[...badge].slice(0, Math.max(1, Math.floor((width - 12) / 10) - 1)).join('')}…` : badge)) : null);
+    })) : null;
   return h('section', { className: 'pg-collaboration-map', hidden: !active },
     h('style', null, collaborationMapCss),
     h('h2', { ref: headingRef, tabIndex: -1, className: 'pg-sr-only' }, msg('协同图谱', 'Collaboration map')),
     h('div', { className: 'pg-collaboration-toolbar' },
+      entries.length > 1 || runningCount ? h('div', { className: 'pg-collaboration-filters', role: 'group', 'aria-label': msg('任务筛选', 'Task filters') },
+        h('button', { type: 'button', className: 'pg-collaboration-filter', 'aria-pressed': effectiveFilter === 'all', disabled: Boolean(explicitNavigation),
+          onClick: () => setFilter('all') }, msg(`全部 (${entries.length} 题 · ${totalWorkers} 任务)`, `All (${entries.length} · ${totalWorkers})`)),
+        runningGroups.length ? h('button', { type: 'button', className: 'pg-collaboration-filter', 'data-filter': 'running', 'aria-pressed': effectiveFilter === 'running',
+          onClick: setRunningFilter },
+          h('span', { className: 'pg-constellation-branch-dot', 'data-tone': 'running', 'aria-hidden': true }),
+          msg(`仅运行中 (${runningGroups.length} 题 · ${runningCount})`, `Running (${runningGroups.length} · ${runningCount})`)) : null) : null,
       h('div', { className: 'pg-collaboration-challenge' },
-        entries.length > 1 ? h('select', { 'aria-label': msg('赛题', 'Challenge'), value: shown,
-          onChange: (event) => setChosen(event.target.value) }, entries.map((group) =>
-          h('option', { key: group.key, value: group.key },
-            entries.some((other) => other.key !== group.key && challengeTitle(other.challenge) === challengeTitle(group.challenge))
-              || platformConflicts.has(group.challenge.id)
-              ? `${challengeTitle(group.challenge)} (${challengeIdentity(group.challenge)})` : challengeTitle(group.challenge))))
-          : h('h3', null, entries[0] ? challengeTitle(entries[0].challenge) : msg('协同图谱', 'Collaboration map')),
-        shown ? h('small', { title: challengeIdentity(groups.get(shown).challenge) }, challengeIdentity(groups.get(shown).challenge)) : null),
-      shown && renderChallengeActions ? renderChallengeActions(groups.get(shown)) : null,
+        shownGroup ? h('span', { className: 'pg-collaboration-focus-tag' }, msg('当前聚焦', 'Focused')) : null,
+        h('h3', { title: shownGroup ? challengeTitle(shownGroup.challenge) : undefined },
+          shownGroup ? challengeTitle(shownGroup.challenge) : msg('协同图谱', 'Collaboration map')),
+        shownGroup ? h('small', { title: challengeIdentity(shownGroup.challenge) }, challengeIdentity(shownGroup.challenge)) : null),
+      shownGroup && renderChallengeActions ? renderChallengeActions(shownGroup) : null,
       onRefresh ? h('button', { type: 'button', className: 'pg-button', onClick: onRefresh,
         title: updated && rows ? msg(`状态更新于 ${updated.label}`, `Updated ${updated.label}`) : undefined },
         h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'aria-hidden': true },
@@ -418,10 +514,27 @@ export function CollaborationMap({ rows, selectedTask, onSelect, active = true, 
     failed ? h('p', { className: 'pg-collaboration-status', role: 'alert' }, msg('无法读取任务，请刷新后重试。', 'Could not load tasks. Refresh to retry.'))
       : rows === undefined ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
       : !rows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('暂无任务', 'No tasks yet')) : null,
-    ...entries.map((group) => h(ChallengeGroup, { key: group.key, group, visible: group.key === shown, active, cardProps })),
-    unlinked.length ? h('section', { className: 'pg-collaboration-extras' },
-      h('h3', null, msg('没有对上赛题的任务', 'Tasks without a matched challenge')),
-      h('div', { className: 'pg-collaboration-list' }, unlinked.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${index + 1}` })))) : null,
+    totalWorkers ? h('div', { className: 'pg-collaboration-canvas', tabIndex: 0, role: 'region', 'aria-label': msg('协同任务拓扑', 'Collaboration task topology') },
+      h('div', { className: 'pg-collaboration-graph', ref: graph },
+        links,
+        h('div', { ref: hub, className: 'pg-collaboration-hub', 'data-running': runningCount > 0 },
+          h('span', { className: 'pg-constellation-orb pg-constellation-core', 'aria-hidden': true }, 'HUB'),
+          h('strong', null, msg('工作区主控', 'Workspace controller')),
+          h('small', null, runningCount ? msg(`${runningCount} 并发执行中`, `${runningCount} active`)
+            : msg(`${totalWorkers} 个执行单元`, `${totalWorkers} worker${totalWorkers === 1 ? '' : 's'}`))),
+        h('div', { className: 'pg-constellation-branches' },
+          ...visibleGroups.map((group) => h(ChallengeGroup, { key: group.key, group, visible: group.visible, active, cardProps,
+            nodes, anchors: anchors.current, focused: group.key === effectiveFocusKey,
+            ghosting: runningGroups.length > 0 && entries.some(groupHistorical), onFocus: focusChallenge })),
+          effectiveFilter === 'all' && unlinked.length ? h('section', { className: 'pg-collaboration-extras' },
+            h('h3', null, msg('没有对上赛题的任务', 'Tasks without a matched challenge')),
+            h('div', { className: 'pg-collaboration-list' }, unlinked.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${index + 1}` })))) : null))) : null,
+    effectiveFilter === 'all' && olderGroups.length ? h('div', { className: 'pg-collaboration-older' },
+      h('button', { type: 'button', className: 'pg-collaboration-older-toggle', 'aria-expanded': showOlder,
+        onClick: () => setShowOlder((previous) => !previous) },
+        showOlder
+          ? msg(`收起更早的历史赛题 (${olderGroups.length})`, `Hide older challenges (${olderGroups.length})`)
+          : msg(`历史赛题 (${olderGroups.length})`, `Older challenges (${olderGroups.length})`))) : null,
     maintenance.length ? h('details', { className: 'pg-collaboration-extras' },
       h('summary', null, msg('后台维护', 'Background maintenance'), ` (${maintenance.length})`),
       h('div', { className: 'pg-collaboration-list' }, maintenance.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `M${index + 1}` })))) : null);
