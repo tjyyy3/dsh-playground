@@ -65,8 +65,18 @@ The map groups tasks by challenge. A compact toolbar holds the challenge title, 
 current workspace controller, not platform submissions. One task may have
 multiple submissions; account history stays in Submission history & scores.
 Without collaboration metadata it connects
-a stationary 48 px circular controller core to 38 px worker orbs with frameless side labels on a dot-matrix canvas. Smooth cubic splines connect the orbs; no rectangular node cards are used. Explicit roles, dependencies
-and reviews use planning, solving and review columns. Only a running orb has a calm expanding ring; reduced motion disables it. Nodes and spline edges stay stationary. Agent-reported relationships and
+a 48 px circular controller core to 42 px worker orbs on a dot-matrix canvas.
+Stage codes identify workers; their title, cleaned one-line summary and
+provider/role/time/evidence telemetry sit centered below the orb. Hover or
+keyboard focus reveals the full cleaned summary without selecting the worker.
+Optical corner brackets appear only on selection or visible keyboard focus.
+Explicit roles, dependencies and reviews use only populated planning, solving
+and review columns. Directed paths connect orb boundaries and keep clear of
+text; same-column paths bend into the left gutter. Compact pills label
+dependencies, reviews and reported verdicts. Running orbs pulse, running and
+review edges carry a dashed signal, and the controller core has a rotating
+dashed ring. Reduced motion stops these animations; nodes remain stationary.
+Agent-reported relationships and
 verdicts remain distinct from Host execution evidence. Unlinked tasks stay
 accessible; confirmed maintenance tasks live in a collapsed group below.
 
