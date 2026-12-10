@@ -11,7 +11,7 @@ import { HelpDialog } from '../shared/help.js';
 import { AuthStatusPanel } from '../settings/auth.js';
 import { PreferenceMenu } from '../settings/appearance.js';
 import { SettingsPage } from '../settings/page.js';
-import { ReleaseStatusPanel, ReleaseIndicator } from '../settings/releases.js';
+import { ReleaseStatusPanel, ReleaseIndicator, ReleaseUpgradeNotice } from '../settings/releases.js';
 import { controllerMessage } from './messages.js';
 import { codexCss, ExternalCodexChats } from './codex-chats.js';
 import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
@@ -1026,6 +1026,7 @@ function ControllerPanel(props) {
           h('span', { className: 'pg-controller-connection-status' }, connectionStatus)),
          view === 'controller' ? h('button', { className: 'pg-controller-icon', ref: (node) => { pane.toggle = node; }, title: showTasks ? msg('隐藏任务侧栏', 'Hide task sidebar') : msg('显示任务侧栏', 'Show task sidebar'), 'aria-label': showTasks ? msg('隐藏任务侧栏', 'Hide task sidebar') : msg('显示任务侧栏', 'Show task sidebar'), 'aria-expanded': showTasks, 'aria-controls': 'pg-controller-tasks', onClick: toggleTasks },
           h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true }, h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }), h('path', { d: 'M15 4v16' }))) : null)),
+    h(ReleaseUpgradeNotice, { checks: props.releaseChecks }),
     h('div', { className: 'pg-controller-body', ref: (node) => { pane.body = node; } },
       homeView ? h(HomePanel, { sections: homeSections, renderFactorySlot, query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
         inspection, controllerId: homeController, taskRows, controllerRows: progressRows, taskSessions: homeTaskSessions, webBase: configuredBase,

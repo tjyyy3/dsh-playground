@@ -23,10 +23,24 @@ function ReleaseIndicator({ checks, active, open }) {
     title: msg(`查看版本 ${version}`, `View version ${version}`) }, icon('M12 20V4m0 0-6 6m6-6 6 6', 14), msg('有新版本', 'Update available')) : null;
 }
 
+function ReleaseUpgradeNotice({ checks }) {
+  const { upgradeNotice } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  React.useEffect(() => { void checks.checkPending(); }, [checks]);
+  const notesUrl = openableWebUrl(upgradeNotice?.notesUrl);
+  return h('div', { className: 'pg-upgrade-notices', 'aria-live': 'polite' }, upgradeNotice
+    ? h('div', { className: 'pg-upgrade-notice', role: 'status' },
+      h('span', null, upgradeNotice.kind === 'applied'
+        ? msg(`已更新至 ${upgradeNotice.version}`, `Updated to ${upgradeNotice.version}`)
+        : msg(`新版本 ${upgradeNotice.version} 尚未生效。请重新检查更新，或重启 DSH。`, `Version ${upgradeNotice.version} has not taken effect yet. Check for updates again or restart DSH.`)),
+      notesUrl?.startsWith('https://') ? h('a', { href: notesUrl, target: '_blank', rel: 'noopener noreferrer' }, msg('发布说明', 'Release notes')) : null,
+      h('button', { type: 'button', className: 'pg-button', onClick: checks.dismissUpgrade }, msg('关闭提示', 'Dismiss'))) : null);
+}
+
 function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
   const { enabled } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const heading = React.useRef(null);
   const [installState, setInstallState] = React.useState('');
+  const [installVersion, setInstallVersion] = React.useState('');
   const scope = useRequestScope([query]);
   const [info, setInfo] = React.useState(null);
   const [release, setRelease] = React.useState({ status: 'loading' });
@@ -51,6 +65,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
         return;
       }
       if (next.channel) setInfo(next);
+      checks.observed(next);
       if (check) checks.checked(next);
       setRelease(next.status === 'ready' || !release.target ? next : { ...release, ...next,
         target: next.target ?? release.target, comparison: next.comparison ?? release.comparison,
@@ -106,10 +121,10 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
     unchecked: msg('尚未检查更新。', 'Updates have not been checked yet.'),
     checking: msg('正在检查发布版本…', 'Checking releases…'),
     unavailable: errorText,
-    ready: target && registrySource && !registryReady
+    ready: target && comparison === 'upgrade' && registrySource && !registryReady
       ? release.registry?.status === 'pending'
-        ? msg(`GitHub 已发布 ${targetLabel}，npm ${release.registry.stage === 'tarball' ? '安装包' : '版本'}尚未就绪（404）。请稍后再次检查更新。`, `GitHub released ${targetLabel}. The npm ${release.registry.stage === "tarball" ? "package" : "version"} is unavailable (404). Check again later.`)
-        : msg(`GitHub 已发布 ${targetLabel}，无法确认 npm 版本及安装包是否就绪${release.registry?.error === 'timeout' ? '（检查超时）' : ''}。请检查网络后重试。`, `GitHub released ${targetLabel}. Could not verify npm version and package availability${release.registry?.error === "timeout" ? " (check timed out)" : ""}. Check the network and try again.`)
+        ? msg(`npm 已标记 ${targetLabel}，${release.registry.stage === 'tarball' ? '安装包' : '版本元数据'}尚未就绪（404）。请稍后再次检查更新。`, `npm lists ${targetLabel}, but its ${release.registry.stage === "tarball" ? "package" : "version metadata"} is unavailable (404). Check again later.`)
+        : msg(`npm 已标记 ${targetLabel}，无法确认版本及安装包是否就绪${release.registry?.error === 'timeout' ? '（检查超时）' : ''}。请检查网络后重试。`, `npm lists ${targetLabel}. Could not verify version and package availability${release.registry?.error === "timeout" ? " (check timed out)" : ""}. Check the network and try again.`)
       : target && release.compatible === false ? msg(`版本 ${targetLabel} 与当前 DSH 不兼容。`, `Version ${targetLabel} is incompatible with this DSH host.`)
       : target ? {
       current: msg(`当前已运行此版本（${targetChannel}）。`, `You are running this version (${targetChannel}).`),
@@ -121,7 +136,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
 
   const showTarget = status === 'ready' && comparison === 'upgrade' && target && release.compatible !== false
     && !info?.restartRequired && (!registrySource || registryReady);
-  const visibleFailure = status === 'unavailable' || (status === 'ready' && target && registrySource && !registryReady);
+  const visibleFailure = status === 'unavailable' || (status === 'ready' && comparison === 'upgrade' && target && registrySource && !registryReady);
   useDisplayedDiagnostic(diagnostics, 'releases', visibleFailure ? statusText : '', release);
   React.useLayoutEffect(() => { onDiagnosticRelease?.({ info, status }); }, [info, status, onDiagnosticRelease]);
   const updateAvailable = status === 'ready' ? isEligibleReleaseUpgrade(release) : null;
@@ -148,9 +163,12 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
                 if (!request) return;
                 const { channel } = release;
                 const { version } = target;
+                setInstallVersion(version);
                 setInstallState('installing');
                 try {
+                  checks.beginUpgrade(info, target);
                   const result = await installRelease(version);
+                  checks.finishUpgrade(result.status);
                   const installed = ['restart-required', 'applied'].includes(result.status);
                   if (installed) checks.installed(channel, version);
                   if (!request.isCurrent()) return;
@@ -161,13 +179,15 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
               } }, msg('立即更新', 'Update now')) : null)),
     statusText && !showTarget ? h('p', { role: 'status', className: status === 'unavailable' ? 'pg-release-message pg-error' : 'pg-note pg-release-message' }, statusText) : null,
     info?.restartRequired && !installState ? h('p', { className: 'pg-note pg-release-message' }, msg('新版已安装，重启 DSH 后生效。', 'Update installed. Restart DSH when ready.')) : null,
-    installState ? h('p', { role: 'status', className: 'pg-note pg-release-message' }, ({
-      installing: msg('DSH 正在安装更新…', 'DSH is installing the update…'),
+    installState ? h('p', { role: 'status', className: `pg-note pg-release-message${installState === 'installing' ? ' pg-release-installing' : ''}` }, ({
+      installing: msg(`正在校验并交由 DSH 安装 ${installVersion}… 替换期间 Playground 入口会短暂消失 5–15 秒并自动重载，请勿关闭 DSH。`, `Verifying and handing ${installVersion} to DSH to install… Playground may briefly disappear for 5–15 seconds while DSH reloads it; keep DSH open.`),
       'restart-required': msg('新版已安装，下次重启 DSH 时生效。', 'Update installed. Restart DSH when ready.'),
       applied: msg('新版已生效。', 'Update applied.'),
       busy: msg('已有更新正在进行。', 'An update is already in progress.'),
       restored: msg('升级失败，DSH 已恢复旧版本。', 'The update failed. DSH restored the previous version.'),
       failed: msg('DSH 未能完成升级。请在插件管理器核对已安装版本。', 'DSH could not finish the update. Check the installed version in the plugin manager.'),
+      unverified: msg('暂时无法确认更新结果。请重新检查版本，或重启 DSH。', 'The update result could not be confirmed yet. Check the version again or restart DSH.'),
+      unavailable: msg('此版本暂时无法安装。请重新检查更新。', 'This version cannot be installed right now. Check for updates again.'),
     })[installState] || msg('请重新检查已安装版本及可用更新。', 'Check the installed version and available updates again.')) : null,
       target && release.incomplete ? h('p', { className: 'pg-note pg-release-message' }, msg('发布列表超过读取上限，以上为已读取发布中的最高版本。请在 GitHub Releases 核对完整列表。', 'The release list exceeded the lookup limit. This is the newest version found. Check GitHub Releases for the full list.')) : null,
     release.warnings?.includes('prerelease_mismatch') ? h('p', { className: 'pg-note pg-release-message' }, msg('部分 Release 的预发布标志与 tag 不一致，已跳过。请在 GitHub Releases 核对。', 'Some releases were skipped because their prerelease flag and tag disagree. Check GitHub Releases.')) : null,
@@ -185,7 +205,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
         })[info?.source] ?? msg('未知', 'Unknown'))),
       h('label', null, msg('自动检查更新', 'Automatically check for updates'),
         h('input', { type: 'checkbox', role: 'switch', checked: enabled, onChange: event => checks.setEnabled(event.target.checked) })),
-      h('button', { type: 'button', className: 'pg-button pg-release-check', disabled: status === 'loading' || status === 'checking' || rateLimited, onClick: () => load(true) },
+      h('button', { type: 'button', className: 'pg-button pg-release-check', disabled: status === 'loading' || status === 'checking' || scope.pending('install') || rateLimited, onClick: () => load(true) },
         icon('M20 10a8 8 0 1 0 0 5m0-11v6h-6', 14), status === 'checking' ? msg('正在检查…', 'Checking…') : rateLimited ? msg('等待额度恢复', 'Waiting for rate limit reset') : msg('检查更新', 'Check for updates'))),
     h('details', { className: 'pg-release-details' }, h('summary', null, msg('安装详情', 'Installation details')),
       h('p', { className: 'pg-note' }, msg(`更新渠道 ${channelLabels[info?.channel] || '读取中'}。在插件配置 releaseChannel 中修改。`, `Update channel: ${channelLabels[info?.channel] || 'Loading'}. Change releaseChannel in the plugin configuration.`)),
@@ -212,4 +232,4 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       target && gitSource && !gitSpec ? h('p', { className: 'pg-note' }, msg('此 Release 未提供完整 commit SHA，无法生成固定 Git spec。', 'This release lacks a full commit SHA, so a pinned Git spec is unavailable.')) : null));
 }
 
-export { ReleaseStatusPanel, ReleaseIndicator };
+export { ReleaseStatusPanel, ReleaseIndicator, ReleaseUpgradeNotice };

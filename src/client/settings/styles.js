@@ -122,6 +122,7 @@ export const releaseSettingsCss = `
   .pg-release-version small { color:var(--pg-label); font-size:10.5px; letter-spacing:.1em }
   .pg-release-version strong { font-size:22px; font-weight:400 }
   .pg-release-arrow,.pg-settings-release-card[data-tone=info] .pg-release-target :is(small,strong) { color:var(--pg-info) }
+  .pg-release-installing { padding:10px 12px; border:1px solid var(--pg-info-line); border-radius:var(--pg-r6); color:var(--pg-text); background:var(--pg-info-soft); line-height:1.6 }
   .pg-release-verified { display:flex; flex-wrap:wrap; gap:8px; color:var(--pg-info); font-size:12px }
   .pg-release-verified span { flex:1 1 170px; padding:8px 10px; border:1px solid var(--pg-info-line); border-radius:var(--pg-r6) }
   .pg-release-verified span::before { content:"✓"; margin-right:8px; color:var(--pg-success) }

@@ -14,6 +14,99 @@ import {
   text,
 } from './harness.mjs';
 
+const pendingUpgradeKey = 'playground.pending-upgrade.v1';
+function upgradeStorage(pending) {
+  const values = new Map([['playground.release-checks.v1', JSON.stringify({ enabled: false })]]);
+  if (pending) values.set(pendingUpgradeKey, JSON.stringify(pending));
+  return { values, getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) };
+}
+
+test('Update now saves its pending record before dispatch and explains the temporary reload', async (t) => {
+  const storage = upgradeStorage();
+  const installation = deferred();
+  const target = releaseTarget('0.8.0-beta.1');
+  let dispatches = 0;
+  const panel = await releasePanel(t, (input) => {
+    if (input.version) {
+      dispatches++;
+      assert.equal(JSON.parse(storage.values.get(pendingUpgradeKey)).to, input.version);
+      return installation.promise;
+    }
+    return releaseReply(input, { source: 'registry', installedVersion: '0.7.0', currentVersion: '0.7.0', restartRequired: false,
+      ...(input.check ? { target, comparison: 'upgrade', registry: { status: 'ready' }, compatible: true, canInstall: true } : {}) });
+  }, { storage });
+  await panel.check();
+  assert.equal(storage.values.has(pendingUpgradeKey), false);
+  const updating = buttonLabeled(panel, panel.render(), '立即更新').props.onClick();
+  await settle();
+  const pending = JSON.parse(storage.values.get(pendingUpgradeKey));
+  assert.equal(pending.from, '0.7.0');
+  assert.equal(pending.to, target.version);
+  assert.equal(pending.notesUrl, target.notesUrl);
+  assert.equal(typeof pending.startedAt, 'number');
+  assert.equal(dispatches, 1);
+  assert.match(text(panel.render()), /正在校验并交由 DSH 安装 0\.8\.0-beta\.1….*5–15 秒.*请勿关闭 DSH/);
+  assert.equal(panel.checkButton().props.disabled, true);
+  installation.resolve({ ok: true, value: { status: 'unverified' } });
+  await updating;
+  assert.match(text(panel.render()), /暂时无法确认更新结果/);
+  assert.equal(storage.values.has(pendingUpgradeKey), true);
+});
+
+test('an explicit unavailable installation clears its pending reload confirmation', async (t) => {
+  const storage = upgradeStorage();
+  const panel = await releasePanel(t, (input) => input.version ? { ok: true, value: { status: 'unavailable' } }
+    : releaseReply(input, { source: 'registry', currentVersion: '0.7.0', installedVersion: '0.7.0', restartRequired: false,
+      ...(input.check ? { target: releaseTarget('0.8.0-beta.1'), comparison: 'upgrade', registry: { status: 'ready' }, compatible: true, canInstall: true } : {}) }), { storage });
+  await panel.check();
+  await buttonLabeled(panel, panel.render(), '立即更新').props.onClick();
+  assert.equal(storage.values.has(pendingUpgradeKey), false);
+  assert.match(text(panel.render()), /此版本暂时无法安装/);
+});
+
+test('the workbench confirms a reloaded version once, permits dismissal and links only safe release notes', async (t) => {
+  const storage = upgradeStorage({ from: '0.8.0-beta.1', to: '0.8.0-beta.2', startedAt: Date.now(), notesUrl: 'https://example.test/release' });
+  const queries = [];
+  const f = await clientFixture(t, { connection: { rpc: { call: async (_route, _method, { args: { input } }) => {
+    queries.push(input); return releaseReply(input, { currentVersion: '0.8.0-beta.10' });
+  } } } }, { localStorage: storage });
+  const main = f.registrations.get('main');
+  const root = f.render(main.Component, { ...main.definition.inject(), useControllerTarget: (fn) => fn(null),
+    useWorkspaces: (fn) => fn({ phase: 'ready', items: [] }), useSessions: (fn) => fn({ ids: [], byId: {} }), renderSlot: () => null });
+  const notice = f.find(root, (node) => node.type?.name === 'ReleaseUpgradeNotice');
+  const tree = await f.mount(notice);
+  assert.match(text(tree), /已更新至 0\.8\.0-beta\.10/);
+  assert.equal(f.find(tree, (node) => node.type === 'a').props.href, 'https://example.test/release');
+  assert.deepEqual(queries, [{ action: 'releases', check: false }]);
+  assert.equal(storage.values.has(pendingUpgradeKey), false);
+  buttonLabeled(f, tree, '关闭提示').props.onClick();
+  assert.equal(text(f.render(notice.type, notice.props)), '');
+  for (const notesUrl of ['javascript:alert(1)', 'http://example.test/release']) {
+    notice.props.checks.beginUpgrade({ currentVersion: '0.7.0' }, { version: '0.8.0', notesUrl });
+    notice.props.checks.observed({ currentVersion: '0.8.0' });
+    const unsafe = f.render(notice.type, notice.props);
+    assert.match(text(unsafe), /已更新至 0\.8\.0/);
+    assert.equal(f.find(unsafe, (node) => node.type === 'a'), undefined);
+  }
+});
+
+test('the workbench offers a calm dismissible hint when the old version persists after reload', async (t) => {
+  const storage = upgradeStorage({ from: '0.7.0', to: '0.8.0-beta.1', startedAt: Date.now() - 120001 });
+  const f = await clientFixture(t, { connection: { rpc: { call: async (_route, _method, { args: { input } }) =>
+    releaseReply(input, { currentVersion: '0.7.0', restartRequired: false }) } } }, { localStorage: storage });
+  const main = f.registrations.get('main');
+  const root = f.render(main.Component, { ...main.definition.inject(), useControllerTarget: (fn) => fn(null),
+    useWorkspaces: (fn) => fn({ phase: 'ready', items: [] }), useSessions: (fn) => fn({ ids: [], byId: {} }), renderSlot: () => null });
+  const notice = f.find(root, (node) => node.type?.name === 'ReleaseUpgradeNotice');
+  const tree = await f.mount(notice);
+  assert.match(text(tree), /新版本 0\.8\.0-beta\.1 尚未生效.*重新检查更新.*重启 DSH/);
+  assert.doesNotMatch(text(tree), /升级失败|已更新至/);
+  buttonLabeled(f, tree, '关闭提示').props.onClick();
+  assert.equal(storage.values.has(pendingUpgradeKey), false);
+  assert.equal(text(f.render(notice.type, notice.props)), '');
+});
+
 test('verified update entry opens the release panel and only Update now dispatches installation', async (t) => {
   const installs = [];
   const target = releaseTarget('0.6.0-beta.4');
@@ -159,18 +252,18 @@ test('registry settings withhold upgrade and uninstall guidance until both npm c
   withheld();
   await panel.check();
   withheld();
-  assert.match(text(panel.render()), /npm 版本尚未就绪（404）/);
+  assert.match(text(panel.render()), /npm 已标记.*版本元数据尚未就绪（404）/);
   assert.equal(panel.checkButton().props.disabled, false);
   assert.equal(findAll(panel.render(), (node) => node.type === 'a').length, 1);
   registry = { status: 'pending', stage: 'tarball' };
   await panel.check();
   withheld();
-  assert.match(text(panel.render()), /npm 安装包尚未就绪（404）/);
+  assert.match(text(panel.render()), /npm 已标记.*安装包尚未就绪（404）/);
   for (const error of ['failed', 'timeout']) {
     registry = { status: 'error', stage: 'tarball', error };
     await panel.check();
     withheld();
-    assert.match(text(panel.render()), /无法确认 npm 版本及安装包.*重试/);
+    assert.match(text(panel.render()), /无法确认版本及安装包.*重试/);
     assert.doesNotMatch(text(panel.render()), /404/);
     assert.equal(panel.checkButton().props.disabled, false);
   }
@@ -232,7 +325,9 @@ test('registry card waits for the exact public tarball before exposing installat
     pluginManager: () => ({ listBundles: () => [{ name: 'dsh-playground', update: 'registry' }] }),
     fetchImpl: async (url, init) => {
       requests.push({ url, init });
-      if (url.startsWith('https://api.github.com/')) return Response.json([{ draft: false, tag_name: 'v0.6.0-beta.2', prerelease: true }]);
+      if (url === 'https://registry.npmjs.org/-/package/dsh-playground/dist-tags') {
+        return Response.json({ latest: '0.5.0', beta: '0.6.0-beta.2' });
+      }
       if (url.endsWith('/0.6.0-beta.2')) return Response.json({ name: 'dsh-playground', version: '0.6.0-beta.2',
         dist: { tarball: 'https://registry.npmjs.org/dsh-playground/-/dsh-playground-0.6.0-beta.2.tgz' } });
       return tarball.promise;
@@ -241,7 +336,9 @@ test('registry card waits for the exact public tarball before exposing installat
   assert.deepEqual(requests, []);
   const checking = panel.check();
   await settle();
-  assert.equal(requests.length, 3);
+  assert.deepEqual(requests.map(({ url }) => url), ['https://registry.npmjs.org/-/package/dsh-playground/dist-tags',
+    'https://registry.npmjs.org/dsh-playground/0.6.0-beta.2',
+    'https://registry.npmjs.org/dsh-playground/-/dsh-playground-0.6.0-beta.2.tgz']);
   assert.equal(requests[2].init.method, 'HEAD');
   assert.equal(panel.checkButton().props.disabled, true);
   assert.doesNotMatch(text(panel.render()), /可升级至|卸载|复制 npm spec/);

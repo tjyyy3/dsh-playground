@@ -576,8 +576,42 @@ function DiagnosticsPanel(props) {
 }
 __name(DiagnosticsPanel, "DiagnosticsPanel");
 
+// lib/release-versions.js
+var numeric = /^(?:0|[1-9][0-9]*)$/;
+var versionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+function parseVersion(version2) {
+  if (typeof version2 !== "string" || version2.length > 256) return null;
+  const match = versionPattern.exec(version2);
+  if (match?.[0] !== version2) return null;
+  const prerelease = match[4]?.split(".") ?? [];
+  if (prerelease.some((identifier) => /^[0-9]+$/.test(identifier) && !numeric.test(identifier))) return null;
+  return {
+    core: match.slice(1, 4).map((identifier) => BigInt(identifier)),
+    prerelease: prerelease.map((identifier) => numeric.test(identifier) ? BigInt(identifier) : identifier)
+  };
+}
+__name(parseVersion, "parseVersion");
+function compareVersions(left, right) {
+  for (const [i, identifier] of left.core.entries()) {
+    if (identifier !== right.core[i]) return identifier > right.core[i] ? 1 : -1;
+  }
+  const leftIds = left.prerelease;
+  const rightIds = right.prerelease;
+  if (leftIds.length === 0 || rightIds.length === 0) return Math.sign(rightIds.length - leftIds.length);
+  for (let i = 0; i < Math.min(leftIds.length, rightIds.length); i += 1) {
+    const a = leftIds[i];
+    const b = rightIds[i];
+    if (a === b) continue;
+    if (typeof a !== typeof b) return typeof a === "bigint" ? -1 : 1;
+    return a > b ? 1 : -1;
+  }
+  return Math.sign(leftIds.length - rightIds.length);
+}
+__name(compareVersions, "compareVersions");
+
 // src/client/settings/release-checks.js
 var key = ["playground", "release-checks", "v1"].join(".");
+var pendingKey = "playground.pending-upgrade.v1";
 var day = 24 * 60 * 60 * 1e3;
 var retryDelay = 3 * 60 * 1e3;
 var channels = ["stable", "beta"];
@@ -596,17 +630,25 @@ function createReleaseChecks(query, storage, now = Date.now) {
     saved = JSON.parse(storage()?.getItem(key));
   } catch {
   }
+  let pending;
+  try {
+    pending = JSON.parse(storage()?.getItem(pendingKey));
+  } catch {
+  }
+  const from = parseVersion(pending?.from);
+  const to = parseVersion(pending?.to);
+  if (!from || !to || compareVersions(to, from) <= 0 || !Number.isFinite(pending?.startedAt) || pending.startedAt < 0) pending = null;
   const records = { ...saved?.records };
   const installedVersions = /* @__PURE__ */ new Map();
   let channel = saved?.channel;
   let rateLimitUntil = Number.isFinite(saved?.rateLimitUntil) ? saved.rateLimitUntil : 0;
   let infoRetryAt = 0;
-  let state = { enabled: saved?.enabled !== false, version: null };
+  let state = { enabled: saved?.enabled !== false, version: null, upgradeNotice: null };
   let active;
   const listeners = /* @__PURE__ */ new Set();
-  const publish = /* @__PURE__ */ __name((version2, enabled = state.enabled) => {
-    if (enabled === state.enabled && version2 === state.version) return;
-    state = { enabled, version: version2 };
+  const publish = /* @__PURE__ */ __name((version2, enabled = state.enabled, upgradeNotice = state.upgradeNotice) => {
+    if (enabled === state.enabled && version2 === state.version && upgradeNotice === state.upgradeNotice) return;
+    state = { enabled, version: version2, upgradeNotice };
     for (const listener of listeners) listener();
   }, "publish");
   const save = /* @__PURE__ */ __name(() => {
@@ -615,9 +657,29 @@ function createReleaseChecks(query, storage, now = Date.now) {
     } catch {
     }
   }, "save");
+  const clearPending = /* @__PURE__ */ __name(() => {
+    pending = null;
+    try {
+      storage()?.removeItem(pendingKey);
+    } catch {
+    }
+  }, "clearPending");
+  function observed(info) {
+    const current = parseVersion(info?.currentVersion);
+    if (!pending || !current) return;
+    if (compareVersions(current, parseVersion(pending.to)) >= 0) {
+      const notice = { kind: "applied", version: info.currentVersion, notesUrl: pending.notesUrl };
+      clearPending();
+      publish(state.version, state.enabled, notice);
+    } else if (info.currentVersion === pending.from && !info.restartRequired && now() - pending.startedAt > 12e4) {
+      publish(state.version, state.enabled, { kind: "pending", version: pending.to });
+    }
+  }
+  __name(observed, "observed");
   const identity = /* @__PURE__ */ __name((info) => [info.channel, info.currentVersion, info.installedVersion, info.source].join("/"), "identity");
   const fresh = /* @__PURE__ */ __name((entry, time) => entry?.checkedAt <= time && time - entry.checkedAt < day, "fresh");
   function record(result) {
+    observed(result);
     if (!channels.includes(result?.channel)) return;
     channel = result.channel;
     const time = now();
@@ -650,7 +712,7 @@ function createReleaseChecks(query, storage, now = Date.now) {
   }
   __name(cancel, "cancel");
   async function check() {
-    if (!state.enabled || active || infoRetryAt > now()) return;
+    if (!state.enabled && !pending || active || infoRetryAt > now()) return;
     const controller = new AbortController();
     active = controller;
     const timer = setTimeout(() => controller.abort(), 15e4);
@@ -659,6 +721,8 @@ function createReleaseChecks(query, storage, now = Date.now) {
     try {
       info = await Promise.race([query({ action: "releases", check: false }, controller.signal), aborted]);
       if (controller.signal.aborted) return;
+      observed(info);
+      if (!state.enabled) return;
       if (!channels.includes(info?.channel) || info.status === "unavailable") {
         infoRetryAt = now() + retryDelay;
         publish(null);
@@ -673,8 +737,12 @@ function createReleaseChecks(query, storage, now = Date.now) {
       const matches = entry?.identity === identity(info);
       const cached = channel === info.channel && matches && fresh(entry, time);
       publish(cached ? entry.version : null);
-      if (rateLimitUntil > time || matches && entry.retryAt > time || cached && entry.retryAt === void 0) return;
-      const result = await Promise.race([query({ action: "releases", check: true, verifyPackage: true }, controller.signal), aborted]);
+      if (info.source !== "registry" && rateLimitUntil > time || matches && entry.retryAt > time || cached && entry.retryAt === void 0) return;
+      const result = await Promise.race([query({
+        action: "releases",
+        check: true,
+        ...info.source !== "registry" ? { verifyPackage: true } : {}
+      }, controller.signal), aborted]);
       if (!controller.signal.aborted) record(channels.includes(result?.channel) ? result : info);
     } catch {
       if (active !== controller) return;
@@ -697,6 +765,25 @@ function createReleaseChecks(query, storage, now = Date.now) {
     },
     check,
     cancel,
+    checkPending() {
+      if (pending) return check();
+    },
+    observed,
+    beginUpgrade(info, target) {
+      pending = { from: info.currentVersion, to: target.version, startedAt: now(), notesUrl: target.notesUrl };
+      try {
+        storage()?.setItem(pendingKey, JSON.stringify(pending));
+      } catch {
+      }
+      publish(state.version, state.enabled, null);
+    },
+    finishUpgrade(status) {
+      if (["busy", "restored", "failed", "unavailable"].includes(status)) clearPending();
+    },
+    dismissUpgrade() {
+      clearPending();
+      publish(state.version, state.enabled, null);
+    },
     setEnabled(enabled) {
       cancel();
       publish(null, enabled);
@@ -2167,6 +2254,14 @@ var css = instrumentCss + `
   .pg-guide,.pg-card{box-sizing:border-box;max-width:100%;line-height:1.55;color:var(--pg-text);border:1px solid var(--pg-line);border-radius:var(--pg-r10);background:var(--pg-panel);padding:12px 14px}
   .pg-guide{margin:4px 0 8px}
   .pg-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .pg-card.pg-controller-sync { display:flex; align-items:center; gap:8px; padding:7px 12px; color:var(--pg-muted); font-size:12px; min-width:0 }
+  .pg-controller-sync-label { flex-shrink:0 }
+  .pg-controller-sync-detail { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+  .pg-upgrade-notices:empty { display:none }
+  .pg-upgrade-notice { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 16px; border-bottom:1px solid var(--pg-line); background:var(--pg-control); color:var(--pg-text); font-size:13px }
+  .pg-upgrade-notice > span { flex:1 1 240px; overflow-wrap:anywhere }
+  .pg-upgrade-notice > a { color:var(--pg-info); text-underline-offset:3px }
+  .pg-upgrade-notice .pg-button { min-height:32px }
   .pg-brand{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere;font-weight:600;font-size:14px;line-height:1.4;margin:0}
   .pg-column-heading h2{margin:0}
   .pg-confirm-title{margin:0;font:inherit;font-size:14px;line-height:1.4}
@@ -2734,7 +2829,7 @@ function subagentCheck(workspace, inspection) {
 __name(subagentCheck, "subagentCheck");
 
 // src/client/tasks/start.js
-function StartTaskButton({ id, title, mode = "participate", sessionId, requestTask, disabled = false, primary = false }) {
+function StartTaskButton({ id, title, mode = "participate", sessionId, requestTask, disabled = false, primary = false, label: label2 }) {
   return h(
     "button",
     { type: "button", className: primary ? "pg-button pg-primary" : "pg-button pg-list-action", disabled, onClick: /* @__PURE__ */ __name(() => requestTask({ id: String(id), title: title || String(id), mode, sessionId }), "onClick") },
@@ -2743,7 +2838,7 @@ function StartTaskButton({ id, title, mode = "participate", sessionId, requestTa
       { width: 10, height: 10, viewBox: "0 0 10 10", "aria-hidden": true },
       h("path", { d: "M2 1v8l6-4z", fill: "currentColor" })
     ) : null,
-    mode === "author" ? msg(`开始出题任务 · ${title || id}`, `Start authoring task · ${title || id}`) : msg(`开始参赛任务 · ${title || id}`, `Start participation task · ${title || id}`)
+    label2 || (mode === "author" ? msg(`开始出题任务 · ${title || id}`, `Start authoring task · ${title || id}`) : msg(`开始参赛任务 · ${title || id}`, `Start participation task · ${title || id}`))
   );
 }
 __name(StartTaskButton, "StartTaskButton");
@@ -2968,18 +3063,33 @@ var challengeCardCss = `
   .pg-tool-challenge-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:12px 16px; border-bottom:1px solid var(--pg-line); background:var(--pg-panel); }
   .pg-tool-challenge-id { color:var(--pg-label); font:11px/1.55 var(--pg-font-mono); letter-spacing:.06em; overflow-wrap:anywhere; }
   .pg-tool-challenge-meta [data-tone=open] { border-color:var(--pg-success-line); }
-  .pg-tool-challenge-body { display:grid; gap:var(--pg-s16); padding:var(--pg-s16); }
+  .pg-tool-challenge-body { display:grid; gap:12px; padding:var(--pg-s16); }
   .pg-tool-challenge-body h3 { font-size:19px; letter-spacing:-.01em; }
   .pg-tool-challenge-facts,.pg-tool-challenge-actions { display:flex; flex-wrap:wrap; align-items:center; gap:var(--pg-s8); }
   .pg-tool-challenge-facts { color:var(--pg-muted); font-size:13px; }
+  .pg-tool-challenge-excerpt { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; max-height:4.8em; margin:0; color:var(--pg-muted); font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
+  .pg-tool-challenge-actions { gap:8px 12px; }
+  .pg-tool-challenge-actions .pg-button { min-height:34px; }
   .pg-tool-challenge-actions .pg-primary { display:inline-flex; align-items:center; gap:var(--pg-s8); }
   .pg-tool-challenge .pg-raw { margin:0; }
-  .pg-tool-challenge .pg-raw > summary { display:inline-flex; align-items:center; margin-bottom:var(--pg-s4); }
+  .pg-tool-challenge .pg-raw > summary { display:inline-flex; align-items:center; gap:6px; margin:0; }
+  .pg-tool-challenge .pg-raw[open] { flex-basis:100%; min-width:0; }
+  .pg-tool-challenge .pg-raw[open] > summary svg { transform:rotate(90deg); }
   .pg-tool-challenge footer { margin:0; color:var(--pg-label); font:10.5px/1.55 var(--pg-font-mono); }
 `;
+function challengeExcerpt(data) {
+  if (data.contentGated) return "";
+  const source = [data.summary, data.description, data.content].find((value) => typeof value === "string" && value.trim());
+  if (!source) return "";
+  const plain = source.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/^\s{0,3}(?:#{1,6}\s+|>\s*|[-+*]\s+|\d+[.)]\s+)/gm, "").replace(/<[^>]*>/g, " ").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
+  const characters = Array.from(plain);
+  return characters.length > 160 ? characters.slice(0, 159).join("").trimEnd() + "…" : plain;
+}
+__name(challengeExcerpt, "challengeExcerpt");
 function challengeToolCard(data, text, t, sessionId, requestTask, themeClass) {
   const title = msg(data.titleZh || data.title, data.title || data.titleZh) || data.id;
   const facts = [data.origin && t(`origins.${data.origin}`), data.discipline && t(`disciplines.${data.discipline}`)].filter(Boolean);
+  const excerpt = challengeExcerpt(data);
   return h(
     "section",
     { className: themeClass + " pg-tool-challenge", "aria-label": t("tools.playground_get_challenge") },
@@ -2995,17 +3105,30 @@ function challengeToolCard(data, text, t, sessionId, requestTask, themeClass) {
       { className: "pg-tool-challenge-body" },
       h("h3", null, title),
       facts.length ? h("div", { className: "pg-tool-challenge-facts" }, facts.join(" · ")) : null,
-      requestTask ? h(
+      excerpt ? h("p", { className: "pg-tool-challenge-excerpt" }, excerpt) : null,
+      h(
         "div",
         { className: "pg-tool-challenge-actions" },
-        h(StartTaskButton, { id: data.id, title: data.title || data.titleZh, sessionId, requestTask, primary: true })
-      ) : null,
-      text || data.content && !data.contentGated ? h(
-        "details",
-        { className: "pg-raw" },
-        h("summary", { className: "pg-button" }, data.contentGated ? t("raw") : msg("查看题面", "View challenge statement")),
-        h("pre", null, text || data.content)
-      ) : null,
+        requestTask ? h(StartTaskButton, {
+          id: data.id,
+          title: data.title || data.titleZh,
+          sessionId,
+          requestTask,
+          primary: true,
+          label: msg("开始参赛任务", "Start participation task")
+        }) : null,
+        text || data.content && !data.contentGated ? h(
+          "details",
+          { className: "pg-raw" },
+          h(
+            "summary",
+            { className: "pg-button" },
+            h("svg", { width: 12, height: 12, viewBox: "0 0 12 12", fill: "none", stroke: "currentColor", strokeWidth: 1.5, "aria-hidden": true }, h("path", { d: "m4 2 4 4-4 4" })),
+            data.contentGated ? t("raw") : msg("查看完整题面", "View full statement")
+          ),
+          h("pre", null, text || data.content)
+        ) : null
+      ),
       h("footer", null, t("snapshot"))
     )
   );
@@ -5380,6 +5503,7 @@ var releaseSettingsCss = `
   .pg-release-version small { color:var(--pg-label); font-size:10.5px; letter-spacing:.1em }
   .pg-release-version strong { font-size:22px; font-weight:400 }
   .pg-release-arrow,.pg-settings-release-card[data-tone=info] .pg-release-target :is(small,strong) { color:var(--pg-info) }
+  .pg-release-installing { padding:10px 12px; border:1px solid var(--pg-info-line); border-radius:var(--pg-r6); color:var(--pg-text); background:var(--pg-info-soft); line-height:1.6 }
   .pg-release-verified { display:flex; flex-wrap:wrap; gap:8px; color:var(--pg-info); font-size:12px }
   .pg-release-verified span { flex:1 1 170px; padding:8px 10px; border:1px solid var(--pg-info-line); border-radius:var(--pg-r6) }
   .pg-release-verified span::before { content:"✓"; margin-right:8px; color:var(--pg-success) }
@@ -5612,10 +5736,26 @@ function ReleaseIndicator({ checks, active, open }) {
   }, icon("M12 20V4m0 0-6 6m6-6 6 6", 14), msg("有新版本", "Update available")) : null;
 }
 __name(ReleaseIndicator, "ReleaseIndicator");
+function ReleaseUpgradeNotice({ checks }) {
+  const { upgradeNotice } = React16.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
+  React16.useEffect(() => {
+    void checks.checkPending();
+  }, [checks]);
+  const notesUrl = openableWebUrl(upgradeNotice?.notesUrl);
+  return h("div", { className: "pg-upgrade-notices", "aria-live": "polite" }, upgradeNotice ? h(
+    "div",
+    { className: "pg-upgrade-notice", role: "status" },
+    h("span", null, upgradeNotice.kind === "applied" ? msg(`已更新至 ${upgradeNotice.version}`, `Updated to ${upgradeNotice.version}`) : msg(`新版本 ${upgradeNotice.version} 尚未生效。请重新检查更新，或重启 DSH。`, `Version ${upgradeNotice.version} has not taken effect yet. Check for updates again or restart DSH.`)),
+    notesUrl?.startsWith("https://") ? h("a", { href: notesUrl, target: "_blank", rel: "noopener noreferrer" }, msg("发布说明", "Release notes")) : null,
+    h("button", { type: "button", className: "pg-button", onClick: checks.dismissUpgrade }, msg("关闭提示", "Dismiss"))
+  ) : null);
+}
+__name(ReleaseUpgradeNotice, "ReleaseUpgradeNotice");
 function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
   const { enabled } = React16.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const heading = React16.useRef(null);
   const [installState, setInstallState] = React16.useState("");
+  const [installVersion, setInstallVersion] = React16.useState("");
   const scope = useRequestScope([query]);
   const [info, setInfo] = React16.useState(null);
   const [release, setRelease] = React16.useState({ status: "loading" });
@@ -5640,6 +5780,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
         return;
       }
       if (next.channel) setInfo(next);
+      checks.observed(next);
       if (check) checks.checked(next);
       setRelease(next.status === "ready" || !release.target ? next : {
         ...release,
@@ -5707,14 +5848,14 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
     unchecked: msg("尚未检查更新。", "Updates have not been checked yet."),
     checking: msg("正在检查发布版本…", "Checking releases…"),
     unavailable: errorText,
-    ready: target && registrySource && !registryReady ? release.registry?.status === "pending" ? msg(`GitHub 已发布 ${targetLabel}，npm ${release.registry.stage === "tarball" ? "安装包" : "版本"}尚未就绪（404）。请稍后再次检查更新。`, `GitHub released ${targetLabel}. The npm ${release.registry.stage === "tarball" ? "package" : "version"} is unavailable (404). Check again later.`) : msg(`GitHub 已发布 ${targetLabel}，无法确认 npm 版本及安装包是否就绪${release.registry?.error === "timeout" ? "（检查超时）" : ""}。请检查网络后重试。`, `GitHub released ${targetLabel}. Could not verify npm version and package availability${release.registry?.error === "timeout" ? " (check timed out)" : ""}. Check the network and try again.`) : target && release.compatible === false ? msg(`版本 ${targetLabel} 与当前 DSH 不兼容。`, `Version ${targetLabel} is incompatible with this DSH host.`) : target ? {
+    ready: target && comparison === "upgrade" && registrySource && !registryReady ? release.registry?.status === "pending" ? msg(`npm 已标记 ${targetLabel}，${release.registry.stage === "tarball" ? "安装包" : "版本元数据"}尚未就绪（404）。请稍后再次检查更新。`, `npm lists ${targetLabel}, but its ${release.registry.stage === "tarball" ? "package" : "version metadata"} is unavailable (404). Check again later.`) : msg(`npm 已标记 ${targetLabel}，无法确认版本及安装包是否就绪${release.registry?.error === "timeout" ? "（检查超时）" : ""}。请检查网络后重试。`, `npm lists ${targetLabel}. Could not verify version and package availability${release.registry?.error === "timeout" ? " (check timed out)" : ""}. Check the network and try again.`) : target && release.compatible === false ? msg(`版本 ${targetLabel} 与当前 DSH 不兼容。`, `Version ${targetLabel} is incompatible with this DSH host.`) : target ? {
       current: msg(`当前已运行此版本（${targetChannel}）。`, `You are running this version (${targetChannel}).`),
       upgrade: msg(`可升级至 ${targetLabel}。`, `Update available: ${targetLabel}.`),
       downgrade: msg(`此渠道最新版本 ${targetLabel} 早于运行版本。降级前请核对兼容性；DSH 更新操作不接受旧版本。`, `The newest release on this channel (${targetLabel}) is older than your running version. Check compatibility before downgrading. DSH updates require a newer version.`)
     }[comparison] || msg(`已发布 ${targetLabel}。`, `${targetLabel} has been released.`) : info?.channel === "beta" ? msg("Beta 渠道暂无发布。", "No releases on the beta channel yet.") : msg("暂无稳定版发布。", "No stable release yet.")
   }[status];
   const showTarget = status === "ready" && comparison === "upgrade" && target && release.compatible !== false && !info?.restartRequired && (!registrySource || registryReady);
-  const visibleFailure = status === "unavailable" || status === "ready" && target && registrySource && !registryReady;
+  const visibleFailure = status === "unavailable" || status === "ready" && comparison === "upgrade" && target && registrySource && !registryReady;
   useDisplayedDiagnostic(diagnostics, "releases", visibleFailure ? statusText : "", release);
   React16.useLayoutEffect(() => {
     onDiagnosticRelease?.({ info, status });
@@ -5768,9 +5909,12 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
               if (!request) return;
               const { channel } = release;
               const { version: version2 } = target;
+              setInstallVersion(version2);
               setInstallState("installing");
               try {
+                checks.beginUpgrade(info, target);
                 const result = await installRelease(version2);
+                checks.finishUpgrade(result.status);
                 const installed = ["restart-required", "applied"].includes(result.status);
                 if (installed) checks.installed(channel, version2);
                 if (!request.isCurrent()) return;
@@ -5787,13 +5931,15 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       ),
       statusText && !showTarget ? h("p", { role: "status", className: status === "unavailable" ? "pg-release-message pg-error" : "pg-note pg-release-message" }, statusText) : null,
       info?.restartRequired && !installState ? h("p", { className: "pg-note pg-release-message" }, msg("新版已安装，重启 DSH 后生效。", "Update installed. Restart DSH when ready.")) : null,
-      installState ? h("p", { role: "status", className: "pg-note pg-release-message" }, {
-        installing: msg("DSH 正在安装更新…", "DSH is installing the update…"),
+      installState ? h("p", { role: "status", className: `pg-note pg-release-message${installState === "installing" ? " pg-release-installing" : ""}` }, {
+        installing: msg(`正在校验并交由 DSH 安装 ${installVersion}… 替换期间 Playground 入口会短暂消失 5–15 秒并自动重载，请勿关闭 DSH。`, `Verifying and handing ${installVersion} to DSH to install… Playground may briefly disappear for 5–15 seconds while DSH reloads it; keep DSH open.`),
         "restart-required": msg("新版已安装，下次重启 DSH 时生效。", "Update installed. Restart DSH when ready."),
         applied: msg("新版已生效。", "Update applied."),
         busy: msg("已有更新正在进行。", "An update is already in progress."),
         restored: msg("升级失败，DSH 已恢复旧版本。", "The update failed. DSH restored the previous version."),
-        failed: msg("DSH 未能完成升级。请在插件管理器核对已安装版本。", "DSH could not finish the update. Check the installed version in the plugin manager.")
+        failed: msg("DSH 未能完成升级。请在插件管理器核对已安装版本。", "DSH could not finish the update. Check the installed version in the plugin manager."),
+        unverified: msg("暂时无法确认更新结果。请重新检查版本，或重启 DSH。", "The update result could not be confirmed yet. Check the version again or restart DSH."),
+        unavailable: msg("此版本暂时无法安装。请重新检查更新。", "This version cannot be installed right now. Check for updates again.")
       }[installState] || msg("请重新检查已安装版本及可用更新。", "Check the installed version and available updates again.")) : null,
       target && release.incomplete ? h("p", { className: "pg-note pg-release-message" }, msg("发布列表超过读取上限，以上为已读取发布中的最高版本。请在 GitHub Releases 核对完整列表。", "The release list exceeded the lookup limit. This is the newest version found. Check GitHub Releases for the full list.")) : null,
       release.warnings?.includes("prerelease_mismatch") ? h("p", { className: "pg-note pg-release-message" }, msg("部分 Release 的预发布标志与 tag 不一致，已跳过。请在 GitHub Releases 核对。", "Some releases were skipped because their prerelease flag and tag disagree. Check GitHub Releases.")) : null,
@@ -5828,7 +5974,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       ),
       h(
         "button",
-        { type: "button", className: "pg-button pg-release-check", disabled: status === "loading" || status === "checking" || rateLimited, onClick: /* @__PURE__ */ __name(() => load(true), "onClick") },
+        { type: "button", className: "pg-button pg-release-check", disabled: status === "loading" || status === "checking" || scope.pending("install") || rateLimited, onClick: /* @__PURE__ */ __name(() => load(true), "onClick") },
         icon("M20 10a8 8 0 1 0 0 5m0-11v6h-6", 14),
         status === "checking" ? msg("正在检查…", "Checking…") : rateLimited ? msg("等待额度恢复", "Waiting for rate limit reset") : msg("检查更新", "Check for updates")
       )
@@ -12061,6 +12207,7 @@ function ControllerPanel(props) {
         ) : null
       )
     ),
+    h(ReleaseUpgradeNotice, { checks: props.releaseChecks }),
     h(
       "div",
       { className: "pg-controller-body", ref: /* @__PURE__ */ __name((node) => {
@@ -14513,6 +14660,26 @@ function ControllerWelcome({ node }) {
   const themeClass = useThemeClass("pg-card");
   usePluginLanguage();
   const ready = node.outcome?.kind === "success";
+  let result;
+  try {
+    result = JSON.parse(node.outcome?.text);
+  } catch {
+  }
+  if (ready && result && typeof result === "object" && !Array.isArray(result) && "playgroundControllerAssociation" in result) {
+    const association = result.playgroundControllerAssociation;
+    const detail = [
+      commandFact(association?.challenge?.title) || commandFact(association?.challenge?.id),
+      commandFact(association?.collaboration?.statusLine) || commandFact(association?.collaboration?.goal)
+    ].filter((value) => value !== void 0 && value !== "").join(" · ").replace(/\s+/g, " ").trim();
+    return h(
+      "section",
+      { className: themeClass + " pg-controller-sync", role: "status" },
+      h("style", null, css),
+      h("span", { className: "pg-controller-sync-label" }, msg("已同步子任务协作关联", "Synced subagent task link")),
+      detail ? h("span", { className: "pg-controller-sync-detail", title: detail }, detail) : null
+    );
+  }
+  if (ready && !result?.playgroundController) return null;
   return h(
     "section",
     { className: themeClass },
