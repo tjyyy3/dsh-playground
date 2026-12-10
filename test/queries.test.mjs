@@ -179,6 +179,9 @@ test('challenge dispatch admits only the exact workspace, session, challenge and
   const notice = { scope: 'https://platform.example', key: 'period-1' };
   await service.dispatchChallenge(schema.parse({ ...input, notice }), signal);
   assert.deepEqual(calls.at(-1), [{ ...input, notice }, signal]);
+  await service.dispatchChallenge(schema.parse({ ...input, initialize: true }), signal);
+  assert.deepEqual(calls.at(-1), [{ ...input, initialize: true }, signal]);
+  assert.equal(schema.safeParse({ ...input, initialize: 'true' }).success, false);
   assert.equal(schema.safeParse({ ...input, notice: { ...notice, agentPrompt: 'invented' } }).success, false);
   assert.equal(schema.safeParse({ ...input, challengeTitle: 'Unused hint' }).success, false);
   for (const invalid of [{ ...input, title: 'other' }, { ...input, prompt: 'other' }, { ...input, workspaceId: '' },
@@ -364,12 +367,13 @@ test('controller RPCs separate inspection from explicit creation and name only t
   assert.equal((await service.openController(open.parse(selected), signal)).sessionId, 'c');
   assert.deepEqual(calls, [['inspect', input, signal], ['open', selected, signal]]);
   for (const expectedSessionId of [null, 'partial-controller']) {
-    const confirmed = { ...selected, expectedSessionId };
+    const confirmed = { ...selected, expectedSessionId, deferWelcome: true };
     await service.openController(open.parse(confirmed), signal);
     assert.deepEqual(calls.at(-1), ['open', confirmed, signal]);
   }
   assert.equal(inspect.safeParse(selected).success, false);
   assert.equal(open.safeParse(input).success, false);
+  assert.equal(open.safeParse({ ...selected, deferWelcome: 'true' }).success, false);
   for (const target of [{ cwd: '/example' }, { workspaceId: '' }, { ...input, sessionId: 'foreign' }]) {
     assert.equal(inspect.safeParse(target).success, false);
     assert.equal(open.safeParse({ ...target, createIfMissing: true }).success, false);

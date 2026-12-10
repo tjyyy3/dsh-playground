@@ -8,12 +8,15 @@ import {
   buttonLabeled,
   buttonLabelled,
   challengeCard,
+  challengeDetail,
   clientFixture,
   controllerHandoffHarness,
   deferred,
   existingController,
   findAll,
   focusDom,
+  homeReply,
+  homeSectionReply,
   noticeQuery,
   noticeScope,
   renderPreferenceMenu,
@@ -334,7 +337,7 @@ test('coordinate participation in a fresh install offers workspace registration 
   await h.modalButton('添加工作区…').props.onClick();
   await h.refresh();
   assert.equal(h.modalWorkspace(), 'registered');
-  assert.ok(h.modalButton('创建主控对话'));
+  assert.ok(h.modalButton('创建主控并交接'));
   assert.deepEqual(h.calls, [['register', '/chosen-for-contest']]);
 });
 
@@ -373,8 +376,8 @@ test('a Home alert confirms a chosen workspace and named controller even when on
   assert.deepEqual(reads.filter((item) => item.action === 'challenge'), Array(2).fill({ action: 'challenge', challengeId: challengeCard.id }));
 });
 
-for (const [inspection, label] of [[{ kind: 'absent' }, '创建主控对话'], [{ kind: 'incomplete', sessionId: 'partial' }, '初始化主控对话']]) {
-  test(`alert with an ${inspection.kind} controller separates setup from challenge dispatch`, async (t) => {
+for (const [inspection, label] of [[{ kind: 'absent' }, '创建主控并交接'], [{ kind: 'incomplete', sessionId: 'partial' }, '初始化并交接']]) {
+  test(`alert with an ${inspection.kind} controller confirms setup and challenge handoff together`, async (t) => {
     let nativeSession = 'unrelated';
     const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: inspection },
       query: noticeQuery(singleNotice), dispatch: admittedController, navigate: (id) => { nativeSession = id; } });
@@ -382,20 +385,21 @@ for (const [inspection, label] of [[{ kind: 'absent' }, '创建主控对话'], [
     assert.equal(h.modalButton(label), undefined);
     h.chooseModalWorkspace('one');
     await h.checkStatement();
+    assert.deepEqual(h.calls, []);
     await h.modalButton(label).props.onClick();
-    assert.deepEqual(h.calls, [['initialize', { workspaceId: 'one', expectedSessionId: inspection.sessionId ?? null, createIfMissing: true }],
-      ['open', inspection.sessionId || 'new-controller']]);
-    assert.match(text(h.modal()), new RegExp(inspection.sessionId || 'new-controller'));
-    h.modalButton('取消').props.onClick();
+    const sessionId = inspection.sessionId || 'new-controller';
+    const [request] = h.dispatchCalls();
+    assert.deepEqual(h.calls, [['initialize', { workspaceId: 'one', expectedSessionId: inspection.sessionId ?? null,
+      createIfMissing: true, deferWelcome: true }], ['playgroundQueries/dispatchChallenge', {
+      workspaceId: 'one', sessionId, challengeId: challengeCard.id, requestId: request.requestId, initialize: true,
+      notice: { scope: noticeScope, key: 'edition' },
+    }], ['open', sessionId]]);
     assert.equal(h.modal(), undefined);
     const embedded = h.f.find(h.view(), (node) => node.props?.name === 'playground.controller.session');
-    assert.equal(embedded.props.data.expectedId, inspection.sessionId || 'new-controller');
+    assert.equal(embedded.props.data.expectedId, sessionId);
     assert.equal(nativeSession, embedded.props.data.expectedId);
-    assert.deepEqual(h.dispatchCalls(), []);
-    await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
-    h.chooseModalWorkspace('one');
-    await h.modalButton('确认交给主控').props.onClick();
-    assert.equal(h.dispatchCalls()[0].sessionId, inspection.sessionId || 'new-controller');
+    assert.equal(h.dispatchCalls().length, 1);
+    assert.deepEqual(findAll(await h.notices(), (node) => node.type === 'h3').map(text), ['Another contest']);
   });
 }
 
@@ -887,7 +891,7 @@ test('handoff can register and select its first workspace without sending a chal
 for (const [kind, label] of [['absent', '创建主控并交接'], ['incomplete', '初始化并交接']]) {
   test(`handoff requires confirmation when controller inspection returns ${kind}`, async (t) => {
     const request = deferred();
-    const h = await controllerHandoffHarness(t, { inspections: { two: { kind } },
+    const h = await controllerHandoffHarness(t, { inspections: { two: { kind, ...(kind === 'incomplete' && { sessionId: 'partial' }) } },
       dispatch: async (input) => { await request.promise; return admittedController(input); } });
     h.cardButton().props.onClick();
     h.chooseModalWorkspace('two');
@@ -900,16 +904,18 @@ for (const [kind, label] of [['absent', '创建主控并交接'], ['incomplete',
     const confirm = h.modalButton(label).props.onClick;
     const sending = confirm();
     await confirm();
-    assert.deepEqual(h.calls[0], ['initialize', { workspaceId: 'two', createIfMissing: true }]);
+    assert.deepEqual(h.calls[0], ['initialize', { workspaceId: 'two', createIfMissing: true,
+      expectedSessionId: kind === 'incomplete' ? 'partial' : null, deferWelcome: true }]);
     assert.equal(h.dispatchCalls().length, 1);
     assert.equal(h.dispatchCalls()[0].workspaceId, 'two');
-    assert.equal(h.dispatchCalls()[0].sessionId, 'new-controller');
+    assert.equal(h.dispatchCalls()[0].sessionId, kind === 'incomplete' ? 'partial' : 'new-controller');
+    assert.equal(h.dispatchCalls()[0].initialize, true);
     assert.ok(h.workspaceRadios().every((radio) => radio.props.disabled));
     h.modal().props.onClose();
     assert.ok(h.modal());
     request.resolve();
     await sending;
-    assert.deepEqual(h.calls.at(-1), ['open', 'new-controller']);
+    assert.deepEqual(h.calls.at(-1), ['open', kind === 'incomplete' ? 'partial' : 'new-controller']);
     assert.equal(h.modal(), undefined);
   });
 }
@@ -1023,4 +1029,125 @@ test('[submit-page] an exact preview can verify an unlinked score without sendin
   assert.equal(panel(next).props.previewState.value.context.taskId, 'native-task');
   assert.equal(typeof panel(next).props.start, 'function');
   assert.deepEqual(requests, [21, 21]);
+});
+
+test('a sole workspace is preselected in the panel and alert dialog without confirming controller creation', async (t) => {
+  const h = await controllerHandoffHarness(t, { workspaceItems: [{ workspaceId: 'one', title: 'One' }],
+    inspections: { one: { kind: 'absent' } }, query: noticeQuery(singleNotice), dispatch: admittedController });
+  assert.equal(h.f.find(h.view(), (node) => node.props?.['aria-label'] === '工作区').props.value, 'one');
+  assert.deepEqual(h.calls, []);
+  h.cardButton().props.onClick();
+  await h.checkStatement();
+  assert.equal(h.modalWorkspace(), 'one');
+  assert.equal(h.modalButton('创建主控并交接').props.disabled, false);
+  assert.doesNotMatch(text(h.modal()), /发送一条初始化消息|再把赛题/);
+  assert.deepEqual(h.calls, []);
+  h.modalButton('取消').props.onClick();
+
+  await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
+  await h.checkStatement();
+  assert.equal(h.modalWorkspace(), 'one');
+  assert.ok(h.modalButton('创建主控并交接'));
+  assert.deepEqual(h.calls, []);
+  h.modalButton('取消').props.onClick();
+  assert.deepEqual(h.dispatchCalls(), []);
+  h.setWorkspaces([{ workspaceId: 'one', title: 'One' }, { workspaceId: 'two', title: 'Two' }]);
+  await h.remount();
+  assert.equal(h.f.find(h.view(), (node) => node.props?.['aria-label'] === '工作区').props.value, 'one');
+  assert.deepEqual(h.calls, []);
+});
+
+test('an explicit workspace selection is retained and multiple workspaces are not preselected', async (t) => {
+  const h = await controllerHandoffHarness(t, { inspections: { one: { kind: 'absent' }, two: { kind: 'absent' } },
+    query: noticeQuery(singleNotice), dispatch: admittedController });
+  assert.equal(h.f.find(h.view(), (node) => node.props?.['aria-label'] === '工作区').props.value, '');
+  h.cardButton().props.onClick();
+  await h.checkStatement();
+  assert.equal(h.modalWorkspace(), '');
+  assert.deepEqual(h.calls, []);
+  h.chooseModalWorkspace('two');
+  await h.refresh();
+  await h.checkStatement();
+  assert.equal(h.modalWorkspace(), 'two');
+  assert.deepEqual(h.calls, []);
+  h.modalButton('取消').props.onClick();
+  await h.remount();
+  assert.equal(h.f.find(h.view(), (node) => node.props?.['aria-label'] === '工作区').props.value, 'two');
+});
+
+test('workspace preselection waits for a successful registry load and never creates a controller', async (t) => {
+  const items = [{ workspaceId: 'one', title: 'One' }];
+  const h = await controllerHandoffHarness(t, { workspaceItems: items, workspacePhase: 'loading',
+    inspections: { one: { kind: 'absent' } }, query: noticeQuery(singleNotice), dispatch: admittedController });
+  const selected = () => h.f.find(h.view(), (node) => node.props?.['aria-label'] === '工作区').props.value;
+  assert.equal(selected(), '');
+  h.setWorkspaces(items, 'ready', 'error');
+  await h.refresh();
+  assert.equal(selected(), '');
+  h.setWorkspaces(items);
+  await h.refresh();
+  await h.refresh();
+  assert.equal(selected(), 'one');
+  assert.deepEqual(h.calls, []);
+});
+
+for (const status of ['unauthenticated', 'unavailable']) {
+  test(`catalog, challenge detail and first controller handoff remain available with ${status} Playground auth`, async (t) => {
+    const reads = [];
+    const h = await controllerHandoffHarness(t, { workspaceItems: [{ workspaceId: 'one', title: 'One' }],
+      inspections: { one: { kind: 'absent' } }, dispatch: admittedController, query: (input) => {
+        reads.push(input.action);
+        if (input.action === 'home_cache' || input.action === 'home_section') return homeSectionReply(homeReply, input);
+        if (input.action === 'catalog') return { ok: true, webBase: noticeScope, challenges: { items: [challengeCard] } };
+        assert.equal(input.action, 'challenge');
+        return challengeDetail();
+      } });
+    const auth = h.f.find(h.view(), (node) => node.type?.name === 'AuthStatusPanel');
+    auth.props.onStatusChange(status, undefined, noticeScope);
+    assert.equal(h.f.render(auth.type, auth.props), null);
+    assert.match(text(await h.f.mount(h.catalog())), /合成赛题/);
+    focusDom(t);
+    const catalog = h.catalog();
+    buttonLabeled(h.f, h.f.render(catalog.type, catalog.props), '查看详情').props.onClick();
+    const drawer = h.f.find(h.f.render(catalog.type, catalog.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
+    assert.match(text(await h.f.mount(drawer)), /合成赛题/);
+    drawer.props.close();
+    h.cardButton().props.onClick();
+    await h.checkStatement();
+    assert.equal(h.modalButton('创建主控并交接').props.disabled, false);
+    assert.equal(h.f.find(h.modal(), (node) => node.type === 'form'), undefined);
+    assert.deepEqual(h.calls, []);
+    await h.modalButton('创建主控并交接').props.onClick();
+    assert.equal(h.dispatchCalls()[0].initialize, true);
+    assert.deepEqual(h.calls.map(([name]) => name), ['initialize', 'playgroundQueries/dispatchChallenge', 'open']);
+    assert.ok(reads.every((action) => ['catalog', 'challenge', 'home_cache', 'home_section'].includes(action)));
+  });
+}
+
+
+test('a first handoff retries transport and persistence on its prepared controller with the same request identity', async (t) => {
+  let responses = 0;
+  let navigationFails = true;
+  const h = await controllerHandoffHarness(t, { workspaceId: 'one', inspections: { one: { kind: 'absent' } },
+    query: noticeQuery(singleNotice), dispatch: (input) => {
+      responses++;
+      if (responses === 1) throw Error('acknowledgement lost');
+      if (responses === 2) return { kind: 'blocked', code: 'dispatch_save_failed', reason: 'DSH 未确认启动并保存主控对话。请重试。' };
+      return admittedController(input);
+    }, navigate: () => { if (navigationFails) throw Error('cannot open'); } });
+  h.cardButton().props.onClick();
+  await h.checkStatement();
+  await h.modalButton('创建主控并交接').props.onClick();
+  assert.match(text(h.modal()), /无法连接 DSH 服务/);
+  await h.modalButton('初始化并交接').props.onClick();
+  assert.match(text(h.modal()), /未确认启动并保存/);
+  await h.modalButton('初始化并交接').props.onClick();
+  assert.match(text(h.modal()), /已接收/);
+  assert.deepEqual(h.dispatchCalls(), Array(3).fill(h.dispatchCalls()[0]));
+  assert.equal(h.dispatchCalls()[0].initialize, true);
+  assert.equal(h.calls.filter(([name]) => name === 'initialize').length, 1);
+  navigationFails = false;
+  await h.modalButton('打开主控对话').props.onClick();
+  assert.equal(h.dispatchCalls().length, 3);
+  assert.equal(h.modal(), undefined);
 });

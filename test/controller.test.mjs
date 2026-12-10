@@ -120,6 +120,101 @@ const open = (controller, workspaceId = 'one', createIfMissing = true) => contro
 
 const handoff = { workspaceId: 'one', sessionId: 'controller', challengeId: 'a b/c', requestId: '98bcdf27-3bfb-4120-8ad2-06c2eca5810d' };
 
+test('the first challenge initializes a new controller with no dummy welcome prompt', async (t) => {
+  const f = await fixture(t);
+  const opened = await f.controller.open({ workspaceId: 'one', createIfMissing: true, expectedSessionId: null, deferWelcome: true });
+  assert.deepEqual(opened, { kind: 'opened', sessionId: 'session-1', created: true });
+  assert.deepEqual(f.promptRequests, []);
+  assert.deepEqual(f.disk.get(opened.sessionId).values.playgroundController, { workspaceId: 'one', sessionId: opened.sessionId });
+  assert.equal(f.disk.get(opened.sessionId).values.sessionListMetadata.blank, true);
+  assert.equal((await f.controller.inspect({ workspaceId: 'one' })).kind, 'incomplete');
+
+  const request = { ...handoff, sessionId: opened.sessionId, initialize: true };
+  assert.deepEqual(await f.controller.dispatch(request), { kind: 'accepted', sessionId: opened.sessionId });
+  assert.equal(f.promptRequests.length, 1);
+  assert.equal(f.promptRequests[0].requestId, `playground-dispatch:${handoff.requestId}`);
+  assert.match(f.promptRequests[0].content[0].text, /请协调处理 Playground 赛题.*不授权提交评测/);
+  assert.doesNotMatch(f.promptRequests[0].content[0].text, /只回复|主控已就绪/);
+  assert.match(f.promptRequests[0].content[0].text, /本地解题无需登录 Playground.*仅在用户明确要求提交评测或查看个人记录时/);
+  assert.match(f.controller.context(f.live.get(opened.sessionId).agent), /local solution work do not require Playground sign-in.*only when the user explicitly requests evaluation submission or personal history/);
+  assert.equal(f.disk.get(opened.sessionId).values.sessionListMetadata.blank, false);
+  assert.deepEqual(await open(f.restart(), 'one', false), { ...opened, created: false });
+  assert.deepEqual(f.createRequests, [{ workspaceId: 'one' }]);
+  assert.equal(f.promptRequests.length, 1);
+});
+
+test('a cold incomplete controller uses the first challenge to finish setup in the same chat', async (t) => {
+  const f = await fixture(t);
+  f.put('one', handoff.sessionId, f.snapshot({ workspaceId: 'one', sessionId: handoff.sessionId }, undefined, true));
+  assert.deepEqual(await f.controller.open({ workspaceId: 'one', createIfMissing: true,
+    expectedSessionId: handoff.sessionId, deferWelcome: true }), { kind: 'opened', sessionId: handoff.sessionId, created: false });
+  assert.deepEqual(f.promptRequests, []);
+  assert.equal((await f.controller.dispatch({ ...handoff, initialize: true })).kind, 'accepted');
+  assert.equal(f.promptRequests.length, 1);
+  assert.equal(f.disk.get(handoff.sessionId).values.sessionListMetadata.blank, false);
+  assert.deepEqual(f.createRequests, []);
+});
+
+test('a rejected, uncertain or unsaved first challenge retries its exact prompt identity without a welcome', async (t) => {
+  const f = await fixture(t);
+  const opened = await f.controller.open({ workspaceId: 'one', createIfMissing: true, expectedSessionId: null, deferWelcome: true });
+  const request = { ...handoff, sessionId: opened.sessionId, initialize: true };
+  f.options.rejectPrompt = true;
+  assert.equal((await f.controller.dispatch(request)).code, 'dispatch_rejected');
+  assert.equal(f.disk.get(opened.sessionId).values.sessionListMetadata.blank, true);
+  assert.equal((await f.controller.inspect({ workspaceId: 'one' })).kind, 'incomplete');
+  f.options.rejectPrompt = false;
+  f.options.loseAcknowledgement = true;
+  await assert.rejects(f.controller.dispatch(request), /acknowledgement lost/);
+  f.options.loseAcknowledgement = false;
+  f.options.flush = false;
+  assert.equal((await f.controller.dispatch(request)).code, 'dispatch_save_failed');
+  assert.equal(f.disk.get(opened.sessionId).values.sessionListMetadata.blank, true);
+  f.options.flush = true;
+  assert.equal((await f.controller.dispatch(request)).kind, 'accepted');
+  assert.equal(f.disk.get(opened.sessionId).values.sessionListMetadata.blank, false);
+  assert.equal(f.admitted.size, 1);
+  assert.deepEqual(f.promptRequests.map(({ sessionId, requestId }) => [sessionId, requestId]),
+    Array(4).fill([opened.sessionId, `playground-dispatch:${handoff.requestId}`]));
+  assert.ok(f.promptRequests.every(({ content }) => !content[0].text.includes('只回复')));
+  assert.deepEqual(await open(f.restart(), 'one', false), { ...opened, created: false });
+  assert.equal(f.createRequests.length, 1);
+});
+
+test('deferred setup retains a failed marker and refuses a stale confirmation without creating another chat', async (t) => {
+  const f = await fixture(t);
+  const input = { workspaceId: 'one', createIfMissing: true, expectedSessionId: null, deferWelcome: true };
+  f.options.markerFails = true;
+  assert.equal((await f.controller.open(input)).code, 'controller_init_failed');
+  f.options.markerFails = false;
+  assert.equal((await f.controller.open(input)).code, 'controller_changed');
+  assert.equal((await f.controller.open({ ...input, expectedSessionId: 'session-1' })).kind, 'opened');
+  assert.deepEqual(f.promptRequests, []);
+  assert.equal(f.createRequests.length, 1);
+  assert.equal((await f.controller.dispatch({ ...handoff, sessionId: 'session-1' })).code, 'controller_init_required');
+  assert.equal((await f.controller.dispatch({ ...handoff, initialize: true })).code, 'controller_changed');
+  f.options.challengeGated = true;
+  assert.equal((await f.controller.dispatch({ ...handoff, sessionId: 'session-1', initialize: true })).code, 'content_gated');
+  assert.deepEqual(f.promptRequests, []);
+  assert.equal(f.disk.get('session-1').values.sessionListMetadata.blank, true);
+});
+
+test('a cancelled first handoff leaves a recoverable controller and never queues a welcome', async (t) => {
+  const f = await fixture(t);
+  const opened = await f.controller.open({ workspaceId: 'one', createIfMissing: true, expectedSessionId: null, deferWelcome: true });
+  const request = { ...handoff, sessionId: opened.sessionId, initialize: true };
+  const abort = new AbortController();
+  abort.abort();
+  await assert.rejects(f.controller.dispatch(request, abort.signal), { name: 'AbortError' });
+  assert.deepEqual(f.promptRequests, []);
+  assert.equal(f.disk.get(opened.sessionId).values.sessionListMetadata.blank, true);
+  assert.equal((await f.restart().dispatch(request)).kind, 'accepted');
+  assert.equal(f.promptRequests.length, 1);
+  assert.equal(f.promptRequests[0].requestId, `playground-dispatch:${handoff.requestId}`);
+  assert.equal(f.disk.get(opened.sessionId).values.sessionListMetadata.blank, false);
+  assert.equal(f.createRequests.length, 1);
+});
+
 test('handoff resumes the exact initialized workspace controller and queues a retry-safe challenge prompt', async (t) => {
   const f = await fixture(t);
   f.put('one', 'controller', f.snapshot({ workspaceId: 'one', sessionId: 'controller' }));

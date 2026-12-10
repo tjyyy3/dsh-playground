@@ -9,11 +9,12 @@ import { workspaceControllerStatus } from './handoff-status.js';
 
 function noticeHandoffCopy(inspection, workspace, notice) {
   const name = workspace.title || workspace.workspaceId;
-  if (inspection.kind === 'absent') return { label: msg('创建主控对话', 'Create controller chat'),
-    message: msg(`工作区「${name}」还没有主控。创建后可确认交接赛题。`, `Workspace “${name}” has no controller. Create one to continue to handoff confirmation.`) };
-  if (inspection.kind === 'incomplete') return { label: msg('初始化主控对话', 'Initialize controller chat'),
-    message: msg(`请先完成工作区「${name}」的主控 ${inspection.sessionId} 的初始化，再确认交接赛题。`,
-      `Finish setting up controller ${inspection.sessionId} in workspace “${name}”, then confirm the handoff.`) };
+  if (inspection.kind === 'absent') return { label: msg('创建主控并交接', 'Create controller and hand off'),
+    message: msg(`确认后，将为工作区「${name}」创建主控，并直接交接赛题完成初始化。`,
+      `After confirmation, a controller will be created in workspace “${name}” and initialized with this challenge handoff.`) };
+  if (inspection.kind === 'incomplete') return { label: msg('初始化并交接', 'Initialize and hand off'),
+    message: msg(`确认后，将直接把赛题交给工作区「${name}」的主控 ${inspection.sessionId}，完成初始化。`,
+      `After confirmation, this challenge will be handed directly to controller ${inspection.sessionId} in workspace “${name}” to finish setup.`) };
   return { label: msg('确认交给主控', 'Confirm handoff'),
     message: !notice ? msg(`工作区「${name}」的主控 ${inspection.sessionId} 将协调此题。`,
       `Controller ${inspection.sessionId} in workspace “${name}” will coordinate this challenge.`)
@@ -59,6 +60,10 @@ function ControllerHandoffDialog({ state, workspaces, workspace, inspection, ins
     return () => abort.abort();
   }, [challengeId, query, checkAttempt]);
   const accepted = state.phase === 'accepted' || state.phase === 'opening';
+  React.useEffect(() => {
+    if (!activeId && !state.workspaceId && !accepted && !busy && workspaces.phase === 'ready'
+      && workspaces.state !== 'error' && workspaces.items.length === 1) selectWorkspace(workspaces.items[0].workspaceId);
+  }, [activeId, state.workspaceId, accepted, busy, workspaces.phase, workspaces.state, workspaces.items, selectWorkspace]);
   const canAdd = workspaces.phase === 'ready' && !accepted;
   const canSelect = canAdd && workspaces.items.length > 0 && !busy && !adding;
   const failed = state.phase === 'error' || state.phase === 'accepted' || workspaces.state === 'error';
