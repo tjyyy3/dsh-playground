@@ -109,7 +109,11 @@ async function fixture(t) {
         disk.set(session.id, snapshot(entry.marker && 'marker' in entry.marker ? controllerProjection.wire.view(entry.marker) : entry.marker, undefined, entry.blank));
         return true;
       } },
-      subagents: options.codex ? { getProvider: (id) => id === 'codex' && { id } } : undefined,
+      subagents: options.codex || options.native || options.nativeProvider || options.emptySubagents ? {
+        getProvider: (id) => (id === 'codex' && options.codex
+          || id === (options.nativeProvider ?? 'spawn') && Boolean(options.native || options.nativeProvider))
+          ? { id } : undefined,
+      } : undefined,
     })[name],
   };
   const restart = () => { live.clear(); controller = createController(ctx, undefined, client); return controller; };
@@ -119,6 +123,27 @@ async function fixture(t) {
 const open = (controller, workspaceId = 'one', createIfMissing = true) => controller.open({ workspaceId, createIfMissing });
 
 const handoff = { workspaceId: 'one', sessionId: 'controller', challengeId: 'a b/c', requestId: '98bcdf27-3bfb-4120-8ad2-06c2eca5810d' };
+
+test('inspection reports registered delegation providers across controller lifecycle states', async (t) => {
+  for (const [name, options, codex, delegation] of [
+    ['missing service', { codex: false }, 'unavailable', 'unavailable'],
+    ['empty service', { codex: false, emptySubagents: true }, 'unavailable', 'unavailable'],
+    ['native spawn provider', { codex: false, nativeProvider: 'spawn' }, 'unavailable', 'available'],
+    ['native fork provider', { codex: false, nativeProvider: 'fork' }, 'unavailable', 'available'],
+    ['legacy dsh provider', { codex: false, nativeProvider: 'dsh' }, 'unavailable', 'available'],
+    ['Codex provider', { codex: true }, 'registered', 'available'],
+  ]) await t.test(name, async (t) => {
+    const f = await fixture(t);
+    Object.assign(f.options, options);
+    assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'absent', codex, delegation });
+    f.put('one', 'controller', f.snapshot({ workspaceId: 'one', sessionId: 'controller' }, undefined, true));
+    assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'incomplete', sessionId: 'controller', codex, delegation });
+    f.disk.get('controller').values.sessionListMetadata.blank = false;
+    assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'existing', sessionId: 'controller', archived: false, codex, delegation });
+    f.archived.push('controller');
+    assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'existing', sessionId: 'controller', archived: true, codex, delegation });
+  });
+});
 
 test('the first challenge initializes a new controller with no dummy welcome prompt', async (t) => {
   const f = await fixture(t);
@@ -428,7 +453,7 @@ test('inspect reads workspace projections a few at a time and still reports the 
       return await read.call(f.ctx.sessionController, request, signal);
     } finally { active -= 1; }
   };
-  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'absent', codex: 'registered' });
+  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'absent', codex: 'registered', delegation: 'available' });
   assert.equal(reads.length, 20);
   assert.ok(peak > 1 && peak <= 8, `at most 8 reads at once, got ${peak}`);
   // With two blocking sessions, the earlier one in workspace order is reported, as with one-by-one reads.
@@ -471,7 +496,7 @@ test('inspect returns the first confirmed blocker while later speculative reads 
 test('explicit concurrent creation writes one native session and cold reopening keeps its id', async (t) => {
   const f = await fixture(t);
   f.put('one', 'challenge', f.snapshot(null, f.task));
-  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'absent', codex: 'registered' });
+  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'absent', codex: 'registered', delegation: 'available' });
   assert.equal((await open(f.controller, 'one', false)).code, 'controller_missing');
   let finishFlush;
   f.options.flushGate = new Promise((resolve) => { finishFlush = resolve; });
@@ -552,7 +577,7 @@ test('forks do not own inherited controller markers and archived controllers are
   f.archived.push('original');
   f.options.codex = false;
   assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }),
-    { kind: 'existing', sessionId: 'original', archived: true, codex: 'unavailable' });
+    { kind: 'existing', sessionId: 'original', archived: true, codex: 'unavailable', delegation: 'unavailable' });
   assert.deepEqual((await open(f.controller)).sessionIds, ['original']);
   assert.equal((await open(f.controller)).code, 'controller_archived');
   assert.deepEqual(f.createRequests, []);
@@ -608,7 +633,7 @@ test('a cold command-only controller requires explicit initialization and keeps 
   const f = await fixture(t);
   const sessionId = 'old-controller';
   f.put('one', sessionId, f.snapshot({ workspaceId: 'one', sessionId }, undefined, true));
-  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'incomplete', sessionId, codex: 'registered' });
+  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'incomplete', sessionId, codex: 'registered', delegation: 'available' });
   const blocked = await open(f.controller, 'one', false);
   assert.equal(blocked.code, 'controller_init_required');
   assert.deepEqual(blocked.sessionIds, [sessionId]);
@@ -669,7 +694,7 @@ test('controller guidance delegates solution work to a separate DSH child when C
   assert.match(context, /playground_controller_link_task.*explicit challenge_id/);
   assert.doesNotMatch(context, /base_url/);
   assert.match(context, /user asks for a DSH child, call subagent directly/);
-  assert.match(context, /delegate it yourself without waiting for a separate request/);
+  assert.match(context, /subagent or subagent_codex is available.*delegate it yourself without waiting for a separate request/);
   assert.match(context, /request a specific missing check or revision without waiting for another user turn/);
   assert.match(context, /actual assignment directly in prompt/);
   assert.match(context, /started subagent <id>.*as child_id/);
@@ -677,7 +702,8 @@ test('controller guidance delegates solution work to a separate DSH child when C
   assert.match(context, /playground_controller_tasks.*continuable mode.*send_message.*childId as agent_id.*assignment in message/);
   assert.match(context, /preset that exposes subagent/);
   assert.match(context, /If Codex cannot start or ends with a failure.*delegate the unfinished work/);
-  assert.match(context, /Never solve the challenge in this controller conversation/);
+  assert.match(context, /When delegation is available, delegate actual challenge work/);
+  assert.doesNotMatch(context, /Never solve the challenge in this controller conversation/);
   assert.match(context, /task conversation for the specific challenge.*playground_task materials.*inside or outside the workspace/);
   assert.doesNotMatch(context, /grant access/);
   assert.match(context, /The Agent in that task conversation submits only after an explicit user request/);
@@ -691,6 +717,35 @@ test('controller guidance delegates solution work to a separate DSH child when C
   agent.session.cwd = f.workspaces[1].path;
   assert.match(f.controller.context(agent), /no longer matches its registered workspace/);
   assert.doesNotMatch(f.controller.context(agent), /subagent_codex/);
+});
+
+test('controller guidance permits local single-session work without binding or submission authorization', async (t) => {
+  const f = await fixture(t);
+  f.options.codex = false;
+  const { sessionId } = await open(f.controller);
+  const context = f.controller.context(f.live.get(sessionId).agent);
+  assert.match(context, /Provider registration does not guarantee.*enabled in the current preset/);
+  assert.match(context, /If neither subagent nor subagent_codex is available, inform the user.*single-session mode/);
+  assert.match(context, /switch to a DSH preset that exposes subagent for multi-agent delegation/);
+  assert.match(context, /analyze, build and verify locally in this conversation using a dedicated challenge subdirectory inside this workspace/);
+  assert.match(context, /Never call playground_bind_task.*or mix playgroundTask evidence/);
+  assert.match(context, /Do not submit or perform other Playground platform writes without an explicit user request/);
+  assert.match(context, /tracked submission.*standalone task chat.*register known material paths there/);
+  assert.match(context, /Respect explicit provider-only or delegation-only instructions.*approval or safety refusals/);
+});
+
+test('challenge handoff keeps delegation primary and permits isolated local work when both tools are missing', async (t) => {
+  const f = await fixture(t);
+  f.options.codex = false;
+  f.put('one', 'controller', f.snapshot({ workspaceId: 'one', sessionId: 'controller' }));
+  assert.equal((await f.controller.dispatch(handoff)).kind, 'accepted');
+  const prompt = f.promptRequests.at(-1).content[0].text;
+  assert.match(prompt, /有 subagent 或 subagent_codex 工具时/);
+  assert.match(prompt, /若两种委派工具均不可用.*单会话模式.*分析、构建和验证/);
+  assert.match(prompt, /当前工作区内为该题使用专用子目录，保留已有工作/);
+  assert.match(prompt, /不要在本主控对话调用 playground_bind_task 或写入 playgroundTask/);
+  assert.match(prompt, /本题的独立任务对话.*未经明确请求，不得提交或执行其他平台写入/);
+  assert.equal(f.disk.get('controller').values.playgroundTask.task, null);
 });
 
 

@@ -433,8 +433,8 @@ function workerUpdated(row) {
     ? new Date(stamp).getTime() || 0 : 0));
 }
 
-/** onOpen(row) receives the worker whose full caption labels the telemetry button. */
-export function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = false }) {
+/** onOpen(row) receives the caption's worker, or undefined when there are no workers. */
+export function CollaborationTelemetry({ rows, onOpen, controllerRunning = false, pendingCount = 0, mapOpen = false }) {
   usePluginLanguage();
   const [observed, setObserved] = React.useState(() => new Map());
   React.useEffect(() => {
@@ -453,19 +453,22 @@ export function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen
     });
   }, [rows]);
   const workers = (rows ?? []).filter((row) => row.category !== 'maintenance');
-  if (!workers.length) return null;
+  if (!workers.length && !controllerRunning && pendingCount === 0) return null;
   const running = workers.filter((row) => row.state === 'running');
   const updated = (row) => Math.max(workerUpdated(row), observed.get(row.childId)?.time ?? 0);
-  const relevant = (running.length ? running : workers).reduce((latest, row) => updated(row) > updated(latest) ? row : latest);
-  const counts = msg(`${running.length} 运行中 · ${pendingCount} 待处理`, `${running.length} running · ${pendingCount} pending`);
-  const caption = `${workerTitle(relevant)} · ${workerCaption(relevant)}`;
+  const relevant = (running.length ? running : workers).reduce((latest, row) => !latest || updated(row) > updated(latest) ? row : latest, undefined);
+  const runningLabel = !running.length && controllerRunning ? msg('主控运行中', 'Controller running')
+    : msg(`${running.length} 运行中`, `${running.length} running`);
+  const counts = `${runningLabel} · ${msg(`${pendingCount} 待处理`, `${pendingCount} pending`)}`;
+  const caption = relevant ? `${workerTitle(relevant)} · ${workerCaption(relevant)}`
+    : controllerRunning ? msg('正在主控对话中执行', 'Working in controller chat') : msg('工作区事项待处理', 'Workspace items need attention');
   const action = mapOpen ? msg('返回主控对话', 'Return to controller chat') : msg('打开协同图谱', 'Open collaboration map');
   return h(React.Fragment, null, h('style', null, collaborationMapCss),
-    h('button', { type: 'button', className: 'pg-collaboration-telemetry', 'data-running': Boolean(running.length),
+    h('button', { type: 'button', className: 'pg-collaboration-telemetry', 'data-running': Boolean(running.length || controllerRunning),
       'aria-pressed': mapOpen, title: action, 'aria-label': `${action} · ${counts} · ${caption}`, onClick: () => onOpen(relevant) },
     h('span', { className: 'pg-collaboration-telemetry-count' },
       h('span', { className: 'pg-collaboration-telemetry-dot', 'aria-hidden': true }),
-      msg(`${running.length} 运行中`, `${running.length} running`)),
+      h('span', { className: 'pg-collaboration-telemetry-label' }, runningLabel)),
     h('span', { 'aria-hidden': true }, '·'),
     h('span', { className: 'pg-collaboration-telemetry-count', 'data-pending': Boolean(pendingCount) },
       h('span', { className: 'pg-collaboration-telemetry-dot', 'aria-hidden': true }),
