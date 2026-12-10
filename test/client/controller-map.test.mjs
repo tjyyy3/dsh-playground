@@ -65,7 +65,7 @@ test('[hub] all challenges share one canvas, running branches sort first and his
   assert.ok(buttonLabeled(f, map, '全部 (5 题 · 6 任务)'));
   assert.ok(buttonLabeled(f, map, '仅运行中 (2 题 · 3)'));
   assert.equal(branches[2].props.style['--pg-map-cols'], 1);
-  assert.equal(f.find(branches[2], (node) => node.props?.['data-child-id'] === 'history').props.style['--pg-map-column'], 2);
+  assert.equal(f.find(branches[2], (node) => node.props?.['data-child-id'] === 'history').props.style['--pg-map-column'], 1);
   anchorFor(map, challenges[0]).props.onClick();
   const focused = mapBranches(panel.map());
   assert.equal(focused[2].props['data-ghost'], false);
@@ -485,7 +485,7 @@ function attachMapGeometry(f, { workerWidth = 240 } = {}) {
       if (!isGraph && !isHub && !isAnchor && node.props.className !== 'pg-constellation-node') continue;
       const bounds = isGraph ? origin : isHub ? rect(origin.left + 32, origin.top + 100, 180, 100)
         : isAnchor ? rect(origin.left + 260, origin.top + 160 + branch * 150, 160, 58)
-        : rect(origin.left + 480 + (node.props.style['--pg-map-column'] - 2) * (workerWidth + 64),
+        : rect(origin.left + 480 + (node.props.style['--pg-map-column'] - 1) * (workerWidth + 64),
           origin.top + 160 + branch * 150 + (node.props.style['--pg-map-row'] - 2) * 156, workerWidth, 122);
       const orb = isHub ? rect(bounds.left + 58, bounds.top, 64, 64)
         : isAnchor ? rect(bounds.right - 24, bounds.top + bounds.height / 2 - 21, 42, 42)
@@ -543,13 +543,13 @@ for (const roles of [['plan'], ['solve'], ['review'], ['solve', 'review'], ['pla
     assert.equal(group.props.style['--pg-branch-rows'], 2);
     const columns = findAll(map, (node) => node.props?.className === 'pg-collaboration-column');
     assert.deepEqual(columns.map(text), roles.map((role) => ({ plan: '拆解与基线', solve: '并行求解', review: '交叉核对' })[role]));
-    assert.deepEqual(columns.map((node) => node.props.style['--pg-map-column']), roles.map((_, index) => index + 2));
+    assert.deepEqual(columns.map((node) => node.props.style['--pg-map-column']), roles.map((_, index) => index + 1));
     const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
     for (const [index, card] of cards.entries()) {
       assert.equal(card.type, 'button');
       assert.equal(card.props.type, 'button');
       assert.equal(card.props['aria-pressed'], false);
-      assert.equal(card.props.style['--pg-map-column'], Math.floor(index / 2) + 2);
+      assert.equal(card.props.style['--pg-map-column'], Math.floor(index / 2) + 1);
       const orb = panel.f.find(card, (node) => node.props?.className === 'pg-constellation-orb');
       assert.equal(text(orb).trim(), `${{ plan: 'P', solve: 'S', review: 'R' }[rows[index].role]}${index % 2 + 1}`);
       const evidence = panel.f.find(card, (node) => node.props?.className === 'pg-constellation-evidence');
@@ -688,7 +688,7 @@ test('[hub] one unannotated branch fans into a single vertical column', async (t
   assert.match(text(hub), /HUB/);
   assert.equal(f.find(map, (node) => node.props?.className === 'pg-contellation-group')?.props['data-explicit'], undefined);
   const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
-  assert.deepEqual(cards.map((node) => [node.props.style['--pg-map-column'], node.props.style['--pg-map-row']]), [[2, 2], [2, 3], [2, 4], [2, 5], [2, 6]]);
+  assert.deepEqual(cards.map((node) => [node.props.style['--pg-map-column'], node.props.style['--pg-map-row']]), [[1, 2], [1, 3], [1, 4], [1, 5], [1, 6]]);
   const paths = findAll(map, (node) => node.type === 'path' && ['hub', 'entry'].includes(node.props['data-kind']));
   assert.equal(paths.length, 6);
   assert.deepEqual(paths.map((node) => node.props['data-kind']), ['hub', 'entry', 'entry', 'entry', 'entry', 'entry']);
@@ -746,7 +746,7 @@ test('[collaboration polish] actual controller.tasks rows render plan, solve and
   const map = panel.map();
   assert.equal(panel.f.find(map, (node) => node.props?.className === 'pg-collaboration-group pg-constellation-branch').props.style['--pg-map-cols'], 3);
   const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
-  assert.deepEqual(cards.map((node) => node.props.style['--pg-map-column']), [2, 3, 4]);
+  assert.deepEqual(cards.map((node) => node.props.style['--pg-map-column']), [1, 2, 3]);
   assert.match(cards[0].props['aria-label'], /Agent 报告 · 拆解/);
   assert.match(cards[1].props['aria-label'], /Testing a candidate.*Agent 报告 · 求解/);
   assert.match(cards[2].props['aria-label'], /Agent 报告 · 核对/);
@@ -774,7 +774,7 @@ test('[phase2] explicit graph relations preserve dependency direction and dashed
   assert.ok(f.find(map, (node) => node.props?.className === 'pg-collaboration-hub'));
   assert.deepEqual(findAll(map, (node) => node.props?.className === 'pg-collaboration-column').map(text), ['拆解与基线', '并行求解', '交叉核对']);
   const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
-  assert.deepEqual(cards.map((node) => node.props.style['--pg-map-column']), [2, 3, 4]);
+  assert.deepEqual(cards.map((node) => node.props.style['--pg-map-column']), [1, 2, 3]);
   assert.match(cards[1].props['aria-label'], /Agent 报告.*依赖: Baseline/);
   assert.match(cards[2].props['aria-label'], /核对: Solver.*needs_fix/);
   const paths = findAll(map, (node) => node.type === 'path' && isDirectedEdge(node));

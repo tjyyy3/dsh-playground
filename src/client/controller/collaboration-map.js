@@ -245,7 +245,7 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
         h('span', null, running ? msg(`${running} 运行中`, `${running} running`) : msg(`${rows.length} 任务`, `${rows.length} task${rows.length === 1 ? '' : 's'}`)))),
     h('div', { className: 'pg-constellation-branch-workers' },
       ...activeColumns.map((column, index) => h('div', { key: `column-${column}`, className: 'pg-collaboration-column',
-        style: { '--pg-map-column': index + 2 } }, labels[column - 1])),
+        style: { '--pg-map-column': index + 1 } }, labels[column - 1])),
       ...rows.map((row, index) => {
         const column = workerColumn(row);
         const position = ++positions[column - 1];
@@ -257,7 +257,7 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
         return h(WorkerCard, { ...cardProps, key: row.childId, row, nodes: nodes.current, relations: relationText,
           nodeCode: `${['P', 'S', 'R'][column - 1]}${position}`, active: active && visible,
           onSelect: (selected) => { onFocus(group, false); cardProps.onSelect(selected); },
-          style: { '--pg-map-column': activeColumns.indexOf(column) + 2, '--pg-map-row': position + 1 } });
+          style: { '--pg-map-column': activeColumns.indexOf(column) + 1, '--pg-map-row': position + 1 } });
       })));
 }
 
@@ -400,9 +400,9 @@ export function CollaborationMap({ rows, selectedTask, onSelect, active = true, 
             x: gutter, y: (y1 + y2) / 2, width: Math.min(40, Math.max(0, (gutter - 8) * 2)) }];
         }
         if (edge.kind === 'entry') {
-          const gutter = targetBox.left - origin.left - 20;
+          const gutter = Math.max(x1 + 10, targetBox.left - origin.left - 18);
           const vertical = Math.sign(y2 - y1);
-          const turn = Math.min(20, Math.abs(y2 - y1) / 2) * vertical;
+          const turn = Math.min(18, Math.abs(y2 - y1) / 2) * vertical;
           return [{ ...edge, x1, y1, x2, y2,
             d: `M ${x1} ${y1} C ${gutter} ${y1}, ${gutter} ${y1}, ${gutter} ${y1 + turn} L ${gutter} ${y2 - turn} C ${gutter} ${y2}, ${gutter} ${y2}, ${x2} ${y2}`,
             x: gutter, y: (y1 + y2) / 2, width: 0 }];
