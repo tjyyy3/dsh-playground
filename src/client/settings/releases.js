@@ -79,7 +79,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
       if (!request.isCurrent()) return;
       if (!['ready', 'unchecked', 'unavailable'].includes(next?.status)) {
         setRelease({ ...release, status: 'unavailable', error: 'failed' });
-        return;
+        return null;
       }
       if (next.channel) setInfo(next);
       checks.observed(next);
@@ -87,9 +87,11 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
       setRelease(next.status === 'ready' || !release.target ? next : { ...release, ...next,
         target: next.target ?? release.target, comparison: next.comparison ?? release.comparison,
         warnings: next.warnings ?? release.warnings, registry: next.registry });
+      return next;
     } catch (error) {
       if (request.isCurrent()) setRelease({ ...release, registry: undefined, status: 'unavailable',
         error: error?.message === 'release_rpc_timeout' ? check ? 'timeout' : 'info_timeout' : 'failed' });
+      return null;
     } finally {
       clearTimeout(timer);
       request.finish();
@@ -147,8 +149,8 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
       current: msg(`当前已运行此版本（${targetChannel}）。`, `You are running this version (${targetChannel}).`),
       upgrade: msg(`可升级至 ${targetLabel}。`, `Update available: ${targetLabel}.`),
       downgrade: info?.channel === 'stable' && !target.prerelease
-        ? msg(`此渠道最新版本 ${targetLabel} 早于运行版本。降级前请核对兼容性；DSH 更新操作不接受旧版本。保持「正式版」渠道将在更高正式版发布时自动更新；如需立即切换回此正式版，请先在 DSH 插件页卸载本插件，再使用正式版安装命令重装（配置与记录会保留）。`,
-          `The newest release on this channel (${targetLabel}) is older than your running version. Check compatibility before downgrading. DSH updates require a newer version. Staying on Stable will update automatically once a newer stable release ships; to switch back now, remove this plugin in DSH and reinstall with the stable install spec (settings and history are preserved).`)
+        ? msg(`此渠道最新版本 ${targetLabel} 早于运行版本，DSH 不支持原地降级。降级前请核对兼容性，需退回请先卸载再用右侧命令重装（配置保留）；不操作则待新正式版发布时自动更新。`,
+          `The newest release on this channel (${targetLabel}) is older than your running version; DSH does not downgrade in place. Check compatibility first, remove this plugin and reinstall with the button above (settings kept), or stay here until a newer stable release ships.`)
         : msg(`此渠道最新版本 ${targetLabel} 早于运行版本。降级前请核对兼容性；DSH 更新操作不接受旧版本。`, `The newest release on this channel (${targetLabel}) is older than your running version. Check compatibility before downgrading. DSH updates require a newer version.`),
     }[comparison] || msg(`已发布 ${targetLabel}。`, `${targetLabel} has been released.`) : info?.channel === 'beta'
       ? msg('Beta 渠道暂无发布。', 'No releases on the beta channel yet.') : msg('暂无稳定版发布。', 'No stable release yet.'),
@@ -191,7 +193,10 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
       setInfo((current) => ({ ...current, channel }));
       setRelease((current) => ({ ...current, channel }));
       setChannelState({ status: 'saved', channel });
-      await load(true);
+      const refreshed = await load(true);
+      if (request.isCurrent() && refreshed?.status === 'ready' && refreshed.channel === channel) {
+        setChannelState({ status: 'applied', channel });
+      }
     } catch {
       if (request.isCurrent()) setChannelState({ status: 'unverified', channel });
     } finally {
@@ -199,10 +204,10 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
     }
   };
   const channelMessage = channelState.status === 'saving'
-    ? msg('正在切换更新渠道并重载插件…', 'Switching update channel and reloading plugin…')
+    ? msg('正在切换更新渠道…', 'Switching update channel…')
     : channelState.status === 'saved'
-      ? msg(`已切换为 ${channelState.channel === 'beta' ? 'Beta' : '正式版'} 渠道，DSH 正在重载配置；生效后将自动按新渠道检查更新。`,
-        `Switched to the ${channelNames[channelState.channel][1]} channel. DSH is reloading the configuration; update checks will follow the new channel once reloaded.`)
+      ? msg(`已切至 ${channelState.channel === 'beta' ? 'Beta' : '正式版'} 渠道，正在按新渠道检查更新…`,
+        `Switched to the ${channelNames[channelState.channel][1]} channel; checking updates…`)
       : channelState.status === 'unverified'
         ? msg('未能确认渠道是否保存，可能正在重载插件。请重载后核对；也可在插件配置中修改 releaseChannel。',
           'Could not confirm whether the channel was saved; the plugin may be reloading. Verify it after reloading, or change releaseChannel in the plugin configuration.')
@@ -251,7 +256,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
                 } catch { if (request.isCurrent()) setInstallState('unverified'); }
                 finally { request.finish(); }
               } }, msg('立即更新', 'Update now')) : null)),
-    info?.currentVersion?.includes('-beta.') && info.channel === 'stable' && !(channelState.status === 'saved' && channelState.channel === 'stable') ? h('div', { className: 'pg-release-channel-tip' },
+    info?.currentVersion?.includes('-beta.') && info.channel === 'stable' && !(['saved', 'applied'].includes(channelState.status) && channelState.channel === 'stable') ? h('div', { className: 'pg-release-channel-tip' },
       h('span', null, msg('当前运行的是 Beta 测试版，但更新渠道仍为「正式版」。', 'You are running a Beta build while the update channel is still set to Stable.')),
       h('button', { type: 'button', className: 'pg-button', disabled: channelSaving, onClick: () => switchChannel('beta') },
         msg('一键切换至 Beta 渠道', 'Switch to Beta channel'))) : null,
