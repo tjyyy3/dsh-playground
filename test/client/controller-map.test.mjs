@@ -688,7 +688,8 @@ test('[hub] one unannotated branch fans into a single vertical column', async (t
   assert.match(text(hub), /HUB/);
   assert.equal(f.find(map, (node) => node.props?.className === 'pg-contellation-group')?.props['data-explicit'], undefined);
   const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
-  assert.deepEqual(cards.map((node) => [node.props.style['--pg-map-column'], node.props.style['--pg-map-row']]), [[1, 2], [1, 3], [1, 4], [1, 5], [1, 6]]);
+  assert.deepEqual(cards.map((node) => [node.props.style['--pg-map-column'], node.props.style['--pg-map-row']]), [[1, 1], [1, 2], [1, 3], [1, 4], [1, 5]]);
+  assert.equal(findAll(map, (node) => node.props?.className === 'pg-collaboration-column').length, 0, 'single unannotated column omits redundant stage pill');
   const paths = findAll(map, (node) => node.type === 'path' && ['hub', 'entry'].includes(node.props['data-kind']));
   assert.equal(paths.length, 6);
   assert.deepEqual(paths.map((node) => node.props['data-kind']), ['hub', 'entry', 'entry', 'entry', 'entry', 'entry']);
@@ -1271,4 +1272,33 @@ test('[hub] running filter falls back to all when the last active challenge fini
   const after = panel.map();
   assert.equal(f.find(after, (node) => node.props?.['data-filter'] === 'running'), undefined);
   assert.deepEqual(mapBranches(after).map((branch) => branch.props.hidden), [false, false]);
+});
+
+test('[hub] sticky toolbar, decoupled done color, branch score badge and post-restart historical excerpt', async (t) => {
+  assert.match(collaborationMapCss, /\.pg-collaboration-toolbar\{[^}]*position:sticky;top:0/);
+  const resultIndex = collaborationMapCss.indexOf('.pg-constellation-node[data-tone=result]{');
+  const solveIndex = collaborationMapCss.indexOf('.pg-constellation-node[data-role=solve]{');
+  assert.ok(resultIndex > solveIndex, 'completed result tone overrides solve role accent so done orbs do not look running');
+  const rows = [{
+    childId: 'settled-worker', label: 'XRD repair', state: 'settled', challenge: railChallenge,
+    caption: { text: '已收到历史结果', source: 'host' },
+    terminalText: 'Background subagent xrd finished.\nIts closing message:\n## **已完成 fix_figure.py 验证**\n全部样例通过。',
+  }];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const card = f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'settled-worker');
+  assert.equal(text(f.find(card, (node) => node.props?.className === 'pg-collaboration-caption')), '已完成 fix_figure.py 验证');
+  const telemetry = f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  assert.match(text(telemetry), /已完成 fix_figure\.py 验证/);
+  const reader = f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader');
+  panel.props.useSessions = (select) => select({ ids: [], byId: {}, projectionsBySession: {} });
+  f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  const nextReader = f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader');
+  const resultsView = renderWithEffects(f, nextReader, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => resultsView.unmount());
+  resultsView.update({ ...nextReader.props, query: async () => ({ ok: true, baseUrl: railBase, items: [],
+    milestones: [{ id: 88, challengeId: railChallenge.id, authorId: railAccount, score: 77.333, scoringState: { state: 'final', scoreIsFinal: true } }] }) });
+  await settle();
+  const scoreBadge = f.find(anchorFor(panel.map(), railChallenge), (node) => node.props?.className === 'pg-constellation-branch-score');
+  assert.equal(text(scoreBadge), '最佳 77.33');
 });

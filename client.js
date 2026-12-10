@@ -9833,7 +9833,7 @@ var collaborationMapCss = `
 .pg-collaboration-map{min-width:0;color:var(--pg-text)}
 .pg-collaboration-map[hidden],.pg-collaboration-group[hidden]{display:none}
 .pg-collaboration-map h3{margin:0;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pg-collaboration-toolbar{display:flex;align-items:center;gap:10px;min-height:40px;margin-bottom:8px;padding:8px 12px;border:1px solid var(--pg-line);border-radius:12px 12px 0 0;background:var(--pg-panel)}
+.pg-collaboration-toolbar{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:10px;min-height:40px;margin-bottom:0;padding:8px 12px;border:1px solid var(--pg-line);border-radius:12px 12px 0 0;background:var(--pg-panel);box-shadow:0 4px 12px light-dark(rgb(15 23 42 / .05),rgb(0 0 0 / .28))}
 .pg-collaboration-filters{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .pg-collaboration-filter{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:4px 9px;border:1px solid var(--pg-control-line);border-radius:9999px;background:var(--pg-control);color:var(--pg-muted);font:500 11px var(--pg-font-body);white-space:nowrap;cursor:pointer}
 .pg-collaboration-filter[aria-pressed=true]{border-color:var(--pg-accent-line);background:var(--pg-accent-soft);color:var(--pg-accent)}
@@ -9875,17 +9875,19 @@ var collaborationMapCss = `
 .pg-constellation-branch-anchor[aria-pressed=true]{border-color:var(--pg-accent);box-shadow:0 3px 12px color-mix(in srgb,var(--pg-accent) 12%,transparent)}
 .pg-constellation-branch-title{display:flex;align-items:center;gap:7px;min-width:0}
 .pg-constellation-branch-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}
-.pg-constellation-branch-dot{flex:none;width:7px;height:7px;border-radius:9999px;corner-shape:round;background:var(--pg-info)}
-.pg-constellation-branch-dot[data-tone=running]{background:var(--pg-success);box-shadow:0 0 7px color-mix(in srgb,var(--pg-success) 40%,transparent)}
+.pg-constellation-branch-dot{flex:none;width:7px;height:7px;border-radius:9999px;corner-shape:round;background:light-dark(#21633d,#34d399)}
+.pg-constellation-branch-dot[data-tone=running]{background:var(--pg-accent);box-shadow:0 0 7px color-mix(in srgb,var(--pg-accent) 45%,transparent)}
 .pg-constellation-branch-dot[data-tone=error]{background:var(--pg-error)}
-.pg-constellation-branch-meta{display:flex;justify-content:space-between;gap:8px;min-width:0;color:var(--pg-label);font:10px var(--pg-font-mono)}
+.pg-constellation-branch-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0;color:var(--pg-label);font:10px var(--pg-font-mono)}
 .pg-constellation-branch-meta>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:anywhere}
-.pg-constellation-branch-meta>span:last-child{flex:none}
+.pg-constellation-branch-badges{display:inline-flex;align-items:center;gap:6px;flex:none}
+.pg-constellation-branch-score{padding:1px 5px;border:1px solid var(--pg-accent-line);border-radius:4px;background:var(--pg-accent-soft);color:var(--pg-accent);font-weight:600;white-space:nowrap}
 .pg-constellation-branch-workers{display:grid;grid-template-columns:repeat(var(--pg-map-cols),minmax(150px,210px));grid-template-rows:24px repeat(var(--pg-branch-rows),auto);justify-content:start;align-items:center;gap:16px 48px;min-width:0}
+.pg-constellation-branch-workers[data-headers=false]{grid-template-rows:repeat(var(--pg-branch-rows),auto)}
 .pg-constellation-node{--pg-orb-color:light-dark(var(--pg-line-strong),color-mix(in srgb,var(--pg-text) 35%,var(--pg-line-strong)));position:relative;box-sizing:border-box;grid-column:var(--pg-map-column);grid-row:var(--pg-map-row);justify-self:center;display:flex;flex-direction:column;align-items:center;gap:14px;min-width:0;width:100%;max-width:276px;padding:10px 4px;border:0;border-radius:8px;background:transparent;color:var(--pg-text);font:inherit;text-align:center;cursor:pointer}
-.pg-constellation-node[data-tone=result]{--pg-orb-color:var(--pg-success)}
 .pg-constellation-node[data-role=solve]{--pg-orb-color:var(--pg-accent)}
 .pg-constellation-node[data-role=review],.pg-constellation-node[data-role=reviewer]{--pg-orb-color:var(--pg-info)}
+.pg-constellation-node[data-tone=result]{--pg-orb-color:light-dark(#21633d,#34d399)}
 .pg-constellation-node[data-tone=running]{--pg-orb-color:var(--pg-accent)}
 .pg-constellation-node[data-tone=warning]{--pg-orb-color:var(--pg-warning)}
 .pg-constellation-node[data-tone=error]{--pg-orb-color:var(--pg-error)}
@@ -9957,8 +9959,27 @@ function cleanCaption(text) {
   return out.replace(/\s+/g, " ").trim();
 }
 __name(cleanCaption, "cleanCaption");
+function historicalExcerpt(text) {
+  const lines = String(text ?? "").trim().split(/\r\n?|[\n\v\f\u0085\u2028\u2029]/);
+  const hasClosingMessage = lines[1]?.trim() === "Its closing message:";
+  if (hasClosingMessage && /^Background subagent \S+ finished\.$/.test(lines[0]) || /^Background subagent \S+ (?:finished(?: and will do no further work unless you send it more\.|\. It cannot receive follow-up messages\.)|(?:was stopped|ran out of room|failed|ended abnormally \([^)]+\)) before it finished\.|declined the task\.)$/.test(lines[0])) {
+    if (!hasClosingMessage) return "";
+    lines.splice(0, 2);
+  }
+  for (const line of lines) {
+    const plain = cleanCaption(line).replace(/^(?:[-*+]\s+|\d+[.)]\s+|>\s*)/, "").trim();
+    if (!plain || /^(?:`{3,}|~{3,})/.test(plain) || /^[\s#*>_`~+\-]+$/.test(plain) || /^\d+[.)]$/.test(plain)) continue;
+    const chars = Array.from(plain);
+    return chars.length > 140 ? `${chars.slice(0, 139).join("")}…` : chars.join("");
+  }
+  return "";
+}
+__name(historicalExcerpt, "historicalExcerpt");
 function workerCaption(row) {
-  return cleanCaption(row.caption?.text || currentReply(row) || (row.terminalText ? msg("保留了历史报告，本轮情况待核实", "Historical report available; current run unverified") : msg("暂无任务摘要", "No task summary available")));
+  const captionText = row.caption?.text;
+  const isGenericHistorical = row.state === "settled" && (!captionText || captionText === "已收到历史结果" || captionText === "Received a previous result");
+  const historical = isGenericHistorical && row.terminalText ? historicalExcerpt(row.terminalText) : "";
+  return cleanCaption(historical || captionText || currentReply(row) || (row.terminalText ? msg("保留了历史报告，本轮情况待核实", "Historical report available; current run unverified") : msg("暂无任务摘要", "No task summary available")));
 }
 __name(workerCaption, "workerCaption");
 function collaboration(row) {
@@ -10180,7 +10201,7 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
   );
 }
 __name(WorkerCard, "WorkerCard");
-function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, focused, ghosting, onFocus }) {
+function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, focused, ghosting, onFocus, bestScore }) {
   const { rows, challenge } = group;
   const relations = groupRelations(rows);
   const byId = new Map(rows.map((row) => [row.childId, row]));
@@ -10191,8 +10212,10 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
   }, [anchors, group.key]);
   const positions = [0, 0, 0];
   const activeColumns = [1, 2, 3].filter((column) => rows.some((row) => workerColumn(row) === column));
+  const hasColumnHeaders = activeColumns.length > 1 || rows.some((row) => Boolean(collaboration(row).role));
   const labels2 = [msg("拆解与基线", "Planning & baseline"), msg("并行求解", "Parallel solving"), msg("交叉核对", "Cross-checking")];
   const tone = groupTone(group);
+  const formattedScore = Number.isFinite(bestScore) ? Number(bestScore.toFixed(2)) : null;
   return h(
     "section",
     {
@@ -10232,17 +10255,22 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
         "span",
         { className: "pg-constellation-branch-meta" },
         h("span", null, group.identity),
-        h("span", null, running ? msg(`${running} 运行中`, `${running} running`) : msg(`${rows.length} 任务`, `${rows.length} task${rows.length === 1 ? "" : "s"}`))
+        h(
+          "span",
+          { className: "pg-constellation-branch-badges" },
+          formattedScore !== null ? h("span", { className: "pg-constellation-branch-score" }, msg(`最佳 ${formattedScore}`, `Best ${formattedScore}`)) : null,
+          h("span", null, running ? msg(`${running} 运行中`, `${running} running`) : msg(`${rows.length} 任务`, `${rows.length} task${rows.length === 1 ? "" : "s"}`))
+        )
       )
     ),
     h(
       "div",
-      { className: "pg-constellation-branch-workers" },
-      ...activeColumns.map((column, index) => h("div", {
+      { className: "pg-constellation-branch-workers", "data-headers": hasColumnHeaders },
+      ...hasColumnHeaders ? activeColumns.map((column, index) => h("div", {
         key: `column-${column}`,
         className: "pg-collaboration-column",
         style: { "--pg-map-column": index + 1 }
-      }, labels2[column - 1])),
+      }, labels2[column - 1])) : [],
       ...rows.map((row, index) => {
         const column = workerColumn(row);
         const position = ++positions[column - 1];
@@ -10263,14 +10291,14 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
             onFocus(group, false);
             cardProps.onSelect(selected);
           }, "onSelect"),
-          style: { "--pg-map-column": activeColumns.indexOf(column) + 1, "--pg-map-row": position + 1 }
+          style: { "--pg-map-column": activeColumns.indexOf(column) + 1, "--pg-map-row": hasColumnHeaders ? position + 1 : position }
         });
       })
     )
   );
 }
 __name(ChallengeGroup, "ChallengeGroup");
-function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
+function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, challengeBestScore, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
   const language = usePluginLanguage();
   const [chosen, setChosen] = React24.useState(null);
   const [filter, setFilter] = React24.useState("all");
@@ -10651,6 +10679,7 @@ function CollaborationMap({ rows, selectedTask, onSelect, active = true, heading
             nodes,
             anchors: anchors.current,
             focused: group.key === effectiveFocusKey,
+            bestScore: typeof challengeBestScore === "function" ? challengeBestScore(group) : void 0,
             ghosting: runningGroups.length > 0 && entries.some(groupHistorical),
             onFocus: focusChallenge
           })),
@@ -12544,17 +12573,17 @@ function ControllerPanel(props) {
   const childInfo = row && sessions.byId[row.childId];
   const childProjection = row && sessions.projectionsBySession?.[row.childId];
   const cwd = row && row.mode !== "external" && (!childInfo?.parentId || childInfo.parentId === expectedId) && ((childProjection?.state === "ready" ? childProjection.values : childInfo?.projectionValues)?.workingDirectory || childInfo?.cwd);
+  const challengeBestScore = /* @__PURE__ */ __name(({ challenge, rows }) => challengeProgress2(
+    challenge,
+    rows,
+    receiptStates,
+    ownerStates,
+    challenge.baseUrl === configuredBase ? taskAccount : void 0,
+    challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : void 0,
+    challenge.baseUrl === configuredBase ? accountResults?.observations : void 0
+  ).bestScore, "challengeBestScore");
   const challengeActions = /* @__PURE__ */ __name(({ challenge, rows }) => {
-    const progress = challengeProgress2(
-      challenge,
-      rows,
-      receiptStates,
-      ownerStates,
-      challenge.baseUrl === configuredBase ? taskAccount : void 0,
-      challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : void 0,
-      challenge.baseUrl === configuredBase ? accountResults?.observations : void 0
-    );
-    const score = progress.bestScore;
+    const score = challengeBestScore({ challenge, rows });
     return h(
       React27.Fragment,
       null,
@@ -12665,6 +12694,7 @@ function ControllerPanel(props) {
         pane.listHeading = node;
       }, "headingRef"),
       rowRefs: pane.rows,
+      challengeBestScore,
       renderChallengeActions: challengeActions
     })
   };

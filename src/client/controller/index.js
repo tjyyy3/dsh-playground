@@ -880,12 +880,12 @@ function ControllerPanel(props) {
   const childProjection = row && sessions.projectionsBySession?.[row.childId];
   const cwd = row && row.mode !== 'external' && (!childInfo?.parentId || childInfo.parentId === expectedId)
     && ((childProjection?.state === 'ready' ? childProjection.values : childInfo?.projectionValues)?.workingDirectory || childInfo?.cwd);
+  const challengeBestScore = ({ challenge, rows }) => challengeProgress(challenge, rows, receiptStates, ownerStates,
+    challenge.baseUrl === configuredBase ? taskAccount : undefined,
+    challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : undefined,
+    challenge.baseUrl === configuredBase ? accountResults?.observations : undefined).bestScore;
   const challengeActions = ({ challenge, rows }) => {
-    const progress = challengeProgress(challenge, rows, receiptStates, ownerStates,
-      challenge.baseUrl === configuredBase ? taskAccount : undefined,
-      challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : undefined,
-      challenge.baseUrl === configuredBase ? accountResults?.observations : undefined);
-    const score = progress.bestScore;
+    const score = challengeBestScore({ challenge, rows });
     return h(React.Fragment, null,
       Number.isFinite(score) ? h('span', { className: 'pg-collaboration-best' },
         msg(`我的最佳 ${Number(score.toFixed(2))}`, `My best ${Number(score.toFixed(2))}`)) : null,
@@ -967,7 +967,7 @@ function ControllerPanel(props) {
       destination: stageSelection?.sessionId === expectedId ? stageSelection.challenge : undefined,
       active: workbenchActive && view === 'controller' && controllerStage === 'map', selectedTask,
       onSelect: openDetailsRow, headingRef: (node) => { pane.listHeading = node; }, rowRefs: pane.rows,
-      renderChallengeActions: challengeActions }),
+      challengeBestScore, renderChallengeActions: challengeActions }),
   };
   const resultsProps = { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, railVisible,
     active: workbenchActive, items: accountResults?.items, taskRevision, submissionChanges: props.submissionChanges,

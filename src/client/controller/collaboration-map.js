@@ -30,8 +30,29 @@ function cleanCaption(text) {
   return out.replace(/\s+/g, ' ').trim();
 }
 
+function historicalExcerpt(text) {
+  const lines = String(text ?? '').trim().split(/\r\n?|[\n\v\f\u0085\u2028\u2029]/);
+  const hasClosingMessage = lines[1]?.trim() === 'Its closing message:';
+  if ((hasClosingMessage && /^Background subagent \S+ finished\.$/.test(lines[0]))
+    || /^Background subagent \S+ (?:finished(?: and will do no further work unless you send it more\.|\. It cannot receive follow-up messages\.)|(?:was stopped|ran out of room|failed|ended abnormally \([^)]+\)) before it finished\.|declined the task\.)$/.test(lines[0])) {
+    if (!hasClosingMessage) return '';
+    lines.splice(0, 2);
+  }
+  for (const line of lines) {
+    const plain = cleanCaption(line).replace(/^(?:[-*+]\s+|\d+[.)]\s+|>\s*)/, '').trim();
+    if (!plain || /^(?:`{3,}|~{3,})/.test(plain) || /^[\s#*>_`~+\-]+$/.test(plain) || /^\d+[.)]$/.test(plain)) continue;
+    const chars = Array.from(plain);
+    return chars.length > 140 ? `${chars.slice(0, 139).join('')}…` : chars.join('');
+  }
+  return '';
+}
+
 function workerCaption(row) {
-  return cleanCaption(row.caption?.text || currentReply(row) || (row.terminalText
+  const captionText = row.caption?.text;
+  const isGenericHistorical = row.state === 'settled'
+    && (!captionText || captionText === '已收到历史结果' || captionText === 'Received a previous result');
+  const historical = isGenericHistorical && row.terminalText ? historicalExcerpt(row.terminalText) : '';
+  return cleanCaption(historical || captionText || currentReply(row) || (row.terminalText
     ? msg('保留了历史报告，本轮情况待核实', 'Historical report available; current run unverified')
     : msg('暂无任务摘要', 'No task summary available')));
 }
@@ -211,7 +232,7 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
 
 }
 
-function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, focused, ghosting, onFocus }) {
+function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, focused, ghosting, onFocus, bestScore }) {
   const { rows, challenge } = group;
   const relations = groupRelations(rows);
   const byId = new Map(rows.map((row) => [row.childId, row]));
@@ -222,8 +243,10 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
   }, [anchors, group.key]);
   const positions = [0, 0, 0];
   const activeColumns = [1, 2, 3].filter((column) => rows.some((row) => workerColumn(row) === column));
+  const hasColumnHeaders = activeColumns.length > 1 || rows.some((row) => Boolean(collaboration(row).role));
   const labels = [msg('拆解与基线', 'Planning & baseline'), msg('并行求解', 'Parallel solving'), msg('交叉核对', 'Cross-checking')];
   const tone = groupTone(group);
+  const formattedScore = Number.isFinite(bestScore) ? Number(bestScore.toFixed(2)) : null;
   return h('section', { className: 'pg-collaboration-group pg-constellation-branch', hidden: !visible,
     'data-challenge-key': group.key, 'data-running': Boolean(running), 'data-focused': focused,
     'data-ghost': ghosting && groupHistorical(group) && !focused,
@@ -242,10 +265,12 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
         h('strong', null, challengeTitle(challenge))),
       h('span', { className: 'pg-constellation-branch-meta' },
         h('span', null, group.identity),
-        h('span', null, running ? msg(`${running} 运行中`, `${running} running`) : msg(`${rows.length} 任务`, `${rows.length} task${rows.length === 1 ? '' : 's'}`)))),
-    h('div', { className: 'pg-constellation-branch-workers' },
-      ...activeColumns.map((column, index) => h('div', { key: `column-${column}`, className: 'pg-collaboration-column',
-        style: { '--pg-map-column': index + 1 } }, labels[column - 1])),
+        h('span', { className: 'pg-constellation-branch-badges' },
+          formattedScore !== null ? h('span', { className: 'pg-constellation-branch-score' }, msg(`最佳 ${formattedScore}`, `Best ${formattedScore}`)) : null,
+          h('span', null, running ? msg(`${running} 运行中`, `${running} running`) : msg(`${rows.length} 任务`, `${rows.length} task${rows.length === 1 ? '' : 's'}`))))),
+    h('div', { className: 'pg-constellation-branch-workers', 'data-headers': hasColumnHeaders },
+      ...(hasColumnHeaders ? activeColumns.map((column, index) => h('div', { key: `column-${column}`, className: 'pg-collaboration-column',
+        style: { '--pg-map-column': index + 1 } }, labels[column - 1])) : []),
       ...rows.map((row, index) => {
         const column = workerColumn(row);
         const position = ++positions[column - 1];
@@ -257,14 +282,14 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
         return h(WorkerCard, { ...cardProps, key: row.childId, row, nodes: nodes.current, relations: relationText,
           nodeCode: `${['P', 'S', 'R'][column - 1]}${position}`, active: active && visible,
           onSelect: (selected) => { onFocus(group, false); cardProps.onSelect(selected); },
-          style: { '--pg-map-column': activeColumns.indexOf(column) + 1, '--pg-map-row': position + 1 } });
+          style: { '--pg-map-column': activeColumns.indexOf(column) + 1, '--pg-map-row': hasColumnHeaders ? position + 1 : position } });
       })));
 }
 
 /** rowRefs is a Map<childId, HTMLButtonElement>, or a React ref containing that Map.
  * renderChallengeActions({ challenge, rows }) renders the parent's verified actions.
  */
-export function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
+export function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, challengeBestScore, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
   const language = usePluginLanguage();
   const [chosen, setChosen] = React.useState(null);
   const [filter, setFilter] = React.useState('all');
@@ -525,6 +550,7 @@ export function CollaborationMap({ rows, selectedTask, onSelect, active = true, 
         h('div', { className: 'pg-constellation-branches' },
           ...visibleGroups.map((group) => h(ChallengeGroup, { key: group.key, group, visible: group.visible, active, cardProps,
             nodes, anchors: anchors.current, focused: group.key === effectiveFocusKey,
+            bestScore: typeof challengeBestScore === 'function' ? challengeBestScore(group) : undefined,
             ghosting: runningGroups.length > 0 && entries.some(groupHistorical), onFocus: focusChallenge })),
           effectiveFilter === 'all' && unlinked.length ? h('section', { className: 'pg-collaboration-extras' },
             h('h3', null, msg('没有对上赛题的任务', 'Tasks without a matched challenge')),

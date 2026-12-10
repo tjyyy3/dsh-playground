@@ -2,7 +2,7 @@ export const collaborationMapCss = `
 .pg-collaboration-map{min-width:0;color:var(--pg-text)}
 .pg-collaboration-map[hidden],.pg-collaboration-group[hidden]{display:none}
 .pg-collaboration-map h3{margin:0;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pg-collaboration-toolbar{display:flex;align-items:center;gap:10px;min-height:40px;margin-bottom:8px;padding:8px 12px;border:1px solid var(--pg-line);border-radius:12px 12px 0 0;background:var(--pg-panel)}
+.pg-collaboration-toolbar{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:10px;min-height:40px;margin-bottom:0;padding:8px 12px;border:1px solid var(--pg-line);border-radius:12px 12px 0 0;background:var(--pg-panel);box-shadow:0 4px 12px light-dark(rgb(15 23 42 / .05),rgb(0 0 0 / .28))}
 .pg-collaboration-filters{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .pg-collaboration-filter{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:4px 9px;border:1px solid var(--pg-control-line);border-radius:9999px;background:var(--pg-control);color:var(--pg-muted);font:500 11px var(--pg-font-body);white-space:nowrap;cursor:pointer}
 .pg-collaboration-filter[aria-pressed=true]{border-color:var(--pg-accent-line);background:var(--pg-accent-soft);color:var(--pg-accent)}
@@ -44,17 +44,19 @@ export const collaborationMapCss = `
 .pg-constellation-branch-anchor[aria-pressed=true]{border-color:var(--pg-accent);box-shadow:0 3px 12px color-mix(in srgb,var(--pg-accent) 12%,transparent)}
 .pg-constellation-branch-title{display:flex;align-items:center;gap:7px;min-width:0}
 .pg-constellation-branch-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}
-.pg-constellation-branch-dot{flex:none;width:7px;height:7px;border-radius:9999px;corner-shape:round;background:var(--pg-info)}
-.pg-constellation-branch-dot[data-tone=running]{background:var(--pg-success);box-shadow:0 0 7px color-mix(in srgb,var(--pg-success) 40%,transparent)}
+.pg-constellation-branch-dot{flex:none;width:7px;height:7px;border-radius:9999px;corner-shape:round;background:light-dark(#21633d,#34d399)}
+.pg-constellation-branch-dot[data-tone=running]{background:var(--pg-accent);box-shadow:0 0 7px color-mix(in srgb,var(--pg-accent) 45%,transparent)}
 .pg-constellation-branch-dot[data-tone=error]{background:var(--pg-error)}
-.pg-constellation-branch-meta{display:flex;justify-content:space-between;gap:8px;min-width:0;color:var(--pg-label);font:10px var(--pg-font-mono)}
+.pg-constellation-branch-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0;color:var(--pg-label);font:10px var(--pg-font-mono)}
 .pg-constellation-branch-meta>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:anywhere}
-.pg-constellation-branch-meta>span:last-child{flex:none}
+.pg-constellation-branch-badges{display:inline-flex;align-items:center;gap:6px;flex:none}
+.pg-constellation-branch-score{padding:1px 5px;border:1px solid var(--pg-accent-line);border-radius:4px;background:var(--pg-accent-soft);color:var(--pg-accent);font-weight:600;white-space:nowrap}
 .pg-constellation-branch-workers{display:grid;grid-template-columns:repeat(var(--pg-map-cols),minmax(150px,210px));grid-template-rows:24px repeat(var(--pg-branch-rows),auto);justify-content:start;align-items:center;gap:16px 48px;min-width:0}
+.pg-constellation-branch-workers[data-headers=false]{grid-template-rows:repeat(var(--pg-branch-rows),auto)}
 .pg-constellation-node{--pg-orb-color:light-dark(var(--pg-line-strong),color-mix(in srgb,var(--pg-text) 35%,var(--pg-line-strong)));position:relative;box-sizing:border-box;grid-column:var(--pg-map-column);grid-row:var(--pg-map-row);justify-self:center;display:flex;flex-direction:column;align-items:center;gap:14px;min-width:0;width:100%;max-width:276px;padding:10px 4px;border:0;border-radius:8px;background:transparent;color:var(--pg-text);font:inherit;text-align:center;cursor:pointer}
-.pg-constellation-node[data-tone=result]{--pg-orb-color:var(--pg-success)}
 .pg-constellation-node[data-role=solve]{--pg-orb-color:var(--pg-accent)}
 .pg-constellation-node[data-role=review],.pg-constellation-node[data-role=reviewer]{--pg-orb-color:var(--pg-info)}
+.pg-constellation-node[data-tone=result]{--pg-orb-color:light-dark(#21633d,#34d399)}
 .pg-constellation-node[data-tone=running]{--pg-orb-color:var(--pg-accent)}
 .pg-constellation-node[data-tone=warning]{--pg-orb-color:var(--pg-warning)}
 .pg-constellation-node[data-tone=error]{--pg-orb-color:var(--pg-error)}
