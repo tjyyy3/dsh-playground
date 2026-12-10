@@ -129,15 +129,105 @@ test('the scoped controller renderer mounts native content only for the verified
   const child = registrations.get('playground.controller.session').Component;
   const calls = [];
   const props = { sessionId: 'other', expectedId: 'controller', useSession: (select) => select({ openState: 'open', blank: false, awaitingFirstTurn: false, running: false }),
+    starterContext: { stage: 'output', challengeId: 'challenge' },
     useConversation: (select) => select({ activeTargets: new Set() }), useSessions: (select) => select({ byId: { other: { blank: false } } }),
     renderSlot: (...args) => { calls.push(args); return 'native'; } };
   assert.notEqual(render(child, props), 'native');
   assert.equal(calls.length, 0);
   assert.equal(text(render(child, { ...props, sessionId: 'controller' })).trim(), 'native');
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], ['playground.controller.content', { expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true, stage: undefined, onStageChange: undefined, map: undefined, telemetry: undefined }]);
+  assert.deepEqual(calls[0], ['playground.controller.content', { expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true, stage: undefined, onStageChange: undefined, map: undefined, telemetry: undefined, starterContext: props.starterContext }]);
   assert.notEqual(render(child, { ...props, sessionId: 'controller', useSession: (select) => select({ openState: 'error' }) }), 'native');
   assert.equal(calls.length, 1);
+});
+
+test('controller starter context follows task records, final scores and the focused challenge', async (t) => {
+  let rows = [];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: () => rows });
+  const context = () => panel.f.find(panel.stage(), (node) => node.type?.name === 'ControllerStarterScope').props.starterContext;
+  const updateRows = async (next) => {
+    rows = next;
+    panel.refresh(); panel.render(); panel.refreshTaskReader(); await settle();
+    return context();
+  };
+  assert.equal(context().stage, 'idle');
+  assert.equal(context().challengeId, undefined);
+  assert.equal((await updateRows([{ childId: 'maintenance', category: 'maintenance', state: 'running', challenge: railChallenge }])).stage, 'idle');
+  assert.equal((await updateRows([{ childId: 'unlinked', state: 'running' }])).stage, 'output');
+  assert.equal(context().challengeId, undefined);
+  const baseline = { childId: 'baseline', mode: 'continuable', state: 'running', challenge: railChallenge };
+  assert.equal((await updateRows([baseline])).challengeId, railChallenge.id);
+  assert.equal(context().challengeTitle, railChallenge.title);
+  let receipt = { attemptId: 1, score: 0, scoringState: { state: 'evaluating', scoreIsFinal: false } };
+  const workflow = { task: { challengeId: railChallenge.id, title: '任务标题', baseUrl: railBase + '/api' }, get receipt() { return receipt; } };
+  panel.props.useSessions = (select) => select({ ids: ['baseline'], byId: {
+    baseline: { id: 'baseline', parentId: 'controller', workspaceId: 'ws', projectionValues: { playgroundTask: workflow } },
+  } });
+  assert.equal(context().challengeId, railChallenge.id, 'API and website bases identify the same challenge');
+  assert.equal(context().challengeTitle, railChallenge.title, 'the linked English title survives a localized task title');
+  for (const pending of [
+    receipt,
+    { attemptId: 1, score: 82, scoringState: { state: 'provisional', provisionalScore: 82 } },
+    { attemptId: 1, score: 82, scoringState: 'scored' },
+    { attemptId: 1, score: 82, scoringState: { state: 'final', scoreIsFinal: true }, status: 'failed' },
+    { attemptId: 1, scoringState: { state: 'final', scoreIsFinal: true } },
+  ]) {
+    receipt = pending;
+    assert.equal(context().stage, 'output', 'blind, pending, failed and nonnumeric results do not count as scored');
+  }
+  receipt = { attemptId: 1, score: 0, scoringState: { state: 'final', scoreIsFinal: true } };
+  assert.equal(context().stage, 'scored', 'a verified final zero is a score');
+  const other = { ...baseline, childId: 'other', challenge: { ...railChallenge, id: 'other-challenge', title: 'Other challenge' } };
+  await updateRows([baseline, other]);
+  assert.equal(context().challengeId, undefined, 'multiple linked challenges keep the editable placeholder');
+  assert.equal(context().stage, 'scored', 'a linked score still selects scored templates when no challenge is focused');
+  panel.selectTask('other');
+  assert.equal(context().challengeId, 'other-challenge');
+  assert.equal(context().stage, 'output', 'another challenge score cannot advance the focused challenge');
+  panel.selectTask('baseline');
+  assert.equal(context().stage, 'scored');
+  await updateRows([baseline, { ...other, challenge: { ...railChallenge, baseUrl: 'https://other.example.test' } }]);
+  panel.f.find(panel.inspector(), (node) => node.type === 'button' && text(node) === '关闭详情').props.onClick();
+  assert.equal(context().challengeId, undefined, 'identical IDs from different platforms are ambiguous');
+  const originalWorkspaces = panel.props.useWorkspaces;
+  panel.props.useWorkspaces = (select) => select({ ...originalWorkspaces((value) => value), archivedSessionIds: ['baseline'] });
+  await updateRows([baseline]);
+  assert.equal(context().stage, 'idle', 'archived task rows do not advance starter stage');
+  assert.equal(context().challengeId, undefined, 'archived task rows do not interpolate their challenge');
+  panel.props.useWorkspaces = originalWorkspaces;
+});
+
+test('controller starter context uses saved challenge links before task polling succeeds', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [] });
+  panel.props.controllerTasks = async () => ({ kind: 'unavailable' });
+  panel.props.useSessions = (select) => select({ ids: ['controller'], byId: { controller: { id: 'controller', projectionValues: {
+    playgroundController: { sessionId: 'controller', workspaceId: 'ws', taskChallenges: { saved: railChallenge } },
+  } } } });
+  panel.refresh(); panel.render(); panel.refreshTaskReader(); await settle();
+  const context = panel.f.find(panel.stage(), (node) => node.type?.name === 'ControllerStarterScope').props.starterContext;
+  assert.equal(context.stage, 'output');
+  assert.equal(context.challengeId, railChallenge.id);
+  assert.equal(context.challengeTitle, railChallenge.title);
+});
+
+test('controller starter context uses only linked platform scores from the current result scope', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'child', state: 'running', challenge: railChallenge }] });
+  const { f } = panel;
+  f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'account' }, railBase);
+  const context = () => f.find(panel.stage(), (node) => node.type?.name === 'ControllerStarterScope').props.starterContext;
+  const results = (fields) => f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader').props.onResults({
+    account: 'account', baseUrl: railBase, items: [], evidence: [], ...fields,
+  });
+  const final = { id: 1, authorId: 'account', challengeId: 'unrelated', score: 88, scoringState: { state: 'final', scoreIsFinal: true } };
+  results({ items: [final] });
+  assert.equal(context().stage, 'output', 'an unrelated challenge score is ignored');
+  const pending = { ...final, id: 2, challengeId: railChallenge.id, score: 0, scoringState: { state: 'evaluating', scoreIsFinal: false } };
+  results({ items: [pending] });
+  assert.equal(context().stage, 'output');
+  results({ items: [{ ...pending, scoringState: { state: 'final', scoreIsFinal: true } }] });
+  assert.equal(context().stage, 'scored');
+  f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'other-account' }, railBase);
+  assert.equal(context().stage, 'output', 'a previous account snapshot is ignored');
 });
 
 test('starter switches replace an untouched preset and append after personal edits with attachments', async (t) => {

@@ -15,7 +15,7 @@ import { ReleaseStatusPanel, ReleaseIndicator, ReleaseUpgradeNotice } from '../s
 import { controllerMessage } from './messages.js';
 import { codexCss, ExternalCodexChats } from './codex-chats.js';
 import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
-import { ControllerStarterScope } from './starters.js';
+import { ControllerStarterScope, resolveControllerStarterContext } from './starters.js';
 import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader, useNoticeEnabled } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
 import { HomePanel, useHomeSections } from '../home/index.js';
@@ -59,7 +59,7 @@ const controllerViews = [['chat', () => msg('对话', 'Chat')], [TRAJECTORY_VIEW
 }));
 const [chatView, trajectoryView] = controllerViews;
 
-function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry }) {
+function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, starterContext }) {
   usePluginLanguage();
   const session = useSession((value) => value);
   const conversation = useConversation((value) => value);
@@ -73,12 +73,12 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
   const settling = shellPhase === 'blank' && session.openState === 'loading' && blank !== true
     || session.subagent?.address.mode === 'continuable' && session.subagent.parentAvailable === undefined;
   const hero = shellPhase === 'blank' && (session.openState === 'open' || blank === true);
-  return renderSlot('playground.controller.content', { expectedId, stage, onStageChange, map, telemetry,
+  return renderSlot('playground.controller.content', { expectedId, stage, onStageChange, map, telemetry, starterContext,
     phase: settling ? 'settling' : hero ? 'hero' : 'active', hero,
     canSwitchView: shellPhase === 'active' && !settling });
 }
 
-function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, starterContext }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
   const viewRequest = useStore?.((value) => value.viewRequest);
@@ -101,7 +101,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
         h('span', { className: 'pg-controller-view-short', 'aria-hidden': true },
           id === 'map' ? msg('协同图谱', 'Map') : id === 'trajectory' ? msg('轨迹', 'Trace') : label)))), telemetry),
     h('div', { className: 'pg-controller-native-stage', style: { display: displayed === 'map' ? 'none' : 'flex' } },
-    h(ControllerStarterScope, { sessionId, initializeDraft,
+    h(ControllerStarterScope, { sessionId, initializeDraft, starterContext,
       enabled: displayed === 'chat' && phase !== 'settling' && sessionId === expectedId },
     renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, { slots: view.slots }))),
     h('div', { className: 'pg-controller-map-stage', hidden: displayed !== 'map' }, map));
@@ -280,7 +280,8 @@ function ControllerPanel(props) {
   const [selectedTask, setSelectedTask] = React.useState('');
   const [stageSelection, setStageSelection] = React.useState(null);
   const controllerStage = stageSelection?.sessionId === expectedId ? stageSelection.view : 'chat';
-  const setControllerStage = (view) => setStageSelection({ sessionId: expectedId, view });
+  const setControllerStage = (view) => setStageSelection((previous) => ({ sessionId: expectedId, view,
+    challenge: previous?.sessionId === expectedId ? previous.challenge : undefined }));
   const railVisible = showTasks;
   const [taskActionStatus, setTaskActionStatus] = React.useState('');
   const [pane] = React.useState(() => ({ toggle: null, body: null, heading: null, inspector: null, rows: new Map(),
@@ -525,6 +526,9 @@ function ControllerPanel(props) {
     try {
       await openControllerChat(state.sessionId);
       selectController(state.sessionId);
+      const challenge = { ...state.challenge, baseUrl: webRootOf(state.context?.webBase || configuredBase) };
+      setStageSelection({ sessionId: state.sessionId, view: 'chat', challenge });
+      setSelectedTask('');
       if (state.linked) {
         const value = await controllerChallengeTasks?.({ workspaceId: state.workspaceId, sessionId: state.sessionId, challengeId: state.challenge.id }).catch(() => undefined);
         if (value?.kind !== 'ready' || value.missingLinkedChildren || !value.linkedChildIds?.length || !state.childIds.every((id) => value.linkedChildIds.includes(id))) {
@@ -534,8 +538,7 @@ function ControllerPanel(props) {
         setIncludeChallengeId(state.challenge.id);
         setTaskSnapshot({ workspaceId: state.workspaceId, sessionId: state.sessionId, value, updatedAt: Date.now() });
         const target = value.rows.find((row) => state.childIds.includes(row.childId) && row.challenge?.id === state.challenge.id)?.challenge;
-        setStageSelection({ sessionId: state.sessionId, view: 'map',
-          challenge: target && { baseUrl: target.baseUrl, id: target.id } });
+        setStageSelection({ sessionId: state.sessionId, view: 'map', challenge: target ?? challenge });
         setShowTasks(true);
         setSelectedTask(state.childIds.length === 1 ? state.childIds[0] : '');
       }
@@ -951,6 +954,10 @@ function ControllerPanel(props) {
   }
   const collaboration = {
     stage: controllerStage,
+    starterContext: resolveControllerStarterContext({ taskRows, workflowTasks, attemptsByChallenge, knownLinks,
+      archivedSessionIds: workspaces.archivedSessionIds,
+      focusedChallenge: (row && !workspaces.archivedSessionIds?.includes(row.childId) ? row.challenge : undefined)
+        ?? (stageSelection?.sessionId === expectedId ? stageSelection.challenge : undefined) }),
     onStageChange: (stage) => {
       setControllerStage(stage);
       if (stage === 'map') {
@@ -964,7 +971,8 @@ function ControllerPanel(props) {
       failed: tasks?.kind === 'unavailable', onRefresh: refreshTaskList, notice: !railVisible && controllerMessage(taskActionStatus),
       projectionError: !railVisible && projectionError,
       updatedAt: tasks?.kind === 'ready' ? taskSnapshot.updatedAt : undefined,
-      destination: stageSelection?.sessionId === expectedId ? stageSelection.challenge : undefined,
+      destination: stageSelection?.sessionId === expectedId && stageSelection.challenge
+        ? { baseUrl: stageSelection.challenge.baseUrl, id: stageSelection.challenge.id } : undefined,
       active: workbenchActive && view === 'controller' && controllerStage === 'map', selectedTask,
       onSelect: openDetailsRow, headingRef: (node) => { pane.listHeading = node; }, rowRefs: pane.rows,
       renderChallengeActions: challengeActions }),

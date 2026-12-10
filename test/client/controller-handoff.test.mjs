@@ -214,41 +214,41 @@ test('controller starters only fill on selection and can copy without altering t
   const renderPreview = (sessionId = 'A') => f.find(overlay(sessionId), (node) => node.props?.['data-visible'] === true);
   const button = (label) => f.find(render(), buttonLabelled(label));
   const click = (label) => button(label).props.onClick();
-  assert.equal(findAll(render(), (node) => node.type === 'button').length, 5);
+  assert.equal(findAll(render(), (node) => node.type === 'button').length, 2);
   assert.deepEqual(requests, []);
   assert.equal(f.render(dock, { sessionId: 'A' }), null);
   assert.equal(f.renderScoped(provider(), dock, { sessionId: 'B' }), null);
-  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
+  button('Assign baseline run').props.onPointerEnter({ pointerType: 'mouse' });
   assert.match(text(renderPreview()), /\[challenge ID\]/);
   assert.equal(overlay().props['aria-hidden'], true);
   assert.equal(overlay('B'), null);
   assert.deepEqual(requests, []);
-  button('Review results').props.onPointerLeave();
+  button('Assign baseline run').props.onPointerLeave();
   assert.equal(renderPreview(), undefined);
-  button('Review the plan first').props.onFocus({ currentTarget: { matches: () => true } });
+  button('Explain & plan validation').props.onFocus({ currentTarget: { matches: () => true } });
   assert.match(text(renderPreview()), /validation plan/);
-  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
-  assert.match(text(renderPreview()), /questionable findings/);
-  button('Review results').props.onPointerLeave();
+  button('Assign baseline run').props.onPointerEnter({ pointerType: 'mouse' });
+  assert.match(text(renderPreview()), /baseline run/);
+  button('Assign baseline run').props.onPointerLeave();
   assert.match(text(renderPreview()), /validation plan/);
-  button('Review the plan first').props.onBlur();
-  button('Review results').props.onPointerEnter({ pointerType: 'mouse' });
-  button('Review the plan first').props.onFocus({ currentTarget: { matches: () => true } });
+  button('Explain & plan validation').props.onBlur();
+  button('Assign baseline run').props.onPointerEnter({ pointerType: 'mouse' });
+  button('Explain & plan validation').props.onFocus({ currentTarget: { matches: () => true } });
   assert.match(text(renderPreview()), /validation plan/);
-  button('Review the plan first').props.onBlur();
-  assert.match(text(renderPreview()), /questionable findings/);
-  click('Review the plan first');
+  button('Explain & plan validation').props.onBlur();
+  assert.match(text(renderPreview()), /baseline run/);
+  click('Explain & plan validation');
   assert.equal(renderPreview(), undefined);
   const prompt = requests[0][1];
   assert.match(prompt, /\[challenge ID\].*Wait for my confirmation/);
   assert.match(text(render()), /Edit it before sending/);
   assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
-  click('Review results');
-  assert.match(requests.at(-1)[1], /\[challenge ID\].*Wait for my confirmation/i);
+  click('Assign baseline run');
+  assert.match(requests.at(-1)[1], /\[challenge ID\].*registered workspace/i);
   input = { draft: requests.at(-1)[1] };
   result = 'replaced';
-  click('Check progress');
-  assert.match(requests.at(-1)[1], /\[challenge ID\].*conclusions/);
+  click('Explain & plan validation');
+  assert.match(requests.at(-1)[1], /\[challenge ID\].*validation plan/);
   assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
   const copied = [];
   let denied = false;
@@ -258,24 +258,24 @@ test('controller starters only fill on selection and can copy without altering t
   } } }));
   input = { draft: 'User text' };
   result = 'appended';
-  click('Review the plan first');
+  click('Explain & plan validation');
   result = 'unchanged-with-copy';
-  click('Review the plan first');
+  click('Explain & plan validation');
   await click('Copy suggestion');
   input = { draft: '', attachmentIds: ['image'] };
   result = 'applied';
-  click('Review the plan first');
+  click('Explain & plan validation');
   result = 'unchanged';
-  click('Review the plan first');
+  click('Explain & plan validation');
   await click('Copy suggestion');
   assert.deepEqual(copied, [prompt, prompt]);
   input = { draft: prompt, attachmentIds: [] };
-  click('Review the plan first');
+  click('Explain & plan validation');
   assert.equal(f.find(render(), buttonLabelled('Copy suggestion')), undefined);
   copied.length = 0;
   for (const fallback of ['preserved', 'blocked', 'stale']) {
     result = fallback;
-    click('Review the plan first');
+    click('Explain & plan validation');
     assert.ok(f.find(render(), buttonLabelled('Copy suggestion')));
   }
   assert.deepEqual(copied, []);
@@ -286,6 +286,150 @@ test('controller starters only fill on selection and can copy without altering t
   assert.ok(text(render()).includes(prompt));
   assert.equal(requests.length, 11);
   assert.ok(requests.every(([id]) => id === 'A'));
+});
+
+for (const language of ['zh', 'en']) {
+  test(`controller starter stages update editable prompts and discard stale previews in ${language}`, async (t) => {
+    const f = await clientFixture(t, {}, { localStorage: { getItem: (key) => key.endsWith('ui-language') ? language : null } });
+    const { Component } = f.registrations.get('playground.controller.content');
+    const requests = [];
+    const props = { sessionId: 'A', expectedId: 'A', phase: 'active', useControllerTrajectory: () => false,
+      renderFactorySlot: () => null, initializeDraft: (...args) => { requests.push(args); return 'applied'; } };
+    const provider = () => {
+      const scope = f.find(f.render(Component, props), (node) => node.type?.name === 'ControllerStarterScope');
+      return f.render(scope.type, scope.props);
+    };
+    const dock = f.registrations.get('playground.controller.starters').Component;
+    const preview = f.registrations.get('playground.controller.starter-preview').Component;
+    const render = () => f.renderScoped(provider(), dock, { sessionId: 'A' });
+    const overlay = () => f.renderScoped(provider(), preview, { sessionId: 'A' });
+    const buttons = () => findAll(render(), (node) => node.type === 'button');
+    const placeholder = language === 'zh' ? '［题号］' : '[challenge ID]';
+    const note = language === 'zh' ? '我的补充判断：……' : 'my domain note: ...';
+    assert.ok(buttons()[0].props['aria-description'].includes(placeholder));
+    const stages = language === 'zh' ? [
+      ['idle', ['读懂赛题并列验证计划', '派给 Agent 跑一版基线']],
+      ['output', ['建本地代理评测并跑边界自检', '复核产物并准备提交']],
+      ['scored', ['基于本次得分规划下一轮优化', '对比上次提交改动']],
+    ] : [
+      ['idle', ['Explain & plan validation', 'Assign baseline run']],
+      ['output', ['Build local proxy eval & checks', 'Review artifacts for submission']],
+      ['scored', ['Plan next iteration from score', 'Compare with last submission']],
+    ];
+    for (const [stage, labels] of stages) {
+      props.starterContext = { stage, challengeId: 'challenge-one', challengeTitle: '  Boundary\n study  ', challengeTitleZh: '  边界\n研究  ' };
+      assert.equal(overlay().props['data-previewing'], false, 'a new starter set reveals the existing draft');
+      assert.equal(f.find(overlay(), (node) => node.props?.['data-visible'] === true), undefined);
+      assert.deepEqual(buttons().map(text), labels);
+      assert.doesNotMatch(text(render()), /了解进度|补充专业判断|Check progress|Add domain insight/);
+      buttons()[0].props.onPointerEnter({ pointerType: 'touch' });
+      assert.equal(overlay().props['data-previewing'], false);
+      buttons()[0].props.onPointerEnter({ pointerType: 'mouse' });
+      const visible = f.find(overlay(), (node) => node.props?.['data-visible'] === true);
+      assert.ok(text(visible).includes(language === 'zh' ? '「边界 研究」（challenge-one）' : '"Boundary study" (challenge-one)'));
+      assert.ok(text(visible).includes(note));
+      assert.ok(!text(visible).includes(placeholder));
+      assert.equal(requests.length, stages.findIndex(([name]) => name === stage), 'hover never initializes or sends a draft');
+      const suggestion = buttons()[1];
+      suggestion.props.onClick();
+      assert.deepEqual(requests.at(-1), ['A', suggestion.props['aria-description']]);
+      buttons()[0].props.onFocus({ currentTarget: { matches: () => true } });
+      assert.equal(overlay().props['data-previewing'], true);
+    }
+    props.starterContext = { stage: 'scored', challengeId: 'challenge-two' };
+    assert.equal(overlay().props['data-previewing'], false, 'a different challenge clears a preview even with the same labels');
+    assert.ok(buttons()[0].props['aria-description'].includes('challenge-two'));
+    assert.ok(!buttons()[0].props['aria-description'].includes('challenge-one'));
+    props.starterContext = { stage: 'idle' };
+    assert.ok(buttons()[0].props['aria-description'].includes(placeholder));
+    assert.equal(overlay().props['data-previewing'], false, 'returning to a prior stage does not restore its old preview');
+  });
+}
+
+test('starter previews remeasure each set and dismiss with Escape without intercepting the next Enter', async (t) => {
+  const f = await clientFixture(t);
+  const { Component } = f.registrations.get('playground.controller.content');
+  const props = { sessionId: 'A', expectedId: 'A', phase: 'active', useControllerTrajectory: () => false,
+    renderFactorySlot: () => null, initializeDraft: () => assert.fail('preview must not initialize a draft') };
+  const provider = () => {
+    const scope = f.find(f.render(Component, props), (node) => node.type?.name === 'ControllerStarterScope');
+    return f.render(scope.type, scope.props);
+  };
+  const dock = f.registrations.get('playground.controller.starters').Component;
+  const preview = f.registrations.get('playground.controller.starter-preview').Component;
+  const listeners = new Map();
+  const observers = new Set();
+  const space = new Map();
+  let removed = 0;
+  let height = 80;
+  const card = { style: { setProperty: (key, value) => space.set(key, value), removeProperty: (key) => { removed++; space.delete(key); } },
+    querySelector: () => editor };
+  const viewport = { getBoundingClientRect: () => ({ top: 20 }) };
+  const editor = { closest: () => viewport, getBoundingClientRect: () => ({ left: 30, width: 400 }) };
+  const anchor = { getBoundingClientRect: () => ({ left: 10, top: 10 }) };
+  const browser = {
+    getComputedStyle: () => ({ paddingLeft: '12px', paddingRight: '12px', paddingTop: '8px', fontSize: '14px', lineHeight: '20px' }),
+    ResizeObserver: class {
+      constructor(callback) { this.callback = callback; observers.add(this); }
+      observe() {}
+      disconnect() { observers.delete(this); }
+    },
+  };
+  const overlayNode = { style: {}, dataset: {}, ownerDocument: { defaultView: browser },
+    closest: (selector) => selector === '[data-composer-card]' ? card : anchor, get offsetHeight() { return height; } };
+  const seat = { addEventListener: (key, listener) => listeners.set(key, listener), removeEventListener: (key) => listeners.delete(key) };
+  f.setCommitRefs((tree) => {
+    const overlay = f.find(tree, (node) => node.props?.className === 'pg-starter-preview');
+    if (overlay) overlay.props.ref.current = overlayNode;
+    const dock = f.find(tree, (node) => node.props?.className === 'pg-controller-starters');
+    if (dock) dock.props.ref.current = { closest: () => seat };
+  });
+  const render = () => f.renderScoped(provider(), dock, { sessionId: 'A' });
+  const overlay = () => f.renderScoped(provider(), preview, { sessionId: 'A' });
+  const hover = () => findAll(render(), (node) => node.type === 'button')[0].props.onPointerEnter({ pointerType: 'mouse' });
+  const key = (name) => {
+    let prevented = false;
+    let stopped = false;
+    listeners.get('keydown')?.({ key: name, target: { closest: (selector) => selector === '[data-composer-input]' ? editor : null },
+      preventDefault: () => { prevented = true; }, stopPropagation: () => { stopped = true; } });
+    return { prevented, stopped };
+  };
+  overlay();
+  assert.equal(space.get('--pg-starter-preview-space'), '88px');
+  assert.equal(observers.size, 1);
+  assert.deepEqual([overlayNode.style.left, overlayNode.style.width, overlayNode.style.top], ['32px', '376px', '18px']);
+  hover(); render();
+  assert.equal(overlay().props['data-previewing'], true);
+  assert.deepEqual(key('Escape'), { prevented: true, stopped: false });
+  assert.equal(overlay().props['data-previewing'], false);
+  render();
+  assert.equal(listeners.size, 0);
+  assert.deepEqual(key('Enter'), { prevented: false, stopped: false });
+  hover(); render();
+  assert.deepEqual(key('Enter'), { prevented: true, stopped: true }, 'Enter reveals a hidden draft before it can send');
+  assert.equal(overlay().props['data-previewing'], false);
+  hover(); render();
+  listeners.get('beforeinput')({ target: { closest: () => editor } });
+  assert.equal(overlay().props['data-previewing'], false);
+  hover(); render();
+  for (const [stage, nextHeight] of [['output', 120], ['scored', 100], ['idle', 80]]) {
+    height = nextHeight;
+    props.starterContext = { stage };
+    assert.equal(overlay().props['data-previewing'], false);
+    render();
+    assert.equal(listeners.size, 0, 'stage changes remove handlers for the previous preview');
+    assert.equal(space.get('--pg-starter-preview-space'), `${nextHeight + 8}px`);
+    assert.equal(observers.size, 1, 'the previous ResizeObserver is disconnected');
+  }
+  assert.equal(removed, 3);
+  height = 140;
+  for (const observer of observers) observer.callback();
+  assert.equal(space.get('--pg-starter-preview-space'), '148px');
+  f.unmount(preview);
+  f.unmount(dock);
+  assert.equal(space.size, 0);
+  assert.equal(observers.size, 0);
+  assert.equal(overlayNode.dataset.positioned, undefined);
 });
 
 test('[onboarding] Home and handoff report the same workspace-scoped provider check', async (t) => {
@@ -372,6 +516,13 @@ test('a Home alert confirms a chosen workspace and named controller even when on
   await sending;
   assert.equal(h.modal(), undefined);
   assert.deepEqual(h.calls.at(-1), ['open', 'main-one']);
+  const collaboration = () => h.f.find(h.view(), (node) => node.type === 'controller-slot').props.data;
+  assert.equal(collaboration().starterContext.stage, 'idle');
+  assert.equal(collaboration().starterContext.challengeId, challengeCard.id);
+  assert.equal(collaboration().starterContext.challengeTitle, challengeCard.titleZh);
+  collaboration().onStageChange('map');
+  collaboration().onStageChange('chat');
+  assert.equal(collaboration().starterContext.challengeId, challengeCard.id, 'switching views preserves the handed-off challenge');
   assert.deepEqual(findAll(await h.notices(), (node) => node.type === 'h3').map(text), ['Another contest']);
   assert.deepEqual(reads.filter((item) => item.action === 'challenge'), Array(2).fill({ action: 'challenge', challengeId: challengeCard.id }));
 });
