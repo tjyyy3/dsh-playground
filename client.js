@@ -11393,7 +11393,7 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
     delegationNotice,
     telemetry: telemetry && h(CollaborationTelemetry, {
       ...telemetry.props,
-      controllerRunning: telemetry.props.controllerRunning || session.running === true || conversation.activeTargets.size > 0
+      controllerRunning: telemetry.props.controllerRunning || session.running === true
     }),
     phase: settling ? "settling" : hero ? "hero" : "active",
     hero,

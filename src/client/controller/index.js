@@ -75,7 +75,7 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
   const hero = shellPhase === 'blank' && (session.openState === 'open' || blank === true);
   return renderSlot('playground.controller.content', { expectedId, stage, onStageChange, map, delegationNotice,
     telemetry: telemetry && h(CollaborationTelemetry, { ...telemetry.props,
-      controllerRunning: telemetry.props.controllerRunning || session.running === true || conversation.activeTargets.size > 0 }),
+      controllerRunning: telemetry.props.controllerRunning || session.running === true }),
     phase: settling ? 'settling' : hero ? 'hero' : 'active', hero,
     canSwitchView: shellPhase === 'active' && !settling });
 }

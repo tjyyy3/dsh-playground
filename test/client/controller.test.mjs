@@ -90,19 +90,27 @@ test('single-session notice dismissal belongs to the selected workspace', async 
   assert.equal(notice(), undefined);
 });
 
-test('controller telemetry uses live session running and active-target signals', async (t) => {
-  const panel = await codexSidebarFixture(t, undefined, { taskRows: [] });
-  const slot = panel.f.find(panel.render(), (node) => node.props?.name === 'playground.controller.session');
-  const Session = panel.f.registrations.get('playground.controller.session').Component;
-  for (const [running, activeTargets] of [[true, new Set()], [false, new Set(['turn'])], [false, new Set()]]) {
-    const content = panel.f.render(Session, { ...slot.props.data, sessionId: 'controller',
-      useSession: (select) => select({ openState: 'open', blank: false, running }),
-      useConversation: (select) => select({ activeTargets }), useSessions: panel.props.useSessions,
-      renderSlot: (_name, data) => ({ type: 'content', props: data }),
-    });
-    const telemetry = panel.f.render(content.props.telemetry.type, content.props.telemetry.props);
-    if (running || activeTargets.size) assert.match(text(telemetry), /主控运行中.*0 待处理.*正在主控对话中执行/);
-    else assert.equal(telemetry, null);
+test('controller telemetry ignores open targets and uses only the live session running state', async (t) => {
+  for (const [running, activeTargets] of [[true, new Set()], [false, new Set(['turn'])], [false, new Set()]]) for (const language of ['zh-CN', 'en']) {
+    const panel = await codexSidebarFixture(t, undefined, { browser: { localStorage: { getItem: () => language } }, taskRows: [] });
+    const slot = panel.f.find(panel.render(), (node) => node.props?.name === 'playground.controller.session');
+    const Session = panel.f.registrations.get('playground.controller.session').Component;
+    for (const taskRows of [undefined, [{ childId: 'idle', state: 'settled', terminalText: 'Completed' }]]) {
+      const content = panel.f.render(Session, { ...slot.props.data, sessionId: 'controller',
+        useSession: (select) => select({ openState: 'open', blank: false, running }),
+        useConversation: (select) => select({ activeTargets }), useSessions: panel.props.useSessions,
+        renderSlot: (_name, data) => ({ type: 'content', props: data }),
+        telemetry: { props: { ...slot.props.data.telemetry.props, rows: taskRows } },
+      });
+      const telemetry = panel.f.render(content.props.telemetry.type, content.props.telemetry.props);
+      assert.equal(content.props.telemetry.props.controllerRunning, running);
+      if (running) {
+        assert.match(text(telemetry), language === 'en' ? /Controller running.*0 pending/ : /主控运行中.*0 待处理/);
+        if (!taskRows) assert.match(text(telemetry), language === 'en' ? /Working in controller chat/ : /正在主控对话中执行/);
+      }
+      else if (taskRows?.length) assert.match(text(telemetry), language === 'en' ? /0 running/ : /0 运行中/);
+      else assert.equal(telemetry, null);
+    }
   }
 });
 
