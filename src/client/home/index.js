@@ -2,6 +2,7 @@ import * as React from 'react';
 import { currentLanguage, msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { subagentCheck } from '../shared/subagent-check.js';
+import { removeBookmark, useBookmarks } from '../shared/bookmarks.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';
 import { competitionName, competitionStatusText, competitionValue, periodName, startingPeriod } from '../catalog/index.js';
@@ -206,7 +207,7 @@ function readiness({ workspace, inspection, authStatus, actions }) {
         homeAction(label, run)))));
 }
 
-function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions }) {
+function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions, savedList }) {
   const running = taskRows?.filter((row) => row.state === 'running').length;
   const { finalScore, referenceScore, scoring } = attemptScore(latest);
   const score = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
@@ -223,7 +224,7 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
             : referenceScore !== undefined ? msg(' · 参考分 ', ' · Reference score ') + score : ''))),
       h('div', { className: 'pg-home-actions' }, homeAction(msg('打开主控', 'Open controller'), actions.controller),
         homeAction(msg('看提交', 'View submissions'), actions.submissions)))
-      : readiness({ workspace, inspection, authStatus, actions }));
+      : readiness({ workspace, inspection, authStatus, actions }), savedList);
 }
 
 function competitionsSection(block, now, actions) {
@@ -278,6 +279,7 @@ function latestAttempt(result, account) {
 }
 
 export function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
+  const bookmarks = useBookmarks();
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
   const heading = React.useRef(null);
@@ -298,6 +300,21 @@ export function HomePanel({ sections, query, account, authStatus, workspace, ins
   const now = Date.now();
   const feed = sections.feed?.entry?.value?.slice(0, 8).map((item) => ({ ...item, text: feedText(item.text) })).filter((item) => item.text);
   const challenges = sections.challenges?.entry?.value?.slice(0, 6);
+  const savedList = bookmarks.length ? h('section', { className: 'pg-home-saved', 'aria-label': msg('收藏的赛题', 'Saved challenges') },
+    h('h3', null, msg('收藏的赛题', 'Saved challenges')),
+    h('ul', null, bookmarks.slice(0, 5).map((item) => {
+      const title = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
+      const focusKey = `saved:${item.id}`;
+      return h('li', { key: item.id },
+        h('button', { type: 'button', className: 'pg-button', 'aria-haspopup': 'dialog',
+          ref: (node) => { if (node) entries.current.set(focusKey, node); else entries.current.delete(focusKey); },
+          onClick: () => setDetail({ ...item, focusKey }) }, title),
+        h('button', { type: 'button', className: 'pg-button', 'aria-label': msg(`移除收藏：${title}`, `Remove saved challenge: ${title}`),
+          onClick: () => {
+            removeBookmark(item.id);
+            heading.current?.focus();
+          } }, msg('移除', 'Remove')));
+    }))) : null;
   const latestList = challenges?.length ? h('ul', { className: 'pg-home-latest' }, challenges.map((item) => {
     const title = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
     return h('li', { key: item.id }, h('button', { type: 'button', 'aria-haspopup': 'dialog',
@@ -324,10 +341,10 @@ export function HomePanel({ sections, query, account, authStatus, workspace, ins
         h('p', { className: 'pg-note pg-home-browse-hint' }, msg('浏览公开赛题无需登录。', 'Browse public challenges without signing in.')),
         statsRow(sections)),
       myWork({ workspace, inspection, controllerId, taskRows, authStatus,
-        latest: authStatus === 'authenticated' && attempt?.account === account ? attempt?.value : undefined, actions })),
+        latest: authStatus === 'authenticated' && attempt?.account === account ? attempt?.value : undefined, actions, savedList })),
     competitionsSection(sections.competitions, now, actions),
     latestSection || feedSection ? h('div', { className: 'pg-home-lists' }, latestSection, feedSection) : null,
     detail ? h(ChallengeDetailDrawer, { key: detail.id, challenge: detail, query, handoff, requestTask, renderFactorySlot,
       progress: detailProgress,
-      close: () => setDetail(null), focusFallback: () => [entries.current.get(detail.id), heading.current] }) : null);
+      close: () => setDetail(null), focusFallback: () => [entries.current.get(detail.focusKey ?? detail.id), heading.current] }) : null);
 }

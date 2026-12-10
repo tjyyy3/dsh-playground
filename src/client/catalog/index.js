@@ -1,6 +1,7 @@
 import { currentLanguage, msg } from '../shared/preferences.js';
 import * as React from 'react';
 import { h } from '../shared/react.js';
+import { BookmarkButton, BookmarkStar, useBookmarks } from '../shared/bookmarks.js';
 import { openWebButton, statusTone } from '../shared/display.js';
 import { locales } from '../shared/locale.js';
 import { ChallengeDetailDrawer, DispatchChallengeButton } from './detail.js';
@@ -130,6 +131,8 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   const [appliedOther, setAppliedOther] = React.useState(null);
   const [sort, setSort] = React.useState('newest');
   const [openOnly, setOpenOnly] = React.useState(false);
+  const [savedOnly, setSavedOnly] = React.useState(false);
+  const bookmarks = useBookmarks();
   const [competitionTable, setCompetitionTable] = React.useState(null);
   // The shown list: the cards of every page read so far for one query (`input`), the last page's facts,
   // and the competition, period and group it was read for (`selection`); the grid stays hidden while they
@@ -230,8 +233,12 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   };
   const load = (changes = {}, { discipline: nextDiscipline = discipline, ...options } = {}) => {
     // Only applying or selecting a discipline can leave the waiting state. A retry may carry older filters.
-    if (nextDiscipline === null) return;
+    if (nextDiscipline === null || (savedOnly && !options.refresh)) return;
     return readFirstPage({ ...filters, discipline: nextDiscipline, ...changes }, options);
+  };
+  const toggleSavedOnly = (enabled) => {
+    setSavedOnly(enabled);
+    if (!enabled && !otherPending && JSON.stringify(list?.input) !== JSON.stringify(catalogInput(filters))) readFirstPage(filters);
   };
   // 加载更多 is offered only while the shown list is the one the controls describe: not after a failed
   // page-1 read (the old list stays under the new controls), not while the controls hold edits not
@@ -306,7 +313,15 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     handoff.start(challenge, fromNoticeCompetition ? catalogNotice : undefined,
       { competition: competitionName(selectedCompetition), period: periodName(selectedPeriod), webBase });
   } };
-  const challenges = openOnly ? loaded.filter((item) => item.status === 'open') : loaded;
+  const loadedById = new Map(loaded.map((item) => [String(item.id), item]));
+  const searchText = search.trim().toLowerCase();
+  const savedChallenges = savedOnly ? bookmarks.map((item) => ({ ...item, ...loadedById.get(item.id) })).filter((item) =>
+    (!searchText || [item.id, item.title, item.titleZh, item.origin, item.discipline, ...(Array.isArray(item.tags) ? item.tags : [])]
+      .filter(Boolean).join(' ').toLowerCase().includes(searchText))
+    && (!origin || item.origin === origin) && (!discipline || item.discipline === discipline)) : [];
+  if (savedOnly && sort === 'attempts') savedChallenges.sort((a, b) => (b.attempts || 0) - (a.attempts || 0));
+  const candidates = savedOnly ? savedChallenges : loaded;
+  const challenges = openOnly ? candidates.filter((item) => item.status === 'open') : candidates;
   const total = shownList?.total;
   const tracked = new Set(taskSessions.flatMap((session) => {
     const state = session.projectionValues?.playgroundTask;
@@ -351,7 +366,8 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   // Fixed ids of the shown list that the Host could not read; the info row says the list is incomplete.
   const missing = shownList?.missing || 0;
   // Under 只看开放 the grid shows fewer cards than are loaded, so the line counts loaded, then open ones.
-  const countLine = shownList ? [total !== undefined ? msg(`共 ${total} 道`, `${total} total`) : '',
+  const countLine = savedOnly ? msg(`显示 ${challenges.length} 道收藏赛题`, `${challenges.length} saved challenges shown`)
+    : shownList ? [total !== undefined ? msg(`共 ${total} 道`, `${total} total`) : '',
     openOnly ? msg(`已加载 ${loaded.length} 道`, `${loaded.length} loaded`) : total !== undefined && loaded.length < total ? msg(`已显示 ${loaded.length} 道`, `${loaded.length} shown`) : '',
     openOnly ? msg(`其中开放 ${challenges.length} 道（只看开放仅筛选已加载的赛题）`, `${challenges.length} open (among loaded challenges)`) : ''].filter(Boolean).join(' · ') : '';
   // The info row describes the chosen period when there is one, else the whole competition.
@@ -437,8 +453,8 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         catalogNotice.webUrl ? h('a', { href: catalogNotice.webUrl, target: '_blank', rel: 'noopener noreferrer', style: { marginInlineStart: 8 } }, msg('查看比赛', 'View competition')) : null) : null,
       h('div', { className: 'pg-catalog-toolbar' },
         h('div', { className: 'pg-catalog-search' },
-          h('input', { className: 'pg-input', type: 'search', 'aria-label': msg('搜索 Playground 赛题', 'Search Playground challenges'), placeholder: msg('按题目名称、方向或关键词搜索', 'Search by title, discipline, or keyword'), value: search, onChange: (event) => setSearch(event.target.value), onKeyDown: (event) => { if (event.key === 'Enter') load(); } })),
-        // Each change reads page 1 with the current competition and search. The open-only filter reads nothing.
+          h('input', { className: 'pg-input', type: 'search', 'aria-label': msg('搜索 Playground 赛题', 'Search Playground challenges'), placeholder: msg('按题目名称、方向或关键词搜索', 'Search by title, discipline, or keyword'), value: search, onChange: (event) => setSearch(event.target.value), onKeyDown: (event) => { if (event.key === 'Enter' && !savedOnly) load(); } })),
+        // Saved challenges are filtered locally; other catalog choices read page 1. Open-only reads nothing.
         h('div', { className: 'pg-catalog-filters', role: 'group', 'aria-label': msg('筛选赛题', 'Filter challenges') },
           h('label', { className: 'pg-filter pg-filter-discipline' }, h('span', null, msg('学科', 'Discipline')),
             h('select', { className: 'pg-input', 'aria-label': msg('按学科筛选', 'Filter by discipline'), value: disciplineChoice, onChange: (event) => {
@@ -473,9 +489,13 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
           h('label', { className: 'pg-filter' }, h('span', null, msg('排序', 'Sort')),
             h('select', { className: 'pg-input', 'aria-label': msg('排序方式', 'Sort order'), value: sort, onChange: (event) => { setSort(event.target.value); load({ sort: event.target.value }); } },
               sortOptions().map(([value, label]) => h('option', { key: value, value }, label)))),
-          h('label', { className: 'pg-filter-check', title: msg('仅筛选已加载的赛题', 'Filters loaded challenges only') },
+          h('label', { className: 'pg-filter-check', title: savedOnly ? msg('仅筛选收藏的赛题', 'Filters saved challenges only') : msg('仅筛选已加载的赛题', 'Filters loaded challenges only') },
             h('input', { type: 'checkbox', checked: openOnly, onChange: (event) => setOpenOnly(event.target.checked) }), msg('只看开放', 'Open only'),
-            h('span', { className: 'pg-sr-only' }, msg('（仅筛选已加载的赛题）', '(loaded challenges only)'))))),
+            !savedOnly ? h('span', { className: 'pg-sr-only' }, msg('（仅筛选已加载的赛题）', '(loaded challenges only)')) : null),
+          h('label', { className: 'pg-filter-check pg-filter-saved' },
+            h('input', { type: 'checkbox', checked: savedOnly, onChange: (event) => toggleSavedOnly(event.target.checked) }),
+            h('span', { className: 'pg-filter-star' }, h(BookmarkStar, { filled: true })),
+            msg('只看收藏', 'Saved only'), bookmarks.length ? ` (${bookmarks.length})` : ''))),
       selectedCompetition?.periodsStale ? h('p', { className: 'pg-note', role: 'status' }, msg('赛程暂未同步，当前显示已有分期。', 'The schedule is out of date. Showing available periods.')) : null,
       selectedCompetition?.groupsStale ? h('p', { className: 'pg-note', role: 'status' }, msg('官方分类暂未同步，当前显示已有分类。', 'The official groups could not be refreshed. Showing the available groups.')) : null,
       // Wraps onto further lines in a narrow column, so every group stays reachable.
@@ -493,8 +513,11 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         h('button', { type: 'button', className: 'pg-button', disabled: Boolean(busy) || otherPending, onClick: retry }, failure.kind === 'changed' ? msg('从第一页重新读取', 'Reload from the first page') : msg('重试', 'Retry'))) : null,
       busy === 'load' && competitionTable === null ? h('p', { className: 'pg-note', role: 'status' }, msg('正在读取比赛和赛题…', 'Loading competitions and challenges…')) : null,
       busy === 'load' && competitionTable !== null && !shownList ? h('p', { className: 'pg-note' }, msg('正在读取所选比赛的赛题…', 'Loading challenges for this competition…')) : null,
-      shownList && !loaded.length ? h('p', { className: 'pg-note' }, msg('没有找到匹配赛题。换一个关键词或筛选条件试试。', 'No matching challenges. Try another keyword or filter.')) : null,
-      shownList && loaded.length > 0 && !challenges.length ? h('p', { className: 'pg-note' }, `${msg('已加载的赛题中没有开放的题。', 'No open challenges among those loaded. ')}${canLoadMore ? msg('可以点“加载更多”继续查找。', 'Select “Load more” to keep looking.') : ''}`) : null,
+      savedOnly && !challenges.length ? h('div', { className: 'pg-catalog-saved-empty' },
+        h('p', { className: 'pg-note', role: 'status' }, msg('暂无收藏赛题', 'No saved challenges match')),
+        h('button', { type: 'button', className: 'pg-button', onClick: () => toggleSavedOnly(false) }, msg('显示全部赛题', 'Show all challenges'))) : null,
+      !savedOnly && shownList && !loaded.length ? h('p', { className: 'pg-note' }, msg('没有找到匹配赛题。换一个关键词或筛选条件试试。', 'No matching challenges. Try another keyword or filter.')) : null,
+      !savedOnly && shownList && loaded.length > 0 && !challenges.length ? h('p', { className: 'pg-note' }, `${msg('已加载的赛题中没有开放的题。', 'No open challenges among those loaded. ')}${canLoadMore ? msg('可以点“加载更多”继续查找。', 'Select “Load more” to keep looking.') : ''}`) : null,
       otherPending ? h('p', { className: 'pg-note pg-catalog-hint' }, msg('输入学科后按回车筛选', 'Enter a discipline and press Enter to filter')) : null,
       h('div', { className: 'pg-catalog-stats' },
         countLine ? h('p', { className: 'pg-note pg-catalog-count', tabIndex: -1, ref: (node) => { latest.count = node; } }, countLine) : null,
@@ -512,9 +535,10 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         const attempts = Number.isFinite(item.attempts) ? item.attempts : undefined;
         return h('article', { className: 'pg-card pg-challenge', key: item.id,
           onClick: (event) => { if (!event.target.closest('button, a[href]') && !window.getSelection?.()?.toString()) openDetail(item); } },
-          h('div', { className: 'pg-head' },
+          h('div', { className: 'pg-head pg-challenge-head' },
             h('span', { className: 'pg-challenge-id' }, openWebButton(item.webUrl, title, { label: String(item.id) }) || item.id),
-            status ? h('span', { className: 'pg-badge', 'data-tone': statusTone(item.status) }, status) : null),
+            status ? h('span', { className: 'pg-badge', 'data-tone': statusTone(item.status) }, status) : null,
+            h(BookmarkButton, { challenge: item })),
           h('h3', null, title),
           h('p', { className: 'pg-note pg-challenge-meta' }, [itemGroup, item.discipline || item.origin].filter(Boolean).join(' · ') || msg('Playground 赛题', 'Playground challenge')),
           difficulty !== undefined || attempts !== undefined ? h('div', { className: 'pg-challenge-facts' },
@@ -530,7 +554,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       })),
       // aria-disabled, not disabled, while a read runs: a disabled button would drop keyboard focus. loadMore
       // itself ignores a press while any read is running.
-      canLoadMore ? h('button', { type: 'button', className: 'pg-button pg-load-more', 'aria-disabled': busy ? true : undefined, 'aria-busy': busy === 'more', onClick: loadMore,
+      !savedOnly && canLoadMore ? h('button', { type: 'button', className: 'pg-button pg-load-more', 'aria-disabled': busy ? true : undefined, 'aria-busy': busy === 'more', onClick: loadMore,
         ref: (node) => { latest.more = node; } }, busy === 'more' ? msg('正在加载…', 'Loading…') : msg('加载更多', 'Load more')) : null),
     // Keyed by challenge, so opening another card (or reopening this one) mounts a fresh drawer that reads again.
     detail ? h(ChallengeDetailDrawer, { key: String(detail.id), challenge: detail, renderFactorySlot, query, handoff: catalogHandoff, requestTask, competition: infoName, group: groupFor(detail),

@@ -716,6 +716,10 @@ for (const [code, message] of [
     const detailReads = [];
     const f = await submitFixture(t, { query: (input, signal) => {
       if (input.action === 'my_attempts') return history.shift();
+      if (input.action === 'challenge_leaderboard') {
+        assert.equal(input.expectedAccountId, undefined);
+        return { ok: true, challengeId: input.challengeId, sota: null, sampleCount: 0 };
+      }
       detailReads.push(signal);
       return detailReads.length === 1 ? viewed : late.promise;
     } });
@@ -910,4 +914,397 @@ test('[review-144] running task details keep submission and result lookup disabl
     const button = f.find(view, (node) => node.type === 'button' && text(node).trim() === label);
     assert.equal(button.props.disabled, true, label);
   }
+});
+
+async function publicScorecard(t, { attempt = submitFinal, board = { ok: true, baseUrl: attempt.baseUrl, challengeId: attempt.challengeId, topScore: 94.5, sampleCount: 20 }, query, browser } = {}) {
+  const calls = [];
+  const f = await submitFixture(t, { browser, query: async (input, signal) => {
+    calls.push([input, signal]);
+    if (query) return query(input, signal);
+    return input.action === 'attempt' ? attempt : board;
+  } });
+  const pane = f.renderElement(f.openScores(), { history: { items: [attempt] } });
+  const element = f.component(pane, 'Scorecard');
+  const view = renderWithEffects(f, element);
+  t.after(() => view.unmount());
+  view.update({});
+  await settle();
+  return { f, element, view, calls, tree: () => view.update({}) };
+}
+
+test('[scorecard] anchors a final score to the public best without claiming a ranking', async (t) => {
+  const page = await publicScorecard(t, { attempt: { ...submitFinal, scoringState: { scoreIsFinal: true, displayScore: 82 } } });
+  assert.match(text(page.tree()).replace(/\s+/g, ' '), /公开榜最高 94\.5 · 距榜首差 12\.5/);
+  assert.equal(page.calls.filter(([input]) => input.action === 'challenge_leaderboard').length, 1);
+  assert.doesNotMatch(text(page.tree()), /排名|百分位|前 10%|p90/i);
+});
+
+test('[scorecard] preserves a small positive gap instead of rounding it to zero', async (t) => {
+  const page = await publicScorecard(t, { attempt: { ...submitFinal, scoringState: { scoreIsFinal: true, displayScore: 0.5 } },
+    board: { ok: true, challengeId: 'fixture', topScore: 0.5001, sampleCount: 1 } });
+  assert.match(text(page.tree()), /距榜首差 0\.0001/);
+  assert.doesNotMatch(text(page.tree()), /已追平/);
+});
+
+for (const score of [94.5, 95, 0]) {
+  test(`[scorecard] reports matching or exceeding the public best, including zero (${score})`, async (t) => {
+    const page = await publicScorecard(t, { attempt: { ...submitFinal, scoringState: { scoreIsFinal: true, displayScore: score } },
+      board: { ok: true, challengeId: 'fixture', topScore: score === 0 ? 0 : 94.5, sampleCount: 1 } });
+    assert.match(text(page.tree()), /已追平\/领先公开榜最高分/);
+    assert.doesNotMatch(text(page.tree()), /距榜首差/);
+  });
+}
+
+for (const [name, board] of [['hidden', { ok: true, unavailable: true }], ['empty', { ok: true, challengeId: 'fixture', topScore: 0, sampleCount: 0 }],
+  ['other challenge', { ok: true, challengeId: 'other', topScore: 99, sampleCount: 20 }], ['failed', { ok: false }]]) {
+  test(`[scorecard] omits the benchmark for a ${name} public board`, async (t) => {
+    const page = await publicScorecard(t, { board });
+    assert.doesNotMatch(text(page.tree()), /公开榜最高|距榜首差/);
+    assert.ok(page.f.btn(page.tree(), '复制战绩摘要'));
+  });
+}
+
+test('[scorecard] does not query or share provisional and hidden scores', async (t) => {
+  const attempt = { ...submitFinal, scoringState: { state: 'provisional', scoreIsFinal: false, provisionalScore: 82 } };
+  const page = await publicScorecard(t, { attempt });
+  assert.equal(page.calls.some(([input]) => input.action === 'challenge_leaderboard'), false);
+  assert.equal(page.f.btn(page.tree(), '复制战绩摘要'), undefined);
+  assert.doesNotMatch(text(page.tree()), /公开榜最高|距榜首差/);
+});
+
+test('[scorecard] excludes a public benchmark from a different platform', async (t) => {
+  const baseUrl = 'https://platform.example.test/api';
+  const page = await publicScorecard(t, { attempt: { ...submitFinal, baseUrl },
+    board: { ok: true, baseUrl: 'https://other.example.test/api', challengeId: 'fixture', topScore: 99, sampleCount: 20 } });
+  assert.deepEqual(page.calls.filter(([input]) => input.action === 'challenge_leaderboard').map(([input]) => input),
+    [{ action: 'challenge_leaderboard', challengeId: 'fixture', baseUrl }]);
+  assert.doesNotMatch(text(page.tree()), /公开榜最高|距榜首差/);
+});
+
+test('[scorecard] copies a plain-text public result, excluding credentials, identity and local paths', async (t) => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => { if (before) Object.defineProperty(globalThis, 'navigator', before); else delete globalThis.navigator; });
+  const copied = [];
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (value) => copied.push(value) } } });
+  const attempt = { ...submitFinal, baseUrl: 'https://viewer:synthetic-url-secret@example.test/api?token=synthetic-query-secret#private',
+    modelTag: 'model-v1', harness: 'dsh-v2', authorName: 'private@example.test', authorId: 'private-account-id',
+    token: 'synthetic-token-secret', accountId: 'private-account-id', cwd: '/private/workspace', outputs_path: 'C:\\private\\bundle.zip',
+    scorecard: JSON.stringify({ private: 'Bearer synthetic-scorecard-secret', path: '/private/run' }) };
+  const page = await publicScorecard(t, { attempt });
+  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  assert.deepEqual(copied, ['【Bohrium Playground 战绩】\n赛题：Test challenge\n最终得分：71.5（距公开榜首差 23）\n提交编号：#21\n模型 / Harness：model-v1 · dsh-v2\n赛题链接：https://example.test/challenge/fixture']);
+  assert.doesNotMatch(copied[0], /synthetic-|private|Bearer|author|account|token|@|[A-Z]:\\|\/private\//i);
+  assert.doesNotMatch(copied[0], /^(?:#{1,6}\s|-\s)|\*\*|`/m);
+  const tree = page.tree();
+  assert.equal(page.f.btn(tree, '✓ 已复制').props['data-copied'], 'true');
+  const status = page.f.find(tree, (node) => node.props?.role === 'status');
+  assert.equal(status.props.className, 'pg-sr-only');
+  assert.equal(text(status), '已复制战绩摘要');
+  assert.equal(page.f.find(tree, (node) => node.type === 'p' && /已复制战绩摘要/.test(text(node))), undefined);
+});
+
+for (const harness of ['/harness', './local/harness', '~/local/harness'].flatMap((path) => [path, `**${path}**`, `[${path}](#runner)`, '`' + path + '`', `_${path}_`])) {
+  test(`[scorecard] omits a harness tag that names a local path (${harness})`, async (t) => {
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    t.after(() => { if (before) Object.defineProperty(globalThis, 'navigator', before); else delete globalThis.navigator; });
+    let copied;
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (value) => { copied = value; } } } });
+    const page = await publicScorecard(t, { attempt: { ...submitFinal, harness } });
+    await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+    assert.doesNotMatch(copied, /模型 \/ Harness|local|\/harness/);
+  });
+}
+
+for (const mode of ['unavailable', 'denied']) {
+  test(`[scorecard] offers a selectable read-only summary when the clipboard is ${mode}`, async (t) => {
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    t.after(() => { if (before) Object.defineProperty(globalThis, 'navigator', before); else delete globalThis.navigator; });
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: mode === 'unavailable' ? undefined
+      : { clipboard: { writeText: async () => { throw Error('Denied'); } } } });
+    const page = await publicScorecard(t, { board: { ok: true, unavailable: true } });
+    await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+    const preview = page.f.find(page.tree(), (node) => node.type === 'textarea');
+    assert.equal(preview.props.readOnly, true);
+    assert.equal(preview.props['aria-label'], '战绩摘要');
+    assert.match(preview.props.value, /最终得分：71\.5\n提交编号：#21/);
+    assert.doesNotMatch(preview.props.value, /公开榜|undefined|null/);
+    assert.doesNotMatch(preview.props.value, /^(?:#{1,6}\s|-\s)|\*\*|`/m);
+    assert.equal(page.f.btn(page.tree(), '复制战绩摘要').props['data-copied'], undefined);
+    assert.match(text(page.tree()), /请选中文本手动复制/);
+  });
+}
+
+test('[scorecard] shares English public labels and redacts unsafe title and optional tags', async (t) => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => { if (before) Object.defineProperty(globalThis, 'navigator', before); else delete globalThis.navigator; });
+  let copied;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (value) => { copied = value; } } } });
+  const page = await publicScorecard(t, { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } },
+    attempt: { ...submitFinal, challengeTitle: '## **Challenge** [example](file:///private/run) Bearer synthetic-title-secret private@example.test', modelTag: '**Bearer synthetic-tag-secret**', harness: 'C:\\private\\harness' } });
+  assert.match(text(page.tree()).replace(/\s+/g, ' '), /Top public score 94\.5 · 23 behind top/);
+  await page.f.btn(page.tree(), 'Copy result summary').props.onClick();
+  assert.match(copied, /^Bohrium Playground result\nChallenge: /);
+  assert.match(copied, /Final score: 71\.5/);
+  assert.match(copied, /\(23 behind the top public score\)/);
+  assert.match(copied, /Attempt: #21/);
+  assert.doesNotMatch(copied, /synthetic-(?:tag|title)-secret|private@example\.test|C:\\|\/private\/|Model \/ Harness/);
+  assert.match(copied, /Challenge: Challenge example/);
+  assert.doesNotMatch(copied, /^(?:#{1,6}\s|-\s)|\*\*|`|\\[\[\]]/m);
+  assert.equal(page.f.btn(page.tree(), '✓ Copied').props['data-copied'], 'true');
+  assert.equal(text(page.f.find(page.tree(), (node) => node.props?.role === 'status')), 'Result summary copied');
+});
+
+function mockClipboard(t, writeText) {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => { if (before) Object.defineProperty(globalThis, 'navigator', before); else delete globalThis.navigator; });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText } } });
+}
+
+for (const language of ['zh', 'en']) {
+  test(`[scorecard] shares readable ${language} titles and tags without Markdown syntax`, async (t) => {
+    let copied;
+    mockClipboard(t, async (value) => { copied = value; });
+    const page = await publicScorecard(t, {
+      browser: { localStorage: { getItem: (key) => key.endsWith('language') ? language : null } },
+      attempt: { ...submitFinal,
+        challengeTitle: '## [**Readable**](#overview) `score` _details_ ~~draft~~ ##\n> - Useful result\nFollow-up\n===',
+        modelTag: '**model_v1_build_2**', harness: '[Harness](#runner) `dsh-v2`' },
+      board: { ok: true, unavailable: true },
+    });
+    await page.f.btn(page.tree(), language === 'zh' ? '复制战绩摘要' : 'Copy result summary').props.onClick();
+    const lines = copied.split('\n');
+    assert.equal(lines[1], `${language === 'zh' ? '赛题：' : 'Challenge: '}Readable score details draft Useful result Follow-up`);
+    assert.equal(lines[4], `${language === 'zh' ? '模型 / Harness：' : 'Model / Harness: '}model_v1_build_2 · Harness dsh-v2`);
+    assert.match(lines[5], language === 'zh' ? /^赛题链接：https?:\/\// : /^Challenge link: https?:\/\//);
+    assert.ok(lines[5].endsWith(`/challenge/${submitFinal.challengeId}`));
+    assert.doesNotMatch(copied, /\[[^\]]*\]\(|\*|`|~~|(?:^|\n)\s*(?:#{1,6}\s|[-+>]\s|===)/);
+  });
+}
+
+test('[scorecard] falls back when formatting has no readable title or tag text', async (t) => {
+  let copied;
+  mockClipboard(t, async (value) => { copied = value; });
+  const page = await publicScorecard(t, {
+    attempt: { ...submitFinal, challengeTitle: '### **``**', modelTag: '**``**', harness: '~~~~' },
+    board: { ok: true, unavailable: true },
+  });
+  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  assert.match(copied, /\n赛题：Playground 赛题\n/);
+  assert.doesNotMatch(copied, /模型 \/ Harness|\*|`|~~/);
+  assert.ok(copied.split('\n').at(-1).endsWith(`/challenge/${submitFinal.challengeId}`));
+});
+
+for (const challengeId of [undefined, null, '', 'invalid challenge id']) {
+  test(`[scorecard] omits the optional public link for challenge ID ${JSON.stringify(challengeId)}`, async (t) => {
+    let copied;
+    mockClipboard(t, async (value) => { copied = value; });
+    const page = await publicScorecard(t, {
+      attempt: { ...submitFinal, challengeId, challengeTitle: '**Readable**' },
+      board: { ok: true, unavailable: true },
+    });
+    await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+    assert.equal(copied, '【Bohrium Playground 战绩】\n赛题：Readable\n最终得分：71.5\n提交编号：#21');
+  });
+}
+
+function copyClock(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const schedule = globalThis.setTimeout;
+  const callbacks = [];
+  t.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => {
+    const run = t.mock.fn(callback);
+    if (delay === 2500) callbacks.push(run);
+    return schedule(run, delay, ...args);
+  });
+  return { callbacks, tick: (ms) => t.mock.timers.tick(ms) };
+}
+
+for (const language of ['zh', 'en']) {
+  for (const [score, topScore, gap] of [[94.5, 94.5], [95, 94.5], [0, 0], [0.5, 0.5001, '0.0001']]) {
+    test(`[scorecard] shares the ${language} public-best comparison for score ${score}`, async (t) => {
+      let copied;
+      mockClipboard(t, async (value) => { copied = value; });
+      const page = await publicScorecard(t, {
+        browser: { localStorage: { getItem: (key) => key.endsWith('language') ? language : null } },
+        attempt: { ...submitFinal, scoringState: { scoreIsFinal: true, displayScore: score } },
+        board: { ok: true, challengeId: submitFinal.challengeId, topScore, sampleCount: 1 },
+      });
+      await page.f.btn(page.tree(), language === 'zh' ? '复制战绩摘要' : 'Copy result summary').props.onClick();
+      if (gap) assert.ok(copied.includes(language === 'zh' ? `（距公开榜首差 ${gap}）` : ` (${gap} behind the top public score)`));
+      else {
+        assert.match(copied, language === 'zh' ? /（已追平或领先公开榜最高分）/ : /\(Matched or exceeded the top public score\)/);
+        assert.doesNotMatch(copied, /距公开榜首差|behind the top public score/);
+      }
+      assert.doesNotMatch(copied, /^(?:#{1,6}\s|-\s)|\*\*|`|undefined|null/m);
+    });
+  }
+}
+
+test('[scorecard] omits an unavailable benchmark and invalid public link while retaining a title fallback', async (t) => {
+  let copied;
+  mockClipboard(t, async (value) => { copied = value; });
+  const page = await publicScorecard(t, {
+    attempt: { ...submitFinal, challengeTitle: undefined, challengeId: 'invalid challenge id' },
+    board: { ok: true, unavailable: true },
+  });
+  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  assert.equal(copied, '【Bohrium Playground 战绩】\n赛题：Playground 赛题\n最终得分：71.5\n提交编号：#21');
+});
+
+test('[scorecard] resets the copied label and hidden announcement after 2500ms', async (t) => {
+  const clock = copyClock(t);
+  mockClipboard(t, async () => {});
+  const page = await publicScorecard(t);
+  const status = () => page.f.find(page.tree(), (node) => node.props?.role === 'status');
+  assert.equal(status().props.className, 'pg-sr-only');
+  assert.equal(text(status()), '');
+  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  const copied = page.f.btn(page.tree(), '✓ 已复制');
+  assert.equal(copied.props['data-copied'], 'true');
+  assert.equal(copied.props['data-copy-label'], '复制战绩摘要');
+  clock.tick(2499);
+  assert.ok(page.f.btn(page.tree(), '✓ 已复制'));
+  assert.equal(text(status()), '已复制战绩摘要');
+  clock.tick(1);
+  assert.equal(page.f.btn(page.tree(), '复制战绩摘要').props['data-copied'], undefined);
+  assert.equal(text(status()), '');
+});
+
+test('[scorecard] restarts the copied-label timeout on repeated copy', async (t) => {
+  const clock = copyClock(t);
+  const writeText = t.mock.fn(async () => {});
+  mockClipboard(t, writeText);
+  const page = await publicScorecard(t);
+  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  clock.tick(2000);
+  await page.f.btn(page.tree(), '✓ 已复制').props.onClick();
+  clock.tick(500);
+  assert.ok(page.f.btn(page.tree(), '✓ 已复制'));
+  clock.tick(1999);
+  assert.ok(page.f.btn(page.tree(), '✓ 已复制'));
+  clock.tick(1);
+  assert.ok(page.f.btn(page.tree(), '复制战绩摘要'));
+  assert.equal(writeText.mock.callCount(), 2);
+  assert.equal(clock.callbacks.length, 2);
+  assert.equal(clock.callbacks[0].mock.callCount(), 0, 'the first reset timer was cancelled');
+  assert.equal(clock.callbacks[1].mock.callCount(), 1);
+});
+
+for (const change of ['attempt', 'account', 'inactive']) {
+  test(`[scorecard] clears copied feedback and its timer after a ${change} scope change`, async (t) => {
+    const clock = copyClock(t);
+    const writeText = t.mock.fn(async () => {});
+    mockClipboard(t, writeText);
+    const page = await publicScorecard(t);
+    const oldCopy = page.f.btn(page.tree(), '复制战绩摘要').props.onClick;
+    await oldCopy();
+    const props = change === 'attempt' ? { row: { ...page.element.props.row, attempt: submitOlder, observation: 'older' } }
+      : change === 'account' ? { account: 'another-reader' } : { active: false };
+    page.view.update(props);
+    await settle();
+    const tree = page.view.update(props);
+    assert.ok(page.f.btn(tree, '复制战绩摘要'));
+    assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '');
+    const writes = page.f.stateWrites.length;
+    clock.tick(3000);
+    await oldCopy();
+    assert.equal(clock.callbacks[0].mock.callCount(), 0, 'the previous scope released its reset timer');
+    assert.equal(page.f.stateWrites.length, writes);
+    assert.equal(writeText.mock.callCount(), 1);
+  });
+}
+
+test('[scorecard] releases the copied-label timer on unmount', async (t) => {
+  const clock = copyClock(t);
+  mockClipboard(t, async () => {});
+  const page = await publicScorecard(t);
+  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  page.view.unmount();
+  const writes = page.f.stateWrites.length;
+  clock.tick(3000);
+  assert.equal(clock.callbacks[0].mock.callCount(), 0, 'unmount cancelled the reset timer');
+  assert.equal(page.f.stateWrites.length, writes);
+});
+
+test('[scorecard] keeps the manual-copy fallback if a repeated copy is denied', async (t) => {
+  const clock = copyClock(t);
+  let denied = false;
+  mockClipboard(t, async () => { if (denied) throw Error('Denied'); });
+  const page = await publicScorecard(t);
+  await page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+  denied = true;
+  await page.f.btn(page.tree(), '✓ 已复制').props.onClick();
+  clock.tick(3000);
+  assert.equal(clock.callbacks[0].mock.callCount(), 0);
+  assert.ok(page.f.btn(page.tree(), '复制战绩摘要'));
+  assert.match(text(page.tree()), /请选中文本手动复制/);
+  assert.equal(page.f.find(page.tree(), (node) => node.type === 'textarea').props.readOnly, true);
+});
+
+for (const change of ['scope change', 'unmount']) {
+  for (const outcome of ['success', 'denial']) {
+    test(`[scorecard] ignores clipboard ${outcome} arriving after ${change}`, async (t) => {
+      const clock = copyClock(t);
+      const pending = deferred();
+      mockClipboard(t, () => pending.promise);
+      const page = await publicScorecard(t);
+      const copying = page.f.btn(page.tree(), '复制战绩摘要').props.onClick();
+      if (change === 'unmount') page.view.unmount();
+      else {
+        page.view.update({ account: 'another-reader' });
+        await settle();
+      }
+      const writes = page.f.stateWrites.length;
+      if (outcome === 'success') pending.resolve();
+      else pending.reject(Error('Denied'));
+      await copying;
+      clock.tick(3000);
+      assert.equal(clock.callbacks.length, 0);
+      assert.equal(page.f.stateWrites.length, writes);
+      if (change === 'scope change') {
+        const tree = page.view.update({ account: 'another-reader' });
+        assert.ok(page.f.btn(tree, '复制战绩摘要'));
+        assert.equal(page.f.find(tree, (node) => node.type === 'textarea'), undefined);
+        assert.equal(text(page.f.find(tree, (node) => node.props?.role === 'status')), '');
+      }
+    });
+  }
+}
+
+test('[scorecard] lets the latest repeated copy own feedback when clipboard replies arrive out of order', async (t) => {
+  const clock = copyClock(t);
+  const first = deferred(), latest = deferred();
+  const replies = [first, latest];
+  mockClipboard(t, () => replies.shift().promise);
+  const page = await publicScorecard(t);
+  const copy = page.f.btn(page.tree(), '复制战绩摘要').props.onClick;
+  const earlier = copy(), newer = copy();
+  latest.resolve();
+  await newer;
+  first.reject(Error('Denied'));
+  await earlier;
+  assert.ok(page.f.btn(page.tree(), '✓ 已复制'));
+  assert.equal(page.f.find(page.tree(), (node) => node.type === 'textarea'), undefined);
+  assert.equal(clock.callbacks.length, 1);
+  clock.tick(2500);
+  assert.ok(page.f.btn(page.tree(), '复制战绩摘要'));
+});
+
+test('[scorecard] ignores a late leaderboard after switching the selected challenge', async (t) => {
+  const pending = deferred();
+  let firstSignal;
+  const next = { ...submitFinal, id: 22, challengeId: 'next-fixture' };
+  const page = await publicScorecard(t, { query(input, signal) {
+    if (input.action === 'attempt') return input.attemptId === 21 ? submitFinal : next;
+    if (input.challengeId === 'fixture') { firstSignal = signal; return pending.promise; }
+    return { ok: true, challengeId: 'next-fixture', topScore: 80, sampleCount: 1 };
+  } });
+  const row = { ...page.element.props.row, attempt: next, observation: 'next' };
+  page.view.update({ row });
+  await settle();
+  assert.equal(firstSignal.aborted, true);
+  assert.match(text(page.view.update({ row })), /公开榜最高 80/);
+  pending.resolve({ ok: true, challengeId: 'fixture', topScore: 999, sampleCount: 1 });
+  await settle();
+  assert.doesNotMatch(text(page.view.update({ row })), /999/);
 });

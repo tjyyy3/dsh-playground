@@ -22,6 +22,11 @@ export const homeCss = `
   .pg-home-placeholder { min-width:0; padding:var(--pg-s12) var(--pg-s16); border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-control); }
   .pg-home-placeholder .pg-home-section-status { margin:var(--pg-s8) 0 0; }
   .pg-home-work { padding:var(--pg-s16); }
+  .pg-home-saved { margin-top:var(--pg-s16); padding-top:var(--pg-s12); border-top:1px solid var(--pg-control-line); }
+  .pg-home-saved ul { list-style:none; margin:var(--pg-s8) 0 0; padding:0; }
+  .pg-home-saved li { display:flex; align-items:center; gap:var(--pg-s8); }
+  .pg-home-saved .pg-button:first-child { flex:1; min-width:0; text-align:start; overflow-wrap:anywhere; }
+  .pg-home-saved .pg-button:last-child { flex-shrink:0; }
   .pg-home-work > h2 { border-bottom:1px solid var(--pg-control-line); padding-bottom:10px; margin-bottom:10px; }
   .pg-home-work-facts { display:grid; }
   .pg-home-work-facts > div { display:flex; justify-content:space-between; align-items:center; gap:10px; min-height:30px; }

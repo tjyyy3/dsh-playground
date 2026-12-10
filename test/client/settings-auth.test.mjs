@@ -778,6 +778,10 @@ test('[score feedback] a credential write in another tab hides feedback until th
   const reads = [];
   const f = await submitFixture(t, { browser, query: (input, signal) => {
     if (input.action === 'auth') return authReply;
+    if (input.action === 'challenge_leaderboard') {
+      assert.equal(input.expectedAccountId, undefined);
+      return { ok: true, challengeId: input.challengeId, sota: null, sampleCount: 0 };
+    }
     reads.push({ input, signal });
     if (input.action === 'my_attempts') return { ok: true, items: [summary] };
     return detailReply;

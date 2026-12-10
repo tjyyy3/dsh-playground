@@ -58,6 +58,9 @@ const css = instrumentCss + `
   .pg-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .pg-button{min-height:var(--pg-h36);font:inherit;font-size:13px;line-height:1.4;padding:6px 14px;border-radius:var(--pg-r8);border:1px solid var(--pg-line-strong);background:transparent;color:var(--pg-text);cursor:pointer}
   .pg-button:hover:not(:disabled){background:var(--pg-hover);border-color:var(--pg-input-outline)}
+  .pg-button.pg-bookmark{box-sizing:border-box;display:inline-grid;place-items:center;flex:none;width:28px;height:28px;min-height:28px;padding:0;border-color:transparent;border-radius:var(--pg-r6);color:var(--pg-label)}
+  .pg-button.pg-bookmark:hover:not(:disabled){background:var(--pg-hover);border-color:transparent}
+  .pg-button.pg-bookmark[aria-pressed="true"]{color:#F59E0B}
   .pg-button:focus-visible,.pg-input:focus-visible,.pg-session-picker:focus-visible,.pg-split-control input:focus-visible,.pg-raw summary:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
   .pg-button:is(:disabled,[aria-disabled="true"]){background:var(--pg-hover);border-color:var(--pg-control-line);color:var(--pg-label);cursor:default}
   .pg-toggle{border:0;background:transparent;padding:3px 0;color:var(--pg-muted)}

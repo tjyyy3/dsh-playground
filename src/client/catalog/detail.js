@@ -4,6 +4,7 @@ import * as React from 'react';
 import { useDrawerFocus } from '../shared/drawer.js';
 import { locales } from '../shared/locale.js';
 import { h } from '../shared/react.js';
+import { BookmarkButton } from '../shared/bookmarks.js';
 import { openWebButton, statusTone } from '../shared/display.js';
 import { challengeDetailCss } from './styles.js';
 import { detectStatementLimit } from '../../../lib/submission/policy.js';
@@ -235,6 +236,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
           onClick: () => copyText(challengeId, msg('已复制题目编号', 'Challenge ID copied')) },
           h('span', { className: 'pg-detail-copy-icon', 'aria-hidden': true })),
         h('span', { className: 'pg-detail-copy-status', role: 'status' }, copyStatus),
+        h(BookmarkButton, { challenge: shown }),
         h('button', { type: 'button', className: 'pg-button pg-drawer-close', onClick: dismiss, 'aria-label': msg('关闭赛题详情', 'Close challenge details') },
           h('span', { 'aria-hidden': true }, '× '), msg('关闭', 'Close'))),
       h('div', { className: 'pg-detail-heading' },

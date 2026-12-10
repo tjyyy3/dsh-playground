@@ -40,7 +40,7 @@ __export(index_exports, {
 module.exports = __toCommonJS(index_exports);
 
 // src/client/dsh.js
-var import_dsh_client_store2 = require("@deepseek-ai/dsh-client-store");
+var import_dsh_client_store3 = require("@deepseek-ai/dsh-client-store");
 
 // icon.svg
 var icon_default = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Playground Workbench">%0A  <defs>%0A    <clipPath id="pg-workbench-tile">%0A      <rect width="32" height="32" rx="6"/>%0A    </clipPath>%0A  </defs>%0A  <g clip-path="url(%23pg-workbench-tile)">%0A    <rect width="32" height="32" fill="%231a1a2e"/>%0A    <rect x="26.5" width="5.5" height="32" fill="%2330314a"/>%0A  </g>%0A  <path fill="%23e8c547" d="M16.89062 20.5H10.85156V19.89062Q11.27344 19.85938 11.84375 19.73828Q12.41406 19.61719 12.41406 19.4375Q12.41406 19.375 12.40234 19.29688Q12.39062 19.21875 12.33594 19.08594L11.39062 16.78906H7.5625Q7.429688 17.10938 7.269531 17.53906Q7.109375 17.96875 6.992188 18.30469Q6.84375 18.74219 6.816406 18.9375Q6.789062 19.13281 6.789062 19.21094Q6.789062 19.46094 7.167969 19.63672Q7.546875 19.8125 8.429688 19.89062V20.5H3.882812V19.89062Q4.140625 19.875 4.464844 19.80859Q4.789062 19.74219 4.976562 19.625Q5.296875 19.4375 5.519531 19.16406Q5.742188 18.89062 5.890625 18.51562Q6.796875 16.32031 7.707031 14.11719Q8.617188 11.91406 9.71875 9.257812H11.28125Q12.8125 13.02344 13.67969 15.21094Q14.54688 17.39844 15.15625 18.83594Q15.25781 19.07031 15.41406 19.26172Q15.57031 19.45312 15.85938 19.625Q16.07812 19.75 16.36719 19.8125Q16.65625 19.875 16.89062 19.89062ZM11.07031 16.01562 9.460938 12 7.875 16.01562Z M25.65625 13.625H23.9375Q24.24219 13.96875 24.39453 14.35156Q24.54688 14.73438 24.54688 15.14844Q24.54688 15.6875 24.25781 16.16016Q23.96875 16.63281 23.5 16.92969Q23.02344 17.23438 22.38281 17.40625Q21.74219 17.57812 20.99219 17.57812H19.71875Q19.625 17.64844 19.51172 17.80078Q19.39844 17.95312 19.39844 18.09375Q19.39844 18.4375 19.67188 18.57031Q19.94531 18.70312 20.66406 18.71875Q21.375 18.73438 22.10156 18.77734Q22.82812 18.82031 23.14062 18.82812Q23.59375 18.85156 24.03906 19.01172Q24.48438 19.17188 24.8125 19.42969Q25.17188 19.70312 25.40625 20.12891Q25.64062 20.55469 25.64062 21.10938Q25.64062 21.70312 25.35547 22.22656Q25.07031 22.75 24.48438 23.13281Q23.86719 23.53125 23.00391 23.75Q22.14062 23.96875 20.86719 23.96875Q18.8125 23.96875 17.74219 23.46875Q16.67188 22.96875 16.67188 21.96875Q16.67188 21.35156 17.25 20.95312Q17.82812 20.55469 19.04688 20.51562V20.42188Q18.32812 20.17969 17.92578 19.77734Q17.52344 19.375 17.52344 18.84375Q17.52344 18.51562 17.68359 18.28906Q17.84375 18.0625 18.09375 17.89062Q18.3125 17.74219 18.625 17.63672Q18.9375 17.53125 19.14844 17.46875V17.38281Q18.09375 16.99219 17.59766 16.42969Q17.10156 15.86719 17.10156 15.05469Q17.10156 13.90625 18.16016 13.21875Q19.21875 12.53125 20.84375 12.53125Q21.375 12.53125 21.87109 12.62109Q22.36719 12.71094 22.625 12.78125H25.65625ZM21.99219 15.11719Q21.99219 14.20312 21.70312 13.67188Q21.41406 13.14062 20.8125 13.14062Q20.50781 13.14062 20.28125 13.28516Q20.05469 13.42969 19.91406 13.70312Q19.78125 13.96875 19.73438 14.32422Q19.6875 14.67969 19.6875 15.05469Q19.6875 15.90625 19.98438 16.45312Q20.28125 17 20.82812 17Q21.39062 17 21.69141 16.50781Q21.99219 16.01562 21.99219 15.11719ZM23.30469 21.67969Q23.30469 21.41406 23.15625 21.15234Q23.00781 20.89062 22.49219 20.72656Q22.21094 20.67969 21.56641 20.66406Q20.92188 20.64844 19.79688 20.64844Q19.52344 20.88281 19.33984 21.20312Q19.15625 21.52344 19.15625 21.97656Q19.15625 22.17188 19.26562 22.40625Q19.375 22.64062 19.60938 22.84375Q19.88281 23.07031 20.21875 23.19922Q20.55469 23.32812 21.23438 23.32812Q22.24219 23.32812 22.77344 22.9375Q23.30469 22.54688 23.30469 21.67969Z"/>%0A</svg>%0A';
@@ -277,9 +277,9 @@ function digestKept(whole, offset) {
 __name(digestKept, "digestKept");
 function cleanDetail(value, { maxChars = DETAIL_CHARS, preserveLayout = false } = {}) {
   if (typeof value !== "string") return "";
-  const limit = Math.max(DETAIL_INPUT_CHARS, maxChars * 4);
+  const limit2 = Math.max(DETAIL_INPUT_CHARS, maxChars * 4);
   const withoutUserinfo = stripUrlUserinfo(value);
-  const input = withoutUserinfo.length > limit ? `${withoutUserinfo.slice(0, limit).replace(/[\w+/=.-]*$/, "")} …` : withoutUserinfo;
+  const input = withoutUserinfo.length > limit2 ? `${withoutUserinfo.slice(0, limit2).replace(/[\w+/=.-]*$/, "")} …` : withoutUserinfo;
   const clean = input.replace(/\r\n?/g, "\n").replace(/\u001b\[[0-9;?]*[A-Za-z]/g, " ").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, " ").replace(PEM_PRIVATE_KEY, HIDDEN).replace(AUTH_QUOTED, authQuoted).replace(AUTH_HEADER, authHeader).replace(/\b((?:set-)?cookie)(["']?\s*[:=]\s*)(?!<)[^\s;,'"]+(?:;\s?[^\s;,'"]+)*;?/gi, `$1$2${HIDDEN}`).replace(/\bbearer\s+(?!<)[^\s,;'"]+/gi, `Bearer ${HIDDEN}`).replace(/\beyJ[\w-]{4,}\.[\w-]{4,}(?:\.[\w-]*)?/g, HIDDEN).replace(/\basp_[\w-]+/gi, HIDDEN).replace(KNOWN_SECRET, HIDDEN).replace(/\b((?:https?|wss?|ftp):\/\/[^\s?#'"<>]*)[?#][^\s'"<>]*/gi, "$1").replace(SECRET_PAIR, secretPair).replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<邮箱>").replace(/\bfile:\/\/[^\s'"`<>]*/gi, (url) => pathLeaf(url.replace(/^file:\/\//i, ""))).replace(/(["'`])((?:[A-Za-z]:[\\/]|\\\\)[^"'`]*)\1/g, (_, quote, path) => `${quote}${pathLeaf(path)}${quote}`).replace(WINDOWS_PATH, pathLeaf).replace(POSIX_PATH, (_, lead, path) => `${lead}${pathLeaf(path)}`).replace(/(?<![A-Za-z0-9])[0-9a-f]{32,}(?![A-Za-z0-9])/gi, (run, offset, whole) => run.length === 64 && digestKept(whole, offset) ? run : HIDDEN).replace(/(?<![A-Za-z0-9+/\\_=-])[A-Za-z0-9+/\\_-]{40,}={0,2}/g, (run, offset, whole) => encodedRun(run, whole.slice(offset + run.length)) ? HIDDEN : run);
   const text = preserveLayout ? clean.trimEnd() : clean.replace(/\s+/g, " ").trim();
   const chars = Array.from(text);
@@ -651,7 +651,7 @@ function createReleaseChecks(query, storage, now = Date.now) {
     state = { enabled, version: version2, upgradeNotice };
     for (const listener of listeners) listener();
   }, "publish");
-  const save = /* @__PURE__ */ __name(() => {
+  const save2 = /* @__PURE__ */ __name(() => {
     try {
       storage()?.setItem(key, JSON.stringify({ enabled: state.enabled, channel, records, rateLimitUntil }));
     } catch {
@@ -703,7 +703,7 @@ function createReleaseChecks(query, storage, now = Date.now) {
     }
     const entry = records[channel];
     publish(state.enabled && fresh(entry, time) ? entry.version : null);
-    save();
+    save2();
   }
   __name(record, "record");
   function cancel() {
@@ -787,7 +787,7 @@ function createReleaseChecks(query, storage, now = Date.now) {
     setEnabled(enabled) {
       cancel();
       publish(null, enabled);
-      save();
+      save2();
       if (enabled) void check();
     },
     checked(result) {
@@ -801,7 +801,7 @@ function createReleaseChecks(query, storage, now = Date.now) {
       if (records[installedChannel]?.version !== version2) return;
       delete records[installedChannel];
       if (channel === installedChannel) publish(null);
-      save();
+      save2();
     }
   };
 }
@@ -1303,6 +1303,87 @@ var summaryCss = `
 // src/client/catalog/detail.js
 var React7 = __toESM(require("react"), 1);
 
+// src/client/shared/bookmarks.js
+var import_dsh_client_store2 = require("@deepseek-ai/dsh-client-store");
+var import_react6 = require("react");
+var storageKey2 = "dsh-playground.bookmarks.v1";
+var limit = 100;
+function publicMetadata(challenge) {
+  return {
+    ...Object.fromEntries(["origin", "discipline", "status"].filter((key2) => typeof challenge[key2] === "string").map((key2) => [key2, challenge[key2]])),
+    ...Object.fromEntries(["difficulty", "attempts"].filter((key2) => Number.isFinite(challenge[key2])).map((key2) => [key2, challenge[key2]])),
+    ...Array.isArray(challenge.tags) ? { tags: challenge.tags.filter((tag) => typeof tag === "string") } : {}
+  };
+}
+__name(publicMetadata, "publicMetadata");
+function readBookmarks() {
+  try {
+    const saved = JSON.parse(globalThis.window?.localStorage?.getItem(storageKey2) ?? "[]");
+    if (!Array.isArray(saved)) return [];
+    const seen = /* @__PURE__ */ new Set();
+    return saved.filter((item) => item && typeof item.id === "string" && item.id.trim() && item.id.length <= 200 && typeof item.title === "string" && typeof item.titleZh === "string" && Number.isFinite(item.savedAt)).sort((a, b) => b.savedAt - a.savedAt).filter(({ id }) => !seen.has(id) && seen.add(id)).slice(0, limit).map((item) => ({ id: item.id, title: item.title, titleZh: item.titleZh, savedAt: item.savedAt, ...publicMetadata(item) }));
+  } catch {
+    return [];
+  }
+}
+__name(readBookmarks, "readBookmarks");
+var store2 = (0, import_dsh_client_store2.createSnapshotStore)(readBookmarks());
+var useBookmarks = /* @__PURE__ */ __name(() => (0, import_react6.useSyncExternalStore)(store2.subscribe, store2.getSnapshot, store2.getSnapshot), "useBookmarks");
+function save(items) {
+  try {
+    globalThis.window?.localStorage?.setItem(storageKey2, JSON.stringify(items));
+  } catch {
+  }
+  store2.set(items);
+}
+__name(save, "save");
+function removeBookmark(id) {
+  save(store2.getSnapshot().filter((item) => item.id !== String(id)));
+}
+__name(removeBookmark, "removeBookmark");
+function BookmarkStar({ filled = false }) {
+  return h(
+    "svg",
+    {
+      width: 16,
+      height: 16,
+      viewBox: "0 0 24 24",
+      fill: filled ? "currentColor" : "none",
+      stroke: "currentColor",
+      strokeWidth: 1.7,
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      "aria-hidden": true,
+      focusable: "false"
+    },
+    h("path", { d: "m12 3 2.78 5.63 6.22.91-4.5 4.38 1.06 6.19L12 17.18l-5.56 2.93 1.06-6.19L3 9.54l6.22-.91L12 3Z" })
+  );
+}
+__name(BookmarkStar, "BookmarkStar");
+function BookmarkButton({ challenge }) {
+  const bookmarks = useBookmarks();
+  const id = String(challenge.id);
+  const saved = bookmarks.some((item) => item.id === id);
+  const title = msg(challenge.titleZh || challenge.title, challenge.title || challenge.titleZh) || id;
+  const label2 = msg(saved ? "取消收藏" : "收藏赛题", saved ? "Remove bookmark" : "Bookmark challenge");
+  return h("button", {
+    type: "button",
+    className: "pg-button pg-bookmark",
+    "aria-pressed": saved,
+    "aria-label": msg(`${label2}：${title}`, `${label2}: ${title}`),
+    title: label2,
+    onClick: /* @__PURE__ */ __name((event) => {
+      event.stopPropagation();
+      if (saved) removeBookmark(id);
+      else save([
+        { id, title: challenge.title || "", titleZh: challenge.titleZh || "", savedAt: Date.now(), ...publicMetadata(challenge) },
+        ...store2.getSnapshot().filter((item) => item.id !== id)
+      ].slice(0, limit));
+    }, "onClick")
+  }, h(BookmarkStar, { filled: saved }));
+}
+__name(BookmarkButton, "BookmarkButton");
+
 // src/client/shared/display.js
 function statusTone(state) {
   if (["failed", "incomplete", "rejected"].includes(state)) return "error";
@@ -1404,6 +1485,8 @@ var catalogCss = `
   .pg-catalog .pg-filter-check input:checked{background:var(--pg-accent)}
   .pg-catalog .pg-filter-check input:checked::before{left:14px;background:var(--pg-inset)}
   .pg-catalog .pg-filter-check input:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
+  .pg-filter-star{display:inline-flex;align-items:center;color:#F59E0B}
+  .pg-catalog-saved-empty{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding-block:12px}
   .pg-catalog .pg-catalog-groups{margin:0;gap:6px}
   .pg-catalog .pg-group-chip{min-height:30px;border-radius:var(--pg-r6);background:var(--pg-control);color:var(--pg-muted);padding:4px 11px;font-size:12.5px}
   .pg-catalog .pg-group-chip[aria-pressed=true]{background:var(--pg-accent);color:var(--pg-on-accent)}
@@ -1413,7 +1496,9 @@ var catalogCss = `
   .pg-catalog-stats-line{flex:1;border-top:1px solid var(--pg-line)}
   .pg-catalog .pg-catalog-refresh{min-height:20px;padding:1px 6px;font-size:11px;color:var(--pg-muted)}
   .pg-catalog .pg-challenge-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-  .pg-catalog .pg-challenge{min-width:0;min-height:240px;display:flex;flex-direction:column;margin:0;padding:16px}
+  .pg-catalog .pg-challenge{min-width:0;min-height:224px;display:flex;flex-direction:column;margin:0;padding:16px}
+  .pg-catalog .pg-challenge-head{flex-wrap:nowrap;gap:8px}
+  .pg-challenge-head .pg-challenge-id{flex:1;min-width:0}
   .pg-catalog .pg-challenge h3{font-size:16px;margin:10px 0 0}
   .pg-challenge-id{overflow-wrap:anywhere;color:var(--pg-label);font:11px/1.5 var(--pg-font-mono)}
   .pg-challenge-id .pg-button{min-height:0;padding:0;border:0;font:inherit;color:inherit;overflow-wrap:anywhere;text-align:start}
@@ -1553,9 +1638,9 @@ function detectStatementLimit(content) {
   if (typeof content !== "string" || !content) return void 0;
   for (const [pattern, periodOf, group, accept = /* @__PURE__ */ __name(() => true, "accept")] of STATEMENT_LIMIT_PATTERNS) {
     const match = pattern.exec(content);
-    const limit = Number(match?.[group]);
-    if (match && accept(match) && Number.isSafeInteger(limit) && limit > 0) {
-      return { limit, period: periodOf(match), source: "statement", excerpt: excerptOf(content, match.index, match[0].length) };
+    const limit2 = Number(match?.[group]);
+    if (match && accept(match) && Number.isSafeInteger(limit2) && limit2 > 0) {
+      return { limit: limit2, period: periodOf(match), source: "statement", excerpt: excerptOf(content, match.index, match[0].length) };
     }
   }
   return void 0;
@@ -1628,8 +1713,8 @@ function challengeOverview(detail, progress, renderFactorySlot) {
       `Round deadline: ${parts.month}/${parts.day} ${parts.hour}:${parts.minute} (Beijing time)`
     );
   }
-  const limit = detectStatementLimit(content);
-  const scope = limit?.period === "day" ? msg("每天", " per day") : limit?.period === "total" ? msg("累计", " in total") : "";
+  const limit2 = detectStatementLimit(content);
+  const scope = limit2?.period === "day" ? msg("每天", " per day") : limit2?.period === "total" ? msg("累计", " in total") : "";
   const submissionCount = partial && submissions !== void 0 ? `≥ ${submissions}` : submissions ?? "—";
   const metric = /* @__PURE__ */ __name((label2, value) => h("div", null, h("dt", null, label2), h("dd", null, value)), "metric");
   return [
@@ -1643,7 +1728,7 @@ function challengeOverview(detail, progress, renderFactorySlot) {
       h("p", { className: "pg-note" }, msg("题面需要权限，请在网页中查看", "Access is required. Open the statement on the web."))
     )) : null,
     deadline2 && h("p", { key: "deadline" }, h("time", { dateTime: detail.roundEndAt }, deadline2)),
-    h("div", { key: "quota", "aria-label": msg("提交次数上限", "Submission limit") }, missingDetail(limit ? msg(`题面写明${scope}最多提交 ${limit.limit} 次。`, `The statement specifies a limit of ${limit.limit} submissions${scope}.`) : msg("未查到提交次数上限。题面写明或平台返回上限后，这里会标出来源。", "No submission limit was found. Its source will be shown once available in the statement or from the platform."))),
+    h("div", { key: "quota", "aria-label": msg("提交次数上限", "Submission limit") }, missingDetail(limit2 ? msg(`题面写明${scope}最多提交 ${limit2.limit} 次。`, `The statement specifies a limit of ${limit2.limit} submissions${scope}.`) : msg("未查到提交次数上限。题面写明或平台返回上限后，这里会标出来源。", "No submission limit was found. Its source will be shown once available in the statement or from the platform."))),
     progress && h(
       "div",
       { key: "progress", className: "pg-detail-progress-grid" },
@@ -1855,6 +1940,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
           h("span", { className: "pg-detail-copy-icon", "aria-hidden": true })
         ),
         h("span", { className: "pg-detail-copy-status", role: "status" }, copyStatus),
+        h(BookmarkButton, { challenge: shown }),
         h(
           "button",
           { type: "button", className: "pg-button pg-drawer-close", onClick: dismiss, "aria-label": msg("关闭赛题详情", "Close challenge details") },
@@ -2150,22 +2236,22 @@ function withHistoryAttempt(item, attempt, { latest, closed }) {
 }
 __name(withHistoryAttempt, "withHistoryAttempt");
 var clock = /* @__PURE__ */ __name((time) => `${String(new Date(time).getHours()).padStart(2, "0")}:${String(new Date(time).getMinutes()).padStart(2, "0")}`, "clock");
-async function refreshAttempts(store2, keys, scope) {
+async function refreshAttempts(store3, keys, scope) {
   if (!keys.length || scope.pending("attempts")) return;
   const round = scope.begin("attempts");
   if (!round) return;
-  const { query } = store2;
+  const { query } = store3;
   const wanted = keys.flatMap((key2) => {
-    const receipt = store2.receipts.get(key2);
+    const receipt = store3.receipts.get(key2);
     if (!receipt) return [];
     const { scope: scope2, attemptId, snapshots } = receipt;
     return [{ key: key2, input: { action: "attempt", attemptId, ...scope2 }, snapshots }];
   });
-  store2.startedAt = Date.now();
-  store2.publish();
+  store3.startedAt = Date.now();
+  store3.publish();
   const fresh = [];
   let next = 0;
-  const stillTracked = /* @__PURE__ */ __name(({ key: key2, snapshots }) => [...snapshots.keys()].some((id) => store2.receipts.get(key2)?.snapshots.has(id)), "stillTracked");
+  const stillTracked = /* @__PURE__ */ __name(({ key: key2, snapshots }) => [...snapshots.keys()].some((id) => store3.receipts.get(key2)?.snapshots.has(id)), "stillTracked");
   const worker = /* @__PURE__ */ __name(async () => {
     while (next < wanted.length && round.isCurrent()) {
       const request = wanted[next++];
@@ -2185,8 +2271,8 @@ async function refreshAttempts(store2, keys, scope) {
   if (!round.isCurrent()) return;
   round.finish();
   const updates = fresh.filter(stillTracked).map(({ key: key2, snapshots, attempt }) => {
-    const previous = store2.attempts[key2];
-    const current = store2.receipts.get(key2).snapshots;
+    const previous = store3.attempts[key2];
+    const current = store3.receipts.get(key2).snapshots;
     const overlays = /* @__PURE__ */ new Map();
     for (const [receiptId, receipt] of snapshots) {
       const latest = current.get(receiptId);
@@ -2199,14 +2285,14 @@ async function refreshAttempts(store2, keys, scope) {
   });
   const tracked = wanted.filter(stillTracked).length;
   if (tracked) {
-    store2.attempts = { ...store2.attempts, ...Object.fromEntries(updates) };
-    store2.failed = updates.length < tracked;
-    if (!store2.failed) {
-      store2.refreshedAt = Date.now();
-      store2.partial = false;
-    } else if (updates.length) store2.partial = true;
+    store3.attempts = { ...store3.attempts, ...Object.fromEntries(updates) };
+    store3.failed = updates.length < tracked;
+    if (!store3.failed) {
+      store3.refreshedAt = Date.now();
+      store3.partial = false;
+    } else if (updates.length) store3.partial = true;
   }
-  store2.publish();
+  store3.publish();
 }
 __name(refreshAttempts, "refreshAttempts");
 
@@ -2270,6 +2356,9 @@ var css = instrumentCss + `
   .pg-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .pg-button{min-height:var(--pg-h36);font:inherit;font-size:13px;line-height:1.4;padding:6px 14px;border-radius:var(--pg-r8);border:1px solid var(--pg-line-strong);background:transparent;color:var(--pg-text);cursor:pointer}
   .pg-button:hover:not(:disabled){background:var(--pg-hover);border-color:var(--pg-input-outline)}
+  .pg-button.pg-bookmark{box-sizing:border-box;display:inline-grid;place-items:center;flex:none;width:28px;height:28px;min-height:28px;padding:0;border-color:transparent;border-radius:var(--pg-r6);color:var(--pg-label)}
+  .pg-button.pg-bookmark:hover:not(:disabled){background:var(--pg-hover);border-color:transparent}
+  .pg-button.pg-bookmark[aria-pressed="true"]{color:#F59E0B}
   .pg-button:focus-visible,.pg-input:focus-visible,.pg-session-picker:focus-visible,.pg-split-control input:focus-visible,.pg-raw summary:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
   .pg-button:is(:disabled,[aria-disabled="true"]){background:var(--pg-hover);border-color:var(--pg-control-line);color:var(--pg-label);cursor:default}
   .pg-toggle{border:0;background:transparent;padding:3px 0;color:var(--pg-muted)}
@@ -3409,12 +3498,12 @@ function TaskWorkflow({
       return error ? h("p", { className: "pg-error pg-rail-action", role: "alert" }, error) : null;
     }
     const counts = request.counts?.scope === "current_account" ? request.counts : void 0;
-    const limit = (request.limits ?? counts?.limits ?? submissionLimitsOf(state, task.challengeId))?.find((entry) => entry.period === "day" && Number.isSafeInteger(entry.limit))?.limit;
+    const limit2 = (request.limits ?? counts?.limits ?? submissionLimitsOf(state, task.challengeId))?.find((entry) => entry.period === "day" && Number.isSafeInteger(entry.limit))?.limit;
     return h(
       "article",
       { className: "pg-rail-action", "data-kind": "quota" },
       h("h3", null, msg("待确认的提交", "Submission awaiting confirmation"), " · ", task.title || task.challengeId),
-      h("p", null, msg("今天已占名额", "Quota used today"), " ", counts?.counted ?? "—", " / ", limit ?? "—"),
+      h("p", null, msg("今天已占名额", "Quota used today"), " ", counts?.counted ?? "—", " / ", limit2 ?? "—"),
       h("p", null, msg("本题累计提交", "Challenge submissions"), " ", counts?.lifetime ?? "—"),
       h(
         "div",
@@ -3482,7 +3571,7 @@ function TaskWorkflow({
   if (inline) {
     const risk = showQuota;
     const counts = request?.counts;
-    const limit = (request?.limits || counts?.limits)?.find((entry) => entry.period === "day" && Number.isSafeInteger(entry.limit));
+    const limit2 = (request?.limits || counts?.limits)?.find((entry) => entry.period === "day" && Number.isSafeInteger(entry.limit));
     const lastScore = receiptProgress(receipt);
     const today = counts?.date?.slice(5).replace("-", ".");
     const countText = counts?.scope === "current_account" && Number.isSafeInteger(counts.total) && today && !counts.partial ? msg(
@@ -3600,7 +3689,7 @@ function TaskWorkflow({
         "div",
         null,
         h("h2", null, msg("本次提交有配额风险", "Submission quota risk")),
-        h("p", null, [countText, limit?.source === "statement" ? msg(`题面写明每人每天最多 ${limit.limit} 次。`, `The statement allows at most ${limit.limit} submissions per account per day.`) : "", riskText].filter(Boolean).join(" ")),
+        h("p", null, [countText, limit2?.source === "statement" ? msg(`题面写明每人每天最多 ${limit2.limit} 次。`, `The statement allows at most ${limit2.limit} submissions per account per day.`) : "", riskText].filter(Boolean).join(" ")),
         h(
           "small",
           null,
@@ -3611,11 +3700,11 @@ function TaskWorkflow({
             quota_used_today: msg("当前账号提交记录", "Account submission history"),
             platform_limit: msg("平台曾返回 HTTP 429", "Platform returned HTTP 429")
           })[reason]).filter(Boolean).join(" · ") || "—",
-          limit?.source === "statement" && limit.excerpt ? msg(`（原文：${limit.excerpt}）`, ` (“${limit.excerpt}”)`) : null
+          limit2?.source === "statement" && limit2.excerpt ? msg(`（原文：${limit2.excerpt}）`, ` (“${limit2.excerpt}”)`) : null
         )
       )),
       h("dl", null, [
-        [msg("今天已占名额", "Quota used today"), counts?.counted == null ? "—" : limit ? `${counts.counted} / ${limit.limit}` : counts.counted],
+        [msg("今天已占名额", "Quota used today"), counts?.counted == null ? "—" : limit2 ? `${counts.counted} / ${limit2.limit}` : counts.counted],
         [msg("本题累计提交", "Challenge submissions"), counts?.scope === "current_account" ? counts.lifetime ?? "—" : "—"],
         [msg("上次最终分", "Last final score") + (lastScore.scoreIsFinal && receipt?.attemptId ? ` · #${receipt.attemptId}` : ""), lastScore.score ?? "—"]
       ].map(([label2, value]) => h("div", { key: label2 }, h("dd", null, value), h("dt", null, label2)))),
@@ -4397,7 +4486,7 @@ function accountCheckDetail({ refusedText, failedCheck, current }) {
 }
 __name(accountCheckDetail, "accountCheckDetail");
 function controllerCodexAccess({ codexAccess }) {
-  const { state, busy, read, save } = codexAccess;
+  const { state, busy, read, save: save2 } = codexAccess;
   const { enabled, editable, reason, saved } = state;
   const label2 = msg("允许主控读取外部 Codex 对话内容", "Allow the controller to read external Codex chat content");
   const fixedLayer = reason === "config_layer_read_only";
@@ -4447,7 +4536,7 @@ function controllerCodexAccess({ codexAccess }) {
       "aria-label": label2,
       "aria-checked": enabled,
       disabled: busy,
-      onClick: /* @__PURE__ */ __name(() => save(!enabled), "onClick")
+      onClick: /* @__PURE__ */ __name(() => save2(!enabled), "onClick")
     }) : null,
     canRefresh ? button(msg("刷新权限状态", "Refresh access status"), { onClick: read }) : null
   );
@@ -4562,7 +4651,7 @@ function useControllerCodexAccess(active, query, update) {
   React13.useEffect(() => {
     read();
   }, [scope]);
-  async function save(enabled) {
+  async function save2(enabled) {
     if (!state.editable || scope.pending("save")) return;
     const request = scope.begin("save");
     if (!request) return;
@@ -4599,8 +4688,8 @@ function useControllerCodexAccess(active, query, update) {
       setSaving(null);
     }
   }
-  __name(save, "save");
-  return { state, busy: saving === scope, read, save };
+  __name(save2, "save");
+  return { state, busy: saving === scope, read, save: save2 };
 }
 __name(useControllerCodexAccess, "useControllerCodexAccess");
 
@@ -5008,7 +5097,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
 __name(AuthStatusPanel, "AuthStatusPanel");
 
 // src/client/settings/appearance.js
-var import_react17 = require("react");
+var import_react19 = require("react");
 function appearance(kind, menu = false) {
   const preference = getPreference(kind);
   const follow = msg("跟随 DSH", "Follow DSH");
@@ -5068,18 +5157,18 @@ function PreferenceMenu({ kind, onHelp }) {
   const combined = kind === "appearance";
   const menus = (combined ? ["language", "theme"] : [kind]).map((kind2) => ({ kind: kind2, ...appearance(kind2, true) }));
   const label2 = combined ? msg("语言和主题设置", "Language and theme settings") : menus[0].label;
-  const id = (0, import_react17.useId)();
-  const root = (0, import_react17.useRef)(null);
-  const leaveTimer = (0, import_react17.useRef)(null);
-  const focusOnOpen = (0, import_react17.useRef)(true);
-  const [open, setOpen] = (0, import_react17.useState)(false);
+  const id = (0, import_react19.useId)();
+  const root = (0, import_react19.useRef)(null);
+  const leaveTimer = (0, import_react19.useRef)(null);
+  const focusOnOpen = (0, import_react19.useRef)(true);
+  const [open, setOpen] = (0, import_react19.useState)(false);
   const selectedLabel = combined ? "" : menus[0].options.find(([value]) => value === menus[0].preference)[1];
   function cancelLeave() {
     clearTimeout(leaveTimer.current);
     leaveTimer.current = null;
   }
   __name(cancelLeave, "cancelLeave");
-  const entry = (0, import_react17.useRef)({ dismiss: null });
+  const entry = (0, import_react19.useRef)({ dismiss: null });
   entry.current.dismiss = () => close(root.current?.contains(root.current.ownerDocument.activeElement) ?? false);
   function openMenu(focus = false) {
     cancelLeave();
@@ -5090,7 +5179,7 @@ function PreferenceMenu({ kind, onHelp }) {
     setOpen(true);
   }
   __name(openMenu, "openMenu");
-  (0, import_react17.useEffect)(() => {
+  (0, import_react19.useEffect)(() => {
     const current = entry.current;
     openMenus.add(current);
     return () => {
@@ -5098,7 +5187,7 @@ function PreferenceMenu({ kind, onHelp }) {
       cancelLeave();
     };
   }, []);
-  (0, import_react17.useEffect)(() => {
+  (0, import_react19.useEffect)(() => {
     if (!open) return;
     const node = root.current;
     if (focusOnOpen.current) node.querySelector("[aria-checked=true]")?.focus();
@@ -5262,7 +5351,7 @@ __name(PreferenceSetting, "PreferenceSetting");
 var React15 = __toESM(require("react"), 1);
 
 // src/client/settings/cli.js
-var import_react19 = require("react");
+var import_react21 = require("react");
 var cliGuide = "https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli";
 function cliStatus(result) {
   switch (result?.status) {
@@ -5295,9 +5384,9 @@ function visibleCliAdvisory(advisory, result) {
 }
 __name(visibleCliAdvisory, "visibleCliAdvisory");
 function CliSettings({ advisory, result, check }) {
-  const descriptionId = (0, import_react19.useId)();
+  const descriptionId = (0, import_react21.useId)();
   const scope = useRequestScope([advisory]);
-  const [copyResult, setCopyResult] = (0, import_react19.useState)(null);
+  const [copyResult, setCopyResult] = (0, import_react21.useState)(null);
   const copy = /* @__PURE__ */ __name(async () => {
     const operation = scope.begin("copy");
     if (!operation) return;
@@ -5316,7 +5405,7 @@ function CliSettings({ advisory, result, check }) {
     }
   }, "copy");
   return h(
-    import_react19.Fragment,
+    import_react21.Fragment,
     null,
     h(
       "div",
@@ -5354,7 +5443,7 @@ function CliSettings({ advisory, result, check }) {
             "并粘贴到助手对话。助手会按本机安装方式拟定方案，等你确认后再执行。",
             " and paste it into an assistant chat. The assistant will propose a plan based on your CLI installation and wait for your confirmation."
           )),
-          h("span", { className: "pg-settings-cli-copy-status", role: "status" }, copyResult?.scope === scope ? copyResult.copied ? h(import_react19.Fragment, null, msg("已复制", "Copied"), h("span", { "aria-hidden": true }, " ✓")) : msg("无法复制，可打开安装或更新说明。", "Could not copy. Open the installation and update instructions.") : null)
+          h("span", { className: "pg-settings-cli-copy-status", role: "status" }, copyResult?.scope === scope ? copyResult.copied ? h(import_react21.Fragment, null, msg("已复制", "Copied"), h("span", { "aria-hidden": true }, " ✓")) : msg("无法复制，可打开安装或更新说明。", "Could not copy. Open the installation and update instructions.") : null)
         ) : null
       ),
       h(
@@ -6431,8 +6520,8 @@ function ControllerHandoffDialog({
 __name(ControllerHandoffDialog, "ControllerHandoffDialog");
 
 // src/client/controller/starters.js
-var import_react24 = require("react");
-var StarterScope = (0, import_react24.createContext)(null);
+var import_react26 = require("react");
+var StarterScope = (0, import_react26.createContext)(null);
 function starterSuggestions() {
   return [
     [
@@ -6459,19 +6548,19 @@ function starterSuggestions() {
 }
 __name(starterSuggestions, "starterSuggestions");
 function ControllerStarterScope({ sessionId, enabled, initializeDraft, children }) {
-  const identity = (0, import_react24.useMemo)(() => ({}), [sessionId, enabled, initializeDraft]);
-  const [previews, setPreviews] = (0, import_react24.useState)([]);
+  const identity = (0, import_react26.useMemo)(() => ({}), [sessionId, enabled, initializeDraft]);
+  const [previews, setPreviews] = (0, import_react26.useState)([]);
   const preview = previews.findLast((item) => item.identity === identity);
   const value = enabled ? { sessionId, identity, initializeDraft, preview, setPreviews } : null;
   return h(StarterScope.Provider, { value }, children);
 }
 __name(ControllerStarterScope, "ControllerStarterScope");
 function ControllerStarterPreview({ sessionId }) {
-  const scope = (0, import_react24.useContext)(StarterScope);
+  const scope = (0, import_react26.useContext)(StarterScope);
   const active = Boolean(scope && scope.sessionId === sessionId);
   const preview = active && scope.preview;
-  const ref = (0, import_react24.useRef)(null);
-  (0, import_react24.useLayoutEffect)(() => {
+  const ref = (0, import_react26.useRef)(null);
+  (0, import_react26.useLayoutEffect)(() => {
     const overlay = ref.current;
     const card = overlay?.closest("[data-composer-card]");
     const anchor = overlay?.closest("[data-composer-overlay]");
@@ -6519,13 +6608,13 @@ function ControllerStarterPreview({ sessionId }) {
 }
 __name(ControllerStarterPreview, "ControllerStarterPreview");
 function ControllerStarterDock({ sessionId, input }) {
-  const scope = (0, import_react24.useContext)(StarterScope);
+  const scope = (0, import_react26.useContext)(StarterScope);
   const requestScope = useRequestScope([scope?.identity, sessionId]);
-  const [feedback2, setFeedback] = (0, import_react24.useState)(null);
-  const dock = (0, import_react24.useRef)(null);
+  const [feedback2, setFeedback] = (0, import_react26.useState)(null);
+  const dock = (0, import_react26.useRef)(null);
   const matchesSession = Boolean(scope && scope.sessionId === sessionId);
   const previewing = matchesSession && Boolean(scope.preview);
-  (0, import_react24.useLayoutEffect)(() => {
+  (0, import_react26.useLayoutEffect)(() => {
     const seat = dock.current?.closest("[data-composer-seat]");
     if (!previewing || !seat) return;
     const onKeyDown = /* @__PURE__ */ __name((event) => {
@@ -6844,7 +6933,7 @@ function actOnNotices(state, view, action, time) {
 __name(actOnNotices, "actOnNotices");
 
 // src/client/controller/competition-notices.js
-var storageKey2 = "dsh-playground.competition-notices.v2";
+var storageKey3 = "dsh-playground.competition-notices.v2";
 var legacyStorageKey = "dsh-playground.competition-notices.v1";
 function timeLabel(value, scheduleDate) {
   if (!scheduleDate) return value;
@@ -6925,7 +7014,7 @@ function noticeDetail(zh, en, keywords) {
 __name(noticeDetail, "noticeDetail");
 function readState(memory) {
   try {
-    const stored = window.localStorage?.getItem(storageKey2) ?? window.localStorage?.getItem(legacyStorageKey);
+    const stored = window.localStorage?.getItem(storageKey3) ?? window.localStorage?.getItem(legacyStorageKey);
     if (stored != null && !memory.unsaved) return createNoticeState(JSON.parse(stored));
   } catch {
   }
@@ -6934,7 +7023,7 @@ function readState(memory) {
 __name(readState, "readState");
 function saveState(memory, state) {
   try {
-    window.localStorage.setItem(storageKey2, JSON.stringify(state));
+    window.localStorage.setItem(storageKey3, JSON.stringify(state));
     memory.unsaved = false;
   } catch {
     memory.unsaved = true;
@@ -6947,7 +7036,7 @@ function useNoticeEnabled(memory) {
     const page = window;
     const unsubscribe = memory.state.subscribe(listener);
     const onStorage = /* @__PURE__ */ __name(({ key: key2 }) => {
-      if (key2 === storageKey2 || key2 === legacyStorageKey || key2 === null) listener();
+      if (key2 === storageKey3 || key2 === legacyStorageKey || key2 === null) listener();
     }, "onStorage");
     page.addEventListener("storage", onStorage);
     return () => {
@@ -7573,6 +7662,8 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   const [appliedOther, setAppliedOther] = React20.useState(null);
   const [sort, setSort] = React20.useState("newest");
   const [openOnly, setOpenOnly] = React20.useState(false);
+  const [savedOnly, setSavedOnly] = React20.useState(false);
+  const bookmarks = useBookmarks();
   const [competitionTable, setCompetitionTable] = React20.useState(null);
   const [list2, setList] = React20.useState(null);
   const [facets, setFacets] = React20.useState(null);
@@ -7670,9 +7761,13 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     }
   }, "readFirstPage");
   const load = /* @__PURE__ */ __name((changes = {}, { discipline: nextDiscipline = discipline, ...options2 } = {}) => {
-    if (nextDiscipline === null) return;
+    if (nextDiscipline === null || savedOnly && !options2.refresh) return;
     return readFirstPage({ ...filters, discipline: nextDiscipline, ...changes }, options2);
   }, "load");
+  const toggleSavedOnly = /* @__PURE__ */ __name((enabled) => {
+    setSavedOnly(enabled);
+    if (!enabled && !otherPending && JSON.stringify(list2?.input) !== JSON.stringify(catalogInput(filters))) readFirstPage(filters);
+  }, "toggleSavedOnly");
   const canLoadMore = Boolean(list2?.hasMore) && list2.selection === listSelection(filters) && (!failure || failure.kind === "more") && !otherPending && JSON.stringify(list2.input) === JSON.stringify(catalogInput(filters));
   const loadMore = /* @__PURE__ */ __name(async () => {
     const shown = list2;
@@ -7746,7 +7841,12 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       { competition: competitionName(selectedCompetition), period: periodName(selectedPeriod), webBase }
     );
   }, "start") };
-  const challenges = openOnly ? loaded.filter((item) => item.status === "open") : loaded;
+  const loadedById = new Map(loaded.map((item) => [String(item.id), item]));
+  const searchText = search.trim().toLowerCase();
+  const savedChallenges = savedOnly ? bookmarks.map((item) => ({ ...item, ...loadedById.get(item.id) })).filter((item) => (!searchText || [item.id, item.title, item.titleZh, item.origin, item.discipline, ...Array.isArray(item.tags) ? item.tags : []].filter(Boolean).join(" ").toLowerCase().includes(searchText)) && (!origin || item.origin === origin) && (!discipline || item.discipline === discipline)) : [];
+  if (savedOnly && sort === "attempts") savedChallenges.sort((a, b) => (b.attempts || 0) - (a.attempts || 0));
+  const candidates = savedOnly ? savedChallenges : loaded;
+  const challenges = openOnly ? candidates.filter((item) => item.status === "open") : candidates;
   const total = shownList?.total;
   const tracked = new Set(taskSessions.flatMap((session) => {
     const state = session.projectionValues?.playgroundTask;
@@ -7791,7 +7891,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     load({ period: value, group: "" });
   }, "choosePeriod");
   const missing = shownList?.missing || 0;
-  const countLine = shownList ? [
+  const countLine = savedOnly ? msg(`显示 ${challenges.length} 道收藏赛题`, `${challenges.length} saved challenges shown`) : shownList ? [
     total !== void 0 ? msg(`共 ${total} 道`, `${total} total`) : "",
     openOnly ? msg(`已加载 ${loaded.length} 道`, `${loaded.length} loaded`) : total !== void 0 && loaded.length < total ? msg(`已显示 ${loaded.length} 道`, `${loaded.length} shown`) : "",
     openOnly ? msg(`其中开放 ${challenges.length} 道（只看开放仅筛选已加载的赛题）`, `${challenges.length} open (among loaded challenges)`) : ""
@@ -7944,10 +8044,10 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
           "div",
           { className: "pg-catalog-search" },
           h("input", { className: "pg-input", type: "search", "aria-label": msg("搜索 Playground 赛题", "Search Playground challenges"), placeholder: msg("按题目名称、方向或关键词搜索", "Search by title, discipline, or keyword"), value: search, onChange: /* @__PURE__ */ __name((event) => setSearch(event.target.value), "onChange"), onKeyDown: /* @__PURE__ */ __name((event) => {
-            if (event.key === "Enter") load();
+            if (event.key === "Enter" && !savedOnly) load();
           }, "onKeyDown") })
         ),
-        // Each change reads page 1 with the current competition and search. The open-only filter reads nothing.
+        // Saved challenges are filtered locally; other catalog choices read page 1. Open-only reads nothing.
         h(
           "div",
           { className: "pg-catalog-filters", role: "group", "aria-label": msg("筛选赛题", "Filter challenges") },
@@ -8028,10 +8128,18 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
           ),
           h(
             "label",
-            { className: "pg-filter-check", title: msg("仅筛选已加载的赛题", "Filters loaded challenges only") },
+            { className: "pg-filter-check", title: savedOnly ? msg("仅筛选收藏的赛题", "Filters saved challenges only") : msg("仅筛选已加载的赛题", "Filters loaded challenges only") },
             h("input", { type: "checkbox", checked: openOnly, onChange: /* @__PURE__ */ __name((event) => setOpenOnly(event.target.checked), "onChange") }),
             msg("只看开放", "Open only"),
-            h("span", { className: "pg-sr-only" }, msg("（仅筛选已加载的赛题）", "(loaded challenges only)"))
+            !savedOnly ? h("span", { className: "pg-sr-only" }, msg("（仅筛选已加载的赛题）", "(loaded challenges only)")) : null
+          ),
+          h(
+            "label",
+            { className: "pg-filter-check pg-filter-saved" },
+            h("input", { type: "checkbox", checked: savedOnly, onChange: /* @__PURE__ */ __name((event) => toggleSavedOnly(event.target.checked), "onChange") }),
+            h("span", { className: "pg-filter-star" }, h(BookmarkStar, { filled: true })),
+            msg("只看收藏", "Saved only"),
+            bookmarks.length ? ` (${bookmarks.length})` : ""
           )
         )
       ),
@@ -8073,8 +8181,14 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       ) : null,
       busy === "load" && competitionTable === null ? h("p", { className: "pg-note", role: "status" }, msg("正在读取比赛和赛题…", "Loading competitions and challenges…")) : null,
       busy === "load" && competitionTable !== null && !shownList ? h("p", { className: "pg-note" }, msg("正在读取所选比赛的赛题…", "Loading challenges for this competition…")) : null,
-      shownList && !loaded.length ? h("p", { className: "pg-note" }, msg("没有找到匹配赛题。换一个关键词或筛选条件试试。", "No matching challenges. Try another keyword or filter.")) : null,
-      shownList && loaded.length > 0 && !challenges.length ? h("p", { className: "pg-note" }, `${msg("已加载的赛题中没有开放的题。", "No open challenges among those loaded. ")}${canLoadMore ? msg("可以点“加载更多”继续查找。", "Select “Load more” to keep looking.") : ""}`) : null,
+      savedOnly && !challenges.length ? h(
+        "div",
+        { className: "pg-catalog-saved-empty" },
+        h("p", { className: "pg-note", role: "status" }, msg("暂无收藏赛题", "No saved challenges match")),
+        h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => toggleSavedOnly(false), "onClick") }, msg("显示全部赛题", "Show all challenges"))
+      ) : null,
+      !savedOnly && shownList && !loaded.length ? h("p", { className: "pg-note" }, msg("没有找到匹配赛题。换一个关键词或筛选条件试试。", "No matching challenges. Try another keyword or filter.")) : null,
+      !savedOnly && shownList && loaded.length > 0 && !challenges.length ? h("p", { className: "pg-note" }, `${msg("已加载的赛题中没有开放的题。", "No open challenges among those loaded. ")}${canLoadMore ? msg("可以点“加载更多”继续查找。", "Select “Load more” to keep looking.") : ""}`) : null,
       otherPending ? h("p", { className: "pg-note pg-catalog-hint" }, msg("输入学科后按回车筛选", "Enter a discipline and press Enter to filter")) : null,
       h(
         "div",
@@ -8109,9 +8223,10 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
           },
           h(
             "div",
-            { className: "pg-head" },
+            { className: "pg-head pg-challenge-head" },
             h("span", { className: "pg-challenge-id" }, openWebButton(item.webUrl, title, { label: String(item.id) }) || item.id),
-            status2 ? h("span", { className: "pg-badge", "data-tone": statusTone(item.status) }, status2) : null
+            status2 ? h("span", { className: "pg-badge", "data-tone": statusTone(item.status) }, status2) : null,
+            h(BookmarkButton, { challenge: item })
           ),
           h("h3", null, title),
           h("p", { className: "pg-note pg-challenge-meta" }, [itemGroup, item.discipline || item.origin].filter(Boolean).join(" · ") || msg("Playground 赛题", "Playground challenge")),
@@ -8151,7 +8266,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       })),
       // aria-disabled, not disabled, while a read runs: a disabled button would drop keyboard focus. loadMore
       // itself ignores a press while any read is running.
-      canLoadMore ? h("button", {
+      !savedOnly && canLoadMore ? h("button", {
         type: "button",
         className: "pg-button pg-load-more",
         "aria-disabled": busy ? true : void 0,
@@ -8207,6 +8322,11 @@ var homeCss = `
   .pg-home-placeholder { min-width:0; padding:var(--pg-s12) var(--pg-s16); border:1px solid var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-control); }
   .pg-home-placeholder .pg-home-section-status { margin:var(--pg-s8) 0 0; }
   .pg-home-work { padding:var(--pg-s16); }
+  .pg-home-saved { margin-top:var(--pg-s16); padding-top:var(--pg-s12); border-top:1px solid var(--pg-control-line); }
+  .pg-home-saved ul { list-style:none; margin:var(--pg-s8) 0 0; padding:0; }
+  .pg-home-saved li { display:flex; align-items:center; gap:var(--pg-s8); }
+  .pg-home-saved .pg-button:first-child { flex:1; min-width:0; text-align:start; overflow-wrap:anywhere; }
+  .pg-home-saved .pg-button:last-child { flex-shrink:0; }
   .pg-home-work > h2 { border-bottom:1px solid var(--pg-control-line); padding-bottom:10px; margin-bottom:10px; }
   .pg-home-work-facts { display:grid; }
   .pg-home-work-facts > div { display:flex; justify-content:space-between; align-items:center; gap:10px; min-height:30px; }
@@ -8478,7 +8598,7 @@ function readiness({ workspace, inspection, authStatus, actions }) {
   );
 }
 __name(readiness, "readiness");
-function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions }) {
+function myWork({ workspace, inspection, controllerId, taskRows, authStatus, latest, actions, savedList }) {
   const running = taskRows?.filter((row) => row.state === "running").length;
   const { finalScore: finalScore2, referenceScore, scoring } = attemptScore(latest);
   const score = formatAttemptScore(finalScore2 ?? referenceScore, scoring.scoreMax);
@@ -8510,7 +8630,8 @@ function myWork({ workspace, inspection, controllerId, taskRows, authStatus, lat
         homeAction(msg("打开主控", "Open controller"), actions.controller),
         homeAction(msg("看提交", "View submissions"), actions.submissions)
       )
-    ) : readiness({ workspace, inspection, authStatus, actions })
+    ) : readiness({ workspace, inspection, authStatus, actions }),
+    savedList
   );
 }
 __name(myWork, "myWork");
@@ -8587,6 +8708,7 @@ function latestAttempt(result, account) {
 }
 __name(latestAttempt, "latestAttempt");
 function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
+  const bookmarks = useBookmarks();
   const [attempt, setAttempt] = React21.useState(null);
   const [detail, setDetail] = React21.useState(null);
   const heading = React21.useRef(null);
@@ -8612,6 +8734,38 @@ function HomePanel({ sections, query, account, authStatus, workspace, inspection
   const now = Date.now();
   const feed = sections.feed?.entry?.value?.slice(0, 8).map((item) => ({ ...item, text: feedText(item.text) })).filter((item) => item.text);
   const challenges = sections.challenges?.entry?.value?.slice(0, 6);
+  const savedList = bookmarks.length ? h(
+    "section",
+    { className: "pg-home-saved", "aria-label": msg("收藏的赛题", "Saved challenges") },
+    h("h3", null, msg("收藏的赛题", "Saved challenges")),
+    h("ul", null, bookmarks.slice(0, 5).map((item) => {
+      const title = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
+      const focusKey = `saved:${item.id}`;
+      return h(
+        "li",
+        { key: item.id },
+        h("button", {
+          type: "button",
+          className: "pg-button",
+          "aria-haspopup": "dialog",
+          ref: /* @__PURE__ */ __name((node) => {
+            if (node) entries.current.set(focusKey, node);
+            else entries.current.delete(focusKey);
+          }, "ref"),
+          onClick: /* @__PURE__ */ __name(() => setDetail({ ...item, focusKey }), "onClick")
+        }, title),
+        h("button", {
+          type: "button",
+          className: "pg-button",
+          "aria-label": msg(`移除收藏：${title}`, `Remove saved challenge: ${title}`),
+          onClick: /* @__PURE__ */ __name(() => {
+            removeBookmark(item.id);
+            heading.current?.focus();
+          }, "onClick")
+        }, msg("移除", "Remove"))
+      );
+    }))
+  ) : null;
   const latestList = challenges?.length ? h("ul", { className: "pg-home-latest" }, challenges.map((item) => {
     const title = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
     return h(
@@ -8669,7 +8823,8 @@ function HomePanel({ sections, query, account, authStatus, workspace, inspection
         taskRows,
         authStatus,
         latest: authStatus === "authenticated" && attempt?.account === account ? attempt?.value : void 0,
-        actions
+        actions,
+        savedList
       })
     ),
     competitionsSection(sections.competitions, now, actions),
@@ -8683,7 +8838,7 @@ function HomePanel({ sections, query, account, authStatus, workspace, inspection
       renderFactorySlot,
       progress: detailProgress,
       close: /* @__PURE__ */ __name(() => setDetail(null), "close"),
-      focusFallback: /* @__PURE__ */ __name(() => [entries.current.get(detail.id), heading.current], "focusFallback")
+      focusFallback: /* @__PURE__ */ __name(() => [entries.current.get(detail.focusKey ?? detail.id), heading.current], "focusFallback")
     }) : null
   );
 }
@@ -12714,6 +12869,27 @@ var React30 = __toESM(require("react"), 1);
 // src/client/tasks/submit-page.js
 var React29 = __toESM(require("react"), 1);
 
+// lib/links.js
+function challengeWebBase(apiBase) {
+  let root = String(apiBase || "");
+  try {
+    const parsed = new URL(root);
+    parsed.username = "";
+    parsed.password = "";
+    parsed.search = "";
+    parsed.hash = "";
+    root = parsed.href;
+  } catch {
+    root = root.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, "$1");
+  }
+  return root.replace(/\/+$/, "").replace(/\/api$/i, "").replace(/\/+$/, "");
+}
+__name(challengeWebBase, "challengeWebBase");
+function publicChallengeUrl(apiBase, challengeId) {
+  return `${challengeWebBase(apiBase)}/challenge/${encodeURIComponent(challengeId)}`;
+}
+__name(publicChallengeUrl, "publicChallengeUrl");
+
 // src/client/tasks/list.js
 var React28 = __toESM(require("react"), 1);
 function TaskSummaryRow({ session, attempts, selected, onSelect, onOpen, selectRef }) {
@@ -13186,6 +13362,13 @@ var submitCss = `
   .pg-score-total { display:flex; align-items:baseline; gap:6px; font-variant-numeric:tabular-nums }
   .pg-score-total strong { font:600 28px/1.1 var(--pg-font-mono); letter-spacing:-.03em }
   .pg-score-total small { color:var(--pg-muted); white-space:nowrap }
+  .pg-submit-benchmark { color:var(--pg-muted); font-variant-numeric:tabular-nums; }
+  .pg-submit-copy { display:inline-grid; place-items:center; }
+  .pg-submit-copy > span,.pg-submit-copy::after { grid-area:1 / 1; }
+  .pg-submit-copy::after { content:attr(data-copy-label); visibility:hidden; }
+  .pg-submit-copy[data-copied=true] { border-color:var(--pg-success); color:var(--pg-success); }
+  .pg-submit-summary { display:grid; gap:var(--pg-s8); color:var(--pg-muted); }
+  .pg-submit-summary textarea { width:100%; min-width:0; resize:vertical; }
   .pg-submit-compared { display:flex; flex-wrap:wrap; gap:8px 12px; padding:11px 12px; margin:14px 0; border:1px solid var(--pg-control-line); border-radius:8px; background:var(--pg-inset); font:12px var(--pg-font-mono); }
   .pg-submit-compared span::before { content:''; display:inline-block; width:10px; height:4px; margin-inline-end:5px; background:var(--pg-accent); vertical-align:middle; }
   .pg-submit-compared span:nth-child(2) { color:var(--pg-muted); }
@@ -13241,10 +13424,37 @@ var rowKey = /* @__PURE__ */ __name(({ id, challengeId, baseUrl }) => JSON.strin
 var button4 = /* @__PURE__ */ __name((label2, onClick, props) => h("button", { type: "button", className: "pg-button", onClick, ...props }, label2), "button");
 var historyContext = /* @__PURE__ */ __name(() => msg("当前账号 · 包括在终端或其他工具中完成的提交", "Current account · Includes submissions made in the terminal and other tools"), "historyContext");
 var description = /* @__PURE__ */ __name(() => msg("按时间从新到旧 · 包括在终端和其他工具中完成的提交", "Newest first · Includes submissions made in the terminal and other tools"), "description");
+var summaryText = /* @__PURE__ */ __name((value) => cleanDetail(value, { preserveLayout: true }).replace(/^[ \t]{0,3}\[[^\]\r\n]+\]:[^\r\n]*$/gm, "").replace(/!?\[([^\]\r\n]*)\](?:\((?:[^\s()]|\([^\s()]*\))*(?:[ \t]+["'][^"'\r\n]*["'])?\)?|\[[^\]\r\n]*\])/g, "$1").replace(/^[ \t]*(?:>[ \t]*)+/gm, "").replace(/^[ \t]{0,3}(?:#{1,6}(?:[ \t]+|$)|[-+*][ \t]+|\d+[.)][ \t]+)/gm, "").replace(/[ \t]+#{1,6}[ \t]*$/gm, "").replace(/^[ \t]{0,3}(?:=+|-+)[ \t]*$/gm, "").replace(/`+|\*+|~{2,}/g, "").replace(/(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, "").trim(), "summaryText");
+function resultSummary(attempt, topScore) {
+  const title = cleanDetail(summaryText(attempt.challengeTitle)) || msg("Playground 赛题", "Playground challenge");
+  const { finalScore: finalScore2, scoring } = attemptScore(attempt);
+  const benchmark = Number.isFinite(topScore) ? finalScore2 >= topScore ? msg("（已追平或领先公开榜最高分）", " (Matched or exceeded the top public score)") : msg(
+    `（距公开榜首差 ${formatAttemptScore(Number((topScore - finalScore2).toPrecision(12)))}）`,
+    ` (${formatAttemptScore(Number((topScore - finalScore2).toPrecision(12)))} behind the top public score)`
+  ) : "";
+  const localPath = /^(?:[\\/~]|\.{1,2}[\\/]|[a-z]:)/i;
+  const tags = [attempt.modelTag, attempt.harness].filter((tag) => typeof tag === "string" && tag.trim() && !localPath.test(tag.trim()) && cleanDetail(tag) === tag.trim()).map(summaryText).filter((tag) => tag && !localPath.test(tag)).map((tag) => cleanDetail(tag));
+  let webBase = "https://play.bohrium.com";
+  try {
+    const base = new URL(attempt.baseUrl);
+    if (["https:", "http:"].includes(base.protocol)) webBase = base.origin;
+  } catch {
+  }
+  const challengeId = /^[a-z0-9][a-z0-9._-]{0,199}$/i.test(attempt.challengeId) ? attempt.challengeId : "";
+  return [
+    msg("【Bohrium Playground 战绩】", "Bohrium Playground result"),
+    `${msg("赛题：", "Challenge: ")}${title}`,
+    `${msg("最终得分：", "Final score: ")}${formatAttemptScore(finalScore2, scoring.scoreMax)}${benchmark}`,
+    `${msg("提交编号：", "Attempt: ")}#${attempt.id}`,
+    tags.length ? `${msg("模型 / Harness：", "Model / Harness: ")}${tags.join(" · ")}` : null,
+    challengeId ? `${msg("赛题链接：", "Challenge link: ")}${publicChallengeUrl(webBase, challengeId)}` : null
+  ].filter(Boolean).join("\n");
+}
+__name(resultSummary, "resultSummary");
 var readerUnavailable = /* @__PURE__ */ __name((code) => ["account_changed", "authentication_required", "identity_unknown"].includes(code), "readerUnavailable");
-function useHistory(query, active, context, limit) {
+function useHistory(query, active, context, limit2) {
   const { account, authRevision, challengeId, baseUrl, platformBase, stamp, sessionId } = context;
-  const scope = useRequestScope([query, active, account, authRevision, sessionId, challengeId, baseUrl, platformBase, stamp, limit]);
+  const scope = useRequestScope([query, active, account, authRevision, sessionId, challengeId, baseUrl, platformBase, stamp, limit2]);
   const [data, setData] = React29.useState({});
   const current = data.scope === scope ? data : {};
   const invalidateReader = /* @__PURE__ */ __name((errorCode) => {
@@ -13261,7 +13471,7 @@ function useHistory(query, active, context, limit) {
     try {
       const result = await query({
         action: "my_attempts",
-        limit,
+        limit: limit2,
         ...challengeId ? { challengeId } : { allChallenges: true },
         ...account != null ? { expectedAccountId: String(account) } : {},
         ...baseUrl ? { baseUrl } : {},
@@ -13602,6 +13812,9 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React29.useState({});
+  const [leaderboard, setLeaderboard] = React29.useState({});
+  const [copyResult, setCopyResult] = React29.useState({});
+  const copyTimer = React29.useRef();
   const [preview, setPreview] = React29.useState({});
   const [openedPreview, setOpenedPreview] = React29.useState(null);
   const load = /* @__PURE__ */ __name(async (refresh = false) => {
@@ -13644,6 +13857,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     return () => {
       scope.abort("detail");
       scope.abort("preview");
+      clearTimeout(copyTimer.current);
     };
   }, [scope]);
   const current = detail.scope === scope ? detail : {};
@@ -13654,6 +13868,45 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const compareAttempts = comparison?.map(({ attempt: candidate }) => rowKey(candidate) === rowKey(attempt) ? value : candidate);
   const delta = compareAttempts && compareFinalScores(...compareAttempts);
   const { finalScore: finalScore2, referenceScore, scoring } = attemptScore(value);
+  React29.useEffect(() => {
+    if (!query || !active || !Number.isFinite(finalScore2)) return;
+    const read = scope.begin("leaderboard");
+    if (!read) return;
+    void Promise.resolve().then(() => query({
+      action: "challenge_leaderboard",
+      challengeId: attempt.challengeId,
+      ...attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}
+    }, read.signal)).then((result) => {
+      if (read.isCurrent()) setLeaderboard({ scope, result });
+    }).catch(() => {
+    }).finally(read.finish);
+    return () => scope.abort("leaderboard");
+  }, [scope, Number.isFinite(finalScore2)]);
+  const publicBoard = leaderboard.scope === scope ? leaderboard.result : void 0;
+  const topScore = publicBoard?.ok && !publicBoard.unavailable && publicBoard.challengeId === attempt.challengeId && (!attempt.baseUrl || webRootOf(publicBoard.baseUrl) === webRootOf(attempt.baseUrl)) && publicBoard.sampleCount > 0 && Number.isFinite(publicBoard.topScore) ? publicBoard.topScore : void 0;
+  const gap = topScore === void 0 ? void 0 : formatAttemptScore(Number((topScore - finalScore2).toPrecision(12)));
+  const copied = copyResult.scope === scope && copyResult.copied === true;
+  const copy = /* @__PURE__ */ __name(async () => {
+    if (!active || !Number.isFinite(finalScore2)) return;
+    const read = scope.begin("copy");
+    if (!read) return;
+    clearTimeout(copyTimer.current);
+    const summary2 = resultSummary(value, topScore);
+    setCopyResult({});
+    try {
+      await globalThis.navigator.clipboard.writeText(summary2);
+      if (read.isCurrent()) {
+        setCopyResult({ scope, copied: true });
+        copyTimer.current = setTimeout(() => {
+          if (scope.isCurrent()) setCopyResult({});
+        }, 2500);
+      }
+    } catch {
+      if (read.isCurrent()) setCopyResult({ scope, value: summary2 });
+    } finally {
+      read.finish();
+    }
+  }, "copy");
   const dimensions = scoreDimensions(fresh);
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
@@ -13733,6 +13986,13 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       ) : null,
       fresh && manual ? h("small", null, msg("主办方手动设定", "Set manually by the organizer")) : null
     ),
+    Number.isFinite(finalScore2) && topScore !== void 0 ? h(
+      "p",
+      { className: "pg-submit-benchmark" },
+      msg(`公开榜最高 ${formatAttemptScore(topScore)}`, `Top public score ${formatAttemptScore(topScore)}`),
+      " · ",
+      finalScore2 >= topScore ? msg("已追平/领先公开榜最高分", "Matched or exceeded the top public score") : msg(`距榜首差 ${gap}`, `${gap} behind top`)
+    ) : null,
     compareAttempts ? h(
       "div",
       { className: "pg-submit-compared", "aria-label": msg("对比选中的两次提交", "Compare the two checked submissions") },
@@ -13832,11 +14092,29 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     h(
       "div",
       { className: "pg-actions" },
+      Number.isFinite(finalScore2) ? button4(
+        h("span", null, copied ? msg("✓ 已复制", "✓ Copied") : msg("复制战绩摘要", "Copy result summary")),
+        copy,
+        { className: "pg-button pg-submit-copy", "data-copy-label": msg("复制战绩摘要", "Copy result summary"), "data-copied": copied ? "true" : void 0 }
+      ) : null,
       button4(msg("刷新结果", "Refresh result"), () => load(true), { disabled: current.busy }),
       row.session ? button4(msg("打开参赛任务", "Open participation task"), () => {
         if (active && scope.isCurrent()) openTask(row.session.id);
       }) : null
-    )
+    ),
+    h("span", { className: "pg-sr-only", role: "status" }, copied ? msg("已复制战绩摘要", "Result summary copied") : ""),
+    copyResult.scope === scope && copyResult.value ? h(
+      "label",
+      { className: "pg-submit-summary" },
+      msg("无法访问剪贴板。请选中文本手动复制。", "Clipboard access failed. Select and copy the text manually."),
+      h("textarea", {
+        className: "pg-input",
+        rows: 8,
+        readOnly: true,
+        value: copyResult.value,
+        "aria-label": msg("战绩摘要", "Result summary")
+      })
+    ) : null
   );
 }
 __name(Scorecard, "Scorecard");
@@ -14008,7 +14286,7 @@ function SubmitPage({
   openConversation,
   nativeTaskAddress,
   archiveError,
-  store: store2,
+  store: store3,
   useSessionAccess,
   refreshProjections,
   query,
@@ -14188,7 +14466,7 @@ function SubmitPage({
     workspaceOf,
     nav,
     platformBase,
-    history: { query, account, authStatus, authRevision, active: taskActive, tasks, attempts: store2.attempts, owners, openScore }
+    history: { query, account, authStatus, authRevision, active: taskActive, tasks, attempts: store3.attempts, owners, openScore }
   }), "pane");
   let taskContent;
   if (pending) {
@@ -14242,7 +14520,7 @@ function SubmitPage({
       React29.Fragment,
       null,
       pane({ state, request: state.submission }),
-      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store2.attempts, run, submission, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null
+      !archived ? h(SelectedTask, { key: session.id, session, projection, useSessionAccess, refreshProjections, attempts: store3.attempts, run, submission, submissionChanges, t, account, platformBase, workspaceId, authorizationScope, completionScope, activeView: taskActive }) : null
     );
   } else if (session) {
     taskContent = h(SelectedTask, {
@@ -14251,7 +14529,7 @@ function SubmitPage({
       projection,
       useSessionAccess,
       refreshProjections,
-      attempts: store2.attempts,
+      attempts: store3.attempts,
       run,
       submission,
       submissionChanges,
@@ -14289,7 +14567,7 @@ function SubmitPage({
       archive: linkedTask || pending ? void 0 : taskArchive,
       selected,
       select: selectTask,
-      attempts: store2.attempts,
+      attempts: store3.attempts,
       workspaceOf,
       nav,
       refInto,
@@ -14344,10 +14622,10 @@ function SubmitPage({
           if (active && viewScope.isCurrent()) setView("scores");
         }, { ref: scoresTab, "aria-pressed": view === "scores" })
       ),
-      verified && accountName || store2.refreshedAt ? h(
+      verified && accountName || store3.refreshedAt ? h(
         "span",
         { className: "pg-submit-kicker pg-submit-account" },
-        [verified && accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : "", store2.refreshedAt ? msg(`状态更新于 ${clock(store2.refreshedAt)}`, `Updated at ${clock(store2.refreshedAt)}`) : ""].filter(Boolean).join(" · ")
+        [verified && accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : "", store3.refreshedAt ? msg(`状态更新于 ${clock(store3.refreshedAt)}`, `Updated at ${clock(store3.refreshedAt)}`) : ""].filter(Boolean).join(" · ")
       ) : null,
       filters
     ),
@@ -14363,7 +14641,7 @@ function SubmitPage({
       challenge: activeChallenge,
       status: activeStatus,
       query,
-      attempts: store2.attempts,
+      attempts: store3.attempts,
       tasks,
       owners,
       active: scoreActive,
@@ -14449,7 +14727,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
   const [, setVersion] = React30.useState(0);
   const shouldPoll = active && section !== "catalog" && resolution?.kind !== "pending";
   const polling = useRequestScope([shouldPoll, section, account, query]);
-  const store2 = React30.useMemo(() => {
+  const store3 = React30.useMemo(() => {
     const holder = {
       attempts: {},
       refreshedAt: void 0,
@@ -14476,30 +14754,30 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     if (!key2) continue;
     if (!receipts.has(key2)) receipts.set(key2, { scope, attemptId, snapshots: /* @__PURE__ */ new Map() });
     receipts.get(key2).snapshots.set(receiptKey(item.id, receipt), receipt);
-    if (receiptPending(withLatestAttempt(state, store2.attempts, item.id))) pendingKeys.add(key2);
+    if (receiptPending(withLatestAttempt(state, store3.attempts, item.id))) pendingKeys.add(key2);
   }
   const anyPending = pendingKeys.size > 0;
   React30.useLayoutEffect(() => {
-    store2.query = query;
-    store2.taskKeys = [...receipts.keys()];
-    store2.pendingKeys = [...pendingKeys];
-    store2.receipts = receipts;
+    store3.query = query;
+    store3.taskKeys = [...receipts.keys()];
+    store3.pendingKeys = [...pendingKeys];
+    store3.receipts = receipts;
   });
-  const refresh = /* @__PURE__ */ __name((keys) => refreshAttempts(store2, keys, polling), "refresh");
+  const refresh = /* @__PURE__ */ __name((keys) => refreshAttempts(store3, keys, polling), "refresh");
   const pageVisible = /* @__PURE__ */ __name(() => typeof document === "undefined" || document.visibilityState !== "hidden", "pageVisible");
   React30.useEffect(() => {
-    if (shouldPoll && pageVisible()) refresh(store2.pendingKeys);
+    if (shouldPoll && pageVisible()) refresh(store3.pendingKeys);
     return () => polling.abort("attempts");
   }, [polling]);
   React30.useEffect(() => {
     if (!shouldPoll || !anyPending) return void 0;
     const tick = /* @__PURE__ */ __name(() => {
-      if (pageVisible()) refresh(store2.pendingKeys);
+      if (pageVisible()) refresh(store3.pendingKeys);
     }, "tick");
     const onVisibility = /* @__PURE__ */ __name(() => {
-      if (store2.startedAt === void 0 || Date.now() - store2.startedAt >= visibleRefreshGapMs) tick();
+      if (store3.startedAt === void 0 || Date.now() - store3.startedAt >= visibleRefreshGapMs) tick();
     }, "onVisibility");
-    if (store2.startedAt === void 0) tick();
+    if (store3.startedAt === void 0) tick();
     const timer = setInterval(tick, attemptRefreshMs);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
     return () => {
@@ -14667,7 +14945,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
       archiveError: archiveStatus.scope === actions && archiveStatus.owner === owner ? archiveStatus.error ?? noArchiveError : noArchiveError,
       archiveBusy: archiveStatus.scope === actions && archiveStatus.owner === owner ? archiveStatus.busy : ""
     }), "taskFeedback"),
-    store: store2,
+    store: store3,
     useSessionAccess,
     refreshProjections,
     run,
@@ -14736,21 +15014,21 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
                 type: "button",
                 className: "pg-button pg-refresh",
                 disabled: refreshing || !receipts.size,
-                onClick: /* @__PURE__ */ __name(() => refresh(store2.taskKeys), "onClick")
+                onClick: /* @__PURE__ */ __name(() => refresh(store3.taskKeys), "onClick")
               }, refreshing ? msg("正在刷新…", "Refreshing…") : msg("刷新", "Refresh")) : null
             )
           ),
-          store2.failed ? h(
+          store3.failed ? h(
             "p",
             { className: "pg-note pg-refresh-status pg-error", role: "status" },
-            store2.partial ? msg("刷新失败，部分任务显示的不是最新状态", "Refresh failed. Some task statuses may be out of date.") : store2.refreshedAt ? msg(`刷新失败，显示的是 ${clock(store2.refreshedAt)} 的状态`, `Refresh failed. Showing statuses from ${clock(store2.refreshedAt)}.`) : msg("刷新失败，显示的是任务记录中的状态", "Refresh failed. Showing the statuses saved in the task records.")
-          ) : store2.refreshedAt ? h("p", { className: "pg-note pg-refresh-status" }, msg(`状态更新于 ${clock(store2.refreshedAt)}`, `Status updated at ${clock(store2.refreshedAt)}`)) : null,
+            store3.partial ? msg("刷新失败，部分任务显示的不是最新状态", "Refresh failed. Some task statuses may be out of date.") : store3.refreshedAt ? msg(`刷新失败，显示的是 ${clock(store3.refreshedAt)} 的状态`, `Refresh failed. Showing statuses from ${clock(store3.refreshedAt)}.`) : msg("刷新失败，显示的是任务记录中的状态", "Refresh failed. Showing the statuses saved in the task records.")
+          ) : store3.refreshedAt ? h("p", { className: "pg-note pg-refresh-status" }, msg(`状态更新于 ${clock(store3.refreshedAt)}`, `Status updated at ${clock(store3.refreshedAt)}`)) : null,
           // Visible copy of the navigation failure; the live region above already announces it.
           openError ? h("p", { className: "pg-note pg-error pg-open-error", role: "none" }, openError) : null,
           taskSessions.length ? h(
             "div",
             { className: "pg-task-list", role: "list", "aria-label": msg("Playground 任务列表", "Playground task list") },
-            taskSessions.map((item) => h(TaskSummaryRow, { key: item.id, session: item, attempts: store2.attempts, selected: item.id === selected, onSelect: /* @__PURE__ */ __name(() => {
+            taskSessions.map((item) => h(TaskSummaryRow, { key: item.id, session: item, attempts: store3.attempts, selected: item.id === selected, onSelect: /* @__PURE__ */ __name(() => {
               setSelected(item.id);
               setDrawerOpen(true);
               clearArchiveError();
@@ -14788,7 +15066,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         projection: catalog.projectionsBySession[session.id],
         close: closeDrawer,
         focusFallback: /* @__PURE__ */ __name(() => [nav.rows.get(session.id), nav.heading], "focusFallback"),
-        attempts: store2.attempts,
+        attempts: store3.attempts,
         useSessionAccess,
         refreshProjections,
         openTask,
@@ -14959,11 +15237,11 @@ var plugin = {
   inject: ["slots", "locale", "remote", "remote.commands", "remote.credentials", "connection", "uiWorkspace", "workspaces", "layout", "sessions", "configForms"],
   apply(ctx) {
     ctx.effect(() => followHostLocale(ctx.locale));
-    const taskRequest = (0, import_dsh_client_store2.createSnapshotStore)(null);
+    const taskRequest = (0, import_dsh_client_store3.createSnapshotStore)(null);
     const panelInfo = ctx.layout?.panelInfo;
-    const controllerTarget = (0, import_dsh_client_store2.createSnapshotStore)(null);
-    const controllerTaskChanges = (0, import_dsh_client_store2.createSnapshotStore)(void 0);
-    const submissionChanges = (0, import_dsh_client_store2.createSnapshotStore)(/* @__PURE__ */ new Map());
+    const controllerTarget = (0, import_dsh_client_store3.createSnapshotStore)(null);
+    const controllerTaskChanges = (0, import_dsh_client_store3.createSnapshotStore)(void 0);
+    const submissionChanges = (0, import_dsh_client_store3.createSnapshotStore)(/* @__PURE__ */ new Map());
     const browser = globalThis.window;
     let credentialChanges = browser?.BroadcastChannel && new browser.BroadcastChannel("dsh-playground.credentials");
     ctx.effect(() => () => {
@@ -15061,7 +15339,7 @@ var plugin = {
       authoringMemory: { workspaceId: "", workspaces: /* @__PURE__ */ new Map() },
       pickAuthorDirectory: /* @__PURE__ */ __name(() => ctx.uiWorkspace.pickDirectory(), "pickAuthorDirectory"),
       authoring: /* @__PURE__ */ __name((input, signal) => requestHost("authoring", input, signal), "authoring"),
-      noticeMemory: { state: (0, import_dsh_client_store2.createSnapshotStore)(null) },
+      noticeMemory: { state: (0, import_dsh_client_store3.createSnapshotStore)(null) },
       clearControllerTarget: /* @__PURE__ */ __name((target) => {
         if (controllerTarget.getSnapshot() === target) controllerTarget.set(null);
       }, "clearControllerTarget"),
@@ -15181,10 +15459,10 @@ var plugin = {
       children: { "playground.controller.content": { kind: "single", scope: "session" } }
     }, ControllerSession));
     ctx.slots.inject("conversation.view", () => ctx.slots.inject("playground.controller.content", () => {
-      const store2 = ctx.slots.entries("conversation.session").find((entry) => entry.children?.["conversation.view"])?.store;
+      const store3 = ctx.slots.entries("conversation.session").find((entry) => entry.children?.["conversation.view"])?.store;
       return ctx.slots.register({
         name: "playground.controller.content",
-        store: typeof store2 === "object" ? store2 : void 0,
+        store: typeof store3 === "object" ? store3 : void 0,
         inject: /* @__PURE__ */ __name((sessionId) => {
           const binding = ctx.sessions?.binding?.(sessionId);
           return {
