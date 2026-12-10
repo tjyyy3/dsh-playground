@@ -10127,7 +10127,7 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
       "aria-pressed": (selectedTask?.childId ?? selectedTask) === row.childId,
       "data-summary-open": summaryOpen,
       "data-summary-dismissed": summaryDismissed,
-      "aria-label": [workerTitle(row), provider, state, evidenceLabel, time, caption, role, verdict2, ...relations].filter(Boolean).join(" · "),
+      "aria-label": [workerTitle(row), row.challenge ? challengeTitle(row.challenge) : null, provider, state, evidenceLabel, time, caption, role, verdict2, ...relations].filter(Boolean).join(" · "),
       onMouseEnter: showSummary,
       onFocus: showSummary,
       onMouseLeave: /* @__PURE__ */ __name((event) => {

@@ -180,7 +180,7 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
   return h('button', { ref, type: 'button', className: 'pg-constellation-node', style, 'data-tone': ['waiting', 'attention'].includes(row.state) ? 'warning' : ['failed', 'error'].includes(row.state) ? 'error' : taskTone(row),
     'data-child-id': row.childId, 'data-role': reportedRole, 'aria-pressed': (selectedTask?.childId ?? selectedTask) === row.childId,
     'data-summary-open': summaryOpen, 'data-summary-dismissed': summaryDismissed,
-    'aria-label': [workerTitle(row), provider, state, evidenceLabel, time, caption, role, verdict, ...relations].filter(Boolean).join(' · '),
+    'aria-label': [workerTitle(row), row.challenge ? challengeTitle(row.challenge) : null, provider, state, evidenceLabel, time, caption, role, verdict, ...relations].filter(Boolean).join(' · '),
     onMouseEnter: showSummary, onFocus: showSummary,
     onMouseLeave: (event) => {
       if (!keepSummary(event)) hideSummary();
