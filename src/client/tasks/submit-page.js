@@ -1,11 +1,14 @@
 import * as React from 'react';
 import { attemptScore, compareAttemptRevisions, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, scoreDimensions, submissionNeedsAttention } from '../../../lib/task/evidence.js';
+import { publicChallengeUrl } from '../../../lib/links.js';
+import { cleanDetail } from '../../../lib/redaction.js';
 import { metricLabel } from '../shared/locale.js';
 import { msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { css } from '../shared/styles.js';
 import { safeMessage } from '../shared/errors.js';
+import { webRootOf } from '../shared/web-address.js';
 import { attemptKey, clock, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
 import { SelectedTask } from './workflow.js';
@@ -31,6 +34,44 @@ const rowKey = ({ id, challengeId, baseUrl }) => JSON.stringify([challengeId, id
 const button = (label, onClick, props) => h('button', { type: 'button', className: 'pg-button', onClick, ...props }, label);
 const historyContext = () => msg('当前账号 · 包括在终端或其他工具中完成的提交', 'Current account · Includes submissions made in the terminal and other tools');
 const description = () => msg('按时间从新到旧 · 包括在终端和其他工具中完成的提交', 'Newest first · Includes submissions made in the terminal and other tools');
+const summaryText = (value) => cleanDetail(value, { preserveLayout: true })
+  .replace(/^[ \t]{0,3}\[[^\]\r\n]+\]:[^\r\n]*$/gm, '')
+  .replace(/!?\[([^\]\r\n]*)\](?:\((?:[^\s()]|\([^\s()]*\))*(?:[ \t]+["'][^"'\r\n]*["'])?\)?|\[[^\]\r\n]*\])/g, '$1')
+  .replace(/^[ \t]*(?:>[ \t]*)+/gm, '')
+  .replace(/^[ \t]{0,3}(?:#{1,6}(?:[ \t]+|$)|[-+*][ \t]+|\d+[.)][ \t]+)/gm, '')
+  .replace(/[ \t]+#{1,6}[ \t]*$/gm, '')
+  .replace(/^[ \t]{0,3}(?:=+|-+)[ \t]*$/gm, '')
+  .replace(/`+|\*+|~{2,}/g, '')
+  .replace(/(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, '').trim();
+
+function resultSummary(attempt, topScore) {
+  const title = cleanDetail(summaryText(attempt.challengeTitle)) || msg('Playground 赛题', 'Playground challenge');
+  const { finalScore, scoring } = attemptScore(attempt);
+  const benchmark = Number.isFinite(topScore)
+    ? finalScore >= topScore ? msg('（已追平或领先公开榜最高分）', ' (Matched or exceeded the top public score)')
+      : msg(`（距公开榜首差 ${formatAttemptScore(Number((topScore - finalScore).toPrecision(12)))}）`,
+        ` (${formatAttemptScore(Number((topScore - finalScore).toPrecision(12)))} behind the top public score)`)
+    : '';
+  const localPath = /^(?:[\\/~]|\.{1,2}[\\/]|[a-z]:)/i;
+  // Reject unwrapped paths before redaction can reduce them to a filename.
+  const tags = [attempt.modelTag, attempt.harness].filter((tag) => typeof tag === 'string' && tag.trim()
+    && !localPath.test(tag.trim()) && cleanDetail(tag) === tag.trim()).map(summaryText)
+    .filter((tag) => tag && !localPath.test(tag)).map((tag) => cleanDetail(tag));
+  // Share the public origin only; exclude credentials, query strings and local paths.
+  let webBase = 'https://play.bohrium.com';
+  try {
+    const base = new URL(attempt.baseUrl);
+    if (['https:', 'http:'].includes(base.protocol)) webBase = base.origin;
+  } catch {}
+  const challengeId = /^[a-z0-9][a-z0-9._-]{0,199}$/i.test(attempt.challengeId) ? attempt.challengeId : '';
+  return [msg('【Bohrium Playground 战绩】', 'Bohrium Playground result'),
+    `${msg('赛题：', 'Challenge: ')}${title}`,
+    `${msg('最终得分：', 'Final score: ')}${formatAttemptScore(finalScore, scoring.scoreMax)}${benchmark}`,
+    `${msg('提交编号：', 'Attempt: ')}#${attempt.id}`,
+    tags.length ? `${msg('模型 / Harness：', 'Model / Harness: ')}${tags.join(' · ')}` : null,
+    challengeId ? `${msg('赛题链接：', 'Challenge link: ')}${publicChallengeUrl(webBase, challengeId)}` : null].filter(Boolean).join('\n');
+}
+
 const readerUnavailable = (code) => ['account_changed', 'authentication_required', 'identity_unknown'].includes(code);
 
 function useHistory(query, active, context, limit) {
@@ -266,6 +307,9 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React.useState({});
+  const [leaderboard, setLeaderboard] = React.useState({});
+  const [copyResult, setCopyResult] = React.useState({});
+  const copyTimer = React.useRef();
   const [preview, setPreview] = React.useState({});
   const [openedPreview, setOpenedPreview] = React.useState(null);
   const load = async (refresh = false) => {
@@ -302,7 +346,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   };
   React.useEffect(() => {
     void load();
-    return () => { scope.abort('detail'); scope.abort('preview'); };
+    return () => { scope.abort('detail'); scope.abort('preview'); clearTimeout(copyTimer.current); };
   }, [scope]);
   const current = detail.scope === scope ? detail : {};
   const fresh = current.attempt && !olderDetail(attempt, current.attempt) ? current.attempt : undefined;
@@ -314,6 +358,41 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const compareAttempts = comparison?.map(({ attempt: candidate }) => rowKey(candidate) === rowKey(attempt) ? value : candidate);
   const delta = compareAttempts && compareFinalScores(...compareAttempts);
   const { finalScore, referenceScore, scoring } = attemptScore(value);
+  React.useEffect(() => {
+    if (!query || !active || !Number.isFinite(finalScore)) return;
+    const read = scope.begin('leaderboard');
+    if (!read) return;
+    void Promise.resolve().then(() => query({ action: 'challenge_leaderboard', challengeId: attempt.challengeId,
+      ...(attempt.baseUrl ? { baseUrl: attempt.baseUrl } : {}) }, read.signal)).then((result) => {
+      if (read.isCurrent()) setLeaderboard({ scope, result });
+    }).catch(() => {
+      // An unavailable public board does not prevent viewing or sharing the final result.
+    }).finally(read.finish);
+    return () => scope.abort('leaderboard');
+  }, [scope, Number.isFinite(finalScore)]);
+  const publicBoard = leaderboard.scope === scope ? leaderboard.result : undefined;
+  const topScore = publicBoard?.ok && !publicBoard.unavailable && publicBoard.challengeId === attempt.challengeId
+    && (!attempt.baseUrl || webRootOf(publicBoard.baseUrl) === webRootOf(attempt.baseUrl))
+    && publicBoard.sampleCount > 0 && Number.isFinite(publicBoard.topScore) ? publicBoard.topScore : undefined;
+  const gap = topScore === undefined ? undefined : formatAttemptScore(Number((topScore - finalScore).toPrecision(12)));
+  const copied = copyResult.scope === scope && copyResult.copied === true;
+  const copy = async () => {
+    if (!active || !Number.isFinite(finalScore)) return;
+    const read = scope.begin('copy');
+    if (!read) return;
+    clearTimeout(copyTimer.current);
+    const summary = resultSummary(value, topScore);
+    setCopyResult({});
+    try {
+      await globalThis.navigator.clipboard.writeText(summary);
+      if (read.isCurrent()) {
+        setCopyResult({ scope, copied: true });
+        copyTimer.current = setTimeout(() => { if (scope.isCurrent()) setCopyResult({}); }, 2500);
+      }
+    } catch {
+      if (read.isCurrent()) setCopyResult({ scope, value: summary });
+    } finally { read.finish(); }
+  };
   const dimensions = scoreDimensions(fresh);
   const source = submissionStatus(value, row.bundleMissing);
   const missing = value.bundleNotReceived === true;
@@ -388,6 +467,10 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         : referenceScore !== undefined ? h('div', { className: 'pg-submit-reference-score' },
           h('strong', null, formatAttemptScore(referenceScore, scoreMax)), h('small', null, msg('参考分（非最终分）', 'Reference score (not final)'))) : null,
       fresh && manual ? h('small', null, msg('主办方手动设定', 'Set manually by the organizer')) : null),
+    Number.isFinite(finalScore) && topScore !== undefined ? h('p', { className: 'pg-submit-benchmark' },
+      msg(`公开榜最高 ${formatAttemptScore(topScore)}`, `Top public score ${formatAttemptScore(topScore)}`), ' · ',
+      finalScore >= topScore ? msg('已追平/领先公开榜最高分', 'Matched or exceeded the top public score')
+        : msg(`距榜首差 ${gap}`, `${gap} behind top`)) : null,
     compareAttempts ? h('div', { className: 'pg-submit-compared', 'aria-label': msg('对比选中的两次提交', 'Compare the two checked submissions') },
       h('span', null, `# ${compareAttempts[0].id}`), h('span', null, `# ${compareAttempts[1].id}`),
       h('strong', null, msg('总分', 'Total'), ' ', delta === undefined ? '—' : `${delta >= 0 ? '+' : ''}${Number(delta.toFixed(3))}`)) : null,
@@ -435,8 +518,15 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         [msg('提交者', 'Submitter'), value.authorName || relationOf(row)],
       ].map(([name, fact]) => h('div', { key: name }, h('dt', null, name), h('dd', null, fact))))),
     h('div', { className: 'pg-actions' },
+      Number.isFinite(finalScore) ? button(h('span', null, copied ? msg('✓ 已复制', '✓ Copied') : msg('复制战绩摘要', 'Copy result summary')), copy,
+        { className: 'pg-button pg-submit-copy', 'data-copy-label': msg('复制战绩摘要', 'Copy result summary'), 'data-copied': copied ? 'true' : undefined }) : null,
       button(msg('刷新结果', 'Refresh result'), () => load(true), { disabled: current.busy }),
-      row.session ? button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); }) : null));
+      row.session ? button(msg('打开参赛任务', 'Open participation task'), () => { if (active && scope.isCurrent()) openTask(row.session.id); }) : null),
+    h('span', { className: 'pg-sr-only', role: 'status' }, copied ? msg('已复制战绩摘要', 'Result summary copied') : ''),
+    copyResult.scope === scope && copyResult.value ? h('label', { className: 'pg-submit-summary' },
+      msg('无法访问剪贴板。请选中文本手动复制。', 'Clipboard access failed. Select and copy the text manually.'),
+      h('textarea', { className: 'pg-input', rows: 8, readOnly: true, value: copyResult.value,
+        'aria-label': msg('战绩摘要', 'Result summary') })) : null);
 }
 
 function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onSelectSubmission, renderFactorySlot }) {

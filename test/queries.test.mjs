@@ -7,6 +7,103 @@ import { registerWorkbenchQueries } from '../lib/queries.js';
 import { createWorkflow } from '../lib/workflow.js';
 import { credentialRecords, mountAccountHost } from './fixtures/account-credentials.mjs';
 
+test('challenge_leaderboard validates its read scope and forwards cancellation', async () => {
+  let service, contribution;
+  const calls = [];
+  registerWorkbenchQueries({ provide: (_, value) => { service = value; }, typert: { register: (value) => { contribution = value; } } }, {
+    challengeLeaderboard: async (input, exec) => {
+      calls.push([input, exec]);
+      return { ok: true, challengeId: input.challengeId, sota: null, ignored: undefined };
+    },
+  });
+  const schema = contribution.invocations.find((entry) => entry.method === 'query').parameters[0].codec.create();
+  const signal = new AbortController().signal;
+  const input = schema.parse({ action: 'challenge_leaderboard', challengeId: ' fixture ', baseUrl: 'https://example.test/api' });
+  assert.deepEqual(await service.query(input, signal), { ok: true, challengeId: 'fixture', sota: null });
+  assert.deepEqual(calls, [[input, { signal }]]);
+  for (const invalid of [{}, { challengeId: '' }, { challengeId: ' ' }, { challengeId: 1 }, { challengeId: 'x'.repeat(201) },
+    { challengeId: 'fixture', token: 'synthetic' }, { challengeId: 'fixture', limit: 100 }, { challengeId: 'fixture', baseUrl: '' }]) {
+    assert.equal(schema.safeParse({ action: 'challenge_leaderboard', ...invalid }).success, false);
+  }
+});
+
+test('challenge_leaderboard caches benchmark fields with the existing frontier and uses only finite final scores', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const calls = [];
+  const final = (score) => ({ score, scoringState: { scoreIsFinal: true } });
+  const client = { baseUrl: 'https://example.test/api', async listAttempts(...args) {
+    calls.push(args);
+    return { total: 200, items: [final(94.5), final(82), final(0), final(-3), final('100'), final(Infinity), final(NaN),
+      { score: 999, scoringState: { state: 'provisional', scoreIsFinal: false } },
+      { ...final(999), status: 'failed' }, { score: 998, scoringState: 'final' }].map((item, index) => ({ id: index + 1, ...item })) };
+  } };
+  const workflow = createWorkflow({ ctx: {}, client });
+  const signal = new AbortController().signal;
+  const read = (challengeId = 'fixture') => workflow.challengeLeaderboard({ challengeId }, { signal });
+  const result = await read();
+  assert.deepEqual([result.total, result.topScore, result.p90Score, result.sampleCount], [200, 94.5, 94.5, 4]);
+  assert.equal(result.sota.score, result.topScore);
+  assert.deepEqual(calls, [['fixture', { sort: 'score', perPage: 30 }, { signal, token: '', sync: false }]]);
+  t.mock.timers.tick(29_999);
+  assert.deepEqual(await read(), result);
+  assert.equal(calls.length, 1);
+  assert.equal((await read('other')).challengeId, 'other');
+  assert.equal(calls.length, 2);
+  t.mock.timers.tick(1);
+  assert.deepEqual(await read(), result);
+  assert.equal(calls.length, 3);
+  assert.equal((await workflow.challengeLeaderboard({ challengeId: 'fixture', baseUrl: 'https://other.test' })).ok, false);
+  assert.equal(calls.length, 3);
+});
+
+test('challenge_leaderboard reports p90 over the scored page without inventing population ranks', async () => {
+  const workflow = createWorkflow({ ctx: {}, client: { listAttempts: async () => ({ total: 500,
+    items: Array.from({ length: 20 }, (_, index) => ({ id: index + 1, scoringState: { scoreIsFinal: true, displayScore: index } })) }) } });
+  const result = await workflow.challengeLeaderboard({ challengeId: 'fixture' });
+  assert.deepEqual([result.total, result.topScore, result.p90Score, result.sampleCount], [500, 19, 17, 20]);
+  assert.equal(result.totalRank, undefined);
+});
+
+test('challenge_leaderboard omits benchmark scores on hidden, empty and unavailable boards', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const calls = [];
+  const client = { baseUrl: 'https://example.test/api', async listAttempts(id) {
+    calls.push(id);
+    if (id === 'private') throw Object.assign(Error('confidential'), { status: 403 });
+    return { total: 3, items: id === 'empty' ? [] : [
+      { id: 1, score: null, scoringState: { state: 'final', scoreIsFinal: true } },
+      { id: 2, score: 0, scoringState: { state: 'queued', scoreIsFinal: false } },
+      { id: 3, score: 'confidential', scoringState: { scoreIsFinal: true } },
+    ] };
+  } };
+  const workflow = createWorkflow({ ctx: {}, client });
+  for (const challengeId of ['hidden', 'empty', 'private']) {
+    for (let repeat = 0; repeat < 2; repeat++) {
+      const result = await workflow.challengeLeaderboard({ challengeId });
+      assert.equal(result.sota, null);
+      assert.equal(result.topScore, undefined);
+      assert.equal(result.p90Score, undefined);
+    }
+  }
+  assert.deepEqual(calls, ['hidden', 'empty', 'private', 'private']);
+  t.mock.timers.tick(30_000);
+  await workflow.challengeLeaderboard({ challengeId: 'hidden' });
+  assert.equal(calls.length, 5);
+});
+
+test('challenge_leaderboard respects cancellation and does not cache a cancelled benchmark read', async () => {
+  const abort = new AbortController();
+  let reads = 0;
+  const workflow = createWorkflow({ ctx: {}, client: { async listAttempts() {
+    reads++;
+    if (reads === 1) abort.abort();
+    return { total: 0, items: [] };
+  } } });
+  await assert.rejects(workflow.challengeLeaderboard({ challengeId: 'fixture' }, { signal: abort.signal }), { name: 'AbortError' });
+  assert.equal((await workflow.challengeLeaderboard({ challengeId: 'fixture' })).sampleCount, 0);
+  assert.equal(reads, 2);
+});
+
 test('[solution-picker] strict scoped browser contract preserves nested submission shapes', async () => {
   let service, descriptor;
   const browser = { signal: new AbortController().signal };
@@ -1321,6 +1418,9 @@ test('[frontier] empty, provisional, gated and failed reads never invent a score
     assert.equal(value.sota, null);
     assert.deepEqual(value.items, []);
     assert.deepEqual(value.ranks, []);
+    assert.equal(value.sampleCount, 0);
+    assert.equal(value.topScore, undefined);
+    if (page.contentGated) assert.equal(value.total, undefined);
   }
   let status = 403;
   const workflow = createWorkflow({ ctx: {}, client: { baseUrl: 'https://public.example/api', listAttempts: async () => { throw Object.assign(Error('unavailable'), { status }); } } });

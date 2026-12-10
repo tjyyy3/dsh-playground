@@ -313,6 +313,10 @@ test('[right-rail] keeps the selected submission when the same account is verifi
   props.query = async (input) => {
     if (input.action === 'auth') return auth;
     if (input.action === 'my_attempts') return { ok: true, items: rows, baseUrl: railBase };
+    if (input.action === 'challenge_leaderboard') {
+      assert.deepEqual(input, { action: 'challenge_leaderboard', challengeId: 'fixture', baseUrl: railBase });
+      return { ok: true, challengeId: 'fixture', sota: null, sampleCount: 0 };
+    }
     details.push([input.attemptId, input.expectedAccountId]);
     return rows.find(({ id }) => id === input.attemptId);
   };

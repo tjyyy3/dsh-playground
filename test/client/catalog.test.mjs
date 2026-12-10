@@ -554,3 +554,214 @@ test('#55: 加载更多 is aria-disabled while a page-1 read runs, and a press t
   await settle();
   assert.equal(button('加载更多').props['aria-disabled'], undefined);
 });
+
+const bookmarkStorageKey = 'dsh-playground.bookmarks.v1';
+async function bookmarkFixture(t, browser = {}, items = [{ id: 'saved-fixture', title: 'Saved fixture', titleZh: '收藏样例' }]) {
+  const f = await clientFixture(t, {}, browser);
+  const element = f.workbench(undefined).catalog;
+  const calls = [];
+  const catalog = { ...element, props: { ...element.props, query: async (input) => {
+    calls.push(input);
+    return input.action === 'challenge'
+    ? { ok: true, ...items.find((item) => item.id === input.challengeId), content: '', resources: [] }
+    : { ok: true, competitions: { items: [] }, challenges: { items, total: items.length, hasMore: false } };
+  } } };
+  await f.mount(catalog);
+  const catalogTree = () => f.render(catalog.type, catalog.props);
+  const bookmark = (id = items[0].id) => {
+    const control = f.find(catalogTree(), (node) => node.type?.name === 'BookmarkButton' && node.props.challenge.id === id);
+    assert.ok(control);
+    return f.render(control.type, control.props);
+  };
+  const main = f.registrations.get('main');
+  const mainTree = f.render(main.Component, { ...main.definition.inject(), useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [] }), useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null });
+  const home = f.find(mainTree, (node) => node.type?.name === 'HomePanel');
+  const homeTree = () => f.render(home.type, home.props);
+  return { f, catalog, catalogTree, bookmark, home, homeTree, calls };
+}
+
+test('[bookmarks] catalog and drawer toggles share a capped, persistent public-field store with Home', async (t) => {
+  const values = new Map();
+  const browser = { localStorage: { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) } };
+  const item = { id: 'saved-fixture', title: 'Saved fixture', titleZh: '收藏样例', token: 'synthetic-secret', cwd: '/private/workspace' };
+  const page = await bookmarkFixture(t, browser, [item]);
+  assert.equal(page.bookmark().props['aria-pressed'], false);
+  assert.equal(page.bookmark().props.type, 'button');
+  assert.equal(page.bookmark().props.title, '收藏赛题');
+  assert.equal(page.bookmark().props['aria-label'], '收藏赛题：收藏样例');
+  const star = page.f.find(page.bookmark(), (node) => node.type?.name === 'BookmarkStar');
+  assert.equal(page.f.render(star.type, star.props).props.fill, 'none');
+  assert.equal(page.f.render(star.type, star.props).props['aria-hidden'], true);
+  const header = page.f.find(page.catalogTree(), (node) => node.props?.className === 'pg-head pg-challenge-head');
+  assert.ok(page.f.find(header, (node) => node.type?.name === 'BookmarkButton'));
+  const footer = page.f.find(page.catalogTree(), (node) => node.props?.className === 'pg-actions');
+  assert.equal(page.f.find(footer, (node) => node.type?.name === 'BookmarkButton'), undefined);
+  let stopped = 0;
+  page.bookmark().props.onClick({ stopPropagation: () => stopped++ });
+  assert.equal(stopped, 1);
+  assert.equal(page.bookmark().props['aria-pressed'], true);
+  assert.equal(page.bookmark().props.title, '取消收藏');
+  assert.equal(page.bookmark().props['aria-label'], '取消收藏：收藏样例');
+  assert.equal(page.f.find(page.bookmark(), (node) => node.type?.name === 'BookmarkStar').props.filled, true);
+  assert.equal(page.f.find(page.catalogTree(), (node) => node.type?.name === 'ChallengeDetailDrawer'), undefined);
+  const stored = JSON.parse(values.get(bookmarkStorageKey));
+  assert.deepEqual(Object.keys(stored[0]).sort(), ['id', 'savedAt', 'title', 'titleZh']);
+  assert.deepEqual(stored.map(({ id, title, titleZh }) => ({ id, title, titleZh })), [{ id: item.id, title: item.title, titleZh: item.titleZh }]);
+  assert.ok(Number.isFinite(stored[0].savedAt));
+  assert.doesNotMatch(values.get(bookmarkStorageKey), /synthetic-secret|private/);
+  const saved = page.f.find(page.homeTree(), (node) => node.props?.className === 'pg-home-saved');
+  assert.match(text(saved), /收藏的赛题.*收藏样例/);
+  findAll(saved, (node) => node.type === 'button')[0].props.onClick();
+  const drawer = page.f.find(page.homeTree(), (node) => node.type?.name === 'ChallengeDetailDrawer');
+  assert.equal(drawer.props.challenge.id, item.id);
+  const drawerTree = page.f.render(drawer.type, drawer.props);
+  const drawerHeader = page.f.find(drawerTree, (node) => node.props?.className === 'pg-detail-top');
+  const drawerBookmark = page.f.find(drawerHeader, (node) => node.type?.name === 'BookmarkButton');
+  assert.ok(drawerBookmark);
+  assert.equal(page.f.render(drawerBookmark.type, drawerBookmark.props).props['aria-pressed'], true);
+  page.f.render(drawerBookmark.type, drawerBookmark.props).props.onClick({ stopPropagation() {} });
+  assert.equal(page.bookmark().props['aria-pressed'], false);
+  assert.equal(page.f.find(page.homeTree(), (node) => node.props?.className === 'pg-home-saved'), undefined);
+  page.bookmark().props.onClick({ stopPropagation() {} });
+
+  const reopened = await bookmarkFixture(t, browser, [item]);
+  assert.equal(reopened.bookmark().props['aria-pressed'], true);
+  const remove = reopened.f.find(reopened.homeTree(), (node) => node.props?.['aria-label'] === '移除收藏：收藏样例');
+  remove.props.onClick();
+  assert.equal(reopened.bookmark().props['aria-pressed'], false);
+  assert.deepEqual(JSON.parse(values.get(bookmarkStorageKey)), []);
+});
+
+test('[bookmarks] keeps the most recent 100 entries, shows five in Home and supports English', async (t) => {
+  const items = Array.from({ length: 102 }, (_, index) => ({ id: `fixture-${index}`, title: `Fixture ${index}`, titleZh: `样例 ${index}`, savedAt: index }));
+  let persisted = JSON.stringify(items);
+  const page = await bookmarkFixture(t, { localStorage: { getItem: (key) => key === bookmarkStorageKey ? persisted : key.endsWith('language') ? 'en' : null,
+    setItem: (key, value) => { if (key === bookmarkStorageKey) persisted = value; } } }, [{ id: 'new', title: 'New fixture' }]);
+  let saved = page.f.find(page.homeTree(), (node) => node.props?.className === 'pg-home-saved');
+  assert.match(text(saved), /Saved challenges/);
+  assert.deepEqual(findAll(saved, (node) => node.props?.['aria-haspopup'] === 'dialog').map(text), [101, 100, 99, 98, 97].map((id) => `Fixture ${id}`));
+  assert.equal(page.bookmark().props.title, 'Bookmark challenge');
+  assert.equal(page.bookmark().props['aria-label'], 'Bookmark challenge: New fixture');
+  page.bookmark().props.onClick({ stopPropagation() {} });
+  const stored = JSON.parse(persisted);
+  assert.equal(stored.length, 100);
+  assert.equal(stored[0].id, 'new');
+  assert.equal(stored.at(-1).id, 'fixture-3');
+  assert.equal(new Set(stored.map(({ id }) => id)).size, 100);
+  assert.equal(page.bookmark().props.title, 'Remove bookmark');
+  saved = page.f.find(page.homeTree(), (node) => node.props?.className === 'pg-home-saved');
+  assert.equal(text(findAll(saved, (node) => node.props?.['aria-haspopup'] === 'dialog')[0]), 'New fixture');
+});
+
+test('[bookmarks] persists only catalog metadata and restores it for off-page cards', async (t) => {
+  let persisted;
+  const item = { id: 'metadata-fixture', title: 'Protein discovery', titleZh: '蛋白质发现', origin: 'benchmark', discipline: 'biology',
+    status: 'open', difficulty: 3, attempts: 12, tags: ['enzyme'], token: 'synthetic-secret', authorId: 'private-account',
+    resources: [{ content: 'private-material' }], webUrl: 'https://example.test/?token=synthetic-secret' };
+  const browser = { localStorage: { getItem: (key) => key === bookmarkStorageKey ? persisted : null,
+    setItem: (key, value) => { if (key === bookmarkStorageKey) persisted = value; } } };
+  const first = await bookmarkFixture(t, browser, [item]);
+  first.bookmark().props.onClick({ stopPropagation() {} });
+  const [stored] = JSON.parse(persisted);
+  const metadata = { origin: item.origin, discipline: item.discipline, status: item.status, difficulty: item.difficulty,
+    attempts: item.attempts, tags: item.tags };
+  assert.deepEqual(stored, { id: item.id, title: item.title, titleZh: item.titleZh, savedAt: stored.savedAt, ...metadata });
+  assert.doesNotMatch(persisted, /synthetic-secret|private|resources|webUrl/);
+  const reopened = await bookmarkFixture(t, browser, []);
+  const label = reopened.f.find(reopened.catalogTree(), (node) => node.props?.className === 'pg-filter-check pg-filter-saved');
+  reopened.f.find(label, (node) => node.type === 'input').props.onChange({ target: { checked: true } });
+  const card = reopened.f.find(reopened.catalogTree(), (node) => node.type?.name === 'BookmarkButton');
+  assert.deepEqual(card.props.challenge, stored);
+  assert.match(text(reopened.catalogTree()), /蛋白质发现.*biology/);
+  assert.equal(reopened.calls.length, 1);
+});
+
+test('[bookmarks] saved-only reaches every off-page and legacy bookmark, searches locally and opens details', async (t) => {
+  focusDom(t);
+  const saved = [
+    { id: 'off-page', title: 'Protein discovery', titleZh: '蛋白质发现', origin: 'benchmark', discipline: 'biology', status: 'open', tags: ['enzyme'], savedAt: 3 },
+    { id: 'legacy', title: 'Older challenge', titleZh: '旧收藏', savedAt: 2 },
+    { id: 'loaded', title: 'Stale title', titleZh: '过期标题', savedAt: 1 },
+  ];
+  const page = await bookmarkFixture(t, { localStorage: { getItem: (key) => key === bookmarkStorageKey ? JSON.stringify(saved) : null } },
+    [{ id: 'loaded', title: 'Fresh title', titleZh: '最新标题', status: 'closed' }, { id: 'unsaved', title: 'Not saved' }]);
+  const savedLabel = () => page.f.find(page.catalogTree(), (node) => node.props?.className === 'pg-filter-check pg-filter-saved');
+  const input = () => page.f.find(page.catalogTree(), (node) => node.props?.type === 'search');
+  const search = (value) => { input().props.onChange({ target: { value } }); input().props.onKeyDown({ key: 'Enter' }); };
+  assert.match(text(savedLabel()), /只看收藏.*\(3\)/);
+  page.f.find(savedLabel(), (node) => node.type === 'input').props.onChange({ target: { checked: true } });
+  assert.deepEqual(cardIds(page.catalogTree()), ['off-page', 'legacy', 'loaded']);
+  assert.match(text(page.catalogTree()), /最新标题/);
+  assert.doesNotMatch(text(page.catalogTree()), /过期标题|Not saved|加载更多/);
+  search('ENZYME');
+  assert.deepEqual(cardIds(page.catalogTree()), ['off-page']);
+  search('旧收藏');
+  assert.deepEqual(cardIds(page.catalogTree()), ['legacy']);
+  search('蛋白质');
+  assert.equal(page.calls.length, 1, 'saved-only search never queries another catalog page');
+  const details = page.f.find(page.catalogTree(), (node) => node.props?.['aria-label'] === '查看详情：蛋白质发现');
+  details.props.onClick();
+  const drawer = page.f.find(page.catalogTree(), (node) => node.type?.name === 'ChallengeDetailDrawer');
+  assert.equal(drawer.props.challenge.id, 'off-page');
+  await page.f.mount(drawer);
+  assert.equal(page.calls.at(-1).action, 'challenge');
+  assert.equal(page.calls.at(-1).challengeId, 'off-page');
+});
+
+test('[bookmarks] saved-only combines local filters and updates immediately when Home removes a bookmark', async (t) => {
+  const saved = [
+    { id: 'open', title: 'Open challenge', titleZh: '开放收藏', origin: 'benchmark', discipline: 'biology', status: 'open', savedAt: 2 },
+    { id: 'closed', title: 'Closed challenge', titleZh: '关闭收藏', origin: 'community', discipline: 'physics', status: 'closed', savedAt: 1 },
+  ];
+  const page = await bookmarkFixture(t, { localStorage: { getItem: (key) => key === bookmarkStorageKey ? JSON.stringify(saved) : null } }, []);
+  const savedLabel = () => page.f.find(page.catalogTree(), (node) => node.props?.className === 'pg-filter-check pg-filter-saved');
+  page.f.find(savedLabel(), (node) => node.type === 'input').props.onChange({ target: { checked: true } });
+  const open = page.f.find(page.catalogTree(), (node) => node.type === 'label' && text(node).includes('只看开放'));
+  page.f.find(open, (node) => node.type === 'input').props.onChange({ target: { checked: true } });
+  const source = page.f.find(page.catalogTree(), (node) => node.props?.['aria-label'] === '按来源筛选');
+  source.props.onChange({ target: { value: 'benchmark' } });
+  assert.deepEqual(cardIds(page.catalogTree()), ['open']);
+  assert.equal(page.calls.length, 1, 'changing saved-only filters stays local');
+  const remove = page.f.find(page.homeTree(), (node) => node.props?.['aria-label'] === '移除收藏：开放收藏');
+  remove.props.onClick();
+  assert.match(text(savedLabel()), /只看收藏.*\(1\)/);
+  assert.deepEqual(cardIds(page.catalogTree()), []);
+  assert.match(text(page.catalogTree()), /暂无收藏赛题/);
+  assert.doesNotMatch(text(page.catalogTree()), /没有找到匹配赛题|已加载的赛题中没有开放/);
+  page.f.find(page.catalogTree(), (node) => node.type === 'button' && text(node) === '显示全部赛题').props.onClick();
+  await settle();
+  assert.equal(page.f.find(savedLabel(), (node) => node.type === 'input').props.checked, false);
+  assert.equal(page.calls.at(-1).origin, 'benchmark', 'returning to all challenges applies the edited catalog filters');
+});
+
+test('[bookmarks] empty saved-only filter has an English recovery action and live count', async (t) => {
+  const page = await bookmarkFixture(t, { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } });
+  const label = () => page.f.find(page.catalogTree(), (node) => node.props?.className === 'pg-filter-check pg-filter-saved');
+  assert.match(text(label()), /Saved only/);
+  assert.doesNotMatch(text(label()), /\(0\)/);
+  page.bookmark().props.onClick({ stopPropagation() {} });
+  assert.match(text(label()), /Saved only.*\(1\)/);
+  page.f.find(label(), (node) => node.type === 'input').props.onChange({ target: { checked: true } });
+  page.bookmark().props.onClick({ stopPropagation() {} });
+  assert.match(text(page.catalogTree()), /No saved challenges match/);
+  page.f.find(page.catalogTree(), (node) => node.type === 'button' && text(node) === 'Show all challenges').props.onClick();
+  assert.deepEqual(cardIds(page.catalogTree()), ['saved-fixture']);
+  assert.equal(page.calls.length, 1);
+});
+
+for (const mode of ['unavailable', 'invalid JSON', 'invalid shape']) {
+  test(`[bookmarks] falls back to memory when storage is ${mode}`, async (t) => {
+    const page = await bookmarkFixture(t, { localStorage: {
+      getItem: () => { if (mode === 'unavailable') throw Error('Storage denied'); return mode === 'invalid JSON' ? '{' : '{"id":"wrong"}'; },
+      setItem: () => { throw Error('Quota exceeded'); },
+    } });
+    assert.equal(page.bookmark().props['aria-pressed'], false);
+    page.bookmark().props.onClick({ stopPropagation() {} });
+    assert.equal(page.bookmark().props['aria-pressed'], true);
+    assert.match(text(page.homeTree()), /收藏的赛题.*收藏样例/);
+    page.bookmark().props.onClick({ stopPropagation() {} });
+    assert.equal(page.bookmark().props['aria-pressed'], false);
+    assert.equal(page.f.find(page.homeTree(), (node) => node.props?.className === 'pg-home-saved'), undefined);
+  });
+}

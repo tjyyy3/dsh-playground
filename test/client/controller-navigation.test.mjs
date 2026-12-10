@@ -436,6 +436,7 @@ test('[task-nav] a verified unbound child opens read-only history and returns to
       run: fail, submission: fail, materials: fail, query: async (input) => {
         reads.push(input);
         if (input.action === 'attempt') return { ...attempt, baseUrl: railBase };
+        if (input.action === 'challenge_leaderboard') return { ok: true, baseUrl: railBase, challengeId: challenge.id, sota: null, sampleCount: 0 };
         assert.equal(input.action, 'my_attempts');
         return { ok: true, baseUrl: railBase, items: [attempt, { ...attempt, id: 22, challengeId: 'other' }] };
       },
@@ -466,6 +467,7 @@ test('[task-nav] a verified unbound child opens read-only history and returns to
   assert.deepEqual(reads, [
     { action: 'my_attempts', limit: 20, challengeId: challenge.id, baseUrl: railBase, expectedAccountId: railAccount },
     { action: 'attempt', attemptId: 21, challengeId: challenge.id, baseUrl: railBase, sync: false, includeScoringDetails: true, expectedAccountId: railAccount },
+    { action: 'challenge_leaderboard', challengeId: challenge.id, baseUrl: railBase },
   ]);
   const open = buttonLabeled(f, render(pane), '打开任务对话');
   await open.props.onClick();
