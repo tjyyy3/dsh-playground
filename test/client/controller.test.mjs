@@ -659,7 +659,7 @@ test('[controller-poll] only the visible controller polls; cold library tabs use
   await step();
   assert.equal(home().props.taskRows, undefined);
   assert.deepEqual(home().props.controllerRows, [{ childId: 'child', challenge: railChallenge, state: 'unknown' }]);
-  assert.match(text(view.update({})), /主控任务状态未知/);
+  assert.doesNotMatch(text(view.update({})), /主控任务状态未知|主控任务 · 缓存/);
   await minute();
   assert.equal(reads, 0, 'cold Home reads no controller tasks');
   const address = { parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable' };

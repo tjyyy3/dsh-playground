@@ -70,6 +70,322 @@ test('the login indicator retains the account mark until a delayed recheck finis
   assert.equal(mark(), undefined);
 });
 
+async function preferenceMenuFixture(t, kind, sharedFixture) {
+  const f = sharedFixture ?? await clientFixture(t, {}, { matchMedia: () => ({ matches: kind === 'appearance' }) });
+  const main = f.registrations.get('main');
+  const view = f.render(main.Component, { controllerSelection: {}, useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null });
+  const element = f.find(view, (node) => node.type?.name === 'PreferenceMenu' && node.props.kind === kind);
+  const listeners = new Map();
+  let tree;
+  let focused;
+  let lastOpen;
+  let dismissCleanup;
+  const trigger = () => f.find(tree, (node) => node.props?.['aria-haspopup'] === 'menu');
+  const rows = () => findAll(tree, (node) => ['menuitemradio', 'menuitem'].includes(node.props?.role));
+  const root = { contains: (node) => node === root || node === trigger() || rows().includes(node),
+    querySelector: (selector) => selector === '[aria-haspopup=menu]' ? trigger() : rows().find((node) => node.props['aria-checked']),
+    ownerDocument: {
+      addEventListener: (type, listener) => listeners.set(type, listener),
+      removeEventListener: (type, listener) => { if (listeners.get(type) === listener) listeners.delete(type); },
+    } };
+  const render = () => {
+    f.effects.length = 0;
+    tree = f.render(element.type, element.props, kind);
+    tree.props.ref.current = root;
+    for (const node of [trigger(), ...rows()]) node.focus = () => { focused = node; root.ownerDocument.activeElement = node; };
+    const open = trigger().props['aria-expanded'];
+    if (open !== lastOpen) {
+      dismissCleanup?.();
+      dismissCleanup = f.effects.find((effect) => effect.deps?.length === 1 && effect.deps[0] === open)();
+      lastOpen = open;
+    }
+    return tree;
+  };
+  render();
+  const unmount = f.effects.find((effect) => effect.deps?.length === 0)();
+  t.after(() => { dismissCleanup?.(); unmount(); });
+  return { f, render, trigger, rows, root, listeners, focused: () => focused, unmount };
+}
+
+for (const kind of ['language', 'theme']) {
+  test(`the ${kind} menu opens on hover, bridges gaps, and debounces leaving`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const menu = await preferenceMenuFixture(t, kind);
+    menu.trigger().props.onPointerEnter({ pointerType: 'touch' });
+    menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], false);
+    menu.trigger().props.onPointerEnter({ pointerType: 'mouse' });
+    let tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true);
+    assert.equal(menu.focused(), undefined, 'hover does not steal keyboard focus');
+    tree.props.onPointerLeave({ pointerType: 'mouse' });
+    t.mock.timers.tick(149);
+    tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true);
+    tree.props.onPointerEnter({ pointerType: 'mouse' });
+    t.mock.timers.tick(200);
+    tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true, 'entering the dropdown cancels the close timer');
+    tree.props.onPointerLeave({ pointerType: 'touch' });
+    t.mock.timers.tick(200);
+    tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true);
+    tree.props.onPointerLeave({ pointerType: 'mouse' });
+    t.mock.timers.tick(150);
+    tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], false);
+    assert.equal(menu.listeners.size, 0);
+    menu.trigger().props.onPointerEnter({ pointerType: 'mouse' });
+    menu.render();
+    menu.listeners.get('keydown')({ key: 'Escape' });
+    menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], false, 'Escape also dismisses a hover menu while focus is elsewhere');
+    assert.equal(menu.focused(), undefined);
+    menu.trigger().props.onPointerEnter({ pointerType: 'mouse' });
+    tree = menu.render();
+    menu.trigger().props.onKeyDown({ key: 'ArrowDown', preventDefault() {} });
+    assert.equal(menu.focused().props['aria-checked'], true, 'keyboard navigation can enter a hover-open menu');
+    tree.props.onPointerLeave({ pointerType: 'mouse' });
+    t.mock.timers.tick(150);
+    assert.equal(menu.focused(), menu.trigger(), 'closing a focused dropdown restores its trigger');
+    menu.render();
+    menu.trigger().props.onPointerEnter({ pointerType: 'pen' });
+    tree = menu.render();
+    tree.props.onPointerLeave({ pointerType: 'pen' });
+    menu.unmount();
+    const writes = menu.f.stateWrites.length;
+    t.mock.timers.tick(150);
+    assert.equal(menu.f.stateWrites.length, writes, 'unmount cancels the pending close');
+  });
+}
+
+for (const kind of ['language', 'theme', 'appearance']) {
+  test(`the ${kind} menu preserves click, keyboard, focus and outside dismissal`, async (t) => {
+    const menu = await preferenceMenuFixture(t, kind);
+    menu.trigger().props.onClick();
+    let tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true);
+    assert.equal(menu.focused().props['aria-checked'], true);
+    menu.trigger().props.onClick();
+    menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], false);
+    let prevented = 0;
+    menu.trigger().props.onKeyDown({ key: 'ArrowDown', preventDefault: () => prevented++ });
+    tree = menu.render();
+    const rows = menu.rows();
+    const popup = menu.f.find(tree, (node) => node.props?.role === 'menu');
+    const key = (key, target) => popup.props.onKeyDown({ key, target,
+      currentTarget: { querySelectorAll: () => rows }, preventDefault: () => prevented++ });
+    key('ArrowUp', rows[0]);
+    assert.equal(menu.focused(), rows.at(-1));
+    key('ArrowDown', rows.at(-1));
+    assert.equal(menu.focused(), rows[0]);
+    key('End', rows[0]);
+    assert.equal(menu.focused(), rows.at(-1));
+    key('Home', rows.at(-1));
+    assert.equal(menu.focused(), rows[0]);
+    const handled = prevented;
+    key('Tab', rows[0]);
+    assert.equal(prevented, handled, 'Tab keeps its native focus movement');
+    tree.props.onBlur({ currentTarget: menu.root, relatedTarget: rows[1] });
+    tree = menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true);
+    tree.props.onBlur({ currentTarget: menu.root, relatedTarget: {} });
+    menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], false);
+    menu.trigger().props.onKeyDown({ key: 'ArrowUp', preventDefault() {} });
+    tree = menu.render();
+    let stopped = false;
+    tree.props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation: () => { stopped = true; } });
+    assert.equal(menu.focused(), menu.trigger());
+    menu.render();
+    assert.equal(stopped, true);
+    assert.equal(menu.trigger().props['aria-expanded'], false);
+    menu.trigger().props.onClick();
+    menu.render();
+    menu.listeners.get('pointerdown')({ target: menu.rows()[0] });
+    menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], true);
+    menu.listeners.get('pointerdown')({ target: {} });
+    menu.render();
+    assert.equal(menu.trigger().props['aria-expanded'], false);
+    assert.equal(menu.listeners.size, 0);
+  });
+}
+
+test('hover switching closes the previous menu immediately and cancels its pending leave', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const language = await preferenceMenuFixture(t, 'language');
+  const theme = await preferenceMenuFixture(t, 'theme', language.f);
+  language.trigger().props.onPointerEnter({ pointerType: 'mouse' });
+  language.render().props.onPointerLeave({ pointerType: 'mouse' });
+  theme.trigger().props.onPointerEnter({ pointerType: 'mouse' });
+  language.render();
+  theme.render();
+  assert.equal(language.trigger().props['aria-expanded'], false, 'language closes before the leave debounce expires');
+  assert.equal(theme.trigger().props['aria-expanded'], true);
+  assert.equal(language.listeners.size, 0);
+  assert.equal(theme.listeners.size, 2);
+  assert.equal(language.focused(), undefined);
+  assert.equal(theme.focused(), undefined);
+  const writes = language.f.stateWrites.length;
+  t.mock.timers.tick(150);
+  assert.equal(language.f.stateWrites.length, writes, 'switching cancels the previous menu close timer');
+  language.trigger().props.onKeyDown({ key: 'ArrowDown', preventDefault() {} });
+  theme.render();
+  language.render();
+  assert.equal(theme.trigger().props['aria-expanded'], false, 'keyboard opening also closes the peer menu');
+  assert.equal(language.trigger().props['aria-expanded'], true);
+  assert.equal(language.focused().props['aria-checked'], true);
+});
+
+test('hover switching restores focus before the focused menu is removed', async (t) => {
+  const language = await preferenceMenuFixture(t, 'language');
+  const theme = await preferenceMenuFixture(t, 'theme', language.f);
+  language.trigger().props.onKeyDown({ key: 'ArrowDown', preventDefault() {} });
+  language.render();
+  assert.equal(language.focused().props['aria-checked'], true);
+  const trigger = language.trigger();
+  theme.trigger().props.onPointerEnter({ pointerType: 'mouse' });
+  assert.equal(language.focused(), trigger, 'focus returns before the option is unmounted');
+  language.render();
+  theme.render();
+  assert.equal(language.trigger().props['aria-expanded'], false);
+  assert.equal(theme.trigger().props['aria-expanded'], true);
+  assert.equal(theme.focused(), undefined, 'hover does not steal focus into the other menu');
+});
+
+for (const kind of ['help', 'language', 'theme']) {
+  test(`topbar resizing preserves focus from ${kind} and leaves outside focus alone`, async (t) => {
+    let resize;
+    let width = 1200;
+    const f = await clientFixture(t, {}, { ResizeObserver: class {
+      constructor(callback) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    } });
+    const Main = f.registrations.get('main').Component;
+    const props = { controllerSelection: {}, useControllerTarget: (select) => select(null),
+      useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+      useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null };
+    const view = () => f.render(Main, props);
+    const document = { activeElement: null };
+    const controls = ['help', 'language', 'theme', 'appearance'].map((kind) => {
+      const control = { dataset: { overflowControl: kind }, closest: () => control,
+        focus: () => { document.activeElement = control; } };
+      return control;
+    });
+    const target = (kind) => controls.find((control) => control.dataset.overflowControl === kind);
+    const header = { ownerDocument: document, getBoundingClientRect: () => ({ width }),
+      contains: (control) => controls.includes(control),
+      querySelector: (selector) => controls.find((control) => selector.includes(`[data-overflow-control=${control.dataset.overflowControl}]`)) };
+    f.find(view(), (node) => node.type === 'header').props.ref.current = header;
+    const cleanups = f.effects.splice(0).filter((effect) => effect.deps?.length === 0).map((effect) => effect());
+    t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
+    target(kind).focus();
+    width = 1059;
+    resize();
+    assert.equal(f.find(view(), (node) => node.type === 'header').props['data-compact'], true);
+    assert.equal(document.activeElement, target('appearance'));
+    document.activeElement = { closest: () => target(kind) };
+    width = 1060;
+    resize();
+    assert.equal(f.find(view(), (node) => node.type === 'header').props['data-compact'], false);
+    assert.equal(document.activeElement, target(kind), 'the compact group returns focus to its wide control');
+    const outside = { closest: () => null };
+    document.activeElement = outside;
+    width = 1059;
+    resize();
+    view();
+    assert.equal(document.activeElement, outside, 'resizing never steals focus from outside the overflow controls');
+  });
+}
+
+test('the topbar collapses Help, language and theme by its own width and restores them on resize', async (t) => {
+  let resize;
+  let observed;
+  let disconnected = false;
+  let width = 1200;
+  const f = await clientFixture(t, {}, {
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    ResizeObserver: class {
+      constructor(callback) { resize = callback; }
+      observe(node) { observed = node; }
+      disconnect() { disconnected = true; }
+    },
+  });
+  const main = f.registrations.get('main');
+  const path = '/projects/long-workspace-name';
+  const props = { controllerSelection: { workspaceId: 'one' }, useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'one', title: 'Long workspace title', path }] }),
+    useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null };
+  const view = () => f.render(main.Component, props);
+  const kinds = () => findAll(view(), (node) => node.type?.name === 'PreferenceMenu').map((node) => node.props.kind);
+  const header = f.find(view(), (node) => node.type === 'header');
+  const node = { getBoundingClientRect: () => ({ width }), ownerDocument: { activeElement: null }, contains: () => false };
+  header.props.ref.current = node;
+  const cleanups = f.effects.splice(0).filter((effect) => effect.deps?.length === 0).map((effect) => effect());
+  assert.equal(observed, node);
+  assert.deepEqual(kinds(), ['language', 'theme']);
+  const wide = view();
+  const actions = f.find(wide, (node) => node.props?.className === 'pg-controller-account').props.children.flat(Infinity).filter(Boolean);
+  const help = buttonLabeled(f, wide, '帮助');
+  const release = f.find(wide, (node) => node.type?.name === 'ReleaseIndicator');
+  assert.equal(actions.indexOf(release), actions.indexOf(help) + 1, 'the release indicator follows Help');
+  width = 1060;
+  resize();
+  assert.deepEqual(kinds(), ['language', 'theme']);
+  width = 1059;
+  resize();
+  assert.deepEqual(kinds(), ['appearance']);
+  assert.equal(f.find(view(), (node) => node.type === 'header').props['data-compact'], true);
+  assert.equal(f.find(view(), (node) => node.type === 'button' && text(node) === '帮助'), undefined);
+  const workspace = f.find(view(), (node) => node.props?.className === 'pg-controller-workspace');
+  const picker = f.find(workspace, (node) => node.type === 'select');
+  assert.equal(workspace.props.title, path);
+  assert.equal(picker.props.title, path);
+  assert.equal(text(f.find(workspace, (node) => node.props?.id === picker.props['aria-describedby'])), path);
+  assert.equal(f.find(workspace, (node) => node.type === 'small'), undefined);
+  const menu = renderPreferenceMenu(f, view(), 'appearance');
+  const trigger = f.find(menu, (node) => node.type === 'button');
+  assert.equal(trigger.props['aria-label'], '语言和主题设置');
+  assert.equal(trigger.props['aria-haspopup'], 'menu');
+  trigger.props.onClick();
+  let popup = renderPreferenceMenu(f, view(), 'appearance');
+  assert.deepEqual(findAll(popup, (node) => node.props?.role === 'group').map((node) => node.props['aria-label']), ['界面语言', '界面主题', '帮助']);
+  assert.equal(findAll(popup, (node) => node.props?.role === 'menuitemradio').length, 6);
+  const compactHelp = f.find(popup, (node) => node.props?.role === 'menuitem' && text(node) === '帮助');
+  assert.ok(compactHelp);
+  assert.equal(compactHelp.props['aria-haspopup'], 'dialog');
+  compactHelp.props.onClick();
+  assert.equal(f.find(renderPreferenceMenu(f, view(), 'appearance'), (node) => node.props?.['aria-haspopup'] === 'menu').props['aria-expanded'], false);
+  const dialog = f.find(view(), (node) => node.type?.name === 'HelpDialog');
+  assert.ok(dialog, 'compact Help opens the shared help dialog');
+  dialog.props.close();
+  assert.equal(f.find(view(), (node) => node.type?.name === 'HelpDialog'), undefined);
+  f.find(renderPreferenceMenu(f, view(), 'appearance'), (node) => node.props?.['aria-haspopup'] === 'menu').props.onClick();
+  popup = renderPreferenceMenu(f, view(), 'appearance');
+  findAll(popup, (node) => node.props?.role === 'menuitemradio')[5].props.onClick();
+  assert.match(view().props.className, /pg-theme-dark/);
+  popup = renderPreferenceMenu(f, view(), 'appearance');
+  assert.equal(f.find(popup, (node) => node.type === 'button').props['aria-expanded'], false);
+  f.find(popup, (node) => node.type === 'button').props.onClick();
+  popup = renderPreferenceMenu(f, view(), 'appearance');
+  findAll(popup, (node) => node.props?.role === 'menuitemradio')[2].props.onClick();
+  assert.equal(text(f.find(view(), (node) => node.props?.role === 'tab')), 'Home');
+  width = 0;
+  resize();
+  assert.deepEqual(kinds(), ['appearance'], 'a temporarily hidden header keeps its mode');
+  width = 1200;
+  resize();
+  assert.deepEqual(kinds(), ['language', 'theme']);
+  assert.ok(buttonLabeled(f, view(), 'Help'));
+  cleanups.forEach((cleanup) => cleanup?.());
+  assert.equal(disconnected, true);
+});
+
 test('the toolbar language menu follows DSH, remembers overrides, and closes after selection', async (t) => {
   const values = new Map();
   const browser = { localStorage: { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) } };
