@@ -31,6 +31,7 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
   let cursor;
   let layoutEffects;
   let commitRefs;
+  let nextId = 0;
   const contexts = new Map();
   const sameDeps = (a, b) => Boolean(a && b) && a.length === b.length && a.every((dep, index) => Object.is(dep, b[index]));
   const React = {
@@ -40,7 +41,10 @@ async function clientFixture(t, services = {}, browser = {}, onStoreChange) {
       return context;
     },
     useContext: (context) => context.value,
-    useId: () => 'fixture-id',
+    useId: () => {
+      const index = cursor++;
+      return hooks[index] ??= `fixture-id-${nextId++}`;
+    },
     useRef: (initial) => {
       const index = cursor++;
       return hooks[index] ??= { current: initial };
