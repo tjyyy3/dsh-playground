@@ -6549,7 +6549,7 @@ function resolveControllerStarterContext({ taskRows = [], workflowTasks = [], at
   });
   const locallyScoredAttempt = attempts.some((attempt) => Number.isFinite(attemptScore(attempt).finalScore) && relevantWorkflows.some(({ state, challenge: challenge2 }) => matches(challenge2, { id: attempt.challengeId, baseUrl: attempt.baseUrl ?? challenge2.baseUrl }) && taskAttemptIds(state).includes(attempt.id)));
   const locallyScored = relevantWorkflows.some(({ state }) => Number.isFinite(attemptScore(state.receipt).finalScore)) || locallyScoredAttempt || validations.some((entry) => !archived.has(entry.taskId) && Number.isFinite(entry.score) && linked.some((item) => item.id === entry.challengeId));
-  const accountAttempt = scoredAttempts.sort((a, b) => b.score - a.score || (parsePlatformTime(b.attempt.updatedAt ?? b.attempt.createdAt) || 0) - (parsePlatformTime(a.attempt.updatedAt ?? a.attempt.createdAt) || 0) || (b.attempt.id ?? 0) - (a.attempt.id ?? 0))[0];
+  const accountAttempt = challenge ? scoredAttempts.sort((a, b) => b.score - a.score || (parsePlatformTime(b.attempt.updatedAt ?? b.attempt.createdAt) || 0) - (parsePlatformTime(a.attempt.updatedAt ?? a.attempt.createdAt) || 0) || (b.attempt.id ?? 0) - (a.attempt.id ?? 0))[0] : void 0;
   const planningRoles = ["plan", "planner", "decompose"];
   const hasLocalOutput = relevantWorkflows.length > 0 || relevantRows.some((row) => row.attemptCount > 0 || !planningRoles.includes(row.collaboration?.role ?? row.role));
   const stage = locallyScored ? "scored" : accountAttempt ? "account_scored" : hasLocalOutput ? "output" : "idle";

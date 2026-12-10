@@ -41,10 +41,10 @@ export function resolveControllerStarterContext({ taskRows = [], workflowTasks =
     || locallyScoredAttempt
     || validations.some((entry) => !archived.has(entry.taskId) && Number.isFinite(entry.score)
       && linked.some((item) => item.id === entry.challengeId));
-  const accountAttempt = scoredAttempts.sort((a, b) => b.score - a.score
+  const accountAttempt = challenge ? scoredAttempts.sort((a, b) => b.score - a.score
     || (parsePlatformTime(b.attempt.updatedAt ?? b.attempt.createdAt) || 0)
       - (parsePlatformTime(a.attempt.updatedAt ?? a.attempt.createdAt) || 0)
-    || (b.attempt.id ?? 0) - (a.attempt.id ?? 0))[0];
+    || (b.attempt.id ?? 0) - (a.attempt.id ?? 0))[0] : undefined;
   const planningRoles = ['plan', 'planner', 'decompose'];
   const hasLocalOutput = relevantWorkflows.length > 0
     || relevantRows.some((row) => row.attemptCount > 0 || !planningRoles.includes(row.collaboration?.role ?? row.role));

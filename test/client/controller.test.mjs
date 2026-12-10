@@ -262,6 +262,15 @@ test('controller starter context distinguishes account history from local output
   assert.equal(context().stage, 'account_scored', 'different tracked IDs do not claim local credit');
   workflow = { ...workflow, attemptIds: [], receipt: { attemptId: 41, score: 0, scoringState: { state: 'final', scoreIsFinal: true } } };
   assert.equal(context().stage, 'scored', 'a local final zero wins over account history');
+  panel.props.useSessions = (select) => select({ ids: [], byId: {} });
+  await updateRows([
+    { childId: 'solve-a', state: 'running', challenge: railChallenge },
+    { childId: 'solve-b', state: 'running', challenge: { ...railChallenge, id: 'other-challenge', title: 'Other challenge' } },
+  ]);
+  assert.equal(context().stage, 'output', 'multi-challenge controllers withhold account_scored until one challenge is focused');
+  panel.selectTask('solve-a');
+  assert.equal(context().stage, 'account_scored', 'focusing one challenge reveals its account historical score');
+  assert.deepEqual(context().accountAttempt, { id: 42, score: 61.67 });
 });
 
 test('controller starter context uses linked validation scores without leaking other archived work', async (t) => {

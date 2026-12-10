@@ -88,7 +88,7 @@ The button passes known material references. It does not read file contents, cal
 
 ## Updates and feedback
 
-Under **Connection settings → Playground version and updates**, compare the running version, the version installed on disk and the installation source. Restart DSH if the version on disk is newer. The `releaseChannel` plugin setting defaults to `stable`, which selects the highest stable release. Choose `beta` to include prereleases.
+Under **Connection settings → Playground version and updates**, compare the running version, the version installed on disk and the installation source, or switch between the **Stable** and **Beta** update channels in one click. Restart DSH if the version on disk is newer. The `releaseChannel` plugin setting defaults to `stable`, which selects the highest stable release; if the workbench reports a read-only installation, set `releaseChannel: beta` in the plugin configuration to include prereleases.
 
 npm installations check the npm registry's `dist-tags` metadata directly. Git and other installations check GitHub Releases. Successful metadata checks are cached for three minutes. Manual checks retry npm package availability; GitHub requests wait until any known rate limit resets.
 
