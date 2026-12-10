@@ -36,7 +36,9 @@ function ReleaseUpgradeNotice({ checks }) {
       h('button', { type: 'button', className: 'pg-button', onClick: checks.dismissUpgrade }, msg('关闭提示', 'Dismiss'))) : null);
 }
 
-function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
+const channelNames = { stable: ['正式版', 'Stable'], beta: ['测试版(Beta)', 'Beta'] };
+
+function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
   const { enabled } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const heading = React.useRef(null);
   const [installState, setInstallState] = React.useState('');
@@ -45,6 +47,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
   const [info, setInfo] = React.useState(null);
   const [release, setRelease] = React.useState({ status: 'loading' });
   const [copyStatus, setCopyStatus] = React.useState('');
+  const [channelState, setChannelState] = React.useState({ status: 'idle', channel: null });
   const load = async (check) => {
     const request = scope.begin('release');
     if (!request) return;
@@ -141,11 +144,54 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
   React.useLayoutEffect(() => { onDiagnosticRelease?.({ info, status }); }, [info, status, onDiagnosticRelease]);
   const updateAvailable = status === 'ready' ? isEligibleReleaseUpgrade(release) : null;
   React.useLayoutEffect(() => { onAvailable?.(updateAvailable); }, [updateAvailable, onAvailable]);
+  const channelSaving = scope.pending('channel') || channelState.status === 'saving';
+  const switchChannel = async (channel) => {
+    if (!info?.channel || channel === info.channel || channelSaving) return;
+    const request = scope.begin('channel');
+    if (!request) return;
+    setChannelState({ status: 'saving', channel });
+    try {
+      if (typeof setReleaseChannel !== 'function') {
+        setChannelState({ status: 'error', channel, reason: 'editor_unavailable' });
+        return;
+      }
+      const result = await setReleaseChannel(channel, request.signal);
+      if (!request.isCurrent()) return;
+      if (result?.ok !== true || result.channel !== channel) {
+        setChannelState({ status: 'error', channel, reason: result?.reason || 'save_failed' });
+        return;
+      }
+      setInfo((current) => ({ ...current, channel }));
+      setRelease((current) => ({ ...current, channel }));
+      setChannelState({ status: 'saved', channel });
+      await load(true);
+    } catch {
+      if (request.isCurrent()) setChannelState({ status: 'unverified', channel });
+    } finally {
+      request.finish();
+    }
+  };
+  const channelMessage = channelState.status === 'saving'
+    ? msg('正在切换更新渠道并重载插件…', 'Switching update channel and reloading plugin…')
+    : channelState.status === 'saved'
+      ? msg(`已切换为 ${channelState.channel === 'beta' ? 'Beta' : '正式版'} 渠道，DSH 正在重载配置；生效后将自动按新渠道检查更新。`,
+        `Switched to the ${channelNames[channelState.channel][1]} channel. DSH is reloading the configuration; update checks will follow the new channel once reloaded.`)
+      : channelState.status === 'unverified'
+        ? msg('未能确认渠道是否保存，可能正在重载插件。请重载后核对；也可在插件配置中修改 releaseChannel。',
+          'Could not confirm whether the channel was saved; the plugin may be reloading. Verify it after reloading, or change releaseChannel in the plugin configuration.')
+        : ['error', 'read_only'].includes(channelState.status)
+          ? msg(`当前安装无法从工作台保存更新渠道（${channelState.reason}）。请在插件配置中设置 releaseChannel: ${channelState.channel}。`,
+            `This installation cannot save the update channel from the workbench (${channelState.reason}). Set releaseChannel: ${channelState.channel} in the plugin configuration.`)
+          : '';
 
   return h('div', { className: 'pg-settings-release' },
     h('header', { className: 'pg-release-header' },
       h('h2', { ref: heading, tabIndex: -1 }, msg('版本与更新', 'Version and updates')),
-      info?.channel ? h('span', { className: 'pg-settings-release-channel' }, channelLabels[info.channel]) : null),
+      info?.channel ? h('div', { className: 'pg-release-channel-control' }, h('span', null, msg('更新渠道', 'Update channel')),
+        h('div', { className: 'pg-release-channel-switch', role: 'group', 'aria-label': msg('更新渠道', 'Update channel') },
+          Object.entries(channelNames).map(([channel, [zh, en]]) => h('button', { key: channel, type: 'button',
+            'aria-pressed': info.channel === channel, disabled: channelSaving || !['stable', 'beta'].includes(info.channel),
+            onClick: () => switchChannel(channel) }, msg(zh, en))))) : null),
     h('div', { className: 'pg-settings-release-card', 'data-status': status, 'data-tone': showTarget ? 'info' : undefined },
       h('div', { className: 'pg-release-summary' },
         h('div', { className: 'pg-release-versions', 'aria-live': 'polite' },
@@ -177,6 +223,11 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
                 } catch { if (request.isCurrent()) setInstallState('unverified'); }
                 finally { request.finish(); }
               } }, msg('立即更新', 'Update now')) : null)),
+    info?.currentVersion?.includes('-beta.') && info.channel === 'stable' ? h('div', { className: 'pg-release-channel-tip' },
+      h('span', null, msg('当前运行的是 Beta 测试版，但更新渠道仍为「正式版」。', 'You are running a Beta build while the update channel is still set to Stable.')),
+      h('button', { type: 'button', className: 'pg-button', disabled: channelSaving, onClick: () => switchChannel('beta') },
+        msg('一键切换至 Beta 渠道', 'Switch to Beta channel'))) : null,
+    channelMessage ? h('p', { className: `pg-note pg-release-channel-message ${['error', 'unverified'].includes(channelState.status) ? 'pg-error' : ''}`, role: 'status' }, channelMessage) : null,
     statusText && !showTarget ? h('p', { role: 'status', className: status === 'unavailable' ? 'pg-release-message pg-error' : 'pg-note pg-release-message' }, statusText) : null,
     info?.restartRequired && !installState ? h('p', { className: 'pg-note pg-release-message' }, msg('新版已安装，重启 DSH 后生效。', 'Update installed. Restart DSH when ready.')) : null,
     installState ? h('p', { role: 'status', className: `pg-note pg-release-message${installState === 'installing' ? ' pg-release-installing' : ''}` }, ({
@@ -208,7 +259,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       h('button', { type: 'button', className: 'pg-button pg-release-check', disabled: status === 'loading' || status === 'checking' || scope.pending('install') || rateLimited, onClick: () => load(true) },
         icon('M20 10a8 8 0 1 0 0 5m0-11v6h-6', 14), status === 'checking' ? msg('正在检查…', 'Checking…') : rateLimited ? msg('等待额度恢复', 'Waiting for rate limit reset') : msg('检查更新', 'Check for updates'))),
     h('details', { className: 'pg-release-details' }, h('summary', null, msg('安装详情', 'Installation details')),
-      h('p', { className: 'pg-note' }, msg(`更新渠道 ${channelLabels[info?.channel] || '读取中'}。在插件配置 releaseChannel 中修改。`, `Update channel: ${channelLabels[info?.channel] || 'Loading'}. Change releaseChannel in the plugin configuration.`)),
+      h('p', { className: 'pg-note' }, msg(`更新渠道 ${channelLabels[info?.channel] || '读取中'}。也可在插件配置 releaseChannel 中修改。`, `Update channel: ${channelLabels[info?.channel] || 'Loading'}. You can also change releaseChannel in the plugin configuration.`)),
       info?.channel === 'beta' ? h('p', { className: 'pg-note' }, msg('Beta 提供抢先功能，可能不稳定。', 'Beta includes early features and may be unstable.')) : null,
       info?.installedVersion ? h('p', { className: 'pg-note' }, msg(`磁盘版本 ${info.installedVersion}。${info.restartRequired ? '磁盘版本较新，需要重启 DSH。' : ''}`, `Installed version: ${info.installedVersion}.${info.restartRequired ? " Restart DSH to use the newer version." : ""}`)) : null,
       info?.sourceHint ? h('p', { className: 'pg-note' }, msg(info.sourceHint, {

@@ -146,7 +146,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
           h('span', { className: 'pg-badge pg-identity', 'data-tone': 'neutral' }, item.identity === 'agent' ? msg('Agent 账号 · ', 'Agent account · ') + (item.agentName || item.authorName || msg('未命名', 'Unnamed')) : msg('本人', 'My account'))));
     })) : null,
     history.nextCursor && !signedOut ? h('div', { className: 'pg-actions' },
-      h('button', { type: 'button', className: 'pg-button', disabled: busy, onClick: () => load(history.nextCursor) }, busy ? msg('正在读取…', 'Loading…') : msg('加载更多', 'Load more'))) : null);
+      h('button', { type: 'button', className: 'pg-button', disabled: busy, onClick: () => load(history.nextCursor) }, busy ? msg('正在加载…', 'Loading…') : msg('加载更多', 'Load more'))) : null);
 }
 
 // DSH's own conversation archive: hidden from the sidebar and the task overview, restorable, content kept.

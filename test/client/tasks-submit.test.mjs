@@ -197,6 +197,49 @@ test('[submit-page] status labels and symbols preserve the five evidenced outcom
   assert.deepEqual(badges.map((badge) => [text(badge), badge.props['data-tone'], badge.props['data-shape']]), cases.map(([, ...expected]) => expected));
 });
 
+test('[submit-page] history uses concise scores, raw rounded tooltips and non-wrapping association markup', async (t) => {
+  const baseUrl = 'https://example.test/api';
+  const f = await submitFixture(t, { state: { task: { ...submitTaskState.task, baseUrl },
+    receipt: { ok: true, attemptId: 31, baseUrl } } });
+  const items = [
+    { score: 77.333333, formatted: '77.33' },
+    { score: 100, formatted: '100' },
+    { score: 0, formatted: '0' },
+    { score: undefined, formatted: '—' },
+  ].map(({ score, formatted }, index) => ({ ...submitFinal, id: 31 + index,
+    baseUrl,
+    challengeTitle: 'A long challenge title that must remain readable in a compact table',
+    scoringState: { scoreIsFinal: score !== undefined, scoreMax: 100, displayScore: score },
+    expectedCompact: formatted }));
+  const tree = f.renderElement(f.openScores(), { history: { items } });
+  const cells = findAll(tree, (node) => node.props?.className === 'pg-submit-score-cell');
+  assert.deepEqual(cells.map((cell) => [text(f.find(cell, (node) => node.type === 'strong')),
+    text(f.find(cell, (node) => node.type === 'small')), cell.props.title]), [
+    ['77.33', '/ 100', '77.333333 / 100'], ['100', '/ 100', undefined], ['0', '/ 100', undefined], ['—', '', undefined],
+  ]);
+  assert.equal(f.find(cells[1], (node) => node.type === 'small').props.children[0], '/ 100');
+  const relation = f.find(tree, (node) => node.props?.className === 'pg-submit-relation');
+  assert.equal(relation.props.title, '本人 · 本对话');
+  assert.equal(text(relation), '本人 本对话');
+  const challenge = f.find(tree, (node) => node.props?.className === 'pg-submit-challenge');
+  assert.equal(challenge.props.title, items[0].challengeTitle);
+  const badge = f.find(tree, (node) => node.props?.className === 'pg-badge pg-submit-status');
+  assert.equal(badge.props['data-tone'], 'scored');
+  assert.equal(badge.props['data-shape'], 'square');
+  const tableRegion = f.find(tree, (node) => node.props?.className === 'pg-submit-table-scroll');
+  assert.equal(tableRegion.props.tabIndex, 0);
+  const { submitCss } = await import('../../src/client/tasks/submit-styles.js');
+  assert.match(submitCss, /\.pg-submit-relation \{[^}]*white-space:nowrap/);
+  assert.match(submitCss, /\.pg-submit-score-cell \{[^}]*white-space:nowrap/);
+  assert.match(submitCss, /\.pg-submit-table-card th \{[^}]*background:var\(--pg-inset\)/);
+  assert.match(submitCss, /\.pg-submit-status:is\(\[data-tone=scored\][^{]*\{[^}]*var\(--pg-success-soft\)/);
+  assert.match(submitCss, /\.pg-submit-challenge span \{[^}]*-webkit-line-clamp:2/);
+  assert.match(submitCss, /@container \(max-width:900px\)/);
+  const { css } = await import('../../src/client/shared/styles.js');
+  assert.match(css, /--pg-success-soft:light-dark\(/);
+  assert.match(css, /--pg-info-soft:light-dark\(/);
+});
+
 test('[review-138] the attention filter includes a failed submission without changing its status', async (t) => {
   const { createSubmissionOverview } = await import("../../lib/submission/overview.js");
   const account = 'fixture-account';

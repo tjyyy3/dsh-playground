@@ -15,6 +15,7 @@ import {
 } from './harness.mjs';
 
 const pendingUpgradeKey = 'playground.pending-upgrade.v1';
+const findsBetaPrompt = (panel) => Boolean(findAll(panel.render(), (node) => node.type === 'button' && text(node) === '一键切换至 Beta 渠道').length);
 function upgradeStorage(pending) {
   const values = new Map([['playground.release-checks.v1', JSON.stringify({ enabled: false })]]);
   if (pending) values.set(pendingUpgradeKey, JSON.stringify(pending));
@@ -355,6 +356,66 @@ test('the host chooses the channel while the browser records completed checks', 
   assert.match(text(panel.render()), /Beta 渠道暂无发布/);
   assert.equal(JSON.parse(panel.writes.at(-1)[1]).records.beta.version, null);
   assert.ok(panel.calls.every(({ input }) => !('channel' in input)));
+});
+
+test('the segmented channel control saves once, disables in flight, and checks the new channel after settling', async (t) => {
+  const saving = deferred();
+  let channel = 'stable';
+  t.after(() => saving.resolve({ ok: true, value: { ok: true, channel: 'beta' } }));
+  const panel = await releasePanel(t, (input, method) => {
+    if (method?.endsWith('/setReleaseChannel')) return saving.promise;
+    return releaseReply(input, { channel, currentVersion: '0.8.0-beta.1' });
+  });
+  const beta = () => buttonLabeled(panel, panel.render(), '测试版(Beta)');
+  assert.ok(findsBetaPrompt(panel));
+  const pending = beta().props.onClick();
+  assert.equal(beta().props.disabled, true);
+  assert.match(text(panel.render()), /正在切换更新渠道并重载插件/);
+  await beta().props.onClick();
+  assert.equal(panel.calls.filter(({ method }) => method.endsWith('/setReleaseChannel')).length, 1);
+  channel = 'beta';
+  saving.resolve({ ok: true, value: { ok: true, channel: 'beta' } });
+  await pending;
+  assert.match(text(panel.render()), /已切换为 Beta 渠道.*重载配置/);
+  assert.equal(buttonLabeled(panel, panel.render(), '正式版').props['aria-pressed'], false);
+  assert.equal(beta().props['aria-pressed'], true);
+  assert.equal(beta().props.disabled, false);
+  assert.doesNotMatch(text(panel.render()), /当前运行的是 Beta 测试版/);
+  assert.deepEqual(panel.calls.filter(({ input }) => input.check).map(({ input }) => input), [{ action: 'releases', check: true, verifyPackage: true }]);
+  await buttonLabeled(panel, panel.render(), '正式版').props.onClick();
+  assert.deepEqual(panel.calls.filter(({ method }) => method.endsWith('/setReleaseChannel')).map(({ input }) => input), [{ channel: 'beta' }, { channel: 'stable' }]);
+});
+
+test('the channel switch reports read-only and save failures with manual plugin config guidance', async (t) => {
+  for (const reason of ['editor_unavailable', 'entry_unavailable', 'editor_path_incompatible', 'save_failed']) {
+    const panel = await releasePanel(t, (_input, method) => method?.endsWith('/setReleaseChannel')
+      ? { ok: true, value: { ok: false, reason } } : releaseReply(_input, { channel: 'stable', currentVersion: '0.8.0' }));
+    await buttonLabeled(panel, panel.render(), '测试版(Beta)').props.onClick();
+    assert.match(text(panel.render()), new RegExp(`当前安装无法从工作台保存更新渠道.*${reason}.*releaseChannel: beta`));
+    assert.equal(panel.calls.filter(({ input }) => input.check).length, 0);
+    assert.equal(buttonLabeled(panel, panel.render(), '正式版').props['aria-pressed'], true);
+    assert.doesNotMatch(text(panel.render()), /当前运行的是 Beta 测试版/);
+  }
+});
+
+test('the beta-on-stable prompt disappears when beta is already selected', async (t) => {
+  const panel = await releasePanel(t, (input) => releaseReply(input, { channel: 'beta', currentVersion: '0.8.0-beta.1' }));
+  assert.doesNotMatch(text(panel.render()), /当前运行的是 Beta 测试版/);
+});
+
+test('the channel switch preserves config saving intent on a transport loss', async (t) => {
+  const saving = deferred();
+  t.after(() => saving.resolve({ ok: true, value: { ok: true, channel: 'stable' } }));
+  const reply = (input, method) => method?.endsWith('/setReleaseChannel')
+    ? { ok: false, error: { code: 'transport' } } : releaseReply(input, { channel: 'beta', currentVersion: '0.8.0-beta.1' });
+  for (const result of [reply, (_input, method) => method?.endsWith('/setReleaseChannel') ? saving.promise : reply(_input, method)]) {
+    const panel = await releasePanel(t, result);
+    assert.equal(findsBetaPrompt(panel), false);
+    saving.resolve({ ok: false, error: { code: 'transport' } });
+    await buttonLabeled(panel, panel.render(), '正式版').props.onClick();
+    assert.match(text(panel.render()), /未能确认渠道是否保存.*重载后核对/);
+    assert.equal(buttonLabeled(panel, panel.render(), '测试版(Beta)').props.disabled, false);
+  }
 });
 
 test('release settings distinguish an unavailable check, no releases, and the version already running', async (t) => {

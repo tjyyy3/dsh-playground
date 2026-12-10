@@ -9,7 +9,7 @@ import { controllerCommand, controllerProjection, controllerNoticesProjection, c
 import { createPlaygroundCli } from './lib/cli.js';
 import { createAuthoring } from './lib/authoring.js';
 import { createPlaygroundClient } from './lib/api.js';
-import { normalizeSettings, createTokenResolver, controllerCodexConfig } from './lib/host/settings.js';
+import { normalizeSettings, createTokenResolver, pluginConfigTarget } from './lib/host/settings.js';
 import { presentationMeta, promptFailure } from './lib/host/views.js';
 import { registerReadOnlyTools, registerTaskTools } from './lib/host/tools.js';
 import { createValidation } from './lib/validation.js';
@@ -70,7 +70,7 @@ export function apply(ctx, config) {
     scope.effect?.(() => () => { void authoring.dispose(); });
     scope.inject(['typert'], (queryScope) =>
       registerWorkbenchQueries(queryScope, workflow, controller, releaseQuery, installRelease, client, {
-        authoring, cli, validation, allowControllerCodexChats, resolveControllerCodexConfig: () => controllerCodexConfig(ctx),
+        authoring, cli, validation, allowControllerCodexChats, resolvePluginConfig: () => pluginConfigTarget(ctx),
       }));
     scope.inject(['systemPrompt'], (promptScope) => {
       promptScope.systemPrompt.context({ name: 'playground-controller:current',
