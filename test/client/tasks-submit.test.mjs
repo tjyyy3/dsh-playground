@@ -199,14 +199,17 @@ test('[submit-page] status labels and symbols preserve the five evidenced outcom
   assert.equal(longBadge.props.title, '未收到评测包，需重新提交');
   assert.equal(text(f.find(longBadge, (node) => node.props?.className === 'pg-submit-status-label')), '未收到评测包，需重新提交');
   const { submitCss } = await import('../../src/client/tasks/submit-styles.js');
-  assert.match(submitCss, /\.pg-submit-table-card :is\(td,th\):nth-child\(4\) \{[^}]*width:172px/);
-  assert.match(submitCss, /\.pg-submit-table-card :is\(td,th\):nth-child\(5\) \{[^}]*width:126px/);
-  assert.match(submitCss, /\.pg-submit-table-card :is\(td,th\):nth-child\(6\) \{[^}]*width:104px/);
+  assert.match(submitCss, /\.pg-workbench\.pg-submit-page \{ padding:0; \}/);
+  assert.match(submitCss, /\.pg-submit-table-card table \{[^}]*min-width:0/);
+  assert.match(submitCss, /\.pg-submit-table-card :is\(td,th\):nth-child\(4\) \{[^}]*width:clamp\(118px,21cqi,168px\)/);
+  assert.match(submitCss, /\.pg-submit-table-card :is\(td,th\):nth-child\(5\) \{[^}]*width:clamp\(74px,14cqi,114px\)/);
+  assert.match(submitCss, /\.pg-submit-table-card :is\(td,th\):nth-child\(6\) \{[^}]*width:92px/);
   assert.match(submitCss, /\.pg-submit-table-card td:not\(:first-child\) \{[^}]*overflow:hidden/);
   assert.match(submitCss, /\.pg-submit-status \{[^}]*max-width:100%[^}]*overflow:hidden/);
   assert.match(submitCss, /\.pg-submit-status-label \{[^}]*min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap/);
   assert.match(submitCss, /\.pg-submit-relation \{[^}]*max-width:100%; overflow:hidden/);
   assert.match(submitCss, /\.pg-submit-relation > span \{[^}]*min-width:0; overflow:hidden; text-overflow:ellipsis/);
+  assert.match(submitCss, /@container pg-submit-table \(max-width:620px\)/);
 });
 
 test('[submit-page] history uses concise scores, raw rounded tooltips and non-wrapping association markup', async (t) => {
@@ -246,7 +249,7 @@ test('[submit-page] history uses concise scores, raw rounded tooltips and non-wr
   assert.match(submitCss, /\.pg-submit-table-card th \{[^}]*background:var\(--pg-inset\)/);
   assert.match(submitCss, /\.pg-submit-status:is\(\[data-tone=scored\][^{]*\{[^}]*var\(--pg-success-soft\)/);
   assert.match(submitCss, /\.pg-submit-challenge span \{[^}]*-webkit-line-clamp:2/);
-  assert.match(submitCss, /@container \(max-width:900px\)/);
+  assert.match(submitCss, /@container pg-submit-page \(max-width:920px\)/);
   const { css } = await import('../../src/client/shared/styles.js');
   assert.match(css, /--pg-success-soft:light-dark\(/);
   assert.match(css, /--pg-info-soft:light-dark\(/);

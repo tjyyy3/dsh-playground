@@ -1,5 +1,6 @@
 export const submitCss = `
-  .pg-submit-page { height:100%; width:100%; min-width:0; display:flex; flex-direction:column; overflow:auto; background:var(--pg-base); font-size:13px; container-type:inline-size; }
+  .pg-workbench.pg-submit-page { padding:0; }
+  .pg-submit-page { height:100%; width:100%; min-width:0; display:flex; flex-direction:column; overflow:auto; background:var(--pg-base); font-size:13px; container:pg-submit-page / inline-size; }
   .pg-submit-page * { box-sizing:border-box; }
   .pg-submit-page :is(h1,h2,h3,p,dl,dd) { margin:0; }
   .pg-submit-page h2 { font-size:15px; font-weight:600; }
@@ -115,30 +116,30 @@ export const submitCss = `
   .pg-submit-page input[type=checkbox] { accent-color:var(--pg-accent); }
   .pg-submit-empty { padding:24px; }
 
-  .pg-submit-scoring { width:100%; max-width:1440px; margin:0 auto; padding:20px clamp(18px,4.45cqw,64px) 40px; overflow:auto; scrollbar-width:thin; }
+  .pg-submit-scoring { width:100%; max-width:1440px; margin:0 auto; padding:18px clamp(16px,2.5cqi,32px) 36px; overflow:auto; scrollbar-width:thin; }
   .pg-submit-totals { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border:1px solid var(--pg-line); border-radius:12px; background:var(--pg-panel); }
   .pg-submit-totals > div { display:grid; gap:3px; padding:16px 18px; min-height:108px; align-content:center; }
   .pg-submit-totals > div + div { border-inline-start:1px solid var(--pg-line); }
   .pg-submit-totals dt { font-size:11px; color:var(--pg-label); }
   .pg-submit-totals dd { font:30px/1.12 var(--pg-font-mono); }
   .pg-submit-totals > div:last-child dd { color:var(--pg-warning); }
-  .pg-submit-scoring-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(295px,400px); gap:18px; align-items:start; margin-top:18px; }
+  .pg-submit-scoring-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(290px,360px); gap:16px; align-items:start; margin-top:16px; }
   .pg-submit-table-card,.pg-submit-scorecard { min-width:0; border:1px solid var(--pg-line); border-radius:12px; background:var(--pg-panel); overflow:hidden; }
   .pg-submit-table-card header { padding:12px 16px; border-bottom:1px solid var(--pg-line); }
   .pg-submit-table-card header .pg-submit-kicker { white-space:nowrap; }
   .pg-submit-table-card > p { padding:8px 16px; }
-  .pg-submit-table-scroll { overflow:auto; scrollbar-width:thin; container-type:inline-size; }
+  .pg-submit-table-scroll { overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; scrollbar-width:thin; container:pg-submit-table / inline-size; }
   .pg-submit-table-scroll tbody tr { cursor:pointer }
-  .pg-submit-table-card table { width:100%; border-collapse:separate; border-spacing:0; min-width:700px; table-layout:fixed; }
-  .pg-submit-table-card :is(td,th) { padding:12px 10px; text-align:start; }
-  .pg-submit-table-card :is(td,th):first-child { padding-inline-start:16px; width:42px; white-space:nowrap; }
-  .pg-submit-table-card :is(td,th):last-child { padding-inline-end:16px; text-align:end; }
-  .pg-submit-table-card :is(td,th):nth-child(2) { width:70px; white-space:nowrap; font-weight:500; }
+  .pg-submit-table-card table { width:100%; min-width:0; border-collapse:separate; border-spacing:0; table-layout:fixed; }
+  .pg-submit-table-card :is(td,th) { padding:12px 8px; text-align:start; }
+  .pg-submit-table-card :is(td,th):first-child { padding-inline-start:14px; width:38px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):last-child { padding-inline-end:14px; text-align:end; }
+  .pg-submit-table-card :is(td,th):nth-child(2) { width:68px; white-space:nowrap; font-weight:500; }
   .pg-submit-table-card :is(td,th):nth-child(3) { width:auto; }
-  .pg-submit-table-card :is(td,th):nth-child(4) { width:172px; white-space:nowrap; }
-  .pg-submit-table-card :is(td,th):nth-child(5) { width:126px; white-space:nowrap; }
-  .pg-submit-table-card :is(td,th):nth-child(6) { width:104px; white-space:nowrap; }
-  .pg-submit-table-card :is(td,th):nth-child(7) { width:102px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(4) { width:clamp(118px,21cqi,168px); white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(5) { width:clamp(74px,14cqi,114px); white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(6) { width:92px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(7) { width:92px; white-space:nowrap; }
   .pg-submit-table-card thead { position:sticky; inset-block-start:0; z-index:1; }
   .pg-submit-table-card th { color:var(--pg-label); background:var(--pg-inset); border-bottom:1px solid var(--pg-line); font-size:11px; font-weight:500; }
   .pg-submit-table-card td { border-bottom:1px solid var(--pg-line); vertical-align:middle; }
@@ -202,16 +203,22 @@ export const submitCss = `
   .pg-submit-dimensions li > span { overflow-wrap:anywhere; }
   .pg-submit-dimensions meter { width:100%; accent-color:var(--pg-accent); }
   .pg-submit-dimensions strong { grid-column:3; }
-  @container (max-width:1120px) {
+  @container pg-submit-table (max-width:620px) {
+    .pg-submit-table-card :is(th,td):nth-child(6) { display:none; }
+  }
+  @container pg-submit-table (max-width:480px) {
+    .pg-submit-table-card :is(th,td):nth-child(5) { display:none; }
+  }
+  @container pg-submit-page (max-width:1120px) {
     .pg-submit-task-grid { grid-template-columns:215px minmax(0,1fr); }
     .pg-submit-task-inner { padding-inline:18px; }
-    .pg-submit-scoring-grid { grid-template-columns:minmax(0,1fr) minmax(270px,32%); }
+    .pg-submit-scoring-grid { grid-template-columns:minmax(0,1fr) minmax(270px,320px); }
   }
-  @container (max-width:900px) {
+  @container pg-submit-page (max-width:920px) {
     .pg-submit-task-grid { grid-template-columns:200px minmax(0,1fr); min-height:max-content; }
     .pg-submit-scoring-grid { grid-template-columns:minmax(0,1fr); }
   }
-  @container (max-width:620px) {
+  @container pg-submit-page (max-width:620px) {
     .pg-submit-task-grid { grid-template-columns:minmax(0,1fr); }
     .pg-submit-task-grid[data-linked-history] > .pg-submit-task-detail { grid-column:auto; }
     .pg-submit-rail { grid-row:auto; border-bottom:1px solid var(--pg-line); }

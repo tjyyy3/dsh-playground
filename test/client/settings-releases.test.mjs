@@ -414,6 +414,31 @@ test('the beta-on-stable prompt disappears when beta is already selected', async
   assert.doesNotMatch(text(panel.render()), /当前运行的是 Beta 测试版/);
 });
 
+test('switching a beta install to stable checks the latest stable release, offers rollback copy, and suppresses the beta prompt', async (t) => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => { if (before) Object.defineProperty(globalThis, 'navigator', before); else delete globalThis.navigator; });
+  let copied;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async (value) => { copied = value; } } } });
+  let channel = 'beta';
+  const stableTarget = { ...releaseTarget('0.7.0'), prerelease: false };
+  const panel = await releasePanel(t, (input, method) => {
+    if (method?.endsWith('/setReleaseChannel')) {
+      channel = input.channel;
+      return { ok: true, value: { ok: true, channel } };
+    }
+    return releaseReply(input, { channel, source: 'registry', currentVersion: '0.8.0-beta.1',
+      ...(input.check ? { target: stableTarget, comparison: 'downgrade', compatible: true } : {}) });
+  });
+  await buttonLabeled(panel, panel.render(), '正式版').props.onClick();
+  const tree = panel.render();
+  assert.equal(findsBetaPrompt(panel), false, 'manual switch to stable does not immediately nag to return to beta');
+  assert.match(text(tree), /最新正式版\s*0\.7\.0/);
+  assert.match(text(tree), /早于运行版本.*保持「正式版」渠道.*卸载本插件/);
+  await buttonLabeled(panel, tree, '复制正式版安装命令').props.onClick();
+  assert.equal(copied, 'dsh-playground@0.7.0');
+  assert.ok(buttonLabeled(panel, panel.render(), '✓ 已复制正式版命令'));
+});
+
 test('the channel switch preserves config saving intent on a transport loss', async (t) => {
   const saving = deferred();
   t.after(() => saving.resolve({ ok: true, value: { ok: true, channel: 'stable' } }));
