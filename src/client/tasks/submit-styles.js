@@ -1,5 +1,6 @@
 export const submitCss = `
   .pg-workbench.pg-submit-page { padding:0; }
+  .pg-workbench.pg-submit-page { padding-bottom:32px; scroll-padding-bottom:32px; }
   .pg-submit-page { height:100%; width:100%; min-width:0; display:flex; flex-direction:column; overflow:auto; background:var(--pg-base); font-size:13px; container:pg-submit-page / inline-size; }
   .pg-submit-page * { box-sizing:border-box; }
   .pg-submit-page :is(h1,h2,h3,p,dl,dd) { margin:0; }
@@ -116,7 +117,7 @@ export const submitCss = `
   .pg-submit-page input[type=checkbox] { accent-color:var(--pg-accent); }
   .pg-submit-empty { padding:24px; }
 
-  .pg-submit-scoring { width:100%; max-width:1440px; margin:0 auto; padding:18px clamp(16px,2.5cqi,32px) 36px; overflow:auto; scrollbar-width:thin; }
+  .pg-submit-scoring { width:100%; max-width:1440px; margin:0 auto; padding:18px clamp(16px,2.5cqi,32px) 72px; overflow:auto; scrollbar-width:thin; scroll-padding-bottom:32px; }
   .pg-submit-totals { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border:1px solid var(--pg-line); border-radius:12px; background:var(--pg-panel); }
   .pg-submit-totals > div { display:grid; gap:3px; padding:16px 18px; min-height:108px; align-content:center; }
   .pg-submit-totals > div + div { border-inline-start:1px solid var(--pg-line); }
@@ -124,6 +125,7 @@ export const submitCss = `
   .pg-submit-totals dd { font:30px/1.12 var(--pg-font-mono); }
   .pg-submit-totals > div:last-child dd { color:var(--pg-warning); }
   .pg-submit-scoring-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(290px,360px); gap:16px; align-items:start; margin-top:16px; }
+  .pg-submit-scoring-grid[data-score-dismissed=true] { grid-template-columns:minmax(0,1fr); }
   .pg-submit-table-card,.pg-submit-scorecard { min-width:0; border:1px solid var(--pg-line); border-radius:12px; background:var(--pg-panel); overflow:hidden; }
   .pg-submit-table-card header { padding:12px 16px; border-bottom:1px solid var(--pg-line); }
   .pg-submit-table-card header .pg-submit-kicker { white-space:nowrap; }
@@ -175,7 +177,8 @@ export const submitCss = `
   .pg-submit-table-card footer .pg-button { width:100%; min-height:34px; border-color:var(--pg-line); border-radius:999px; background:var(--pg-control); color:var(--pg-muted); }
   .pg-submit-scorecard { display:grid; align-content:start; gap:14px; padding:16px 18px 18px; }
   .pg-score-heading { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:6px 14px; min-width:0 }
-  .pg-score-heading > div { min-width:0; overflow-wrap:anywhere }
+  .pg-score-heading > div:not(.pg-score-total) { flex:1 1 140px; min-width:0; overflow-wrap:anywhere }
+  .pg-score-heading .pg-score-close { margin-inline-start:auto; align-self:start; min-height:28px; padding-inline:10px; }
   .pg-score-heading p { margin:3px 0 0; color:var(--pg-muted); font-size:12px }
   .pg-score-total { display:flex; align-items:baseline; gap:6px; font-variant-numeric:tabular-nums }
   .pg-score-total strong { font:600 28px/1.1 var(--pg-font-mono); letter-spacing:-.03em }
@@ -197,12 +200,12 @@ export const submitCss = `
   .pg-score-facts dl > div { display:grid; grid-template-columns:minmax(68px,auto) minmax(0,1fr); gap:8px }
   .pg-score-facts dt { color:var(--pg-muted) }
   .pg-score-facts dd { margin:0; overflow-wrap:anywhere }
-  .pg-submit-dimensions { list-style:none; padding:0; margin:0; display:grid; gap:5px }
-  .pg-submit-dimensions li { display:grid; grid-template-columns:minmax(80px,1fr) 2fr auto; gap:12px; align-items:center; }
+  .pg-submit-dimensions { list-style:none; padding:0; margin:0; display:grid; gap:10px }
+  .pg-submit-dimensions li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:5px 12px; align-items:baseline; }
   .pg-submit-feedback { overflow-wrap:anywhere; white-space:pre-wrap; }
-  .pg-submit-dimensions li > span { overflow-wrap:anywhere; }
-  .pg-submit-dimensions meter { width:100%; accent-color:var(--pg-accent); }
-  .pg-submit-dimensions strong { grid-column:3; }
+  .pg-submit-dimensions li > span { overflow-wrap:break-word; }
+  .pg-submit-dimensions meter { grid-column:1 / -1; width:100%; height:5px; accent-color:var(--pg-accent); }
+  .pg-submit-dimensions strong { text-align:end; white-space:nowrap; font-variant-numeric:tabular-nums; }
   @container pg-submit-table (max-width:620px) {
     .pg-submit-table-card :is(th,td):nth-child(6) { display:none; }
   }
