@@ -158,8 +158,8 @@ const challengeDetailCss = `
   .pg-detail-footer .pg-detail-web{min-width:122px;border-color:transparent}
   .pg-detail-footer .pg-button:last-child:not(.pg-primary){color:var(--pg-muted)}
   @media(max-height:560px){
-    .pg-challenge-drawer.pg-drawer{overflow:auto}
-    .pg-detail-body{flex:none;overflow:visible}
+    .pg-detail-heading{max-height:42%;overflow-y:auto;padding-top:12px;gap:8px}
+    .pg-detail-nav{margin-top:8px}
   }
   @media(max-width:600px){
     .pg-detail-body,.pg-detail-heading{padding-inline:16px}
