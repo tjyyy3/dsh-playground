@@ -13,6 +13,7 @@ import {
   deferred,
   existingController,
   findAll,
+  focusDom,
   heading,
   noticeQuery,
   noticeScope,
@@ -1340,4 +1341,29 @@ test('[hub] only one hover summary opens at a time and clicking blank canvas cle
   assert.equal(cardOf('w1').props['aria-pressed'], true, 'clicking a control inside canvas keeps selection');
   canvas.props.onClick({ target: { closest: () => null } });
   assert.equal(cardOf('w1').props['aria-pressed'], false, 'clicking blank canvas clears selection');
+});
+
+test('[B16 P4] solution picker lists existing unbound controller tasks with direct open buttons when no bound task exists', async (t) => {
+  focusDom(t);
+  const opened = [];
+  const challenge = { id: 'bridge-id', title: 'Bridge challenge', baseUrl: railBase };
+  const rows = [
+    { childId: 'solve-1', label: 'Solve branch 1', state: 'settled', mode: 'continuable', challenge },
+    { childId: 'ext-1', label: 'External codex', state: 'settled', mode: 'external', challenge },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  panel.props.solutionPicker = async () => ({ ok: true, tasks: [], external: [{ sessionId: 'ext-1' }] });
+  panel.props.openTask = async (address) => { opened.push(address); };
+  panel.openMap();
+  const mapBar = f.find(panel.map(), (node) => node.type?.name === 'ChallengeActionBar');
+  const bar = f.render(mapBar.type, mapBar.props);
+  buttonLabeled(f, bar, '请求提交').props.onClick();
+  const picker = f.find(f.render(mapBar.type, mapBar.props), (node) => node.type?.name === 'SolutionPickerDrawer');
+  const mounted = await f.mount(picker);
+  assert.match(text(mounted), /主控已有 1 个此赛题子任务，但尚未绑定为独立参赛任务/);
+  assert.doesNotMatch(text(mounted), /此工作区还没有可继续的参赛任务/);
+  assert.match(text(mounted), /Solve branch 1/);
+  await buttonLabeled(f, mounted, '打开子对话').props.onClick();
+  assert.deepEqual(opened, [{ parentSessionId: 'controller', childSessionId: 'solve-1', mode: 'continuable' }]);
 });
