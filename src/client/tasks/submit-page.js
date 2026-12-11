@@ -188,7 +188,7 @@ function compactScore(score, decimals = 2) {
 
 function compactDimensionScore(score) {
   if (!Number.isFinite(score)) return score;
-  return compactScore(score, 4);
+  return compactScore(score, 2);
 }
 
 function historyScore(score, scoreMax) {
@@ -404,7 +404,21 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const topScore = publicBoard?.ok && !publicBoard.unavailable && publicBoard.challengeId === attempt.challengeId
     && (!attempt.baseUrl || webRootOf(publicBoard.baseUrl) === webRootOf(attempt.baseUrl))
     && publicBoard.sampleCount > 0 && Number.isFinite(publicBoard.topScore) ? publicBoard.topScore : undefined;
-  const gap = topScore === undefined ? undefined : formatAttemptScore(Number((topScore - finalScore).toPrecision(12)));
+  const scoreMax = value.scoringState?.scoreMax;
+  const gapRaw = topScore === undefined || !Number.isFinite(finalScore) || finalScore >= topScore
+    ? undefined : Number((topScore - finalScore).toPrecision(12));
+  const gap = gapRaw !== undefined ? formatAttemptScore(compactScore(gapRaw, 2)) : undefined;
+  const matchedTop = Number.isFinite(finalScore) && topScore !== undefined && finalScore >= topScore;
+  const heroScore = Number.isFinite(finalScore) ? finalScore : referenceScore;
+  const heroIsFinal = Number.isFinite(finalScore);
+  const heroCompact = heroScore !== undefined ? compactScore(heroScore, 2) : undefined;
+  const heroDenominator = heroScore !== undefined && Number.isFinite(scoreMax) && scoreMax > 0 && heroScore <= scoreMax ? scoreMax : undefined;
+  const heroRawLabel = heroScore !== undefined ? formatAttemptScore(heroScore, heroDenominator) : undefined;
+  const sotaScale = heroIsFinal && topScore !== undefined
+    ? Math.max(heroDenominator || 0, topScore > 0 ? topScore : 0, finalScore > 0 ? finalScore : 0) : 0;
+  const myPct = sotaScale > 0 ? Math.max(0, Math.min(100, (Math.max(0, finalScore) / sotaScale) * 100)) : 0;
+  const topPct = sotaScale > 0 ? Math.max(0, Math.min(100, (Math.max(0, topScore) / sotaScale) * 100)) : 0;
+  const topCompact = topScore !== undefined ? compactScore(topScore, 2) : undefined;
   const copied = copyResult.scope === scope && copyResult.copied === true;
   const copy = async () => {
     if (!active || !Number.isFinite(finalScore)) return;
@@ -428,7 +442,6 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const missing = value.bundleNotReceived === true;
   const received = platformReceivedBundle(value);
   const status = value.status || value.scoringState ? source.label : '—';
-  const scoreMax = value.scoringState?.scoreMax;
   const scoringPlatformMatches = !attempt.baseUrl || attempt.baseUrl === validationFlow?.platformBase;
   const entry = scoringPlatformMatches
     ? validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId) : undefined;
@@ -488,31 +501,56 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       .sort((a, b) => parsePlatformTime(b.sourceCreatedAt) - parsePlatformTime(a.sourceCreatedAt))[0]
     : undefined;
   return h('aside', { className: 'pg-submit-scorecard', 'aria-label': msg('评分详情', 'Scorecard') },
-    h('header', { className: 'pg-score-heading' }, h('div', null,
-      h('h2', { tabIndex: headingRef ? -1 : undefined, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId),
-      h('p', null, `#${attempt.id} · ${status}`)),
-      Number.isFinite(finalScore) ? h('div', { className: 'pg-score-total' },
-        h('span', { className: 'pg-sr-only' }, msg('最终分数', 'Final score')),
-        h('strong', { title: compactScore(finalScore, 4) !== finalScore ? formatAttemptScore(finalScore, scoreMax) : undefined },
-          formatAttemptScore(compactScore(finalScore, 4), Number.isFinite(scoreMax) && finalScore <= scoreMax ? scoreMax : undefined)))
-        : referenceScore !== undefined ? h('div', { className: 'pg-submit-reference-score' },
-          h('strong', { title: compactScore(referenceScore, 4) !== referenceScore ? formatAttemptScore(referenceScore, scoreMax) : undefined },
-            formatAttemptScore(compactScore(referenceScore, 4), Number.isFinite(scoreMax) && referenceScore <= scoreMax ? scoreMax : undefined)),
-          h('small', null, msg('参考分（非最终分）', 'Reference score (not final)'))) : null,
-      fresh && manual ? h('small', null, msg('主办方手动设定', 'Set manually by the organizer')) : null,
+    h('header', { className: 'pg-score-heading' },
+      h('div', { className: 'pg-score-title' },
+        h('h2', { tabIndex: headingRef ? -1 : undefined, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId),
+        h('p', null, `#${attempt.id} · ${status}`)),
       onClose ? button(msg('关闭', 'Close'), () => { if (active && scope.isCurrent()) onClose(); },
         { className: 'pg-button pg-score-close', 'aria-label': msg('关闭评分详情', 'Close scorecard') }) : null),
-    Number.isFinite(finalScore) && topScore !== undefined ? h('p', { className: 'pg-submit-benchmark' },
-      msg(`公开榜最高 ${formatAttemptScore(topScore)}`, `Top public score ${formatAttemptScore(topScore)}`), ' · ',
-      finalScore >= topScore ? msg('已追平/领先公开榜最高分', 'Matched or exceeded the top public score')
-        : msg(`距榜首差 ${gap}`, `${gap} behind top`)) : null,
+    heroScore !== undefined ? h('div', { className: 'pg-score-hero' },
+      h('div', { className: 'pg-score-hero-row' },
+        h('span', { className: 'pg-score-hero-label' }, heroIsFinal ? msg('最终分数', 'Final score') : msg('参考分（非最终分）', 'Reference score (not final)')),
+        h('div', { className: heroIsFinal ? 'pg-score-total' : 'pg-submit-reference-score' },
+          h('strong', { title: heroCompact !== heroScore ? heroRawLabel : undefined },
+            formatAttemptScore(heroCompact, heroDenominator)))),
+      fresh && manual ? h('small', { className: 'pg-score-manual' }, msg('主办方手动设定', 'Set manually by the organizer')) : null,
+      heroIsFinal && topScore !== undefined ? h(React.Fragment, null,
+        sotaScale > 0 ? h('div', {
+          className: 'pg-score-sota-track',
+          role: 'img',
+          'aria-label': matchedTop
+            ? msg(`当前得分 ${heroCompact}，已追平或领先公开榜最高 ${topCompact}`, `Score ${heroCompact}, matched or exceeded top public score ${topCompact}`)
+            : msg(`当前得分 ${heroCompact}，公开榜最高 ${topCompact}，距榜首差 ${gap}`, `Score ${heroCompact} vs top public score ${topCompact}, ${gap} behind`),
+        },
+          !matchedTop && topPct > myPct ? h('span', { className: 'pg-score-sota-gap', style: { left: `${myPct}%`, width: `${topPct - myPct}%` } }) : null,
+          h('span', { className: 'pg-score-sota-fill', 'data-matched': matchedTop ? 'true' : undefined, style: { width: `${myPct}%` } }),
+          h('span', { className: 'pg-score-sota-marker', style: { left: `${topPct}%` }, title: msg(`公开榜最高 ${formatAttemptScore(topScore)}`, `Top public score ${formatAttemptScore(topScore)}`) })) : null,
+        h('p', { className: 'pg-submit-benchmark' },
+          h('span', { title: topCompact !== topScore ? formatAttemptScore(topScore) : undefined },
+            msg(`公开榜最高 ${formatAttemptScore(topCompact)}`, `Top public score ${formatAttemptScore(topCompact)}`)),
+          h('span', { className: 'pg-sr-only' }, ' · '),
+          h('span', { className: matchedTop ? 'pg-submit-benchmark-matched' : undefined, title: gapRaw !== undefined && String(gapRaw) !== gap ? String(gapRaw) : undefined },
+            matchedTop ? msg('已追平/领先公开榜最高分', 'Matched or exceeded the top public score')
+              : msg(`距榜首差 ${gap}`, `${gap} behind top`)))) : null) : null,
     compareAttempts ? h('div', { className: 'pg-submit-compared', 'aria-label': msg('对比选中的两次提交', 'Compare the two checked submissions') },
       h('span', null, `# ${compareAttempts[0].id}`), h('span', null, `# ${compareAttempts[1].id}`),
       h('strong', null, msg('总分', 'Total'), ' ', delta === undefined ? '—' : `${delta >= 0 ? '+' : ''}${Number(delta.toFixed(3))}`)) : null,
     dimensions.length ? h('ul', { className: 'pg-submit-dimensions', 'aria-label': msg('分维度评分', 'Score dimensions') },
-      dimensions.map(([label, score]) => h('li', { key: label }, h('span', null, metricLabel(label)),
-        h('strong', { title: String(score) }, formatAttemptScore(compactDimensionScore(score))),
-        score >= 0 && score <= 1 ? h('meter', { min: 0, max: 1, value: score, 'aria-label': metricLabel(label) }) : null))) : null,
+      dimensions.map(([label, score]) => {
+        const display = formatAttemptScore(compactDimensionScore(score));
+        const pct = score >= 0 && score <= 1 ? Math.max(0, Math.min(100, score * 100)) : undefined;
+        return h('li', { key: label },
+          h('span', null, metricLabel(label)),
+          h('strong', { title: String(score) }, display),
+          pct !== undefined ? h('div', {
+            className: 'pg-score-bar-track',
+            role: 'progressbar',
+            'aria-valuenow': Math.round(pct),
+            'aria-valuemin': 0,
+            'aria-valuemax': 100,
+            'aria-label': metricLabel(label),
+          }, h('span', { className: 'pg-score-bar-fill', 'data-complete': score >= 1 ? 'true' : undefined, style: { width: `${pct}%` } })) : null);
+      })) : null,
     current.error ? h('p', { className: 'pg-error', role: 'alert' }, current.error)
       : h('div', { className: 'pg-submit-feedback' },
         feedback?.redacted === true ? h('strong', null, msg('评测细节暂不可见', 'Evaluation details are currently hidden'))
