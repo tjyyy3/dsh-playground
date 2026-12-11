@@ -179,9 +179,21 @@ function statusBadge(row) {
     h('span', { className: 'pg-submit-status-label' }, label));
 }
 
+function compactScore(score, decimals = 2) {
+  if (!Number.isFinite(score)) return score;
+  const factor = 10 ** decimals;
+  const rounded = Math.round((score + Number.EPSILON) * factor) / factor;
+  return rounded === 0 && score !== 0 ? Number(score.toPrecision(2)) : rounded;
+}
+
+function compactDimensionScore(score) {
+  if (!Number.isFinite(score)) return score;
+  return compactScore(score, 2);
+}
+
 function historyScore(score, scoreMax) {
   if (!Number.isFinite(score)) return h('span', { className: 'pg-submit-score-cell' }, h('strong', null, '—'));
-  const formatted = Math.round((score + Number.EPSILON) * 100) / 100;
+  const formatted = compactScore(score, 2);
   const denominator = Number.isFinite(scoreMax) && scoreMax > 0 && score <= scoreMax ? scoreMax : undefined;
   return h('span', { className: 'pg-submit-score-cell', title: formatted !== score ? `${score}${denominator ? ` / ${denominator}` : ''}` : undefined },
     h('strong', null, String(formatted)), denominator !== undefined ? h('small', null, `/ ${denominator}`) : null);
@@ -321,7 +333,7 @@ function detailReadError(error) {
   return msg('评分详情读取失败。', 'Could not load score details.');
 }
 
-function Scorecard({ row, comparison, query, account, active, openTask, onRefresh, headingRef, validationFlow, openValidationController, openEarlier, renderFactorySlot, invalidateReader }) {
+function Scorecard({ row, comparison, query, account, active, openTask, onRefresh, onClose, headingRef, validationFlow, openValidationController, openEarlier, renderFactorySlot, invalidateReader }) {
   const attempt = row.attempt;
   const scope = useRequestScope([rowKey(attempt), row.observation, active, query, row.session?.id, account, validationFlow?.scope]);
   const [detail, setDetail] = React.useState({});
@@ -392,7 +404,21 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const topScore = publicBoard?.ok && !publicBoard.unavailable && publicBoard.challengeId === attempt.challengeId
     && (!attempt.baseUrl || webRootOf(publicBoard.baseUrl) === webRootOf(attempt.baseUrl))
     && publicBoard.sampleCount > 0 && Number.isFinite(publicBoard.topScore) ? publicBoard.topScore : undefined;
-  const gap = topScore === undefined ? undefined : formatAttemptScore(Number((topScore - finalScore).toPrecision(12)));
+  const scoreMax = value.scoringState?.scoreMax;
+  const gapRaw = topScore === undefined || !Number.isFinite(finalScore) || finalScore >= topScore
+    ? undefined : Number((topScore - finalScore).toPrecision(12));
+  const gap = gapRaw !== undefined ? formatAttemptScore(compactScore(gapRaw, 2)) : undefined;
+  const matchedTop = Number.isFinite(finalScore) && topScore !== undefined && finalScore >= topScore;
+  const heroScore = Number.isFinite(finalScore) ? finalScore : referenceScore;
+  const heroIsFinal = Number.isFinite(finalScore);
+  const heroCompact = heroScore !== undefined ? compactScore(heroScore, 2) : undefined;
+  const heroDenominator = heroScore !== undefined && Number.isFinite(scoreMax) && scoreMax > 0 && heroScore <= scoreMax ? scoreMax : undefined;
+  const heroRawLabel = heroScore !== undefined ? formatAttemptScore(heroScore, heroDenominator) : undefined;
+  const sotaScale = heroIsFinal && topScore !== undefined
+    ? Math.max(heroDenominator || 0, topScore > 0 ? topScore : 0, finalScore > 0 ? finalScore : 0) : 0;
+  const myPct = sotaScale > 0 ? Math.max(0, Math.min(100, (Math.max(0, finalScore) / sotaScale) * 100)) : 0;
+  const topPct = sotaScale > 0 ? Math.max(0, Math.min(100, (Math.max(0, topScore) / sotaScale) * 100)) : 0;
+  const topCompact = topScore !== undefined ? compactScore(topScore, 2) : undefined;
   const copied = copyResult.scope === scope && copyResult.copied === true;
   const copy = async () => {
     if (!active || !Number.isFinite(finalScore)) return;
@@ -416,7 +442,6 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   const missing = value.bundleNotReceived === true;
   const received = platformReceivedBundle(value);
   const status = value.status || value.scoringState ? source.label : '—';
-  const scoreMax = value.scoringState?.scoreMax;
   const scoringPlatformMatches = !attempt.baseUrl || attempt.baseUrl === validationFlow?.platformBase;
   const entry = scoringPlatformMatches
     ? validationFlow?.entries.find((item) => item.attemptId === attempt.id && item.challengeId === attempt.challengeId) : undefined;
@@ -476,25 +501,65 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       .sort((a, b) => parsePlatformTime(b.sourceCreatedAt) - parsePlatformTime(a.sourceCreatedAt))[0]
     : undefined;
   return h('aside', { className: 'pg-submit-scorecard', 'aria-label': msg('评分详情', 'Scorecard') },
-    h('header', { className: 'pg-score-heading' }, h('div', null,
-      h('h2', { tabIndex: headingRef ? -1 : undefined, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId),
-      h('p', null, `#${attempt.id} · ${status}`)),
-      Number.isFinite(finalScore) ? h('div', { className: 'pg-score-total' },
-        h('span', { className: 'pg-sr-only' }, msg('最终分数', 'Final score')),
-        h('strong', null, formatAttemptScore(finalScore, scoreMax)))
-        : referenceScore !== undefined ? h('div', { className: 'pg-submit-reference-score' },
-          h('strong', null, formatAttemptScore(referenceScore, scoreMax)), h('small', null, msg('参考分（非最终分）', 'Reference score (not final)'))) : null,
-      fresh && manual ? h('small', null, msg('主办方手动设定', 'Set manually by the organizer')) : null),
-    Number.isFinite(finalScore) && topScore !== undefined ? h('p', { className: 'pg-submit-benchmark' },
-      msg(`公开榜最高 ${formatAttemptScore(topScore)}`, `Top public score ${formatAttemptScore(topScore)}`), ' · ',
-      finalScore >= topScore ? msg('已追平/领先公开榜最高分', 'Matched or exceeded the top public score')
-        : msg(`距榜首差 ${gap}`, `${gap} behind top`)) : null,
+    h('header', { className: 'pg-score-heading' },
+      h('div', { className: 'pg-score-title' },
+        h('h2', { tabIndex: headingRef ? -1 : undefined, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId),
+        h('p', null, `#${attempt.id} · ${status}`)),
+      onClose ? h('button', {
+        type: 'button',
+        className: 'pg-button pg-score-close',
+        'aria-label': msg('关闭评分详情', 'Close scorecard'),
+        title: msg('关闭评分详情', 'Close scorecard'),
+        onClick: () => { if (active && scope.isCurrent()) onClose(); },
+      }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+        h('path', { d: 'M4 4l8 8M12 4l-8 8', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }))) : null),
+    heroScore !== undefined ? h('div', { className: 'pg-score-hero' },
+      h('div', { className: 'pg-score-hero-row' },
+        h('span', { className: 'pg-score-hero-label' }, heroIsFinal ? msg('最终分数', 'Final score') : msg('参考分（非最终分）', 'Reference score (not final)')),
+        h('div', { className: heroIsFinal ? 'pg-score-total' : 'pg-submit-reference-score' },
+          h('strong', { title: heroCompact !== heroScore ? heroRawLabel : undefined },
+            ...[
+              formatAttemptScore(heroCompact),
+              ...(heroDenominator !== undefined ? [h('small', { key: 'max' }, `/ ${heroDenominator}`)] : []),
+            ]))),
+      fresh && manual ? h('small', { className: 'pg-score-manual' }, msg('主办方手动设定', 'Set manually by the organizer')) : null,
+      heroIsFinal && topScore !== undefined ? h(React.Fragment, null,
+        sotaScale > 0 ? h('div', {
+          className: 'pg-score-sota-track',
+          role: 'img',
+          'aria-label': matchedTop
+            ? msg(`当前得分 ${heroCompact}，已追平或领先公开榜最高 ${topCompact}`, `Score ${heroCompact}, matched or exceeded top public score ${topCompact}`)
+            : msg(`当前得分 ${heroCompact}，公开榜最高 ${topCompact}，距榜首差 ${gap}`, `Score ${heroCompact} vs top public score ${topCompact}, ${gap} behind`),
+        },
+          !matchedTop && topPct > myPct ? h('span', { className: 'pg-score-sota-gap', style: { left: `${myPct}%`, width: `${topPct - myPct}%` } }) : null,
+          h('span', { className: 'pg-score-sota-fill', 'data-matched': matchedTop ? 'true' : undefined, style: { width: `${myPct}%` } }),
+          h('span', { className: 'pg-score-sota-marker', style: { left: `${topPct}%` }, title: msg(`公开榜最高 ${formatAttemptScore(topScore)}`, `Top public score ${formatAttemptScore(topScore)}`) })) : null,
+        h('p', { className: 'pg-submit-benchmark' },
+          h('span', { title: topCompact !== topScore ? formatAttemptScore(topScore) : undefined },
+            msg(`公开榜最高 ${formatAttemptScore(topCompact)}`, `Top public score ${formatAttemptScore(topCompact)}`)),
+          h('span', { className: 'pg-sr-only' }, ' · '),
+          h('span', { className: matchedTop ? 'pg-submit-benchmark-matched' : undefined, title: gapRaw !== undefined && String(gapRaw) !== gap ? String(gapRaw) : undefined },
+            matchedTop ? msg('已追平/领先公开榜最高分', 'Matched or exceeded the top public score')
+              : msg(`距榜首差 ${gap}`, `${gap} behind top`)))) : null) : null,
     compareAttempts ? h('div', { className: 'pg-submit-compared', 'aria-label': msg('对比选中的两次提交', 'Compare the two checked submissions') },
       h('span', null, `# ${compareAttempts[0].id}`), h('span', null, `# ${compareAttempts[1].id}`),
       h('strong', null, msg('总分', 'Total'), ' ', delta === undefined ? '—' : `${delta >= 0 ? '+' : ''}${Number(delta.toFixed(3))}`)) : null,
     dimensions.length ? h('ul', { className: 'pg-submit-dimensions', 'aria-label': msg('分维度评分', 'Score dimensions') },
-      dimensions.map(([label, score]) => h('li', { key: label }, h('span', null, metricLabel(label)),
-        score >= 0 && score <= 1 ? h('meter', { min: 0, max: 1, value: score, 'aria-label': metricLabel(label) }) : null, h('strong', null, score)))) : null,
+      dimensions.map(([label, score]) => {
+        const display = formatAttemptScore(compactDimensionScore(score));
+        const pct = score >= 0 && score <= 1 ? Math.max(0, Math.min(100, score * 100)) : undefined;
+        return h('li', { key: label },
+          h('span', null, metricLabel(label)),
+          h('strong', { title: String(score) }, display),
+          pct !== undefined ? h('div', {
+            className: 'pg-score-bar-track',
+            role: 'progressbar',
+            'aria-valuenow': Math.round(pct),
+            'aria-valuemin': 0,
+            'aria-valuemax': 100,
+            'aria-label': metricLabel(label),
+          }, h('span', { className: 'pg-score-bar-fill', style: { width: `${pct}%` } })) : null);
+      })) : null,
     current.error ? h('p', { className: 'pg-error', role: 'alert' }, current.error)
       : h('div', { className: 'pg-submit-feedback' },
         feedback?.redacted === true ? h('strong', null, msg('评测细节暂不可见', 'Evaluation details are currently hidden'))
@@ -576,7 +641,9 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const available = new Map((loaded || []).map((row) => [rowKey(row.attempt), row]));
   const selectedRows = compare.map((key) => available.get(key)).filter(Boolean);
   const requested = picked && (available.get(rowKey(picked)) || observedRow(picked));
-  const focused = history.accountInvalid ? undefined : requested || filtered[0];
+  const [dismissed, setDismissed] = React.useState(null);
+  const hideDefault = dismissed?.scope === scope && dismissed.challenge === challenge && dismissed.status === status;
+  const focused = history.accountInvalid ? undefined : requested || (hideDefault ? undefined : filtered[0]);
   const comparison = selectedRows.length === 2 ? selectedRows : undefined;
   const focusedKey = focused && rowKey(focused.attempt);
   React.useLayoutEffect(() => {
@@ -592,8 +659,15 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   const pick = (attempt, moveFocus = false) => {
     if (!active || !table.isCurrent()) return;
     onSelectSubmission?.();
+    setDismissed(null);
     if (moveFocus) focusScore.current = rowKey(attempt);
     setPicked(attempt);
+  };
+  const close = () => {
+    if (!active || !table.isCurrent()) return;
+    onSelectSubmission?.();
+    setPicked(null);
+    setDismissed({ scope, challenge, status });
   };
   return h('div', { className: 'pg-submit-scoring' },
     h('dl', { className: 'pg-submit-totals' }, ...[
@@ -602,7 +676,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
       [msg('已出最终分', 'Final scores'), totals.final, msg('平台已确认的最终结果', 'Final results confirmed by the platform')],
       [msg('需处理', 'Needs attention'), totals.attention, msg('评测包未收到 · 上传未确认', 'Bundle missing · Upload unconfirmed')],
     ].map(([label, value, hint]) => h('div', { key: label }, h('dt', null, label), h('dd', null, value ?? '—'), h('small', null, hint)))),
-    h('div', { className: 'pg-submit-scoring-grid' },
+    h('div', { className: 'pg-submit-scoring-grid', 'data-score-dismissed': !focused },
       h('section', { className: 'pg-submit-table-card', 'aria-label': msg('提交历史', 'Submission history') },
         h('header', null, h('h2', null, msg('提交历史', 'Submission history')), h('small', null, description()),
           loaded ? h('span', { className: 'pg-submit-kicker' }, msg(`已加载 ${loaded.length}`, `Loaded ${loaded.length}`), totals.total == null ? '' : ` / ${totals.total}`) : null),
@@ -629,7 +703,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
           })))),
         loaded?.length && !filtered.length ? h('p', { className: 'pg-note' }, msg('已加载记录中没有匹配的提交。', 'No matching submissions in the loaded history.')) : null,
         history.nextCursor ? h('footer', null, button(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null),
-      focused ? h(Scorecard, { row: focused, comparison, query, account, active, openTask, headingRef,
+      focused ? h(Scorecard, { row: focused, comparison, query, account, active, openTask, headingRef, onClose: close,
         validationFlow, openValidationController, invalidateReader: history.invalidateReader, openEarlier: (attempt) => pick(attempt, true), renderFactorySlot,
         onRefresh: (value) => {
           if (!scope.isCurrent()) return;
@@ -642,15 +716,16 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, nativeTaskAddress, archiveError, store, useSessionAccess,
   refreshProjections, query, run, submission, submissionChanges, t, taskFeedback, diagnostics,
   validationFlow, openValidationController, onSelectSubmission, renderFactorySlot }) {
-  const [tab, setTab] = React.useState({ view: 'tasks' });
+  const [tab, setTab] = React.useState({});
   const failed = Boolean(destinationError);
   const pending = resolution?.kind === 'pending';
   const linkedTask = resolution?.kind === 'linked' ? resolution.link : undefined;
   const arrived = destination && (tab.destination !== destination || tab.failed !== failed
     || (destination.attempt && tab.pending && !pending && tab.view === 'tasks'));
   const keepScoreView = tab.destination === destination && tab.view === 'scores';
-  const view = arrived ? (destination.attempt && ((!failed && !pending) || keepScoreView) ? 'scores' : 'tasks') : tab.view;
-  const setView = (view) => setTab({ view, destination, failed, pending });
+  const view = arrived ? (destination.attempt && ((!failed && !pending) || keepScoreView) ? 'scores' : 'tasks')
+    : !destination && !tab.manual ? taskSessions.length || archivedTasks.length ? 'tasks' : 'scores' : tab.view ?? 'tasks';
+  const setView = (view, manual = tab.manual) => setTab({ view, destination, failed, pending, manual });
   const [picked, setPicked] = React.useState(null);
   const [requestedReview, setRequestedReview] = React.useState(null);
   const [comparison, setComparison] = React.useState({});
@@ -703,7 +778,7 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
   });
   React.useLayoutEffect(() => {
     if (!arrived) return;
-    setView(view);
+    setView(view, true);
     setRequestedReview(destination.validationId ? { scope: validationFlow?.scope, id: destination.validationId } : null);
     pickScore(failed || pending || !verified ? undefined : destination.attempt);
     setComparison({ scope: accountScope, keys: [] });
@@ -834,8 +909,8 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
     h('p', { className: 'pg-sr-only', role: 'status', 'aria-live': 'polite' }, feedback.announcement),
     h('header', { className: 'pg-submit-bar' },
       h('div', { role: 'group', 'aria-label': msg('提交视图', 'Submission view'), className: 'pg-submit-tabs' },
-        button(h(React.Fragment, null, msg('参赛任务', 'Participation tasks'), h('small', null, taskSessions.length)), () => { if (active && viewScope.isCurrent()) setView('tasks'); }, { 'aria-pressed': view === 'tasks' }),
-        button(msg('提交记录与评分', 'Submissions and scores'), () => { if (active && viewScope.isCurrent()) setView('scores'); }, { ref: scoresTab, 'aria-pressed': view === 'scores' })),
+        button(h(React.Fragment, null, msg('参赛任务', 'Participation tasks'), h('small', null, taskSessions.length)), () => { if (active && viewScope.isCurrent()) setView('tasks', true); }, { 'aria-pressed': view === 'tasks' }),
+        button(msg('提交记录与评分', 'Submissions and scores'), () => { if (active && viewScope.isCurrent()) setView('scores', true); }, { ref: scoresTab, 'aria-pressed': view === 'scores' })),
       (verified && accountName) || store.refreshedAt ? h('span', { className: 'pg-submit-kicker pg-submit-account' },
         [verified && accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : '', store.refreshedAt ? msg(`状态更新于 ${clock(store.refreshedAt)}`, `Updated at ${clock(store.refreshedAt)}`) : ''].filter(Boolean).join(' · ')) : null,
       filters),
