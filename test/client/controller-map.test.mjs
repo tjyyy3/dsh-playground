@@ -1101,8 +1101,11 @@ async function compactSotaFixture(t, query) {
   const opened = drawer.open();
   opened.element.props.baseUrl = 'https://example.test/api';
   await drawer.respond(0, challengeDetail());
-  const element = drawer.f.find(drawer.view(), (node) => node.type?.name === 'SotaSummary');
-  assert.ok(element, 'the overview owns the single-challenge score strip');
+  const heading = drawer.f.find(drawer.view(), (node) => node.props?.className === 'pg-detail-heading');
+  const overview = drawer.f.find(drawer.view(), (node) => node.props?.['data-section'] === 'overview');
+  const element = drawer.f.find(heading, (node) => node.type?.name === 'SotaSummary');
+  assert.ok(element, 'the sticky drawer heading owns the single-challenge SOTA strip');
+  assert.equal(drawer.f.find(overview, (node) => node.type?.name === 'SotaSummary'), undefined, 'SOTA is pinned above the scrollable overview');
   const props = { ...element.props, query, account: 'owner' };
   const view = renderWithEffects(drawer.f, element, (node, extra) => drawer.f.render(node.type, { ...props, ...extra }));
   drawer.unmountDrawer();
