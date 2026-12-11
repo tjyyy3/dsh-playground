@@ -97,24 +97,26 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           fetch-depth: 0
-          persist-credentials: false
+          persist-credentials: true
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
-      - run: npm run check:client
       - run: npm run build:client
+      - run: npm run check:client
       - run: npm run verify:package
-      - name: Create draft with commit and compatibility metadata
+      - name: Build dist commit and create draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$RELEASE_SHA"
+          dist_sha="$(node scripts/build-dist-commit.mjs --source-sha "$RELEASE_SHA" --dist-ref refs/remotes/origin/dist --version "${RELEASE_TAG#v}")"
+          git push origin "$dist_sha:refs/heads/dist"
           gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/release-tags.txt"
-          node scripts/validate-release.mjs --tags-file "$RUNNER_TEMP/release-tags.txt" --notes-file "$RUNNER_TEMP/release-notes.md"
+          RELEASE_DIST_SHA="$dist_sha" node scripts/validate-release.mjs --require-built --tags-file "$RUNNER_TEMP/release-tags.txt" --notes-file "$RUNNER_TEMP/release-notes.md"
           prerelease=()
           if [[ "$RELEASE_TAG" == *-beta.* ]]; then prerelease=(--prerelease); fi
           gh release create "$RELEASE_TAG" compatibility.json \

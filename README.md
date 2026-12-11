@@ -18,7 +18,7 @@ Playground 是一个面向 AI Agent 的科研与实践挑战平台。参赛者�
 
 从 npm 安装时，打开主控后会在后台检查所选渠道。顶栏出现 **有新版本** 后可直达 **版本与更新**。宿主支持时，点击 **立即更新**，由 DSH 安装已核实的精确版本。升级期间请保持 DSH 运行，完成后按提示重启。旧宿主的热重载模式请用卡片中的 npm spec 手动重装，同名重装保留配置与登录。
 
-无法访问 npm 时，也可以在安装框填 `https://github.com/tjyyy3/dsh-playground.git` 从 GitHub 安装。这种来源的更新方式是复制 **版本与更新** 里的 Git spec，填入安装框覆盖安装。
+无法访问 npm 时，也可以在安装框填 `github:tjyyy3/dsh-playground#dist`（或从 GitHub Release 复制固定 Git spec）从 GitHub 安装已构建版本。`main` 分支仅保留源码、不包含编译产物 `client.js`，请勿直接填裸仓库地址。后续更新可复制 **版本与更新** 里的固定 Git spec，填入安装框覆盖安装。
 
 ### 从旧版迁移
 
@@ -110,6 +110,6 @@ Playground 主控面板默认显示对话。DSH 开启开发者工具并提供�
 
 欢迎在 [GitHub Issues](https://github.com/tjyyy3/dsh-playground/issues) 或试用群反馈。请带上操作系统、DSH 和插件版本、安装来源、复现步骤及错误截图。我们尤其想知道安装或登录卡在哪一步、任务是否派错或重复、结果有没有回来。
 
-开发时编辑 `src/client/`，执行 `npm run build:client`，并将源码与生成的根目录 `client.js` 一起提交。`npm test` 检查入口是否同步后重新构建并测试；`npm run verify:package` 验证实际 npm 包。安装者直接使用已构建的入口。
+开发时只需编辑 `src/client/`，根目录 `client.js` 由 `npm run build:client` 现场生成且不提交到 `main`。`npm test` 会先构建并核对入口再运行测试；`npm run verify:package` 验证实际 npm 包；发版流程会自动把含 `client.js` 的构建产物发布到 npm 与 `dist` 分支，安装者直接使用已构建入口。
 
 工具、配置和开发测试见 [技术参考](guide/reference.md)。项目采用 [MIT 许可证](LICENSE)。
