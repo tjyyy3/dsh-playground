@@ -20,6 +20,100 @@ import {
   view,
 } from './harness.mjs';
 
+test('single-session notice stays below the controller header and is dismissible in both languages', async (t) => {
+  for (const language of ['zh-CN', 'en']) await t.test(language, async (t) => {
+    const panel = await codexSidebarFixture(t, undefined, {
+      browser: { localStorage: { getItem: () => language } },
+      inspectController: async () => ({ kind: 'existing', sessionId: 'controller', delegation: 'unavailable' }),
+    });
+    const { f } = panel;
+    const notice = () => f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-delegation-notice');
+    assert.match(text(notice()), language === 'en' ? /Single-session mode.*switch to a DSH preset with subagent enabled/ : /单会话模式.*切换到支持 subagent 的 DSH 预设/);
+    assert.equal(notice().props.role, 'status');
+    assert.equal(panel.stage().props.children.flat(Infinity)[1].props.className, 'pg-controller-delegation-notice');
+    const main = f.find(panel.render(), (node) => node.type === 'main' && node.props?.className === 'pg-controller-chat');
+    assert.ok(f.find(main, (node) => node.props?.name === 'playground.controller.session'));
+    assert.equal(f.find(f.find(panel.render(), (node) => node.type === 'header'), (node) => node.props?.className === 'pg-controller-delegation-notice'), undefined);
+    const labels = language === 'en' ? ['Home', 'Challenges', 'Submissions', 'Author'] : ['首页', '赛题', '提交', '出题'];
+    for (const label of labels) {
+      f.find(panel.render(), (node) => node.props?.role === 'tab' && text(node).startsWith(label)).props.onClick();
+      assert.equal(notice(), undefined);
+    }
+    f.find(panel.render(), (node) => node.props?.className === 'pg-controller-connection').props.onClick();
+    assert.equal(notice(), undefined);
+    f.find(panel.render(), (node) => node.props?.role === 'tab' && text(node) === (language === 'en' ? 'Controller' : '主控')).props.onClick();
+    f.find(notice(), (node) => node.type === 'button' && node.props['aria-label'] === (language === 'en' ? 'Dismiss notice' : '关闭提示')).props.onClick();
+    assert.equal(notice(), undefined);
+    for (const view of ['home', 'controller']) {
+      f.find(panel.render(), (node) => node.props?.role === 'tab' && text(node) === (view === 'home' ? labels[0] : language === 'en' ? 'Controller' : '主控')).props.onClick();
+      assert.equal(notice(), undefined);
+    }
+    f.unmount(f.registrations.get('main').Component);
+    panel.render();
+    panel.runEffects();
+    await settle();
+    assert.equal(notice(), undefined, 'dismissal survives a workbench remount');
+    assert.deepEqual(panel.props.controllerSelection.dismissedDelegationNotices, ['ws']);
+  });
+});
+
+test('single-session notice requires verified unavailable delegation and survives controller setup', async (t) => {
+  for (const delegation of [undefined, 'available', 'unavailable']) await t.test(String(delegation), async (t) => {
+    const panel = await codexSidebarFixture(t, undefined, {
+      inspectController: async () => ({ kind: 'absent', delegation }),
+    });
+    const notice = (tree) => panel.f.find(tree, (node) => node.props?.className === 'pg-controller-delegation-notice');
+    assert.equal(Boolean(notice(panel.render())), delegation === 'unavailable');
+    panel.props.openController = async () => ({ kind: 'opened', sessionId: 'controller' });
+    await buttonLabeled(panel.f, panel.render(), '创建主控对话').props.onClick();
+    assert.equal(Boolean(notice(panel.stage())), delegation === 'unavailable');
+  });
+});
+
+test('single-session notice dismissal belongs to the selected workspace', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { inspectController: async () => ({ kind: 'absent', delegation: 'unavailable' }) });
+  panel.props.useWorkspaces = (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws' }, { workspaceId: 'other' }] });
+  const main = () => panel.f.find(panel.render(), (node) => node.props?.className === 'pg-controller-chat');
+  const notice = () => panel.f.find(main(), (node) => node.props?.className === 'pg-controller-delegation-notice');
+  panel.f.find(notice(), (node) => node.type === 'button').props.onClick();
+  assert.equal(notice(), undefined);
+  const select = panel.f.find(panel.render(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区');
+  select.props.onChange({ target: { value: 'other' } });
+  panel.render();
+  panel.runEffects();
+  await settle();
+  assert.ok(notice());
+  panel.f.find(panel.render(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: 'ws' } });
+  panel.render();
+  panel.runEffects();
+  await settle();
+  assert.equal(notice(), undefined);
+});
+
+test('controller telemetry ignores open targets and uses only the live session running state', async (t) => {
+  for (const [running, activeTargets] of [[true, new Set()], [false, new Set(['turn'])], [false, new Set()]]) for (const language of ['zh-CN', 'en']) {
+    const panel = await codexSidebarFixture(t, undefined, { browser: { localStorage: { getItem: () => language } }, taskRows: [] });
+    const slot = panel.f.find(panel.render(), (node) => node.props?.name === 'playground.controller.session');
+    const Session = panel.f.registrations.get('playground.controller.session').Component;
+    for (const taskRows of [undefined, [{ childId: 'idle', state: 'settled', terminalText: 'Completed' }]]) {
+      const content = panel.f.render(Session, { ...slot.props.data, sessionId: 'controller',
+        useSession: (select) => select({ openState: 'open', blank: false, running }),
+        useConversation: (select) => select({ activeTargets }), useSessions: panel.props.useSessions,
+        renderSlot: (_name, data) => ({ type: 'content', props: data }),
+        telemetry: { props: { ...slot.props.data.telemetry.props, rows: taskRows } },
+      });
+      const telemetry = panel.f.render(content.props.telemetry.type, content.props.telemetry.props);
+      assert.equal(content.props.telemetry.props.controllerRunning, running);
+      if (running) {
+        assert.match(text(telemetry), language === 'en' ? /Controller running.*0 pending/ : /主控运行中.*0 待处理/);
+        if (!taskRows) assert.match(text(telemetry), language === 'en' ? /Working in controller chat/ : /正在主控对话中执行/);
+      }
+      else if (taskRows?.length) assert.match(text(telemetry), language === 'en' ? /0 running/ : /0 运行中/);
+      else assert.equal(telemetry, null);
+    }
+  }
+});
+
 test('workspace controller status distinguishes setup, unavailable checks and verified task counts', async () => {
   const { workspaceControllerStatus } = await import("../../src/client/controller/handoff-status.js");
   const zh = (chinese) => chinese;
@@ -129,15 +223,198 @@ test('the scoped controller renderer mounts native content only for the verified
   const child = registrations.get('playground.controller.session').Component;
   const calls = [];
   const props = { sessionId: 'other', expectedId: 'controller', useSession: (select) => select({ openState: 'open', blank: false, awaitingFirstTurn: false, running: false }),
+    starterContext: { stage: 'output', challengeId: 'challenge' },
     useConversation: (select) => select({ activeTargets: new Set() }), useSessions: (select) => select({ byId: { other: { blank: false } } }),
     renderSlot: (...args) => { calls.push(args); return 'native'; } };
   assert.notEqual(render(child, props), 'native');
   assert.equal(calls.length, 0);
   assert.equal(text(render(child, { ...props, sessionId: 'controller' })).trim(), 'native');
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], ['playground.controller.content', { expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true, stage: undefined, onStageChange: undefined, map: undefined, telemetry: undefined }]);
+  assert.deepEqual(calls[0], ['playground.controller.content', { expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true, stage: undefined, onStageChange: undefined, map: undefined, telemetry: undefined, delegationNotice: undefined, starterContext: props.starterContext }]);
   assert.notEqual(render(child, { ...props, sessionId: 'controller', useSession: (select) => select({ openState: 'error' }) }), 'native');
   assert.equal(calls.length, 1);
+});
+
+test('controller starter context follows task records, final scores and the focused challenge', async (t) => {
+  let rows = [];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: () => rows });
+  const context = () => panel.f.find(panel.stage(), (node) => node.type?.name === 'ControllerStarterScope').props.starterContext;
+  const updateRows = async (next) => {
+    rows = next;
+    panel.refresh(); panel.render(); panel.refreshTaskReader(); await settle();
+    return context();
+  };
+  assert.equal(context().stage, 'idle');
+  assert.equal(context().challengeId, undefined);
+  assert.equal((await updateRows([{ childId: 'maintenance', category: 'maintenance', state: 'running', challenge: railChallenge }])).stage, 'idle');
+  assert.equal((await updateRows([{ childId: 'unlinked', state: 'running' }])).stage, 'output');
+  assert.equal(context().challengeId, undefined);
+  const baseline = { childId: 'baseline', mode: 'continuable', state: 'running', challenge: railChallenge };
+  assert.equal((await updateRows([baseline])).challengeId, railChallenge.id);
+  assert.equal(context().challengeTitle, railChallenge.title);
+  let receipt = { attemptId: 1, score: 0, scoringState: { state: 'evaluating', scoreIsFinal: false } };
+  const workflow = { task: { challengeId: railChallenge.id, title: '任务标题', baseUrl: railBase + '/api' }, get receipt() { return receipt; } };
+  panel.props.useSessions = (select) => select({ ids: ['baseline'], byId: {
+    baseline: { id: 'baseline', parentId: 'controller', workspaceId: 'ws', projectionValues: { playgroundTask: workflow } },
+  } });
+  assert.equal(context().challengeId, railChallenge.id, 'API and website bases identify the same challenge');
+  assert.equal(context().challengeTitle, railChallenge.title, 'the linked English title survives a localized task title');
+  for (const pending of [
+    receipt,
+    { attemptId: 1, score: 82, scoringState: { state: 'provisional', provisionalScore: 82 } },
+    { attemptId: 1, score: 82, scoringState: 'scored' },
+    { attemptId: 1, score: 82, scoringState: { state: 'final', scoreIsFinal: true }, status: 'failed' },
+    { attemptId: 1, scoringState: { state: 'final', scoreIsFinal: true } },
+  ]) {
+    receipt = pending;
+    assert.equal(context().stage, 'output', 'blind, pending, failed and nonnumeric results do not count as scored');
+  }
+  receipt = { attemptId: 1, score: 0, scoringState: { state: 'final', scoreIsFinal: true } };
+  assert.equal(context().stage, 'scored', 'a verified final zero is a score');
+  const other = { ...baseline, childId: 'other', challenge: { ...railChallenge, id: 'other-challenge', title: 'Other challenge' } };
+  await updateRows([baseline, other]);
+  assert.equal(context().challengeId, undefined, 'multiple linked challenges keep the editable placeholder');
+  assert.equal(context().stage, 'scored', 'a linked score still selects scored templates when no challenge is focused');
+  panel.selectTask('other');
+  assert.equal(context().challengeId, 'other-challenge');
+  assert.equal(context().stage, 'output', 'another challenge score cannot advance the focused challenge');
+  panel.selectTask('baseline');
+  assert.equal(context().stage, 'scored');
+  await updateRows([baseline, { ...other, challenge: { ...railChallenge, baseUrl: 'https://other.example.test' } }]);
+  panel.f.find(panel.inspector(), (node) => node.type === 'button' && text(node) === '关闭详情').props.onClick();
+  assert.equal(context().challengeId, undefined, 'identical IDs from different platforms are ambiguous');
+  const originalWorkspaces = panel.props.useWorkspaces;
+  panel.props.useWorkspaces = (select) => select({ ...originalWorkspaces((value) => value), archivedSessionIds: ['baseline'] });
+  await updateRows([baseline]);
+  assert.equal(context().stage, 'idle', 'archived task rows do not advance starter stage');
+  assert.equal(context().challengeId, undefined, 'archived task rows do not interpolate their challenge');
+  panel.props.useWorkspaces = originalWorkspaces;
+});
+
+test('controller starter context distinguishes account history from local output and tracked scores', async (t) => {
+  const plan = { childId: 'plan', state: 'ended', collaboration: { role: 'planner' }, challenge: railChallenge };
+  let rows = [plan];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: () => rows });
+  const { f } = panel;
+  f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'account' }, railBase);
+  const context = () => f.find(panel.stage(), (node) => node.type?.name === 'ControllerStarterScope').props.starterContext;
+  const updateRows = async (next) => {
+    rows = next;
+    panel.refresh(); panel.render(); panel.refreshTaskReader(); await settle();
+  };
+  const results = (items) => f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader').props.onResults({
+    account: 'account', baseUrl: railBase, items, evidence: [],
+  });
+  const attempt = (id, score, createdAt) => ({ id, challengeId: railChallenge.id, authorId: 'account', score, createdAt,
+    scoringState: { state: 'final', scoreIsFinal: true } });
+  assert.equal(context().stage, 'idle', 'planning-only rows do not count as local solving output');
+  results([attempt(42, 61.67, '2026-12-01T00:00:00Z')]);
+  assert.equal(context().stage, 'account_scored', 'plan-only data remains local while account history has scored');
+  await updateRows([{ ...plan, role: 'decompose', collaboration: undefined }]);
+  assert.equal(context().hasLocalOutput, false);
+  assert.equal(context().stage, 'account_scored', 'legacy planning-role aliases have no local output');
+  await updateRows([{ ...plan, role: 'plan', collaboration: undefined }]);
+  assert.equal(context().stage, 'account_scored');
+  assert.deepEqual(context().accountAttempt, { id: 42, score: 61.67 });
+  assert.equal(context().hasLocalOutput, false);
+  await updateRows([{ ...plan, role: undefined, collaboration: undefined }]);
+  assert.equal(context().stage, 'account_scored');
+  assert.equal(context().hasLocalOutput, true, 'a non-plan child is local output');
+  await updateRows([plan]);
+  assert.equal(context().hasLocalOutput, false);
+  await updateRows([{ ...plan, attemptCount: 1 }]);
+  assert.equal(context().hasLocalOutput, true, 'tracked attempts are local progress without a loaded workflow');
+  await updateRows([{ ...plan, childId: 'baseline' }]);
+  results([attempt(40, 61.67, '2026-12-01T00:00:00Z'), attempt(42, 61.67, '2026-12-02T00:00:00Z')]);
+  assert.deepEqual(context().accountAttempt, { id: 42, score: 61.67 }, 'latest final score wins a tie');
+  results([attempt(40, 100, '2026-12-01T00:00:00Z'), attempt(42, 61.666, '2026-12-02T00:00:00Z')]);
+  assert.deepEqual(context().accountAttempt, { id: 40, score: 100 }, 'highest final score wins');
+  results([{ ...attempt(43, 100, '2026-12-01T00:00:00Z'), id: undefined }]);
+  assert.deepEqual(context().accountAttempt, { id: undefined, score: 100 });
+  assert.equal(context().stage, 'account_scored', 'a best account attempt still uses the mixed stage');
+  results([attempt(42, 61.67, '2026-12-02T00:00:00Z')]);
+  const originalWorkspaces = panel.props.useWorkspaces;
+  panel.props.useWorkspaces = (select) => select({ ...originalWorkspaces((value) => value), archivedSessionIds: ['baseline'] });
+  await updateRows([{ ...plan, childId: 'baseline' }]);
+  assert.equal(context().stage, 'idle', 'archived rows cannot supply a linked account score');
+  assert.equal(context().hasLocalOutput, false);
+  panel.props.useWorkspaces = originalWorkspaces;
+  await updateRows([{ ...plan, childId: 'solve', collaboration: { role: 'solve' } }]);
+  assert.equal(context().stage, 'account_scored');
+
+  const otherChallenge = { ...railChallenge, id: 'other-challenge' };
+  await updateRows([{ ...plan, childId: 'solve', collaboration: { role: 'solve' } },
+    { ...plan, childId: 'local-other', challenge: otherChallenge }]);
+  panel.selectTask('solve');
+  results([attempt(42, 61.67, '2026-12-02T00:00:00Z')]);
+  let workflow = { task: { challengeId: railChallenge.id, title: 'Local task', baseUrl: railBase + '/api' }, attemptIds: [42] };
+  panel.props.useSessions = (select) => select({ ids: ['solve'], byId: {
+    solve: { id: 'solve', parentId: 'controller', workspaceId: 'ws', projectionValues: { playgroundTask: workflow } },
+  } });
+  assert.equal(context().stage, 'scored', 'a tracked final account attempt belongs to this local task');
+  workflow = { ...workflow, attemptIds: [41], receipt: undefined };
+  assert.equal(context().stage, 'account_scored', 'different tracked IDs do not claim local credit');
+  workflow = { ...workflow, attemptIds: [], receipt: { attemptId: 41, score: 0, scoringState: { state: 'final', scoreIsFinal: true } } };
+  assert.equal(context().stage, 'scored', 'a local final zero wins over account history');
+  panel.props.useSessions = (select) => select({ ids: [], byId: {} });
+  await updateRows([
+    { childId: 'solve-a', state: 'running', challenge: railChallenge },
+    { childId: 'solve-b', state: 'running', challenge: { ...railChallenge, id: 'other-challenge', title: 'Other challenge' } },
+  ]);
+  assert.equal(context().stage, 'output', 'multi-challenge controllers withhold account_scored until one challenge is focused');
+  panel.selectTask('solve-a');
+  assert.equal(context().stage, 'account_scored', 'focusing one challenge reveals its account historical score');
+  assert.deepEqual(context().accountAttempt, { id: 42, score: 61.67 });
+});
+
+test('controller starter context uses linked validation scores without leaking other archived work', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'plan', collaboration: { role: 'plan' }, state: 'ended', challenge: railChallenge }] });
+  const { f, props } = panel;
+  const context = () => f.find(panel.stage(), (node) => node.type?.name === 'ControllerStarterScope').props.starterContext;
+  const validation = { id: 'validation', attemptId: 42, challengeId: railChallenge.id, controllerId: 'controller', taskId: 'solve', score: 0 };
+  f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'account' }, railBase);
+  props.usePanelInfo = (select) => select({ activePanelId: 'playground' });
+  props.validation = async () => ({ kind: 'ready', entries: [validation] });
+  f.effects.length = 0;
+  panel.render();
+  panel.runEffects();
+  await settle();
+  assert.equal(context().stage, 'scored', 'a validation belonging to this controller verifies its final score');
+  props.useWorkspaces = (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }], archivedSessionIds: ['solve'] });
+  assert.equal(context().stage, 'idle', 'archived validation tasks do not advance the stage');
+});
+
+test('controller starter context uses saved challenge links before task polling succeeds', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [] });
+  panel.props.controllerTasks = async () => ({ kind: 'unavailable' });
+  panel.props.useSessions = (select) => select({ ids: ['controller'], byId: { controller: { id: 'controller', projectionValues: {
+    playgroundController: { sessionId: 'controller', workspaceId: 'ws', taskChallenges: { saved: railChallenge } },
+  } } } });
+  panel.refresh(); panel.render(); panel.refreshTaskReader(); await settle();
+  const context = panel.f.find(panel.stage(), (node) => node.type?.name === 'ControllerStarterScope').props.starterContext;
+  assert.equal(context.stage, 'output');
+  assert.equal(context.challengeId, railChallenge.id);
+  assert.equal(context.challengeTitle, railChallenge.title);
+});
+
+test('controller starter context uses only linked platform scores from the current result scope', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'child', state: 'running', challenge: railChallenge }] });
+  const { f } = panel;
+  f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'account' }, railBase);
+  const context = () => f.find(panel.stage(), (node) => node.type?.name === 'ControllerStarterScope').props.starterContext;
+  const results = (fields) => f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader').props.onResults({
+    account: 'account', baseUrl: railBase, items: [], evidence: [], ...fields,
+  });
+  const final = { id: 1, authorId: 'account', challengeId: 'unrelated', score: 88, scoringState: { state: 'final', scoreIsFinal: true } };
+  results({ items: [final] });
+  assert.equal(context().stage, 'output', 'an unrelated challenge score is ignored');
+  const pending = { ...final, id: 2, challengeId: railChallenge.id, score: 0, scoringState: { state: 'evaluating', scoreIsFinal: false } };
+  results({ items: [pending] });
+  assert.equal(context().stage, 'output');
+  results({ items: [{ ...pending, scoringState: { state: 'final', scoreIsFinal: true } }] });
+  assert.equal(context().stage, 'account_scored');
+  f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'other-account' }, railBase);
+  assert.equal(context().stage, 'output', 'a previous account snapshot is ignored');
 });
 
 test('starter switches replace an untouched preset and append after personal edits with attachments', async (t) => {

@@ -65,13 +65,16 @@ export const collaborationMapCss = `
 .pg-collaboration-list{display:flex;flex-wrap:wrap;gap:4px 16px}
 .pg-collaboration-list .pg-constellation-node{width:300px}
 .pg-collaboration-status{margin:12px 0;color:var(--pg-muted);font-size:12px}
-.pg-collaboration-telemetry{box-sizing:border-box;display:flex;flex:1;align-items:center;gap:8px;min-width:0;height:32px;padding:0 10px;border:1px solid var(--pg-control-line);border-radius:16px;background:transparent;color:var(--pg-muted);font:inherit;font-size:12px;text-align:start;cursor:pointer}
+.pg-collaboration-telemetry{box-sizing:border-box;display:flex;flex:1;align-items:center;gap:8px;min-width:0;height:32px;padding:0 10px;border:1px solid var(--pg-control-line);border-radius:16px;background:transparent;color:var(--pg-muted);font:inherit;font-size:12px;text-align:start;white-space:nowrap;overflow:hidden;cursor:pointer}
 .pg-collaboration-telemetry:hover{background:var(--pg-hover)}
 .pg-collaboration-telemetry-dot{flex:none;width:6px;height:6px;border-radius:9999px;corner-shape:round;background:var(--pg-muted)}
 .pg-collaboration-telemetry[data-running=true] .pg-collaboration-telemetry-count:first-child .pg-collaboration-telemetry-dot{background:var(--pg-accent)}
 .pg-collaboration-telemetry-count[data-pending=true] .pg-collaboration-telemetry-dot{background:var(--pg-warning)}
 .pg-collaboration-telemetry-count{display:flex;align-items:center;gap:4px;flex:none;white-space:nowrap}
+.pg-collaboration-telemetry-count:first-child{flex:0 1 auto;min-width:0}
+.pg-collaboration-telemetry-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pg-collaboration-telemetry .pg-collaboration-caption{flex:1}
+.pg-collaboration-telemetry:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
 @keyframes pg-constellation-pulse{from{transform:scale(1);opacity:.45}to{transform:scale(1.5);opacity:0}}
 @keyframes pg-collaboration-flow{to{stroke-dashoffset:-18}}
 @keyframes pg-constellation-orbit{to{transform:rotate(360deg)}}

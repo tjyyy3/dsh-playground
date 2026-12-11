@@ -18,6 +18,150 @@ import {
 
 const homeSections = ['facets', 'participation', 'discussions', 'competitions', 'challenges', 'feed'];
 
+test('smart landing keeps empty, incomplete, archived and unrelated workspaces on Home', async (t) => {
+  for (const [name, session, archivedSessionIds = []] of [
+    ['empty', null],
+    ['incomplete controller', { id: 'controller', blank: true, projectionValues: { playgroundController: { workspaceId: 'ws', sessionId: 'controller' } } }],
+    ['archived controller', { id: 'controller', blank: false, projectionValues: { playgroundController: { workspaceId: 'ws', sessionId: 'controller' } } }, ['controller']],
+    ['archived task', { id: 'task', projectionValues: { playgroundTask: { task: { challengeId: 'a' } } } }, ['task']],
+    ['inherited marker', { id: 'fork', blank: false, projectionValues: { playgroundController: { workspaceId: 'ws', sessionId: 'original' } } }],
+    ['another workspace', { id: 'task', workspaceId: 'other', projectionValues: { playgroundTask: { task: { challengeId: 'a' } } } }],
+  ]) await t.test(name, async (t) => {
+    const page = await homeFixture(t, undefined, {
+      controllerSelection: { workspaceId: 'ws' },
+      useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws' }], archivedSessionIds }),
+      useSessions: (select) => select({ ids: session ? [session.id] : [], byId: session ? { [session.id]: session } : {} }),
+      inspectController: async () => ({ kind: 'absent' }),
+    });
+    await page.mount();
+    page.commit();
+    assert.ok(page.home());
+    assert.equal(page.f.find(page.render(), (node) => node.props?.role === 'tab' && node.props['aria-selected']).props.children[0], '首页');
+  });
+});
+
+test('smart landing opens Controller for initialized controllers and Playground tasks', async (t) => {
+  for (const [name, session, workspaces] of [
+    ['controller', { id: 'controller', blank: false, projectionValues: { playgroundController: { workspaceId: 'ws', sessionId: 'controller' } } }, undefined],
+    ['task', { id: 'task', workspaceId: 'ws', projectionValues: { playgroundTask: { task: { challengeId: 'a' } } } }, undefined],
+    ['task via workspace sessionIds', { id: 'task', projectionValues: { playgroundTask: { task: { challengeId: 'a' } } } }, { phase: 'ready', items: [{ workspaceId: 'ws', sessionIds: ['task'] }] }],
+  ]) await t.test(name, async (t) => {
+    const page = await homeFixture(t, undefined, {
+      controllerSelection: { workspaceId: 'ws' },
+      ...(workspaces && { useWorkspaces: (select) => select(workspaces) }),
+      useSessions: (select) => select({ ids: [session.id], byId: { [session.id]: session } }),
+      inspectController: async () => ({ kind: 'absent' }),
+    });
+    assert.equal(page.home(), undefined);
+    assert.equal(page.f.find(page.render(), (node) => node.props?.role === 'tab' && node.props['aria-selected']).props.children[0], '主控');
+  });
+});
+
+test('smart landing uses asynchronous inspection only for a non-archived initialized controller', async (t) => {
+  for (const inspection of [{ kind: 'existing', sessionId: 'controller' }, { kind: 'existing', sessionId: 'controller', archived: true }, { kind: 'incomplete', sessionId: 'controller' }]) {
+    await t.test(`${inspection.kind}${inspection.archived ? ' archived' : ''}`, async (t) => {
+      const pending = deferred();
+      const page = await homeFixture(t, undefined, { controllerSelection: { workspaceId: 'ws' },
+        inspectController: () => pending.promise, openControllerChat: async () => {} });
+      page.commit();
+      assert.ok(page.home());
+      pending.resolve(inspection);
+      await settle();
+      page.commit();
+      assert.equal(Boolean(page.home()), inspection.kind !== 'existing' || inspection.archived === true);
+    });
+  }
+});
+
+test('smart landing preserves every explicit tab and settings selection across remounts', async (t) => {
+  for (const view of ['home', 'controller', 'catalog', 'submissions', 'author', 'settings']) await t.test(view, async (t) => {
+    const session = { id: 'task', projectionValues: { playgroundTask: { task: { challengeId: 'a' } } } };
+    const page = await homeFixture(t, undefined, { controllerSelection: { workspaceId: 'ws', view },
+      useSessions: (select) => select({ ids: [session.id], byId: { [session.id]: session } }),
+      inspectController: async () => ({ kind: 'existing', sessionId: 'controller' }), openControllerChat: async () => {} });
+    await page.mount();
+    page.commit();
+    page.unmount();
+    page.commit();
+    assert.equal(page.props.controllerSelection.view, view);
+    assert.equal(Boolean(page.home()), view === 'home');
+    const tree = page.render();
+    if (view === 'settings') assert.equal(page.f.find(tree, (node) => node.type?.name === 'SettingsPage').props.active, true);
+    else assert.equal(page.f.find(tree, (node) => node.props?.role === 'tab' && node.props['aria-selected']).props.key, view);
+  });
+});
+
+test('late inspection never overrides a clicked tab, brand or settings button', async (t) => {
+  for (const [label, view] of [['首页', 'home'], ['主控', 'controller'], ['赛题', 'catalog'], ['提交', 'submissions'], ['出题', 'author'], ['brand', 'home'], ['settings', 'settings']]) {
+    await t.test(label === 'brand' || label === 'settings' ? label : view, async (t) => {
+      const pending = deferred();
+      const page = await homeFixture(t, undefined, { controllerSelection: { workspaceId: 'ws' },
+        inspectController: () => pending.promise, openControllerChat: async () => {} });
+      page.commit();
+      const control = page.f.find(page.render(), (node) => label === 'brand' ? node.props?.className === 'pg-controller-brand'
+        : label === 'settings' ? node.props?.className === 'pg-controller-connection'
+        : node.props?.role === 'tab' && text(node).startsWith(label));
+      control.props.onClick();
+      page.commit();
+      pending.resolve({ kind: 'existing', sessionId: 'controller' });
+      await settle();
+      page.commit();
+      assert.equal(page.props.controllerSelection.view, view);
+      assert.equal(Boolean(page.home()), view === 'home');
+    });
+  }
+});
+
+test('smart landing follows session history loaded after the initial render', async (t) => {
+  let sessions = { ids: [], byId: {} };
+  const page = await homeFixture(t, undefined, { useSessions: (select) => select(sessions) });
+  page.commit();
+  assert.ok(page.home());
+  sessions = { ids: ['task'], byId: { task: { id: 'task', projectionValues: { playgroundTask: { task: { challengeId: 'a' } } } } } };
+  page.commit();
+  assert.equal(page.home(), undefined);
+});
+
+test('smart landing scopes tasks lacking workspaceId to the selected workspace and never hijacks after a workspace switch', async (t) => {
+  const sessions = {
+    ids: ['task-a'],
+    byId: { 'task-a': { id: 'task-a', projectionValues: { playgroundTask: { task: { challengeId: 'a', cwd: '/ws-a' } } } } },
+  };
+  const workspaces = {
+    phase: 'ready',
+    items: [
+      { workspaceId: 'ws-a', title: 'A', path: '/ws-a', sessionIds: ['task-a'] },
+      { workspaceId: 'ws-b', title: 'B', path: '/ws-b', sessionIds: [] },
+    ],
+  };
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { workspaceId: 'ws-b' },
+    useWorkspaces: (select) => select(workspaces),
+    useSessions: (select) => select(sessions),
+    inspectController: async () => ({ kind: 'absent', codex: 'unavailable', delegation: 'unavailable' }),
+  });
+  page.commit();
+  await settle();
+  page.commit();
+  assert.ok(page.home(), 'an empty selected workspace stays on Home when another workspace holds a task without session.workspaceId');
+
+  const pending = deferred();
+  const switched = await homeFixture(t, undefined, {
+    controllerSelection: { workspaceId: 'ws-b' },
+    useWorkspaces: (select) => select(workspaces),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    inspectController: async ({ workspaceId }) => workspaceId === 'ws-a' ? pending.promise : { kind: 'absent', codex: 'unavailable', delegation: 'unavailable' },
+    openControllerChat: async () => {},
+  });
+  switched.commit();
+  switched.f.find(switched.render(), (node) => node.type === 'select').props.onChange({ target: { value: 'ws-a' } });
+  switched.commit();
+  pending.resolve({ kind: 'existing', sessionId: 'controller-a', archived: false, codex: 'registered', delegation: 'available' });
+  await settle();
+  switched.commit();
+  assert.ok(switched.home(), 'switching workspaces on Home cancels auto-landing to Controller');
+});
+
 function overviewRefresh(page, tree = page.render()) {
   const tooltip = page.f.find(tree, (node) => node.props?.role === 'tooltip' && text(node) === '刷新平台概览');
   return tooltip && page.f.find(tree, (node) => node.type === 'button' && node.props['aria-labelledby'] === tooltip.props.id);
@@ -35,6 +179,7 @@ async function readHomeAndCatalogProgress(t, { participation = false } = {}) {
     session('archived', webBase)] : [];
   const queries = [];
   const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home' },
     useSessions: (select) => select({ ids: sessions.map(({ id }) => id), byId: Object.fromEntries(sessions.map((item) => [item.id, item])) }),
     useWorkspaces: (select) => select({ phase: 'ready', items: [], archivedSessionIds: ['archived'] }),
     query: async (input) => {

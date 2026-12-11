@@ -25,6 +25,51 @@ import {
   view,
 } from './harness.mjs';
 
+test('telemetry reports the controller running without child runs and preserves idle worker counts', async (t) => {
+  for (const language of ['zh-CN', 'en']) await t.test(language, async (t) => {
+    const panel = await codexSidebarFixture(t, undefined, { browser: { localStorage: { getItem: () => language } }, taskRows: [] });
+    const slot = panel.f.find(panel.render(), (node) => node.props?.name === 'playground.controller.session');
+    const Telemetry = slot.props.data.telemetry.type;
+    const historical = { childId: 'old', label: 'Historical work', state: 'settled', terminalText: 'Completed' };
+    const english = language === 'en';
+    for (const rows of [[], undefined, [historical], [{ ...historical, category: 'maintenance' }]]) {
+      const opened = [];
+      const tree = panel.f.render(Telemetry, { rows, controllerRunning: true, onOpen: (row) => opened.push(row) });
+      const button = panel.f.find(tree, (node) => node.type === 'button');
+      assert.match(text(button), english ? /Controller running.*0 pending/ : /主控运行中.*0 待处理/);
+      assert.equal(button.props['data-running'], true);
+      assert.match(button.props['aria-label'], english ? /Open collaboration map.*Controller running/ : /打开协同图谱.*主控运行中/);
+      if (!rows?.length || rows[0].category === 'maintenance') assert.match(text(button), english ? /Working in controller chat/ : /正在主控对话中执行/);
+      button.props.onClick();
+      assert.equal(opened.length, 1);
+    }
+    const idle = panel.f.render(Telemetry, { rows: [historical], onOpen: () => {} });
+    assert.match(text(idle), english ? /0 running.*0 pending/ : /0 运行中.*0 待处理/);
+    assert.equal(panel.f.find(idle, (node) => node.type === 'button').props['data-running'], false);
+    assert.equal(panel.f.render(Telemetry, { rows: [], onOpen: () => {} }), null);
+    const active = panel.f.render(Telemetry, { rows: [{ ...historical, state: 'running' }], controllerRunning: true, pendingCount: 2, mapOpen: true, onOpen: () => {} });
+    const activeButton = panel.f.find(active, (node) => node.type === 'button');
+    assert.match(text(active), english ? /1 running.*2 pending/ : /1 运行中.*2 待处理/);
+    assert.equal(activeButton.props['data-running'], true);
+    assert.equal(activeButton.props['aria-pressed'], true);
+    assert.match(activeButton.props['aria-label'], english ? /Return to controller chat/ : /返回主控对话/);
+    assert.doesNotMatch(text(active), english ? /Controller running/ : /主控运行中/);
+    const pending = panel.f.render(Telemetry, { rows: [], pendingCount: 2, onOpen: () => {} });
+    assert.match(text(pending), english ? /0 running.*2 pending/ : /0 运行中.*2 待处理/);
+  });
+});
+
+test('controller telemetry reads the selected controller running signal from the session catalog', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [] });
+  let running = true;
+  panel.props.useSessions = (select) => select({ ids: ['controller'], byId: { controller: { id: 'controller', running } } });
+  const telemetry = () => panel.f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  assert.match(text(telemetry()), /主控运行中.*正在主控对话中执行/);
+  assert.equal(telemetry().props['data-running'], true);
+  running = false;
+  assert.equal(telemetry(), undefined);
+});
+
 test('a native task opens its exact conversation while an external result stays in the inspector', async (t) => {
   const opened = [];
   const panel = await codexSidebarFixture(t, undefined, { taskRows: [
