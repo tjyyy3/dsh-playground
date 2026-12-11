@@ -10052,20 +10052,26 @@ var collaborationMapCss = `
 .pg-collaboration-map{min-width:0;color:var(--pg-text)}
 .pg-collaboration-map[hidden],.pg-collaboration-group[hidden]{display:none}
 .pg-collaboration-map h3{margin:0;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pg-collaboration-toolbar{display:flex;align-items:center;gap:8px;min-height:40px;margin-bottom:8px}
+.pg-collaboration-toolbar{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:10px;min-height:40px;margin-bottom:0;padding:8px 12px;border:1px solid var(--pg-line);border-radius:12px 12px 0 0;background:var(--pg-panel);box-shadow:0 4px 12px light-dark(rgb(15 23 42 / .05),rgb(0 0 0 / .28))}
+.pg-collaboration-filters{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.pg-collaboration-filter{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:4px 9px;border:1px solid var(--pg-control-line);border-radius:9999px;background:var(--pg-control);color:var(--pg-muted);font:500 11px var(--pg-font-body);white-space:nowrap;cursor:pointer}
+.pg-collaboration-filter[aria-pressed=true]{border-color:var(--pg-accent-line);background:var(--pg-accent-soft);color:var(--pg-accent)}
+.pg-collaboration-filter:disabled{cursor:default;opacity:1}
 .pg-collaboration-challenge{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
-.pg-collaboration-challenge small{font:11px var(--pg-font-mono);color:var(--pg-label);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100px}
-.pg-collaboration-challenge select{min-width:0;max-width:260px;flex:1;border:0;border-radius:4px;padding:4px;background:var(--pg-panel);color:var(--pg-text);font:inherit;font-size:13px}
+.pg-collaboration-challenge small{flex:none;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px var(--pg-font-mono);color:var(--pg-label)}
+.pg-collaboration-focus-tag{padding:2px 5px;border:1px solid var(--pg-accent-line);border-radius:4px;background:var(--pg-accent-soft);color:var(--pg-accent);font:600 10px var(--pg-font-mono);white-space:nowrap}
 .pg-collaboration-toolbar .pg-solution-actions{flex-wrap:nowrap;gap:4px}
 .pg-collaboration-toolbar > .pg-button, .pg-collaboration-toolbar > .pg-solution-actions > .pg-button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;padding:4px 7px;font-size:12px;white-space:nowrap;border-color:transparent}
 .pg-collaboration-best{color:var(--pg-accent);font-size:11px;white-space:nowrap}
-.pg-collaboration-group{overflow:auto;border:1px solid var(--pg-line);border-radius:12px;background:light-dark(var(--pg-panel),var(--pg-base));scrollbar-color:var(--pg-line-strong) var(--pg-panel)}
-.pg-collaboration-graph{position:relative;isolation:isolate;box-sizing:border-box;display:grid;grid-template-columns:180px minmax(220px,280px);justify-content:center;min-width:540px;min-height:300px;gap:32px clamp(64px,7vw,120px);padding:40px 44px;align-items:center;box-shadow:inset 0 1px 0 light-dark(transparent,rgb(255 255 255 / .04));background:radial-gradient(light-dark(rgb(15 23 42 / .07),rgb(255 255 255 / .08)) 1px,transparent 1px) 0 0 / 24px 24px,light-dark(var(--pg-panel),var(--pg-base))}
-.pg-collaboration-graph[data-explicit=true]{grid-template-columns:repeat(var(--pg-map-cols),minmax(220px,268px));min-width:calc(var(--pg-map-cols) * 220px + (var(--pg-map-cols) - 1) * 64px + 88px);align-items:start}
-.pg-collaboration-links{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:-1}
+.pg-collaboration-canvas{overflow:auto;border:1px solid var(--pg-line);border-top:0;border-radius:0 0 12px 12px;background:var(--pg-base);scrollbar-color:var(--pg-line-strong) var(--pg-panel);scrollbar-width:thin;scroll-padding:24px}
+.pg-collaboration-graph{position:relative;isolation:isolate;box-sizing:border-box;display:grid;grid-template-columns:132px minmax(450px,1fr);align-items:center;gap:48px;min-width:660px;min-height:300px;padding:36px 32px;background:radial-gradient(light-dark(rgb(15 23 42 / .07),rgb(255 255 255 / .08)) 1px,transparent 1px) 0 0 / 24px 24px,var(--pg-base)}
+.pg-collaboration-links{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:0}
 .pg-collaboration-links path[data-kind]{fill:none;stroke:light-dark(color-mix(in srgb,var(--pg-line-strong) 85%,var(--pg-text)),rgb(255 255 255 / .22));stroke-width:1.5;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .pg-collaboration-links path[data-kind=reviews]{stroke:var(--pg-info);stroke-dasharray:5 4;animation:pg-collaboration-flow 2s linear infinite;filter:drop-shadow(0 0 4px light-dark(transparent,color-mix(in srgb,var(--pg-info) 40%,transparent)))}
 .pg-collaboration-links path[data-running=true]{stroke:var(--pg-accent);stroke-dasharray:5 4;animation:pg-collaboration-flow 1.6s linear infinite;filter:drop-shadow(0 0 4px light-dark(transparent,color-mix(in srgb,var(--pg-accent) 45%,transparent)))}
+.pg-collaboration-links path[data-kind=hub],.pg-collaboration-links path[data-kind=entry]{stroke:var(--pg-line-strong);stroke-width:1.75}
+.pg-collaboration-links path[data-kind=hub][data-running=true],.pg-collaboration-links path[data-kind=entry][data-running=true]{stroke:var(--pg-success)}
+.pg-collaboration-links path.pg-constellation-fiber-pulse{stroke:var(--pg-success);stroke-width:2;stroke-dasharray:6 18;animation:pg-collaboration-flow 1.5s linear infinite;filter:drop-shadow(0 0 4px color-mix(in srgb,var(--pg-success) 40%,transparent))}
 .pg-collaboration-links circle.pg-collaboration-port{fill:light-dark(var(--pg-panel),var(--pg-base));stroke:light-dark(var(--pg-line-strong),rgb(255 255 255 / .36));stroke-width:1.25}
 .pg-collaboration-links circle.pg-collaboration-port[data-kind=reviews]{stroke:var(--pg-info)}
 .pg-collaboration-links circle.pg-collaboration-port[data-running=true]{stroke:var(--pg-accent)}
@@ -10075,26 +10081,45 @@ var collaborationMapCss = `
 .pg-collaboration-links g[data-running=true]{--pg-edge-color:var(--pg-accent)}
 .pg-collaboration-verdict rect,.pg-collaboration-edge-label rect{fill:light-dark(#fff,#10141b);stroke:light-dark(var(--pg-line),color-mix(in srgb,var(--pg-edge-color) 32%,rgb(255 255 255 / .12)));stroke-width:1}
 .pg-collaboration-verdict text,.pg-collaboration-edge-label text{fill:light-dark(var(--pg-muted),color-mix(in srgb,var(--pg-edge-color) 42%,var(--pg-text)));font:500 10px var(--pg-font-mono);letter-spacing:.03em}
-.pg-collaboration-hub{grid-column:1;grid-row:1 / span var(--pg-map-rows);justify-self:center;align-self:center;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;font-size:13px}
+.pg-collaboration-hub{position:relative;z-index:2;grid-column:1;grid-row:1;justify-self:center;align-self:center;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;font-size:13px}
 .pg-collaboration-hub small{color:var(--pg-label);font-size:11px}
-.pg-collaboration-column{grid-column:var(--pg-map-column);grid-row:1;justify-self:center;padding:2px 10px;border:1px solid light-dark(var(--pg-line),rgb(255 255 255 / .08));border-radius:9999px;background:light-dark(#fff,rgb(255 255 255 / .03));color:var(--pg-label);font:500 10.5px/1.6 var(--pg-font-mono);letter-spacing:.08em;text-align:center;text-transform:uppercase}
+.pg-collaboration-column{grid-column:var(--pg-map-column);grid-row:1;align-self:center;justify-self:center;padding:2px 10px;border:1px solid light-dark(var(--pg-line),rgb(255 255 255 / .08));border-radius:9999px;background:light-dark(#fff,rgb(255 255 255 / .03));color:var(--pg-label);font:500 10.5px/1.6 var(--pg-font-mono);letter-spacing:.08em;text-align:center}
+.pg-constellation-branches{position:relative;z-index:2;display:grid;gap:28px;min-width:0}
+.pg-constellation-branch{position:relative;display:grid;grid-template-columns:196px minmax(230px,1fr);align-items:center;gap:36px;min-width:0;border:0;background:transparent;transition:opacity 180ms ease}
+.pg-constellation-branch[data-ghost=true]{opacity:.52}
+.pg-constellation-branch[data-ghost=true]:hover{opacity:.95}
+.pg-constellation-branch[data-focused=true]{opacity:1}
+.pg-constellation-branch-anchor{display:flex;flex-direction:column;justify-content:center;gap:5px;min-width:0;min-height:58px;padding:9px 12px;border:1px solid var(--pg-line-strong);border-radius:10px;background:var(--pg-panel);color:var(--pg-text);font:inherit;text-align:start;cursor:pointer;transition:border-color 160ms ease,background 160ms ease,box-shadow 160ms ease}
+.pg-constellation-branch-anchor:hover{background:var(--pg-hover)}
+.pg-constellation-branch-anchor[aria-pressed=true]{border-color:var(--pg-accent);box-shadow:0 3px 12px color-mix(in srgb,var(--pg-accent) 12%,transparent)}
+.pg-constellation-branch-title{display:flex;align-items:center;gap:7px;min-width:0}
+.pg-constellation-branch-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}
+.pg-constellation-branch-dot{flex:none;width:7px;height:7px;border-radius:9999px;corner-shape:round;background:light-dark(#21633d,#34d399)}
+.pg-constellation-branch-dot[data-tone=running]{background:var(--pg-accent);box-shadow:0 0 7px color-mix(in srgb,var(--pg-accent) 45%,transparent)}
+.pg-constellation-branch-dot[data-tone=error]{background:var(--pg-error)}
+.pg-constellation-branch-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0;color:var(--pg-label);font:10px var(--pg-font-mono)}
+.pg-constellation-branch-meta>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:anywhere}
+.pg-constellation-branch-badges{display:inline-flex;align-items:center;gap:6px;flex:none}
+.pg-constellation-branch-score{padding:1px 5px;border:1px solid var(--pg-accent-line);border-radius:4px;background:var(--pg-accent-soft);color:var(--pg-accent);font-weight:600;white-space:nowrap}
+.pg-constellation-branch-workers{display:grid;grid-template-columns:repeat(var(--pg-map-cols),minmax(150px,210px));grid-template-rows:24px repeat(var(--pg-branch-rows),auto);justify-content:start;align-items:center;gap:16px 48px;min-width:0}
+.pg-constellation-branch-workers[data-headers=false]{grid-template-rows:repeat(var(--pg-branch-rows),auto)}
 .pg-constellation-node{--pg-orb-color:light-dark(var(--pg-line-strong),color-mix(in srgb,var(--pg-text) 35%,var(--pg-line-strong)));position:relative;box-sizing:border-box;grid-column:var(--pg-map-column);grid-row:var(--pg-map-row);justify-self:center;display:flex;flex-direction:column;align-items:center;gap:14px;min-width:0;width:100%;max-width:276px;padding:10px 4px;border:0;border-radius:8px;background:transparent;color:var(--pg-text);font:inherit;text-align:center;cursor:pointer}
-.pg-constellation-node[data-tone=result]{--pg-orb-color:var(--pg-success)}
 .pg-constellation-node[data-role=solve]{--pg-orb-color:var(--pg-accent)}
 .pg-constellation-node[data-role=review],.pg-constellation-node[data-role=reviewer]{--pg-orb-color:var(--pg-info)}
+.pg-constellation-node[data-tone=result]{--pg-orb-color:light-dark(#21633d,#34d399)}
 .pg-constellation-node[data-tone=running]{--pg-orb-color:var(--pg-accent)}
 .pg-constellation-node[data-tone=warning]{--pg-orb-color:var(--pg-warning)}
 .pg-constellation-node[data-tone=error]{--pg-orb-color:var(--pg-error)}
 .pg-constellation-node:hover .pg-constellation-orb{border-color:color-mix(in srgb,var(--pg-orb-color) 85%,var(--pg-text));box-shadow:light-dark(0 3px 10px rgb(15 23 42 / .09),inset 0 1px 0 rgb(255 255 255 / .18),0 0 16px color-mix(in srgb,var(--pg-orb-color) 28%,transparent));transform:scale(1.05)}
-.pg-constellation-node:focus-visible,.pg-collaboration-challenge select:focus-visible,.pg-collaboration-map summary:focus-visible,.pg-collaboration-map h2:focus-visible,.pg-collaboration-telemetry:focus-visible{outline:2px solid var(--pg-accent);outline-offset:3px}
+.pg-constellation-node:focus-visible,.pg-collaboration-filter:focus-visible,.pg-constellation-branch-anchor:focus-visible,.pg-collaboration-older-toggle:focus-visible,.pg-collaboration-canvas:focus-visible,.pg-collaboration-map summary:focus-visible,.pg-collaboration-map h2:focus-visible,.pg-collaboration-telemetry:focus-visible{outline:2px solid var(--pg-accent);outline-offset:3px}
 .pg-constellation-orb{position:relative;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex:none;width:42px;height:42px;border:1.5px solid var(--pg-orb-color);border-radius:9999px;corner-shape:round;background:light-dark(#fff,linear-gradient(180deg,#161b24,#0b0e13));box-shadow:light-dark(0 1px 3px rgb(15 23 42 / .06),inset 0 1px 0 rgb(255 255 255 / .12),0 0 12px color-mix(in srgb,var(--pg-orb-color) 16%,transparent));color:light-dark(var(--pg-text),color-mix(in srgb,var(--pg-orb-color) 24%,#fff));font:600 11.5px var(--pg-font-mono);letter-spacing:.02em;transition:transform 160ms cubic-bezier(.16,1,.3,1),border-color 160ms ease-out,box-shadow 160ms ease-out}
 .pg-constellation-node[aria-pressed=true] .pg-constellation-orb{border-width:2px;border-color:var(--pg-orb-color);background:var(--pg-accent-soft);background-image:light-dark(linear-gradient(180deg,#fff,color-mix(in srgb,var(--pg-orb-color) 7%,#fff)),linear-gradient(180deg,color-mix(in srgb,var(--pg-orb-color) 16%,#161b24),#0b0e13));box-shadow:light-dark(0 2px 8px color-mix(in srgb,var(--pg-orb-color) 16%,transparent),inset 0 1px 0 rgb(255 255 255 / .2),0 0 18px color-mix(in srgb,var(--pg-orb-color) 28%,transparent))}
 .pg-constellation-reticle{position:absolute;top:50%;left:50%;width:64px;height:64px;transform:translate(-50%,-50%);visibility:hidden;stroke:var(--pg-orb-color);stroke-width:1.25;filter:drop-shadow(0 0 4px light-dark(transparent,color-mix(in srgb,var(--pg-orb-color) 55%,transparent)));pointer-events:none}
 .pg-constellation-node[aria-pressed=true] .pg-constellation-reticle,.pg-constellation-node:focus-visible .pg-constellation-reticle{visibility:visible}
 .pg-constellation-node[data-tone=running] .pg-constellation-orb::after{content:"";position:absolute;inset:-4px;border:1px solid var(--pg-accent);border-radius:9999px;corner-shape:round;animation:pg-constellation-pulse 2.6s ease-out infinite;pointer-events:none}
-.pg-constellation-core{--pg-orb-color:var(--pg-accent);border-radius:9999px;corner-shape:round;width:48px;height:48px;border:1.5px solid var(--pg-accent);background:light-dark(#fff,linear-gradient(180deg,#161b24,#0b0e13));box-shadow:light-dark(0 1px 4px rgb(15 23 42 / .07),inset 0 1px 0 rgb(255 255 255 / .14),0 0 14px color-mix(in srgb,var(--pg-accent) 20%,transparent))}
-.pg-constellation-core::before{content:"";position:absolute;inset:-9px;border:1px dashed color-mix(in srgb,var(--pg-accent) 65%,transparent);border-radius:9999px;corner-shape:round;animation:pg-constellation-orbit 32s linear infinite;pointer-events:none}
-.pg-constellation-core>span{width:9px;height:9px;border-radius:9999px;corner-shape:round;background:var(--pg-accent);box-shadow:0 0 10px var(--pg-accent)}
+.pg-constellation-core{--pg-orb-color:var(--pg-accent);width:64px;height:64px;border:2px solid var(--pg-accent);border-radius:9999px;corner-shape:round;background:light-dark(#fff,linear-gradient(180deg,#1b2511,#0e120b));box-shadow:0 0 0 5px color-mix(in srgb,var(--pg-accent) 10%,transparent),0 5px 24px color-mix(in srgb,var(--pg-accent) 20%,transparent);color:var(--pg-accent);font:700 12px var(--pg-font-mono)}
+.pg-constellation-core::before{content:"";position:absolute;inset:-7px;border:1px dashed color-mix(in srgb,var(--pg-accent) 65%,transparent);border-radius:9999px;corner-shape:round;pointer-events:none}
+.pg-collaboration-hub[data-running=true] .pg-constellation-core::before{animation:pg-constellation-orbit 18s linear infinite}
 .pg-constellation-copy{display:flex;flex-direction:column;gap:4px;min-width:0;width:100%;max-width:268px}
 .pg-constellation-title{display:block;min-width:0}
 .pg-constellation-title strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;line-height:1.45;letter-spacing:-.01em}
@@ -10109,6 +10134,9 @@ var collaborationMapCss = `
 .pg-constellation-popover-meta{color:var(--pg-label);font:10px/1.6 var(--pg-font-mono)}
 .pg-constellation-popover-summary{font:12px/1.6 var(--pg-font-body)}
 @supports selector(:popover-open){.pg-constellation-popover[popover]:not(:popover-open){display:none}.pg-constellation-popover:popover-open{position:fixed;inset:auto;top:var(--pg-popover-top);left:var(--pg-popover-left);transform:none;visibility:visible}}
+.pg-collaboration-older{display:flex;align-items:center;margin-top:8px}
+.pg-collaboration-older-toggle{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:4px 10px;border:1px solid var(--pg-control-line);border-radius:8px;background:var(--pg-panel);color:var(--pg-muted);font:500 11.5px var(--pg-font-body);cursor:pointer}
+.pg-collaboration-older-toggle:hover{background:var(--pg-hover);color:var(--pg-text)}
 .pg-collaboration-extras{margin-top:12px}
 .pg-collaboration-extras h3,.pg-collaboration-extras summary{color:var(--pg-muted);font-size:12px;margin:0 0 4px}
 .pg-collaboration-extras summary{cursor:pointer}
@@ -10153,8 +10181,27 @@ function cleanCaption(text) {
   return out.replace(/\s+/g, " ").trim();
 }
 __name(cleanCaption, "cleanCaption");
+function historicalExcerpt(text) {
+  const lines = String(text ?? "").trim().split(/\r\n?|[\n\v\f\u0085\u2028\u2029]/);
+  const hasClosingMessage = lines[1]?.trim() === "Its closing message:";
+  if (hasClosingMessage && /^Background subagent \S+ finished\.$/.test(lines[0]) || /^Background subagent \S+ (?:finished(?: and will do no further work unless you send it more\.|\. It cannot receive follow-up messages\.)|(?:was stopped|ran out of room|failed|ended abnormally \([^)]+\)) before it finished\.|declined the task\.)$/.test(lines[0])) {
+    if (!hasClosingMessage) return "";
+    lines.splice(0, 2);
+  }
+  for (const line of lines) {
+    const plain = cleanCaption(line).replace(/^(?:[-*+]\s+|\d+[.)]\s+|>\s*)/, "").trim();
+    if (!plain || /^(?:`{3,}|~{3,})/.test(plain) || /^[\s#*>_`~+\-]+$/.test(plain) || /^\d+[.)]$/.test(plain)) continue;
+    const chars = Array.from(plain);
+    return chars.length > 140 ? `${chars.slice(0, 139).join("")}…` : chars.join("");
+  }
+  return "";
+}
+__name(historicalExcerpt, "historicalExcerpt");
 function workerCaption(row) {
-  return cleanCaption(row.caption?.text || currentReply(row) || (row.terminalText ? msg("保留了历史报告，本轮情况待核实", "Historical report available; current run unverified") : msg("暂无任务摘要", "No task summary available")));
+  const captionText = row.caption?.text;
+  const isGenericHistorical = row.state === "settled" && (!captionText || captionText === "已收到历史结果" || captionText === "Received a previous result");
+  const historical = isGenericHistorical && row.terminalText ? historicalExcerpt(row.terminalText) : "";
+  return cleanCaption(historical || captionText || currentReply(row) || (row.terminalText ? msg("保留了历史报告，本轮情况待核实", "Historical report available; current run unverified") : msg("暂无任务摘要", "No task summary available")));
 }
 __name(workerCaption, "workerCaption");
 function collaboration(row) {
@@ -10187,11 +10234,35 @@ function groupRelations(rows) {
   ]);
 }
 __name(groupRelations, "groupRelations");
-function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now, style, relations = [], nodeCode = "W1", active = true }) {
+function groupRunning(group) {
+  return group.rows.filter((row) => row.state === "running").length;
+}
+__name(groupRunning, "groupRunning");
+function groupTone(group) {
+  if (groupRunning(group)) return "running";
+  if (group.rows.some((row) => ["failed", "error"].includes(row.state) || taskTone(row) === "error")) return "error";
+  return "done";
+}
+__name(groupTone, "groupTone");
+function groupHistorical(group) {
+  return group.rows.every((row) => !["running", "waiting", "attention", "failed", "error"].includes(row.state));
+}
+__name(groupHistorical, "groupHistorical");
+function groupUpdated(group) {
+  return Math.max(0, ...group.rows.map(workerUpdated));
+}
+__name(groupUpdated, "groupUpdated");
+var RECENT_COMPLETED_LIMIT = 3;
+function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now, style, relations = [], nodeCode = "W1", active = true, openSummaryId, onSummaryChange }) {
   const popover = React24.useRef(null);
   const trigger = React24.useRef(null);
-  const [summaryOpen, setSummaryOpen] = React24.useState(false);
+  const [localSummaryOpen, setLocalSummaryOpen] = React24.useState(false);
   const [summaryDismissed, setSummaryDismissed] = React24.useState(false);
+  const summaryOpen = onSummaryChange ? openSummaryId === row.childId : localSummaryOpen;
+  const setSummaryOpen = /* @__PURE__ */ __name((open) => {
+    if (onSummaryChange) onSummaryChange(open ? row.childId : (previous) => previous === row.childId ? null : previous);
+    else setLocalSummaryOpen(open);
+  }, "setSummaryOpen");
   const hideSummary = /* @__PURE__ */ __name(() => {
     popover.current?.hidePopover?.();
     setSummaryOpen(false);
@@ -10304,7 +10375,7 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
       "aria-pressed": (selectedTask?.childId ?? selectedTask) === row.childId,
       "data-summary-open": summaryOpen,
       "data-summary-dismissed": summaryDismissed,
-      "aria-label": [workerTitle(row), provider, state, evidenceLabel, time, caption, role, verdict2, ...relations].filter(Boolean).join(" · "),
+      "aria-label": [workerTitle(row), row.challenge ? challengeTitle(row.challenge) : null, provider, state, evidenceLabel, time, caption, role, verdict2, ...relations].filter(Boolean).join(" · "),
       onMouseEnter: showSummary,
       onFocus: showSummary,
       onMouseLeave: /* @__PURE__ */ __name((event) => {
@@ -10357,227 +10428,76 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
   );
 }
 __name(WorkerCard, "WorkerCard");
-function ChallengeGroup({ group, visible, active, cardProps }) {
-  const markerId = `pg-collaboration-${React24.useId()}`;
-  const graph = React24.useRef(null);
-  const hub = React24.useRef(null);
-  const nodes = React24.useRef(/* @__PURE__ */ new Map());
-  const [paths, setPaths] = React24.useState([]);
+function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, focused, ghosting, onFocus, bestScore }) {
   const { rows, challenge } = group;
-  const explicit = rows.some((row) => {
-    const info = collaboration(row);
-    return info.role || info.dependsOn?.length || info.reviews?.length;
-  });
   const relations = groupRelations(rows);
   const byId = new Map(rows.map((row) => [row.childId, row]));
-  const edges = explicit ? relations : rows.map((row) => ({ key: row.childId, from: null, to: row.childId }));
-  const layoutKey = JSON.stringify([explicit, rows.map((row) => [row.childId, workerColumn(row)]), edges]);
-  React24.useLayoutEffect(() => {
-    if (!visible || !active || !graph.current) return;
-    const element = graph.current;
-    const browser = element.ownerDocument.defaultView;
-    if (!browser) return;
-    let frame;
-    let disposed = false;
-    const measure = /* @__PURE__ */ __name(() => {
-      if (disposed) return;
-      const origin = element.getBoundingClientRect();
-      const next = origin.width && origin.height ? edges.flatMap((edge) => {
-        const source = edge.from === null ? hub.current : nodes.current.get(edge.from);
-        const target = nodes.current.get(edge.to);
-        if (!source || !target) return [];
-        const sourceBox = source.getBoundingClientRect();
-        const targetBox = target.getBoundingClientRect();
-        const a = (source.querySelector?.(".pg-constellation-orb") ?? source).getBoundingClientRect();
-        const b = (target.querySelector?.(".pg-constellation-orb") ?? target).getBoundingClientRect();
-        if (!a.width || !b.width) return [];
-        const sameColumn = edge.from !== null && Math.abs(a.left - b.left) < 20;
-        const forward = edge.from === null || a.left < b.left;
-        const x1 = (sameColumn || !forward ? a.left - 5 : a.right + 5) - origin.left;
-        const y1 = a.top + a.height / 2 - origin.top;
-        const x2 = (sameColumn || forward ? b.left - 5 : b.right + 5) - origin.left;
-        const y2 = b.top + b.height / 2 - origin.top;
-        const direction = forward ? 1 : -1;
-        if (sameColumn) {
-          const gutter = Math.min(sourceBox.left, targetBox.left) - origin.left - 20;
-          const vertical = Math.sign(y2 - y1);
-          const turn = Math.min(20, Math.abs(y2 - y1) / 2) * vertical;
-          return [{
-            key: edge.key,
-            x1,
-            y1,
-            x2,
-            y2,
-            d: `M ${x1} ${y1} C ${gutter} ${y1}, ${gutter} ${y1}, ${gutter} ${y1 + turn} L ${gutter} ${y2 - turn} C ${gutter} ${y2}, ${gutter} ${y2}, ${x2} ${y2}`,
-            x: gutter,
-            y: (y1 + y2) / 2,
-            width: Math.min(40, Math.max(0, (gutter - 8) * 2))
-          }];
-        }
-        const level = Math.abs(y2 - y1) < 1;
-        const depart = level ? x1 : (forward ? sourceBox.right + 5 : sourceBox.left - 5) - origin.left;
-        const arrive = level ? x2 : (forward ? targetBox.left - 5 : targetBox.right + 5) - origin.left;
-        const bend = Math.abs(arrive - depart) * 0.5;
-        const lift = edge.kind === "reviews" && !forward && level ? 28 : 0;
-        const curve = `C ${depart + bend * direction} ${y1 - lift}, ${arrive - bend * direction} ${y2 - lift}, ${arrive} ${y2}`;
-        return [{
-          key: edge.key,
-          x1,
-          y1,
-          x2,
-          y2,
-          d: level ? `M ${x1} ${y1} ${curve}` : `M ${x1} ${y1} L ${depart} ${y1} ${curve} L ${x2} ${y2}`,
-          x: (depart + arrive) / 2,
-          y: (y1 + y2) / 2 - lift * 0.75,
-          width: Math.min(150, Math.abs(arrive - depart) - 12)
-        }];
-      }) : [];
-      setPaths((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
-    }, "measure");
-    const schedule = /* @__PURE__ */ __name(() => {
-      if (frame != null) browser.cancelAnimationFrame(frame);
-      if (browser.requestAnimationFrame) frame = browser.requestAnimationFrame(measure);
-      else measure();
-    }, "schedule");
-    measure();
-    const observer = browser.ResizeObserver ? new browser.ResizeObserver(schedule) : null;
-    for (const node of [element, hub.current, ...nodes.current.values()]) if (node) observer?.observe(node);
-    browser.addEventListener("resize", schedule);
-    const fallback = observer ? null : browser.setInterval(measure, 1e3);
-    return () => {
-      disposed = true;
-      observer?.disconnect();
-      browser.removeEventListener("resize", schedule);
-      if (frame != null) browser.cancelAnimationFrame(frame);
-      if (fallback != null) browser.clearInterval(fallback);
-    };
-  }, [visible, active, layoutKey]);
+  const running = groupRunning(group);
+  const anchorRef = React24.useCallback((node) => {
+    if (node) anchors.set(group.key, node);
+    else anchors.delete(group.key);
+  }, [anchors, group.key]);
   const positions = [0, 0, 0];
   const activeColumns = [1, 2, 3].filter((column) => rows.some((row) => workerColumn(row) === column));
+  const hasColumnHeaders = activeColumns.length > 1;
   const labels2 = [msg("拆解与基线", "Planning & baseline"), msg("并行求解", "Parallel solving"), msg("交叉核对", "Cross-checking")];
+  const tone = groupTone(group);
+  const formattedScore = Number.isFinite(bestScore) ? Number(bestScore.toFixed(2)) : null;
   return h(
     "section",
-    { className: "pg-collaboration-group", hidden: !visible, "aria-label": `${challengeTitle(challenge)} · ${challenge.id} · ${challenge.baseUrl}` },
+    {
+      className: "pg-collaboration-group pg-constellation-branch",
+      hidden: !visible,
+      "data-challenge-key": group.key,
+      "data-running": Boolean(running),
+      "data-focused": focused,
+      "data-ghost": ghosting && groupHistorical(group) && !focused,
+      "aria-label": `${challengeTitle(challenge)} · ${challenge.id} · ${challenge.baseUrl}`,
+      style: {
+        "--pg-map-cols": activeColumns.length,
+        "--pg-branch-rows": Math.max(1, ...rows.reduce((counts, row) => {
+          counts[workerColumn(row) - 1] += 1;
+          return counts;
+        }, [0, 0, 0]))
+      }
+    },
     h(
-      "div",
+      "button",
       {
-        className: "pg-collaboration-graph",
-        ref: graph,
-        "data-explicit": explicit,
-        style: { "--pg-map-cols": activeColumns.length }
+        ref: anchorRef,
+        type: "button",
+        className: "pg-constellation-branch-anchor",
+        "data-tone": tone,
+        "aria-pressed": focused,
+        title: challengeTitle(challenge),
+        onClick: /* @__PURE__ */ __name(() => onFocus(group), "onClick")
       },
       h(
-        "svg",
-        { className: "pg-collaboration-links", "aria-hidden": true, focusable: false },
+        "span",
+        { className: "pg-constellation-branch-title" },
+        h("span", { className: "pg-constellation-branch-dot", "data-tone": tone, "aria-hidden": true }),
+        h("strong", null, challengeTitle(challenge))
+      ),
+      h(
+        "span",
+        { className: "pg-constellation-branch-meta" },
+        h("span", null, group.identity),
         h(
-          "defs",
-          null,
-          ["default", "running"].map((tone) => h("marker", {
-            key: tone,
-            id: `${markerId}-${tone}`,
-            viewBox: "0 0 6.5 6",
-            refX: 6,
-            refY: 3,
-            markerWidth: 7.5,
-            markerHeight: 7,
-            markerUnits: "userSpaceOnUse",
-            orient: "auto",
-            fill: tone === "running" ? "var(--pg-accent)" : "var(--pg-line-strong)"
-          }, h("path", { d: "M 0.3 0.6 L 6 3 L 0.3 5.4 L 1.7 3 Z" }))),
-          paths.map((path, index) => {
-            const edge = edges.find((item) => item.key === path.key);
-            if (!edge || edge.kind === "reviews" || Math.hypot(path.x2 - path.x1, path.y2 - path.y1) <= 1) return null;
-            const fromRow = edge.from ? byId.get(edge.from) : null;
-            const toRow = byId.get(edge.to);
-            const colorOf = /* @__PURE__ */ __name((row) => {
-              if (!row) return "var(--pg-accent)";
-              if (["waiting", "attention"].includes(row.state)) return "var(--pg-warning)";
-              if (["failed", "error"].includes(row.state)) return "var(--pg-error)";
-              const role = collaboration(row).role;
-              if (["review", "reviewer"].includes(role)) return "var(--pg-info)";
-              if (role === "solve" || row.state === "running") return "var(--pg-accent)";
-              return "var(--pg-line-strong)";
-            }, "colorOf");
-            return h(
-              "linearGradient",
-              {
-                key: `grad-${index}`,
-                id: `${markerId}-grad-${index}`,
-                gradientUnits: "userSpaceOnUse",
-                x1: path.x1,
-                y1: path.y1,
-                x2: path.x2,
-                y2: path.y2
-              },
-              h("stop", { offset: "0%", stopColor: colorOf(fromRow), stopOpacity: 0.7 }),
-              h("stop", { offset: "50%", stopColor: "var(--pg-line-strong)", stopOpacity: 0.55 }),
-              h("stop", { offset: "100%", stopColor: colorOf(toRow), stopOpacity: 0.85 })
-            );
-          })
-        ),
-        paths.map((path, index) => {
-          const edge = edges.find((edge2) => edge2.key === path.key);
-          if (!edge) return null;
-          const label2 = edge.verdict ? `${msg("Agent 报告", "Agent report")} · ${edge.verdict}` : edge.kind === "depends" ? msg("依赖", "Depends") : edge.kind === "reviews" ? msg("核对", "Reviews") : null;
-          const badge = edge.verdict || label2;
-          const badgeWidth = badge && [...badge].reduce((width2, character) => width2 + (character.codePointAt(0) > 255 ? 10 : 6), 0);
-          const width = label2 && Math.min(path.width, 16 + badgeWidth);
-          const running = active && visible && byId.get(edge.owner ?? edge.to)?.state === "running";
-          const useGradient = !running && edge.kind !== "reviews" && Math.hypot(path.x2 - path.x1, path.y2 - path.y1) > 1;
-          return h(
-            "g",
-            { key: path.key },
-            h(
-              "path",
-              {
-                d: path.d,
-                "data-kind": edge.kind ?? "delegation",
-                "data-running": running,
-                style: useGradient ? { stroke: `url(#${markerId}-grad-${index})` } : void 0,
-                markerEnd: `url(#${markerId}-${running || edge.kind === "reviews" ? "running" : "default"})`
-              },
-              label2 ? h("title", null, label2) : null
-            ),
-            h("circle", {
-              className: "pg-collaboration-port",
-              cx: path.x1,
-              cy: path.y1,
-              r: 2.25,
-              "data-kind": edge.kind ?? "delegation",
-              "data-running": running
-            }),
-            label2 && width > 20 ? h(
-              "g",
-              {
-                className: edge.verdict ? "pg-collaboration-verdict" : "pg-collaboration-edge-label",
-                "data-kind": edge.kind,
-                "data-running": running,
-                transform: `translate(${path.x},${path.y})`
-              },
-              h("title", null, label2),
-              h("rect", { x: -width / 2, y: -10, width, height: 20, rx: 10 }),
-              h("text", { textAnchor: "middle", dominantBaseline: "central" }, badgeWidth > width - 12 ? `${[...badge].slice(0, Math.max(1, Math.floor((width - 12) / 10) - 1)).join("")}…` : badge)
-            ) : null
-          );
-        })
-      ),
-      explicit ? null : h(
-        "div",
-        {
-          key: "hub",
-          ref: hub,
-          className: "pg-collaboration-hub",
-          style: { "--pg-map-rows": Math.max(1, rows.length) }
-        },
-        h("span", { className: "pg-constellation-orb pg-constellation-core", "aria-hidden": true }, h("span", null)),
-        h("strong", null, msg("工作区主控", "Workspace controller")),
-        h("small", null, msg(`${rows.length} 个执行单元`, `${rows.length} workers`))
-      ),
-      ...activeColumns.map((column, index) => explicit ? h("div", {
+          "span",
+          { className: "pg-constellation-branch-badges" },
+          formattedScore !== null ? h("span", { className: "pg-constellation-branch-score" }, msg(`最佳 ${formattedScore}`, `Best ${formattedScore}`)) : null,
+          h("span", null, running ? msg(`${running} 运行中`, `${running} running`) : msg(`${rows.length} 任务`, `${rows.length} task${rows.length === 1 ? "" : "s"}`))
+        )
+      )
+    ),
+    h(
+      "div",
+      { className: "pg-constellation-branch-workers", "data-headers": hasColumnHeaders },
+      ...hasColumnHeaders ? activeColumns.map((column, index) => h("div", {
         key: `column-${column}`,
         className: "pg-collaboration-column",
         style: { "--pg-map-column": index + 1 }
-      }, labels2[column - 1]) : null),
+      }, labels2[column - 1])) : [],
       ...rows.map((row, index) => {
         const column = workerColumn(row);
         const position = ++positions[column - 1];
@@ -10586,7 +10506,6 @@ function ChallengeGroup({ group, visible, active, cardProps }) {
           const label2 = relation.kind === "depends" ? msg("依赖", "Depends on") : msg("核对", "Reviews");
           return `${msg("Agent 报告", "Agent report")} · ${label2}: ${workerTitle(target)}${relation.verdict ? ` · ${msg("结论", "Verdict")}: ${relation.verdict}` : ""}`;
         });
-        if (!explicit) relationText2.push(msg(`所属赛题：${challengeTitle(challenge)}`, `Challenge: ${challengeTitle(challenge)}`));
         return h(WorkerCard, {
           ...cardProps,
           key: row.childId,
@@ -10595,20 +10514,30 @@ function ChallengeGroup({ group, visible, active, cardProps }) {
           relations: relationText2,
           nodeCode: `${["P", "S", "R"][column - 1]}${position}`,
           active: active && visible,
-          style: {
-            "--pg-map-column": explicit ? activeColumns.indexOf(column) + 1 : 2,
-            "--pg-map-row": explicit ? position + 1 : index + 1
-          }
+          onSelect: /* @__PURE__ */ __name((selected) => {
+            onFocus(group, false);
+            cardProps.onSelect(selected);
+          }, "onSelect"),
+          style: { "--pg-map-column": activeColumns.indexOf(column) + 1, "--pg-map-row": hasColumnHeaders ? position + 1 : position }
         });
       })
     )
   );
 }
 __name(ChallengeGroup, "ChallengeGroup");
-function CollaborationMap({ rows, selectedTask, onSelect, active = true, headingRef, rowRefs, renderChallengeActions, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
+function CollaborationMap({ rows, selectedTask, onSelect, onClearSelection, active = true, headingRef, rowRefs, renderChallengeActions, challengeBestScore, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
   const language = usePluginLanguage();
   const [chosen, setChosen] = React24.useState(null);
+  const [filter, setFilter] = React24.useState("all");
+  const [showOlder, setShowOlder] = React24.useState(false);
+  const [openSummaryId, setOpenSummaryId] = React24.useState(null);
   const appliedDestination = React24.useRef(null);
+  const graph = React24.useRef(null);
+  const hub = React24.useRef(null);
+  const nodes = React24.useRef(/* @__PURE__ */ new Map());
+  const anchors = React24.useRef(/* @__PURE__ */ new Map());
+  const [paths, setPaths] = React24.useState([]);
+  const markerId = `pg-collaboration-${React24.useId()}`;
   const [now, setNow] = React24.useState(Date.now);
   const updated = calendarTime(updatedAt, language, now);
   const groups = /* @__PURE__ */ new Map();
@@ -10627,30 +10556,269 @@ function CollaborationMap({ rows, selectedTask, onSelect, active = true, heading
     if (!groups.has(key2)) groups.set(key2, { key: key2, challenge: row.challenge, rows: [] });
     groups.get(key2).rows.push(row);
   }
-  const entries = [...groups.values()];
+  const entries = [...groups.values()].map((group, index) => ({ ...group, running: groupRunning(group), index })).sort((a, b) => Number(b.running > 0) - Number(a.running > 0) || a.index - b.index);
   const platformConflicts = new Set(entries.filter(({ challenge }) => entries.some((group) => group.challenge.id === challenge.id && group.challenge.baseUrl !== challenge.baseUrl)).map(({ challenge }) => challenge.id));
   const challengeIdentity = /* @__PURE__ */ __name((challenge) => platformConflicts.has(challenge.id) ? `${challenge.id} · ${challenge.baseUrl.replace(/\/$/, "")}` : challenge.id, "challengeIdentity");
   const selectedId = selectedTask?.childId ?? selectedTask;
   const selectedGroup = entries.find((group) => group.rows.some((row) => row.childId === selectedId));
-  const fallback = selectedGroup ?? entries.find((group) => group.rows.some((row) => row.state === "running")) ?? entries[0];
+  const runningCount = entries.reduce((count, group) => count + group.running, 0) + unlinked.filter((row) => row.state === "running").length;
+  const totalWorkers = entries.reduce((count, group) => count + group.rows.length, 0) + unlinked.length;
+  const runningGroups = entries.filter((group) => group.running);
+  const recentHistoricalKeys = new Set(
+    entries.filter(groupHistorical).sort((a, b) => groupUpdated(b) - groupUpdated(a) || a.index - b.index).slice(0, RECENT_COMPLETED_LIMIT).map((group) => group.key)
+  );
+  const fallback = selectedGroup ?? runningGroups[0] ?? entries.find((group) => !groupHistorical(group)) ?? entries.find((group) => recentHistoricalKeys.has(group.key)) ?? entries[0];
   const destinationKey = challengeKey(destination);
   const destinationPending = destination && destination !== appliedDestination.current && groups.has(destinationKey);
   const shown = destinationPending ? destinationKey : groups.has(chosen) ? chosen : fallback?.key;
+  const focusedGroup = groups.get(shown);
+  const explicitNavigation = filter === "running" && (destinationPending && !groups.get(destinationKey)?.running || !destinationPending && selectedGroup && !selectedGroup.running);
+  const noRunningBranches = filter === "running" && runningGroups.length === 0;
+  const effectiveFilter = explicitNavigation || noRunningBranches ? "all" : filter;
+  const effectiveFocusKey = destinationPending ? destinationKey : explicitNavigation ? selectedGroup?.key ?? fallback?.key : shown;
+  const shownGroup = groups.get(effectiveFocusKey);
+  const pinnedKeys = new Set([effectiveFocusKey, selectedGroup?.key, destinationKey].filter(Boolean));
+  const isOlderCompleted = /* @__PURE__ */ __name((group) => groupHistorical(group) && !recentHistoricalKeys.has(group.key) && !pinnedKeys.has(group.key), "isOlderCompleted");
+  const olderGroups = entries.filter(isOlderCompleted);
+  const visibleGroups = entries.map((group) => ({ ...group, identity: challengeIdentity(group.challenge) })).map((group) => ({ ...group, visible: effectiveFilter === "all" ? showOlder || !isOlderCompleted(group) : group.running > 0 }));
+  const focusChallenge = /* @__PURE__ */ __name((group, selectPrimary = true) => {
+    const selected = group.rows.find((row) => row.childId === selectedId) ?? (selectPrimary ? group.rows.find((row) => row.state === "running") ?? group.rows[0] : null);
+    setChosen(group.key);
+    if (selected) onSelect(selected);
+  }, "focusChallenge");
+  const setRunningFilter = /* @__PURE__ */ __name(() => {
+    if (!runningGroups.length) return;
+    setFilter("running");
+    if (!focusedGroup?.running) setChosen(runningGroups[0]?.key);
+    if (selectedGroup && !selectedGroup.running && runningGroups[0]) setChosen(runningGroups[0].key);
+  }, "setRunningFilter");
   React24.useEffect(() => {
     if (shown && chosen !== shown) setChosen(shown);
     if (destinationPending) appliedDestination.current = destination;
-  }, [shown, chosen, destination, destinationPending]);
+    if (explicitNavigation || noRunningBranches) setFilter("all");
+  }, [shown, chosen, destination, destinationPending, explicitNavigation, noRunningBranches]);
   React24.useEffect(() => {
     if (selectedGroup) setChosen(selectedGroup.key);
   }, [selectedId, selectedGroup?.key]);
-  const running = (rows ?? []).some((row) => row.state === "running");
   React24.useEffect(() => {
-    if (!active || !running) return;
+    if (filter === "running" && !focusedGroup?.running) setChosen(runningGroups[0]?.key);
+  }, [filter, focusedGroup?.running]);
+  React24.useEffect(() => {
+    if (!active || !runningCount) return;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1e3);
     return () => clearInterval(timer);
-  }, [active, running]);
-  const cardProps = { selectedTask, onSelect, rowRefs, language, now, active };
+  }, [active, runningCount]);
+  const cardProps = { selectedTask, onSelect, rowRefs, language, now, active, openSummaryId, onSummaryChange: setOpenSummaryId };
+  const edges = visibleGroups.filter((group) => group.visible).flatMap((group) => {
+    const relations = groupRelations(group.rows);
+    const incoming = new Set(relations.map((edge) => edge.to));
+    return [
+      { key: `hub:${group.key}`, kind: "hub", group, from: "hub", to: `group:${group.key}` },
+      ...group.rows.filter((row) => !incoming.has(row.childId)).map((row) => ({
+        key: `entry:${group.key}:${row.childId}`,
+        kind: "entry",
+        group,
+        from: `group:${group.key}`,
+        to: row.childId,
+        owner: row.childId
+      })),
+      ...relations.map((relation) => ({ ...relation, key: `${group.key}:${relation.key}`, group }))
+    ];
+  });
+  const layoutKey = JSON.stringify([active, effectiveFilter, effectiveFocusKey, visibleGroups.map((group) => [group.key, group.visible, group.rows.map((row) => [row.childId, workerColumn(row)])]), edges]);
+  React24.useLayoutEffect(() => {
+    if (!active || !graph.current) return;
+    const element = graph.current;
+    const browser = element.ownerDocument.defaultView;
+    if (!browser) return;
+    let frame;
+    let disposed = false;
+    const measure = /* @__PURE__ */ __name(() => {
+      if (disposed) return;
+      const origin = element.getBoundingClientRect();
+      const next = origin.width && origin.height ? edges.flatMap((edge) => {
+        const source = edge.from === "hub" ? hub.current : edge.from?.startsWith("group:") ? anchors.current.get(edge.group.key) : nodes.current.get(edge.from);
+        const target = edge.to?.startsWith("group:") ? anchors.current.get(edge.group.key) : nodes.current.get(edge.to);
+        if (!source || !target) return [];
+        const sourceBox = source.getBoundingClientRect();
+        const targetBox = target.getBoundingClientRect();
+        const a = (source.querySelector?.(".pg-constellation-orb") ?? source).getBoundingClientRect();
+        const b = (target.querySelector?.(".pg-constellation-orb") ?? target).getBoundingClientRect();
+        if (!a.width || !b.width) return [];
+        const sameColumn = !["hub", "entry"].includes(edge.kind) && Math.abs(a.left - b.left) < 20;
+        const forward = ["hub", "entry"].includes(edge.kind) || a.left < b.left;
+        const x1 = (sameColumn || !forward ? a.left - 5 : a.right + 5) - origin.left;
+        const y1 = a.top + a.height / 2 - origin.top;
+        const x2 = (sameColumn || forward ? b.left - 5 : b.right + 5) - origin.left;
+        const y2 = b.top + b.height / 2 - origin.top;
+        const direction = forward ? 1 : -1;
+        if (sameColumn) {
+          const gutter = Math.min(sourceBox.left, targetBox.left) - origin.left - 20;
+          const vertical = Math.sign(y2 - y1);
+          const turn = Math.min(20, Math.abs(y2 - y1) / 2) * vertical;
+          return [{
+            ...edge,
+            x1,
+            y1,
+            x2,
+            y2,
+            d: `M ${x1} ${y1} C ${gutter} ${y1}, ${gutter} ${y1}, ${gutter} ${y1 + turn} L ${gutter} ${y2 - turn} C ${gutter} ${y2}, ${gutter} ${y2}, ${x2} ${y2}`,
+            x: gutter,
+            y: (y1 + y2) / 2,
+            width: Math.min(40, Math.max(0, (gutter - 8) * 2))
+          }];
+        }
+        if (edge.kind === "entry") {
+          const gutter = Math.max(x1 + 10, targetBox.left - origin.left - 18);
+          const vertical = Math.sign(y2 - y1);
+          const turn = Math.min(18, Math.abs(y2 - y1) / 2) * vertical;
+          return [{
+            ...edge,
+            x1,
+            y1,
+            x2,
+            y2,
+            d: `M ${x1} ${y1} C ${gutter} ${y1}, ${gutter} ${y1}, ${gutter} ${y1 + turn} L ${gutter} ${y2 - turn} C ${gutter} ${y2}, ${gutter} ${y2}, ${x2} ${y2}`,
+            x: gutter,
+            y: (y1 + y2) / 2,
+            width: 0
+          }];
+        }
+        const level = Math.abs(y2 - y1) < 1;
+        const direct = edge.kind === "hub";
+        const depart = level || direct ? x1 : (direction > 0 ? sourceBox.right + 5 : sourceBox.left - 5) - origin.left;
+        const arrive = level || direct ? x2 : (direction > 0 ? targetBox.left - 5 : targetBox.right + 5) - origin.left;
+        const bend = Math.max(direct ? 24 : 0, Math.abs(arrive - depart) * 0.5);
+        const lift = edge.kind === "reviews" && !forward && level ? 28 : 0;
+        const curve = `C ${depart + bend * direction} ${y1 - lift}, ${arrive - bend * direction} ${y2 - lift}, ${arrive} ${y2}`;
+        return [{
+          ...edge,
+          x1,
+          y1,
+          x2,
+          y2,
+          d: `M ${x1} ${y1} ${direct ? curve : `L ${depart} ${y1} ${curve} L ${x2} ${y2}`}`,
+          x: (depart + arrive) / 2,
+          y: (y1 + y2) / 2 - lift * 0.75,
+          width: Math.min(150, Math.abs(arrive - depart) - 12)
+        }];
+      }) : [];
+      setPaths((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+    }, "measure");
+    const schedule = /* @__PURE__ */ __name(() => {
+      if (frame != null) browser.cancelAnimationFrame(frame);
+      if (browser.requestAnimationFrame) frame = browser.requestAnimationFrame(measure);
+      else measure();
+    }, "schedule");
+    measure();
+    const observer = browser.ResizeObserver ? new browser.ResizeObserver(schedule) : null;
+    for (const node of [element, hub.current, ...anchors.current.values(), ...nodes.current.values()]) {
+      if (node) observer?.observe(node);
+    }
+    browser.addEventListener("resize", schedule);
+    const fallbackObserver = observer ? null : browser.setInterval(measure, 1e3);
+    return () => {
+      disposed = true;
+      observer?.disconnect();
+      browser.removeEventListener("resize", schedule);
+      if (frame != null) browser.cancelAnimationFrame(frame);
+      if (fallbackObserver != null) browser.clearInterval(fallbackObserver);
+    };
+  }, [active, layoutKey]);
+  const links = totalWorkers ? h(
+    "svg",
+    { className: "pg-collaboration-links", "aria-hidden": true, focusable: false },
+    h(
+      "defs",
+      null,
+      ["default", "running"].map((tone) => h("marker", {
+        key: tone,
+        id: `${markerId}-${tone}`,
+        viewBox: "0 0 6.5 6",
+        refX: 6,
+        refY: 3,
+        markerWidth: 7.5,
+        markerHeight: 7,
+        markerUnits: "userSpaceOnUse",
+        orient: "auto",
+        fill: tone === "running" ? "var(--pg-accent)" : "var(--pg-line-strong)"
+      }, h("path", { d: "M 0.3 0.6 L 6 3 L 0.3 5.4 L 1.7 3 Z" }))),
+      paths.map((path, index) => {
+        if (path.kind === "reviews" || Math.hypot(path.x2 - path.x1, path.y2 - path.y1) <= 1) return null;
+        const fromRow = nodes.current.has(path.from) ? path.group.rows.find((row) => row.childId === path.from) : null;
+        const toRow = path.group.rows.find((row) => row.childId === path.to);
+        const colorOf = /* @__PURE__ */ __name((row) => {
+          if (!row) return "var(--pg-accent)";
+          if (["waiting", "attention"].includes(row.state)) return "var(--pg-warning)";
+          if (["failed", "error"].includes(row.state)) return "var(--pg-error)";
+          const role = collaboration(row).role;
+          if (["review", "reviewer"].includes(role)) return "var(--pg-info)";
+          if (role === "solve" || row.state === "running") return "var(--pg-accent)";
+          return "var(--pg-line-strong)";
+        }, "colorOf");
+        return h(
+          "linearGradient",
+          {
+            key: `grad-${index}`,
+            id: `${markerId}-grad-${index}`,
+            gradientUnits: "userSpaceOnUse",
+            x1: path.x1,
+            y1: path.y1,
+            x2: path.x2,
+            y2: path.y2
+          },
+          h("stop", { offset: "0%", stopColor: colorOf(fromRow), stopOpacity: 0.7 }),
+          h("stop", { offset: "50%", stopColor: "var(--pg-line-strong)", stopOpacity: 0.55 }),
+          h("stop", { offset: "100%", stopColor: colorOf(toRow), stopOpacity: 0.85 })
+        );
+      })
+    ),
+    paths.map((path, index) => {
+      const label2 = path.verdict ? `${msg("Agent 报告", "Agent report")} · ${path.verdict}` : path.kind === "depends" ? msg("依赖", "Depends") : path.kind === "reviews" ? msg("核对", "Reviews") : null;
+      const badge = path.verdict || label2;
+      const badgeWidth = badge && [...badge].reduce((width2, character) => width2 + (character.codePointAt(0) > 255 ? 10 : 6), 0);
+      const width = label2 && Math.min(path.width, 16 + badgeWidth);
+      const running = path.kind === "hub" ? active && path.group.running > 0 : active && path.group.rows.some((row) => row.childId === (path.owner ?? path.to) && row.state === "running");
+      const useGradient = !running && path.kind !== "reviews" && Math.hypot(path.x2 - path.x1, path.y2 - path.y1) > 1;
+      return h(
+        "g",
+        { key: path.key },
+        h(
+          "path",
+          {
+            d: path.d,
+            "data-kind": path.kind,
+            "data-running": running,
+            style: useGradient ? { stroke: `url(#${markerId}-grad-${index})` } : void 0,
+            markerEnd: `url(#${markerId}-${running || path.kind === "reviews" ? "running" : "default"})`
+          },
+          label2 ? h("title", null, label2) : null
+        ),
+        h("circle", {
+          className: "pg-collaboration-port",
+          cx: path.x1,
+          cy: path.y1,
+          r: 2.25,
+          "data-kind": path.kind,
+          "data-running": running
+        }),
+        running ? h("path", { className: "pg-constellation-fiber-pulse", d: path.d, "aria-hidden": true }) : null,
+        label2 && width > 20 ? h(
+          "g",
+          {
+            className: path.verdict ? "pg-collaboration-verdict" : "pg-collaboration-edge-label",
+            "data-kind": path.kind,
+            "data-running": running,
+            transform: `translate(${path.x},${path.y})`
+          },
+          h("title", null, label2),
+          h("rect", { x: -width / 2, y: -10, width, height: 20, rx: 10 }),
+          h("text", { textAnchor: "middle", dominantBaseline: "central" }, badgeWidth > width - 12 ? `${[...badge].slice(0, Math.max(1, Math.floor((width - 12) / 10) - 1)).join("")}…` : badge)
+        ) : null
+      );
+    })
+  ) : null;
   return h(
     "section",
     { className: "pg-collaboration-map", hidden: !active },
@@ -10659,21 +10827,41 @@ function CollaborationMap({ rows, selectedTask, onSelect, active = true, heading
     h(
       "div",
       { className: "pg-collaboration-toolbar" },
+      entries.length > 1 || runningCount ? h(
+        "div",
+        { className: "pg-collaboration-filters", role: "group", "aria-label": msg("任务筛选", "Task filters") },
+        h("button", {
+          type: "button",
+          className: "pg-collaboration-filter",
+          "aria-pressed": effectiveFilter === "all",
+          disabled: Boolean(explicitNavigation),
+          onClick: /* @__PURE__ */ __name(() => setFilter("all"), "onClick")
+        }, msg(`全部 (${entries.length} 题 · ${totalWorkers} 任务)`, `All (${entries.length} · ${totalWorkers})`)),
+        runningGroups.length ? h(
+          "button",
+          {
+            type: "button",
+            className: "pg-collaboration-filter",
+            "data-filter": "running",
+            "aria-pressed": effectiveFilter === "running",
+            onClick: setRunningFilter
+          },
+          h("span", { className: "pg-constellation-branch-dot", "data-tone": "running", "aria-hidden": true }),
+          msg(`仅运行中 (${runningGroups.length} 题 · ${runningCount})`, `Running (${runningGroups.length} · ${runningCount})`)
+        ) : null
+      ) : null,
       h(
         "div",
         { className: "pg-collaboration-challenge" },
-        entries.length > 1 ? h("select", {
-          "aria-label": msg("赛题", "Challenge"),
-          value: shown,
-          onChange: /* @__PURE__ */ __name((event) => setChosen(event.target.value), "onChange")
-        }, entries.map((group) => h(
-          "option",
-          { key: group.key, value: group.key },
-          entries.some((other) => other.key !== group.key && challengeTitle(other.challenge) === challengeTitle(group.challenge)) || platformConflicts.has(group.challenge.id) ? `${challengeTitle(group.challenge)} (${challengeIdentity(group.challenge)})` : challengeTitle(group.challenge)
-        ))) : h("h3", null, entries[0] ? challengeTitle(entries[0].challenge) : msg("协同图谱", "Collaboration map")),
-        shown ? h("small", { title: challengeIdentity(groups.get(shown).challenge) }, challengeIdentity(groups.get(shown).challenge)) : null
+        shownGroup ? h("span", { className: "pg-collaboration-focus-tag" }, msg("当前聚焦", "Focused")) : null,
+        h(
+          "h3",
+          { title: shownGroup ? challengeTitle(shownGroup.challenge) : void 0 },
+          shownGroup ? challengeTitle(shownGroup.challenge) : msg("协同图谱", "Collaboration map")
+        ),
+        shownGroup ? h("small", { title: challengeIdentity(shownGroup.challenge) }, challengeIdentity(shownGroup.challenge)) : null
       ),
-      shown && renderChallengeActions ? renderChallengeActions(groups.get(shown)) : null,
+      shownGroup && renderChallengeActions ? renderChallengeActions(shownGroup) : null,
       onRefresh ? h(
         "button",
         {
@@ -10693,12 +10881,68 @@ function CollaborationMap({ rows, selectedTask, onSelect, active = true, heading
     notice ? h("p", { className: "pg-collaboration-status", role: "status" }, notice) : null,
     projectionError ? h("p", { className: "pg-error", role: "alert", "data-projection-errors": true }, projectionError) : null,
     failed ? h("p", { className: "pg-collaboration-status", role: "alert" }, msg("无法读取任务，请刷新后重试。", "Could not load tasks. Refresh to retry.")) : rows === void 0 ? h("p", { className: "pg-collaboration-status", role: "status" }, msg("正在读取任务…", "Loading tasks…")) : !rows.length ? h("p", { className: "pg-collaboration-status", role: "status" }, msg("暂无任务", "No tasks yet")) : null,
-    ...entries.map((group) => h(ChallengeGroup, { key: group.key, group, visible: group.key === shown, active, cardProps })),
-    unlinked.length ? h(
-      "section",
-      { className: "pg-collaboration-extras" },
-      h("h3", null, msg("没有对上赛题的任务", "Tasks without a matched challenge")),
-      h("div", { className: "pg-collaboration-list" }, unlinked.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${index + 1}` })))
+    totalWorkers ? h(
+      "div",
+      {
+        className: "pg-collaboration-canvas",
+        tabIndex: 0,
+        role: "region",
+        "aria-label": msg("协同任务拓扑", "Collaboration task topology"),
+        onClick: /* @__PURE__ */ __name((event) => {
+          if (!selectedId || typeof onClearSelection !== "function") return;
+          if (event.target?.closest?.("button, a, input, select, summary, details")) return;
+          onClearSelection();
+        }, "onClick")
+      },
+      h(
+        "div",
+        { className: "pg-collaboration-graph", ref: graph },
+        links,
+        h(
+          "div",
+          { ref: hub, className: "pg-collaboration-hub", "data-running": runningCount > 0 },
+          h("span", { className: "pg-constellation-orb pg-constellation-core", "aria-hidden": true }, "HUB"),
+          h("strong", null, msg("工作区主控", "Workspace controller")),
+          h("small", null, runningCount ? msg(`${runningCount} 并发执行中`, `${runningCount} active`) : msg(`${totalWorkers} 个执行单元`, `${totalWorkers} worker${totalWorkers === 1 ? "" : "s"}`))
+        ),
+        h(
+          "div",
+          { className: "pg-constellation-branches" },
+          ...visibleGroups.map((group) => h(ChallengeGroup, {
+            key: group.key,
+            group,
+            visible: group.visible,
+            active,
+            cardProps,
+            nodes,
+            anchors: anchors.current,
+            focused: group.key === effectiveFocusKey,
+            bestScore: typeof challengeBestScore === "function" ? challengeBestScore(group) : void 0,
+            ghosting: runningGroups.length > 0 && entries.some(groupHistorical),
+            onFocus: focusChallenge
+          })),
+          effectiveFilter === "all" && unlinked.length ? h(
+            "section",
+            { className: "pg-collaboration-extras" },
+            h("h3", null, msg("没有对上赛题的任务", "Tasks without a matched challenge")),
+            h("div", { className: "pg-collaboration-list" }, unlinked.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${index + 1}` })))
+          ) : null
+        )
+      )
+    ) : null,
+    effectiveFilter === "all" && olderGroups.length ? h(
+      "div",
+      { className: "pg-collaboration-older" },
+      h(
+        "button",
+        {
+          type: "button",
+          className: "pg-collaboration-older-toggle",
+          "aria-expanded": showOlder,
+          onClick: /* @__PURE__ */ __name(() => setShowOlder((previous) => !previous), "onClick")
+        },
+        showOlder ? msg(`收起更早的历史赛题 (${olderGroups.length})`, `Hide older challenges (${olderGroups.length})`) : msg(`历史赛题 (${olderGroups.length})`, `Older challenges (${olderGroups.length})`)
+      )
     ) : null,
     maintenance.length ? h(
       "details",
@@ -12603,17 +12847,17 @@ function ControllerPanel(props) {
   const childInfo = row && sessions.byId[row.childId];
   const childProjection = row && sessions.projectionsBySession?.[row.childId];
   const cwd = row && row.mode !== "external" && (!childInfo?.parentId || childInfo.parentId === expectedId) && ((childProjection?.state === "ready" ? childProjection.values : childInfo?.projectionValues)?.workingDirectory || childInfo?.cwd);
+  const challengeBestScore = /* @__PURE__ */ __name(({ challenge, rows }) => challengeProgress2(
+    challenge,
+    rows,
+    receiptStates,
+    ownerStates,
+    challenge.baseUrl === configuredBase ? taskAccount : void 0,
+    challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : void 0,
+    challenge.baseUrl === configuredBase ? accountResults?.observations : void 0
+  ).bestScore, "challengeBestScore");
   const challengeActions = /* @__PURE__ */ __name(({ challenge, rows }) => {
-    const progress = challengeProgress2(
-      challenge,
-      rows,
-      receiptStates,
-      ownerStates,
-      challenge.baseUrl === configuredBase ? taskAccount : void 0,
-      challenge.baseUrl === configuredBase ? attemptsByChallenge.get(challenge.id) : void 0,
-      challenge.baseUrl === configuredBase ? accountResults?.observations : void 0
-    );
-    const score = progress.bestScore;
+    const score = challengeBestScore({ challenge, rows });
     return h(
       React27.Fragment,
       null,
@@ -12746,10 +12990,12 @@ function ControllerPanel(props) {
       active: workbenchActive && view === "controller" && controllerStage === "map",
       selectedTask,
       onSelect: openDetailsRow,
+      onClearSelection: closeInspector,
       headingRef: /* @__PURE__ */ __name((node) => {
         pane.listHeading = node;
       }, "headingRef"),
       rowRefs: pane.rows,
+      challengeBestScore,
       renderChallengeActions: challengeActions
     })
   };

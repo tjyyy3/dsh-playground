@@ -144,7 +144,12 @@ test('Instrument telemetry excludes maintenance and the rail does not repeat the
   const telemetry = f.find(stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
   assert.match(text(telemetry), /0\s*运行中.*0\s*待处理/);
   assert.doesNotMatch(text(telemetry), /Maintenance/);
-  assert.equal(findAll(map(), (node) => node.props?.className === 'pg-collaboration-group').length, 1);
+  const view = map();
+  const cards = findAll(view, (node) => node.props?.['data-child-id']).map((node) => node.props['data-child-id']);
+  assert.deepEqual(cards, ['linked', 'legacy', 'maintenance']);
+  assert.equal(findAll(view, (node) => node.props?.className === 'pg-collaboration-group pg-constellation-branch').length, 1);
+  assert.equal(findAll(view, (node) => node.props?.className === 'pg-collaboration-hub').length, 1);
+  assert.equal(f.find(view, (node) => node.type === 'details').props.open, undefined);
   assert.equal(findAll(sidebar(), (node) => node.props?.['data-child-id']).length, 0);
 });
 

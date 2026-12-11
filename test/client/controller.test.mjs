@@ -735,7 +735,7 @@ test('controller groups use platform and challenge ids while retaining every chi
   const { f } = panel;
   Object.assign(panel.props, { openTask: async (address) => opened.push(address),
     dispatchChallenge: () => assert.fail('dispatched work'), run: () => assert.fail('ran a task command'), submission: () => assert.fail('submitted') });
-  const groups = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group');
+  const groups = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group pg-constellation-branch');
   const ids = (tree) => findAll(tree, (node) => node.props?.['data-child-id']).map((node) => node.props['data-child-id']);
   assert.deepEqual(groups.map(ids), [['first', 'second'], ['different-id'], ['different-platform']]);
   assert.deepEqual(ids(panel.map()).sort(), rows.map((row) => row.childId).sort());
@@ -846,9 +846,25 @@ test('[tasks-rail] summarizes each challenge and names the unassociated group', 
   const challenge = { id: 'fixture-rail', title: 'Measurement exercise', baseUrl: 'https://example.test' };
   const rows = [{ childId: 'a', state: 'running', challenge }, { childId: 'b', state: 'settled', terminalText: 'result', challenge },
     { childId: 'c', state: 'unknown' }];
-  const { map } = await codexSidebarFixture(t, undefined, { taskRows: rows });
-  assert.match(text(map()), /2 个执行单元/);
+  const { map, f } = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  assert.equal(text(f.find(map(), (node) => node.props?.className === 'pg-collaboration-hub')), 'HUB 工作区主控 1 并发执行中');
+  assert.equal(findAll(map(), (node) => node.props?.['data-child-id']).length, 3);
   assert.match(text(map()), /没有对上赛题的任务.*状态未知/);
+  f.find(map(), (node) => node.props?.['data-filter'] === 'running').props.onClick();
+  assert.equal(f.find(map(), (node) => node.type === 'section' && node.props?.className === 'pg-collaboration-group pg-constellation-branch').props.hidden, false);
+  assert.doesNotMatch(text(map()), /没有对上赛题的任务/);
+  assert.match(f.find(map(), (node) => node.type === 'section' && node.props?.className === 'pg-collaboration-group pg-constellation-branch')
+    .props['aria-label'], /fixture-rail/);
+  assert.equal(findAll(map(), (node) => node.props?.['data-child-id']).length, 2);
+});
+
+test('[tasks-rail] the hub totals linked and unassociated workers when no work is running', async (t) => {
+  const challenge = { id: 'fixture-rail', title: 'Measurement exercise', baseUrl: 'https://example.test' };
+  const { map, f } = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'linked', state: 'ended', challenge }, { childId: 'unlinked', state: 'unknown' },
+  ] });
+  assert.equal(text(f.find(map(), (node) => node.props?.className === 'pg-collaboration-hub')), 'HUB 工作区主控 2 个执行单元');
+  assert.match(text(map()), /Challenge|fixture-rail/);
 });
 
 test('[controller-poll] unchanged projection errors wait for a child change or explicit retry', async (t) => {

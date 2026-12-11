@@ -32,6 +32,105 @@ import {
   view,
 } from './harness.mjs';
 
+const anchorFor = (tree, challenge) => findAll(tree, (node) => node.props?.className === 'pg-constellation-branch-anchor')
+  .find((node) => findAll(node, (child) => child.props?.className === 'pg-constellation-branch-meta')
+    .some((meta) => text(meta).includes(challenge.id)));
+const isDirectedEdge = (node) => ['depends', 'reviews'].includes(node.props?.['data-kind']);
+const mapBranches = (tree) => findAll(tree, (node) => node.props?.className === 'pg-collaboration-group pg-constellation-branch');
+
+test('[hub] all challenges share one canvas, running branches sort first and history ghosts', async (t) => {
+  const challenges = [
+    { ...railChallenge, id: 'historic', title: 'Historic' },
+    { ...railChallenge, id: 'pending', title: 'Pending' },
+    { ...railChallenge, id: 'active-a', title: 'Active A' },
+    { ...railChallenge, id: 'active-b', title: 'Active B' },
+    { ...railChallenge, id: 'failed', title: 'Failed' },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'history', state: 'ended', challenge: challenges[0] },
+    { childId: 'pending', state: 'waiting', challenge: challenges[1] },
+    ...['a1', 'a2'].map((childId) => ({ childId, state: 'running', challenge: challenges[2] })),
+    { childId: 'b1', state: 'running', challenge: challenges[3] },
+    { childId: 'failed', state: 'error', challenge: challenges[4] },
+  ] });
+  const { f } = panel;
+  const map = panel.map();
+  assert.equal(findAll(map, (node) => node.type === 'select').length, 0);
+  assert.equal(findAll(map, (node) => node.props?.className === 'pg-collaboration-graph').length, 1);
+  assert.equal(findAll(map, (node) => node.props?.className === 'pg-collaboration-hub').length, 1);
+  assert.equal(text(f.find(map, (node) => node.props?.className === 'pg-collaboration-hub')), 'HUB 工作区主控 3 并发执行中');
+  const branches = mapBranches(map);
+  assert.deepEqual(branches.map((branch) => branch.props['aria-label'].split(' · ')[0]), ['Active A', 'Active B', 'Historic', 'Pending', 'Failed']);
+  assert.deepEqual(branches.map((branch) => branch.props['data-ghost']), [false, false, true, false, false]);
+  assert.ok(buttonLabeled(f, map, '全部 (5 题 · 6 任务)'));
+  assert.ok(buttonLabeled(f, map, '仅运行中 (2 题 · 3)'));
+  assert.equal(branches[2].props.style['--pg-map-cols'], 1);
+  assert.equal(f.find(branches[2], (node) => node.props?.['data-child-id'] === 'history').props.style['--pg-map-column'], 1);
+  anchorFor(map, challenges[0]).props.onClick();
+  const focused = mapBranches(panel.map());
+  assert.equal(focused[2].props['data-ghost'], false);
+  assert.equal(focused[2].props['data-focused'], true);
+  assert.match(text(f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-challenge')), /Focused|当前聚焦.*Historic/);
+  assert.equal(f.find(panel.map(), (node) => node.type?.name === 'ChallengeActionBar').props.challenge.id, 'historic');
+  f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'b1').props.onClick();
+  assert.equal(f.find(panel.map(), (node) => node.type?.name === 'ChallengeActionBar').props.challenge.id, 'active-b');
+  f.find(panel.map(), (node) => node.props?.['data-filter'] === 'running').props.onClick();
+  assert.deepEqual(mapBranches(panel.map()).map((branch) => branch.props.hidden), [false, false, true, true, true]);
+  f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-filter' && text(node).startsWith('全部')).props.onClick();
+  assert.ok(mapBranches(panel.map()).every((branch) => !branch.props.hidden));
+});
+
+test('[hub] explicit destination and selected-task navigation reveal non-running focus targets', async (t) => {
+  const challenge = { ...railChallenge, id: 'handled', title: 'Handled destination' };
+  const rows = [
+    { childId: 'active', challenge: railChallenge, state: 'running' },
+    { childId: 'target', challenge, state: 'ended' },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  let destination = { ...challenge };
+  let selectedTask;
+  let focused;
+  const renderSlot = panel.props.renderSlot;
+  let hostMap;
+  panel.props.renderSlot = (name, data) => {
+    if (name === 'playground.controller.session') hostMap = data.map;
+    return renderSlot(name, data);
+  };
+  panel.render();
+  const element = { type: hostMap.type, props: {
+    ...hostMap.props, rows, selectedTask, destination,
+    onSelect: (row) => { selectedTask = row.childId; }, renderChallengeActions: (group) => {
+      focused = group;
+      return createMapElement('output', { className: 'map-focus-result' }, group.challenge.id);
+    } } };
+  const createMapElement = (type, props, ...children) => ({ type, props: { ...props, children } });
+  const mounted = renderWithEffects(f, element, (node, extra) => f.expand(
+    f.render(node.type, { ...node.props, ...extra }), ['CollaborationMap', 'ChallengeGroup', 'WorkerCard'], 'navigation'));
+  t.after(() => mounted.unmount());
+  const read = () => mounted.update({ selectedTask, destination });
+  const allFilter = (tree) => f.find(tree, (node) => node.props?.className === 'pg-collaboration-filter'
+    && text(node).startsWith('全部'));
+  const runningFilter = (tree) => f.find(tree, (node) => node.props?.['data-filter'] === 'running');
+  const assertFocused = (tree, visible) => {
+    assert.deepEqual([allFilter(tree).props['aria-pressed'], runningFilter(tree).props['aria-pressed']], [true, false]);
+    assert.deepEqual(mapBranches(tree).map((branch) => [branch.props['data-challenge-key'] === challengeKeyFor(challenge),
+      branch.props.hidden, branch.props['data-focused']]), [[false, false, false], [true, visible, true]]);
+    assert.equal(focused.challenge.id, challenge.id);
+    assert.equal(text(f.find(tree, (node) => node.props?.className === 'map-focus-result')), challenge.id);
+  };
+  function challengeKeyFor(value) { return JSON.stringify([value.baseUrl, value.id]); }
+  const runningTree = read();
+  runningFilter(runningTree).props.onClick();
+  assert.deepEqual(mapBranches(read()).map((branch) => branch.props.hidden), [false, true]);
+  selectedTask = 'target';
+  assertFocused(read(), false);
+  f.find(read(), (node) => node.props?.['data-child-id'] === 'active').props.onClick();
+  assert.equal(text(f.find(read(), (node) => node.props?.className === 'map-focus-result')), railChallenge.id);
+  destination = { ...challenge };
+  assertFocused(read(), false);
+});
+
 test('[phase2] historical external tasks retain unknown provider attribution in the map and inspector', async (t) => {
   const rows = [
     { childId: 'external', mode: 'external', state: 'settled', terminalText: 'Historical result' },
@@ -154,18 +253,18 @@ test('[phase2 capsule] toggling retains map selection, filter and native chat ad
   const capsule = () => f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
   const mapped = panel.stage();
   const adapter = f.find(mapped, (node) => node.type === 'native-content').props.options.slots.views;
-  const picker = f.find(mapped, (node) => node.type === 'select' && node.props?.['aria-label'] === '赛题');
-  picker.props.onChange({ target: { value: JSON.stringify([railBase, railChallenge.id]) } });
+  const picker = anchorFor(mapped, railChallenge);
+  picker.props.onClick();
   let headingFocus = 0;
   f.find(mapped, (node) => node.type === 'h2' && text(node) === '协同图谱').props.ref({ focus: () => headingFocus++ });
   capsule().props.onClick();
   assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-native-stage').props.style.display, 'flex');
   capsule().props.onClick();
   const returned = panel.stage();
-  const choice = f.find(returned, (node) => node.type === 'select' && node.props?.['aria-label'] === '赛题');
-  assert.equal(choice.props.value, JSON.stringify([railBase, railChallenge.id]));
-  assert.ok(f.find(returned, (node) => node.props?.['data-child-id'] === 'second').props['aria-pressed']);
-  assert.match(text(panel.inspector()), /Keep this result/);
+  const choice = anchorFor(returned, railChallenge);
+  assert.equal(choice.props['aria-pressed'], true);
+  assert.ok(f.find(returned, (node) => node.props?.['data-child-id'] === 'first').props['aria-pressed']);
+  assert.match(text(panel.inspector()), /First worker/);
   assert.equal(f.find(returned, (node) => node.type === 'native-content').props.options.slots.views, adapter);
   panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[2] === 'map');
   assert.equal(headingFocus, 0, 'capsule toggling must not scroll the map back to its heading');
@@ -276,7 +375,7 @@ test('[phase2 review] linked multi-task handoffs retain their challenge after th
   await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
   h.chooseModalWorkspace('one');
   await h.modalButton('确认交给主控').props.onClick();
-  const visibleGroup = () => h.f.find(h.view(), (node) => node.props?.className === 'pg-collaboration-group' && !node.props.hidden);
+  const visibleGroup = () => h.f.find(h.view(), (node) => node.props?.className === 'pg-collaboration-challenge');
   assert.match(text(visibleGroup()), /Requested challenge/);
   await h.refresh();
   fullPoll.resolve({ kind: 'ready', rows: [first, ...targets] });
@@ -289,12 +388,12 @@ test('[phase2 review] linked multi-task handoffs retain their challenge after th
     return h.f.expand(map, ['CollaborationMap', 'ChallengeGroup', 'WorkerCard'], 'delayed-native-map');
   };
   let mounted = delayedMap();
-  assert.match(text(h.f.find(mounted, (node) => node.props?.className === 'pg-collaboration-group' && !node.props.hidden)), /Requested challenge/);
+  assert.match(text(h.f.find(mounted, (node) => node.props?.className === 'pg-collaboration-challenge')), /Requested challenge/);
   const cleanups = h.f.effects.splice(0).map((effect) => effect());
   t.after(() => cleanups.reverse().forEach((cleanup) => cleanup?.()));
-  h.f.find(mounted, (node) => node.type === 'select').props.onChange({ target: { value: JSON.stringify([noticeScope, 'unrelated-first']) } });
+  anchorFor(mounted, firstChallenge).props.onClick();
   mounted = delayedMap();
-  assert.match(text(h.f.find(mounted, (node) => node.props?.className === 'pg-collaboration-group' && !node.props.hidden)), /Unrelated first challenge/,
+  assert.match(text(h.f.find(mounted, (node) => node.props?.className === 'pg-collaboration-challenge')), /Unrelated first challenge/,
     'after reaching the handoff destination, the user can still select another challenge');
 });
 
@@ -362,6 +461,8 @@ function attachMapGeometry(f, { workerWidth = 240 } = {}) {
   const listeners = new Map();
   const observers = new Set();
   const boxes = new Map();
+  let hubElement;
+  const anchors = new Map();
   const browser = {
     ResizeObserver: class {
       constructor(callback) { this.callback = callback; observers.add(this); }
@@ -372,26 +473,36 @@ function attachMapGeometry(f, { workerWidth = 240 } = {}) {
     removeEventListener: (name, callback) => { if (listeners.get(name) === callback) listeners.delete(name); },
   };
   const rect = (left, top, width = 100, height = 100) => ({ left, top, right: left + width, bottom: top + height, width, height });
-  const origin = rect(120, 80, 3 * workerWidth + 168, 600);
+  const origin = rect(120, 80, 3 * workerWidth + 600, 600);
   f.setCommitRefs((tree) => {
+    let branch = 0;
+    const hub = f.find(tree, (node) => node.props?.className === 'pg-collaboration-hub');
     for (const node of findAll(tree, (node) => typeof node.type === 'string' && node.props?.ref)) {
+      if (node.props.className === 'pg-collaboration-group pg-constellation-branch') branch++;
       const isGraph = node.props.className === 'pg-collaboration-graph';
       const isHub = node.props.className === 'pg-collaboration-hub';
-      if (!isGraph && !isHub && node.props.className !== 'pg-constellation-node') continue;
+      const isAnchor = node.props.className === 'pg-constellation-branch-anchor';
+      if (!isGraph && !isHub && !isAnchor && node.props.className !== 'pg-constellation-node') continue;
       const bounds = isGraph ? origin : isHub ? rect(origin.left + 32, origin.top + 100, 180, 100)
-        : rect(origin.left + 48 + (node.props.style['--pg-map-column'] - 1) * (workerWidth + 64),
-          origin.top + 36 + (node.props.style['--pg-map-row'] - 1) * 156, workerWidth, 122);
-      const orb = isHub ? rect(bounds.left + 66, bounds.top, 48, 48)
-        : rect(bounds.left + (workerWidth - 42) / 2, bounds.top + 8, 42, 42);
+        : isAnchor ? rect(origin.left + 260, origin.top + 160 + branch * 150, 160, 58)
+        : rect(origin.left + 480 + (node.props.style['--pg-map-column'] - 1) * (workerWidth + 64),
+          origin.top + 160 + branch * 150 + (node.props.style['--pg-map-row'] - 2) * 156, workerWidth, 122);
+      const orb = isHub ? rect(bounds.left + 58, bounds.top, 64, 64)
+        : isAnchor ? rect(bounds.right - 24, bounds.top + bounds.height / 2 - 21, 42, 42)
+          : rect(bounds.left + (workerWidth - 42) / 2, bounds.top + 8, 42, 42);
       const copy = rect(bounds.left + (workerWidth - Math.min(210, workerWidth)) / 2, orb.bottom + 12, Math.min(210, workerWidth), 56);
       const dom = { ownerDocument: { defaultView: browser }, getBoundingClientRect: () => bounds,
-        querySelector: (selector) => selector === '.pg-constellation-orb' ? { getBoundingClientRect: () => orb } : null };
-      if (!isGraph) boxes.set(isHub ? null : node.props['data-child-id'], { card: bounds, orb, copy });
+        querySelector: (selector) => selector === '.pg-constellation-orb' ? { getBoundingClientRect: () => orb }
+          : selector === '.pg-collaboration-hub' && hub ? hub.props.ref.current : null };
+      if (isAnchor) anchors.set(text(f.find(node, (child) => child.props?.className === 'pg-constellation-branch-meta')).split(' ')[0], orb);
       if (typeof node.props.ref === 'function') node.props.ref(dom);
       else node.props.ref.current = dom;
+      if (isHub) hubElement = dom;
+      if (!isGraph && !isAnchor) boxes.set(isHub ? null : node.props['data-child-id'], { card: bounds, orb, copy });
+      if (isGraph) dom.querySelector = (selector) => selector === '.pg-collaboration-hub' ? hubElement : null;
     }
   });
-  return { boxes, origin, resize: () => { for (const observer of [...observers]) observer.callback(); } };
+  return { anchors, boxes, origin, resize: () => { for (const observer of [...observers]) observer.callback(); } };
 }
 
 function sampleMapPath(d) {
@@ -427,12 +538,12 @@ for (const roles of [['plan'], ['solve'], ['review'], ['solve', 'review'], ['pla
     const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
     panel.openMap();
     const map = panel.map();
-    const graph = panel.f.find(map, (node) => node.props?.className === 'pg-collaboration-graph');
-    assert.equal(graph.props['data-explicit'], true);
-    assert.equal(graph.props.style['--pg-map-cols'], roles.length);
+    const group = panel.f.find(map, (node) => node.type === 'section' && node.props?.className === 'pg-collaboration-group pg-constellation-branch');
+    assert.equal(group.props.style['--pg-map-cols'], roles.length);
+    assert.equal(group.props.style['--pg-branch-rows'], 2);
     const columns = findAll(map, (node) => node.props?.className === 'pg-collaboration-column');
-    assert.deepEqual(columns.map(text), roles.map((role) => ({ plan: '拆解与基线', solve: '并行求解', review: '交叉核对' })[role]));
-    assert.deepEqual(columns.map((node) => node.props.style['--pg-map-column']), roles.map((_, index) => index + 1));
+    assert.deepEqual(columns.map(text), roles.length > 1 ? roles.map((role) => ({ plan: '拆解与基线', solve: '并行求解', review: '交叉核对' })[role]) : []);
+    assert.deepEqual(columns.map((node) => node.props.style['--pg-map-column']), roles.length > 1 ? roles.map((_, index) => index + 1) : []);
     const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
     for (const [index, card] of cards.entries()) {
       assert.equal(card.type, 'button');
@@ -559,43 +670,51 @@ test('[HUD Flow] edges between different rows and distant same-column nodes clea
   const { boxes, origin, resize } = attachMapGeometry(panel.f);
   panel.openMap(); panel.map(); resize();
   const paths = findAll(panel.map(), (node) => node.type === 'path' && node.props['data-kind']);
-  assert.equal(paths.length, 6);
-  for (const path of paths) assertMapPathClearsText(path.props.d, boxes, origin);
+  assert.equal(paths.length, 13);
+  assert.equal(paths.filter(isDirectedEdge).length, 6);
+  for (const path of paths.filter(isDirectedEdge)) assertMapPathClearsText(path.props.d, boxes, origin);
 });
 
-test('[phase2] unannotated workers use a stationary circular hub and a balanced fan of workers', async (t) => {
+test('[hub] one unannotated branch fans into a single vertical column', async (t) => {
   const rows = ['a', 'b', 'c', 'd', 'e'].map((childId, index) => ({ childId, label: childId, challenge: railChallenge,
     state: index === 0 ? 'running' : 'unknown', caption: { text: `Caption ${childId}` } }));
   const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
   const { f } = panel;
-  const { boxes, origin, resize } = attachMapGeometry(f);
+  const { anchors, boxes, origin, resize } = attachMapGeometry(f);
   panel.openMap(); panel.map(); resize();
   const map = panel.map();
   const hub = f.find(map, (node) => node.props?.className === 'pg-collaboration-hub');
-  assert.match(text(hub), /工作区主控.*5 个执行单元/);
-  assert.equal(hub.props.style['--pg-map-rows'], 5);
-  assert.equal(f.find(map, (node) => node.props?.className === 'pg-collaboration-graph').props['data-explicit'], false);
+  assert.match(text(hub), /工作区主控.*1 并发执行中/);
+  assert.match(text(hub), /HUB/);
+  assert.equal(f.find(map, (node) => node.props?.className === 'pg-contellation-group')?.props['data-explicit'], undefined);
   const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
-  assert.deepEqual(cards.map((node) => [node.props.style['--pg-map-column'], node.props.style['--pg-map-row']]), [[2, 1], [2, 2], [2, 3], [2, 4], [2, 5]]);
-  const paths = findAll(map, (node) => node.type === 'path' && node.props['data-kind']);
-  assert.equal(paths.length, 5);
-  assert.ok(paths.every((node) => node.props['data-kind'] === 'delegation'));
-  assert.equal(paths.filter((node) => node.props['data-running']).length, 1);
+  assert.deepEqual(cards.map((node) => [node.props.style['--pg-map-column'], node.props.style['--pg-map-row']]), [[1, 1], [1, 2], [1, 3], [1, 4], [1, 5]]);
+  assert.equal(findAll(map, (node) => node.props?.className === 'pg-collaboration-column').length, 0, 'single unannotated column omits redundant stage pill');
+  const paths = findAll(map, (node) => node.type === 'path' && ['hub', 'entry'].includes(node.props['data-kind']));
+  assert.equal(paths.length, 6);
+  assert.deepEqual(paths.map((node) => node.props['data-kind']), ['hub', 'entry', 'entry', 'entry', 'entry', 'entry']);
+  for (const path of paths) assert.ok(path.props.d.includes(' C '), 'every hub-to-worker fiber is a measured cubic curve');
+  assert.equal(paths.filter((node) => node.props['data-running']).length, 2);
   const markers = findAll(map, (node) => node.type === 'marker');
   assert.equal(markers.length, 2);
-  for (const [index, path] of paths.entries()) {
+  for (const [index, path] of paths.slice(1).entries()) {
     const coordinates = path.props.d.match(/-?\d+(?:\.\d+)?/g).map(Number);
     const [x1, y1] = coordinates;
     const [x2, y2] = coordinates.slice(-2);
-    const source = boxes.get(null).orb;
+    const source = anchors.get(railChallenge.id);
     const target = boxes.get(rows[index].childId).orb;
     assert.deepEqual([x1, y1], [source.right + 5 - origin.left, source.top + source.height / 2 - origin.top]);
     assert.deepEqual([x2, y2], [target.left - 5 - origin.left, target.top + target.height / 2 - origin.top]);
+    assert.ok(source.right < boxes.get(rows[index].childId).card.left, 'geometry includes a separate entry-fiber gutter');
     assertMapPathClearsText(path.props.d, boxes, origin);
     const marker = markers.find((marker) => `url(#${marker.props.id})` === path.props.markerEnd);
     assert.equal(marker?.props.fill, path.props['data-running'] ? 'var(--pg-accent)' : 'var(--pg-line-strong)');
   }
-  assert.equal(findAll(hub, (node) => node.props?.['data-running']).length, 0);
+  const hubPath = paths[0];
+  const hubCoordinates = hubPath.props.d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+  assert.deepEqual(hubCoordinates.slice(0, 2), [boxes.get(null).orb.right + 5 - origin.left, boxes.get(null).orb.top + boxes.get(null).orb.height / 2 - origin.top]);
+  assert.equal(hub.props['data-running'], true);
+  assert.equal(findAll(map, (node) => node.props?.className === 'pg-constellation-fiber-pulse' && node.props.d === paths[0].props.d).length, 1);
 });
 
 test('[collaboration polish] actual controller.tasks rows render plan, solve and review columns with evidence-labelled edges', async (t) => {
@@ -626,13 +745,13 @@ test('[collaboration polish] actual controller.tasks rows render plan, solve and
   const { resize } = attachMapGeometry(panel.f);
   panel.openMap(); panel.map(); resize();
   const map = panel.map();
-  assert.equal(panel.f.find(map, (node) => node.props?.className === 'pg-collaboration-graph').props['data-explicit'], true);
+  assert.equal(panel.f.find(map, (node) => node.props?.className === 'pg-collaboration-group pg-constellation-branch').props.style['--pg-map-cols'], 3);
   const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
   assert.deepEqual(cards.map((node) => node.props.style['--pg-map-column']), [1, 2, 3]);
   assert.match(cards[0].props['aria-label'], /Agent 报告 · 拆解/);
   assert.match(cards[1].props['aria-label'], /Testing a candidate.*Agent 报告 · 求解/);
   assert.match(cards[2].props['aria-label'], /Agent 报告 · 核对/);
-  const paths = findAll(map, (node) => node.type === 'path' && node.props['data-kind']);
+  const paths = findAll(map, (node) => node.type === 'path' && ['depends', 'reviews'].includes(node.props['data-kind']));
   assert.deepEqual(paths.map((node) => node.props['data-kind']), ['depends', 'reviews']);
   assert.ok(paths.every((node) => node.props.d.startsWith('M ')));
   assert.equal(paths[0].props['data-running'], true);
@@ -653,13 +772,13 @@ test('[phase2] explicit graph relations preserve dependency direction and dashed
   const { boxes, origin, resize } = attachMapGeometry(f);
   panel.openMap(); panel.map(); resize();
   const map = panel.map();
-  assert.equal(f.find(map, (node) => node.props?.className === 'pg-collaboration-hub'), undefined);
+  assert.ok(f.find(map, (node) => node.props?.className === 'pg-collaboration-hub'));
   assert.deepEqual(findAll(map, (node) => node.props?.className === 'pg-collaboration-column').map(text), ['拆解与基线', '并行求解', '交叉核对']);
   const cards = findAll(map, (node) => node.props?.className === 'pg-constellation-node');
   assert.deepEqual(cards.map((node) => node.props.style['--pg-map-column']), [1, 2, 3]);
   assert.match(cards[1].props['aria-label'], /Agent 报告.*依赖: Baseline/);
   assert.match(cards[2].props['aria-label'], /核对: Solver.*needs_fix/);
-  const paths = findAll(map, (node) => node.type === 'path' && node.props['data-kind']);
+  const paths = findAll(map, (node) => node.type === 'path' && isDirectedEdge(node));
   assert.deepEqual(paths.map((node) => node.props['data-kind']), ['depends', 'reviews']);
   for (const [index, [sourceId, targetId]] of [['baseline', 'solve'], ['review', 'solve']].entries()) {
     const points = sampleMapPath(paths[index].props.d);
@@ -691,7 +810,7 @@ for (const workerWidth of [240, 330]) {
     const { boxes, origin, resize } = attachMapGeometry(panel.f, { workerWidth });
     panel.openMap(); panel.map(); resize();
     const map = panel.map();
-    const paths = findAll(map, (node) => node.type === 'path' && node.props['data-kind']);
+    const paths = findAll(map, (node) => node.type === 'path' && ['depends', 'reviews'].includes(node.props['data-kind']));
     assert.deepEqual(paths.map((path) => path.props['data-kind']), ['depends', 'reviews']);
     for (const [index, [sourceId, targetId]] of [['plan', 'solve'], ['review', 'solve']].entries()) {
       const source = boxes.get(sourceId);
@@ -699,16 +818,22 @@ for (const workerWidth of [240, 330]) {
       const [x1, y1, c1x, c1y, c2x, c2y, x2, y2] = paths[index].props.d.match(/-?\d+(?:\.\d+)?/g).map(Number);
       const forward = index === 0;
       assert.equal(x1, (forward ? source.orb.right + 5 : source.orb.left - 5) - origin.left);
-      assert.equal(x2, (forward ? target.orb.left - 5 : target.orb.right + 5) - origin.left);
+      const samples = sampleMapPath(paths[index].props.d);
+      assert.deepEqual(samples.at(-1), [forward ? target.orb.left - 5 - origin.left : target.orb.right + 5 - origin.left,
+        target.orb.top + target.orb.height / 2 - origin.top]);
       assert.equal(y1, source.orb.top + source.orb.height / 2 - origin.top);
-      assert.equal(y2, target.orb.top + target.orb.height / 2 - origin.top);
-      assert.deepEqual([c1y, c2y], [y1 - (forward ? 0 : 28), y2 - (forward ? 0 : 28)]);
+      assert.equal(samples.at(-1)[1], target.orb.top + target.orb.height / 2 - origin.top);
+      if (forward) assert.deepEqual([c1y, c2y], [y1, y2]);
       assertMapPathClearsText(paths[index].props.d, boxes, origin);
-      assert.ok(forward ? x2 > c2x : x2 < c2x, 'the arrow approaches the target from the correct side');
+      assert.ok(forward ? sampleMapPath(paths[index].props.d).at(-1)[0] > c2x : sampleMapPath(paths[index].props.d).at(-1)[0] < c2x,
+        'the arrow approaches the target from the correct side');
     }
     const verdict = panel.f.find(map, (node) => node.props?.className === 'pg-collaboration-verdict');
     const [x, y] = verdict.props.transform.match(/-?\d+(?:\.\d+)?/g).map(Number);
-    const [x1, y1, , , , , x2, y2] = paths[1].props.d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+    const start = sampleMapPath(paths[1].props.d)[0];
+    const end = sampleMapPath(paths[1].props.d).at(-1);
+    const [x1, y1] = start;
+    const [x2, y2] = end;
     const pill = panel.f.find(verdict, (node) => node.type === 'rect').props;
     assert.deepEqual([x, y], [(x1 + x2) / 2, (y1 + y2) / 2 - 21]);
     assert.ok(x + pill.x > Math.min(x1, x2));
@@ -718,7 +843,7 @@ for (const workerWidth of [240, 330]) {
   });
 }
 
-test('[directed edges] marker IDs remain unique and stable across mounted challenge groups', async (t) => {
+test('[directed edges] one SVG owns stable markers for every mounted challenge', async (t) => {
   const otherChallenge = { ...railChallenge, id: 'another-challenge' };
   const panel = await codexSidebarFixture(t, undefined, { taskRows: [
     { childId: 'plan', role: 'plan', state: 'ended', challenge: railChallenge },
@@ -731,8 +856,8 @@ test('[directed edges] marker IDs remain unique and stable across mounted challe
   panel.openMap(); panel.map(); resize();
   const map = panel.map();
   const ids = findAll(map, (node) => node.type === 'marker').map((marker) => marker.props.id);
-  assert.equal(ids.length, 4);
-  assert.equal(new Set(ids).size, ids.length, 'each group owns both marker definitions');
+  assert.equal(ids.length, 2);
+  assert.equal(new Set(ids).size, ids.length, 'the unified canvas owns both marker definitions');
   const verifyMarkers = (tree) => {
     for (const svg of findAll(tree, (node) => node.props?.className === 'pg-collaboration-links')) {
       const defs = f.find(svg, (node) => node.type === 'defs');
@@ -751,15 +876,14 @@ test('[directed edges] marker IDs remain unique and stable across mounted challe
       }
     }
   };
-  const paths = findAll(map, (node) => node.type === 'path' && node.props['data-kind']);
+  const paths = findAll(map, (node) => node.type === 'path' && ['depends', 'reviews'].includes(node.props['data-kind']));
   assert.deepEqual(paths.map((path) => path.props['data-running']), [true, false]);
   verifyMarkers(map);
-  const selector = f.find(map, (node) => node.type === 'select');
-  selector.props.onChange({ target: { value: JSON.stringify([otherChallenge.baseUrl, otherChallenge.id]) } });
+  anchorFor(map, otherChallenge).props.onClick();
   panel.map(); resize();
   const switched = panel.map();
   assert.deepEqual(findAll(switched, (node) => node.type === 'marker').map((marker) => marker.props.id), ids);
-  assert.ok(f.find(switched, (node) => node.type === 'path' && node.props['data-kind'] === 'delegation'));
+  assert.ok(f.find(switched, (node) => node.type === 'path' && node.props['data-kind'] === 'entry'));
   verifyMarkers(switched);
   assert.match(collaborationMapCss, /path\[data-kind\]\{[^}]*stroke-width:1\.5[;}]/);
   assert.doesNotMatch(collaborationMapCss, /\.pg-collaboration-links path\{/,
@@ -776,7 +900,7 @@ for (const [role, kind] of [['solve', 'depends'], ['review', 'reviews']]) {
     const { boxes, origin, resize } = attachMapGeometry(panel.f);
     panel.openMap(); panel.map(); resize();
     const map = panel.map();
-    const paths = findAll(map, (node) => node.type === 'path' && node.props['data-kind']);
+    const paths = findAll(map, (node) => node.type === 'path' && isDirectedEdge(node));
     assert.equal(paths.length, 2);
     const directions = [];
     for (const [index, path] of paths.entries()) {
@@ -881,7 +1005,7 @@ test('[phase2] a narrow inspector makes the mounted native stage inert and relea
   assert.equal(observers.size, 0);
 });
 
-test('[phase2] closing an inspector returns focus to the map heading if its selected card is hidden', async (t) => {
+test('[hub] filtering hides idle cards and restores focus to the map heading', async (t) => {
   const panel = await codexSidebarFixture(t, undefined, { taskRows: [
     { childId: 'one', label: 'First worker', state: 'running', challenge: railChallenge },
     { childId: 'two', label: 'Second worker', state: 'unknown', challenge: { ...railChallenge, id: 'second-challenge' } },
@@ -891,17 +1015,21 @@ test('[phase2] closing an inspector returns focus to the map heading if its sele
   const selected = f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'one');
   const focused = [];
   selected.props.ref({ getClientRects: () => [], focus: () => focused.push('hidden-card') });
-  const picker = f.find(panel.map(), (node) => node.type === 'select');
-  picker.props.onChange({ target: { value: JSON.stringify([railBase, 'second-challenge']) } });
-  const groups = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group');
-  assert.equal(groups[0].props.hidden, true);
-  assert.equal(groups[1].props.hidden, false);
+  f.find(panel.map(), (node) => node.props?.['data-filter'] === 'running').props.onClick();
+  const groups = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group pg-constellation-branch');
+  assert.equal(groups[0].props.hidden, false);
+  assert.equal(groups[1].props.hidden, true);
+  f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-filter'
+    && text(node).startsWith('全部')).props.onClick();
+  panel.map();
   f.find(panel.map(), (node) => node.type === 'h2').props.ref({ focus: () => focused.push('map-heading') });
+  panel.selectTask('two');
+  assert.equal(f.find(panel.map(), (node) => node.props['data-child-id'] === 'two').props['aria-pressed'], true);
   buttonLabeled(f, panel.inspector(), '关闭详情').props.onClick();
   panel.render();
   panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[0] === '');
   assert.deepEqual(focused, ['map-heading']);
-  assert.equal(findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group').length, 2, 'both challenge groups stay mounted');
+  assert.equal(mapBranches(panel.map()).length, 2, 'both challenge groups stay mounted');
 });
 
 test('[four-phase] the compact map toolbar open scoped drawers while retaining native chat and map selection', async (t) => {
@@ -1029,7 +1157,7 @@ test('[constellation] circular shapes and selected halo preserve keyboard focus'
   for (const selector of [
     '.pg-constellation-orb',
     '.pg-constellation-node[data-tone=running] .pg-constellation-orb::after',
-    '.pg-constellation-core', '.pg-constellation-core>span', '.pg-collaboration-telemetry-dot',
+    '.pg-constellation-core', '.pg-constellation-branch-dot', '.pg-collaboration-telemetry-dot',
   ]) {
     const rule = collaborationMapCss.split(`\n${selector}{`)[1]?.split('}')[0];
     assert.ok(rule, selector);
@@ -1093,4 +1221,122 @@ test('[constellation] header has one caption toggle, scoped actions and no globa
   assert.equal(worker.props.type, 'button');
   assert.equal(worker.props['data-tone'], 'running');
   assert.ok(f.find(worker, (node) => node.props?.className === 'pg-constellation-orb'));
+});
+
+test('[hub] folds older completed challenges beyond 3 and expands or reveals focused targets', async (t) => {
+  const active = { ...railChallenge, id: 'active-now', title: 'Active Now' };
+  const completed = [1, 2, 3, 4, 5].map((index) => ({
+    challenge: { ...railChallenge, id: `done-${index}`, title: `Done ${index}` },
+    row: { childId: `done-worker-${index}`, state: 'ended', updatedAt: `2026-12-0${index}T10:00:00Z` },
+  }));
+  const rows = [
+    ...completed.map(({ challenge, row }) => ({ ...row, challenge })),
+    { childId: 'active-worker', state: 'running', challenge: active, updatedAt: '2026-12-10T10:00:00Z' },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const visibleIds = (tree) => mapBranches(tree).filter((branch) => !branch.props.hidden)
+    .map((branch) => JSON.parse(branch.props['data-challenge-key'])[1]);
+  assert.deepEqual(visibleIds(panel.map()), ['active-now', 'done-3', 'done-4', 'done-5']);
+  const toggle = () => f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-older-toggle');
+  assert.equal(text(toggle()), '历史赛题 (2)');
+  assert.equal(toggle().props['aria-expanded'], false);
+  toggle().props.onClick();
+  assert.equal(toggle().props['aria-expanded'], true);
+  assert.equal(text(toggle()), '收起更早的历史赛题 (2)');
+  assert.deepEqual(visibleIds(panel.map()), ['active-now', 'done-1', 'done-2', 'done-3', 'done-4', 'done-5']);
+  toggle().props.onClick();
+  assert.deepEqual(visibleIds(panel.map()), ['active-now', 'done-3', 'done-4', 'done-5']);
+  panel.selectTask('done-worker-1');
+  assert.deepEqual(visibleIds(panel.map()), ['active-now', 'done-1', 'done-3', 'done-4', 'done-5']);
+  assert.equal(text(toggle()), '历史赛题 (1)');
+});
+
+test('[hub] running filter falls back to all when the last active challenge finishes', async (t) => {
+  const first = { ...railChallenge, id: 'first-task', title: 'First Task' };
+  const second = { ...railChallenge, id: 'second-task', title: 'Second Task' };
+  let rows = [
+    { childId: 'w1', state: 'running', challenge: first },
+    { childId: 'w2', state: 'ended', challenge: second },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: () => rows });
+  const { f } = panel;
+  f.find(panel.map(), (node) => node.props?.['data-filter'] === 'running').props.onClick();
+  assert.deepEqual(mapBranches(panel.map()).map((branch) => branch.props.hidden), [false, true]);
+  rows = [
+    { childId: 'w1', state: 'ended', challenge: first },
+    { childId: 'w2', state: 'ended', challenge: second },
+  ];
+  panel.refreshTaskReader();
+  await settle();
+  const after = panel.map();
+  assert.equal(f.find(after, (node) => node.props?.['data-filter'] === 'running'), undefined);
+  assert.deepEqual(mapBranches(after).map((branch) => branch.props.hidden), [false, false]);
+});
+
+test('[hub] sticky toolbar, decoupled done color, branch score badge and post-restart historical excerpt', async (t) => {
+  assert.match(collaborationMapCss, /\.pg-collaboration-toolbar\{[^}]*position:sticky;top:0/);
+  const resultIndex = collaborationMapCss.indexOf('.pg-constellation-node[data-tone=result]{');
+  const solveIndex = collaborationMapCss.indexOf('.pg-constellation-node[data-role=solve]{');
+  assert.ok(resultIndex > solveIndex, 'completed result tone overrides solve role accent so done orbs do not look running');
+  const rows = [{
+    childId: 'settled-worker', label: 'XRD repair', state: 'settled', challenge: railChallenge,
+    caption: { text: '已收到历史结果', source: 'host' },
+    terminalText: 'Background subagent xrd finished.\nIts closing message:\n## **已完成 fix_figure.py 验证**\n全部样例通过。',
+  }];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const card = f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'settled-worker');
+  assert.equal(text(f.find(card, (node) => node.props?.className === 'pg-collaboration-caption')), '已完成 fix_figure.py 验证');
+  const telemetry = f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  assert.match(text(telemetry), /已完成 fix_figure\.py 验证/);
+  const reader = f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader');
+  panel.props.useSessions = (select) => select({ ids: [], byId: {}, projectionsBySession: {} });
+  f.find(panel.render(), (node) => node.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  const nextReader = f.find(panel.render(), (node) => node.type?.name === 'ControllerResultsReader');
+  const resultsView = renderWithEffects(f, nextReader, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => resultsView.unmount());
+  resultsView.update({ ...nextReader.props, query: async () => ({ ok: true, baseUrl: railBase, items: [],
+    milestones: [{ id: 88, challengeId: railChallenge.id, authorId: railAccount, score: 77.333, scoringState: { state: 'final', scoreIsFinal: true } }] }) });
+  await settle();
+  const scoreBadge = f.find(anchorFor(panel.map(), railChallenge), (node) => node.props?.className === 'pg-constellation-branch-score');
+  assert.equal(text(scoreBadge), '最佳 77.33');
+});
+
+test('[hub] only one hover summary opens at a time and clicking blank canvas clears selection', async (t) => {
+  const rows = [
+    { childId: 'w1', label: 'First', role: 'solve', state: 'ended', challenge: railChallenge, caption: { text: 'First done' } },
+    { childId: 'w2', label: 'Second', role: 'solve', state: 'ended', challenge: { ...railChallenge, id: 'second-c', title: 'Second C' }, caption: { text: 'Second done' } },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  assert.equal(findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-column').length, 0, 'single-stage branches omit repeated stage headers even with explicit solve role');
+  const cardOf = (id) => f.find(panel.map(), (node) => node.props?.['data-child-id'] === id);
+  const attach = (id) => {
+    const card = cardOf(id);
+    const popup = f.find(card, (node) => node.props?.className === 'pg-constellation-popover');
+    const state = { open: false };
+    const target = { ownerDocument: { activeElement: null, defaultView: { innerWidth: 800, innerHeight: 600 } },
+      contains: () => false, matches: () => false,
+      querySelector: () => ({ getBoundingClientRect: () => ({ left: 200, top: 200, bottom: 242, width: 42 }) }) };
+    card.props.ref(target);
+    popup.props.ref.current = { matches: () => state.open, showPopover: () => { state.open = true; }, hidePopover: () => { state.open = false; },
+      getBoundingClientRect: () => ({ width: 320, height: 100 }), style: { setProperty() {} } };
+    return { target, state };
+  };
+  const first = attach('w1');
+  const second = attach('w2');
+  cardOf('w1').props.onMouseEnter({ currentTarget: first.target });
+  assert.equal(cardOf('w1').props['data-summary-open'], true);
+  assert.equal(cardOf('w2').props['data-summary-open'], false);
+  cardOf('w2').props.onMouseEnter({ currentTarget: second.target });
+  assert.equal(cardOf('w1').props['data-summary-open'], false, 'opening a second worker summary closes the first');
+  assert.equal(cardOf('w2').props['data-summary-open'], true);
+  cardOf('w1').props.onClick();
+  assert.equal(cardOf('w1').props['aria-pressed'], true);
+  const canvas = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-canvas');
+  canvas.props.onClick({ target: { closest: () => ({ tagName: 'BUTTON' }) } });
+  assert.equal(cardOf('w1').props['aria-pressed'], true, 'clicking a control inside canvas keeps selection');
+  canvas.props.onClick({ target: { closest: () => null } });
+  assert.equal(cardOf('w1').props['aria-pressed'], false, 'clicking blank canvas clears selection');
 });

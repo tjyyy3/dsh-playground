@@ -686,10 +686,12 @@ test('#55: Escape closes the drawer only while it is displayed and focus is insi
 test('Instrument map groups identify the platform and challenge even when titles match', async (t) => {
   const rows = ['one', 'two'].map((platform) => ({ childId: platform, state: 'unknown', challenge: { id: 'reading-01', title: 'Same title', baseUrl: `https://${platform}.example.test/api` } }));
   const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
-  const groups = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group');
+  const groups = findAll(panel.map(), (node) => node.props?.className === 'pg-collaboration-group pg-constellation-branch');
   assert.equal(groups.length, 2);
   for (const [index, platform] of ['one', 'two'].entries()) assert.ok(groups[index].props['aria-label'].includes(`https://${platform}.example.test/api`));
-  assert.equal(findAll(panel.map(), (node) => node.type === 'option').length, 2);
+  const anchors = findAll(panel.map(), (node) => node.props?.className === 'pg-constellation-branch-anchor');
+  assert.equal(anchors.length, 2);
+  for (const [index, platform] of ['one', 'two'].entries()) assert.ok(text(anchors[index]).includes(`https://${platform}.example.test/api`));
 });
 
 test('Home and Catalog restore Escape focus after reading the formatted XRD statement', async (t) => {
@@ -754,28 +756,31 @@ test('[review-144] running map cards keep their label and show the linked challe
   assert.match(card.props['aria-label'], /Rail challenge/);
 });
 
-for (const [name, challenges, labels] of [
+for (const [name, challenges, expected] of [
   ['distinct titles', [{ ...railChallenge, id: 'a', title: 'Alpha', titleZh: 'Alpha' },
-    { ...railChallenge, id: 'b', title: 'Beta', titleZh: 'Beta' }], ['Alpha', 'Beta']],
+    { ...railChallenge, id: 'b', title: 'Beta', titleZh: 'Beta' }], [['Alpha', 'a'], ['Beta', 'b']]],
   ['duplicate titles', [{ ...railChallenge, id: 'a', title: 'Shared', titleZh: 'Shared' },
-    { ...railChallenge, id: 'b', title: 'Shared', titleZh: 'Shared' }], ['Shared (a)', 'Shared (b)']],
+    { ...railChallenge, id: 'b', title: 'Shared', titleZh: 'Shared' }], [['Shared', 'a'], ['Shared', 'b']]],
   ['cross-platform IDs', [{ ...railChallenge, id: 'a', title: 'Alpha', titleZh: 'Alpha' },
     { ...railChallenge, id: 'a', title: 'Beta', titleZh: 'Beta', baseUrl: 'https://other.example.test' }], null],
 ]) {
-  test(`[task-nav] map challenge selector distinguishes ${name}`, async (t) => {
+  test(`[task-nav] map challenge anchors distinguish ${name}`, async (t) => {
     const panel = await codexSidebarFixture(t, undefined, { taskRows: challenges.map((challenge, index) =>
       ({ childId: `linked-${index}`, state: 'unknown', challenge })) });
     const { f } = panel;
-    const picker = () => f.find(panel.map(), (node) => node.type === 'select');
-    const options = findAll(picker(), (node) => node.type === 'option');
-    const actual = options.map(text);
+    const anchors = () => findAll(panel.map(), (node) => node.props?.className === 'pg-constellation-branch-anchor');
+    const actual = anchors().map(text);
     assert.equal(new Set(actual).size, 2);
-    if (labels) assert.deepEqual(actual, labels);
-    else {
+    if (expected) {
+      for (const [index, [title, id]] of expected.entries()) {
+        assert.ok(actual[index].includes(title));
+        assert.ok(actual[index].includes(id));
+      }
+    } else {
       for (const [index, challenge] of challenges.entries()) {
         assert.ok(actual[index].includes(challenge.baseUrl));
-        assert.ok(actual[index].includes('(a · '));
-        picker().props.onChange({ target: { value: options[index].props.value } });
+        assert.ok(actual[index].includes('a · '));
+        anchors()[index].props.onClick();
         const identity = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-challenge');
         assert.equal(text(f.find(identity, (node) => node.type === 'small')), `a · ${challenge.baseUrl}`);
       }
@@ -798,9 +803,9 @@ test('[task-nav] challenge progress uses host runs and verified platform milesto
   assert.doesNotMatch(text(cards()[0]), /最佳/);
   assert.doesNotMatch(text(f.find(cards()[0], (n) => n.props?.className === 'pg-challenge-progress')), /99|已提交|已出分/);
   const selectGroup = (id) => {
-    const picker = f.find(panel.map(), (n) => n.type === 'select');
-    const choice = findAll(picker, (n) => n.type === 'option').find((n) => JSON.parse(n.props.value)[1] === id);
-    picker.props.onChange({ target: { value: choice.props.value } });
+    const branch = findAll(panel.map(), (n) => n.props?.className === 'pg-collaboration-group pg-constellation-branch')
+      .find((n) => JSON.parse(n.props['data-challenge-key'])[1] === id);
+    f.find(branch, (n) => n.props?.className === 'pg-constellation-branch-anchor').props.onClick();
   };
   selectGroup('b');
   assert.doesNotMatch(text(cards()[0]), /最佳/);
