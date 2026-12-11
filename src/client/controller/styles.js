@@ -147,9 +147,9 @@ ${embeddedThemeCss}
   .pg-rail-action .pg-actions { display:flex; flex-wrap:wrap; gap:6px; margin:0; }
   .pg-rail-action .pg-button { min-height:27px; padding:4px 9px; font-size:11.5px; }
   .pg-workspace-tasks { min-width:0; margin:0 0 12px; padding:0 0 12px; border-bottom:1px solid var(--pg-line); }
-  .pg-workspace-tasks-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0 0 6px; }
+  .pg-workspace-tasks-head { display:flex; align-items:center; gap:6px; margin:0 0 6px; }
   .pg-workspace-tasks-head h2 { margin:0; color:var(--pg-muted); font-size:12px; font-weight:600; }
-  .pg-workspace-tasks-count { min-width:18px; padding:1px 6px; border-radius:999px; background:var(--pg-inset); border:1px solid var(--pg-line); color:var(--pg-muted); font-size:11px; text-align:center; font-variant-numeric:tabular-nums; }
+  .pg-workspace-tasks-count { color:var(--pg-label); font-size:11.5px; font-weight:500; font-variant-numeric:tabular-nums; }
   .pg-workspace-task-groups { display:grid; gap:6px; max-height:360px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--pg-control-line) transparent; }
   .pg-workspace-tasks[data-compact=true] .pg-workspace-task-groups { max-height:180px; }
   .pg-workspace-task-group > h3 { margin:0 0 4px; color:var(--pg-muted); font-size:11px; font-weight:500; overflow-wrap:anywhere; }
@@ -217,7 +217,8 @@ ${embeddedThemeCss}
   .pg-inspector-title-group { flex:1; min-width:0; display:grid; gap:2px; }
   .pg-controller-tasks .pg-inspector-head h2 { margin:0; font-size:14px; font-weight:600; line-height:1.35; overflow-wrap:anywhere; }
   .pg-controller-tasks .pg-inspector-challenge { margin:0; color:var(--pg-muted); font-size:12px; line-height:1.4; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .pg-inspector-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; font-size:11.5px; color:var(--pg-muted); }
+  .pg-inspector-meta { display:flex; flex-wrap:wrap; align-items:center; gap:5px 10px; font-size:11.5px; color:var(--pg-muted); }
+  .pg-inspector-meta-group { display:inline-flex; flex-wrap:wrap; align-items:center; gap:5px; }
   .pg-inspector-meta .pg-badge { border-radius:999px; background:var(--pg-inset); padding:1px 8px; font-weight:500; }
   .pg-inspector-meta .pg-controller-evidence::before { display:none; }
   .pg-inspector-meta-sep { color:var(--pg-label); }
