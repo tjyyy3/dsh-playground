@@ -6522,36 +6522,143 @@ __name(ControllerHandoffDialog, "ControllerHandoffDialog");
 // src/client/controller/starters.js
 var import_react26 = require("react");
 var StarterScope = (0, import_react26.createContext)(null);
-function starterSuggestions() {
-  return [
-    [
-      msg("读懂赛题", "Explain the challenge"),
-      msg("请用通俗的话讲讲赛题［题号］在研究什么、要交什么。", "In plain language, what is challenge [challenge ID] investigating, and what do I need to submit?")
+function resolveControllerStarterContext({ taskRows = [], workflowTasks = [], attemptsByChallenge = /* @__PURE__ */ new Map(), knownLinks = [], archivedSessionIds = [], focusedChallenge, validations = [] } = {}) {
+  const archived = new Set(archivedSessionIds ?? []);
+  const rows = [...taskRows, ...knownLinks].filter((row) => row && row.category !== "maintenance" && !archived.has(row.childId));
+  const workflows = workflowTasks.filter(({ session }) => !archived.has(session?.id)).map(({ state }) => ({ state, challenge: {
+    id: state.task.challengeId,
+    title: state.task.title,
+    baseUrl: state.task.baseUrl
+  } }));
+  const challenges = /* @__PURE__ */ new Map();
+  for (const challenge2 of [...rows.map(({ challenge: challenge3 }) => challenge3), ...workflows.map(({ challenge: challenge3 }) => challenge3)]) {
+    if (!challenge2?.id) continue;
+    const key2 = JSON.stringify([webRootOf(challenge2.baseUrl), challenge2.id]);
+    const previous = challenges.get(key2);
+    challenges.set(key2, { ...challenge2, ...previous, title: previous?.title || challenge2.title, titleZh: previous?.titleZh || challenge2.titleZh });
+  }
+  const matches = /* @__PURE__ */ __name((challenge2, target) => challenge2?.id === target.id && (!challenge2.baseUrl || !target.baseUrl || webRootOf(challenge2.baseUrl) === webRootOf(target.baseUrl)), "matches");
+  const challenge = focusedChallenge?.id ? { ...[...challenges.values()].find((item) => matches(item, focusedChallenge)), ...focusedChallenge } : challenges.size === 1 ? [...challenges.values()][0] : void 0;
+  const linked = challenge ? [challenge] : [...challenges.values()];
+  const relevantRows = challenge ? rows.filter((row) => matches(row.challenge, challenge)) : rows;
+  const relevantWorkflows = challenge ? workflows.filter((item) => matches(item.challenge, challenge)) : workflows;
+  const attempts = linked.flatMap((item) => (attemptsByChallenge.get(item.id) ?? []).filter((attempt) => !item.baseUrl || webRootOf(attempt.baseUrl) === webRootOf(item.baseUrl)));
+  const scoredAttempts = attempts.flatMap((attempt) => {
+    const score = attemptScore(attempt).finalScore;
+    return Number.isFinite(score) ? [{ attempt, score }] : [];
+  });
+  const locallyScoredAttempt = attempts.some((attempt) => Number.isFinite(attemptScore(attempt).finalScore) && relevantWorkflows.some(({ state, challenge: challenge2 }) => matches(challenge2, { id: attempt.challengeId, baseUrl: attempt.baseUrl ?? challenge2.baseUrl }) && taskAttemptIds(state).includes(attempt.id)));
+  const locallyScored = relevantWorkflows.some(({ state }) => Number.isFinite(attemptScore(state.receipt).finalScore)) || locallyScoredAttempt || validations.some((entry) => !archived.has(entry.taskId) && Number.isFinite(entry.score) && linked.some((item) => item.id === entry.challengeId));
+  const accountAttempt = challenge ? scoredAttempts.sort((a, b) => b.score - a.score || (parsePlatformTime(b.attempt.updatedAt ?? b.attempt.createdAt) || 0) - (parsePlatformTime(a.attempt.updatedAt ?? a.attempt.createdAt) || 0) || (b.attempt.id ?? 0) - (a.attempt.id ?? 0))[0] : void 0;
+  const planningRoles = ["plan", "planner", "decompose"];
+  const hasLocalOutput = relevantWorkflows.length > 0 || relevantRows.some((row) => row.attemptCount > 0 || !planningRoles.includes(row.collaboration?.role ?? row.role));
+  const stage = locallyScored ? "scored" : accountAttempt ? "account_scored" : hasLocalOutput ? "output" : "idle";
+  return {
+    stage,
+    challengeId: challenge?.id,
+    challengeTitle: challenge?.title,
+    challengeTitleZh: challenge?.titleZh,
+    hasLocalOutput,
+    ...challenges.size > 1 && !challenge ? { multiChallenge: true } : {},
+    ...stage === "account_scored" && { accountAttempt: {
+      id: accountAttempt.attempt.id,
+      score: accountAttempt.score
+    } }
+  };
+}
+__name(resolveControllerStarterContext, "resolveControllerStarterContext");
+function starterSuggestions(context = {}) {
+  const id = context.challengeId?.trim();
+  const title = msg(context.challengeTitleZh || context.challengeTitle, context.challengeTitle || context.challengeTitleZh)?.replace(/\s+/g, " ").trim();
+  const reference = id ? title ? msg(`「${title}」（${id}）`, `"${title}" (${id})`) : id : context.multiChallenge ? msg("当前目标赛题", "the target challenge") : msg("［题号］", "[challenge ID]");
+  const note = msg("（我的补充判断：……）", "(my domain note: ...)");
+  const accountId = context.accountAttempt?.id;
+  const accountScore = context.accountAttempt?.score;
+  const scoreText = Number.isFinite(accountScore) ? accountScore.toFixed(2).replace(/\.0+$|(\.\d*[1-9])0+$/, "$1") : "";
+  const accountPrompt = accountId == null ? msg(
+    `赛题${reference}已有账号历史提交（${scoreText} 分）。请先查当前工作区是否已有对应代码；没有就按历史评分细项拟优化计划，等我确认再动手。${note}`,
+    `Challenge ${reference} has an account score (${scoreText}). Check this workspace for matching code first; otherwise plan improvements from its scorecard and wait for my confirmation. ${note}`
+  ) : msg(
+    `赛题${reference}已有账号历史提交 #${accountId}（${scoreText} 分）。请先查当前工作区是否已有对应代码；没有就按 #${accountId} 评分细项拟优化计划，等我确认再动手。${note}`,
+    `Challenge ${reference} has account attempt #${accountId} (${scoreText}). Check this workspace for matching code first; otherwise plan improvements from #${accountId}'s scorecard and wait for my confirmation. ${note}`
+  );
+  const suggestions = {
+    idle: [
+      [
+        msg("读懂赛题并列验证计划", "Explain & plan validation"),
+        msg(
+          `请讲清赛题${reference}的目标与交付要求，并给出一份验证计划，等我确认再动手。${note}`,
+          `Explain the goals and deliverables for ${reference}, then propose a validation plan. Wait for my confirmation. ${note}`
+        )
+      ],
+      [
+        msg("派给 Agent 跑一版基线", "Assign baseline run"),
+        msg(
+          `请派 Agent 在当前工作区为赛题${reference}跑一版基线，记录方法、产物路径与验证结果。${note}`,
+          `Assign an Agent a baseline run for ${reference} in the registered workspace, recording the method, artifact paths and verification evidence. ${note}`
+        )
+      ]
     ],
-    [
-      msg("先审计划", "Review the plan first"),
-      msg("请先为赛题［题号］列出假设、方法和验证计划。等我确认后再派工或改文件。", "For challenge [challenge ID], outline the assumptions, methods and validation plan. Wait for my confirmation before assigning work or changing files.")
+    output: [
+      [
+        msg("建本地代理评测并跑边界自检", "Build local proxy eval & checks"),
+        msg(
+          `请为赛题${reference}建本地代理评测并跑边界自检，区分代理指标与官方得分。${note}`,
+          `Build a local proxy evaluation and boundary checks for ${reference}, keeping proxy metrics separate from official scores. ${note}`
+        )
+      ],
+      [
+        msg("复核产物并准备提交", "Review artifacts for submission"),
+        msg(
+          `请复核赛题${reference}的产物与缺口清单，等我明确要求再提交评测。${note}`,
+          `Review the artifacts and gaps for ${reference}, and wait for my explicit request before submitting. ${note}`
+        )
+      ]
     ],
-    [
-      msg("补充专业判断", "Add domain insight"),
-      msg("我想补充一个专业判断：……。它适用于……，可以用……检验。", "My hypothesis is [hypothesis]. It applies under [conditions] and could be tested using [method].")
-    ],
-    [
-      msg("复核结果", "Review results"),
-      msg("请复核赛题［题号］目前的结果，列出可疑之处和证据。先把意见给我，等我确认后再改动。", "Review the current results for challenge [challenge ID] and list any questionable findings with their evidence. Report back and wait for my confirmation before making changes.")
-    ],
-    [
-      msg("了解进度", "Check progress"),
-      msg("赛题［题号］进行到哪一步了？哪些结论已核实，哪里需要我决定？", "How far along is challenge [challenge ID]? Which conclusions have been verified, and what decisions do you need from me?")
+    scored: [
+      [
+        msg("基于本次得分规划下一轮优化", "Plan next iteration from score"),
+        msg(
+          `请结合赛题${reference}本次官方得分分析失分原因，给下一轮优化计划，等我确认再改动。${note}`,
+          `Analyze weaknesses from the official score for ${reference}, propose the next iteration plan, and wait for my confirmation. ${note}`
+        )
+      ],
+      [
+        msg("对比上次提交改动", "Compare with last submission"),
+        msg(
+          `请对比赛题${reference}本次与上次提交的方法、产物和得分变化，标出已验证原因与推测。${note}`,
+          `Compare the method, artifacts and score between the latest and previous submissions for ${reference}, separating verified causes from guesses. ${note}`
+        )
+      ]
     ]
+  };
+  suggestions.account_scored = [
+    (context.hasLocalOutput ? suggestions.output : suggestions.idle)[context.hasLocalOutput ? 0 : 1],
+    [msg(`基于账号历史分 ${scoreText} 规划优化`, `Plan from account score ${scoreText}`), accountPrompt]
   ];
+  return suggestions[context.stage] ?? suggestions.idle;
 }
 __name(starterSuggestions, "starterSuggestions");
-function ControllerStarterScope({ sessionId, enabled, initializeDraft, children }) {
-  const identity = (0, import_react26.useMemo)(() => ({}), [sessionId, enabled, initializeDraft]);
+function ControllerStarterScope({ sessionId, enabled, initializeDraft, starterContext, children }) {
+  const language = usePluginLanguage();
+  const suggestions = (0, import_react26.useMemo)(
+    () => starterSuggestions(starterContext),
+    [
+      starterContext?.stage,
+      starterContext?.challengeId,
+      starterContext?.challengeTitle,
+      starterContext?.challengeTitleZh,
+      starterContext?.hasLocalOutput,
+      starterContext?.multiChallenge,
+      starterContext?.accountAttempt?.id,
+      starterContext?.accountAttempt?.score,
+      language
+    ]
+  );
+  const identity = (0, import_react26.useMemo)(() => ({}), [sessionId, enabled, initializeDraft, suggestions]);
   const [previews, setPreviews] = (0, import_react26.useState)([]);
-  const preview = previews.findLast((item) => item.identity === identity);
-  const value = enabled ? { sessionId, identity, initializeDraft, preview, setPreviews } : null;
+  const preview = previews.findLast((item) => item.identity === identity && suggestions.some(([label2]) => label2 === item.label));
+  const value = enabled ? { sessionId, identity, initializeDraft, suggestions, preview, setPreviews } : null;
   return h(StarterScope.Provider, { value }, children);
 }
 __name(ControllerStarterScope, "ControllerStarterScope");
@@ -6594,7 +6701,7 @@ function ControllerStarterPreview({ sessionId }) {
       delete overlay.dataset.positioned;
       card.style.removeProperty("--pg-starter-preview-space");
     };
-  }, [active]);
+  }, [active, scope?.suggestions]);
   return active ? h(
     "span",
     {
@@ -6603,7 +6710,7 @@ function ControllerStarterPreview({ sessionId }) {
       "data-previewing": Boolean(preview),
       "aria-hidden": true
     },
-    starterSuggestions().map(([label2, prompt]) => h("span", { key: label2, "data-visible": preview?.label === label2 }, prompt))
+    scope.suggestions.map(([label2, prompt]) => h("span", { key: label2, "data-visible": preview?.label === label2 }, prompt))
   ) : null;
 }
 __name(ControllerStarterPreview, "ControllerStarterPreview");
@@ -6682,7 +6789,7 @@ function ControllerStarterDock({ sessionId, input }) {
     h(
       "div",
       { className: "pg-starter-options", role: "group", "aria-label": msg("起步语句", "Conversation starters") },
-      starterSuggestions().map(([label2, prompt]) => h("button", {
+      scope.suggestions.map(([label2, prompt]) => h("button", {
         key: label2,
         type: "button",
         className: "pg-starter-button",
@@ -11373,7 +11480,7 @@ var controllerViews = [["chat", () => msg("对话", "Chat")], [TRAJECTORY_VIEW_I
   slots: { views: /* @__PURE__ */ __name(({ renderSlot }) => renderSlot("conversation.session", { view: id }), "views") }
 }));
 var [chatView, trajectoryView] = controllerViews;
-function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, delegationNotice }) {
+function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, delegationNotice, starterContext }) {
   usePluginLanguage();
   const session = useSession((value) => value);
   const conversation = useConversation((value) => value);
@@ -11391,6 +11498,7 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
     onStageChange,
     map,
     delegationNotice,
+    starterContext,
     telemetry: telemetry && h(CollaborationTelemetry, {
       ...telemetry.props,
       controllerRunning: telemetry.props.controllerRunning || session.running === true
@@ -11401,7 +11509,7 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
   });
 }
 __name(ControllerSession, "ControllerSession");
-function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, delegationNotice }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, delegationNotice, starterContext }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
   const viewRequest = useStore?.((value) => value.viewRequest);
@@ -11452,6 +11560,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
         {
           sessionId,
           initializeDraft,
+          starterContext,
           enabled: displayed === "chat" && phase !== "settling" && sessionId === expectedId
         },
         renderFactorySlot("conversation.content", { variant: "embedded", phase, hero }, { slots: view.slots })
@@ -11660,7 +11769,11 @@ function ControllerPanel(props) {
   const [selectedTask, setSelectedTask] = React27.useState("");
   const [stageSelection, setStageSelection] = React27.useState(null);
   const controllerStage = stageSelection?.sessionId === expectedId ? stageSelection.view : "chat";
-  const setControllerStage = /* @__PURE__ */ __name((view2) => setStageSelection({ sessionId: expectedId, view: view2 }), "setControllerStage");
+  const setControllerStage = /* @__PURE__ */ __name((view2) => setStageSelection((previous) => ({
+    sessionId: expectedId,
+    view: view2,
+    challenge: previous?.sessionId === expectedId ? previous.challenge : void 0
+  })), "setControllerStage");
   const railVisible = showTasks;
   const [taskActionStatus, setTaskActionStatus] = React27.useState("");
   const [pane] = React27.useState(() => ({
@@ -11968,6 +12081,9 @@ function ControllerPanel(props) {
     try {
       await openControllerChat(state.sessionId);
       selectController(state.sessionId);
+      const challenge = { ...state.challenge, baseUrl: webRootOf(state.context?.webBase || configuredBase) };
+      setStageSelection({ sessionId: state.sessionId, view: "chat", challenge });
+      setSelectedTask("");
       if (state.linked) {
         const value = await controllerChallengeTasks?.({ workspaceId: state.workspaceId, sessionId: state.sessionId, challengeId: state.challenge.id }).catch(() => void 0);
         if (value?.kind !== "ready" || value.missingLinkedChildren || !value.linkedChildIds?.length || !state.childIds.every((id) => value.linkedChildIds.includes(id))) {
@@ -11977,11 +12093,7 @@ function ControllerPanel(props) {
         setIncludeChallengeId(state.challenge.id);
         setTaskSnapshot({ workspaceId: state.workspaceId, sessionId: state.sessionId, value, updatedAt: Date.now() });
         const target = value.rows.find((row2) => state.childIds.includes(row2.childId) && row2.challenge?.id === state.challenge.id)?.challenge;
-        setStageSelection({
-          sessionId: state.sessionId,
-          view: "map",
-          challenge: target && { baseUrl: target.baseUrl, id: target.id }
-        });
+        setStageSelection({ sessionId: state.sessionId, view: "map", challenge: target ?? challenge });
         setShowTasks(true);
         setSelectedTask(state.childIds.length === 1 ? state.childIds[0] : "");
       }
@@ -12491,6 +12603,15 @@ function ControllerPanel(props) {
   const collaboration2 = {
     stage: controllerStage,
     delegationNotice,
+    starterContext: resolveControllerStarterContext({
+      taskRows,
+      workflowTasks,
+      attemptsByChallenge,
+      knownLinks,
+      validations,
+      archivedSessionIds: workspaces.archivedSessionIds,
+      focusedChallenge: (row && !workspaces.archivedSessionIds?.includes(row.childId) ? row.challenge : void 0) ?? (stageSelection?.sessionId === expectedId ? stageSelection.challenge : void 0)
+    }),
     onStageChange: /* @__PURE__ */ __name((stage) => {
       setControllerStage(stage);
       if (stage === "map") {
@@ -12513,7 +12634,7 @@ function ControllerPanel(props) {
       notice: !railVisible && controllerMessage(taskActionStatus),
       projectionError: !railVisible && projectionError,
       updatedAt: tasks?.kind === "ready" ? taskSnapshot.updatedAt : void 0,
-      destination: stageSelection?.sessionId === expectedId ? stageSelection.challenge : void 0,
+      destination: stageSelection?.sessionId === expectedId && stageSelection.challenge ? { baseUrl: stageSelection.challenge.baseUrl, id: stageSelection.challenge.id } : void 0,
       active: workbenchActive && view === "controller" && controllerStage === "map",
       selectedTask,
       onSelect: openDetailsRow,
