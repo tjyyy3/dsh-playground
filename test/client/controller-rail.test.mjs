@@ -129,6 +129,45 @@ test('task detail renders only the current reply as markdown and preserves raw h
   assert.ok(f.find(tree, (node) => node.type === 'details' && text(node).includes(raw)));
 });
 
+test('[B15] settled task renders a cleaned historical summary, inline copy state and raw notification', async (t) => {
+  const raw = 'Background subagent xrd finished.\nIts closing message:\n## **已完成 fix_figure.py 验证**\n全部样例通过。';
+  const rows = [{ childId: 'settled', label: 'XRD repair', state: 'settled', provider: 'dsh',
+    caption: { text: '已收到历史结果', source: 'host' }, terminalText: raw }];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  panel.selectTask('settled');
+  const summary = f.find(panel.inspector(), (node) => node.props?.className === 'pg-controller-historical-summary');
+  assert.equal(text(summary), '已完成 fix_figure.py 验证');
+  assert.match(text(panel.inspector()), /上次交付摘要.*摘自历史通知.*本轮运行尚未核实/);
+  assert.equal(text(panel.inspector()).split('已收到历史结果').length - 1, 1);
+  assert.equal(text(f.find(panel.inspector(), (node) => node.type === 'details')).includes(raw), true);
+  const copied = [];
+  const originalClipboard = globalThis.navigator.clipboard;
+  Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async (value) => copied.push(value) } });
+  t.after(() => Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: originalClipboard }));
+  await buttonLabeled(f, panel.inspector(), '复制摘要').props.onClick();
+  assert.deepEqual(copied, ['已完成 fix_figure.py 验证']);
+  assert.equal(buttonLabeled(f, panel.inspector(), '✓ 已复制').props['data-copied'], 'true');
+
+  const duplicatePanel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'dup', label: 'Dup task', state: 'settled', provider: 'dsh',
+    caption: { text: '- **已完成 fix_figure.py 验证**', source: 'agent' }, terminalText: raw }] });
+  duplicatePanel.selectTask('dup');
+  const inspectorTextWithoutRaw = text(duplicatePanel.inspector()).replace(raw, '');
+  assert.equal(inspectorTextWithoutRaw.split('已完成 fix_figure.py 验证').length - 1, 1);
+
+  const longLine = '交付结果：' + 'A'.repeat(160);
+  const longDupPanel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'long-dup', label: 'Long task', state: 'settled', provider: 'dsh',
+    caption: { text: `- ${longLine}`, source: 'agent' }, terminalText: `# Result\n- ${longLine}` }] });
+  longDupPanel.selectTask('long-dup');
+  const longSummary = text(longDupPanel.f.find(longDupPanel.inspector(), (node) => node.props?.className === 'pg-controller-historical-summary'));
+  assert.equal(text(longDupPanel.inspector()).replace(`# Result\n- ${longLine}`, '').split(longSummary).length - 1, 1);
+
+  const emptyFencesPanel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'fences', label: 'Fences task', state: 'settled', provider: 'dsh',
+    caption: { text: '已收到历史结果', source: 'host' }, terminalText: '```\n```' }] });
+  emptyFencesPanel.selectTask('fences');
+  assert.match(text(emptyFencesPanel.inspector()), /暂无可摘录正文/);
+});
+
 test('Instrument cards map providers and preserve other provider names', async (t) => {
   for (const language of ['zh-CN', 'en']) {
     const rows = ['codex', 'dsh', 'external-agent', undefined].map((provider, i) => ({ childId: String(i), provider, state: 'unknown' }));
@@ -154,10 +193,79 @@ test('Instrument telemetry excludes maintenance and the rail does not repeat the
 });
 
 test('[tasks-rail] names the inspector and map separately', async (t) => {
-  const { sidebar, map, inspector } = await codexSidebarFixture(t);
+  const { f, sidebar, map, inspector } = await codexSidebarFixture(t);
   assert.equal(sidebar().props['aria-label'], '派出的任务');
-  assert.match(text(inspector()), /在协同图谱选择任务/);
+  assert.doesNotMatch(text(inspector()), /在协同图谱选择任务/);
+  assert.match(text(f.expand(sidebar(), ['WorkspaceTaskQuickList'], 'rail')), /本工作区任务速览/);
   assert.match(text(map()), /协同图谱.*Linked challenge/);
+});
+
+test('[P6 Q4A] quick-list groups recent work and switches tasks from chat in one click', async (t) => {
+  const older = { ...railChallenge, id: 'older', title: 'Older challenge' };
+  const rows = [
+    { childId: 'old', label: 'Older task', state: 'settled', challenge: older, updatedAt: '2026-12-01T10:00:00Z', caption: { text: 'Earlier result' } },
+    { childId: 'idle', label: 'Idle task', state: 'unknown', caption: { text: 'No result yet' } },
+    { childId: 'running', label: 'Running task', state: 'running', challenge: railChallenge, caption: { text: 'Checking samples' } },
+    { childId: 'done', label: 'Done task', state: 'ended', updatedAt: '2026-12-02T10:00:00Z', challenge: { ...railChallenge, id: 'done-challenge', title: 'Done challenge' }, caption: { text: 'Verified result' } },
+    { childId: 'archived', label: 'Archived task', state: 'running' },
+    { childId: 'maintenance', label: 'Maintenance', category: 'maintenance', state: 'running' },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  panel.props.useWorkspaces = (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }], archivedSessionIds: ['archived'] });
+  const { f } = panel;
+  const quickList = () => f.expand(f.find(panel.sidebar(), (node) => node.type?.name === 'WorkspaceTaskQuickList'), ['WorkspaceTaskQuickList'], 'quick-list');
+  const task = (id) => f.find(quickList(), (node) => node.type === 'button' && node.props['data-task-id'] === id);
+  const groups = () => findAll(quickList(), (node) => node.type === 'h3').map(text);
+  assert.deepEqual(groups(), ['Rail challenge', 'Done challenge', 'Older challenge', '未关联赛题']);
+  assert.deepEqual(findAll(quickList(), (node) => node.props?.['data-task-id']).map((node) => node.props['data-task-id']), ['running', 'done', 'old', 'idle']);
+  assert.equal(task('archived'), undefined);
+  assert.equal(task('maintenance'), undefined);
+  assert.ok(f.find(quickList(), (node) => node.props?.className === 'pg-workspace-task-groups'));
+  assert.equal(task('running').props['aria-pressed'], false);
+  const context = () => f.find(panel.stage(), (node) => node.type?.name === 'ControllerStarterScope').props.starterContext;
+  assert.equal(context().challengeId, undefined);
+  assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-native-stage').props.style.display, 'flex');
+  task('old').props.onClick();
+  assert.equal(task('old').props['aria-pressed'], true);
+  assert.equal(text(f.find(panel.inspector(), (node) => node.type === 'h2')), 'Older task');
+  assert.equal(context().challengeId, 'older');
+  assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-native-stage').props.style.display, 'flex');
+  task('running').props.onClick();
+  assert.equal(text(f.find(panel.inspector(), (node) => node.type === 'h2')), 'Running task');
+  assert.equal(context().challengeId, railChallenge.id);
+  assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-native-stage').props.style.display, 'flex');
+  let restoredFocus = false;
+  task('running').props.ref({ getClientRects: () => [{ width: 200, height: 40 }], focus: () => { restoredFocus = true; } });
+  buttonLabeled(f, panel.inspector(), '关闭详情').props.onClick();
+  panel.sidebar();
+  for (const effect of f.effects.splice(0)) {
+    if (effect.deps?.length === 3 && effect.deps[0] === '' && effect.deps[1] === true && effect.deps[2] === 'chat') effect();
+  }
+  assert.equal(restoredFocus, true);
+  assert.ok(quickList());
+  assert.equal(panel.inspector(), null);
+  assert.equal(f.find(quickList(), (node) => node.props?.['aria-pressed'] === true), undefined);
+  assert.equal(context().challengeId, undefined);
+  assert.match(text(task('running')), /运行中/);
+
+  // Archiving the currently selected task hides stale details, shows unavailable guidance,
+  // and expands the quick-list back to its normal summary view.
+  task('done').props.onClick();
+  assert.equal(quickList().props['data-compact'], true);
+  panel.props.useWorkspaces = (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }], archivedSessionIds: ['archived', 'done'] });
+  assert.match(text(panel.inspector()), /所选子任务已不可见/);
+  assert.equal(quickList().props['data-compact'], false);
+  assert.ok(f.find(quickList(), (node) => node.props?.className === 'pg-workspace-task-summary'));
+});
+
+test('[P6 Q4A] empty guidance remains only when the workspace truly has no tasks', async (t) => {
+  for (const rows of [[], [{ childId: 'archived', state: 'settled' }], [{ childId: 'maintenance', category: 'maintenance', state: 'settled' }]]) {
+    const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+    panel.props.useWorkspaces = (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }], archivedSessionIds: ['archived'] });
+    assert.match(text(panel.inspector()), /在协同图谱选择任务/);
+    const element = panel.f.find(panel.sidebar(), (node) => node.type?.name === 'WorkspaceTaskQuickList');
+    assert.equal(panel.f.render(element.type, element.props), null);
+  }
 });
 
 test('[tasks-rail] marks host evidence, Agent reports and absent evidence on individual cards', async (t) => {
@@ -167,11 +275,11 @@ test('[tasks-rail] marks host evidence, Agent reports and absent evidence on ind
   assert.deepEqual(markers.map((node) => [node.props['data-evidence'], text(node)]), [['host', '宿主记录'], ['report', 'Agent 报告'], ['none', '无运行记录']]);
 });
 
-test('[right-rail] puts attention first, followed by the selected inspector and schedule without repeated task lists', async (t) => {
+test('[right-rail] puts the quick-list before the selected inspector and schedule without repeated map cards', async (t) => {
   const { f, rail } = await rightRailFixture(t, { rows: [{ childId: 'running', state: 'running', provider: 'dsh', challenge: railChallenge }] });
   const content = f.find(rail, (node) => node.props?.className === 'pg-controller-task-content');
-  const sections = findAll(content, (node) => ['ControllerAttention', 'SelectedTaskInspector', 'ControllerRailSchedule'].includes(node.type?.name));
-  assert.deepEqual(sections.map((node) => node.type.name), ['ControllerAttention', 'SelectedTaskInspector', 'ControllerRailSchedule']);
+  const sections = findAll(content, (node) => ['ControllerAttention', 'WorkspaceTaskQuickList', 'SelectedTaskInspector', 'ControllerRailSchedule'].includes(node.type?.name));
+  assert.deepEqual(sections.map((node) => node.type.name), ['ControllerAttention', 'WorkspaceTaskQuickList', 'SelectedTaskInspector', 'ControllerRailSchedule']);
   assert.equal(findAll(content, (node) => ['ControllerRailResults', 'CollaborationMap', 'WorkerCard'].includes(node.type?.name)).length, 0);
   assert.equal(findAll(content, (node) => ['running', 'results', 'all'].includes(node.props?.['data-rail-section'])).length, 0);
 });
@@ -193,10 +301,10 @@ test('[review-144] running native children allow only the matching quota confirm
   assert.deepEqual(calls, [{ action: 'confirm_quota', requestId: railQuota.requestId, sessionId: railSession }]);
 });
 
-test('[right-rail] renders only the quiet line when no action is required', async (t) => {
+test('[right-rail] omits empty attention clutter when no action is required', async (t) => {
   const { rail, f, renderElement } = await rightRailFixture(t, { rows: [] });
   const attention = f.find(rail, (node) => node.type?.name === 'ControllerAttention');
-  assert.equal(text(renderElement(attention)), '没有需要你处理的事');
+  assert.equal(renderElement(attention), null);
 });
 
 test('[right-rail] confirms the existing quota request and displays the recorded count and limit', async (t) => {

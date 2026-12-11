@@ -669,7 +669,7 @@ test('a linked alert opens the controller with its existing child task selected'
   await h.refresh();
   const pane = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-inspector');
   assert.equal(text(h.f.find(pane, (node) => node.type === 'h2')), 'Previous investigation');
-  assert.ok(h.f.find(pane, buttonLabelled('关闭详情')));
+  assert.ok(buttonLabeled(h.f, pane, '关闭详情'));
   assert.deepEqual(h.calls.at(-1), ['open', 'main-one']);
 });
 

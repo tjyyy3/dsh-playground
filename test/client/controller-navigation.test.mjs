@@ -236,7 +236,10 @@ test('[task-nav] selecting a map card preserves the stage and closing restores f
   panel.render();
   panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[0] === '');
   assert.deepEqual(focused, ['second']);
-  assert.match(text(panel.inspector()), /在协同图谱选择任务/);
+  assert.doesNotMatch(text(panel.inspector()), /在协同图谱选择任务/);
+  const QuickList = f.find(panel.render(), (node) => node.type?.name === 'WorkspaceTaskQuickList');
+  assert.ok(QuickList);
+  assert.match(text(f.render(QuickList.type, QuickList.props)), /本工作区任务速览/);
 });
 
 test('[task-nav] a failed task read does not claim the selected child is missing', async (t) => {

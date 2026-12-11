@@ -4,8 +4,8 @@ import { h } from '../shared/react.js';
 import { css } from '../shared/styles.js';
 
 export const codexCss = `
-  .pg-controller-external-chats { margin-top:6px; border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-inset); }
-  .pg-controller-external-chats > summary { display:flex; align-items:center; gap:var(--pg-s8); padding:10px var(--pg-s12); border-radius:inherit; font-size:12.5px; font-weight:600; cursor:pointer; }
+  .pg-controller-external-chats { margin-top:8px; border:1px solid var(--pg-line); border-radius:var(--pg-r8); background:var(--pg-inset); }
+  .pg-controller-external-chats > summary { display:flex; align-items:center; gap:6px; padding:8px 10px; border-radius:inherit; font-size:12px; font-weight:500; color:var(--pg-text); cursor:pointer; }
   .pg-controller-external-chats > summary svg { color:var(--pg-muted); }
   .pg-controller-external-chats[open] > summary { border-bottom:1px solid var(--pg-line); border-bottom-left-radius:0; border-bottom-right-radius:0; }
   .pg-codex-chats { display:grid; gap:var(--pg-s8); padding:var(--pg-s12); border:1px solid var(--pg-line); border-radius:var(--pg-r10); background:var(--pg-panel); overflow-wrap:anywhere; }
