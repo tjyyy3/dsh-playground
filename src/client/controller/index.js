@@ -22,7 +22,7 @@ import { HomePanel, useHomeSections } from '../home/index.js';
 import { controllerNativeAddresses, knownTaskStates, playgroundTaskSessions, resolveControllerDestination } from '../tasks/sessions.js';
 import { AuthoringPanel } from '../authoring/index.js';
 import { challengeProgress } from './challenge-progress.js';
-import { taskState, taskTone } from './task-presentation.js';
+import { calendarTime, taskState, taskTone } from './task-presentation.js';
 import { ControllerAttention, ControllerResultsReader, ControllerRailSchedule, RailProjectionReader, SelectedTaskInspector, WorkspaceTaskQuickList, controllerWorkflowTasks, mergeControllerResults } from './right-rail.js';
 import { CollaborationMap, CollaborationTelemetry } from './collaboration-map.js';
 import { useRequestScope } from '../shared/request-scope.js';
@@ -1018,7 +1018,9 @@ function ControllerPanel(props) {
     telemetry: h(CollaborationTelemetry, { rows: taskRows, controllerRunning: sessions.byId[expectedId]?.running === true, pendingCount: pendingIds.size,
       mapOpen: controllerStage === 'map', onOpen: toggleCollaborationMap }),
     map: h(CollaborationMap, { key: expectedId, rows: tasks?.kind === 'ready' ? tasks.rows : undefined,
-      failed: tasks?.kind === 'unavailable', onRefresh: refreshTaskList, notice: !railVisible && controllerMessage(taskActionStatus),
+      failed: tasks?.kind === 'unavailable',
+      onRefresh: (!railVisible || tasks?.kind === 'unavailable') ? refreshTaskList : undefined,
+      notice: !railVisible && controllerMessage(taskActionStatus),
       projectionError: !railVisible && projectionError,
       updatedAt: tasks?.kind === 'ready' ? taskSnapshot.updatedAt : undefined,
       destination: stageSelection?.sessionId === expectedId && stageSelection.challenge
@@ -1150,6 +1152,8 @@ function ControllerPanel(props) {
           h('header', { className: 'pg-controller-task-head' },
             h('h2', { tabIndex: -1, ref: (node) => { pane.heading = node; } }, msg('任务检查器', 'Task inspector')),
             h('button', { type: 'button', className: 'pg-button pg-controller-refresh', disabled: !expectedId,
+              title: tasks?.kind === 'ready' && taskSnapshot?.updatedAt
+                ? msg(`状态更新于 ${calendarTime(taskSnapshot.updatedAt, language).label}`, `Updated ${calendarTime(taskSnapshot.updatedAt, language).label}`) : undefined,
               'aria-label': msg('刷新任务', 'Refresh tasks'), onClick: refreshTaskList }, refreshIcon(14))),
           h('div', { className: 'pg-controller-task-content' },
             showTaskPane ? h(React.Fragment, null,

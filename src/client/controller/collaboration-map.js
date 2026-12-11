@@ -497,9 +497,13 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
           msg(`仅运行中 (${runningGroups.length} 题 · ${runningCount})`, `Running (${runningGroups.length} · ${runningCount})`)) : null) : null,
       h('div', { className: 'pg-collaboration-challenge' },
         shownGroup ? h('span', { className: 'pg-collaboration-focus-tag' }, msg('当前聚焦', 'Focused')) : null,
-        h('h3', { title: shownGroup ? challengeTitle(shownGroup.challenge) : undefined },
+        h('h3', { title: shownGroup ? `${challengeTitle(shownGroup.challenge)} · ${challengeIdentity(shownGroup.challenge)}` : undefined },
           shownGroup ? challengeTitle(shownGroup.challenge) : msg('协同图谱', 'Collaboration map')),
-        shownGroup ? h('small', { title: challengeIdentity(shownGroup.challenge) }, challengeIdentity(shownGroup.challenge)) : null),
+        shownGroup && entries.some((other) => other.key !== shownGroup.key
+          && (challengeTitle(other.challenge) === challengeTitle(shownGroup.challenge)
+            || other.challenge.id === shownGroup.challenge.id
+            || other.challenge.baseUrl !== shownGroup.challenge.baseUrl))
+          ? h('small', { title: challengeIdentity(shownGroup.challenge) }, challengeIdentity(shownGroup.challenge)) : null),
       shownGroup && renderChallengeActions ? renderChallengeActions(shownGroup) : null,
       onRefresh ? h('button', { type: 'button', className: 'pg-button', onClick: onRefresh,
         title: updated && rows ? msg(`状态更新于 ${updated.label}`, `Updated ${updated.label}`) : undefined },
@@ -584,9 +588,8 @@ export function CollaborationTelemetry({ rows, onOpen, controllerRunning = false
     h('span', { className: 'pg-collaboration-telemetry-count' },
       h('span', { className: 'pg-collaboration-telemetry-dot', 'aria-hidden': true }),
       h('span', { className: 'pg-collaboration-telemetry-label' }, runningLabel)),
-    h('span', { 'aria-hidden': true }, '·'),
     h('span', { className: 'pg-collaboration-telemetry-count', 'data-pending': Boolean(pendingCount) },
-      h('span', { className: 'pg-collaboration-telemetry-dot', 'aria-hidden': true }),
+      pendingCount ? h('span', { className: 'pg-collaboration-telemetry-dot', 'aria-hidden': true }) : null,
       msg(`${pendingCount} 待处理`, `${pendingCount} pending`)),
     h('span', { className: 'pg-collaboration-caption', title: caption }, caption)));
 }

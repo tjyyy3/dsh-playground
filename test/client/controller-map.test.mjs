@@ -1341,3 +1341,24 @@ test('[hub] only one hover summary opens at a time and clicking blank canvas cle
   canvas.props.onClick({ target: { closest: () => null } });
   assert.equal(cardOf('w1').props['aria-pressed'], false, 'clicking blank canvas clears selection');
 });
+
+test('[B18 B19] toolbar avoids duplicate refresh and raw slug noise while telemetry drops double bullets', async (t) => {
+  const rows = [
+    { childId: 'w1', label: 'Worker 1', state: 'settled', challenge: { id: 'slug-unique', title: 'Unique challenge', baseUrl: railBase } },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const challengeHead = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-challenge');
+  assert.equal(f.find(challengeHead, (node) => node.type === 'small'), undefined, 'unique title hides raw challenge slug');
+  assert.match(f.find(challengeHead, (node) => node.type === 'h3').props.title, /slug-unique/);
+  assert.equal(buttonLabeled(f, panel.map(), '刷新任务'), undefined, 'omits duplicate refresh button while right rail is visible');
+  const telemetry = f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  assert.equal(findAll(telemetry, (node) => node.props?.className === 'pg-collaboration-telemetry-dot').length, 1,
+    'omits redundant second dot when pending count is zero');
+  assert.doesNotMatch(text(telemetry), /运行中\s*·\s*0\s*待处理/);
+  const failedPanel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'w1', label: 'Worker 1', state: 'ended',
+    liveEnd: { stopReason: 'error' }, challenge: rows[0].challenge }] });
+  const pendingTelemetry = failedPanel.f.find(failedPanel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  assert.equal(findAll(pendingTelemetry, (node) => node.props?.className === 'pg-collaboration-telemetry-dot').length, 2,
+    'shows warning dot when pending items exist');
+});
