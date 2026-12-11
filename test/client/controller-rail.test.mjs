@@ -129,7 +129,7 @@ test('task detail renders only the current reply as markdown and preserves raw h
   assert.ok(f.find(tree, (node) => node.type === 'details' && text(node).includes(raw)));
 });
 
-test('[B15] settled task renders a cleaned historical summary, copy action and raw notification', async (t) => {
+test('[B15] settled task renders a cleaned historical summary, inline copy state and raw notification', async (t) => {
   const raw = 'Background subagent xrd finished.\nIts closing message:\n## **已完成 fix_figure.py 验证**\n全部样例通过。';
   const rows = [{ childId: 'settled', label: 'XRD repair', state: 'settled', provider: 'dsh',
     caption: { text: '已收到历史结果', source: 'host' }, terminalText: raw }];
@@ -138,7 +138,7 @@ test('[B15] settled task renders a cleaned historical summary, copy action and r
   panel.selectTask('settled');
   const summary = f.find(panel.inspector(), (node) => node.props?.className === 'pg-controller-historical-summary');
   assert.equal(text(summary), '已完成 fix_figure.py 验证');
-  assert.match(text(panel.inspector()), /上次交付摘要.*摘自保存的历史通知/);
+  assert.match(text(panel.inspector()), /上次交付摘要.*摘自历史通知.*本轮运行尚未核实/);
   assert.equal(text(panel.inspector()).split('已收到历史结果').length - 1, 1);
   assert.equal(text(f.find(panel.inspector(), (node) => node.type === 'details')).includes(raw), true);
   const copied = [];
@@ -147,6 +147,18 @@ test('[B15] settled task renders a cleaned historical summary, copy action and r
   t.after(() => Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: originalClipboard }));
   await buttonLabeled(f, panel.inspector(), '复制摘要').props.onClick();
   assert.deepEqual(copied, ['已完成 fix_figure.py 验证']);
+  assert.equal(buttonLabeled(f, panel.inspector(), '✓ 已复制').props['data-copied'], 'true');
+
+  const duplicatePanel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'dup', label: 'Dup task', state: 'settled', provider: 'dsh',
+    caption: { text: '**已完成 fix_figure.py 验证**', source: 'agent' }, terminalText: raw }] });
+  duplicatePanel.selectTask('dup');
+  const inspectorTextWithoutRaw = text(duplicatePanel.inspector()).replace(raw, '');
+  assert.equal(inspectorTextWithoutRaw.split('已完成 fix_figure.py 验证').length - 1, 1);
+
+  const emptyFencesPanel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'fences', label: 'Fences task', state: 'settled', provider: 'dsh',
+    caption: { text: '已收到历史结果', source: 'host' }, terminalText: '```\n```' }] });
+  emptyFencesPanel.selectTask('fences');
+  assert.match(text(emptyFencesPanel.inspector()), /暂无可摘录正文/);
 });
 
 test('Instrument cards map providers and preserve other provider names', async (t) => {
@@ -215,11 +227,24 @@ test('[P6 Q4A] quick-list groups recent work and switches tasks from chat in one
   assert.equal(text(f.find(panel.inspector(), (node) => node.type === 'h2')), 'Running task');
   assert.equal(context().challengeId, railChallenge.id);
   assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-native-stage').props.style.display, 'flex');
+  let restoredFocus = false;
+  task('running').props.ref({ getClientRects: () => [{ width: 200, height: 40 }], focus: () => { restoredFocus = true; } });
   buttonLabeled(f, panel.inspector(), '关闭详情').props.onClick();
+  panel.sidebar();
+  for (const effect of f.effects.splice(0)) {
+    if (effect.deps?.length === 3 && effect.deps[0] === '' && effect.deps[1] === true && effect.deps[2] === 'chat') effect();
+  }
+  assert.equal(restoredFocus, true);
   assert.ok(quickList());
-  assert.doesNotMatch(text(panel.inspector()), /在协同图谱选择任务/);
+  assert.equal(panel.inspector(), null);
   assert.equal(f.find(quickList(), (node) => node.props?.['aria-pressed'] === true), undefined);
   assert.equal(context().challengeId, undefined);
+  assert.match(text(task('running')), /运行中/);
+
+  // Archiving the currently selected task hides stale details and shows unavailable guidance.
+  task('done').props.onClick();
+  panel.props.useWorkspaces = (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }], archivedSessionIds: ['archived', 'done'] });
+  assert.match(text(panel.inspector()), /所选子任务已不可见/);
 });
 
 test('[P6 Q4A] empty guidance remains only when the workspace truly has no tasks', async (t) => {
@@ -265,10 +290,10 @@ test('[review-144] running native children allow only the matching quota confirm
   assert.deepEqual(calls, [{ action: 'confirm_quota', requestId: railQuota.requestId, sessionId: railSession }]);
 });
 
-test('[right-rail] renders only the quiet line when no action is required', async (t) => {
+test('[right-rail] omits empty attention clutter when no action is required', async (t) => {
   const { rail, f, renderElement } = await rightRailFixture(t, { rows: [] });
   const attention = f.find(rail, (node) => node.type?.name === 'ControllerAttention');
-  assert.equal(text(renderElement(attention)), '没有需要你处理的事');
+  assert.equal(renderElement(attention), null);
 });
 
 test('[right-rail] confirms the existing quota request and displays the recorded count and limit', async (t) => {

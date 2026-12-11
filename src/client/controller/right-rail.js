@@ -11,9 +11,9 @@ import { TaskWorkflow } from '../tasks/workflow.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
 import { calendarTime, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone, stopReasonLabels } from './task-presentation.js';
 import { taskCaption } from './task-caption.js';
-import { currentReply, historicalExcerpt, taskEvidence } from './task-evidence.js';
+import { cleanCaption, currentReply, historicalExcerpt, taskEvidence } from './task-evidence.js';
 
-export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect }) {
+export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs }) {
   const groups = new Map();
   const unlinked = [];
   const taskUpdated = (row) => Math.max(0, ...[row.updatedAt, row.liveEnd?.updatedAt, row.liveEnd?.endedAt,
@@ -35,42 +35,67 @@ export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect }) {
     || Math.max(...b.rows.map(taskUpdated)) - Math.max(...a.rows.map(taskUpdated)));
   if (unlinked.length) entries.push({ key: 'unlinked', rows: unlinked });
   if (!entries.length) return null;
-  return h('section', { className: 'pg-workspace-tasks', 'data-rail-section': 'workspace-tasks', 'data-compact': Boolean(selectedTask), 'aria-label': msg('本工作区任务速览', 'Workspace tasks') },
-    h('h2', null, msg('本工作区任务速览', 'Workspace tasks')),
+  const totalCount = entries.reduce((sum, group) => sum + group.rows.length, 0);
+  const compact = Boolean(selectedTask);
+  return h('section', { className: 'pg-workspace-tasks', 'data-rail-section': 'workspace-tasks', 'data-compact': compact, 'aria-label': msg('本工作区任务速览', 'Workspace tasks') },
+    h('header', { className: 'pg-workspace-tasks-head' },
+      h('h2', null, msg('本工作区任务速览', 'Workspace tasks')),
+      h('span', { className: 'pg-workspace-tasks-count' }, String(totalCount))),
     h('div', { className: 'pg-workspace-task-groups' }, entries.map((group) => h('section', { key: group.key, className: 'pg-workspace-task-group' },
       h('h3', null, group.challenge ? challengeName(group.rows[0]) : msg('未关联赛题', 'No linked challenge')),
       h('div', null, group.rows.sort(byRecent).map((row) => h('button', {
         type: 'button', key: row.childId, className: 'pg-workspace-task', 'data-task-id': row.childId,
+        ref: rowRefs ? (node) => { if (node) rowRefs.set(row.childId, node); else rowRefs.delete(row.childId); } : undefined,
         'aria-pressed': row.childId === selectedTask, onClick: () => onSelect(row),
       },
       h('span', { className: 'pg-workspace-task-heading' },
         h('span', { className: 'pg-workspace-task-dot', 'data-tone': taskTone(row), 'aria-hidden': true }),
-        h('strong', null, row.label || row.childId)),
-      h('span', { className: 'pg-workspace-task-summary' }, taskCaption(row)))))))));
+        h('strong', null, row.label || row.childId),
+        h('span', { className: 'pg-sr-only' }, ` · ${taskState(row)}`)),
+      !compact ? h('span', { className: 'pg-workspace-task-summary' }, taskCaption(row)) : null)))))));
 }
 
 export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot }) {
   const language = usePluginLanguage();
-  const [feedback, setFeedback] = React.useState('');
+  const [copyError, setCopyError] = React.useState('');
+  const [copiedKey, setCopiedKey] = React.useState('');
+  const copyTimer = React.useRef(null);
   const scope = useRequestScope([row?.childId, row?.liveEnd, row?.terminalText]);
-  const copy = async (value) => {
+  React.useEffect(() => () => { clearTimeout(copyTimer.current); }, []);
+  React.useEffect(() => {
+    clearTimeout(copyTimer.current);
+    setCopiedKey('');
+    setCopyError('');
+  }, [scope]);
+  const copy = async (key, value) => {
+    clearTimeout(copyTimer.current);
+    setCopyError('');
     try {
       await navigator.clipboard.writeText(value);
-      if (scope.isCurrent()) setFeedback(msg('已复制', 'Copied'));
+      if (scope.isCurrent()) {
+        setCopiedKey(key);
+        copyTimer.current = setTimeout(() => {
+          if (scope.isCurrent()) setCopiedKey((previous) => previous === key ? '' : previous);
+        }, 2500);
+      }
     } catch {
-      if (scope.isCurrent()) setFeedback(msg('无法复制，请选择文本后复制。', 'Could not copy. Select the text to copy it.'));
+      if (scope.isCurrent()) {
+        setCopiedKey('');
+        setCopyError(msg('无法复制，请选择文本后复制。', 'Could not copy. Select the text to copy it.'));
+      }
     }
   };
   const open = async () => {
-    setFeedback('');
+    setCopyError('');
     try { await openConversation(); }
-    catch { if (scope.isCurrent()) setFeedback(msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')); }
+    catch { if (scope.isCurrent()) setCopyError(msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')); }
   };
   const evidence = row && taskEvidence(row);
   const output = row && currentReply(row);
   const historicalSummary = !output && row?.state === 'settled' && row.terminalText ? historicalExcerpt(row.terminalText) : '';
   const genericHistoricalCaption = row?.state === 'settled'
     && ['已收到历史结果', 'Received a previous result'].includes(row.caption?.text);
+  const duplicateHistoricalCaption = Boolean(historicalSummary && row?.caption?.text && cleanCaption(row.caption.text) === historicalSummary);
   const time = row && taskRunningTime(row, language);
   const reason = row && stopReasonLabels()[row.state === 'ended' ? row.liveEnd?.stopReason
     : row.state === 'settled' ? row.noticeStopReason : undefined];
@@ -78,11 +103,23 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
     : failed ? msg('无法读取任务，请刷新后重试。', 'Could not load tasks. Refresh to retry.')
     : selected ? msg('所选子任务已不可见，请刷新任务或选择其他任务。', 'The selected task is unavailable. Refresh or choose another task.')
     : hasTasks ? '' : msg('在协同图谱选择任务，查看它的进度与结果。', 'Select a task in the collaboration map to inspect its progress and results.');
+  if (!row && !emptyGuidance) return null;
+  const historicalFootnote = [
+    msg('摘自历史通知', 'From saved notice'),
+    reason ? (row.state === 'settled' ? msg(`上次运行：${reason.detail}`, `Previous run: ${reason.detail}`) : reason.detail) : null,
+    msg('本轮运行尚未核实', 'Current run unverified'),
+  ].filter(Boolean).join(' · ');
+  const copyButton = (key, label, value) => h('button', {
+    type: 'button',
+    className: 'pg-button pg-toggle pg-inline-copy',
+    'data-copied': copiedKey === key ? 'true' : undefined,
+    onClick: () => copy(key, value),
+  }, copiedKey === key ? msg('✓ 已复制', '✓ Copied') : label);
   return h('section', { className: 'pg-controller-inspector', 'data-rail-section': 'inspector', 'aria-label': msg('任务检查器', 'Task inspector') },
     h('header', { className: 'pg-inspector-head' },
       h('h2', { tabIndex: -1, ref: headingRef }, row?.label || msg('任务详情', 'Task details')),
       selected ? h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: onClose }, msg('关闭详情', 'Close details')) : null),
-    !row ? emptyGuidance ? h('p', { role: 'status', className: 'pg-note' }, emptyGuidance) : null : h(React.Fragment, null,
+    !row ? h('p', { role: 'status', className: 'pg-note' }, emptyGuidance) : h(React.Fragment, null,
       row.challenge ? h('p', { className: 'pg-note' }, challengeName(row), ' · ', row.challenge.id) : null,
       h('div', { className: 'pg-inspector-meta' },
         h('span', { className: 'pg-badge', 'data-tone': taskTone(row) }, taskState(row)),
@@ -91,32 +128,33 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
         h('span', null, taskProvider(row, language))),
       time ? h('time', { dateTime: time.dateTime, title: time.title },
         time.duration ? msg(`本轮开始于 ${time.title} · 本轮用时 ${time.duration}`, `Run started ${time.title} · Current run ${time.duration}`) : time.label) : null,
-      row.caption?.text && !genericHistoricalCaption ? h('p', { className: 'pg-note' }, row.caption.text) : null,
+      row.caption?.text && !genericHistoricalCaption && !duplicateHistoricalCaption ? h('p', { className: 'pg-note' }, row.caption.text) : null,
       cwd ? h('details', { className: 'pg-controller-directory' },
         h('summary', null, msg('工作目录', 'Working directory')),
         h('code', null, cwd),
-        h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: () => copy(cwd) }, msg('复制路径', 'Copy path'))) : null,
+        copyButton('cwd', msg('复制路径', 'Copy path'), cwd)) : null,
       h('div', { className: 'pg-actions' },
         openConversation ? h('button', { type: 'button', className: 'pg-button', onClick: open }, msg('打开子智能体对话', 'Open subagent chat')) : null,
         openHistory ? h('button', { type: 'button', className: 'pg-button', onClick: openHistory }, msg('查看提交记录', 'View submission history')) : null),
       output || historicalSummary ? h('section', { className: 'pg-controller-result' },
-        h('h3', null, output ? msg('返回结果', 'Result') : msg('上次交付摘要', 'Last reported summary')),
-        output ? h(React.Fragment, null,
-        h('div', { className: 'pg-controller-markdown' }, typeof renderFactorySlot === 'function'
-          ? renderFactorySlot('conversation.chat.reasoning.content', { text: output, running: false }, { fallback: h('pre', null, output) }) : h('pre', null, output)),
-        h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: () => copy(output) }, msg('复制结果', 'Copy result'))) : h(React.Fragment, null,
-        h('p', { className: 'pg-note' }, msg('摘自保存的历史通知', 'From the saved historical notification')),
-        h('p', { className: 'pg-controller-historical-summary' }, historicalSummary),
-        h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: () => copy(historicalSummary) }, msg('复制摘要', 'Copy summary')))) :
+        h('div', { className: 'pg-controller-result-head' },
+          h('h3', null, output ? msg('返回结果', 'Result') : msg('上次交付摘要', 'Last reported summary')),
+          output ? copyButton('result', msg('复制结果', 'Copy result'), output)
+            : copyButton('summary', msg('复制摘要', 'Copy summary'), historicalSummary)),
+        output ? h('div', { className: 'pg-controller-markdown' }, typeof renderFactorySlot === 'function'
+          ? renderFactorySlot('conversation.chat.reasoning.content', { text: output, running: false }, { fallback: h('pre', null, output) }) : h('pre', null, output))
+          : h(React.Fragment, null,
+            h('p', { className: 'pg-controller-historical-summary' }, historicalSummary),
+            h('p', { className: 'pg-note' }, historicalFootnote))) :
         h('p', { className: 'pg-note' }, row.state === 'running' ? msg('原任务正在执行，结果将在回传后显示。', 'The task is running. Its result will appear after it returns.')
           : row.state === 'ended' ? msg('本轮已结束，暂未取得回复正文。', 'This run ended without a readable reply.')
-          : row.terminalText ? msg('本轮运行尚未核实，可展开历史通知核对。', 'The current run is unverified. Expand the earlier notification to verify it.')
+          : row.terminalText ? msg('本轮运行尚未核实，历史通知中暂无可摘录正文，可展开下方原始通知查看。', 'The current run is unverified. No readable excerpt was found in the historical notification; expand the raw notification below.')
             : msg('尚未取得本轮运行记录，这不表示任务失败。', 'No current run record is available. This does not mean the task failed.')),
-      historicalSummary ? h('p', { className: 'pg-note' }, msg('本轮运行尚未核实，历史通知仅记录上次结果。', 'The current run is unverified. This notification reports an earlier result.')) : null,
-      reason ? h('p', { className: 'pg-note' }, row.state === 'settled' ? msg('上次运行：', 'Previous run: ') : '', reason.detail) : null,
+      !historicalSummary && reason ? h('p', { className: 'pg-note' }, row.state === 'settled' ? msg('上次运行：', 'Previous run: ') : '', reason.detail) : null,
       row.terminalText ? h('details', { className: 'pg-controller-raw' },
         h('summary', null, msg('历史原始通知', 'Notification history')), h('pre', null, row.terminalText)) : null),
-    feedback ? h('p', { className: 'pg-note', role: 'status' }, feedback) : null);
+    h('span', { className: 'pg-sr-only', role: 'status' }, copiedKey ? msg('已复制', 'Copied') : ''),
+    copyError ? h('p', { className: 'pg-note', role: 'status' }, copyError) : null);
 }
 
 function challengeName(row) {
@@ -179,11 +217,10 @@ export function ControllerAttention({ tasks, failures, useSessionAccess, workspa
       openable ? h('button', { type: 'button', className: 'pg-button',
         onClick: () => openConversation(row) }, msg('打开对话', 'Open chat')) : null);
   });
-  const empty = h('p', { className: 'pg-rail-quiet' }, msg('没有需要你处理的事', 'Nothing needs your attention'));
-  if (!quota.length && !cards.length) return empty;
+  if (!quota.length && !cards.length) return null;
   const hasAttention = Boolean(shown.size || cards.length);
-  return h('section', { className: 'pg-rail-attention', 'data-rail-section': 'attention' },
-    hasAttention ? h('h2', null, msg('等你处理', 'Needs your attention')) : empty, quota, cards);
+  return h('section', { className: 'pg-rail-attention', 'data-rail-section': 'attention', hidden: !hasAttention },
+    hasAttention ? h('h2', null, msg('等你处理', 'Needs your attention')) : null, quota, cards);
 }
 
 export function RailProjectionReader({ sessionId, useSessionAccess, refreshProjections, taskRetry, childRevision, projectionState, onErrorChange }) {
@@ -327,11 +364,17 @@ export function ControllerRailSchedule({ platformBase, readNotices, refresh, tas
   const withActiveRounds = new Set(active.map(({ item }) => item.parentKey).filter(Boolean));
   const deadlines = active.filter(({ item }) => !withActiveRounds.has(item.key))
     .sort((a, b) => (a.end.ms ?? Infinity) - (b.end.ms ?? Infinity));
-  return deadlines.length ? h('section', { className: 'pg-rail-section', 'data-rail-section': 'schedule' },
-    h('h2', null, msg('比赛节奏', 'Competition deadlines')),
+  if (!deadlines.length) return null;
+  const firstEnd = deadlines[0].end;
+  const firstTime = firstEnd.ms === null ? { title: deadlines[0].item.endAt } : calendarTime(firstEnd.ms, language);
+  return h('details', { className: 'pg-rail-schedule', 'data-rail-section': 'schedule' },
+    h('summary', null,
+      h('span', { className: 'pg-rail-schedule-title' }, msg('比赛节奏', 'Competition deadlines')),
+      h('span', { className: 'pg-rail-schedule-meta' }, msg(`最近 ${firstTime.title}`, `Next ${firstTime.title}`)),
+      h('span', { className: 'pg-rail-schedule-count' }, String(deadlines.length))),
     h('ul', null, deadlines.map(({ item, end }) => {
       const time = end.ms === null ? { dateTime: item.endAt, title: item.endAt } : calendarTime(end.ms, language);
       return h('li', { key: item.key }, h('strong', null, msg(item.titleZh || item.title, item.title || item.titleZh)),
         h('small', null, msg('截止 ', 'Deadline '), h('time', { dateTime: time.dateTime }, time.title)));
-    }))) : null;
+    })));
 }
