@@ -505,14 +505,23 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       h('div', { className: 'pg-score-title' },
         h('h2', { tabIndex: headingRef ? -1 : undefined, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId),
         h('p', null, `#${attempt.id} · ${status}`)),
-      onClose ? button(msg('关闭', 'Close'), () => { if (active && scope.isCurrent()) onClose(); },
-        { className: 'pg-button pg-score-close', 'aria-label': msg('关闭评分详情', 'Close scorecard') }) : null),
+      onClose ? h('button', {
+        type: 'button',
+        className: 'pg-button pg-score-close',
+        'aria-label': msg('关闭评分详情', 'Close scorecard'),
+        title: msg('关闭评分详情', 'Close scorecard'),
+        onClick: () => { if (active && scope.isCurrent()) onClose(); },
+      }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+        h('path', { d: 'M4 4l8 8M12 4l-8 8', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }))) : null),
     heroScore !== undefined ? h('div', { className: 'pg-score-hero' },
       h('div', { className: 'pg-score-hero-row' },
         h('span', { className: 'pg-score-hero-label' }, heroIsFinal ? msg('最终分数', 'Final score') : msg('参考分（非最终分）', 'Reference score (not final)')),
         h('div', { className: heroIsFinal ? 'pg-score-total' : 'pg-submit-reference-score' },
           h('strong', { title: heroCompact !== heroScore ? heroRawLabel : undefined },
-            formatAttemptScore(heroCompact, heroDenominator)))),
+            ...[
+              formatAttemptScore(heroCompact),
+              ...(heroDenominator !== undefined ? [h('small', { key: 'max' }, `/ ${heroDenominator}`)] : []),
+            ]))),
       fresh && manual ? h('small', { className: 'pg-score-manual' }, msg('主办方手动设定', 'Set manually by the organizer')) : null,
       heroIsFinal && topScore !== undefined ? h(React.Fragment, null,
         sotaScale > 0 ? h('div', {
@@ -549,7 +558,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
             'aria-valuemin': 0,
             'aria-valuemax': 100,
             'aria-label': metricLabel(label),
-          }, h('span', { className: 'pg-score-bar-fill', 'data-complete': score >= 1 ? 'true' : undefined, style: { width: `${pct}%` } })) : null);
+          }, h('span', { className: 'pg-score-bar-fill', style: { width: `${pct}%` } })) : null);
       })) : null,
     current.error ? h('p', { className: 'pg-error', role: 'alert' }, current.error)
       : h('div', { className: 'pg-submit-feedback' },

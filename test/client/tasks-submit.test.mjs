@@ -360,7 +360,7 @@ test('[B21] the close control expands history and a row restores its scorecard',
 
   const en = await submitFixture(t, { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } });
   const english = en.renderElement(en.component(en.renderElement(en.openScores(), { history: { items: [submitFinal] } }), 'Scorecard'));
-  assert.equal(text(en.find(english, (node) => node.type === 'button' && node.props['aria-label'] === 'Close scorecard')), 'Close');
+  assert.equal(en.find(english, (node) => node.type === 'button' && node.props['aria-label'] === 'Close scorecard').props.title, 'Close scorecard');
   const { submitCss } = await import('../../src/client/tasks/submit-styles.js');
   assert.match(submitCss, /\.pg-submit-scoring-grid\[data-score-dismissed=true\] \{ grid-template-columns:minmax\(0,1fr\); \}/);
   assert.match(submitCss, /\.pg-workbench\.pg-submit-page \{ padding-bottom:32px; scroll-padding-bottom:32px; \}/);
@@ -375,7 +375,7 @@ test('[B21] dimension rows wrap cleanly, use 2-decimal precision with raw toolti
   const card = await f.mount(f.component(f.renderElement(f.openScores(), { history: { items: [attempt] },
     query: async (input) => input.action === 'challenge_leaderboard' ? { ok: true, challengeId: 'fixture', sampleCount: 10, topScore: 100 } : attempt }), 'Scorecard'));
   const total = f.find(card, (node) => node.props?.className === 'pg-score-total');
-  assert.equal(text(f.find(total, (node) => node.type === 'strong')), '61.67 / 100');
+  assert.equal(text(total), '61.67 / 100');
   assert.equal(f.find(total, (node) => node.type === 'strong').props.title, '61.666667 / 100');
   const sotaTrack = f.find(card, (node) => node.props?.className === 'pg-score-sota-track');
   assert.ok(sotaTrack, 'renders visual SOTA gap track');
@@ -402,10 +402,10 @@ test('[B21] dimension rows wrap cleanly, use 2-decimal precision with raw toolti
   const { submitCss } = await import('../../src/client/tasks/submit-styles.js');
   assert.match(submitCss, /\.pg-score-heading \{ display:flex; flex-wrap:nowrap;/);
   assert.match(submitCss, /\.pg-submit-dimensions li \{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
-  assert.match(submitCss, /\.pg-submit-dimensions li > span \{ overflow-wrap:break-word; \}/);
+  assert.match(submitCss, /\.pg-submit-dimensions li > span \{ overflow-wrap:break-word;/);
   assert.match(submitCss, /\.pg-score-bar-track \{ grid-column:1 \/ -1; height:7px;/);
-  assert.match(submitCss, /\.pg-score-sota-track \{[^}]*height:8px;/);
-  assert.match(submitCss, /\.pg-submit-dimensions strong \{[^}]*white-space:nowrap; font-variant-numeric:tabular-nums/);
+  assert.match(submitCss, /\.pg-score-sota-track \{[^}]*height:7px;/);
+  assert.match(submitCss, /\.pg-submit-dimensions strong \{[^}]*white-space:nowrap;[^}]*font-variant-numeric:tabular-nums/);
 });
 
 test('[submit-page] clicking a submission row opens its score while the comparison checkbox remains independent', async (t) => {
