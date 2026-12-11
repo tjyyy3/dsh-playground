@@ -11,7 +11,7 @@ import { TaskWorkflow } from '../tasks/workflow.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
 import { calendarTime, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone, stopReasonLabels } from './task-presentation.js';
 import { taskCaption } from './task-caption.js';
-import { cleanCaption, currentReply, historicalExcerpt, taskEvidence } from './task-evidence.js';
+import { currentReply, historicalExcerpt, taskEvidence } from './task-evidence.js';
 
 export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs }) {
   const groups = new Map();
@@ -69,6 +69,7 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
   }, [scope]);
   const copy = async (key, value) => {
     clearTimeout(copyTimer.current);
+    setCopiedKey('');
     setCopyError('');
     try {
       await navigator.clipboard.writeText(value);
@@ -95,7 +96,8 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
   const historicalSummary = !output && row?.state === 'settled' && row.terminalText ? historicalExcerpt(row.terminalText) : '';
   const genericHistoricalCaption = row?.state === 'settled'
     && ['已收到历史结果', 'Received a previous result'].includes(row.caption?.text);
-  const duplicateHistoricalCaption = Boolean(historicalSummary && row?.caption?.text && cleanCaption(row.caption.text) === historicalSummary);
+  const duplicateHistoricalCaption = Boolean(historicalSummary && row?.caption?.text
+    && historicalExcerpt(row.caption.text) === historicalSummary);
   const time = row && taskRunningTime(row, language);
   const reason = row && stopReasonLabels()[row.state === 'ended' ? row.liveEnd?.stopReason
     : row.state === 'settled' ? row.noticeStopReason : undefined];
@@ -153,7 +155,7 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
       !historicalSummary && reason ? h('p', { className: 'pg-note' }, row.state === 'settled' ? msg('上次运行：', 'Previous run: ') : '', reason.detail) : null,
       row.terminalText ? h('details', { className: 'pg-controller-raw' },
         h('summary', null, msg('历史原始通知', 'Notification history')), h('pre', null, row.terminalText)) : null),
-    h('span', { className: 'pg-sr-only', role: 'status' }, copiedKey ? msg('已复制', 'Copied') : ''),
+    h('span', { className: 'pg-sr-only', role: 'status', 'aria-atomic': 'true' }, copiedKey ? msg('已复制', 'Copied') : ''),
     copyError ? h('p', { className: 'pg-note', role: 'status' }, copyError) : null);
 }
 

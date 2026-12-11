@@ -32,7 +32,7 @@ export function historicalExcerpt(text) {
     lines.splice(0, 2);
   }
   for (const line of lines) {
-    const plain = cleanCaption(line).replace(/^(?:[-*+]\s+|\d+[.)]\s+|>\s*)/, '').trim();
+    const plain = cleanCaption(line.replace(/^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)/, '')).trim();
     if (!plain || /^(?:`{3,}|~{3,})/.test(plain) || /^[\s#*>_`~+\-]+$/.test(plain) || /^\d+[.)]$/.test(plain)) continue;
     const chars = Array.from(plain);
     return chars.length > 140 ? `${chars.slice(0, 139).join('')}…` : chars.join('');

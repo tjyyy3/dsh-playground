@@ -156,6 +156,7 @@ ${embeddedThemeCss}
   .pg-workspace-task-group > div { display:grid; gap:3px; }
   .pg-workspace-task { box-sizing:border-box; display:grid; gap:2px; width:100%; min-width:0; padding:7px 9px; border:1px solid transparent; border-radius:var(--pg-r6); background:transparent; color:var(--pg-text); text-align:left; font:inherit; cursor:pointer; }
   .pg-workspace-task:hover { background:var(--pg-hover); }
+  .pg-workspace-task:focus-visible { outline:2px solid var(--pg-accent); outline-offset:-2px; }
   .pg-workspace-task[aria-pressed=true] { border-color:var(--pg-accent); background:var(--pg-hover); }
   .pg-workspace-task-heading { display:flex; align-items:center; gap:6px; min-width:0; }
   .pg-workspace-task-heading strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:600; }

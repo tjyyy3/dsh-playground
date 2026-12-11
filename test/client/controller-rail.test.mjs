@@ -150,10 +150,17 @@ test('[B15] settled task renders a cleaned historical summary, inline copy state
   assert.equal(buttonLabeled(f, panel.inspector(), '✓ 已复制').props['data-copied'], 'true');
 
   const duplicatePanel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'dup', label: 'Dup task', state: 'settled', provider: 'dsh',
-    caption: { text: '**已完成 fix_figure.py 验证**', source: 'agent' }, terminalText: raw }] });
+    caption: { text: '- **已完成 fix_figure.py 验证**', source: 'agent' }, terminalText: raw }] });
   duplicatePanel.selectTask('dup');
   const inspectorTextWithoutRaw = text(duplicatePanel.inspector()).replace(raw, '');
   assert.equal(inspectorTextWithoutRaw.split('已完成 fix_figure.py 验证').length - 1, 1);
+
+  const longLine = '交付结果：' + 'A'.repeat(160);
+  const longDupPanel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'long-dup', label: 'Long task', state: 'settled', provider: 'dsh',
+    caption: { text: `- ${longLine}`, source: 'agent' }, terminalText: `# Result\n- ${longLine}` }] });
+  longDupPanel.selectTask('long-dup');
+  const longSummary = text(longDupPanel.f.find(longDupPanel.inspector(), (node) => node.props?.className === 'pg-controller-historical-summary'));
+  assert.equal(text(longDupPanel.inspector()).replace(`# Result\n- ${longLine}`, '').split(longSummary).length - 1, 1);
 
   const emptyFencesPanel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'fences', label: 'Fences task', state: 'settled', provider: 'dsh',
     caption: { text: '已收到历史结果', source: 'host' }, terminalText: '```\n```' }] });
@@ -241,10 +248,14 @@ test('[P6 Q4A] quick-list groups recent work and switches tasks from chat in one
   assert.equal(context().challengeId, undefined);
   assert.match(text(task('running')), /运行中/);
 
-  // Archiving the currently selected task hides stale details and shows unavailable guidance.
+  // Archiving the currently selected task hides stale details, shows unavailable guidance,
+  // and expands the quick-list back to its normal summary view.
   task('done').props.onClick();
+  assert.equal(quickList().props['data-compact'], true);
   panel.props.useWorkspaces = (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Fixture workspace' }], archivedSessionIds: ['archived', 'done'] });
   assert.match(text(panel.inspector()), /所选子任务已不可见/);
+  assert.equal(quickList().props['data-compact'], false);
+  assert.ok(f.find(quickList(), (node) => node.props?.className === 'pg-workspace-task-summary'));
 });
 
 test('[P6 Q4A] empty guidance remains only when the workspace truly has no tasks', async (t) => {

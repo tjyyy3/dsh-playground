@@ -1157,7 +1157,7 @@ function ControllerPanel(props) {
               projectionError ? h('p', { className: 'pg-error', role: 'alert', 'data-projection-errors': true }, projectionError) : null,
               failureOpen && failureOpen === failureOpenScope ? h('p', { className: 'pg-error', role: 'alert' },
                 msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')) : null,
-              h(WorkspaceTaskQuickList, { rows: workspaceTasks, selectedTask, rowRefs: pane.quickRows, onSelect: (item) => { pane.origin = 'quick-list'; openDetailsRow(item); } }),
+              h(WorkspaceTaskQuickList, { rows: workspaceTasks, selectedTask: row?.childId ?? '', rowRefs: pane.quickRows, onSelect: (item) => { pane.origin = 'quick-list'; openDetailsRow(item); } }),
               taskInspector,
               taskRailStatus,
               showOnboarding ? h('button', { type: 'button', className: 'pg-button', onClick: () => browse() }, msg('浏览赛题', 'Browse challenges')) : null,
