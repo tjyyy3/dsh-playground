@@ -66,10 +66,10 @@ export function SotaSummary({ query, challenge, account, active = true, revision
 }
 
 const summaryCss = `
-.pg-sota-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;margin:0;padding:8px 11px;border:1px solid var(--pg-line);border-radius:var(--pg-r8);background:var(--pg-inset);color:var(--pg-muted);font:12px/1.4 var(--pg-font-body);font-variant-numeric:tabular-nums}
-.pg-sota-metrics{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:6px;min-width:0}
-.pg-sota-value{font-family:var(--pg-font-mono);font-size:13px;font-weight:600;color:var(--pg-text)}
+.pg-sota-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;min-width:0;margin:0;padding:8px 11px;border:1px solid var(--pg-line);border-radius:var(--pg-r8);background:var(--pg-inset);color:var(--pg-muted);font:12px/1.4 var(--pg-font-body);font-variant-numeric:tabular-nums}
+.pg-sota-metrics{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px;min-width:0;overflow-wrap:anywhere}
+.pg-sota-value{font-family:var(--pg-font-mono);font-size:13px;font-weight:600;color:var(--pg-text);overflow-wrap:anywhere}
 .pg-sota-sep{color:var(--pg-label)}
-.pg-sota-track{flex:1;max-width:136px;min-width:44px;height:6px;border-radius:999px;background:var(--pg-panel);border:1px solid var(--pg-line);overflow:hidden}
+.pg-sota-track{flex:1 1 64px;max-width:136px;min-width:0;height:6px;border-radius:999px;background:var(--pg-panel);border:1px solid var(--pg-line);overflow:hidden}
 .pg-sota-track>span{display:block;height:100%;border-radius:999px;background:var(--pg-accent)}
 `;
