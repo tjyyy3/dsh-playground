@@ -113,30 +113,31 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
   ].filter(Boolean).join(' · ');
   const copyButton = (key, label, value) => h('button', {
     type: 'button',
-    className: 'pg-button pg-toggle pg-inline-copy',
+    className: 'pg-button pg-inline-copy',
     'data-copied': copiedKey === key ? 'true' : undefined,
     onClick: () => copy(key, value),
   }, copiedKey === key ? msg('✓ 已复制', '✓ Copied') : label);
   return h('section', { className: 'pg-controller-inspector', 'data-rail-section': 'inspector', 'aria-label': msg('任务检查器', 'Task inspector') },
     h('header', { className: 'pg-inspector-head' },
-      h('h2', { tabIndex: -1, ref: headingRef }, row?.label || msg('任务详情', 'Task details')),
-      selected ? h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: onClose }, msg('关闭详情', 'Close details')) : null),
+      h('div', { className: 'pg-inspector-title-group' },
+        h('h2', { tabIndex: -1, ref: headingRef }, row?.label || msg('任务详情', 'Task details')),
+        row?.challenge ? h('p', { className: 'pg-inspector-challenge', title: row.challenge.id }, challengeName(row)) : null),
+      selected ? h('button', { type: 'button', className: 'pg-button pg-icon-close', title: msg('关闭详情', 'Close details'), onClick: onClose },
+        h('span', { className: 'pg-sr-only' }, msg('关闭详情', 'Close details'))) : null),
     !row ? h('p', { role: 'status', className: 'pg-note' }, emptyGuidance) : h(React.Fragment, null,
-      row.challenge ? h('p', { className: 'pg-note' }, challengeName(row), ' · ', row.challenge.id) : null,
       h('div', { className: 'pg-inspector-meta' },
         h('span', { className: 'pg-badge', 'data-tone': taskTone(row) }, taskState(row)),
-        h('span', { className: 'pg-controller-evidence', 'data-evidence': evidence },
+        h('span', { className: 'pg-inspector-meta-item' }, taskProvider(row, language)),
+        h('span', { className: 'pg-inspector-meta-sep', 'aria-hidden': true }, '·'),
+        h('span', { className: 'pg-inspector-meta-item pg-controller-evidence', 'data-evidence': evidence },
           { host: msg('宿主记录', 'Host record'), report: msg('Agent 报告', 'Agent report'), none: msg('无运行记录', 'No run record') }[evidence]),
-        h('span', null, taskProvider(row, language))),
-      time ? h('time', { dateTime: time.dateTime, title: time.title },
-        time.duration ? msg(`本轮开始于 ${time.title} · 本轮用时 ${time.duration}`, `Run started ${time.title} · Current run ${time.duration}`) : time.label) : null,
+        time ? h(React.Fragment, null,
+          h('span', { className: 'pg-inspector-meta-sep', 'aria-hidden': true }, '·'),
+          h('time', { className: 'pg-inspector-meta-item', dateTime: time.dateTime, title: time.title },
+            time.duration ? msg(`本轮开始于 ${time.title} · 本轮用时 ${time.duration}`, `Run started ${time.title} · Current run ${time.duration}`) : time.label)) : null),
       row.caption?.text && !genericHistoricalCaption && !duplicateHistoricalCaption ? h('p', { className: 'pg-note' }, row.caption.text) : null,
-      cwd ? h('details', { className: 'pg-controller-directory' },
-        h('summary', null, msg('工作目录', 'Working directory')),
-        h('code', null, cwd),
-        copyButton('cwd', msg('复制路径', 'Copy path'), cwd)) : null,
-      h('div', { className: 'pg-actions' },
-        openConversation ? h('button', { type: 'button', className: 'pg-button', onClick: open }, msg('打开子智能体对话', 'Open subagent chat')) : null,
+      h('div', { className: 'pg-actions pg-inspector-actions' },
+        openConversation ? h('button', { type: 'button', className: 'pg-button pg-inspector-primary', onClick: open }, msg('打开子智能体对话', 'Open subagent chat')) : null,
         openHistory ? h('button', { type: 'button', className: 'pg-button', onClick: openHistory }, msg('查看提交记录', 'View submission history')) : null),
       output || historicalSummary ? h('section', { className: 'pg-controller-result' },
         h('div', { className: 'pg-controller-result-head' },
@@ -147,12 +148,17 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
           ? renderFactorySlot('conversation.chat.reasoning.content', { text: output, running: false }, { fallback: h('pre', null, output) }) : h('pre', null, output))
           : h(React.Fragment, null,
             h('p', { className: 'pg-controller-historical-summary' }, historicalSummary),
-            h('p', { className: 'pg-note' }, historicalFootnote))) :
+            h('p', { className: 'pg-inspector-footnote' }, historicalFootnote))) :
         h('p', { className: 'pg-note' }, row.state === 'running' ? msg('原任务正在执行，结果将在回传后显示。', 'The task is running. Its result will appear after it returns.')
           : row.state === 'ended' ? msg('本轮已结束，暂未取得回复正文。', 'This run ended without a readable reply.')
           : row.terminalText ? msg('本轮运行尚未核实，历史通知中暂无可摘录正文，可展开下方原始通知查看。', 'The current run is unverified. No readable excerpt was found in the historical notification; expand the raw notification below.')
             : msg('尚未取得本轮运行记录，这不表示任务失败。', 'No current run record is available. This does not mean the task failed.')),
       !historicalSummary && reason ? h('p', { className: 'pg-note' }, row.state === 'settled' ? msg('上次运行：', 'Previous run: ') : '', reason.detail) : null,
+      cwd ? h('details', { className: 'pg-controller-directory' },
+        h('summary', null, msg('工作目录', 'Working directory')),
+        h('div', { className: 'pg-controller-directory-body' },
+          h('code', null, cwd),
+          copyButton('cwd', msg('复制路径', 'Copy path'), cwd))) : null,
       row.terminalText ? h('details', { className: 'pg-controller-raw' },
         h('summary', null, msg('历史原始通知', 'Notification history')), h('pre', null, row.terminalText)) : null),
     h('span', { className: 'pg-sr-only', role: 'status', 'aria-atomic': 'true' }, copiedKey ? msg('已复制', 'Copied') : ''),
@@ -369,10 +375,11 @@ export function ControllerRailSchedule({ platformBase, readNotices, refresh, tas
   if (!deadlines.length) return null;
   const firstEnd = deadlines[0].end;
   const firstTime = firstEnd.ms === null ? { title: deadlines[0].item.endAt } : calendarTime(firstEnd.ms, language);
+  const compactDeadline = String(firstTime.title ?? '').replace(/:00$/, '');
   return h('details', { className: 'pg-rail-schedule', 'data-rail-section': 'schedule' },
-    h('summary', null,
+    h('summary', { title: firstTime.title },
       h('span', { className: 'pg-rail-schedule-title' }, msg('比赛节奏', 'Competition deadlines')),
-      h('span', { className: 'pg-rail-schedule-meta' }, msg(`最近 ${firstTime.title}`, `Next ${firstTime.title}`)),
+      h('span', { className: 'pg-rail-schedule-meta' }, msg(`最近 ${compactDeadline}`, `Next ${compactDeadline}`)),
       h('span', { className: 'pg-rail-schedule-count' }, String(deadlines.length))),
     h('ul', null, deadlines.map(({ item, end }) => {
       const time = end.ms === null ? { dateTime: item.endAt, title: item.endAt } : calendarTime(end.ms, language);
