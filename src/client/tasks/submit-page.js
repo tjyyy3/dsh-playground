@@ -160,16 +160,34 @@ function relatedRow(item, tasks, attempts, owners, sessionId) {
   return { attempt, observation: observationOf(attempt), session, bundleMissing: taskBundleMissingIds(state).includes(item.id) };
 }
 
-function relationOf(row) {
+function relationText(row) {
   const identity = row.attempt.identity === 'agent' || row.attempt.authorIsAgent ? msg('Agent 账号', 'Agent account')
     : row.attempt.identity === 'self' ? msg('本人', 'My account') : msg('身份未知', 'Identity unknown');
   return row.session ? `${identity} · ${msg('本对话', 'Task chat')}` : identity;
 }
 
+function relationLabel(row) {
+  const identity = row.attempt.identity === 'agent' || row.attempt.authorIsAgent ? msg('Agent 账号', 'Agent account')
+    : row.attempt.identity === 'self' ? msg('本人', 'My account') : msg('身份未知', 'Identity unknown');
+  return h('span', { className: 'pg-submit-relation', title: relationText(row) }, h('span', null, identity),
+    row.session ? h('small', null, msg('本对话', 'Task chat')) : null);
+}
+
 function statusBadge(row) {
   const { tone, shape, label } = submissionStatus(row.attempt, row.bundleMissing);
-  return h('span', { className: 'pg-badge pg-submit-status', 'data-tone': tone, 'data-shape': shape }, label);
+  return h('span', { className: 'pg-badge pg-submit-status', title: label, 'data-tone': tone, 'data-shape': shape },
+    h('span', { className: 'pg-submit-status-label' }, label));
 }
+
+function historyScore(score, scoreMax) {
+  if (!Number.isFinite(score)) return h('span', { className: 'pg-submit-score-cell' }, h('strong', null, '—'));
+  const formatted = Math.round((score + Number.EPSILON) * 100) / 100;
+  const denominator = Number.isFinite(scoreMax) && scoreMax > 0 && score <= scoreMax ? scoreMax : undefined;
+  return h('span', { className: 'pg-submit-score-cell', title: formatted !== score ? `${score}${denominator ? ` / ${denominator}` : ''}` : undefined },
+    h('strong', null, String(formatted)), denominator !== undefined ? h('small', null, `/ ${denominator}`) : null);
+}
+
+const loadMoreLabel = (busy) => busy ? msg('正在加载…', 'Loading…') : msg('加载更多', 'Load more');
 
 function Lifecycle({ session, state, request }) {
   const steps = lifecycle(session, state, request, state.receipt);
@@ -204,9 +222,9 @@ function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, o
     h(HistoryNotice, { history }),
     ...rows.map((row) => h('div', { key: rowKey(row.attempt), className: 'pg-submit-history-row' },
       button(`#${row.attempt.id}`, () => pick(row.attempt), { className: 'pg-submit-link' }),
-      statusBadge(row), h('span', null, relationOf(row)), h('time', null, displayTime(row.attempt.createdAt)),
-      h('strong', null, formatAttemptScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax)))),
-    history.nextCursor ? button(msg('加载更多', 'Load more'), history.loadMore, { disabled: history.busy }) : null);
+      statusBadge(row), relationLabel(row), h('time', null, displayTime(row.attempt.createdAt)),
+    historyScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax))),
+    history.nextCursor ? h('footer', null, button(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null);
 }
 
 const linkedTitle = (session, link) => link.label || titleOf(session);
@@ -515,7 +533,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       h('summary', null, msg('提交详情', 'Submission details')),
       h('dl', null, ...[
         [msg('评测包', 'Evaluation bundle'), missing ? msg('未收到', 'Missing') : received ? msg('已接收', 'Received') : '—'],
-        [msg('提交者', 'Submitter'), value.authorName || relationOf(row)],
+        [msg('提交者', 'Submitter'), value.authorName || relationText(row)],
       ].map(([name, fact]) => h('div', { key: name }, h('dt', null, name), h('dd', null, fact))))),
     h('div', { className: 'pg-actions' },
       Number.isFinite(finalScore) ? button(h('span', null, copied ? msg('✓ 已复制', '✓ Copied') : msg('复制战绩摘要', 'Copy result summary')), copy,
@@ -589,7 +607,8 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
         h('header', null, h('h2', null, msg('提交历史', 'Submission history')), h('small', null, description()),
           loaded ? h('span', { className: 'pg-submit-kicker' }, msg(`已加载 ${loaded.length}`, `Loaded ${loaded.length}`), totals.total == null ? '' : ` / ${totals.total}`) : null),
         h(HistoryNotice, { history }),
-        h('div', { className: 'pg-submit-table-scroll' }, h('table', null,
+        h('div', { className: 'pg-submit-table-scroll', role: 'region', tabIndex: 0,
+          'aria-label': msg('提交历史表格', 'Submission history table') }, h('table', null,
           h('thead', null, h('tr', null, ...[msg('对比', 'Compare'), msg('编号', 'ID'), msg('赛题', 'Challenge'), msg('状态', 'Status'),
             msg('关联', 'Link'), msg('时间', 'Time'), msg('分数', 'Score')].map((label) => h('th', { key: label, scope: 'col' }, label)))),
           h('tbody', null, ...filtered.map((row) => {
@@ -602,13 +621,14 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
               h('td', null, h('input', { type: 'checkbox', checked: compare.includes(key), onChange: () => toggle(key),
                 'aria-label': msg(`对比提交 #${attempt.id}`, `Compare submission #${attempt.id}`) })),
               h('td', null, button(`#${attempt.id}`, () => pick(attempt), { className: 'pg-submit-link', 'aria-pressed': selected })),
-              h('td', null, attempt.challengeTitle || attempt.challengeId), h('td', null, statusBadge(row)),
-              h('td', null, relationOf(row)), h('td', null, h('time', null, displayTime(attempt.createdAt))),
+              h('td', { className: 'pg-submit-challenge', title: attempt.challengeTitle || attempt.challengeId },
+                h('span', null, attempt.challengeTitle || attempt.challengeId)), h('td', null, statusBadge(row)),
+              h('td', null, relationLabel(row)), h('td', null, h('time', null, displayTime(attempt.createdAt))),
               h('td', { className: scoring.referenceScore !== undefined ? 'pg-submit-reference-score' : undefined },
-                formatAttemptScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)));
+                historyScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)));
           })))),
         loaded?.length && !filtered.length ? h('p', { className: 'pg-note' }, msg('已加载记录中没有匹配的提交。', 'No matching submissions in the loaded history.')) : null,
-        history.nextCursor ? h('footer', null, button(msg('加载更多', 'Load more'), history.loadMore, { disabled: history.busy })) : null),
+        history.nextCursor ? h('footer', null, button(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null),
       focused ? h(Scorecard, { row: focused, comparison, query, account, active, openTask, headingRef,
         validationFlow, openValidationController, invalidateReader: history.invalidateReader, openEarlier: (attempt) => pick(attempt, true), renderFactorySlot,
         onRefresh: (value) => {

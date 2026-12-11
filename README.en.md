@@ -32,7 +32,7 @@ Keeping both packages installed registers the same configuration entry twice. DS
 
 ## Choose the interface language
 
-Playground follows DSH by default. Change the language under **More → Settings → General settings → Language** and Playground switches with it. To set a language just for Playground, select the translation icon immediately to the left of the sign-in status in the top bar, then choose **English** or **中文**. Select **Follow DSH** to resume automatic switching.
+Playground follows DSH by default. Change the language under **More → Settings → General settings → Language** and Playground switches with it. In wide windows, language and theme buttons appear directly in the top bar; hover over or click either button to open its options. To set a language just for Playground, open the language button and choose **English** or **中文**. Select **Follow DSH** to resume automatic switching. In narrow windows, language, theme and Help share the **Language and theme settings (⚙)** menu.
 
 Challenge titles and groups use the platform's translation when available. Challenge statements, chats and text you enter keep their original wording.
 
@@ -68,7 +68,7 @@ For example, ask the controller:
 
 The controller reads the challenge, delegates work and collects replies. To use Codex, enable the official Codex subagent on the DSH Plugins page and sign in to Codex. You can also ask for a DSH subagent. If Codex is unavailable, the controller tries a DSH subagent in a separate chat. Use a DSH mode that supports subagents, such as Standard, then select **Open subagent chat** in the task details to follow its work.
 
-For example, ask the controller to check a Lean theorem statement and its dependencies and report the file paths. The controller assigns the work. When it expects a back-and-forth exchange, it defaults to a continuable native DSH child. The child can ask questions or report progress. If the dependency list is missing, the controller follows up in the same child chat before reporting the result. To start a standalone task, select **Start participation task · challenge title** on a challenge result card in chat, then choose and confirm the workspace. That chat opens with participation instructions.
+For example, ask the controller to check a Lean theorem statement and its dependencies and report the file paths. The controller assigns the work. When it expects a back-and-forth exchange, it defaults to a continuable native DSH child. The child can ask questions or report progress. If the dependency list is missing, the controller follows up in the same child chat before reporting the result. To start a standalone task, select **Start participation task** on a challenge result card in chat, then choose and confirm the workspace. That chat opens with participation instructions.
 
 The controller receives instructions to link a delegated task to its challenge. The plugin checks the challenge with the platform before recording the link. Tasks without a link, including older records, appear under **No linked challenge**. Background maintenance tasks appear separately. To correct a link, explicitly ask the controller and identify the original challenge ID to replace. Opening a result or selecting **Refresh tasks** reads existing records. An agent's reply describes its work. Check **Submissions** for the official submission and score.
 
@@ -88,9 +88,9 @@ The button passes known material references. It does not read file contents, cal
 
 ## Updates and feedback
 
-Under **Connection settings → Playground version and updates**, compare the running version, the version installed on disk and the installation source. Restart DSH if the version on disk is newer. The `releaseChannel` plugin setting defaults to `stable`, which selects the highest stable release. Choose `beta` to include prereleases.
+Under **Connection settings → Playground version and updates**, compare the running version, the version installed on disk and the installation source, or switch between the **Stable** and **Beta** update channels in one click. Restart DSH if the version on disk is newer. The `releaseChannel` plugin setting defaults to `stable`, which selects the highest stable release; if the workbench reports a read-only installation, set `releaseChannel: beta` in the plugin configuration to include prereleases.
 
-GitHub release lists are cached for three minutes. Manual checks retry npm availability and respect GitHub rate limits.
+npm installations check the npm registry's `dist-tags` metadata directly. Git and other installations check GitHub Releases. Successful metadata checks are cached for three minutes. Manual checks retry npm package availability; GitHub requests wait until any known rate limit resets.
 
 Opening the controller or returning to its window checks for updates. Completed checks are cached for 24 hours per client and channel. Temporary failures and packages still propagating are retried sooner. Rate-limited requests wait for the reset. Changing channels triggers a new check. Disable **Automatically check for updates** or run a manual check under **Connection settings → Playground version and updates**. The badge requires a compatible higher version with a downloadable public npm package. An explicit click asks DSH to install it. For Git installations, copy the pinned spec. [Release and rollback guide (Chinese)](guide/releases.md)
 

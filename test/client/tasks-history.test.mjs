@@ -4,6 +4,7 @@ import {
   alerts,
   attemptsPage,
   confirmedReceipt,
+  deferred,
   fakeResponse,
   findAll,
   findButton,
@@ -74,6 +75,29 @@ test('history rows show a queued 0 as pending and a late_scored row as a final s
   assert.match(rows[2], /提交 #201 .* · 评测中 · — 排队中/);
   assert.doesNotMatch(rows[2], /0 分/);
   assert.equal(tone(items[2]), 'evaluating');
+});
+
+test('history keeps inline association pills and preserves the explicit loading label', async (t) => {
+  const nextPage = deferred();
+  const allRows = Array.from({ length: 51 }, (_, index) => ({ id: 403 - index, challenge_id: 'fixture',
+    status: 'scored', scoring_state: 'final', score: 77.333333, created_at: '2026-10-03T08:00:00Z' }));
+  let loadNext = false;
+  const f = await historyFixture(t, () => loadNext ? nextPage.promise : attemptsPage(allRows),
+    historyTask({ receipt: { ok: true, attemptId: 403 } }));
+  t.after(() => nextPage.resolve([]));
+  const initialRows = historyRows(f.panel);
+  assert.equal(initialRows.length, 50);
+  assert.match(initialRows[0], /提交 #403.*本对话/);
+  assert.doesNotMatch(initialRows[1], /本对话/);
+  loadNext = true;
+  const pending = findButton(f.panel, '加载更多').props.onClick();
+  const loading = f.render(f.history.type, f.history.props);
+  assert.equal(findButton(loading, '正在加载…').props.disabled, true);
+  nextPage.resolve(attemptsPage(allRows));
+  await pending;
+  const panel = f.render(f.history.type, f.history.props);
+  assert.equal(historyRows(panel).length, 51);
+  assert.equal(findButton(panel, '正在加载…'), undefined);
 });
 
 test('history rows take a settled result from the workbench refresh, but never a less settled one', async (t) => {

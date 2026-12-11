@@ -5585,6 +5585,16 @@ var releaseSettingsCss = `
   .pg-release-header,.pg-release-summary,.pg-release-versions,.pg-release-actions,.pg-release-pref { display:flex; flex-wrap:wrap; align-items:center; gap:12px }
   .pg-release-header,.pg-release-summary { justify-content:space-between }
   .pg-settings-release-channel { padding:4px 12px; border:1px solid var(--pg-line); border-radius:var(--pg-r6); color:var(--pg-muted); background:var(--pg-control); font-size:12.5px }
+  .pg-release-channel-control { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; font-size:12px; color:var(--pg-muted) }
+  .pg-release-channel-switch { display:inline-flex; gap:2px; padding:3px; border:1px solid var(--pg-control-line); border-radius:8px; background:var(--pg-control) }
+  .pg-release-channel-switch button { min-height:26px; padding:2px 10px; border:1px solid transparent; border-radius:5px; background:transparent; color:var(--pg-muted); font:inherit; white-space:nowrap; cursor:pointer }
+  .pg-release-channel-switch button[aria-pressed=true] { border-color:var(--pg-line); background:var(--pg-selected); color:var(--pg-text); font-weight:600 }
+  .pg-release-channel-switch button:disabled { cursor:default; color:var(--pg-label) }
+  .pg-release-channel-switch button:focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px }
+  .pg-release-channel-tip { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 12px; border:1px solid var(--pg-info-line); border-radius:var(--pg-r8); background:var(--pg-info-soft); color:var(--pg-info); font-size:12.5px }
+  .pg-release-channel-tip > span { flex:1 1 260px }
+  .pg-release-channel-tip .pg-button { min-height:30px; border-color:var(--pg-info-line); white-space:nowrap }
+  .pg-release-channel-message { margin:0; padding-inline:2px }
   .pg-settings-release-card { display:grid; gap:14px; padding:18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel) }
   .pg-settings-release-card[data-tone=info] { border-color:var(--pg-info-line); background:var(--pg-info-soft) }
   .pg-release-versions { gap:16px }
@@ -5809,6 +5819,26 @@ function icon(path, size = 16) {
   }, h("path", { d: path }));
 }
 __name(icon, "icon");
+function channelErrorMessage(channelState) {
+  const { channel, reason } = channelState;
+  if (reason === "user_action_required") {
+    return msg(
+      "无法核实浏览器操作。请重新打开 Playground 工作台后重试。",
+      "Could not verify the browser action. Reopen Playground Workbench and try again."
+    );
+  }
+  if (["editor_unavailable", "entry_unavailable", "editor_path_incompatible"].includes(reason)) {
+    return msg(
+      `当前安装方式不支持从工作台直接修改更新渠道。请在插件配置中设置 releaseChannel: ${channel}。`,
+      `This installation cannot update the release channel from the workbench. Set releaseChannel: ${channel} in the plugin configuration.`
+    );
+  }
+  return msg(
+    `未能保存更新渠道（当前配置可能被只读覆写或暂时不可写）。请重试，或在插件配置中设置 releaseChannel: ${channel}。`,
+    `Could not save the update channel (the configuration may be overlaid as read-only or temporarily locked). Try again, or set releaseChannel: ${channel} in the plugin configuration.`
+  );
+}
+__name(channelErrorMessage, "channelErrorMessage");
 function ReleaseIndicator({ checks, active, open }) {
   const { version: version2 } = React16.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   React16.useEffect(() => {
@@ -5840,7 +5870,8 @@ function ReleaseUpgradeNotice({ checks }) {
   ) : null);
 }
 __name(ReleaseUpgradeNotice, "ReleaseUpgradeNotice");
-function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
+var channelNames = { stable: ["正式版", "Stable"], beta: ["测试版(Beta)", "Beta"] };
+function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
   const { enabled } = React16.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const heading = React16.useRef(null);
   const [installState, setInstallState] = React16.useState("");
@@ -5849,6 +5880,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
   const [info, setInfo] = React16.useState(null);
   const [release, setRelease] = React16.useState({ status: "loading" });
   const [copyStatus, setCopyStatus] = React16.useState("");
+  const [channelState, setChannelState] = React16.useState({ status: "idle", channel: null });
   const load = /* @__PURE__ */ __name(async (check) => {
     const request = scope.begin("release");
     if (!request) return;
@@ -5866,7 +5898,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       if (!request.isCurrent()) return;
       if (!["ready", "unchecked", "unavailable"].includes(next?.status)) {
         setRelease({ ...release, status: "unavailable", error: "failed" });
-        return;
+        return null;
       }
       if (next.channel) setInfo(next);
       checks.observed(next);
@@ -5879,6 +5911,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
         warnings: next.warnings ?? release.warnings,
         registry: next.registry
       });
+      return next;
     } catch (error) {
       if (request.isCurrent()) setRelease({
         ...release,
@@ -5886,6 +5919,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
         status: "unavailable",
         error: error?.message === "release_rpc_timeout" ? check ? "timeout" : "info_timeout" : "failed"
       });
+      return null;
     } finally {
       clearTimeout(timer);
       request.finish();
@@ -5940,10 +5974,27 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
     ready: target && comparison === "upgrade" && registrySource && !registryReady ? release.registry?.status === "pending" ? msg(`npm 已标记 ${targetLabel}，${release.registry.stage === "tarball" ? "安装包" : "版本元数据"}尚未就绪（404）。请稍后再次检查更新。`, `npm lists ${targetLabel}, but its ${release.registry.stage === "tarball" ? "package" : "version metadata"} is unavailable (404). Check again later.`) : msg(`npm 已标记 ${targetLabel}，无法确认版本及安装包是否就绪${release.registry?.error === "timeout" ? "（检查超时）" : ""}。请检查网络后重试。`, `npm lists ${targetLabel}. Could not verify version and package availability${release.registry?.error === "timeout" ? " (check timed out)" : ""}. Check the network and try again.`) : target && release.compatible === false ? msg(`版本 ${targetLabel} 与当前 DSH 不兼容。`, `Version ${targetLabel} is incompatible with this DSH host.`) : target ? {
       current: msg(`当前已运行此版本（${targetChannel}）。`, `You are running this version (${targetChannel}).`),
       upgrade: msg(`可升级至 ${targetLabel}。`, `Update available: ${targetLabel}.`),
-      downgrade: msg(`此渠道最新版本 ${targetLabel} 早于运行版本。降级前请核对兼容性；DSH 更新操作不接受旧版本。`, `The newest release on this channel (${targetLabel}) is older than your running version. Check compatibility before downgrading. DSH updates require a newer version.`)
+      downgrade: info?.channel === "stable" && !target.prerelease ? msg(
+        `此渠道最新版本 ${targetLabel} 早于运行版本，DSH 不支持原地降级。降级前请核对兼容性，需退回请先卸载再用右侧命令重装（配置保留）；不操作则待新正式版发布时自动更新。`,
+        `The newest release on this channel (${targetLabel}) is older than your running version; DSH does not downgrade in place. Check compatibility first, remove this plugin and reinstall with the button above (settings kept), or stay here until a newer stable release ships.`
+      ) : msg(`此渠道最新版本 ${targetLabel} 早于运行版本。降级前请核对兼容性；DSH 更新操作不接受旧版本。`, `The newest release on this channel (${targetLabel}) is older than your running version. Check compatibility before downgrading. DSH updates require a newer version.`)
     }[comparison] || msg(`已发布 ${targetLabel}。`, `${targetLabel} has been released.`) : info?.channel === "beta" ? msg("Beta 渠道暂无发布。", "No releases on the beta channel yet.") : msg("暂无稳定版发布。", "No stable release yet.")
   }[status];
   const showTarget = status === "ready" && comparison === "upgrade" && target && release.compatible !== false && !info?.restartRequired && (!registrySource || registryReady);
+  const showStableRollback = status === "ready" && comparison === "downgrade" && target && info?.channel === "stable" && !target.prerelease;
+  const rollbackSpec = showStableRollback && release.compatible !== false ? gitSource ? gitSpec : `dsh-playground@${target.version}` : null;
+  const copySpec = /* @__PURE__ */ __name(async (spec) => {
+    const request = scope.begin("copy");
+    if (!request) return;
+    try {
+      await navigator.clipboard.writeText(spec);
+      if (request.isCurrent()) setCopyStatus("copied");
+    } catch {
+      if (request.isCurrent()) setCopyStatus("failed");
+    } finally {
+      request.finish();
+    }
+  }, "copySpec");
   const visibleFailure = status === "unavailable" || status === "ready" && comparison === "upgrade" && target && registrySource && !registryReady;
   useDisplayedDiagnostic(diagnostics, "releases", visibleFailure ? statusText : "", release);
   React16.useLayoutEffect(() => {
@@ -5953,6 +6004,43 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
   React16.useLayoutEffect(() => {
     onAvailable?.(updateAvailable);
   }, [updateAvailable, onAvailable]);
+  const channelSaving = scope.pending("channel") || channelState.status === "saving";
+  const switchChannel = /* @__PURE__ */ __name(async (channel) => {
+    if (!info?.channel || channel === info.channel || channelSaving) return;
+    const request = scope.begin("channel");
+    if (!request) return;
+    setChannelState({ status: "saving", channel });
+    try {
+      if (typeof setReleaseChannel !== "function") {
+        setChannelState({ status: "error", channel, reason: "editor_unavailable" });
+        return;
+      }
+      const result = await setReleaseChannel(channel, request.signal);
+      if (!request.isCurrent()) return;
+      if (result?.ok !== true || result.channel !== channel) {
+        setChannelState({ status: "error", channel, reason: result?.reason || "save_failed" });
+        return;
+      }
+      setInfo((current) => ({ ...current, channel }));
+      setRelease((current) => ({ ...current, channel }));
+      setChannelState({ status: "saved", channel });
+      const refreshed = await load(true);
+      if (request.isCurrent() && refreshed?.status === "ready" && refreshed.channel === channel) {
+        setChannelState({ status: "applied", channel });
+      }
+    } catch {
+      if (request.isCurrent()) setChannelState({ status: "unverified", channel });
+    } finally {
+      request.finish();
+    }
+  }, "switchChannel");
+  const channelMessage = channelState.status === "saving" ? msg("正在切换更新渠道…", "Switching update channel…") : channelState.status === "saved" ? msg(
+    `已切至 ${channelState.channel === "beta" ? "Beta" : "正式版"} 渠道，正在按新渠道检查更新…`,
+    `Switched to the ${channelNames[channelState.channel][1]} channel; checking updates…`
+  ) : channelState.status === "unverified" ? msg(
+    "未能确认渠道是否保存，可能正在重载插件。请重载后核对；也可在插件配置中修改 releaseChannel。",
+    "Could not confirm whether the channel was saved; the plugin may be reloading. Verify it after reloading, or change releaseChannel in the plugin configuration."
+  ) : ["error", "read_only"].includes(channelState.status) ? channelErrorMessage(channelState) : "";
   return h(
     "div",
     { className: "pg-settings-release" },
@@ -5960,7 +6048,22 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       "header",
       { className: "pg-release-header" },
       h("h2", { ref: heading, tabIndex: -1 }, msg("版本与更新", "Version and updates")),
-      info?.channel ? h("span", { className: "pg-settings-release-channel" }, channelLabels[info.channel]) : null
+      info?.channel ? h(
+        "div",
+        { className: "pg-release-channel-control" },
+        h("span", null, msg("更新渠道", "Update channel")),
+        h(
+          "div",
+          { className: "pg-release-channel-switch", role: "group", "aria-label": msg("更新渠道", "Update channel") },
+          Object.entries(channelNames).map(([channel, [zh, en]]) => h("button", {
+            key: channel,
+            type: "button",
+            "aria-pressed": info.channel === channel,
+            disabled: channelSaving || !["stable", "beta"].includes(info.channel),
+            onClick: /* @__PURE__ */ __name(() => switchChannel(channel), "onClick")
+          }, msg(zh, en)))
+        )
+      ) : null
     ),
     h(
       "div",
@@ -5977,17 +6080,22 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
             h("small", null, msg("当前版本", "Current version")),
             h("strong", null, info?.currentVersion || (status === "loading" ? "…" : msg("未知", "Unknown")))
           ),
-          showTarget || target && status === "unavailable" ? h(
+          showTarget || showStableRollback || target && status === "unavailable" ? h(
             React16.Fragment,
             null,
             h("span", { className: "pg-release-arrow", "aria-hidden": true }, "→"),
-            h("div", { className: "pg-release-version pg-release-target" }, h("small", null, showTarget ? msg("可更新至", "Available version") : msg("上次检查", "Last checked")), h("strong", null, target.version))
+            h("div", { className: "pg-release-version pg-release-target" }, h("small", null, showTarget ? msg("可更新至", "Available version") : showStableRollback ? msg("最新正式版", "Latest stable") : msg("上次检查", "Last checked")), h("strong", null, target.version))
           ) : null
         ),
         h(
           "div",
           { className: "pg-release-actions" },
           canReadNotes ? h("a", { className: "pg-button", href: notesUrl, target: "_blank", rel: "noopener noreferrer" }, msg("发布说明", "Release notes")) : null,
+          rollbackSpec ? h(
+            "button",
+            { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => copySpec(rollbackSpec), "onClick") },
+            copyStatus === "copied" ? msg("✓ 已复制正式版命令", "✓ Copied stable spec") : msg("复制正式版安装命令", "Copy stable install spec")
+          ) : null,
           registryUpgrade && release.canInstall ? h("button", {
             type: "button",
             className: "pg-button pg-primary",
@@ -6018,6 +6126,17 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
           }, msg("立即更新", "Update now")) : null
         )
       ),
+      info?.currentVersion?.includes("-beta.") && info.channel === "stable" && !(["saved", "applied"].includes(channelState.status) && channelState.channel === "stable") ? h(
+        "div",
+        { className: "pg-release-channel-tip" },
+        h("span", null, msg("当前运行的是 Beta 测试版，但更新渠道仍为「正式版」。", "You are running a Beta build while the update channel is still set to Stable.")),
+        h(
+          "button",
+          { type: "button", className: "pg-button", disabled: channelSaving, onClick: /* @__PURE__ */ __name(() => switchChannel("beta"), "onClick") },
+          msg("一键切换至 Beta 渠道", "Switch to Beta channel")
+        )
+      ) : null,
+      channelMessage ? h("p", { className: `pg-note pg-release-channel-message ${["error", "unverified"].includes(channelState.status) ? "pg-error" : ""}`, role: "status" }, channelMessage) : null,
       statusText && !showTarget ? h("p", { role: "status", className: status === "unavailable" ? "pg-release-message pg-error" : "pg-note pg-release-message" }, statusText) : null,
       info?.restartRequired && !installState ? h("p", { className: "pg-note pg-release-message" }, msg("新版已安装，重启 DSH 后生效。", "Update installed. Restart DSH when ready.")) : null,
       installState ? h("p", { role: "status", className: `pg-note pg-release-message${installState === "installing" ? " pg-release-installing" : ""}` }, {
@@ -6072,7 +6191,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       "details",
       { className: "pg-release-details" },
       h("summary", null, msg("安装详情", "Installation details")),
-      h("p", { className: "pg-note" }, msg(`更新渠道 ${channelLabels[info?.channel] || "读取中"}。在插件配置 releaseChannel 中修改。`, `Update channel: ${channelLabels[info?.channel] || "Loading"}. Change releaseChannel in the plugin configuration.`)),
+      h("p", { className: "pg-note" }, msg(`更新渠道 ${channelLabels[info?.channel] || "读取中"}。也可在插件配置 releaseChannel 中修改。`, `Update channel: ${channelLabels[info?.channel] || "Loading"}. You can also change releaseChannel in the plugin configuration.`)),
       info?.channel === "beta" ? h("p", { className: "pg-note" }, msg("Beta 提供抢先功能，可能不稳定。", "Beta includes early features and may be unstable.")) : null,
       info?.installedVersion ? h("p", { className: "pg-note" }, msg(`磁盘版本 ${info.installedVersion}。${info.restartRequired ? "磁盘版本较新，需要重启 DSH。" : ""}`, `Installed version: ${info.installedVersion}.${info.restartRequired ? " Restart DSH to use the newer version." : ""}`)) : null,
       info?.sourceHint ? h("p", { className: "pg-note" }, msg(info.sourceHint, {
@@ -6087,18 +6206,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
         React16.Fragment,
         null,
         h("code", { className: "pg-release-spec" }, installSpec),
-        h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(async () => {
-          const request = scope.begin("copy");
-          if (!request) return;
-          try {
-            await navigator.clipboard.writeText(installSpec);
-            if (request.isCurrent()) setCopyStatus("copied");
-          } catch {
-            if (request.isCurrent()) setCopyStatus("failed");
-          } finally {
-            request.finish();
-          }
-        }, "onClick") }, msg(`复制 ${specLabel}`, `Copy ${specLabel}`)),
+        h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => copySpec(installSpec), "onClick") }, msg(`复制 ${specLabel}`, `Copy ${specLabel}`)),
         h("span", { role: "status", className: "pg-note" }, copyStatus === "copied" ? msg(`已复制 ${specLabel}`, `Copied ${specLabel}`) : copyStatus === "failed" ? msg(`无法复制，请选择上方 ${specLabel} 后复制。`, `Could not copy. Select the ${specLabel} above and copy it manually.`) : "")
       ) : null,
       registryUpgrade && !release.canInstall ? h("p", { className: "pg-note" }, msg("npm 版本及公开安装包已就绪。手动更新时，先在 DSH 插件管理器卸载本插件，再使用上方 npm spec 重新安装，可能提示重启。插件配置会保留。", "The npm version and public package are ready. To update manually, remove this plugin and reinstall with the npm spec above. Restart if prompted. Your plugin settings are retained.")) : null,
@@ -6522,36 +6630,143 @@ __name(ControllerHandoffDialog, "ControllerHandoffDialog");
 // src/client/controller/starters.js
 var import_react26 = require("react");
 var StarterScope = (0, import_react26.createContext)(null);
-function starterSuggestions() {
-  return [
-    [
-      msg("读懂赛题", "Explain the challenge"),
-      msg("请用通俗的话讲讲赛题［题号］在研究什么、要交什么。", "In plain language, what is challenge [challenge ID] investigating, and what do I need to submit?")
+function resolveControllerStarterContext({ taskRows = [], workflowTasks = [], attemptsByChallenge = /* @__PURE__ */ new Map(), knownLinks = [], archivedSessionIds = [], focusedChallenge, validations = [] } = {}) {
+  const archived = new Set(archivedSessionIds ?? []);
+  const rows = [...taskRows, ...knownLinks].filter((row) => row && row.category !== "maintenance" && !archived.has(row.childId));
+  const workflows = workflowTasks.filter(({ session }) => !archived.has(session?.id)).map(({ state }) => ({ state, challenge: {
+    id: state.task.challengeId,
+    title: state.task.title,
+    baseUrl: state.task.baseUrl
+  } }));
+  const challenges = /* @__PURE__ */ new Map();
+  for (const challenge2 of [...rows.map(({ challenge: challenge3 }) => challenge3), ...workflows.map(({ challenge: challenge3 }) => challenge3)]) {
+    if (!challenge2?.id) continue;
+    const key2 = JSON.stringify([webRootOf(challenge2.baseUrl), challenge2.id]);
+    const previous = challenges.get(key2);
+    challenges.set(key2, { ...challenge2, ...previous, title: previous?.title || challenge2.title, titleZh: previous?.titleZh || challenge2.titleZh });
+  }
+  const matches = /* @__PURE__ */ __name((challenge2, target) => challenge2?.id === target.id && (!challenge2.baseUrl || !target.baseUrl || webRootOf(challenge2.baseUrl) === webRootOf(target.baseUrl)), "matches");
+  const challenge = focusedChallenge?.id ? { ...[...challenges.values()].find((item) => matches(item, focusedChallenge)), ...focusedChallenge } : challenges.size === 1 ? [...challenges.values()][0] : void 0;
+  const linked = challenge ? [challenge] : [...challenges.values()];
+  const relevantRows = challenge ? rows.filter((row) => matches(row.challenge, challenge)) : rows;
+  const relevantWorkflows = challenge ? workflows.filter((item) => matches(item.challenge, challenge)) : workflows;
+  const attempts = linked.flatMap((item) => (attemptsByChallenge.get(item.id) ?? []).filter((attempt) => !item.baseUrl || webRootOf(attempt.baseUrl) === webRootOf(item.baseUrl)));
+  const scoredAttempts = attempts.flatMap((attempt) => {
+    const score = attemptScore(attempt).finalScore;
+    return Number.isFinite(score) ? [{ attempt, score }] : [];
+  });
+  const locallyScoredAttempt = attempts.some((attempt) => Number.isFinite(attemptScore(attempt).finalScore) && relevantWorkflows.some(({ state, challenge: challenge2 }) => matches(challenge2, { id: attempt.challengeId, baseUrl: attempt.baseUrl ?? challenge2.baseUrl }) && taskAttemptIds(state).includes(attempt.id)));
+  const locallyScored = relevantWorkflows.some(({ state }) => Number.isFinite(attemptScore(state.receipt).finalScore)) || locallyScoredAttempt || validations.some((entry) => !archived.has(entry.taskId) && Number.isFinite(entry.score) && linked.some((item) => item.id === entry.challengeId));
+  const accountAttempt = challenge ? scoredAttempts.sort((a, b) => b.score - a.score || (parsePlatformTime(b.attempt.updatedAt ?? b.attempt.createdAt) || 0) - (parsePlatformTime(a.attempt.updatedAt ?? a.attempt.createdAt) || 0) || (b.attempt.id ?? 0) - (a.attempt.id ?? 0))[0] : void 0;
+  const planningRoles = ["plan", "planner", "decompose"];
+  const hasLocalOutput = relevantWorkflows.length > 0 || relevantRows.some((row) => row.attemptCount > 0 || !planningRoles.includes(row.collaboration?.role ?? row.role));
+  const stage = locallyScored ? "scored" : accountAttempt ? "account_scored" : hasLocalOutput ? "output" : "idle";
+  return {
+    stage,
+    challengeId: challenge?.id,
+    challengeTitle: challenge?.title,
+    challengeTitleZh: challenge?.titleZh,
+    hasLocalOutput,
+    ...challenges.size > 1 && !challenge ? { multiChallenge: true } : {},
+    ...stage === "account_scored" && { accountAttempt: {
+      id: accountAttempt.attempt.id,
+      score: accountAttempt.score
+    } }
+  };
+}
+__name(resolveControllerStarterContext, "resolveControllerStarterContext");
+function starterSuggestions(context = {}) {
+  const id = context.challengeId?.trim();
+  const title = msg(context.challengeTitleZh || context.challengeTitle, context.challengeTitle || context.challengeTitleZh)?.replace(/\s+/g, " ").trim();
+  const reference = id ? title ? msg(`「${title}」（${id}）`, `"${title}" (${id})`) : id : context.multiChallenge ? msg("当前目标赛题", "the target challenge") : msg("［题号］", "[challenge ID]");
+  const note = msg("（我的补充判断：……）", "(my domain note: ...)");
+  const accountId = context.accountAttempt?.id;
+  const accountScore = context.accountAttempt?.score;
+  const scoreText = Number.isFinite(accountScore) ? accountScore.toFixed(2).replace(/\.0+$|(\.\d*[1-9])0+$/, "$1") : "";
+  const accountPrompt = accountId == null ? msg(
+    `赛题${reference}已有账号历史提交（${scoreText} 分）。请先查当前工作区是否已有对应代码；没有就按历史评分细项拟优化计划，等我确认再动手。${note}`,
+    `Challenge ${reference} has an account score (${scoreText}). Check this workspace for matching code first; otherwise plan improvements from its scorecard and wait for my confirmation. ${note}`
+  ) : msg(
+    `赛题${reference}已有账号历史提交 #${accountId}（${scoreText} 分）。请先查当前工作区是否已有对应代码；没有就按 #${accountId} 评分细项拟优化计划，等我确认再动手。${note}`,
+    `Challenge ${reference} has account attempt #${accountId} (${scoreText}). Check this workspace for matching code first; otherwise plan improvements from #${accountId}'s scorecard and wait for my confirmation. ${note}`
+  );
+  const suggestions = {
+    idle: [
+      [
+        msg("读懂赛题并列验证计划", "Explain & plan validation"),
+        msg(
+          `请讲清赛题${reference}的目标与交付要求，并给出一份验证计划，等我确认再动手。${note}`,
+          `Explain the goals and deliverables for ${reference}, then propose a validation plan. Wait for my confirmation. ${note}`
+        )
+      ],
+      [
+        msg("派给 Agent 跑一版基线", "Assign baseline run"),
+        msg(
+          `请派 Agent 在当前工作区为赛题${reference}跑一版基线，记录方法、产物路径与验证结果。${note}`,
+          `Assign an Agent a baseline run for ${reference} in the registered workspace, recording the method, artifact paths and verification evidence. ${note}`
+        )
+      ]
     ],
-    [
-      msg("先审计划", "Review the plan first"),
-      msg("请先为赛题［题号］列出假设、方法和验证计划。等我确认后再派工或改文件。", "For challenge [challenge ID], outline the assumptions, methods and validation plan. Wait for my confirmation before assigning work or changing files.")
+    output: [
+      [
+        msg("建本地代理评测并跑边界自检", "Build local proxy eval & checks"),
+        msg(
+          `请为赛题${reference}建本地代理评测并跑边界自检，区分代理指标与官方得分。${note}`,
+          `Build a local proxy evaluation and boundary checks for ${reference}, keeping proxy metrics separate from official scores. ${note}`
+        )
+      ],
+      [
+        msg("复核产物并准备提交", "Review artifacts for submission"),
+        msg(
+          `请复核赛题${reference}的产物与缺口清单，等我明确要求再提交评测。${note}`,
+          `Review the artifacts and gaps for ${reference}, and wait for my explicit request before submitting. ${note}`
+        )
+      ]
     ],
-    [
-      msg("补充专业判断", "Add domain insight"),
-      msg("我想补充一个专业判断：……。它适用于……，可以用……检验。", "My hypothesis is [hypothesis]. It applies under [conditions] and could be tested using [method].")
-    ],
-    [
-      msg("复核结果", "Review results"),
-      msg("请复核赛题［题号］目前的结果，列出可疑之处和证据。先把意见给我，等我确认后再改动。", "Review the current results for challenge [challenge ID] and list any questionable findings with their evidence. Report back and wait for my confirmation before making changes.")
-    ],
-    [
-      msg("了解进度", "Check progress"),
-      msg("赛题［题号］进行到哪一步了？哪些结论已核实，哪里需要我决定？", "How far along is challenge [challenge ID]? Which conclusions have been verified, and what decisions do you need from me?")
+    scored: [
+      [
+        msg("基于本次得分规划下一轮优化", "Plan next iteration from score"),
+        msg(
+          `请结合赛题${reference}本次官方得分分析失分原因，给下一轮优化计划，等我确认再改动。${note}`,
+          `Analyze weaknesses from the official score for ${reference}, propose the next iteration plan, and wait for my confirmation. ${note}`
+        )
+      ],
+      [
+        msg("对比上次提交改动", "Compare with last submission"),
+        msg(
+          `请对比赛题${reference}本次与上次提交的方法、产物和得分变化，标出已验证原因与推测。${note}`,
+          `Compare the method, artifacts and score between the latest and previous submissions for ${reference}, separating verified causes from guesses. ${note}`
+        )
+      ]
     ]
+  };
+  suggestions.account_scored = [
+    (context.hasLocalOutput ? suggestions.output : suggestions.idle)[context.hasLocalOutput ? 0 : 1],
+    [msg(`基于账号历史分 ${scoreText} 规划优化`, `Plan from account score ${scoreText}`), accountPrompt]
   ];
+  return suggestions[context.stage] ?? suggestions.idle;
 }
 __name(starterSuggestions, "starterSuggestions");
-function ControllerStarterScope({ sessionId, enabled, initializeDraft, children }) {
-  const identity = (0, import_react26.useMemo)(() => ({}), [sessionId, enabled, initializeDraft]);
+function ControllerStarterScope({ sessionId, enabled, initializeDraft, starterContext, children }) {
+  const language = usePluginLanguage();
+  const suggestions = (0, import_react26.useMemo)(
+    () => starterSuggestions(starterContext),
+    [
+      starterContext?.stage,
+      starterContext?.challengeId,
+      starterContext?.challengeTitle,
+      starterContext?.challengeTitleZh,
+      starterContext?.hasLocalOutput,
+      starterContext?.multiChallenge,
+      starterContext?.accountAttempt?.id,
+      starterContext?.accountAttempt?.score,
+      language
+    ]
+  );
+  const identity = (0, import_react26.useMemo)(() => ({}), [sessionId, enabled, initializeDraft, suggestions]);
   const [previews, setPreviews] = (0, import_react26.useState)([]);
-  const preview = previews.findLast((item) => item.identity === identity);
-  const value = enabled ? { sessionId, identity, initializeDraft, preview, setPreviews } : null;
+  const preview = previews.findLast((item) => item.identity === identity && suggestions.some(([label2]) => label2 === item.label));
+  const value = enabled ? { sessionId, identity, initializeDraft, suggestions, preview, setPreviews } : null;
   return h(StarterScope.Provider, { value }, children);
 }
 __name(ControllerStarterScope, "ControllerStarterScope");
@@ -6594,7 +6809,7 @@ function ControllerStarterPreview({ sessionId }) {
       delete overlay.dataset.positioned;
       card.style.removeProperty("--pg-starter-preview-space");
     };
-  }, [active]);
+  }, [active, scope?.suggestions]);
   return active ? h(
     "span",
     {
@@ -6603,7 +6818,7 @@ function ControllerStarterPreview({ sessionId }) {
       "data-previewing": Boolean(preview),
       "aria-hidden": true
     },
-    starterSuggestions().map(([label2, prompt]) => h("span", { key: label2, "data-visible": preview?.label === label2 }, prompt))
+    scope.suggestions.map(([label2, prompt]) => h("span", { key: label2, "data-visible": preview?.label === label2 }, prompt))
   ) : null;
 }
 __name(ControllerStarterPreview, "ControllerStarterPreview");
@@ -6682,7 +6897,7 @@ function ControllerStarterDock({ sessionId, input }) {
     h(
       "div",
       { className: "pg-starter-options", role: "group", "aria-label": msg("起步语句", "Conversation starters") },
-      starterSuggestions().map(([label2, prompt]) => h("button", {
+      scope.suggestions.map(([label2, prompt]) => h("button", {
         key: label2,
         type: "button",
         className: "pg-starter-button",
@@ -7366,6 +7581,10 @@ ${embeddedThemeCss}
   .pg-controller-map-stage { flex:1; min-height:0; padding:var(--pg-s16); overflow:auto; background:var(--pg-base) }
   .pg-controller-map-stage[hidden] { display:none }
   .pg-controller-chat-head h2 { font-weight:600; font-size:15px; margin:0; }
+  .pg-controller-delegation-notice { display:flex; flex:none; align-items:center; gap:var(--pg-s8); min-width:0; padding:4px var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-panel); color:var(--pg-muted); font-size:12px; line-height:1.5; }
+  .pg-controller-delegation-notice strong { flex:none; color:var(--pg-text); font-size:12px; font-weight:500; white-space:nowrap; }
+  .pg-controller-delegation-notice > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pg-controller-delegation-notice > button { flex:none; width:28px; height:28px; }
   .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-view-switch { flex:none }
   .pg-controller-view-short { display:none }
@@ -9924,13 +10143,16 @@ var collaborationMapCss = `
 .pg-collaboration-list{display:flex;flex-wrap:wrap;gap:4px 16px}
 .pg-collaboration-list .pg-constellation-node{width:300px}
 .pg-collaboration-status{margin:12px 0;color:var(--pg-muted);font-size:12px}
-.pg-collaboration-telemetry{box-sizing:border-box;display:flex;flex:1;align-items:center;gap:8px;min-width:0;height:32px;padding:0 10px;border:1px solid var(--pg-control-line);border-radius:16px;background:transparent;color:var(--pg-muted);font:inherit;font-size:12px;text-align:start;cursor:pointer}
+.pg-collaboration-telemetry{box-sizing:border-box;display:flex;flex:1;align-items:center;gap:8px;min-width:0;height:32px;padding:0 10px;border:1px solid var(--pg-control-line);border-radius:16px;background:transparent;color:var(--pg-muted);font:inherit;font-size:12px;text-align:start;white-space:nowrap;overflow:hidden;cursor:pointer}
 .pg-collaboration-telemetry:hover{background:var(--pg-hover)}
 .pg-collaboration-telemetry-dot{flex:none;width:6px;height:6px;border-radius:9999px;corner-shape:round;background:var(--pg-muted)}
 .pg-collaboration-telemetry[data-running=true] .pg-collaboration-telemetry-count:first-child .pg-collaboration-telemetry-dot{background:var(--pg-accent)}
 .pg-collaboration-telemetry-count[data-pending=true] .pg-collaboration-telemetry-dot{background:var(--pg-warning)}
 .pg-collaboration-telemetry-count{display:flex;align-items:center;gap:4px;flex:none;white-space:nowrap}
+.pg-collaboration-telemetry-count:first-child{flex:0 1 auto;min-width:0}
+.pg-collaboration-telemetry-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pg-collaboration-telemetry .pg-collaboration-caption{flex:1}
+.pg-collaboration-telemetry:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
 @keyframes pg-constellation-pulse{from{transform:scale(1);opacity:.45}to{transform:scale(1.5);opacity:0}}
 @keyframes pg-collaboration-flow{to{stroke-dashoffset:-18}}
 @keyframes pg-constellation-orbit{to{transform:rotate(360deg)}}
@@ -10279,7 +10501,7 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
       ...rows.map((row, index) => {
         const column = workerColumn(row);
         const position = ++positions[column - 1];
-        const relationText = relations.filter((relation) => relation.owner === row.childId).map((relation) => {
+        const relationText2 = relations.filter((relation) => relation.owner === row.childId).map((relation) => {
           const target = byId.get(relation.kind === "depends" ? relation.from : relation.to);
           const label2 = relation.kind === "depends" ? msg("依赖", "Depends on") : msg("核对", "Reviews");
           return `${msg("Agent 报告", "Agent report")} · ${label2}: ${workerTitle(target)}${relation.verdict ? ` · ${msg("结论", "Verdict")}: ${relation.verdict}` : ""}`;
@@ -10289,7 +10511,7 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
           key: row.childId,
           row,
           nodes: nodes.current,
-          relations: relationText,
+          relations: relationText2,
           nodeCode: `${["P", "S", "R"][column - 1]}${position}`,
           active: active && visible,
           onSelect: /* @__PURE__ */ __name((selected) => {
@@ -10736,7 +10958,7 @@ function workerUpdated(row) {
   return Math.max(0, ...timestamps.map((stamp) => typeof stamp === "number" || typeof stamp === "string" ? new Date(stamp).getTime() || 0 : 0));
 }
 __name(workerUpdated, "workerUpdated");
-function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = false }) {
+function CollaborationTelemetry({ rows, onOpen, controllerRunning = false, pendingCount = 0, mapOpen = false }) {
   usePluginLanguage();
   const [observed, setObserved] = React24.useState(() => /* @__PURE__ */ new Map());
   React24.useEffect(() => {
@@ -10754,12 +10976,13 @@ function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = fals
     });
   }, [rows]);
   const workers = (rows ?? []).filter((row) => row.category !== "maintenance");
-  if (!workers.length) return null;
+  if (!workers.length && !controllerRunning && pendingCount === 0) return null;
   const running = workers.filter((row) => row.state === "running");
   const updated = /* @__PURE__ */ __name((row) => Math.max(workerUpdated(row), observed.get(row.childId)?.time ?? 0), "updated");
-  const relevant = (running.length ? running : workers).reduce((latest, row) => updated(row) > updated(latest) ? row : latest);
-  const counts = msg(`${running.length} 运行中 · ${pendingCount} 待处理`, `${running.length} running · ${pendingCount} pending`);
-  const caption = `${workerTitle(relevant)} · ${workerCaption(relevant)}`;
+  const relevant = (running.length ? running : workers).reduce((latest, row) => !latest || updated(row) > updated(latest) ? row : latest, void 0);
+  const runningLabel = !running.length && controllerRunning ? msg("主控运行中", "Controller running") : msg(`${running.length} 运行中`, `${running.length} running`);
+  const counts = `${runningLabel} · ${msg(`${pendingCount} 待处理`, `${pendingCount} pending`)}`;
+  const caption = relevant ? `${workerTitle(relevant)} · ${workerCaption(relevant)}` : controllerRunning ? msg("正在主控对话中执行", "Working in controller chat") : msg("工作区事项待处理", "Workspace items need attention");
   const action = mapOpen ? msg("返回主控对话", "Return to controller chat") : msg("打开协同图谱", "Open collaboration map");
   return h(
     React24.Fragment,
@@ -10770,7 +10993,7 @@ function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = fals
       {
         type: "button",
         className: "pg-collaboration-telemetry",
-        "data-running": Boolean(running.length),
+        "data-running": Boolean(running.length || controllerRunning),
         "aria-pressed": mapOpen,
         title: action,
         "aria-label": `${action} · ${counts} · ${caption}`,
@@ -10780,7 +11003,7 @@ function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = fals
         "span",
         { className: "pg-collaboration-telemetry-count" },
         h("span", { className: "pg-collaboration-telemetry-dot", "aria-hidden": true }),
-        msg(`${running.length} 运行中`, `${running.length} running`)
+        h("span", { className: "pg-collaboration-telemetry-label" }, runningLabel)
       ),
       h("span", { "aria-hidden": true }, "·"),
       h(
@@ -11609,7 +11832,7 @@ var controllerViews = [["chat", () => msg("对话", "Chat")], [TRAJECTORY_VIEW_I
   slots: { views: /* @__PURE__ */ __name(({ renderSlot }) => renderSlot("conversation.session", { view: id }), "views") }
 }));
 var [chatView, trajectoryView] = controllerViews;
-function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry }) {
+function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, delegationNotice, starterContext }) {
   usePluginLanguage();
   const session = useSession((value) => value);
   const conversation = useConversation((value) => value);
@@ -11626,14 +11849,19 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
     stage,
     onStageChange,
     map,
-    telemetry,
+    delegationNotice,
+    starterContext,
+    telemetry: telemetry && h(CollaborationTelemetry, {
+      ...telemetry.props,
+      controllerRunning: telemetry.props.controllerRunning || session.running === true
+    }),
     phase: settling ? "settling" : hero ? "hero" : "active",
     hero,
     canSwitchView: shellPhase === "active" && !settling
   });
 }
 __name(ControllerSession, "ControllerSession");
-function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, delegationNotice, starterContext }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
   const viewRequest = useStore?.((value) => value.viewRequest);
@@ -11675,6 +11903,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
         )
       ))
     ), telemetry),
+    delegationNotice,
     h(
       "div",
       { className: "pg-controller-native-stage", style: { display: displayed === "map" ? "none" : "flex" } },
@@ -11683,6 +11912,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
         {
           sessionId,
           initializeDraft,
+          starterContext,
           enabled: displayed === "chat" && phase !== "settling" && sessionId === expectedId
         },
         renderFactorySlot("conversation.content", { variant: "embedded", phase, hero }, { slots: view.slots })
@@ -11710,11 +11940,34 @@ function ControllerPanel(props) {
   const [expectedId, setExpectedId] = React27.useState("");
   const [busy, setBusy] = React27.useState(false);
   const [errorMessage, setError] = React27.useState("");
-  const [view, updateView] = React27.useState(() => props.controllerSelection.view || "home");
+  const currentWorkspace = workspaceId ? workspaces.items?.find((item) => item.workspaceId === workspaceId) : void 0;
+  const workspaceSessionIds = Array.isArray(currentWorkspace?.sessionIds) ? new Set(currentWorkspace.sessionIds) : null;
+  const workspacePath = currentWorkspace?.path ? currentWorkspace.path.replace(/[\\/]+$/, "") : "";
+  const hasWorkspaceWork = Object.values(sessions.byId).some((session) => {
+    if (!session || workspaces.archivedSessionIds?.includes(session.id)) return false;
+    const values = session.projectionValues;
+    const marker2 = values?.playgroundController;
+    const inWorkspace = !workspaceId || (session.workspaceId ? session.workspaceId === workspaceId : workspaceSessionIds ? workspaceSessionIds.has(session.id) : marker2?.workspaceId ? marker2.workspaceId === workspaceId : Boolean(workspacePath && values?.playgroundTask?.task?.cwd?.replace(/[\\/]+$/, "") === workspacePath));
+    if (!inWorkspace) return false;
+    return Boolean(values?.playgroundTask?.task || marker2?.sessionId && marker2.sessionId === session.id && (!workspaceId || marker2.workspaceId === workspaceId) && session.blank !== true && values?.sessionListMetadata?.blank !== true);
+  });
+  const autoLandingRef = React27.useRef({ pending: !props.controllerSelection.view, workspaceId });
+  const [view, updateView] = React27.useState(() => props.controllerSelection.view || (hasWorkspaceWork ? "controller" : "home"));
+  React27.useEffect(() => {
+    if (!autoLandingRef.current.pending || props.controllerSelection.view) return;
+    if (autoLandingRef.current.workspaceId && autoLandingRef.current.workspaceId !== workspaceId) return;
+    if (hasWorkspaceWork || inspection?.kind === "existing" && !inspection.archived) {
+      autoLandingRef.current.pending = false;
+      props.controllerSelection.view = "controller";
+      updateView("controller");
+    }
+  }, [hasWorkspaceWork, inspection, workspaceId]);
+  const [dismissedDelegationNotices, setDismissedDelegationNotices] = React27.useState(() => props.controllerSelection.dismissedDelegationNotices ?? []);
   const homeView = view === "home";
   const [homeSections, refreshHome, refreshingHome, homeRefreshDisabled] = useHomeSections(homeView ? props.query : null);
   const homeRefreshLabelId = React27.useId();
   const setView = /* @__PURE__ */ __name((next, { followValidation = true } = {}) => {
+    autoLandingRef.current.pending = false;
     if (followValidation && view === "controller" && next !== "controller") {
       const existing = validationReturn.current;
       const visit = existing?.scope === validationScope ? existing.visit : validationVisit;
@@ -11868,7 +12121,11 @@ function ControllerPanel(props) {
   const [selectedTask, setSelectedTask] = React27.useState("");
   const [stageSelection, setStageSelection] = React27.useState(null);
   const controllerStage = stageSelection?.sessionId === expectedId ? stageSelection.view : "chat";
-  const setControllerStage = /* @__PURE__ */ __name((view2) => setStageSelection({ sessionId: expectedId, view: view2 }), "setControllerStage");
+  const setControllerStage = /* @__PURE__ */ __name((view2) => setStageSelection((previous) => ({
+    sessionId: expectedId,
+    view: view2,
+    challenge: previous?.sessionId === expectedId ? previous.challenge : void 0
+  })), "setControllerStage");
   const railVisible = showTasks;
   const [taskActionStatus, setTaskActionStatus] = React27.useState("");
   const [pane] = React27.useState(() => ({
@@ -11943,6 +12200,7 @@ function ControllerPanel(props) {
   const [taskRetry, setTaskRetry] = React27.useState(0);
   const selectWorkspace = /* @__PURE__ */ __name((id) => {
     if (id === workspaceId) return;
+    autoLandingRef.current.pending = false;
     props.retainControllerDraft?.(expectedId);
     props.controllerSelection.workspaceId = id;
     props.controllerSelection.sessionId = "";
@@ -11980,6 +12238,7 @@ function ControllerPanel(props) {
     }
     const id = selectedMarker?.sessionId === selectedSession?.id && selectedMarker?.workspaceId || (workspaces.phase === "ready" && workspaces.state !== "error" && workspaces.items.length === 1 ? workspaces.items[0].workspaceId : "");
     if (!id) return;
+    if (autoLandingRef.current.pending && !autoLandingRef.current.workspaceId) autoLandingRef.current.workspaceId = id;
     props.controllerSelection.workspaceId = id;
     setWorkspaceId(id);
   }, [workspaceId, selectedSession?.id, selectedMarker?.workspaceId, workspaces.phase, workspaces.state, workspaces.items]);
@@ -12126,7 +12385,7 @@ function ControllerPanel(props) {
     };
   }, [workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskReadScope, props.controllerTaskChanges, props.controllerSelection]);
   const selectController = /* @__PURE__ */ __name((sessionId) => {
-    setInspection({ kind: "existing", sessionId, archived: false });
+    setInspection((previous) => ({ ...previous, kind: "existing", sessionId, archived: false }));
     props.controllerSelection.sessionId = sessionId;
     setExpectedId(sessionId);
   }, "selectController");
@@ -12174,6 +12433,9 @@ function ControllerPanel(props) {
     try {
       await openControllerChat(state.sessionId);
       selectController(state.sessionId);
+      const challenge = { ...state.challenge, baseUrl: webRootOf(state.context?.webBase || configuredBase) };
+      setStageSelection({ sessionId: state.sessionId, view: "chat", challenge });
+      setSelectedTask("");
       if (state.linked) {
         const value = await controllerChallengeTasks?.({ workspaceId: state.workspaceId, sessionId: state.sessionId, challengeId: state.challenge.id }).catch(() => void 0);
         if (value?.kind !== "ready" || value.missingLinkedChildren || !value.linkedChildIds?.length || !state.childIds.every((id) => value.linkedChildIds.includes(id))) {
@@ -12183,11 +12445,7 @@ function ControllerPanel(props) {
         setIncludeChallengeId(state.challenge.id);
         setTaskSnapshot({ workspaceId: state.workspaceId, sessionId: state.sessionId, value, updatedAt: Date.now() });
         const target = value.rows.find((row2) => state.childIds.includes(row2.childId) && row2.challenge?.id === state.challenge.id)?.challenge;
-        setStageSelection({
-          sessionId: state.sessionId,
-          view: "map",
-          challenge: target && { baseUrl: target.baseUrl, id: target.id }
-        });
+        setStageSelection({ sessionId: state.sessionId, view: "map", challenge: target ?? challenge });
         setShowTasks(true);
         setSelectedTask(state.childIds.length === 1 ? state.childIds[0] : "");
       }
@@ -12663,6 +12921,21 @@ function ControllerPanel(props) {
     props.submissionChanges?.getSnapshot ?? noSnapshot
   );
   const platform = webRootOf(configuredBase);
+  const delegationCopy = msg(
+    "当前环境未启用子智能体派工，主控将在本对话内直接协助分析与解题；如需多 Agent 协同，请切换到支持 subagent 的 DSH 预设。",
+    "Subagent delegation is unavailable here. The controller can work directly in this chat; switch to a DSH preset with subagent enabled for multi-agent delegation."
+  );
+  const delegationNotice = view === "controller" && inspection?.delegation === "unavailable" && !dismissedDelegationNotices.includes(workspaceId) ? h(
+    "div",
+    { className: "pg-controller-delegation-notice", role: "status" },
+    h("strong", null, msg("单会话模式", "Single-session mode")),
+    h("span", { title: delegationCopy }, delegationCopy),
+    h("button", { type: "button", className: "pg-controller-icon", "aria-label": msg("关闭提示", "Dismiss notice"), onClick: /* @__PURE__ */ __name(() => {
+      const dismissed = [...dismissedDelegationNotices, workspaceId];
+      props.controllerSelection.dismissedDelegationNotices = dismissed;
+      setDismissedDelegationNotices(dismissed);
+    }, "onClick") }, lineIcon("M4 4l8 8M12 4l-8 8"))
+  ) : null;
   const pendingIds = new Set(failureRows.map(({ row: row2 }) => row2.childId));
   for (const { session, state } of workflowTasks) {
     const context = submissionContext({
@@ -12681,6 +12954,16 @@ function ControllerPanel(props) {
   }
   const collaboration2 = {
     stage: controllerStage,
+    delegationNotice,
+    starterContext: resolveControllerStarterContext({
+      taskRows,
+      workflowTasks,
+      attemptsByChallenge,
+      knownLinks,
+      validations,
+      archivedSessionIds: workspaces.archivedSessionIds,
+      focusedChallenge: (row && !workspaces.archivedSessionIds?.includes(row.childId) ? row.challenge : void 0) ?? (stageSelection?.sessionId === expectedId ? stageSelection.challenge : void 0)
+    }),
     onStageChange: /* @__PURE__ */ __name((stage) => {
       setControllerStage(stage);
       if (stage === "map") {
@@ -12690,6 +12973,7 @@ function ControllerPanel(props) {
     }, "onStageChange"),
     telemetry: h(CollaborationTelemetry, {
       rows: taskRows,
+      controllerRunning: sessions.byId[expectedId]?.running === true,
       pendingCount: pendingIds.size,
       mapOpen: controllerStage === "map",
       onOpen: toggleCollaborationMap
@@ -12702,7 +12986,7 @@ function ControllerPanel(props) {
       notice: !railVisible && controllerMessage(taskActionStatus),
       projectionError: !railVisible && projectionError,
       updatedAt: tasks?.kind === "ready" ? taskSnapshot.updatedAt : void 0,
-      destination: stageSelection?.sessionId === expectedId ? stageSelection.challenge : void 0,
+      destination: stageSelection?.sessionId === expectedId && stageSelection.challenge ? { baseUrl: stageSelection.challenge.baseUrl, id: stageSelection.challenge.id } : void 0,
       active: workbenchActive && view === "controller" && controllerStage === "map",
       selectedTask,
       onSelect: openDetailsRow,
@@ -12893,6 +13177,7 @@ function ControllerPanel(props) {
         "main",
         { className: "pg-controller-chat", style: { display: view === "controller" ? "flex" : "none" } },
         !expectedId ? controllerHeader() : null,
+        !expectedId ? delegationNotice : null,
         validationEntry ? h(
           "div",
           { className: "pg-controller-validation" },
@@ -12964,6 +13249,7 @@ function ControllerPanel(props) {
         view === "settings" ? h(ReleaseStatusPanel, {
           query: props.query,
           checks: props.releaseChecks,
+          setReleaseChannel: props.setReleaseChannel,
           installRelease: props.installRelease,
           visit: releaseVisit,
           onAvailable: setReleaseAvailable,
@@ -13314,7 +13600,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
     history.nextCursor && !signedOut ? h(
       "div",
       { className: "pg-actions" },
-      h("button", { type: "button", className: "pg-button", disabled: busy, onClick: /* @__PURE__ */ __name(() => load(history.nextCursor), "onClick") }, busy ? msg("正在读取…", "Loading…") : msg("加载更多", "Load more"))
+      h("button", { type: "button", className: "pg-button", disabled: busy, onClick: /* @__PURE__ */ __name(() => load(history.nextCursor), "onClick") }, busy ? msg("正在加载…", "Loading…") : msg("加载更多", "Load more"))
     ) : null
   );
 }
@@ -13461,12 +13747,14 @@ __name(TaskDetailDrawer, "TaskDetailDrawer");
 
 // src/client/tasks/submit-styles.js
 var submitCss = `
-  .pg-submit-page { height:100%; width:100%; min-width:0; display:flex; flex-direction:column; overflow:auto; background:var(--pg-base); font-size:13px; container-type:inline-size; }
+  .pg-workbench.pg-submit-page { padding:0; }
+  .pg-submit-page { height:100%; width:100%; min-width:0; display:flex; flex-direction:column; overflow:auto; background:var(--pg-base); font-size:13px; container:pg-submit-page / inline-size; }
   .pg-submit-page * { box-sizing:border-box; }
   .pg-submit-page :is(h1,h2,h3,p,dl,dd) { margin:0; }
   .pg-submit-page h2 { font-size:15px; font-weight:600; }
   .pg-submit-page small { font-size:11.5px; color:var(--pg-muted); }
   .pg-submit-page :is(button,summary,select,input):focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px; }
+  .pg-submit-table-scroll:focus-visible { outline:2px solid var(--pg-accent); outline-offset:-2px; }
   .pg-submit-page :is(h1,h2,[role=alert])[tabindex="-1"]:focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px; }
   .pg-submit-page .pg-submit-kicker,.pg-submit-page time,.pg-submit-page code { font:11px/1.5 var(--pg-font-mono); color:var(--pg-label); }
   .pg-submit-page time { white-space:nowrap; }
@@ -13560,47 +13848,79 @@ var submitCss = `
   .pg-submit-task-history header small,.pg-submit-table-card header small { color:var(--pg-label); }
   .pg-submit-task-history header button,.pg-submit-table-card header .pg-submit-kicker { margin-inline-start:auto; }
   .pg-submit-history-row { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:12px 14px; min-height:54px; border:1px solid var(--pg-line); border-radius:10px; background:var(--pg-panel); }
-  .pg-submit-history-row > span:not(.pg-submit-status) { color:var(--pg-muted); font-size:12px; }
   .pg-submit-history-row time { margin-inline-start:auto; }
   .pg-submit-history-row strong { font:500 18px var(--pg-font-mono); }
   .pg-submit-history-row button { color:var(--pg-text); font:12.5px var(--pg-font-mono); }
+  .pg-submit-history-row .pg-submit-relation { flex:1 1 150px; }
+  .pg-submit-history-row .pg-submit-score-cell { flex:none; }
+  .pg-submit-task-history > footer { border-top:1px solid var(--pg-line); padding-top:10px; text-align:center; }
+  .pg-submit-task-history > footer .pg-button { width:100%; min-height:34px; border-color:var(--pg-line); background:var(--pg-control); color:var(--pg-muted); }
+  .pg-submit-relation { display:inline-flex; align-items:center; gap:7px; max-width:100%; overflow:hidden; white-space:nowrap; color:var(--pg-muted); font-size:12px; }
+  .pg-submit-relation > span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  .pg-submit-relation small { flex:none; padding:1px 6px; border:1px solid var(--pg-line); border-radius:999px; background:var(--pg-inset); color:var(--pg-label); font-size:10.5px; line-height:1.5; }
+  .pg-submit-score-cell { display:inline-flex; align-items:baseline; justify-content:flex-end; gap:5px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .pg-submit-score-cell strong { font-family:var(--pg-font-mono); font-size:14px; font-weight:600; }
+  .pg-submit-score-cell small { flex:none; font-family:var(--pg-font-mono); font-size:11px; color:var(--pg-muted); }
   .pg-submit-page input[type=checkbox] { accent-color:var(--pg-accent); }
   .pg-submit-empty { padding:24px; }
 
-  .pg-submit-scoring { width:100%; max-width:1440px; margin:0 auto; padding:20px clamp(18px,4.45cqw,64px) 40px; overflow:auto; scrollbar-width:thin; }
+  .pg-submit-scoring { width:100%; max-width:1440px; margin:0 auto; padding:18px clamp(16px,2.5cqi,32px) 36px; overflow:auto; scrollbar-width:thin; }
   .pg-submit-totals { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border:1px solid var(--pg-line); border-radius:12px; background:var(--pg-panel); }
   .pg-submit-totals > div { display:grid; gap:3px; padding:16px 18px; min-height:108px; align-content:center; }
   .pg-submit-totals > div + div { border-inline-start:1px solid var(--pg-line); }
   .pg-submit-totals dt { font-size:11px; color:var(--pg-label); }
   .pg-submit-totals dd { font:30px/1.12 var(--pg-font-mono); }
   .pg-submit-totals > div:last-child dd { color:var(--pg-warning); }
-  .pg-submit-scoring-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(295px,400px); gap:18px; align-items:start; margin-top:18px; }
+  .pg-submit-scoring-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(290px,360px); gap:16px; align-items:start; margin-top:16px; }
   .pg-submit-table-card,.pg-submit-scorecard { min-width:0; border:1px solid var(--pg-line); border-radius:12px; background:var(--pg-panel); overflow:hidden; }
   .pg-submit-table-card header { padding:12px 16px; border-bottom:1px solid var(--pg-line); }
   .pg-submit-table-card header .pg-submit-kicker { white-space:nowrap; }
   .pg-submit-table-card > p { padding:8px 16px; }
-  .pg-submit-table-scroll { overflow:auto; scrollbar-width:thin; }
+  .pg-submit-table-scroll { overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; scrollbar-width:thin; container:pg-submit-table / inline-size; }
   .pg-submit-table-scroll tbody tr { cursor:pointer }
-  .pg-submit-table-card table { width:100%; border-collapse:collapse; min-width:650px; }
-  .pg-submit-table-card :is(td,th) { padding:0 8px; text-align:start; }
-  .pg-submit-table-card :is(td,th):first-child { padding-inline-start:16px; width:42px; white-space:nowrap; }
-  .pg-submit-table-card :is(td,th):last-child { padding-inline-end:16px; text-align:end; }
-  .pg-submit-table-card :is(td,th):nth-child(2) { min-width:82px; }
-  .pg-submit-table-card :is(td,th):nth-child(4) { min-width:183px; }
-  .pg-submit-table-card th { height:36px; color:var(--pg-label); font-size:11px; font-weight:400; }
-  .pg-submit-table-card td { height:48px; border-bottom:1px solid var(--pg-line); overflow-wrap:anywhere; }
+  .pg-submit-table-card table { width:100%; min-width:0; border-collapse:separate; border-spacing:0; table-layout:fixed; }
+  .pg-submit-table-card :is(td,th) { padding:12px 8px; text-align:start; }
+  .pg-submit-table-card :is(td,th):first-child { padding-inline-start:14px; width:38px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):last-child { padding-inline-end:14px; text-align:end; }
+  .pg-submit-table-card :is(td,th):nth-child(2) { width:68px; white-space:nowrap; font-weight:500; }
+  .pg-submit-table-card :is(td,th):nth-child(3) { width:auto; }
+  .pg-submit-table-card :is(td,th):nth-child(4) { width:clamp(118px,21cqi,168px); white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(5) { width:clamp(74px,14cqi,114px); white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(6) { width:92px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(7) { width:92px; white-space:nowrap; }
+  .pg-submit-table-card thead { position:sticky; inset-block-start:0; z-index:1; }
+  .pg-submit-table-card th { color:var(--pg-label); background:var(--pg-inset); border-bottom:1px solid var(--pg-line); font-size:11px; font-weight:500; }
+  .pg-submit-table-card td { border-bottom:1px solid var(--pg-line); vertical-align:middle; }
+  .pg-submit-table-card td:not(:first-child) { overflow:hidden; }
+  .pg-submit-table-card tbody tr:last-child td { border-bottom:0; }
+  .pg-submit-table-card tbody tr { transition:background-color 140ms ease; }
+  .pg-submit-table-card tbody tr:hover { background:var(--pg-hover); }
   .pg-submit-table-card td:nth-child(5) { font-size:12px; color:var(--pg-muted); }
-  .pg-submit-table-card td:last-child { font:16px var(--pg-font-mono); }
+  .pg-submit-challenge span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; line-height:1.5; }
+  .pg-submit-table-card time { font-variant-numeric:tabular-nums; color:var(--pg-muted); }
   .pg-submit-reference-score { color:var(--pg-info); }
   .pg-submit-table-card td input { appearance:none; display:grid; place-items:center; width:18px; height:18px; margin:0; border:1px solid var(--pg-input-outline); border-radius:4px; cursor:pointer; }
   .pg-submit-table-card td input:checked { background:var(--pg-accent); border-color:var(--pg-accent); color:var(--pg-on-accent); }
   .pg-submit-table-card td input:checked::after { content:'✓'; font-size:11px; }
   .pg-submit-table-card td button { color:var(--pg-text); font:12.5px var(--pg-font-mono); }
-  .pg-submit-table-card tr[data-selected=true] { background:var(--pg-hover); }
-  .pg-submit-table-card tr[data-selected=true] td button { color:var(--pg-accent); }
-  .pg-submit-status[data-shape=striped]::before { border:1px solid currentColor; border-radius:2px; background:repeating-linear-gradient(135deg,currentColor 0 1px,transparent 1px 3px); }
-  .pg-submit-table-card .pg-submit-status { border:0; padding:0; }
-  .pg-submit-table-card footer { padding:12px; text-align:center; }
+  .pg-submit-table-card tr[data-selected=true] { background:color-mix(in srgb,var(--pg-accent) 12%,var(--pg-panel)); }
+  .pg-submit-table-card tr[data-selected=true]:hover { background:color-mix(in srgb,var(--pg-accent) 16%,var(--pg-panel)); }
+  .pg-submit-table-card tr[data-selected=true] td { border-bottom-color:color-mix(in srgb,var(--pg-accent) 32%,var(--pg-line)); }
+  .pg-submit-table-card tr[data-selected=true] td button,.pg-submit-table-card tr[data-selected=true] .pg-submit-score-cell strong { color:var(--pg-accent); }
+  .pg-submit-table-card tr[data-selected=true] td:first-child { box-shadow:inset 3px 0 0 var(--pg-accent); }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status { display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:24px; overflow:hidden; padding:3px 9px; border:1px solid var(--pg-control-line); border-radius:999px; background:var(--pg-inset); color:var(--pg-muted); white-space:nowrap; font-size:12px; font-weight:500; line-height:1.35; }
+  .pg-submit-status-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status:is([data-tone=scored],[data-tone=success],[data-tone=neutral]) { border-color:var(--pg-success-line); background:var(--pg-success-soft); color:var(--pg-success); }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status:is([data-tone=info],[data-tone=evaluating],[data-tone=active],[data-tone=running]) { border-color:var(--pg-info-line); background:var(--pg-info-soft); color:var(--pg-info); }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status[data-tone=warning] { border-color:var(--pg-warning-line); background:var(--pg-warning-soft); color:var(--pg-warning); }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status[data-tone=error] { border-color:color-mix(in srgb,var(--pg-error) 38%,transparent); background:color-mix(in srgb,var(--pg-error) 10%,var(--pg-panel)); color:var(--pg-error); }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status::before { content:''; box-sizing:border-box; width:6px; height:6px; flex:none; border-radius:50%; background:currentColor; }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status[data-shape=ring]::before { border:1.5px solid currentColor; background:transparent; }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status[data-shape=square]::before { width:8px; height:8px; border:0; border-radius:50%; background:currentColor; }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status[data-shape=striped]::before { width:8px; height:8px; border:1px solid currentColor; border-radius:2px; background:repeating-linear-gradient(135deg,currentColor 0 1px,transparent 1px 3px); }
+  @media(prefers-reduced-motion:reduce) { .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status::before { animation:none; } .pg-submit-table-card tbody tr { transition:none; } }
+  .pg-submit-table-card footer { padding:10px 12px; border-top:1px solid var(--pg-line); text-align:center; }
+  .pg-submit-table-card footer .pg-button { width:100%; min-height:34px; border-color:var(--pg-line); border-radius:999px; background:var(--pg-control); color:var(--pg-muted); }
   .pg-submit-scorecard { display:grid; align-content:start; gap:14px; padding:16px 18px 18px; }
   .pg-score-heading { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:6px 14px; min-width:0 }
   .pg-score-heading > div { min-width:0; overflow-wrap:anywhere }
@@ -13631,16 +13951,22 @@ var submitCss = `
   .pg-submit-dimensions li > span { overflow-wrap:anywhere; }
   .pg-submit-dimensions meter { width:100%; accent-color:var(--pg-accent); }
   .pg-submit-dimensions strong { grid-column:3; }
-  @container (max-width:1120px) {
+  @container pg-submit-table (max-width:620px) {
+    .pg-submit-table-card :is(th,td):nth-child(6) { display:none; }
+  }
+  @container pg-submit-table (max-width:480px) {
+    .pg-submit-table-card :is(th,td):nth-child(5) { display:none; }
+  }
+  @container pg-submit-page (max-width:1120px) {
     .pg-submit-task-grid { grid-template-columns:215px minmax(0,1fr); }
     .pg-submit-task-inner { padding-inline:18px; }
-    .pg-submit-scoring-grid { grid-template-columns:minmax(0,1fr) minmax(270px,32%); }
+    .pg-submit-scoring-grid { grid-template-columns:minmax(0,1fr) minmax(270px,320px); }
   }
-  @container (max-width:900px) {
+  @container pg-submit-page (max-width:920px) {
     .pg-submit-task-grid { grid-template-columns:200px minmax(0,1fr); min-height:max-content; }
     .pg-submit-scoring-grid { grid-template-columns:minmax(0,1fr); }
   }
-  @container (max-width:620px) {
+  @container pg-submit-page (max-width:620px) {
     .pg-submit-task-grid { grid-template-columns:minmax(0,1fr); }
     .pg-submit-task-grid[data-linked-history] > .pg-submit-task-detail { grid-column:auto; }
     .pg-submit-rail { grid-row:auto; border-bottom:1px solid var(--pg-line); }
@@ -13812,16 +14138,43 @@ function relatedRow(item, tasks, attempts, owners, sessionId) {
   return { attempt, observation: observationOf(attempt), session, bundleMissing: taskBundleMissingIds(state).includes(item.id) };
 }
 __name(relatedRow, "relatedRow");
-function relationOf(row) {
+function relationText(row) {
   const identity = row.attempt.identity === "agent" || row.attempt.authorIsAgent ? msg("Agent 账号", "Agent account") : row.attempt.identity === "self" ? msg("本人", "My account") : msg("身份未知", "Identity unknown");
   return row.session ? `${identity} · ${msg("本对话", "Task chat")}` : identity;
 }
-__name(relationOf, "relationOf");
+__name(relationText, "relationText");
+function relationLabel(row) {
+  const identity = row.attempt.identity === "agent" || row.attempt.authorIsAgent ? msg("Agent 账号", "Agent account") : row.attempt.identity === "self" ? msg("本人", "My account") : msg("身份未知", "Identity unknown");
+  return h(
+    "span",
+    { className: "pg-submit-relation", title: relationText(row) },
+    h("span", null, identity),
+    row.session ? h("small", null, msg("本对话", "Task chat")) : null
+  );
+}
+__name(relationLabel, "relationLabel");
 function statusBadge(row) {
   const { tone, shape, label: label2 } = submissionStatus(row.attempt, row.bundleMissing);
-  return h("span", { className: "pg-badge pg-submit-status", "data-tone": tone, "data-shape": shape }, label2);
+  return h(
+    "span",
+    { className: "pg-badge pg-submit-status", title: label2, "data-tone": tone, "data-shape": shape },
+    h("span", { className: "pg-submit-status-label" }, label2)
+  );
 }
 __name(statusBadge, "statusBadge");
+function historyScore(score, scoreMax) {
+  if (!Number.isFinite(score)) return h("span", { className: "pg-submit-score-cell" }, h("strong", null, "—"));
+  const formatted = Math.round((score + Number.EPSILON) * 100) / 100;
+  const denominator = Number.isFinite(scoreMax) && scoreMax > 0 && score <= scoreMax ? scoreMax : void 0;
+  return h(
+    "span",
+    { className: "pg-submit-score-cell", title: formatted !== score ? `${score}${denominator ? ` / ${denominator}` : ""}` : void 0 },
+    h("strong", null, String(formatted)),
+    denominator !== void 0 ? h("small", null, `/ ${denominator}`) : null
+  );
+}
+__name(historyScore, "historyScore");
+var loadMoreLabel = /* @__PURE__ */ __name((busy) => busy ? msg("正在加载…", "Loading…") : msg("加载更多", "Load more"), "loadMoreLabel");
 function Lifecycle({ session, state, request }) {
   const steps = lifecycle(session, state, request, state.receipt);
   const labels2 = stages();
@@ -13879,11 +14232,11 @@ function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, o
       { key: rowKey(row.attempt), className: "pg-submit-history-row" },
       button4(`#${row.attempt.id}`, () => pick(row.attempt), { className: "pg-submit-link" }),
       statusBadge(row),
-      h("span", null, relationOf(row)),
+      relationLabel(row),
       h("time", null, displayTime(row.attempt.createdAt)),
-      h("strong", null, formatAttemptScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax))
+      historyScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax)
     )),
-    history.nextCursor ? button4(msg("加载更多", "Load more"), history.loadMore, { disabled: history.busy }) : null
+    history.nextCursor ? h("footer", null, button4(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null
   );
 }
 __name(TaskHistory, "TaskHistory");
@@ -14332,7 +14685,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       h("summary", null, msg("提交详情", "Submission details")),
       h("dl", null, ...[
         [msg("评测包", "Evaluation bundle"), missing ? msg("未收到", "Missing") : received ? msg("已接收", "Received") : "—"],
-        [msg("提交者", "Submitter"), value.authorName || relationOf(row)]
+        [msg("提交者", "Submitter"), value.authorName || relationText(row)]
       ].map(([name, fact]) => h("div", { key: name }, h("dt", null, name), h("dd", null, fact))))
     ),
     h(
@@ -14431,7 +14784,12 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
           loaded ? h("span", { className: "pg-submit-kicker" }, msg(`已加载 ${loaded.length}`, `Loaded ${loaded.length}`), totals.total == null ? "" : ` / ${totals.total}`) : null
         ),
         h(HistoryNotice, { history }),
-        h("div", { className: "pg-submit-table-scroll" }, h(
+        h("div", {
+          className: "pg-submit-table-scroll",
+          role: "region",
+          tabIndex: 0,
+          "aria-label": msg("提交历史表格", "Submission history table")
+        }, h(
           "table",
           null,
           h("thead", null, h("tr", null, ...[
@@ -14464,20 +14822,24 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
                 "aria-label": msg(`对比提交 #${attempt.id}`, `Compare submission #${attempt.id}`)
               })),
               h("td", null, button4(`#${attempt.id}`, () => pick(attempt), { className: "pg-submit-link", "aria-pressed": selected })),
-              h("td", null, attempt.challengeTitle || attempt.challengeId),
+              h(
+                "td",
+                { className: "pg-submit-challenge", title: attempt.challengeTitle || attempt.challengeId },
+                h("span", null, attempt.challengeTitle || attempt.challengeId)
+              ),
               h("td", null, statusBadge(row)),
-              h("td", null, relationOf(row)),
+              h("td", null, relationLabel(row)),
               h("td", null, h("time", null, displayTime(attempt.createdAt))),
               h(
                 "td",
                 { className: scoring.referenceScore !== void 0 ? "pg-submit-reference-score" : void 0 },
-                formatAttemptScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)
+                historyScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)
               )
             );
           }))
         )),
         loaded?.length && !filtered.length ? h("p", { className: "pg-note" }, msg("已加载记录中没有匹配的提交。", "No matching submissions in the loaded history.")) : null,
-        history.nextCursor ? h("footer", null, button4(msg("加载更多", "Load more"), history.loadMore, { disabled: history.busy })) : null
+        history.nextCursor ? h("footer", null, button4(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null
       ),
       focused ? h(Scorecard, {
         row: focused,
@@ -15627,6 +15989,7 @@ var plugin = {
       query,
       releaseChecks,
       setControllerCodexAccess: /* @__PURE__ */ __name((enabled, signal) => requestHost("setControllerCodexAccess", { enabled }, signal), "setControllerCodexAccess"),
+      setReleaseChannel: /* @__PURE__ */ __name((channel, signal) => requestHost("setReleaseChannel", { channel }, signal), "setReleaseChannel"),
       installRelease: /* @__PURE__ */ __name((version2) => requestHost("installRelease", { version: version2 }), "installRelease"),
       submission: /* @__PURE__ */ __name((input) => requestHost("submission", input), "submission"),
       run: /* @__PURE__ */ __name(async (sessionId, input) => {
