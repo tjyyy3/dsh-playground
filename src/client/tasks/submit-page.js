@@ -494,10 +494,11 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       Number.isFinite(finalScore) ? h('div', { className: 'pg-score-total' },
         h('span', { className: 'pg-sr-only' }, msg('最终分数', 'Final score')),
         h('strong', { title: compactScore(finalScore, 4) !== finalScore ? formatAttemptScore(finalScore, scoreMax) : undefined },
-          formatAttemptScore(compactScore(finalScore, 4), scoreMax)))
+          formatAttemptScore(compactScore(finalScore, 4), Number.isFinite(scoreMax) && finalScore <= scoreMax ? scoreMax : undefined)))
         : referenceScore !== undefined ? h('div', { className: 'pg-submit-reference-score' },
           h('strong', { title: compactScore(referenceScore, 4) !== referenceScore ? formatAttemptScore(referenceScore, scoreMax) : undefined },
-            formatAttemptScore(compactScore(referenceScore, 4), scoreMax)), h('small', null, msg('参考分（非最终分）', 'Reference score (not final)'))) : null,
+            formatAttemptScore(compactScore(referenceScore, 4), Number.isFinite(scoreMax) && referenceScore <= scoreMax ? scoreMax : undefined)),
+          h('small', null, msg('参考分（非最终分）', 'Reference score (not final)'))) : null,
       fresh && manual ? h('small', null, msg('主办方手动设定', 'Set manually by the organizer')) : null,
       onClose ? button(msg('关闭', 'Close'), () => { if (active && scope.isCurrent()) onClose(); },
         { className: 'pg-button pg-score-close', 'aria-label': msg('关闭评分详情', 'Close scorecard') }) : null),

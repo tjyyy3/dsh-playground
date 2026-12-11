@@ -387,6 +387,10 @@ test('[B21] dimension rows wrap cleanly and trim noise while preserving exact sc
   assert.equal(f.find(f.find(clean, (node) => node.props?.className === 'pg-score-total'), (node) => node.type === 'strong').props.title, undefined);
   assert.equal(text(f.find(f.find(clean, (node) => node.props?.className === 'pg-submit-dimensions'), (node) => node.type === 'strong')),
     '0.000012');
+  const overMax = { ...attempt, scoringState: { ...attempt.scoringState, displayScore: 100.000001, scoreMax: 100 } };
+  const overCard = await f.mount(f.component(f.renderElement(f.openScores(), { history: { items: [overMax] }, query: async () => overMax }), 'Scorecard'));
+  assert.equal(text(f.find(overCard, (node) => node.props?.className === 'pg-score-total')), '最终分数 100');
+  assert.equal(f.find(f.find(overCard, (node) => node.props?.className === 'pg-score-total'), (node) => node.type === 'strong').props.title, '100.000001');
   const { submitCss } = await import('../../src/client/tasks/submit-styles.js');
   assert.match(submitCss, /\.pg-submit-dimensions li \{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
   assert.match(submitCss, /\.pg-submit-dimensions li > span \{ overflow-wrap:break-word; \}/);
