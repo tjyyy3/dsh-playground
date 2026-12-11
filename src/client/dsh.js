@@ -161,6 +161,7 @@ const plugin = {
       submissionChanges,
       query, releaseChecks,
       setControllerCodexAccess: (enabled, signal) => requestHost('setControllerCodexAccess', { enabled }, signal),
+      setReleaseChannel: (channel, signal) => requestHost('setReleaseChannel', { channel }, signal),
       installRelease: version => requestHost('installRelease', { version }),
       submission: (input) => requestHost('submission', input),
       run: async (sessionId, input) => {

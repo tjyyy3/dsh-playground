@@ -115,6 +115,16 @@ export const releaseSettingsCss = `
   .pg-release-header,.pg-release-summary,.pg-release-versions,.pg-release-actions,.pg-release-pref { display:flex; flex-wrap:wrap; align-items:center; gap:12px }
   .pg-release-header,.pg-release-summary { justify-content:space-between }
   .pg-settings-release-channel { padding:4px 12px; border:1px solid var(--pg-line); border-radius:var(--pg-r6); color:var(--pg-muted); background:var(--pg-control); font-size:12.5px }
+  .pg-release-channel-control { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; font-size:12px; color:var(--pg-muted) }
+  .pg-release-channel-switch { display:inline-flex; gap:2px; padding:3px; border:1px solid var(--pg-control-line); border-radius:8px; background:var(--pg-control) }
+  .pg-release-channel-switch button { min-height:26px; padding:2px 10px; border:1px solid transparent; border-radius:5px; background:transparent; color:var(--pg-muted); font:inherit; white-space:nowrap; cursor:pointer }
+  .pg-release-channel-switch button[aria-pressed=true] { border-color:var(--pg-line); background:var(--pg-selected); color:var(--pg-text); font-weight:600 }
+  .pg-release-channel-switch button:disabled { cursor:default; color:var(--pg-label) }
+  .pg-release-channel-switch button:focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px }
+  .pg-release-channel-tip { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 12px; border:1px solid var(--pg-info-line); border-radius:var(--pg-r8); background:var(--pg-info-soft); color:var(--pg-info); font-size:12.5px }
+  .pg-release-channel-tip > span { flex:1 1 260px }
+  .pg-release-channel-tip .pg-button { min-height:30px; border-color:var(--pg-info-line); white-space:nowrap }
+  .pg-release-channel-message { margin:0; padding-inline:2px }
   .pg-settings-release-card { display:grid; gap:14px; padding:18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel) }
   .pg-settings-release-card[data-tone=info] { border-color:var(--pg-info-line); background:var(--pg-info-soft) }
   .pg-release-versions { gap:16px }

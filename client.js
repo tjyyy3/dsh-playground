@@ -5585,6 +5585,16 @@ var releaseSettingsCss = `
   .pg-release-header,.pg-release-summary,.pg-release-versions,.pg-release-actions,.pg-release-pref { display:flex; flex-wrap:wrap; align-items:center; gap:12px }
   .pg-release-header,.pg-release-summary { justify-content:space-between }
   .pg-settings-release-channel { padding:4px 12px; border:1px solid var(--pg-line); border-radius:var(--pg-r6); color:var(--pg-muted); background:var(--pg-control); font-size:12.5px }
+  .pg-release-channel-control { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; font-size:12px; color:var(--pg-muted) }
+  .pg-release-channel-switch { display:inline-flex; gap:2px; padding:3px; border:1px solid var(--pg-control-line); border-radius:8px; background:var(--pg-control) }
+  .pg-release-channel-switch button { min-height:26px; padding:2px 10px; border:1px solid transparent; border-radius:5px; background:transparent; color:var(--pg-muted); font:inherit; white-space:nowrap; cursor:pointer }
+  .pg-release-channel-switch button[aria-pressed=true] { border-color:var(--pg-line); background:var(--pg-selected); color:var(--pg-text); font-weight:600 }
+  .pg-release-channel-switch button:disabled { cursor:default; color:var(--pg-label) }
+  .pg-release-channel-switch button:focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px }
+  .pg-release-channel-tip { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 12px; border:1px solid var(--pg-info-line); border-radius:var(--pg-r8); background:var(--pg-info-soft); color:var(--pg-info); font-size:12.5px }
+  .pg-release-channel-tip > span { flex:1 1 260px }
+  .pg-release-channel-tip .pg-button { min-height:30px; border-color:var(--pg-info-line); white-space:nowrap }
+  .pg-release-channel-message { margin:0; padding-inline:2px }
   .pg-settings-release-card { display:grid; gap:14px; padding:18px; border:1px solid var(--pg-control-line); border-radius:12px; background:var(--pg-panel) }
   .pg-settings-release-card[data-tone=info] { border-color:var(--pg-info-line); background:var(--pg-info-soft) }
   .pg-release-versions { gap:16px }
@@ -5809,6 +5819,26 @@ function icon(path, size = 16) {
   }, h("path", { d: path }));
 }
 __name(icon, "icon");
+function channelErrorMessage(channelState) {
+  const { channel, reason } = channelState;
+  if (reason === "user_action_required") {
+    return msg(
+      "无法核实浏览器操作。请重新打开 Playground 工作台后重试。",
+      "Could not verify the browser action. Reopen Playground Workbench and try again."
+    );
+  }
+  if (["editor_unavailable", "entry_unavailable", "editor_path_incompatible"].includes(reason)) {
+    return msg(
+      `当前安装方式不支持从工作台直接修改更新渠道。请在插件配置中设置 releaseChannel: ${channel}。`,
+      `This installation cannot update the release channel from the workbench. Set releaseChannel: ${channel} in the plugin configuration.`
+    );
+  }
+  return msg(
+    `未能保存更新渠道（当前配置可能被只读覆写或暂时不可写）。请重试，或在插件配置中设置 releaseChannel: ${channel}。`,
+    `Could not save the update channel (the configuration may be overlaid as read-only or temporarily locked). Try again, or set releaseChannel: ${channel} in the plugin configuration.`
+  );
+}
+__name(channelErrorMessage, "channelErrorMessage");
 function ReleaseIndicator({ checks, active, open }) {
   const { version: version2 } = React16.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   React16.useEffect(() => {
@@ -5840,7 +5870,8 @@ function ReleaseUpgradeNotice({ checks }) {
   ) : null);
 }
 __name(ReleaseUpgradeNotice, "ReleaseUpgradeNotice");
-function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
+var channelNames = { stable: ["正式版", "Stable"], beta: ["测试版(Beta)", "Beta"] };
+function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
   const { enabled } = React16.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const heading = React16.useRef(null);
   const [installState, setInstallState] = React16.useState("");
@@ -5849,6 +5880,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
   const [info, setInfo] = React16.useState(null);
   const [release, setRelease] = React16.useState({ status: "loading" });
   const [copyStatus, setCopyStatus] = React16.useState("");
+  const [channelState, setChannelState] = React16.useState({ status: "idle", channel: null });
   const load = /* @__PURE__ */ __name(async (check) => {
     const request = scope.begin("release");
     if (!request) return;
@@ -5866,7 +5898,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       if (!request.isCurrent()) return;
       if (!["ready", "unchecked", "unavailable"].includes(next?.status)) {
         setRelease({ ...release, status: "unavailable", error: "failed" });
-        return;
+        return null;
       }
       if (next.channel) setInfo(next);
       checks.observed(next);
@@ -5879,6 +5911,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
         warnings: next.warnings ?? release.warnings,
         registry: next.registry
       });
+      return next;
     } catch (error) {
       if (request.isCurrent()) setRelease({
         ...release,
@@ -5886,6 +5919,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
         status: "unavailable",
         error: error?.message === "release_rpc_timeout" ? check ? "timeout" : "info_timeout" : "failed"
       });
+      return null;
     } finally {
       clearTimeout(timer);
       request.finish();
@@ -5940,10 +5974,27 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
     ready: target && comparison === "upgrade" && registrySource && !registryReady ? release.registry?.status === "pending" ? msg(`npm 已标记 ${targetLabel}，${release.registry.stage === "tarball" ? "安装包" : "版本元数据"}尚未就绪（404）。请稍后再次检查更新。`, `npm lists ${targetLabel}, but its ${release.registry.stage === "tarball" ? "package" : "version metadata"} is unavailable (404). Check again later.`) : msg(`npm 已标记 ${targetLabel}，无法确认版本及安装包是否就绪${release.registry?.error === "timeout" ? "（检查超时）" : ""}。请检查网络后重试。`, `npm lists ${targetLabel}. Could not verify version and package availability${release.registry?.error === "timeout" ? " (check timed out)" : ""}. Check the network and try again.`) : target && release.compatible === false ? msg(`版本 ${targetLabel} 与当前 DSH 不兼容。`, `Version ${targetLabel} is incompatible with this DSH host.`) : target ? {
       current: msg(`当前已运行此版本（${targetChannel}）。`, `You are running this version (${targetChannel}).`),
       upgrade: msg(`可升级至 ${targetLabel}。`, `Update available: ${targetLabel}.`),
-      downgrade: msg(`此渠道最新版本 ${targetLabel} 早于运行版本。降级前请核对兼容性；DSH 更新操作不接受旧版本。`, `The newest release on this channel (${targetLabel}) is older than your running version. Check compatibility before downgrading. DSH updates require a newer version.`)
+      downgrade: info?.channel === "stable" && !target.prerelease ? msg(
+        `此渠道最新版本 ${targetLabel} 早于运行版本，DSH 不支持原地降级。降级前请核对兼容性，需退回请先卸载再用右侧命令重装（配置保留）；不操作则待新正式版发布时自动更新。`,
+        `The newest release on this channel (${targetLabel}) is older than your running version; DSH does not downgrade in place. Check compatibility first, remove this plugin and reinstall with the button above (settings kept), or stay here until a newer stable release ships.`
+      ) : msg(`此渠道最新版本 ${targetLabel} 早于运行版本。降级前请核对兼容性；DSH 更新操作不接受旧版本。`, `The newest release on this channel (${targetLabel}) is older than your running version. Check compatibility before downgrading. DSH updates require a newer version.`)
     }[comparison] || msg(`已发布 ${targetLabel}。`, `${targetLabel} has been released.`) : info?.channel === "beta" ? msg("Beta 渠道暂无发布。", "No releases on the beta channel yet.") : msg("暂无稳定版发布。", "No stable release yet.")
   }[status];
   const showTarget = status === "ready" && comparison === "upgrade" && target && release.compatible !== false && !info?.restartRequired && (!registrySource || registryReady);
+  const showStableRollback = status === "ready" && comparison === "downgrade" && target && info?.channel === "stable" && !target.prerelease;
+  const rollbackSpec = showStableRollback && release.compatible !== false ? gitSource ? gitSpec : `dsh-playground@${target.version}` : null;
+  const copySpec = /* @__PURE__ */ __name(async (spec) => {
+    const request = scope.begin("copy");
+    if (!request) return;
+    try {
+      await navigator.clipboard.writeText(spec);
+      if (request.isCurrent()) setCopyStatus("copied");
+    } catch {
+      if (request.isCurrent()) setCopyStatus("failed");
+    } finally {
+      request.finish();
+    }
+  }, "copySpec");
   const visibleFailure = status === "unavailable" || status === "ready" && comparison === "upgrade" && target && registrySource && !registryReady;
   useDisplayedDiagnostic(diagnostics, "releases", visibleFailure ? statusText : "", release);
   React16.useLayoutEffect(() => {
@@ -5953,6 +6004,43 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
   React16.useLayoutEffect(() => {
     onAvailable?.(updateAvailable);
   }, [updateAvailable, onAvailable]);
+  const channelSaving = scope.pending("channel") || channelState.status === "saving";
+  const switchChannel = /* @__PURE__ */ __name(async (channel) => {
+    if (!info?.channel || channel === info.channel || channelSaving) return;
+    const request = scope.begin("channel");
+    if (!request) return;
+    setChannelState({ status: "saving", channel });
+    try {
+      if (typeof setReleaseChannel !== "function") {
+        setChannelState({ status: "error", channel, reason: "editor_unavailable" });
+        return;
+      }
+      const result = await setReleaseChannel(channel, request.signal);
+      if (!request.isCurrent()) return;
+      if (result?.ok !== true || result.channel !== channel) {
+        setChannelState({ status: "error", channel, reason: result?.reason || "save_failed" });
+        return;
+      }
+      setInfo((current) => ({ ...current, channel }));
+      setRelease((current) => ({ ...current, channel }));
+      setChannelState({ status: "saved", channel });
+      const refreshed = await load(true);
+      if (request.isCurrent() && refreshed?.status === "ready" && refreshed.channel === channel) {
+        setChannelState({ status: "applied", channel });
+      }
+    } catch {
+      if (request.isCurrent()) setChannelState({ status: "unverified", channel });
+    } finally {
+      request.finish();
+    }
+  }, "switchChannel");
+  const channelMessage = channelState.status === "saving" ? msg("正在切换更新渠道…", "Switching update channel…") : channelState.status === "saved" ? msg(
+    `已切至 ${channelState.channel === "beta" ? "Beta" : "正式版"} 渠道，正在按新渠道检查更新…`,
+    `Switched to the ${channelNames[channelState.channel][1]} channel; checking updates…`
+  ) : channelState.status === "unverified" ? msg(
+    "未能确认渠道是否保存，可能正在重载插件。请重载后核对；也可在插件配置中修改 releaseChannel。",
+    "Could not confirm whether the channel was saved; the plugin may be reloading. Verify it after reloading, or change releaseChannel in the plugin configuration."
+  ) : ["error", "read_only"].includes(channelState.status) ? channelErrorMessage(channelState) : "";
   return h(
     "div",
     { className: "pg-settings-release" },
@@ -5960,7 +6048,22 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       "header",
       { className: "pg-release-header" },
       h("h2", { ref: heading, tabIndex: -1 }, msg("版本与更新", "Version and updates")),
-      info?.channel ? h("span", { className: "pg-settings-release-channel" }, channelLabels[info.channel]) : null
+      info?.channel ? h(
+        "div",
+        { className: "pg-release-channel-control" },
+        h("span", null, msg("更新渠道", "Update channel")),
+        h(
+          "div",
+          { className: "pg-release-channel-switch", role: "group", "aria-label": msg("更新渠道", "Update channel") },
+          Object.entries(channelNames).map(([channel, [zh, en]]) => h("button", {
+            key: channel,
+            type: "button",
+            "aria-pressed": info.channel === channel,
+            disabled: channelSaving || !["stable", "beta"].includes(info.channel),
+            onClick: /* @__PURE__ */ __name(() => switchChannel(channel), "onClick")
+          }, msg(zh, en)))
+        )
+      ) : null
     ),
     h(
       "div",
@@ -5977,17 +6080,22 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
             h("small", null, msg("当前版本", "Current version")),
             h("strong", null, info?.currentVersion || (status === "loading" ? "…" : msg("未知", "Unknown")))
           ),
-          showTarget || target && status === "unavailable" ? h(
+          showTarget || showStableRollback || target && status === "unavailable" ? h(
             React16.Fragment,
             null,
             h("span", { className: "pg-release-arrow", "aria-hidden": true }, "→"),
-            h("div", { className: "pg-release-version pg-release-target" }, h("small", null, showTarget ? msg("可更新至", "Available version") : msg("上次检查", "Last checked")), h("strong", null, target.version))
+            h("div", { className: "pg-release-version pg-release-target" }, h("small", null, showTarget ? msg("可更新至", "Available version") : showStableRollback ? msg("最新正式版", "Latest stable") : msg("上次检查", "Last checked")), h("strong", null, target.version))
           ) : null
         ),
         h(
           "div",
           { className: "pg-release-actions" },
           canReadNotes ? h("a", { className: "pg-button", href: notesUrl, target: "_blank", rel: "noopener noreferrer" }, msg("发布说明", "Release notes")) : null,
+          rollbackSpec ? h(
+            "button",
+            { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => copySpec(rollbackSpec), "onClick") },
+            copyStatus === "copied" ? msg("✓ 已复制正式版命令", "✓ Copied stable spec") : msg("复制正式版安装命令", "Copy stable install spec")
+          ) : null,
           registryUpgrade && release.canInstall ? h("button", {
             type: "button",
             className: "pg-button pg-primary",
@@ -6018,6 +6126,17 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
           }, msg("立即更新", "Update now")) : null
         )
       ),
+      info?.currentVersion?.includes("-beta.") && info.channel === "stable" && !(["saved", "applied"].includes(channelState.status) && channelState.channel === "stable") ? h(
+        "div",
+        { className: "pg-release-channel-tip" },
+        h("span", null, msg("当前运行的是 Beta 测试版，但更新渠道仍为「正式版」。", "You are running a Beta build while the update channel is still set to Stable.")),
+        h(
+          "button",
+          { type: "button", className: "pg-button", disabled: channelSaving, onClick: /* @__PURE__ */ __name(() => switchChannel("beta"), "onClick") },
+          msg("一键切换至 Beta 渠道", "Switch to Beta channel")
+        )
+      ) : null,
+      channelMessage ? h("p", { className: `pg-note pg-release-channel-message ${["error", "unverified"].includes(channelState.status) ? "pg-error" : ""}`, role: "status" }, channelMessage) : null,
       statusText && !showTarget ? h("p", { role: "status", className: status === "unavailable" ? "pg-release-message pg-error" : "pg-note pg-release-message" }, statusText) : null,
       info?.restartRequired && !installState ? h("p", { className: "pg-note pg-release-message" }, msg("新版已安装，重启 DSH 后生效。", "Update installed. Restart DSH when ready.")) : null,
       installState ? h("p", { role: "status", className: `pg-note pg-release-message${installState === "installing" ? " pg-release-installing" : ""}` }, {
@@ -6072,7 +6191,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       "details",
       { className: "pg-release-details" },
       h("summary", null, msg("安装详情", "Installation details")),
-      h("p", { className: "pg-note" }, msg(`更新渠道 ${channelLabels[info?.channel] || "读取中"}。在插件配置 releaseChannel 中修改。`, `Update channel: ${channelLabels[info?.channel] || "Loading"}. Change releaseChannel in the plugin configuration.`)),
+      h("p", { className: "pg-note" }, msg(`更新渠道 ${channelLabels[info?.channel] || "读取中"}。也可在插件配置 releaseChannel 中修改。`, `Update channel: ${channelLabels[info?.channel] || "Loading"}. You can also change releaseChannel in the plugin configuration.`)),
       info?.channel === "beta" ? h("p", { className: "pg-note" }, msg("Beta 提供抢先功能，可能不稳定。", "Beta includes early features and may be unstable.")) : null,
       info?.installedVersion ? h("p", { className: "pg-note" }, msg(`磁盘版本 ${info.installedVersion}。${info.restartRequired ? "磁盘版本较新，需要重启 DSH。" : ""}`, `Installed version: ${info.installedVersion}.${info.restartRequired ? " Restart DSH to use the newer version." : ""}`)) : null,
       info?.sourceHint ? h("p", { className: "pg-note" }, msg(info.sourceHint, {
@@ -6087,18 +6206,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
         React16.Fragment,
         null,
         h("code", { className: "pg-release-spec" }, installSpec),
-        h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(async () => {
-          const request = scope.begin("copy");
-          if (!request) return;
-          try {
-            await navigator.clipboard.writeText(installSpec);
-            if (request.isCurrent()) setCopyStatus("copied");
-          } catch {
-            if (request.isCurrent()) setCopyStatus("failed");
-          } finally {
-            request.finish();
-          }
-        }, "onClick") }, msg(`复制 ${specLabel}`, `Copy ${specLabel}`)),
+        h("button", { type: "button", className: "pg-button", onClick: /* @__PURE__ */ __name(() => copySpec(installSpec), "onClick") }, msg(`复制 ${specLabel}`, `Copy ${specLabel}`)),
         h("span", { role: "status", className: "pg-note" }, copyStatus === "copied" ? msg(`已复制 ${specLabel}`, `Copied ${specLabel}`) : copyStatus === "failed" ? msg(`无法复制，请选择上方 ${specLabel} 后复制。`, `Could not copy. Select the ${specLabel} above and copy it manually.`) : "")
       ) : null,
       registryUpgrade && !release.canInstall ? h("p", { className: "pg-note" }, msg("npm 版本及公开安装包已就绪。手动更新时，先在 DSH 插件管理器卸载本插件，再使用上方 npm spec 重新安装，可能提示重启。插件配置会保留。", "The npm version and public package are ready. To update manually, remove this plugin and reinstall with the npm spec above. Restart if prompted. Your plugin settings are retained.")) : null,
@@ -10473,18 +10581,18 @@ function ChallengeGroup({ group, visible, active, cardProps }) {
       ...rows.map((row, index) => {
         const column = workerColumn(row);
         const position = ++positions[column - 1];
-        const relationText = relations.filter((relation) => relation.owner === row.childId).map((relation) => {
+        const relationText2 = relations.filter((relation) => relation.owner === row.childId).map((relation) => {
           const target = byId.get(relation.kind === "depends" ? relation.from : relation.to);
           const label2 = relation.kind === "depends" ? msg("依赖", "Depends on") : msg("核对", "Reviews");
           return `${msg("Agent 报告", "Agent report")} · ${label2}: ${workerTitle(target)}${relation.verdict ? ` · ${msg("结论", "Verdict")}: ${relation.verdict}` : ""}`;
         });
-        if (!explicit) relationText.push(msg(`所属赛题：${challengeTitle(challenge)}`, `Challenge: ${challengeTitle(challenge)}`));
+        if (!explicit) relationText2.push(msg(`所属赛题：${challengeTitle(challenge)}`, `Challenge: ${challengeTitle(challenge)}`));
         return h(WorkerCard, {
           ...cardProps,
           key: row.childId,
           row,
           nodes: nodes.current,
-          relations: relationText,
+          relations: relationText2,
           nodeCode: `${["P", "S", "R"][column - 1]}${position}`,
           active: active && visible,
           style: {
@@ -12895,6 +13003,7 @@ function ControllerPanel(props) {
         view === "settings" ? h(ReleaseStatusPanel, {
           query: props.query,
           checks: props.releaseChecks,
+          setReleaseChannel: props.setReleaseChannel,
           installRelease: props.installRelease,
           visit: releaseVisit,
           onAvailable: setReleaseAvailable,
@@ -13245,7 +13354,7 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
     history.nextCursor && !signedOut ? h(
       "div",
       { className: "pg-actions" },
-      h("button", { type: "button", className: "pg-button", disabled: busy, onClick: /* @__PURE__ */ __name(() => load(history.nextCursor), "onClick") }, busy ? msg("正在读取…", "Loading…") : msg("加载更多", "Load more"))
+      h("button", { type: "button", className: "pg-button", disabled: busy, onClick: /* @__PURE__ */ __name(() => load(history.nextCursor), "onClick") }, busy ? msg("正在加载…", "Loading…") : msg("加载更多", "Load more"))
     ) : null
   );
 }
@@ -13392,12 +13501,14 @@ __name(TaskDetailDrawer, "TaskDetailDrawer");
 
 // src/client/tasks/submit-styles.js
 var submitCss = `
-  .pg-submit-page { height:100%; width:100%; min-width:0; display:flex; flex-direction:column; overflow:auto; background:var(--pg-base); font-size:13px; container-type:inline-size; }
+  .pg-workbench.pg-submit-page { padding:0; }
+  .pg-submit-page { height:100%; width:100%; min-width:0; display:flex; flex-direction:column; overflow:auto; background:var(--pg-base); font-size:13px; container:pg-submit-page / inline-size; }
   .pg-submit-page * { box-sizing:border-box; }
   .pg-submit-page :is(h1,h2,h3,p,dl,dd) { margin:0; }
   .pg-submit-page h2 { font-size:15px; font-weight:600; }
   .pg-submit-page small { font-size:11.5px; color:var(--pg-muted); }
   .pg-submit-page :is(button,summary,select,input):focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px; }
+  .pg-submit-table-scroll:focus-visible { outline:2px solid var(--pg-accent); outline-offset:-2px; }
   .pg-submit-page :is(h1,h2,[role=alert])[tabindex="-1"]:focus-visible { outline:2px solid var(--pg-accent); outline-offset:2px; }
   .pg-submit-page .pg-submit-kicker,.pg-submit-page time,.pg-submit-page code { font:11px/1.5 var(--pg-font-mono); color:var(--pg-label); }
   .pg-submit-page time { white-space:nowrap; }
@@ -13491,47 +13602,79 @@ var submitCss = `
   .pg-submit-task-history header small,.pg-submit-table-card header small { color:var(--pg-label); }
   .pg-submit-task-history header button,.pg-submit-table-card header .pg-submit-kicker { margin-inline-start:auto; }
   .pg-submit-history-row { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:12px 14px; min-height:54px; border:1px solid var(--pg-line); border-radius:10px; background:var(--pg-panel); }
-  .pg-submit-history-row > span:not(.pg-submit-status) { color:var(--pg-muted); font-size:12px; }
   .pg-submit-history-row time { margin-inline-start:auto; }
   .pg-submit-history-row strong { font:500 18px var(--pg-font-mono); }
   .pg-submit-history-row button { color:var(--pg-text); font:12.5px var(--pg-font-mono); }
+  .pg-submit-history-row .pg-submit-relation { flex:1 1 150px; }
+  .pg-submit-history-row .pg-submit-score-cell { flex:none; }
+  .pg-submit-task-history > footer { border-top:1px solid var(--pg-line); padding-top:10px; text-align:center; }
+  .pg-submit-task-history > footer .pg-button { width:100%; min-height:34px; border-color:var(--pg-line); background:var(--pg-control); color:var(--pg-muted); }
+  .pg-submit-relation { display:inline-flex; align-items:center; gap:7px; max-width:100%; overflow:hidden; white-space:nowrap; color:var(--pg-muted); font-size:12px; }
+  .pg-submit-relation > span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  .pg-submit-relation small { flex:none; padding:1px 6px; border:1px solid var(--pg-line); border-radius:999px; background:var(--pg-inset); color:var(--pg-label); font-size:10.5px; line-height:1.5; }
+  .pg-submit-score-cell { display:inline-flex; align-items:baseline; justify-content:flex-end; gap:5px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .pg-submit-score-cell strong { font-family:var(--pg-font-mono); font-size:14px; font-weight:600; }
+  .pg-submit-score-cell small { flex:none; font-family:var(--pg-font-mono); font-size:11px; color:var(--pg-muted); }
   .pg-submit-page input[type=checkbox] { accent-color:var(--pg-accent); }
   .pg-submit-empty { padding:24px; }
 
-  .pg-submit-scoring { width:100%; max-width:1440px; margin:0 auto; padding:20px clamp(18px,4.45cqw,64px) 40px; overflow:auto; scrollbar-width:thin; }
+  .pg-submit-scoring { width:100%; max-width:1440px; margin:0 auto; padding:18px clamp(16px,2.5cqi,32px) 36px; overflow:auto; scrollbar-width:thin; }
   .pg-submit-totals { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border:1px solid var(--pg-line); border-radius:12px; background:var(--pg-panel); }
   .pg-submit-totals > div { display:grid; gap:3px; padding:16px 18px; min-height:108px; align-content:center; }
   .pg-submit-totals > div + div { border-inline-start:1px solid var(--pg-line); }
   .pg-submit-totals dt { font-size:11px; color:var(--pg-label); }
   .pg-submit-totals dd { font:30px/1.12 var(--pg-font-mono); }
   .pg-submit-totals > div:last-child dd { color:var(--pg-warning); }
-  .pg-submit-scoring-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(295px,400px); gap:18px; align-items:start; margin-top:18px; }
+  .pg-submit-scoring-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(290px,360px); gap:16px; align-items:start; margin-top:16px; }
   .pg-submit-table-card,.pg-submit-scorecard { min-width:0; border:1px solid var(--pg-line); border-radius:12px; background:var(--pg-panel); overflow:hidden; }
   .pg-submit-table-card header { padding:12px 16px; border-bottom:1px solid var(--pg-line); }
   .pg-submit-table-card header .pg-submit-kicker { white-space:nowrap; }
   .pg-submit-table-card > p { padding:8px 16px; }
-  .pg-submit-table-scroll { overflow:auto; scrollbar-width:thin; }
+  .pg-submit-table-scroll { overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; scrollbar-width:thin; container:pg-submit-table / inline-size; }
   .pg-submit-table-scroll tbody tr { cursor:pointer }
-  .pg-submit-table-card table { width:100%; border-collapse:collapse; min-width:650px; }
-  .pg-submit-table-card :is(td,th) { padding:0 8px; text-align:start; }
-  .pg-submit-table-card :is(td,th):first-child { padding-inline-start:16px; width:42px; white-space:nowrap; }
-  .pg-submit-table-card :is(td,th):last-child { padding-inline-end:16px; text-align:end; }
-  .pg-submit-table-card :is(td,th):nth-child(2) { min-width:82px; }
-  .pg-submit-table-card :is(td,th):nth-child(4) { min-width:183px; }
-  .pg-submit-table-card th { height:36px; color:var(--pg-label); font-size:11px; font-weight:400; }
-  .pg-submit-table-card td { height:48px; border-bottom:1px solid var(--pg-line); overflow-wrap:anywhere; }
+  .pg-submit-table-card table { width:100%; min-width:0; border-collapse:separate; border-spacing:0; table-layout:fixed; }
+  .pg-submit-table-card :is(td,th) { padding:12px 8px; text-align:start; }
+  .pg-submit-table-card :is(td,th):first-child { padding-inline-start:14px; width:38px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):last-child { padding-inline-end:14px; text-align:end; }
+  .pg-submit-table-card :is(td,th):nth-child(2) { width:68px; white-space:nowrap; font-weight:500; }
+  .pg-submit-table-card :is(td,th):nth-child(3) { width:auto; }
+  .pg-submit-table-card :is(td,th):nth-child(4) { width:clamp(118px,21cqi,168px); white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(5) { width:clamp(74px,14cqi,114px); white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(6) { width:92px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):nth-child(7) { width:92px; white-space:nowrap; }
+  .pg-submit-table-card thead { position:sticky; inset-block-start:0; z-index:1; }
+  .pg-submit-table-card th { color:var(--pg-label); background:var(--pg-inset); border-bottom:1px solid var(--pg-line); font-size:11px; font-weight:500; }
+  .pg-submit-table-card td { border-bottom:1px solid var(--pg-line); vertical-align:middle; }
+  .pg-submit-table-card td:not(:first-child) { overflow:hidden; }
+  .pg-submit-table-card tbody tr:last-child td { border-bottom:0; }
+  .pg-submit-table-card tbody tr { transition:background-color 140ms ease; }
+  .pg-submit-table-card tbody tr:hover { background:var(--pg-hover); }
   .pg-submit-table-card td:nth-child(5) { font-size:12px; color:var(--pg-muted); }
-  .pg-submit-table-card td:last-child { font:16px var(--pg-font-mono); }
+  .pg-submit-challenge span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; line-height:1.5; }
+  .pg-submit-table-card time { font-variant-numeric:tabular-nums; color:var(--pg-muted); }
   .pg-submit-reference-score { color:var(--pg-info); }
   .pg-submit-table-card td input { appearance:none; display:grid; place-items:center; width:18px; height:18px; margin:0; border:1px solid var(--pg-input-outline); border-radius:4px; cursor:pointer; }
   .pg-submit-table-card td input:checked { background:var(--pg-accent); border-color:var(--pg-accent); color:var(--pg-on-accent); }
   .pg-submit-table-card td input:checked::after { content:'✓'; font-size:11px; }
   .pg-submit-table-card td button { color:var(--pg-text); font:12.5px var(--pg-font-mono); }
-  .pg-submit-table-card tr[data-selected=true] { background:var(--pg-hover); }
-  .pg-submit-table-card tr[data-selected=true] td button { color:var(--pg-accent); }
-  .pg-submit-status[data-shape=striped]::before { border:1px solid currentColor; border-radius:2px; background:repeating-linear-gradient(135deg,currentColor 0 1px,transparent 1px 3px); }
-  .pg-submit-table-card .pg-submit-status { border:0; padding:0; }
-  .pg-submit-table-card footer { padding:12px; text-align:center; }
+  .pg-submit-table-card tr[data-selected=true] { background:color-mix(in srgb,var(--pg-accent) 12%,var(--pg-panel)); }
+  .pg-submit-table-card tr[data-selected=true]:hover { background:color-mix(in srgb,var(--pg-accent) 16%,var(--pg-panel)); }
+  .pg-submit-table-card tr[data-selected=true] td { border-bottom-color:color-mix(in srgb,var(--pg-accent) 32%,var(--pg-line)); }
+  .pg-submit-table-card tr[data-selected=true] td button,.pg-submit-table-card tr[data-selected=true] .pg-submit-score-cell strong { color:var(--pg-accent); }
+  .pg-submit-table-card tr[data-selected=true] td:first-child { box-shadow:inset 3px 0 0 var(--pg-accent); }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status { display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:24px; overflow:hidden; padding:3px 9px; border:1px solid var(--pg-control-line); border-radius:999px; background:var(--pg-inset); color:var(--pg-muted); white-space:nowrap; font-size:12px; font-weight:500; line-height:1.35; }
+  .pg-submit-status-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status:is([data-tone=scored],[data-tone=success],[data-tone=neutral]) { border-color:var(--pg-success-line); background:var(--pg-success-soft); color:var(--pg-success); }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status:is([data-tone=info],[data-tone=evaluating],[data-tone=active],[data-tone=running]) { border-color:var(--pg-info-line); background:var(--pg-info-soft); color:var(--pg-info); }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status[data-tone=warning] { border-color:var(--pg-warning-line); background:var(--pg-warning-soft); color:var(--pg-warning); }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status[data-tone=error] { border-color:color-mix(in srgb,var(--pg-error) 38%,transparent); background:color-mix(in srgb,var(--pg-error) 10%,var(--pg-panel)); color:var(--pg-error); }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status::before { content:''; box-sizing:border-box; width:6px; height:6px; flex:none; border-radius:50%; background:currentColor; }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status[data-shape=ring]::before { border:1.5px solid currentColor; background:transparent; }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status[data-shape=square]::before { width:8px; height:8px; border:0; border-radius:50%; background:currentColor; }
+  .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status[data-shape=striped]::before { width:8px; height:8px; border:1px solid currentColor; border-radius:2px; background:repeating-linear-gradient(135deg,currentColor 0 1px,transparent 1px 3px); }
+  @media(prefers-reduced-motion:reduce) { .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status::before { animation:none; } .pg-submit-table-card tbody tr { transition:none; } }
+  .pg-submit-table-card footer { padding:10px 12px; border-top:1px solid var(--pg-line); text-align:center; }
+  .pg-submit-table-card footer .pg-button { width:100%; min-height:34px; border-color:var(--pg-line); border-radius:999px; background:var(--pg-control); color:var(--pg-muted); }
   .pg-submit-scorecard { display:grid; align-content:start; gap:14px; padding:16px 18px 18px; }
   .pg-score-heading { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:6px 14px; min-width:0 }
   .pg-score-heading > div { min-width:0; overflow-wrap:anywhere }
@@ -13562,16 +13705,22 @@ var submitCss = `
   .pg-submit-dimensions li > span { overflow-wrap:anywhere; }
   .pg-submit-dimensions meter { width:100%; accent-color:var(--pg-accent); }
   .pg-submit-dimensions strong { grid-column:3; }
-  @container (max-width:1120px) {
+  @container pg-submit-table (max-width:620px) {
+    .pg-submit-table-card :is(th,td):nth-child(6) { display:none; }
+  }
+  @container pg-submit-table (max-width:480px) {
+    .pg-submit-table-card :is(th,td):nth-child(5) { display:none; }
+  }
+  @container pg-submit-page (max-width:1120px) {
     .pg-submit-task-grid { grid-template-columns:215px minmax(0,1fr); }
     .pg-submit-task-inner { padding-inline:18px; }
-    .pg-submit-scoring-grid { grid-template-columns:minmax(0,1fr) minmax(270px,32%); }
+    .pg-submit-scoring-grid { grid-template-columns:minmax(0,1fr) minmax(270px,320px); }
   }
-  @container (max-width:900px) {
+  @container pg-submit-page (max-width:920px) {
     .pg-submit-task-grid { grid-template-columns:200px minmax(0,1fr); min-height:max-content; }
     .pg-submit-scoring-grid { grid-template-columns:minmax(0,1fr); }
   }
-  @container (max-width:620px) {
+  @container pg-submit-page (max-width:620px) {
     .pg-submit-task-grid { grid-template-columns:minmax(0,1fr); }
     .pg-submit-task-grid[data-linked-history] > .pg-submit-task-detail { grid-column:auto; }
     .pg-submit-rail { grid-row:auto; border-bottom:1px solid var(--pg-line); }
@@ -13743,16 +13892,43 @@ function relatedRow(item, tasks, attempts, owners, sessionId) {
   return { attempt, observation: observationOf(attempt), session, bundleMissing: taskBundleMissingIds(state).includes(item.id) };
 }
 __name(relatedRow, "relatedRow");
-function relationOf(row) {
+function relationText(row) {
   const identity = row.attempt.identity === "agent" || row.attempt.authorIsAgent ? msg("Agent 账号", "Agent account") : row.attempt.identity === "self" ? msg("本人", "My account") : msg("身份未知", "Identity unknown");
   return row.session ? `${identity} · ${msg("本对话", "Task chat")}` : identity;
 }
-__name(relationOf, "relationOf");
+__name(relationText, "relationText");
+function relationLabel(row) {
+  const identity = row.attempt.identity === "agent" || row.attempt.authorIsAgent ? msg("Agent 账号", "Agent account") : row.attempt.identity === "self" ? msg("本人", "My account") : msg("身份未知", "Identity unknown");
+  return h(
+    "span",
+    { className: "pg-submit-relation", title: relationText(row) },
+    h("span", null, identity),
+    row.session ? h("small", null, msg("本对话", "Task chat")) : null
+  );
+}
+__name(relationLabel, "relationLabel");
 function statusBadge(row) {
   const { tone, shape, label: label2 } = submissionStatus(row.attempt, row.bundleMissing);
-  return h("span", { className: "pg-badge pg-submit-status", "data-tone": tone, "data-shape": shape }, label2);
+  return h(
+    "span",
+    { className: "pg-badge pg-submit-status", title: label2, "data-tone": tone, "data-shape": shape },
+    h("span", { className: "pg-submit-status-label" }, label2)
+  );
 }
 __name(statusBadge, "statusBadge");
+function historyScore(score, scoreMax) {
+  if (!Number.isFinite(score)) return h("span", { className: "pg-submit-score-cell" }, h("strong", null, "—"));
+  const formatted = Math.round((score + Number.EPSILON) * 100) / 100;
+  const denominator = Number.isFinite(scoreMax) && scoreMax > 0 && score <= scoreMax ? scoreMax : void 0;
+  return h(
+    "span",
+    { className: "pg-submit-score-cell", title: formatted !== score ? `${score}${denominator ? ` / ${denominator}` : ""}` : void 0 },
+    h("strong", null, String(formatted)),
+    denominator !== void 0 ? h("small", null, `/ ${denominator}`) : null
+  );
+}
+__name(historyScore, "historyScore");
+var loadMoreLabel = /* @__PURE__ */ __name((busy) => busy ? msg("正在加载…", "Loading…") : msg("加载更多", "Load more"), "loadMoreLabel");
 function Lifecycle({ session, state, request }) {
   const steps = lifecycle(session, state, request, state.receipt);
   const labels2 = stages();
@@ -13810,11 +13986,11 @@ function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, o
       { key: rowKey(row.attempt), className: "pg-submit-history-row" },
       button4(`#${row.attempt.id}`, () => pick(row.attempt), { className: "pg-submit-link" }),
       statusBadge(row),
-      h("span", null, relationOf(row)),
+      relationLabel(row),
       h("time", null, displayTime(row.attempt.createdAt)),
-      h("strong", null, formatAttemptScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax))
+      historyScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax)
     )),
-    history.nextCursor ? button4(msg("加载更多", "Load more"), history.loadMore, { disabled: history.busy }) : null
+    history.nextCursor ? h("footer", null, button4(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null
   );
 }
 __name(TaskHistory, "TaskHistory");
@@ -14263,7 +14439,7 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       h("summary", null, msg("提交详情", "Submission details")),
       h("dl", null, ...[
         [msg("评测包", "Evaluation bundle"), missing ? msg("未收到", "Missing") : received ? msg("已接收", "Received") : "—"],
-        [msg("提交者", "Submitter"), value.authorName || relationOf(row)]
+        [msg("提交者", "Submitter"), value.authorName || relationText(row)]
       ].map(([name, fact]) => h("div", { key: name }, h("dt", null, name), h("dd", null, fact))))
     ),
     h(
@@ -14362,7 +14538,12 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
           loaded ? h("span", { className: "pg-submit-kicker" }, msg(`已加载 ${loaded.length}`, `Loaded ${loaded.length}`), totals.total == null ? "" : ` / ${totals.total}`) : null
         ),
         h(HistoryNotice, { history }),
-        h("div", { className: "pg-submit-table-scroll" }, h(
+        h("div", {
+          className: "pg-submit-table-scroll",
+          role: "region",
+          tabIndex: 0,
+          "aria-label": msg("提交历史表格", "Submission history table")
+        }, h(
           "table",
           null,
           h("thead", null, h("tr", null, ...[
@@ -14395,20 +14576,24 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
                 "aria-label": msg(`对比提交 #${attempt.id}`, `Compare submission #${attempt.id}`)
               })),
               h("td", null, button4(`#${attempt.id}`, () => pick(attempt), { className: "pg-submit-link", "aria-pressed": selected })),
-              h("td", null, attempt.challengeTitle || attempt.challengeId),
+              h(
+                "td",
+                { className: "pg-submit-challenge", title: attempt.challengeTitle || attempt.challengeId },
+                h("span", null, attempt.challengeTitle || attempt.challengeId)
+              ),
               h("td", null, statusBadge(row)),
-              h("td", null, relationOf(row)),
+              h("td", null, relationLabel(row)),
               h("td", null, h("time", null, displayTime(attempt.createdAt))),
               h(
                 "td",
                 { className: scoring.referenceScore !== void 0 ? "pg-submit-reference-score" : void 0 },
-                formatAttemptScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)
+                historyScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)
               )
             );
           }))
         )),
         loaded?.length && !filtered.length ? h("p", { className: "pg-note" }, msg("已加载记录中没有匹配的提交。", "No matching submissions in the loaded history.")) : null,
-        history.nextCursor ? h("footer", null, button4(msg("加载更多", "Load more"), history.loadMore, { disabled: history.busy })) : null
+        history.nextCursor ? h("footer", null, button4(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null
       ),
       focused ? h(Scorecard, {
         row: focused,
@@ -15558,6 +15743,7 @@ var plugin = {
       query,
       releaseChecks,
       setControllerCodexAccess: /* @__PURE__ */ __name((enabled, signal) => requestHost("setControllerCodexAccess", { enabled }, signal), "setControllerCodexAccess"),
+      setReleaseChannel: /* @__PURE__ */ __name((channel, signal) => requestHost("setReleaseChannel", { channel }, signal), "setReleaseChannel"),
       installRelease: /* @__PURE__ */ __name((version2) => requestHost("installRelease", { version: version2 }), "installRelease"),
       submission: /* @__PURE__ */ __name((input) => requestHost("submission", input), "submission"),
       run: /* @__PURE__ */ __name(async (sessionId, input) => {

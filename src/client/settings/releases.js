@@ -11,6 +11,20 @@ function icon(path, size = 16) {
     strokeWidth: 1.65, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: path }));
 }
 
+function channelErrorMessage(channelState) {
+  const { channel, reason } = channelState;
+  if (reason === 'user_action_required') {
+    return msg('无法核实浏览器操作。请重新打开 Playground 工作台后重试。',
+      'Could not verify the browser action. Reopen Playground Workbench and try again.');
+  }
+  if (['editor_unavailable', 'entry_unavailable', 'editor_path_incompatible'].includes(reason)) {
+    return msg(`当前安装方式不支持从工作台直接修改更新渠道。请在插件配置中设置 releaseChannel: ${channel}。`,
+      `This installation cannot update the release channel from the workbench. Set releaseChannel: ${channel} in the plugin configuration.`);
+  }
+  return msg(`未能保存更新渠道（当前配置可能被只读覆写或暂时不可写）。请重试，或在插件配置中设置 releaseChannel: ${channel}。`,
+    `Could not save the update channel (the configuration may be overlaid as read-only or temporarily locked). Try again, or set releaseChannel: ${channel} in the plugin configuration.`);
+}
+
 function ReleaseIndicator({ checks, active, open }) {
   const { version } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   React.useEffect(() => {
@@ -36,7 +50,9 @@ function ReleaseUpgradeNotice({ checks }) {
       h('button', { type: 'button', className: 'pg-button', onClick: checks.dismissUpgrade }, msg('关闭提示', 'Dismiss'))) : null);
 }
 
-function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
+const channelNames = { stable: ['正式版', 'Stable'], beta: ['测试版(Beta)', 'Beta'] };
+
+function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
   const { enabled } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const heading = React.useRef(null);
   const [installState, setInstallState] = React.useState('');
@@ -45,6 +61,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
   const [info, setInfo] = React.useState(null);
   const [release, setRelease] = React.useState({ status: 'loading' });
   const [copyStatus, setCopyStatus] = React.useState('');
+  const [channelState, setChannelState] = React.useState({ status: 'idle', channel: null });
   const load = async (check) => {
     const request = scope.begin('release');
     if (!request) return;
@@ -62,7 +79,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       if (!request.isCurrent()) return;
       if (!['ready', 'unchecked', 'unavailable'].includes(next?.status)) {
         setRelease({ ...release, status: 'unavailable', error: 'failed' });
-        return;
+        return null;
       }
       if (next.channel) setInfo(next);
       checks.observed(next);
@@ -70,9 +87,11 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       setRelease(next.status === 'ready' || !release.target ? next : { ...release, ...next,
         target: next.target ?? release.target, comparison: next.comparison ?? release.comparison,
         warnings: next.warnings ?? release.warnings, registry: next.registry });
+      return next;
     } catch (error) {
       if (request.isCurrent()) setRelease({ ...release, registry: undefined, status: 'unavailable',
         error: error?.message === 'release_rpc_timeout' ? check ? 'timeout' : 'info_timeout' : 'failed' });
+      return null;
     } finally {
       clearTimeout(timer);
       request.finish();
@@ -129,32 +148,92 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       : target ? {
       current: msg(`当前已运行此版本（${targetChannel}）。`, `You are running this version (${targetChannel}).`),
       upgrade: msg(`可升级至 ${targetLabel}。`, `Update available: ${targetLabel}.`),
-      downgrade: msg(`此渠道最新版本 ${targetLabel} 早于运行版本。降级前请核对兼容性；DSH 更新操作不接受旧版本。`, `The newest release on this channel (${targetLabel}) is older than your running version. Check compatibility before downgrading. DSH updates require a newer version.`),
+      downgrade: info?.channel === 'stable' && !target.prerelease
+        ? msg(`此渠道最新版本 ${targetLabel} 早于运行版本，DSH 不支持原地降级。降级前请核对兼容性，需退回请先卸载再用右侧命令重装（配置保留）；不操作则待新正式版发布时自动更新。`,
+          `The newest release on this channel (${targetLabel}) is older than your running version; DSH does not downgrade in place. Check compatibility first, remove this plugin and reinstall with the button above (settings kept), or stay here until a newer stable release ships.`)
+        : msg(`此渠道最新版本 ${targetLabel} 早于运行版本。降级前请核对兼容性；DSH 更新操作不接受旧版本。`, `The newest release on this channel (${targetLabel}) is older than your running version. Check compatibility before downgrading. DSH updates require a newer version.`),
     }[comparison] || msg(`已发布 ${targetLabel}。`, `${targetLabel} has been released.`) : info?.channel === 'beta'
       ? msg('Beta 渠道暂无发布。', 'No releases on the beta channel yet.') : msg('暂无稳定版发布。', 'No stable release yet.'),
   }[status];
 
   const showTarget = status === 'ready' && comparison === 'upgrade' && target && release.compatible !== false
     && !info?.restartRequired && (!registrySource || registryReady);
+  const showStableRollback = status === 'ready' && comparison === 'downgrade' && target && info?.channel === 'stable' && !target.prerelease;
+  const rollbackSpec = showStableRollback && release.compatible !== false
+    ? (gitSource ? gitSpec : `dsh-playground@${target.version}`) : null;
+  const copySpec = async (spec) => {
+    const request = scope.begin('copy');
+    if (!request) return;
+    try { await navigator.clipboard.writeText(spec); if (request.isCurrent()) setCopyStatus('copied'); }
+    catch { if (request.isCurrent()) setCopyStatus('failed'); }
+    finally { request.finish(); }
+  };
   const visibleFailure = status === 'unavailable' || (status === 'ready' && comparison === 'upgrade' && target && registrySource && !registryReady);
   useDisplayedDiagnostic(diagnostics, 'releases', visibleFailure ? statusText : '', release);
   React.useLayoutEffect(() => { onDiagnosticRelease?.({ info, status }); }, [info, status, onDiagnosticRelease]);
   const updateAvailable = status === 'ready' ? isEligibleReleaseUpgrade(release) : null;
   React.useLayoutEffect(() => { onAvailable?.(updateAvailable); }, [updateAvailable, onAvailable]);
+  const channelSaving = scope.pending('channel') || channelState.status === 'saving';
+  const switchChannel = async (channel) => {
+    if (!info?.channel || channel === info.channel || channelSaving) return;
+    const request = scope.begin('channel');
+    if (!request) return;
+    setChannelState({ status: 'saving', channel });
+    try {
+      if (typeof setReleaseChannel !== 'function') {
+        setChannelState({ status: 'error', channel, reason: 'editor_unavailable' });
+        return;
+      }
+      const result = await setReleaseChannel(channel, request.signal);
+      if (!request.isCurrent()) return;
+      if (result?.ok !== true || result.channel !== channel) {
+        setChannelState({ status: 'error', channel, reason: result?.reason || 'save_failed' });
+        return;
+      }
+      setInfo((current) => ({ ...current, channel }));
+      setRelease((current) => ({ ...current, channel }));
+      setChannelState({ status: 'saved', channel });
+      const refreshed = await load(true);
+      if (request.isCurrent() && refreshed?.status === 'ready' && refreshed.channel === channel) {
+        setChannelState({ status: 'applied', channel });
+      }
+    } catch {
+      if (request.isCurrent()) setChannelState({ status: 'unverified', channel });
+    } finally {
+      request.finish();
+    }
+  };
+  const channelMessage = channelState.status === 'saving'
+    ? msg('正在切换更新渠道…', 'Switching update channel…')
+    : channelState.status === 'saved'
+      ? msg(`已切至 ${channelState.channel === 'beta' ? 'Beta' : '正式版'} 渠道，正在按新渠道检查更新…`,
+        `Switched to the ${channelNames[channelState.channel][1]} channel; checking updates…`)
+      : channelState.status === 'unverified'
+        ? msg('未能确认渠道是否保存，可能正在重载插件。请重载后核对；也可在插件配置中修改 releaseChannel。',
+          'Could not confirm whether the channel was saved; the plugin may be reloading. Verify it after reloading, or change releaseChannel in the plugin configuration.')
+        : ['error', 'read_only'].includes(channelState.status)
+          ? channelErrorMessage(channelState)
+          : '';
 
   return h('div', { className: 'pg-settings-release' },
     h('header', { className: 'pg-release-header' },
       h('h2', { ref: heading, tabIndex: -1 }, msg('版本与更新', 'Version and updates')),
-      info?.channel ? h('span', { className: 'pg-settings-release-channel' }, channelLabels[info.channel]) : null),
+      info?.channel ? h('div', { className: 'pg-release-channel-control' }, h('span', null, msg('更新渠道', 'Update channel')),
+        h('div', { className: 'pg-release-channel-switch', role: 'group', 'aria-label': msg('更新渠道', 'Update channel') },
+          Object.entries(channelNames).map(([channel, [zh, en]]) => h('button', { key: channel, type: 'button',
+            'aria-pressed': info.channel === channel, disabled: channelSaving || !['stable', 'beta'].includes(info.channel),
+            onClick: () => switchChannel(channel) }, msg(zh, en))))) : null),
     h('div', { className: 'pg-settings-release-card', 'data-status': status, 'data-tone': showTarget ? 'info' : undefined },
       h('div', { className: 'pg-release-summary' },
         h('div', { className: 'pg-release-versions', 'aria-live': 'polite' },
           h('div', { className: 'pg-release-version' }, h('small', null, msg('当前版本', 'Current version')),
             h('strong', null, info?.currentVersion || (status === 'loading' ? '…' : msg('未知', 'Unknown')))),
-          showTarget || (target && status === 'unavailable') ? h(React.Fragment, null, h('span', { className: 'pg-release-arrow', 'aria-hidden': true }, '→'),
-            h('div', { className: 'pg-release-version pg-release-target' }, h('small', null, showTarget ? msg('可更新至', 'Available version') : msg('上次检查', 'Last checked')), h('strong', null, target.version))) : null),
+          showTarget || showStableRollback || (target && status === 'unavailable') ? h(React.Fragment, null, h('span', { className: 'pg-release-arrow', 'aria-hidden': true }, '→'),
+            h('div', { className: 'pg-release-version pg-release-target' }, h('small', null, showTarget ? msg('可更新至', 'Available version') : showStableRollback ? msg('最新正式版', 'Latest stable') : msg('上次检查', 'Last checked')), h('strong', null, target.version))) : null),
         h('div', { className: 'pg-release-actions' },
           canReadNotes ? h('a', { className: 'pg-button', href: notesUrl, target: '_blank', rel: 'noopener noreferrer' }, msg('发布说明', 'Release notes')) : null,
+          rollbackSpec ? h('button', { type: 'button', className: 'pg-button', onClick: () => copySpec(rollbackSpec) },
+            copyStatus === 'copied' ? msg('✓ 已复制正式版命令', '✓ Copied stable spec') : msg('复制正式版安装命令', 'Copy stable install spec')) : null,
           registryUpgrade && release.canInstall
             ? h('button', { type: 'button', className: 'pg-button pg-primary', disabled: scope.pending('install') || ['restart-required', 'applied'].includes(installState),
               onClick: async () => {
@@ -177,6 +256,11 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
                 } catch { if (request.isCurrent()) setInstallState('unverified'); }
                 finally { request.finish(); }
               } }, msg('立即更新', 'Update now')) : null)),
+    info?.currentVersion?.includes('-beta.') && info.channel === 'stable' && !(['saved', 'applied'].includes(channelState.status) && channelState.channel === 'stable') ? h('div', { className: 'pg-release-channel-tip' },
+      h('span', null, msg('当前运行的是 Beta 测试版，但更新渠道仍为「正式版」。', 'You are running a Beta build while the update channel is still set to Stable.')),
+      h('button', { type: 'button', className: 'pg-button', disabled: channelSaving, onClick: () => switchChannel('beta') },
+        msg('一键切换至 Beta 渠道', 'Switch to Beta channel'))) : null,
+    channelMessage ? h('p', { className: `pg-note pg-release-channel-message ${['error', 'unverified'].includes(channelState.status) ? 'pg-error' : ''}`, role: 'status' }, channelMessage) : null,
     statusText && !showTarget ? h('p', { role: 'status', className: status === 'unavailable' ? 'pg-release-message pg-error' : 'pg-note pg-release-message' }, statusText) : null,
     info?.restartRequired && !installState ? h('p', { className: 'pg-note pg-release-message' }, msg('新版已安装，重启 DSH 后生效。', 'Update installed. Restart DSH when ready.')) : null,
     installState ? h('p', { role: 'status', className: `pg-note pg-release-message${installState === 'installing' ? ' pg-release-installing' : ''}` }, ({
@@ -208,7 +292,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       h('button', { type: 'button', className: 'pg-button pg-release-check', disabled: status === 'loading' || status === 'checking' || scope.pending('install') || rateLimited, onClick: () => load(true) },
         icon('M20 10a8 8 0 1 0 0 5m0-11v6h-6', 14), status === 'checking' ? msg('正在检查…', 'Checking…') : rateLimited ? msg('等待额度恢复', 'Waiting for rate limit reset') : msg('检查更新', 'Check for updates'))),
     h('details', { className: 'pg-release-details' }, h('summary', null, msg('安装详情', 'Installation details')),
-      h('p', { className: 'pg-note' }, msg(`更新渠道 ${channelLabels[info?.channel] || '读取中'}。在插件配置 releaseChannel 中修改。`, `Update channel: ${channelLabels[info?.channel] || 'Loading'}. Change releaseChannel in the plugin configuration.`)),
+      h('p', { className: 'pg-note' }, msg(`更新渠道 ${channelLabels[info?.channel] || '读取中'}。也可在插件配置 releaseChannel 中修改。`, `Update channel: ${channelLabels[info?.channel] || 'Loading'}. You can also change releaseChannel in the plugin configuration.`)),
       info?.channel === 'beta' ? h('p', { className: 'pg-note' }, msg('Beta 提供抢先功能，可能不稳定。', 'Beta includes early features and may be unstable.')) : null,
       info?.installedVersion ? h('p', { className: 'pg-note' }, msg(`磁盘版本 ${info.installedVersion}。${info.restartRequired ? '磁盘版本较新，需要重启 DSH。' : ''}`, `Installed version: ${info.installedVersion}.${info.restartRequired ? " Restart DSH to use the newer version." : ""}`)) : null,
       info?.sourceHint ? h('p', { className: 'pg-note' }, msg(info.sourceHint, {
@@ -221,13 +305,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, visit, onAvailable,
       }[info.source] || info.sourceHint)) : null,
       installSpec ? h(React.Fragment, null,
         h('code', { className: 'pg-release-spec' }, installSpec),
-        h('button', { type: 'button', className: 'pg-button', onClick: async () => {
-          const request = scope.begin('copy');
-          if (!request) return;
-          try { await navigator.clipboard.writeText(installSpec); if (request.isCurrent()) setCopyStatus('copied'); }
-          catch { if (request.isCurrent()) setCopyStatus('failed'); }
-          finally { request.finish(); }
-        } }, msg(`复制 ${specLabel}`, `Copy ${specLabel}`)), h('span', { role: 'status', className: 'pg-note'  }, copyStatus === 'copied' ? msg(`已复制 ${specLabel}`, `Copied ${specLabel}`) : copyStatus === 'failed' ? msg(`无法复制，请选择上方 ${specLabel} 后复制。`, `Could not copy. Select the ${specLabel} above and copy it manually.`) : '')) : null,
+        h('button', { type: 'button', className: 'pg-button', onClick: () => copySpec(installSpec) }, msg(`复制 ${specLabel}`, `Copy ${specLabel}`)), h('span', { role: 'status', className: 'pg-note'  }, copyStatus === 'copied' ? msg(`已复制 ${specLabel}`, `Copied ${specLabel}`) : copyStatus === 'failed' ? msg(`无法复制，请选择上方 ${specLabel} 后复制。`, `Could not copy. Select the ${specLabel} above and copy it manually.`) : '')) : null,
       registryUpgrade && !release.canInstall ? h('p', { className: 'pg-note' }, msg('npm 版本及公开安装包已就绪。手动更新时，先在 DSH 插件管理器卸载本插件，再使用上方 npm spec 重新安装，可能提示重启。插件配置会保留。', 'The npm version and public package are ready. To update manually, remove this plugin and reinstall with the npm spec above. Restart if prompted. Your plugin settings are retained.')) : null,
       target && gitSource && !gitSpec ? h('p', { className: 'pg-note' }, msg('此 Release 未提供完整 commit SHA，无法生成固定 Git spec。', 'This release lacks a full commit SHA, so a pinned Git spec is unavailable.')) : null));
 }

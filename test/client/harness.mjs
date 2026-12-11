@@ -756,7 +756,7 @@ async function releasePanel(t, reply, { storage } = {}) {
   const f = await clientFixture(t, {
     connection: { rpc: { call: async (route, method, { args: { input } }, signal) => {
       calls.push({ route, method, input, signal });
-      return reply(input);
+      return reply(input, method);
     } } },
     remote: { commands: { execute: () => assert.fail('release settings must not run a command') } },
   }, storage ? { localStorage: storage } : {});

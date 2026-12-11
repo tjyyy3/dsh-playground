@@ -179,7 +179,7 @@ test('release channel comes from plugin config and defaults to stable', () => {
 
 function mountCodexAccess(config, editor, entries) {
   const browserPeer = {};
-  let service, schema;
+  let service, schema, releaseChannelSchema;
   const ctx = {
     get: (name) => name === 'configEditor' ? editor : undefined,
     tools: { register() {} },
@@ -191,13 +191,14 @@ function mountCodexAccess(config, editor, entries) {
     tools: ctx.tools, commands: { register() {} }, sessionProjections: { register() {} },
     typert: { register({ invocations }) {
       schema = invocations.find(({ method }) => method === 'setControllerCodexAccess')?.parameters[0].codec.create();
+      releaseChannelSchema = invocations.find(({ method }) => method === 'setReleaseChannel')?.parameters[0].codec.create();
     } },
     provide: (_name, value) => { service = value; },
     inject: (keys, activate) => { if (keys.includes('typert')) activate(scope); },
   };
   entries?.(ctx);
   apply(ctx, config);
-  return { service, schema, scope, browserPeer };
+  return { service, schema, releaseChannelSchema, scope, browserPeer };
 }
 
 function loaderEntry(applyCtx, name) {
@@ -299,6 +300,73 @@ test('[review-141] missing or ambiguous entries and rejected writes leave the ac
   assert.deepEqual(await service.setControllerCodexAccess(input), { ok: false, reason: 'save_failed' });
   assert.equal(calls, 1);
   assert.equal((await service.query(action)).enabled, false);
+});
+
+test('release channel edits only the active browser-owned config entry with a strict channel schema', async () => {
+  const edits = [];
+  let entry;
+  const editor = {
+    entries: () => [entry, { options: { name: 'dsh-playground' } }],
+    async edit(target, update) {
+      const previous = { baseUrl: 'https://example.test/api' };
+      edits.push({ target, config: update(previous) });
+    },
+  };
+  const host = mountCodexAccess({ releaseChannel: 'stable' }, editor, (ctx) => {
+    entry = loaderEntry(ctx, 'dsh-playground');
+  });
+  for (const channel of ['stable', 'beta']) assert.deepEqual(host.releaseChannelSchema.parse({ channel }), { channel });
+  for (const input of [{ channel: 'preview' }, { channel: 'beta', entry: 'other' }, { channel: true }, {}]) {
+    assert.equal(host.releaseChannelSchema.safeParse(input).success, false);
+  }
+  host.scope.invocation.peer = {};
+  assert.deepEqual(await host.service.setReleaseChannel({ channel: 'beta' }), { ok: false, reason: 'user_action_required' });
+  assert.equal(edits.length, 0);
+  host.scope.invocation.peer = host.browserPeer;
+  for (const channel of ['beta', 'stable']) {
+    assert.deepEqual(await host.service.setReleaseChannel(host.releaseChannelSchema.parse({ channel })), { ok: true, channel });
+  }
+  assert.deepEqual(edits, [
+    { target: entry, config: { baseUrl: 'https://example.test/api', releaseChannel: 'beta' } },
+    { target: entry, config: { baseUrl: 'https://example.test/api', releaseChannel: 'stable' } },
+  ]);
+});
+
+test('release channel reports unavailable targets and preserves config after rejected writes', async () => {
+  let entries = [];
+  let writes = 0;
+  let failure = Object.assign(new Error('temporary permission failure'), { code: 'EPERM' });
+  const selected = { options: { name: 'dsh-playground' } };
+  const editor = { entries: () => entries, async edit() { writes++; if (failure) throw failure; } };
+  const missing = mountCodexAccess({}, undefined).service;
+  assert.deepEqual(await missing.setReleaseChannel({ channel: 'beta' }), { ok: false, reason: 'editor_unavailable' });
+  const { service } = mountCodexAccess({}, editor);
+  assert.deepEqual(await service.setReleaseChannel({ channel: 'beta' }), { ok: false, reason: 'entry_unavailable' });
+  entries = [selected, { options: { name: 'dsh-playground' } }];
+  assert.deepEqual(await service.setReleaseChannel({ channel: 'beta' }), { ok: false, reason: 'entry_unavailable' });
+  entries = [selected];
+  assert.deepEqual(await service.setReleaseChannel({ channel: 'stable' }), { ok: false, reason: 'save_failed' });
+  failure = undefined;
+  assert.deepEqual(await service.setReleaseChannel({ channel: 'stable' }), { ok: true, channel: 'stable' });
+  assert.equal(writes, 2);
+});
+
+test('release channel distinguishes an unsupported ordinary path from a retryable EPERM', async () => {
+  let error;
+  const profile = codexAccessProfile('./plugins/dsh-playground', {
+    override: { releaseChannel: 'stable', allowControllerCodexChats: true },
+    reject: () => error,
+  });
+  error = new Error('ordinary path rejected');
+  assert.deepEqual(await profile.service.setReleaseChannel({ channel: 'beta' }), { ok: false, reason: 'editor_path_incompatible' });
+  assert.deepEqual(profile.override, { releaseChannel: 'stable', allowControllerCodexChats: true });
+  assert.deepEqual(profile.edits, [{ releaseChannel: 'beta', allowControllerCodexChats: true }]);
+  profile.restart();
+  error = Object.assign(new Error('EPERM'), { code: 'EPERM' });
+  assert.deepEqual(await profile.service.setReleaseChannel({ channel: 'beta' }), { ok: false, reason: 'save_failed' });
+  error = undefined;
+  assert.deepEqual(await profile.service.setReleaseChannel({ channel: 'beta' }), { ok: true, channel: 'beta' });
+  assert.deepEqual(profile.override, { releaseChannel: 'beta', allowControllerCodexChats: true });
 });
 
 function codexAccessProfile(specifier, { inherited = {}, override = { releaseChannel: 'beta' }, reject } = {}) {
