@@ -20,6 +20,100 @@ import {
   view,
 } from './harness.mjs';
 
+test('single-session notice stays below the controller header and is dismissible in both languages', async (t) => {
+  for (const language of ['zh-CN', 'en']) await t.test(language, async (t) => {
+    const panel = await codexSidebarFixture(t, undefined, {
+      browser: { localStorage: { getItem: () => language } },
+      inspectController: async () => ({ kind: 'existing', sessionId: 'controller', delegation: 'unavailable' }),
+    });
+    const { f } = panel;
+    const notice = () => f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-delegation-notice');
+    assert.match(text(notice()), language === 'en' ? /Single-session mode.*switch to a DSH preset with subagent enabled/ : /单会话模式.*切换到支持 subagent 的 DSH 预设/);
+    assert.equal(notice().props.role, 'status');
+    assert.equal(panel.stage().props.children.flat(Infinity)[1].props.className, 'pg-controller-delegation-notice');
+    const main = f.find(panel.render(), (node) => node.type === 'main' && node.props?.className === 'pg-controller-chat');
+    assert.ok(f.find(main, (node) => node.props?.name === 'playground.controller.session'));
+    assert.equal(f.find(f.find(panel.render(), (node) => node.type === 'header'), (node) => node.props?.className === 'pg-controller-delegation-notice'), undefined);
+    const labels = language === 'en' ? ['Home', 'Challenges', 'Submissions', 'Author'] : ['首页', '赛题', '提交', '出题'];
+    for (const label of labels) {
+      f.find(panel.render(), (node) => node.props?.role === 'tab' && text(node).startsWith(label)).props.onClick();
+      assert.equal(notice(), undefined);
+    }
+    f.find(panel.render(), (node) => node.props?.className === 'pg-controller-connection').props.onClick();
+    assert.equal(notice(), undefined);
+    f.find(panel.render(), (node) => node.props?.role === 'tab' && text(node) === (language === 'en' ? 'Controller' : '主控')).props.onClick();
+    f.find(notice(), (node) => node.type === 'button' && node.props['aria-label'] === (language === 'en' ? 'Dismiss notice' : '关闭提示')).props.onClick();
+    assert.equal(notice(), undefined);
+    for (const view of ['home', 'controller']) {
+      f.find(panel.render(), (node) => node.props?.role === 'tab' && text(node) === (view === 'home' ? labels[0] : language === 'en' ? 'Controller' : '主控')).props.onClick();
+      assert.equal(notice(), undefined);
+    }
+    f.unmount(f.registrations.get('main').Component);
+    panel.render();
+    panel.runEffects();
+    await settle();
+    assert.equal(notice(), undefined, 'dismissal survives a workbench remount');
+    assert.deepEqual(panel.props.controllerSelection.dismissedDelegationNotices, ['ws']);
+  });
+});
+
+test('single-session notice requires verified unavailable delegation and survives controller setup', async (t) => {
+  for (const delegation of [undefined, 'available', 'unavailable']) await t.test(String(delegation), async (t) => {
+    const panel = await codexSidebarFixture(t, undefined, {
+      inspectController: async () => ({ kind: 'absent', delegation }),
+    });
+    const notice = (tree) => panel.f.find(tree, (node) => node.props?.className === 'pg-controller-delegation-notice');
+    assert.equal(Boolean(notice(panel.render())), delegation === 'unavailable');
+    panel.props.openController = async () => ({ kind: 'opened', sessionId: 'controller' });
+    await buttonLabeled(panel.f, panel.render(), '创建主控对话').props.onClick();
+    assert.equal(Boolean(notice(panel.stage())), delegation === 'unavailable');
+  });
+});
+
+test('single-session notice dismissal belongs to the selected workspace', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { inspectController: async () => ({ kind: 'absent', delegation: 'unavailable' }) });
+  panel.props.useWorkspaces = (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws' }, { workspaceId: 'other' }] });
+  const main = () => panel.f.find(panel.render(), (node) => node.props?.className === 'pg-controller-chat');
+  const notice = () => panel.f.find(main(), (node) => node.props?.className === 'pg-controller-delegation-notice');
+  panel.f.find(notice(), (node) => node.type === 'button').props.onClick();
+  assert.equal(notice(), undefined);
+  const select = panel.f.find(panel.render(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区');
+  select.props.onChange({ target: { value: 'other' } });
+  panel.render();
+  panel.runEffects();
+  await settle();
+  assert.ok(notice());
+  panel.f.find(panel.render(), (node) => node.type === 'select' && node.props['aria-label'] === '工作区').props.onChange({ target: { value: 'ws' } });
+  panel.render();
+  panel.runEffects();
+  await settle();
+  assert.equal(notice(), undefined);
+});
+
+test('controller telemetry ignores open targets and uses only the live session running state', async (t) => {
+  for (const [running, activeTargets] of [[true, new Set()], [false, new Set(['turn'])], [false, new Set()]]) for (const language of ['zh-CN', 'en']) {
+    const panel = await codexSidebarFixture(t, undefined, { browser: { localStorage: { getItem: () => language } }, taskRows: [] });
+    const slot = panel.f.find(panel.render(), (node) => node.props?.name === 'playground.controller.session');
+    const Session = panel.f.registrations.get('playground.controller.session').Component;
+    for (const taskRows of [undefined, [{ childId: 'idle', state: 'settled', terminalText: 'Completed' }]]) {
+      const content = panel.f.render(Session, { ...slot.props.data, sessionId: 'controller',
+        useSession: (select) => select({ openState: 'open', blank: false, running }),
+        useConversation: (select) => select({ activeTargets }), useSessions: panel.props.useSessions,
+        renderSlot: (_name, data) => ({ type: 'content', props: data }),
+        telemetry: { props: { ...slot.props.data.telemetry.props, rows: taskRows } },
+      });
+      const telemetry = panel.f.render(content.props.telemetry.type, content.props.telemetry.props);
+      assert.equal(content.props.telemetry.props.controllerRunning, running);
+      if (running) {
+        assert.match(text(telemetry), language === 'en' ? /Controller running.*0 pending/ : /主控运行中.*0 待处理/);
+        if (!taskRows) assert.match(text(telemetry), language === 'en' ? /Working in controller chat/ : /正在主控对话中执行/);
+      }
+      else if (taskRows?.length) assert.match(text(telemetry), language === 'en' ? /0 running/ : /0 运行中/);
+      else assert.equal(telemetry, null);
+    }
+  }
+});
+
 test('workspace controller status distinguishes setup, unavailable checks and verified task counts', async () => {
   const { workspaceControllerStatus } = await import("../../src/client/controller/handoff-status.js");
   const zh = (chinese) => chinese;
@@ -136,7 +230,7 @@ test('the scoped controller renderer mounts native content only for the verified
   assert.equal(calls.length, 0);
   assert.equal(text(render(child, { ...props, sessionId: 'controller' })).trim(), 'native');
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], ['playground.controller.content', { expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true, stage: undefined, onStageChange: undefined, map: undefined, telemetry: undefined, starterContext: props.starterContext }]);
+  assert.deepEqual(calls[0], ['playground.controller.content', { expectedId: 'controller', phase: 'active', hero: false, canSwitchView: true, stage: undefined, onStageChange: undefined, map: undefined, telemetry: undefined, delegationNotice: undefined, starterContext: props.starterContext }]);
   assert.notEqual(render(child, { ...props, sessionId: 'controller', useSession: (select) => select({ openState: 'error' }) }), 'native');
   assert.equal(calls.length, 1);
 });

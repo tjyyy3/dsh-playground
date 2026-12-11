@@ -92,6 +92,10 @@ ${embeddedThemeCss}
   .pg-controller-map-stage { flex:1; min-height:0; padding:var(--pg-s16); overflow:auto; background:var(--pg-base) }
   .pg-controller-map-stage[hidden] { display:none }
   .pg-controller-chat-head h2 { font-weight:600; font-size:15px; margin:0; }
+  .pg-controller-delegation-notice { display:flex; flex:none; align-items:center; gap:var(--pg-s8); min-width:0; padding:4px var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-panel); color:var(--pg-muted); font-size:12px; line-height:1.5; }
+  .pg-controller-delegation-notice strong { flex:none; color:var(--pg-text); font-size:12px; font-weight:500; white-space:nowrap; }
+  .pg-controller-delegation-notice > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pg-controller-delegation-notice > button { flex:none; width:28px; height:28px; }
   .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-view-switch { flex:none }
   .pg-controller-view-short { display:none }

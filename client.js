@@ -7473,6 +7473,10 @@ ${embeddedThemeCss}
   .pg-controller-map-stage { flex:1; min-height:0; padding:var(--pg-s16); overflow:auto; background:var(--pg-base) }
   .pg-controller-map-stage[hidden] { display:none }
   .pg-controller-chat-head h2 { font-weight:600; font-size:15px; margin:0; }
+  .pg-controller-delegation-notice { display:flex; flex:none; align-items:center; gap:var(--pg-s8); min-width:0; padding:4px var(--pg-s16); border-bottom:1px solid var(--pg-line); background:var(--pg-panel); color:var(--pg-muted); font-size:12px; line-height:1.5; }
+  .pg-controller-delegation-notice strong { flex:none; color:var(--pg-text); font-size:12px; font-weight:500; white-space:nowrap; }
+  .pg-controller-delegation-notice > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pg-controller-delegation-notice > button { flex:none; width:28px; height:28px; }
   .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-view-switch { flex:none }
   .pg-controller-view-short { display:none }
@@ -10003,13 +10007,16 @@ var collaborationMapCss = `
 .pg-collaboration-list{display:flex;flex-wrap:wrap;gap:4px 16px}
 .pg-collaboration-list .pg-constellation-node{width:300px}
 .pg-collaboration-status{margin:12px 0;color:var(--pg-muted);font-size:12px}
-.pg-collaboration-telemetry{box-sizing:border-box;display:flex;flex:1;align-items:center;gap:8px;min-width:0;height:32px;padding:0 10px;border:1px solid var(--pg-control-line);border-radius:16px;background:transparent;color:var(--pg-muted);font:inherit;font-size:12px;text-align:start;cursor:pointer}
+.pg-collaboration-telemetry{box-sizing:border-box;display:flex;flex:1;align-items:center;gap:8px;min-width:0;height:32px;padding:0 10px;border:1px solid var(--pg-control-line);border-radius:16px;background:transparent;color:var(--pg-muted);font:inherit;font-size:12px;text-align:start;white-space:nowrap;overflow:hidden;cursor:pointer}
 .pg-collaboration-telemetry:hover{background:var(--pg-hover)}
 .pg-collaboration-telemetry-dot{flex:none;width:6px;height:6px;border-radius:9999px;corner-shape:round;background:var(--pg-muted)}
 .pg-collaboration-telemetry[data-running=true] .pg-collaboration-telemetry-count:first-child .pg-collaboration-telemetry-dot{background:var(--pg-accent)}
 .pg-collaboration-telemetry-count[data-pending=true] .pg-collaboration-telemetry-dot{background:var(--pg-warning)}
 .pg-collaboration-telemetry-count{display:flex;align-items:center;gap:4px;flex:none;white-space:nowrap}
+.pg-collaboration-telemetry-count:first-child{flex:0 1 auto;min-width:0}
+.pg-collaboration-telemetry-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pg-collaboration-telemetry .pg-collaboration-caption{flex:1}
+.pg-collaboration-telemetry:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
 @keyframes pg-constellation-pulse{from{transform:scale(1);opacity:.45}to{transform:scale(1.5);opacity:0}}
 @keyframes pg-collaboration-flow{to{stroke-dashoffset:-18}}
 @keyframes pg-constellation-orbit{to{transform:rotate(360deg)}}
@@ -10599,7 +10606,7 @@ function workerUpdated(row) {
   return Math.max(0, ...timestamps.map((stamp) => typeof stamp === "number" || typeof stamp === "string" ? new Date(stamp).getTime() || 0 : 0));
 }
 __name(workerUpdated, "workerUpdated");
-function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = false }) {
+function CollaborationTelemetry({ rows, onOpen, controllerRunning = false, pendingCount = 0, mapOpen = false }) {
   usePluginLanguage();
   const [observed, setObserved] = React24.useState(() => /* @__PURE__ */ new Map());
   React24.useEffect(() => {
@@ -10617,12 +10624,13 @@ function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = fals
     });
   }, [rows]);
   const workers = (rows ?? []).filter((row) => row.category !== "maintenance");
-  if (!workers.length) return null;
+  if (!workers.length && !controllerRunning && pendingCount === 0) return null;
   const running = workers.filter((row) => row.state === "running");
   const updated = /* @__PURE__ */ __name((row) => Math.max(workerUpdated(row), observed.get(row.childId)?.time ?? 0), "updated");
-  const relevant = (running.length ? running : workers).reduce((latest, row) => updated(row) > updated(latest) ? row : latest);
-  const counts = msg(`${running.length} 运行中 · ${pendingCount} 待处理`, `${running.length} running · ${pendingCount} pending`);
-  const caption = `${workerTitle(relevant)} · ${workerCaption(relevant)}`;
+  const relevant = (running.length ? running : workers).reduce((latest, row) => !latest || updated(row) > updated(latest) ? row : latest, void 0);
+  const runningLabel = !running.length && controllerRunning ? msg("主控运行中", "Controller running") : msg(`${running.length} 运行中`, `${running.length} running`);
+  const counts = `${runningLabel} · ${msg(`${pendingCount} 待处理`, `${pendingCount} pending`)}`;
+  const caption = relevant ? `${workerTitle(relevant)} · ${workerCaption(relevant)}` : controllerRunning ? msg("正在主控对话中执行", "Working in controller chat") : msg("工作区事项待处理", "Workspace items need attention");
   const action = mapOpen ? msg("返回主控对话", "Return to controller chat") : msg("打开协同图谱", "Open collaboration map");
   return h(
     React24.Fragment,
@@ -10633,7 +10641,7 @@ function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = fals
       {
         type: "button",
         className: "pg-collaboration-telemetry",
-        "data-running": Boolean(running.length),
+        "data-running": Boolean(running.length || controllerRunning),
         "aria-pressed": mapOpen,
         title: action,
         "aria-label": `${action} · ${counts} · ${caption}`,
@@ -10643,7 +10651,7 @@ function CollaborationTelemetry({ rows, onOpen, pendingCount = 0, mapOpen = fals
         "span",
         { className: "pg-collaboration-telemetry-count" },
         h("span", { className: "pg-collaboration-telemetry-dot", "aria-hidden": true }),
-        msg(`${running.length} 运行中`, `${running.length} running`)
+        h("span", { className: "pg-collaboration-telemetry-label" }, runningLabel)
       ),
       h("span", { "aria-hidden": true }, "·"),
       h(
@@ -11472,7 +11480,7 @@ var controllerViews = [["chat", () => msg("对话", "Chat")], [TRAJECTORY_VIEW_I
   slots: { views: /* @__PURE__ */ __name(({ renderSlot }) => renderSlot("conversation.session", { view: id }), "views") }
 }));
 var [chatView, trajectoryView] = controllerViews;
-function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, starterContext }) {
+function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, delegationNotice, starterContext }) {
   usePluginLanguage();
   const session = useSession((value) => value);
   const conversation = useConversation((value) => value);
@@ -11489,15 +11497,19 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
     stage,
     onStageChange,
     map,
-    telemetry,
+    delegationNotice,
     starterContext,
+    telemetry: telemetry && h(CollaborationTelemetry, {
+      ...telemetry.props,
+      controllerRunning: telemetry.props.controllerRunning || session.running === true
+    }),
     phase: settling ? "settling" : hero ? "hero" : "active",
     hero,
     canSwitchView: shellPhase === "active" && !settling
   });
 }
 __name(ControllerSession, "ControllerSession");
-function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, starterContext }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, delegationNotice, starterContext }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
   const viewRequest = useStore?.((value) => value.viewRequest);
@@ -11539,6 +11551,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
         )
       ))
     ), telemetry),
+    delegationNotice,
     h(
       "div",
       { className: "pg-controller-native-stage", style: { display: displayed === "map" ? "none" : "flex" } },
@@ -11575,11 +11588,34 @@ function ControllerPanel(props) {
   const [expectedId, setExpectedId] = React27.useState("");
   const [busy, setBusy] = React27.useState(false);
   const [errorMessage, setError] = React27.useState("");
-  const [view, updateView] = React27.useState(() => props.controllerSelection.view || "home");
+  const currentWorkspace = workspaceId ? workspaces.items?.find((item) => item.workspaceId === workspaceId) : void 0;
+  const workspaceSessionIds = Array.isArray(currentWorkspace?.sessionIds) ? new Set(currentWorkspace.sessionIds) : null;
+  const workspacePath = currentWorkspace?.path ? currentWorkspace.path.replace(/[\\/]+$/, "") : "";
+  const hasWorkspaceWork = Object.values(sessions.byId).some((session) => {
+    if (!session || workspaces.archivedSessionIds?.includes(session.id)) return false;
+    const values = session.projectionValues;
+    const marker2 = values?.playgroundController;
+    const inWorkspace = !workspaceId || (session.workspaceId ? session.workspaceId === workspaceId : workspaceSessionIds ? workspaceSessionIds.has(session.id) : marker2?.workspaceId ? marker2.workspaceId === workspaceId : Boolean(workspacePath && values?.playgroundTask?.task?.cwd?.replace(/[\\/]+$/, "") === workspacePath));
+    if (!inWorkspace) return false;
+    return Boolean(values?.playgroundTask?.task || marker2?.sessionId && marker2.sessionId === session.id && (!workspaceId || marker2.workspaceId === workspaceId) && session.blank !== true && values?.sessionListMetadata?.blank !== true);
+  });
+  const autoLandingRef = React27.useRef({ pending: !props.controllerSelection.view, workspaceId });
+  const [view, updateView] = React27.useState(() => props.controllerSelection.view || (hasWorkspaceWork ? "controller" : "home"));
+  React27.useEffect(() => {
+    if (!autoLandingRef.current.pending || props.controllerSelection.view) return;
+    if (autoLandingRef.current.workspaceId && autoLandingRef.current.workspaceId !== workspaceId) return;
+    if (hasWorkspaceWork || inspection?.kind === "existing" && !inspection.archived) {
+      autoLandingRef.current.pending = false;
+      props.controllerSelection.view = "controller";
+      updateView("controller");
+    }
+  }, [hasWorkspaceWork, inspection, workspaceId]);
+  const [dismissedDelegationNotices, setDismissedDelegationNotices] = React27.useState(() => props.controllerSelection.dismissedDelegationNotices ?? []);
   const homeView = view === "home";
   const [homeSections, refreshHome, refreshingHome, homeRefreshDisabled] = useHomeSections(homeView ? props.query : null);
   const homeRefreshLabelId = React27.useId();
   const setView = /* @__PURE__ */ __name((next, { followValidation = true } = {}) => {
+    autoLandingRef.current.pending = false;
     if (followValidation && view === "controller" && next !== "controller") {
       const existing = validationReturn.current;
       const visit = existing?.scope === validationScope ? existing.visit : validationVisit;
@@ -11812,6 +11848,7 @@ function ControllerPanel(props) {
   const [taskRetry, setTaskRetry] = React27.useState(0);
   const selectWorkspace = /* @__PURE__ */ __name((id) => {
     if (id === workspaceId) return;
+    autoLandingRef.current.pending = false;
     props.retainControllerDraft?.(expectedId);
     props.controllerSelection.workspaceId = id;
     props.controllerSelection.sessionId = "";
@@ -11849,6 +11886,7 @@ function ControllerPanel(props) {
     }
     const id = selectedMarker?.sessionId === selectedSession?.id && selectedMarker?.workspaceId || (workspaces.phase === "ready" && workspaces.state !== "error" && workspaces.items.length === 1 ? workspaces.items[0].workspaceId : "");
     if (!id) return;
+    if (autoLandingRef.current.pending && !autoLandingRef.current.workspaceId) autoLandingRef.current.workspaceId = id;
     props.controllerSelection.workspaceId = id;
     setWorkspaceId(id);
   }, [workspaceId, selectedSession?.id, selectedMarker?.workspaceId, workspaces.phase, workspaces.state, workspaces.items]);
@@ -11995,7 +12033,7 @@ function ControllerPanel(props) {
     };
   }, [workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskReadScope, props.controllerTaskChanges, props.controllerSelection]);
   const selectController = /* @__PURE__ */ __name((sessionId) => {
-    setInspection({ kind: "existing", sessionId, archived: false });
+    setInspection((previous) => ({ ...previous, kind: "existing", sessionId, archived: false }));
     props.controllerSelection.sessionId = sessionId;
     setExpectedId(sessionId);
   }, "selectController");
@@ -12531,6 +12569,21 @@ function ControllerPanel(props) {
     props.submissionChanges?.getSnapshot ?? noSnapshot
   );
   const platform = webRootOf(configuredBase);
+  const delegationCopy = msg(
+    "当前环境未启用子智能体派工，主控将在本对话内直接协助分析与解题；如需多 Agent 协同，请切换到支持 subagent 的 DSH 预设。",
+    "Subagent delegation is unavailable here. The controller can work directly in this chat; switch to a DSH preset with subagent enabled for multi-agent delegation."
+  );
+  const delegationNotice = view === "controller" && inspection?.delegation === "unavailable" && !dismissedDelegationNotices.includes(workspaceId) ? h(
+    "div",
+    { className: "pg-controller-delegation-notice", role: "status" },
+    h("strong", null, msg("单会话模式", "Single-session mode")),
+    h("span", { title: delegationCopy }, delegationCopy),
+    h("button", { type: "button", className: "pg-controller-icon", "aria-label": msg("关闭提示", "Dismiss notice"), onClick: /* @__PURE__ */ __name(() => {
+      const dismissed = [...dismissedDelegationNotices, workspaceId];
+      props.controllerSelection.dismissedDelegationNotices = dismissed;
+      setDismissedDelegationNotices(dismissed);
+    }, "onClick") }, lineIcon("M4 4l8 8M12 4l-8 8"))
+  ) : null;
   const pendingIds = new Set(failureRows.map(({ row: row2 }) => row2.childId));
   for (const { session, state } of workflowTasks) {
     const context = submissionContext({
@@ -12549,6 +12602,7 @@ function ControllerPanel(props) {
   }
   const collaboration2 = {
     stage: controllerStage,
+    delegationNotice,
     starterContext: resolveControllerStarterContext({
       taskRows,
       workflowTasks,
@@ -12567,6 +12621,7 @@ function ControllerPanel(props) {
     }, "onStageChange"),
     telemetry: h(CollaborationTelemetry, {
       rows: taskRows,
+      controllerRunning: sessions.byId[expectedId]?.running === true,
       pendingCount: pendingIds.size,
       mapOpen: controllerStage === "map",
       onOpen: toggleCollaborationMap
@@ -12768,6 +12823,7 @@ function ControllerPanel(props) {
         "main",
         { className: "pg-controller-chat", style: { display: view === "controller" ? "flex" : "none" } },
         !expectedId ? controllerHeader() : null,
+        !expectedId ? delegationNotice : null,
         validationEntry ? h(
           "div",
           { className: "pg-controller-validation" },

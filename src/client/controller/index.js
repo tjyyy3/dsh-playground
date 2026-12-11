@@ -59,7 +59,7 @@ const controllerViews = [['chat', () => msg('对话', 'Chat')], [TRAJECTORY_VIEW
 }));
 const [chatView, trajectoryView] = controllerViews;
 
-function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, starterContext }) {
+function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, delegationNotice, starterContext }) {
   usePluginLanguage();
   const session = useSession((value) => value);
   const conversation = useConversation((value) => value);
@@ -73,12 +73,14 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
   const settling = shellPhase === 'blank' && session.openState === 'loading' && blank !== true
     || session.subagent?.address.mode === 'continuable' && session.subagent.parentAvailable === undefined;
   const hero = shellPhase === 'blank' && (session.openState === 'open' || blank === true);
-  return renderSlot('playground.controller.content', { expectedId, stage, onStageChange, map, telemetry, starterContext,
+  return renderSlot('playground.controller.content', { expectedId, stage, onStageChange, map, delegationNotice, starterContext,
+    telemetry: telemetry && h(CollaborationTelemetry, { ...telemetry.props,
+      controllerRunning: telemetry.props.controllerRunning || session.running === true }),
     phase: settling ? 'settling' : hero ? 'hero' : 'active', hero,
     canSwitchView: shellPhase === 'active' && !settling });
 }
 
-function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, starterContext }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, delegationNotice, starterContext }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
   const viewRequest = useStore?.((value) => value.viewRequest);
@@ -100,6 +102,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
         h('span', { className: 'pg-controller-view-label' }, label),
         h('span', { className: 'pg-controller-view-short', 'aria-hidden': true },
           id === 'map' ? msg('协同图谱', 'Map') : id === 'trajectory' ? msg('轨迹', 'Trace') : label)))), telemetry),
+    delegationNotice,
     h('div', { className: 'pg-controller-native-stage', style: { display: displayed === 'map' ? 'none' : 'flex' } },
     h(ControllerStarterScope, { sessionId, initializeDraft, starterContext,
       enabled: displayed === 'chat' && phase !== 'settling' && sessionId === expectedId },
@@ -127,11 +130,39 @@ function ControllerPanel(props) {
   const [expectedId, setExpectedId] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [errorMessage, setError] = React.useState('');
-  const [view, updateView] = React.useState(() => props.controllerSelection.view || 'home');
+  const currentWorkspace = workspaceId ? workspaces.items?.find((item) => item.workspaceId === workspaceId) : undefined;
+  const workspaceSessionIds = Array.isArray(currentWorkspace?.sessionIds) ? new Set(currentWorkspace.sessionIds) : null;
+  const workspacePath = currentWorkspace?.path ? currentWorkspace.path.replace(/[\\/]+$/, '') : '';
+  const hasWorkspaceWork = Object.values(sessions.byId).some((session) => {
+    if (!session || workspaces.archivedSessionIds?.includes(session.id)) return false;
+    const values = session.projectionValues;
+    const marker = values?.playgroundController;
+    const inWorkspace = !workspaceId
+      || (session.workspaceId ? session.workspaceId === workspaceId
+        : workspaceSessionIds ? workspaceSessionIds.has(session.id)
+          : marker?.workspaceId ? marker.workspaceId === workspaceId
+            : Boolean(workspacePath && values?.playgroundTask?.task?.cwd?.replace(/[\\/]+$/, '') === workspacePath));
+    if (!inWorkspace) return false;
+    return Boolean(values?.playgroundTask?.task || marker?.sessionId && marker.sessionId === session.id
+      && (!workspaceId || marker.workspaceId === workspaceId) && session.blank !== true && values?.sessionListMetadata?.blank !== true);
+  });
+  const autoLandingRef = React.useRef({ pending: !props.controllerSelection.view, workspaceId });
+  const [view, updateView] = React.useState(() => props.controllerSelection.view || (hasWorkspaceWork ? 'controller' : 'home'));
+  React.useEffect(() => {
+    if (!autoLandingRef.current.pending || props.controllerSelection.view) return;
+    if (autoLandingRef.current.workspaceId && autoLandingRef.current.workspaceId !== workspaceId) return;
+    if (hasWorkspaceWork || inspection?.kind === 'existing' && !inspection.archived) {
+      autoLandingRef.current.pending = false;
+      props.controllerSelection.view = 'controller';
+      updateView('controller');
+    }
+  }, [hasWorkspaceWork, inspection, workspaceId]);
+  const [dismissedDelegationNotices, setDismissedDelegationNotices] = React.useState(() => props.controllerSelection.dismissedDelegationNotices ?? []);
   const homeView = view === 'home';
   const [homeSections, refreshHome, refreshingHome, homeRefreshDisabled] = useHomeSections(homeView ? props.query : null);
   const homeRefreshLabelId = React.useId();
   const setView = (next, { followValidation = true } = {}) => {
+    autoLandingRef.current.pending = false;
     if (followValidation && view === 'controller' && next !== 'controller') {
       const existing = validationReturn.current;
       const visit = existing?.scope === validationScope ? existing.visit : validationVisit;
@@ -332,6 +363,7 @@ function ControllerPanel(props) {
   const [taskRetry, setTaskRetry] = React.useState(0);
   const selectWorkspace = (id) => {
     if (id === workspaceId) return;
+    autoLandingRef.current.pending = false;
     props.retainControllerDraft?.(expectedId);
     props.controllerSelection.workspaceId = id;
     props.controllerSelection.sessionId = '';
@@ -368,6 +400,7 @@ function ControllerPanel(props) {
     const id = (selectedMarker?.sessionId === selectedSession?.id && selectedMarker?.workspaceId)
       || (workspaces.phase === 'ready' && workspaces.state !== 'error' && workspaces.items.length === 1 ? workspaces.items[0].workspaceId : '');
     if (!id) return;
+    if (autoLandingRef.current.pending && !autoLandingRef.current.workspaceId) autoLandingRef.current.workspaceId = id;
     props.controllerSelection.workspaceId = id;
     setWorkspaceId(id);
   }, [workspaceId, selectedSession?.id, selectedMarker?.workspaceId, workspaces.phase, workspaces.state, workspaces.items]);
@@ -487,7 +520,7 @@ function ControllerPanel(props) {
     };
   }, [workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskReadScope, props.controllerTaskChanges, props.controllerSelection]);
   const selectController = (sessionId) => {
-    setInspection({ kind: 'existing', sessionId, archived: false });
+    setInspection((previous) => ({ ...previous, kind: 'existing', sessionId, archived: false }));
     props.controllerSelection.sessionId = sessionId;
     setExpectedId(sessionId);
   };
@@ -940,6 +973,17 @@ function ControllerPanel(props) {
   const submissionSnapshot = React.useSyncExternalStore(props.submissionChanges?.subscribe ?? noSubscription,
     props.submissionChanges?.getSnapshot ?? noSnapshot);
   const platform = webRootOf(configuredBase);
+  const delegationCopy = msg('当前环境未启用子智能体派工，主控将在本对话内直接协助分析与解题；如需多 Agent 协同，请切换到支持 subagent 的 DSH 预设。',
+    'Subagent delegation is unavailable here. The controller can work directly in this chat; switch to a DSH preset with subagent enabled for multi-agent delegation.');
+  const delegationNotice = view === 'controller' && inspection?.delegation === 'unavailable' && !dismissedDelegationNotices.includes(workspaceId)
+    ? h('div', { className: 'pg-controller-delegation-notice', role: 'status' },
+      h('strong', null, msg('单会话模式', 'Single-session mode')),
+      h('span', { title: delegationCopy }, delegationCopy),
+      h('button', { type: 'button', className: 'pg-controller-icon', 'aria-label': msg('关闭提示', 'Dismiss notice'), onClick: () => {
+        const dismissed = [...dismissedDelegationNotices, workspaceId];
+        props.controllerSelection.dismissedDelegationNotices = dismissed;
+        setDismissedDelegationNotices(dismissed);
+      } }, lineIcon('M4 4l8 8M12 4l-8 8'))) : null;
   const pendingIds = new Set(failureRows.map(({ row }) => row.childId));
   for (const { session, state } of workflowTasks) {
     const context = submissionContext({ account: taskAccount, platformBase: configuredBase, workspaceId: session.workspaceId ?? workspaceId,
@@ -954,6 +998,7 @@ function ControllerPanel(props) {
   }
   const collaboration = {
     stage: controllerStage,
+    delegationNotice,
     starterContext: resolveControllerStarterContext({ taskRows, workflowTasks, attemptsByChallenge, knownLinks, validations,
       archivedSessionIds: workspaces.archivedSessionIds,
       focusedChallenge: (row && !workspaces.archivedSessionIds?.includes(row.childId) ? row.challenge : undefined)
@@ -965,7 +1010,7 @@ function ControllerPanel(props) {
         if (pane.body?.clientWidth <= 720) setShowTasks(false);
       }
     },
-    telemetry: h(CollaborationTelemetry, { rows: taskRows, pendingCount: pendingIds.size,
+    telemetry: h(CollaborationTelemetry, { rows: taskRows, controllerRunning: sessions.byId[expectedId]?.running === true, pendingCount: pendingIds.size,
       mapOpen: controllerStage === 'map', onOpen: toggleCollaborationMap }),
     map: h(CollaborationMap, { key: expectedId, rows: tasks?.kind === 'ready' ? tasks.rows : undefined,
       failed: tasks?.kind === 'unavailable', onRefresh: refreshTaskList, notice: !railVisible && controllerMessage(taskActionStatus),
@@ -1044,6 +1089,7 @@ function ControllerPanel(props) {
           focusWorkspace: () => workspacePicker.current?.focus() } }) : null,
        h('main', { className: 'pg-controller-chat', style: { display: view === 'controller' ? 'flex' : 'none' } },
         !expectedId ? controllerHeader() : null,
+        !expectedId ? delegationNotice : null,
         validationEntry ? h('div', { className: 'pg-controller-validation' },
           validations.length > 1 ? h('label', { className: 'pg-validation-picker' }, msg('参赛验证', 'Submission validations'),
             h('select', { value: validationEntry.id, onChange: (event) => selectValidation(event.target.value) },
