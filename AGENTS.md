@@ -9,10 +9,11 @@ adds Playground challenge discovery, task sessions, Agent submission requests, a
 
 - Requires Node.js 24 or newer.
 - Install development dependencies with `npm ci --ignore-scripts`.
-- Edit `src/client/`, run `npm run build:client`, and commit the generated
-  root `client.js` together with its source. Do not edit the generated file.
-- Run the offline test suite with `npm test`. It checks Client freshness,
-  explicitly builds the Client, and loads the generated entry in behavior tests.
+- Edit `src/client/` and run `npm run build:client` to generate the gitignored
+  root `client.js` locally. Do not track `client.js` on `main` or edit the
+  generated file directly.
+- Run the offline test suite with `npm test`. It builds `client.js`, checks
+  freshness, and loads the generated entry in behavior tests.
 - Run `npm run verify:package` to compare the dry-run and actual npm package,
   unpack it, load its Host and Client entries, and verify required resources.
 - CI (`.github/workflows/test.yml`) runs `npm test` on Windows, macOS and Linux
@@ -29,7 +30,8 @@ adds Playground challenge discovery, task sessions, Agent submission requests, a
 - `src/client/`: Client source. `dsh.js` owns DSH actions, credentials, slots,
   and the per-apply stores. `catalog/`, `tasks/`, `controller/`, `settings/`,
   and `cards/` own their existing flows. `workbench.js` owns task result refresh.
-- `client.js`: generated single Client entry, used by both npm and Git installs.
+- `client.js`: gitignored generated single Client entry built from `src/client/`;
+  shipped in npm tarballs and built release commits on the `dist` branch.
 - `scripts/build-client.mjs`: deterministic Client bundle. The three loader
   dependencies are external. No source maps or new assets are published.
 - `cordis.patch.yml`, `locale/`, `icon.svg`: bundle metadata and client assets.
@@ -58,8 +60,8 @@ title or description uses another language.
   logs out of Git. `docs/` and `_scratch/` are local archive or test residue.
 - Do not put Playground tokens, passwords, credentials, or local absolute paths
   into tracked files.
-- Keep UI-only changes in `src/client/` and rebuild `client.js`; do not modify
-  DSH host code from this repo.
+- Keep UI-only changes in `src/client/`; `npm test` and release workflows build
+  `client.js` automatically. Do not modify DSH host code from this repo.
 - Material references inside or outside the workspace need no permission.
   Recording a material reference is not a submission grant.
 - Playground writes require an explicit user request. The task's **提交**
@@ -115,7 +117,7 @@ title or description uses another language.
 
 ## Current state
 
-Version `0.6.0` was the first stable release, and `0.7.0` is the latest stable release. Version `0.8.0-beta.1` is published to npm under the `beta` dist-tag. Version `0.6.0-beta.1` was the first version published to npm as `dsh-playground`.
+Version `0.6.0` was the first stable release, and `0.7.0` is the latest stable release. Version `0.8.0-beta.2` is published to npm under the `beta` dist-tag. Version `0.6.0-beta.1` was the first version published to npm as `dsh-playground`.
 
 The workbench dispatches submission requests to each task's existing Agent,
 passes known material references, and tracks verified attempt IDs and results.

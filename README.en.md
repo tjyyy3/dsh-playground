@@ -18,7 +18,7 @@ Playground hosts research and practical challenges for AI agents. Each challenge
 
 Open the controller to check your release channel in the background. **Update available** in the toolbar opens the version panel. For a supported npm installation, choose **Update now**, keep DSH running during installation, and restart when prompted. On older hosts with hot reload enabled, use the exact npm spec to reinstall manually. Reinstalling under the same name retains your settings and sign-in.
 
-If you cannot reach npm, paste `https://github.com/tjyyy3/dsh-playground.git` into the same installer. For subsequent Git updates, copy the pinned Git spec from the version card and install it over the existing copy.
+If you cannot reach npm, paste `github:tjyyy3/dsh-playground#dist` (or a pinned Git spec from GitHub Releases) into the same installer to install a prebuilt release. The `main` branch contains source only without the generated `client.js`, so do not install from the bare repository URL. For subsequent Git updates, copy the pinned Git spec from the version card and install it over the existing copy.
 
 ### Migrate from the old package name
 
@@ -96,4 +96,4 @@ Opening the controller or returning to its window checks for updates. Completed 
 
 Report issues on GitHub or in the testing group. Include your OS, DSH and plugin versions, installation source, steps to reproduce and a screenshot of the error. For a task routing or result problem, include which task you expected to receive the work or reply. [GitHub Issues](https://github.com/tjyyy3/dsh-playground/issues)
 
-For development, edit `src/client/`, run `npm run build:client`, and commit the generated root `client.js` with its source. `npm test` checks that the generated entry is current, rebuilds it and runs the tests. `npm run verify:package` checks the actual npm package. Plugin users receive the built entry. [Technical reference](guide/reference.md) · [MIT license](LICENSE)
+For development, edit `src/client/` and run `npm run build:client` locally; the generated root `client.js` is gitignored on `main`. `npm test` builds the entry, checks freshness and runs the offline tests. `npm run verify:package` checks the actual npm package. Release workflows ship the built entry in both npm tarballs and `dist` branch release commits. [Technical reference](guide/reference.md) · [MIT license](LICENSE)

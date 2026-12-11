@@ -46,10 +46,18 @@ jobs:
           sha="$(git rev-parse HEAD)"
           test "$sha" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
           git merge-base --is-ancestor "$sha" origin/main
-          grep -qxF "Commit: $sha" <<< "${RELEASE_BODY//$'\r'/}"
+          body="${RELEASE_BODY//$'\r'/}"
+          grep -qxF "Source commit: $sha" <<< "$body"
+          dist_lines="$(grep -E '^Commit: [0-9a-f]{40}$' <<< "$body")"
+          test "$(wc -l <<< "$dist_lines" | tr -d ' ')" = "1"
+          dist_sha="${dist_lines#Commit: }"
+          git merge-base --is-ancestor "$dist_sha" origin/dist
+          git show -s --format=%B "$dist_sha" | grep -qxF "Source-Commit: $sha"
           if [[ "$RELEASE_TAG" == *-beta.* ]]; then tag=beta; expected=true; else tag=latest; expected=false; fi
           test "$RELEASE_PRERELEASE" = "$expected"
           echo "dist-tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "source-sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "dist-sha=$dist_sha" >> "$GITHUB_OUTPUT"
       - name: Ensure npm supports trusted publishing
         shell: bash
         run: |
@@ -60,6 +68,15 @@ jobs:
       - run: npm test
       - name: Verify the package to publish
         run: npm run verify:package -- --output-dir "$RUNNER_TEMP/playground-package"
+      - name: Verify dist commit bundle matches built client
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ steps.target.outputs.source-sha }}
+          DIST_SHA: ${{ steps.target.outputs.dist-sha }}
+        run: |
+          test "$(git diff --name-only "$SOURCE_SHA" "$DIST_SHA")" = "client.js"
+          git show "$DIST_SHA:client.js" > "$RUNNER_TEMP/dist-client.js"
+          cmp "$RUNNER_TEMP/dist-client.js" client.js
       - name: Publish
         shell: bash
         env:

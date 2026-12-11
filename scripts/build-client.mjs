@@ -26,9 +26,17 @@ const result = await build({
 });
 const generated = result.outputFiles[0].text;
 if (process.argv.includes('--check')) {
-  const current = await readFile(output, 'utf8');
+  let current;
+  try {
+    current = await readFile(output, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw new Error('client.js is missing. Run npm run build:client.');
+    }
+    throw error;
+  }
   if (current.replace(/\r\n/g, '\n') !== generated) {
-    throw new Error('client.js is stale. Run npm run build:client and commit the generated file.');
+    throw new Error('client.js is stale. Run npm run build:client.');
   }
   console.log('client.js matches src/client/.');
 } else {
