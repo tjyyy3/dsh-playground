@@ -157,6 +157,10 @@ const challengeDetailCss = `
   .pg-detail-dispatch:not(:is(:disabled,[aria-disabled=true]))::after{content:' →'}
   .pg-detail-footer .pg-detail-web{min-width:122px;border-color:transparent}
   .pg-detail-footer .pg-button:last-child:not(.pg-primary){color:var(--pg-muted)}
+  @media(max-height:560px){
+    .pg-challenge-drawer.pg-drawer{overflow:auto}
+    .pg-detail-body{flex:none;overflow:visible}
+  }
   @media(max-width:600px){
     .pg-detail-body,.pg-detail-heading{padding-inline:16px}
     .pg-detail-progress-grid{grid-template-columns:1fr;gap:0}

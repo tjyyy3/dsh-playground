@@ -273,7 +273,8 @@ test('all three sections stay in the reader and nav clicks scroll only its body'
   assert.deepEqual(sections.map((section) => section.props['data-section']), ['overview', 'statement', 'resources']);
   assert.match(text(sections[0]), /Full text.*physics/);
   assert.doesNotMatch(text(sections[0]), /Scoring and deliverables|Lifetime submissions|Local tasks/);
-  assert.ok(find(sections[0], (node) => node.type?.name === 'SotaSummary'));
+  assert.equal(find(sections[0], (node) => node.type?.name === 'SotaSummary'), undefined);
+  assert.ok(find(find(tree, (node) => node.props?.className === 'pg-detail-heading'), (node) => node.type?.name === 'SotaSummary'));
   assert.equal(text(find(sections[1], (node) => node.type === 'pre')), 'Full text');
   assert.match(text(sections[2]), /Resources · 1Dataset/);
   assert.equal(reader.props.role, 'region');
