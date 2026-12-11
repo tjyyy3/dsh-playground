@@ -656,6 +656,7 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
   };
   const close = () => {
     if (!active || !table.isCurrent()) return;
+    onSelectSubmission?.();
     setPicked(null);
     setDismissed({ scope, challenge, status });
   };

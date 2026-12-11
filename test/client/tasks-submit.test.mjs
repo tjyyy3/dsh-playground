@@ -328,7 +328,8 @@ test('[submit-page] compares two explicit final scores and omits dimensions with
 test('[B21] the close control expands history and a row restores its scorecard', async (t) => {
   const f = await submitFixture(t);
   const pane = f.openScores();
-  const render = (overrides = {}) => f.renderElement(pane, { history: { items: [submitFinal, submitOlder] }, ...overrides });
+  let selectedCalls = 0;
+  const render = (overrides = {}) => f.renderElement(pane, { history: { items: [submitFinal, submitOlder] }, onSelectSubmission: () => { selectedCalls += 1; }, ...overrides });
   const grid = (tree) => f.find(tree, (node) => node.props?.className === 'pg-submit-scoring-grid');
   const close = (tree) => f.find(tree, (node) => node.type === 'button' && node.props['aria-label'] === '关闭评分详情');
   let tree = render();
@@ -336,6 +337,7 @@ test('[B21] the close control expands history and a row restores its scorecard',
   assert.equal(close(score).props['aria-label'], '关闭评分详情');
   assert.equal(grid(tree).props['data-score-dismissed'], false);
   close(score).props.onClick();
+  assert.equal(selectedCalls, 1, 'closing consumes an explicit destination via onSelectSubmission');
   tree = render({ picked: null });
   assert.equal(f.component(tree, 'Scorecard'), undefined);
   assert.equal(grid(tree).props['data-score-dismissed'], true);
