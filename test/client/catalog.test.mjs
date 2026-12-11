@@ -765,3 +765,17 @@ for (const mode of ['unavailable', 'invalid JSON', 'invalid shape']) {
     assert.equal(page.f.find(page.homeTree(), (node) => node.props?.className === 'pg-home-saved'), undefined);
   });
 }
+
+test('[B22] pins All challenges at the top of the competition sidebar above a divider', async (t) => {
+  const f = await clientFixture(t, {
+    connection: { rpc: { call: async () => ({ ok: true, value: { items: [{ id: 'c1', title: 'Fixture', status: 'open' }], total: 1,
+      competitionTable: [{ slug: 's4', name: 'Season 4', status: 'live' }, { slug: 's3', name: 'Season 3', status: 'closed' }] } }) } },
+  });
+  const { catalog } = f.workbench();
+  const tree = await f.mount(catalog);
+  const list = f.find(tree, (node) => node.props?.className === 'pg-catalog-competitions');
+  const buttons = findAll(list, (node) => node.props?.className === 'pg-catalog-competition');
+  assert.match(text(buttons[0]), /全部赛题/);
+  assert.match(text(buttons[1]), /Season 4/);
+  assert.ok(f.find(list, (node) => node.props?.className === 'pg-catalog-divider'));
+});

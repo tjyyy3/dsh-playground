@@ -1072,7 +1072,7 @@ function ControllerPanel(props) {
         compactTopbar ? null : h('button', { type: 'button', className: 'pg-button', 'aria-haspopup': 'dialog', 'data-overflow-control': 'help',
           onClick: () => setHelpOpen(true) }, msg('帮助', 'Help')),
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === 'controller', open: showVersion }),
-        compactTopbar ? h(PreferenceMenu, { key: 'appearance', kind: 'appearance', onHelp: () => setHelpOpen(true) })
+        compactTopbar ? h(PreferenceMenu, { key: 'appearance', kind: 'appearance', onHelp: () => setHelpOpen(true), onSettings: openSettings })
           : [
             h(PreferenceMenu, { key: 'language', kind: 'language' }),
             h(PreferenceMenu, { key: 'theme', kind: 'theme' }),

@@ -94,7 +94,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
       h('svg', { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none', 'aria-hidden': true },
         h('path', { d: 'M7.5 2.5 4 6l3.5 3.5', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })),
       msg('返回工作台', 'Back to workbench')),
-    h('h1', null, msg('连接设置', 'Connection settings')),
+    h('h1', null, msg('设置', 'Settings')),
     h('span', { className: 'pg-settings-escape' }, msg('Esc 返回', 'Esc to go back'))) : null,
   h('div', { className: 'pg-settings-scroll', ref: scroll, onScroll: selectVisibleSection },
     active ? h('nav', { className: 'pg-settings-nav', 'aria-label': msg('设置分区', 'Settings sections') },
