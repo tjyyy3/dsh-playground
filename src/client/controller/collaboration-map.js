@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
-import { currentReply, taskEvidence } from './task-evidence.js';
+import { taskCaption } from './task-caption.js';
+import { taskEvidence } from './task-evidence.js';
 import { calendarTime, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone } from './task-presentation.js';
 import { collaborationMapCss } from './collaboration-map-styles.js';
 
@@ -17,44 +18,8 @@ function workerTitle(row) {
   return row.label || row.childId;
 }
 
-function cleanCaption(text) {
-  let out = String(text ?? '')
-    .replace(/```[^\n]*\n?/g, ' ')
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '');
-  for (let pass = 0; pass < 2; pass++) {
-    out = out
-      .replace(/!?\[([^\]]+)\]\((?:\\.|[^()\\]|\([^()]*\))*\)/g, '$1')
-      .replace(/(\*\*|__)(.*?)\1/gs, '$2')
-      .replace(/`+([^`]*?)`+/g, '$1');
-  }
-  return out.replace(/\s+/g, ' ').trim();
-}
-
-function historicalExcerpt(text) {
-  const lines = String(text ?? '').trim().split(/\r\n?|[\n\v\f\u0085\u2028\u2029]/);
-  const hasClosingMessage = lines[1]?.trim() === 'Its closing message:';
-  if ((hasClosingMessage && /^Background subagent \S+ finished\.$/.test(lines[0]))
-    || /^Background subagent \S+ (?:finished(?: and will do no further work unless you send it more\.|\. It cannot receive follow-up messages\.)|(?:was stopped|ran out of room|failed|ended abnormally \([^)]+\)) before it finished\.|declined the task\.)$/.test(lines[0])) {
-    if (!hasClosingMessage) return '';
-    lines.splice(0, 2);
-  }
-  for (const line of lines) {
-    const plain = cleanCaption(line).replace(/^(?:[-*+]\s+|\d+[.)]\s+|>\s*)/, '').trim();
-    if (!plain || /^(?:`{3,}|~{3,})/.test(plain) || /^[\s#*>_`~+\-]+$/.test(plain) || /^\d+[.)]$/.test(plain)) continue;
-    const chars = Array.from(plain);
-    return chars.length > 140 ? `${chars.slice(0, 139).join('')}…` : chars.join('');
-  }
-  return '';
-}
-
 function workerCaption(row) {
-  const captionText = row.caption?.text;
-  const isGenericHistorical = row.state === 'settled'
-    && (!captionText || captionText === '已收到历史结果' || captionText === 'Received a previous result');
-  const historical = isGenericHistorical && row.terminalText ? historicalExcerpt(row.terminalText) : '';
-  return cleanCaption(historical || captionText || currentReply(row) || (row.terminalText
-    ? msg('保留了历史报告，本轮情况待核实', 'Historical report available; current run unverified')
-    : msg('暂无任务摘要', 'No task summary available')));
+  return taskCaption(row);
 }
 
 function collaboration(row) {

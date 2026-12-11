@@ -146,6 +146,23 @@ ${embeddedThemeCss}
   .pg-rail-action > .pg-button { justify-self:start; }
   .pg-rail-action .pg-actions { display:flex; flex-wrap:wrap; gap:6px; margin:0; }
   .pg-rail-action .pg-button { min-height:27px; padding:4px 9px; font-size:11.5px; }
+  .pg-workspace-tasks { min-width:0; margin:0 4px var(--pg-s12); padding:4px 0 var(--pg-s12); border-bottom:1px solid var(--pg-line); }
+  .pg-workspace-tasks > h2 { margin:0 0 8px; font-size:13px; }
+  .pg-workspace-task-groups { display:grid; gap:8px; max-height:360px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--pg-control-line) transparent; }
+  .pg-workspace-tasks[data-compact=true] .pg-workspace-task-groups { max-height:200px; }
+  .pg-workspace-task-group > h3 { margin:0 0 4px; color:var(--pg-muted); font-size:11.5px; font-weight:600; overflow-wrap:anywhere; }
+  .pg-workspace-task-group > div { display:grid; gap:4px; }
+  .pg-workspace-task { display:grid; gap:2px; width:100%; min-width:0; padding:7px 9px; border:1px solid transparent; border-radius:var(--pg-r6); background:transparent; color:var(--pg-text); text-align:left; font:inherit; cursor:pointer; }
+  .pg-workspace-task:hover { background:var(--pg-hover); }
+  .pg-workspace-task[aria-pressed=true] { border-color:var(--pg-accent); background:var(--pg-hover); }
+  .pg-workspace-task-heading { display:flex; align-items:center; gap:6px; min-width:0; }
+  .pg-workspace-task-heading strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:600; }
+  .pg-workspace-task-dot { box-sizing:border-box; flex:none; width:7px; height:7px; border:1px solid var(--pg-label); border-radius:50%; }
+  .pg-workspace-task-dot[data-tone=running] { border-color:var(--pg-accent); background:var(--pg-accent); }
+  .pg-workspace-task-dot[data-tone=result] { border-color:var(--pg-success); background:var(--pg-success); }
+  .pg-workspace-task-dot[data-tone=error] { border-color:var(--pg-error); background:var(--pg-error); }
+  .pg-workspace-task-summary { overflow:hidden; color:var(--pg-muted); font-size:11px; line-height:1.4; text-overflow:ellipsis; white-space:nowrap; }
+  .pg-controller-inspector .pg-controller-historical-summary { margin:0; color:var(--pg-text); font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
   .pg-rail-section { border-top:1px solid var(--pg-line); }
   .pg-rail-section ul { display:grid; gap:5px; list-style:none; margin:0; padding:0; }
   .pg-rail-section li { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; font-size:12px; overflow-wrap:anywhere; }

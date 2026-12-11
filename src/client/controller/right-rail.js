@@ -10,9 +10,46 @@ import { sortSubmissionRows } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
 import { calendarTime, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone, stopReasonLabels } from './task-presentation.js';
-import { currentReply, taskEvidence } from './task-evidence.js';
+import { taskCaption } from './task-caption.js';
+import { currentReply, historicalExcerpt, taskEvidence } from './task-evidence.js';
 
-export function SelectedTaskInspector({ row, selected, loading, failed, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot }) {
+export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect }) {
+  const groups = new Map();
+  const unlinked = [];
+  const taskUpdated = (row) => Math.max(0, ...[row.updatedAt, row.liveEnd?.updatedAt, row.liveEnd?.endedAt,
+    row.activeSince, row.createdAt].map((stamp) => (typeof stamp === 'number' || typeof stamp === 'string')
+    ? new Date(stamp).getTime() || 0 : 0));
+  for (const row of rows ?? []) {
+    if (!row.challenge?.id || !row.challenge?.baseUrl) {
+      unlinked.push(row);
+      continue;
+    }
+    const key = JSON.stringify([row.challenge.baseUrl, row.challenge.id]);
+    if (!groups.has(key)) groups.set(key, { key, challenge: row.challenge, rows: [] });
+    groups.get(key).rows.push(row);
+  }
+  const byRecent = (a, b) => Number(b.state === 'running') - Number(a.state === 'running')
+    || taskUpdated(b) - taskUpdated(a);
+  const entries = [...groups.values()].sort((a, b) =>
+    Number(b.rows.some((row) => row.state === 'running')) - Number(a.rows.some((row) => row.state === 'running'))
+    || Math.max(...b.rows.map(taskUpdated)) - Math.max(...a.rows.map(taskUpdated)));
+  if (unlinked.length) entries.push({ key: 'unlinked', rows: unlinked });
+  if (!entries.length) return null;
+  return h('section', { className: 'pg-workspace-tasks', 'data-rail-section': 'workspace-tasks', 'data-compact': Boolean(selectedTask), 'aria-label': msg('本工作区任务速览', 'Workspace tasks') },
+    h('h2', null, msg('本工作区任务速览', 'Workspace tasks')),
+    h('div', { className: 'pg-workspace-task-groups' }, entries.map((group) => h('section', { key: group.key, className: 'pg-workspace-task-group' },
+      h('h3', null, group.challenge ? challengeName(group.rows[0]) : msg('未关联赛题', 'No linked challenge')),
+      h('div', null, group.rows.sort(byRecent).map((row) => h('button', {
+        type: 'button', key: row.childId, className: 'pg-workspace-task', 'data-task-id': row.childId,
+        'aria-pressed': row.childId === selectedTask, onClick: () => onSelect(row),
+      },
+      h('span', { className: 'pg-workspace-task-heading' },
+        h('span', { className: 'pg-workspace-task-dot', 'data-tone': taskTone(row), 'aria-hidden': true }),
+        h('strong', null, row.label || row.childId)),
+      h('span', { className: 'pg-workspace-task-summary' }, taskCaption(row)))))))));
+}
+
+export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot }) {
   const language = usePluginLanguage();
   const [feedback, setFeedback] = React.useState('');
   const scope = useRequestScope([row?.childId, row?.liveEnd, row?.terminalText]);
@@ -31,17 +68,21 @@ export function SelectedTaskInspector({ row, selected, loading, failed, cwd, ope
   };
   const evidence = row && taskEvidence(row);
   const output = row && currentReply(row);
+  const historicalSummary = !output && row?.state === 'settled' && row.terminalText ? historicalExcerpt(row.terminalText) : '';
+  const genericHistoricalCaption = row?.state === 'settled'
+    && ['已收到历史结果', 'Received a previous result'].includes(row.caption?.text);
   const time = row && taskRunningTime(row, language);
   const reason = row && stopReasonLabels()[row.state === 'ended' ? row.liveEnd?.stopReason
     : row.state === 'settled' ? row.noticeStopReason : undefined];
+  const emptyGuidance = loading ? msg('正在读取任务…', 'Loading tasks…')
+    : failed ? msg('无法读取任务，请刷新后重试。', 'Could not load tasks. Refresh to retry.')
+    : selected ? msg('所选子任务已不可见，请刷新任务或选择其他任务。', 'The selected task is unavailable. Refresh or choose another task.')
+    : hasTasks ? '' : msg('在协同图谱选择任务，查看它的进度与结果。', 'Select a task in the collaboration map to inspect its progress and results.');
   return h('section', { className: 'pg-controller-inspector', 'data-rail-section': 'inspector', 'aria-label': msg('任务检查器', 'Task inspector') },
     h('header', { className: 'pg-inspector-head' },
       h('h2', { tabIndex: -1, ref: headingRef }, row?.label || msg('任务详情', 'Task details')),
       selected ? h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: onClose }, msg('关闭详情', 'Close details')) : null),
-    !row ? h('p', { role: 'status', className: 'pg-note' }, loading ? msg('正在读取任务…', 'Loading tasks…')
-      : failed ? msg('无法读取任务，请刷新后重试。', 'Could not load tasks. Refresh to retry.')
-      : selected ? msg('所选子任务已不可见，请刷新任务或选择其他任务。', 'The selected task is unavailable. Refresh or choose another task.')
-      : msg('在协同图谱选择任务，查看它的进度与结果。', 'Select a task in the collaboration map to inspect its progress and results.')) : h(React.Fragment, null,
+    !row ? emptyGuidance ? h('p', { role: 'status', className: 'pg-note' }, emptyGuidance) : null : h(React.Fragment, null,
       row.challenge ? h('p', { className: 'pg-note' }, challengeName(row), ' · ', row.challenge.id) : null,
       h('div', { className: 'pg-inspector-meta' },
         h('span', { className: 'pg-badge', 'data-tone': taskTone(row) }, taskState(row)),
@@ -50,7 +91,7 @@ export function SelectedTaskInspector({ row, selected, loading, failed, cwd, ope
         h('span', null, taskProvider(row, language))),
       time ? h('time', { dateTime: time.dateTime, title: time.title },
         time.duration ? msg(`本轮开始于 ${time.title} · 本轮用时 ${time.duration}`, `Run started ${time.title} · Current run ${time.duration}`) : time.label) : null,
-      row.caption?.text ? h('p', { className: 'pg-note' }, row.caption.text) : null,
+      row.caption?.text && !genericHistoricalCaption ? h('p', { className: 'pg-note' }, row.caption.text) : null,
       cwd ? h('details', { className: 'pg-controller-directory' },
         h('summary', null, msg('工作目录', 'Working directory')),
         h('code', null, cwd),
@@ -58,15 +99,20 @@ export function SelectedTaskInspector({ row, selected, loading, failed, cwd, ope
       h('div', { className: 'pg-actions' },
         openConversation ? h('button', { type: 'button', className: 'pg-button', onClick: open }, msg('打开子智能体对话', 'Open subagent chat')) : null,
         openHistory ? h('button', { type: 'button', className: 'pg-button', onClick: openHistory }, msg('查看提交记录', 'View submission history')) : null),
-      output ? h('section', { className: 'pg-controller-result' },
-        h('h3', null, msg('返回结果', 'Result')),
+      output || historicalSummary ? h('section', { className: 'pg-controller-result' },
+        h('h3', null, output ? msg('返回结果', 'Result') : msg('上次交付摘要', 'Last reported summary')),
+        output ? h(React.Fragment, null,
         h('div', { className: 'pg-controller-markdown' }, typeof renderFactorySlot === 'function'
           ? renderFactorySlot('conversation.chat.reasoning.content', { text: output, running: false }, { fallback: h('pre', null, output) }) : h('pre', null, output)),
-        h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: () => copy(output) }, msg('复制结果', 'Copy result'))) :
+        h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: () => copy(output) }, msg('复制结果', 'Copy result'))) : h(React.Fragment, null,
+        h('p', { className: 'pg-note' }, msg('摘自保存的历史通知', 'From the saved historical notification')),
+        h('p', { className: 'pg-controller-historical-summary' }, historicalSummary),
+        h('button', { type: 'button', className: 'pg-button pg-toggle', onClick: () => copy(historicalSummary) }, msg('复制摘要', 'Copy summary')))) :
         h('p', { className: 'pg-note' }, row.state === 'running' ? msg('原任务正在执行，结果将在回传后显示。', 'The task is running. Its result will appear after it returns.')
           : row.state === 'ended' ? msg('本轮已结束，暂未取得回复正文。', 'This run ended without a readable reply.')
-          : row.terminalText ? msg('本轮运行尚未核实，可展开历史通知核对。', 'The current run is unverified. Check the earlier notification.')
+          : row.terminalText ? msg('本轮运行尚未核实，可展开历史通知核对。', 'The current run is unverified. Expand the earlier notification to verify it.')
             : msg('尚未取得本轮运行记录，这不表示任务失败。', 'No current run record is available. This does not mean the task failed.')),
+      historicalSummary ? h('p', { className: 'pg-note' }, msg('本轮运行尚未核实，历史通知仅记录上次结果。', 'The current run is unverified. This notification reports an earlier result.')) : null,
       reason ? h('p', { className: 'pg-note' }, row.state === 'settled' ? msg('上次运行：', 'Previous run: ') : '', reason.detail) : null,
       row.terminalText ? h('details', { className: 'pg-controller-raw' },
         h('summary', null, msg('历史原始通知', 'Notification history')), h('pre', null, row.terminalText)) : null),

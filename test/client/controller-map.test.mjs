@@ -206,7 +206,8 @@ test('[phase2] telemetry excludes maintenance, preserves the full caption and op
   assert.equal(f.find(telemetry(), (node) => node.props?.className === 'pg-collaboration-caption').props.title, `Current worker · ${caption}`);
   telemetry().props.onClick();
   assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, false);
-  assert.match(text(panel.inspector()), /在协同图谱选择任务/);
+  assert.ok(f.find(panel.sidebar(), (node) => node.type?.name === 'WorkspaceTaskQuickList'));
+  assert.doesNotMatch(text(panel.inspector()), /在协同图谱选择任务/);
   assert.equal(findAll(panel.map(), (node) => node.props?.className === 'pg-constellation-node' && node.props['aria-pressed']).length, 0);
 });
 

@@ -23,7 +23,7 @@ import { controllerNativeAddresses, knownTaskStates, playgroundTaskSessions, res
 import { AuthoringPanel } from '../authoring/index.js';
 import { challengeProgress } from './challenge-progress.js';
 import { taskState, taskTone } from './task-presentation.js';
-import { ControllerAttention, ControllerResultsReader, ControllerRailSchedule, RailProjectionReader, SelectedTaskInspector, controllerWorkflowTasks, mergeControllerResults } from './right-rail.js';
+import { ControllerAttention, ControllerResultsReader, ControllerRailSchedule, RailProjectionReader, SelectedTaskInspector, WorkspaceTaskQuickList, controllerWorkflowTasks, mergeControllerResults } from './right-rail.js';
 import { CollaborationMap, CollaborationTelemetry } from './collaboration-map.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { ValidationPanel } from '../tasks/validation.js';
@@ -722,6 +722,7 @@ function ControllerPanel(props) {
   // neither a current run status nor the native address needed to open a child chat.
   const progressRows = controllerRows ?? knownLinks;
   const taskRows = controllerRows?.filter(({ category }) => category !== 'maintenance');
+  const workspaceTasks = taskRows?.filter(({ childId }) => !workspaces.archivedSessionIds?.includes(childId));
   const workflowTasks = controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds, expectedId);
   const classifiedRows = new Map(cachedTasks?.value.rows.map((row) => [row.childId, row]));
   for (const row of controllerRows ?? []) classifiedRows.set(row.childId, row);
@@ -1027,7 +1028,7 @@ function ControllerPanel(props) {
     onResults: (snapshot) => setResultsSnapshot((previous) => mergeControllerResults(previous, snapshot)) };
   const taskInspector = h(SelectedTaskInspector, {
     key: JSON.stringify([workspaceId, expectedId, selectedTask]), row, selected: selectedTask,
-    loading: !tasks, failed: tasks?.kind === 'unavailable', cwd, onClose: closeInspector,
+    loading: !tasks, failed: tasks?.kind === 'unavailable', hasTasks: Boolean(workspaceTasks?.length), cwd, onClose: closeInspector,
     headingRef: (node) => { pane.inspector = node; },
     openConversation: childAddress ? () => openTask(childAddress) : undefined,
     openHistory: row?.challenge ? () => showHistory(row, row.challenge) : undefined,
@@ -1152,6 +1153,7 @@ function ControllerPanel(props) {
               projectionError ? h('p', { className: 'pg-error', role: 'alert', 'data-projection-errors': true }, projectionError) : null,
               failureOpen && failureOpen === failureOpenScope ? h('p', { className: 'pg-error', role: 'alert' },
                 msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')) : null,
+              h(WorkspaceTaskQuickList, { rows: workspaceTasks, selectedTask, onSelect: openDetailsRow }),
               taskInspector,
               taskRailStatus,
               showOnboarding ? h('button', { type: 'button', className: 'pg-button', onClick: () => browse() }, msg('浏览赛题', 'Browse challenges')) : null,
