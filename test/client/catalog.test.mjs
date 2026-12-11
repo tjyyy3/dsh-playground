@@ -777,5 +777,13 @@ test('[B22] pins All challenges at the top of the competition sidebar above a di
   const buttons = findAll(list, (node) => node.props?.className === 'pg-catalog-competition');
   assert.match(text(buttons[0]), /全部赛题/);
   assert.match(text(buttons[1]), /Season 4/);
-  assert.ok(f.find(list, (node) => node.props?.className === 'pg-catalog-divider'));
+  const children = list.props.children.flat().filter(Boolean);
+  assert.equal(children[0], buttons[0]);
+  assert.equal(children[1].props?.className, 'pg-catalog-divider');
+  const emptyFixture = await clientFixture(t, {
+    connection: { rpc: { call: async () => ({ ok: true, value: { items: [], total: 0, competitionTable: [] } }) } },
+  });
+  const emptyTree = await emptyFixture.mount(emptyFixture.workbench().catalog);
+  const emptyList = emptyFixture.find(emptyTree, (node) => node.props?.className === 'pg-catalog-competitions');
+  assert.equal(emptyFixture.find(emptyList, (node) => node.props?.className === 'pg-catalog-divider'), undefined);
 });

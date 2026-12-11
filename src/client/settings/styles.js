@@ -99,7 +99,16 @@ export const settingsCss = `
   .pg-settings-notice input:checked,.pg-release-pref input[role=switch]:checked,.pg-switch-pill[aria-checked=true] { background:var(--pg-accent) }
   .pg-settings-notice input:checked::before,.pg-release-pref input[role=switch]:checked::before,.pg-switch-pill[aria-checked=true]::before { justify-self:end; background:var(--pg-inset) }
   .pg-switch-pill:disabled { opacity:.55; cursor:default }
-  @media(forced-colors:active) { .pg-settings-notice input,.pg-release-pref input[role=switch] { appearance:auto } .pg-switch-pill { border:1px solid ButtonText } }
+  @media(prefers-reduced-motion:reduce) { .pg-settings-notice input,.pg-release-pref input[role=switch],.pg-switch-pill,.pg-settings-notice input::before,.pg-release-pref input[role=switch]::before,.pg-switch-pill::before { transition:none } }
+  @media(forced-colors:active) {
+    .pg-settings-notice input,.pg-release-pref input[role=switch] { appearance:auto }
+    .pg-switch-pill { forced-color-adjust:none; background:Canvas; border:1px solid ButtonText }
+    .pg-switch-pill::before { background:ButtonText }
+    .pg-switch-pill[aria-checked=true] { background:Highlight; border-color:Highlight }
+    .pg-switch-pill[aria-checked=true]::before { background:HighlightText }
+    .pg-switch-pill:disabled { opacity:1; border-color:GrayText }
+    .pg-switch-pill:disabled::before { background:GrayText }
+  }
   @container(max-width:700px) {
     .pg-settings-scroll { flex-direction:column }
     .pg-settings-nav { position:static; flex:0 0 auto; align-self:stretch; flex-direction:row; flex-wrap:wrap; min-height:auto; padding:8px 12px; border-right:0; border-bottom:1px solid var(--pg-line) }
