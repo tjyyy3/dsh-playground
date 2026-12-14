@@ -61,8 +61,10 @@ export function SotaSummary({ query, challenge, account, active = true, revision
       h('span', { className: 'pg-sota-sep', 'aria-hidden': true }, '/'),
       h('span', null, msg('榜首 SOTA', 'Public SOTA'), ' ',
         h('strong', { className: 'pg-sota-value' }, format(sota)))),
-    ratio !== null ? h('span', { className: 'pg-sota-track', 'aria-hidden': true },
-      h('span', { style: { width: `${ratio}%` } })) : null);
+    ratio !== null ? h('span', { className: 'pg-sota-progress' },
+      h('span', { className: 'pg-sota-track', 'aria-hidden': true },
+        h('span', { style: { width: `${ratio}%` } })),
+      h('span', { className: 'pg-sota-pct' }, `SOTA ${Math.round(ratio)}%`)) : null);
 }
 
 const summaryCss = `
@@ -70,6 +72,8 @@ const summaryCss = `
 .pg-sota-metrics{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px;min-width:0;overflow-wrap:anywhere}
 .pg-sota-value{font-family:var(--pg-font-mono);font-size:13px;font-weight:600;color:var(--pg-text);overflow-wrap:anywhere}
 .pg-sota-sep{color:var(--pg-label)}
-.pg-sota-track{flex:1 1 64px;max-width:136px;min-width:0;height:6px;border-radius:999px;background:var(--pg-panel);border:1px solid var(--pg-line);overflow:hidden}
+.pg-sota-progress{display:inline-flex;align-items:center;gap:8px;flex:1 1 110px;max-width:190px;min-width:0}
+.pg-sota-track{flex:1;min-width:44px;height:6px;border-radius:999px;background:var(--pg-control-line);border:1px solid var(--pg-line-strong);overflow:hidden}
 .pg-sota-track>span{display:block;height:100%;border-radius:999px;background:var(--pg-accent)}
+.pg-sota-pct{flex:none;color:var(--pg-label);font:11px/1 var(--pg-font-mono);white-space:nowrap}
 `;
