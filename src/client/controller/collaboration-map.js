@@ -80,6 +80,7 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
   };
   const hideSummary = () => {
     summaryFromFocus.current = false;
+    if (trigger.current?.contains?.(trigger.current?.ownerDocument?.activeElement)) setSummaryDismissed(true);
     popover.current?.hidePopover?.();
     setSummaryOpen(false);
   };

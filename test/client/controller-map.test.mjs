@@ -1352,6 +1352,11 @@ test('[B18 B19] toolbar avoids duplicate refresh and raw slug noise while teleme
   assert.equal(f.find(challengeHead, (node) => node.type === 'small'), undefined, 'unique title hides raw challenge slug');
   assert.match(f.find(challengeHead, (node) => node.type === 'h3').props.title, /slug-unique/);
   assert.equal(buttonLabeled(f, panel.map(), '刷新任务'), undefined, 'omits duplicate refresh button while right rail is visible');
+  f.find(panel.render(), (node) => node.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
+  assert.ok(buttonLabeled(f, panel.map(), '刷新任务'), 'restores toolbar refresh button when right rail is hidden');
+  f.find(panel.render(), (node) => node.props?.['aria-label'] === '显示任务侧栏').props.onClick();
+  const unavailablePanel = await codexSidebarFixture(t, undefined, { taskRows: () => { throw Error('fixture unavailable'); } });
+  assert.ok(buttonLabeled(unavailablePanel.f, unavailablePanel.map(), '刷新任务'), 'keeps toolbar refresh button when task loading fails');
   const telemetry = f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
   assert.equal(findAll(telemetry, (node) => node.props?.className === 'pg-collaboration-telemetry-dot').length, 1,
     'omits redundant second dot when pending count is zero');
@@ -1411,6 +1416,7 @@ test('[B18 B19] closing inspector or clicking blank canvas never reopens the orb
   assert.equal(open, true);
   cardOf().props.onMouseLeave({ currentTarget: target, clientX: 0, clientY: 0 });
   assert.equal(open, false, 'mouse leave hides hover summary even if orb still holds restored focus');
+  assert.equal(cardOf().props['data-summary-dismissed'], true, 'fallback CSS stays hidden while orb holds restored focus');
   // 2. Select orb -> click blank canvas -> clears selection without refocusing orb or opening popover
   cardOf().props.onClick();
   assert.equal(cardOf().props['aria-pressed'], true);
