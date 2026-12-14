@@ -14,6 +14,7 @@ import {
   formatChallenge,
   formatList,
 } from '../lib/format.js';
+import { publicDiscussUrl } from '../lib/links.js';
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -1189,4 +1190,28 @@ test('#112: getSeasonRounds keeps the order the platform returns its rounds in a
     () => broken.getSeasonRounds('knight-s4'),
     (error) => error instanceof PlaygroundApiError && error.code === 'invalid_response',
   );
+});
+
+test('publicDiscussUrl builds safe discuss links and listAttempts honors explicit authenticated vs anonymous tokens', async () => {
+  assert.equal(publicDiscussUrl('https://play.bohrium.com/api'), 'https://play.bohrium.com/discuss');
+  assert.equal(publicDiscussUrl('https://user:secret@example.test/tenant/api?k=v#h'), 'https://example.test/tenant/discuss');
+  assert.equal(publicDiscussUrl('http://127.0.0.1:15000/api'), 'http://127.0.0.1:15000/discuss');
+  assert.equal(publicDiscussUrl('http://example.test/api'), undefined);
+  assert.equal(publicDiscussUrl('javascript:alert(1)'), undefined);
+
+  const calls = [];
+  const client = createPlaygroundClient({
+    baseUrl: 'https://example.test/api',
+    token: 'signed-in-token',
+    fetchImpl: async (_url, init) => {
+      calls.push({ auth: init.headers.authorization, credentials: init.credentials });
+      return jsonResponse({ attempts: [{ id: 1, score: 42, scoringState: { scoreIsFinal: true } }], total: 1 });
+    },
+  });
+  await client.listAttempts('c1', { sort: 'score', perPage: 30 }, { token: 'signed-in-token', sync: false });
+  await client.listAttempts('c1', { sort: 'score', perPage: 30 }, { token: '', sync: false });
+  assert.deepEqual(calls, [
+    { auth: 'Bearer signed-in-token', credentials: undefined },
+    { auth: undefined, credentials: 'omit' },
+  ]);
 });
