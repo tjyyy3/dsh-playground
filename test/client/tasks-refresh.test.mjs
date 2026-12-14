@@ -901,3 +901,42 @@ test('transient late_scored 0-score settles as final after 10 minutes and stops 
   h.tick(twoMinutes * 3);
   assert.equal(h.calls.length, callsAfterManual);
 });
+
+test('scoring_state not_scored with stale status pending_review stops polling and renders as not scored', async (t) => {
+  const updatedAt = '2026-12-13T07:02:35Z';
+  const alreadyNotScored = {
+    status: 'pending_review',
+    execStatus: 'completed',
+    countsTowardQuota: false,
+    updatedAt,
+    scoringState: { state: 'not_scored', scoreIsFinal: false, displayScore: null },
+  };
+  const pendingReview = {
+    status: 'pending_review',
+    updatedAt,
+    scoringState: { state: 'evaluating', scoreIsFinal: false },
+  };
+  const platform = new Map([
+    [158769, alreadyNotScored],
+    [158770, alreadyNotScored],
+  ]);
+  const h = await refreshHarness(t, [
+    ['settled', receiptOf(158769, alreadyNotScored)],
+    ['active', receiptOf(158770, pendingReview)],
+  ], platform);
+  h.flush();
+  await h.settled();
+
+  // Only #158770 is polled; #158769 is already settled as not_scored despite status: pending_review.
+  assert.deepEqual(h.calls.map((call) => call.id), [158770]);
+  assert.deepEqual(h.rows().map((row) => [row.id, row.badge, row.score]), [
+    ['settled', '不计入评测', '—'],
+    ['active', '不计入评测', '—'],
+  ]);
+
+  // Once #158770 transitions to not_scored, polling stops completely.
+  h.tick(twoMinutes * 2);
+  await h.settled();
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.document.listeners.size, 0);
+});

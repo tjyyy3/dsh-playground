@@ -1580,3 +1580,29 @@ test('[submit-page] history rows and scorecard render lightweight dual quota pil
     assert.equal(f.find(receivedCard, (node) => node.props?.className === 'pg-queue-hint'), undefined, `no hint with workerReceivedAt (${lang})`);
   }
 });
+
+test('[submit-page] scoring_state not_scored overrides stale status pending_review and never claims evaluating', async (t) => {
+  for (const [lang, expectedLabel, expectedFree] of [
+    ['zh', '不计入评测', '不扣次'],
+    ['en', 'Not scored', 'No quota'],
+  ]) {
+    const f = await submitFixture(t, lang === 'en'
+      ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } }
+      : {});
+    const nonScoredRow = {
+      id: 158769, challengeId: 'dpa-mtt-s5000', challengeTitle: 'DPA S5000',
+      status: 'pending_review', execStatus: 'completed', countsTowardQuota: false,
+      scoringState: { state: 'not_scored', scoreIsFinal: false, displayScore: null },
+      createdAt: '2026-12-13T01:41:08Z', updatedAt: '2026-12-13T07:02:35Z',
+    };
+    const scores = f.renderElement(f.openScores(), { history: { items: [nonScoredRow] } });
+    const row = findAll(scores, (node) => node.type === 'tr').slice(1)[0];
+    assert.ok(row, `row rendered (${lang})`);
+    const status = f.find(row, (node) => node.props?.className === 'pg-badge pg-submit-status');
+    assert.ok(status, `status badge rendered (${lang})`);
+    assert.equal(text(status), expectedLabel, `status label (${lang})`);
+    assert.equal(status.props['data-tone'], 'muted', `neutral muted tone, not evaluating (${lang})`);
+    assert.equal(text(f.find(row, (node) => node.props?.className === 'pg-quota-pill')), expectedFree);
+    assert.doesNotMatch(text(row), /评测中|Evaluating/);
+  }
+});
