@@ -256,9 +256,9 @@ function taskDrawer(f, getState, run, { access = true, running = false, submissi
 const buttonLabeled = (f, tree, label) => f.find(tree, (n) => n.type === 'button' && text(n).includes(label));
 
 // Runs the plugin's locale registration so tests can use the same zh/en messages as DSH.
-async function localizedFixture(t, services = {}) {
+async function localizedFixture(t, services = {}, browser = {}) {
   const messages = {};
-  const f = await clientFixture(t, { effect: (fn) => fn(), locale: { register: (_name, value) => Object.assign(messages, value) }, ...services });
+  const f = await clientFixture(t, { effect: (fn) => fn(), locale: { register: (_name, value) => Object.assign(messages, value) }, ...services }, browser);
   const translator = (language) => (key) => messages[language][key] ?? key;
   return { ...f, zh: translator('zh'), en: translator('en') };
 }
@@ -879,7 +879,7 @@ async function codexSidebarFixture(t, codexChats, { browser, taskRows, inspectCo
     });
     return f.expand(element, ['ControllerSessionContent', 'CollaborationTelemetry', ...mapComponents], 'stage');
   };
-  const openMap = () => buttonLabeled(f, stage(), '协同图谱').props.onClick();
+  const openMap = () => (buttonLabeled(f, stage(), '协同图谱') ?? buttonLabeled(f, stage(), 'Collaboration map')).props.onClick();
   const selectTask = (id) => {
     openMap();
     const card = f.find(map(), (node) => node.props?.['data-child-id'] === id);

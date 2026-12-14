@@ -1,12 +1,14 @@
-import { getPreference, msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
+import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import { CodexChats } from '../controller/codex-chats.js';
 import * as React from 'react';
-import { metricLabel, stateLabel, zhText } from '../shared/locale.js';
+import { metricLabel, resolveText, stateLabel } from '../shared/locale.js';
 import { h } from '../shared/react.js';
 import { css } from '../shared/styles.js';
 import { openWebButton, statusTone, webRootOf } from '../shared/display.js';
 import { StartTaskButton } from '../tasks/start.js';
 import { bundleSummaryLine, scoreLabel, submissionCountsLine } from '../tasks/attempts.js';
+import { evaluationDiagnosticsBlock, quotaBadge, scoringQueueBlock, subtypeBadge } from '../tasks/attempt-diagnostics.js';
+import { parsePlatformTime } from '../../../lib/task/evidence.js';
 
 const challengeCardCss = `
   .pg-card.pg-tool-challenge { padding:0; border-color:var(--pg-control-line); background:var(--pg-control); overflow:hidden; }
@@ -68,7 +70,7 @@ function challengeToolCard(data, text, t, sessionId, requestTask, themeClass) {
 function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, requestTask, openTask, openControllerChat, openWorkbench, codexChats }) {
   const themeClass = useThemeClass('pg-card');
   const language = usePluginLanguage();
-  const t = getPreference('language') ? zhText : hostText || zhText;
+  const t = resolveText(hostText);
   const external = phase === 'result' && block.meta?.codexChats;
   if (external && external.sessionId === sessionId) return h(CodexChats, { key: `${sessionId}:${block.id || ''}`, initial: external, workspaceId: external.workspaceId, sessionId, query: codexChats });
   const data = phase === 'result' ? block.meta?.playground : undefined;
@@ -87,6 +89,10 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
   }
   const receiptLine = approvedSubmit && receiptId !== undefined
     ? `${t('progress.attempt')} #${receiptId} · ${receiptState ? stateLabel(receiptState, t) : t('awaitingScore')}` : '';
+  const formatQueueTime = (value) => {
+    const ms = parsePlatformTime(value);
+    return Number.isFinite(ms) ? new Date(ms).toLocaleString(language) : value;
+  };
   return h('section', { className: themeClass, 'aria-label': t(`tools.${toolName}`) },
     h('style', null, css),
     h('div', { className: 'pg-head' },
@@ -113,10 +119,16 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
         data.completionThreshold !== undefined ? h('span', null, `${t('threshold')}: ${data.completionThreshold}`) : null,
         data.total !== undefined ? h('span', null, `${t('total')}: ${data.total}`) : null),
       isAttempt && !data.items && data.ok && scoreLabel(data, t) ? h('div', { className: 'pg-score' }, scoreLabel(data, t)) : null,
+      isAttempt && !data.items && (quotaBadge(data) || subtypeBadge(data))
+        ? h('div', { className: 'pg-tool-tags' }, quotaBadge(data), subtypeBadge(data)) : null,
+      isAttempt && !data.items ? scoringQueueBlock(data, { formatTime: formatQueueTime, t }) : null,
+      isAttempt && !data.items ? evaluationDiagnosticsBlock(data) : null,
       data.items ? h('ul', { className: 'pg-list' }, data.items.length ? data.items.map((item) => h('li', { key: item.id, className: 'pg-row' },
         h('div', { className: 'pg-row-main' }, item.title || String(item.id),
           h('div', { className: 'pg-row-sub' }, `${t('id')}: ${item.id}`, item.endAt ? ` · ${new Date(item.endAt).toLocaleString(language)}` : '',
-            isAttempt && scoreLabel(item, t) ? h('div', null, scoreLabel(item, t)) : null)),
+            isAttempt && scoreLabel(item, t) ? h('div', null, scoreLabel(item, t)) : null,
+            isAttempt && (quotaBadge(item) || subtypeBadge(item))
+              ? h('div', { className: 'pg-tool-tags' }, quotaBadge(item), subtypeBadge(item)) : null)),
         h('span', { className: 'pg-badge', 'data-tone': item.scoringState?.scoreIsFinal ? 'scored' : statusTone(item.scoringState?.state || item.status) },
           stateLabel(item.scoringState?.state || item.status, t)))) : h('li', { className: 'pg-note' }, t('empty'))) : null,
       data.hasMore ? h('p', { className: 'pg-note' }, t('more')) : null,

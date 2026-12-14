@@ -1,4 +1,4 @@
-import { attemptNumber, attemptScore, parsePlatformTime, platformReceivedBundle, submissionNeedsAttention, taskAttemptIds, taskAttemptScope } from '../../../lib/task/evidence.js';
+import { attemptNumber, attemptScore, isNotScored, parsePlatformTime, platformReceivedBundle, submissionNeedsAttention, taskAttemptIds, taskAttemptScope } from '../../../lib/task/evidence.js';
 import { beijingDate } from '../../../lib/submission/policy.js';
 import { msg } from '../shared/preferences.js';
 import { receiptAttemptId, receiptProgress } from './attempts.js';
@@ -30,6 +30,7 @@ export function submissionStatus(item, bundleMissing) {
   if (item?.bundleNotReceived && !progress.scoreIsFinal) return { key: 'missing', tone: 'warning', shape: 'dot', label: msg('未收到评测包，需重新提交', 'Bundle missing. Submit again.') };
   if (progress.stage === 'failed') return { key: 'failed', tone: 'error', shape: 'ring', label: msg('未通过', 'Failed') };
   if (progress.scoreIsFinal) return { key: 'final', tone: 'scored', shape: 'square', label: progress.stage === 'finalLate' ? msg('赛后评分完成', 'Late score finalized') : msg('评分完成', 'Scored') };
+  if (progress.stage === 'notScored') return { key: 'not_scored', tone: 'muted', shape: 'ring', label: msg('不计入评测', 'Not scored') };
   if (!platformReceivedBundle(item) && item?.submissionState === 'created') return { key: 'created', tone: 'warning', shape: 'striped', label: msg('已创建，上传未确认', 'Created. Upload unconfirmed.') };
   if (progress.stage === 'evaluating') return { key: 'evaluating', tone: 'evaluating', shape: 'dot', label: msg('评测中', 'Evaluating') };
   return { key: bundleMissing || progress.stage === 'incomplete' || item?.scoringState?.actionNeeded ? 'attention' : 'other', tone: progress.badgeTone, label: progress.badgeText };
@@ -56,8 +57,9 @@ export function lifecycle(session, state, request, receipt) {
   const waitingForNewId = request?.requestId && (request.status === 'awaiting_user' || previousId === attemptId);
   const currentId = attemptNumber(request?.attemptId) ?? (waitingForNewId ? undefined : attemptId);
   const evidence = currentId === attemptId && currentId ? receipt : undefined;
-  const evaluated = platformReceivedBundle(evidence) || evidence?.bundleNotReceived === true;
-  const complete = evaluated && (attemptScore(evidence).scoreIsFinal || evidence?.bundleNotReceived === true || attemptScore(evidence).failed)
+  const notScored = isNotScored(evidence);
+  const evaluated = platformReceivedBundle(evidence) || evidence?.bundleNotReceived === true || notScored;
+  const complete = evaluated && (attemptScore(evidence).scoreIsFinal || evidence?.bundleNotReceived === true || attemptScore(evidence).failed || notScored)
     || Boolean(evidence && attemptScore(evidence).failed);
   const agentEvidence = session.running || request?.reportedBy === 'agent' || Boolean(receipt?.agentReport);
   const requesting = needsQuotaDecision(request) || ['dispatching', 'dispatched', 'unknown', 'not_created'].includes(request?.status);

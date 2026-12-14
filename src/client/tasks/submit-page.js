@@ -1,15 +1,16 @@
 import * as React from 'react';
-import { attemptScore, compareAttemptRevisions, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, scoreDimensions, submissionNeedsAttention } from '../../../lib/task/evidence.js';
+import { attemptScore, compareAttemptRevisions, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, scoreDimensions, submissionNeedsAttention, supersedesTransientLateZero } from '../../../lib/task/evidence.js';
 import { publicChallengeUrl } from '../../../lib/links.js';
 import { cleanDetail } from '../../../lib/redaction.js';
-import { metricLabel } from '../shared/locale.js';
-import { msg } from '../shared/preferences.js';
+import { metricLabel, resolveText } from '../shared/locale.js';
+import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { css } from '../shared/styles.js';
 import { safeMessage } from '../shared/errors.js';
 import { webRootOf } from '../shared/web-address.js';
 import { attemptKey, clock, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
+import { evaluationDiagnosticsBlock, quotaBadge, scoringQueueBlock, subtypeBadge } from './attempt-diagnostics.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
 import { SelectedTask } from './workflow.js';
 import { uniqueAttemptOwner, compareFinalScores, lifecycle, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
@@ -44,8 +45,10 @@ const summaryText = (value) => cleanDetail(value, { preserveLayout: true })
   .replace(/`+|\*+|~{2,}/g, '')
   .replace(/(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, '').trim();
 
+const attemptChallengeTitle = (attempt) => msg(attempt?.challengeTitleZh || attempt?.challengeTitle, attempt?.challengeTitle || attempt?.challengeTitleZh) || attempt?.challengeId;
+
 function resultSummary(attempt, topScore) {
-  const title = cleanDetail(summaryText(attempt.challengeTitle)) || msg('Playground 赛题', 'Playground challenge');
+  const title = cleanDetail(summaryText(msg(attempt?.challengeTitleZh || attempt?.challengeTitle, attempt?.challengeTitle || attempt?.challengeTitleZh))) || msg('Playground 赛题', 'Playground challenge');
   const { finalScore, scoring } = attemptScore(attempt);
   const benchmark = Number.isFinite(topScore)
     ? finalScore >= topScore ? msg('（已追平或领先公开榜最高分）', ' (Matched or exceeded the top public score)')
@@ -116,7 +119,7 @@ function useHistory(query, active, context, limit) {
         if (!previous || !olderDetail(previous, attempt)) byKey.set(rowKey(attempt), attempt);
       }
       setData({ scope, items: [...byKey.values()].sort(sortSubmissionRows), nextCursor: result.nextCursor, busy: false,
-        counts: result.submissionCounts, scoringTotals: result.scoringTotals, challenges: result.challenges, partial: result.partial });
+        counts: result.submissionCounts, scoringTotals: result.scoringTotals, challenges: result.challenges, challengeTitles: result.challengeTitles, partial: result.partial });
     } catch (failure) {
       if (read.isCurrent()) setData({ ...current, scope, busy: false, errorCode: undefined, error: failure?.message || msg('提交历史读取失败。', 'Could not load submission history.') });
     } finally { read.finish(); }
@@ -131,13 +134,16 @@ function useHistory(query, active, context, limit) {
 function observationOf(attempt) {
   const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(attempt);
   return JSON.stringify([attempt.updatedAt, attempt.scoringQueue?.workerReceivedAt ?? attempt.lastWorkerReceivedAt,
-    attempt.status, attempt.bundleStatus, attempt.bundleNotReceived, attempt.submissionState, scoring.state, scoring.workerStatus,
-    scoreIsFinal, finalScore, referenceScore, scoring.scoreMax]);
+    attempt.scoringQueue?.stage, attempt.scoringQueue?.queuePosition, attempt.scoringQueue?.waitingSeconds,
+    attempt.status, attempt.bundleStatus, attempt.execStatus, attempt.jobId, attempt.bundleNotReceived, attempt.lateZeroSettled,
+    attempt.countsTowardQuota, attempt.nonScoredSubtype, attempt.zeroReason, attempt.workerStatus, attempt.submissionState,
+    scoring.state, scoring.workerStatus, scoring.zeroReason, scoreIsFinal, finalScore, referenceScore, scoring.scoreMax]);
 }
 
 function olderDetail(summary, detail) {
   const order = compareAttemptRevisions(summary, detail);
   if (order) return order < 0;
+  if (supersedesTransientLateZero(summary, detail)) return false;
   const before = attemptScore(summary);
   const after = attemptScore(detail);
   if (before.scoreIsFinal || before.failed || summary.bundleNotReceived === true) {
@@ -234,7 +240,7 @@ function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, o
     h(HistoryNotice, { history }),
     ...rows.map((row) => h('div', { key: rowKey(row.attempt), className: 'pg-submit-history-row' },
       button(`#${row.attempt.id}`, () => pick(row.attempt), { className: 'pg-submit-link' }),
-      statusBadge(row), relationLabel(row), h('time', null, displayTime(row.attempt.createdAt)),
+      statusBadge(row), quotaBadge(row.attempt), subtypeBadge(row.attempt), relationLabel(row), h('time', null, displayTime(row.attempt.createdAt)),
     historyScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax))),
     history.nextCursor ? h('footer', null, button(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null);
 }
@@ -503,8 +509,11 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
   return h('aside', { className: 'pg-submit-scorecard', 'aria-label': msg('评分详情', 'Scorecard') },
     h('header', { className: 'pg-score-heading' },
       h('div', { className: 'pg-score-title' },
-        h('h2', { tabIndex: headingRef ? -1 : undefined, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId),
-        h('p', null, `#${attempt.id} · ${status}`)),
+        h('h2', { tabIndex: headingRef ? -1 : undefined, ref: headingRef }, attemptChallengeTitle(value) || attemptChallengeTitle(attempt)),
+        h('p', null, `#${attempt.id} · ${status}`),
+        quotaBadge(value) || subtypeBadge(value)
+          ? h('div', { className: 'pg-score-badges' }, quotaBadge(value), subtypeBadge(value))
+          : null),
       onClose ? h('button', {
         type: 'button',
         className: 'pg-button pg-score-close',
@@ -560,6 +569,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
             'aria-label': metricLabel(label),
           }, h('span', { className: 'pg-score-bar-fill', style: { width: `${pct}%` } })) : null);
       })) : null,
+    scoringQueueBlock(value, { formatTime: displayTime }),
+    evaluationDiagnosticsBlock(value),
     current.error ? h('p', { className: 'pg-error', role: 'alert' }, current.error)
       : h('div', { className: 'pg-submit-feedback' },
         feedback?.redacted === true ? h('strong', null, msg('评测细节暂不可见', 'Evaluation details are currently hidden'))
@@ -695,8 +706,13 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
               h('td', null, h('input', { type: 'checkbox', checked: compare.includes(key), onChange: () => toggle(key),
                 'aria-label': msg(`对比提交 #${attempt.id}`, `Compare submission #${attempt.id}`) })),
               h('td', null, button(`#${attempt.id}`, () => pick(attempt), { className: 'pg-submit-link', 'aria-pressed': selected })),
-              h('td', { className: 'pg-submit-challenge', title: attempt.challengeTitle || attempt.challengeId },
-                h('span', null, attempt.challengeTitle || attempt.challengeId)), h('td', null, statusBadge(row)),
+              h('td', { className: 'pg-submit-challenge', title: attemptChallengeTitle(attempt) },
+                h('span', null, attemptChallengeTitle(attempt))),
+              h('td', null, h('div', { className: 'pg-submit-status-stack' },
+                statusBadge(row),
+                quotaBadge(attempt) || subtypeBadge(attempt)
+                  ? h('div', { className: 'pg-submit-status-tags' }, quotaBadge(attempt), subtypeBadge(attempt))
+                  : null)),
               h('td', null, relationLabel(row)), h('td', null, h('time', null, displayTime(attempt.createdAt))),
               h('td', { className: scoring.referenceScore !== undefined ? 'pg-submit-reference-score' : undefined },
                 historyScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)));
@@ -714,8 +730,10 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
 
 export function SubmitPage({ active, account, accountName, authStatus, authRevision, platformBase, destination, resolution, destinationError, owners, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, nativeTaskAddress, archiveError, store, useSessionAccess,
-  refreshProjections, query, run, submission, submissionChanges, t, taskFeedback, diagnostics,
+  refreshProjections, query, run, submission, submissionChanges, t: hostText, taskFeedback, diagnostics,
   validationFlow, openValidationController, onSelectSubmission, renderFactorySlot }) {
+  usePluginLanguage();
+  const t = resolveText(hostText);
   const [tab, setTab] = React.useState({});
   const failed = Boolean(destinationError);
   const pending = resolution?.kind === 'pending';
@@ -895,7 +913,9 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
     h(TaskRail, { taskSessions, archivedTasks, showArchived, setShowArchived: toggleArchiveList, archive: linkedTask || pending ? undefined : taskArchive,
       selected, select: selectTask, attempts: store.attempts, workspaceOf, nav, refInto, linkedTitle: linkedTask && linkedTitle(session, linkedTask) }),
     taskContent);
-  const challengeOptions = history.challenges || [...new Map((history.items || []).map(({ challengeId, challengeTitle }) => [challengeId, challengeTitle])).entries()];
+  const challengeOptions = history.challengeTitles
+    ? history.challengeTitles.map(([id, entry]) => [id, msg(entry?.titleZh || entry?.title, entry?.title || entry?.titleZh)])
+    : history.challenges || [...new Map((history.items || []).map((item) => [item.challengeId, attemptChallengeTitle(item)])).entries()];
   const filters = view === 'scores' && verified ? h('div', { className: 'pg-submit-filters' },
     h('label', null, msg('赛题', 'Challenge'), h('select', { value: activeChallenge, onChange: (event) => { if (scoreActive && viewScope.isCurrent()) setFilters({ scope: accountScope, challenge: event.target.value, status: activeStatus }); } },
       h('option', { value: '' }, msg('全部赛题', 'All challenges')),

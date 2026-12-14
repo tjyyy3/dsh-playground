@@ -846,3 +846,69 @@ for (const ordered of [['newer', 'older'], ['older', 'newer']]) {
     assert.doesNotMatch(text(sameWorker), /最佳 71\.5/);
   });
 }
+
+test('all host runtime state captions localize to English across map, telemetry, quick list, and inspector', async (t) => {
+  const cases = [
+    { childId: 'c-aborted', state: 'ended', liveEnd: { stopReason: 'aborted' }, caption: { text: '已中止', source: 'host' }, expected: 'Aborted' },
+    { childId: 'c-max', state: 'ended', liveEnd: { stopReason: 'max-tokens' }, caption: { text: '达到输出上限', source: 'host' }, expected: 'Output limit reached' },
+    { childId: 'c-refusal', state: 'ended', liveEnd: { stopReason: 'refusal' }, caption: { text: '拒绝执行', source: 'host' }, expected: 'Task refused' },
+    { childId: 'c-error', state: 'ended', liveEnd: { stopReason: 'error' }, caption: { text: '运行出错', source: 'host' }, expected: 'Run failed' },
+    { childId: 'c-prev-aborted', state: 'settled', noticeStopReason: 'aborted', caption: { text: '上次运行：已中止', source: 'host' }, expected: 'Previous run: Aborted' },
+    { childId: 'c-prev-max', state: 'settled', noticeStopReason: 'max-tokens', caption: { text: '上次运行：达到输出上限', source: 'host' }, expected: 'Previous run: Output limit reached' },
+    { childId: 'c-prev-refusal', state: 'settled', noticeStopReason: 'refusal', caption: { text: '上次运行：拒绝执行', source: 'host' }, expected: 'Previous run: Task refused' },
+    { childId: 'c-prev-error', state: 'settled', noticeStopReason: 'error', caption: { text: '上次运行：运行出错', source: 'host' }, expected: 'Previous run: Run failed' },
+    { childId: 'c-running', state: 'running', caption: { text: '运行中', source: 'host' }, expected: 'Running' },
+    { childId: 'c-idle', state: 'running', caption: { text: '暂时空闲', source: 'host' }, expected: 'Idle' },
+    { childId: 'c-tool-call', state: 'running', caption: { text: '正在调用工具', source: 'host' }, expected: 'Calling tool' },
+    { childId: 'c-tool-result', state: 'running', caption: { text: '工具已返回', source: 'host' }, expected: 'Tool returned' },
+    { childId: 'c-tool-named', state: 'running', caption: { text: '工具已返回 · playground_task', source: 'host' }, expected: 'Tool returned · playground_task' },
+    { childId: 'c-ended', state: 'ended', caption: { text: '运行已结束', source: 'host' }, expected: 'Run ended' },
+    { childId: 'c-settled', state: 'settled', caption: { text: '已收到历史结果', source: 'host' }, expected: 'Received a previous result', genericSettled: true },
+    { childId: 'c-unknown', state: 'unknown', caption: { text: '状态待确认', source: 'host' }, expected: 'Status unconfirmed' },
+    { childId: 'c-report', state: 'running', caption: { text: '运行中', source: 'report' }, expected: '运行中', preserveAgentText: true },
+  ];
+  const challenge = { ...railChallenge, title: 'English Challenge' };
+  const panel = await codexSidebarFixture(t, undefined, {
+    browser: { localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null } },
+    taskRows: cases.map((item) => ({ ...item, label: item.childId, challenge })),
+  });
+  panel.openMap();
+  const mapTree = panel.map();
+  for (const item of cases) {
+    const card = panel.f.find(mapTree, (node) => node.props?.['data-child-id'] === item.childId);
+    const caption = text(panel.f.find(card, (node) => node.props?.className === 'pg-collaboration-caption'));
+    assert.equal(caption, item.expected, `map caption for ${item.childId}`);
+    if (!item.preserveAgentText) assert.doesNotMatch(caption, /[\u4e00-\u9fff]/, `no Chinese in map caption for ${item.childId}`);
+    const popover = text(panel.f.find(card, (node) => node.props?.className === 'pg-constellation-popover-summary'));
+    assert.equal(popover, item.expected, `popover caption for ${item.childId}`);
+  }
+
+  const quickList = panel.f.find(panel.render(), (node) => node.type?.name === 'WorkspaceTaskQuickList');
+  const quickTree = panel.f.render(quickList.type, quickList.props);
+  for (const item of cases) {
+    const btn = panel.f.find(quickTree, (node) => node.props?.['data-task-id'] === item.childId);
+    const summary = text(panel.f.find(btn, (node) => node.props?.className === 'pg-workspace-task-summary'));
+    assert.equal(summary, item.expected, `quick-list caption for ${item.childId}`);
+  }
+
+  for (const item of cases) {
+    const inspectorText = text(panel.selectTask(item.childId));
+    if (item.genericSettled) {
+      assert.doesNotMatch(inspectorText, /[\u4e00-\u9fff]/, `no Chinese in inspector for ${item.childId}`);
+    } else {
+      assert.ok(inspectorText.includes(item.expected), `inspector shows "${item.expected}" for ${item.childId}`);
+      if (!item.preserveAgentText) assert.doesNotMatch(inspectorText, /[\u4e00-\u9fff]/, `no Chinese in inspector for ${item.childId}`);
+    }
+  }
+
+  const slot = panel.f.find(panel.render(), (node) => node.props?.name === 'playground.controller.session');
+  const Telemetry = slot.props.data.telemetry.type;
+  const telemetryTree = panel.f.render(Telemetry, {
+    rows: [{ childId: 'c-tool-named', label: 'Named worker', state: 'running', updatedAt: '2026-12-01T10:00:00Z',
+      caption: { text: '工具已返回 · playground_task', source: 'host' } }],
+    onOpen: () => {},
+  });
+  const telemetryText = text(telemetryTree);
+  assert.match(telemetryText, /Named worker · Tool returned · playground_task/);
+  assert.doesNotMatch(telemetryText, /[\u4e00-\u9fff]/);
+});

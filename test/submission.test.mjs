@@ -1003,3 +1003,209 @@ test('the Host checks the current and saved request before dispatching reviewed 
   assert.equal((await submit(input)).error.code, 'request_changed');
   assert.equal(prompts.length, 1);
 });
+
+test('handoff, track and results distinguish retryable upload_failed from terminal evaluation_failed, bundleNotReceived and ready-without-job', async (t) => {
+  const f = await fixture(t);
+
+  // 1. Dispatch prompt explicitly distinguishes retryable upload_failed vs terminal evaluation_failed / bundleNotReceived.
+  const dispatched = await f.submit({ action: 'request', bundle_path: 'bundle.zip' });
+  assert.equal(dispatched.status, 'dispatched');
+  const promptText = f.calls[0].content[0].text;
+  assert.match(promptText, /upload_failed/);
+  assert.match(promptText, /evaluation_failed/);
+  assert.match(promptText, /bundleNotReceived/);
+  assert.match(promptText, /严禁复用原编号重传/);
+  assert.match(promptText, /bundleStatus.*ready.*jobId/);
+
+  // 2. Retryable upload_failed guides reusing the verified attempt ID when official CLI/API allows.
+  f.client.getAttempt = async (id) => ({
+    id, challengeId: 'challenge-a', authorId: 5, status: 'submitted',
+    scoringState: { state: 'queued', scoreIsFinal: false },
+  });
+  const trackedUploadFailed = await f.workflow.track({
+    attempt_id: 501, submission_state: 'upload_failed', message: 'Upload reset',
+  }, f.exec);
+  assert.equal(trackedUploadFailed.ok, true);
+  assert.match(trackedUploadFailed.note, /upload_failed.*复用原编号 #501 重传/);
+  f.record(trackedUploadFailed);
+
+  const retryableResults = await f.workflow.results({ attempt_id: 501 }, f.exec);
+  assert.equal(retryableResults.bundleMissing, true);
+  assert.match(retryableResults.note, /upload_failed/);
+  assert.match(retryableResults.note, /复用原编号 #501 重传/);
+
+  // 3. Terminal evaluation_failed forbids reusing the attempt ID and requires creating a new submission.
+  f.client.getAttempt = async (id) => ({
+    id, challengeId: 'challenge-a', authorId: 5, status: 'evaluation_failed',
+    execStatus: 'evaluation_failed', evaluationFailed: true, jobId: 'job-502',
+    scoringState: { state: 'evaluation_failed', scoreIsFinal: false },
+  });
+  const trackedEvalFailed = await f.workflow.track({ attempt_id: 502, submission_state: 'uploaded' }, f.exec);
+  assert.equal(trackedEvalFailed.ok, true);
+  assert.equal(trackedEvalFailed.evaluationFailed, true);
+  assert.equal(trackedEvalFailed.jobId, 'job-502');
+  assert.match(trackedEvalFailed.note, /evaluation_failed.*不要复用原编号重传.*新建提交/);
+  f.record(trackedEvalFailed);
+
+  const evalFailedResults = await f.workflow.results({ attempt_id: 502 }, f.exec);
+  assert.equal(evalFailedResults.bundleMissing, undefined);
+  assert.match(evalFailedResults.note, /evaluation_failed/);
+  assert.match(evalFailedResults.note, /不要再复用原编号 #502 重传/);
+  assert.match(evalFailedResults.note, /新建一次提交/);
+
+  // 4. Terminal bundleNotReceived also forbids reusing the attempt ID.
+  f.client.getAttempt = async (id) => ({
+    id, challengeId: 'challenge-a', authorId: 5, status: 'pending_review',
+    execStatus: 'failed', bundleNotReceived: true,
+    scoringState: { state: 'failed', scoreIsFinal: false },
+  });
+  const bundleClosedResults = await f.workflow.results({ attempt_id: 501 }, f.exec);
+  assert.equal(bundleClosedResults.bundleMissing, true);
+  assert.match(bundleClosedResults.note, /未收到评测包/);
+  assert.match(bundleClosedResults.note, /不要再往这条提交里重传/);
+  assert.match(bundleClosedResults.note, /新建一次提交/);
+
+  // 5. Suspicious bundleStatus=ready && jobId=null warns to verify platform scheduling instead of blindly re-uploading.
+  f.client.getAttempt = async (id) => ({
+    id, challengeId: 'challenge-a', authorId: 5, status: 'submitted',
+    bundleStatus: 'ready', jobId: null, bundleReadyWithoutJob: true,
+    scoringState: { state: 'queued', scoreIsFinal: false },
+  });
+  const trackedNoJob = await f.workflow.track({ attempt_id: 503, submission_state: 'uploaded' }, f.exec);
+  assert.equal(trackedNoJob.ok, true);
+  assert.equal(trackedNoJob.bundleReadyWithoutJob, true);
+  assert.match(trackedNoJob.note, /ready.*jobId 为空/);
+  f.record(trackedNoJob);
+
+  const noJobResults = await f.workflow.results({ attempt_id: 503 }, f.exec);
+  assert.equal(noJobResults.bundleMissing, undefined);
+  assert.match(noJobResults.note, /ready.*jobId 为空/);
+  assert.match(noJobResults.note, /不要盲目复用原编号重传/);
+});
+
+test('results refreshes a transient late_scored 0-score receipt into running and then a real final score', async (t) => {
+  const createdAt = '2026-12-10T10:00:00Z';
+  const createdMs = Date.parse(createdAt);
+  t.mock.timers.enable({ apis: ['Date'], now: createdMs + 45_000 });
+  const f = await fixture(t);
+
+  f.client.getAttempt = async (id) => ({
+    id, challengeId: 'challenge-a', authorId: 5, status: 'late_scored', score: 0,
+    createdAt, updatedAt: createdAt,
+    scoringState: { state: 'final', scoreIsFinal: false },
+  });
+  const tracked = await f.workflow.track({ attempt_id: 601, submission_state: 'uploaded' }, f.exec);
+  assert.equal(tracked.ok, true);
+  f.record(tracked);
+  assert.equal(f.state().receipt.submissionState, 'uploaded');
+
+  // Platform transitions to evaluating at the same updatedAt.
+  f.client.getAttempt = async (id) => ({
+    id, challengeId: 'challenge-a', authorId: 5, status: 'scoring', score: 0,
+    createdAt, updatedAt: createdAt, execStatus: 'running', jobId: 'job-601',
+    scoringState: { state: 'evaluating', scoreIsFinal: false, provisionalScore: 55 },
+  });
+  const running = await f.workflow.results({}, f.exec);
+  assert.equal(running.ok, true);
+  f.record(running);
+  assert.equal(f.state().receipt.submissionState, 'running');
+  assert.equal(f.state().receipt.execStatus, 'running');
+  assert.equal(f.state().receipt.jobId, 'job-601');
+
+  // Platform finishes with a real score.
+  f.client.getAttempt = async (id) => ({
+    id, challengeId: 'challenge-a', authorId: 5, status: 'late_scored', score: 88,
+    createdAt, updatedAt: createdAt, execStatus: 'succeeded', jobId: 'job-601',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88 },
+  });
+  const scored = await f.workflow.results({}, f.exec);
+  assert.equal(scored.ok, true);
+  f.record(scored);
+  assert.equal(f.state().receipt.submissionState, 'final');
+  assert.equal(f.state().receipt.score, 88);
+  assert.equal(f.state().receipt.execStatus, 'succeeded');
+});
+
+test('overview forwards quota_charged=0 and non_scored_subtype and excludes free attempts from quota counts', async () => {
+  const { createSubmissionOverview } = await import('../lib/submission/overview.js');
+  const nowIso = new Date().toISOString();
+  const overview = createSubmissionOverview({
+    baseUrl: 'https://play.example.test/api',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'u1' } }),
+    getUserSubmissions: async () => [
+      { attemptId: 701, authorId: 'u1', challengeId: 'c1', time: nowIso, status: 'failed', quota_charged: 0, non_scored_subtype: 'evaluation_error', zero_reason: 'crash', worker_status: 'exited' },
+      { attemptId: 702, authorId: 'u1', challengeId: 'c1', time: nowIso, status: 'scored', quota_charged: 1, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 90 } },
+    ],
+  });
+  const page = await overview.history({ challengeId: 'c1', limit: 10 }, {});
+  const freeRow = page.items.find((item) => item.id === 701);
+  const chargedRow = page.items.find((item) => item.id === 702);
+  assert.equal(freeRow.countsTowardQuota, false);
+  assert.equal(freeRow.nonScoredSubtype, 'evaluation_error');
+  assert.equal(freeRow.zeroReason, 'crash');
+  assert.equal(freeRow.workerStatus, 'exited');
+  assert.equal(chargedRow.countsTowardQuota, true);
+  assert.equal(page.submissionCounts.total, 2);
+  assert.equal(page.submissionCounts.counted, 1);
+});
+
+test('playground_task results requests includeScoringDetails and returns bounded redacted scoringDetails/report without storing scoringDetails in receipt', async (t) => {
+  const { createPlaygroundClient } = await import('../lib/api.js');
+  const f = await fixture(t);
+  const api = createPlaygroundClient({
+    baseUrl: 'https://play.example.test/api',
+    token: 'synthetic-token',
+    fetchImpl: async (url) => new Response(JSON.stringify({
+      id: 710,
+      challengeId: 'challenge-a',
+      authorId: '5',
+      status: 'failed',
+      quota_charged: 0,
+      non_scored_subtype: 'evaluation_error',
+      scoringState: { state: 'failed', scoreIsFinal: false, zeroReason: 'missing_manifest', workerStatus: 'failed' },
+      scoringQueue: { stage: 'awaiting_receipt', queuePosition: 3, waitingSeconds: 7500 },
+      scoringDetails: {
+        summary: 'Manifest missing sk-1234567890abcdefghij',
+        info: 'Check arm_manifest.json Bearer leaked-info-token',
+        milestones: [{ id: '1', level: 'fail', weight_pct: 100, reason: 'api_key=leakedmilestone99' }],
+        details: { manifest: { value: 'missing', score: 0, note: 'token=leakednote999' } },
+        report: 'verdict: failed\nreason: Manifest missing Authorization: Bearer leaked-report-token',
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }),
+  });
+  const seenOptions = [];
+  f.client.getAttempt = async (id, options) => {
+    seenOptions.push(options);
+    return api.getAttempt(id, options);
+  };
+
+  const tracked = await f.workflow.track({ attempt_id: 710, submission_state: 'uploaded' }, f.exec);
+  assert.equal(tracked.ok, true);
+  assert.equal(tracked.countsTowardQuota, false);
+  assert.equal(tracked.nonScoredSubtype, 'evaluation_error');
+  f.record(tracked);
+
+  const res = await f.workflow.results({}, f.exec);
+  assert.equal(res.ok, true);
+  assert.equal(seenOptions.at(-1)?.includeScoringDetails, true);
+  assert.match(res.scoringDetails.summary, /Manifest missing <已隐藏>/);
+  assert.match(res.scoringDetails.info, /Check arm_manifest\.json Bearer <已隐藏>/);
+  assert.match(res.report, /verdict: failed/);
+  assert.doesNotMatch(JSON.stringify(res), /sk-1234567890abcdefghij|leaked-info-token|leakedmilestone99|leakednote999|leaked-report-token/);
+  assert.equal(res.countsTowardQuota, false);
+  assert.equal(res.nonScoredSubtype, 'evaluation_error');
+  assert.equal(res.workflow.receipt.scoringDetails, undefined);
+  assert.match(res.workflow.receipt.report, /verdict: failed/);
+  assert.equal(res.workflow.receipt.countsTowardQuota, false);
+  assert.equal(res.workflow.receipt.nonScoredSubtype, 'evaluation_error');
+  f.record(res);
+
+  const { taskStatus } = await import('../lib/host/views.js');
+  const statusView = taskStatus(f.state());
+  assert.equal(statusView.receipt.countsTowardQuota, false);
+  assert.equal(statusView.receipt.nonScoredSubtype, 'evaluation_error');
+  assert.equal(statusView.receipt.zeroReason, 'missing_manifest');
+  assert.equal(statusView.receipt.workerStatus, 'failed');
+  assert.match(statusView.receipt.report, /verdict: failed/);
+  assert.equal(statusView.receipt.scoringDetails, undefined);
+});

@@ -14,6 +14,7 @@ import {
   formatChallenge,
   formatList,
 } from '../lib/format.js';
+import { publicDiscussUrl } from '../lib/links.js';
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -1189,4 +1190,374 @@ test('#112: getSeasonRounds keeps the order the platform returns its rounds in a
     () => broken.getSeasonRounds('knight-s4'),
     (error) => error instanceof PlaygroundApiError && error.code === 'invalid_response',
   );
+});
+
+test('transient late_scored 0-score without execStatus stays non-final for 10 minutes, then settles', async () => {
+  const createdAt = '2026-12-10T10:00:00Z';
+  const createdMs = Date.parse(createdAt);
+  const future = createdMs - 1;
+  const startEdge = createdMs;
+  const within = createdMs + 9 * 60 * 1000;
+  const exactEdge = createdMs + 10 * 60 * 1000;
+  const past = createdMs + 10 * 60 * 1000 + 1;
+
+  const camelRaw = {
+    id: 901,
+    challengeId: 'demo',
+    status: 'late_scored',
+    score: 0,
+    execStatus: null,
+    createdAt,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 },
+  };
+  const snakeRaw = {
+    id: 902,
+    challenge_id: 'demo',
+    status: 'late_scored',
+    score: 0,
+    exec_status: null,
+    created_at: createdAt,
+    scoring_state: 'late_scored',
+  };
+
+  for (const now of [startEdge, createdMs + 30_000, within, exactEdge]) {
+    const camel = normalizeAttempt(camelRaw, { now });
+    assert.equal(camel.scoringState.scoreIsFinal, false);
+    assert.equal(camel.scoringState.displayScore, undefined);
+    assert.equal(camel.execStatus, undefined);
+
+    const snake = normalizeAttempt(snakeRaw, { now });
+    assert.equal(snake.scoringState.scoreIsFinal, false);
+    assert.equal(snake.scoringState.displayScore, undefined);
+  }
+
+  // Future-dated createdAt (negative age) must NOT stay non-final indefinitely.
+  const futureCamel = normalizeAttempt(camelRaw, { now: future });
+  assert.equal(futureCamel.scoringState.scoreIsFinal, true);
+  assert.equal(futureCamel.scoringState.displayScore, 0);
+  const futureSnake = normalizeAttempt(snakeRaw, { now: future });
+  assert.equal(futureSnake.scoringState.scoreIsFinal, true);
+  assert.equal(futureSnake.scoringState.displayScore, 0);
+
+  // After 10 minutes, settles as final 0 and latches lateZeroSettled so a clock rollback cannot un-settle it.
+  const settledCamel = normalizeAttempt(camelRaw, { now: past });
+  assert.equal(settledCamel.scoringState.scoreIsFinal, true);
+  assert.equal(settledCamel.scoringState.displayScore, 0);
+  assert.equal(settledCamel.lateZeroSettled, true);
+
+  const settledSnake = normalizeAttempt(snakeRaw, { now: past });
+  assert.equal(settledSnake.scoringState.scoreIsFinal, true);
+  assert.equal(settledSnake.scoringState.displayScore, 0);
+  assert.equal(settledSnake.lateZeroSettled, true);
+
+  // Settles immediately when score > 0, execStatus is present, zeroReason is set, or bundleNotReceived is true.
+  const positive = normalizeAttempt({ ...camelRaw, score: 42, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 42 } }, { now: within });
+  assert.equal(positive.scoringState.scoreIsFinal, true);
+  assert.equal(positive.scoringState.displayScore, 42);
+
+  const withExec = normalizeAttempt({ ...camelRaw, execStatus: 'succeeded' }, { now: within });
+  assert.equal(withExec.execStatus, 'succeeded');
+  assert.equal(withExec.scoringState.scoreIsFinal, true);
+  assert.equal(withExec.scoringState.displayScore, 0);
+
+  const withZeroReason = normalizeAttempt({
+    ...camelRaw,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0, zeroReason: 'wrong_format' },
+  }, { now: within });
+  assert.equal(withZeroReason.scoringState.scoreIsFinal, true);
+  assert.equal(withZeroReason.scoringState.displayScore, 0);
+
+  const bundleMissing = normalizeAttempt({
+    ...camelRaw,
+    execStatus: 'failed',
+    execLog: '[Not evaluated - bundle missing]',
+    scoringState: { state: 'failed', scoreIsFinal: false },
+  }, { now: within });
+  assert.equal(bundleMissing.bundleNotReceived, true);
+  assert.equal(bundleMissing.scoringState.scoreIsFinal, false);
+
+  // Client-level injectable `now` flows into getAttempt and listAttempts deterministically.
+  let clock = within;
+  const client = createPlaygroundClient({
+    baseUrl: 'https://example.test',
+    now: () => clock,
+    fetchImpl: async (url) => (url.pathname.endsWith('/attempts')
+      ? jsonResponse({ attempts: [snakeRaw], total: 1 })
+      : jsonResponse(camelRaw)),
+  });
+  assert.equal((await client.getAttempt(901)).scoringState.scoreIsFinal, false);
+  assert.equal((await client.listAttempts('demo')).items[0].scoringState.scoreIsFinal, false);
+  clock = past;
+  assert.equal((await client.getAttempt(901)).scoringState.scoreIsFinal, true);
+  assert.equal((await client.listAttempts('demo')).items[0].scoringState.scoreIsFinal, true);
+});
+
+test('normalizeAttempt and formatAttempt recognize jobId, evaluation_failed, and ready-without-job states', () => {
+  const withJob = normalizeAttempt({
+    id: 101,
+    status: 'submitted',
+    bundleStatus: 'ready',
+    job_id: 'job-abc-123',
+    exec_status: 'running',
+    scoringState: { state: 'queued', scoreIsFinal: false },
+  });
+  assert.equal(withJob.jobId, 'job-abc-123');
+  assert.equal(withJob.execStatus, 'running');
+  assert.equal(withJob.bundleReadyWithoutJob, undefined);
+  assert.match(formatAttempt(withJob), /job id: `job-abc-123`/);
+  assert.match(formatAttempt(withJob), /exec status: running/);
+
+  const numericJob = normalizeAttempt({ id: 102, status: 'submitted', bundleStatus: 'ready', jobId: 7788 });
+  assert.equal(numericJob.jobId, '7788');
+  assert.equal(numericJob.bundleReadyWithoutJob, undefined);
+
+  const readyNoJob = normalizeAttempt({
+    id: 103,
+    status: 'submitted',
+    bundleStatus: 'ready',
+    job_id: null,
+    scoringState: { state: 'queued', scoreIsFinal: false },
+  });
+  assert.equal(readyNoJob.jobId, undefined);
+  assert.equal(readyNoJob.bundleReadyWithoutJob, true);
+  assert.match(formatAttempt(readyNoJob), /bundle is ready, but no evaluation job ID/);
+
+  // Explicit null jobId in list mode (detailed: false) is flagged, while omitted jobId is not flagged in either mode.
+  const listNullJob = normalizeAttempt({
+    id: 1031,
+    status: 'submitted',
+    bundleStatus: 'ready',
+    job_id: null,
+    scoringState: { state: 'queued', scoreIsFinal: false },
+  }, { detailed: false });
+  assert.equal(listNullJob.bundleReadyWithoutJob, true);
+
+  for (const detailed of [true, false]) {
+    const omittedJob = normalizeAttempt({
+      id: 1032,
+      status: 'submitted',
+      bundleStatus: 'ready',
+      scoringState: { state: 'queued', scoreIsFinal: false },
+    }, { detailed });
+    assert.equal(omittedJob.bundleReadyWithoutJob, undefined, `detailed=${detailed}`);
+  }
+
+  // Finalized or worker-received attempts with bundleStatus=ready and no jobId are not flagged.
+  assert.equal(normalizeAttempt({
+    id: 104,
+    status: 'scored',
+    score: 80,
+    bundleStatus: 'ready',
+    job_id: null,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 80 },
+  }).bundleReadyWithoutJob, undefined);
+  assert.equal(normalizeAttempt({
+    id: 105,
+    status: 'submitted',
+    bundleStatus: 'ready',
+    job_id: null,
+    scoringQueue: { stage: 'queued', workerReceivedAt: '2026-12-10T10:01:00Z' },
+    scoringState: { state: 'queued', scoreIsFinal: false },
+  }).bundleReadyWithoutJob, undefined);
+
+  // evaluation_failed across status, scoringState, or execStatus.
+  for (const raw of [
+    { id: 106, status: 'evaluation_failed', score: 0, bundleStatus: 'ready', job_id: 'job-fail' },
+    { id: 107, status: 'submitted', scoring_state: 'evaluation_failed', score: 0 },
+    { id: 108, status: 'submitted', exec_status: 'evaluation_failed', score: 0 },
+  ]) {
+    const attempt = normalizeAttempt(raw);
+    assert.equal(attempt.evaluationFailed, true, `attempt ${raw.id}`);
+    assert.notEqual(attempt.scoringState?.scoreIsFinal, true, `attempt ${raw.id}`);
+    const md = formatAttempt(attempt);
+    assert.match(md, /terminal failure: evaluation failed（evaluation_failed）/, `attempt ${raw.id}`);
+    assert.match(md, /Do not reuse this submission ID for re-upload/, `attempt ${raw.id}`);
+  }
+});
+
+test('publicDiscussUrl builds safe discuss links and listAttempts honors explicit authenticated vs anonymous tokens', async () => {
+  assert.equal(publicDiscussUrl('https://play.bohrium.com/api'), 'https://play.bohrium.com/discuss');
+  assert.equal(publicDiscussUrl('https://user:secret@example.test/tenant/api?k=v#h'), 'https://example.test/tenant/discuss');
+  assert.equal(publicDiscussUrl('http://127.0.0.1:15000/api'), 'http://127.0.0.1:15000/discuss');
+  assert.equal(publicDiscussUrl('http://example.test/api'), undefined);
+  assert.equal(publicDiscussUrl('javascript:alert(1)'), undefined);
+
+  const calls = [];
+  const client = createPlaygroundClient({
+    baseUrl: 'https://example.test/api',
+    token: 'signed-in-token',
+    fetchImpl: async (_url, init) => {
+      calls.push({ auth: init.headers.authorization, credentials: init.credentials });
+      return jsonResponse({ attempts: [{ id: 1, score: 42, scoringState: { scoreIsFinal: true } }], total: 1 });
+    },
+  });
+  await client.listAttempts('c1', { sort: 'score', perPage: 30 }, { token: 'signed-in-token', sync: false });
+  await client.listAttempts('c1', { sort: 'score', perPage: 30 }, { token: '', sync: false });
+  assert.deepEqual(calls, [
+    { auth: 'Bearer signed-in-token', credentials: undefined },
+    { auth: undefined, credentials: 'omit' },
+  ]);
+});
+
+test('normalizeAttempt parses quota_charged, non_scored_subtype, diagnostics, and bounded redacted report', async () => {
+  const { isLongQueueWaitWithoutWorker } = await import('../lib/task/evidence.js');
+
+  // quota_charged maps 0/false -> false, 1/true -> true, while explicit countsTowardQuota / counts_toward_quota wins.
+  assert.equal(normalizeAttempt({ id: 201, quota_charged: 0 }).countsTowardQuota, false);
+  assert.equal(normalizeAttempt({ id: 202, quota_charged: false }).countsTowardQuota, false);
+  assert.equal(normalizeAttempt({ id: 203, quota_charged: 1 }).countsTowardQuota, true);
+  assert.equal(normalizeAttempt({ id: 204, quota_charged: true }).countsTowardQuota, true);
+  assert.equal(normalizeAttempt({ id: 205, countsTowardQuota: true, quota_charged: 0 }).countsTowardQuota, true);
+  assert.equal(normalizeAttempt({ id: 206, counts_toward_quota: false, quota_charged: 1 }).countsTowardQuota, false);
+  assert.equal(normalizeAttempt({ id: 207 }).countsTowardQuota, undefined);
+
+  // non_scored_subtype / nonScoredSubtype in list and detail shapes, bounded and stripped of control chars.
+  const listRow = normalizeAttempt({
+    id: 208,
+    quota_charged: 0,
+    non_scored_subtype: 'evaluation_error\u0007',
+    zero_reason: 'missing_output_json',
+    worker_status: 'container_oom',
+    scoring_queue: {
+      stage: 'awaiting_receipt',
+      queue_position: 4,
+      waiting_seconds: 8100,
+      submitted_at: '2026-12-10T08:00:00Z',
+      worker_received_at: null,
+    },
+  }, { detailed: false });
+  assert.equal(listRow.countsTowardQuota, false);
+  assert.equal(listRow.nonScoredSubtype, 'evaluation_error');
+  assert.equal(listRow.zeroReason, 'missing_output_json');
+  assert.equal(listRow.workerStatus, 'container_oom');
+  assert.deepEqual(listRow.scoringQueue, {
+    stage: 'awaiting_receipt',
+    queuePosition: 4,
+    waitingSeconds: 8100,
+    submittedAt: '2026-12-10T08:00:00Z',
+  });
+  assert.equal(isLongQueueWaitWithoutWorker(listRow), true);
+
+  // Long-wait boundary: <= 7200s or workerReceivedAt present must NOT trigger long-wait hint.
+  assert.equal(isLongQueueWaitWithoutWorker({
+    status: 'submitted',
+    scoringQueue: { stage: 'awaiting_receipt', waitingSeconds: 7200 },
+  }), false);
+  assert.equal(isLongQueueWaitWithoutWorker({
+    status: 'submitted',
+    scoringQueue: { stage: 'queued', waitingSeconds: 9000, workerReceivedAt: '2026-12-10T08:30:00Z' },
+  }), false);
+
+  // Bounded & secret-redacted report extracted only when includeScoringDetails: true.
+  const secretReport = 'Evaluator failed: Authorization: Bearer topsecret123 sk-1234567890abcdefghij api_key=secret99999 user@example.test /home/alice/secret/run.py ' + 'x'.repeat(2500);
+  const withoutDetails = normalizeAttempt({
+    id: 209,
+    report: secretReport,
+    scoringDetails: { summary: 'Score summary', report: 'Fallback report' },
+  });
+  assert.equal(withoutDetails.report, undefined);
+  assert.equal(withoutDetails.scoringDetails, undefined);
+
+  const withStringReport = normalizeAttempt({
+    id: 210,
+    report: secretReport,
+    scoringDetails: { summary: 'Score summary' },
+  }, { includeScoringDetails: true });
+  assert.ok(typeof withStringReport.report === 'string' && withStringReport.report.length <= 1500);
+  assert.doesNotMatch(withStringReport.report, /topsecret123|sk-1234567890|secret99999|user@example\.test|\/home\/alice/);
+  assert.match(withStringReport.report, /<已隐藏>/);
+  assert.match(withStringReport.report, /<邮箱>/);
+
+  const withNestedObjectReport = normalizeAttempt({
+    id: 211,
+    scoring_details: {
+      summary: 'Rubric check',
+      report: {
+        verdict: 'failed',
+        reason: 'Missing output file',
+        errors: ['outputs/result.json missing', 'api_key=leaked12345'],
+      },
+    },
+  }, { includeScoringDetails: true });
+  assert.equal(withNestedObjectReport.scoringDetails.summary, 'Rubric check');
+  assert.match(withNestedObjectReport.report, /verdict: failed/);
+  assert.match(withNestedObjectReport.report, /Missing output file/);
+  assert.doesNotMatch(withNestedObjectReport.report, /leaked12345/);
+
+  // Redacted scoringDetails never exposes nested report and redacts secrets in redacted info.
+  const redactedAttempt = normalizeAttempt({
+    id: 212,
+    scoring_details: { redacted: true, info: 'Hidden during contest sk-1234567890abcdefghij', report: 'Secret report text' },
+  }, { includeScoringDetails: true });
+  assert.equal(redactedAttempt.scoringDetails.redacted, true);
+  assert.doesNotMatch(redactedAttempt.scoringDetails.info, /sk-1234567890abcdefghij/);
+  assert.match(redactedAttempt.scoringDetails.info, /<已隐藏>/);
+  assert.equal(redactedAttempt.report, undefined);
+
+  // Every scoringDetails string field (summary, info, milestones, details) and zeroReason redacts credentials.
+  const leaked = normalizeAttempt({
+    id: 215,
+    zeroReason: 'Auth failed: Bearer secret-zero-tok',
+    scoringDetails: {
+      summary: 'Check failed sk-1234567890abcdefghij',
+      info: 'Authorization: Bearer bearer-secret-info',
+      milestones: [{ id: 'm-sk-1234567890abcdefghij', level: 'fail api_key=levelsecret123', weight_pct: 50, reason: 'ghp_1234567890abcdefghijklmno' }],
+      details: { 'metric api_key=labelsecret123': { value: 'sk-abcdefghij1234567890', score: 0, note: 'token=notesecret12345' } },
+    },
+  }, { includeScoringDetails: true });
+  const serializedLeaked = JSON.stringify(leaked);
+  assert.doesNotMatch(serializedLeaked, /secret-zero-tok|sk-1234567890abcdefghij|bearer-secret-info|levelsecret123|ghp_1234567890|labelsecret123|sk-abcdefghij1234567890|notesecret12345/);
+  assert.match(leaked.scoringDetails.summary, /<已隐藏>/);
+  assert.match(leaked.scoringDetails.info, /<已隐藏>/);
+  assert.match(leaked.scoringDetails.milestones[0].reason, /<已隐藏>/);
+  assert.match(leaked.scoringDetails.details[0].note, /<已隐藏>/);
+  assert.match(leaked.zeroReason, /<已隐藏>/);
+
+  // formatAttempt renders queue position, wait duration, >2h hint, quota, subtype, zeroReason, workerStatus, scoringDetails, report.
+  const longWaitMd = formatAttempt({
+    ...listRow,
+    scoringDetails: { summary: 'Checker timed out' },
+    report: 'verdict: failed\nreason: container OOM',
+  });
+  assert.match(longWaitMd, /- quota: 不扣次 \(does not count toward quota\)/);
+  assert.match(longWaitMd, /- non-scored subtype: `evaluation_error`/);
+  assert.match(longWaitMd, /position: #4/);
+  assert.match(longWaitMd, /wait: 2h 15m/);
+  assert.match(longWaitMd, /queued at: 2026-12-10 08:00:00Z/);
+  assert.match(longWaitMd, /queue wait note \(>2h without Worker receipt\)/);
+  assert.match(longWaitMd, /等待已超过 2 小时/);
+  assert.match(longWaitMd, /- worker status: container_oom/);
+  assert.match(longWaitMd, /- zero reason: missing_output_json/);
+  assert.match(longWaitMd, /## Scoring details/);
+  assert.match(longWaitMd, /Checker timed out/);
+  assert.match(longWaitMd, /## Report/);
+  assert.match(longWaitMd, /container OOM/);
+
+  // Short wait or worker received must NOT include >2h hint; countsTowardQuota=true renders 占名额.
+  const shortWaitMd = formatAttempt(normalizeAttempt({
+    id: 213,
+    quota_charged: 1,
+    scoringQueue: { stage: 'queued', queuePosition: 2, waitingSeconds: 3600 },
+  }));
+  assert.match(shortWaitMd, /- quota: 占名额 \(counts toward quota\)/);
+  assert.match(shortWaitMd, /position: #2 · wait: 1h/);
+  assert.doesNotMatch(shortWaitMd, /queue wait note|>2h/);
+
+  const receivedWaitMd = formatAttempt(normalizeAttempt({
+    id: 214,
+    scoringQueue: { stage: 'queued', queuePosition: 1, waitingSeconds: 9000, workerReceivedAt: '2026-12-10T09:00:00Z' },
+  }));
+  assert.match(receivedWaitMd, /Worker received the bundle: 2026-12-10 09:00:00Z/);
+  assert.doesNotMatch(receivedWaitMd, /queue wait note|>2h/);
+
+  const notScoredMd = formatAttempt(normalizeAttempt({
+    id: 215,
+    status: 'pending_review',
+    score: 5,
+    countsTowardQuota: false,
+    scoringState: { state: 'not_scored', scoreIsFinal: false, displayScore: null },
+  }));
+  assert.match(notScoredMd, /score: not scored/);
+  assert.match(notScoredMd, /- final score: not scored/);
+  assert.doesNotMatch(notScoredMd, /pending \(not_scored\)|not final/);
 });

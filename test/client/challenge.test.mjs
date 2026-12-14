@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { collaborationMapCss } from '../../src/client/controller/collaboration-map-styles.js';
-import { challengeDetailCss } from '../../src/client/catalog/styles.js';
+import { catalogCss, challengeDetailCss } from '../../src/client/catalog/styles.js';
 import test from 'node:test';
 import { publicChallengeUrl } from '../../lib/links.js';
 import {
@@ -213,11 +213,50 @@ test('"查看详情" opens a challenge drawer that reads the detail once and sho
   assert.deepEqual(opened, [['https://play.bohrium.com/challenge/a%20b%2Fc', '_blank', 'noopener,noreferrer']]);
 });
 
+test('the challenge drawer opens <site root>/discuss with noopener for safe bases and hides Discuss for unsafe bases', async (t) => {
+  const opened = [];
+  const openDrawer = async (webBase) => {
+    const call = (_path, _method, { args: { input } }) => {
+      if (input.action === 'catalog') return Promise.resolve({ ok: true, value: { webBase, competitions: { items: [] }, challenges: { items: [challengeCard] } } });
+      if (input.action === 'challenge') return Promise.resolve({ ok: true, value: challengeDetail() });
+      return Promise.resolve({ ok: false, error: { code: 'transport' } });
+    };
+    const f = await clientFixture(t, { connection: { rpc: { call } } });
+    globalThis.window.open = (...args) => { opened.push(args); return null; };
+    const catalogElement = f.workbench(undefined, false, { start() {} }).catalog;
+    await f.mount(catalogElement);
+    const updatedCatalog = f.workbench(undefined, false, { start() {} }).catalog;
+    const catalog = () => f.render(updatedCatalog.type, { ...updatedCatalog.props, webBase });
+    f.find(catalog(), buttonLabelled('查看详情')).props.onClick();
+    const drawer = f.find(catalog(), (node) => node.type?.name === 'ChallengeDetailDrawer');
+    return { f, tree: f.render(drawer.type, drawer.props) };
+  };
+  for (const [webBase, expected] of [
+    ['https://play.bohrium.com', 'https://play.bohrium.com/discuss'],
+    ['https://user:secret@example.test/tenant/api?token=1#h', 'https://example.test/tenant/discuss'],
+    ['http://127.0.0.1:15000/api', 'http://127.0.0.1:15000/discuss'],
+  ]) {
+    opened.length = 0;
+    const { f, tree } = await openDrawer(webBase);
+    const discuss = f.find(tree, buttonLabelled('讨论区'));
+    assert.ok(discuss, webBase);
+    discuss.props.onClick();
+    assert.deepEqual(opened, [[expected, '_blank', 'noopener,noreferrer']], webBase);
+  }
+  for (const webBase of [undefined, '', 'http://play.example.test', 'javascript:alert(1)', 'data:text/html,x', 'not a url']) {
+    const { f, tree } = await openDrawer(webBase);
+    assert.equal(f.find(tree, buttonLabelled('讨论区')), undefined, String(webBase));
+    assert.equal(findAll(tree, isOpenWeb).length, 1, String(webBase));
+  }
+});
+
 test('statement contrast and toolbar button styling stay scoped to their intended elements', () => {
   assert.match(challengeDetailCss, /\.pg-statement-body\{color:var\(--pg-text\);opacity:1\}/);
   assert.match(challengeDetailCss, /\.pg-challenge-drawer \.pg-statement-body :is\(h1,h2,h3,h4,h5,h6,p,li,strong,em,span,td,th,pre,code,\.katex,\.katex \*\)\{color:var\(--pg-text\);opacity:1\}/);
   assert.match(challengeDetailCss, /\.pg-challenge-drawer \.pg-statement-body a\{color:var\(--pg-accent\)\}/);
   assert.match(challengeDetailCss, /\.pg-challenge-drawer \.pg-statement-body blockquote\{color:var\(--pg-muted\)\}/);
+  assert.doesNotMatch(catalogCss, /\.pg-detail-web::after/);
+  assert.match(challengeDetailCss, /\.pg-detail-web::after,\.pg-detail-discuss::after\{content:' ↗'\}/);
   assert.match(collaborationMapCss, /\.pg-collaboration-toolbar > \.pg-button, \.pg-collaboration-toolbar > \.pg-solution-actions > \.pg-button\{[^}]*border-color:transparent/);
   assert.doesNotMatch(collaborationMapCss, /\.pg-collaboration-toolbar\s+\.pg-button\s*\{/);
 });

@@ -1,4 +1,4 @@
-import { currentLanguage, msg } from '../shared/preferences.js';
+import { currentLanguage, msg, usePluginLanguage } from '../shared/preferences.js';
 import * as React from 'react';
 import { h } from '../shared/react.js';
 import { BookmarkButton, BookmarkStar, useBookmarks } from '../shared/bookmarks.js';
@@ -113,6 +113,7 @@ const pageFacts = (page) => ({ total: Number.isInteger(page?.total) ? page.total
   missing: Number.isSafeInteger(page?.missing) && page.missing > 0 ? page.missing : 0 });
 
 function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTask, controllerRows, account, destination, active = true, taskSessions = [], webBase }) {
+  usePluginLanguage();
   const catalogNotice = handoff?.catalogNotice;
   const target = catalogNotice?.target;
   const noticeTitle = catalogNotice && msg(catalogNotice.titleZh || catalogNotice.title, catalogNotice.title || catalogNotice.titleZh);

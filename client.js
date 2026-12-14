@@ -867,12 +867,14 @@ var locales = {
       provisional: "暂存分",
       final: "评分完成",
       failed: "失败",
+      evaluation_failed: "评测失败",
       ready: "已接收",
       incomplete: "材料不完整",
       awaiting_bundle: "等待评测包",
+      awaiting_receipt: "等待接收评测包",
       awaiting_review: "等待审核",
       unknown: "未知",
-      not_scored: "未评分",
+      not_scored: "不计入评测",
       rejected: "未通过",
       late_scored: "赛后已评分",
       pending_review: "等待审核",
@@ -885,6 +887,7 @@ var locales = {
       evaluating: "评测中",
       final: "已出最终分",
       finalLate: "已出最终分（赛后）",
+      notScored: "不计入评测",
       failed: "评测未通过",
       incomplete: "提交未完成",
       notSubmitted: "未提交",
@@ -965,9 +968,11 @@ var locales = {
       provisional: "Provisional",
       final: "Final",
       failed: "Failed",
+      evaluation_failed: "Evaluation failed",
       ready: "Accepted",
       incomplete: "Incomplete",
       awaiting_bundle: "Awaiting bundle",
+      awaiting_receipt: "Awaiting receipt",
       awaiting_review: "Awaiting review",
       unknown: "Unknown",
       not_scored: "Not scored",
@@ -983,6 +988,7 @@ var locales = {
       evaluating: "Evaluating",
       final: "Final score available",
       finalLate: "Final score available (after deadline)",
+      notScored: "Not scored",
       failed: "Evaluation not passed",
       incomplete: "Submission incomplete",
       notSubmitted: "Not submitted",
@@ -1037,6 +1043,7 @@ function stateLabel(state, t) {
 }
 __name(stateLabel, "stateLabel");
 var zhText = /* @__PURE__ */ __name((key2) => key2.split(".").reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key2, "zhText");
+var resolveText = /* @__PURE__ */ __name((hostText) => !getPreference("language") && typeof hostText === "function" ? hostText : zhText, "resolveText");
 var metricLabel = /* @__PURE__ */ __name((label2, t = zhText) => Object.hasOwn(locales.en.metrics, label2) ? t(`metrics.${label2}`) : label2, "metricLabel");
 
 // lib/task/evidence.js
@@ -1069,30 +1076,147 @@ function compareAttemptRevisions(previous, next) {
   return row ?? job;
 }
 __name(compareAttemptRevisions, "compareAttemptRevisions");
-var ATTEMPT_STATE_FIELDS = ["status", "bundleStatus", "score", "scoringState", "scoringQueue", "bundleNotReceived"];
+var ATTEMPT_STATE_FIELDS = ["status", "bundleStatus", "score", "scoringState", "scoringQueue", "bundleNotReceived", "execStatus", "jobId", "evaluationFailed", "bundleReadyWithoutJob", "lateZeroSettled", "countsTowardQuota", "nonScoredSubtype", "zeroReason", "workerStatus"];
+var LATE_SCORED_GRACE_MS = 10 * 60 * 1e3;
+var SCORING_QUEUE_LONG_WAIT_SECONDS = 7200;
+function attemptZeroReason(attempt) {
+  const value = attempt?.zeroReason ?? attempt?.scoringState?.zeroReason;
+  return typeof value === "string" && value.trim() ? value.trim() : void 0;
+}
+__name(attemptZeroReason, "attemptZeroReason");
+function attemptWorkerStatus(attempt) {
+  const value = attempt?.workerStatus ?? attempt?.scoringState?.workerStatus;
+  return typeof value === "string" && value.trim() ? value.trim() : void 0;
+}
+__name(attemptWorkerStatus, "attemptWorkerStatus");
+function formatWaitDuration(seconds, lang = "en") {
+  if (!Number.isFinite(seconds) || seconds < 0) return "";
+  const total = Math.floor(seconds);
+  const zh = lang === "zh" || typeof lang === "string" && lang.toLowerCase().startsWith("zh");
+  if (total < 60) return zh ? `${total} 秒` : `${total}s`;
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total % 3600 / 60);
+  const remSeconds = total % 60;
+  if (hours > 0) {
+    if (minutes === 0) return zh ? `${hours} 小时` : `${hours}h`;
+    return zh ? `${hours} 小时 ${minutes} 分钟` : `${hours}h ${minutes}m`;
+  }
+  if (remSeconds === 0) return zh ? `${minutes} 分钟` : `${minutes}m`;
+  return zh ? `${minutes} 分 ${remSeconds} 秒` : `${minutes}m ${remSeconds}s`;
+}
+__name(formatWaitDuration, "formatWaitDuration");
+function isLongQueueWaitWithoutWorker(attempt, options2) {
+  const queue = attempt?.scoringQueue;
+  if (!queue || typeof queue !== "object") return false;
+  if (typeof queue.workerReceivedAt === "string" && queue.workerReceivedAt.trim()) return false;
+  if (attempt.bundleNotReceived === true) return false;
+  const { scoreIsFinal, failed } = attemptScore(attempt, options2);
+  if (scoreIsFinal || failed || isNotScored(attempt, options2)) return false;
+  return Number.isFinite(queue.waitingSeconds) && queue.waitingSeconds > SCORING_QUEUE_LONG_WAIT_SECONDS;
+}
+__name(isLongQueueWaitWithoutWorker, "isLongQueueWaitWithoutWorker");
+function isNotScored(item, options2) {
+  if (!item || typeof item !== "object") return false;
+  const { scoring, failed, scoreIsFinal } = attemptScore(item, options2);
+  if (failed || scoreIsFinal) return false;
+  const state = scoring.state && scoring.state !== "unknown" ? scoring.state : void 0;
+  return state === "not_scored" || !state && item.status === "not_scored";
+}
+__name(isNotScored, "isNotScored");
+function isEvaluationFailed(item) {
+  if (!item || typeof item !== "object") return false;
+  const scoring = typeof item.scoringState === "string" ? item.scoringState : item.scoringState?.state;
+  return [item.status, scoring, item.execStatus].includes("evaluation_failed");
+}
+__name(isEvaluationFailed, "isEvaluationFailed");
+function isLateZeroCandidate(item) {
+  if (!item || typeof item !== "object") return false;
+  const raw = item.scoringState;
+  const scoring = typeof raw === "string" ? { state: raw } : raw || {};
+  const isLate = item.status === "late_scored" || scoring.state === "late_scored";
+  if (!isLate) return false;
+  const score = scoring.displayScore !== void 0 ? scoring.displayScore : item.score;
+  if (score !== 0) return false;
+  if (item.score !== void 0 && item.score !== 0) return false;
+  if (typeof item.execStatus === "string" ? item.execStatus.trim().length > 0 : item.execStatus != null) return false;
+  if (item.bundleNotReceived === true || item.lateZeroSettled === true || Boolean(scoring.zeroReason || item.zeroReason) || scoring.overrideInEffect === true) return false;
+  return true;
+}
+__name(isLateZeroCandidate, "isLateZeroCandidate");
+function isTransientLateScored(item, { now = Date.now() } = {}) {
+  if (!isLateZeroCandidate(item)) return false;
+  const createdMs = parsePlatformTime(item.createdAt);
+  const nowMs = parsePlatformTime(now);
+  if (!Number.isFinite(createdMs) || !Number.isFinite(nowMs)) return false;
+  const ageMs = nowMs - createdMs;
+  return ageMs >= 0 && ageMs <= LATE_SCORED_GRACE_MS;
+}
+__name(isTransientLateScored, "isTransientLateScored");
+function isExpiredNormalizedLateZero(item, { now = Date.now() } = {}) {
+  if (!isLateZeroCandidate(item)) return false;
+  const raw = item?.scoringState;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  if (raw.scoreIsFinal !== false || !["final", "late_scored"].includes(raw.state)) return false;
+  const createdMs = parsePlatformTime(item.createdAt);
+  const nowMs = parsePlatformTime(now);
+  if (!Number.isFinite(createdMs) || !Number.isFinite(nowMs)) return false;
+  const ageMs = nowMs - createdMs;
+  return ageMs < 0 || ageMs > LATE_SCORED_GRACE_MS;
+}
+__name(isExpiredNormalizedLateZero, "isExpiredNormalizedLateZero");
+function isReadyWithoutJob(item, options2) {
+  if (!item || typeof item !== "object") return false;
+  if (item.bundleStatus !== "ready" || item.jobId != null) return false;
+  const { scoreIsFinal } = attemptScore(item, options2);
+  if (scoreIsFinal || platformReceivedBundle(item, options2)) return false;
+  if (typeof item.execStatus === "string" && item.execStatus.trim() && !["failed", "evaluation_failed"].includes(item.execStatus)) return false;
+  return true;
+}
+__name(isReadyWithoutJob, "isReadyWithoutJob");
 function refreshedAttemptFields(previous, incoming, order) {
   const attempt = {};
   for (const field of ATTEMPT_STATE_FIELDS) {
     attempt[field] = incoming[field] ?? (order === 1 ? void 0 : previous[field]);
   }
+  if (attempt.countsTowardQuota === void 0 && previous.countsTowardQuota !== void 0 && incoming.status === previous.status) {
+    attempt.countsTowardQuota = previous.countsTowardQuota;
+  }
   if (!incoming.scoringQueue && (incoming.scoringState?.scoreIsFinal || incoming.scoringState?.state === "provisional")) {
     attempt.scoringQueue = void 0;
   }
+  const createdAt = incoming.createdAt ?? previous.createdAt;
+  if (createdAt) attempt.createdAt = createdAt;
   attempt.updatedAt = Number.isFinite(parsePlatformTime(incoming.updatedAt)) ? incoming.updatedAt : previous.updatedAt;
   const lastWorkerReceivedAt = observedWorker(incoming) ?? observedWorker(previous);
   if (lastWorkerReceivedAt) attempt.lastWorkerReceivedAt = lastWorkerReceivedAt;
+  if (attempt.bundleReadyWithoutJob && !isReadyWithoutJob(attempt)) attempt.bundleReadyWithoutJob = void 0;
+  if (attempt.evaluationFailed && !isEvaluationFailed(attempt)) attempt.evaluationFailed = void 0;
+  if (previous.lateZeroSettled === true && (order !== 1 || isLateZeroCandidate(attempt))) {
+    attempt.lateZeroSettled = true;
+    if (attempt.scoringState && typeof attempt.scoringState === "object" && ["final", "late_scored"].includes(attempt.scoringState.state) && attempt.scoringState.scoreIsFinal === false) {
+      attempt.scoringState = { ...attempt.scoringState, scoreIsFinal: true, displayScore: 0 };
+    }
+  } else if (isExpiredNormalizedLateZero(attempt)) {
+    attempt.scoringState = { ...attempt.scoringState, scoreIsFinal: true, displayScore: 0 };
+    attempt.lateZeroSettled = true;
+  } else if (isLateZeroCandidate(attempt) && !isTransientLateScored(attempt) && attempt.scoringState?.scoreIsFinal === true) {
+    attempt.lateZeroSettled = true;
+  }
   return attempt;
 }
 __name(refreshedAttemptFields, "refreshedAttemptFields");
-function attemptScore(item) {
+function attemptScore(item, options2) {
   const raw = item?.scoringState;
   const scoring = typeof raw === "string" ? { state: raw } : raw || {};
-  const failed = [scoring.state, item?.status].some((value) => ["failed", "rejected"].includes(value)) || item?.bundleStatus === "failed";
-  const scoreIsFinal = !failed && scoring.scoreIsFinal === true;
+  const evaluationFailed = isEvaluationFailed(item);
+  const failed = evaluationFailed || [scoring.state, item?.status].some((value) => ["failed", "rejected"].includes(value)) || item?.bundleStatus === "failed";
+  const transientLateZero = !failed && isTransientLateScored(item, options2);
+  const settledLateZero = !failed && !transientLateZero && isExpiredNormalizedLateZero(item, options2);
+  const scoreIsFinal = !failed && !transientLateZero && (scoring.scoreIsFinal === true || settledLateZero);
   const finalScore2 = scoreIsFinal ? scoring.displayScore ?? item?.score : void 0;
   const reference = scoreIsFinal || failed ? void 0 : scoring.provisionalScore ?? scoring.displayScore ?? item?.score;
   const explicitZero = scoring.state === "provisional" && scoring.provisionalScore === 0;
-  return { scoring, failed, scoreIsFinal, finalScore: finalScore2, referenceScore: Number.isFinite(reference) && (reference !== 0 || explicitZero) ? reference : void 0 };
+  return { scoring, failed, evaluationFailed, transientLateZero, scoreIsFinal, finalScore: finalScore2, referenceScore: Number.isFinite(reference) && (reference !== 0 || explicitZero) ? reference : void 0 };
 }
 __name(attemptScore, "attemptScore");
 function formatAttemptScore(score, scoreMax) {
@@ -1119,31 +1243,52 @@ function taskAttemptIds(state) {
 }
 __name(taskAttemptIds, "taskAttemptIds");
 var RECEIVED_STATES = /* @__PURE__ */ new Set(["evaluating", "scoring", "provisional", "final", "late_scored"]);
-function platformReceivedBundle(attempt) {
+function unsettledLateZero(attempt, options2) {
+  return isTransientLateScored(attempt, options2);
+}
+__name(unsettledLateZero, "unsettledLateZero");
+function platformReceivedBundle(attempt, options2) {
+  if (typeof attempt?.scoringQueue?.workerReceivedAt === "string" && attempt.scoringQueue.workerReceivedAt !== "") return true;
+  if (unsettledLateZero(attempt, options2)) return false;
   const state = typeof attempt?.scoringState === "string" ? attempt.scoringState : attempt?.scoringState?.state;
-  return RECEIVED_STATES.has(state) || typeof attempt?.scoringQueue?.workerReceivedAt === "string" && attempt.scoringQueue.workerReceivedAt !== "";
+  return RECEIVED_STATES.has(state);
 }
 __name(platformReceivedBundle, "platformReceivedBundle");
-function workerPhase(attempt, scoring) {
+function workerPhase(attempt, scoring, options2) {
   if (scoring.state === "provisional") return 3;
   if (scoring.workerStatus === "trace_scoring") return 4;
   if (["evaluating", "scoring"].includes(scoring.state)) return 2;
-  return platformReceivedBundle(attempt) ? 1 : 0;
+  return platformReceivedBundle(attempt, options2) ? 1 : 0;
 }
 __name(workerPhase, "workerPhase");
-function keepsWorkerProgress(previous, next) {
-  const before = attemptScore(previous);
-  const after = attemptScore(next);
-  const phase = workerPhase(next, after.scoring) - workerPhase(previous, before.scoring);
+function keepsWorkerProgress(previous, next, options2) {
+  const before = attemptScore(previous, options2);
+  const after = attemptScore(next, options2);
+  const phase = workerPhase(next, after.scoring, options2) - workerPhase(previous, before.scoring, options2);
   return phase > 0 || phase === 0 && (before.referenceScore === void 0 || after.referenceScore !== void 0);
 }
 __name(keepsWorkerProgress, "keepsWorkerProgress");
-var receiptBundleMissing = /* @__PURE__ */ __name((receipt) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && attemptNumber(receipt?.attemptId) !== void 0 && !platformReceivedBundle(receipt), "receiptBundleMissing");
-function submissionNeedsAttention(item, bundleMissing = false) {
+function supersedesTransientLateZero(previous, next, options2) {
+  if (!isLateZeroCandidate(previous)) return false;
+  if (isTransientLateScored(previous, options2)) return true;
+  if (!next || typeof next !== "object") return false;
+  if (next.lateZeroSettled === true && previous.lateZeroSettled !== true) return true;
+  const nextEval = attemptScore(next, options2);
+  if (previous.scoringState?.scoreIsFinal === false && nextEval.scoreIsFinal) return true;
+  const hasExec = typeof next.execStatus === "string" ? next.execStatus.trim().length > 0 : next.execStatus != null;
+  if (hasExec || nextEval.failed || next.bundleNotReceived === true) return true;
+  if (nextEval.scoreIsFinal && !isLateZeroCandidate(next)) return true;
+  if (["evaluating", "scoring", "provisional"].includes(nextEval.scoring.state)) return true;
+  return typeof next.scoringQueue?.workerReceivedAt === "string" && next.scoringQueue.workerReceivedAt !== "";
+}
+__name(supersedesTransientLateZero, "supersedesTransientLateZero");
+var receiptBundleMissing = /* @__PURE__ */ __name((receipt, options2) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && attemptNumber(receipt?.attemptId) !== void 0 && !platformReceivedBundle(receipt, options2) && !isEvaluationFailed(receipt), "receiptBundleMissing");
+function submissionNeedsAttention(item, bundleMissing = false, options2) {
   if (!item) return false;
-  const { failed, scoreIsFinal, scoring } = attemptScore(item);
-  if (item.bundleNotReceived === true || item.status === "draft" || scoring.actionNeeded === true) return true;
-  return !failed && !scoreIsFinal && !platformReceivedBundle(item) && (bundleMissing || receiptBundleMissing(item) || item.submissionState === "created" || scoring.state === "draft" || item.ok === false && !item.status && !scoring.state);
+  const { failed, scoreIsFinal, scoring } = attemptScore(item, options2);
+  const notScored = isNotScored(item, options2);
+  if (item.bundleNotReceived === true || item.bundleReadyWithoutJob === true || item.status === "draft" || scoring.actionNeeded === true) return true;
+  return !failed && !scoreIsFinal && !notScored && !platformReceivedBundle(item, options2) && (bundleMissing || receiptBundleMissing(item, options2) || item.submissionState === "created" || scoring.state === "draft" || item.ok === false && !item.status && !scoring.state);
 }
 __name(submissionNeedsAttention, "submissionNeedsAttention");
 var workChallengeId = /* @__PURE__ */ __name((item) => {
@@ -1406,7 +1551,7 @@ __name(BookmarkButton, "BookmarkButton");
 
 // src/client/shared/display.js
 function statusTone(state) {
-  if (["failed", "incomplete", "rejected"].includes(state)) return "error";
+  if (["failed", "evaluation_failed", "incomplete", "rejected"].includes(state)) return "error";
   if (["queued", "evaluating", "scoring", "provisional"].includes(state)) return "evaluating";
   if (["pending_review", "awaiting_bundle", "awaiting_review", "awaiting_confirmation"].includes(state)) return "warning";
   if (["scored", "late_scored", "final"].includes(state)) return "scored";
@@ -1488,7 +1633,7 @@ var catalogCss = `
   .pg-catalog-deadline strong{font-family:var(--pg-font-mono);font-size:26px;font-weight:500;color:var(--pg-accent)}
   .pg-catalog-incomplete{display:flex;flex:1 0 100%;align-items:center;gap:8px}
   .pg-catalog-open.pg-button{min-height:34px;padding:4px 12px;border-radius:var(--pg-r6);font-size:12.5px}
-  .pg-catalog-open::after,.pg-detail-web::after{content:' ↗'}
+  .pg-catalog-open::after{content:' ↗'}
   .pg-catalog-toolbar{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px;margin-bottom:18px}
   .pg-catalog-search{position:relative;flex:1 1 300px;min-width:0}
   .pg-catalog-search::before{content:"";position:absolute;left:14px;top:14px;width:8px;height:8px;border:1px solid var(--pg-label);border-radius:50%;pointer-events:none}
@@ -1610,6 +1755,8 @@ var challengeDetailCss = `
   .pg-detail-footer .pg-primary{flex:1 1 200px}
   .pg-detail-dispatch:not(:is(:disabled,[aria-disabled=true]))::after{content:' →'}
   .pg-detail-footer .pg-detail-web{min-width:122px;border-color:transparent}
+  .pg-detail-footer .pg-detail-discuss{border-color:transparent;color:var(--pg-muted)}
+  .pg-detail-web::after,.pg-detail-discuss::after{content:' ↗'}
   .pg-detail-footer .pg-button:last-child:not(.pg-primary){color:var(--pg-muted)}
   @media(max-height:560px){
     .pg-detail-heading{max-height:42%;overflow-y:auto;padding-top:12px;gap:8px}
@@ -1622,6 +1769,42 @@ var challengeDetailCss = `
     .pg-detail-progress>div{padding:8px 0}
   }
 `;
+
+// lib/links.js
+function challengeWebBase(apiBase) {
+  let root = String(apiBase || "");
+  try {
+    const parsed = new URL(root);
+    parsed.username = "";
+    parsed.password = "";
+    parsed.search = "";
+    parsed.hash = "";
+    root = parsed.href;
+  } catch {
+    root = root.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, "$1");
+  }
+  return root.replace(/\/+$/, "").replace(/\/api$/i, "").replace(/\/+$/, "");
+}
+__name(challengeWebBase, "challengeWebBase");
+var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["localhost", "127.0.0.1", "[::1]"]);
+function publicChallengeUrl(apiBase, challengeId) {
+  return `${challengeWebBase(apiBase)}/challenge/${encodeURIComponent(challengeId)}`;
+}
+__name(publicChallengeUrl, "publicChallengeUrl");
+function publicDiscussUrl(apiBase) {
+  if (typeof apiBase !== "string" || !apiBase.trim()) return void 0;
+  let parsed;
+  try {
+    parsed = new URL(apiBase.trim());
+  } catch {
+    return void 0;
+  }
+  const safe = parsed.protocol === "https:" || parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname);
+  if (!safe) return void 0;
+  const root = challengeWebBase(parsed.href);
+  return root ? `${root}/discuss` : void 0;
+}
+__name(publicDiscussUrl, "publicDiscussUrl");
 
 // lib/submission/policy.js
 var BEIJING_OFFSET_MS = 8 * 60 * 60 * 1e3;
@@ -2067,6 +2250,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
             requestTask({ id: challengeId, title, mode: "participate" });
           }, "onClick")
         }, msg("开始参赛任务", "Start participation task")) : null,
+        openWebButton(publicDiscussUrl(baseUrl), void 0, { label: msg("讨论区", "Discuss"), className: "pg-detail-discuss" }),
         openWebButton(detail?.webUrl || challenge.webUrl, title, { label: msg("在网页中查看", "View on the web"), className: "pg-detail-web" })
       )
     )
@@ -2078,11 +2262,10 @@ __name(ChallengeDetailDrawer, "ChallengeDetailDrawer");
 var React11 = __toESM(require("react"), 1);
 
 // src/client/tasks/attempts.js
-var stageTones = { final: "scored", finalLate: "scored", failed: "error", evaluating: "evaluating", incomplete: "error" };
-var receiptBundleMissing2 = /* @__PURE__ */ __name((receipt) => receipt?.ok === false && receipt?.error?.code === "upload_failed" && Number.isSafeInteger(Number(receipt?.attemptId)) && Number(receipt.attemptId) > 0 && !platformReceivedBundle(receipt), "receiptBundleMissing");
+var stageTones = { final: "scored", finalLate: "scored", notScored: "muted", failed: "error", evaluating: "evaluating", incomplete: "error" };
 function taskBundleMissingIds(state) {
   const ids = Array.isArray(state?.bundleMissingIds) ? [...state.bundleMissingIds] : [];
-  if (receiptBundleMissing2(state?.receipt)) ids.push(state.receipt.attemptId);
+  if (receiptBundleMissing(state?.receipt)) ids.push(state.receipt.attemptId);
   return ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
 }
 __name(taskBundleMissingIds, "taskBundleMissingIds");
@@ -2136,16 +2319,18 @@ function bundleSummaryLine(summary2) {
   ].filter(Boolean).join(msg("；", ". "));
 }
 __name(bundleSummaryLine, "bundleSummaryLine");
-function receiptProgress(receipt, t = zhText, { running = false, bundleMissing = false } = {}) {
-  const { scoring, failed, scoreIsFinal, finalScore: finalScore2, referenceScore } = attemptScore(receipt);
+function receiptProgress(receipt, t = zhText, { running = false, bundleMissing = false, now } = {}) {
+  const options2 = now !== void 0 ? { now } : void 0;
+  const { scoring, failed, scoreIsFinal, finalScore: finalScore2, referenceScore, transientLateZero } = attemptScore(receipt, options2);
   const states = [scoring.state, receipt?.status];
   const known = /* @__PURE__ */ __name((value) => value && value !== "unknown" ? value : void 0, "known");
-  const state = known(scoring.state) || known(receipt?.bundleStatus) || known(receipt?.status);
+  const notScored = isNotScored(receipt, options2);
+  const state = transientLateZero ? "evaluating" : isEvaluationFailed(receipt) ? "evaluation_failed" : notScored ? "not_scored" : known(scoring.state) || known(receipt?.bundleStatus) || known(receipt?.status);
   const uploadFailed = receipt?.ok === false && !receipt.status && !scoring.state;
   const notReceived = Boolean(receipt) && receipt.bundleNotReceived === true && !scoreIsFinal;
-  const notUploaded = Boolean(receipt) && !failed && !scoreIsFinal && !platformReceivedBundle(receipt) && (bundleMissing || receiptBundleMissing2(receipt));
-  const reported = !failed && !scoreIsFinal && !platformReceivedBundle(receipt) ? { created: ["已创建，上传未确认", "Created; upload unconfirmed"], uploaded: ["Agent 报告已上传", "Agent reports uploaded"], unknown: ["结果未知，先核对已有提交", "Outcome unknown; reconcile existing attempts"] }[receipt?.submissionState] : void 0;
-  const receiptStage = !receipt ? "created" : notReceived ? "incomplete" : failed ? "failed" : scoreIsFinal ? states.includes("late_scored") ? "finalLate" : "final" : notUploaded ? "incomplete" : reported ? "submitted" : states.some((value) => ["queued", "evaluating", "scoring", "provisional", "pending_review"].includes(value)) ? "evaluating" : uploadFailed || states.includes("draft") ? "incomplete" : "submitted";
+  const notUploaded = Boolean(receipt) && !failed && !scoreIsFinal && !notScored && !platformReceivedBundle(receipt, options2) && (bundleMissing || receiptBundleMissing(receipt, options2));
+  const reported = !failed && !scoreIsFinal && !notScored && !platformReceivedBundle(receipt, options2) ? { created: ["已创建，上传未确认", "Created; upload unconfirmed"], uploaded: ["Agent 报告已上传", "Agent reports uploaded"], unknown: ["结果未知，先核对已有提交", "Outcome unknown; reconcile existing attempts"] }[receipt?.submissionState] : void 0;
+  const receiptStage = !receipt ? "created" : notReceived ? "incomplete" : failed ? "failed" : scoreIsFinal ? states.includes("late_scored") ? "finalLate" : "final" : notScored ? "notScored" : notUploaded ? "incomplete" : reported ? "submitted" : transientLateZero || states.some((value) => ["queued", "evaluating", "scoring", "provisional", "pending_review"].includes(value)) ? "evaluating" : uploadFailed || states.includes("draft") ? "incomplete" : "submitted";
   const stage = running ? "running" : receiptStage;
   const formatted = formatAttemptScore(finalScore2 ?? referenceScore, scoring.scoreMax);
   const scoreText = Number.isFinite(finalScore2) ? `${formatted} ${t("progress.points")}` : referenceScore !== void 0 ? `${t("progress.reference")} ${formatted}` : "—";
@@ -2167,7 +2352,7 @@ function receiptProgress(receipt, t = zhText, { running = false, bundleMissing =
 __name(receiptProgress, "receiptProgress");
 function scoreLabel(item, t) {
   const { scoring, failed, scoreIsFinal, finalScore: finalScore2, referenceScore } = attemptScore(item);
-  if ([scoring.state, item?.status].includes("draft")) return void 0;
+  if ([scoring.state, item?.status].includes("draft") || isNotScored(item)) return void 0;
   const formatted = formatAttemptScore(finalScore2 ?? referenceScore, scoring.scoreMax);
   if (scoreIsFinal) return `${t("finalScore")}: ${formatted}`;
   if (failed) return void 0;
@@ -2178,9 +2363,9 @@ __name(scoreLabel, "scoreLabel");
 var attemptRefreshMs = 12e4;
 var unarchiveFocusMs = 2e3;
 var noArchiveError = Object.freeze({ id: "", message: "" });
-function receiptSettled(receipt) {
-  const { failed, scoreIsFinal } = attemptScore(receipt);
-  return receipt?.bundleNotReceived === true || failed || scoreIsFinal;
+function receiptSettled(receipt, options2) {
+  const { failed, scoreIsFinal } = attemptScore(receipt, options2);
+  return receipt?.bundleNotReceived === true || failed || scoreIsFinal || isNotScored(receipt, options2);
 }
 __name(receiptSettled, "receiptSettled");
 var receiptAttemptId = /* @__PURE__ */ __name((receipt) => {
@@ -2189,12 +2374,12 @@ var receiptAttemptId = /* @__PURE__ */ __name((receipt) => {
 }, "receiptAttemptId");
 var refreshConcurrency = 4;
 var visibleRefreshGapMs = 3e4;
-function receiptPending(receipt) {
+function receiptPending(receipt, options2) {
   if (receiptAttemptId(receipt) === void 0 || receipt.bundleStatus === "incomplete") return false;
-  const { stage } = receiptProgress({ ...receipt, submissionState: void 0 }, zhText);
+  const { stage } = receiptProgress({ ...receipt, submissionState: void 0 }, zhText, options2);
   if (stage === "evaluating") return true;
-  if (stage === "incomplete" && receiptBundleMissing2(receipt) && receipt.bundleNotReceived !== true) return true;
-  const awaitingReview = [attemptScore(receipt).scoring.state, receipt.status].includes("awaiting_review");
+  if (stage === "incomplete" && receiptBundleMissing(receipt, options2) && receipt.bundleNotReceived !== true) return true;
+  const awaitingReview = [attemptScore(receipt, options2).scoring.state, receipt.status].includes("awaiting_review");
   return stage === "submitted" && ([void 0, "submitted"].includes(receipt.status) || awaitingReview);
 }
 __name(receiptPending, "receiptPending");
@@ -2220,10 +2405,21 @@ function overlayForReceipt(receipt, stored) {
     parsePlatformTime(receipt.updatedAt),
     receipt.status,
     receipt.bundleStatus,
+    receipt.execStatus,
+    receipt.jobId,
     receipt.bundleNotReceived === true,
+    receipt.lateZeroSettled === true,
+    receipt.countsTowardQuota,
+    receipt.nonScoredSubtype,
+    receipt.zeroReason,
+    receipt.workerStatus,
+    receipt.scoringQueue?.stage,
+    receipt.scoringQueue?.queuePosition,
+    receipt.scoringQueue?.waitingSeconds,
     platformReceivedBundle(receipt),
     scoring.state,
     scoring.workerStatus,
+    scoring.zeroReason,
     scoreIsFinal,
     finalScore2,
     referenceScore,
@@ -2241,9 +2437,10 @@ function observeAttempt(previous, incoming) {
   if (order === -1) return void 0;
   const attempt = refreshedAttemptFields(previous, incoming, order);
   if (order !== 1) {
+    const canSupersedeLateZero = supersedesTransientLateZero(previous, attempt);
     const settled = receiptSettled(attempt);
-    if (receiptSettled(previous) && (!settled || order === 0)) return void 0;
-    if (!settled && !keepsWorkerProgress(previous, attempt)) return void 0;
+    if (!canSupersedeLateZero && receiptSettled(previous) && (!settled || order === 0)) return void 0;
+    if (!canSupersedeLateZero && !settled && !keepsWorkerProgress(previous, attempt)) return void 0;
   }
   return attempt;
 }
@@ -2399,6 +2596,18 @@ var css = instrumentCss + `
   .pg-badge[data-tone=error]::before{border:1.5px solid currentColor;background:none}
   .pg-badge[data-tone=unknown]::before{width:9px;height:9px;border:1px solid var(--pg-label);border-radius:2px;background:repeating-linear-gradient(135deg,var(--pg-label) 0 1.5px,transparent 1.5px 3.5px)}
   .pg-badge[data-tone=running]::before{animation:pg-signal-pulse 1.8s ease-out infinite}
+  .pg-quota-pill{display:inline-flex;align-items:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 6px;border-radius:999px;border:1px solid transparent;font-size:10.5px;line-height:1.35;font-weight:500}
+  .pg-quota-pill[data-quota=free]{border-color:var(--pg-success-line);background:var(--pg-success-soft);color:var(--pg-success)}
+  .pg-quota-pill[data-quota=charged]{background:color-mix(in srgb,var(--pg-muted) 10%,transparent);color:var(--pg-label)}
+  .pg-subtype-pill{display:inline-flex;align-items:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 6px;border-radius:4px;border:1px solid var(--pg-line);background:var(--pg-inset);color:var(--pg-label);font:10px/1.4 var(--pg-font-mono)}
+  .pg-queue-box,.pg-diag-box{display:grid;gap:6px;margin-top:8px;padding:10px 12px;border:1px solid var(--pg-line);border-radius:8px;background:var(--pg-inset);font-size:12px}
+  .pg-diag-heading{font-size:11px;font-weight:600;color:var(--pg-label);letter-spacing:.02em}
+  .pg-diag-list{display:grid;gap:4px;margin:0}
+  .pg-diag-list>div{display:grid;grid-template-columns:minmax(72px,auto) minmax(0,1fr);gap:8px;align-items:baseline}
+  .pg-diag-list dt{color:var(--pg-muted);font-size:11.5px;white-space:nowrap}
+  .pg-diag-list dd{margin:0;color:var(--pg-text);overflow-wrap:anywhere;font-size:12px}
+  .pg-queue-hint{margin:4px 0 0;padding:8px 10px;border:1px solid var(--pg-warning-line);border-radius:6px;background:var(--pg-warning-soft);color:var(--pg-warning-text);font-size:11.5px;line-height:1.55}
+  .pg-tool-tags{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
   @keyframes pg-signal-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--pg-success) 55%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
   @media(prefers-reduced-motion:reduce){.pg-badge[data-tone=running]::before{animation:none}}
   .pg-facts{display:flex;gap:8px 16px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--pg-muted)}
@@ -2481,6 +2690,7 @@ function submissionStatus(item, bundleMissing) {
   if (item?.bundleNotReceived && !progress.scoreIsFinal) return { key: "missing", tone: "warning", shape: "dot", label: msg("未收到评测包，需重新提交", "Bundle missing. Submit again.") };
   if (progress.stage === "failed") return { key: "failed", tone: "error", shape: "ring", label: msg("未通过", "Failed") };
   if (progress.scoreIsFinal) return { key: "final", tone: "scored", shape: "square", label: progress.stage === "finalLate" ? msg("赛后评分完成", "Late score finalized") : msg("评分完成", "Scored") };
+  if (progress.stage === "notScored") return { key: "not_scored", tone: "muted", shape: "ring", label: msg("不计入评测", "Not scored") };
   if (!platformReceivedBundle(item) && item?.submissionState === "created") return { key: "created", tone: "warning", shape: "striped", label: msg("已创建，上传未确认", "Created. Upload unconfirmed.") };
   if (progress.stage === "evaluating") return { key: "evaluating", tone: "evaluating", shape: "dot", label: msg("评测中", "Evaluating") };
   return { key: bundleMissing || progress.stage === "incomplete" || item?.scoringState?.actionNeeded ? "attention" : "other", tone: progress.badgeTone, label: progress.badgeText };
@@ -2505,8 +2715,9 @@ function lifecycle(session, state, request, receipt) {
   const waitingForNewId = request?.requestId && (request.status === "awaiting_user" || previousId === attemptId);
   const currentId = attemptNumber(request?.attemptId) ?? (waitingForNewId ? void 0 : attemptId);
   const evidence = currentId === attemptId && currentId ? receipt : void 0;
-  const evaluated = platformReceivedBundle(evidence) || evidence?.bundleNotReceived === true;
-  const complete = evaluated && (attemptScore(evidence).scoreIsFinal || evidence?.bundleNotReceived === true || attemptScore(evidence).failed) || Boolean(evidence && attemptScore(evidence).failed);
+  const notScored = isNotScored(evidence);
+  const evaluated = platformReceivedBundle(evidence) || evidence?.bundleNotReceived === true || notScored;
+  const complete = evaluated && (attemptScore(evidence).scoreIsFinal || evidence?.bundleNotReceived === true || attemptScore(evidence).failed || notScored) || Boolean(evidence && attemptScore(evidence).failed);
   const agentEvidence = session.running || request?.reportedBy === "agent" || Boolean(receipt?.agentReport);
   const requesting = needsQuotaDecision(request) || ["dispatching", "dispatched", "unknown", "not_created"].includes(request?.status);
   return [
@@ -2910,6 +3121,16 @@ var controllerMessages = /* @__PURE__ */ new Map([
   ["无法打开子智能体对话，请重试。", "Could not open the subagent chat. Try again."],
   ["已复制结果", "Result copied"],
   ["无法核对参赛任务或父子对话地址，请刷新任务。", "Could not verify the participation task or child chat address. Refresh the tasks."],
+  ["无法核对完整派工历史，请在主控对话中检查已有工作。", "The full assignment history could not be verified. Check existing work in the controller chat."],
+  ["无法打开已关联的子任务，请在主控对话中核对已有工作。", "The linked child task could not be opened. Check the existing work in the controller chat."],
+  ["子任务不能依赖或审核自身。", "A child task cannot depend on or review itself."],
+  ["协作目标必须是当前主控已关联同一赛题的直接子任务。", "Collaboration targets must be direct child tasks linked to the same challenge under this controller."],
+  ["其他子任务仍依赖或审核该任务，请先清除这些协作关系再更改赛题。", "Other child tasks still depend on or review this task. Clear those collaboration links before changing its challenge."],
+  ["协作依赖形成环，请先调整依赖关系。", "Collaboration dependencies form a cycle. Adjust the dependencies first."],
+  ["当前 DSH 无法确认保存关联记录。", "This DSH instance cannot confirm saving the task link."],
+  ["DSH 未确认记录关联，请先重新读取主控任务。", "DSH did not confirm recording the task link. Reload controller tasks first."],
+  ["DSH 未确认保存关联记录，请重试。", "DSH did not confirm saving the task link. Try again."],
+  ["协作记录请求已失效。", "The collaboration link request has expired."],
   ["已复制路径", "Path copied"],
   ["无法复制，请选择文本后复制。", "Could not copy. Select the text and copy it manually."]
 ]);
@@ -3171,6 +3392,89 @@ function blockedReason({ reason, sessionIds }) {
 }
 __name(blockedReason, "blockedReason");
 
+// src/client/tasks/attempt-diagnostics.js
+function quotaBadge(attempt) {
+  if (attempt?.countsTowardQuota === false) {
+    return h("span", {
+      className: "pg-quota-pill",
+      "data-quota": "free",
+      title: msg(
+        "以平台返回的配额字段为准（未计入通用提交名额；部分专项赛另有独立限次规则，以题面与判题说明为准）",
+        "Based on the platform quota field (does not count toward general quota; some special tracks enforce separate judge-side limits)"
+      )
+    }, msg("不扣次", "No quota"));
+  }
+  if (attempt?.countsTowardQuota === true) {
+    return h("span", {
+      className: "pg-quota-pill",
+      "data-quota": "charged",
+      title: msg(
+        "以平台返回的配额字段为准（已计入通用提交名额；部分专项赛另有独立限次规则，以题面与判题说明为准）",
+        "Based on the platform quota field (counts toward general quota; some special tracks enforce separate judge-side limits)"
+      )
+    }, msg("占名额", "Quota used"));
+  }
+  return null;
+}
+__name(quotaBadge, "quotaBadge");
+function subtypeBadge(attempt) {
+  const subtype = typeof attempt?.nonScoredSubtype === "string" ? attempt.nonScoredSubtype.trim() : "";
+  if (!subtype) return null;
+  return h("span", { className: "pg-subtype-pill", title: subtype }, subtype);
+}
+__name(subtypeBadge, "subtypeBadge");
+function longQueueWaitHint(attempt) {
+  if (!isLongQueueWaitWithoutWorker(attempt)) return null;
+  return h(
+    "p",
+    { className: "pg-queue-hint", role: "note" },
+    msg(
+      "等待已超过 2 小时且尚未观测到 Worker 接收。这并不直接意味着评测失败，建议核对赛题提交契约与打包格式，或在讨论区查看平台当前排队动态。",
+      "Waiting over 2 hours without Worker receipt. This does not confirm a failure; consider checking the submission contract and packaging format, or checking platform queue updates in the discussion forum."
+    )
+  );
+}
+__name(longQueueWaitHint, "longQueueWaitHint");
+function scoringQueueBlock(attempt, { formatTime, t = zhText } = {}) {
+  const queue = attempt?.scoringQueue;
+  if (!queue || typeof queue !== "object") return null;
+  const format = /* @__PURE__ */ __name((value) => formatTime ? formatTime(value) : value, "format");
+  const items = [];
+  if (queue.stage) items.push([msg("队列阶段", "Queue stage"), stateLabel(queue.stage, t)]);
+  if (Number.isFinite(queue.queuePosition)) items.push([msg("排队位次", "Queue position"), `#${queue.queuePosition}`]);
+  if (Number.isFinite(queue.waitingSeconds)) items.push([msg("已等待", "Wait duration"), formatWaitDuration(queue.waitingSeconds, currentLanguage())]);
+  if (queue.submittedAt) items.push([msg("入队时间", "Queued at"), format(queue.submittedAt)]);
+  items.push([
+    msg("Worker 接收", "Worker receipt"),
+    queue.workerReceivedAt ? msg(`已接收 · ${format(queue.workerReceivedAt)}`, `Received · ${format(queue.workerReceivedAt)}`) : msg("尚未接收", "Not received yet")
+  ]);
+  return h(
+    "section",
+    { className: "pg-queue-box", "aria-label": msg("排队进度", "Scoring queue") },
+    h("div", { className: "pg-diag-heading" }, msg("排队进度", "Scoring queue")),
+    h("dl", { className: "pg-diag-list" }, ...items.map(([label2, value]) => h("div", { key: label2 }, h("dt", null, label2), h("dd", null, value)))),
+    longQueueWaitHint(attempt)
+  );
+}
+__name(scoringQueueBlock, "scoringQueueBlock");
+function evaluationDiagnosticsBlock(attempt) {
+  const zeroReason = attemptZeroReason(attempt);
+  const workerStatus = attemptWorkerStatus(attempt);
+  const subtype = typeof attempt?.nonScoredSubtype === "string" ? attempt.nonScoredSubtype.trim() : "";
+  const items = [];
+  if (subtype) items.push([msg("未计分子类型", "Non-scored subtype"), subtype]);
+  if (zeroReason) items.push([msg("零分原因", "Zero-score reason"), zeroReason]);
+  if (workerStatus) items.push([msg("Worker 状态", "Worker status"), workerStatus]);
+  if (!items.length) return null;
+  return h(
+    "section",
+    { className: "pg-diag-box", "aria-label": msg("评测诊断", "Evaluation diagnostics") },
+    h("div", { className: "pg-diag-heading" }, msg("评测诊断", "Evaluation diagnostics")),
+    h("dl", { className: "pg-diag-list" }, ...items.map(([label2, value]) => h("div", { key: label2 }, h("dt", null, label2), h("dd", null, value))))
+  );
+}
+__name(evaluationDiagnosticsBlock, "evaluationDiagnosticsBlock");
+
 // src/client/cards/tool.js
 var challengeCardCss = `
   .pg-card.pg-tool-challenge { padding:0; border-color:var(--pg-control-line); background:var(--pg-control); overflow:hidden; }
@@ -3251,7 +3555,7 @@ __name(challengeToolCard, "challengeToolCard");
 function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, requestTask, openTask, openControllerChat, openWorkbench, codexChats }) {
   const themeClass = useThemeClass("pg-card");
   const language = usePluginLanguage();
-  const t = getPreference("language") ? zhText : hostText || zhText;
+  const t = resolveText(hostText);
   const external = phase === "result" && block.meta?.codexChats;
   if (external && external.sessionId === sessionId) return h(CodexChats, { key: `${sessionId}:${block.id || ""}`, initial: external, workspaceId: external.workspaceId, sessionId, query: codexChats });
   const data = phase === "result" ? block.meta?.playground : void 0;
@@ -3268,6 +3572,10 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
     return challengeToolCard(data, text, t, sessionId, requestTask, themeClass);
   }
   const receiptLine = approvedSubmit && receiptId !== void 0 ? `${t("progress.attempt")} #${receiptId} · ${receiptState ? stateLabel(receiptState, t) : t("awaitingScore")}` : "";
+  const formatQueueTime = /* @__PURE__ */ __name((value) => {
+    const ms = parsePlatformTime(value);
+    return Number.isFinite(ms) ? new Date(ms).toLocaleString(language) : value;
+  }, "formatQueueTime");
   return h(
     "section",
     { className: themeClass, "aria-label": t(`tools.${toolName}`) },
@@ -3311,6 +3619,9 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
         data.total !== void 0 ? h("span", null, `${t("total")}: ${data.total}`) : null
       ),
       isAttempt && !data.items && data.ok && scoreLabel(data, t) ? h("div", { className: "pg-score" }, scoreLabel(data, t)) : null,
+      isAttempt && !data.items && (quotaBadge(data) || subtypeBadge(data)) ? h("div", { className: "pg-tool-tags" }, quotaBadge(data), subtypeBadge(data)) : null,
+      isAttempt && !data.items ? scoringQueueBlock(data, { formatTime: formatQueueTime, t }) : null,
+      isAttempt && !data.items ? evaluationDiagnosticsBlock(data) : null,
       data.items ? h("ul", { className: "pg-list" }, data.items.length ? data.items.map((item) => h(
         "li",
         { key: item.id, className: "pg-row" },
@@ -3323,7 +3634,8 @@ function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, re
             { className: "pg-row-sub" },
             `${t("id")}: ${item.id}`,
             item.endAt ? ` · ${new Date(item.endAt).toLocaleString(language)}` : "",
-            isAttempt && scoreLabel(item, t) ? h("div", null, scoreLabel(item, t)) : null
+            isAttempt && scoreLabel(item, t) ? h("div", null, scoreLabel(item, t)) : null,
+            isAttempt && (quotaBadge(item) || subtypeBadge(item)) ? h("div", { className: "pg-tool-tags" }, quotaBadge(item), subtypeBadge(item)) : null
           )
         ),
         h(
@@ -3365,6 +3677,103 @@ var noSubscription = /* @__PURE__ */ __name(() => () => {
 var activeSubmissionStatuses = ["dispatching", "dispatched", "created", "unknown"];
 var cancellableStatuses = ["awaiting_user", ...activeSubmissionStatuses];
 var materialReferenceKeys = ["outputs_path", "bundle_path", "trace_path", "manifest_path"];
+var POLICY_REASON_TEXT = {
+  statement_limit: ["题面写了提交次数限制", "The challenge statement specifies a submission limit"],
+  quota_used_today: ["今天已有占名额的提交", "Today already has a submission counted toward quota"],
+  platform_limit: ["平台曾返回提交次数上限（HTTP 429）", "The platform returned a submission limit error (HTTP 429)"]
+};
+var HOST_REASON_ZH_TO_EN = new Map(Object.values(POLICY_REASON_TEXT));
+var HOST_ANNOUNCEMENT_RE = /^将以(Agent 账号|本人账号)向「(.*)」[（(]([^）)]+)[）)]新建提交（(.+)；题面(写了|没有写)次数限制）$/;
+var HOST_COUNTED_RE = /^今天(已核实|已提交) (\d+) 次，(占名额次数未知|占名额 (\d+) 次)(（可能不完整）)?$/;
+var RECOVERY_WITH_IDS_RE = /^已解除本次交接状态。这不会停止 Agent，也不撤回任何已发生的服务器写入。提交编号 (#\d+(?:、#\d+)*) 仍保留并跟踪。再次提交前先核对原请求，不要盲目另建。$/;
+var SUBMISSION_MESSAGES = /* @__PURE__ */ new Map([
+  ["操作已取消，未派发请求。", "Canceled. No request was dispatched."],
+  ["无法重新核实所选任务、工作区或浏览器权限，未派发提交。请重新选择方案。", "Could not re-verify the selected task, workspace, or browser permissions. Submission was not dispatched. Choose a solution again."],
+  ["宿主拒绝了本次交接，未启动这次提交。", "The host rejected this handoff. No submission was started."],
+  ["宿主没有确认接收本次请求。", "The host did not confirm receiving this request."],
+  ["已交给本任务 Agent。尚未取得新的提交编号。", "Handed off to the task Agent. Awaiting a submission ID."],
+  ["交接结果未知。请先核对任务对话和已有提交，不能直接再次创建。", "The handoff outcome is unknown. Check the task chat and existing submissions before creating another."],
+  ["用户取消交接，未向 Agent 派发这次提交请求。", "Canceled by user. The submission request was not sent to the Agent."],
+  ["配额请求已失效，未派发提交。请重新发起请求。", "The quota confirmation expired before dispatch. Start the request again."],
+  ["配额请求已失效，未派发提交。", "The quota confirmation expired before dispatch."],
+  ["账号、任务、材料引用或提交次数已变化，请重新请求提交并核对。", "The account, task, material references, or submission counts changed. Request the submission again and review."],
+  ["待确认的提交请求或材料引用已变化，请重新核对。", "The pending submission request or material references changed. Review again."],
+  ["当前提交操作仍在处理，请等待交接结果。", "The current submission action is still running. Wait for the handoff result."],
+  ["本宿主仍在派发这次请求，请等待交接结果后再取消。", "This host is still dispatching the request. Wait for the handoff result before canceling."],
+  ["这次请求当前不能取消。取消不能撤回服务器写入。", "This request cannot be canceled now. Cancellation cannot undo server writes."],
+  ["本次请求仍在处理或结果未知，请先核对，不重复派发。", "This request is still in progress or its outcome is unknown. Check it first instead of dispatching again."],
+  ["未知提交操作。", "Unknown submission action."],
+  ["本次提交有配额风险，请在工作台答复后继续。尚未派发给 Agent。", "This submission carries quota risk. Reply in the workbench to continue. It has not been sent to the Agent."],
+  ["无法核对原提交账号、平台或工作区，请重新请求提交。", "Could not verify the original submission account, platform, or workspace. Request the submission again."],
+  ["无法核对提交账号，未派发请求。", "Could not verify the submission account. The request was not dispatched."],
+  ["请在已有的参赛任务对话中提交。", "Submit from an existing participation task chat."],
+  ["无法读取当前任务的题目要求，未派发提交。", "Could not read the challenge requirements for this task. Submission was not dispatched."],
+  ["宿主的任务交接能力不可用，未派发本次请求。", "The host handoff service is unavailable. The request was not dispatched."],
+  ["任务或回执的平台地址与当前平台不一致，请核对原任务的平台设置。", "The task or receipt platform differs from the current platform. Check the original task platform settings."],
+  ["任务与回执的赛题不一致，请核对原回执。", "The task challenge does not match its receipt. Check the original receipt."],
+  ["此对话是工作区主控。请在独立的赛题任务对话中管理赛题、记录材料引用或请求提交。", "This chat is the workspace controller. Manage the challenge, record material references, or request submission in a separate challenge task chat."],
+  ["当前账号已更改，请重新核对登录状态。", "The current account changed. Re-check your sign-in status."],
+  ["已解除本次交接状态。这不会停止 Agent，也不撤回任何已发生的服务器写入。服务器是否创建过提交仍需核对。再次提交前先核对原请求，不要盲目另建。", "Handoff cleared. This does not stop the Agent or undo completed server writes. Check whether a submission was created on the server before submitting again."],
+  ["Agent 未提供进一步详情。", "The Agent provided no further details."]
+]);
+function localizeSubmissionMessage(value) {
+  if (typeof value !== "string" || !value) return "";
+  if (currentLanguage() !== "en") return value;
+  const mapped = SUBMISSION_MESSAGES.get(value);
+  if (mapped) return mapped;
+  const recovery = RECOVERY_WITH_IDS_RE.exec(value);
+  if (recovery) {
+    const ids = recovery[1].replace(/、/g, ", ");
+    return `Handoff cleared. This does not stop the Agent or undo completed server writes. Submission IDs ${ids} remain tracked. Verify the original request before submitting again.`;
+  }
+  return value;
+}
+__name(localizeSubmissionMessage, "localizeSubmissionMessage");
+function policyAnnouncementText(policy) {
+  const raw = policy?.announcement;
+  if (typeof raw !== "string" || !raw) return "";
+  if (currentLanguage() !== "en") return raw;
+  const match = HOST_ANNOUNCEMENT_RE.exec(raw);
+  if (!match) return raw;
+  const [, identityZh, title, id, countedZh, statementZh] = match;
+  const identity = identityZh === "Agent 账号" ? "an Agent account" : "your account";
+  let counted;
+  if (countedZh === "今天的提交次数未能读取") {
+    counted = "today’s submission count could not be read";
+  } else {
+    const countedMatch = HOST_COUNTED_RE.exec(countedZh);
+    if (!countedMatch) return raw;
+    const [, verbZh, total, quotaZh, quotaCount, partialZh] = countedMatch;
+    const verb = verbZh === "已核实" ? "verified" : "submitted";
+    const quota = quotaZh === "占名额次数未知" ? "quota usage unknown" : `${quotaCount} counted toward quota`;
+    counted = `${total} ${verb} today, ${quota}${partialZh ? " (may be incomplete)" : ""}`;
+  }
+  const statement = statementZh === "写了" ? "statement specifies a limit" : "no limit stated in challenge";
+  return `A new submission will be created with ${identity} for “${title}” (${id}) (${counted}; ${statement}).`;
+}
+__name(policyAnnouncementText, "policyAnnouncementText");
+function policyReasonText(policy) {
+  const codes = Array.isArray(policy?.reasons) ? policy.reasons : [];
+  if (codes.length && codes.every((reason) => Object.hasOwn(POLICY_REASON_TEXT, reason))) {
+    const mapped = codes.map((reason) => POLICY_REASON_TEXT[reason]);
+    return msg(mapped.map(([zh]) => zh).join("；"), mapped.map(([, en]) => en).join("; "));
+  }
+  const raw = typeof policy?.reasonText === "string" ? policy.reasonText : "";
+  if (!raw) return msg("本次提交有配额风险", "This submission may count against your quota");
+  if (currentLanguage() !== "en") return raw;
+  const parts = raw.split("；");
+  if (parts.some((part) => HOST_REASON_ZH_TO_EN.has(part))) {
+    return parts.map((part) => HOST_REASON_ZH_TO_EN.get(part) ?? part).join("; ");
+  }
+  return raw;
+}
+__name(policyReasonText, "policyReasonText");
+function submissionRequestMessage(request, { prefixAgent = false } = {}) {
+  const text = localizeSubmissionMessage(request?.message);
+  if (!text) return "";
+  return prefixAgent && request?.reportedBy === "agent" ? msg(`Agent 报告：${text}`, `Agent report: ${text}`) : text;
+}
+__name(submissionRequestMessage, "submissionRequestMessage");
 function savedMaterialReferences(materials) {
   if (!materials || typeof materials !== "object" || Array.isArray(materials)) return;
   const entries = Object.entries(materials);
@@ -3390,7 +3799,7 @@ function TaskWorkflow({
   allowed,
   run,
   submission,
-  t,
+  t: hostText,
   inline,
   renderInline,
   historyCount,
@@ -3409,6 +3818,8 @@ function TaskWorkflow({
   evaluationReview,
   openEvaluationChat
 }) {
+  usePluginLanguage();
+  const t = resolveText(hostText);
   const task = state?.task;
   const receipt = state?.receipt;
   const progress = receiptProgress(receipt, t, { running });
@@ -3468,7 +3879,7 @@ function TaskWorkflow({
         update({
           busy: false,
           submissionFailure: result.ok === false && submits,
-          error: result.ok === false ? result.error?.message || result.note || msg("操作未完成", "Operation did not finish") : "",
+          error: result.ok === false ? localizeSubmissionMessage(result.error?.message || result.note) || msg("操作未完成", "Operation did not finish") : "",
           ...result.submission ? { request: result.submission } : {}
         });
       }
@@ -3775,7 +4186,7 @@ function TaskWorkflow({
         cancel,
         h("p", { className: "pg-note" }, stages2[request?.status] || announcement)
       ),
-      request?.message ? h("p", { className: "pg-note" }, request.message) : null
+      request?.message ? h("p", { className: "pg-note" }, submissionRequestMessage(request)) : null
     ));
     return renderInline({ state, request, controls, error, allowed, showSubmissionCounts: Boolean(task && task.mode !== "author" && !risk) });
   }
@@ -3817,9 +4228,9 @@ function TaskWorkflow({
         ...controllerDetail && showQuota ? { id: quotaCard, tabIndex: -1 } : {}
       },
       h("p", { className: "pg-note" }, request.status === "not_created" && request.recovery ? msg("已解除交接状态，服务器结果待核对", "Handoff cleared. The server outcome still needs verification.") : stages2[request.status] || request.status),
-      request.policy?.announcement ? h("p", { className: "pg-note" }, request.policy.announcement) : null,
+      request.policy?.announcement ? h("p", { className: "pg-note" }, policyAnnouncementText(request.policy)) : null,
       submissionCountsLine(request.counts) ? h("p", { className: "pg-note" }, submissionCountsLine(request.counts)) : null,
-      request.message ? h("p", { className: "pg-note" }, request.reportedBy === "agent" ? msg(`Agent 报告：${request.message}`, `Agent report: ${request.message}`) : request.message) : null,
+      request.message ? h("p", { className: "pg-note" }, submissionRequestMessage(request, { prefixAgent: true })) : null,
       showQuota ? h(
         React11.Fragment,
         null,
@@ -3827,7 +4238,7 @@ function TaskWorkflow({
           "p",
           { className: "pg-confirm-impact" },
           h("span", { className: "pg-badge", "data-tone": "warning" }, msg("等待你答复", "Waiting for your reply")),
-          msg(`${request.policy?.reasonText || "本次提交有配额风险"}。继续可能消耗提交名额。`, `${request.policy?.reasonText || "This submission may count against your quota"}. Continuing may use a submission slot.`)
+          msg(`${policyReasonText(request.policy)}。继续可能消耗提交名额。`, `${policyReasonText(request.policy)}. Continuing may use a submission slot.`)
         ),
         h(
           "div",
@@ -5158,7 +5569,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
 __name(AuthStatusPanel, "AuthStatusPanel");
 
 // src/client/settings/appearance.js
-var import_react19 = require("react");
+var import_react20 = require("react");
 function appearance(kind, menu = false) {
   const preference = getPreference(kind);
   const follow = msg("跟随 DSH", "Follow DSH");
@@ -5218,18 +5629,18 @@ function PreferenceMenu({ kind, onHelp, onSettings }) {
   const combined = kind === "appearance";
   const menus = (combined ? ["language", "theme"] : [kind]).map((kind2) => ({ kind: kind2, ...appearance(kind2, true) }));
   const label2 = combined ? msg("语言和主题设置", "Language and theme settings") : menus[0].label;
-  const id = (0, import_react19.useId)();
-  const root = (0, import_react19.useRef)(null);
-  const leaveTimer = (0, import_react19.useRef)(null);
-  const focusOnOpen = (0, import_react19.useRef)(true);
-  const [open, setOpen] = (0, import_react19.useState)(false);
+  const id = (0, import_react20.useId)();
+  const root = (0, import_react20.useRef)(null);
+  const leaveTimer = (0, import_react20.useRef)(null);
+  const focusOnOpen = (0, import_react20.useRef)(true);
+  const [open, setOpen] = (0, import_react20.useState)(false);
   const selectedLabel = combined ? "" : menus[0].options.find(([value]) => value === menus[0].preference)[1];
   function cancelLeave() {
     clearTimeout(leaveTimer.current);
     leaveTimer.current = null;
   }
   __name(cancelLeave, "cancelLeave");
-  const entry = (0, import_react19.useRef)({ dismiss: null });
+  const entry = (0, import_react20.useRef)({ dismiss: null });
   entry.current.dismiss = () => close(root.current?.contains(root.current.ownerDocument.activeElement) ?? false);
   function openMenu(focus = false) {
     cancelLeave();
@@ -5240,7 +5651,7 @@ function PreferenceMenu({ kind, onHelp, onSettings }) {
     setOpen(true);
   }
   __name(openMenu, "openMenu");
-  (0, import_react19.useEffect)(() => {
+  (0, import_react20.useEffect)(() => {
     const current = entry.current;
     openMenus.add(current);
     return () => {
@@ -5248,7 +5659,7 @@ function PreferenceMenu({ kind, onHelp, onSettings }) {
       cancelLeave();
     };
   }, []);
-  (0, import_react19.useEffect)(() => {
+  (0, import_react20.useEffect)(() => {
     if (!open) return;
     const node = root.current;
     if (focusOnOpen.current) node.querySelector("[aria-checked=true]")?.focus();
@@ -5420,7 +5831,7 @@ __name(PreferenceSetting, "PreferenceSetting");
 var React15 = __toESM(require("react"), 1);
 
 // src/client/settings/cli.js
-var import_react21 = require("react");
+var import_react22 = require("react");
 var cliGuide = "https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md#install-or-update-the-playground-cli";
 function cliStatus(result) {
   switch (result?.status) {
@@ -5453,9 +5864,9 @@ function visibleCliAdvisory(advisory, result) {
 }
 __name(visibleCliAdvisory, "visibleCliAdvisory");
 function CliSettings({ advisory, result, check }) {
-  const descriptionId = (0, import_react21.useId)();
+  const descriptionId = (0, import_react22.useId)();
   const scope = useRequestScope([advisory]);
-  const [copyResult, setCopyResult] = (0, import_react21.useState)(null);
+  const [copyResult, setCopyResult] = (0, import_react22.useState)(null);
   const copy = /* @__PURE__ */ __name(async () => {
     const operation = scope.begin("copy");
     if (!operation) return;
@@ -5474,7 +5885,7 @@ function CliSettings({ advisory, result, check }) {
     }
   }, "copy");
   return h(
-    import_react21.Fragment,
+    import_react22.Fragment,
     null,
     h(
       "div",
@@ -5512,7 +5923,7 @@ function CliSettings({ advisory, result, check }) {
             "并粘贴到助手对话。助手会按本机安装方式拟定方案，等你确认后再执行。",
             " and paste it into an assistant chat. The assistant will propose a plan based on your CLI installation and wait for your confirmation."
           )),
-          h("span", { className: "pg-settings-cli-copy-status", role: "status" }, copyResult?.scope === scope ? copyResult.copied ? h(import_react21.Fragment, null, msg("已复制", "Copied"), h("span", { "aria-hidden": true }, " ✓")) : msg("无法复制，可打开安装或更新说明。", "Could not copy. Open the installation and update instructions.") : null)
+          h("span", { className: "pg-settings-cli-copy-status", role: "status" }, copyResult?.scope === scope ? copyResult.copied ? h(import_react22.Fragment, null, msg("已复制", "Copied"), h("span", { "aria-hidden": true }, " ✓")) : msg("无法复制，可打开安装或更新说明。", "Could not copy. Open the installation and update instructions.") : null)
         ) : null
       ),
       h(
@@ -5715,6 +6126,7 @@ function SettingsPage({
   diagnosticRelease,
   children
 }) {
+  usePluginLanguage();
   const id = React15.useId();
   const root = React15.useRef(null);
   const back = React15.useRef(null);
@@ -6707,8 +7119,8 @@ function ControllerHandoffDialog({
 __name(ControllerHandoffDialog, "ControllerHandoffDialog");
 
 // src/client/controller/starters.js
-var import_react26 = require("react");
-var StarterScope = (0, import_react26.createContext)(null);
+var import_react27 = require("react");
+var StarterScope = (0, import_react27.createContext)(null);
 function resolveControllerStarterContext({ taskRows = [], workflowTasks = [], attemptsByChallenge = /* @__PURE__ */ new Map(), knownLinks = [], archivedSessionIds = [], focusedChallenge, validations = [] } = {}) {
   const archived = new Set(archivedSessionIds ?? []);
   const rows = [...taskRows, ...knownLinks].filter((row) => row && row.category !== "maintenance" && !archived.has(row.childId));
@@ -6828,7 +7240,7 @@ function starterSuggestions(context = {}) {
 __name(starterSuggestions, "starterSuggestions");
 function ControllerStarterScope({ sessionId, enabled, initializeDraft, starterContext, children }) {
   const language = usePluginLanguage();
-  const suggestions = (0, import_react26.useMemo)(
+  const suggestions = (0, import_react27.useMemo)(
     () => starterSuggestions(starterContext),
     [
       starterContext?.stage,
@@ -6842,19 +7254,19 @@ function ControllerStarterScope({ sessionId, enabled, initializeDraft, starterCo
       language
     ]
   );
-  const identity = (0, import_react26.useMemo)(() => ({}), [sessionId, enabled, initializeDraft, suggestions]);
-  const [previews, setPreviews] = (0, import_react26.useState)([]);
+  const identity = (0, import_react27.useMemo)(() => ({}), [sessionId, enabled, initializeDraft, suggestions]);
+  const [previews, setPreviews] = (0, import_react27.useState)([]);
   const preview = previews.findLast((item) => item.identity === identity && suggestions.some(([label2]) => label2 === item.label));
   const value = enabled ? { sessionId, identity, initializeDraft, suggestions, preview, setPreviews } : null;
   return h(StarterScope.Provider, { value }, children);
 }
 __name(ControllerStarterScope, "ControllerStarterScope");
 function ControllerStarterPreview({ sessionId }) {
-  const scope = (0, import_react26.useContext)(StarterScope);
+  const scope = (0, import_react27.useContext)(StarterScope);
   const active = Boolean(scope && scope.sessionId === sessionId);
   const preview = active && scope.preview;
-  const ref = (0, import_react26.useRef)(null);
-  (0, import_react26.useLayoutEffect)(() => {
+  const ref = (0, import_react27.useRef)(null);
+  (0, import_react27.useLayoutEffect)(() => {
     const overlay = ref.current;
     const card = overlay?.closest("[data-composer-card]");
     const anchor = overlay?.closest("[data-composer-overlay]");
@@ -6902,13 +7314,14 @@ function ControllerStarterPreview({ sessionId }) {
 }
 __name(ControllerStarterPreview, "ControllerStarterPreview");
 function ControllerStarterDock({ sessionId, input }) {
-  const scope = (0, import_react26.useContext)(StarterScope);
+  usePluginLanguage();
+  const scope = (0, import_react27.useContext)(StarterScope);
   const requestScope = useRequestScope([scope?.identity, sessionId]);
-  const [feedback2, setFeedback] = (0, import_react26.useState)(null);
-  const dock = (0, import_react26.useRef)(null);
+  const [feedback2, setFeedback] = (0, import_react27.useState)(null);
+  const dock = (0, import_react27.useRef)(null);
   const matchesSession = Boolean(scope && scope.sessionId === sessionId);
   const previewing = matchesSession && Boolean(scope.preview);
-  (0, import_react26.useLayoutEffect)(() => {
+  (0, import_react27.useLayoutEffect)(() => {
     const seat = dock.current?.closest("[data-composer-seat]");
     if (!previewing || !seat) return;
     const onKeyDown = /* @__PURE__ */ __name((event) => {
@@ -7994,6 +8407,7 @@ var pageFacts = /* @__PURE__ */ __name((page) => ({
   missing: Number.isSafeInteger(page?.missing) && page.missing > 0 ? page.missing : 0
 }), "pageFacts");
 function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTask, controllerRows, account, destination, active = true, taskSessions = [], webBase }) {
+  usePluginLanguage();
   const catalogNotice = handoff?.catalogNotice;
   const target = catalogNotice?.target;
   const noticeTitle = catalogNotice && msg(catalogNotice.titleZh || catalogNotice.title, catalogNotice.title || catalogNotice.titleZh);
@@ -9056,6 +9470,7 @@ function latestAttempt(result, account) {
 }
 __name(latestAttempt, "latestAttempt");
 function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
+  usePluginLanguage();
   const bookmarks = useBookmarks();
   const [attempt, setAttempt] = React21.useState(null);
   const [detail, setDetail] = React21.useState(null);
@@ -9781,8 +10196,47 @@ __name(taskRunningTime, "taskRunningTime");
 var React23 = __toESM(require("react"), 1);
 
 // src/client/controller/task-caption.js
+var HOST_FAILURE_CAPTIONS = /* @__PURE__ */ new Map([
+  ["已中止", "Aborted"],
+  ["达到输出上限", "Output limit reached"],
+  ["拒绝执行", "Task refused"],
+  ["运行出错", "Run failed"]
+]);
+var HOST_PHASE_CAPTIONS = /* @__PURE__ */ new Map([
+  ["运行中", "Running"],
+  ["暂时空闲", "Idle"],
+  ["正在调用工具", "Calling tool"],
+  ["工具已返回", "Tool returned"]
+]);
+var HOST_STATE_CAPTIONS = new Map([
+  ...HOST_FAILURE_CAPTIONS,
+  ...HOST_PHASE_CAPTIONS,
+  ["运行已结束", "Run ended"],
+  ["已收到历史结果", "Received a previous result"],
+  ["状态待确认", "Status unconfirmed"]
+]);
+function localizeCaption(caption) {
+  const text = caption?.text;
+  if (typeof text !== "string" || !text) return "";
+  if (caption.source !== "host") return text;
+  if (text.startsWith("上次运行：")) {
+    const rest = text.slice("上次运行：".length);
+    const english2 = HOST_FAILURE_CAPTIONS.get(rest);
+    if (english2) return msg(text, `Previous run: ${english2}`);
+  }
+  const separator = text.indexOf(" · ");
+  if (separator > 0) {
+    const base = text.slice(0, separator);
+    const detail = text.slice(separator + 3);
+    const english2 = HOST_PHASE_CAPTIONS.get(base);
+    if (english2) return msg(text, `${english2} · ${detail}`);
+  }
+  const english = HOST_STATE_CAPTIONS.get(text);
+  return english ? msg(text, english) : text;
+}
+__name(localizeCaption, "localizeCaption");
 function taskCaption(row) {
-  const captionText = row.caption?.text;
+  const captionText = localizeCaption(row.caption);
   const isGenericHistorical = row.state === "settled" && (!captionText || captionText === "已收到历史结果" || captionText === "Received a previous result");
   const historical = isGenericHistorical && row.terminalText ? historicalExcerpt(row.terminalText) : "";
   return cleanCaption(historical || captionText || currentReply(row) || (row.terminalText ? msg("保留了历史报告，本轮情况待核实", "Historical report available; current run unverified") : msg("暂无任务摘要", "No task summary available")));
@@ -9791,6 +10245,7 @@ __name(taskCaption, "taskCaption");
 
 // src/client/controller/right-rail.js
 function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs }) {
+  usePluginLanguage();
   const groups = /* @__PURE__ */ new Map();
   const unlinked = [];
   const taskUpdated = /* @__PURE__ */ __name((row) => Math.max(0, ...[
@@ -9903,8 +10358,9 @@ function SelectedTaskInspector({ row, selected, loading, failed, hasTasks, cwd, 
   const evidence = row && taskEvidence(row);
   const output = row && currentReply(row);
   const historicalSummary = !output && row?.state === "settled" && row.terminalText ? historicalExcerpt(row.terminalText) : "";
-  const genericHistoricalCaption = row?.state === "settled" && ["已收到历史结果", "Received a previous result"].includes(row.caption?.text);
-  const duplicateHistoricalCaption = Boolean(historicalSummary && row?.caption?.text && historicalExcerpt(row.caption.text) === historicalSummary);
+  const captionText = localizeCaption(row?.caption);
+  const genericHistoricalCaption = row?.state === "settled" && ["已收到历史结果", "Received a previous result"].includes(captionText);
+  const duplicateHistoricalCaption = Boolean(historicalSummary && captionText && historicalExcerpt(captionText) === historicalSummary);
   const time = row && taskRunningTime(row, language);
   const reason = row && stopReasonLabels()[row.state === "ended" ? row.liveEnd?.stopReason : row.state === "settled" ? row.noticeStopReason : void 0];
   const emptyGuidance = loading ? msg("正在读取任务…", "Loading tasks…") : failed ? msg("无法读取任务，请刷新后重试。", "Could not load tasks. Refresh to retry.") : selected ? msg("所选子任务已不可见，请刷新任务或选择其他任务。", "The selected task is unavailable. Refresh or choose another task.") : hasTasks ? "" : msg("在协同图谱选择任务，查看它的进度与结果。", "Select a task in the collaboration map to inspect its progress and results.");
@@ -9962,7 +10418,7 @@ function SelectedTaskInspector({ row, selected, loading, failed, hasTasks, cwd, 
           time.duration ? msg(`本轮开始于 ${time.title} · 本轮用时 ${time.duration}`, `Run started ${time.title} · Current run ${time.duration}`) : time.label
         ) : null
       ),
-      row.caption?.text && !genericHistoricalCaption && !duplicateHistoricalCaption ? h("p", { className: "pg-note" }, row.caption.text) : null,
+      captionText && !genericHistoricalCaption && !duplicateHistoricalCaption ? h("p", { className: "pg-note" }, captionText) : null,
       h(
         "div",
         { className: "pg-actions pg-inspector-actions" },
@@ -12217,6 +12673,7 @@ var PRIMARY_TABS = ["home", "controller", "catalog", "submissions", "author"];
 function ControllerPanel(props) {
   const themeClass = useThemeClass("pg-controller");
   const language = usePluginLanguage();
+  const t = resolveText(props.t);
   const workbenchActive = props.usePanelInfo?.((info) => info.activePanelId === "playground") ?? true;
   const readNotices = useCompetitionNoticeReader(props.query, workbenchActive);
   const noticeEnabled = useNoticeEnabled(props.noticeMemory);
@@ -12968,7 +13425,8 @@ function ControllerPanel(props) {
     submission: props.submission,
     submissionChanges: props.submissionChanges,
     refreshProjections: props.refreshProjections,
-    completionScope
+    completionScope,
+    t
   };
   const workflowById = new Map(workflowTasks.map(({ session, state }) => [session.id, state]));
   const receiptStates = new Map(controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds, expectedId, true).map(({ session, state }) => [session.id, state]));
@@ -13722,27 +14180,6 @@ var React30 = __toESM(require("react"), 1);
 // src/client/tasks/submit-page.js
 var React29 = __toESM(require("react"), 1);
 
-// lib/links.js
-function challengeWebBase(apiBase) {
-  let root = String(apiBase || "");
-  try {
-    const parsed = new URL(root);
-    parsed.username = "";
-    parsed.password = "";
-    parsed.search = "";
-    parsed.hash = "";
-    root = parsed.href;
-  } catch {
-    root = root.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, "$1");
-  }
-  return root.replace(/\/+$/, "").replace(/\/api$/i, "").replace(/\/+$/, "");
-}
-__name(challengeWebBase, "challengeWebBase");
-function publicChallengeUrl(apiBase, challengeId) {
-  return `${challengeWebBase(apiBase)}/challenge/${encodeURIComponent(challengeId)}`;
-}
-__name(publicChallengeUrl, "publicChallengeUrl");
-
 // src/client/tasks/list.js
 var React28 = __toESM(require("react"), 1);
 function TaskSummaryRow({ session, attempts, selected, onSelect, onOpen, selectRef }) {
@@ -13784,7 +14221,9 @@ function taskAttemptIds2(state) {
   return ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
 }
 __name(taskAttemptIds2, "taskAttemptIds");
-function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], account, overview, setOverview, historyCount, attempts, query, t }) {
+function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], account, overview, setOverview, historyCount, attempts, query, t: hostText }) {
+  usePluginLanguage();
+  const t = resolveText(hostText);
   const scope = useRequestScope([baseUrl, challengeId, account, query]);
   const [history, setHistory] = React28.useState({ items: [], nextCursor: null, loaded: false });
   const [busy, setBusy] = React28.useState(false);
@@ -13897,7 +14336,8 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
       const id = Number(item.id);
       const latest2 = id === latestId;
       const attempt = latest2 ? receipt : attempts?.[attemptKey({ baseUrl, challengeId }, id)]?.attempt;
-      const progress = receiptProgress(withHistoryAttempt(item, attempt, { latest: latest2, closed: closedIds.includes(id) }), t, { bundleMissing: missing.has(id) });
+      const merged = withHistoryAttempt(item, attempt, { latest: latest2, closed: closedIds.includes(id) });
+      const progress = receiptProgress(merged, t, { bundleMissing: missing.has(id) });
       const created = Number.isFinite(Date.parse(item.createdAt)) ? new Date(item.createdAt).toLocaleString(msg("zh-CN", "en-US"), { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : msg("提交时间未知", "Submission time unknown");
       const own = linked.has(id);
       return h(
@@ -13913,6 +14353,8 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
           "div",
           { className: "pg-history-side" },
           h("span", { className: "pg-badge", "data-tone": progress.badgeTone }, progress.badgeText),
+          quotaBadge(merged),
+          subtypeBadge(merged),
           h("span", { className: "pg-badge", "data-tone": own ? "success" : "neutral" }, own ? msg("本对话", "This chat") : msg("未关联到对话", "Unlinked to this chat")),
           h("span", { className: "pg-badge pg-identity", "data-tone": "neutral" }, item.identity === "agent" ? msg("Agent 账号 · ", "Agent account · ") + (item.agentName || item.authorName || msg("未命名", "Unnamed")) : msg("本人", "My account"))
         )
@@ -13978,7 +14420,9 @@ function ArchivedTaskRow({ session, archive, buttonRef }) {
   );
 }
 __name(ArchivedTaskRow, "ArchivedTaskRow");
-function TaskDetailDrawer({ session, projection, close, query, webBase, archive, focusFallback, ...props }) {
+function TaskDetailDrawer({ session, projection, close, query, webBase, archive, focusFallback, t: hostText, ...props }) {
+  usePluginLanguage();
+  const t = resolveText(hostText);
   const focus = useDrawerFocus(focusFallback);
   const dismiss = /* @__PURE__ */ __name(() => {
     focus.restore();
@@ -14044,7 +14488,7 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
       h(TaskArchiveControl, { session, archive }),
       // An archived task is read-only here: its state and history, without the check and confirm controls,
       // which would act on a conversation DSH has archived.
-      archived ? h("p", { className: "pg-note pg-archived-note" }, msg("此任务已归档。DSH 不会打开已归档的对话；撤销后才能向任务 Agent 请求提交。", "This task is archived. Unarchive it to open the chat in DSH and ask its Agent to submit.")) : h(SelectedTask, { key: session.id, session, projection, ...props, historyCount: countBySubmit ? historyCount : void 0 }),
+      archived ? h("p", { className: "pg-note pg-archived-note" }, msg("此任务已归档。DSH 不会打开已归档的对话；撤销后才能向任务 Agent 请求提交。", "This task is archived. Unarchive it to open the chat in DSH and ask its Agent to submit.")) : h(SelectedTask, { key: session.id, session, projection, ...props, t, historyCount: countBySubmit ? historyCount : void 0 }),
       historyChallenge && query ? h(AttemptHistory, {
         key: historyKey,
         account: props.account,
@@ -14059,7 +14503,7 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
         closedIds,
         attempts: props.attempts,
         query,
-        t: props.t
+        t
       }) : null
     )
   );
@@ -14203,11 +14647,12 @@ var submitCss = `
   .pg-submit-table-scroll tbody tr { cursor:pointer }
   .pg-submit-table-card table { width:100%; min-width:0; border-collapse:separate; border-spacing:0; table-layout:fixed; }
   .pg-submit-table-card :is(td,th) { padding:12px 8px; text-align:start; }
-  .pg-submit-table-card :is(td,th):first-child { padding-inline-start:14px; width:38px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):first-child { padding-inline-start:14px; width:68px; white-space:nowrap; }
   .pg-submit-table-card :is(td,th):last-child { padding-inline-end:14px; text-align:end; }
   .pg-submit-table-card :is(td,th):nth-child(2) { width:68px; white-space:nowrap; font-weight:500; }
   .pg-submit-table-card :is(td,th):nth-child(3) { width:auto; }
   .pg-submit-table-card :is(td,th):nth-child(4) { width:clamp(118px,21cqi,168px); white-space:nowrap; }
+  .pg-submit-table-card td:nth-child(4) { white-space:normal; }
   .pg-submit-table-card :is(td,th):nth-child(5) { width:clamp(74px,14cqi,114px); white-space:nowrap; }
   .pg-submit-table-card :is(td,th):nth-child(6) { width:92px; white-space:nowrap; }
   .pg-submit-table-card :is(td,th):nth-child(7) { width:92px; white-space:nowrap; }
@@ -14232,6 +14677,10 @@ var submitCss = `
   .pg-submit-table-card tr[data-selected=true] td button,.pg-submit-table-card tr[data-selected=true] .pg-submit-score-cell strong { color:var(--pg-accent); }
   .pg-submit-table-card tr[data-selected=true] td:first-child { box-shadow:inset 3px 0 0 var(--pg-accent); }
   .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status { display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:24px; overflow:hidden; padding:3px 9px; border:1px solid var(--pg-control-line); border-radius:999px; background:var(--pg-inset); color:var(--pg-muted); white-space:nowrap; font-size:12px; font-weight:500; line-height:1.35; }
+  .pg-submit-status-stack { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; min-width:0; max-width:100%; }
+  .pg-submit-status-tags { display:flex; flex-wrap:wrap; align-items:center; gap:4px; max-width:100%; }
+  .pg-score-badges { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:6px; }
+  .pg-submit-scorecard .pg-queue-box,.pg-submit-scorecard .pg-diag-box { margin-top:0; }
   .pg-submit-status-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status:is([data-tone=scored],[data-tone=success],[data-tone=neutral]) { border-color:var(--pg-success-line); background:var(--pg-success-soft); color:var(--pg-success); }
   .pg-submit-page :is(.pg-submit-table-card,.pg-submit-task-history) .pg-submit-status:is([data-tone=info],[data-tone=evaluating],[data-tone=active],[data-tone=running]) { border-color:var(--pg-info-line); background:var(--pg-info-soft); color:var(--pg-info); }
@@ -14333,8 +14782,9 @@ var button4 = /* @__PURE__ */ __name((label2, onClick, props) => h("button", { t
 var historyContext = /* @__PURE__ */ __name(() => msg("当前账号 · 包括在终端或其他工具中完成的提交", "Current account · Includes submissions made in the terminal and other tools"), "historyContext");
 var description = /* @__PURE__ */ __name(() => msg("按时间从新到旧 · 包括在终端和其他工具中完成的提交", "Newest first · Includes submissions made in the terminal and other tools"), "description");
 var summaryText = /* @__PURE__ */ __name((value) => cleanDetail(value, { preserveLayout: true }).replace(/^[ \t]{0,3}\[[^\]\r\n]+\]:[^\r\n]*$/gm, "").replace(/!?\[([^\]\r\n]*)\](?:\((?:[^\s()]|\([^\s()]*\))*(?:[ \t]+["'][^"'\r\n]*["'])?\)?|\[[^\]\r\n]*\])/g, "$1").replace(/^[ \t]*(?:>[ \t]*)+/gm, "").replace(/^[ \t]{0,3}(?:#{1,6}(?:[ \t]+|$)|[-+*][ \t]+|\d+[.)][ \t]+)/gm, "").replace(/[ \t]+#{1,6}[ \t]*$/gm, "").replace(/^[ \t]{0,3}(?:=+|-+)[ \t]*$/gm, "").replace(/`+|\*+|~{2,}/g, "").replace(/(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, "").trim(), "summaryText");
+var attemptChallengeTitle = /* @__PURE__ */ __name((attempt) => msg(attempt?.challengeTitleZh || attempt?.challengeTitle, attempt?.challengeTitle || attempt?.challengeTitleZh) || attempt?.challengeId, "attemptChallengeTitle");
 function resultSummary(attempt, topScore) {
-  const title = cleanDetail(summaryText(attempt.challengeTitle)) || msg("Playground 赛题", "Playground challenge");
+  const title = cleanDetail(summaryText(msg(attempt?.challengeTitleZh || attempt?.challengeTitle, attempt?.challengeTitle || attempt?.challengeTitleZh))) || msg("Playground 赛题", "Playground challenge");
   const { finalScore: finalScore2, scoring } = attemptScore(attempt);
   const benchmark = Number.isFinite(topScore) ? finalScore2 >= topScore ? msg("（已追平或领先公开榜最高分）", " (Matched or exceeded the top public score)") : msg(
     `（距公开榜首差 ${formatAttemptScore(Number((topScore - finalScore2).toPrecision(12)))}）`,
@@ -14413,6 +14863,7 @@ function useHistory(query, active, context, limit2) {
         counts: result.submissionCounts,
         scoringTotals: result.scoringTotals,
         challenges: result.challenges,
+        challengeTitles: result.challengeTitles,
         partial: result.partial
       });
     } catch (failure) {
@@ -14433,12 +14884,23 @@ function observationOf(attempt) {
   return JSON.stringify([
     attempt.updatedAt,
     attempt.scoringQueue?.workerReceivedAt ?? attempt.lastWorkerReceivedAt,
+    attempt.scoringQueue?.stage,
+    attempt.scoringQueue?.queuePosition,
+    attempt.scoringQueue?.waitingSeconds,
     attempt.status,
     attempt.bundleStatus,
+    attempt.execStatus,
+    attempt.jobId,
     attempt.bundleNotReceived,
+    attempt.lateZeroSettled,
+    attempt.countsTowardQuota,
+    attempt.nonScoredSubtype,
+    attempt.zeroReason,
+    attempt.workerStatus,
     attempt.submissionState,
     scoring.state,
     scoring.workerStatus,
+    scoring.zeroReason,
     scoreIsFinal,
     finalScore2,
     referenceScore,
@@ -14449,6 +14911,7 @@ __name(observationOf, "observationOf");
 function olderDetail(summary2, detail) {
   const order = compareAttemptRevisions(summary2, detail);
   if (order) return order < 0;
+  if (supersedesTransientLateZero(summary2, detail)) return false;
   const before = attemptScore(summary2);
   const after = attemptScore(detail);
   if (before.scoreIsFinal || before.failed || summary2.bundleNotReceived === true) {
@@ -14580,6 +15043,8 @@ function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, o
       { key: rowKey(row.attempt), className: "pg-submit-history-row" },
       button4(`#${row.attempt.id}`, () => pick(row.attempt), { className: "pg-submit-link" }),
       statusBadge(row),
+      quotaBadge(row.attempt),
+      subtypeBadge(row.attempt),
       relationLabel(row),
       h("time", null, displayTime(row.attempt.createdAt)),
       historyScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax)
@@ -14928,8 +15393,9 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
       h(
         "div",
         { className: "pg-score-title" },
-        h("h2", { tabIndex: headingRef ? -1 : void 0, ref: headingRef }, value.challengeTitle || attempt.challengeTitle || attempt.challengeId),
-        h("p", null, `#${attempt.id} · ${status}`)
+        h("h2", { tabIndex: headingRef ? -1 : void 0, ref: headingRef }, attemptChallengeTitle(value) || attemptChallengeTitle(attempt)),
+        h("p", null, `#${attempt.id} · ${status}`),
+        quotaBadge(value) || subtypeBadge(value) ? h("div", { className: "pg-score-badges" }, quotaBadge(value), subtypeBadge(value)) : null
       ),
       onClose ? h("button", {
         type: "button",
@@ -15026,6 +15492,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         );
       })
     ) : null,
+    scoringQueueBlock(value, { formatTime: displayTime }),
+    evaluationDiagnosticsBlock(value),
     current.error ? h("p", { className: "pg-error", role: "alert" }, current.error) : h(
       "div",
       { className: "pg-submit-feedback" },
@@ -15249,10 +15717,15 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
               h("td", null, button4(`#${attempt.id}`, () => pick(attempt), { className: "pg-submit-link", "aria-pressed": selected })),
               h(
                 "td",
-                { className: "pg-submit-challenge", title: attempt.challengeTitle || attempt.challengeId },
-                h("span", null, attempt.challengeTitle || attempt.challengeId)
+                { className: "pg-submit-challenge", title: attemptChallengeTitle(attempt) },
+                h("span", null, attemptChallengeTitle(attempt))
               ),
-              h("td", null, statusBadge(row)),
+              h("td", null, h(
+                "div",
+                { className: "pg-submit-status-stack" },
+                statusBadge(row),
+                quotaBadge(attempt) || subtypeBadge(attempt) ? h("div", { className: "pg-submit-status-tags" }, quotaBadge(attempt), subtypeBadge(attempt)) : null
+              )),
               h("td", null, relationLabel(row)),
               h("td", null, h("time", null, displayTime(attempt.createdAt))),
               h(
@@ -15327,7 +15800,7 @@ function SubmitPage({
   run,
   submission,
   submissionChanges,
-  t,
+  t: hostText,
   taskFeedback,
   diagnostics,
   validationFlow,
@@ -15335,6 +15808,8 @@ function SubmitPage({
   onSelectSubmission,
   renderFactorySlot
 }) {
+  usePluginLanguage();
+  const t = resolveText(hostText);
   const [tab, setTab] = React29.useState({});
   const failed = Boolean(destinationError);
   const pending = resolution?.kind === "pending";
@@ -15609,7 +16084,7 @@ function SubmitPage({
     }),
     taskContent
   );
-  const challengeOptions = history.challenges || [...new Map((history.items || []).map(({ challengeId, challengeTitle: challengeTitle2 }) => [challengeId, challengeTitle2])).entries()];
+  const challengeOptions = history.challengeTitles ? history.challengeTitles.map(([id, entry]) => [id, msg(entry?.titleZh || entry?.title, entry?.title || entry?.titleZh)]) : history.challenges || [...new Map((history.items || []).map((item) => [item.challengeId, attemptChallengeTitle(item)])).entries()];
   const filters = view === "scores" && verified ? h(
     "div",
     { className: "pg-submit-filters" },
@@ -15695,8 +16170,9 @@ function SubmitPage({
 __name(SubmitPage, "SubmitPage");
 
 // src/client/workbench.js
-function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, controllerRowsPending, controllerWorkspaceId, submissionDestination, account, accountName, authStatus, authRevision, catalogDestination, login, previewToken, saveToken, clearToken, credentialChanges, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
+function PlaygroundWorkbench({ libraryOnly, section, active = true, t: hostText, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, controllerRowsPending, controllerWorkspaceId, submissionDestination, account, accountName, authStatus, authRevision, catalogDestination, login, previewToken, saveToken, clearToken, credentialChanges, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
+  const t = resolveText(hostText);
   const catalog = useSessions((state) => state);
   const workspaceSnapshot = typeof useWorkspaces === "function" ? useWorkspaces((value) => value) : void 0;
   const archivedIds = workspaceSnapshot?.archivedSessionIds;
@@ -15984,7 +16460,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
     refreshProjections,
     run,
     query,
-    ...props
+    ...props,
+    t
   });
   return h(
     "main",
@@ -16110,7 +16587,8 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, useSessions,
         webBase,
         account,
         archive: archive && { ...archive, archived: archivedSet.has(session.id), error: archiveError.id === session.id ? archiveError.message : "" },
-        ...props
+        ...props,
+        t
       }) : null,
       section === "submissions" ? null : h(
         "details",
@@ -16182,12 +16660,12 @@ function PlaygroundCommandCard({ node, sessionId, openTask, openWorkbench }) {
     ...catalog ? {
       [msg("比赛数量", "Competitions")]: competitionCount,
       [msg("赛题数量", "Challenges")]: challengeCount,
-      [msg("当前页赛题", "Challenges on this page")]: challenges.slice(0, 12).map((item) => commandFact(item.titleZh || item.title || item.id)).filter((title) => title !== void 0)
+      [msg("当前页赛题", "Challenges on this page")]: challenges.slice(0, 12).map((item) => commandFact(msg(item.titleZh || item.title, item.title || item.titleZh) || item.id)).filter((title) => title !== void 0)
     } : {},
     ...workflow?.task ? { [msg("赛题", "Challenge")]: commandFact(workflow.task.title) } : {},
     ...workflow?.mode ? { [msg("工作模式", "Work mode")]: workflow.mode === "author" ? msg("出题", "Author") : msg("参赛", "Participant") } : {},
     ...workflow?.submission ? { [msg("交接状态", "Handoff status")]: commandFact(workflow.submission.status) } : {},
-    ...workflow?.prepared ? { [msg("赛题", "Challenge")]: commandFact(workflow.prepared.challenge?.title), [msg("材料数量", "Materials")]: commandFact(workflow.prepared.files?.length), [msg("提交状态", "Submission status")]: msg("历史记录，不参与当前提交", "Historical record only") } : {},
+    ...workflow?.prepared ? { [msg("赛题", "Challenge")]: commandFact(msg(workflow.prepared.challenge?.titleZh || workflow.prepared.challenge?.title, workflow.prepared.challenge?.title || workflow.prepared.challenge?.titleZh)), [msg("材料数量", "Materials")]: commandFact(workflow.prepared.files?.length), [msg("提交状态", "Submission status")]: msg("历史记录，不参与当前提交", "Historical record only") } : {},
     ...hasReceipt ? {
       [msg("提交编号", "Submission ID")]: attemptId,
       [msg("评测状态", "Evaluation status")]: evaluationState,

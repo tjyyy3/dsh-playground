@@ -558,3 +558,129 @@ test('[review-142c] shows the Forge output diagnosis for a blank file and blocks
   }
   assert.equal(packageCalls, 0);
 });
+
+test('PlaygroundCommandCard respects active language for challenge titles and keeps historical fallbacks', async (t) => {
+  const payload = {
+    playgroundCatalog: {
+      competitions: { total: 1 },
+      challenges: {
+        total: 3,
+        items: [
+          { id: 'c1', title: 'English Title', titleZh: '中文标题' },
+          { id: 'c2', titleZh: '仅中文标题' },
+          { id: 'c3' },
+        ],
+      },
+    },
+    playgroundWorkflow: {
+      kind: 'prepared',
+      prepared: {
+        challenge: { title: 'Prepared English', titleZh: '准备中文' },
+        files: [{ path: 'a.txt' }],
+      },
+    },
+  };
+  for (const [language, expectedPages, expectedPrepared] of [
+    ['en', ['English Title', '仅中文标题', 'c3'], 'Prepared English'],
+    ['zh', ['中文标题', '仅中文标题', 'c3'], '准备中文'],
+  ]) {
+    await t.test(language, async (t) => {
+      const f = await clientFixture(t, {}, {
+        localStorage: { getItem: (key) => key.endsWith('ui-language') ? language : null },
+      });
+      const Card = f.registrations.get('playground').Component;
+      const tree = f.render(Card, { node: { name: 'playground', outcome: { kind: 'success', text: JSON.stringify(payload) } } });
+      const details = JSON.parse(text(f.find(tree, (node) => node.type === 'pre')));
+      const pageKey = language === 'en' ? 'Challenges on this page' : '当前页赛题';
+      const challengeKey = language === 'en' ? 'Challenge' : '赛题';
+      assert.deepEqual(details[pageKey], expectedPages);
+      assert.equal(details[challengeKey], expectedPrepared);
+    });
+  }
+});
+
+test('PlaygroundToolCard uses plugin English override even when host t returns Chinese', async (t) => {
+  const f = await localizedFixture(t, {}, {
+    localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null },
+  });
+  const Card = f.registrations.get('playground_get_attempt').Component;
+  const tree = f.render(Card, {
+    phase: 'result',
+    toolName: 'playground_get_attempt',
+    t: f.zh,
+    block: {
+      meta: {
+        playground: {
+          ok: true,
+          id: 9,
+          challengeId: 'c1',
+          status: 'scored',
+          score: 95,
+          scoringState: { state: 'final', scoreIsFinal: true, displayScore: 95 },
+        },
+      },
+    },
+  });
+  const rendered = text(tree);
+  assert.match(rendered, /Evaluation results/);
+  assert.match(rendered, /Final score: 95/);
+  assert.match(rendered, /Status reflects this query/);
+  assert.doesNotMatch(rendered, /[\u4e00-\u9fff]/);
+});
+
+test('attempt tool cards display lightweight quota badges, scoringQueue with >2h hint, and diagnostic details in zh and en', async (t) => {
+  for (const [lang, expectedFree, expectedCharged, hintRegex] of [
+    ['zh', '不扣次', '占名额', /等待已超过 2 小时/],
+    ['en', 'No quota', 'Quota used', /Waiting over 2 hours/],
+  ]) {
+    const f = await clientFixture(t, {}, lang === 'en'
+      ? { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } }
+      : {});
+    const Card = f.registrations.get('playground_get_attempt').Component;
+    const renderCard = (data) => f.render(Card, {
+      phase: 'result',
+      toolName: 'playground_get_attempt',
+      block: { meta: { playground: { ok: true, id: 901, challengeId: 'demo', ...data } } },
+    });
+
+    const longWaitCard = renderCard({
+      status: 'submitted',
+      countsTowardQuota: false,
+      nonScoredSubtype: 'evaluation_error',
+      zeroReason: 'missing_output',
+      workerStatus: 'oom_killed',
+      scoringState: { state: 'queued', scoreIsFinal: false, zeroReason: 'missing_output', workerStatus: 'oom_killed' },
+      scoringQueue: { stage: 'awaiting_receipt', queuePosition: 4, waitingSeconds: 8000, submittedAt: '2026-12-10T01:00:00Z' },
+    });
+    const freePill = f.find(longWaitCard, (node) => node.props?.className === 'pg-quota-pill');
+    assert.equal(text(freePill), expectedFree);
+    assert.equal(freePill.props['data-quota'], 'free');
+    assert.equal(text(f.find(longWaitCard, (node) => node.props?.className === 'pg-subtype-pill')), 'evaluation_error');
+    const queueBox = f.find(longWaitCard, (node) => node.props?.className === 'pg-queue-box');
+    assert.match(text(queueBox), /#4/);
+    assert.match(text(f.find(queueBox, (node) => node.props?.className === 'pg-queue-hint')), hintRegex);
+    const diagBox = f.find(longWaitCard, (node) => node.props?.className === 'pg-diag-box');
+    assert.match(text(diagBox), /missing_output/);
+    assert.match(text(diagBox), /oom_killed/);
+
+    // Short wait or workerReceivedAt present shows queue box without >2h hint; countsTowardQuota=true renders charged pill.
+    const shortCard = renderCard({
+      status: 'submitted',
+      countsTowardQuota: true,
+      scoringState: { state: 'queued', scoreIsFinal: false },
+      scoringQueue: { stage: 'queued', queuePosition: 2, waitingSeconds: 3600 },
+    });
+    const chargedPill = f.find(shortCard, (node) => node.props?.className === 'pg-quota-pill');
+    assert.equal(text(chargedPill), expectedCharged);
+    assert.equal(chargedPill.props['data-quota'], 'charged');
+    assert.equal(f.find(shortCard, (node) => node.props?.className === 'pg-queue-hint'), undefined);
+
+    const receivedCard = renderCard({
+      status: 'submitted',
+      scoringState: { state: 'queued', scoreIsFinal: false },
+      scoringQueue: { stage: 'queued', queuePosition: 1, waitingSeconds: 9000, workerReceivedAt: '2026-12-10T02:00:00Z' },
+    });
+    assert.equal(f.find(receivedCard, (node) => node.props?.className === 'pg-quota-pill'), undefined);
+    assert.equal(f.find(receivedCard, (node) => node.props?.className === 'pg-queue-hint'), undefined);
+  }
+});

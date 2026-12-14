@@ -7,6 +7,7 @@ import { h } from '../shared/react.js';
 import { BookmarkButton } from '../shared/bookmarks.js';
 import { openWebButton, statusTone } from '../shared/display.js';
 import { challengeDetailCss } from './styles.js';
+import { publicDiscussUrl } from '../../../lib/links.js';
 import { detectStatementLimit } from '../../../lib/submission/policy.js';
 
 // Right-side drawer for one catalog challenge. It reads the detail once when it opens, through the
@@ -271,6 +272,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
         handoff ? h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true }) : null,
         requestTask ? h('button', { type: 'button', className: handoff ? 'pg-button' : 'pg-button pg-primary', disabled: detail?.contentGated === true || handoff?.gatedIds?.has(challengeId) || undefined,
           onClick: () => { dismiss(); requestTask({ id: challengeId, title, mode: 'participate' }); } }, msg('开始参赛任务', 'Start participation task')) : null,
+        openWebButton(publicDiscussUrl(baseUrl), undefined, { label: msg('讨论区', 'Discuss'), className: 'pg-detail-discuss' }),
         openWebButton(detail?.webUrl || challenge.webUrl, title, { label: msg('在网页中查看', 'View on the web'), className: 'pg-detail-web' }))));
 }
 

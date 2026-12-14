@@ -1,4 +1,5 @@
-import { msg } from '../shared/preferences.js';
+import { currentLanguage, msg, usePluginLanguage } from '../shared/preferences.js';
+import { resolveText } from '../shared/locale.js';
 import { webRootOf } from '../shared/display.js';
 import * as React from 'react';
 import { h } from '../shared/react.js';
@@ -13,6 +14,105 @@ const noSubscription = () => () => {};
 const activeSubmissionStatuses = ['dispatching', 'dispatched', 'created', 'unknown'];
 const cancellableStatuses = ['awaiting_user', ...activeSubmissionStatuses];
 const materialReferenceKeys = ['outputs_path', 'bundle_path', 'trace_path', 'manifest_path'];
+const POLICY_REASON_TEXT = {
+  statement_limit: ['题面写了提交次数限制', 'The challenge statement specifies a submission limit'],
+  quota_used_today: ['今天已有占名额的提交', 'Today already has a submission counted toward quota'],
+  platform_limit: ['平台曾返回提交次数上限（HTTP 429）', 'The platform returned a submission limit error (HTTP 429)'],
+};
+const HOST_REASON_ZH_TO_EN = new Map(Object.values(POLICY_REASON_TEXT));
+const HOST_ANNOUNCEMENT_RE = /^将以(Agent 账号|本人账号)向「(.*)」[（(]([^）)]+)[）)]新建提交（(.+)；题面(写了|没有写)次数限制）$/;
+const HOST_COUNTED_RE = /^今天(已核实|已提交) (\d+) 次，(占名额次数未知|占名额 (\d+) 次)(（可能不完整）)?$/;
+const RECOVERY_WITH_IDS_RE = /^已解除本次交接状态。这不会停止 Agent，也不撤回任何已发生的服务器写入。提交编号 (#\d+(?:、#\d+)*) 仍保留并跟踪。再次提交前先核对原请求，不要盲目另建。$/;
+const SUBMISSION_MESSAGES = new Map([
+  ['操作已取消，未派发请求。', 'Canceled. No request was dispatched.'],
+  ['无法重新核实所选任务、工作区或浏览器权限，未派发提交。请重新选择方案。', 'Could not re-verify the selected task, workspace, or browser permissions. Submission was not dispatched. Choose a solution again.'],
+  ['宿主拒绝了本次交接，未启动这次提交。', 'The host rejected this handoff. No submission was started.'],
+  ['宿主没有确认接收本次请求。', 'The host did not confirm receiving this request.'],
+  ['已交给本任务 Agent。尚未取得新的提交编号。', 'Handed off to the task Agent. Awaiting a submission ID.'],
+  ['交接结果未知。请先核对任务对话和已有提交，不能直接再次创建。', 'The handoff outcome is unknown. Check the task chat and existing submissions before creating another.'],
+  ['用户取消交接，未向 Agent 派发这次提交请求。', 'Canceled by user. The submission request was not sent to the Agent.'],
+  ['配额请求已失效，未派发提交。请重新发起请求。', 'The quota confirmation expired before dispatch. Start the request again.'],
+  ['配额请求已失效，未派发提交。', 'The quota confirmation expired before dispatch.'],
+  ['账号、任务、材料引用或提交次数已变化，请重新请求提交并核对。', 'The account, task, material references, or submission counts changed. Request the submission again and review.'],
+  ['待确认的提交请求或材料引用已变化，请重新核对。', 'The pending submission request or material references changed. Review again.'],
+  ['当前提交操作仍在处理，请等待交接结果。', 'The current submission action is still running. Wait for the handoff result.'],
+  ['本宿主仍在派发这次请求，请等待交接结果后再取消。', 'This host is still dispatching the request. Wait for the handoff result before canceling.'],
+  ['这次请求当前不能取消。取消不能撤回服务器写入。', 'This request cannot be canceled now. Cancellation cannot undo server writes.'],
+  ['本次请求仍在处理或结果未知，请先核对，不重复派发。', 'This request is still in progress or its outcome is unknown. Check it first instead of dispatching again.'],
+  ['未知提交操作。', 'Unknown submission action.'],
+  ['本次提交有配额风险，请在工作台答复后继续。尚未派发给 Agent。', 'This submission carries quota risk. Reply in the workbench to continue. It has not been sent to the Agent.'],
+  ['无法核对原提交账号、平台或工作区，请重新请求提交。', 'Could not verify the original submission account, platform, or workspace. Request the submission again.'],
+  ['无法核对提交账号，未派发请求。', 'Could not verify the submission account. The request was not dispatched.'],
+  ['请在已有的参赛任务对话中提交。', 'Submit from an existing participation task chat.'],
+  ['无法读取当前任务的题目要求，未派发提交。', 'Could not read the challenge requirements for this task. Submission was not dispatched.'],
+  ['宿主的任务交接能力不可用，未派发本次请求。', 'The host handoff service is unavailable. The request was not dispatched.'],
+  ['任务或回执的平台地址与当前平台不一致，请核对原任务的平台设置。', 'The task or receipt platform differs from the current platform. Check the original task platform settings.'],
+  ['任务与回执的赛题不一致，请核对原回执。', 'The task challenge does not match its receipt. Check the original receipt.'],
+  ['此对话是工作区主控。请在独立的赛题任务对话中管理赛题、记录材料引用或请求提交。', 'This chat is the workspace controller. Manage the challenge, record material references, or request submission in a separate challenge task chat.'],
+  ['当前账号已更改，请重新核对登录状态。', 'The current account changed. Re-check your sign-in status.'],
+  ['已解除本次交接状态。这不会停止 Agent，也不撤回任何已发生的服务器写入。服务器是否创建过提交仍需核对。再次提交前先核对原请求，不要盲目另建。', 'Handoff cleared. This does not stop the Agent or undo completed server writes. Check whether a submission was created on the server before submitting again.'],
+  ['Agent 未提供进一步详情。', 'The Agent provided no further details.'],
+]);
+
+function localizeSubmissionMessage(value) {
+  if (typeof value !== 'string' || !value) return '';
+  if (currentLanguage() !== 'en') return value;
+  const mapped = SUBMISSION_MESSAGES.get(value);
+  if (mapped) return mapped;
+  const recovery = RECOVERY_WITH_IDS_RE.exec(value);
+  if (recovery) {
+    const ids = recovery[1].replace(/、/g, ', ');
+    return `Handoff cleared. This does not stop the Agent or undo completed server writes. Submission IDs ${ids} remain tracked. Verify the original request before submitting again.`;
+  }
+  return value;
+}
+
+function policyAnnouncementText(policy) {
+  const raw = policy?.announcement;
+  if (typeof raw !== 'string' || !raw) return '';
+  if (currentLanguage() !== 'en') return raw;
+  const match = HOST_ANNOUNCEMENT_RE.exec(raw);
+  if (!match) return raw;
+  const [, identityZh, title, id, countedZh, statementZh] = match;
+  const identity = identityZh === 'Agent 账号' ? 'an Agent account' : 'your account';
+  let counted;
+  if (countedZh === '今天的提交次数未能读取') {
+    counted = 'today’s submission count could not be read';
+  } else {
+    const countedMatch = HOST_COUNTED_RE.exec(countedZh);
+    if (!countedMatch) return raw;
+    const [, verbZh, total, quotaZh, quotaCount, partialZh] = countedMatch;
+    const verb = verbZh === '已核实' ? 'verified' : 'submitted';
+    const quota = quotaZh === '占名额次数未知' ? 'quota usage unknown' : `${quotaCount} counted toward quota`;
+    counted = `${total} ${verb} today, ${quota}${partialZh ? ' (may be incomplete)' : ''}`;
+  }
+  const statement = statementZh === '写了' ? 'statement specifies a limit' : 'no limit stated in challenge';
+  return `A new submission will be created with ${identity} for “${title}” (${id}) (${counted}; ${statement}).`;
+}
+
+function policyReasonText(policy) {
+  const codes = Array.isArray(policy?.reasons) ? policy.reasons : [];
+  if (codes.length && codes.every((reason) => Object.hasOwn(POLICY_REASON_TEXT, reason))) {
+    const mapped = codes.map((reason) => POLICY_REASON_TEXT[reason]);
+    return msg(mapped.map(([zh]) => zh).join('；'), mapped.map(([, en]) => en).join('; '));
+  }
+  const raw = typeof policy?.reasonText === 'string' ? policy.reasonText : '';
+  if (!raw) return msg('本次提交有配额风险', 'This submission may count against your quota');
+  if (currentLanguage() !== 'en') return raw;
+  const parts = raw.split('；');
+  if (parts.some((part) => HOST_REASON_ZH_TO_EN.has(part))) {
+    return parts.map((part) => HOST_REASON_ZH_TO_EN.get(part) ?? part).join('; ');
+  }
+  return raw;
+}
+
+function submissionRequestMessage(request, { prefixAgent = false } = {}) {
+  const text = localizeSubmissionMessage(request?.message);
+  if (!text) return '';
+  return prefixAgent && request?.reportedBy === 'agent'
+    ? msg(`Agent 报告：${text}`, `Agent report: ${text}`)
+    : text;
+}
 
 function savedMaterialReferences(materials) {
   if (!materials || typeof materials !== 'object' || Array.isArray(materials)) return;
@@ -30,8 +130,10 @@ function useAttentionPresence(report, present) {
   }, [report, present]);
 }
 
-function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId, running, allowed, run, submission, t, inline, renderInline, historyCount,
+function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId, running, allowed, run, submission, t: hostText, inline, renderInline, historyCount,
   account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, submissionChanges, rail, controllerDetail, refreshProjections, completionScope, reportAttention, evaluationReview, openEvaluationChat }) {
+  usePluginLanguage();
+  const t = resolveText(hostText);
   const task = state?.task;
   const receipt = state?.receipt;
   const progress = receiptProgress(receipt, t, { running });
@@ -95,7 +197,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         update({
           busy: false,
           submissionFailure: result.ok === false && submits,
-          error: result.ok === false ? result.error?.message || result.note || msg('操作未完成', 'Operation did not finish') : '',
+          error: result.ok === false ? localizeSubmissionMessage(result.error?.message || result.note) || msg('操作未完成', 'Operation did not finish') : '',
           ...(result.submission ? { request: result.submission } : {}),
         });
       }
@@ -271,7 +373,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
               'data-action': review ? 'confirm-evaluation-submission' : undefined, onClick: requestSubmission },
             review ? msg('确认提交评测', 'Confirm evaluation submission') : msg('提交', 'Submit')),
             cancel, h('p', { className: 'pg-note' }, stages[request?.status] || announcement)),
-          request?.message ? h('p', { className: 'pg-note' }, request.message) : null));
+          request?.message ? h('p', { className: 'pg-note' }, submissionRequestMessage(request)) : null));
     return renderInline({ state, request, controls, error, allowed, showSubmissionCounts: Boolean(task && task.mode !== 'author' && !risk) });
   }
   return h('section', { className: 'pg-guide pg-workflow', 'aria-label': msg('Playground 任务', 'Playground task') },
@@ -293,13 +395,13 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     request ? h('div', { className: 'pg-confirm', role: 'status',
       ...(controllerDetail && showQuota ? { id: quotaCard, tabIndex: -1 } : {}) },
       h('p', { className: 'pg-note' }, request.status === 'not_created' && request.recovery ? msg('已解除交接状态，服务器结果待核对', 'Handoff cleared. The server outcome still needs verification.') : stages[request.status] || request.status),
-      request.policy?.announcement ? h('p', { className: 'pg-note' }, request.policy.announcement) : null,
+      request.policy?.announcement ? h('p', { className: 'pg-note' }, policyAnnouncementText(request.policy)) : null,
       submissionCountsLine(request.counts) ? h('p', { className: 'pg-note' }, submissionCountsLine(request.counts)) : null,
-      request.message ? h('p', { className: 'pg-note' }, request.reportedBy === 'agent' ? msg(`Agent 报告：${request.message}`, `Agent report: ${request.message}`) : request.message) : null,
+      request.message ? h('p', { className: 'pg-note' }, submissionRequestMessage(request, { prefixAgent: true })) : null,
       showQuota ? h(React.Fragment, null,
         h('p', { className: 'pg-confirm-impact' },
           h('span', { className: 'pg-badge', 'data-tone': 'warning' }, msg('等待你答复', 'Waiting for your reply')),
-          msg(`${request.policy?.reasonText || '本次提交有配额风险'}。继续可能消耗提交名额。`, `${request.policy?.reasonText || 'This submission may count against your quota'}. Continuing may use a submission slot.`)),
+          msg(`${policyReasonText(request.policy)}。继续可能消耗提交名额。`, `${policyReasonText(request.policy)}. Continuing may use a submission slot.`)),
         h('div', { className: 'pg-actions' },
           h('button', { className: 'pg-button pg-risk', disabled: decisionDisabled, onClick: () => act({ action: 'confirm_quota', requestId: request.requestId }) }, msg('知悉配额风险，继续本次提交', 'Accept quota risk and continue')))) : null,
       canCancel ? h('button', { className: 'pg-button', disabled: decisionDisabled, onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request')) : null) : null,
