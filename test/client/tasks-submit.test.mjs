@@ -287,6 +287,35 @@ test('[submit-page] computes four totals on the Beijing day boundary and leaves 
   assert.deepEqual(totals({ items: [submitFinal, submitOlder, { ...submitOlder, id: 19, scoringState: undefined, status: 'failed', bundleNotReceived: true }] }), ['3', '1', '2', '1']);
 });
 
+test('[B20] an empty task list initially opens scores but keeps every explicit task destination', async (t) => {
+  const f = await submitFixture(t);
+  const empty = { taskSessions: [], archivedTasks: [], selected: undefined, byId: {}, projections: {} };
+  const tabs = (tree) => findAll(tree, (node) => node.type === 'button' && node.props['aria-pressed'] !== undefined
+    && /^(参赛任务|提交记录与评分)/.test(text(node).replace(/\s+/g, '')));
+  let tree = f.renderElement(f.page, empty);
+  assert.ok(f.component(tree, 'ScoringPane'));
+  assert.deepEqual(tabs(tree).map((node) => node.props['aria-pressed']), [false, true]);
+
+  f.find(tree, (node) => node.type === 'button' && text(node).replace(/\s+/g, '') === '参赛任务0').props.onClick();
+  tree = f.renderElement(f.page, empty);
+  assert.equal(f.component(tree, 'ScoringPane'), undefined);
+  assert.match(text(tree), /暂无参赛任务/);
+  assert.deepEqual(tabs(tree).map((node) => node.props['aria-pressed']), [true, false]);
+  assert.ok(f.component(f.renderElement(f.page, { ...empty, taskSessions: [f.session], byId: { [f.session.id]: f.session },
+    projections: { [f.session.id]: { state: 'ready', values: f.session.projectionValues } } }), 'ScoringPane') === undefined,
+  'a manual task choice remains selected after a task appears');
+
+  const populated = f.renderElement(f.page, {});
+  assert.ok(f.component(populated, 'ScoringPane') === undefined);
+  f.unmount(f.page.type);
+  const archived = f.renderElement(f.page, { taskSessions: [], archivedTasks: [f.session] });
+  assert.equal(f.component(archived, 'ScoringPane'), undefined);
+  f.unmount(f.page.type);
+  const destination = f.renderElement(f.page, { ...empty, destination: { challengeId: 'fixture' }, resolution: { kind: 'bound' } });
+  assert.equal(f.component(destination, 'ScoringPane'), undefined);
+  assert.ok(f.component(destination, 'TaskRail'));
+});
+
 test('[submit-page] compares two explicit final scores and omits dimensions without a scorecard', async (t) => {
   const f = await submitFixture(t);
   const pane = f.renderElement(f.openScores(), { history: { items: [submitFinal, submitOlder] },
@@ -294,6 +323,89 @@ test('[submit-page] compares two explicit final scores and omits dimensions with
   const scorecard = f.renderElement(f.component(pane, 'Scorecard'));
   assert.match(text(scorecard), /总分\s+\+8\.5/);
   assert.equal(findAll(scorecard, (node) => node.props?.className === 'pg-submit-dimensions').length, 0);
+});
+
+test('[B21] the close control expands history and a row restores its scorecard', async (t) => {
+  const f = await submitFixture(t);
+  const pane = f.openScores();
+  let selectedCalls = 0;
+  const render = (overrides = {}) => f.renderElement(pane, { history: { items: [submitFinal, submitOlder] }, onSelectSubmission: () => { selectedCalls += 1; }, ...overrides });
+  const grid = (tree) => f.find(tree, (node) => node.props?.className === 'pg-submit-scoring-grid');
+  const close = (tree) => f.find(tree, (node) => node.type === 'button' && node.props['aria-label'] === '关闭评分详情');
+  let tree = render();
+  let score = f.renderElement(f.component(tree, 'Scorecard'));
+  assert.equal(close(score).props['aria-label'], '关闭评分详情');
+  assert.equal(grid(tree).props['data-score-dismissed'], false);
+  close(score).props.onClick();
+  assert.equal(selectedCalls, 1, 'closing consumes an explicit destination via onSelectSubmission');
+  tree = render({ picked: null });
+  assert.equal(f.component(tree, 'Scorecard'), undefined);
+  assert.equal(grid(tree).props['data-score-dismissed'], true);
+  assert.equal(close(tree), undefined);
+
+  f.find(tree, (node) => node.type === 'tr' && text(node).includes('#20')).props.onClick({ target: { closest: () => null } });
+  tree = render({ picked: submitOlder });
+  assert.equal(f.component(tree, 'Scorecard').props.row.attempt.id, 20);
+  assert.equal(grid(tree).props['data-score-dismissed'], false);
+  close(f.renderElement(f.component(tree, 'Scorecard'))).props.onClick();
+  tree = render({ picked: null });
+  assert.equal(f.component(tree, 'Scorecard'), undefined);
+
+  tree = render({ picked: null, challenge: 'fixture' });
+  assert.equal(f.component(tree, 'Scorecard').props.row.attempt.id, 21);
+  assert.equal(grid(tree).props['data-score-dismissed'], false);
+  close(f.renderElement(f.component(tree, 'Scorecard'))).props.onClick();
+  assert.equal(f.component(render({ account: 'another-account' }), 'Scorecard').props.row.attempt.id, 21,
+    'a new account restores the default selection');
+
+  const en = await submitFixture(t, { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } });
+  const english = en.renderElement(en.component(en.renderElement(en.openScores(), { history: { items: [submitFinal] } }), 'Scorecard'));
+  assert.equal(en.find(english, (node) => node.type === 'button' && node.props['aria-label'] === 'Close scorecard').props.title, 'Close scorecard');
+  const { submitCss } = await import('../../src/client/tasks/submit-styles.js');
+  assert.match(submitCss, /\.pg-submit-scoring-grid\[data-score-dismissed=true\] \{ grid-template-columns:minmax\(0,1fr\); \}/);
+  assert.match(submitCss, /\.pg-workbench\.pg-submit-page \{ padding-bottom:32px; scroll-padding-bottom:32px; \}/);
+  assert.match(submitCss, /\.pg-submit-scoring \{[^}]*padding:[^}]*72px[^}]*scroll-padding-bottom:32px/);
+});
+
+test('[B21] dimension rows wrap cleanly, use 2-decimal precision with raw tooltips, and show a SOTA progress bar', async (t) => {
+  const f = await submitFixture(t);
+  const score = 61.666667;
+  const attempt = { ...submitFinal, scoringState: { ...submitFinal.scoringState, displayScore: score, scoreMax: 100 },
+    scorecard: JSON.stringify({ dimensions: { harbor_replay_executed: 0.61666667, harbor_score: 61.666667 } }) };
+  const card = await f.mount(f.component(f.renderElement(f.openScores(), { history: { items: [attempt] },
+    query: async (input) => input.action === 'challenge_leaderboard' ? { ok: true, challengeId: 'fixture', sampleCount: 10, topScore: 100 } : attempt }), 'Scorecard'));
+  const total = f.find(card, (node) => node.props?.className === 'pg-score-total');
+  assert.equal(text(total), '61.67 / 100');
+  assert.equal(f.find(total, (node) => node.type === 'strong').props.title, '61.666667 / 100');
+  const sotaTrack = f.find(card, (node) => node.props?.className === 'pg-score-sota-track');
+  assert.ok(sotaTrack, 'renders visual SOTA gap track');
+  assert.ok(f.find(sotaTrack, (node) => node.props?.className === 'pg-score-sota-fill'));
+  assert.ok(f.find(sotaTrack, (node) => node.props?.className === 'pg-score-sota-marker'));
+  const dimensions = f.find(card, (node) => node.props?.className === 'pg-submit-dimensions');
+  assert.deepEqual(findAll(dimensions, (node) => node.type === 'li').map((row) => text(row).trim()),
+    ['harbor_replay_executed 0.62', 'harbor_score 61.67']);
+  assert.deepEqual(findAll(dimensions, (node) => node.type === 'strong').map((node) => node.props.title),
+    ['0.61666667', '61.666667']);
+  assert.equal(findAll(dimensions, (node) => node.props?.role === 'progressbar').length, 1);
+
+  const exact = { ...attempt, scoringState: { ...attempt.scoringState, displayScore: 84, scoreMax: 100 },
+    scorecard: JSON.stringify({ dimensions: { tiny_ratio: 0.000012 } }) };
+  const clean = await f.mount(f.component(f.renderElement(f.openScores(), { history: { items: [exact] }, query: async () => exact }), 'Scorecard'));
+  assert.equal(text(f.find(clean, (node) => node.props?.className === 'pg-score-total')), '84 / 100');
+  assert.equal(f.find(f.find(clean, (node) => node.props?.className === 'pg-score-total'), (node) => node.type === 'strong').props.title, undefined);
+  assert.equal(text(f.find(f.find(clean, (node) => node.props?.className === 'pg-submit-dimensions'), (node) => node.type === 'strong')),
+    '0.000012');
+  const overMax = { ...attempt, scoringState: { ...attempt.scoringState, displayScore: 100.000001, scoreMax: 100 } };
+  const overCard = await f.mount(f.component(f.renderElement(f.openScores(), { history: { items: [overMax] }, query: async () => overMax }), 'Scorecard'));
+  assert.equal(text(f.find(overCard, (node) => node.props?.className === 'pg-score-total')), '100');
+  assert.equal(f.find(f.find(overCard, (node) => node.props?.className === 'pg-score-total'), (node) => node.type === 'strong').props.title, '100.000001');
+  const { submitCss } = await import('../../src/client/tasks/submit-styles.js');
+  assert.match(submitCss, /\.pg-score-heading \{ display:flex; flex-wrap:nowrap;/);
+  assert.match(submitCss, /\.pg-submit-dimensions li \{[^}]*grid-template-columns:minmax\(0,1fr\) auto/);
+  assert.match(submitCss, /\.pg-submit-dimensions li > span \{ overflow-wrap:break-word;/);
+  assert.match(submitCss, /\.pg-score-bar-track \{ grid-column:1 \/ -1; height:7px;/);
+  assert.match(submitCss, /\.pg-score-sota-track \{[^}]*height:7px;/);
+  assert.match(submitCss, /\.pg-submit-dimensions strong \{[^}]*white-space:nowrap;[^}]*font-variant-numeric:tabular-nums/);
 });
 
 test('[submit-page] clicking a submission row opens its score while the comparison checkbox remains independent', async (t) => {
@@ -593,7 +705,7 @@ test('[submit-page] shows explicitly supplied numeric dimensions and ignores nar
   const card = await f.mount(f.component(view, 'Scorecard'));
   const dimensions = f.find(card, (node) => node.props?.className === 'pg-submit-dimensions');
   assert.match(text(dimensions), /准确率.*0.*trace.*0.8/);
-  assert.equal(findAll(dimensions, (node) => node.type === 'meter').length, 2);
+  assert.equal(findAll(dimensions, (node) => node.props?.role === 'progressbar').length, 2);
   assert.doesNotMatch(text(dimensions), /note/);
 });
 
@@ -604,7 +716,7 @@ test('[scores] the full drawer shows every dimension while the compact tool card
   const view = f.renderElement(f.openScores(), { history: { items: [submitFinal] }, query: async () => attempt });
   const drawer = await f.mount(f.component(view, 'Scorecard'));
   const dimensions = f.find(drawer, (node) => node.props?.className === 'pg-submit-dimensions');
-  assert.deepEqual(findAll(dimensions, (node) => node.type === 'li').map((row) => text(row).replace(/\s+/g, ' ')), metrics.map(({ label, score }) => `${label} ${score}`));
+  assert.deepEqual(findAll(dimensions, (node) => node.type === 'li').map((row) => text(row).trim()), metrics.map(({ label, score }) => `${label} ${score}`));
   assert.deepEqual(presentationMeta({}, { ok: true, ...attempt }).playground.metrics, metrics.slice(0, 8));
 });
 
@@ -619,24 +731,26 @@ test('[scores] detail and tool card replay the same scale and numeric dimensions
     const view = f.renderElement(pane, { history: { items: [{ ...value, scorecard: undefined }] }, query: async () => value });
     const card = await f.mount(f.component(view, 'Scorecard'));
     const snapshot = f.render(tool, { phase: 'result', toolName: 'playground_get_attempt', block: { meta: presentationMeta({}, { ok: true, ...value }) } });
+    assert.match(text(card), /63\.33 \/ 150/);
+    assert.equal(f.find(f.find(card, (node) => node.props?.className === 'pg-score-total'), (node) => node.type === 'strong').props.title, '63.3333 / 150');
+    assert.match(text(snapshot), /63\.3333 \/ 150/);
     for (const tree of [card, snapshot]) {
-      assert.match(text(tree), /63\.3333 \/ 150/);
       if (truncated) assert.doesNotMatch(text(tree), /可执行性|包装完整性|轨迹质量|custom/);
       else assert.match(text(tree), /可执行性\s+0\.5.*包装完整性\s+0\.83.*轨迹质量\s+1.*custom\s+17/);
     }
   }
-  for (const [displayScore, scoreMax, scoreIsFinal, expected] of [
-    [63.3333, undefined, true, '63.3333'], [103, 100, true, '103'], [0, true, true, '0'],
-    [12, 150, false, '12 / 150'], [12, -1, false, '12'],
+  for (const [displayScore, scoreMax, scoreIsFinal, expectedCard, expectedTool] of [
+    [63.3333, undefined, true, '63.33', '63.3333'], [103, 100, true, '103', '103'], [0, true, true, '0', '0'],
+    [12, 150, false, '12 / 150', '12 / 150'], [12, -1, false, '12', '12'],
   ]) {
     const item = normalizeAttempt({ id: 1, challengeId: 'fixture', scoringState: { state: scoreIsFinal ? 'final' : 'provisional',
       scoreIsFinal, displayScore, scoreMax } });
     const view = f.renderElement(pane, { history: { items: [item] } });
     const card = f.renderElement(f.component(view, 'Scorecard'));
-    assert.equal(text(f.find(card, (node) => node.type === 'strong')), expected);
+    assert.equal(text(f.find(card, (node) => node.type === 'strong')), expectedCard);
     const snapshot = f.render(tool, { phase: 'result', toolName: 'playground_get_attempt', block: { meta: presentationMeta({}, { ok: true, ...item }) } });
     assert.equal(text(f.find(snapshot, (node) => node.props?.className === 'pg-score')),
-      (scoreIsFinal ? '最终分数: ' : '参考分（未确认最终）: ') + expected);
+      (scoreIsFinal ? '最终分数: ' : '参考分（未确认最终）: ') + expectedTool);
   }
 });
 
@@ -825,7 +939,7 @@ test('[score feedback] an older score can supply feedback and equal revisions ke
   const card = () => f.component(pane(), 'Scorecard');
   const view = renderWithEffects(f, card());
   const draw = () => view.update(card().props);
-  const header = (tree) => text(f.find(tree, (node) => node.type === 'header'));
+  const header = (tree) => text(f.find(tree, (node) => node.props?.className === 'pg-score-hero'));
   const refresh = () => f.btn(draw(), '刷新结果').props.onClick();
   draw();
   await settle();

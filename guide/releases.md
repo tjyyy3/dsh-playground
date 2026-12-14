@@ -4,7 +4,7 @@
 
 在 DSH 的第三方插件安装框填入 npm 包名安装。测试版填 `dsh-playground@beta`，正式版填 `dsh-playground`，固定版本填 `dsh-playground@<version>`。
 
-无法访问 npm 时，从 GitHub Release 的说明复制 `github:tjyyy3/dsh-playground#<40 位 SHA>` 安装。SHA 来自 Release 正文的 `Commit: <SHA>`，插件不通过可移动的 tag 引用推导 SHA。
+无法访问 npm 时，可在安装框填入 `github:tjyyy3/dsh-playground#dist`，或从 GitHub Release 的说明复制 `github:tjyyy3/dsh-playground#<40 位 SHA>` 安装。SHA 来自 Release 正文的 `Commit: <SHA>`（指向 `dist` 分支上的已构建发布提交，内含 `client.js`），插件不通过可移动的 tag 引用推导 SHA。`main` 分支仅保留源码。
 
 DSH 插件管理器负责安装、应用和恢复。自动检查只读。用户在工作台点击立即更新后，Host 再次核对精确目标并调用 DSH。
 
@@ -53,11 +53,11 @@ releaseChannel: beta
 
 Host 的 [App boot 文档](https://github.com/deepseek-ai/deepseek-harness/blob/2e39e70496aa02986ca6a820c5d497e816b69d7e/packages/boot/app-boot/README.md#L54) 明确让预发布版本参与范围匹配。[Registry 更新检查](https://github.com/deepseek-ai/deepseek-harness/blob/2e39e70496aa02986ca6a820c5d497e816b69d7e/packages/boot/plugin-manager/src/index.ts#L871) 调用 `evaluatePluginCompatibility`，其 [SemVer 检查](https://github.com/deepseek-ai/deepseek-harness/blob/2e39e70496aa02986ca6a820c5d497e816b69d7e/packages/boot/app-boot/src/plugin-compatibility.ts#L52) 使用 `includePrerelease: true`。因此 `>=0.2.1-rc.5` 接受当前 Host `0.2.1-rc.5`，也接受较新的 Host 预发布版本。
 
-工作流创建草稿 Release，正文包含完整 commit SHA 和可粘贴的 Git spec，并附加 `compatibility.json`。不生成 `.tgz` 或 `SHA256SUMS`。发布前核对草稿内容与预发布标志，再手动发布。
+工作流构建 `client.js` 并将发布树提交到 `dist` 分支，随后创建草稿 Release，正文同时记录源码提交（`Source commit:`）以及指向 `dist` 构建提交的完整 commit SHA（`Commit:`）和可粘贴的 Git spec，并附加 `compatibility.json`。不生成 `.tgz` 或 `SHA256SUMS`。发布前核对草稿内容与预发布标志，再手动发布。
 
 ## 发布到 npm
 
-**Publish to npm** 在 Release 发布后运行，使用 npm trusted publishing（OIDC），不需要 npm token。它检查 tag 语法和 `v<version>`、tag commit 位于 main、Release 正文的 `Commit:` 等于 tag commit，以及预发布标志与 tag 一致。随后在 Node 24 上确认 npm 不低于 11.5.1，运行 `npm ci --ignore-scripts` 与 `npm test`。发布前用 `npm view "dsh-playground@<version>" version` 查询：该版本已在 npm 上时跳过发布并记录日志，工作流成功；返回 E404 时执行 `npm publish --provenance --access public`；其他错误使工作流失败。`-beta.N` 使用 dist-tag `beta`，正式版使用 `latest`。跳过检查之后、发布之前，工作流用 `npm view dsh-playground dist-tags.<tag>` 查询该 dist-tag 当前指向的版本，若它不低于待发布版本则失败，不会把 tag 移回旧版本；tag 或包不存在时照常发布。
+**Publish to npm** 在 Release 发布后运行，使用 npm trusted publishing（OIDC），不需要 npm token。它检查 tag 语法和 `v<version>`、tag 源码 commit 位于 `main`、Release 正文的 `Source commit:` 等于 tag commit、`Commit:` 指向 `dist` 分支且关联该源码提交，以及预发布标志与 tag 一致。随后在 Node 24 上确认 npm 不低于 11.5.1，运行 `npm ci --ignore-scripts`、`npm test` 与 `npm run verify:package`，并逐字节比对 `dist` 提交中的 `client.js` 与本次现场构建的 `client.js` 完全一致。发布前用 `npm view "dsh-playground@<version>" version` 查询：该版本已在 npm 上时跳过发布并记录日志，工作流成功；返回 E404 时执行 `npm publish --provenance --access public`；其他错误使工作流失败。`-beta.N` 使用 dist-tag `beta`，正式版使用 `latest`。跳过检查之后、发布之前，工作流用 `npm view dsh-playground dist-tags.<tag>` 查询该 dist-tag 当前指向的版本，若它不低于待发布版本则失败，不会把 tag 移回旧版本；tag 或包不存在时照常发布。
 
 首次发布由维护者手动执行，因为 npm 只能为已存在的包配置 trusted publisher。在该 tag 的干净 checkout 中运行 `npm publish --access public --tag beta`。第一个 Release 发布后，工作流查到该版本已存在，跳过发布。首次发布后，在 npmjs.com 的包设置中添加 GitHub Actions trusted publisher，各字段必须完全一致：owner `tjyyy3`，repository `dsh-playground`，workflow `publish.yml`，environment 留空。全新包的第一个版本即使用 `--tag beta` 发布，`latest` 也会指向它；正式版发布前，`dsh-playground` 不带 tag 时安装的是该测试版。
 

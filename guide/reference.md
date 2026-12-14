@@ -26,7 +26,7 @@ upload submissions and does not run a mandatory precheck.
 
 ## Try a workspace controller
 
-Open **Playground** and select a registered workspace. Open or create its controller to use the native DSH conversation alongside its delegated tasks. The task pane shows results received by that conversation. Use **赛题** for challenges, **提交** for task submissions, and **连接设置** for authentication.
+Open **Playground** and select a registered workspace. Open or create its controller to use the native DSH conversation alongside its delegated tasks. The task pane shows results received by that conversation. Use **赛题** for challenges, **提交** for task submissions, and **设置** for authentication and plugin preferences.
 
 The task pane groups children by their recorded API base URL and challenge id. The controller is instructed to call `playground_controller_link_task` after each accepted delegation with the returned `child_id` and the handoff's or selected challenge's `challenge_id`. The helper uses the current Client API base URL, reads the platform challenge, and verifies direct-child ownership before recording the canonical id and title. The projection retains the newest 100 associations in insertion order. It preserves the first association unless the user explicitly requests a correction that supplies the currently stored challenge id as `supersedes`. The projection applies a correction only while that predecessor still matches. Multiple children keep their own results and conversations. Legacy children and tasks whose linking call was omitted remain under **未关联赛题**, and maintenance tasks keep their separate group. Expanding groups, browsing results, and **刷新任务** only read existing state.
 
@@ -99,7 +99,7 @@ card never reruns it.
 **Playground** in the native left navigation opens the workbench. Choose a registered
 workspace to open or create its controller conversation. The **对话**, **赛题**,
 and **提交** tabs keep the controller available while you browse challenges and
-task submissions. Connection settings are in the toolbar. The task sidebar shows
+task submissions. Settings are accessible from the account pill or compact menu in the toolbar. The task sidebar shows
 delegated work and its available results; drag its divider or use the keyboard to
 resize it. An unavailable receipt does not mean the task failed.
 
@@ -610,7 +610,7 @@ also installs `@dptech-corp/bohr-cli`, which the plugin does not need, so the
 Windows steps above leave it out.
 
 When the CLI reports an older installed version, the Playground CLI section in
-Connection settings shows the installed and available versions and links to these
+Settings shows the installed and available versions and links to these
 update steps. The sign-in check learns this from `playground update-check`, which makes one
 release-notice request (the CLI caches the answer in its own file). The plugin
 runs it at most once an hour, and the login check waits for it for at most 1.5
@@ -663,7 +663,7 @@ blocker instead of silently switching accounts or asking for credentials in chat
 
 ### Log in with an API token
 
-Open **连接设置 → 账号与令牌** (Connection settings → Account and token)
+Open **设置 → 账号与令牌** (Settings → Account and token)
 in the workbench to sign in with an API token:
 
 1. Click **去网站生成令牌**. It opens `<site root>/#dashboard/api` (我的面板 →
@@ -914,26 +914,26 @@ bundles.
 
 ```powershell
 npm ci --ignore-scripts  # install development dependencies
-npm run build:client     # build after editing src/client/
-npm run check:client     # compare source with the committed client.js
-npm test                 # check freshness, build, and run offline tests
-npm run verify:package   # pack, unpack, and check the actual delivery files
+npm run build:client     # build gitignored root client.js after editing src/client/
+npm run check:client     # compare src/client/ with the local built client.js
+npm test                 # build, check freshness, and run offline tests
+npm run verify:package   # build, pack, unpack, and check the actual delivery files
 node scripts/smoke.mjs   # live read-only calls against the real platform
 npm run demo:local       # fully offline mock API demo
 ```
 
-Commit `src/client/` and the generated root `client.js` together. The build
-bundles local modules into one static entry and leaves React, DSH UI primitives,
-and the DSH snapshot store to the module loader. The factory returns the plugin
-object directly. Its service `inject` list is independent of these external
-module dependencies.
+Only commit `src/client/`; the generated root `client.js` is gitignored on `main`.
+The build bundles local modules into one static entry and leaves React, DSH UI
+primitives, and the DSH snapshot store to the module loader. The factory returns
+the plugin object directly. Its service `inject` list is independent of these
+external module dependencies.
 
 The pinned development bundler writes only `client.js`. It does not clean Host
 files or resources. Source maps, Client source, and build tools are not included
-in the npm package. npm and Git installations both load the committed entry
-without a local build. CI, release verification, and publishing install with
-`--ignore-scripts`, explicitly build through `npm test`, and verify the actual
-package. Publishing uploads that verified tarball.
+in the npm package. npm tarballs and built `dist` branch commits both ship the
+generated `client.js` without requiring a local build on install. CI, release
+verification, and publishing install with `--ignore-scripts`, explicitly build
+through `npm test` and `npm run verify:package`, and upload that verified tarball.
 
 The smoke test prints the real challenge total, one challenge
 detail, its submission table, and one submission detail. No credentials are

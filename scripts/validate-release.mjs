@@ -19,23 +19,37 @@ export function checkReleaseTag(version, tag, existingTags = []) {
   return target.prerelease.length > 0;
 }
 
-export function releaseNotes(notes, sha) {
-  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('Release requires a full commit SHA.');
-  return `${notes.trim()}\n\nCommit: ${sha}\nGit spec: github:tjyyy3/dsh-playground#${sha}\n`;
+export function releaseNotes(notes, distSha, sourceSha) {
+  if (!/^[0-9a-f]{40}$/.test(distSha)) throw new Error('Release requires a full dist commit SHA.');
+  if (!/^[0-9a-f]{40}$/.test(sourceSha)) throw new Error('Release requires a full source commit SHA.');
+  return `${notes.trim()}\n\nSource commit: ${sourceSha}\nCommit: ${distSha}\nGit spec: github:tjyyy3/dsh-playground#${distSha}\n`;
 }
+
+export const sourceRequiredFiles = ['package.json', 'index.js', 'src/client/index.js', 'lib/releases.js',
+  'cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'icon.svg', 'compatibility.json', 'README.md', 'README.en.md'];
 
 export const requiredFiles = ['package.json', 'index.js', 'client.js', 'lib/releases.js',
   'cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'icon.svg', 'compatibility.json', 'README.md', 'README.en.md'];
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { values } = parseArgs({ options: { 'tags-file': { type: 'string' }, 'notes-file': { type: 'string' } } });
+  const { values } = parseArgs({
+    options: {
+      'tags-file': { type: 'string' },
+      'notes-file': { type: 'string' },
+      'require-built': { type: 'boolean', default: false },
+    },
+  });
   const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
   const tags = values['tags-file'] ? readFileSync(values['tags-file'], 'utf8').split(/\r?\n/).filter(Boolean) : [];
   checkReleaseTag(version, process.env.RELEASE_TAG, tags);
-  for (const file of [...requiredFiles, `release-notes/${version}.md`]) {
+  const files = values['require-built'] ? requiredFiles : sourceRequiredFiles;
+  for (const file of [...files, `release-notes/${version}.md`]) {
     if (!existsSync(file)) throw new Error(`Release is missing ${file}.`);
   }
   if (values['notes-file']) {
-    writeFileSync(values['notes-file'], releaseNotes(readFileSync(`release-notes/${version}.md`, 'utf8'), process.env.RELEASE_SHA));
+    writeFileSync(
+      values['notes-file'],
+      releaseNotes(readFileSync(`release-notes/${version}.md`, 'utf8'), process.env.RELEASE_DIST_SHA, process.env.RELEASE_SHA),
+    );
   }
 }

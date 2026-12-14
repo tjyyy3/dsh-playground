@@ -23,7 +23,7 @@ const instrumentCss = `
     --pg-h30:30px; --pg-h36:36px; --pg-h42:42px;
     --pg-font-body:"Noto Sans SC",system-ui,sans-serif;
     --pg-font-title:"Space Grotesk",var(--pg-font-body);
-    --pg-font-mono:"JetBrains Mono",ui-monospace,monospace;
+    --pg-font-mono:"JetBrains Mono","Cascadia Mono",Consolas,"SF Mono",ui-monospace,monospace;
     --pg-grid:radial-gradient(color-mix(in srgb,var(--pg-text) 5%,transparent) 1px,transparent 1px) 0 0 / 22px 22px;
     color:var(--pg-text);
     accent-color:var(--pg-accent);

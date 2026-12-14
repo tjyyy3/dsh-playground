@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
-test('Client builds reproduce the committed entry and freshness checks never overwrite stale files', async (t) => {
+test('Client builds are deterministic and freshness checks detect missing or stale files without overwriting', async (t) => {
   await mkdir(join(root, '_scratch'), { recursive: true });
   const fixture = await mkdtemp(join(root, '_scratch', 'client-build-'));
   t.after(() => rm(fixture, { recursive: true, force: true }));
@@ -33,6 +33,7 @@ test('Client builds reproduce the committed entry and freshness checks never ove
     const result = run();
     assert.equal(result.status, 0, result.stderr);
   };
+  assert.notEqual(run('--check').status, 0);
   build();
   const generated = await readFile(join(fixture, 'client.js'), 'utf8');
   assert.equal(generated, (await readFile(join(root, 'client.js'), 'utf8')).replace(/\r\n/g, '\n'));
@@ -62,7 +63,8 @@ test('Client builds reproduce the committed entry and freshness checks never ove
 
 test('test and delivery paths explicitly build and verify the delivery package after script-free install', async () => {
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-  assert.match(manifest.scripts.test, /^npm run check:client && npm run build:client &&/);
+  assert.match(manifest.scripts.test, /^npm run build:client && npm run check:client &&/);
+  assert.match(manifest.scripts['verify:package'], /^npm run build:client && npm run check:client &&/);
   for (const name of ['test', 'release', 'publish']) {
     const workflow = await readFile(join(root, '.github/workflows', `${name}.yml`), 'utf8');
     assert.match(workflow, /npm ci --ignore-scripts/);

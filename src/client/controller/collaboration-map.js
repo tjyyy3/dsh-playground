@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
-import { currentReply, taskEvidence } from './task-evidence.js';
+import { taskCaption } from './task-caption.js';
+import { taskEvidence } from './task-evidence.js';
 import { calendarTime, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone } from './task-presentation.js';
 import { collaborationMapCss } from './collaboration-map-styles.js';
 
@@ -17,44 +18,8 @@ function workerTitle(row) {
   return row.label || row.childId;
 }
 
-function cleanCaption(text) {
-  let out = String(text ?? '')
-    .replace(/```[^\n]*\n?/g, ' ')
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '');
-  for (let pass = 0; pass < 2; pass++) {
-    out = out
-      .replace(/!?\[([^\]]+)\]\((?:\\.|[^()\\]|\([^()]*\))*\)/g, '$1')
-      .replace(/(\*\*|__)(.*?)\1/gs, '$2')
-      .replace(/`+([^`]*?)`+/g, '$1');
-  }
-  return out.replace(/\s+/g, ' ').trim();
-}
-
-function historicalExcerpt(text) {
-  const lines = String(text ?? '').trim().split(/\r\n?|[\n\v\f\u0085\u2028\u2029]/);
-  const hasClosingMessage = lines[1]?.trim() === 'Its closing message:';
-  if ((hasClosingMessage && /^Background subagent \S+ finished\.$/.test(lines[0]))
-    || /^Background subagent \S+ (?:finished(?: and will do no further work unless you send it more\.|\. It cannot receive follow-up messages\.)|(?:was stopped|ran out of room|failed|ended abnormally \([^)]+\)) before it finished\.|declined the task\.)$/.test(lines[0])) {
-    if (!hasClosingMessage) return '';
-    lines.splice(0, 2);
-  }
-  for (const line of lines) {
-    const plain = cleanCaption(line).replace(/^(?:[-*+]\s+|\d+[.)]\s+|>\s*)/, '').trim();
-    if (!plain || /^(?:`{3,}|~{3,})/.test(plain) || /^[\s#*>_`~+\-]+$/.test(plain) || /^\d+[.)]$/.test(plain)) continue;
-    const chars = Array.from(plain);
-    return chars.length > 140 ? `${chars.slice(0, 139).join('')}…` : chars.join('');
-  }
-  return '';
-}
-
 function workerCaption(row) {
-  const captionText = row.caption?.text;
-  const isGenericHistorical = row.state === 'settled'
-    && (!captionText || captionText === '已收到历史结果' || captionText === 'Received a previous result');
-  const historical = isGenericHistorical && row.terminalText ? historicalExcerpt(row.terminalText) : '';
-  return cleanCaption(historical || captionText || currentReply(row) || (row.terminalText
-    ? msg('保留了历史报告，本轮情况待核实', 'Historical report available; current run unverified')
-    : msg('暂无任务摘要', 'No task summary available')));
+  return taskCaption(row);
 }
 
 function collaboration(row) {
@@ -102,9 +67,10 @@ function groupUpdated(group) {
 
 const RECENT_COMPLETED_LIMIT = 3;
 
-function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now, style, relations = [], nodeCode = 'W1', active = true, openSummaryId, onSummaryChange }) {
+function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now, style, relations = [], nodeCode = 'W1', active = true, openSummaryId, onSummaryChange, shouldSuppressFocusSummary }) {
   const popover = React.useRef(null);
   const trigger = React.useRef(null);
+  const summaryFromFocus = React.useRef(false);
   const [localSummaryOpen, setLocalSummaryOpen] = React.useState(false);
   const [summaryDismissed, setSummaryDismissed] = React.useState(false);
   const summaryOpen = onSummaryChange ? openSummaryId === row.childId : localSummaryOpen;
@@ -113,6 +79,8 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
     else setLocalSummaryOpen(open);
   };
   const hideSummary = () => {
+    summaryFromFocus.current = false;
+    if (trigger.current?.contains?.(trigger.current?.ownerDocument?.activeElement)) setSummaryDismissed(true);
     popover.current?.hidePopover?.();
     setSummaryOpen(false);
   };
@@ -122,7 +90,7 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
   };
   const keepSummary = (event) => {
     const node = trigger.current;
-    if (node.contains(node.ownerDocument.activeElement)) return true;
+    if (summaryFromFocus.current && node.contains(node.ownerDocument.activeElement)) return true;
     const anchor = node.getBoundingClientRect();
     const popup = popover.current.getBoundingClientRect();
     // Keep the non-interactive summary readable while crossing the gap to it.
@@ -207,11 +175,20 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
     'data-child-id': row.childId, 'data-role': reportedRole, 'aria-pressed': (selectedTask?.childId ?? selectedTask) === row.childId,
     'data-summary-open': summaryOpen, 'data-summary-dismissed': summaryDismissed,
     'aria-label': [workerTitle(row), row.challenge ? challengeTitle(row.challenge) : null, provider, state, evidenceLabel, time, caption, role, verdict, ...relations].filter(Boolean).join(' · '),
-    onMouseEnter: showSummary, onFocus: showSummary,
+    onMouseEnter: showSummary,
+    onFocus: (event) => {
+      if (shouldSuppressFocusSummary?.(row.childId)) {
+        dismissSummary();
+        return;
+      }
+      summaryFromFocus.current = true;
+      showSummary(event);
+    },
     onMouseLeave: (event) => {
       if (!keepSummary(event)) hideSummary();
     },
     onBlur: (event) => {
+      summaryFromFocus.current = false;
       if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) hideSummary();
     },
     onKeyDown: (event) => {
@@ -294,7 +271,7 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
 /** rowRefs is a Map<childId, HTMLButtonElement>, or a React ref containing that Map.
  * renderChallengeActions({ challenge, rows }) renders the parent's verified actions.
  */
-export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelection, active = true, headingRef, rowRefs, renderChallengeActions, challengeBestScore, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
+export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelection, shouldSuppressFocusSummary, active = true, headingRef, rowRefs, renderChallengeActions, challengeBestScore, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
   const language = usePluginLanguage();
   const [chosen, setChosen] = React.useState(null);
   const [filter, setFilter] = React.useState('all');
@@ -384,7 +361,7 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [active, runningCount]);
-  const cardProps = { selectedTask, onSelect, rowRefs, language, now, active, openSummaryId, onSummaryChange: setOpenSummaryId };
+  const cardProps = { selectedTask, onSelect, rowRefs, language, now, active, openSummaryId, onSummaryChange: setOpenSummaryId, shouldSuppressFocusSummary };
   const edges = visibleGroups.filter((group) => group.visible).flatMap((group) => {
     const relations = groupRelations(group.rows);
     const incoming = new Set(relations.map((edge) => edge.to));
@@ -532,9 +509,13 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
           msg(`仅运行中 (${runningGroups.length} 题 · ${runningCount})`, `Running (${runningGroups.length} · ${runningCount})`)) : null) : null,
       h('div', { className: 'pg-collaboration-challenge' },
         shownGroup ? h('span', { className: 'pg-collaboration-focus-tag' }, msg('当前聚焦', 'Focused')) : null,
-        h('h3', { title: shownGroup ? challengeTitle(shownGroup.challenge) : undefined },
+        h('h3', { title: shownGroup ? `${challengeTitle(shownGroup.challenge)} · ${challengeIdentity(shownGroup.challenge)}` : undefined },
           shownGroup ? challengeTitle(shownGroup.challenge) : msg('协同图谱', 'Collaboration map')),
-        shownGroup ? h('small', { title: challengeIdentity(shownGroup.challenge) }, challengeIdentity(shownGroup.challenge)) : null),
+        shownGroup && entries.some((other) => other.key !== shownGroup.key
+          && (challengeTitle(other.challenge) === challengeTitle(shownGroup.challenge)
+            || other.challenge.id === shownGroup.challenge.id
+            || other.challenge.baseUrl !== shownGroup.challenge.baseUrl))
+          ? h('small', { title: challengeIdentity(shownGroup.challenge) }, challengeIdentity(shownGroup.challenge)) : null),
       shownGroup && renderChallengeActions ? renderChallengeActions(shownGroup) : null,
       onRefresh ? h('button', { type: 'button', className: 'pg-button', onClick: onRefresh,
         title: updated && rows ? msg(`状态更新于 ${updated.label}`, `Updated ${updated.label}`) : undefined },
@@ -619,9 +600,8 @@ export function CollaborationTelemetry({ rows, onOpen, controllerRunning = false
     h('span', { className: 'pg-collaboration-telemetry-count' },
       h('span', { className: 'pg-collaboration-telemetry-dot', 'aria-hidden': true }),
       h('span', { className: 'pg-collaboration-telemetry-label' }, runningLabel)),
-    h('span', { 'aria-hidden': true }, '·'),
     h('span', { className: 'pg-collaboration-telemetry-count', 'data-pending': Boolean(pendingCount) },
-      h('span', { className: 'pg-collaboration-telemetry-dot', 'aria-hidden': true }),
+      pendingCount ? h('span', { className: 'pg-collaboration-telemetry-dot', 'aria-hidden': true }) : null,
       msg(`${pendingCount} 待处理`, `${pendingCount} pending`)),
     h('span', { className: 'pg-collaboration-caption', title: caption }, caption)));
 }

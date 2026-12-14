@@ -144,9 +144,10 @@ function controllerCodexAccess({ codexAccess }) {
             : editable ? msg('保存时 DSH 会重新加载插件，工作台可能短暂重连。', 'DSH reloads the plugin when saving. The workbench may briefly reconnect.')
               : null)),
     h('strong', { 'aria-live': 'polite' }, status),
-    editable ? button(enabled ? msg('关闭', 'Disable') : msg('开启', 'Enable'), {
-      role: 'switch', 'aria-label': label, 'aria-checked': enabled, disabled: busy, onClick: () => save(!enabled),
-    }) : null,
+    editable ? h('button', {
+      type: 'button', className: 'pg-switch-pill', role: 'switch', 'aria-label': label, 'aria-checked': enabled, disabled: busy,
+      onClick: () => save(!enabled),
+    }, h('span', { className: 'pg-sr-only' }, enabled ? msg('关闭', 'Disable') : msg('开启', 'Enable'))) : null,
     canRefresh
       ? button(msg('刷新权限状态', 'Refresh access status'), { onClick: read }) : null);
 }

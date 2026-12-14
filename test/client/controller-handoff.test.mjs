@@ -669,7 +669,7 @@ test('a linked alert opens the controller with its existing child task selected'
   await h.refresh();
   const pane = h.f.find(h.view(), (node) => node.props?.className === 'pg-controller-inspector');
   assert.equal(text(h.f.find(pane, (node) => node.type === 'h2')), 'Previous investigation');
-  assert.ok(h.f.find(pane, buttonLabelled('关闭详情')));
+  assert.ok(buttonLabeled(h.f, pane, '关闭详情'));
   assert.deepEqual(h.calls.at(-1), ['open', 'main-one']);
 });
 
@@ -696,7 +696,9 @@ test('a linked handoff shows its snapshot time before task polling returns', asy
   assert.deepEqual(fullReads, [{ workspaceId: 'one', sessionId: 'main-one', includeChallengeId: challengeCard.id }]);
   const map = h.f.find(h.view(), (node) => node.props?.className === 'pg-collaboration-map');
   assert.equal(map.props.hidden, false);
-  const refresh = buttonLabeled(h.f, map, '刷新任务');
+  assert.equal(buttonLabeled(h.f, map, '刷新任务'), undefined, 'map omits duplicate refresh button while right rail is open');
+  const sidebar = h.f.find(h.view(), (node) => node.props?.id === 'pg-controller-tasks');
+  const refresh = h.f.find(sidebar, (node) => node.type === 'button' && node.props['aria-label'] === '刷新任务');
   assert.match(refresh.props.title, /状态更新于/);
   assert.match(text(map), /Previous investigation/);
 });

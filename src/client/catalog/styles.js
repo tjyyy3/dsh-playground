@@ -7,6 +7,7 @@ const catalogCss = `
   .pg-catalog-sidebar{padding:18px 12px;background:var(--pg-bar);border-right:1px solid var(--pg-line)}
   .pg-catalog-caption{margin:0 10px 12px;font:10.5px/1.5 var(--pg-font-mono);color:var(--pg-label);letter-spacing:.08em}
   .pg-catalog-competitions{display:grid;gap:4px}
+  .pg-catalog-divider{width:100%;height:0;margin:4px 0;border:0;border-top:1px solid var(--pg-line)}
   .pg-catalog-mobile-select{display:none}
   .pg-catalog-competition{display:flex;align-items:center;gap:10px;min-width:0;padding:9px 10px;min-height:52px;border:1px solid transparent;border-radius:var(--pg-r6);background:none;color:var(--pg-text);font:inherit;text-align:start;cursor:pointer}
   .pg-catalog-competition:hover,.pg-catalog-competition[aria-pressed=true]{background:var(--pg-hover);border-color:var(--pg-control-line)}
@@ -116,7 +117,7 @@ const challengeDetailCss = `
   .pg-detail-copy-icon{display:inline-block;position:relative;width:8px;height:8px;border:1px solid currentColor;border-radius:2px}
   .pg-detail-copy-icon::before{content:"";position:absolute;top:-4px;left:-4px;width:7px;height:7px;border:solid currentColor;border-width:1px 0 0 1px;border-radius:2px}
   .pg-challenge-drawer .pg-drawer-close{min-width:66px;min-height:32px;font-size:12.5px;flex:none}
-  .pg-detail-heading{display:grid;gap:12px;padding:18px 22px 0}
+  .pg-detail-heading{display:grid;flex:none;gap:12px;padding:18px 22px 0}
   .pg-challenge-drawer .pg-drawer-title{font-size:24px;font-weight:600;letter-spacing:-.015em;line-height:1.3}
   .pg-detail-facts,.pg-detail-tags{display:flex;flex-wrap:wrap;gap:6px}
   .pg-detail-facts .pg-badge{min-height:22px;padding:0 8px;font-size:12px}
@@ -157,6 +158,10 @@ const challengeDetailCss = `
   .pg-detail-dispatch:not(:is(:disabled,[aria-disabled=true]))::after{content:' →'}
   .pg-detail-footer .pg-detail-web{min-width:122px;border-color:transparent}
   .pg-detail-footer .pg-button:last-child:not(.pg-primary){color:var(--pg-muted)}
+  @media(max-height:560px){
+    .pg-detail-heading{max-height:42%;overflow-y:auto;padding-top:12px;gap:8px}
+    .pg-detail-nav{margin-top:8px}
+  }
   @media(max-width:600px){
     .pg-detail-body,.pg-detail-heading{padding-inline:16px}
     .pg-detail-progress-grid{grid-template-columns:1fr;gap:0}

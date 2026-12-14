@@ -13,6 +13,7 @@ import {
   deferred,
   existingController,
   findAll,
+  focusDom,
   heading,
   noticeQuery,
   noticeScope,
@@ -206,7 +207,8 @@ test('[phase2] telemetry excludes maintenance, preserves the full caption and op
   assert.equal(f.find(telemetry(), (node) => node.props?.className === 'pg-collaboration-caption').props.title, `Current worker · ${caption}`);
   telemetry().props.onClick();
   assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, false);
-  assert.match(text(panel.inspector()), /在协同图谱选择任务/);
+  assert.ok(f.find(panel.sidebar(), (node) => node.type?.name === 'WorkspaceTaskQuickList'));
+  assert.doesNotMatch(text(panel.inspector()), /在协同图谱选择任务/);
   assert.equal(findAll(panel.map(), (node) => node.props?.className === 'pg-constellation-node' && node.props['aria-pressed']).length, 0);
 });
 
@@ -1100,8 +1102,14 @@ async function compactSotaFixture(t, query) {
   const opened = drawer.open();
   opened.element.props.baseUrl = 'https://example.test/api';
   await drawer.respond(0, challengeDetail());
-  const element = drawer.f.find(drawer.view(), (node) => node.type?.name === 'SotaSummary');
-  assert.ok(element, 'the overview owns the single-challenge score strip');
+  const heading = drawer.f.find(drawer.view(), (node) => node.props?.className === 'pg-detail-heading');
+  const overview = drawer.f.find(drawer.view(), (node) => node.props?.['data-section'] === 'overview');
+  const element = drawer.f.find(heading, (node) => node.type?.name === 'SotaSummary');
+  assert.ok(element, 'the sticky drawer heading owns the single-challenge SOTA strip');
+  assert.equal(drawer.f.find(overview, (node) => node.type?.name === 'SotaSummary'), undefined, 'SOTA is pinned above the scrollable overview');
+  const { challengeDetailCss } = await import('../../src/client/catalog/styles.js');
+  assert.match(challengeDetailCss, /\.pg-detail-heading\{display:grid;flex:none;/);
+  assert.match(challengeDetailCss, /@media\(max-height:560px\)\{[^}]*\.pg-detail-heading\{max-height:42%;overflow-y:auto;/);
   const props = { ...element.props, query, account: 'owner' };
   const view = renderWithEffects(drawer.f, element, (node, extra) => drawer.f.render(node.type, { ...props, ...extra }));
   drawer.unmountDrawer();
@@ -1339,4 +1347,117 @@ test('[hub] only one hover summary opens at a time and clicking blank canvas cle
   assert.equal(cardOf('w1').props['aria-pressed'], true, 'clicking a control inside canvas keeps selection');
   canvas.props.onClick({ target: { closest: () => null } });
   assert.equal(cardOf('w1').props['aria-pressed'], false, 'clicking blank canvas clears selection');
+});
+
+test('[B16 P4] solution picker lists existing unbound controller tasks with direct open buttons when no bound task exists', async (t) => {
+  focusDom(t);
+  const opened = [];
+  const challenge = { id: 'bridge-id', title: 'Bridge challenge', baseUrl: railBase };
+  const rows = [
+    { childId: 'solve-1', label: 'Solve branch 1', state: 'settled', mode: 'continuable', challenge },
+    { childId: 'ext-1', label: 'External codex', state: 'settled', mode: 'external', challenge },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  panel.props.solutionPicker = async () => ({ ok: true, tasks: [], external: [{ sessionId: 'ext-1' }] });
+  panel.props.openTask = async (address) => { opened.push(address); };
+  panel.openMap();
+  const mapBar = f.find(panel.map(), (node) => node.type?.name === 'ChallengeActionBar');
+  const bar = f.render(mapBar.type, mapBar.props);
+  buttonLabeled(f, bar, '请求提交').props.onClick();
+  const picker = f.find(f.render(mapBar.type, mapBar.props), (node) => node.type?.name === 'SolutionPickerDrawer');
+  const mounted = await f.mount(picker);
+  assert.match(text(mounted), /主控已有 1 个此赛题子任务。当前面板暂不支持直接点按钮提交主控子任务/);
+  assert.doesNotMatch(text(mounted), /此工作区还没有可继续的参赛任务/);
+  assert.match(text(mounted), /Solve branch 1/);
+  await buttonLabeled(f, mounted, '打开子对话').props.onClick();
+  assert.deepEqual(opened, [{ parentSessionId: 'controller', childSessionId: 'solve-1', mode: 'continuable' }]);
+});
+
+test('[B18 B19] toolbar avoids duplicate refresh and raw slug noise while telemetry drops double bullets', async (t) => {
+  const rows = [
+    { childId: 'w1', label: 'Worker 1', state: 'settled', challenge: { id: 'slug-unique', title: 'Unique challenge', baseUrl: railBase } },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  const challengeHead = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-challenge');
+  assert.equal(f.find(challengeHead, (node) => node.type === 'small'), undefined, 'unique title hides raw challenge slug');
+  assert.match(f.find(challengeHead, (node) => node.type === 'h3').props.title, /slug-unique/);
+  assert.equal(buttonLabeled(f, panel.map(), '刷新任务'), undefined, 'omits duplicate refresh button while right rail is visible');
+  f.find(panel.render(), (node) => node.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
+  assert.ok(buttonLabeled(f, panel.map(), '刷新任务'), 'restores toolbar refresh button when right rail is hidden');
+  f.find(panel.render(), (node) => node.props?.['aria-label'] === '显示任务侧栏').props.onClick();
+  const unavailablePanel = await codexSidebarFixture(t, undefined, { taskRows: () => { throw Error('fixture unavailable'); } });
+  assert.ok(buttonLabeled(unavailablePanel.f, unavailablePanel.map(), '刷新任务'), 'keeps toolbar refresh button when task loading fails');
+  const telemetry = f.find(panel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  assert.equal(findAll(telemetry, (node) => node.props?.className === 'pg-collaboration-telemetry-dot').length, 1,
+    'omits redundant second dot when pending count is zero');
+  assert.doesNotMatch(text(telemetry), /运行中\s*·\s*0\s*待处理/);
+  const failedPanel = await codexSidebarFixture(t, undefined, { taskRows: [{ childId: 'w1', label: 'Worker 1', state: 'ended',
+    liveEnd: { stopReason: 'error' }, challenge: rows[0].challenge }] });
+  const pendingTelemetry = failedPanel.f.find(failedPanel.stage(), (node) => node.props?.className === 'pg-collaboration-telemetry');
+  assert.equal(findAll(pendingTelemetry, (node) => node.props?.className === 'pg-collaboration-telemetry-dot').length, 2,
+    'shows warning dot when pending items exist');
+});
+
+test('[B18 B19] closing inspector or clicking blank canvas never reopens the orb hover summary', async (t) => {
+  const rows = [
+    { childId: 'w1', label: 'Worker 1', state: 'settled', challenge: railChallenge, caption: { text: 'First summary' } },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  panel.openMap();
+  const cardOf = () => f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'w1');
+  const popup = f.find(cardOf(), (node) => node.props?.className === 'pg-constellation-popover');
+  const document = { activeElement: null, defaultView: { innerWidth: 1024, innerHeight: 768 } };
+  let open = false;
+  let focusCalls = 0;
+  const target = {
+    ownerDocument: document,
+    contains: (node) => node === target,
+    matches: () => false,
+    getBoundingClientRect: () => ({ left: 100, right: 142, top: 100, bottom: 142 }),
+    querySelector: () => ({ getBoundingClientRect: () => ({ left: 100, top: 100, bottom: 142, width: 42 }) }),
+    getClientRects: () => [{ width: 42, height: 42 }],
+    focus: () => {
+      focusCalls++;
+      document.activeElement = target;
+      cardOf().props.onFocus({ currentTarget: target });
+    },
+  };
+  cardOf().props.ref(target);
+  popup.props.ref.current = {
+    matches: () => open,
+    showPopover: () => { open = true; },
+    hidePopover: () => { open = false; },
+    getBoundingClientRect: () => ({ left: 40, right: 360, top: 20, bottom: 90, width: 320, height: 70 }),
+    style: { setProperty() {} },
+  };
+  // 1. Select orb -> close right-rail inspector -> focus restores to orb without popping up hover summary
+  cardOf().props.onClick();
+  assert.equal(cardOf().props['aria-pressed'], true);
+  buttonLabeled(f, panel.inspector(), '关闭详情').props.onClick();
+  panel.render();
+  panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[0] === '');
+  assert.equal(focusCalls, 1, 'closing inspector restores keyboard focus to the orb');
+  assert.equal(open, false, 'restored focus on inspector close never opens the hover summary');
+  assert.equal(cardOf().props['data-summary-open'], false);
+  assert.equal(cardOf().props['data-summary-dismissed'], true);
+  // Hovering afterwards and moving away closes cleanly even while orb holds restored activeElement focus
+  cardOf().props.onMouseEnter({ currentTarget: target });
+  assert.equal(open, true);
+  cardOf().props.onMouseLeave({ currentTarget: target, clientX: 0, clientY: 0 });
+  assert.equal(open, false, 'mouse leave hides hover summary even if orb still holds restored focus');
+  assert.equal(cardOf().props['data-summary-dismissed'], true, 'fallback CSS stays hidden while orb holds restored focus');
+  // 2. Select orb -> click blank canvas -> clears selection without refocusing orb or opening popover
+  cardOf().props.onClick();
+  assert.equal(cardOf().props['aria-pressed'], true);
+  document.activeElement = null;
+  const canvas = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-canvas');
+  canvas.props.onClick({ target: { closest: () => null } });
+  panel.render();
+  panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[0] === '');
+  assert.equal(focusCalls, 1, 'clicking blank canvas does not refocus the deselected orb');
+  assert.equal(cardOf().props['aria-pressed'], false);
+  assert.equal(open, false, 'clicking blank canvas never opens the hover summary');
 });

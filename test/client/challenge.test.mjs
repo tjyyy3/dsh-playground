@@ -359,6 +359,7 @@ test('a gated statement never reaches the overview, the read action, or the fact
   h.open();
   await h.respond(0, challengeDetail({ contentGated: true, content: 'private fixture' }));
   assert.match(text(h.view()), /题面需要权限，请在网页中查看/);
+  assert.equal(h.f.find(h.view(), (node) => node.type?.name === 'SotaSummary'), undefined);
   assert.equal(h.f.find(h.view(), buttonLabelled('查看题面')), undefined);
   assert.doesNotMatch(text(h.view()), /private fixture/);
   const tree = jumpToChallengeSection(h, '题面全文');
