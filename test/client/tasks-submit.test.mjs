@@ -1538,7 +1538,7 @@ test('[submit-page] history rows and scorecard render lightweight dual quota pil
 
   for (const [lang, expectedFree, expectedCharged, hintRegex] of [
     ['zh', '不扣次', '占名额', /等待已超过 2 小时.*讨论区/],
-    ['en', 'No quota', 'Counts toward quota', /Waiting over 2 hours.*discussion forum/],
+    ['en', 'No quota', 'Quota used', /Waiting over 2 hours.*discussion forum/],
   ]) {
     const f = await submitFixture(t, lang === 'en'
       ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } }

@@ -631,7 +631,7 @@ test('PlaygroundToolCard uses plugin English override even when host t returns C
 test('attempt tool cards display lightweight quota badges, scoringQueue with >2h hint, and diagnostic details in zh and en', async (t) => {
   for (const [lang, expectedFree, expectedCharged, hintRegex] of [
     ['zh', '不扣次', '占名额', /等待已超过 2 小时/],
-    ['en', 'No quota', 'Counts toward quota', /Waiting over 2 hours/],
+    ['en', 'No quota', 'Quota used', /Waiting over 2 hours/],
   ]) {
     const f = await clientFixture(t, {}, lang === 'en'
       ? { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } }

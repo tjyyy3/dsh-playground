@@ -16,7 +16,7 @@ export function quotaBadge(attempt) {
       className: 'pg-quota-pill',
       'data-quota': 'charged',
       title: msg('本次提交计入名额', 'Counts toward submission quota'),
-    }, msg('占名额', 'Counts toward quota'));
+    }, msg('占名额', 'Quota used'));
   }
   return null;
 }

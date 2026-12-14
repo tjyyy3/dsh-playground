@@ -76,9 +76,9 @@ const css = instrumentCss + `
   .pg-badge[data-tone=error]::before{border:1.5px solid currentColor;background:none}
   .pg-badge[data-tone=unknown]::before{width:9px;height:9px;border:1px solid var(--pg-label);border-radius:2px;background:repeating-linear-gradient(135deg,var(--pg-label) 0 1.5px,transparent 1.5px 3.5px)}
   .pg-badge[data-tone=running]::before{animation:pg-signal-pulse 1.8s ease-out infinite}
-  .pg-quota-pill{display:inline-flex;align-items:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 6px;border-radius:4px;border:1px solid var(--pg-line);font-size:10.5px;line-height:1.4;font-weight:500}
+  .pg-quota-pill{display:inline-flex;align-items:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 6px;border-radius:999px;border:1px solid transparent;font-size:10.5px;line-height:1.35;font-weight:500}
   .pg-quota-pill[data-quota=free]{border-color:var(--pg-success-line);background:var(--pg-success-soft);color:var(--pg-success)}
-  .pg-quota-pill[data-quota=charged]{border-color:var(--pg-line);background:var(--pg-inset);color:var(--pg-muted)}
+  .pg-quota-pill[data-quota=charged]{background:color-mix(in srgb,var(--pg-muted) 10%,transparent);color:var(--pg-label)}
   .pg-subtype-pill{display:inline-flex;align-items:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 6px;border-radius:4px;border:1px solid var(--pg-line);background:var(--pg-inset);color:var(--pg-label);font:10px/1.4 var(--pg-font-mono)}
   .pg-queue-box,.pg-diag-box{display:grid;gap:6px;margin-top:8px;padding:10px 12px;border:1px solid var(--pg-line);border-radius:8px;background:var(--pg-inset);font-size:12px}
   .pg-diag-heading{font-size:11px;font-weight:600;color:var(--pg-label);letter-spacing:.02em}
