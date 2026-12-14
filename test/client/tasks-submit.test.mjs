@@ -1602,7 +1602,9 @@ test('[submit-page] scoring_state not_scored overrides stale status pending_revi
     assert.ok(status, `status badge rendered (${lang})`);
     assert.equal(text(status), expectedLabel, `status label (${lang})`);
     assert.equal(status.props['data-tone'], 'muted', `neutral muted tone, not evaluating (${lang})`);
-    assert.equal(text(f.find(row, (node) => node.props?.className === 'pg-quota-pill')), expectedFree);
+    const quotaPill = f.find(row, (node) => node.props?.className === 'pg-quota-pill');
+    assert.equal(text(quotaPill), expectedFree);
+    assert.match(quotaPill.props.title, lang === 'zh' ? /以平台返回的配额字段为准/ : /Based on the platform quota field/);
     assert.doesNotMatch(text(row), /评测中|Evaluating/);
   }
 

@@ -8,14 +8,20 @@ export function quotaBadge(attempt) {
     return h('span', {
       className: 'pg-quota-pill',
       'data-quota': 'free',
-      title: msg('本次提交不扣减名额', 'Does not count toward submission quota'),
+      title: msg(
+        '以平台返回的配额字段为准（未计入通用提交名额；部分专项赛另有独立限次规则，以题面与判题说明为准）',
+        'Based on the platform quota field (does not count toward general quota; some special tracks enforce separate judge-side limits)',
+      ),
     }, msg('不扣次', 'No quota'));
   }
   if (attempt?.countsTowardQuota === true) {
     return h('span', {
       className: 'pg-quota-pill',
       'data-quota': 'charged',
-      title: msg('本次提交计入名额', 'Counts toward submission quota'),
+      title: msg(
+        '以平台返回的配额字段为准（已计入通用提交名额；部分专项赛另有独立限次规则，以题面与判题说明为准）',
+        'Based on the platform quota field (counts toward general quota; some special tracks enforce separate judge-side limits)',
+      ),
     }, msg('占名额', 'Quota used'));
   }
   return null;
