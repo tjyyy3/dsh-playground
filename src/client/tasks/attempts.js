@@ -1,8 +1,8 @@
 import { msg } from '../shared/preferences.js';
 import { stateLabel, zhText } from '../shared/locale.js';
-import { ATTEMPT_STATE_FIELDS, attemptScore, compareAttemptRevisions, compareAttemptUpdates, formatAttemptScore, isEvaluationFailed, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, receiptBundleMissing, refreshedAttemptFields, supersedesTransientLateZero, taskAttemptScope } from '../../../lib/task/evidence.js';
+import { ATTEMPT_STATE_FIELDS, attemptScore, compareAttemptRevisions, compareAttemptUpdates, formatAttemptScore, isEvaluationFailed, isNotScored, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, receiptBundleMissing, refreshedAttemptFields, supersedesTransientLateZero, taskAttemptScope } from '../../../lib/task/evidence.js';
 
-const stageTones = { final: 'scored', finalLate: 'scored', failed: 'error', evaluating: 'evaluating', incomplete: 'error' };
+const stageTones = { final: 'scored', finalLate: 'scored', notScored: 'muted', failed: 'error', evaluating: 'evaluating', incomplete: 'error' };
 
 // Mirrors taskBundleMissingIds in lib/workflow.js; states without the field derive it from the latest receipt.
 function taskBundleMissingIds(state) {
@@ -80,23 +80,26 @@ function receiptProgress(receipt, t = zhText, { running = false, bundleMissing =
   const { scoring, failed, scoreIsFinal, finalScore, referenceScore, transientLateZero } = attemptScore(receipt, options);
   const states = [scoring.state, receipt?.status];
   const known = (value) => (value && value !== 'unknown' ? value : undefined);
+  const notScored = isNotScored(receipt, options);
   const state = transientLateZero ? 'evaluating'
     : isEvaluationFailed(receipt) ? 'evaluation_failed'
-      : (known(scoring.state) || known(receipt?.bundleStatus) || known(receipt?.status));
+      : notScored ? 'not_scored'
+        : (known(scoring.state) || known(receipt?.bundleStatus) || known(receipt?.status));
   const uploadFailed = receipt?.ok === false && !receipt.status && !scoring.state;
   const notReceived = Boolean(receipt) && receipt.bundleNotReceived === true && !scoreIsFinal;
-  const notUploaded = Boolean(receipt) && !failed && !scoreIsFinal && !platformReceivedBundle(receipt, options)
+  const notUploaded = Boolean(receipt) && !failed && !scoreIsFinal && !notScored && !platformReceivedBundle(receipt, options)
     && (bundleMissing || receiptBundleMissing(receipt, options));
-  const reported = !failed && !scoreIsFinal && !platformReceivedBundle(receipt, options)
+  const reported = !failed && !scoreIsFinal && !notScored && !platformReceivedBundle(receipt, options)
     ? ({ created: ['已创建，上传未确认', 'Created; upload unconfirmed'], uploaded: ['Agent 报告已上传', 'Agent reports uploaded'], unknown: ['结果未知，先核对已有提交', 'Outcome unknown; reconcile existing attempts'] })[receipt?.submissionState] : undefined;
   const receiptStage = !receipt ? 'created'
     : notReceived ? 'incomplete'
     : failed ? 'failed'
       : scoreIsFinal ? (states.includes('late_scored') ? 'finalLate' : 'final')
-        : notUploaded ? 'incomplete'
-          : reported ? 'submitted' : transientLateZero || states.some((value) => ['queued', 'evaluating', 'scoring', 'provisional', 'pending_review'].includes(value)) ? 'evaluating'
-            : uploadFailed || states.includes('draft') ? 'incomplete'
-              : 'submitted';
+        : notScored ? 'notScored'
+          : notUploaded ? 'incomplete'
+            : reported ? 'submitted' : transientLateZero || states.some((value) => ['queued', 'evaluating', 'scoring', 'provisional', 'pending_review'].includes(value)) ? 'evaluating'
+              : uploadFailed || states.includes('draft') ? 'incomplete'
+                : 'submitted';
   const stage = running ? 'running' : receiptStage;
   const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
   const scoreText = Number.isFinite(finalScore) ? `${formatted} ${t('progress.points')}`
@@ -116,7 +119,7 @@ function receiptProgress(receipt, t = zhText, { running = false, bundleMissing =
 // rejected attempt gets no score line, and neither does a draft, which has nothing to score.
 function scoreLabel(item, t) {
   const { scoring, failed, scoreIsFinal, finalScore, referenceScore } = attemptScore(item);
-  if ([scoring.state, item?.status].includes('draft')) return undefined;
+  if ([scoring.state, item?.status].includes('draft') || isNotScored(item)) return undefined;
   const formatted = formatAttemptScore(finalScore ?? referenceScore, scoring.scoreMax);
   if (scoreIsFinal) return `${t('finalScore')}: ${formatted}`;
   if (failed) return undefined;
@@ -133,11 +136,11 @@ const unarchiveFocusMs = 2000;
 // No archive failure to show (the workbench keeps the failed conversation id with the message).
 const noArchiveError = Object.freeze({ id: '', message: '' });
 
-// A receipt whose evaluation has ended: a final score, or a failed or rejected attempt.
-// A submission the platform closed as "bundle missing" is settled too.
+// A receipt whose evaluation has ended: a final score, a failed or rejected attempt,
+// a non-scored settlement, or a submission closed as "bundle missing".
 function receiptSettled(receipt, options) {
   const { failed, scoreIsFinal } = attemptScore(receipt, options);
-  return receipt?.bundleNotReceived === true || failed || scoreIsFinal;
+  return receipt?.bundleNotReceived === true || failed || scoreIsFinal || isNotScored(receipt, options);
 }
 
 // The submission id of a receipt, or undefined when it is not a positive integer.
@@ -186,7 +189,9 @@ function withLatestAttempt(state, attempts, sessionId) {
 function overlayForReceipt(receipt, stored) {
   const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
   const receiptEvidence = JSON.stringify([parsePlatformTime(receipt.updatedAt), receipt.status, receipt.bundleStatus, receipt.execStatus, receipt.jobId,
-    receipt.bundleNotReceived === true, receipt.lateZeroSettled === true, platformReceivedBundle(receipt), scoring.state, scoring.workerStatus, scoring.zeroReason, scoreIsFinal, finalScore, referenceScore, scoring.scoreMax]);
+    receipt.bundleNotReceived === true, receipt.lateZeroSettled === true, receipt.countsTowardQuota, receipt.nonScoredSubtype,
+    receipt.zeroReason, receipt.workerStatus, receipt.scoringQueue?.stage, receipt.scoringQueue?.queuePosition, receipt.scoringQueue?.waitingSeconds,
+    platformReceivedBundle(receipt), scoring.state, scoring.workerStatus, scoring.zeroReason, scoreIsFinal, finalScore, referenceScore, scoring.scoreMax]);
   const receiptWorker = parsePlatformTime(receipt.scoringQueue?.workerReceivedAt ?? receipt.lastWorkerReceivedAt);
   if (stored?.receiptEvidence === receiptEvidence && (!Number.isFinite(receiptWorker) || receiptWorker === stored.receiptWorker)) return stored;
   const attempt = stored ? observeAttempt(stored, receipt) ?? stored : refreshedAttemptFields({}, receipt, 1);

@@ -10,6 +10,7 @@ import { css } from '../shared/styles.js';
 import { safeMessage } from '../shared/errors.js';
 import { webRootOf } from '../shared/web-address.js';
 import { attemptKey, clock, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
+import { evaluationDiagnosticsBlock, quotaBadge, scoringQueueBlock, subtypeBadge } from './attempt-diagnostics.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
 import { SelectedTask } from './workflow.js';
 import { uniqueAttemptOwner, compareFinalScores, lifecycle, sortSubmissionRows, submissionStatus, submissionTotals } from './submit-evidence.js';
@@ -133,7 +134,9 @@ function useHistory(query, active, context, limit) {
 function observationOf(attempt) {
   const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(attempt);
   return JSON.stringify([attempt.updatedAt, attempt.scoringQueue?.workerReceivedAt ?? attempt.lastWorkerReceivedAt,
-    attempt.status, attempt.bundleStatus, attempt.execStatus, attempt.jobId, attempt.bundleNotReceived, attempt.lateZeroSettled, attempt.submissionState,
+    attempt.scoringQueue?.stage, attempt.scoringQueue?.queuePosition, attempt.scoringQueue?.waitingSeconds,
+    attempt.status, attempt.bundleStatus, attempt.execStatus, attempt.jobId, attempt.bundleNotReceived, attempt.lateZeroSettled,
+    attempt.countsTowardQuota, attempt.nonScoredSubtype, attempt.zeroReason, attempt.workerStatus, attempt.submissionState,
     scoring.state, scoring.workerStatus, scoring.zeroReason, scoreIsFinal, finalScore, referenceScore, scoring.scoreMax]);
 }
 
@@ -237,7 +240,7 @@ function TaskHistory({ history, attemptId, sessionId, active, tasks, attempts, o
     h(HistoryNotice, { history }),
     ...rows.map((row) => h('div', { key: rowKey(row.attempt), className: 'pg-submit-history-row' },
       button(`#${row.attempt.id}`, () => pick(row.attempt), { className: 'pg-submit-link' }),
-      statusBadge(row), relationLabel(row), h('time', null, displayTime(row.attempt.createdAt)),
+      statusBadge(row), quotaBadge(row.attempt), subtypeBadge(row.attempt), relationLabel(row), h('time', null, displayTime(row.attempt.createdAt)),
     historyScore(attemptScore(row.attempt).finalScore, row.attempt.scoringState?.scoreMax))),
     history.nextCursor ? h('footer', null, button(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null);
 }
@@ -507,7 +510,10 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
     h('header', { className: 'pg-score-heading' },
       h('div', { className: 'pg-score-title' },
         h('h2', { tabIndex: headingRef ? -1 : undefined, ref: headingRef }, attemptChallengeTitle(value) || attemptChallengeTitle(attempt)),
-        h('p', null, `#${attempt.id} · ${status}`)),
+        h('p', null, `#${attempt.id} · ${status}`),
+        quotaBadge(value) || subtypeBadge(value)
+          ? h('div', { className: 'pg-score-badges' }, quotaBadge(value), subtypeBadge(value))
+          : null),
       onClose ? h('button', {
         type: 'button',
         className: 'pg-button pg-score-close',
@@ -563,6 +569,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
             'aria-label': metricLabel(label),
           }, h('span', { className: 'pg-score-bar-fill', style: { width: `${pct}%` } })) : null);
       })) : null,
+    scoringQueueBlock(value, { formatTime: displayTime }),
+    evaluationDiagnosticsBlock(value),
     current.error ? h('p', { className: 'pg-error', role: 'alert' }, current.error)
       : h('div', { className: 'pg-submit-feedback' },
         feedback?.redacted === true ? h('strong', null, msg('评测细节暂不可见', 'Evaluation details are currently hidden'))
@@ -699,7 +707,12 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
                 'aria-label': msg(`对比提交 #${attempt.id}`, `Compare submission #${attempt.id}`) })),
               h('td', null, button(`#${attempt.id}`, () => pick(attempt), { className: 'pg-submit-link', 'aria-pressed': selected })),
               h('td', { className: 'pg-submit-challenge', title: attemptChallengeTitle(attempt) },
-                h('span', null, attemptChallengeTitle(attempt))), h('td', null, statusBadge(row)),
+                h('span', null, attemptChallengeTitle(attempt))),
+              h('td', null, h('div', { className: 'pg-submit-status-stack' },
+                statusBadge(row),
+                quotaBadge(attempt) || subtypeBadge(attempt)
+                  ? h('div', { className: 'pg-submit-status-tags' }, quotaBadge(attempt), subtypeBadge(attempt))
+                  : null)),
               h('td', null, relationLabel(row)), h('td', null, h('time', null, displayTime(attempt.createdAt))),
               h('td', { className: scoring.referenceScore !== undefined ? 'pg-submit-reference-score' : undefined },
                 historyScore(scoring.finalScore ?? scoring.referenceScore, scoring.scoring.scoreMax)));

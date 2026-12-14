@@ -1125,3 +1125,87 @@ test('results refreshes a transient late_scored 0-score receipt into running and
   assert.equal(f.state().receipt.score, 88);
   assert.equal(f.state().receipt.execStatus, 'succeeded');
 });
+
+test('overview forwards quota_charged=0 and non_scored_subtype and excludes free attempts from quota counts', async () => {
+  const { createSubmissionOverview } = await import('../lib/submission/overview.js');
+  const nowIso = new Date().toISOString();
+  const overview = createSubmissionOverview({
+    baseUrl: 'https://play.example.test/api',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'u1' } }),
+    getUserSubmissions: async () => [
+      { attemptId: 701, authorId: 'u1', challengeId: 'c1', time: nowIso, status: 'failed', quota_charged: 0, non_scored_subtype: 'evaluation_error', zero_reason: 'crash', worker_status: 'exited' },
+      { attemptId: 702, authorId: 'u1', challengeId: 'c1', time: nowIso, status: 'scored', quota_charged: 1, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 90 } },
+    ],
+  });
+  const page = await overview.history({ challengeId: 'c1', limit: 10 }, {});
+  const freeRow = page.items.find((item) => item.id === 701);
+  const chargedRow = page.items.find((item) => item.id === 702);
+  assert.equal(freeRow.countsTowardQuota, false);
+  assert.equal(freeRow.nonScoredSubtype, 'evaluation_error');
+  assert.equal(freeRow.zeroReason, 'crash');
+  assert.equal(freeRow.workerStatus, 'exited');
+  assert.equal(chargedRow.countsTowardQuota, true);
+  assert.equal(page.submissionCounts.total, 2);
+  assert.equal(page.submissionCounts.counted, 1);
+});
+
+test('playground_task results requests includeScoringDetails and returns bounded redacted scoringDetails/report without storing scoringDetails in receipt', async (t) => {
+  const { createPlaygroundClient } = await import('../lib/api.js');
+  const f = await fixture(t);
+  const api = createPlaygroundClient({
+    baseUrl: 'https://play.example.test/api',
+    token: 'synthetic-token',
+    fetchImpl: async (url) => new Response(JSON.stringify({
+      id: 710,
+      challengeId: 'challenge-a',
+      authorId: '5',
+      status: 'failed',
+      quota_charged: 0,
+      non_scored_subtype: 'evaluation_error',
+      scoringState: { state: 'failed', scoreIsFinal: false, zeroReason: 'missing_manifest', workerStatus: 'failed' },
+      scoringQueue: { stage: 'awaiting_receipt', queuePosition: 3, waitingSeconds: 7500 },
+      scoringDetails: {
+        summary: 'Manifest missing sk-1234567890abcdefghij',
+        info: 'Check arm_manifest.json Bearer leaked-info-token',
+        milestones: [{ id: '1', level: 'fail', weight_pct: 100, reason: 'api_key=leakedmilestone99' }],
+        details: { manifest: { value: 'missing', score: 0, note: 'token=leakednote999' } },
+        report: 'verdict: failed\nreason: Manifest missing Authorization: Bearer leaked-report-token',
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } }),
+  });
+  const seenOptions = [];
+  f.client.getAttempt = async (id, options) => {
+    seenOptions.push(options);
+    return api.getAttempt(id, options);
+  };
+
+  const tracked = await f.workflow.track({ attempt_id: 710, submission_state: 'uploaded' }, f.exec);
+  assert.equal(tracked.ok, true);
+  assert.equal(tracked.countsTowardQuota, false);
+  assert.equal(tracked.nonScoredSubtype, 'evaluation_error');
+  f.record(tracked);
+
+  const res = await f.workflow.results({}, f.exec);
+  assert.equal(res.ok, true);
+  assert.equal(seenOptions.at(-1)?.includeScoringDetails, true);
+  assert.match(res.scoringDetails.summary, /Manifest missing <已隐藏>/);
+  assert.match(res.scoringDetails.info, /Check arm_manifest\.json Bearer <已隐藏>/);
+  assert.match(res.report, /verdict: failed/);
+  assert.doesNotMatch(JSON.stringify(res), /sk-1234567890abcdefghij|leaked-info-token|leakedmilestone99|leakednote999|leaked-report-token/);
+  assert.equal(res.countsTowardQuota, false);
+  assert.equal(res.nonScoredSubtype, 'evaluation_error');
+  assert.equal(res.workflow.receipt.scoringDetails, undefined);
+  assert.match(res.workflow.receipt.report, /verdict: failed/);
+  assert.equal(res.workflow.receipt.countsTowardQuota, false);
+  assert.equal(res.workflow.receipt.nonScoredSubtype, 'evaluation_error');
+  f.record(res);
+
+  const { taskStatus } = await import('../lib/host/views.js');
+  const statusView = taskStatus(f.state());
+  assert.equal(statusView.receipt.countsTowardQuota, false);
+  assert.equal(statusView.receipt.nonScoredSubtype, 'evaluation_error');
+  assert.equal(statusView.receipt.zeroReason, 'missing_manifest');
+  assert.equal(statusView.receipt.workerStatus, 'failed');
+  assert.match(statusView.receipt.report, /verdict: failed/);
+  assert.equal(statusView.receipt.scoringDetails, undefined);
+});
