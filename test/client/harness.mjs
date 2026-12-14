@@ -750,31 +750,34 @@ function renderPreferenceMenu(fixture, view, kind) {
   return fixture.render(menu.type, menu.props);
 }
 
-async function releasePanel(t, reply, { storage } = {}) {
+async function releasePanel(t, reply, { storage, language } = {}) {
   const calls = [];
   const writes = [];
+  const browser = storage ? { localStorage: storage }
+    : language ? { localStorage: { getItem: (key) => key === 'dsh-playground.ui-language' ? language : null, setItem: (...args) => writes.push(args) } }
+      : {};
   const f = await clientFixture(t, {
     connection: { rpc: { call: async (route, method, { args: { input } }, signal) => {
       calls.push({ route, method, input, signal });
       return reply(input, method);
     } } },
     remote: { commands: { execute: () => assert.fail('release settings must not run a command') } },
-  }, storage ? { localStorage: storage } : {});
-  if (!storage) globalThis.window.localStorage = { getItem: () => assert.fail('release channel must come from plugin config'), setItem: (...args) => writes.push(args) };
+  }, browser);
+  if (!storage && !language) globalThis.window.localStorage = { getItem: () => assert.fail('release channel must come from plugin config'), setItem: (...args) => writes.push(args) };
   const Main = f.registrations.get('main');
   const props = { ...Main.definition.inject(), useControllerTarget: (fn) => fn(null), useWorkspaces: (fn) => fn({ phase: 'ready', items: [] }),
     useSessions: (fn) => fn({ ids: [], byId: {} }), renderSlot: () => null };
   const main = () => f.render(Main.Component, props);
   const panel = (tree) => f.find(tree, (node) => node.type?.name === 'ReleaseStatusPanel');
   assert.equal(panel(main()), undefined);
-  f.find(main(), (node) => node.props?.title === '连接设置').props.onClick();
+  f.find(main(), (node) => ['连接设置', 'Connection settings'].includes(node.props?.title)).props.onClick();
   const element = panel(main());
   const render = () => f.render(element.type, element.props);
   await f.mount(element);
   return { ...f, calls, writes, render, element, main,
     renderPage: (page) => f.render(page.type, page.props),
-    checkButton: () => f.find(render(), (node) => node.type === 'button' && /检查|额度/.test(text(node))),
-    check: () => f.find(render(), (node) => node.type === 'button' && /检查/.test(text(node))).props.onClick() };
+    checkButton: () => f.find(render(), (node) => node.type === 'button' && /检查|额度|Check|rate limit/i.test(text(node))),
+    check: () => f.find(render(), (node) => node.type === 'button' && /检查|Check/i.test(text(node))).props.onClick() };
 }
 
 const releaseTarget = (version, extra = {}) => ({ version, prerelease: version.includes('-'),
@@ -1000,14 +1003,14 @@ function renderWithEffects(f, element, render = f.renderElement) {
   };
 }
 
-async function settingsPageFixture(t, { version = null, cliUpdate, configuredBase, view = 'controller' } = {}) {
-  const f = await clientFixture(t);
+async function settingsPageFixture(t, { version = null, cliUpdate, configuredBase, view = 'controller', language } = {}) {
+  const f = await clientFixture(t, {}, language ? { localStorage: { getItem: (key) => key === 'dsh-playground.ui-language' ? language : null } } : {});
   const main = f.registrations.get('main');
   const props = { ...main.definition.inject(), controllerSelection: { view },
     useControllerTarget: (fn) => fn(null), useWorkspaces: (fn) => fn({ phase: 'ready', items: [] }),
     useSessions: (fn) => fn({ ids: [], byId: {} }), renderSlot: () => null };
   const root = () => f.render(main.Component, props);
-  const connection = () => f.find(root(), (node) => node.props?.title === '连接设置');
+  const connection = () => f.find(root(), (node) => ['连接设置', 'Connection settings'].includes(node.props?.title));
   const open = () => connection().props.onClick();
   open();
   const getPage = () => f.find(root(), (node) => node.type?.name === 'SettingsPage');
@@ -1036,9 +1039,9 @@ async function settingsPageFixture(t, { version = null, cliUpdate, configuredBas
 }
 
 async function diagnosticsFixture(t, { clipboard, configuredBase = 'https://play.bohrium.com', authStatus = 'authenticated',
-  releaseInfo, browserPlatform = 'Linux x86_64' } = {}) {
+  releaseInfo, browserPlatform = 'Linux x86_64', language } = {}) {
   t.mock.getter(globalThis, 'navigator', () => ({ clipboard, platform: browserPlatform }));
-  const h = await settingsPageFixture(t, { configuredBase });
+  const h = await settingsPageFixture(t, { configuredBase, language });
   const component = () => h.f.find(h.render(), (node) => node.type?.name === 'DiagnosticsPanel');
   const render = () => {
     const node = component();

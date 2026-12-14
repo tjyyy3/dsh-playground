@@ -263,6 +263,7 @@ function ControllerPanel(props) {
   const [accountId, setAccountId] = React.useState(undefined);
   const [configuredBase, setConfiguredBase] = React.useState('');
   const [authReason, setAuthReason] = React.useState('');
+  const [credentialDrift, setCredentialDrift] = React.useState(null);
   const selection = props.controllerSelection;
   const [cliUpdate, setCliUpdate] = React.useState(() => selection.cliUpdate);
   const [cliResult, setCliResult] = React.useState(() => selection.cliResult);
@@ -285,13 +286,14 @@ function ControllerPanel(props) {
     }
     request.finish();
   };
-  const [updateAuthStatus] = React.useState(() => (status, user, baseUrl, update, reason) => {
+  const [updateAuthStatus] = React.useState(() => (status, user, baseUrl, update, reason, drift) => {
     setAuthStatus(status);
     if (status === 'checking') {
       setAuthRevision((revision) => revision + 1);
       return;
     }
     setAuthReason(reason);
+    setCredentialDrift(drift ?? null);
     setAccountName(status === 'authenticated' ? user?.name || user?.email || '' : '');
     setAccountId(status === 'authenticated' ? user?.id : undefined);
     setConfiguredBase(baseUrl || '');
@@ -1143,7 +1145,7 @@ function ControllerPanel(props) {
           error ? h('p', { className: 'pg-controller-error', role: 'alert' }, error) : null)
           : renderSlot('playground.controller.session', { expectedId, ...collaboration })),
       h(SettingsPage, { active: view === 'settings', brand: controllerBrand(closeSettings, msg('返回工作台', 'Back to workbench')), onBack: closeSettings,
-        checks: props.releaseChecks, configuredBase, authStatus, authReason, cliUpdate, cliResult, checkCli, releaseAvailable, releaseVisit,
+        checks: props.releaseChecks, configuredBase, authStatus, authReason, credentialDrift, query: props.query, cliUpdate, cliResult, checkCli, releaseAvailable, releaseVisit,
         diagnostics: props.diagnostics, diagnosticRelease },
         h(AuthStatusPanel, { ...props, settings: true, active: view === 'settings', onStatusChange: updateAuthStatus }),
         view === 'settings' ? h(CompetitionNoticeSetting, { memory: props.noticeMemory, enabled: noticeEnabled }) : null,

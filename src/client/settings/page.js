@@ -6,7 +6,7 @@ import { DiagnosticsPanel } from './diagnostics.js';
 import { CliSettings, visibleCliAdvisory } from './cli.js';
 import { settingsCss, releaseSettingsCss, sectionScrollMargin } from './styles.js';
 
-export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResult, checkCli, configuredBase, authStatus, authReason, releaseAvailable, releaseVisit,
+export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResult, checkCli, configuredBase, authStatus, authReason, credentialDrift, query, releaseAvailable, releaseVisit,
   diagnostics, diagnosticRelease, children }) {
   usePluginLanguage();
   const id = React.useId();
@@ -28,6 +28,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
     diagnostics: msg('诊断与反馈', 'Diagnostics and feedback'),
   };
   const attention = {
+    account: credentialDrift?.status === 'account_mismatch' ? ['warning', msg('DSH 与 CLI 账号不一致', 'DSH and CLI accounts differ')] : null,
     cli: cliAdvisory ? ['warning', msg('CLI 需更新', 'CLI update needed')] : null,
     updates: (releaseAvailable ?? version) ? ['info', msg('有新版本', 'Update available')] : null,
   };
@@ -116,7 +117,7 @@ export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResu
                 placeholder: msg('地址暂不可用', 'Address unavailable') }))),
           section('prefs', h(PreferenceSetting, { kind: 'language' }), h(PreferenceSetting, { kind: 'theme' }), notices),
           section('updates', release),
-          section('diagnostics', h(DiagnosticsPanel, { diagnostics, configuredBase,
+          section('diagnostics', h(DiagnosticsPanel, { diagnostics, configuredBase, query, cliResult, cliUpdate, checkCli, credentialDrift,
             authStatus: authStatus === 'unauthenticated' && ['rejected', 'forbidden'].includes(authReason) ? 'invalid' : authStatus,
             releaseInfo: diagnosticRelease?.info, releaseStatus: diagnosticRelease?.status }))) : null))));
 }
