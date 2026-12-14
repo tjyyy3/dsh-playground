@@ -67,9 +67,10 @@ function groupUpdated(group) {
 
 const RECENT_COMPLETED_LIMIT = 3;
 
-function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now, style, relations = [], nodeCode = 'W1', active = true, openSummaryId, onSummaryChange }) {
+function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now, style, relations = [], nodeCode = 'W1', active = true, openSummaryId, onSummaryChange, shouldSuppressFocusSummary }) {
   const popover = React.useRef(null);
   const trigger = React.useRef(null);
+  const summaryFromFocus = React.useRef(false);
   const [localSummaryOpen, setLocalSummaryOpen] = React.useState(false);
   const [summaryDismissed, setSummaryDismissed] = React.useState(false);
   const summaryOpen = onSummaryChange ? openSummaryId === row.childId : localSummaryOpen;
@@ -78,6 +79,7 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
     else setLocalSummaryOpen(open);
   };
   const hideSummary = () => {
+    summaryFromFocus.current = false;
     popover.current?.hidePopover?.();
     setSummaryOpen(false);
   };
@@ -87,7 +89,7 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
   };
   const keepSummary = (event) => {
     const node = trigger.current;
-    if (node.contains(node.ownerDocument.activeElement)) return true;
+    if (summaryFromFocus.current && node.contains(node.ownerDocument.activeElement)) return true;
     const anchor = node.getBoundingClientRect();
     const popup = popover.current.getBoundingClientRect();
     // Keep the non-interactive summary readable while crossing the gap to it.
@@ -172,11 +174,20 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
     'data-child-id': row.childId, 'data-role': reportedRole, 'aria-pressed': (selectedTask?.childId ?? selectedTask) === row.childId,
     'data-summary-open': summaryOpen, 'data-summary-dismissed': summaryDismissed,
     'aria-label': [workerTitle(row), row.challenge ? challengeTitle(row.challenge) : null, provider, state, evidenceLabel, time, caption, role, verdict, ...relations].filter(Boolean).join(' · '),
-    onMouseEnter: showSummary, onFocus: showSummary,
+    onMouseEnter: showSummary,
+    onFocus: (event) => {
+      if (shouldSuppressFocusSummary?.(row.childId)) {
+        dismissSummary();
+        return;
+      }
+      summaryFromFocus.current = true;
+      showSummary(event);
+    },
     onMouseLeave: (event) => {
       if (!keepSummary(event)) hideSummary();
     },
     onBlur: (event) => {
+      summaryFromFocus.current = false;
       if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) hideSummary();
     },
     onKeyDown: (event) => {
@@ -259,7 +270,7 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
 /** rowRefs is a Map<childId, HTMLButtonElement>, or a React ref containing that Map.
  * renderChallengeActions({ challenge, rows }) renders the parent's verified actions.
  */
-export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelection, active = true, headingRef, rowRefs, renderChallengeActions, challengeBestScore, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
+export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelection, shouldSuppressFocusSummary, active = true, headingRef, rowRefs, renderChallengeActions, challengeBestScore, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
   const language = usePluginLanguage();
   const [chosen, setChosen] = React.useState(null);
   const [filter, setFilter] = React.useState('all');
@@ -349,7 +360,7 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [active, runningCount]);
-  const cardProps = { selectedTask, onSelect, rowRefs, language, now, active, openSummaryId, onSummaryChange: setOpenSummaryId };
+  const cardProps = { selectedTask, onSelect, rowRefs, language, now, active, openSummaryId, onSummaryChange: setOpenSummaryId, shouldSuppressFocusSummary };
   const edges = visibleGroups.filter((group) => group.visible).flatMap((group) => {
     const relations = groupRelations(group.rows);
     const incoming = new Set(relations.map((edge) => edge.to));

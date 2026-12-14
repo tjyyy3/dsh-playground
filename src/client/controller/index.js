@@ -316,7 +316,7 @@ function ControllerPanel(props) {
   const railVisible = showTasks;
   const [taskActionStatus, setTaskActionStatus] = React.useState('');
   const [pane] = React.useState(() => ({ toggle: null, body: null, heading: null, inspector: null, rows: new Map(), quickRows: new Map(),
-    focus: '', origin: '', drag: null, listHeading: null, listEntry: null }));
+    focus: '', origin: '', suppressFocusSummary: '', drag: null, listHeading: null, listEntry: null }));
   const savePane = (change) => { Object.assign(preferences, change); try { window.localStorage?.setItem('playground.controller.pane', JSON.stringify(preferences)); } catch {} };
   const resize = (width) => { const next = Math.min(520, Math.max(300, width)); props.controllerSelection.taskWidth = next; savePane({ width: next }); setTaskWidth(next); };
   const toggleTasks = () => { if (!showTasks && pane.body?.clientWidth <= 720) pane.focus = 'heading'; props.controllerSelection.showTasks = !showTasks; savePane({ open: !showTasks }); setShowTasks(!showTasks); };
@@ -333,7 +333,13 @@ function ControllerPanel(props) {
       const target = fromQuickList
         ? (quickButton?.getClientRects?.().length === 0 ? null : quickButton) || (showTasks ? pane.heading : pane.toggle) || pane.toggle
         : (card?.getClientRects?.().length === 0 ? null : card) || pane.listHeading;
-      target?.focus();
+      const suppress = target === card ? pane.focus : '';
+      if (suppress) pane.suppressFocusSummary = suppress;
+      try {
+        target?.focus();
+      } finally {
+        if (suppress) pane.suppressFocusSummary = '';
+      }
     }
     pane.focus = '';
   }, [selectedTask, showTasks, controllerStage]);
@@ -973,6 +979,11 @@ function ControllerPanel(props) {
     setSelectedTask('');
     if (pane.origin !== 'quick-list' && pane.body?.clientWidth <= 720) setShowTasks(false);
   };
+  const clearMapSelection = () => {
+    pane.focus = '';
+    setSelectedTask('');
+    if (pane.origin !== 'quick-list' && pane.body?.clientWidth <= 720) setShowTasks(false);
+  };
   const refreshTaskList = () => setTaskRetry((previous) => previous + 1);
   const connectionStatus = { checking: msg('检查中…', 'Checking…'), authenticated: msg('已登录', 'Signed in'), unauthenticated: msg('未登录', 'Signed out'), unavailable: msg('检测失败', 'Check failed') }[authStatus];
   const submissionSnapshot = React.useSyncExternalStore(props.submissionChanges?.subscribe ?? noSubscription,
@@ -1026,7 +1037,9 @@ function ControllerPanel(props) {
       destination: stageSelection?.sessionId === expectedId && stageSelection.challenge
         ? { baseUrl: stageSelection.challenge.baseUrl, id: stageSelection.challenge.id } : undefined,
       active: workbenchActive && view === 'controller' && controllerStage === 'map', selectedTask,
-      onSelect: (item) => { pane.origin = 'map'; openDetailsRow(item); }, onClearSelection: closeInspector, headingRef: (node) => { pane.listHeading = node; }, rowRefs: pane.rows,
+      onSelect: (item) => { pane.origin = 'map'; openDetailsRow(item); }, onClearSelection: clearMapSelection,
+      shouldSuppressFocusSummary: (id) => pane.suppressFocusSummary === id,
+      headingRef: (node) => { pane.listHeading = node; }, rowRefs: pane.rows,
       challengeBestScore, renderChallengeActions: challengeActions }),
   };
   const resultsProps = { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, railVisible,

@@ -1362,3 +1362,64 @@ test('[B18 B19] toolbar avoids duplicate refresh and raw slug noise while teleme
   assert.equal(findAll(pendingTelemetry, (node) => node.props?.className === 'pg-collaboration-telemetry-dot').length, 2,
     'shows warning dot when pending items exist');
 });
+
+test('[B18 B19] closing inspector or clicking blank canvas never reopens the orb hover summary', async (t) => {
+  const rows = [
+    { childId: 'w1', label: 'Worker 1', state: 'settled', challenge: railChallenge, caption: { text: 'First summary' } },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  panel.openMap();
+  const cardOf = () => f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'w1');
+  const popup = f.find(cardOf(), (node) => node.props?.className === 'pg-constellation-popover');
+  const document = { activeElement: null, defaultView: { innerWidth: 1024, innerHeight: 768 } };
+  let open = false;
+  let focusCalls = 0;
+  const target = {
+    ownerDocument: document,
+    contains: (node) => node === target,
+    matches: () => false,
+    getBoundingClientRect: () => ({ left: 100, right: 142, top: 100, bottom: 142 }),
+    querySelector: () => ({ getBoundingClientRect: () => ({ left: 100, top: 100, bottom: 142, width: 42 }) }),
+    getClientRects: () => [{ width: 42, height: 42 }],
+    focus: () => {
+      focusCalls++;
+      document.activeElement = target;
+      cardOf().props.onFocus({ currentTarget: target });
+    },
+  };
+  cardOf().props.ref(target);
+  popup.props.ref.current = {
+    matches: () => open,
+    showPopover: () => { open = true; },
+    hidePopover: () => { open = false; },
+    getBoundingClientRect: () => ({ left: 40, right: 360, top: 20, bottom: 90, width: 320, height: 70 }),
+    style: { setProperty() {} },
+  };
+  // 1. Select orb -> close right-rail inspector -> focus restores to orb without popping up hover summary
+  cardOf().props.onClick();
+  assert.equal(cardOf().props['aria-pressed'], true);
+  buttonLabeled(f, panel.inspector(), '关闭详情').props.onClick();
+  panel.render();
+  panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[0] === '');
+  assert.equal(focusCalls, 1, 'closing inspector restores keyboard focus to the orb');
+  assert.equal(open, false, 'restored focus on inspector close never opens the hover summary');
+  assert.equal(cardOf().props['data-summary-open'], false);
+  assert.equal(cardOf().props['data-summary-dismissed'], true);
+  // Hovering afterwards and moving away closes cleanly even while orb holds restored activeElement focus
+  cardOf().props.onMouseEnter({ currentTarget: target });
+  assert.equal(open, true);
+  cardOf().props.onMouseLeave({ currentTarget: target, clientX: 0, clientY: 0 });
+  assert.equal(open, false, 'mouse leave hides hover summary even if orb still holds restored focus');
+  // 2. Select orb -> click blank canvas -> clears selection without refocusing orb or opening popover
+  cardOf().props.onClick();
+  assert.equal(cardOf().props['aria-pressed'], true);
+  document.activeElement = null;
+  const canvas = f.find(panel.map(), (node) => node.props?.className === 'pg-collaboration-canvas');
+  canvas.props.onClick({ target: { closest: () => null } });
+  panel.render();
+  panel.runEffects((effect) => effect.deps?.length === 3 && effect.deps[0] === '');
+  assert.equal(focusCalls, 1, 'clicking blank canvas does not refocus the deselected orb');
+  assert.equal(cardOf().props['aria-pressed'], false);
+  assert.equal(open, false, 'clicking blank canvas never opens the hover summary');
+});
