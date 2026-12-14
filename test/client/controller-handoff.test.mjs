@@ -696,7 +696,9 @@ test('a linked handoff shows its snapshot time before task polling returns', asy
   assert.deepEqual(fullReads, [{ workspaceId: 'one', sessionId: 'main-one', includeChallengeId: challengeCard.id }]);
   const map = h.f.find(h.view(), (node) => node.props?.className === 'pg-collaboration-map');
   assert.equal(map.props.hidden, false);
-  const refresh = buttonLabeled(h.f, map, '刷新任务');
+  assert.equal(buttonLabeled(h.f, map, '刷新任务'), undefined, 'map omits duplicate refresh button while right rail is open');
+  const sidebar = h.f.find(h.view(), (node) => node.props?.id === 'pg-controller-tasks');
+  const refresh = h.f.find(sidebar, (node) => node.type === 'button' && node.props['aria-label'] === '刷新任务');
   assert.match(refresh.props.title, /状态更新于/);
   assert.match(text(map), /Previous investigation/);
 });

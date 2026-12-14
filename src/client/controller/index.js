@@ -22,7 +22,7 @@ import { HomePanel, useHomeSections } from '../home/index.js';
 import { controllerNativeAddresses, knownTaskStates, playgroundTaskSessions, resolveControllerDestination } from '../tasks/sessions.js';
 import { AuthoringPanel } from '../authoring/index.js';
 import { challengeProgress } from './challenge-progress.js';
-import { taskState, taskTone } from './task-presentation.js';
+import { calendarTime, taskState, taskTone } from './task-presentation.js';
 import { ControllerAttention, ControllerResultsReader, ControllerRailSchedule, RailProjectionReader, SelectedTaskInspector, WorkspaceTaskQuickList, controllerWorkflowTasks, mergeControllerResults } from './right-rail.js';
 import { CollaborationMap, CollaborationTelemetry } from './collaboration-map.js';
 import { useRequestScope } from '../shared/request-scope.js';
@@ -316,7 +316,7 @@ function ControllerPanel(props) {
   const railVisible = showTasks;
   const [taskActionStatus, setTaskActionStatus] = React.useState('');
   const [pane] = React.useState(() => ({ toggle: null, body: null, heading: null, inspector: null, rows: new Map(), quickRows: new Map(),
-    focus: '', origin: '', drag: null, listHeading: null, listEntry: null }));
+    focus: '', origin: '', suppressFocusSummary: '', drag: null, listHeading: null, listEntry: null }));
   const savePane = (change) => { Object.assign(preferences, change); try { window.localStorage?.setItem('playground.controller.pane', JSON.stringify(preferences)); } catch {} };
   const resize = (width) => { const next = Math.min(520, Math.max(300, width)); props.controllerSelection.taskWidth = next; savePane({ width: next }); setTaskWidth(next); };
   const toggleTasks = () => { if (!showTasks && pane.body?.clientWidth <= 720) pane.focus = 'heading'; props.controllerSelection.showTasks = !showTasks; savePane({ open: !showTasks }); setShowTasks(!showTasks); };
@@ -333,7 +333,13 @@ function ControllerPanel(props) {
       const target = fromQuickList
         ? (quickButton?.getClientRects?.().length === 0 ? null : quickButton) || (showTasks ? pane.heading : pane.toggle) || pane.toggle
         : (card?.getClientRects?.().length === 0 ? null : card) || pane.listHeading;
-      target?.focus();
+      const suppress = target === card ? pane.focus : '';
+      if (suppress) pane.suppressFocusSummary = suppress;
+      try {
+        target?.focus();
+      } finally {
+        if (suppress) pane.suppressFocusSummary = '';
+      }
     }
     pane.focus = '';
   }, [selectedTask, showTasks, controllerStage]);
@@ -978,6 +984,11 @@ function ControllerPanel(props) {
     setSelectedTask('');
     if (pane.origin !== 'quick-list' && pane.body?.clientWidth <= 720) setShowTasks(false);
   };
+  const clearMapSelection = () => {
+    pane.focus = '';
+    setSelectedTask('');
+    if (pane.origin !== 'quick-list' && pane.body?.clientWidth <= 720) setShowTasks(false);
+  };
   const refreshTaskList = () => setTaskRetry((previous) => previous + 1);
   const connectionStatus = { checking: msg('检查中…', 'Checking…'), authenticated: msg('已登录', 'Signed in'), unauthenticated: msg('未登录', 'Signed out'), unavailable: msg('检测失败', 'Check failed') }[authStatus];
   const submissionSnapshot = React.useSyncExternalStore(props.submissionChanges?.subscribe ?? noSubscription,
@@ -1023,13 +1034,17 @@ function ControllerPanel(props) {
     telemetry: h(CollaborationTelemetry, { rows: taskRows, controllerRunning: sessions.byId[expectedId]?.running === true, pendingCount: pendingIds.size,
       mapOpen: controllerStage === 'map', onOpen: toggleCollaborationMap }),
     map: h(CollaborationMap, { key: expectedId, rows: tasks?.kind === 'ready' ? tasks.rows : undefined,
-      failed: tasks?.kind === 'unavailable', onRefresh: refreshTaskList, notice: !railVisible && controllerMessage(taskActionStatus),
+      failed: tasks?.kind === 'unavailable',
+      onRefresh: (!railVisible || tasks?.kind === 'unavailable') ? refreshTaskList : undefined,
+      notice: !railVisible && controllerMessage(taskActionStatus),
       projectionError: !railVisible && projectionError,
       updatedAt: tasks?.kind === 'ready' ? taskSnapshot.updatedAt : undefined,
       destination: stageSelection?.sessionId === expectedId && stageSelection.challenge
         ? { baseUrl: stageSelection.challenge.baseUrl, id: stageSelection.challenge.id } : undefined,
       active: workbenchActive && view === 'controller' && controllerStage === 'map', selectedTask,
-      onSelect: (item) => { pane.origin = 'map'; openDetailsRow(item); }, onClearSelection: closeInspector, headingRef: (node) => { pane.listHeading = node; }, rowRefs: pane.rows,
+      onSelect: (item) => { pane.origin = 'map'; openDetailsRow(item); }, onClearSelection: clearMapSelection,
+      shouldSuppressFocusSummary: (id) => pane.suppressFocusSummary === id,
+      headingRef: (node) => { pane.listHeading = node; }, rowRefs: pane.rows,
       challengeBestScore, renderChallengeActions: challengeActions }),
   };
   const resultsProps = { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, railVisible,
@@ -1155,6 +1170,8 @@ function ControllerPanel(props) {
           h('header', { className: 'pg-controller-task-head' },
             h('h2', { tabIndex: -1, ref: (node) => { pane.heading = node; } }, msg('任务检查器', 'Task inspector')),
             h('button', { type: 'button', className: 'pg-button pg-controller-refresh', disabled: !expectedId,
+              title: tasks?.kind === 'ready' && taskSnapshot?.updatedAt
+                ? msg(`状态更新于 ${calendarTime(taskSnapshot.updatedAt, language).label}`, `Updated ${calendarTime(taskSnapshot.updatedAt, language).label}`) : undefined,
               'aria-label': msg('刷新任务', 'Refresh tasks'), onClick: refreshTaskList }, refreshIcon(14))),
           h('div', { className: 'pg-controller-task-content' },
             showTaskPane ? h(React.Fragment, null,
