@@ -7,6 +7,7 @@ import { h } from '../shared/react.js';
 import { BookmarkButton } from '../shared/bookmarks.js';
 import { openWebButton, statusTone } from '../shared/display.js';
 import { challengeDetailCss } from './styles.js';
+import { challengeLifecycleNotice } from './lifecycle.js';
 import { publicDiscussUrl } from '../../../lib/links.js';
 import { detectStatementLimit } from '../../../lib/submission/policy.js';
 
@@ -177,7 +178,9 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   };
   const shown = detail || challenge;
   const title = msg(shown.titleZh || shown.title, shown.title || shown.titleZh) || challengeId;
-  const statusLabel = shown.status && (locales[currentLanguage()].states[shown.status] || shown.status);
+  const lifecycle = challengeLifecycleNotice(shown);
+  const statusLabel = lifecycle ? lifecycle.pillLabel : (shown.status && (locales[currentLanguage()].states[shown.status] || shown.status));
+  const badgeTone = lifecycle ? lifecycle.tone : statusTone(shown.status);
   const source = { benchmark: msg('基准', 'Benchmark'), community: msg('社区', 'Community'),
     hackathon: msg('黑客松', 'Hackathon'), arena: msg('竞技场', 'Arena') };
   const facts = [competition, group || shown.discipline, shown.origin && msg(`来源 · ${Object.hasOwn(source, shown.origin) ? source[shown.origin] : shown.origin}`,
@@ -243,8 +246,11 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
       h('div', { className: 'pg-detail-heading' },
         h('h2', { className: 'pg-drawer-title', tabIndex: -1, ref: (node) => { focus.title = node; } }, title),
         h('div', { className: 'pg-detail-facts' },
-          statusLabel ? h('span', { className: 'pg-badge', 'data-tone': statusTone(shown.status) }, statusLabel) : null,
+          statusLabel ? h('span', { className: 'pg-badge', 'data-tone': badgeTone }, statusLabel) : null,
           facts.map((fact, index) => h('span', { key: index, className: 'pg-badge' }, fact))),
+        lifecycle ? h('div', { className: 'pg-detail-lifecycle-notice', 'data-lifecycle': lifecycle.state, role: 'note' },
+          h('span', { 'aria-hidden': true }, lifecycle.state === 'unstarted' ? '◷' : 'ⓘ'),
+          h('span', null, lifecycle.drawerNotice)) : null,
         detail && !detail.contentGated && baseUrl ? h(SotaSummary, { key: 'sota', query, challenge: { id: challengeId, baseUrl }, account }) : null),
       h('nav', { className: 'pg-detail-nav', 'aria-label': msg('赛题详情分区', 'Challenge detail sections') },
         sections.map(([id, label], index) => h('button', { type: 'button', className: 'pg-button', key: id, id: `${sectionId}-nav-${id}`,

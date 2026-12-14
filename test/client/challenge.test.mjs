@@ -11,6 +11,7 @@ import {
   challengeDrawerHarness,
   clientFixture,
   codexSidebarFixture,
+  fakeDocument,
   fakeDrawer,
   findAll,
   focusDom,
@@ -884,4 +885,56 @@ test('[task-nav] challenge progress uses host runs and verified platform milesto
   buttonLabeled(f, panel.stage(), '对话').props.onClick();
   f.find(panel.render(), (n) => n.props?.['aria-label'] === '隐藏任务侧栏').props.onClick();
   assert.equal(f.find(panel.render(), (n) => n.type?.name === 'ControllerResultsReader'), undefined);
+});
+
+test('[081] challenge detail drawer shows soft lifecycle notices for unstarted and closed challenges while keeping local task and controller handoff enabled', async (t) => {
+  fakeDocument(t);
+  for (const [label, patch, expectedState, expectedZh, expectedEn] of [
+    ['unstarted with start time', { status: 'open', startsAt: '2099-05-01T04:00:00Z' }, 'unstarted', /该赛题尚未开赛（开赛时间：2099 年 5 月 1 日 12:00（北京时间））/, /This challenge has not started yet \(opens 2099-05-01 12:00 \(Beijing time\)\)/],
+    ['unstarted by status', { status: 'upcoming' }, 'unstarted', /该赛题尚未开赛。你仍可浏览题面并在本地提前准备/, /This challenge has not started yet\. You can still preview the statement/],
+    ['closed with deadline', { status: 'open', deadline: '2020-06-15T12:00:00Z' }, 'closed', /该赛题已截止（截止时间：2020 年 6 月 15 日 20:00（北京时间））/, /This challenge is closed \(deadline: 2020-06-15 20:00 \(Beijing time\)\)/],
+    ['closed by status', { status: 'ended' }, 'closed', /该赛题已截止或已关闭。你仍可创建本地任务或交给主控练习/, /This challenge is closed\. You can still start a local task or hand it off/],
+  ]) {
+    for (const [lang, expectedRegex, startLabel, dispatchLabel] of [
+      ['zh', expectedZh, '开始参赛任务', '交给主控'],
+      ['en', expectedEn, 'Start participation task', 'Hand off to controller'],
+    ]) {
+      const browser = lang === 'en' ? { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } } : {};
+      const card = { ...challengeCard, ...patch };
+      const detail = challengeDetail(patch);
+      const handoffs = [];
+      const f = await clientFixture(t, {
+        connection: {
+          rpc: {
+            call: async (_route, _method, { args: { input } }) => (input.action === 'challenge'
+              ? { ok: true, value: detail }
+              : { ok: true, value: { webBase: 'https://play.bohrium.com', competitions: { items: [] }, challenges: { items: [card] } } }),
+          },
+        },
+      }, browser);
+      const catalog = f.workbench('s1', true, { start: (item) => handoffs.push(item) }).catalog;
+      await f.mount(catalog);
+      const catTree = f.render(catalog.type, catalog.props);
+      f.find(catTree, buttonLabelled(lang === 'zh' ? '查看详情' : 'View details')).props.onClick();
+      const drawerEl = f.find(f.render(catalog.type, catalog.props), (n) => n.type?.name === 'ChallengeDetailDrawer');
+      await f.mount(drawerEl);
+      const drawerTree = f.render(drawerEl.type, drawerEl.props);
+
+      const banner = f.find(drawerTree, (n) => n.props?.className === 'pg-detail-lifecycle-notice');
+      assert.ok(banner, `${label} (${lang}): renders lifecycle banner`);
+      assert.equal(banner.props['data-lifecycle'], expectedState, `${label} (${lang})`);
+      assert.match(text(banner), expectedRegex, `${label} (${lang})`);
+
+      // Local practice ("Start participation task") and controller handoff ("Hand off to controller") stay enabled!
+      const startBtn = f.find(drawerTree, buttonLabelled(startLabel));
+      assert.ok(startBtn, `${label} (${lang}): start task button exists`);
+      assert.equal(startBtn.props.disabled, undefined, `${label} (${lang}): start task button must stay enabled`);
+      const dispatchCmp = f.find(drawerTree, (n) => n.type?.name === 'DispatchChallengeButton');
+      const dispatchBtn = f.render(dispatchCmp.type, dispatchCmp.props);
+      assert.equal(text(dispatchBtn), dispatchLabel, `${label} (${lang})`);
+      assert.equal(dispatchBtn.props.disabled, false, `${label} (${lang}): controller handoff must stay enabled`);
+      dispatchBtn.props.onClick();
+      assert.equal(handoffs.length, 1, `${label} (${lang}): handoff still fires`);
+    }
+  }
 });

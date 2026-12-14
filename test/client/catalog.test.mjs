@@ -787,3 +787,54 @@ test('[B22] pins All challenges at the top of the competition sidebar above a di
   const emptyList = emptyFixture.find(emptyTree, (node) => node.props?.className === 'pg-catalog-competitions');
   assert.equal(emptyFixture.find(emptyList, (node) => node.props?.className === 'pg-catalog-divider'), undefined);
 });
+
+test('[081] catalog cards show soft unstarted and closed notices in zh/en while keeping local practice and handoff enabled', async (t) => {
+  const items = [
+    { id: 'c-unstarted', title: 'Future Challenge', titleZh: '未开赛题', status: 'open', startsAt: '2099-05-01T04:00:00Z', webUrl: 'https://play.bohrium.com/challenge/c-unstarted' },
+    { id: 'c-closed', title: 'Past Challenge', titleZh: '已截止题', status: 'open', deadline: '2020-06-15T12:00:00Z', webUrl: 'https://play.bohrium.com/challenge/c-closed' },
+    { id: 'c-open', title: 'Live Challenge', titleZh: '进行中题', status: 'open', startsAt: '2020-01-01T00:00:00Z', endsAt: '2099-01-01T00:00:00Z', webUrl: 'https://play.bohrium.com/challenge/c-open' },
+  ];
+  for (const [lang, expected] of [
+    ['zh', { unstartedPill: '尚未开赛', unstartedNote: /尚未开赛（预计 5 月 1 日 12:00 开赛）· 可先浏览题面与本地准备/, closedPill: '已截止', closedNote: /已截止（6 月 15 日 20:00）· 仍可本地练习，正式提交可能计为赛后或被拒/, handoff: '交给主控', openOnly: '只看开放' }],
+    ['en', { unstartedPill: 'Not started yet', unstartedNote: /Not started yet \(opens 2099-05-01 12:00\) · Preview and local prep available/, closedPill: 'Closed', closedNote: /Closed \(2020-06-15 20:00\) · Local practice allowed; official submissions may be late-scored or rejected/, handoff: 'Hand off to controller', openOnly: 'Open only' }],
+  ]) {
+    const browser = lang === 'en' ? { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } } : {};
+    const f = await clientFixture(t, {
+      connection: { rpc: { call: async () => ({ ok: true, value: { webBase: 'https://play.bohrium.com', competitions: { items: [] }, challenges: { items, total: 3, hasMore: false } } }) } },
+    }, browser);
+    const handoffs = [];
+    const { catalog } = f.workbench('s1', true, { start: (challenge) => handoffs.push(challenge) });
+    const panel = await f.mount(catalog);
+    const cards = findAll(panel, (node) => node.type === 'article');
+    assert.equal(cards.length, 3, lang);
+
+    // Unstarted card: soft notice + warning pill + enabled handoff.
+    const unstartedNotice = f.find(cards[0], (node) => node.props?.className === 'pg-lifecycle-notice');
+    assert.equal(unstartedNotice.props['data-lifecycle'], 'unstarted', lang);
+    assert.match(text(unstartedNotice), expected.unstartedNote, lang);
+    assert.ok(text(cards[0]).includes(expected.unstartedPill), lang);
+    const unstartedDispatch = f.render(f.find(cards[0], (n) => n.type?.name === 'DispatchChallengeButton').type, f.find(cards[0], (n) => n.type?.name === 'DispatchChallengeButton').props);
+    assert.equal(text(unstartedDispatch), expected.handoff, lang);
+    assert.equal(unstartedDispatch.props.disabled, false, `unstarted handoff stays enabled (${lang})`);
+    unstartedDispatch.props.onClick();
+
+    // Closed card: soft notice + neutral pill + enabled handoff.
+    const closedNotice = f.find(cards[1], (node) => node.props?.className === 'pg-lifecycle-notice');
+    assert.equal(closedNotice.props['data-lifecycle'], 'closed', lang);
+    assert.match(text(closedNotice), expected.closedNote, lang);
+    assert.ok(text(cards[1]).includes(expected.closedPill), lang);
+    const closedDispatch = f.render(f.find(cards[1], (n) => n.type?.name === 'DispatchChallengeButton').type, f.find(cards[1], (n) => n.type?.name === 'DispatchChallengeButton').props);
+    assert.equal(closedDispatch.props.disabled, false, `closed handoff stays enabled (${lang})`);
+    closedDispatch.props.onClick();
+
+    // Open card: no lifecycle notice.
+    assert.equal(f.find(cards[2], (node) => node.props?.className === 'pg-lifecycle-notice'), undefined, lang);
+    assert.deepEqual(handoffs.map((item) => item.id), ['c-unstarted', 'c-closed'], lang);
+
+    // Open-only filter hides both future-start and past-deadline challenges even when raw status is open.
+    const openCheckbox = f.find(panel, (node) => node.type === 'label' && text(node).includes(expected.openOnly));
+    f.find(openCheckbox, (node) => node.type === 'input').props.onChange({ target: { checked: true } });
+    const filtered = f.render(catalog.type, catalog.props);
+    assert.deepEqual(cardIds(filtered), ['c-open'], lang);
+  }
+});

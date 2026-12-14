@@ -2760,3 +2760,47 @@ test('host track -> results refresh persists lateZeroSettled through refreshedAt
   assert.equal(f.states.get('source').receipt.scoringState.displayScore, 0);
   assert.equal(f.states.get('source').receipt.submissionState, 'final');
 });
+
+test('[081] submitPolicy requires extra confirmation for unstarted and closed challenges', () => {
+  const now = Date.parse('2026-12-15T00:00:00Z');
+  const open = submitPolicy({ challenge: { id: 'c-open', title: 'Open', status: 'open', startsAt: '2026-12-01T00:00:00Z', endsAt: '2026-12-31T00:00:00Z' }, now });
+  assert.equal(open.askFirst, false);
+  assert.deepEqual(open.reasons, []);
+  assert.equal(open.challengeState, undefined);
+  assert.doesNotMatch(open.announcement, /尚未开赛|已截止/);
+
+  const unstarted = submitPolicy({ challenge: { id: 'c-future', title: 'Future', status: 'open', startsAt: '2026-12-20T00:00:00Z' }, now });
+  assert.equal(unstarted.askFirst, true);
+  assert.deepEqual(unstarted.reasons, ['challenge_unstarted']);
+  assert.equal(unstarted.challengeState, 'unstarted');
+  assert.match(unstarted.reasonText, /尚未开赛/);
+  assert.match(unstarted.announcement, /赛题尚未开赛/);
+
+  const closedByDeadline = submitPolicy({ challenge: { id: 'c-past', title: 'Past', status: 'open', deadline: '2026-12-10T00:00:00Z' }, now });
+  assert.equal(closedByDeadline.askFirst, true);
+  assert.deepEqual(closedByDeadline.reasons, ['challenge_closed']);
+  assert.equal(closedByDeadline.challengeState, 'closed');
+  assert.match(closedByDeadline.reasonText, /已截止或已关闭/);
+  assert.match(closedByDeadline.announcement, /赛题已截止或已关闭/);
+
+  const combined = submitPolicy({
+    challenge: { id: 'c-closed', title: 'Closed', status: 'ended' },
+    counts: { total: 1, counted: 1, partial: false, limits: [{ source: 'statement', limit: 3 }] },
+    now,
+  });
+  assert.equal(combined.askFirst, true);
+  assert.deepEqual(combined.reasons, ['statement_limit', 'quota_used_today', 'challenge_closed']);
+  assert.equal(combined.challengeState, 'closed');
+});
+
+test('[081] workflow.challenge preserves startsAt, endsAt, and deadline for the drawer when present', async () => {
+  const f = await fixture();
+  f.client.getChallenge = async () => ({
+    id: 'c-sched', title: 'Scheduled', status: 'open', content: 'Body', contentGated: false, resources: [], tags: [],
+    startsAt: '2030-01-01T00:00:00Z', endsAt: '2030-02-01T00:00:00Z', deadline: '2030-01-31T00:00:00Z',
+  });
+  const detail = await f.workflow.challenge('c-sched', { signal: new AbortController().signal });
+  assert.equal(detail.startsAt, '2030-01-01T00:00:00Z');
+  assert.equal(detail.endsAt, '2030-02-01T00:00:00Z');
+  assert.equal(detail.deadline, '2030-01-31T00:00:00Z');
+});

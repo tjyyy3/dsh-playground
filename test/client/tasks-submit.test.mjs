@@ -1626,3 +1626,93 @@ test('[submit-page] scoring_state not_scored overrides stale status pending_revi
   assert.equal(steps[4].props['data-stage'], 'done', 'not_scored marks submission received');
   assert.equal(steps[5].props['data-stage'], 'done', 'not_scored marks final step complete');
 });
+
+test('[081] submission confirmation UI explains unstarted and closed challenges in zh/en and dispatches confirm_quota on click', async (t) => {
+  const cases = [
+    [
+      'unstarted-only',
+      {
+        expectedAccount: { id: 'submit-account' },
+        requestId: 'req-unstarted',
+        status: 'awaiting_user',
+        challengeState: 'unstarted',
+        challengeStartsAt: '2099-05-01T04:00:00Z',
+        policy: {
+          askFirst: true,
+          challengeState: 'unstarted',
+          reasons: ['challenge_unstarted'],
+          announcement: '将以本人账号向「Future」（fixture）新建提交（今天已提交 0 次，占名额 0 次；题面没有写次数限制；赛题尚未开赛）',
+        },
+      },
+      {
+        zh: { heading: /赛题尚未开赛，提交前请确认/, body: /2099 年 5 月 1 日 12:00（北京时间）/, confirm: '确认仍要提交（尚未开赛）', stage: '等待提交确认' },
+        en: { heading: /Challenge not started yet — confirm submission/, body: /2099-05-01 12:00 \(Beijing time\)/, confirm: 'Confirm submission anyway (not started)', stage: 'Waiting for confirmation' },
+      },
+    ],
+    [
+      'closed-only',
+      {
+        expectedAccount: { id: 'submit-account' },
+        requestId: 'req-closed',
+        status: 'awaiting_user',
+        challengeState: 'closed',
+        challengeEndsAt: '2020-06-15T12:00:00Z',
+        policy: {
+          askFirst: true,
+          challengeState: 'closed',
+          reasons: ['challenge_closed'],
+          announcement: '将以本人账号向「Past」（fixture）新建提交（今天已提交 0 次，占名额 0 次；题面没有写次数限制；赛题已截止或已关闭）',
+        },
+      },
+      {
+        zh: { heading: /赛题已截止，提交前请确认/, body: /2020 年 6 月 15 日 20:00（北京时间）/, confirm: '确认仍要提交（已截止）', stage: '等待提交确认' },
+        en: { heading: /Challenge closed — confirm submission/, body: /2020-06-15 20:00 \(Beijing time\)/, confirm: 'Confirm submission anyway (closed)', stage: 'Waiting for confirmation' },
+      },
+    ],
+    [
+      'closed-plus-quota',
+      {
+        expectedAccount: { id: 'submit-account' },
+        requestId: 'req-both',
+        status: 'awaiting_user',
+        challengeState: 'closed',
+        policy: {
+          askFirst: true,
+          challengeState: 'closed',
+          reasons: ['quota_used_today', 'challenge_closed'],
+          announcement: '将以本人账号向「Both」（fixture）新建提交（今天已提交 1 次，占名额 1 次；题面没有写次数限制；赛题已截止或已关闭）',
+        },
+      },
+      {
+        zh: { heading: /本次提交有配额风险/, body: /该赛题已截止或已关闭/, confirm: '知悉配额风险，继续本次提交', stage: '等待配额答复' },
+        en: { heading: /Submission quota risk/, body: /This challenge is closed or past its deadline/, confirm: 'Accept quota risk and continue', stage: 'Waiting for quota decision' },
+      },
+    ],
+  ];
+
+  for (const [label, submissionState, expectedByLang] of cases) {
+    for (const lang of ['zh', 'en']) {
+      const expected = expectedByLang[lang];
+      const calls = [];
+      const browser = lang === 'en' ? { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } } : {};
+      const f = await submitFixture(t, {
+        browser,
+        account: 'submit-account',
+        state: { ...submitTaskState, submission: submissionState },
+        submission: async (input) => { calls.push(input); return { ok: true }; },
+      });
+      const workflowEl = f.workflow();
+      const paneEl = f.renderElement(workflowEl);
+      const controlsText = text(paneEl.props.controls);
+      assert.match(controlsText, expected.heading, `${label} (${lang}) heading`);
+      assert.match(controlsText, expected.body, `${label} (${lang}) body`);
+
+      const pane = f.renderElement(paneEl);
+      const lifecycleSteps = findAll(f.renderElement(f.component(pane, 'Lifecycle')), (node) => node.type === 'li');
+      assert.ok(text(lifecycleSteps[2]).includes(expected.stage), `${label} (${lang}) lifecycle stage`);
+
+      await f.btn(paneEl.props.controls, expected.confirm).props.onClick();
+      assert.deepEqual(calls, [{ action: 'confirm_quota', requestId: submissionState.requestId, sessionId: f.session.id }], `${label} (${lang}) confirm`);
+    }
+  }
+});
