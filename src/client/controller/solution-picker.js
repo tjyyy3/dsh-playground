@@ -171,8 +171,8 @@ export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, so
       value?.ok && !tasks.length && !unboundTasks.length
         ? h('p', null, msg('此工作区还没有可继续的参赛任务。', 'This workspace has no continuable task for this challenge.')) : null,
       value?.ok && !tasks.length && unboundTasks.length ? h('section', { className: 'pg-solution-bridge', 'aria-label': msg('主控既有子任务', 'Existing controller subagent tasks') },
-        h('p', null, msg(`主控已有 ${unboundTasks.length} 个此赛题子任务，但尚未绑定为独立参赛任务。可打开下方子对话请它绑定并提交，或直接新建参赛任务。`,
-          `The controller already has ${unboundTasks.length} subagent task${unboundTasks.length === 1 ? '' : 's'} for this challenge, not yet bound as standalone participation tasks. Open a subagent chat below to bind and submit, or start a new participation task.`)),
+        h('p', null, msg(`主控已有 ${unboundTasks.length} 个此赛题子任务。当前面板暂不支持直接点按钮提交主控子任务；你可以在主控对话或打开下方子对话后直接发消息要求提交，或新建一个独立参赛任务。`,
+          `The controller already has ${unboundTasks.length} subagent task${unboundTasks.length === 1 ? '' : 's'} for this challenge. Direct button submission for controller subagents is not yet supported here; ask the controller or open a subagent chat below to submit by message, or start a standalone participation task.`)),
         h('ul', null, unboundTasks.map((item) => h('li', { key: item.childId },
           h('strong', null, item.label || item.childId),
           openControllerTask && (item.mode === 'continuable' || item.mode === 'one-shot')
