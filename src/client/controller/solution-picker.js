@@ -21,6 +21,12 @@ const pickerCss = `
 .pg-solution-list button[aria-pressed=true]{border-color:var(--pg-accent);background:var(--pg-accent-soft)}
 .pg-solution-list strong{font-size:13.5px;font-weight:600}
 .pg-solution-list small{display:block;color:var(--pg-muted);font:11px/1.5 var(--pg-font-mono)}
+.pg-solution-bridge{display:grid;gap:8px;margin:10px 0 14px;padding:12px 14px;border:1px solid var(--pg-line);border-radius:var(--pg-r8);background:var(--pg-inset)}
+.pg-solution-bridge>p{margin:0;color:var(--pg-muted);font-size:12.5px;line-height:1.55}
+.pg-solution-bridge ul{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.pg-solution-bridge li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--pg-control-line);border-radius:var(--pg-r6);background:var(--pg-panel)}
+.pg-solution-bridge li strong{font-size:12.5px;font-weight:600;overflow-wrap:anywhere}
+.pg-solution-bridge li .pg-button{min-height:28px;padding:3px 10px;font-size:12px}
 .pg-solution-drawer .pg-actions{display:flex;flex-wrap:wrap;gap:8px}
 .pg-author-beta{font-size:10px;margin-inline-start:5px;color:var(--pg-muted);font-weight:400}
 `;
@@ -118,16 +124,18 @@ function ChosenSolution({ task, mode, scopeInput, solutionPicker, account, platf
     openError ? h('p', { role: 'alert' }, openError) : null);
 }
 
-export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, solutionPicker, close, focusFallback, requestTask, ...props }) {
+export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, solutionPicker, close, focusFallback, requestTask, controllerTasks, openControllerTask, ...props }) {
   const focus = useDrawerFocus(focusFallback);
   const scope = useRequestScope([workspaceId, baseUrl, String(challenge.id), props.account, mode, solutionPicker]);
   const [snapshot, setSnapshot] = React.useState(null);
   const [picked, setPicked] = React.useState('');
   const [retry, setRetry] = React.useState(0);
+  const [bridgeError, setBridgeError] = React.useState('');
   const dismiss = () => { scope.close(); focus.restore(); close(); };
   focus.dismiss = dismiss;
   const input = { workspaceId, baseUrl, challengeId: String(challenge.id) };
   React.useEffect(() => {
+    setBridgeError('');
     const request = scope.begin('list');
     if (!request) return;
     Promise.resolve().then(() => solutionPicker({ ...input, action: 'list' }, request.signal))
@@ -139,6 +147,17 @@ export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, so
   const value = snapshot?.scope === scope ? snapshot.value : undefined;
   const tasks = value?.ok ? value.tasks || [] : [];
   const selected = tasks.find((task) => task.sessionId === picked);
+  const unboundTasks = (controllerTasks || []).filter((item) => item && item.mode !== 'external');
+  const openBridgeTask = async (item) => {
+    if (!openControllerTask || !scope.isCurrent()) return;
+    setBridgeError('');
+    try {
+      await openControllerTask(item);
+      if (scope.isCurrent()) dismiss();
+    } catch {
+      if (scope.isCurrent()) setBridgeError(msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.'));
+    }
+  };
   return h('div', { className: 'pg-drawer-backdrop', 'data-drawer': 'solution-picker', onMouseDown: dismiss },
     h('aside', { className: 'pg-drawer pg-solution-drawer', role: 'dialog', 'aria-modal': true,
       'aria-label': msg('选择参赛方案', 'Choose a solution'), ref: (node) => { focus.dialog = node; }, onMouseDown: (event) => event.stopPropagation() },
@@ -149,7 +168,16 @@ export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, so
       h('p', null, msg('选择本工作区中绑定此赛题的既有任务对话。', 'Choose an existing task chat bound to this challenge in this workspace.')),
       !value ? h('p', { role: 'status' }, msg('正在读取方案…', 'Loading solutions…')) : null,
       value?.ok === false ? h('p', { role: 'alert' }, msg('无法读取方案，请重试。', 'Could not load solutions. Try again.')) : null,
-      value?.ok && !tasks.length ? h('p', null, msg('此工作区还没有可继续的参赛任务。', 'This workspace has no continuable task for this challenge.')) : null,
+      value?.ok && !tasks.length && !unboundTasks.length
+        ? h('p', null, msg('此工作区还没有可继续的参赛任务。', 'This workspace has no continuable task for this challenge.')) : null,
+      value?.ok && !tasks.length && unboundTasks.length ? h('section', { className: 'pg-solution-bridge', 'aria-label': msg('主控既有子任务', 'Existing controller subagent tasks') },
+        h('p', null, msg(`主控已有 ${unboundTasks.length} 个此赛题子任务。当前面板暂不支持直接点按钮提交主控子任务；你可以在主控对话或打开下方子对话后直接发消息要求提交，或新建一个独立参赛任务。`,
+          `The controller already has ${unboundTasks.length} subagent task${unboundTasks.length === 1 ? '' : 's'} for this challenge. Direct button submission for controller subagents is not yet supported here; ask the controller or open a subagent chat below to submit by message, or start a standalone participation task.`)),
+        h('ul', null, unboundTasks.map((item) => h('li', { key: item.childId },
+          h('strong', null, item.label || item.childId),
+          openControllerTask && (item.mode === 'continuable' || item.mode === 'one-shot')
+            ? h('button', { type: 'button', className: 'pg-button', onClick: () => openBridgeTask(item) }, msg('打开子对话', 'Open subagent chat')) : null))),
+        bridgeError ? h('p', { className: 'pg-error', role: 'alert' }, bridgeError) : null) : null,
       value?.external?.length ? h('p', { className: 'pg-note' },
         msg('external 模式的 Codex 子任务没有可继续的 DSH 会话。请选择下方参赛任务，或通过工作区确认弹窗新建一个。',
           'External Codex children have no continuable DSH session. Choose an eligible task or create one through workspace confirmation.')) : null,

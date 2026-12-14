@@ -408,6 +408,10 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
           return members.length ? h('optgroup', { key, label }, members.map((item) => h('option', { key: competitionValue(item), value: competitionValue(item) }, competitionLabel(item)))) : null;
         })),
       h('div', { className: 'pg-catalog-competitions' },
+        h('button', { type: 'button', 'aria-pressed': !season, className: 'pg-catalog-competition', onClick: () => chooseCompetition('') },
+          h('span', { className: 'pg-catalog-dot' }),
+          h('span', null, h('strong', null, msg('全部赛题', 'All challenges')), h('small', null, msg('不限比赛', 'Any competition')))),
+        competitions.length ? h('hr', { className: 'pg-catalog-divider', 'aria-hidden': true }) : null,
         competitions.map((item) => {
           const value = competitionValue(item);
           const current = value === season;
@@ -418,10 +422,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
           return h('button', { type: 'button', key: value, 'aria-pressed': current, className: 'pg-catalog-competition', onClick: () => chooseCompetition(value) },
             h('span', { className: 'pg-catalog-dot', 'data-state': item.status }),
             h('span', null, h('strong', null, competitionName(item)), meta ? h('small', null, meta) : null));
-        }),
-        h('button', { type: 'button', 'aria-pressed': !season, className: 'pg-catalog-competition', onClick: () => chooseCompetition('') },
-          h('span', { className: 'pg-catalog-dot' }),
-          h('span', null, h('strong', null, msg('全部赛题', 'All challenges')), h('small', null, msg('不限比赛', 'Any competition')))))),
+        }))),
     h('div', { className: 'pg-catalog-main' },
       h('div', { className: 'pg-competition-info', role: selectedCompetition ? 'group' : undefined, 'aria-label': selectedCompetition ? msg('比赛信息', 'Competition details') : undefined },
         h('div', { className: 'pg-competition-summary' },

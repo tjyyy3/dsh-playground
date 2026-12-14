@@ -55,15 +55,25 @@ export function SotaSummary({ query, challenge, account, active = true, revision
     historyError && msg('本人提交读取失败', 'Your attempts unavailable')].filter(Boolean).join(' · ');
   return h('div', { className: 'pg-sota-summary', title: title || undefined },
     h('style', null, summaryCss),
-    h('span', null, partial ? msg('我的最佳（已核实）', 'My best (verified)') : msg('我的最佳', 'My best'),
-      ` ${format(score)} / `, msg('榜首 SOTA', 'Public SOTA'), ` ${format(sota)}`),
-    ratio !== null ? h('span', { className: 'pg-sota-track', 'aria-hidden': true },
-      h('span', { style: { width: `${ratio}%` } })) : null);
+    h('span', { className: 'pg-sota-metrics' },
+      h('span', null, partial ? msg('我的最佳（已核实）', 'My best (verified)') : msg('我的最佳', 'My best'), ' ',
+        h('strong', { className: 'pg-sota-value' }, format(score))),
+      h('span', { className: 'pg-sota-sep', 'aria-hidden': true }, '/'),
+      h('span', null, msg('榜首 SOTA', 'Public SOTA'), ' ',
+        h('strong', { className: 'pg-sota-value' }, format(sota)))),
+    ratio !== null ? h('span', { className: 'pg-sota-progress' },
+      h('span', { className: 'pg-sota-track', 'aria-hidden': true },
+        h('span', { style: { width: `${ratio}%` } })),
+      h('span', { className: 'pg-sota-pct' }, `SOTA ${Math.round(ratio)}%`)) : null);
 }
 
 const summaryCss = `
-.pg-sota-summary{display:flex;align-items:center;gap:12px;min-width:0;margin:10px 0;color:var(--pg-muted);font:12px/1.5 var(--pg-font-body);font-variant-numeric:tabular-nums}
-.pg-sota-summary>span:first-of-type{white-space:nowrap}
-.pg-sota-track{flex:1;max-width:120px;min-width:32px;height:3px;border-radius:2px;background:var(--pg-line);overflow:hidden}
-.pg-sota-track>span{display:block;height:100%;background:var(--pg-accent)}
+.pg-sota-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;min-width:0;margin:0;padding:8px 11px;border:1px solid var(--pg-line);border-radius:var(--pg-r8);background:var(--pg-inset);color:var(--pg-muted);font:12px/1.4 var(--pg-font-body);font-variant-numeric:tabular-nums}
+.pg-sota-metrics{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px;min-width:0;overflow-wrap:anywhere}
+.pg-sota-value{font-family:var(--pg-font-mono);font-size:13px;font-weight:600;color:var(--pg-text);overflow-wrap:anywhere}
+.pg-sota-sep{color:var(--pg-label)}
+.pg-sota-progress{display:inline-flex;align-items:center;gap:8px;flex:1 1 110px;max-width:190px;min-width:0}
+.pg-sota-track{flex:1;min-width:44px;height:6px;border-radius:999px;background:var(--pg-control-line);border:1px solid var(--pg-line-strong);overflow:hidden}
+.pg-sota-track>span{display:block;height:100%;border-radius:999px;background:var(--pg-accent)}
+.pg-sota-pct{flex:none;color:var(--pg-label);font:11px/1 var(--pg-font-mono);white-space:nowrap}
 `;

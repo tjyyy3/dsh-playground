@@ -933,10 +933,15 @@ function ControllerPanel(props) {
     challenge.baseUrl === configuredBase ? accountResults?.observations : undefined).bestScore;
   const challengeActions = ({ challenge, rows }) => {
     const score = challengeBestScore({ challenge, rows });
+    const activeControllerTasks = (rows || []).filter(({ category, childId }) =>
+      category !== 'maintenance' && !workspaces.archivedSessionIds?.includes(childId));
     return h(React.Fragment, null,
       Number.isFinite(score) ? h('span', { className: 'pg-collaboration-best' },
         msg(`我的最佳 ${Number(score.toFixed(2))}`, `My best ${Number(score.toFixed(2))}`)) : null,
       h(ChallengeActionBar, { ...props, ...taskActions, challenge, workspaceId, baseUrl: challenge.baseUrl,
+        controllerTasks: activeControllerTasks,
+        openControllerTask: expectedId && props.openTask
+          ? (item) => props.openTask({ parentSessionId: expectedId, childSessionId: item.childId, mode: item.mode }) : undefined,
         onReturnToChat: () => setControllerStage('chat'),
         archivedSessionIds: workspaces.archivedSessionIds,
         active: workbenchActive && view === 'controller' && controllerStage === 'map' }));
@@ -1087,7 +1092,7 @@ function ControllerPanel(props) {
         compactTopbar ? null : h('button', { type: 'button', className: 'pg-button', 'aria-haspopup': 'dialog', 'data-overflow-control': 'help',
           onClick: () => setHelpOpen(true) }, msg('帮助', 'Help')),
         h(ReleaseIndicator, { checks: props.releaseChecks, active: view === 'controller', open: showVersion }),
-        compactTopbar ? h(PreferenceMenu, { key: 'appearance', kind: 'appearance', onHelp: () => setHelpOpen(true) })
+        compactTopbar ? h(PreferenceMenu, { key: 'appearance', kind: 'appearance', onHelp: () => setHelpOpen(true), onSettings: openSettings })
           : [
             h(PreferenceMenu, { key: 'language', kind: 'language' }),
             h(PreferenceMenu, { key: 'theme', kind: 'theme' }),

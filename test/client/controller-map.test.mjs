@@ -13,6 +13,7 @@ import {
   deferred,
   existingController,
   findAll,
+  focusDom,
   heading,
   noticeQuery,
   noticeScope,
@@ -1101,8 +1102,14 @@ async function compactSotaFixture(t, query) {
   const opened = drawer.open();
   opened.element.props.baseUrl = 'https://example.test/api';
   await drawer.respond(0, challengeDetail());
-  const element = drawer.f.find(drawer.view(), (node) => node.type?.name === 'SotaSummary');
-  assert.ok(element, 'the overview owns the single-challenge score strip');
+  const heading = drawer.f.find(drawer.view(), (node) => node.props?.className === 'pg-detail-heading');
+  const overview = drawer.f.find(drawer.view(), (node) => node.props?.['data-section'] === 'overview');
+  const element = drawer.f.find(heading, (node) => node.type?.name === 'SotaSummary');
+  assert.ok(element, 'the sticky drawer heading owns the single-challenge SOTA strip');
+  assert.equal(drawer.f.find(overview, (node) => node.type?.name === 'SotaSummary'), undefined, 'SOTA is pinned above the scrollable overview');
+  const { challengeDetailCss } = await import('../../src/client/catalog/styles.js');
+  assert.match(challengeDetailCss, /\.pg-detail-heading\{display:grid;flex:none;/);
+  assert.match(challengeDetailCss, /@media\(max-height:560px\)\{[^}]*\.pg-detail-heading\{max-height:42%;overflow-y:auto;/);
   const props = { ...element.props, query, account: 'owner' };
   const view = renderWithEffects(drawer.f, element, (node, extra) => drawer.f.render(node.type, { ...props, ...extra }));
   drawer.unmountDrawer();
@@ -1340,6 +1347,31 @@ test('[hub] only one hover summary opens at a time and clicking blank canvas cle
   assert.equal(cardOf('w1').props['aria-pressed'], true, 'clicking a control inside canvas keeps selection');
   canvas.props.onClick({ target: { closest: () => null } });
   assert.equal(cardOf('w1').props['aria-pressed'], false, 'clicking blank canvas clears selection');
+});
+
+test('[B16 P4] solution picker lists existing unbound controller tasks with direct open buttons when no bound task exists', async (t) => {
+  focusDom(t);
+  const opened = [];
+  const challenge = { id: 'bridge-id', title: 'Bridge challenge', baseUrl: railBase };
+  const rows = [
+    { childId: 'solve-1', label: 'Solve branch 1', state: 'settled', mode: 'continuable', challenge },
+    { childId: 'ext-1', label: 'External codex', state: 'settled', mode: 'external', challenge },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: rows });
+  const { f } = panel;
+  panel.props.solutionPicker = async () => ({ ok: true, tasks: [], external: [{ sessionId: 'ext-1' }] });
+  panel.props.openTask = async (address) => { opened.push(address); };
+  panel.openMap();
+  const mapBar = f.find(panel.map(), (node) => node.type?.name === 'ChallengeActionBar');
+  const bar = f.render(mapBar.type, mapBar.props);
+  buttonLabeled(f, bar, '请求提交').props.onClick();
+  const picker = f.find(f.render(mapBar.type, mapBar.props), (node) => node.type?.name === 'SolutionPickerDrawer');
+  const mounted = await f.mount(picker);
+  assert.match(text(mounted), /主控已有 1 个此赛题子任务。当前面板暂不支持直接点按钮提交主控子任务/);
+  assert.doesNotMatch(text(mounted), /此工作区还没有可继续的参赛任务/);
+  assert.match(text(mounted), /Solve branch 1/);
+  await buttonLabeled(f, mounted, '打开子对话').props.onClick();
+  assert.deepEqual(opened, [{ parentSessionId: 'controller', childSessionId: 'solve-1', mode: 'continuable' }]);
 });
 
 test('[B18 B19] toolbar avoids duplicate refresh and raw slug noise while telemetry drops double bullets', async (t) => {
