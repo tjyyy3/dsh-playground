@@ -354,8 +354,10 @@ test('the topbar collapses Help, language and theme by its own width and restore
   assert.equal(trigger.props['aria-haspopup'], 'menu');
   trigger.props.onClick();
   let popup = renderPreferenceMenu(f, view(), 'appearance');
-  assert.deepEqual(findAll(popup, (node) => node.props?.role === 'group').map((node) => node.props['aria-label']), ['界面语言', '界面主题', '帮助']);
+  assert.deepEqual(findAll(popup, (node) => node.props?.role === 'group').map((node) => node.props['aria-label']), ['界面语言', '界面主题', '更多']);
   assert.equal(findAll(popup, (node) => node.props?.role === 'menuitemradio').length, 6);
+  const compactSettings = f.find(popup, (node) => node.props?.role === 'menuitem' && text(node) === '设置');
+  assert.ok(compactSettings, 'compact menu exposes Settings entry');
   const compactHelp = f.find(popup, (node) => node.props?.role === 'menuitem' && text(node) === '帮助');
   assert.ok(compactHelp);
   assert.equal(compactHelp.props['aria-haspopup'], 'dialog');

@@ -30,7 +30,7 @@ function preferenceIcon(kind) {
 
 const openMenus = new Set();
 
-export function PreferenceMenu({ kind, onHelp }) {
+export function PreferenceMenu({ kind, onHelp, onSettings }) {
   const combined = kind === 'appearance';
   const menus = (combined ? ['language', 'theme'] : [kind]).map((kind) => ({ kind, ...appearance(kind, true) }));
   const label = combined ? msg('语言和主题设置', 'Language and theme settings') : menus[0].label;
@@ -132,9 +132,11 @@ export function PreferenceMenu({ kind, onHelp }) {
   }, combined ? [
     ...menus.map((menu) => h('div', { key: menu.kind, role: 'group', 'aria-label': menu.label, 'data-overflow-control': menu.kind },
       h('div', { className: 'pg-preference-heading', 'aria-hidden': true }, menu.label), optionRows(menu))),
-    onHelp ? h('div', { key: 'help', role: 'group', 'aria-label': msg('帮助', 'Help') },
-      h('button', { type: 'button', role: 'menuitem', 'aria-haspopup': 'dialog', 'data-overflow-control': 'help', tabIndex: -1, onClick: () => { close(); onHelp(); } },
-        h('span', null, msg('帮助', 'Help')))) : null,
+    onSettings || onHelp ? h('div', { key: 'actions', role: 'group', 'aria-label': msg('更多', 'More') },
+      onSettings ? h('button', { type: 'button', role: 'menuitem', 'data-overflow-control': 'settings', tabIndex: -1, onClick: () => { close(false); onSettings(); } },
+        h('span', null, msg('设置', 'Settings'))) : null,
+      onHelp ? h('button', { type: 'button', role: 'menuitem', 'aria-haspopup': 'dialog', 'data-overflow-control': 'help', tabIndex: -1, onClick: () => { close(); onHelp(); } },
+        h('span', null, msg('帮助', 'Help'))) : null) : null,
   ] : optionRows(menus[0]))
     : h('span', { className: 'pg-preference-tip', role: 'tooltip', id: id + '-tip' }, label + (selectedLabel ? ' · ' + selectedLabel : '')));
 }
