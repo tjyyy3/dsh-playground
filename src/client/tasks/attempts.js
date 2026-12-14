@@ -186,7 +186,9 @@ function withLatestAttempt(state, attempts, sessionId) {
 function overlayForReceipt(receipt, stored) {
   const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(receipt);
   const receiptEvidence = JSON.stringify([parsePlatformTime(receipt.updatedAt), receipt.status, receipt.bundleStatus, receipt.execStatus, receipt.jobId,
-    receipt.bundleNotReceived === true, receipt.lateZeroSettled === true, platformReceivedBundle(receipt), scoring.state, scoring.workerStatus, scoring.zeroReason, scoreIsFinal, finalScore, referenceScore, scoring.scoreMax]);
+    receipt.bundleNotReceived === true, receipt.lateZeroSettled === true, receipt.countsTowardQuota, receipt.nonScoredSubtype,
+    receipt.zeroReason, receipt.workerStatus, receipt.scoringQueue?.stage, receipt.scoringQueue?.queuePosition, receipt.scoringQueue?.waitingSeconds,
+    platformReceivedBundle(receipt), scoring.state, scoring.workerStatus, scoring.zeroReason, scoreIsFinal, finalScore, referenceScore, scoring.scoreMax]);
   const receiptWorker = parsePlatformTime(receipt.scoringQueue?.workerReceivedAt ?? receipt.lastWorkerReceivedAt);
   if (stored?.receiptEvidence === receiptEvidence && (!Number.isFinite(receiptWorker) || receiptWorker === stored.receiptWorker)) return stored;
   const attempt = stored ? observeAttempt(stored, receipt) ?? stored : refreshedAttemptFields({}, receipt, 1);

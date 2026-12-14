@@ -1504,3 +1504,79 @@ test('[submit-page] history table and scorecard display localized challenge titl
     assert.doesNotMatch(text(cell), new RegExp(unexpected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
 });
+
+test('[submit-page] history rows and scorecard render lightweight dual quota pills, subtype, queue diagnostics, and gentle >2h hint in zh and en', async (t) => {
+  const freeFailed = {
+    id: 801, challengeId: 'fixture', challengeTitle: 'Fixture challenge',
+    status: 'failed', countsTowardQuota: false, nonScoredSubtype: 'evaluation_error',
+    zeroReason: 'missing_output', workerStatus: 'container_oom',
+    createdAt: '2026-12-10T08:00:00Z',
+    scoringState: { state: 'failed', scoreIsFinal: false, zeroReason: 'missing_output', workerStatus: 'container_oom' },
+  };
+  const chargedScored = {
+    ...submitFinal, id: 802, countsTowardQuota: true,
+    scoringState: { ...submitFinal.scoringState, displayScore: 91, scoreMax: 100 },
+  };
+  const unknownQuota = {
+    id: 803, challengeId: 'fixture', challengeTitle: 'Fixture challenge',
+    status: 'submitted', createdAt: '2026-12-10T07:00:00Z',
+    scoringState: { state: 'queued', scoreIsFinal: false },
+    scoringQueue: { stage: 'awaiting_receipt', queuePosition: 6, waitingSeconds: 8100, submittedAt: '2026-12-10T07:00:00Z' },
+  };
+  const shortWait = {
+    id: 804, challengeId: 'fixture', challengeTitle: 'Fixture challenge',
+    status: 'submitted', createdAt: '2026-12-10T09:00:00Z',
+    scoringState: { state: 'queued', scoreIsFinal: false },
+    scoringQueue: { stage: 'awaiting_receipt', queuePosition: 2, waitingSeconds: 3600, submittedAt: '2026-12-10T09:00:00Z' },
+  };
+  const workerReceivedLongWait = {
+    id: 805, challengeId: 'fixture', challengeTitle: 'Fixture challenge',
+    status: 'submitted', createdAt: '2026-12-10T06:00:00Z',
+    scoringState: { state: 'queued', scoreIsFinal: false },
+    scoringQueue: { stage: 'queued', queuePosition: 1, waitingSeconds: 9000, workerReceivedAt: '2026-12-10T06:15:00Z' },
+  };
+
+  for (const [lang, expectedFree, expectedCharged, hintRegex] of [
+    ['zh', '不扣次', '占名额', /等待已超过 2 小时.*讨论区/],
+    ['en', 'No quota', 'Counts toward quota', /Waiting over 2 hours.*discussion forum/],
+  ]) {
+    const f = await submitFixture(t, lang === 'en'
+      ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } }
+      : {});
+    const tree = f.renderElement(f.openScores(), { history: { items: [freeFailed, chargedScored, unknownQuota] } });
+    const rows = findAll(tree, (node) => node.type === 'tr').slice(1);
+    const pills = rows.map((tr) => {
+      const pill = f.find(tr, (node) => node.props?.className === 'pg-quota-pill');
+      return pill ? [text(pill), pill.props['data-quota']] : null;
+    });
+    assert.deepEqual(pills, [[expectedFree, 'free'], [expectedCharged, 'charged'], null], `table pills (${lang})`);
+    assert.equal(text(f.find(rows[0], (node) => node.props?.className === 'pg-subtype-pill')), 'evaluation_error');
+    // Score cell remains clean and uncrowded by quota badges.
+    const scoreCell = f.find(rows[1], (node) => node.props?.className === 'pg-submit-score-cell');
+    assert.equal(f.find(scoreCell, (node) => node.props?.className === 'pg-quota-pill'), undefined);
+
+    // Scorecard shows quota badge, subtype, zeroReason, and workerStatus.
+    const failedCard = f.renderElement(f.component(f.renderElement(f.openScores(), { history: { items: [freeFailed] } }), 'Scorecard'));
+    assert.equal(text(f.find(failedCard, (node) => node.props?.className === 'pg-quota-pill')), expectedFree);
+    assert.equal(text(f.find(failedCard, (node) => node.props?.className === 'pg-subtype-pill')), 'evaluation_error');
+    const diagBox = f.find(failedCard, (node) => node.props?.className === 'pg-diag-box');
+    assert.match(text(diagBox), /missing_output/);
+    assert.match(text(diagBox), /container_oom/);
+
+    // Scorecard shows scoringQueue + >2h hint when waitingSeconds > 7200 and no workerReceivedAt.
+    const longWaitCard = f.renderElement(f.component(f.renderElement(f.openScores(), { history: { items: [unknownQuota] } }), 'Scorecard'));
+    const queueBox = f.find(longWaitCard, (node) => node.props?.className === 'pg-queue-box');
+    assert.ok(queueBox, `queue box rendered (${lang})`);
+    assert.match(text(queueBox), /#6/);
+    assert.match(text(f.find(queueBox, (node) => node.props?.className === 'pg-queue-hint')), hintRegex);
+
+    // NO hint when <2h or when workerReceivedAt IS present.
+    const shortCard = f.renderElement(f.component(f.renderElement(f.openScores(), { history: { items: [shortWait] } }), 'Scorecard'));
+    assert.ok(f.find(shortCard, (node) => node.props?.className === 'pg-queue-box'));
+    assert.equal(f.find(shortCard, (node) => node.props?.className === 'pg-queue-hint'), undefined, `no hint <2h (${lang})`);
+
+    const receivedCard = f.renderElement(f.component(f.renderElement(f.openScores(), { history: { items: [workerReceivedLongWait] } }), 'Scorecard'));
+    assert.ok(f.find(receivedCard, (node) => node.props?.className === 'pg-queue-box'));
+    assert.equal(f.find(receivedCard, (node) => node.props?.className === 'pg-queue-hint'), undefined, `no hint with workerReceivedAt (${lang})`);
+  }
+});

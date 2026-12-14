@@ -355,3 +355,24 @@ test('only the newest submission-history request updates the list', async (t) =>
   assert.match(content, /提交 #2/);
   assert.doesNotMatch(content, /提交 #1/);
 });
+
+test('task history rows show lightweight dual quota pills and nonScoredSubtype for quota_charged=0/1 and omit unknown', async (t) => {
+  const f = await historyFixture(t, () => attemptsPage([
+    { id: 501, challenge_id: 'fixture', status: 'failed', quota_charged: 0, non_scored_subtype: 'evaluation_error', created_at: '2026-10-03T08:00:00Z' },
+    { id: 502, challenge_id: 'fixture', status: 'scored', scoring_state: 'final', score: 85, quota_charged: 1, created_at: '2026-10-02T08:00:00Z' },
+    { id: 503, challenge_id: 'fixture', status: 'submitted', scoring_state: 'queued', created_at: '2026-10-01T08:00:00Z' },
+  ]), historyTask());
+  const items = findAll(f.panel, (node) => node.type === 'li');
+  const quotaPills = items.map((li) => {
+    const pill = f.find(li, (node) => node.props?.className === 'pg-quota-pill');
+    return pill ? [text(pill), pill.props['data-quota']] : null;
+  });
+  assert.deepEqual(quotaPills, [
+    ['不扣次', 'free'],
+    ['占名额', 'charged'],
+    null,
+  ]);
+  const subtype = f.find(items[0], (node) => node.props?.className === 'pg-subtype-pill');
+  assert.equal(text(subtype), 'evaluation_error');
+  assert.equal(f.find(items[1], (node) => node.props?.className === 'pg-subtype-pill'), undefined);
+});

@@ -1,6 +1,7 @@
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import * as React from 'react';
 import { attemptKey, receiptAttemptId, receiptProgress, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
+import { quotaBadge, subtypeBadge } from './attempt-diagnostics.js';
 import { resolveText, zhText } from '../shared/locale.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
@@ -135,7 +136,8 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
       const id = Number(item.id);
       const latest = id === latestId;
       const attempt = latest ? receipt : attempts?.[attemptKey({ baseUrl, challengeId }, id)]?.attempt;
-      const progress = receiptProgress(withHistoryAttempt(item, attempt, { latest, closed: closedIds.includes(id) }), t, { bundleMissing: missing.has(id) });
+      const merged = withHistoryAttempt(item, attempt, { latest, closed: closedIds.includes(id) });
+      const progress = receiptProgress(merged, t, { bundleMissing: missing.has(id) });
       const created = Number.isFinite(Date.parse(item.createdAt))
         ? new Date(item.createdAt).toLocaleString(msg('zh-CN', 'en-US'), { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : msg('提交时间未知', 'Submission time unknown');
       const own = linked.has(id);
@@ -144,6 +146,8 @@ function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissi
           h('div', { className: 'pg-row-sub' }, created, ' · ', progress.stageText, ' · ', progress.scoreText)),
         h('div', { className: 'pg-history-side' },
           h('span', { className: 'pg-badge', 'data-tone': progress.badgeTone }, progress.badgeText),
+          quotaBadge(merged),
+          subtypeBadge(merged),
           h('span', { className: 'pg-badge', 'data-tone': own ? 'success' : 'neutral' }, own ? msg('本对话', 'This chat') : msg('未关联到对话', 'Unlinked to this chat')),
           h('span', { className: 'pg-badge pg-identity', 'data-tone': 'neutral' }, item.identity === 'agent' ? msg('Agent 账号 · ', 'Agent account · ') + (item.agentName || item.authorName || msg('未命名', 'Unnamed')) : msg('本人', 'My account'))));
     })) : null,
