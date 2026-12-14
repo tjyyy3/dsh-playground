@@ -10,10 +10,11 @@ import { sortSubmissionRows } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
 import { calendarTime, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone, stopReasonLabels } from './task-presentation.js';
-import { taskCaption } from './task-caption.js';
+import { localizeCaption, taskCaption } from './task-caption.js';
 import { currentReply, historicalExcerpt, taskEvidence } from './task-evidence.js';
 
 export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs }) {
+  usePluginLanguage();
   const groups = new Map();
   const unlinked = [];
   const taskUpdated = (row) => Math.max(0, ...[row.updatedAt, row.liveEnd?.updatedAt, row.liveEnd?.endedAt,
@@ -94,10 +95,11 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
   const evidence = row && taskEvidence(row);
   const output = row && currentReply(row);
   const historicalSummary = !output && row?.state === 'settled' && row.terminalText ? historicalExcerpt(row.terminalText) : '';
+  const captionText = localizeCaption(row?.caption);
   const genericHistoricalCaption = row?.state === 'settled'
-    && ['已收到历史结果', 'Received a previous result'].includes(row.caption?.text);
-  const duplicateHistoricalCaption = Boolean(historicalSummary && row?.caption?.text
-    && historicalExcerpt(row.caption.text) === historicalSummary);
+    && ['已收到历史结果', 'Received a previous result'].includes(captionText);
+  const duplicateHistoricalCaption = Boolean(historicalSummary && captionText
+    && historicalExcerpt(captionText) === historicalSummary);
   const time = row && taskRunningTime(row, language);
   const reason = row && stopReasonLabels()[row.state === 'ended' ? row.liveEnd?.stopReason
     : row.state === 'settled' ? row.noticeStopReason : undefined];
@@ -134,7 +136,7 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
             { host: msg('宿主记录', 'Host record'), report: msg('Agent 报告', 'Agent report'), none: msg('无运行记录', 'No run record') }[evidence])),
         time ? h('time', { className: 'pg-inspector-meta-item', dateTime: time.dateTime, title: time.title },
           time.duration ? msg(`本轮开始于 ${time.title} · 本轮用时 ${time.duration}`, `Run started ${time.title} · Current run ${time.duration}`) : time.label) : null),
-      row.caption?.text && !genericHistoricalCaption && !duplicateHistoricalCaption ? h('p', { className: 'pg-note' }, row.caption.text) : null,
+      captionText && !genericHistoricalCaption && !duplicateHistoricalCaption ? h('p', { className: 'pg-note' }, captionText) : null,
       h('div', { className: 'pg-actions pg-inspector-actions' },
         openConversation ? h('button', { type: 'button', className: 'pg-button pg-inspector-primary', onClick: open }, msg('打开子智能体对话', 'Open subagent chat')) : null,
         openHistory ? h('button', { type: 'button', className: 'pg-button', onClick: openHistory }, msg('查看提交记录', 'View submission history')) : null),

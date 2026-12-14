@@ -1,6 +1,7 @@
 import { taskAttemptIds } from '../../../lib/task/evidence.js';
 import { ChallengeActionBar } from './solution-picker.js';
 import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
+import { resolveText } from '../shared/locale.js';
 import * as React from 'react';
 import { PlaygroundIcon } from '../shared/brand-icon.js';
 import { h } from '../shared/react.js';
@@ -115,6 +116,7 @@ const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'author'];
 function ControllerPanel(props) {
   const themeClass = useThemeClass('pg-controller');
   const language = usePluginLanguage();
+  const t = resolveText(props.t);
   const workbenchActive = props.usePanelInfo?.((info) => info.activePanelId === 'playground') ?? true;
   const readNotices = useCompetitionNoticeReader(props.query, workbenchActive);
   const noticeEnabled = useNoticeEnabled(props.noticeMemory);
@@ -782,7 +784,7 @@ function ControllerPanel(props) {
     workspaceId, controllerId: expectedId, account: taskAccount, platformBase: configuredBase,
     useSessionAccess: props.useSessionAccess, run: props.run, submission: props.submission,
     submissionChanges: props.submissionChanges,
-    refreshProjections: props.refreshProjections, completionScope,
+    refreshProjections: props.refreshProjections, completionScope, t,
   };
   const workflowById = new Map(workflowTasks.map(({ session, state }) => [session.id, state]));
   const receiptStates = new Map(controllerWorkflowTasks(taskRows, sessions, workspaces.archivedSessionIds, expectedId, true)

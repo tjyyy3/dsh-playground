@@ -2,8 +2,8 @@ import * as React from 'react';
 import { attemptScore, compareAttemptRevisions, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, scoreDimensions, submissionNeedsAttention } from '../../../lib/task/evidence.js';
 import { publicChallengeUrl } from '../../../lib/links.js';
 import { cleanDetail } from '../../../lib/redaction.js';
-import { metricLabel } from '../shared/locale.js';
-import { msg } from '../shared/preferences.js';
+import { metricLabel, resolveText } from '../shared/locale.js';
+import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { css } from '../shared/styles.js';
@@ -714,8 +714,10 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
 
 export function SubmitPage({ active, account, accountName, authStatus, authRevision, platformBase, destination, resolution, destinationError, owners, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, nativeTaskAddress, archiveError, store, useSessionAccess,
-  refreshProjections, query, run, submission, submissionChanges, t, taskFeedback, diagnostics,
+  refreshProjections, query, run, submission, submissionChanges, t: hostText, taskFeedback, diagnostics,
   validationFlow, openValidationController, onSelectSubmission, renderFactorySlot }) {
+  usePluginLanguage();
+  const t = resolveText(hostText);
   const [tab, setTab] = React.useState({});
   const failed = Boolean(destinationError);
   const pending = resolution?.kind === 'pending';
