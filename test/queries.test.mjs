@@ -1495,3 +1495,126 @@ test('[frontier review] gated refresh retires cached success and older in-flight
   await older;
   assert.equal((await read()).sota, null);
 });
+
+test('challenge_leaderboard sends resolved token when signed in, falls back anonymously when signed out or on 401, and isolates cache by token', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  let activeToken = '';
+  const authHeaders = [];
+  const client = createPlaygroundClient({
+    baseUrl: 'https://private.example/api',
+    resolveToken: async () => activeToken,
+    fetchImpl: async (url, init) => {
+      assert.equal(url.pathname, '/api/challenges/login-contest/attempts');
+      const auth = init.headers.authorization;
+      authHeaders.push({ auth, credentials: init.credentials });
+      if (auth === 'Bearer valid-member') {
+        return Response.json({ attempts: [{ id: 10, score: 91.5, scoringState: { scoreIsFinal: true } }], total: 1 });
+      }
+      if (auth === 'Bearer other-member') {
+        return Response.json({ attempts: [{ id: 11, score: 77, scoringState: { scoreIsFinal: true } }], total: 1 });
+      }
+      return Response.json({ error: 'authentication required' }, { status: 401 });
+    },
+  });
+  const workflow = createWorkflow({ ctx: {}, client });
+
+  // Signed out: anonymous read fails with 401 and returns empty SOTA cleanly.
+  const anon = await workflow.challengeLeaderboard({ challengeId: 'login-contest' });
+  assert.equal(anon.ok, true);
+  assert.equal(anon.sota, null);
+  assert.deepEqual(authHeaders.at(-1), { auth: undefined, credentials: 'omit' });
+
+  // Signed in: immediately misses anonymous state, sends Bearer token, and returns SOTA.
+  activeToken = 'valid-member';
+  const member = await workflow.challengeLeaderboard({ challengeId: 'login-contest' });
+  assert.equal(member.ok, true);
+  assert.equal(member.sota.score, 91.5);
+  assert.deepEqual(authHeaders.at(-1), { auth: 'Bearer valid-member', credentials: undefined });
+
+  // Cache hit for the same token within 30s.
+  const beforeCacheCount = authHeaders.length;
+  assert.equal((await workflow.challengeLeaderboard({ challengeId: 'login-contest' })).sota.score, 91.5);
+  assert.equal(authHeaders.length, beforeCacheCount);
+
+  // Account switch: never leaks valid-member's cached SOTA to other-member.
+  activeToken = 'other-member';
+  const other = await workflow.challengeLeaderboard({ challengeId: 'login-contest' });
+  assert.equal(other.sota.score, 77);
+  assert.deepEqual(authHeaders.at(-1), { auth: 'Bearer other-member', credentials: undefined });
+
+  // Sign out: never leaks signed-in cached SOTA to an anonymous caller.
+  activeToken = '';
+  const signedOut = await workflow.challengeLeaderboard({ challengeId: 'login-contest' });
+  assert.equal(signedOut.sota, null);
+  assert.deepEqual(authHeaders.at(-1), { auth: undefined, credentials: 'omit' });
+
+  // Stale/401 token on login-required challenge retries anonymously once and returns sota: null cleanly.
+  activeToken = 'stale-token';
+  const beforeStale = authHeaders.length;
+  const stalePrivate = await workflow.challengeLeaderboard({ challengeId: 'login-contest' });
+  assert.equal(stalePrivate.ok, true);
+  assert.equal(stalePrivate.sota, null);
+  assert.deepEqual(authHeaders.slice(beforeStale), [
+    { auth: 'Bearer stale-token', credentials: undefined },
+    { auth: undefined, credentials: 'omit' },
+  ]);
+});
+
+test('challenge_leaderboard falls back to anonymous read on 401 for public challenges, keeps 403 and contentGated fail-closed', async () => {
+  const seen = [];
+  const client = createPlaygroundClient({
+    baseUrl: 'https://public.example/api',
+    token: 'expired-token',
+    fetchImpl: async (url, init) => {
+      const auth = init.headers.authorization;
+      seen.push({ path: url.pathname, auth, credentials: init.credentials });
+      if (url.pathname === '/api/challenges/open-board/attempts') {
+        if (auth) return Response.json({ error: 'token expired' }, { status: 401 });
+        return Response.json({ attempts: [{ id: 1, score: 88, scoringState: { scoreIsFinal: true } }], total: 1 });
+      }
+      if (url.pathname === '/api/challenges/forbidden-board/attempts') {
+        return Response.json({ error: 'forbidden' }, { status: 403 });
+      }
+      if (url.pathname === '/api/challenges/gated-board/attempts') {
+        return Response.json({
+          contentGated: true,
+          attempts: [{ id: 9, score: 99, scoringState: { scoreIsFinal: true } }],
+          total: 1,
+        });
+      }
+      throw Error(`unexpected path ${url.pathname}`);
+    },
+  });
+  const workflow = createWorkflow({ ctx: {}, client });
+
+  // Stale token on public board: 401 -> single anonymous retry -> returns public SOTA.
+  const open = await workflow.challengeLeaderboard({ challengeId: 'open-board' });
+  assert.equal(open.sota.score, 88);
+  assert.deepEqual(seen, [
+    { path: '/api/challenges/open-board/attempts', auth: 'Bearer expired-token', credentials: undefined },
+    { path: '/api/challenges/open-board/attempts', auth: undefined, credentials: 'omit' },
+  ]);
+
+  // 403 forbidden: does NOT retry anonymously, returns empty fail-closed result.
+  seen.length = 0;
+  const forbidden = await workflow.challengeLeaderboard({ challengeId: 'forbidden-board' });
+  assert.equal(forbidden.ok, true);
+  assert.equal(forbidden.sota, null);
+  assert.deepEqual(forbidden.items, []);
+  assert.deepEqual(seen, [
+    { path: '/api/challenges/forbidden-board/attempts', auth: 'Bearer expired-token', credentials: undefined },
+  ]);
+
+  // contentGated: remains strictly fail-closed even when authenticated.
+  seen.length = 0;
+  const gated = await workflow.challengeLeaderboard({ challengeId: 'gated-board' });
+  assert.equal(gated.ok, true);
+  assert.equal(gated.sota, null);
+  assert.deepEqual(gated.items, []);
+  assert.deepEqual(gated.ranks, []);
+  assert.equal(gated.total, undefined);
+  assert.equal(gated.hasMore, false);
+  assert.deepEqual(seen, [
+    { path: '/api/challenges/gated-board/attempts', auth: 'Bearer expired-token', credentials: undefined },
+  ]);
+});

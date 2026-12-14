@@ -1331,3 +1331,44 @@ test('a first handoff retries transport and persistence on its prepared controll
   assert.equal(h.dispatchCalls().length, 3);
   assert.equal(h.modal(), undefined);
 });
+
+test('controller handoff blocked notices including controller_history_unavailable and linked_task_unavailable localize in English', async (t) => {
+  const { readFile } = await import('node:fs/promises');
+  const sources = await Promise.all([
+    readFile(new URL('../../lib/controller/handoff.js', import.meta.url), 'utf8'),
+    readFile(new URL('../../lib/controller/lifecycle.js', import.meta.url), 'utf8'),
+  ]);
+  const blockedMessages = [...new Set(sources.flatMap((source) =>
+    [...source.matchAll(/blocked\(\s*'[^']+'\s*,\s*'([^']+)'/g)].map((match) => match[1])))];
+  assert.ok(blockedMessages.includes('无法核对完整派工历史，请在主控对话中检查已有工作。'));
+  assert.ok(blockedMessages.includes('无法打开已关联的子任务，请在主控对话中核对已有工作。'));
+  let reason = '';
+  const f = await clientFixture(t, {}, {
+    localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null },
+  });
+  const Main = f.registrations.get('main').Component;
+  const props = {
+    controllerSelection: { view: 'controller', workspaceId: 'one' },
+    useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'one', title: 'Workspace One', path: '/ws/one' }] }),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    inspectController: async () => ({ kind: 'blocked', code: 'blocked', reason }),
+    renderSlot: () => null,
+  };
+  for (const chinese of blockedMessages) {
+    reason = chinese;
+    const cleanups = [];
+    const render = () => f.render(Main, props);
+    render();
+    f.effects.splice(0).forEach((effect) => cleanups.push(effect()));
+    await settle();
+    const tree = render();
+    const rendered = text(tree);
+    assert.ok(!rendered.includes(chinese), `missing English mapping for handoff blocked message: ${chinese}`);
+    const alert = f.find(tree, (node) => node.props?.role === 'alert');
+    assert.ok(alert, `expected alert for blocked message: ${chinese}`);
+    assert.doesNotMatch(text(alert), /[\u4e00-\u9fff]/, `English mapping still contains Chinese: ${text(alert)}`);
+    cleanups.forEach((cleanup) => cleanup?.());
+    f.unmount(Main);
+  }
+});

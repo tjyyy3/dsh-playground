@@ -1,4 +1,4 @@
-import { currentLanguage } from './preferences.js';
+import { currentLanguage, getPreference } from './preferences.js';
 
 const locales = {
   zh: {
@@ -80,8 +80,9 @@ function stateLabel(state, t) {
 }
 
 const zhText = (key) => key.split('.').reduce((value, part) => value?.[part], locales[currentLanguage()]) ?? key;
+const resolveText = (hostText) => (!getPreference('language') && typeof hostText === 'function' ? hostText : zhText);
 
 export const metricLabel = (label, t = zhText) => Object.hasOwn(locales.en.metrics, label) ? t(`metrics.${label}`) : label;
 
-export { locales, stateLabel, zhText };
+export { locales, resolveText, stateLabel, zhText };
 

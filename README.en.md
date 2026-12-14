@@ -32,7 +32,7 @@ Keeping both packages installed registers the same configuration entry twice. DS
 
 ## Choose the interface language
 
-Playground follows DSH by default. Change the language under **More → Settings → General settings → Language** and Playground switches with it. In wide windows, language and theme buttons appear directly in the top bar; hover over or click either button to open its options. To set a language just for Playground, open the language button and choose **English** or **中文**. Select **Follow DSH** to resume automatic switching. In narrow windows, language, theme and Help share the **Language and theme settings (⚙)** menu.
+Playground follows DSH by default. Change the language under **More → Settings → General settings → Language** and Playground switches with it. In wide windows, language and theme buttons appear directly in the top bar; hover over or click either button to open its options. To set a language just for Playground, open the language button and choose **English** or **中文**. Select **Follow DSH** to resume automatic switching. In narrow windows, language, theme, Help and Settings share the **Menu (⚙)** popover.
 
 Challenge titles and groups use the platform's translation when available. Challenge statements, chats and text you enter keep their original wording.
 
@@ -42,13 +42,13 @@ The first time you open Playground Workbench, it defaults to Home and lists comp
 
 Select **Coordinate participation** on an alert. A round with one verified challenge takes you to workspace selection. For other competitions, choose a challenge in the catalog or visit the official page. Check the workspace and controller in the handoff dialog, then confirm the handoff. If the controller needs to be created or initialized, the challenge request itself completes setup. The controller opens existing linked work for that challenge. Submitting for evaluation requires a separate request.
 
-Choose **Remind me tomorrow** to see the still-valid entries in this batch the next time you open Playground Workbench on or after the next day in Beijing time. **Got it** acknowledges only this batch. New rounds can still trigger an alert after either choice. **Turn off competition alerts** in the lower left disables all alerts. Turn them back on in **Connection settings**. The client stores your preference and alert history locally.
+Choose **Remind me tomorrow** to see the still-valid entries in this batch the next time you open Playground Workbench on or after the next day in Beijing time. **Got it** acknowledges only this batch. New rounds can still trigger an alert after either choice. **Turn off competition alerts** in the lower left disables all alerts. Turn them back on in **Settings**. The client stores your preference and alert history locally.
 
 ## Find Codex chats in your workspace
 
 Open the workspace controller. When it detects a local Codex executable, **External Codex chats** appears at the bottom of the task sidebar. The section starts collapsed and loads chats for the current account and working directory when you expand it. Select **Summarize recent results** to read the latest replies. Each entry shows the title, chat ID and latest turn's final reply, or indicates when a reply is unavailable. The list includes up to 500 recent chats. A summary covers up to 20 chats and includes up to 4,000 characters from each final reply. Local Codex chats appear separately from tasks that the controller explicitly linked to a challenge.
 
-Controller access to external Codex chats is off by default. Turn it on in **Connection settings** to let the controller list or summarize chats or prepare a reply. DSH reloads the plugin when saving, so the workbench may briefly reconnect. If the setting is read-only, edit `allowControllerCodexChats` in the active plugin configuration and reload the plugin. The right sidebar still supports manual viewing with access off.
+Controller access to external Codex chats is off by default. Turn it on in **Settings** to let the controller list or summarize chats or prepare a reply. DSH reloads the plugin when saving, so the workbench may briefly reconnect. If the setting is read-only, edit `allowControllerCodexChats` in the active plugin configuration and reload the plugin. The right sidebar still supports manual viewing with access off.
 
 To send a follow-up, select a chat title and enter your message, or enter the full ID or title under **Target chat**. When titles match several chats, your draft stays in place. Choose a candidate to send it the message. The reply identifies its source chat and turn status. If delivery is uncertain, the connection drops, or approval is needed, check the original Codex chat before trying again.
 
@@ -58,7 +58,7 @@ The host looks for `codex` on your PATH (`codex.exe` on Windows). On Windows it 
 
 1. Open **Playground → Challenges**, pick a challenge and select **Hand off to controller**.
 2. Choose a workspace. On first use, select **Create controller and hand off**. If the workspace already has a controller, it receives the challenge in its existing chat.
-3. Continue in **Chat**. Expand the challenge under **Tasks** on the right to inspect each agent's progress and reply. Multiple tasks for one challenge keep separate records.
+3. Continue in **Chat**. Use **Task inspector** on the right to browse the workspace task quick-list and inspect each agent's progress and reply. Multiple tasks for one challenge keep separate records.
 
 When only one workspace is registered, it is preselected. Creating or initializing a controller still requires confirmation. The first handoff initializes the controller with the challenge request; selecting **Create controller chat** separately still sends a welcome message. Public challenge browsing, handoff and local solution work require no Playground sign-in. Sign in when you explicitly request evaluation submission or personal history.
 
@@ -76,7 +76,7 @@ Each workspace has one controller. To reuse an ordinary chat, choose **Use this 
 
 ## Check submissions and scores
 
-Open **Submissions** for linked tasks, submission history and scores. You can usually browse public challenges immediately. Before viewing personal submissions or requesting evaluation, open **Connection settings** in the top right and sign in. Some challenges also require the Playground CLI. [Sign in with an API token](guide/reference.md#log-in-with-an-api-token) · [Install the Playground CLI](guide/reference.md#install-or-update-the-playground-cli)
+Open **Submissions** for linked tasks, submission history and scores. You can usually browse public challenges immediately. Before viewing personal submissions or requesting evaluation, open **Settings** in the top right and sign in. Some challenges also require the Playground CLI. [Sign in with an API token](guide/reference.md#log-in-with-an-api-token) · [Install the Playground CLI](guide/reference.md#install-or-update-the-playground-cli)
 
 Select a submission row to open its scorecard. For a final score, use **Preview handoff** to check the official statement, score, original task, and registered workspace material references. Ask the controller for a plan, or ask for one by submission number in the controller chat. Either view can confirm the same plan and show its receipts and result. After validation, use **Review evaluation submission** to check the task and reported artifact, then open the task to request evaluation separately.
 
@@ -88,11 +88,11 @@ The button passes known material references. It does not read file contents, cal
 
 ## Updates and feedback
 
-Under **Connection settings → Playground version and updates**, compare the running version, the version installed on disk and the installation source, or switch between the **Stable** and **Beta** update channels in one click. Restart DSH if the version on disk is newer. The `releaseChannel` plugin setting defaults to `stable`, which selects the highest stable release; if the workbench reports a read-only installation, set `releaseChannel: beta` in the plugin configuration to include prereleases.
+Under **Settings → Playground version and updates**, compare the running version, the version installed on disk and the installation source, or switch between the **Stable** and **Beta** update channels in one click. Restart DSH if the version on disk is newer. The `releaseChannel` plugin setting defaults to `stable`, which selects the highest stable release; if the workbench reports a read-only installation, set `releaseChannel: beta` in the plugin configuration to include prereleases.
 
 npm installations check the npm registry's `dist-tags` metadata directly. Git and other installations check GitHub Releases. Successful metadata checks are cached for three minutes. Manual checks retry npm package availability; GitHub requests wait until any known rate limit resets.
 
-Opening the controller or returning to its window checks for updates. Completed checks are cached for 24 hours per client and channel. Temporary failures and packages still propagating are retried sooner. Rate-limited requests wait for the reset. Changing channels triggers a new check. Disable **Automatically check for updates** or run a manual check under **Connection settings → Playground version and updates**. The badge requires a compatible higher version with a downloadable public npm package. An explicit click asks DSH to install it. For Git installations, copy the pinned spec. [Release and rollback guide (Chinese)](guide/releases.md)
+Opening the controller or returning to its window checks for updates. Completed checks are cached for 24 hours per client and channel. Temporary failures and packages still propagating are retried sooner. Rate-limited requests wait for the reset. Changing channels triggers a new check. Disable **Automatically check for updates** or run a manual check under **Settings → Playground version and updates**. The badge requires a compatible higher version with a downloadable public npm package. An explicit click asks DSH to install it. For Git installations, copy the pinned spec. [Release and rollback guide (Chinese)](guide/releases.md)
 
 Report issues on GitHub or in the testing group. Include your OS, DSH and plugin versions, installation source, steps to reproduce and a screenshot of the error. For a task routing or result problem, include which task you expected to receive the work or reply. [GitHub Issues](https://github.com/tjyyy3/dsh-playground/issues)
 

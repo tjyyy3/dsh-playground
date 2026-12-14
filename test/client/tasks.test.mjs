@@ -832,3 +832,251 @@ test('#55: a failed 取消归档 keeps focus on its button, and 撤销 in the dr
   restoring.tree();
   assert.equal(dom.active(), 'body', 'no focus move after an unarchive from the drawer');
 });
+
+test('plugin English language override takes precedence over Chinese host t in workbench, drawer, workflow, and history', async (t) => {
+  const messages = {};
+  const f = await clientFixture(t, {
+    effect: (fn) => fn(),
+    locale: {
+      getSnapshot: () => ({ active: 'zh-CN' }),
+      subscribe: () => () => {},
+      register: (_name, value) => Object.assign(messages, value),
+    },
+  }, {
+    localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null },
+  });
+  const zhHostT = (key) => messages.zh[key] ?? key;
+  const session = {
+    id: 'task-en-1', displayTitle: 'Playground · Spectral Solver', running: false,
+    projectionValues: {
+      playgroundTask: {
+        task: { challengeId: 'c-1', title: 'Spectral Solver', mode: 'participate', cwd: '/ws/c-1', baseUrl: 'https://play.example' },
+        receipt: { ok: true, attemptId: 7, challengeId: 'c-1', status: 'scored', score: 82, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 82 } },
+        attemptIds: [7],
+      },
+    },
+  };
+  const Workbench = f.registrations.get('playground.library').Component;
+  const props = {
+    t: zhHostT,
+    account: 'u1',
+    platformBase: 'https://play.example',
+    useSessions: (fn) => fn({
+      ids: [session.id],
+      byId: { [session.id]: session },
+      projectionsBySession: { [session.id]: { state: 'ready', values: session.projectionValues } },
+    }),
+    useSessionAccess: () => true,
+    refreshProjections: async () => {},
+    openTask: () => {},
+    openChat: () => {},
+    run: async () => ({ ok: true }),
+    submission: async () => ({ ok: true }),
+    query: async ({ action }) => {
+      if (action === 'my_attempts') {
+        return {
+          ok: true,
+          items: [{ id: 7, challengeId: 'c-1', status: 'scored', score: 82, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 82 }, createdAt: '2026-12-01T10:00:00Z', identity: 'self' }],
+        };
+      }
+      return { ok: true };
+    },
+    login: async () => {},
+  };
+  const row = f.find(f.render(Workbench, props), (node) => node.type?.name === 'TaskSummaryRow');
+  row.props.onSelect();
+  const drawer = f.find(f.render(Workbench, props), (node) => node.type?.name === 'TaskDetailDrawer');
+  const drawerTree = f.render(drawer.type, drawer.props);
+  const selected = f.find(drawerTree, (node) => node.type?.name === 'SelectedTask');
+  const workflowEl = f.find(f.render(selected.type, selected.props), (node) => node.type?.name === 'TaskWorkflow');
+  const workflowTree = f.render(workflowEl.type, workflowEl.props);
+  const summary = text(f.find(workflowTree, (node) => node.type === 'details' && node.props?.className === 'pg-raw' && text(node).includes('#7')));
+  assert.match(summary, /Submission #7 · Final · Final score available · 82 pts/);
+  assert.doesNotMatch(summary, /[\u4e00-\u9fff]/);
+  const attemptCard = f.find(workflowTree, (node) => node.type?.name === 'PlaygroundToolCard');
+  const cardText = text(f.render(attemptCard.type, attemptCard.props));
+  assert.match(cardText, /Final score: 82/);
+  assert.doesNotMatch(cardText, /[\u4e00-\u9fff]/);
+
+  const history = f.find(drawerTree, (node) => node.type?.name === 'AttemptHistory');
+  const historyTree = await f.mount(history);
+  const historyText = text(historyTree);
+  assert.match(historyText, /Submission #7/);
+  assert.match(historyText, /Final score available\s+·\s+82 pts/);
+  assert.doesNotMatch(historyText, /[\u4e00-\u9fff]/);
+});
+
+test('non-inline TaskWorkflow localizes host policy announcement, reasonText, and workbench messages in English', async (t) => {
+  const f = await clientFixture(t, {}, {
+    localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null },
+  });
+  const Workbench = f.registrations.get('playground.library').Component;
+  const renderWorkflow = (submissionState) => {
+    const session = {
+      id: 'task-wf', displayTitle: 'Playground · Alpha', running: false,
+      projectionValues: {
+        playgroundTask: {
+          task: { challengeId: 'alpha-1', title: 'Alpha', mode: 'participate', cwd: '/ws/alpha', baseUrl: 'https://play.example' },
+          submission: submissionState,
+        },
+      },
+    };
+    const props = {
+      account: 'u1',
+      platformBase: 'https://play.example',
+      useSessions: (fn) => fn({
+        ids: [session.id],
+        byId: { [session.id]: session },
+        projectionsBySession: { [session.id]: { state: 'ready', values: session.projectionValues } },
+      }),
+      useSessionAccess: () => true,
+      refreshProjections: async () => {},
+      openTask: () => {},
+      openChat: () => {},
+      run: async () => ({ ok: true }),
+      submission: async () => ({ ok: true }),
+      query: async () => ({ ok: true, items: [] }),
+      login: async () => {},
+    };
+    const row = f.find(f.render(Workbench, props), (node) => node.type?.name === 'TaskSummaryRow');
+    row.props.onSelect();
+    const drawer = f.find(f.render(Workbench, props), (node) => node.type?.name === 'TaskDetailDrawer');
+    const selected = f.find(f.render(drawer.type, drawer.props), (node) => node.type?.name === 'SelectedTask');
+    const workflow = f.find(f.render(selected.type, selected.props), (node) => node.type?.name === 'TaskWorkflow');
+    return text(f.render(workflow.type, workflow.props));
+  };
+
+  const structuredText = renderWorkflow({
+    requestId: 'req-1',
+    status: 'awaiting_user',
+    expectedAccount: { id: 'u1' },
+    baseUrl: 'https://play.example',
+    policy: {
+      askFirst: true,
+      reasons: ['statement_limit', 'quota_used_today', 'platform_limit'],
+      reasonText: '题面写了提交次数限制；今天已有占名额的提交；平台曾返回提交次数上限（HTTP 429）',
+      announcement: '将以Agent 账号向「Alpha」（alpha-1）新建提交（今天已提交 2 次，占名额 1 次；题面写了次数限制）',
+    },
+    message: '用户取消交接，未向 Agent 派发这次提交请求。',
+    reportedBy: 'workbench',
+  });
+  assert.match(structuredText, /A new submission will be created with an Agent account for “Alpha” \(alpha-1\) \(2 submitted today, 1 counted toward quota; statement specifies a limit\)\./);
+  assert.match(structuredText, /The challenge statement specifies a submission limit; Today already has a submission counted toward quota; The platform returned a submission limit error \(HTTP 429\)\. Continuing may use a submission slot\./);
+  assert.match(structuredText, /Canceled by user\. The submission request was not sent to the Agent\./);
+  assert.doesNotMatch(structuredText, /[\u4e00-\u9fff]/);
+
+  const historicalText = renderWorkflow({
+    requestId: 'req-2',
+    status: 'awaiting_user',
+    expectedAccount: { id: 'u1' },
+    baseUrl: 'https://play.example',
+    policy: {
+      askFirst: true,
+      reasonText: '题面写了提交次数限制；今天已有占名额的提交',
+      announcement: '将以本人账号向「Alpha」（alpha-1）新建提交（今天的提交次数未能读取；题面没有写次数限制）',
+    },
+    message: '已解除本次交接状态。这不会停止 Agent，也不撤回任何已发生的服务器写入。提交编号 #12、#15 仍保留并跟踪。再次提交前先核对原请求，不要盲目另建。',
+    reportedBy: 'workbench',
+  });
+  assert.match(historicalText, /A new submission will be created with your account for “Alpha” \(alpha-1\) \(today’s submission count could not be read; no limit stated in challenge\)\./);
+  assert.match(historicalText, /The challenge statement specifies a submission limit; Today already has a submission counted toward quota\. Continuing may use a submission slot\./);
+  assert.match(historicalText, /Submission IDs #12, #15 remain tracked/);
+  assert.doesNotMatch(historicalText, /[\u4e00-\u9fff]/);
+
+  const customAndAgentText = renderWorkflow({
+    requestId: 'req-3',
+    status: 'awaiting_user',
+    expectedAccount: { id: 'u1' },
+    baseUrl: 'https://play.example',
+    policy: {
+      askFirst: true,
+      announcement: 'Custom English announcement',
+      reasonText: 'Custom limit policy',
+    },
+    message: 'Agent 未提供进一步详情。',
+    reportedBy: 'agent',
+  });
+  assert.match(customAndAgentText, /Custom English announcement/);
+  assert.match(customAndAgentText, /Custom limit policy\. Continuing may use a submission slot\./);
+  assert.match(customAndAgentText, /Agent report: The Agent provided no further details\./);
+  assert.doesNotMatch(customAndAgentText, /[\u4e00-\u9fff]/);
+
+  // Unknown policy codes, unrecognized announcement counts, and unrecognized reasons preserve original details
+  // instead of silently dropping or fabricating information; shorter Host messages also localize.
+  const preservedUnknownText = renderWorkflow({
+    requestId: 'req-4',
+    status: 'awaiting_user',
+    expectedAccount: { id: 'u1' },
+    baseUrl: 'https://play.example',
+    policy: {
+      askFirst: true,
+      reasons: ['statement_limit', 'future_policy_code'],
+      reasonText: '题面写了提交次数限制；赛题附加配额说明',
+      announcement: '将以本人账号向「Alpha」（alpha-1）新建提交（特殊历史计数格式；题面写了次数限制）',
+    },
+    message: '配额请求已失效，未派发提交。',
+    reportedBy: 'workbench',
+  });
+  assert.match(preservedUnknownText, /特殊历史计数格式/);
+  assert.doesNotMatch(preservedUnknownText, /today’s submission count could not be read/);
+  assert.match(preservedUnknownText, /The challenge statement specifies a submission limit; 赛题附加配额说明\. Continuing may use a submission slot\./);
+  assert.match(preservedUnknownText, /The quota confirmation expired before dispatch\./);
+});
+
+test('follow-host uses host translator t while plugin Chinese override supersedes English host t', async (t) => {
+  for (const [override, hostActive, expected] of [
+    [null, 'en', /Submission #7 · Final · Final score available · 82 pts/],
+    ['zh', 'en', /提交 #7 · 评分完成 · 已出最终分 · 82 分/],
+  ]) {
+    await t.test(override ?? 'follow-host-en', async (t) => {
+      const messages = {};
+      const f = await clientFixture(t, {
+        effect: (fn) => fn(),
+        locale: {
+          getSnapshot: () => ({ active: hostActive }),
+          subscribe: () => () => {},
+          register: (_name, value) => Object.assign(messages, value),
+        },
+      }, {
+        localStorage: { getItem: (key) => key.endsWith('ui-language') ? override : null },
+      });
+      const enHostT = (key) => messages.en[key] ?? key;
+      const session = {
+        id: 'task-pref', displayTitle: 'Playground · Beta', running: false,
+        projectionValues: {
+          playgroundTask: {
+            task: { challengeId: 'c-2', title: 'Beta', mode: 'participate', cwd: '/ws/c-2', baseUrl: 'https://play.example' },
+            receipt: { ok: true, attemptId: 7, challengeId: 'c-2', status: 'scored', score: 82, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 82 } },
+            attemptIds: [7],
+          },
+        },
+      };
+      const Workbench = f.registrations.get('playground.library').Component;
+      const props = {
+        t: enHostT,
+        account: 'u1',
+        platformBase: 'https://play.example',
+        useSessions: (fn) => fn({
+          ids: [session.id],
+          byId: { [session.id]: session },
+          projectionsBySession: { [session.id]: { state: 'ready', values: session.projectionValues } },
+        }),
+        useSessionAccess: () => true,
+        refreshProjections: async () => {},
+        openTask: () => {},
+        openChat: () => {},
+        run: async () => ({ ok: true }),
+        submission: async () => ({ ok: true }),
+        query: async () => ({ ok: true, items: [] }),
+        login: async () => {},
+      };
+      const row = f.find(f.render(Workbench, props), (node) => node.type?.name === 'TaskSummaryRow');
+      row.props.onSelect();
+      const drawer = f.find(f.render(Workbench, props), (node) => node.type?.name === 'TaskDetailDrawer');
+      const selected = f.find(f.render(drawer.type, drawer.props), (node) => node.type?.name === 'SelectedTask');
+      const workflow = f.find(f.render(selected.type, selected.props), (node) => node.type?.name === 'TaskWorkflow');
+      const summary = text(f.find(f.render(workflow.type, workflow.props), (node) => node.type === 'details' && node.props?.className === 'pg-raw' && text(node).includes('#7')));
+      assert.match(summary, expected);
+    });
+  }
+});

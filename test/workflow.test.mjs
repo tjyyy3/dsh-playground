@@ -11,7 +11,7 @@ import { registerTaskTools } from '../lib/host/tools.js';
 import { createPlaygroundCli } from '../lib/cli.js';
 import { windowsJobLaunch } from '../lib/windows-process.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
-import { challengeWebBase, publicChallengeUrl } from '../lib/links.js';
+import { challengeWebBase, publicChallengeUrl, publicDiscussUrl } from '../lib/links.js';
 import { CHALLENGE_CONTENT_MAX, cleanDetail, createWorkflow, disciplineFacets, platformReceivedBundle,
   taskAttemptIds, taskBundleClosedIds, taskBundleMissingIds, workflowProjection } from '../lib/workflow.js';
 
@@ -332,6 +332,36 @@ test('the shared web URL helper strips userinfo, query, hash and /api, and encod
   }
   assert.equal(publicChallengeUrl('https://play.bohrium.com/api', 'ai-github-98fdb6f0'), 'https://play.bohrium.com/challenge/ai-github-98fdb6f0');
   assert.equal(publicChallengeUrl('https://play.bohrium.com/api', 'a b/c?d#e'), 'https://play.bohrium.com/challenge/a%20b%2Fc%3Fd%23e');
+});
+
+test('publicDiscussUrl accepts HTTPS and loopback HTTP bases, strips credentials and query, and rejects unsafe URLs', () => {
+  for (const [base, expected] of [
+    ['https://play.bohrium.com/api', 'https://play.bohrium.com/discuss'],
+    ['https://play.bohrium.com/api/', 'https://play.bohrium.com/discuss'],
+    ['https://play.bohrium.com/', 'https://play.bohrium.com/discuss'],
+    ['https://host/prefix/api', 'https://host/prefix/discuss'],
+    ['HTTPS://PLAY.BOHRIUM.COM/api', 'https://play.bohrium.com/discuss'],
+    ['http://127.0.0.1:15000/api', 'http://127.0.0.1:15000/discuss'],
+    ['http://localhost:3000/api', 'http://localhost:3000/discuss'],
+    ['HTTP://LOCALHOST:1/api', 'http://localhost:1/discuss'],
+    ['http://[::1]:15000/api', 'http://[::1]:15000/discuss'],
+    ['https://user:secret@host/api', 'https://host/discuss'],
+    ['https://user:secret@host:8443/prefix/api?token=secret#frag', 'https://host:8443/prefix/discuss'],
+    ['https://host/api/?q=1#top', 'https://host/discuss'],
+  ]) {
+    const actual = publicDiscussUrl(base);
+    assert.equal(actual, expected, base);
+    assert.doesNotMatch(actual, /user|secret|token=|q=1|#/, base);
+  }
+  for (const unsafe of [
+    undefined, null, '', '   ', 42, {},
+    'not a url', '/relative/path', '//play.bohrium.com',
+    'http://play.example.test/api', 'http://127.0.0.2/api', 'http://localhost.evil.test/api',
+    'javascript:alert(1)', 'data:text/html,<p>x</p>', 'ftp://play.bohrium.com/api', 'file:///etc/passwd',
+    'https://user:secret@[bad/api',
+  ]) {
+    assert.equal(publicDiscussUrl(unsafe), undefined, String(unsafe));
+  }
 });
 
 test('catalog challenges carry their web URL and the result names the web root without userinfo', async () => {

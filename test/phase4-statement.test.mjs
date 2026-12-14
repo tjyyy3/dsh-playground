@@ -447,3 +447,32 @@ test('failed reads keep fixed retry messages and ignore superseded or closed res
   h.unmount();
   assert.equal(h.listeners.size, 0);
 });
+
+test('footer Discuss button opens <site root>/discuss with noopener and stays hidden for missing or unsafe baseUrl', async (t) => {
+  const opened = [];
+  setGlobal(t, 'window', { open: (...args) => { opened.push(args); return null; } });
+  for (const [baseUrl, expected] of [
+    ['https://example.test', 'https://example.test/discuss'],
+    ['https://user:secret@example.test/tenant/api?token=leak#frag', 'https://example.test/tenant/discuss'],
+    ['http://127.0.0.1:15000/api', 'http://127.0.0.1:15000/discuss'],
+    ['http://localhost:3000', 'http://localhost:3000/discuss'],
+    ['http://[::1]:3000/api', 'http://[::1]:3000/discuss'],
+  ]) {
+    await t.test(`safe ${baseUrl}`, (sub) => {
+      opened.length = 0;
+      const h = drawerHarness(sub, { baseUrl });
+      const discuss = button(h.view(), 'Discuss');
+      assert.ok(discuss, baseUrl);
+      assert.equal(discuss.props['aria-label'], 'Discuss');
+      discuss.props.onClick();
+      assert.deepEqual(opened, [[expected, '_blank', 'noopener,noreferrer']], baseUrl);
+    });
+  }
+  for (const baseUrl of [undefined, '', 'http://example.test/api', 'javascript:alert(1)', 'data:text/html,hi', 'ftp://example.test', 'not-a-url']) {
+    await t.test(`unsafe ${String(baseUrl)}`, (sub) => {
+      const h = drawerHarness(sub, { baseUrl });
+      assert.equal(button(h.view(), 'Discuss'), undefined, String(baseUrl));
+      assert.ok(button(h.view(), 'View on the web'), String(baseUrl));
+    });
+  }
+});
