@@ -927,10 +927,15 @@ function ControllerPanel(props) {
     challenge.baseUrl === configuredBase ? accountResults?.observations : undefined).bestScore;
   const challengeActions = ({ challenge, rows }) => {
     const score = challengeBestScore({ challenge, rows });
+    const activeControllerTasks = (rows || []).filter(({ category, childId }) =>
+      category !== 'maintenance' && !workspaces.archivedSessionIds?.includes(childId));
     return h(React.Fragment, null,
       Number.isFinite(score) ? h('span', { className: 'pg-collaboration-best' },
         msg(`我的最佳 ${Number(score.toFixed(2))}`, `My best ${Number(score.toFixed(2))}`)) : null,
       h(ChallengeActionBar, { ...props, ...taskActions, challenge, workspaceId, baseUrl: challenge.baseUrl,
+        controllerTasks: activeControllerTasks,
+        openControllerTask: expectedId && props.openTask
+          ? (item) => props.openTask({ parentSessionId: expectedId, childSessionId: item.childId, mode: item.mode }) : undefined,
         onReturnToChat: () => setControllerStage('chat'),
         archivedSessionIds: workspaces.archivedSessionIds,
         active: workbenchActive && view === 'controller' && controllerStage === 'map' }));
