@@ -1,0 +1,720 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  attemptsPage,
+  buttonLabeled,
+  challengeDetail,
+  clientFixture,
+  confirmedReceipt,
+  fakeDocument,
+  findAll,
+  homeSectionReply,
+  localizedFixture,
+  releaseReply,
+  settle,
+  text,
+  withReceipt,
+} from './harness.mjs';
+
+const CJK_LEAK_RE = /[\u4e00-\u9fff：；，。？！（）【】「」《》]/;
+const VISIBLE_ATTRS = ['aria-label', 'aria-valuetext', 'aria-description', 'title', 'placeholder', 'alt', 'label'];
+
+function collectVisibleStrings(node, out = [], where = 'root') {
+  if (node == null || typeof node === 'boolean') return out;
+  if (typeof node === 'string' || typeof node === 'number') {
+    const str = String(node);
+    if (str.trim()) out.push({ where, value: str });
+    return out;
+  }
+  if (Array.isArray(node)) {
+    node.forEach((child, idx) => collectVisibleStrings(child, out, `${where}[${idx}]`));
+    return out;
+  }
+  if (typeof node !== 'object') return out;
+  if (node.type === 'style') return out;
+  const tag = typeof node.type === 'string' ? node.type : node.type?.name || 'node';
+  const props = node.props || {};
+  for (const attr of VISIBLE_ATTRS) {
+    if (typeof props[attr] === 'string' && props[attr].trim()) {
+      out.push({ where: `${where}/${tag}@${attr}`, value: props[attr] });
+    }
+  }
+  if (props.children !== undefined) {
+    collectVisibleStrings(props.children, out, `${where}/${tag}`);
+  }
+  return out;
+}
+
+function assertNoUnintendedCjk(tree, { allow = [], label = 'rendered tree' } = {}) {
+  const allowed = new Set(allow);
+  const strings = collectVisibleStrings(tree);
+  assert.ok(strings.length > 0, `${label} rendered no visible strings`);
+  const leaks = strings.filter(({ value }) => {
+    let cleaned = value;
+    for (const token of allowed) cleaned = cleaned.replaceAll(token, '');
+    return CJK_LEAK_RE.test(cleaned);
+  });
+  assert.deepEqual(
+    leaks,
+    [],
+    `unexpected CJK leak in ${label}:\n${leaks.map((l) => `  ${l.where}: ${JSON.stringify(l.value)}`).join('\n')}`,
+  );
+  return strings.map((s) => s.value).join(' ');
+}
+
+function expandComponents(f, node, path = 'root', depth = 0) {
+  if (depth > 25 || !node || typeof node !== 'object') return node;
+  if (Array.isArray(node)) {
+    return node.map((child, idx) => expandComponents(f, child, `${path}/${child?.props?.key ?? idx}`, depth + 1));
+  }
+  if (typeof node.type === 'function') {
+    const id = `${path}/${node.type.name || 'anon'}:${node.props?.key ?? ''}`;
+    return expandComponents(f, f.render(node.type, node.props, id), id, depth + 1);
+  }
+  if (node.props && 'children' in node.props) {
+    return {
+      ...node,
+      props: { ...node.props, children: expandComponents(f, node.props.children, path, depth + 1) },
+    };
+  }
+  return node;
+}
+
+function englishBrowser(initial = 'en') {
+  const values = new Map(initial ? [['dsh-playground.ui-language', initial]] : []);
+  return {
+    localStorage: {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key),
+    },
+    open: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+}
+
+function fakeLocale(initial = 'zh-CN') {
+  let active = initial;
+  const listeners = new Set();
+  return {
+    register() {},
+    getSnapshot: () => ({ active }),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    set(next) {
+      active = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+test('all localized slot and panel roots subscribe to language changes via usePluginLanguage()', async (t) => {
+  const cases = [
+    ['ControllerPanel (main slot)', (f) => {
+      const main = f.registrations.get('main');
+      const props = {
+        ...main.definition.inject(),
+        useControllerTarget: (select) => select(null),
+        useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+        useSessions: (select) => select({ ids: [], byId: {} }),
+        renderSlot: () => null,
+      };
+      return () => f.render(main.Component, props);
+    }, '赛题', 'Challenges'],
+    ['PlaygroundWorkbench (playground.library slot)', (f) => {
+      const lib = f.registrations.get('playground.library');
+      const props = {
+        ...lib.definition.inject(),
+        useSessions: (select) => select({ ids: [], byId: {}, projectionsBySession: {} }),
+        useSessionAccess: () => true,
+        refreshProjections: async () => {},
+      };
+      return () => f.render(lib.Component, props);
+    }, '任务总览', 'Task overview'],
+    ['ControllerSession (playground.controller.session slot)', (f) => {
+      const slot = f.registrations.get('playground.controller.session');
+      const props = {
+        sessionId: 's1',
+        expectedId: 's2',
+        useSession: (select) => select(null),
+        useConversation: (select) => select(null),
+        useSessions: (select) => select({ byId: {} }),
+        renderSlot: () => null,
+      };
+      return () => f.render(slot.Component, props);
+    }, '正在打开所选主控对话', 'Opening the selected controller chat'],
+    ['ControllerSessionContent (playground.controller.content slot)', (f) => {
+      const slot = f.registrations.get('playground.controller.content');
+      const props = {
+        sessionId: 's1',
+        expectedId: 's1',
+        useControllerTrajectory: () => false,
+        renderFactorySlot: () => null,
+      };
+      return () => f.render(slot.Component, props);
+    }, '协同图谱', 'Collaboration map'],
+    ['ControllerStarterDock (conversation.input.dock slot)', (f) => {
+      // Mounted standalone (without ControllerStarterScope) to prove ControllerStarterDock
+      // itself subscribes via usePluginLanguage() before returning null when inactive.
+      const slot = f.registrations.get('playground.controller.starters');
+      return () => f.render(slot.Component, { sessionId: 's1', input: {} });
+    }, '', ''],
+    ['TaskStartOverlay (shell.overlay slot)', (f) => {
+      const slot = f.registrations.get('playground.task-start');
+      const actions = slot.definition.inject();
+      actions.requestTask({ id: 'c1', title: 'Fixture', mode: 'participate', sessionId: 's1' });
+      const props = {
+        ...actions,
+        useTaskRequest: (select) => select(actions.hooks.taskRequest.getSnapshot()),
+        useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+      };
+      return () => {
+        const tree = f.render(slot.Component, props);
+        return f.render(tree.type, tree.props);
+      };
+    }, '创建参赛任务', 'Create participation task'],
+    ['PlaygroundToolCard (tool.call.toolview slot)', (f) => {
+      const slot = f.registrations.get('playground_list_challenges');
+      const props = {
+        ...slot.definition.inject(),
+        phase: 'call',
+        toolName: 'playground_list_challenges',
+        block: {},
+      };
+      return () => f.render(slot.Component, props);
+    }, '赛题搜索', 'Challenge search'],
+    ['PlaygroundCommandCard (conversation.chat.commandview slot)', (f) => {
+      const slot = f.registrations.get('playground');
+      const props = {
+        ...slot.definition.inject(),
+        node: { name: 'playground', args: '{}', outcome: { kind: 'success', text: '{}' } },
+      };
+      return () => f.render(slot.Component, props);
+    }, 'Playground 命令', 'Playground command'],
+    ['ControllerWelcome (conversation.chat.commandview slot)', (f) => {
+      const slot = f.registrations.get('playground-controller');
+      const props = { node: { name: 'playground-controller', outcome: { kind: 'error', text: '' } } };
+      return () => f.render(slot.Component, props);
+    }, 'Playground 工作区主控', 'Playground workspace controller'],
+    ['HomePanel', (f) => {
+      const main = f.registrations.get('main');
+      const props = {
+        ...main.definition.inject(),
+        useControllerTarget: (select) => select(null),
+        useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+        useSessions: (select) => select({ ids: [], byId: {} }),
+        renderSlot: () => null,
+      };
+      const homeEl = f.find(f.render(main.Component, props), (n) => n.type?.name === 'HomePanel');
+      f.unmount(main.Component);
+      return () => f.render(homeEl.type, homeEl.props);
+    }, '从一道题直击科研现场', 'Start with a real research challenge'],
+    ['CatalogPanel', (f) => {
+      const { catalog } = f.workbench('s1');
+      f.unmount(f.registrations.get('playground.library').Component);
+      return () => f.render(catalog.type, catalog.props);
+    }, '全部比赛', 'All competitions'],
+    ['SettingsPage', (f) => {
+      const main = f.registrations.get('main');
+      const props = {
+        ...main.definition.inject(),
+        controllerSelection: { view: 'settings' },
+        useControllerTarget: (select) => select(null),
+        useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+        useSessions: (select) => select({ ids: [], byId: {} }),
+        renderSlot: () => null,
+      };
+      const pageEl = f.find(f.render(main.Component, props), (n) => n.type?.name === 'SettingsPage');
+      f.unmount(main.Component);
+      return () => f.render(pageEl.type, pageEl.props);
+    }, '返回工作台', 'Back to workbench'],
+    ['AuthoringPanel', (f) => {
+      const main = f.registrations.get('main');
+      const props = {
+        ...main.definition.inject(),
+        controllerSelection: { view: 'author' },
+        useControllerTarget: (select) => select(null),
+        useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Workspace' }] }),
+        useSessions: (select) => select({ ids: [], byId: {} }),
+        renderSlot: () => null,
+      };
+      const authorEl = f.find(f.render(main.Component, props), (n) => n.type?.name === 'AuthoringPanel');
+      f.unmount(main.Component);
+      return () => f.render(authorEl.type, authorEl.props);
+    }, '新建出题任务', 'New authoring task'],
+    ['TaskDetailDrawer', (f) => {
+      const lib = f.registrations.get('playground.library');
+      const session = {
+        id: 's1',
+        displayTitle: 'Playground · Fixture',
+        retainedBy: { mainView: 1 },
+        projectionValues: { playgroundTask: { task: { challengeId: 'c1', title: 'Fixture', mode: 'participate' } } },
+      };
+      const props = {
+        ...lib.definition.inject(),
+        useSessions: (select) => select({
+          ids: ['s1'],
+          byId: { s1: session },
+          projectionsBySession: { s1: { state: 'ready', values: session.projectionValues } },
+        }),
+        useSessionAccess: () => true,
+        refreshProjections: async () => {},
+      };
+      const row = f.find(f.render(lib.Component, props), (n) => n.type?.name === 'TaskSummaryRow');
+      f.find(f.render(row.type, row.props), (n) => n.props?.className === 'pg-task-row-select').props.onClick();
+      const drawerEl = f.find(f.render(lib.Component, props), (n) => n.type?.name === 'TaskDetailDrawer');
+      f.unmount(lib.Component);
+      return () => f.render(drawerEl.type, drawerEl.props);
+    }, '打开任务对话', 'Open task chat'],
+  ];
+
+  for (const [name, setup, zhExpect, enExpect] of cases) {
+    await t.test(name, async (t) => {
+      const locale = fakeLocale('zh-CN');
+      let notifications = 0;
+      const f = await clientFixture(t, { locale }, englishBrowser(null), () => { notifications += 1; });
+      f.installEffects();
+      const renderTree = setup(f);
+
+      const zhTree = renderTree();
+      if (zhExpect) assert.ok(text(zhTree).includes(zhExpect), `${name} should render Chinese "${zhExpect}" initially`);
+
+      const before = notifications;
+      locale.set('en-US');
+      assert.ok(notifications > before, `${name} must subscribe via usePluginLanguage() and notify on locale change`);
+
+      const enTree = renderTree();
+      if (enExpect) assert.ok(text(enTree).includes(enExpect), `${name} should switch to English "${enExpect}"`);
+    });
+  }
+});
+
+test('HomePanel renders cleanly in English with zero unintended CJK leaks', async (t) => {
+  const englishHomeReply = {
+    ok: true,
+    stats: { challenges: 41, disciplines: 7, attempts: 321, discussions: 12, knights: 19 },
+    competitions: [{
+      id: 'season:field-trial',
+      kind: 'season',
+      season: 'field-trial',
+      name: 'Field Trial Practice',
+      nameEn: 'Field Trial Practice',
+      status: 'live',
+      endAt: '2035-01-04T12:00:00Z',
+      count: 5,
+    }],
+    challenges: [{ id: 'fixture-maps', title: 'Compare Synthetic Maps', attempts: 4 }],
+    feed: [{ text: '<strong>Sample Researcher</strong> submitted Compare Synthetic Maps', time: '2035-01-03T12:00:00Z' }],
+  };
+
+  const browser = englishBrowser('en');
+  browser.localStorage.setItem('dsh-playground.bookmarks.v1', JSON.stringify([
+    { id: 'saved-1', title: 'Saved Benchmark', titleZh: '收藏基准', savedAt: 1700000000000 },
+  ]));
+  const f = await clientFixture(t, {}, browser);
+  const main = f.registrations.get('main');
+  const baseProps = {
+    ...main.definition.inject(),
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'Lab Workspace' }] }),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    query: async (input) => homeSectionReply(englishHomeReply, input),
+    renderSlot: () => null,
+  };
+
+  // Readiness view (no controller initialized yet)
+  const mainTree = f.render(main.Component, baseProps);
+  const homeEl = f.find(mainTree, (n) => n.type?.name === 'HomePanel');
+  assert.ok(homeEl, 'HomePanel should render on Home tab');
+  const sections = Object.fromEntries(
+    ['facets', 'participation', 'discussions', 'competitions', 'challenges', 'feed'].map((section) => [
+      section,
+      { status: 'ready', entry: homeSectionReply(englishHomeReply, { action: 'home_section', section }) },
+    ]),
+  );
+  const readinessTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    inspection: { kind: 'absent', codex: 'registered', delegation: 'available' },
+    authStatus: 'unauthenticated',
+  }, 'home-readiness'));
+  const readinessCopy = assertNoUnintendedCjk(readinessTree, { label: 'HomePanel (readiness)' });
+  for (const phrase of ['Start with a real research challenge', 'Readiness check', 'Ongoing competitions', 'Latest challenges', 'Live activity', 'Saved challenges']) {
+    assert.ok(readinessCopy.includes(phrase), `missing HomePanel phrase: ${phrase}`);
+  }
+
+  // My work view (initialized controller + running task)
+  const myWorkTree = expandComponents(f, f.render(homeEl.type, {
+    ...homeEl.props,
+    sections,
+    workspace: { workspaceId: 'ws', title: 'Lab Workspace' },
+    controllerId: 'ctrl-1',
+    taskRows: [{ childId: 'child-1', state: 'running' }],
+    authStatus: 'authenticated',
+    account: 'acct-1',
+  }, 'home-my-work'));
+  const myWorkCopy = assertNoUnintendedCjk(myWorkTree, { label: 'HomePanel (my work)' });
+  for (const phrase of ['My work', 'Initialized', 'Dispatched tasks', 'Open controller', 'View submissions']) {
+    assert.ok(myWorkCopy.includes(phrase), `missing HomePanel my-work phrase: ${phrase}`);
+  }
+});
+
+test('CatalogPanel and ChallengeDetailDrawer render cleanly in English with zero unintended CJK leaks', async (t) => {
+  fakeDocument(t);
+  const competitionTableEn = [
+    {
+      id: 'bohr-product',
+      kind: 'competition',
+      nameZh: '玻尔产品周赛',
+      name: 'Bohrium Product Weekly Contest',
+      status: 'live',
+      dateText: '2026.10.21 起',
+      timeText: '2026.10.21 16:00 起',
+      periods: [
+        { slug: '1', labelZh: '第一期', status: 'ended', dateText: '2026.10.21 — 2026.11.03', count: 3, webUrl: 'https://play.bohrium.com/competition/bohr-product?period=1' },
+        {
+          slug: '2',
+          labelZh: '第二期',
+          status: 'live',
+          dateText: '2026.11.04 — 2026.11.11',
+          count: 4,
+          groups: [
+            { key: 'writing', labelZh: '学术写作', count: 2 },
+            { key: 'bonus', labelZh: '附加题', count: 1 },
+            { key: 'r2', labelZh: '第 2 轮', count: 1 },
+          ],
+          webUrl: 'https://play.bohrium.com/competition/bohr-product?period=2',
+        },
+      ],
+      defaultPeriod: '2',
+      webUrl: 'https://play.bohrium.com/competition/bohr-product',
+    },
+  ];
+  const card = { id: 'c-optics', title: 'Synthetic Optics', titleZh: '合成光学赛题', discipline: 'physics', status: 'open', attempts: 12, webUrl: 'https://play.bohrium.com/challenge/c-optics' };
+  const detail = challengeDetail({ id: card.id, title: card.title, titleZh: card.titleZh, webUrl: card.webUrl });
+
+  const f = await clientFixture(t, {
+    connection: {
+      rpc: {
+        call: async (_route, _method, { args: { input } }) => {
+          if (input.action === 'catalog') {
+            return {
+              ok: true,
+              value: {
+                webBase: 'https://play.bohrium.com',
+                competitions: { items: [] },
+                competitionTable: competitionTableEn,
+                disciplineFacets: { top: [{ key: 'physics', count: 4 }], otherKeys: ['chemistry'] },
+                challenges: { items: [card], total: 1, hasMore: false },
+              },
+            };
+          }
+          if (input.action === 'challenge') return { ok: true, value: detail };
+          return { ok: true, value: { ok: true, items: [] } };
+        },
+      },
+    },
+  }, englishBrowser('en'));
+
+  const { catalog } = f.workbench('s1', true, { start: () => {} });
+  await f.mount(catalog);
+  // Select the competition so period chips and translated official group chips render too.
+  const initialTree = f.render(catalog.type, catalog.props);
+  const compBtn = f.find(initialTree, (n) => n.type === 'button' && n.props?.className === 'pg-catalog-competition' && text(n).includes('Bohrium Product Weekly Contest'));
+  assert.ok(compBtn, 'competition button should render English name');
+  compBtn.props.onClick();
+  await settle();
+
+  const catalogTree = expandComponents(f, f.render(catalog.type, catalog.props));
+  const catalogCopy = assertNoUnintendedCjk(catalogTree, { label: 'CatalogPanel' });
+  for (const phrase of ['All competitions', 'Bohrium Product Weekly Contest', 'Period 2', 'Academic Writing', 'Bonus', 'Round 2', 'Open only', 'Saved only', 'Refresh catalog', 'Synthetic Optics']) {
+    assert.ok(catalogCopy.includes(phrase), `missing CatalogPanel phrase: ${phrase}`);
+  }
+
+  // Open ChallengeDetailDrawer and verify zero CJK leaks there too.
+  const viewDetailBtn = buttonLabeled(f, f.render(catalog.type, catalog.props), 'View details');
+  assert.ok(viewDetailBtn, 'Catalog card should have English View details button');
+  viewDetailBtn.props.onClick();
+  const drawerEl = f.find(f.render(catalog.type, catalog.props), (n) => n.type?.name === 'ChallengeDetailDrawer');
+  assert.ok(drawerEl, 'ChallengeDetailDrawer should open');
+  await f.mount(drawerEl);
+  const drawerTree = expandComponents(f, f.render(drawerEl.type, drawerEl.props));
+  const drawerCopy = assertNoUnintendedCjk(drawerTree, { label: 'ChallengeDetailDrawer' });
+  for (const phrase of ['Synthetic Optics', 'Overview', 'Full statement', 'Resources', 'Close']) {
+    assert.ok(drawerCopy.includes(phrase), `missing ChallengeDetailDrawer phrase: ${phrase}`);
+  }
+});
+
+test('SettingsPage renders cleanly in English with only intentional language-picker autonym', async (t) => {
+  const f = await clientFixture(t, {
+    connection: {
+      rpc: {
+        call: async (_route, _method, { args: { input } }) => {
+          if (input.action === 'auth') return { ok: true, value: { authenticated: false, webBase: 'https://play.bohrium.com' } };
+          if (input.action === 'releases') return releaseReply(input, { sourceHint: '' });
+          return { ok: true, value: { ok: true } };
+        },
+      },
+    },
+  }, englishBrowser('en'));
+
+  const main = f.registrations.get('main');
+  const props = {
+    ...main.definition.inject(),
+    controllerSelection: { view: 'settings' },
+    useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    renderSlot: () => null,
+  };
+  const root = f.render(main.Component, props);
+  const settingsEl = f.find(root, (n) => n.type?.name === 'SettingsPage');
+  assert.ok(settingsEl && settingsEl.props.active, 'SettingsPage should be active');
+
+  const settingsTree = expandComponents(f, f.render(settingsEl.type, {
+    ...settingsEl.props,
+    configuredBase: 'https://play.bohrium.com',
+  }));
+  // Only the Chinese language selector option ('中文') is intentionally CJK in English mode.
+  const settingsCopy = assertNoUnintendedCjk(settingsTree, { allow: ['中文'], label: 'SettingsPage' });
+  for (const phrase of [
+    'Settings', 'Back to workbench', 'Account and token', 'Playground CLI',
+    'API address', 'Appearance and alerts', 'Interface language', 'Interface theme',
+    'Version and updates', 'Diagnostics and feedback', 'Copy diagnostics',
+  ]) {
+    assert.ok(settingsCopy.includes(phrase), `missing SettingsPage phrase: ${phrase}`);
+  }
+});
+
+test('AuthoringPanel renders cleanly in English with zero unintended CJK leaks', async (t) => {
+  const facts = {
+    status: 'ready',
+    source: '/workspace/task',
+    snapshotAt: '2026-11-29T01:00:00Z',
+    preflight: {
+      summary: { errors: 0, warnings: 1 },
+      metadata: { title: 'Fixture task', profile: 'standard' },
+      findings: [{ severity: 'warning', code: 'INSTRUCTION', path: 'instruction.md', message: 'A missing constraint.', fix: 'Describe the limit.' }],
+    },
+    archive: { sizeBytes: 3132, sha256: 'a'.repeat(64), counts: { agent: 2, runtime: 1, hidden: 2, unknown: 0 } },
+  };
+  const f = await clientFixture(t, {
+    uiWorkspace: { pickDirectory: async () => '/workspace/task' },
+    connection: { rpc: { call: async () => ({ ok: true, value: facts }) } },
+  }, englishBrowser('en'));
+
+  const main = f.registrations.get('main');
+  const injected = main.definition.inject();
+  injected.authoringMemory.workspaceId = 'work';
+  const props = {
+    ...injected,
+    controllerSelection: { view: 'author', workspaceId: 'work' },
+    useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work', title: 'Workspace' }] }),
+    renderSlot: () => null,
+  };
+  const top = () => f.render(main.Component, props);
+  const view = () => f.find(top(), (n) => n.type?.name === 'AuthoringPanel');
+  const render = () => f.render(view().type, view().props);
+
+  buttonLabeled(f, render(), 'New authoring task').props.onClick();
+  await buttonLabeled(f, render(), 'Choose task directory').props.onClick();
+  await buttonLabeled(f, render(), 'Run preflight').props.onClick();
+
+  const panelTree = expandComponents(f, render());
+  const copy = assertNoUnintendedCjk(panelTree, { label: 'AuthoringPanel' });
+  for (const phrase of [
+    'Local preflight and package previews do not write to the platform.',
+    'Metadata', 'File preflight', 'Package preview', 'Warning',
+    'Snapshot source', 'Agent-visible', 'Hidden grading', 'Package again', 'Fixture task',
+  ]) {
+    assert.ok(copy.includes(phrase), `missing AuthoringPanel phrase: ${phrase}`);
+  }
+});
+
+test('TaskDetailDrawer renders cleanly in English with zero unintended CJK leaks', async (t) => {
+  const receipt = confirmedReceipt(42, '2026-11-26T16:00:00Z', {
+    status: 'scored',
+    score: 88.5,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88.5 },
+  });
+  const state = withReceipt({
+    task: { challengeId: 'fixture', title: 'Fixture Challenge', mode: 'participate', baseUrl: 'https://example.test/api' },
+    prepared: null,
+    receipt: null,
+    attemptIds: [42],
+  }, receipt);
+
+  const f = await localizedFixture(t, {
+    connection: {
+      rpc: {
+        call: async (_route, _endpoint, { args: { input } }) => {
+          if (input.action === 'my_attempts') {
+            return {
+              ok: true,
+              value: {
+                ok: true,
+                items: attemptsPage([{ id: 42, challenge_id: 'fixture', status: 'scored', scoring_state: 'final', score: 88.5, created_at: '2026-11-26T16:00:00Z' }]),
+                nextCursor: null,
+                submissionCounts: { scope: 'current_account', total: 1, counted: 1, todayTotal: 1, todayCounted: 1 },
+              },
+            };
+          }
+          return { ok: true, value: { id: 42, challengeId: 'fixture', status: 'scored', score: 88.5, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 88.5 } } };
+        },
+      },
+    },
+  }, englishBrowser('en'));
+
+  const lib = f.registrations.get('playground.library');
+  const session = { id: 's1', displayTitle: 'Playground · Fixture Challenge', retainedBy: { mainView: 1 }, projectionValues: { playgroundTask: state } };
+  const props = {
+    ...lib.definition.inject(),
+    t: f.en,
+    account: 'test-user',
+    useSessions: (select) => select({
+      ids: ['s1'],
+      byId: { s1: session },
+      projectionsBySession: { s1: { state: 'ready', values: session.projectionValues } },
+    }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [], archivedSessionIds: [] }),
+    useSessionAccess: () => true,
+    refreshProjections: async () => {},
+  };
+
+  const row = f.find(f.render(lib.Component, props), (n) => n.type?.name === 'TaskSummaryRow');
+  f.find(f.render(row.type, row.props), (n) => n.props?.className === 'pg-task-row-select').props.onClick();
+  const drawerEl = f.find(f.render(lib.Component, props), (n) => n.type?.name === 'TaskDetailDrawer');
+  assert.ok(drawerEl, 'TaskDetailDrawer should open');
+
+  const drawerShallow = f.render(drawerEl.type, drawerEl.props);
+  const historyEl = f.find(drawerShallow, (n) => n.type?.name === 'AttemptHistory');
+  assert.ok(historyEl, 'TaskDetailDrawer should include AttemptHistory');
+  await f.mount(historyEl);
+
+  const drawerTree = expandComponents(f, f.render(drawerEl.type, drawerEl.props));
+  const copy = assertNoUnintendedCjk(drawerTree, { label: 'TaskDetailDrawer' });
+  for (const phrase of ['Fixture Challenge', 'Submission history', 'Final score', '88.5', 'Close']) {
+    assert.ok(copy.includes(phrase), `missing TaskDetailDrawer phrase: ${phrase}`);
+  }
+});
+
+test('DSH Chinese host + plugin English override keeps workbench, settings, task drawer, and tool card in English', async (t) => {
+  const locale = fakeLocale('zh-CN');
+  const messages = {};
+  const f = await clientFixture(t, {
+    locale: {
+      ...locale,
+      register: (_name, value) => Object.assign(messages, value),
+    },
+    connection: {
+      rpc: {
+        call: async (_route, _endpoint, { args: { input } }) => {
+          if (input.action === 'auth') return { ok: true, value: { authenticated: false } };
+          if (input.action === 'releases') return releaseReply(input, { sourceHint: '' });
+          if (input.action === 'my_attempts') {
+            return {
+              ok: true,
+              value: {
+                ok: true,
+                items: attemptsPage([{ id: 7, challenge_id: 'fixture', status: 'scored', scoring_state: 'final', score: 91, created_at: '2026-11-26T16:00:00Z' }]),
+                nextCursor: null,
+              },
+            };
+          }
+          return { ok: true, value: { ok: true } };
+        },
+      },
+    },
+  }, englishBrowser('en'));
+  f.installEffects();
+  const hostZh = (key) => messages.zh?.[key] ?? key;
+
+  // 1. ControllerPanel tabs + header + SettingsPage under Chinese DSH host + English plugin override.
+  const main = f.registrations.get('main');
+  const mainProps = {
+    ...main.definition.inject(),
+    t: hostZh,
+    controllerSelection: { view: 'settings' },
+    useControllerTarget: (select) => select(null),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [] }),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    renderSlot: () => null,
+  };
+  const mainTree = f.render(main.Component, mainProps);
+  const tabLabels = findAll(mainTree, (n) => n.props?.role === 'tab').map(text);
+  assert.deepEqual(tabLabels, ['Home', 'Controller', 'Challenges', 'Submissions', 'Author Beta']);
+  assertNoUnintendedCjk(expandComponents(f, mainTree), { allow: ['中文'], label: 'ControllerPanel (DSH zh + plugin en)' });
+
+  // 2. PlaygroundWorkbench + TaskDetailDrawer receiving hostZh translator `t: hostZh`.
+  const receipt = confirmedReceipt(7, '2026-11-26T16:00:00Z', {
+    status: 'scored',
+    score: 91,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 91 },
+  });
+  const state = withReceipt({
+    task: { challengeId: 'fixture', title: 'Override Challenge', mode: 'participate', baseUrl: 'https://example.test/api' },
+    prepared: null,
+    receipt: null,
+    attemptIds: [7],
+  }, receipt);
+  const lib = f.registrations.get('playground.library');
+  const session = { id: 's1', displayTitle: 'Playground · Override Challenge', retainedBy: { mainView: 1 }, projectionValues: { playgroundTask: state } };
+  const libProps = {
+    ...lib.definition.inject(),
+    t: hostZh,
+    section: 'overview',
+    libraryOnly: true,
+    useSessions: (select) => select({
+      ids: ['s1'],
+      byId: { s1: session },
+      projectionsBySession: { s1: { state: 'ready', values: session.projectionValues } },
+    }),
+    useSessionAccess: () => true,
+    refreshProjections: async () => {},
+  };
+  const row = f.find(f.render(lib.Component, libProps), (n) => n.type?.name === 'TaskSummaryRow');
+  const rowTree = expandComponents(f, row);
+  const rowCopy = assertNoUnintendedCjk(rowTree, { label: 'TaskSummaryRow (DSH zh + plugin en)' });
+  assert.ok(rowCopy.includes('Final') || rowCopy.includes('91 pts'), 'TaskSummaryRow should use English override despite Chinese host t');
+
+  // Open TaskDetailDrawer + AttemptHistory under hostZh to verify drawer also respects plugin en override.
+  f.find(f.render(row.type, row.props), (n) => n.props?.className === 'pg-task-row-select').props.onClick();
+  const drawerEl = f.find(f.render(lib.Component, libProps), (n) => n.type?.name === 'TaskDetailDrawer');
+  assert.ok(drawerEl, 'TaskDetailDrawer should open under hostZh');
+  const historyEl = f.find(f.render(drawerEl.type, drawerEl.props), (n) => n.type?.name === 'AttemptHistory');
+  await f.mount(historyEl);
+  const drawerCopy = assertNoUnintendedCjk(expandComponents(f, f.render(drawerEl.type, drawerEl.props)), {
+    label: 'TaskDetailDrawer (DSH zh + plugin en)',
+  });
+  assert.ok(drawerCopy.includes('Submission history') && drawerCopy.includes('Final score'), 'TaskDetailDrawer should use English override despite Chinese host t');
+
+  // 3. PlaygroundToolCard receiving hostZh translator `t: hostZh`.
+  const tool = f.registrations.get('playground_get_attempt');
+  const toolTree = expandComponents(f, f.render(tool.Component, {
+    ...tool.definition.inject(),
+    t: hostZh,
+    phase: 'result',
+    toolName: 'playground_get_attempt',
+    block: {
+      meta: {
+        playground: {
+          ok: true,
+          attemptId: 7,
+          status: 'scored',
+          scoringState: { state: 'final', scoreIsFinal: true, displayScore: 91 },
+        },
+      },
+      content: [],
+    },
+  }));
+  const toolCopy = assertNoUnintendedCjk(toolTree, { label: 'PlaygroundToolCard (DSH zh + plugin en)' });
+  assert.ok(toolCopy.includes('Evaluation results'), 'Tool card should show English title under plugin en override');
+  assert.ok(toolCopy.includes('Final score'), 'Tool card should show English score label under plugin en override');
+});

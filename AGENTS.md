@@ -44,6 +44,21 @@ Write all Git commit subjects and bodies in English, including merge and squash
 commits. Set the commit message explicitly when merging a pull request whose
 title or description uses another language.
 
+## Localization
+
+- Client UI uses inline `msg(zh, en)` (or `[zh, en]` pairs) and subscribes slot/panel roots via `usePluginLanguage()`.
+- New Host (`lib/`) features return structured codes/fields rather than Chinese prose; challenge statements, chats, and user input keep their original wording.
+
+| 中文 | English |
+| --- | --- |
+| 赛题 | Challenge |
+| 任务 | Task |
+| 提交 | Submission |
+| 评测包 | Bundle |
+| 外部 Codex 对话 | External Codex chats |
+| 任务检查器 | Task inspector |
+| 设置 | Settings |
+
 ## Repository boundaries
 
 - Install from DSH's third-party plugin UI with `dsh-playground` for stable or `dsh-playground@beta` for beta. For npm upgrades, a verified browser click may request the exact compatible release through DSH. Older hot-reload hosts require a manual reinstall; profile overrides survive. The repository URL is the fallback: Git

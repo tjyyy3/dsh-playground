@@ -164,6 +164,7 @@ export function ControllerStarterPreview({ sessionId }) {
 }
 
 export function ControllerStarterDock({ sessionId, input }) {
+  usePluginLanguage();
   const scope = useContext(StarterScope);
   const requestScope = useRequestScope([scope?.identity, sessionId]);
   const [feedback, setFeedback] = useState(null);

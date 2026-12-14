@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { currentLanguage, msg } from '../shared/preferences.js';
+import { currentLanguage, msg, usePluginLanguage } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { subagentCheck } from '../shared/subagent-check.js';
 import { removeBookmark, useBookmarks } from '../shared/bookmarks.js';
@@ -279,6 +279,7 @@ function latestAttempt(result, account) {
 }
 
 export function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
+  usePluginLanguage();
   const bookmarks = useBookmarks();
   const [attempt, setAttempt] = React.useState(null);
   const [detail, setDetail] = React.useState(null);
