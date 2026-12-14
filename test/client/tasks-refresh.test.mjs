@@ -780,3 +780,124 @@ test('mounting, cleaning up and mounting again starts a fresh round and drops th
   assert.equal(h.status(), '状态更新于 09:05');
   assert.deepEqual(h.rows().map((row) => row.badge), ['排队中']);
 });
+
+test('transient late_scored 0-score keeps 2-minute polling within 10 minutes and transitions to running or real score', async (t) => {
+  const start = new Date(2026, 10, 2, 9, 5).toISOString();
+  const transient = {
+    status: 'late_scored',
+    score: 0,
+    execStatus: undefined,
+    createdAt: start,
+    updatedAt: start,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 },
+  };
+  const platform = new Map([[71, transient]]);
+  const h = await refreshHarness(t, [['a', receiptOf(71, transient)]], platform);
+  h.flush();
+  await h.settled();
+  assert.deepEqual(h.rows().map((row) => [row.badge, row.score]), [['评测中', '—']]);
+  assert.equal(h.calls.length, 1);
+
+  // At 2 minutes: transitions cleanly to evaluating with provisional score at the same updatedAt.
+  platform.set(71, { ...evaluatingAttempt, createdAt: start, updatedAt: start, execStatus: 'running' });
+  h.tick(twoMinutes);
+  await h.settled();
+  assert.equal(h.calls.length, 2);
+  assert.deepEqual(h.rows().map((row) => [row.badge, row.score]), [['评测中', '参考 41']]);
+
+  // At 4 minutes: transitions to real final score and stops polling.
+  platform.set(71, { ...finalAttempt(88), createdAt: start, updatedAt: start, execStatus: 'succeeded' });
+  h.tick(twoMinutes);
+  await h.settled();
+  assert.equal(h.calls.length, 3);
+  assert.deepEqual(h.rows().map((row) => [row.badge, row.score]), [['评分完成', '88 分']]);
+
+  h.tick(twoMinutes * 2);
+  assert.equal(h.calls.length, 3);
+});
+
+test('transient late_scored 0-score settles as final after 10 minutes and stops polling; immediate markers do not poll', async (t) => {
+  const start = new Date(2026, 10, 2, 9, 5).toISOString();
+  const futureCreated = new Date(2026, 10, 2, 10, 5).toISOString();
+  const transient = {
+    status: 'late_scored',
+    score: 0,
+    createdAt: start,
+    updatedAt: start,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 },
+  };
+  // Normalized shape produced by normalizeAttempt during the 10-minute grace window.
+  const normalizedTransient = {
+    ...transient,
+    scoringState: { state: 'final', scoreIsFinal: false },
+  };
+  const futureTransient = { ...transient, createdAt: futureCreated, updatedAt: futureCreated };
+  const withExec = { ...transient, execStatus: 'succeeded' };
+  const withZeroReason = { ...transient, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0, zeroReason: 'wrong_output' } };
+  const withScore = { ...transient, score: 55, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 55 } };
+  const evalFailed = { status: 'evaluation_failed', score: 0, createdAt: start, scoringState: { state: 'evaluation_failed', scoreIsFinal: false } };
+
+  const platform = new Map([[81, transient], [86, normalizedTransient]]);
+  const h = await refreshHarness(t, [
+    ['transient', receiptOf(81, transient)],
+    ['normalized', receiptOf(86, normalizedTransient)],
+    ['future', receiptOf(87, futureTransient)],
+    ['withExec', receiptOf(82, withExec)],
+    ['withZeroReason', receiptOf(83, withZeroReason)],
+    ['withScore', receiptOf(84, withScore)],
+    ['evalFailed', receiptOf(85, evalFailed)],
+  ], platform);
+  h.flush();
+  await h.settled();
+
+  // Only the two transient attempts (#81, #86) are polled; future-dated and settled/failed ones are not.
+  assert.deepEqual(h.calls.map((call) => call.id), [81, 86]);
+  assert.deepEqual(h.rows().map((row) => [row.id, row.badge, row.score]), [
+    ['transient', '评测中', '—'],
+    ['normalized', '评测中', '—'],
+    ['future', '评分完成', '0 分'],
+    ['withExec', '评分完成', '0 分'],
+    ['withZeroReason', '评分完成', '0 分'],
+    ['withScore', '评分完成', '55 分'],
+    ['evalFailed', '评测失败', '—'],
+  ]);
+
+  // Continues polling every 2 minutes through the 10-minute mark.
+  for (let tick = 1; tick <= 5; tick += 1) {
+    h.tick(twoMinutes);
+    await h.settled();
+  }
+  assert.equal(h.calls.length, 12);
+  assert.equal(h.rows().find((row) => row.id === 'transient').badge, '评测中');
+  assert.equal(h.rows().find((row) => row.id === 'normalized').badge, '评测中');
+
+  // At 12 minutes (> 10 minutes), both raw and previously-normalized receipts settle as final 0 and stop polling.
+  platform.set(86, transient);
+  h.tick(twoMinutes);
+  await h.settled();
+  assert.equal(h.calls.length, 14);
+  assert.deepEqual(h.rows().find((row) => row.id === 'transient'), { id: 'transient', badge: '评分完成', score: '0 分' });
+  assert.deepEqual(h.rows().find((row) => row.id === 'normalized'), { id: 'normalized', badge: '评分完成', score: '0 分' });
+  assert.equal(h.document.listeners.size, 0);
+
+  // Rolling the system clock back into the 10-minute window must NOT un-settle latched 0 scores or resume polling,
+  // even after a manual refresh returning an unlatched pre-normalized late_scored 0-score at a newer updatedAt.
+  t.mock.timers.setTime(Date.parse(start) + 3 * 60 * 1000);
+  h.flush();
+  assert.deepEqual(h.rows().find((row) => row.id === 'transient'), { id: 'transient', badge: '评分完成', score: '0 分' });
+  assert.deepEqual(h.rows().find((row) => row.id === 'normalized'), { id: 'normalized', badge: '评分完成', score: '0 分' });
+  assert.equal(h.document.listeners.size, 0);
+
+  const laterUpdate = new Date(2026, 10, 2, 9, 8).toISOString();
+  platform.set(81, { ...normalizedTransient, updatedAt: laterUpdate });
+  platform.set(86, { ...normalizedTransient, updatedAt: laterUpdate });
+  await h.button().props.onClick();
+  await h.settled();
+  assert.deepEqual(h.rows().find((row) => row.id === 'transient'), { id: 'transient', badge: '评分完成', score: '0 分' });
+  assert.deepEqual(h.rows().find((row) => row.id === 'normalized'), { id: 'normalized', badge: '评分完成', score: '0 分' });
+  assert.equal(h.document.listeners.size, 0);
+
+  const callsAfterManual = h.calls.length;
+  h.tick(twoMinutes * 3);
+  assert.equal(h.calls.length, callsAfterManual);
+});

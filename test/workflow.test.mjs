@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve, toNamespacedPath } from 'node:path';
 import { createHash } from 'node:crypto';
 import test, { mock } from 'node:test';
-import { createPlaygroundClient, PlaygroundApiError } from '../lib/api.js';
+import { createPlaygroundClient, normalizeAttempt, PlaygroundApiError } from '../lib/api.js';
 import { COMPETITION_IDS, PUBLISHED_SCHEDULE_IDS } from '../lib/competitions.js';
 import { apply, presentationMeta } from '../index.js';
 import { registerTaskTools } from '../lib/host/tools.js';
@@ -2556,4 +2556,207 @@ test('a catalog cancelled while shared schedules finish never returns success', 
   controller.abort(new Error('user left'));
   schedules.resolve({});
   await assert.rejects(() => pending, /user left/);
+});
+
+test('workflowProjection allows transient late_scored 0-score receipts to transition while protecting genuine final scores', (t) => {
+  const createdAt = '2026-12-10T10:00:00Z';
+  const createdMs = Date.parse(createdAt);
+  t.mock.timers.enable({ apis: ['Date'], now: createdMs + 60_000 });
+
+  const base = {
+    ...workflowProjection.init(),
+    task: { challengeId: 'challenge-a', title: 'A', baseUrl: 'https://example.test/api' },
+    attemptIds: [55],
+  };
+  const applyResults = (state, receipt) => workflowProjection.apply(state, {
+    type: 'tool/result',
+    data: { meta: { playgroundWorkflow: { kind: 'results', receipt } } },
+  });
+
+  // 1. Unsettled transient late_scored 0-score receipt (scoreIsFinal: false) transitions to evaluating and then real score.
+  const transientReceipt = {
+    attemptId: 55,
+    challengeId: 'challenge-a',
+    baseUrl: 'https://example.test/api',
+    ok: true,
+    status: 'late_scored',
+    score: 0,
+    createdAt,
+    updatedAt: createdAt,
+    scoringState: { state: 'final', scoreIsFinal: false },
+    submissionState: 'uploaded',
+  };
+  const evaluatingReceipt = {
+    ...transientReceipt,
+    status: 'scoring',
+    scoringState: { state: 'evaluating', scoreIsFinal: false, provisionalScore: 35 },
+    submissionState: 'running',
+  };
+  const realScoreReceipt = {
+    ...transientReceipt,
+    status: 'scored',
+    score: 84,
+    execStatus: 'succeeded',
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 84 },
+    submissionState: 'final',
+  };
+
+  let state = { ...base, receipt: transientReceipt };
+  state = applyResults(state, evaluatingReceipt);
+  assert.equal(state.receipt.status, 'scoring');
+  assert.equal(state.receipt.scoringState.state, 'evaluating');
+
+  state = applyResults(state, realScoreReceipt);
+  assert.equal(state.receipt.score, 84);
+  assert.equal(state.receipt.execStatus, 'succeeded');
+  assert.equal(state.receipt.scoringState.scoreIsFinal, true);
+
+  // Genuine final score 84 must NOT regress back to evaluating at the same updatedAt.
+  const regressed = applyResults(state, evaluatingReceipt);
+  assert.equal(regressed.receipt.score, 84);
+  assert.equal(regressed.receipt.scoringState.scoreIsFinal, true);
+
+  // 2. Legacy late_scored 0-score receipt saved with scoreIsFinal: true (no execStatus/zeroReason) can also transition.
+  const legacyLateZero = {
+    ...transientReceipt,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 },
+  };
+  const legacyToRunning = applyResults({ ...base, receipt: legacyLateZero }, evaluatingReceipt);
+  assert.equal(legacyToRunning.receipt.scoringState.state, 'evaluating');
+  const legacyToFinal = applyResults({ ...base, receipt: legacyLateZero }, realScoreReceipt);
+  assert.equal(legacyToFinal.receipt.score, 84);
+
+  // 3. Settling transient late_scored 0-score after 10 minutes succeeds, and stale queued cannot regress either normalized or settled copies.
+  t.mock.timers.setTime(createdMs + 11 * 60 * 1000);
+  const staleQueued = {
+    ...transientReceipt,
+    status: 'submitted',
+    scoringState: { state: 'queued', scoreIsFinal: false },
+    submissionState: 'uploaded',
+  };
+  // Even a previously-normalized unsettled receipt rejects stale queued once past 10 minutes.
+  assert.equal(applyResults({ ...base, receipt: transientReceipt }, staleQueued).receipt, transientReceipt);
+  const settledZeroReceipt = {
+    ...transientReceipt,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 },
+    lateZeroSettled: true,
+    submissionState: 'final',
+  };
+  const settledAfterWindow = applyResults({ ...base, receipt: transientReceipt }, settledZeroReceipt);
+  assert.equal(settledAfterWindow.receipt, settledZeroReceipt);
+  assert.equal(settledAfterWindow.receipt.scoringState.scoreIsFinal, true);
+  assert.equal(settledAfterWindow.receipt.scoringState.displayScore, 0);
+  assert.equal(settledAfterWindow.receipt.lateZeroSettled, true);
+  assert.equal(applyResults(settledAfterWindow, staleQueued).receipt, settledZeroReceipt);
+
+  // Clock rollback after settlement (into the 10-minute window or before createdAt) must NOT un-settle or permit regression.
+  // A same-revision replay omitting lateZeroSettled also cannot clear the persisted latch.
+  const unlatchedSameRevision = { ...settledZeroReceipt };
+  delete unlatchedSameRevision.lateZeroSettled;
+  assert.equal(applyResults(settledAfterWindow, unlatchedSameRevision).receipt, settledZeroReceipt);
+  for (const rolledBack of [createdMs + 3 * 60 * 1000, createdMs - 2 * 60 * 1000]) {
+    t.mock.timers.setTime(rolledBack);
+    assert.equal(applyResults(settledAfterWindow, unlatchedSameRevision).receipt, settledZeroReceipt);
+    assert.equal(applyResults(settledAfterWindow, staleQueued).receipt, settledZeroReceipt);
+    assert.equal(applyResults(settledAfterWindow, evaluatingReceipt).receipt, settledZeroReceipt);
+  }
+
+  // Replay determinism after 24 hours: normalized transient receipt -> evaluating -> real final score still replays cleanly.
+  t.mock.timers.setTime(createdMs + 24 * 60 * 60 * 1000);
+  const replayedRunning = applyResults({ ...base, receipt: transientReceipt }, evaluatingReceipt);
+  assert.equal(replayedRunning.receipt.scoringState.state, 'evaluating');
+  const replayedFinal = applyResults(replayedRunning, realScoreReceipt);
+  assert.equal(replayedFinal.receipt.score, 84);
+  assert.equal(replayedFinal.receipt.scoringState.scoreIsFinal, true);
+
+  // 4. Genuine finalized non-transient scores (including late_scored with score > 0, execStatus, or zeroReason) stay protected.
+  const protectedReceipts = [
+    { ...transientReceipt, status: 'scored', score: 0, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 } },
+    { ...transientReceipt, status: 'late_scored', score: 64, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 64 } },
+    { ...transientReceipt, status: 'late_scored', score: 0, execStatus: 'succeeded', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 } },
+    { ...transientReceipt, status: 'late_scored', score: 0, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0, zeroReason: 'wrong_answer' } },
+  ];
+  t.mock.timers.setTime(createdMs + 60_000);
+  for (const finalized of protectedReceipts) {
+    const kept = applyResults({ ...base, receipt: finalized }, evaluatingReceipt);
+    assert.equal(kept.receipt, finalized, `protected ${finalized.status} score=${finalized.score} exec=${finalized.execStatus} zeroReason=${finalized.scoringState.zeroReason}`);
+  }
+});
+
+test('host track -> results refresh persists lateZeroSettled through refreshedAttemptFields and survives clock rollback', async (t) => {
+  const createdAt = '2026-12-10T10:00:00Z';
+  const createdMs = Date.parse(createdAt);
+  t.mock.timers.enable({ apis: ['Date'], now: createdMs + 45_000 });
+  const f = await materialFixture();
+  const rawPlatformAttempt = {
+    id: 77,
+    challengeId: 'challenge-a',
+    authorId: '5',
+    status: 'late_scored',
+    score: 0,
+    execStatus: null,
+    createdAt,
+    updatedAt: createdAt,
+    scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 },
+  };
+  f.client.getAttempt = async () => normalizeAttempt(rawPlatformAttempt);
+
+  // Within 10 minutes: tracked receipt is unsettled and NOT latched.
+  const tracked = await f.workflow.track({ attempt_id: 77, submission_state: 'uploaded' }, f.exec);
+  assert.equal(tracked.ok, true);
+  f.record(tracked);
+  assert.equal(f.states.get('source').receipt.scoringState.scoreIsFinal, false);
+  assert.equal(f.states.get('source').receipt.lateZeroSettled, undefined);
+
+  // After 10 minutes: results refresh goes through normalizeAttempt + refreshedAttemptFields + workflowProjection.apply and latches lateZeroSettled.
+  t.mock.timers.setTime(createdMs + 11 * 60 * 1000);
+  const settled = await f.workflow.results({}, f.exec);
+  assert.equal(settled.ok, true);
+  f.record(settled);
+  const persisted = f.states.get('source').receipt;
+  assert.equal(persisted.scoringState.scoreIsFinal, true);
+  assert.equal(persisted.scoringState.displayScore, 0);
+  assert.equal(persisted.lateZeroSettled, true);
+  assert.equal(persisted.submissionState, 'final');
+
+  // After rolling the clock back inside the 10-minute window, a same-revision results refresh with lateZeroSettled
+  // omitted (and even scoreIsFinal: false from clock-skewed normalization) flows through refreshedAttemptFields ->
+  // workflowProjection.apply without clearing the persisted latch or un-settling the 0 score.
+  t.mock.timers.setTime(createdMs + 2 * 60 * 1000);
+  f.client.getAttempt = async () => ({
+    id: 77,
+    challengeId: 'challenge-a',
+    authorId: '5',
+    status: 'late_scored',
+    score: 0,
+    createdAt,
+    updatedAt: createdAt,
+    scoringState: { state: 'final', scoreIsFinal: false },
+  });
+  const rolledBack = await f.workflow.results({}, f.exec);
+  assert.equal(rolledBack.ok, true);
+  f.record(rolledBack);
+  assert.equal(f.states.get('source').receipt.lateZeroSettled, true);
+  assert.equal(f.states.get('source').receipt.scoringState.scoreIsFinal, true);
+  assert.equal(f.states.get('source').receipt.scoringState.displayScore, 0);
+  assert.equal(f.states.get('source').receipt.submissionState, 'final');
+
+  // Even a newer updatedAt (order === 1) carrying an unlatched late_scored 0-score preserves the latch.
+  f.client.getAttempt = async () => ({
+    id: 77,
+    challengeId: 'challenge-a',
+    authorId: '5',
+    status: 'late_scored',
+    score: 0,
+    createdAt,
+    updatedAt: '2026-12-10T10:02:00Z',
+    scoringState: { state: 'final', scoreIsFinal: false },
+  });
+  const newerUnlatched = await f.workflow.results({}, f.exec);
+  assert.equal(newerUnlatched.ok, true);
+  f.record(newerUnlatched);
+  assert.equal(f.states.get('source').receipt.lateZeroSettled, true);
+  assert.equal(f.states.get('source').receipt.scoringState.scoreIsFinal, true);
+  assert.equal(f.states.get('source').receipt.scoringState.displayScore, 0);
+  assert.equal(f.states.get('source').receipt.submissionState, 'final');
 });

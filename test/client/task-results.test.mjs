@@ -294,3 +294,64 @@ test('#58: a submission whose upload failed is polled until the platform closes 
   h.tick(twoMinutes * 3);
   assert.equal(h.calls.length, 6);
 });
+
+test('evaluation_failed and transient late_scored 0-score render consistently in zh and en', async (t) => {
+  const createdAt = '2026-12-10T10:00:00Z';
+  const createdMs = Date.parse(createdAt);
+  t.mock.timers.enable({ apis: ['Date'], now: createdMs + 60_000 });
+  const task = { challengeId: 'fixture', title: 'Fixture', mode: 'participate' };
+
+  const cases = [
+    ['evaluation_failed status', { attemptId: 30, ok: true, status: 'evaluation_failed', score: 0, bundleStatus: 'ready' },
+      view('评测未通过', '评测失败', 'error', '—', undefined)],
+    ['evaluation_failed execStatus with ready bundle', { attemptId: 31, ok: true, status: 'submitted', score: 0, bundleStatus: 'ready', execStatus: 'evaluation_failed' },
+      view('评测未通过', '评测失败', 'error', '—', undefined)],
+    ['transient late_scored 0-score within 10 minutes', { attemptId: 32, ok: true, status: 'late_scored', score: 0, createdAt, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 } },
+      view('评测中', '评测中', 'evaluating', '—', awaiting)],
+    ['late_scored 0-score with execStatus settles immediately', { attemptId: 33, ok: true, status: 'late_scored', score: 0, createdAt, execStatus: 'succeeded', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0 } },
+      view('已出最终分（赛后）', '评分完成', 'scored', '0 分', finalLine(0))],
+    ['late_scored 0-score with zeroReason settles immediately', { attemptId: 34, ok: true, status: 'late_scored', score: 0, createdAt, scoringState: { state: 'final', scoreIsFinal: true, displayScore: 0, zeroReason: 'timeout' } },
+      view('已出最终分（赛后）', '评分完成', 'scored', '0 分', finalLine(0))],
+  ];
+
+  for (const [name, receipt, expected] of cases) {
+    const f = await localizedFixture(t);
+    const views = taskViews(f, { task, prepared: null, receipt }, f.zh);
+    assert.deepEqual({ stage: views.stage, badge: views.badge, tone: views.tone, score: views.score, card: views.card }, expected, name);
+  }
+
+  const english = await localizedFixture(t);
+  const enFailed = taskViews(english, { task, prepared: null, receipt: cases[0][1] }, english.en);
+  assert.equal(enFailed.summary, 'Submission #30 · Evaluation failed · Evaluation not passed · —');
+
+  // After 10 minutes, both raw and previously-normalized transient late_scored 0-score receipts settle as final (after deadline).
+  t.mock.timers.setTime(createdMs + 11 * 60 * 1000);
+  for (const receipt of [
+    cases[2][1],
+    { ...cases[2][1], scoringState: { state: 'final', scoreIsFinal: false } },
+  ]) {
+    const afterWindow = await localizedFixture(t);
+    const settled = taskViews(afterWindow, { task, prepared: null, receipt }, afterWindow.zh);
+    assert.deepEqual({ stage: settled.stage, badge: settled.badge, tone: settled.tone, score: settled.score, card: settled.card },
+      view('已出最终分（赛后）', '评分完成', 'scored', '0 分', finalLine(0)));
+  }
+
+  // A future-dated createdAt (negative age) is never treated as transient, for both raw and normalized receipts.
+  t.mock.timers.setTime(createdMs - 60_000);
+  for (const receipt of [
+    cases[2][1],
+    { ...cases[2][1], scoringState: { state: 'final', scoreIsFinal: false } },
+  ]) {
+    const futureView = await localizedFixture(t);
+    const futureSettled = taskViews(futureView, { task, prepared: null, receipt }, futureView.zh);
+    assert.deepEqual({ stage: futureSettled.stage, badge: futureSettled.badge, tone: futureSettled.tone, score: futureSettled.score, card: futureSettled.card },
+      view('已出最终分（赛后）', '评分完成', 'scored', '0 分', finalLine(0)));
+  }
+
+  // A receipt with lateZeroSettled: true stays final even if the clock is rolled back inside the 10-minute window.
+  t.mock.timers.setTime(createdMs + 60_000);
+  const rolledBackView = await localizedFixture(t);
+  const latched = taskViews(rolledBackView, { task, prepared: null, receipt: { ...cases[2][1], lateZeroSettled: true } }, rolledBackView.zh);
+  assert.deepEqual({ stage: latched.stage, badge: latched.badge, tone: latched.tone, score: latched.score, card: latched.card },
+    view('已出最终分（赛后）', '评分完成', 'scored', '0 分', finalLine(0)));
+});

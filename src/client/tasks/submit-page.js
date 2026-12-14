@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { attemptScore, compareAttemptRevisions, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, scoreDimensions, submissionNeedsAttention } from '../../../lib/task/evidence.js';
+import { attemptScore, compareAttemptRevisions, formatAttemptScore, keepsWorkerProgress, parsePlatformTime, platformReceivedBundle, refreshedAttemptFields, scoreDimensions, submissionNeedsAttention, supersedesTransientLateZero } from '../../../lib/task/evidence.js';
 import { publicChallengeUrl } from '../../../lib/links.js';
 import { cleanDetail } from '../../../lib/redaction.js';
 import { metricLabel, resolveText } from '../shared/locale.js';
@@ -133,13 +133,14 @@ function useHistory(query, active, context, limit) {
 function observationOf(attempt) {
   const { scoring, scoreIsFinal, finalScore, referenceScore } = attemptScore(attempt);
   return JSON.stringify([attempt.updatedAt, attempt.scoringQueue?.workerReceivedAt ?? attempt.lastWorkerReceivedAt,
-    attempt.status, attempt.bundleStatus, attempt.bundleNotReceived, attempt.submissionState, scoring.state, scoring.workerStatus,
-    scoreIsFinal, finalScore, referenceScore, scoring.scoreMax]);
+    attempt.status, attempt.bundleStatus, attempt.execStatus, attempt.jobId, attempt.bundleNotReceived, attempt.lateZeroSettled, attempt.submissionState,
+    scoring.state, scoring.workerStatus, scoring.zeroReason, scoreIsFinal, finalScore, referenceScore, scoring.scoreMax]);
 }
 
 function olderDetail(summary, detail) {
   const order = compareAttemptRevisions(summary, detail);
   if (order) return order < 0;
+  if (supersedesTransientLateZero(summary, detail)) return false;
   const before = attemptScore(summary);
   const after = attemptScore(detail);
   if (before.scoreIsFinal || before.failed || summary.bundleNotReceived === true) {

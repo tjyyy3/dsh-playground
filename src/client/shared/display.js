@@ -3,7 +3,7 @@ import { h } from './react.js';
 import { webRootOf } from './web-address.js';
 
 function statusTone(state) {
-  if (['failed', 'incomplete', 'rejected'].includes(state)) return 'error';
+  if (['failed', 'evaluation_failed', 'incomplete', 'rejected'].includes(state)) return 'error';
   if (['queued', 'evaluating', 'scoring', 'provisional'].includes(state)) return 'evaluating';
   if (['pending_review', 'awaiting_bundle', 'awaiting_review', 'awaiting_confirmation'].includes(state)) return 'warning';
   if (['scored', 'late_scored', 'final'].includes(state)) return 'scored';
