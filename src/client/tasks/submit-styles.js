@@ -134,7 +134,7 @@ export const submitCss = `
   .pg-submit-table-scroll tbody tr { cursor:pointer }
   .pg-submit-table-card table { width:100%; min-width:0; border-collapse:separate; border-spacing:0; table-layout:fixed; }
   .pg-submit-table-card :is(td,th) { padding:12px 8px; text-align:start; }
-  .pg-submit-table-card :is(td,th):first-child { padding-inline-start:14px; width:38px; white-space:nowrap; }
+  .pg-submit-table-card :is(td,th):first-child { padding-inline-start:14px; width:68px; white-space:nowrap; }
   .pg-submit-table-card :is(td,th):last-child { padding-inline-end:14px; text-align:end; }
   .pg-submit-table-card :is(td,th):nth-child(2) { width:68px; white-space:nowrap; font-weight:500; }
   .pg-submit-table-card :is(td,th):nth-child(3) { width:auto; }

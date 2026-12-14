@@ -1,4 +1,4 @@
-import { attemptNumber, attemptScore, parsePlatformTime, platformReceivedBundle, submissionNeedsAttention, taskAttemptIds, taskAttemptScope } from '../../../lib/task/evidence.js';
+import { attemptNumber, attemptScore, isNotScored, parsePlatformTime, platformReceivedBundle, submissionNeedsAttention, taskAttemptIds, taskAttemptScope } from '../../../lib/task/evidence.js';
 import { beijingDate } from '../../../lib/submission/policy.js';
 import { msg } from '../shared/preferences.js';
 import { receiptAttemptId, receiptProgress } from './attempts.js';
@@ -57,8 +57,9 @@ export function lifecycle(session, state, request, receipt) {
   const waitingForNewId = request?.requestId && (request.status === 'awaiting_user' || previousId === attemptId);
   const currentId = attemptNumber(request?.attemptId) ?? (waitingForNewId ? undefined : attemptId);
   const evidence = currentId === attemptId && currentId ? receipt : undefined;
-  const evaluated = platformReceivedBundle(evidence) || evidence?.bundleNotReceived === true;
-  const complete = evaluated && (attemptScore(evidence).scoreIsFinal || evidence?.bundleNotReceived === true || attemptScore(evidence).failed)
+  const notScored = isNotScored(evidence);
+  const evaluated = platformReceivedBundle(evidence) || evidence?.bundleNotReceived === true || notScored;
+  const complete = evaluated && (attemptScore(evidence).scoreIsFinal || evidence?.bundleNotReceived === true || attemptScore(evidence).failed || notScored)
     || Boolean(evidence && attemptScore(evidence).failed);
   const agentEvidence = session.running || request?.reportedBy === 'agent' || Boolean(receipt?.agentReport);
   const requesting = needsQuotaDecision(request) || ['dispatching', 'dispatched', 'unknown', 'not_created'].includes(request?.status);

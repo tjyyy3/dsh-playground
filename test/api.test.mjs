@@ -1549,4 +1549,15 @@ test('normalizeAttempt parses quota_charged, non_scored_subtype, diagnostics, an
   }));
   assert.match(receivedWaitMd, /Worker received the bundle: 2026-12-10 09:00:00Z/);
   assert.doesNotMatch(receivedWaitMd, /queue wait note|>2h/);
+
+  const notScoredMd = formatAttempt(normalizeAttempt({
+    id: 215,
+    status: 'pending_review',
+    score: 5,
+    countsTowardQuota: false,
+    scoringState: { state: 'not_scored', scoreIsFinal: false, displayScore: null },
+  }));
+  assert.match(notScoredMd, /score: not scored/);
+  assert.match(notScoredMd, /- final score: not scored/);
+  assert.doesNotMatch(notScoredMd, /pending \(not_scored\)|not final/);
 });

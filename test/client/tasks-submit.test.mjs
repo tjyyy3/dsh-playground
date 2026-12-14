@@ -1605,4 +1605,22 @@ test('[submit-page] scoring_state not_scored overrides stale status pending_revi
     assert.equal(text(f.find(row, (node) => node.props?.className === 'pg-quota-pill')), expectedFree);
     assert.doesNotMatch(text(row), /评测中|Evaluating/);
   }
+
+  // Lifecycle also settles received/complete steps for a tracked not_scored receipt with stale pending_review.
+  const receipt = {
+    attemptId: 158769, challengeId: 'fixture', status: 'pending_review', execStatus: 'completed',
+    scoringState: { state: 'not_scored', scoreIsFinal: false, displayScore: null },
+    createdAt: '2026-12-13T01:41:08Z', updatedAt: '2026-12-13T07:02:35Z',
+  };
+  const lf = await submitFixture(t, {
+    state: {
+      ...submitTaskState,
+      submission: { requestId: 'req-ns', status: 'tracked', attemptId: 158769, requestedAt: '2026-12-13T01:40:00Z' },
+      receipt,
+    },
+  });
+  const pane = lf.renderElement(lf.renderElement(lf.workflow()));
+  const steps = findAll(lf.renderElement(lf.component(pane, 'Lifecycle')), (node) => node.type === 'li');
+  assert.equal(steps[4].props['data-stage'], 'done', 'not_scored marks submission received');
+  assert.equal(steps[5].props['data-stage'], 'done', 'not_scored marks final step complete');
 });
