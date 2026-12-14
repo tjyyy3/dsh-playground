@@ -243,7 +243,8 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
         h('h2', { className: 'pg-drawer-title', tabIndex: -1, ref: (node) => { focus.title = node; } }, title),
         h('div', { className: 'pg-detail-facts' },
           statusLabel ? h('span', { className: 'pg-badge', 'data-tone': statusTone(shown.status) }, statusLabel) : null,
-          facts.map((fact, index) => h('span', { key: index, className: 'pg-badge' }, fact)))),
+          facts.map((fact, index) => h('span', { key: index, className: 'pg-badge' }, fact))),
+        detail && !detail.contentGated && baseUrl ? h(SotaSummary, { key: 'sota', query, challenge: { id: challengeId, baseUrl }, account }) : null),
       h('nav', { className: 'pg-detail-nav', 'aria-label': msg('赛题详情分区', 'Challenge detail sections') },
         sections.map(([id, label], index) => h('button', { type: 'button', className: 'pg-button', key: id, id: `${sectionId}-nav-${id}`,
           'aria-current': activeSection === id ? 'location' : undefined, 'aria-controls': `${sectionId}-${id}`,
@@ -259,7 +260,6 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
             id === 'resources' && !resources.length ? msg('资源', 'Resources') : label),
           id === 'overview' ? [
             ...challengeOverview(detail, progress, renderFactorySlot),
-            !detail.contentGated && baseUrl ? h(SotaSummary, { key: 'sota', query, challenge: { id: challengeId, baseUrl }, account }) : null,
             tags.length ? h('ul', { key: 'tags', className: 'pg-detail-tags', 'aria-label': msg('标签', 'Tags') },
               tags.map((tag) => h('li', { key: tag, className: 'pg-badge' }, tag))) : null,
           ] : id === 'statement' ? renderStatement() : renderResources())) : null),
