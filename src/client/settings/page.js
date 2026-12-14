@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { msg } from '../shared/preferences.js';
+import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 import { PreferenceSetting } from './appearance.js';
 import { DiagnosticsPanel } from './diagnostics.js';
@@ -8,6 +8,7 @@ import { settingsCss, releaseSettingsCss, sectionScrollMargin } from './styles.j
 
 export function SettingsPage({ active, brand, onBack, checks, cliUpdate, cliResult, checkCli, configuredBase, authStatus, authReason, releaseAvailable, releaseVisit,
   diagnostics, diagnosticRelease, children }) {
+  usePluginLanguage();
   const id = React.useId();
   const root = React.useRef(null);
   const back = React.useRef(null);
