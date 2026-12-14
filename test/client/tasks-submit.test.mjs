@@ -1480,3 +1480,27 @@ test('[scorecard] ignores a late leaderboard after switching the selected challe
   await settle();
   assert.doesNotMatch(text(page.view.update({ row })), /999/);
 });
+
+test('[submit-page] history table and scorecard display localized challenge titles in zh and en', async (t) => {
+  const bilingual = {
+    ...submitFinal,
+    id: 901,
+    challengeId: 'reading-01',
+    challengeTitle: 'Reading 01 · Research PDF Parsing',
+    challengeTitleZh: '阅读 01 | 科研 PDF 文档解析',
+  };
+  for (const [lang, expected, unexpected] of [
+    ['zh', '阅读 01 | 科研 PDF 文档解析', 'Reading 01 · Research PDF Parsing'],
+    ['en', 'Reading 01 · Research PDF Parsing', '阅读 01 | 科研 PDF 文档解析'],
+  ]) {
+    const f = await submitFixture(t, lang === 'en'
+      ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } }
+      : {});
+    const scores = f.renderElement(f.openScores(), { history: { items: [bilingual] } });
+    const cell = f.find(scores, (node) => node.props?.className === 'pg-submit-challenge');
+    assert.equal(text(cell), expected, `table challenge title (${lang})`);
+    const card = f.renderElement(f.component(scores, 'Scorecard'));
+    assert.equal(text(f.find(card, (node) => node.type === 'h2')), expected, `scorecard heading (${lang})`);
+    assert.doesNotMatch(text(cell), new RegExp(unexpected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+});

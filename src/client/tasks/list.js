@@ -1,7 +1,7 @@
-import { msg } from '../shared/preferences.js';
+import { msg, usePluginLanguage } from '../shared/preferences.js';
 import * as React from 'react';
 import { attemptKey, receiptAttemptId, receiptProgress, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
-import { zhText } from '../shared/locale.js';
+import { resolveText, zhText } from '../shared/locale.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { safeMessage } from '../shared/errors.js';
@@ -44,7 +44,9 @@ function taskAttemptIds(state) {
 // `attempts` is the workbench store of refreshed submissions; it is only read here, never polled.
 // `bundleMissingIds` are the submissions whose bundle this task's receipts say never arrived.
 // `closedIds` are the task's submissions its receipts or the store show closed as "bundle missing".
-function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], account, overview, setOverview, historyCount, attempts, query, t }) {
+function AttemptHistory({ baseUrl, challengeId, receipt, attemptIds, bundleMissingIds = [], closedIds = [], account, overview, setOverview, historyCount, attempts, query, t: hostText }) {
+  usePluginLanguage();
+  const t = resolveText(hostText);
   const scope = useRequestScope([baseUrl, challengeId, account, query]);
   const [history, setHistory] = React.useState({ items: [], nextCursor: null, loaded: false });
   const [busy, setBusy] = React.useState(false);
@@ -183,7 +185,9 @@ function ArchivedTaskRow({ session, archive, buttonRef }) {
       onClick: () => { if (!archive.busy) archive.change(session.id, false, { fromList: true }); } }, archive.busy === session.id ? msg('正在取消…', 'Restoring…') : msg('取消归档', 'Unarchive')));
 }
 
-function TaskDetailDrawer({ session, projection, close, query, webBase, archive, focusFallback, ...props }) {
+function TaskDetailDrawer({ session, projection, close, query, webBase, archive, focusFallback, t: hostText, ...props }) {
+  usePluginLanguage();
+  const t = resolveText(hostText);
   const focus = useDrawerFocus(focusFallback);
   // Every way out of the drawer gives focus back first; Escape calls through the holder.
   const dismiss = () => { focus.restore(); close(); };
@@ -232,12 +236,12 @@ function TaskDetailDrawer({ session, projection, close, query, webBase, archive,
       // An archived task is read-only here: its state and history, without the check and confirm controls,
       // which would act on a conversation DSH has archived.
       archived ? h('p', { className: 'pg-note pg-archived-note' }, msg('此任务已归档。DSH 不会打开已归档的对话；撤销后才能向任务 Agent 请求提交。', 'This task is archived. Unarchive it to open the chat in DSH and ask its Agent to submit.'))
-        : h(SelectedTask, { key: session.id, session, projection, ...props, historyCount: countBySubmit ? historyCount : undefined }),
+        : h(SelectedTask, { key: session.id, session, projection, ...props, t, historyCount: countBySubmit ? historyCount : undefined }),
       historyChallenge && query ? h(AttemptHistory, {
         key: historyKey, account: props.account, overview, setOverview: (value) => setSnapshot({ key: historyKey, query, overview: value }),
         historyCount: countBySubmit ? undefined : historyCount,
         baseUrl: scope.baseUrl, challengeId: historyChallenge, receipt: latestReceipt, attemptIds, bundleMissingIds: taskBundleMissingIds(current), closedIds,
-        attempts: props.attempts, query, t: props.t,
+        attempts: props.attempts, query, t,
       }) : null));
 }
 

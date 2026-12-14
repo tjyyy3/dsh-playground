@@ -1,7 +1,7 @@
-import { getPreference, msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
+import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import { CodexChats } from '../controller/codex-chats.js';
 import * as React from 'react';
-import { metricLabel, stateLabel, zhText } from '../shared/locale.js';
+import { metricLabel, resolveText, stateLabel } from '../shared/locale.js';
 import { h } from '../shared/react.js';
 import { css } from '../shared/styles.js';
 import { openWebButton, statusTone, webRootOf } from '../shared/display.js';
@@ -68,7 +68,7 @@ function challengeToolCard(data, text, t, sessionId, requestTask, themeClass) {
 function PlaygroundToolCard({ phase, block, toolName, t: hostText, sessionId, requestTask, openTask, openControllerChat, openWorkbench, codexChats }) {
   const themeClass = useThemeClass('pg-card');
   const language = usePluginLanguage();
-  const t = getPreference('language') ? zhText : hostText || zhText;
+  const t = resolveText(hostText);
   const external = phase === 'result' && block.meta?.codexChats;
   if (external && external.sessionId === sessionId) return h(CodexChats, { key: `${sessionId}:${block.id || ''}`, initial: external, workspaceId: external.workspaceId, sessionId, query: codexChats });
   const data = phase === 'result' ? block.meta?.playground : undefined;

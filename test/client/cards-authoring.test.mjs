@@ -558,3 +558,72 @@ test('[review-142c] shows the Forge output diagnosis for a blank file and blocks
   }
   assert.equal(packageCalls, 0);
 });
+
+test('PlaygroundCommandCard respects active language for challenge titles and keeps historical fallbacks', async (t) => {
+  const payload = {
+    playgroundCatalog: {
+      competitions: { total: 1 },
+      challenges: {
+        total: 3,
+        items: [
+          { id: 'c1', title: 'English Title', titleZh: '中文标题' },
+          { id: 'c2', titleZh: '仅中文标题' },
+          { id: 'c3' },
+        ],
+      },
+    },
+    playgroundWorkflow: {
+      kind: 'prepared',
+      prepared: {
+        challenge: { title: 'Prepared English', titleZh: '准备中文' },
+        files: [{ path: 'a.txt' }],
+      },
+    },
+  };
+  for (const [language, expectedPages, expectedPrepared] of [
+    ['en', ['English Title', '仅中文标题', 'c3'], 'Prepared English'],
+    ['zh', ['中文标题', '仅中文标题', 'c3'], '准备中文'],
+  ]) {
+    await t.test(language, async (t) => {
+      const f = await clientFixture(t, {}, {
+        localStorage: { getItem: (key) => key.endsWith('ui-language') ? language : null },
+      });
+      const Card = f.registrations.get('playground').Component;
+      const tree = f.render(Card, { node: { name: 'playground', outcome: { kind: 'success', text: JSON.stringify(payload) } } });
+      const details = JSON.parse(text(f.find(tree, (node) => node.type === 'pre')));
+      const pageKey = language === 'en' ? 'Challenges on this page' : '当前页赛题';
+      const challengeKey = language === 'en' ? 'Challenge' : '赛题';
+      assert.deepEqual(details[pageKey], expectedPages);
+      assert.equal(details[challengeKey], expectedPrepared);
+    });
+  }
+});
+
+test('PlaygroundToolCard uses plugin English override even when host t returns Chinese', async (t) => {
+  const f = await localizedFixture(t, {}, {
+    localStorage: { getItem: (key) => key.endsWith('ui-language') ? 'en' : null },
+  });
+  const Card = f.registrations.get('playground_get_attempt').Component;
+  const tree = f.render(Card, {
+    phase: 'result',
+    toolName: 'playground_get_attempt',
+    t: f.zh,
+    block: {
+      meta: {
+        playground: {
+          ok: true,
+          id: 9,
+          challengeId: 'c1',
+          status: 'scored',
+          score: 95,
+          scoringState: { state: 'final', scoreIsFinal: true, displayScore: 95 },
+        },
+      },
+    },
+  });
+  const rendered = text(tree);
+  assert.match(rendered, /Evaluation results/);
+  assert.match(rendered, /Final score: 95/);
+  assert.match(rendered, /Status reflects this query/);
+  assert.doesNotMatch(rendered, /[\u4e00-\u9fff]/);
+});
