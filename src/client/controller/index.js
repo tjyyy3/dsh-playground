@@ -24,7 +24,7 @@ import { controllerNativeAddresses, knownTaskStates, playgroundTaskSessions, res
 import { AuthoringPanel } from '../authoring/index.js';
 import { challengeProgress } from './challenge-progress.js';
 import { calendarTime, taskState, taskTone } from './task-presentation.js';
-import { ControllerAttention, ControllerResultsReader, ControllerRailSchedule, RailProjectionReader, SelectedTaskInspector, WorkspaceTaskQuickList, controllerWorkflowTasks, mergeControllerResults } from './right-rail.js';
+import { ControllerAttention, ControllerResultsReader, ControllerRailSchedule, QUICK_LIST_DEFAULT_HEIGHT, QUICK_LIST_MAX_HEIGHT, QUICK_LIST_MIN_HEIGHT, RailProjectionReader, SelectedTaskInspector, WorkspaceTaskQuickList, controllerWorkflowTasks, mergeControllerResults } from './right-rail.js';
 import { CollaborationMap, CollaborationTelemetry } from './collaboration-map.js';
 import { applyPanoramaOverrides, hideAutoStandalone, loadPanoramaOverrides, reassignAutoStandalone, restoreAutoStandalone, savePanoramaOverrides } from './panorama-overrides.js';
 import { useRequestScope } from '../shared/request-scope.js';
@@ -356,6 +356,7 @@ function ControllerPanel(props) {
   });
   const [showTasks, setShowTasks] = React.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.('(max-width: 600px)').matches);
   const [taskWidth, setTaskWidth] = React.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
+  const [quickListHeight, setQuickListHeight] = React.useState(() => Math.min(QUICK_LIST_MAX_HEIGHT, Math.max(QUICK_LIST_MIN_HEIGHT, Number(props.controllerSelection.quickListHeight ?? preferences.quickListHeight) || QUICK_LIST_DEFAULT_HEIGHT)));
   const [selectedTask, setSelectedTask] = React.useState('');
   const [pendingDraft, setPendingDraft] = React.useState(null);
   const pendingDraftSeq = React.useRef(0);
@@ -369,6 +370,7 @@ function ControllerPanel(props) {
     focus: '', origin: '', suppressFocusSummary: '', drag: null, listHeading: null, listEntry: null }));
   const savePane = (change) => { Object.assign(preferences, change); try { window.localStorage?.setItem('playground.controller.pane', JSON.stringify(preferences)); } catch {} };
   const resize = (width) => { const next = Math.min(520, Math.max(300, width)); props.controllerSelection.taskWidth = next; savePane({ width: next }); setTaskWidth(next); };
+  const resizeQuickList = (height) => { const next = Math.min(QUICK_LIST_MAX_HEIGHT, Math.max(QUICK_LIST_MIN_HEIGHT, Math.round(height))); props.controllerSelection.quickListHeight = next; savePane({ quickListHeight: next }); setQuickListHeight(next); };
   const toggleTasks = () => { if (!showTasks && pane.body?.clientWidth <= 720) pane.focus = 'heading'; props.controllerSelection.showTasks = !showTasks; savePane({ open: !showTasks }); setShowTasks(!showTasks); };
   React.useEffect(() => {
     if (pane.focus === 'heading') pane.heading?.focus();
@@ -1167,6 +1169,7 @@ function ControllerPanel(props) {
     telemetry: h(CollaborationTelemetry, { rows: taskRows, controllerRunning: sessions.byId[expectedId]?.running === true, pendingCount: pendingIds.size,
       mapOpen: controllerStage === 'map', onOpen: toggleCollaborationMap }),
     map: h(CollaborationMap, { key: expectedId, rows: tasks?.kind === 'ready' ? controllerRows : undefined,
+      controllerRunning: sessions.byId[expectedId]?.running === true,
       hiddenAutoRows: tasks?.kind === 'ready' ? hiddenAutoRows : [],
       onRestoreHiddenStandalone: handleRestoreHiddenStandalone,
       failed: tasks?.kind === 'unavailable',
@@ -1329,7 +1332,10 @@ function ControllerPanel(props) {
               projectionError ? h('p', { className: 'pg-error', role: 'alert', 'data-projection-errors': true }, projectionError) : null,
               failureOpen && failureOpen === failureOpenScope ? h('p', { className: 'pg-error', role: 'alert' },
                 msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')) : null,
-              h(WorkspaceTaskQuickList, { rows: workspaceTasks, selectedTask: row?.childId ?? '', rowRefs: pane.quickRows, onSelect: (item) => { pane.origin = 'quick-list'; openDetailsRow(item); } }),
+              h(WorkspaceTaskQuickList, { rows: workspaceTasks, selectedTask: row?.childId ?? '',
+                controllerRunning: sessions.byId[expectedId]?.running === true,
+                listHeight: quickListHeight, onResizeList: resizeQuickList,
+                rowRefs: pane.quickRows, onSelect: (item) => { pane.origin = 'quick-list'; openDetailsRow(item); } }),
               taskInspector,
               taskRailStatus,
               showOnboarding ? h('button', { type: 'button', className: 'pg-button', onClick: () => browse() }, msg('浏览赛题', 'Browse challenges')) : null,
