@@ -116,6 +116,8 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
   const latest = React.useRef({ query }).current;
   const tokenId = React.useId();
   const statusRef = React.useRef(null);
+  const historyPanelId = React.useId();
+  const [historyOpen, setHistoryOpen] = React.useState(false);
   const verifiedTime = latest.verifiedAt;
   const [email, setEmail] = React.useState('');
   const [password, setPassword] = React.useState('');
@@ -318,11 +320,12 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
             h('button', { type: 'submit', className: 'pg-button pg-primary', disabled: loginBusy || writingToken || !email.trim() || !password }, loginBusy ? msg('正在登录…', 'Signing in…') : msg('登录 Playground', 'Sign in to Playground')),
             loginError ? h('p', { className: 'pg-error', role: 'alert' }, loginError) : null)];
   if (settings) return active ? renderSettingsAuth({
-    checking, loading, current, codexAccess, user, sourceLabel, verifiedTime, refused, refusedBadge, refusedText,
+    query, checking, loading, current, codexAccess, user, sourceLabel, verifiedTime, refused, refusedBadge, refusedText,
     failedCheck, statusRef, note, overridden, switchNote, configNote, fromConfig, verifyFirst, token, tokenError, checkDetail,
     preview, previewIsCurrent: preview && sameAccount(accountSwitch.previous, preview) === true,
     pageUrl, loginBusy, tokenBusy, writingToken, otherLogin, changeToken, check,
     cancelDraft, submitToken, removeToken, tokenId, agent, operator, operatorState, lastUser: latest.credential?.user,
+    history: { open: historyOpen, panelId: historyPanelId, toggle: () => setHistoryOpen((value) => !value) },
   }) : null;
   // Only the status line is a live region; the forms and longer notes are not re-announced on every check.
   return h('section', { className: 'pg-guide pg-auth', 'aria-label': msg('Playground 登录状态', 'Playground sign-in status'), 'aria-busy': checking || loginBusy || tokenBusy },
