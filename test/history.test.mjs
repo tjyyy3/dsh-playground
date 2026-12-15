@@ -3,6 +3,8 @@ import test from 'node:test';
 import { historyCatalog, historyCatalogFor, historySeasonSlugs, participantHistory } from '../lib/history/participant.js';
 import { COMPETITIONS } from '../lib/competitions.js';
 import { createSubmissionOverview } from '../lib/submission/overview.js';
+import { registerWorkbenchQueries } from '../lib/queries.js';
+import { createWorkflow } from '../lib/workflow.js';
 
 // 玻尔产品周赛第二期 ids, shared with PKU 学术效率第一期 — the first-wins fixture below relies on them.
 const BOHR_PERIOD_2_FIRST = 'product-arena-08-3027d350';
@@ -183,4 +185,59 @@ test('history rows keep a bounded changelog, and evidence reads keep none', asyn
     expectedAccountId: '17' }, {});
   assert.equal(evidence.items.some((item) => item.changelog !== undefined), false,
     'the whitelisted evidence view carries no changelog');
+});
+
+const wiring = (client) => {
+  let service, contribution;
+  const ctx = { provide: (_, value) => { service = value; }, typert: { register: (value) => { contribution = value; } } };
+  registerWorkbenchQueries(ctx, createWorkflow({ ctx, client }));
+  const schema = contribution.invocations.find((item) => item.method === 'query').parameters[0].codec.create();
+  return { service, schema };
+};
+
+test('[participant-history] one query groups owned submissions by competition, round and challenge', async () => {
+  const seasonCalls = [];
+  const row = (attemptId, challengeId, score, authorId = 'member') => ({ attemptId, challengeId, authorId,
+    time: at(attemptId), status: 'scored', scoringState: { scoreIsFinal: true, displayScore: score } });
+  const client = {
+    baseUrl: 'https://example.test/api',
+    currentToken: async () => 'fixture-token',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => [row(1, BOHR_PERIOD_2_FIRST, 50), row(2, BOHR_PERIOD_2_FIRST, 80),
+      row(3, 'unknown-challenge', 90), row(4, BOHR_PERIOD_2_FIRST, 30, 'other-account')],
+    async getSeasonRounds(slug) { seasonCalls.push(slug); throw new Error('offline'); },
+  };
+  const { service, schema } = wiring(client);
+  assert.equal(schema.safeParse({ action: 'participant_history' }).success, true);
+  assert.equal(schema.safeParse({ action: 'participant_history', expectedAccountId: 'member' }).success, true);
+  assert.equal(schema.safeParse({ action: 'participant_history', expectedAccountId: '' }).success, false);
+  assert.equal(schema.safeParse({ action: 'participant_history', extra: 1 }).success, false);
+  const result = await service.query(schema.parse({ action: 'participant_history', expectedAccountId: 'member' }), new AbortController().signal);
+  assert.equal(result.ok, true);
+  assert.equal(result.accountId, 'member');
+  assert.deepEqual(seasonCalls, ['s4', 's3', 's2', 's1'], 'the catalog reads each table season once');
+  const bohr = result.entries.find((entry) => entry.key === 'bohr-product/2');
+  assert.equal(bohr.submissionCount, 2);
+  assert.deepEqual(bohr.rounds[0].challenges[0].deltas, [{ from: 1, to: 2, delta: 30 }]);
+  assert.deepEqual(result.standalone.challenges.map((group) => group.challengeId), ['unknown-challenge']);
+  assert.deepEqual([result.submissionCount, result.challengeCount], [3, 2]);
+});
+
+test('[participant-history] the query refuses a changed account and a signed-out reader', async () => {
+  const row = (attemptId, challengeId, score) => ({ attemptId, challengeId, authorId: 'member', time: at(attemptId),
+    status: 'scored', scoringState: { scoreIsFinal: true, displayScore: score } });
+  const signedIn = { baseUrl: 'https://example.test/api', currentToken: async () => 'fixture-token',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => [row(1, BOHR_PERIOD_2_FIRST, 50)],
+    getSeasonRounds: async () => ({ rounds: [] }) };
+  const { service, schema } = wiring(signedIn);
+  const changed = await service.query(schema.parse({ action: 'participant_history', expectedAccountId: 'ghost' }), new AbortController().signal);
+  assert.equal(changed.ok, false);
+  assert.equal(changed.error.code, 'account_changed');
+  const signedOut = { baseUrl: 'https://example.test/api', currentToken: async () => undefined,
+    getCurrentUser: async () => ({ authenticated: false }) };
+  const out = wiring(signedOut);
+  const anonymous = await out.service.query(out.schema.parse({ action: 'participant_history' }), new AbortController().signal);
+  assert.equal(anonymous.ok, false);
+  assert.equal(anonymous.error.code, 'authentication_required');
 });
