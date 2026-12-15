@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { historyCatalog, historyCatalogFor, historySeasonSlugs, participantHistory } from '../lib/history/participant.js';
 import { COMPETITIONS } from '../lib/competitions.js';
+import { createSubmissionOverview } from '../lib/submission/overview.js';
 
 // 玻尔产品周赛第二期 ids, shared with PKU 学术效率第一期 — the first-wins fixture below relies on them.
 const BOHR_PERIOD_2_FIRST = 'product-arena-08-3027d350';
@@ -160,4 +161,26 @@ test('participantHistory carries titles and leaves out empty groups', () => {
   assert.deepEqual(participantHistory({ items: [], catalog: historyCatalog() }),
     { entries: [], submissionCount: 0, challengeCount: 0 });
   assert.deepEqual(participantHistory({}), { entries: [], submissionCount: 0, challengeCount: 0 });
+});
+
+test('history rows keep a bounded changelog, and evidence reads keep none', async () => {
+  const long = '改'.repeat(600);
+  const row = (attemptId, changelog) => ({ attemptId, challengeId: 'challenge-a', authorId: 17,
+    time: at(2), status: 'scored', scoringState: { scoreIsFinal: true, displayScore: 50 }, changelog });
+  const client = { baseUrl: 'https://fixture', currentToken: async () => undefined,
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 17 } }),
+    getUserSubmissions: async () => [row(1, 'kept one change'), row(2, '  '), row(3, long)] };
+  const overview = createSubmissionOverview(client);
+  const history = await overview.history({ challengeId: 'challenge-a' }, {});
+  assert.equal(history.items.length, 3);
+  // Items sort newest first; equal times fall back to the id, so attempt 3 comes first.
+  assert.equal(history.items[2].changelog, 'kept one change', 'a short changelog passes through');
+  assert.equal(history.items[1].changelog, undefined, 'a blank changelog adds no field');
+  const clipped = history.items[0].changelog;
+  assert.equal(clipped.length, 501, 'a long changelog clips to the limit plus a marker');
+  assert.ok(clipped.endsWith('…') && clipped.startsWith('改'.repeat(250)));
+  const evidence = await overview.history({ challengeId: 'challenge-a', includeAttemptEvidence: true,
+    expectedAccountId: '17' }, {});
+  assert.equal(evidence.items.some((item) => item.changelog !== undefined), false,
+    'the whitelisted evidence view carries no changelog');
 });
