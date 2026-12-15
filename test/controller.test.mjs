@@ -745,6 +745,10 @@ test('challenge handoff keeps delegation primary and permits isolated local work
   assert.match(prompt, /当前工作区内为该题使用专用子目录，保留已有工作/);
   assert.match(prompt, /不要在本主控对话调用 playground_bind_task 或写入 playgroundTask/);
   assert.match(prompt, /本题的独立任务对话.*未经明确请求，不得提交或执行其他平台写入/);
+  assert.match(prompt, /一并写入子任务或在单会话解题时遵守.*__pycache__.*\.git/);
+  assert.match(prompt, /无 BOM 的 UTF-8/);
+  assert.match(prompt, /评测沙箱可联网/);
+  assert.doesNotMatch(prompt, /不要在终端里运行 playground submit|禁止.*playground submit/);
   assert.equal(f.disk.get('controller').values.playgroundTask.task, null);
 });
 
