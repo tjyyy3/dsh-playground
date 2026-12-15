@@ -2229,7 +2229,13 @@ test('[B24] live unlinked delegated child falls back to its own observed challen
   assert.equal(childRow?.challenge?.titleZh, '并发赛题');
   assert.equal(childRow?.challengeSource, 'observed');
   assert.equal(panorama.rows.some((row) => row.source === 'controller-direct' && row.challenge?.id === 'ch-race'), false,
-    'observed delegated child suppresses duplicate controller-direct row');
+    'running observed delegated child suppresses duplicate controller-direct row');
+
+  // Once the unlinked observed child ends without ever being explicitly linked, controller-direct is preserved.
+  f.live.get('fresh-child').agent.status = 'idle';
+  const afterEnd = await f.controller.tasks({ workspaceId: 'one', sessionId });
+  assert.equal(afterEnd.rows.some((row) => row.source === 'controller-direct' && row.challenge?.id === 'ch-race'), true,
+    'ended unlinked observed child does not suppress controller-direct evidence');
 
   // Strict lookup (includePanorama: false / challengeTasks) must NOT fabricate explicit links.
   const strict = await f.controller.tasks({ workspaceId: 'one', sessionId, includePanorama: false });
