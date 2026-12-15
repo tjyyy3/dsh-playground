@@ -912,3 +912,72 @@ test('all host runtime state captions localize to English across map, telemetry,
   assert.match(telemetryText, /Named worker · Tool returned · playground_task/);
   assert.doesNotMatch(telemetryText, /[\u4e00-\u9fff]/);
 });
+
+test('[B26] SelectedTaskInspector localizes spawn and fork providers instead of leaking raw spawn', async (t) => {
+  for (const [language, expected] of [['zh', 'DSH 子智能体'], ['en', 'DSH subagent']]) {
+    const panel = await codexSidebarFixture(t, undefined, {
+      browser: { localStorage: { getItem: (key) => key.endsWith('ui-language') ? language : null } },
+      taskRows: [
+        { childId: 'spawned', label: 'Spawned worker', state: 'running', provider: 'spawn', mode: 'continuable', challenge: railChallenge },
+        { childId: 'forked', label: 'Forked worker', state: 'running', provider: 'fork', mode: 'continuable', challenge: railChallenge },
+      ],
+    });
+    for (const id of ['spawned', 'forked']) {
+      const inspectorText = text(panel.selectTask(id));
+      assert.ok(inspectorText.includes(expected), `${language} inspector for ${id} should include "${expected}"`);
+      assert.doesNotMatch(inspectorText, /\b(?:spawn|fork)\b/i);
+    }
+  }
+});
+
+test('[B24 + B25] right-rail quick-list splits linking grace state and provides a persisted resizable splitter when compact', async (t) => {
+  const storage = new Map();
+  const now = Date.now();
+  const panel = await codexSidebarFixture(t, undefined, {
+    browser: {
+      localStorage: {
+        getItem: (key) => storage.has(key) ? storage.get(key) : null,
+        setItem: (key, value) => storage.set(key, String(value)),
+      },
+    },
+    taskRows: [
+      { childId: 'active', label: 'Linked active', state: 'running', challenge: railChallenge, createdAt: now - 5000 },
+      { childId: 'fresh', label: 'Linking child', state: 'running', createdAt: now - 3000 },
+      { childId: 'stale', label: 'Older freeform', state: 'unknown', createdAt: now - 120_000 },
+    ],
+  });
+  const { f } = panel;
+  const quickList = () => f.expand(f.find(panel.sidebar(), (node) => node.type?.name === 'WorkspaceTaskQuickList'), ['WorkspaceTaskQuickList'], 'quick-list');
+  assert.deepEqual(findAll(quickList(), (node) => node.type === 'h3').map(text), ['Rail challenge', '正在关联赛题…', '未关联赛题']);
+  assert.equal(f.find(quickList(), (node) => node.props?.role === 'separator'), undefined, 'splitter only appears when a task is selected');
+
+  panel.selectTask('active');
+  const splitter = () => f.find(quickList(), (node) => node.props?.role === 'separator');
+  const groupsBox = () => f.find(quickList(), (node) => node.props?.className === 'pg-workspace-task-groups');
+  assert.equal(splitter().props['aria-orientation'], 'horizontal');
+  assert.equal(splitter().props['aria-valuemin'], 100);
+  assert.equal(splitter().props['aria-valuemax'], 420);
+  assert.equal(splitter().props['aria-valuenow'], 180);
+  assert.equal(groupsBox().props.style.maxHeight, '180px');
+
+  splitter().props.onKeyDown({ key: 'ArrowDown', preventDefault() {} });
+  assert.equal(splitter().props['aria-valuenow'], 204);
+  assert.equal(groupsBox().props.style.maxHeight, '204px');
+  assert.equal(JSON.parse(storage.get('playground.controller.pane')).quickListHeight, 204);
+
+  splitter().props.onKeyDown({ key: 'Home', preventDefault() {} });
+  assert.equal(splitter().props['aria-valuenow'], 100);
+  splitter().props.onKeyDown({ key: 'End', preventDefault() {} });
+  assert.equal(splitter().props['aria-valuenow'], 420);
+
+  let captured = null;
+  splitter().props.onPointerDown({ clientY: 200, pointerId: 7, currentTarget: { setPointerCapture: (id) => { captured = id; } } });
+  assert.equal(captured, 7);
+  splitter().props.onPointerMove({ clientY: 80 });
+  assert.equal(splitter().props['aria-valuenow'], 300);
+  splitter().props.onPointerUp();
+
+  splitter().props.onDoubleClick();
+  assert.equal(splitter().props['aria-valuenow'], 180);
+  assert.equal(JSON.parse(storage.get('playground.controller.pane')).quickListHeight, 180);
+});

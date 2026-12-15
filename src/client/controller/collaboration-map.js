@@ -3,7 +3,7 @@ import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { taskCaption } from './task-caption.js';
 import { taskEvidence } from './task-evidence.js';
-import { calendarTime, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone } from './task-presentation.js';
+import { calendarTime, isLinkingChallenge, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone } from './task-presentation.js';
 import { collaborationMapCss } from './collaboration-map-styles.js';
 
 function challengeKey(challenge) {
@@ -168,12 +168,12 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
     : ['waiting', 'attention'].includes(row.state) ? msg('待处理', 'Needs attention')
       : ['failed', 'error'].includes(row.state) || taskTone(row) === 'error' ? state
         : ['ended', 'settled'].includes(row.state) ? msg('已完成', 'Done') : msg('状态未知', 'Unknown');
-  const provider = row.provider === 'spawn' ? (language === 'en' ? 'DSH subagent' : 'DSH 子智能体') : taskProvider(row, language);
+  const provider = taskProvider(row, language);
   const providerLabel = row.source === 'controller-direct'
     ? msg('主控直做', 'Direct')
     : row.source === 'standalone'
       ? msg('独立对话', 'Standalone')
-      : ['dsh', 'spawn'].includes(row.provider) || !row.provider && ['continuable', 'one-shot'].includes(row.mode) ? 'DSH' : provider;
+      : ['dsh', 'spawn', 'fork'].includes(row.provider) || !row.provider && ['continuable', 'one-shot'].includes(row.mode) ? 'DSH' : provider;
   const badges = row.source === 'controller-direct'
     ? [{ kind: 'direct', label: msg('主控直做', 'Direct') }]
     : row.source === 'standalone'
@@ -296,7 +296,7 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
 /** rowRefs is a Map<childId, HTMLButtonElement>, or a React ref containing that Map.
  * renderChallengeActions({ challenge, rows }) renders the parent's verified actions.
  */
-export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelection, shouldSuppressFocusSummary, active = true, headingRef, rowRefs, renderChallengeActions, challengeBestScore, failed = false, onRefresh, notice, updatedAt, destination, projectionError, hiddenAutoRows = [], onRestoreHiddenStandalone }) {
+export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelection, shouldSuppressFocusSummary, active = true, controllerRunning = false, headingRef, rowRefs, renderChallengeActions, challengeBestScore, failed = false, onRefresh, notice, updatedAt, destination, projectionError, hiddenAutoRows = [], onRestoreHiddenStandalone }) {
   const language = usePluginLanguage();
   const [chosen, setChosen] = React.useState(null);
   const [filter, setFilter] = React.useState('all');
@@ -312,12 +312,17 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
   const [now, setNow] = React.useState(Date.now);
   const updated = calendarTime(updatedAt, language, now);
   const groups = new Map();
+  const linking = [];
   const unlinked = [];
   const maintenance = [];
   for (const row of rows ?? []) {
     if (row.category === 'maintenance') { maintenance.push(row); continue; }
     const key = challengeKey(row.challenge);
-    if (!key) { unlinked.push(row); continue; }
+    if (!key) {
+      if (isLinkingChallenge(row, { now, controllerRunning })) linking.push(row);
+      else unlinked.push(row);
+      continue;
+    }
     if (!groups.has(key)) groups.set(key, { key, challenge: row.challenge, rows: [] });
     groups.get(key).rows.push(row);
   }
@@ -329,8 +334,9 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
     ? `${challenge.id} · ${challenge.baseUrl.replace(/\/$/, '')}` : challenge.id;
   const selectedId = selectedTask?.childId ?? selectedTask;
   const selectedGroup = entries.find((group) => group.rows.some((row) => row.childId === selectedId));
-  const runningCount = entries.reduce((count, group) => count + group.running, 0) + unlinked.filter((row) => row.state === 'running').length;
-  const totalWorkers = entries.reduce((count, group) => count + group.rows.length, 0) + unlinked.length;
+  const runningCount = entries.reduce((count, group) => count + group.running, 0)
+    + linking.length + unlinked.filter((row) => row.state === 'running').length;
+  const totalWorkers = entries.reduce((count, group) => count + group.rows.length, 0) + linking.length + unlinked.length;
   const runningGroups = entries.filter((group) => group.running);
   const recentHistoricalKeys = new Set(
     entries.filter(groupHistorical)
@@ -516,7 +522,7 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
           label ? h('title', null, label) : null),
         h('circle', { className: 'pg-collaboration-port', cx: path.x1, cy: path.y1, r: 2.25,
           'data-kind': path.kind, 'data-running': running }),
-        running ? h('path', { className: 'pg-constellation-fiber-pulse', d: path.d, 'aria-hidden': true }) : null,
+        running ? h('path', { className: 'pg-constellation-fiber-pulse', d: path.d, fill: 'none', 'aria-hidden': true }) : null,
         label && width > 20 ? h('g', { className: path.verdict ? 'pg-collaboration-verdict' : 'pg-collaboration-edge-label',
           'data-kind': path.kind, 'data-running': running, transform: `translate(${path.x},${path.y})` },
           h('title', null, label),
@@ -573,9 +579,14 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
             nodes, anchors: anchors.current, focused: group.key === effectiveFocusKey,
             bestScore: typeof challengeBestScore === 'function' ? challengeBestScore(group) : undefined,
             ghosting: runningGroups.length > 0 && entries.some(groupHistorical), onFocus: focusChallenge })),
+          linking.length ? h('section', { className: 'pg-collaboration-extras pg-collaboration-linking', 'data-linking': true },
+            h('h3', null,
+              h('span', { className: 'pg-constellation-branch-dot', 'data-tone': 'running', 'aria-hidden': true }),
+              msg('正在关联赛题…', 'Linking challenge…')),
+            h('div', { className: 'pg-collaboration-list' }, linking.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${index + 1}` })))) : null,
           effectiveFilter === 'all' && unlinked.length ? h('section', { className: 'pg-collaboration-extras' },
-            h('h3', null, msg('没有对上赛题的任务', 'Tasks without a matched challenge')),
-            h('div', { className: 'pg-collaboration-list' }, unlinked.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${index + 1}` })))) : null))) : null,
+            h('h3', null, msg('未关联赛题', 'Unlinked tasks')),
+            h('div', { className: 'pg-collaboration-list' }, unlinked.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `W${linking.length + index + 1}` })))) : null))) : null,
     effectiveFilter === 'all' && olderGroups.length ? h('div', { className: 'pg-collaboration-older' },
       h('button', { type: 'button', className: 'pg-collaboration-older-toggle', 'aria-expanded': showOlder,
         onClick: () => setShowOlder((previous) => !previous) },
