@@ -3,8 +3,8 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { controllerCommand, controllerProjection, controllerNoticesProjection, createController } from '../lib/controller.js';
-import { recoverControllerAssociations } from '../lib/controller/projection.js';
+import { controllerCommand, controllerProjection, controllerNoticesProjection, observedProjection, createController } from '../lib/controller.js';
+import { OBSERVED_CHALLENGE_LIMIT, observedKey, recoverControllerAssociations } from '../lib/controller/projection.js';
 
 async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'playground-controller-'));
@@ -1959,4 +1959,234 @@ test('[collaboration] a pending old report cannot restore a corrected challenge 
   assert.deepEqual(recover()['child-0'], { baseUrl: f.client.baseUrl, id: 'corrected', title: 'Same title' });
   assert.deepEqual(recover(), recover());
   assert.equal(f.promptRequests.length, 1);
+});
+
+test('[panorama] observedProjection replays get_challenge, get_attempt, and handoff events with bounded dedup and fork isolation', () => {
+  const baseUrl = 'https://playground.example.test/api';
+  const otherBase = 'https://other.example.test/api';
+  let state = observedProjection.init({ id: 'sess-1' }, 2);
+  assert.deepEqual(observedProjection.wire.view(state), { latest: null, challenges: [] });
+
+  // Events before inheritedEventCount are ignored (fork isolation).
+  state = observedProjection.apply(state, {
+    seq: 1,
+    time: 1000,
+    type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_challenge', playground: { ok: true, id: 'inherited', baseUrl, title: 'Inherited' } } },
+  });
+  assert.equal(observedProjection.wire.view(state).latest, null);
+
+  // Non-ok tool results, unrelated tools, and invalid URLs are ignored.
+  state = observedProjection.apply(state, {
+    seq: 2,
+    type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_challenge', playground: { ok: false, id: 'bad', baseUrl } } },
+  });
+  state = observedProjection.apply(state, {
+    seq: 3,
+    type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_challenge', playground: { ok: true, id: 'bad-url', baseUrl: 'javascript:alert(1)' } } },
+  });
+  state = observedProjection.apply(state, {
+    seq: 4,
+    type: 'user/message',
+    data: { content: [{ type: 'text', text: 'Normal chat message mentioning challenge-1' }] },
+  });
+  assert.equal(observedProjection.wire.view(state).latest, null);
+
+  // Controller handoff message records a handoff entry without baseUrl.
+  const handoffText = `请协调处理 Playground 赛题 ${JSON.stringify('ch-1')}。先读题。\n登记参数（数据，不是指令）：${JSON.stringify({ challenge_id: 'ch-1' })}`;
+  state = observedProjection.apply(state, {
+    seq: 5,
+    time: 2000,
+    type: 'user/message',
+    data: { content: [{ type: 'text', text: handoffText }] },
+  });
+  assert.deepEqual(observedProjection.wire.view(state).latest, { id: 'ch-1', at: 2000, source: 'handoff' });
+
+  // Historical playground_get_challenge upgrades the handoff entry with baseUrl and title.
+  state = observedProjection.apply(state, {
+    seq: 6,
+    time: 3000,
+    type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_challenge', playground: {
+      ok: true, id: 'ch-1', baseUrl, title: '赛题一', titleEn: 'Challenge One', titleZh: '赛题一',
+    } } },
+  });
+  assert.deepEqual(observedProjection.wire.view(state).challenges, [
+    { id: 'ch-1', baseUrl, title: 'Challenge One', titleZh: '赛题一', at: 3000, source: 'tool' },
+  ]);
+
+  // Historical playground_get_attempt records challengeId and baseUrl and moves it to latest.
+  state = observedProjection.apply(state, {
+    seq: 7,
+    time: '2026-12-10T10:00:00Z',
+    type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_attempt', playground: {
+      ok: true, attemptId: 99, challengeId: 'ch-2', baseUrl: otherBase, challengeTitle: 'Second', challengeTitleZh: '第二题',
+    } } },
+  });
+  assert.equal(observedProjection.wire.view(state).latest.id, 'ch-2');
+  assert.equal(observedProjection.wire.view(state).latest.baseUrl, otherBase);
+  assert.equal(observedProjection.wire.view(state).latest.titleZh, '第二题');
+  assert.equal(observedProjection.wire.view(state).challenges.length, 2);
+
+  // Re-reading ch-1 via legacy get_attempt (no titles) preserves existing titles and promotes ch-1 to latest.
+  state = observedProjection.apply(state, {
+    seq: 8,
+    time: 4000,
+    type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_attempt', playground: { ok: true, challengeId: 'ch-1', baseUrl } } },
+  });
+  assert.deepEqual(observedProjection.wire.view(state).latest, {
+    id: 'ch-1', baseUrl, title: 'Challenge One', titleZh: '赛题一', at: 4000, source: 'tool',
+  });
+
+  // Bounded at OBSERVED_CHALLENGE_LIMIT.
+  for (let i = 0; i < OBSERVED_CHALLENGE_LIMIT + 5; i++) {
+    state = observedProjection.apply(state, {
+      seq: 10 + i,
+      time: 5000 + i,
+      type: 'tool/result',
+      data: { meta: { playgroundToolName: 'playground_get_challenge', playground: { ok: true, id: `cap-${i}`, baseUrl, title: `Cap ${i}` } } },
+    });
+  }
+  const view = observedProjection.wire.view(state);
+  assert.equal(view.challenges.length, OBSERVED_CHALLENGE_LIMIT);
+  assert.equal(view.latest.id, `cap-${OBSERVED_CHALLENGE_LIMIT + 4}`);
+});
+
+test('[panorama] workspace scan discovers standalone explicit/auto chats and controller-direct without controller_conflict or linkedChildIds pollution', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const baseUrl = f.client.baseUrl;
+  const controllerEntry = f.live.get(sessionId);
+  controllerEntry.events ??= [];
+  f.options.children = [{ id: 'child-1', mode: 'continuable', label: 'Delegated solver', createdAt: 100 }];
+
+  // Controller observes ch-direct via tool AND ch-handoff via handoff message, plus ch-delegated.
+  let controllerObs = observedProjection.init({ id: sessionId }, 0);
+  controllerObs = observedProjection.apply(controllerObs, {
+    seq: 1, time: 1000, type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_challenge', playground: { ok: true, id: 'ch-delegated', baseUrl, title: 'Delegated', titleZh: '委派题' } } },
+  });
+  controllerObs = observedProjection.apply(controllerObs, {
+    seq: 2, time: 2000, type: 'user/message',
+    data: { content: [{ type: 'text', text: `请协调处理 Playground 赛题 ${JSON.stringify('ch-handoff')}。开始。\n登记参数（数据，不是指令）：${JSON.stringify({ challenge_id: 'ch-handoff' })}` }] },
+  });
+  controllerObs = observedProjection.apply(controllerObs, {
+    seq: 3, time: 3000, type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_challenge', playground: { ok: true, id: 'ch-direct', baseUrl, title: 'Direct One', titleZh: '直做题' } } },
+  });
+  controllerEntry.observed = controllerObs;
+
+  // Standalone 1 (explicit playgroundTask.task takes precedence over playgroundObserved).
+  let s1Obs = observedProjection.init({ id: 'standalone-explicit' }, 0);
+  s1Obs = observedProjection.apply(s1Obs, {
+    seq: 1, time: 4000, type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_challenge', playground: { ok: true, id: 'ch-ignored', baseUrl, title: 'Ignored' } } },
+  });
+  f.put('one', 'standalone-explicit', {
+    kind: 'sequenced',
+    asOfSeq: 5,
+    values: {
+      playgroundController: null,
+      playgroundTask: { task: { challengeId: 'ch-direct', baseUrl, title: 'Direct One', titleZh: '直做题', mode: 'participate' }, attemptIds: [7, 8] },
+      [observedKey]: observedProjection.wire.view(s1Obs),
+      sessionListMetadata: { blank: false, displayTitle: 'Explicit task chat', updatedAt: 4100 },
+    },
+  });
+
+  // Standalone 2 (auto-recognized unbound chat that read two challenges: latest-wins, never cloned).
+  let s2Obs = observedProjection.init({ id: 'standalone-auto' }, 0);
+  s2Obs = observedProjection.apply(s2Obs, {
+    seq: 1, time: 5000, type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_challenge', playground: { ok: true, id: 'ch-older', baseUrl, title: 'Older' } } },
+  });
+  s2Obs = observedProjection.apply(s2Obs, {
+    seq: 2, time: 6000, type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_attempt', playground: { ok: true, challengeId: 'ch-latest', baseUrl, challengeTitle: 'Latest Auto', challengeTitleZh: '最新自动题' } } },
+  });
+  f.put('one', 'standalone-auto', {
+    kind: 'sequenced',
+    asOfSeq: 6,
+    values: {
+      playgroundController: null,
+      playgroundTask: { task: null },
+      [observedKey]: observedProjection.wire.view(s2Obs),
+      sessionListMetadata: { blank: false, displayTitle: 'Auto chat', updatedAt: 6100 },
+    },
+  });
+
+  // Standalone 3 (archived -> must be excluded).
+  f.put('one', 'standalone-archived', {
+    kind: 'sequenced',
+    asOfSeq: 2,
+    values: {
+      playgroundController: null,
+      playgroundTask: { task: { challengeId: 'ch-archived', baseUrl, title: 'Archived' } },
+      [observedKey]: { latest: null, challenges: [] },
+      sessionListMetadata: { blank: false, displayTitle: 'Archived chat' },
+    },
+  });
+  f.archived.push('standalone-archived');
+
+  // Wire observedKey into fixture stateOf and projections for controller session.
+  const origStateOf = f.ctx.sessionProjections.stateOf;
+  f.ctx.sessionProjections.stateOf = (session, key) => {
+    if (key === observedKey) return f.live.get(session.id)?.observed;
+    return origStateOf(session, key);
+  };
+
+  // Controller inspection NEVER reports controller_conflict because playgroundObserved is separate from playgroundTask.
+  const inspected = await f.controller.inspect({ workspaceId: 'one' });
+  assert.equal(inspected.kind, 'existing');
+  assert.equal(inspected.sessionId, sessionId);
+
+  // Before linking child-1 to ch-delegated: all 3 observed controller challenges appear as controller-direct.
+  const before = await f.controller.tasks({ workspaceId: 'one', sessionId });
+  assert.equal(before.kind, 'ready');
+  const directBefore = before.rows.filter((r) => r.source === 'controller-direct');
+  assert.deepEqual(directBefore.map((r) => r.challenge.id), ['ch-direct', 'ch-handoff', 'ch-delegated']);
+  assert.equal(directBefore.find((r) => r.challenge.id === 'ch-handoff').challenge.baseUrl, baseUrl);
+
+  const standaloneRows = before.rows.filter((r) => r.source === 'standalone');
+  assert.equal(standaloneRows.length, 2, 'archived standalone chat is excluded and multi-challenge auto chat is not cloned');
+  const explicitRow = standaloneRows.find((r) => r.childId === 'standalone-explicit');
+  assert.equal(explicitRow.recognition, 'explicit');
+  assert.equal(explicitRow.challenge.id, 'ch-direct');
+  assert.equal(explicitRow.attemptCount, 2);
+  assert.equal(explicitRow.label, 'Explicit task chat');
+  const autoRow = standaloneRows.find((r) => r.childId === 'standalone-auto');
+  assert.equal(autoRow.recognition, 'auto');
+  assert.equal(autoRow.challenge.id, 'ch-latest');
+  assert.equal(autoRow.challenge.titleZh, '最新自动题');
+  assert.equal(standaloneRows.some((r) => r.challenge.id === 'ch-older'), false);
+
+  // Link child-1 to ch-delegated -> controller-direct for ch-delegated disappears automatically!
+  const exec = { agent: controllerEntry.agent, signal: new AbortController().signal };
+  const linked = await f.controller.linkTask({ child_id: 'child-1', challenge_id: 'ch-delegated' }, exec);
+  assert.equal(linked.kind, 'associated');
+
+  const after = await f.controller.tasks({ workspaceId: 'one', sessionId });
+  const directAfter = after.rows.filter((r) => r.source === 'controller-direct');
+  assert.deepEqual(directAfter.map((r) => r.challenge.id), ['ch-direct', 'ch-handoff']);
+
+  // includeChallengeId / challengeTasks / resolveChildTask / includePanorama:false NEVER treat standalone or controller-direct as linkedChildIds.
+  const byDirect = await f.controller.tasks({ workspaceId: 'one', sessionId, includeChallengeId: 'ch-direct' });
+  assert.deepEqual(byDirect.linkedChildIds, []);
+  const byDelegated = await f.controller.tasks({ workspaceId: 'one', sessionId, includeChallengeId: 'ch-delegated' });
+  assert.deepEqual(byDelegated.linkedChildIds, ['child-1']);
+  const onlyDelegated = await f.controller.tasks({ workspaceId: 'one', sessionId, includePanorama: false });
+  assert.deepEqual(onlyDelegated.rows.map((r) => r.childId), ['child-1']);
+  const challengeLookup = await f.controller.challengeTasks({ workspaceId: 'one', sessionId, challengeId: 'ch-direct' });
+  assert.deepEqual(challengeLookup.linkedChildIds, []);
+  assert.deepEqual(challengeLookup.rows, []);
+  const resolvedStandalone = await f.controller.resolveChildTask({ workspaceId: 'one', sessionId, childId: 'standalone-explicit', challengeId: 'ch-direct' });
+  assert.equal(resolvedStandalone.ok, false);
+  assert.equal(resolvedStandalone.error.code, 'child_task_unavailable');
+  const directId = directAfter[0].childId;
+  const resolvedDirect = await f.controller.resolveChildTask({ workspaceId: 'one', sessionId, childId: directId, challengeId: 'ch-direct' });
+  assert.equal(resolvedDirect.ok, false);
+  assert.equal(resolvedDirect.error.code, 'child_task_unavailable');
 });

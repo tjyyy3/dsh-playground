@@ -1,5 +1,5 @@
-export function taskEvidence({ state, liveEnd, terminalText }) {
-  if (state === 'running' || liveEnd) return 'host';
+export function taskEvidence({ state, liveEnd, terminalText, source }) {
+  if (state === 'running' || liveEnd || source === 'controller-direct' || source === 'standalone') return 'host';
   return terminalText ? 'report' : 'none';
 }
 

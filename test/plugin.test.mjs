@@ -48,6 +48,7 @@ test('read-only tools register before injected task services become available', 
     sessionProjections: { register: (projection) => projections.push(projection.key) },
     commands: { register() {} }, inject() {} });
   assert.ok(projections.includes('playgroundTask'));
+  assert.ok(projections.includes('playgroundObserved'));
   assert.deepEqual(tools.slice(7).map((tool) => tool.name), [
     'playground_open_controller', 'playground_set_controller', 'playground_controller_tasks',
     'playground_controller_task_results', 'playground_controller_codex_chats', 'playground_controller_link_task',
