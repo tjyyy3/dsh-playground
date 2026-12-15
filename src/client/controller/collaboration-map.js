@@ -319,7 +319,7 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
     if (row.category === 'maintenance') { maintenance.push(row); continue; }
     const key = challengeKey(row.challenge);
     if (!key) {
-      if (isLinkingChallenge(row, { now, controllerRunning })) linking.push(row);
+      if (isLinkingChallenge(row, { now: Math.max(now, Date.now()), controllerRunning })) linking.push(row);
       else unlinked.push(row);
       continue;
     }

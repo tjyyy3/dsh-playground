@@ -1727,4 +1727,26 @@ test('[B24] newly spawned unlinked running tasks show a calm linking state durin
   assert.match(text(unlinkedSection), /Old freeform/);
   assert.match(text(unlinkedSection), /Done freeform/);
   assert.doesNotMatch(text(unlinkedSection), /Fresh solver/);
+
+  // Long-running controller must NOT indefinitely keep an old (>60s) unlinked child in linking state.
+  const longPanel = await codexSidebarFixture(t, undefined, {
+    taskRows: [
+      { childId: 'fresh-with-ctrl', label: 'Fresh during controller run', state: 'running', createdAt: now - 40_000 },
+      { childId: 'ancient-with-ctrl', label: 'Old freeform during controller run', state: 'running', createdAt: now - 120_000 },
+    ],
+  });
+  longPanel.props.useSessions = (select) => select({
+    ids: ['controller'],
+    byId: { controller: { id: 'controller', workspaceId: 'ws', running: true } },
+    projectionsBySession: {},
+  });
+  const longMap = longPanel.map();
+  const longLinking = longPanel.f.find(longMap, (node) => node.type === 'section' && node.props?.['data-linking'] === true);
+  assert.ok(longLinking);
+  assert.match(text(longLinking), /Fresh during controller run/);
+  assert.doesNotMatch(text(longLinking), /Old freeform during controller run/);
+  const longUnlinked = longPanel.f.find(longMap, (node) => node.type === 'section'
+    && node.props?.className === 'pg-collaboration-extras' && !node.props?.['data-linking']);
+  assert.ok(longUnlinked);
+  assert.match(text(longUnlinked), /Old freeform during controller run/);
 });

@@ -19,25 +19,29 @@ export const QUICK_LIST_DEFAULT_HEIGHT = 180;
 
 export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, controllerRunning = false, listHeight = QUICK_LIST_DEFAULT_HEIGHT, onResizeList }) {
   usePluginLanguage();
-  const [now, setNow] = React.useState(Date.now);
+  const [, setGraceTick] = React.useState(0);
   const [dragging, setDragging] = React.useState(false);
   const [canScrollMore, setCanScrollMore] = React.useState(false);
   const listRef = React.useRef(null);
+  const contentRef = React.useRef(null);
   const dragRef = React.useRef(null);
   const clampedHeight = Math.min(QUICK_LIST_MAX_HEIGHT, Math.max(QUICK_LIST_MIN_HEIGHT, Number(listHeight) || QUICK_LIST_DEFAULT_HEIGHT));
   const groups = new Map();
   const linking = [];
   const unlinked = [];
-  let minGraceRemaining = Infinity;
+  const currentNow = Date.now();
+  let earliestDeadline = Infinity;
   const taskUpdated = (row) => Math.max(0, ...[row.updatedAt, row.liveEnd?.updatedAt, row.liveEnd?.endedAt,
     row.activeSince, row.createdAt].map((stamp) => (typeof stamp === 'number' || typeof stamp === 'string')
     ? new Date(stamp).getTime() || 0 : 0));
   for (const row of rows ?? []) {
     if (!row.challenge?.id || !row.challenge?.baseUrl) {
-      const remaining = linkingGraceRemainingMs(row, { now, controllerRunning });
+      const remaining = linkingGraceRemainingMs(row, { now: currentNow, controllerRunning });
       if (remaining > 0) {
         linking.push(row);
-        if (!controllerRunning) minGraceRemaining = Math.min(minGraceRemaining, remaining);
+        if (row.createdAt || row.activeSince) {
+          earliestDeadline = Math.min(earliestDeadline, currentNow + remaining);
+        }
       } else {
         unlinked.push(row);
       }
@@ -47,11 +51,13 @@ export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, 
     if (!groups.has(key)) groups.set(key, { key, challenge: row.challenge, rows: [] });
     groups.get(key).rows.push(row);
   }
+  const nextExpiry = Number.isFinite(earliestDeadline) ? Math.ceil(earliestDeadline / 250) * 250 : 0;
   React.useEffect(() => {
-    if (controllerRunning || !Number.isFinite(minGraceRemaining) || minGraceRemaining <= 0) return;
-    const timer = setTimeout(() => setNow(Date.now()), minGraceRemaining + 50);
+    if (!nextExpiry) return;
+    const delay = Math.max(50, nextExpiry - Date.now() + 50);
+    const timer = setTimeout(() => setGraceTick((tick) => tick + 1), delay);
     return () => clearTimeout(timer);
-  }, [controllerRunning, minGraceRemaining]);
+  }, [nextExpiry]);
   const byRecent = (a, b) => Number(b.state === 'running') - Number(a.state === 'running')
     || taskUpdated(b) - taskUpdated(a);
   const entries = [...groups.values()].sort((a, b) =>
@@ -65,6 +71,7 @@ export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, 
   }
   if (unlinked.length) entries.push({ key: 'unlinked', kind: 'unlinked', rows: unlinked });
   const totalCount = entries.reduce((sum, group) => sum + group.rows.length, 0);
+  const entriesSignature = entries.map((group) => `${group.key}:${group.rows.map((row) => `${row.childId}:${row.label || ''}`).join(',')}`).join('|');
   const compact = Boolean(selectedTask);
   const updateScrollCue = React.useCallback(() => {
     const node = listRef.current;
@@ -75,12 +82,14 @@ export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, 
   React.useLayoutEffect(() => {
     updateScrollCue();
     const node = listRef.current;
+    const content = contentRef.current;
     const browser = node?.ownerDocument?.defaultView;
     if (!node || !browser) return;
     const observer = browser.ResizeObserver ? new browser.ResizeObserver(updateScrollCue) : null;
     observer?.observe(node);
+    if (content) observer?.observe(content);
     return () => observer?.disconnect();
-  }, [updateScrollCue, totalCount, compact, clampedHeight]);
+  }, [updateScrollCue, entriesSignature, compact, clampedHeight]);
   if (!entries.length) return null;
   const resize = (next) => {
     if (typeof onResizeList !== 'function') return;
@@ -100,7 +109,7 @@ export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, 
         ref: listRef,
         style: compact ? { maxHeight: `${clampedHeight}px` } : undefined,
         onScroll: updateScrollCue,
-      }, entries.map((group) => h('section', { key: group.key, className: 'pg-workspace-task-group', 'data-group': group.kind || 'challenge' },
+      }, h('div', { className: 'pg-workspace-task-groups-inner', ref: contentRef }, entries.map((group) => h('section', { key: group.key, className: 'pg-workspace-task-group', 'data-group': group.kind || 'challenge' },
         h('h3', null, group.challenge ? challengeName(group.rows[0])
           : group.kind === 'linking' ? msg('正在关联赛题…', 'Linking challenge…')
             : msg('未关联赛题', 'Unlinked tasks')),
@@ -119,7 +128,7 @@ export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, 
                 row.reassigned ? msg('已改绑', 'Reassigned') : row.recognition === 'auto' ? msg('自动识别', 'Auto') : msg('独立对话', 'Standalone'))
               : null,
           h('span', { className: 'pg-sr-only' }, ` · ${taskState(row)}`)),
-        !compact ? h('span', { className: 'pg-workspace-task-summary' }, taskCaption(row)) : null))))))),
+        !compact ? h('span', { className: 'pg-workspace-task-summary' }, taskCaption(row)) : null)))))))),
     compact && typeof onResizeList === 'function' ? h('div', {
       className: 'pg-workspace-tasks-splitter',
       role: 'separator',

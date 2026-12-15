@@ -156,7 +156,8 @@ ${embeddedThemeCss}
   .pg-workspace-tasks-count { color:var(--pg-label); font-size:11.5px; font-weight:500; font-variant-numeric:tabular-nums; }
   .pg-workspace-task-scroll-wrap { position:relative; min-width:0; }
   .pg-workspace-task-scroll-wrap[data-scroll-more=true]::after { content:''; position:absolute; inset-inline:0; bottom:0; height:24px; pointer-events:none; background:linear-gradient(to bottom,transparent,var(--pg-panel)); }
-  .pg-workspace-task-groups { display:grid; gap:6px; max-height:360px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--pg-control-line) transparent; }
+  .pg-workspace-task-groups { max-height:360px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--pg-control-line) transparent; }
+  .pg-workspace-task-groups-inner { display:grid; gap:6px; min-width:0; }
   .pg-workspace-tasks[data-compact=true] .pg-workspace-task-groups { max-height:180px; }
   .pg-workspace-task-group[data-group=linking] > h3 { color:var(--pg-accent); }
   .pg-workspace-tasks-splitter { position:relative; display:flex; align-items:center; justify-content:center; height:16px; margin:4px -4px 2px; cursor:row-resize; touch-action:none; user-select:none; border-radius:4px; }

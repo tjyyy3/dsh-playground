@@ -59,17 +59,18 @@ function asDate(value) {
 }
 
 export const LINKING_GRACE_MS = 30_000;
+export const LINKING_GRACE_CONTROLLER_MS = 60_000;
 
 export function linkingGraceRemainingMs(row, { now = Date.now(), controllerRunning = false } = {}) {
   if (!row || (row.challenge?.id && row.challenge?.baseUrl)) return 0;
   if (row.category === 'maintenance' || row.source === 'standalone' || row.source === 'controller-direct') return 0;
   if (row.state !== 'running') return 0;
-  if (controllerRunning) return LINKING_GRACE_MS;
   const stamp = asDate(row.createdAt) || asDate(row.activeSince);
-  if (!stamp) return 0;
+  const windowMs = controllerRunning ? LINKING_GRACE_CONTROLLER_MS : LINKING_GRACE_MS;
+  if (!stamp) return controllerRunning ? windowMs : 0;
   const age = now - stamp.getTime();
-  if (age < -5000 || age > LINKING_GRACE_MS) return 0;
-  return Math.max(0, LINKING_GRACE_MS - Math.max(0, age));
+  if (age < -5000 || age > windowMs) return 0;
+  return Math.max(0, windowMs - Math.max(0, age));
 }
 
 export function isLinkingChallenge(row, options) {

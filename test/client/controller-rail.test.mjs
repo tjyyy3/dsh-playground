@@ -981,3 +981,59 @@ test('[B24 + B25] right-rail quick-list splits linking grace state and provides 
   assert.equal(splitter().props['aria-valuenow'], 180);
   assert.equal(JSON.parse(storage.get('playground.controller.pane')).quickListHeight, 180);
 });
+
+test('[B25] right-rail scroll-fade observes inner content box and updates on same-count content height changes', async (t) => {
+  let rows = [
+    { childId: 't1', label: 'Short label', state: 'running', challenge: railChallenge },
+    { childId: 't2', label: 'Second label', state: 'ended', challenge: railChallenge },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: () => rows });
+  const { f } = panel;
+  panel.selectTask('t1');
+
+  const observedTargets = [];
+  let observerCallback = null;
+  const listNode = {
+    scrollHeight: 160,
+    scrollTop: 0,
+    clientHeight: 180,
+    ownerDocument: {
+      defaultView: {
+        ResizeObserver: class {
+          constructor(cb) { observerCallback = cb; }
+          observe(target) { observedTargets.push(target); }
+          disconnect() {}
+        },
+      },
+    },
+  };
+  const contentNode = { kind: 'inner-content' };
+
+  const quickElement = f.find(panel.sidebar(), (node) => node.type?.name === 'WorkspaceTaskQuickList');
+  f.setCommitRefs((rendered) => {
+    const groupsEl = f.find(rendered, (n) => n.props?.className === 'pg-workspace-task-groups');
+    const innerEl = f.find(rendered, (n) => n.props?.className === 'pg-workspace-task-groups-inner');
+    if (groupsEl?.props?.ref) groupsEl.props.ref.current = listNode;
+    if (innerEl?.props?.ref) innerEl.props.ref.current = contentNode;
+  });
+  const view = renderWithEffects(f, quickElement, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => { f.setCommitRefs(null); view.unmount(); });
+
+  let tree = view.update();
+  assert.ok(observedTargets.includes(listNode), 'observes scroll container');
+  assert.ok(observedTargets.includes(contentNode), 'observes inner content box');
+  const scrollWrap = (t) => f.find(t, (n) => n.props?.className === 'pg-workspace-task-scroll-wrap');
+  assert.equal(scrollWrap(tree).props['data-scroll-more'], undefined);
+
+  // Same totalCount (2), but content wraps/expands so scrollHeight exceeds clientHeight.
+  listNode.scrollHeight = 260;
+  observerCallback();
+  tree = view.update();
+  assert.equal(scrollWrap(tree).props['data-scroll-more'], 'true');
+
+  // Scrolling to bottom clears the bottom fade cue.
+  listNode.scrollTop = 80;
+  f.find(tree, (n) => n.props?.className === 'pg-workspace-task-groups').props.onScroll();
+  tree = view.update();
+  assert.equal(scrollWrap(tree).props['data-scroll-more'], undefined);
+});
