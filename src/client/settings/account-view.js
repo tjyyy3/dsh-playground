@@ -5,7 +5,7 @@ import { h } from '../shared/react.js';
 const button = (label, props) => h('button', { type: 'button', className: 'pg-button', ...props }, label);
 
 function accountCard({ current, user, sourceLabel, verifiedTime, refused, refusedBadge, failedCheck,
-  checking, statusRef, tokenBusy, loginBusy, check, cancelDraft, removeToken }) {
+  checking, statusRef, tokenBusy, loginBusy, check, cancelDraft, removeToken, universe }) {
   const name = user.name || user.email;
   const status = checking ? 'checking' : current.authenticated ? 'signed-in' : refused ? 'invalid'
     : failedCheck || current.error ? 'error' : 'signed-out';
@@ -35,6 +35,9 @@ function accountCard({ current, user, sourceLabel, verifiedTime, refused, refuse
       button(checking ? msg('正在检测…', 'Checking…') : msg('重新检测', 'Check again'), {
         disabled: checking || actionsBusy, onClick: () => { cancelDraft(); return check(); },
       }),
+      universe ? button(msg('参赛宇宙', 'Universe'), {
+        className: 'pg-button pg-settings-universe', onClick: universe,
+      }) : null,
       current.tokenSource === 'dsh' ? button(msg('清除令牌', 'Clear token'), {
         className: 'pg-button pg-settings-clear', disabled: actionsBusy, onClick: removeToken,
       }) : null));
@@ -190,9 +193,11 @@ export function credentialDriftBanner(drift) {
 
 export function renderSettingsAuth(props) {
   const { loading, current, user, checkDetail, note, overridden, switchNote, fromConfig,
-    configNote, tokenError, otherLogin, lastUser, agent, operator, operatorState } = props;
+    configNote, tokenError, otherLogin, lastUser, agent, operator, operatorState, onOpenUniverse } = props;
+  // The Universe shortcut exists only for a signed-in account whose id the history read can be checked against.
+  const universeAccountId = current.authenticated && user?.id != null ? String(user.id) : undefined;
   return h('section', { className: 'pg-settings-auth', 'aria-label': msg('Playground 登录状态', 'Playground sign-in status') },
-    accountCard(props),
+    accountCard({ ...props, universe: universeAccountId === undefined || !onOpenUniverse ? undefined : onOpenUniverse }),
     !loading ? credentialDriftBanner(current.credentialDrift) : null,
     controllerCodexAccess(props),
     checkDetail ? h('p', { className: 'pg-error', role: 'alert' }, checkDetail) : null,

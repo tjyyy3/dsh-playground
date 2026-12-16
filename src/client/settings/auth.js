@@ -105,7 +105,7 @@ function savedSwitchNote(attempt, current) {
   return msg(`已验证当前账号 ${target}。`, `Verified the current account as ${target}.`);
 }
 
-function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, credentialChanges, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess }) {
+function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, credentialChanges, onStatusChange, settings, active = true, diagnostics, setControllerCodexAccess, onOpenUniverse }) {
   // `state` is the last auth answer (null until the first one). It stays rendered while a re-check runs,
   // so the controls keep their place; `checking` only marks the re-check.
   const [state, setState] = React.useState(null);
@@ -318,11 +318,12 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
             h('button', { type: 'submit', className: 'pg-button pg-primary', disabled: loginBusy || writingToken || !email.trim() || !password }, loginBusy ? msg('正在登录…', 'Signing in…') : msg('登录 Playground', 'Sign in to Playground')),
             loginError ? h('p', { className: 'pg-error', role: 'alert' }, loginError) : null)];
   if (settings) return active ? renderSettingsAuth({
-    checking, loading, current, codexAccess, user, sourceLabel, verifiedTime, refused, refusedBadge, refusedText,
+    query, checking, loading, current, codexAccess, user, sourceLabel, verifiedTime, refused, refusedBadge, refusedText,
     failedCheck, statusRef, note, overridden, switchNote, configNote, fromConfig, verifyFirst, token, tokenError, checkDetail,
     preview, previewIsCurrent: preview && sameAccount(accountSwitch.previous, preview) === true,
     pageUrl, loginBusy, tokenBusy, writingToken, otherLogin, changeToken, check,
     cancelDraft, submitToken, removeToken, tokenId, agent, operator, operatorState, lastUser: latest.credential?.user,
+    onOpenUniverse,
   }) : null;
   // Only the status line is a live region; the forms and longer notes are not re-announced on every check.
   return h('section', { className: 'pg-guide pg-auth', 'aria-label': msg('Playground 登录状态', 'Playground sign-in status'), 'aria-busy': checking || loginBusy || tokenBusy },
@@ -364,4 +365,3 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
 }
 
 export { AuthStatusPanel };
-
