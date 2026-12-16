@@ -96,6 +96,9 @@ ${embeddedThemeCss}
   .pg-controller-delegation-notice strong { flex:none; color:var(--pg-text); font-size:12px; font-weight:500; white-space:nowrap; }
   .pg-controller-delegation-notice > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .pg-controller-delegation-notice > button { flex:none; width:28px; height:28px; }
+  .pg-controller-delegation-notice > .pg-button { width:auto; height:auto; min-height:28px; padding:2px 10px; white-space:nowrap; }
+  .pg-controller-delegation-notice[data-revealed=true] { flex-wrap:wrap; align-items:flex-start; }
+  .pg-controller-delegation-notice[data-revealed=true] > span { flex:1 1 100%; overflow:visible; text-overflow:clip; white-space:normal; overflow-wrap:anywhere; user-select:all; }
   .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-view-switch { flex:none }
   .pg-controller-view-short { display:none }

@@ -17,12 +17,15 @@ export const submitCss = `
   .pg-submit-tabs .pg-button { display:flex; align-items:center; gap:6px; min-height:28px; padding:0 12px; font-size:12.5px; border:0; border-radius:4px; color:var(--pg-muted); }
   .pg-submit-tabs .pg-button[aria-pressed=true] { background:var(--pg-selected); color:var(--pg-text); }
   .pg-submit-account { margin-inline-start:auto; }
-  .pg-submit-filters { display:flex; flex-wrap:wrap; gap:16px; margin-inline-start:auto; }
+  .pg-submit-filters { display:flex; align-items:center; flex-wrap:wrap; gap:10px 12px; margin-inline-start:auto; }
   .pg-submit-filters label { display:flex; align-items:center; padding:0 9px; gap:6px; min-height:32px; border:1px solid var(--pg-control-line); border-radius:6px; background:var(--pg-control); color:var(--pg-muted); }
   .pg-submit-filters select { max-width:145px; width:100%; border:0; font:inherit; color:var(--pg-text); background:var(--pg-control); }
   .pg-submit-filters label:first-child { width:198px; }
   .pg-submit-filters label { white-space:nowrap; }
-  .pg-submit-filters label:last-child { width:122px; }
+  .pg-submit-filters label:last-of-type { width:122px; }
+  .pg-submit-page .pg-submit-refresh { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:32px; padding:0 11px; border:1px solid var(--pg-control-line); background:var(--pg-control); color:var(--pg-text); font-size:12px; white-space:nowrap; }
+  .pg-submit-page .pg-submit-refresh:hover:not(:disabled) { background:var(--pg-hover); border-color:var(--pg-line-strong); }
+  .pg-submit-page .pg-submit-refresh:disabled { opacity:.65; cursor:default; }
   .pg-submit-task-grid { flex:1; display:grid; grid-template-columns:minmax(215px,300px) minmax(0,1fr); min-height:0; }
   .pg-submit-rail { min-width:0; background:var(--pg-bar); overflow:auto; scrollbar-width:thin; }
   .pg-submit-rail { padding:14px 10px; border-inline-end:1px solid var(--pg-line); }
