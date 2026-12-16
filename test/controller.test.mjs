@@ -2379,3 +2379,22 @@ test('[M1] workspace panorama aggregates sibling controllers and excludes them f
   const strictC2 = await f.controller.tasks({ workspaceId: 'one', sessionId: c2.sessionId, includePanorama: false });
   assert.deepEqual(strictC2.rows.map((r) => r.childId), ['c2-child']);
 });
+
+test('[M1] controllers keep chronological #1/#2 numbering even when DSH lists workspace sessions newest-first', async (t) => {
+  const f = await fixture(t);
+  const newest = f.snapshot({ workspaceId: 'one', sessionId: 'ctrl-new' }, undefined, true);
+  newest.values.sessionListMetadata = { blank: true, title: 'Playground 主控 #2 · One', createdAt: 2000 };
+  const oldest = f.snapshot({ workspaceId: 'one', sessionId: 'ctrl-old' }, undefined, false);
+  oldest.values.sessionListMetadata = { blank: false, title: 'Playground 主控 · One', createdAt: 1000 };
+  f.put('one', 'ctrl-new', newest);
+  f.put('one', 'ctrl-old', oldest);
+  // Workspace sessionIds ordered newest-first, matching real DSH workspaceRegistry order.
+  f.workspaces[0].sessionIds = ['ctrl-new', 'ctrl-old'];
+  const inspected = await f.controller.inspect({ workspaceId: 'one' });
+  assert.equal(inspected.kind, 'existing');
+  assert.deepEqual(
+    inspected.controllers.map((c) => ({ id: c.sessionId, index: c.index })),
+    [{ id: 'ctrl-old', index: 1 }, { id: 'ctrl-new', index: 2 }],
+  );
+  assert.equal(inspected.sessionId, 'ctrl-new', 'defaults to newest unarchived controller when none saved');
+});
