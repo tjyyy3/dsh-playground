@@ -716,7 +716,7 @@ test('Instrument navigation exposes only the implemented primary tabs', async (t
     useSessions: (select) => select({ ids: [], byId: {} }), renderSlot: () => null,
   });
   const nav = find(tree, (node) => node.props?.role === 'tablist');
-  assert.deepEqual(findAll(nav, (node) => node.props?.role === 'tab').map(text), ['首页', '主控', '赛题', '提交', '出题 Beta']);
+  assert.deepEqual(findAll(nav, (node) => node.props?.role === 'tab').map(text), ['首页', '主控', '赛题', '提交', '参赛宇宙', '出题 Beta']);
   assert.doesNotMatch(text(nav), /赛事/);
 });
 

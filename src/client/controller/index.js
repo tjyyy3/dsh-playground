@@ -22,6 +22,7 @@ import { controllerPanelCss } from './styles.js';
 import { HomePanel, useHomeSections } from '../home/index.js';
 import { controllerNativeAddresses, knownTaskStates, playgroundTaskSessions, resolveControllerDestination } from '../tasks/sessions.js';
 import { AuthoringPanel } from '../authoring/index.js';
+import { Universe } from '../universe/index.js';
 import { challengeProgress } from './challenge-progress.js';
 import { calendarTime, taskState, taskTone } from './task-presentation.js';
 import { ControllerAttention, ControllerResultsReader, ControllerRailSchedule, QUICK_LIST_DEFAULT_HEIGHT, QUICK_LIST_MAX_HEIGHT, QUICK_LIST_MIN_HEIGHT, RailProjectionReader, SelectedTaskInspector, WorkspaceTaskQuickList, controllerWorkflowTasks, mergeControllerResults } from './right-rail.js';
@@ -152,7 +153,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
     h('div', { className: 'pg-controller-map-stage', hidden: displayed !== 'map' }, map));
 }
 
-const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'author'];
+const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'universe', 'author'];
 
 function ControllerPanel(props) {
   const themeClass = useThemeClass('pg-controller');
@@ -231,6 +232,7 @@ function ControllerPanel(props) {
   };
   const [authorWorkspaceId, setAuthorWorkspaceId] = React.useState(() => props.authoringMemory?.workspaceId || '');
   const authoringView = view === 'author';
+  const universeView = view === 'universe';
   const [releaseVisit, setReleaseVisit] = React.useState(0);
   const [helpOpen, setHelpOpen] = React.useState(false);
   const [releaseAvailable, setReleaseAvailable] = React.useState(null);
@@ -1030,6 +1032,14 @@ function ControllerPanel(props) {
     setView('submissions', { followValidation: false });
     return true;
   };
+  // A star in the participation universe opens the Submit tab on that challenge's attempt.
+  const openUniverseAttempt = (challengeId, attempt) => {
+    if (!challengeId) return;
+    selectSubmissionManually();
+    setSubmissionDestination({ challengeId, baseUrl: configuredBase, account: taskAccount, workspaceId,
+      ...(attempt ? { attempt: { id: attempt.id, challengeId, baseUrl: configuredBase } } : {}) });
+    setView('submissions', { followValidation: false });
+  };
   const validations = validationFlow.entries.filter((entry) => entry.controllerId === expectedId);
   const composerValidations = validations.filter(({ composerRequest }) => composerRequest)
     .sort((a, b) => b.composerRequest.seq - a.composerRequest.seq);
@@ -1397,7 +1407,7 @@ function ControllerPanel(props) {
           } }, h('option', { value: '' }, msg('选择工作区', 'Select workspace')), workspaceOptions(workspaces.items),
           authoringView ? null : h('option', { value: '__add_workspace__', disabled: busy }, msg('添加工作区…', 'Add workspace…')))),
       h('nav', { className: 'pg-controller-tabs', role: 'tablist', 'aria-label': msg('Playground 导航', 'Playground navigation'), onKeyDown: (event) => { const ids = PRIMARY_TABS; const index = Math.max(0, ids.indexOf(view)); if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length; selectTab(ids[next]); event.currentTarget.querySelectorAll('[role=tab]')[next]?.focus(); } },
-        [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')], ['author', msg('出题', 'Author')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, ...(id === 'author' ? [title, h('small', { className: 'pg-author-beta', style: { fontSize: '10px', marginInlineStart: '5px', fontWeight: 400 }, 'aria-label': msg('测试版', 'Beta') }, 'Beta')] : [title])))),
+        [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')], ['universe', msg('参赛宇宙', 'Universe')], ['author', msg('出题', 'Author')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, ...(id === 'author' ? [title, h('small', { className: 'pg-author-beta', style: { fontSize: '10px', marginInlineStart: '5px', fontWeight: 400 }, 'aria-label': msg('测试版', 'Beta') }, 'Beta')] : [title])))),
       h('div', { className: 'pg-controller-account' },
         homeView ? h('div', { className: 'pg-preference pg-overview-refresh' },
           h('button', { type: 'button', className: 'pg-controller-icon', 'aria-labelledby': homeRefreshLabelId,
@@ -1461,7 +1471,8 @@ function ControllerPanel(props) {
       h(SettingsPage, { active: view === 'settings', brand: controllerBrand(closeSettings, msg('返回工作台', 'Back to workbench')), onBack: closeSettings,
         checks: props.releaseChecks, configuredBase, authStatus, authReason, credentialDrift, query: props.query, cliUpdate, cliResult, checkCli, releaseAvailable, releaseVisit,
         diagnostics: props.diagnostics, diagnosticRelease },
-        h(AuthStatusPanel, { ...props, settings: true, active: view === 'settings', onStatusChange: updateAuthStatus }),
+        h(AuthStatusPanel, { ...props, settings: true, active: view === 'settings', onStatusChange: updateAuthStatus,
+          onOpenUniverse: () => selectTab('universe') }),
         view === 'settings' ? h(CompetitionNoticeSetting, { memory: props.noticeMemory, enabled: noticeEnabled }) : null,
         view === 'settings' ? h(ReleaseStatusPanel, { query: props.query, checks: props.releaseChecks,
           setReleaseChannel: props.setReleaseChannel,
@@ -1478,6 +1489,8 @@ function ControllerPanel(props) {
         onHandoffChallenge: (challenge) => startHandoff(challenge, undefined, { webBase: configuredBase }),
         onOpenController: showController,
         onBrowseCatalog: browse } : { handoff, catalogDestination, controllerRows: progressRows }) })) : null),
+      universeView ? h(Universe, { query: props.query, accountId: taskAccount, webBase: configuredBase,
+        openAttempt: openUniverseAttempt, onSignIn: openSettings, copyText: props.copyText }) : null,
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
         authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory }) : null,

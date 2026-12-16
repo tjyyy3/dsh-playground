@@ -88,7 +88,9 @@ test('participantHistory groups one challenge trail with deltas, best and recenc
   assert.deepEqual(entry, { key: 'bohr-product/2', competitionId: 'bohr-product', labelZh: '玻尔AI产品周赛 · 第二期',
     startAt: '2026-11-04T16:00:00+08:00', endAt: '2026-11-11T16:00:00+08:00',
     rounds: [{ challenges: [{
-      challengeId: challenge, submissionCount: 4, lastAt: at(7),
+      challengeId: challenge, submissionCount: 4, firstAt: at(2), lastAt: at(7),
+      attempts: [{ id: 13, at: at(7), status: 'submitted' }, { id: 14, at: at(6), score: 72, status: 'scored' },
+        { id: 12, at: at(4), score: 80, status: 'scored' }, { id: 11, at: at(2), score: 60, status: 'scored' }],
       firstScored: { id: 11, at: at(2), score: 60 },
       best: { id: 12, at: at(4), score: 80 },
       latestScored: { id: 14, at: at(6), score: 72 },
@@ -155,14 +157,46 @@ test('participantHistory carries titles and leaves out empty groups', () => {
   const result = participantHistory({ items, catalog: historyCatalog() });
   assert.equal(result.entries.length, 0, 'a challenge no round lists is standalone, not an entry');
   assert.deepEqual(result.standalone.challenges[0], { challengeId: 'challenge-x', title: 'Challenge X', titleZh: '赛题甲',
-    submissionCount: 2, lastAt: at(3),
+    submissionCount: 2, firstAt: at(2), lastAt: at(3),
+    attempts: [{ id: 2, at: at(3), score: 20, status: 'scored' }, { id: 1, at: at(2), score: 10, status: 'scored' }],
     firstScored: { id: 1, at: at(2), score: 10 }, best: { id: 2, at: at(3), score: 20 },
     latestScored: { id: 2, at: at(3), score: 20 },
     scores: [{ id: 1, at: at(2), score: 10 }, { id: 2, at: at(3), score: 20 }],
     deltas: [{ from: 1, to: 2, delta: 10 }] });
   assert.deepEqual(participantHistory({ items: [], catalog: historyCatalog() }),
-    { entries: [], submissionCount: 0, challengeCount: 0 });
-  assert.deepEqual(participantHistory({}), { entries: [], submissionCount: 0, challengeCount: 0 });
+    { entries: [], submissionCount: 0, challengeCount: 0, authored: { count: 0, papers: [] } });
+  assert.deepEqual(participantHistory({}), { entries: [], submissionCount: 0, challengeCount: 0, authored: { count: 0, papers: [] } });
+});
+
+test('a group lists every submission newest first with the evidence a status tag needs', () => {
+  const items = [
+    scored(1, 'challenge-x', 0, at(2), { zeroReason: 'late: after the deadline', lateZeroSettled: true, scoringState: { state: 'late_scored', scoreIsFinal: true, displayScore: 0 } }),
+    unscored(2, 'challenge-x', at(3), { bundleNotReceived: true, bundleStatus: 'failed', status: 'bundle_failed' }),
+    unscored(3, 'challenge-x', at(4), { evaluationFailed: true, scoringState: { state: 'evaluation_failed', scoreIsFinal: false }, nonScoredSubtype: 'reference' }),
+    unscored(4, 'challenge-x', at(5), { scoringState: { state: 'evaluating', scoreIsFinal: false, provisionalScore: 40 }, identity: 'agent', outcome: 'success' }),
+    unscored(5, 'challenge-x', at(5), { scoringState: { state: 'queued', scoreIsFinal: false, actionNeeded: true, workerStatus: 'stalled' }, bundleReadyWithoutJob: true }),
+  ];
+  const [group] = participantHistory({ items, catalog: historyCatalog() }).standalone.challenges;
+  assert.deepEqual(group.attempts.map((attempt) => attempt.id), [5, 4, 3, 2, 1], 'newest first; equal times by id');
+  assert.deepEqual(group.attempts[4], { id: 1, at: at(2), score: 0, status: 'scored', state: 'late_scored', lateZeroSettled: true, reason: 'late: after the deadline' });
+  assert.deepEqual(group.attempts[3], { id: 2, at: at(3), status: 'bundle_failed', bundle: 'failed', bundleNotReceived: true });
+  assert.deepEqual(group.attempts[2], { id: 3, at: at(4), status: 'submitted', state: 'evaluation_failed', subtype: 'reference', evaluationFailed: true });
+  assert.deepEqual(group.attempts[1], { id: 4, at: at(5), status: 'submitted', state: 'evaluating', provisional: 40, outcome: 'success', identity: 'agent' });
+  assert.deepEqual(group.attempts[0], { id: 5, at: at(5), status: 'submitted', state: 'queued', actionNeeded: true, worker: 'stalled', bundleReadyWithoutJob: true });
+  assert.deepEqual(group.scores, [{ id: 1, at: at(2), score: 0 }], 'the trail still holds only final scores');
+  const [bounded] = participantHistory({ items: [{ ...unscored(9, 'challenge-y', at(2)), zeroReason: 'x'.repeat(600) }], catalog: historyCatalog() }).standalone.challenges;
+  assert.equal(bounded.attempts[0].reason.length, 201, 'a zero reason is bounded');
+  assert.ok(bounded.attempts[0].reason.endsWith('…'));
+});
+
+test('authored paper rows sit next to the participating history, newest first and bounded', () => {
+  const papers = [{ at: at(1), title: 'Paper A', status: 'accepted' }, { at: at(3), title: 'Paper B', type: 'paper' }, { at: at(2) }, null, 'junk'];
+  const result = participantHistory({ items: [], catalog: historyCatalog(), papers });
+  assert.deepEqual(result.authored, { count: 3, papers: [{ at: at(3), title: 'Paper B', type: 'paper' }, { at: at(2) }, { at: at(1), title: 'Paper A', status: 'accepted' }] },
+    'rows that are not objects are dropped before counting');
+  const many = participantHistory({ items: [], catalog: historyCatalog(), papers: Array.from({ length: 60 }, (_, index) => ({ at: at((index % 28) + 1), title: `P${index}` })) });
+  assert.equal(many.authored.count, 60);
+  assert.equal(many.authored.papers.length, 50);
 });
 
 test('history rows keep a bounded changelog, and evidence reads keep none', async () => {
@@ -240,4 +274,74 @@ test('[participant-history] the query refuses a changed account and a signed-out
   const anonymous = await out.service.query(out.schema.parse({ action: 'participant_history' }), new AbortController().signal);
   assert.equal(anonymous.ok, false);
   assert.equal(anonymous.error.code, 'authentication_required');
+});
+
+test('[participant-history] the query carries the account\'s authored paper rows', async () => {
+  const row = (attemptId, challengeId, score) => ({ attemptId, challengeId, authorId: 'member', time: at(attemptId),
+    status: 'scored', scoringState: { scoreIsFinal: true, displayScore: score } });
+  const client = { baseUrl: 'https://example.test/api', currentToken: async () => 'fixture-token',
+    getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
+    getUserSubmissions: async () => [row(1, BOHR_PERIOD_2_FIRST, 50),
+      { method: 'submitted', time: at(3), paper: 'A proposal', paperZh: '一个提案', status: 'under_review', type: 'paper', disc: 'cs.AI' }],
+    getSeasonRounds: async () => ({ rounds: [] }) };
+  const { service, schema } = wiring(client);
+  const result = await service.query(schema.parse({ action: 'participant_history', expectedAccountId: 'member' }), new AbortController().signal);
+  assert.deepEqual(result.authored, { count: 1, papers: [{ at: at(3), title: 'A proposal', titleZh: '一个提案', status: 'under_review', type: 'paper', discipline: 'cs.AI' }] });
+  assert.equal(result.submissionCount, 1, 'a paper row is not a submission');
+});
+
+test('[challenge-disciplines] one public query indexes every listed challenge by discipline', async () => {
+  const calls = [];
+  // Cards as listChallenges normalizes them.
+  const card = (id, disc, extra = {}) => ({ id, title: `T ${id}`, titleZh: `题 ${id}`, discipline: disc, origin: 'community', tags: ['a', 'b'], ...extra });
+  const client = { baseUrl: 'https://example.test/api',
+    async getChallengeFacets() { return { total: 4, attempts: 9, unclassified: 1, disciplines: { 'cs.AI': 2, physics: 1, 'math.OC': 1 }, formalDisciplines: { 'cs.AI': 2, physics: 1 } }; },
+    async listChallenges({ discipline, perPage, page }, { token }) {
+      calls.push([discipline, perPage, page, token]);
+      const rows = { 'cs.AI': [card('a', 'cs.AI'), card('b', 'cs.AI', { difficulty: 3 })], physics: [card('c', 'physics'), card('b', 'cs.AI')],
+        'math.OC': [card('d', undefined)] }[discipline] ?? [];
+      const items = rows.slice((page - 1) * perPage, page * perPage);
+      return { items, hasMore: page * perPage < rows.length };
+    } };
+  const { service, schema } = wiring(client);
+  assert.equal(schema.safeParse({ action: 'challenge_disciplines' }).success, true);
+  assert.equal(schema.safeParse({ action: 'challenge_disciplines', refresh: true }).success, true);
+  assert.equal(schema.safeParse({ action: 'challenge_disciplines', refresh: 'yes' }).success, false);
+  assert.equal(schema.safeParse({ action: 'challenge_disciplines', discipline: 'x' }).success, false);
+  const result = await service.query(schema.parse({ action: 'challenge_disciplines' }), new AbortController().signal);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.disciplines, [{ key: 'cs.AI', count: 2, listed: 2 }, { key: 'physics', count: 1, listed: 2 }, { key: 'math.OC', listed: 1 }],
+    'a discipline beyond the top list is read in facets order without a facets count');
+  assert.deepEqual(Object.keys(result.byId), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(result.byId.b, { discipline: 'cs.AI', origin: 'community', difficulty: 3, tags: ['a', 'b'], title: 'T b', titleZh: '题 b' },
+    'a challenge two disciplines list keeps the first discipline and its richest card');
+  assert.deepEqual(result.byId.d, { discipline: 'math.OC', origin: 'community', tags: ['a', 'b'], title: 'T d', titleZh: '题 d' },
+    'a card without a discipline lands in the discipline whose list named it');
+  assert.ok(calls.every(([key, perPage, page, token]) => token === '' && perPage === 50 && page >= 1),
+    'the reads are anonymous, full pages from the first page');
+  assert.equal(calls.length, 3, 'each discipline is read by one full-page request here');
+  const again = await service.query(schema.parse({ action: 'challenge_disciplines' }), new AbortController().signal);
+  assert.deepEqual(again, result, 'a fresh index is served from the cache');
+  assert.equal(calls.length, 3, 'a cached read lists nothing again');
+  await service.query(schema.parse({ action: 'challenge_disciplines', refresh: true }), new AbortController().signal);
+  assert.equal(calls.length, 6, 'a refresh reads every discipline again');
+});
+
+test('[challenge-disciplines] a discipline that cannot be read completely is marked, a failed facets read is an error', async () => {
+  const client = { baseUrl: 'https://example.test/api',
+    async getChallengeFacets() { return { total: 2, attempts: 2, unclassified: 0, disciplines: { 'cs.AI': 2 } }; },
+    async listChallenges({ discipline, perPage, page }) {
+      if (discipline === 'math.OC') throw new Error('offline');
+      // Always a full page that says there is more: longer than the page limit.
+      return { items: Array.from({ length: perPage }, (_, index) => ({ id: `${page}-${index}`, title: `${page}-${index}`, discipline })), hasMore: true };
+    } };
+  const { service, schema } = wiring(client);
+  const result = await service.query(schema.parse({ action: 'challenge_disciplines' }), new AbortController().signal);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.disciplines, [{ key: 'cs.AI', count: 2, listed: 300, incomplete: true }]);
+  assert.equal(Object.keys(result.byId).length, 300);
+  const broken = wiring({ ...client, getChallengeFacets: async () => { throw new Error('offline'); } });
+  const failed = await broken.service.query(broken.schema.parse({ action: 'challenge_disciplines' }), new AbortController().signal);
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error.code, 'unavailable');
 });

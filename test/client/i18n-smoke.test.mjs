@@ -671,7 +671,7 @@ test('DSH Chinese host + plugin English override keeps workbench, settings, task
   };
   const mainTree = f.render(main.Component, mainProps);
   const tabLabels = findAll(mainTree, (n) => n.props?.role === 'tab').map(text);
-  assert.deepEqual(tabLabels, ['Home', 'Controller', 'Challenges', 'Submissions', 'Author Beta']);
+  assert.deepEqual(tabLabels, ['Home', 'Controller', 'Challenges', 'Submissions', 'Universe', 'Author Beta']);
   assertNoUnintendedCjk(expandComponents(f, mainTree), { allow: ['中文'], label: 'ControllerPanel (DSH zh + plugin en)' });
 
   // 2. PlaygroundWorkbench + TaskDetailDrawer receiving hostZh translator `t: hostZh`.
