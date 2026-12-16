@@ -17,7 +17,7 @@ export const QUICK_LIST_MIN_HEIGHT = 64;
 export const QUICK_LIST_MAX_HEIGHT = 420;
 export const QUICK_LIST_DEFAULT_HEIGHT = 180;
 
-export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, controllerRunning = false, listHeight = QUICK_LIST_DEFAULT_HEIGHT, onResizeList }) {
+export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, controllerRunning = false, controllerCount = 1, listHeight = QUICK_LIST_DEFAULT_HEIGHT, onResizeList }) {
   usePluginLanguage();
   const [, setGraceTick] = React.useState(0);
   const [dragging, setDragging] = React.useState(false);
@@ -127,6 +127,10 @@ export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, 
               ? h('span', { className: 'pg-workspace-task-tag', 'data-source': 'standalone' },
                 row.reassigned ? msg('已改绑', 'Reassigned') : row.recognition === 'auto' ? msg('自动识别', 'Auto') : msg('独立对话', 'Standalone'))
               : null,
+          controllerCount > 1 && row.ownerControllerIndex
+            ? h('span', { className: 'pg-workspace-task-tag', 'data-source': 'owner-controller' },
+              msg(`主控 #${row.ownerControllerIndex}`, `Ctrl #${row.ownerControllerIndex}`))
+            : null,
           h('span', { className: 'pg-sr-only' }, ` · ${taskState(row)}`)),
         !compact ? h('span', { className: 'pg-workspace-task-summary' }, taskCaption(row)) : null)))))))),
     compact && typeof onResizeList === 'function' ? h('div', {
@@ -180,7 +184,7 @@ function challengeOptionLabel(challenge) {
   return msg(challenge?.titleZh || challenge?.title, challenge?.title || challenge?.titleZh) || challenge?.id || '';
 }
 
-export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot, availableChallenges = [], onHideAutoStandalone, onReassignAutoStandalone }) {
+export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot, availableChallenges = [], onHideAutoStandalone, onReassignAutoStandalone, controllerCount = 1, onFollowUpInActive }) {
   const language = usePluginLanguage();
   const [copyError, setCopyError] = React.useState('');
   const [copiedKey, setCopiedKey] = React.useState('');
@@ -282,12 +286,16 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
           h('span', { className: 'pg-inspector-meta-item' }, taskProvider(row, language)),
           h('span', { className: 'pg-inspector-meta-sep', 'aria-hidden': true }, '·'),
           h('span', { className: 'pg-inspector-meta-item pg-controller-evidence', 'data-evidence': evidence },
-            { host: msg('宿主记录', 'Host record'), report: msg('Agent 报告', 'Agent report'), none: msg('无运行记录', 'No run record') }[evidence])),
+            { host: msg('宿主记录', 'Host record'), report: msg('Agent 报告', 'Agent report'), none: msg('无运行记录', 'No run record') }[evidence]),
+          controllerCount > 1 && row.ownerControllerIndex ? h(React.Fragment, null,
+            h('span', { className: 'pg-inspector-meta-sep', 'aria-hidden': true }, '·'),
+            h('span', { className: 'pg-inspector-meta-item' }, msg(`主控 #${row.ownerControllerIndex}`, `Controller #${row.ownerControllerIndex}`))) : null),
         time ? h('time', { className: 'pg-inspector-meta-item', dateTime: time.dateTime, title: time.title },
           time.duration ? msg(`本轮开始于 ${time.title} · 本轮用时 ${time.duration}`, `Run started ${time.title} · Current run ${time.duration}`) : time.label) : null),
       captionText && !genericHistoricalCaption && !duplicateHistoricalCaption ? h('p', { className: 'pg-note' }, captionText) : null,
       h('div', { className: 'pg-actions pg-inspector-actions' },
         openConversation ? h('button', { type: 'button', className: 'pg-button pg-inspector-primary', onClick: open }, openConversationLabel) : null,
+        onFollowUpInActive ? h('button', { type: 'button', className: 'pg-button', onClick: onFollowUpInActive }, msg('交给当前主控跟进', 'Follow up in active controller')) : null,
         openHistory ? h('button', { type: 'button', className: 'pg-button', onClick: openHistory }, msg('查看提交记录', 'View submission history')) : null),
       output || historicalSummary ? h('section', { className: 'pg-controller-result' },
         h('div', { className: 'pg-controller-result-head' },

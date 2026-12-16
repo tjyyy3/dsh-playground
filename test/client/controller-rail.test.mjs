@@ -1039,3 +1039,69 @@ test('[B25] right-rail scroll-fade observes inner content box and updates on sam
   tree = view.update();
   assert.equal(scrollWrap(tree).props['data-scroll-more'], undefined);
 });
+
+test('[M1] right-rail shows controller index pill only in multi-controller workspaces and routes cross-controller follow-up', async (t) => {
+  for (const [language, quickPill, inspectorPill, followUpLabel] of [
+    ['zh', '主控 #1', '主控 #1', '交给当前主控跟进'],
+    ['en', 'Ctrl #1', 'Controller #1', 'Follow up in active controller'],
+  ]) await t.test(language, async (t) => {
+    const followed = [];
+    const opened = [];
+    const siblingRow = {
+      childId: 'c1-child',
+      label: 'C1 Worker',
+      state: 'settled',
+      mode: 'continuable',
+      challenge: railChallenge,
+      ownerControllerId: 'ctrl-1',
+      ownerControllerIndex: 1,
+    };
+    const panel = await codexSidebarFixture(t, undefined, {
+      browser: { localStorage: { getItem: (key) => key.endsWith('ui-language') ? language : null } },
+      inspectController: async () => ({
+        kind: 'existing',
+        sessionId: 'controller',
+        archived: false,
+        blank: false,
+        controllers: [
+          { sessionId: 'ctrl-1', index: 1, archived: false, blank: false },
+          { sessionId: 'controller', index: 2, archived: false, blank: false },
+        ],
+      }),
+      taskRows: [siblingRow],
+    });
+    panel.props.openTask = async (target) => { opened.push(target); };
+    const { f } = panel;
+    const quickList = f.expand(f.find(panel.sidebar(), (n) => n.type?.name === 'WorkspaceTaskQuickList'), ['WorkspaceTaskQuickList'], 'm1-quick');
+    assert.ok(text(quickList).includes(quickPill), `${language} quick list shows ${quickPill} when controllerCount > 1`);
+
+    const inspector = panel.selectTask('c1-child');
+    assert.ok(text(inspector).includes(inspectorPill), `${language} inspector shows ${inspectorPill}`);
+    const followBtn = buttonLabeled(f, inspector, followUpLabel);
+    assert.ok(followBtn, `${language} inspector renders ${followUpLabel} for sibling controller task`);
+
+    // Opening the sibling child passes its ownerControllerId as parentSessionId.
+    const openChildBtn = buttonLabeled(f, inspector, language === 'zh' ? '打开子智能体对话' : 'Open subagent chat');
+    assert.ok(openChildBtn);
+    await openChildBtn.props.onClick();
+    assert.deepEqual(opened[0], { parentSessionId: 'ctrl-1', childSessionId: 'c1-child', mode: 'continuable' });
+
+    // Clicking follow-up triggers draft prefill into the active controller.
+    await followBtn.props.onClick();
+    const slot = f.find(panel.render(), (n) => n.props?.name === 'playground.controller.session');
+    assert.ok(slot.props.data.pendingDraft?.prompt.includes('C1 Worker'));
+    followed.push(slot.props.data.pendingDraft.prompt);
+    assert.equal(followed.length, 1);
+  });
+
+  // Single-controller workspace hides the controller index pill completely.
+  const singlePanel = await codexSidebarFixture(t, undefined, {
+    taskRows: [{ childId: 'solo', label: 'Solo worker', state: 'running', challenge: railChallenge, ownerControllerId: 'controller', ownerControllerIndex: 1 }],
+  });
+  const singleQuick = singlePanel.f.expand(
+    singlePanel.f.find(singlePanel.sidebar(), (n) => n.type?.name === 'WorkspaceTaskQuickList'),
+    ['WorkspaceTaskQuickList'],
+    'm1-single',
+  );
+  assert.doesNotMatch(text(singleQuick), /主控 #1|Ctrl #1/);
+});

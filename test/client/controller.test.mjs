@@ -1354,3 +1354,115 @@ test('[B27] ControllerSessionContent prefills pending score-analysis draft and f
   f.find(revealedNotice, (node) => node.props?.['aria-label'] === '关闭提示').props.onClick();
   assert.equal(dismissed, true);
 });
+
+test('[M1] ControllerSwitcher switches controllers, creates new controllers, shows dismissible blankNotice, and offers archived recovery', async (t) => {
+  for (const [language, newLabel, blankPattern] of [
+    ['zh', '+ 新建主控', /主控已就绪/],
+    ['en', '+ New controller', /Controller ready/],
+  ]) await t.test(language, async (t) => {
+    const storage = new Map([['dsh-playground.ui-language', language]]);
+    const openCalls = [];
+    let currentInspection = {
+      kind: 'existing',
+      sessionId: 'controller',
+      archived: false,
+      blank: true,
+      controllers: [
+        { sessionId: 'ctrl-1', index: 1, archived: false, blank: false, title: 'Playground 主控 · One' },
+        { sessionId: 'controller', index: 2, archived: false, blank: true, title: 'Playground 主控 #2 · One' },
+      ],
+    };
+    const panel = await codexSidebarFixture(t, undefined, {
+      browser: {
+        localStorage: {
+          getItem: (key) => storage.has(key) ? storage.get(key) : null,
+          setItem: (key, value) => storage.set(key, String(value)),
+        },
+      },
+      inspectController: async () => currentInspection,
+    });
+    panel.props.openController = async (input) => {
+      openCalls.push(input);
+      if (input.createNew) {
+        currentInspection = {
+          ...currentInspection,
+          sessionId: 'ctrl-3',
+          blank: true,
+          controllers: [...currentInspection.controllers, { sessionId: 'ctrl-3', index: 3, archived: false, blank: true }],
+        };
+        return { kind: 'opened', sessionId: 'ctrl-3', created: true, blank: true };
+      }
+      const target = input.preferredSessionId || 'ctrl-1';
+      currentInspection = { ...currentInspection, sessionId: target, blank: target === 'controller' };
+      return { kind: 'opened', sessionId: target, created: false, blank: target === 'controller' };
+    };
+    const { f } = panel;
+
+    // Zero-message blankNotice appears when blank: true and dismisses cleanly.
+    const blankBanner = () => f.find(panel.stage(), (n) => n.props?.['data-blank-controller-notice'] === 'true');
+    assert.ok(blankBanner());
+    assert.match(text(blankBanner()), blankPattern);
+    f.find(blankBanner(), (n) => n.type === 'button').props.onClick();
+    assert.equal(blankBanner(), undefined);
+
+    // ControllerSwitcher opens menu, switches to ctrl-1 (persisting active controller), and triggers + New controller.
+    const switcher = () => {
+      const slot = f.find(panel.render(), (n) => n.props?.name === 'playground.controller.session');
+      return f.expand(slot.props.data.switcher, ['ControllerSwitcher'], 'm1-switcher');
+    };
+    const trigger = f.find(switcher(), (n) => n.props?.className === 'pg-controller-switcher-btn');
+    assert.equal(trigger.props['aria-haspopup'], 'menu');
+    trigger.props.onClick();
+    const menu = f.find(switcher(), (n) => n.props?.role === 'menu');
+    assert.ok(menu);
+    const items = findAll(menu, (n) => n.props?.role === 'menuitemradio');
+    assert.equal(items.length, 2);
+    assert.equal(items[1].props['aria-checked'], true);
+
+    await items[0].props.onClick();
+    await settle();
+    assert.ok(openCalls.some((c) => c.preferredSessionId === 'ctrl-1' && c.createIfMissing === false));
+    assert.equal(JSON.parse(storage.get('playground.controller.activeByWorkspace')).ws, 'ctrl-1');
+
+    // Reopen menu and click + New controller -> calls openController with createNew: true.
+    f.find(switcher(), (n) => n.props?.className === 'pg-controller-switcher-btn').props.onClick();
+    const createBtn = buttonLabeled(f, switcher(), newLabel);
+    assert.ok(createBtn);
+    await createBtn.props.onClick();
+    await settle();
+    assert.ok(openCalls.some((c) => c.createNew === true));
+  });
+
+  // Archived controller state offers + 新建主控 recovery button calling createNew: true.
+  const archivedOpenCalls = [];
+  const f = await clientFixture(t);
+  const cleanups = [];
+  t.after(() => cleanups.forEach((fn) => fn?.()));
+  const Main = f.registrations.get('main').Component;
+  const props = {
+    controllerSelection: { view: 'controller', workspaceId: 'one' },
+    useControllerTarget: (fn) => fn(null),
+    useWorkspaces: (fn) => fn({ phase: 'ready', items: [{ workspaceId: 'one', title: 'One' }] }),
+    useSessions: (fn) => fn({ ids: [], byId: {} }),
+    inspectController: async () => ({
+      kind: 'existing', sessionId: 'old-archived', archived: true, blank: false,
+      controllers: [{ sessionId: 'old-archived', index: 1, archived: true, blank: false }],
+    }),
+    openController: async (input) => {
+      archivedOpenCalls.push(input);
+      return { kind: 'opened', sessionId: 'fresh-ctrl', created: true, blank: true };
+    },
+    openControllerChat: async () => {},
+    controllerTasks: async () => ({ kind: 'ready', rows: [] }),
+    renderSlot: (name, data) => ({ type: 'slot', props: { name, data, children: [] } }),
+  };
+  let tree = f.render(Main, props);
+  f.effects.splice(0).forEach((effect) => cleanups.push(effect()));
+  await settle();
+  tree = f.render(Main, props);
+  const recoverBtn = buttonLabeled(f, tree, '+ 新建主控');
+  assert.ok(recoverBtn, 'archived state renders + 新建主控 recovery button');
+  await recoverBtn.props.onClick();
+  await settle();
+  assert.ok(archivedOpenCalls.some((c) => c.createNew === true));
+});

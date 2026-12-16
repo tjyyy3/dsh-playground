@@ -135,24 +135,35 @@ test('inspection reports registered delegation providers across controller lifec
   ]) await t.test(name, async (t) => {
     const f = await fixture(t);
     Object.assign(f.options, options);
-    assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'absent', codex, delegation });
+    assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'absent', controllers: [], codex, delegation });
     f.put('one', 'controller', f.snapshot({ workspaceId: 'one', sessionId: 'controller' }, undefined, true));
-    assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'incomplete', sessionId: 'controller', codex, delegation });
+    assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), {
+      kind: 'existing', sessionId: 'controller', archived: false, blank: true,
+      controllers: [{ sessionId: 'controller', index: 1, archived: false, blank: true }], codex, delegation,
+    });
     f.disk.get('controller').values.sessionListMetadata.blank = false;
-    assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'existing', sessionId: 'controller', archived: false, codex, delegation });
+    assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), {
+      kind: 'existing', sessionId: 'controller', archived: false, blank: false,
+      controllers: [{ sessionId: 'controller', index: 1, archived: false, blank: false }], codex, delegation,
+    });
     f.archived.push('controller');
-    assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'existing', sessionId: 'controller', archived: true, codex, delegation });
+    assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), {
+      kind: 'existing', sessionId: 'controller', archived: true, blank: false,
+      controllers: [{ sessionId: 'controller', index: 1, archived: true, blank: false }], codex, delegation,
+    });
   });
 });
 
 test('the first challenge initializes a new controller with no dummy welcome prompt', async (t) => {
   const f = await fixture(t);
   const opened = await f.controller.open({ workspaceId: 'one', createIfMissing: true, expectedSessionId: null, deferWelcome: true });
-  assert.deepEqual(opened, { kind: 'opened', sessionId: 'session-1', created: true });
+  assert.deepEqual(opened, { kind: 'opened', sessionId: 'session-1', created: true, blank: true });
   assert.deepEqual(f.promptRequests, []);
   assert.deepEqual(f.disk.get(opened.sessionId).values.playgroundController, { workspaceId: 'one', sessionId: opened.sessionId });
   assert.equal(f.disk.get(opened.sessionId).values.sessionListMetadata.blank, true);
-  assert.equal((await f.controller.inspect({ workspaceId: 'one' })).kind, 'incomplete');
+  const inspected = await f.controller.inspect({ workspaceId: 'one' });
+  assert.equal(inspected.kind, 'existing');
+  assert.equal(inspected.blank, true);
 
   const request = { ...handoff, sessionId: opened.sessionId, initialize: true };
   assert.deepEqual(await f.controller.dispatch(request), { kind: 'accepted', sessionId: opened.sessionId });
@@ -163,16 +174,16 @@ test('the first challenge initializes a new controller with no dummy welcome pro
   assert.match(f.promptRequests[0].content[0].text, /本地解题无需登录 Playground.*仅在用户明确要求提交评测或查看个人记录时/);
   assert.match(f.controller.context(f.live.get(opened.sessionId).agent), /local solution work do not require Playground sign-in.*only when the user explicitly requests evaluation submission or personal history/);
   assert.equal(f.disk.get(opened.sessionId).values.sessionListMetadata.blank, false);
-  assert.deepEqual(await open(f.restart(), 'one', false), { ...opened, created: false });
+  assert.deepEqual(await open(f.restart(), 'one', false), { kind: 'opened', sessionId: 'session-1', created: false, blank: false });
   assert.deepEqual(f.createRequests, [{ workspaceId: 'one' }]);
   assert.equal(f.promptRequests.length, 1);
 });
 
-test('a cold incomplete controller uses the first challenge to finish setup in the same chat', async (t) => {
+test('a cold blank controller uses the first challenge without creating another chat', async (t) => {
   const f = await fixture(t);
   f.put('one', handoff.sessionId, f.snapshot({ workspaceId: 'one', sessionId: handoff.sessionId }, undefined, true));
   assert.deepEqual(await f.controller.open({ workspaceId: 'one', createIfMissing: true,
-    expectedSessionId: handoff.sessionId, deferWelcome: true }), { kind: 'opened', sessionId: handoff.sessionId, created: false });
+    expectedSessionId: handoff.sessionId, deferWelcome: true }), { kind: 'opened', sessionId: handoff.sessionId, created: false, blank: true });
   assert.deepEqual(f.promptRequests, []);
   assert.equal((await f.controller.dispatch({ ...handoff, initialize: true })).kind, 'accepted');
   assert.equal(f.promptRequests.length, 1);
@@ -187,7 +198,8 @@ test('a rejected, uncertain or unsaved first challenge retries its exact prompt 
   f.options.rejectPrompt = true;
   assert.equal((await f.controller.dispatch(request)).code, 'dispatch_rejected');
   assert.equal(f.disk.get(opened.sessionId).values.sessionListMetadata.blank, true);
-  assert.equal((await f.controller.inspect({ workspaceId: 'one' })).kind, 'incomplete');
+  assert.equal((await f.controller.inspect({ workspaceId: 'one' })).kind, 'existing');
+  assert.equal((await f.controller.inspect({ workspaceId: 'one' })).blank, true);
   f.options.rejectPrompt = false;
   f.options.loseAcknowledgement = true;
   await assert.rejects(f.controller.dispatch(request), /acknowledgement lost/);
@@ -202,7 +214,7 @@ test('a rejected, uncertain or unsaved first challenge retries its exact prompt 
   assert.deepEqual(f.promptRequests.map(({ sessionId, requestId }) => [sessionId, requestId]),
     Array(4).fill([opened.sessionId, `playground-dispatch:${handoff.requestId}`]));
   assert.ok(f.promptRequests.every(({ content }) => !content[0].text.includes('只回复')));
-  assert.deepEqual(await open(f.restart(), 'one', false), { ...opened, created: false });
+  assert.deepEqual(await open(f.restart(), 'one', false), { kind: 'opened', sessionId: 'session-1', created: false, blank: false });
   assert.equal(f.createRequests.length, 1);
 });
 
@@ -211,12 +223,13 @@ test('deferred setup retains a failed marker and refuses a stale confirmation wi
   const input = { workspaceId: 'one', createIfMissing: true, expectedSessionId: null, deferWelcome: true };
   f.options.markerFails = true;
   assert.equal((await f.controller.open(input)).code, 'controller_init_failed');
+  // While marker failed and partial is pending, dispatch without initialize is rejected as incomplete.
+  assert.equal((await f.controller.dispatch({ ...handoff, sessionId: 'session-1' })).code, 'controller_init_required');
   f.options.markerFails = false;
   assert.equal((await f.controller.open(input)).code, 'controller_changed');
   assert.equal((await f.controller.open({ ...input, expectedSessionId: 'session-1' })).kind, 'opened');
   assert.deepEqual(f.promptRequests, []);
   assert.equal(f.createRequests.length, 1);
-  assert.equal((await f.controller.dispatch({ ...handoff, sessionId: 'session-1' })).code, 'controller_init_required');
   assert.equal((await f.controller.dispatch({ ...handoff, initialize: true })).code, 'controller_changed');
   f.options.challengeGated = true;
   assert.equal((await f.controller.dispatch({ ...handoff, sessionId: 'session-1', initialize: true })).code, 'content_gated');
@@ -256,15 +269,13 @@ test('handoff resumes the exact initialized workspace controller and queues a re
   assert.match(f.promptRequests[0].content[0].text, /"a b\/c".*子智能体.*专用子目录.*不授权提交评测/);
 });
 
-test('handoff rejects missing, archived, stale, conflicting and uninitialized controller targets', async (t) => {
+test('handoff rejects missing, archived, stale, conflicting and incomplete controller targets', async (t) => {
   const f = await fixture(t);
   const { workspaceId, sessionId } = handoff;
   const marker = { workspaceId, sessionId };
   assert.equal((await f.controller.dispatch({ ...handoff, workspaceId: 'removed' })).code, 'workspace_missing');
   assert.equal((await f.controller.dispatch(handoff)).code, 'controller_missing');
-  f.put(workspaceId, sessionId, f.snapshot(marker, undefined, true));
-  assert.equal((await f.controller.dispatch(handoff)).code, 'controller_init_required');
-  f.disk.set(sessionId, f.snapshot(marker));
+  f.put(workspaceId, sessionId, f.snapshot(marker));
   assert.equal((await f.controller.dispatch({ ...handoff, sessionId: 'wrong' })).code, 'controller_changed');
   f.archived.push(sessionId);
   assert.equal((await f.controller.dispatch(handoff)).code, 'controller_archived');
@@ -272,7 +283,9 @@ test('handoff rejects missing, archived, stale, conflicting and uninitialized co
   f.options.resumeCwd = f.workspaces[1].path;
   assert.equal((await f.controller.dispatch(handoff)).code, 'workspace_mismatch');
   f.live.delete(sessionId);
-  f.put(workspaceId, 'second', f.snapshot({ workspaceId, sessionId: 'second' }));
+  f.options.resumeCwd = undefined;
+  // A controller with playgroundTask evidence still blocks with controller_conflict.
+  f.put(workspaceId, 'conflicting', f.snapshot({ workspaceId, sessionId: 'conflicting' }, f.task));
   assert.equal((await f.controller.dispatch(handoff)).code, 'controller_conflict');
   assert.deepEqual(f.promptRequests, []);
   assert.deepEqual(f.createRequests, []);
@@ -343,7 +356,7 @@ test('competition handoff reopens an explicitly linked challenge and retries the
   assert.ok(!f.promptRequests[0].content[0].text.includes('period-9'));
 });
 
-test('controller setup for a notice only acts on the absence or exact partial chat the user confirmed', async (t) => {
+test('controller setup for a notice only acts on the absence or exact chat the user confirmed', async (t) => {
   const f = await fixture(t);
   const create = (expectedSessionId) => f.controller.open({ workspaceId: 'one', createIfMissing: true, expectedSessionId });
   assert.equal((await create('missing-partial')).code, 'controller_changed');
@@ -352,9 +365,8 @@ test('controller setup for a notice only acts on the absence or exact partial ch
   assert.equal((await create('previous')).code, 'controller_changed');
   assert.deepEqual(f.createRequests, []);
   assert.deepEqual(f.promptRequests, []);
-  assert.equal((await create('replacement')).sessionId, 'replacement');
-  assert.match(f.promptRequests[0].content[0].text, /只回复/);
-  assert.equal(f.promptRequests.length, 1);
+  assert.deepEqual(await create('replacement'), { kind: 'opened', sessionId: 'replacement', created: false, blank: true });
+  assert.deepEqual(f.promptRequests, []);
 });
 
 test('a deleted or unverifiable linked child blocks the notice and preserves ownership without another prompt', async (t) => {
@@ -453,7 +465,7 @@ test('inspect reads workspace projections a few at a time and still reports the 
       return await read.call(f.ctx.sessionController, request, signal);
     } finally { active -= 1; }
   };
-  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'absent', codex: 'registered', delegation: 'available' });
+  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'absent', controllers: [], codex: 'registered', delegation: 'available' });
   assert.equal(reads.length, 20);
   assert.ok(peak > 1 && peak <= 8, `at most 8 reads at once, got ${peak}`);
   // With two blocking sessions, the earlier one in workspace order is reported, as with one-by-one reads.
@@ -496,7 +508,7 @@ test('inspect returns the first confirmed blocker while later speculative reads 
 test('explicit concurrent creation writes one native session and cold reopening keeps its id', async (t) => {
   const f = await fixture(t);
   f.put('one', 'challenge', f.snapshot(null, f.task));
-  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'absent', codex: 'registered', delegation: 'available' });
+  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'absent', controllers: [], codex: 'registered', delegation: 'available' });
   assert.equal((await open(f.controller, 'one', false)).code, 'controller_missing');
   let finishFlush;
   f.options.flushGate = new Promise((resolve) => { finishFlush = resolve; });
@@ -510,23 +522,18 @@ test('explicit concurrent creation writes one native session and cold reopening 
   assert.equal(settled, false);
   finishFlush();
   const results = await Promise.all([first, second]);
-  assert.deepEqual(results, [{ kind: 'opened', sessionId: 'session-1', created: true }, { kind: 'opened', sessionId: 'session-1', created: false }]);
-  assert.equal(f.promptRequests.length, 1);
-  const [prompt] = f.promptRequests;
-  assert.equal(prompt.sessionId, 'session-1');
-  assert.equal(prompt.mode, 'queue');
-  assert.equal(prompt.content.length, 1);
-  assert.match(prompt.content[0].text, /只回复.+请勿调用工具、查看文件、派发任务或提交/);
-  assert.equal(f.disk.get('session-1').values.sessionListMetadata.blank, false);
+  assert.deepEqual(results, [{ kind: 'opened', sessionId: 'session-1', created: true, blank: true }, { kind: 'opened', sessionId: 'session-1', created: false, blank: true }]);
+  assert.deepEqual(f.promptRequests, []);
+  assert.equal(f.disk.get('session-1').values.sessionListMetadata.blank, true);
   assert.equal((await open(f.controller, 'one', false)).sessionId, 'session-1');
   const other = await open(f.controller, 'two');
   assert.equal(other.sessionId, 'session-2');
   assert.deepEqual(f.createRequests, [{ workspaceId: 'one' }, { workspaceId: 'two' }]);
   assert.deepEqual(f.disk.get('challenge').values.playgroundTask, f.task);
   const cold = f.restart();
-  assert.deepEqual(await open(cold, 'one', false), { kind: 'opened', sessionId: 'session-1', created: false });
-  assert.deepEqual(await open(cold, 'two', false), { kind: 'opened', sessionId: 'session-2', created: false });
-  assert.deepEqual(f.promptRequests.map(({ sessionId }) => sessionId), ['session-1', 'session-2']);
+  assert.deepEqual(await open(cold, 'one', false), { kind: 'opened', sessionId: 'session-1', created: false, blank: true });
+  assert.deepEqual(await open(cold, 'two', false), { kind: 'opened', sessionId: 'session-2', created: false, blank: true });
+  assert.deepEqual(f.promptRequests, []);
 });
 
 test('a cancelled dispatch waits behind initialization and sends no prompt', async (t) => {
@@ -561,12 +568,12 @@ test('a cancelled dispatch waits behind initialization and sends no prompt', asy
   } finally {
     finishFlush.resolve();
   }
-  assert.deepEqual(await opening, { kind: 'opened', sessionId: 'session-1', created: true });
+  assert.deepEqual(await opening, { kind: 'opened', sessionId: 'session-1', created: true, blank: true });
   await assert.rejects(cancelled, { name: 'AbortError' });
-  assert.deepEqual(f.promptRequests.map(({ requestId }) => requestId), ['playground-controller:session-1']);
+  assert.deepEqual(f.promptRequests, []);
   assert.deepEqual(await f.controller.dispatch(request), { kind: 'accepted', sessionId: 'session-1' });
   assert.deepEqual(f.promptRequests.map(({ requestId }) => requestId),
-    ['playground-controller:session-1', `playground-dispatch:${request.requestId}`]);
+    [`playground-dispatch:${request.requestId}`]);
 });
 
 test('forks do not own inherited controller markers and archived controllers are never replaced', async (t) => {
@@ -576,8 +583,11 @@ test('forks do not own inherited controller markers and archived controllers are
   f.put('one', 'fork', f.snapshot(marker));
   f.archived.push('original');
   f.options.codex = false;
-  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }),
-    { kind: 'existing', sessionId: 'original', archived: true, codex: 'unavailable', delegation: 'unavailable' });
+  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), {
+    kind: 'existing', sessionId: 'original', archived: true, blank: false,
+    controllers: [{ sessionId: 'original', index: 1, archived: true, blank: false }],
+    codex: 'unavailable', delegation: 'unavailable',
+  });
   assert.deepEqual((await open(f.controller)).sessionIds, ['original']);
   assert.equal((await open(f.controller)).code, 'controller_archived');
   assert.deepEqual(f.createRequests, []);
@@ -605,7 +615,10 @@ test('unknown, migrated, wrong-workspace and conflicting records cannot justify 
   assert.equal((await open(f.controller)).code, 'controller_conflict');
   f.disk.set('legacy', f.snapshot({ workspaceId: 'one', sessionId: 'legacy' }));
   f.put('one', 'other', f.snapshot({ workspaceId: 'one', sessionId: 'other' }));
-  assert.deepEqual((await open(f.controller)).sessionIds, ['legacy', 'other']);
+  const openedMulti = await open(f.controller);
+  assert.equal(openedMulti.kind, 'opened');
+  assert.equal(openedMulti.sessionId, 'other');
+  assert.equal(openedMulti.created, false);
   assert.deepEqual(f.createRequests, []);
 });
 
@@ -629,39 +642,36 @@ test('partial initialization retains its native id and can retry until persisten
   assert.deepEqual(f.createRequests, [{ workspaceId: 'one' }]);
 });
 
-test('a cold command-only controller requires explicit initialization and keeps the original session', async (t) => {
+test('a cold blank controller opens directly without sending a welcome prompt', async (t) => {
   const f = await fixture(t);
   const sessionId = 'old-controller';
   f.put('one', sessionId, f.snapshot({ workspaceId: 'one', sessionId }, undefined, true));
-  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), { kind: 'incomplete', sessionId, codex: 'registered', delegation: 'available' });
-  const blocked = await open(f.controller, 'one', false);
-  assert.equal(blocked.code, 'controller_init_required');
-  assert.deepEqual(blocked.sessionIds, [sessionId]);
-  assert.deepEqual(f.promptRequests, []);
-  const initialized = { kind: 'opened', sessionId, created: false };
-  assert.deepEqual(await open(f.controller), initialized);
-  assert.deepEqual(await open(f.restart(), 'one', false), initialized);
+  assert.deepEqual(await f.controller.inspect({ workspaceId: 'one' }), {
+    kind: 'existing', sessionId, archived: false, blank: true,
+    controllers: [{ sessionId, index: 1, archived: false, blank: true }],
+    codex: 'registered', delegation: 'available',
+  });
+  const reopened = { kind: 'opened', sessionId, created: false, blank: true };
+  assert.deepEqual(await open(f.controller, 'one', false), reopened);
+  assert.deepEqual(await open(f.controller), reopened);
+  assert.deepEqual(await open(f.restart(), 'one', false), reopened);
   assert.deepEqual(f.createRequests, []);
-  assert.deepEqual(f.promptRequests.map((request) => request.sessionId), [sessionId]);
+  assert.deepEqual(f.promptRequests, []);
 });
 
-test('an initialization retry reuses the request id and skips prompting after a turn starts', async (t) => {
+test('a flush failure during creation keeps the partial controller and retries without creating another', async (t) => {
   const f = await fixture(t);
-  f.options.rejectPrompt = true;
-  const rejected = await open(f.controller);
-  assert.equal(rejected.code, 'controller_init_failed');
-  assert.deepEqual(rejected.sessionIds, ['session-1']);
-  assert.equal(f.disk.get('session-1').values.sessionListMetadata.blank, true);
-  f.options.rejectPrompt = false;
-  f.options.loseAcknowledgement = true;
-  const uncertain = await open(f.controller);
-  assert.equal(uncertain.code, 'controller_init_failed');
-  assert.deepEqual(uncertain.sessionIds, rejected.sessionIds);
-  assert.equal(f.promptRequests.length, 2);
-  assert.equal(f.promptRequests[0].requestId, f.promptRequests[1].requestId);
-  assert.equal(f.admitted.size, 1);
-  assert.equal((await open(f.controller)).sessionId, 'session-1');
-  assert.equal(f.promptRequests.length, 2);
+  f.options.flush = false;
+  const failed = await open(f.controller);
+  assert.equal(failed.code, 'controller_init_failed');
+  assert.deepEqual(failed.sessionIds, ['session-1']);
+  assert.equal((await f.controller.inspect({ workspaceId: 'one' })).kind, 'incomplete');
+  assert.equal((await open(f.controller, 'one', false)).code, 'controller_init_required');
+  // Even with createNew: true, retrying finishes the pending partial instead of creating an orphan.
+  f.options.flush = true;
+  const retried = await f.controller.open({ workspaceId: 'one', createNew: true });
+  assert.deepEqual(retried, { kind: 'opened', sessionId: 'session-1', created: true, blank: true });
+  assert.deepEqual(f.promptRequests, []);
   assert.equal((await open(f.restart(), 'one', false)).sessionId, 'session-1');
   assert.deepEqual(f.createRequests, [{ workspaceId: 'one' }]);
 });
@@ -773,7 +783,7 @@ test('promotion preserves a nonblank conversation and is idempotent', async (t) 
   f.workspaces[0].sessionIds.push(sessionId);
   f.live.set(sessionId, { agent: { id: sessionId, session: { id: sessionId, cwd: f.workspaces[0].path } }, marker: controllerProjection.init({ id: sessionId }, 0), blank: false });
   const result = await f.controller.promote({ sessionId });
-  assert.deepEqual(result, { kind: 'opened', sessionId, created: false });
+  assert.deepEqual(result, { kind: 'opened', sessionId, created: false, blank: false });
   assert.deepEqual(await f.controller.promote({ sessionId }), result);
   assert.equal(f.promptRequests.length, 0);
   assert.equal(f.createRequests.length, 0);
@@ -789,7 +799,9 @@ test('promotion refuses challenge evidence and serializes with creation', async 
   assert.equal((await f.controller.promote({ sessionId })).code, 'controller_conflict');
   entry.task = { task: null };
   const [promoted, opened] = await Promise.all([f.controller.promote({ sessionId }), open(f.controller)]);
-  assert.equal(promoted.sessionId, opened.sessionId);
+  assert.equal(promoted.kind, 'opened');
+  assert.equal(promoted.sessionId, sessionId);
+  assert.equal(opened.kind, 'opened');
   assert.ok(f.createRequests.length <= 1);
 });
 
@@ -887,7 +899,7 @@ test('structured notice stop reasons survive projection replay and controller re
   assert.ok(result.rows.every((row) => row.state === 'settled' && !row.liveEnd));
   assert.ok(result.rows.every((row) => row.noticeIsHistorical === true));
   assert.equal(f.createRequests.length, 1);
-  assert.equal(f.promptRequests.length, 1);
+  assert.equal(f.promptRequests.length, 0);
   assert.equal(controllerNoticesProjection.stateVersion, 2);
 });
 
@@ -929,7 +941,7 @@ test('an earlier notice is historical while a newer round runs and after its obs
   assert.equal(row.terminalText, 'earlier result');
   assert.equal(row.noticeIsHistorical, true, 'An unchanged notice from before this run remains historical after its end');
   assert.equal(f.createRequests.length, 1);
-  assert.equal(f.promptRequests.length, 1);
+  assert.equal(f.promptRequests.length, 0);
 });
 
 test('passive resident local running evidence wins while idle, absent and external status prove no outcome', async (t) => {
@@ -956,7 +968,7 @@ test('passive resident local running evidence wins while idle, absent and extern
   assert.equal(result.rows[0].liveEnd, undefined);
   assert.equal(f.live.has(sessionId), false, 'reading tasks does not activate the cold parent');
   assert.equal(f.createRequests.length, 1);
-  assert.equal(f.promptRequests.length, 1);
+  assert.equal(f.promptRequests.length, 0);
 });
 
 test('a newer resident round keeps the previously observed end as history without dispatching', async (t) => {
@@ -971,7 +983,7 @@ test('a newer resident round keeps the previously observed end as history withou
   assert.equal(after.state, 'running');
   assert.deepEqual(after.liveEnd, before.liveEnd);
   assert.equal(f.createRequests.length, 1);
-  assert.equal(f.promptRequests.length, 1);
+  assert.equal(f.promptRequests.length, 0);
 });
 
 test('only owned first user input with the exact Mnemon marker is grouped as maintenance', async (t) => {
@@ -1044,7 +1056,7 @@ test('explicit child associations and separate results survive cold rereads with
   assert.deepEqual(await f.controller.tasks({ workspaceId: 'two', sessionId }), { kind: 'unavailable' });
   assert.equal(f.live.has(sessionId), false);
   assert.equal(f.createRequests.length, 1);
-  assert.equal(f.promptRequests.length, 1);
+  assert.equal(f.promptRequests.length, 0);
 });
 
 test('association replay rejects inherited, foreign and malformed records and never relinks a child', () => {
@@ -1359,7 +1371,7 @@ test('[collaboration] same-challenge partial updates trim text, preserve omitted
   const cold = await f.restart().tasks({ workspaceId: 'one', sessionId: f.sessionId });
   assert.deepEqual(cold.rows.find(({ childId }) => childId === 'solve').collaboration, row.collaboration);
   assert.equal(f.live.size, 0);
-  assert.equal(f.promptRequests.length, 1);
+  assert.equal(f.promptRequests.length, 0);
 });
 
 test('[collaboration] single-line and collection limits are validated before any association is returned', async (t) => {
@@ -1399,7 +1411,7 @@ test('[collaboration] dependency and review targets must be explicit linked dire
   f.entry.marker = { ...f.entry.marker, taskChallenges: { ...f.entry.marker.taskChallenges, plan: foreign } };
   assert.equal((await f.link('solve', { depends_on: ['plan'] })).code, 'invalid_collaboration');
   assert.equal((await f.link('solve', { reviews: [{ child_id: 'plan' }] })).code, 'invalid_collaboration');
-  assert.equal(f.promptRequests.length, 1);
+  assert.equal(f.promptRequests.length, 0);
 });
 
 test('[collaboration] dependencies reject transitive cycles and explicit clearing permits a new order', async (t) => {
@@ -1519,7 +1531,7 @@ test('[collaboration] complete history validates old dependencies and cycles aft
   children.shift();
   assert.equal((await f.controller.linkTask({ child_id: 'child-101', challenge_id: 'same', depends_on: ['child-0'] }, exec)).code, 'invalid_collaboration');
   assert.equal(entry.marker, before);
-  assert.equal(f.promptRequests.length, 1);
+  assert.equal(f.promptRequests.length, 0);
 });
 
 test('[collaboration] default rows recover evicted metadata without changing row limits or waking children', async (t) => {
@@ -1844,7 +1856,7 @@ test('[collaboration] updating a known direct child at the history limit needs n
     { agent: entry.agent, signal: new AbortController().signal });
   assert.equal(result.kind, 'associated');
   assert.equal(entry.marker.taskChallenges['child-0'].collaboration.statusLine, 'Review ready');
-  assert.equal(f.promptRequests.length, 1);
+  assert.equal(f.promptRequests.length, 0);
 });
 
 test('[collaboration] parallel unrelated graph updates both commit before reporting success', async (t) => {
@@ -1962,7 +1974,7 @@ test('[collaboration] a pending old report cannot restore a corrected challenge 
     { ...marker, asOfSeq: events.at(-1).seq, projected });
   assert.deepEqual(recover()['child-0'], { baseUrl: f.client.baseUrl, id: 'corrected', title: 'Same title' });
   assert.deepEqual(recover(), recover());
-  assert.equal(f.promptRequests.length, 1);
+  assert.equal(f.promptRequests.length, 0);
 });
 
 test('[panorama] observedProjection replays get_challenge, get_attempt, and handoff events with bounded dedup and fork isolation', () => {
@@ -2247,4 +2259,120 @@ test('[B24] live unlinked delegated child falls back to its own observed challen
   const lookup = await f.controller.challengeTasks({ workspaceId: 'one', sessionId, challengeId: 'ch-race' });
   assert.deepEqual(lookup.linkedChildIds, []);
   assert.deepEqual(lookup.rows, []);
+});
+
+test('[M1] multi-controller creation, naming, switching, archive fallback, and zero-message readiness', async (t) => {
+  const f = await fixture(t);
+  const first = await f.controller.open({ workspaceId: 'one', createIfMissing: true });
+  assert.deepEqual(first, { kind: 'opened', sessionId: 'session-1', created: true, blank: true });
+  assert.equal(f.live.get('session-1').title, 'Playground 主控 · One');
+  assert.deepEqual(f.promptRequests, []);
+
+  // Creating a second controller in the same workspace succeeds with #2 naming and zero prompts.
+  const second = await f.controller.open({ workspaceId: 'one', createNew: true });
+  assert.deepEqual(second, { kind: 'opened', sessionId: 'session-2', created: true, blank: true });
+  assert.equal(f.live.get('session-2').title, 'Playground 主控 #2 · One');
+  assert.deepEqual(f.promptRequests, []);
+
+  // Inspect lists both controllers in index order and defaults active to the most recently opened/created.
+  const afterSecond = await f.controller.inspect({ workspaceId: 'one' });
+  assert.equal(afterSecond.kind, 'existing');
+  assert.equal(afterSecond.sessionId, 'session-2');
+  assert.equal(afterSecond.blank, true);
+  assert.deepEqual(afterSecond.controllers.map(({ sessionId, index, archived, blank }) => ({ sessionId, index, archived, blank })), [
+    { sessionId: 'session-1', index: 1, archived: false, blank: true },
+    { sessionId: 'session-2', index: 2, archived: false, blank: true },
+  ]);
+
+  // Switching via preferredSessionId updates active controller and survives subsequent inspect calls.
+  const switched = await f.controller.open({ workspaceId: 'one', createIfMissing: false, preferredSessionId: 'session-1' });
+  assert.deepEqual(switched, { kind: 'opened', sessionId: 'session-1', created: false, blank: true });
+  assert.equal((await f.controller.inspect({ workspaceId: 'one' })).sessionId, 'session-1');
+
+  // Archiving the active controller automatically falls back to the remaining unarchived controller.
+  f.archived.push('session-1');
+  const afterArchive = await f.controller.inspect({ workspaceId: 'one', preferredSessionId: 'session-1' });
+  assert.equal(afterArchive.kind, 'existing');
+  assert.equal(afterArchive.sessionId, 'session-2');
+  assert.equal(afterArchive.archived, false);
+  assert.equal(afterArchive.controllers.find((c) => c.sessionId === 'session-1').archived, true);
+
+  // Archiving all controllers reports archived: true, and createNew: true can recover with #3.
+  f.archived.push('session-2');
+  const allArchived = await f.controller.inspect({ workspaceId: 'one' });
+  assert.equal(allArchived.kind, 'existing');
+  assert.equal(allArchived.archived, true);
+  const third = await f.controller.open({ workspaceId: 'one', createNew: true });
+  assert.deepEqual(third, { kind: 'opened', sessionId: 'session-3', created: true, blank: true });
+  assert.equal(f.live.get('session-3').title, 'Playground 主控 #3 · One');
+  assert.deepEqual(f.promptRequests, []);
+});
+
+test('[M1] workspace panorama aggregates sibling controllers and excludes them from standalone scan', async (t) => {
+  const f = await fixture(t);
+  const baseUrl = f.client.baseUrl;
+  const c1 = await f.controller.open({ workspaceId: 'one', createIfMissing: true });
+  const c2 = await f.controller.open({ workspaceId: 'one', createNew: true });
+
+  // Give each controller its own distinct subagentCatalog and observed challenges.
+  const childrenByController = {
+    [c1.sessionId]: [{ id: 'c1-child', mode: 'continuable', label: 'C1 Solver', createdAt: 100 }],
+    [c2.sessionId]: [{ id: 'c2-child', mode: 'continuable', label: 'C2 Reviewer', createdAt: 200 }],
+  };
+  const origProjections = f.ctx.sessionController.projections;
+  f.ctx.sessionController.projections = async (req, signal) => {
+    const res = await origProjections.call(f.ctx.sessionController, req, signal);
+    if (!res) return res;
+    const list = childrenByController[req.sessionId];
+    const obs = f.live.get(req.sessionId)?.observed;
+    return {
+      ...res,
+      values: {
+        ...res.values,
+        ...(list ? { subagentCatalog: list } : {}),
+        ...(obs ? { [observedKey]: observedProjection.wire.view(obs) } : {}),
+      },
+    };
+  };
+  const origStateOf = f.ctx.sessionProjections.stateOf;
+  f.ctx.sessionProjections.stateOf = (session, key) => {
+    if (key === observedKey) return f.live.get(session.id)?.observed;
+    return origStateOf(session, key);
+  };
+
+  // Link c1-child to ch-alpha and c2-child to ch-beta, plus give c1 a direct observation ch-direct-c1.
+  const exec1 = { agent: f.live.get(c1.sessionId).agent, signal: new AbortController().signal };
+  const exec2 = { agent: f.live.get(c2.sessionId).agent, signal: new AbortController().signal };
+  assert.equal((await f.controller.linkTask({ child_id: 'c1-child', challenge_id: 'ch-alpha' }, exec1)).kind, 'associated');
+  assert.equal((await f.controller.linkTask({ child_id: 'c2-child', challenge_id: 'ch-beta' }, exec2)).kind, 'associated');
+
+  let c1Obs = observedProjection.init({ id: c1.sessionId }, 0);
+  c1Obs = observedProjection.apply(c1Obs, {
+    seq: 1, time: 1000, type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_challenge', playground: { ok: true, id: 'ch-direct-c1', baseUrl, title: 'Direct C1' } } },
+  });
+  f.live.get(c1.sessionId).observed = c1Obs;
+
+  // Query panorama while active controller is c2: sees BOTH c1 and c2 tasks with ownerControllerId & index!
+  const panorama = await f.controller.tasks({ workspaceId: 'one', sessionId: c2.sessionId });
+  assert.equal(panorama.kind, 'ready');
+  assert.equal(panorama.activeControllerId, c2.sessionId);
+  assert.equal(panorama.controllers.length, 2);
+
+  const rowC1 = panorama.rows.find((r) => r.childId === 'c1-child');
+  const rowC2 = panorama.rows.find((r) => r.childId === 'c2-child');
+  const rowDirect = panorama.rows.find((r) => r.source === 'controller-direct' && r.challenge?.id === 'ch-direct-c1');
+  assert.ok(rowC1 && rowC2 && rowDirect, 'panorama includes delegated children and direct work from both controllers');
+  assert.equal(rowC1.ownerControllerId, c1.sessionId);
+  assert.equal(rowC1.ownerControllerIndex, 1);
+  assert.equal(rowC2.ownerControllerId, c2.sessionId);
+  assert.equal(rowC2.ownerControllerIndex, 2);
+  assert.equal(rowDirect.ownerControllerId, c1.sessionId);
+  assert.equal(rowDirect.ownerControllerIndex, 1);
+  assert.equal(panorama.rows.some((r) => r.source === 'standalone' && (r.childId === c1.sessionId || r.childId === c2.sessionId)), false,
+    'sibling controllers are never duplicated as standalone rows');
+
+  // Strict non-panorama query (includePanorama: false) stays scoped ONLY to the queried controller.
+  const strictC2 = await f.controller.tasks({ workspaceId: 'one', sessionId: c2.sessionId, includePanorama: false });
+  assert.deepEqual(strictC2.rows.map((r) => r.childId), ['c2-child']);
 });
