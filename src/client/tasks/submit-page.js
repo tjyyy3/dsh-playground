@@ -76,9 +76,9 @@ function resultSummary(attempt, topScore) {
 }
 
 const readerUnavailable = (code) => ['account_changed', 'authentication_required', 'identity_unknown'].includes(code);
-export const HISTORY_FRESH_MS = 60_000;
+const HISTORY_FRESH_MS = 60_000;
 
-export function scoreAnalysisPrompt(attempt, feedback, topScore) {
+function scoreAnalysisPrompt(attempt, feedback, topScore) {
   const title = cleanDetail(summaryText(msg(attempt?.challengeTitleZh || attempt?.challengeTitle, attempt?.challengeTitle || attempt?.challengeTitleZh))) || msg('Playground 赛题', 'Playground challenge');
   const challengeId = /^[a-z0-9][a-z0-9._-]{0,199}$/i.test(String(attempt?.challengeId || '')) ? String(attempt.challengeId) : '';
   const { finalScore, scoring } = attemptScore(attempt || {});
@@ -108,9 +108,11 @@ function useHistory(query, active, context, limit) {
   const [data, setData] = React.useState({});
   const current = data.scope === dataScope ? data : {};
   const dataRef = React.useRef(current);
-  dataRef.current = current;
   const activeRef = React.useRef(active);
-  activeRef.current = active;
+  React.useLayoutEffect(() => {
+    dataRef.current = current;
+    activeRef.current = active;
+  }, [current, active]);
   const invalidateReader = (errorCode) => {
     if (!dataScope.isCurrent()) return;
     dataScope.abort('history');

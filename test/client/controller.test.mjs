@@ -1297,15 +1297,60 @@ test('[B27] ControllerSessionContent prefills pending score-analysis draft and f
   assert.deepEqual(initialized, [['controller-1', 'Analyze #21']]);
   assert.deepEqual(results, [[1, 'applied']]);
 
+  // Settling or non-chat stages must NOT fire initializeDraft prematurely.
+  const settledCalls = [];
+  const gatedView = renderWithEffects(f, {
+    type: ControllerSessionContent,
+    props: { ...props, phase: 'settling', initializeDraft: (id, prompt) => { settledCalls.push([id, prompt]); return 'applied'; } },
+  }, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => gatedView.unmount());
+  gatedView.update();
+  assert.deepEqual(settledCalls, []);
+  gatedView.update({ phase: 'active', stage: 'map' });
+  assert.deepEqual(settledCalls, []);
+
+  // Returning 'stale' or 'blocked' reports the failure cleanly and reveals the wrapping copy fallback on clipboard error.
+  const blockedResults = [];
+  const blockedView = renderWithEffects(f, {
+    type: ControllerSessionContent,
+    props: {
+      ...props,
+      initializeDraft: () => 'stale',
+      pendingDraft: { id: 3, workspaceId: 'ws', prompt: 'Analyze #23', fallback: false },
+      onPendingDraftResult: (id, result) => blockedResults.push([id, result]),
+    },
+  }, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => blockedView.unmount());
+  blockedView.update();
+  assert.deepEqual(blockedResults, [[3, 'stale']]);
+
   let dismissed = false;
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async () => { throw new Error('denied'); } },
+  });
+  t.after(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: originalClipboard }));
   const fallbackTree = view.update({
     ...props,
     initializeDraft: () => 'blocked',
-    pendingDraft: { id: 2, workspaceId: 'ws', prompt: 'Analyze #22', fallback: true },
+    pendingDraft: { id: 2, workspaceId: 'ws', prompt: 'Analyze #22 full prompt', fallback: true },
     onDismissPendingDraft: () => { dismissed = true; },
   });
   assert.match(text(fallbackTree), /分析指令已就绪/);
-  assert.ok(buttonLabeled(f, fallbackTree, '复制提示词'));
-  f.find(fallbackTree, (node) => node.props?.['aria-label'] === '关闭提示').props.onClick();
+  const copyBtn = buttonLabeled(f, fallbackTree, '复制提示词');
+  assert.ok(copyBtn);
+  await copyBtn.props.onClick();
+  const revealedTree = view.update({
+    ...props,
+    initializeDraft: () => 'blocked',
+    pendingDraft: { id: 2, workspaceId: 'ws', prompt: 'Analyze #22 full prompt', fallback: true },
+    onDismissPendingDraft: () => { dismissed = true; },
+  });
+  const revealedNotice = f.find(revealedTree, (node) => node.props?.['data-revealed'] === 'true');
+  assert.ok(revealedNotice, 'clipboard failure expands prompt with data-revealed=true');
+  assert.match(text(revealedNotice), /Analyze #22 full prompt/);
+  assert.ok(buttonLabeled(f, revealedNotice, '请选中复制'));
+  f.find(revealedNotice, (node) => node.props?.['aria-label'] === '关闭提示').props.onClick();
   assert.equal(dismissed, true);
 });

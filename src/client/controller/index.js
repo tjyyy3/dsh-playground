@@ -104,9 +104,14 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
     const result = initializeDraft(sessionId, pendingDraft.prompt);
     onPendingDraftResult?.(pendingDraft.id, result);
   }, [pendingDraft?.id, pendingDraft?.fallback, displayed, phase, sessionId, expectedId, initializeDraft]);
-  const pendingDraftFallback = pendingDraft?.fallback ? h('div', { className: 'pg-controller-delegation-notice', role: 'status' },
+  const revealedPending = Boolean(pendingDraft?.fallback && copiedPending?.id === pendingDraft.id && copiedPending.status === 'failed');
+  const pendingDraftFallback = pendingDraft?.fallback ? h('div', {
+    className: 'pg-controller-delegation-notice',
+    role: 'status',
+    'data-revealed': revealedPending ? 'true' : undefined,
+  },
     h('strong', null, msg('分析指令已就绪', 'Analysis prompt ready')),
-    h('span', { title: pendingDraft.prompt }, copiedPending?.id === pendingDraft.id && copiedPending.status === 'failed'
+    h('span', { title: pendingDraft.prompt }, revealedPending
       ? pendingDraft.prompt
       : msg('输入框暂不可自动预填，可复制后粘贴发送给主控。', 'Could not prefill the composer. Copy and paste the prompt to the controller.')),
     h('button', { type: 'button', className: 'pg-button', onClick: async () => {
@@ -119,7 +124,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
       }
     } }, copiedPending?.id === pendingDraft.id && copiedPending.status === 'copied'
       ? msg('✓ 已复制', '✓ Copied')
-      : copiedPending?.id === pendingDraft.id && copiedPending.status === 'failed'
+      : revealedPending
         ? msg('请选中复制', 'Select to copy')
         : msg('复制提示词', 'Copy prompt')),
     h('button', { type: 'button', className: 'pg-controller-icon', 'aria-label': msg('关闭提示', 'Dismiss notice'),
@@ -908,9 +913,18 @@ function ControllerPanel(props) {
     setSelectedTask('');
     selectTab('controller');
   };
+  const PENDING_DRAFT_TTL_MS = 5 * 60_000;
   const analyzeScoreInController = (prompt) => {
     if (typeof prompt !== 'string' || !prompt.trim()) return;
-    setPendingDraft({ id: ++pendingDraftSeq.current, workspaceId, prompt: prompt.trim(), fallback: false });
+    setPendingDraft({
+      id: ++pendingDraftSeq.current,
+      workspaceId,
+      account: taskAccount,
+      platformBase: configuredBase,
+      createdAt: Date.now(),
+      prompt: prompt.trim(),
+      fallback: false,
+    });
     setControllerStage('chat');
     setSelectedTask('');
     selectTab('controller');
@@ -1068,10 +1082,16 @@ function ControllerPanel(props) {
     if (inScope && request?.requestId && needsQuotaDecision(request)
       && submissionBelongsTo(request, taskAccount, platform, workspaceId)) pendingIds.add(session.id);
   }
+  const activePendingDraft = view === 'controller' && pendingDraft
+    && pendingDraft.workspaceId === workspaceId
+    && pendingDraft.account === taskAccount
+    && pendingDraft.platformBase === configuredBase
+    && (Date.now() - pendingDraft.createdAt) < PENDING_DRAFT_TTL_MS
+    ? pendingDraft : null;
   const collaboration = {
     stage: controllerStage,
     delegationNotice,
-    pendingDraft: view === 'controller' && pendingDraft?.workspaceId === workspaceId ? pendingDraft : null,
+    pendingDraft: activePendingDraft,
     onPendingDraftResult: handlePendingDraftResult,
     onDismissPendingDraft: () => setPendingDraft(null),
     starterContext: resolveControllerStarterContext({ taskRows, workflowTasks, attemptsByChallenge, knownLinks, validations,

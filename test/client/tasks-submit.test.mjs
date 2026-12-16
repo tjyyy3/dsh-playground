@@ -1780,6 +1780,22 @@ test('[B28] submissions history caches across tab switches for 60s, revalidates 
   assert.equal(calls, 3, 'past 60s window triggers silent background revalidation');
   scores = f.renderElement(f.component(stalePage, 'ScoringPane'));
   assert.match(text(scores), /#25/, 'existing rows stay visible during stale background revalidation');
-  pendingRefresh.resolve(secondBatch);
+
+  // Switching away mid-fetch aborts the in-flight refresh, clears busy, and keeps cached rows intact.
+  tasksTab().props.onClick();
+  page.update();
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  const resumedPage = page.update();
+  assert.equal(calls, 4, 'aborted stale revalidation retries when returning');
+  scores = f.renderElement(f.component(resumedPage, 'ScoringPane'));
+  assert.match(text(scores), /#25/, 'cached rows remain intact after mid-fetch abort');
+
+  // A failed manual/background refresh surfaces the error without wiping already loaded rows.
+  pendingRefresh.resolve({ ok: false, error: { message: 'Temporary upstream hiccup' } });
   await settle();
+  const failedPage = page.update();
+  scores = f.renderElement(f.component(failedPage, 'ScoringPane'));
+  assert.match(text(scores), /#25/, 'refresh error keeps existing cached rows');
+  const failedNotice = f.renderElement(f.component(scores, 'HistoryNotice'));
+  assert.match(text(failedNotice), /Temporary upstream hiccup/);
 });
