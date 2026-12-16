@@ -712,14 +712,14 @@ test('controller guidance delegates solution work to a separate DSH child when C
   assert.match(context, /playground_controller_tasks.*continuable mode.*send_message.*childId as agent_id.*assignment in message/);
   assert.match(context, /preset that exposes subagent/);
   assert.match(context, /If Codex cannot start or ends with a failure.*delegate the unfinished work/);
-  assert.match(context, /When delegation is available, delegate ALL heavy execution.*packaging bundles, and executing official submissions.*to a child subagent/);
-  assert.match(context, /Never run shell\/terminal commands or edit solution code directly in the controller to bypass a child blocker/);
+  assert.match(context, /When delegation is available, delegate ALL heavy execution.*packaging bundles, and executing official submissions.*to a child subagent; never run shell\/terminal commands or edit solution code directly in the controller to bypass a child blocker/);
   assert.doesNotMatch(context, /Never solve the challenge in this controller conversation/);
   assert.match(context, /Manual playground_bind_task is deprecated and unnecessary.*Use playground_task directly with an explicit challenge_id/);
   assert.doesNotMatch(context, /grant access/);
   assert.match(context, /Submit only after an explicit user request/);
   assert.match(context, /official CLI or API submission.*inspection, packaging, and upload/);
   assert.match(context, /playground_task status with challenge_id.*submitPolicy\.announcement.*additional user confirmation/);
+  assert.match(context, /Do not perform other Playground platform writes without an explicit user request/);
   assert.match(context, /The plugin records material references only/);
   assert.match(context, /Only execute submissions directly in this controller in single-session mode when neither subagent nor subagent_codex is available/);
   assert.equal(f.controller.initialize({ agent }).kind, 'error', 'chat commands cannot reinitialize the controller');
