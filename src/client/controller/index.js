@@ -1,5 +1,4 @@
 import { taskAttemptIds } from '../../../lib/task/evidence.js';
-import { oneLine } from '../../../lib/text.js';
 import { ChallengeActionBar } from './solution-picker.js';
 import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import { resolveText } from '../shared/locale.js';
@@ -1233,11 +1232,12 @@ function ControllerPanel(props) {
         props.controllerSelection.dismissedBlankNotices = dismissed;
         setDismissedBlankNotices(dismissed);
       } }, lineIcon('M4 4l8 8M12 4l-8 8'))) : null;
+  const singleLine = (value, max = 120) => String(value ?? '').replace(/[\r\n\u2028\u2029\s]+/g, ' ').trim().slice(0, max);
   const followUpTaskInActiveController = (item) => {
     if (!item || !expectedId) return;
-    const taskTitle = oneLine(item.label || item.childId, 120) || item.childId;
+    const taskTitle = singleLine(item.label || item.childId, 120) || item.childId;
     const challengeTitle = item.challenge
-      ? oneLine(msg(item.challenge.titleZh || item.challenge.title, item.challenge.title || item.challenge.titleZh) || item.challenge.id, 120)
+      ? singleLine(msg(item.challenge.titleZh || item.challenge.title, item.challenge.title || item.challenge.titleZh) || item.challenge.id, 120)
       : '';
     const ref = {
       taskId: item.childId,

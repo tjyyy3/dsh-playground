@@ -6,6 +6,7 @@ import { useRequestScope } from '../shared/request-scope.js';
 import { ChallengeDetailDrawer } from '../catalog/detail.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
 import { webRootOf } from '../shared/web-address.js';
+import { challengeViewState } from '../../../lib/task/evidence.js';
 
 const pickerCss = `
 .pg-drawer-backdrop{position:fixed;inset:0;z-index:40;display:flex;justify-content:flex-end;background:rgba(15,23,42,.36)}
@@ -31,7 +32,7 @@ const pickerCss = `
 .pg-author-beta{font-size:10px;margin-inline-start:5px;color:var(--pg-muted);font-weight:400}
 `;
 
-function ChosenSolution({ task, mode, scopeInput, solutionPicker, account, platformBase, useSessionAccess,
+function ChosenSolution({ task, challenge, mode, scopeInput, solutionPicker, account, platformBase, useSessionAccess,
   run, submissionChanges, refreshProjections, t, openTask, useSessions, archivedSessionIds }) {
   const access = useSessionAccess(task.sessionId, 'commands/execute');
   const catalog = useSessions?.((value) => value);
@@ -54,15 +55,27 @@ function ChosenSolution({ task, mode, scopeInput, solutionPicker, account, platf
   }, [projectionScope]);
   const cachedValues = projection?.state === 'ready' ? projection.values : session?.projectionValues;
   const values = refreshed ? cachedValues : undefined;
-  const state = values?.playgroundTask ?? task.state;
   const cwd = values?.workingDirectory ?? session?.cwd ?? task.cwd;
-  const eligible = !archivedSessionIds?.includes(task.sessionId) && !values?.playgroundController
-    && (!useSessions || projection?.state === 'ready')
-    && (!values || Boolean(values.playgroundTask?.task))
-    && state?.task?.mode !== 'author' && String(state?.task?.challengeId) === scopeInput.challengeId
-    && webRootOf(state?.task?.baseUrl) === webRootOf(scopeInput.baseUrl)
-    && (!session?.workspaceId || session.workspaceId === scopeInput.workspaceId)
-    && (!session?.parentId || session.parentId === task.address?.parentSessionId);
+  const challengeTitle = msg(challenge?.titleZh || challenge?.title, challenge?.title || challenge?.titleZh) || scopeInput.challengeId;
+  const rawState = values?.playgroundTask ?? task.state;
+  const state = task.isController
+    ? {
+      ...challengeViewState(rawState, scopeInput.challengeId),
+      task: { challengeId: scopeInput.challengeId, title: challengeTitle, baseUrl: scopeInput.baseUrl, mode: 'participate', cwd },
+    }
+    : rawState;
+  const eligible = task.isController
+    ? !archivedSessionIds?.includes(task.sessionId)
+      && (!useSessions || projection?.state === 'ready')
+      && (!values || (Boolean(values.playgroundController) && !values.playgroundTask?.task))
+      && (!session?.workspaceId || session.workspaceId === scopeInput.workspaceId)
+    : !archivedSessionIds?.includes(task.sessionId) && !values?.playgroundController
+      && (!useSessions || projection?.state === 'ready')
+      && (!values || Boolean(values.playgroundTask?.task))
+      && state?.task?.mode !== 'author' && String(state?.task?.challengeId) === scopeInput.challengeId
+      && webRootOf(state?.task?.baseUrl) === webRootOf(scopeInput.baseUrl)
+      && (!session?.workspaceId || session.workspaceId === scopeInput.workspaceId)
+      && (!session?.parentId || session.parentId === task.address?.parentSessionId);
   const allowed = access && eligible && Boolean(refreshed);
   const scope = useRequestScope([task.sessionId, scopeInput.workspaceId, scopeInput.baseUrl, scopeInput.challengeId, account, mode, allowed, cwd]);
   const [result, setResult] = React.useState(null);
@@ -71,8 +84,9 @@ function ChosenSolution({ task, mode, scopeInput, solutionPicker, account, platf
   const requestId = React.useRef(null);
   const submission = React.useMemo(() => (input) => {
     if (!allowed || !scope.isCurrent()) return Promise.resolve({ ok: false, error: { message: msg('任务范围已改变，请重新选择。', 'The task scope changed. Select it again.') } });
-    return solutionPicker({ ...scopeInput, action: 'submission', sessionId: task.sessionId, submission: input });
-  }, [solutionPicker, scope, task.sessionId]);
+    return solutionPicker({ ...scopeInput, action: 'submission', sessionId: task.sessionId,
+      submission: { ...input, ...(task.isController ? { challengeId: scopeInput.challengeId } : {}) } });
+  }, [solutionPicker, scope, task.sessionId, task.isController, scopeInput.challengeId]);
   const preflight = async () => {
     if (!allowed || !scope.isCurrent() || scope.pending('preflight') || result?.status === 'dispatched') return;
     const operation = scope.begin('preflight');
@@ -105,22 +119,30 @@ function ChosenSolution({ task, mode, scopeInput, solutionPicker, account, platf
       : msg('正在刷新任务状态…', 'Refreshing task state…'));
   if (!eligible) return h('p', { role: 'alert' }, msg('所选任务已变化，请刷新方案后重新选择。', 'The selected task changed. Refresh solutions and select it again.'));
   return h('section', { 'aria-label': msg('所选方案', 'Selected solution') },
-    h('h3', null, task.title || task.sessionId),
+    h('h3', null, task.isController ? msg('当前工作区主控', 'Active workspace controller') : (task.title || task.sessionId)),
     h('p', { className: 'pg-path pg-note' }, cwd),
     mode === 'submit' ? h(TaskWorkflow, {
       sessionId: task.sessionId, state, cwd, workspaceId: task.workspaceId,
       expectedWorkspaceId: scopeInput.workspaceId, account, platformBase, running: session?.running ?? task.running,
       allowed, run, submission, submissionChanges, refreshProjections, t, activeView: true,
     }) : h(React.Fragment, null,
-      h('p', null, msg('请此任务 Agent 按题面运行官方 CLI/API 校验，例如 trace validate，并在原会话报告结果。材料读取沿用已有授权；若校验会产生平台写入或消耗次数，先等待用户另行确认。',
-        'Ask this task Agent to run official CLI/API validation, such as trace validate, according to the statement and report in its existing chat. Material access follows existing grants. Validation that writes to the platform or consumes quota requires a separate user confirmation.')),
+      h('p', null, task.isController
+        ? msg('交由当前主控安排本题官方 CLI/API 校验（如 trace validate），优先委派给子智能体并在主控汇报结果；不会自动提交或消耗名额。',
+          'Ask the active controller to run official CLI/API validation (such as trace validate), delegating to a subagent when available and reporting back without submitting or consuming quota.')
+        : msg('请此任务 Agent 按题面运行官方 CLI/API 校验，例如 trace validate，并在原会话报告结果。材料读取沿用已有授权；若校验会产生平台写入或消耗次数，先等待用户另行确认。',
+          'Ask this task Agent to run official CLI/API validation, such as trace validate, according to the statement and report in its existing chat. Material access follows existing grants. Validation that writes to the platform or consumes quota requires a separate user confirmation.')),
       h('button', { type: 'button', className: 'pg-button pg-primary', disabled: !allowed || busy || result?.status === 'dispatched' || result?.status === 'unknown',
         onClick: preflight }, busy ? msg('正在派发…', 'Dispatching…') : msg('派发官方预检', 'Dispatch official validation')),
       result ? h('p', { role: result.ok === false ? 'alert' : 'status' }, result.status === 'dispatched'
-        ? msg('已派发，请在任务对话查看校验报告。', 'Dispatched. Read the validation report in the task chat.')
-        : result.status === 'unknown' ? msg('派发结果未知，请先查看任务对话。', 'Delivery is uncertain. Check the task chat first.')
-        : result.error?.message || msg('无法派发，请刷新并重新选择任务。', 'Dispatch failed. Refresh and select the task again.')) : null),
-    h('button', { type: 'button', className: 'pg-button', onClick: open }, msg('打开任务对话', 'Open task chat')),
+        ? (task.isController
+          ? msg('已派发，请在主控对话查看校验报告。', 'Dispatched. Read the validation report in the controller chat.')
+          : msg('已派发，请在任务对话查看校验报告。', 'Dispatched. Read the validation report in the task chat.'))
+        : result.status === 'unknown'
+          ? (task.isController
+            ? msg('派发结果未知，请先查看主控对话。', 'Delivery is uncertain. Check the controller chat first.')
+            : msg('派发结果未知，请先查看任务对话。', 'Delivery is uncertain. Check the task chat first.'))
+          : result.error?.message || msg('无法派发，请刷新并重新选择任务。', 'Dispatch failed. Refresh and select the task again.')) : null),
+    h('button', { type: 'button', className: 'pg-button', onClick: open }, task.isController ? msg('打开主控对话', 'Open controller chat') : msg('打开任务对话', 'Open task chat')),
     openError ? h('p', { role: 'alert' }, openError) : null);
 }
 
@@ -133,7 +155,7 @@ export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, so
   const [bridgeError, setBridgeError] = React.useState('');
   const dismiss = () => { scope.close(); focus.restore(); close(); };
   focus.dismiss = dismiss;
-  const input = { workspaceId, baseUrl, challengeId: String(challenge.id) };
+  const input = { workspaceId, baseUrl, challengeId: String(challenge.id), ...(props.controllerId ? { preferredControllerId: props.controllerId } : {}) };
   React.useEffect(() => {
     setBridgeError('');
     const request = scope.begin('list');
@@ -146,7 +168,8 @@ export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, so
   }, [scope, retry]);
   const value = snapshot?.scope === scope ? snapshot.value : undefined;
   const tasks = value?.ok ? value.tasks || [] : [];
-  const selected = tasks.find((task) => task.sessionId === picked);
+  const defaultController = tasks.find((task) => task.isController);
+  const selected = tasks.find((task) => task.sessionId === picked) ?? (!picked ? defaultController : undefined);
   const unboundTasks = (controllerTasks || []).filter((item) => item && item.mode !== 'external');
   const openBridgeTask = async (item) => {
     if (!openControllerTask || !scope.isCurrent()) return;
@@ -165,11 +188,13 @@ export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, so
       h('header', null, h('h2', { tabIndex: -1, ref: (node) => { focus.title = node; } },
         msg(challenge.titleZh || challenge.title, challenge.title || challenge.titleZh) || challenge.id),
       h('button', { className: 'pg-button', type: 'button', onClick: dismiss }, msg('关闭', 'Close'))),
-      h('p', null, msg('选择本工作区中绑定此赛题的既有任务对话。', 'Choose an existing task chat bound to this challenge in this workspace.')),
+      h('p', null, defaultController
+        ? msg('默认交由当前工作区主控统筹预检或提交，也可选择下方既有独立参赛对话。', 'By default, route validation or submission through the active workspace controller, or choose a legacy task chat below.')
+        : msg('选择本工作区中可继续的对话，或先在工作区新建主控对话。', 'Choose an eligible chat in this workspace, or create a workspace controller first.')),
       !value ? h('p', { role: 'status' }, msg('正在读取方案…', 'Loading solutions…')) : null,
       value?.ok === false ? h('p', { role: 'alert' }, msg('无法读取方案，请重试。', 'Could not load solutions. Try again.')) : null,
       value?.ok && !tasks.length && !unboundTasks.length
-        ? h('p', null, msg('此工作区还没有可继续的参赛任务。', 'This workspace has no continuable task for this challenge.')) : null,
+        ? h('p', null, msg('此工作区还没有可用的主控或参赛对话。', 'This workspace has no available controller or task chat yet.')) : null,
       value?.ok && !tasks.length && unboundTasks.length ? h('section', { className: 'pg-solution-bridge', 'aria-label': msg('主控既有子任务', 'Existing controller subagent tasks') },
         h('p', null, msg(`主控已有 ${unboundTasks.length} 个此赛题子任务。当前面板暂不支持直接点按钮提交主控子任务；你可以在主控对话或打开下方子对话后直接发消息要求提交，或新建一个独立参赛任务。`,
           `The controller already has ${unboundTasks.length} subagent task${unboundTasks.length === 1 ? '' : 's'} for this challenge. Direct button submission for controller subagents is not yet supported here; ask the controller or open a subagent chat below to submit by message, or start a standalone participation task.`)),
@@ -179,13 +204,19 @@ export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, so
             ? h('button', { type: 'button', className: 'pg-button', onClick: () => openBridgeTask(item) }, msg('打开子对话', 'Open subagent chat')) : null))),
         bridgeError ? h('p', { className: 'pg-error', role: 'alert' }, bridgeError) : null) : null,
       value?.external?.length ? h('p', { className: 'pg-note' },
-        msg('external 模式的 Codex 子任务没有可继续的 DSH 会话。请选择下方参赛任务，或通过工作区确认弹窗新建一个。',
-          'External Codex children have no continuable DSH session. Choose an eligible task or create one through workspace confirmation.')) : null,
+        msg('external 模式的 Codex 子任务没有可继续的 DSH 会话。请选择当前主控或下方参赛任务。',
+          'External Codex children have no continuable DSH session. Choose the active controller or an eligible task below.')) : null,
       h('ul', { className: 'pg-solution-list' }, tasks.map((task) => h('li', { key: task.sessionId },
         h('button', { type: 'button', className: 'pg-button', 'aria-pressed': selected?.sessionId === task.sessionId,
-          onClick: () => setPicked(task.sessionId) }, h('strong', null, task.title || task.sessionId), h('small', null, task.sessionId))))),
+          onClick: () => setPicked(task.sessionId) },
+        h('strong', null, task.isController
+          ? msg('当前工作区主控（推荐）', 'Active workspace controller (recommended)')
+          : (task.title || task.sessionId)),
+        h('small', null, task.isController
+          ? msg(`自动安排子对话或本地执行 · ${task.sessionId}`, `Delegates to subagent or runs locally · ${task.sessionId}`)
+          : task.sessionId))))),
       selected ? h(ChosenSolution, { key: JSON.stringify([workspaceId, baseUrl, challenge.id, selected.sessionId, mode, props.account]),
-        ...props, task: selected, mode, scopeInput: input, solutionPicker, platformBase: baseUrl }) : null,
+        ...props, challenge, task: selected, mode, scopeInput: input, solutionPicker, platformBase: baseUrl }) : null,
       h('div', { className: 'pg-actions' },
         h('button', { className: 'pg-button', type: 'button', onClick: () => { setSnapshot(null); setPicked(''); setRetry(retry + 1); } }, msg('刷新方案', 'Refresh solutions')),
         requestTask ? h('button', { className: 'pg-button', type: 'button', disabled: value?.error?.code === 'scope_changed', onClick: () => {

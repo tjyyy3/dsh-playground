@@ -32,6 +32,7 @@ const SUBMISSION_MESSAGES = new Map([
   ['宿主拒绝了本次交接，未启动这次提交。', 'The host rejected this handoff. No submission was started.'],
   ['宿主没有确认接收本次请求。', 'The host did not confirm receiving this request.'],
   ['已交给本任务 Agent。尚未取得新的提交编号。', 'Handed off to the task Agent. Awaiting a submission ID.'],
+  ['已交给当前工作区主控安排提交。尚未取得新的提交编号。', 'Handed off to the active workspace controller to arrange submission. Awaiting a submission ID.'],
   ['交接结果未知。请先核对任务对话和已有提交，不能直接再次创建。', 'The handoff outcome is unknown. Check the task chat and existing submissions before creating another.'],
   ['用户取消交接，未向 Agent 派发这次提交请求。', 'Canceled by user. The submission request was not sent to the Agent.'],
   ['配额请求已失效，未派发提交。请重新发起请求。', 'The quota confirmation expired before dispatch. Start the request again.'],

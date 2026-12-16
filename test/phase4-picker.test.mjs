@@ -132,7 +132,7 @@ function sourceHarness(t) {
 }
 
 const challenge = { id: 'challenge-a', title: 'Challenge A', webUrl: 'https://play.example.test/challenge/challenge-a' };
-const scopeInput = { workspaceId: 'workspace-a', baseUrl: 'https://play.example.test', challengeId: challenge.id };
+const scopeInput = { workspaceId: 'workspace-a', baseUrl: 'https://play.example.test', challengeId: challenge.id, preferredControllerId: 'controller-a' };
 const controllerId = 'controller-a';
 const task = {
   sessionId: 'task-a', title: 'Solution A', cwd: '/workspace/solution-a', workspaceId: scopeInput.workspaceId, running: false,
@@ -290,7 +290,7 @@ test('listing failures use a fixed explanation and Refresh retries; empty/extern
   await settle();
   await service.reply(2, { ok: true, tasks: [], external: [{ id: 'external-child' }] });
   const tree = picker.view();
-  assert.match(text(tree), /no continuable task for this challenge/);
+  assert.match(text(tree), /no available controller or task chat yet/);
   assert.match(text(tree), /External Codex children have no continuable DSH session/);
   assert.equal(component(tree, 'ChosenSolution'), undefined);
   assert.equal(findAll(tree, (node) => node.type === 'button' && node.props['aria-pressed'] !== undefined).length, 0);
@@ -502,7 +502,7 @@ test('refresh clears the selected solution and ignores an older list completion'
   assert.equal(f.calls[1].signal.aborted, true);
   await f.reply(2, { ok: true, tasks: [] });
   await f.reply(1, { ok: true, tasks: [task] });
-  assert.match(text(f.picker.view()), /no continuable task/);
+  assert.match(text(f.picker.view()), /no available controller or task chat yet/);
   assert.equal(component(f.picker.view(), 'ChosenSolution'), undefined);
 });
 
@@ -646,4 +646,54 @@ test('failed projection refresh keeps cached references out of the submission fo
   await settle();
   assert.equal(component(f.chosen.view(), 'TaskWorkflow'), undefined);
   assert.match(text(f.chosen.view()), /Could not refresh task state/);
+});
+
+test('[M2] SolutionPickerDrawer auto-selects the active controller and routes submission with challengeId', async (t) => {
+  const h = sourceHarness(t);
+  const service = deferredService();
+  const controllerEntry = {
+    sessionId: controllerId,
+    address: controllerId,
+    isController: true,
+    title: '',
+    cwd: '/workspace',
+    workspaceId: scopeInput.workspaceId,
+    running: false,
+    state: { task: null, prepared: null, receipt: null, attemptIds: [] },
+  };
+  const catalog = {
+    byId: { [controllerId]: { id: controllerId, workspaceId: scopeInput.workspaceId, cwd: '/workspace', running: false } },
+    projectionsBySession: {
+      [controllerId]: {
+        state: 'ready',
+        values: {
+          playgroundController: { workspaceId: scopeInput.workspaceId, sessionId: controllerId },
+          playgroundTask: { task: null, prepared: null, receipt: null, attemptIds: [] },
+          workingDirectory: '/workspace',
+        },
+      },
+    },
+  };
+  const picker = h.mount(SolutionPickerDrawer, propsFor(service.service, {
+    mode: 'submit',
+    useSessions: (select) => select(catalog),
+  }));
+  await settle();
+  await service.reply(0, { ok: true, tasks: [controllerEntry], external: [] });
+  // Active controller is auto-selected with zero extra clicks.
+  const chosenEl = component(picker.view(), 'ChosenSolution');
+  assert.ok(chosenEl, 'active controller auto-selects ChosenSolution');
+  assert.equal(chosenEl.props.task.sessionId, controllerId);
+  const chosen = h.element(chosenEl);
+  await settle();
+  const wf = component(chosen.view(), 'TaskWorkflow');
+  assert.ok(wf, 'controller renders TaskWorkflow directly');
+  assert.equal(wf.props.state.task.challengeId, challenge.id);
+  const wfEl = h.element(wf);
+  button(wfEl.view(), 'Submit').props.onClick();
+  await settle();
+  assert.equal(service.calls.length, 2);
+  assert.equal(service.calls[1].input.action, 'submission');
+  assert.equal(service.calls[1].input.sessionId, controllerId);
+  assert.equal(service.calls[1].input.submission.challengeId, challenge.id);
 });

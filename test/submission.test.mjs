@@ -839,43 +839,32 @@ test('#74 r2: not_created with an attempt ID is refused without dropping or trac
   assert.deepEqual(f.state(), before);
 });
 
-test('#74 r1: binding ignores a legacy card for another challenge and preserves matching receipts', async (t) => {
+test('#74 r1: historical bind projection replay ignores a legacy card for another challenge and preserves matching receipts', async (t) => {
   for (const receipt of [null, { attemptId: 41, challengeId: 'challenge-a', ok: true }]) {
     const f = await fixture(t);
     f.setState({ ...workflowProjection.init(), prepared: { challenge: { id: 'challenge-b' }, checkId: 'legacy-card' },
       receipt, attemptIds: receipt ? [41] : [] });
-    const bound = await f.workflow.bind({ challenge_id: 'challenge-a' }, f.exec);
-    assert.equal(bound.ok, true, bound.error?.message);
-    f.record(bound);
+    f.record({ workflow: { kind: 'bind', task: { challengeId: 'challenge-a', title: 'Synthetic challenge', cwd: f.cwd, mode: 'participate', baseUrl: f.client.baseUrl } } });
     assert.equal(f.state().task.challengeId, 'challenge-a');
     assert.equal(f.state().prepared, null);
     assert.equal(f.state().receipt, receipt);
     assert.deepEqual(f.state().attemptIds, receipt ? [41] : []);
     assert.equal(f.calls.length, 0);
-    assert.doesNotMatch(bound.note, /待确认|检查卡/);
   }
 });
 
-test('binding and replay preserve a historical receipt on its original platform', async (t) => {
+test('historical bind replay preserves a receipt on its original platform and refuses cross-platform bind', async (t) => {
   const f = await fixture(t);
   const original = f.client.baseUrl;
   const other = 'https://other.example/api';
   const receipt = { attemptId: 41, challengeId: 'challenge-a', baseUrl: original, ok: true };
   const saved = { ...workflowProjection.init(), receipt, attemptIds: [41] };
   f.setState(saved);
-  f.client.baseUrl = other;
-  const refused = await f.workflow.bind({ challenge_id: 'challenge-a' }, f.exec);
-  assert.equal(refused.error?.code, 'platform_changed');
-  f.record(refused);
-  assert.deepEqual(f.state(), saved);
 
   f.record({ workflow: { kind: 'bind', task: { challengeId: 'challenge-a', baseUrl: other } } });
   assert.deepEqual(f.state(), saved);
 
-  f.client.baseUrl = original;
-  const bound = await f.workflow.bind({ challenge_id: 'challenge-a' }, f.exec);
-  assert.equal(bound.ok, true);
-  f.record(bound);
+  f.record({ workflow: { kind: 'bind', task: { challengeId: 'challenge-a', baseUrl: original, title: 'Synthetic challenge', mode: 'participate', cwd: f.cwd } } });
   assert.equal(f.state().task.baseUrl, original);
   assert.deepEqual(f.state().receipt, receipt);
   assert.deepEqual(f.state().attemptIds, [41]);

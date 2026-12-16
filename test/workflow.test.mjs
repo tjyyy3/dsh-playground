@@ -159,7 +159,7 @@ test('a task start reports its session when DSH declines or cannot confirm the o
   }
 });
 
-test('a failed task context returns the created session and can be repaired by binding there', async () => {
+test('a failed task context returns the created session and playground_task still works there without binding', async () => {
   for (const failure of [{ result: { kind: 'error' } }, new Error('context write failed')]) {
     const f = await fixture();
     f.ctx.commands.execute = async () => {
@@ -170,12 +170,11 @@ test('a failed task context returns the created session and can be repaired by b
     assert.equal(result.ok, false);
     assert.equal(result.sessionId, 'new-task');
     assert.match(result.error.message, /new-task/);
-    assert.match(result.error.message, /playground_bind_task/);
     assert.deepEqual(f.calls.map(([kind]) => kind), ['new']);
     const agent = f.ctx.agents.get(result.sessionId);
-    const bound = await f.workflow.bind({ challenge_id: 'challenge-a' }, { ...f.exec, agent });
-    f.record(bound, agent);
-    assert.equal(f.states.get(result.sessionId).task.challengeId, 'challenge-a');
+    const policy = await f.workflow.taskPolicy({ ...f.exec, agent }, { challenge_id: 'challenge-a' });
+    assert.equal(policy.challengeId, 'challenge-a');
+    assert.ok(policy.policy.announcement);
   }
 });
 
@@ -1603,36 +1602,25 @@ const noSessionWork = (f) => {
   f.ctx.sessionController.prompt = async () => assert.fail('binding sent a prompt');
 };
 
-test('#25: binding an ordinary conversation records the task in it, without a new session, prompt or platform write', async () => {
+test('#25 + M2: playground_bind_task is a deprecated no-op that verifies registered workspace without mutating state', async () => {
   const f = await fixture();
   noSessionWork(f);
   const sessions = [];
   f.ctx.workingDirectory.get = (session) => { sessions.push(session); return f.cwd; };
   const result = await f.workflow.bind({ challenge_id: ' challenge-a ' }, f.exec);
   assert.equal(result.ok, true);
-  assert.equal(result.workflow.kind, 'bind');
+  assert.equal(result.deprecated, true);
+  assert.equal(result.challengeId, 'challenge-a');
+  assert.equal(result.cwd, f.cwd);
+  assert.equal(result.workflow, undefined);
   assert.deepEqual(sessions, [f.exec.agent.session]);
-  f.record(result);
-  const state = f.states.get('source');
-  assert.deepEqual(state.task, {
-    challengeId: 'challenge-a', title: 'Synthetic challenge', cwd: f.cwd, mode: 'participate', sourceSessionId: 'source',
-    baseUrl: 'http://127.0.0.1:15000/api', webUrl: 'http://127.0.0.1:15000/challenge/challenge-a',
-  });
-  assert.equal(state.prepared, null);
-  assert.equal(state.receipt, null);
-  assert.deepEqual(workflowProjection.wire.view(state).task, state.task);
+  assert.equal(f.states.get('source').task, null);
   assert.deepEqual(f.calls, []);
-  // The task record has exactly the fields a task created by start() has.
-  const started = await fixture();
-  await started.workflow.start({ challenge_id: 'challenge-a', cwd: started.cwd }, started.exec);
-  assert.deepEqual(Object.keys(state.task).sort(), Object.keys(started.states.get('new-task').task).sort());
-  // The tool result carries the mutation to the projection the same way the material check does.
-  assert.deepEqual(presentationMeta({}, result).playgroundWorkflow, result.workflow);
-  const author = await fixture();
-  noSessionWork(author);
-  const authored = await author.workflow.bind({ challenge_id: 'challenge-a', mode: 'author' }, author.exec);
-  author.record(authored);
-  assert.equal(author.states.get('source').task.mode, 'author');
+  for (const challenge_id of [undefined, '', '   ']) {
+    const missing = await f.workflow.bind({ challenge_id }, f.exec);
+    assert.equal(missing.ok, false);
+    assert.match(missing.error.message, /challenge_id/);
+  }
 });
 
 test('#25: a directory alias of the conversation resolves to the registered workspace path', async (t) => {
@@ -1652,39 +1640,12 @@ test('#25: a directory alias of the conversation resolves to the registered work
     f.ctx.workingDirectory.get = () => directory;
     const result = await f.workflow.bind({ challenge_id: 'challenge-a' }, f.exec);
     assert.equal(result.ok, true, directory);
-    f.record(result);
-    assert.equal(f.states.get('source').task.cwd, f.cwd, directory);
+    assert.equal(result.deprecated, true, directory);
+    assert.equal(result.cwd, f.cwd, directory);
   }
 });
 
-test('#25: a conversation bound to another challenge refuses and stays unchanged', async () => {
-  const f = await fixture();
-  noSessionWork(f);
-  f.record(await f.workflow.bind({ challenge_id: 'challenge-a' }, f.exec));
-  const before = f.states.get('source');
-  let reads = 0;
-  f.client.getChallenge = async (id) => { reads += 1; return { id, title: 'Other challenge', content: 'x', resources: [] }; };
-  const result = await f.workflow.bind({ challenge_id: 'challenge-b' }, f.exec);
-  assert.equal(result.ok, false);
-  assert.equal(result.error.code, 'task_already_bound');
-  assert.match(result.error.message, /如需做另一道题，请新开任务对话/);
-  assert.equal(result.workflow, undefined);
-  f.record(result);
-  assert.equal(f.states.get('source'), before);
-  // Another raw id is read once, to compare it by canonical id.
-  assert.equal(reads, 1);
-  // A task conversation created by start() is treated the same way.
-  const started = await fixture();
-  await started.workflow.start({ challenge_id: 'challenge-a', cwd: started.cwd }, started.exec);
-  const taskExec = { agent: started.ctx.agents.get('new-task'), signal: started.exec.signal };
-  const refused = await started.workflow.bind({ challenge_id: 'challenge-b' }, taskExec);
-  assert.equal(refused.error.code, 'task_already_bound');
-  const same = await started.workflow.bind({ challenge_id: 'challenge-a' }, taskExec);
-  assert.equal(same.ok, true);
-  assert.equal(same.workflow, undefined);
-});
-
-test('#25: binding refuses a conversation without a registered workspace directory', async () => {
+test('#25 + M2: playground_bind_task still refuses a conversation without a registered workspace directory', async () => {
   const f = await fixture();
   noSessionWork(f);
   const other = await realpath(await mkdtemp(join(tmpdir(), 'playground-unregistered-')));
@@ -1696,7 +1657,7 @@ test('#25: binding refuses a conversation without a registered workspace directo
     [() => '', /没有可用的工作目录/],
     [() => 'relative/dir', /没有可用的工作目录/],
     [() => { throw new Error('no working directory'); }, /没有可用的工作目录/],
-    [() => other, /不是已添加的 DSH 工作区.*在 Playground 工作台把这个目录添加为工作区后再绑定/],
+    [() => other, /不是已添加的 DSH 工作区/],
     [() => join(f.cwd, 'missing'), /工作目录不存在/],
   ]) {
     f.ctx.workingDirectory.get = get;
@@ -1704,60 +1665,18 @@ test('#25: binding refuses a conversation without a registered workspace directo
     assert.equal(result.ok, false, String(pattern));
     assert.equal(result.error.code, 'workspace_required');
     assert.match(result.error.message, pattern);
-    // The agent reports the refusal and waits; it is not pointed at creating a task conversation itself.
     assert.doesNotMatch(result.error.message, /playground_start_task/);
     assert.match(result.error.message, /请把情况告诉用户并等待用户决定/);
-    assert.match(result.error.message, /明确要求在自己指定的已添加工作区中新建任务对话。不要自行新建任务对话。/);
     assert.equal(result.workflow, undefined);
-    f.record(result);
     assert.equal(f.states.get('source').task, null);
   }
-  // A registered workspace whose directory has gone is refused too.
   f.ctx.workingDirectory.get = () => f.cwd;
   f.ctx.workspaceRegistry.resolveByPath = async () => ({ id: 'gone', path: join(f.cwd, 'deleted') });
   const gone = await f.workflow.bind({ challenge_id: 'challenge-a' }, f.exec);
   assert.equal(gone.error.code, 'workspace_required');
   assert.match(gone.error.message, /不存在或不可访问/);
-  assert.doesNotMatch(gone.error.message, /playground_start_task/);
   assert.equal(reads, 0);
 });
-
-test('#25: a missing or gated challenge is refused and nothing is bound', async () => {
-  const f = await fixture();
-  noSessionWork(f);
-  f.client.getChallenge = async () => { throw new PlaygroundApiError('Not found', { code: 'not_found', status: 404 }); };
-  const missing = await f.workflow.bind({ challenge_id: 'no-such-challenge' }, f.exec);
-  assert.equal(missing.ok, false);
-  assert.equal(missing.error.code, 'not_found');
-  assert.match(missing.error.message, /找不到赛题 no-such-challenge，未绑定任务/);
-  f.record(missing);
-  assert.equal(f.states.get('source').task, null);
-  f.client.getChallenge = async (id) => ({ id, title: 'Gated', contentGated: true, resources: [] });
-  const gated = await f.workflow.bind({ challenge_id: 'challenge-a' }, f.exec);
-  assert.equal(gated.ok, false);
-  assert.equal(gated.error.code, 'content_gated');
-  assert.match(gated.error.message, /题面不可读取/);
-  f.record(gated);
-  assert.equal(f.states.get('source').task, null);
-  // Other read failures reach the tool's error handling instead of binding.
-  f.client.getChallenge = async () => { throw new PlaygroundApiError('Network down', { code: 'network_error' }); };
-  await assert.rejects(f.workflow.bind({ challenge_id: 'challenge-a' }, f.exec), /Network down/);
-  for (const challenge_id of [undefined, '', '   ']) {
-    const result = await f.workflow.bind({ challenge_id }, f.exec);
-    assert.equal(result.ok, false);
-    assert.match(result.error.message, /challenge_id/);
-  }
-  assert.equal(f.states.get('source').task, null);
-});
-
-// Holds the conversation's workspace lookup until release(): a bind stays in flight meanwhile.
-function holdWorkspaceLookup(f) {
-  const lookup = f.ctx.workspaceRegistry.resolveByPath.bind(f.ctx.workspaceRegistry);
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
-  f.ctx.workspaceRegistry.resolveByPath = async (path) => { await gate; return lookup(path); };
-  return () => release();
-}
 
 test('#25: the projection replays bind mutations, and logs written before bind still reset on task', () => {
   const logged = (workflow) => ({ type: 'tool/result', data: { meta: { playgroundWorkflow: workflow } } });
@@ -1770,8 +1689,11 @@ test('#25: the projection replays bind mutations, and logs written before bind s
   assert.deepEqual(bound, { task: task('challenge-a'), prepared: null, receipt, attemptIds: [7] });
   assert.equal(workflowProjection.stateSchema.safeParse(bound).success, true);
   // Another challenge's work is never attached to the bound task, nor dropped: the bind is ignored.
-  assert.deepEqual(replay([...work, logged({ kind: 'bind', task: task('challenge-b') })]),
-    { task: null, prepared, receipt, attemptIds: [7] });
+  const ignored = replay([...work, logged({ kind: 'bind', task: task('challenge-b') })]);
+  assert.equal(ignored.task, null);
+  assert.deepEqual(ignored.prepared, prepared);
+  assert.deepEqual(ignored.receipt, receipt);
+  assert.deepEqual(ignored.attemptIds, [7]);
   // Author mode cannot submit: the card goes, the receipt stays.
   assert.deepEqual(replay([...work, logged({ kind: 'bind', task: task('challenge-a', 'author') })]),
     { task: task('challenge-a', 'author'), prepared: null, receipt, attemptIds: [7] });
@@ -1801,41 +1723,6 @@ test('#25: the projection keeps the first logged bind and retires legacy cards',
   assert.equal(pending.prepared, card);
 });
 
-test('#25: a second bind of a conversation while one is in flight is refused', async () => {
-  const f = await fixture();
-  noSessionWork(f);
-  const release = holdWorkspaceLookup(f);
-  const first = f.workflow.bind({ challenge_id: 'challenge-a' }, f.exec);
-  // Started before the first one finishes; awaited only after release(), so a regression fails instead of hanging.
-  const overlapping = ['challenge-b', 'challenge-a'].map((challenge_id) => f.workflow.bind({ challenge_id }, f.exec));
-  // Another conversation is not held up by this one.
-  const other = { agent: { id: 'other', session: { id: 'other' } }, signal: f.exec.signal };
-  f.states.set('other', workflowProjection.init());
-  const elsewhere = f.workflow.bind({ challenge_id: 'challenge-b' }, other);
-  release();
-  const [bound, ...refused] = await Promise.all([first, ...overlapping]);
-  for (const second of refused) {
-    assert.equal(second.ok, false);
-    assert.equal(second.error.code, 'bind_in_progress');
-    assert.match(second.error.message, /正在绑定赛题 challenge-a，请等这次绑定完成后再试/);
-    assert.equal(second.workflow, undefined);
-  }
-  assert.equal(bound.ok, true);
-  f.record(bound);
-  assert.equal(f.states.get('source').task.challengeId, 'challenge-a');
-  assert.equal((await elsewhere).ok, true);
-  // The entry is cleared once the bind settles: the next bind reads the logged task.
-  assert.equal((await f.workflow.bind({ challenge_id: 'challenge-b' }, f.exec)).error.code, 'task_already_bound');
-  // A bind that fails does not leave the conversation locked.
-  const g = await fixture();
-  noSessionWork(g);
-  const read = g.client.getChallenge;
-  g.client.getChallenge = async () => { throw new PlaygroundApiError('Network down', { code: 'network_error' }); };
-  await assert.rejects(g.workflow.bind({ challenge_id: 'challenge-a' }, g.exec), /Network down/);
-  g.client.getChallenge = read;
-  assert.equal((await g.workflow.bind({ challenge_id: 'challenge-a' }, g.exec)).ok, true);
-});
-
 test('#25: a workspace lookup that fails for another reason than a missing directory is refused', async () => {
   const f = await fixture();
   noSessionWork(f);
@@ -1845,13 +1732,65 @@ test('#25: a workspace lookup that fails for another reason than a missing direc
   const result = await f.workflow.bind({ challenge_id: 'challenge-a' }, f.exec);
   assert.equal(result.ok, false);
   assert.equal(result.error.code, 'workspace_required');
-  assert.match(result.error.message, /^无法读取当前对话的工作目录，无法绑定赛题：permission denied。/);
+  assert.match(result.error.message, /^无法读取当前对话的工作目录：permission denied。/);
   assert.match(result.error.message, /请把情况告诉用户并等待用户决定/);
   assert.doesNotMatch(result.error.message, /playground_start_task/);
   assert.equal(result.workflow, undefined);
-  f.record(result);
   assert.equal(f.states.get('source').task, null);
   assert.equal(reads, 0);
+});
+
+test('[M2] unbound chat and controller account by challenge_id, infer single observed challenge, and fail loudly when ambiguous', async () => {
+  const f = await fixture();
+  await writeFile(join(f.cwd, 'a.zip'), 'a');
+  await writeFile(join(f.cwd, 'b.zip'), 'b');
+  let observed = { latest: { id: 'challenge-a' }, challenges: [{ id: 'challenge-a' }] };
+  const origStateOf = f.ctx.sessionProjections.stateOf;
+  f.ctx.sessionProjections.stateOf = (session, key) => key === 'playgroundObserved' ? observed : origStateOf(session, key);
+
+  // 1 observed challenge -> auto-infers challenge-a for status, materials, and progress without binding.
+  const inferredPolicy = await f.workflow.taskPolicy(f.exec);
+  assert.equal(inferredPolicy.challengeId, 'challenge-a');
+  const matA = await f.workflow.setMaterials({ bundle_path: join(f.cwd, 'a.zip') }, f.exec);
+  assert.equal(matA.ok, true);
+  assert.equal(matA.challengeId, 'challenge-a');
+  f.record(matA);
+
+  // 2 observed challenges -> fails loudly with challenge_id_required + observedChallengeIds instead of guessing!
+  observed = { latest: { id: 'challenge-b' }, challenges: [{ id: 'challenge-a' }, { id: 'challenge-b' }] };
+  const ambiguousPolicy = await f.workflow.taskPolicy(f.exec);
+  assert.equal(ambiguousPolicy.ok, false);
+  assert.equal(ambiguousPolicy.error.code, 'challenge_id_required');
+  assert.deepEqual(ambiguousPolicy.observedChallengeIds, ['challenge-a', 'challenge-b']);
+  const ambiguousProgress = await f.workflow.reportSubmission({ submission_state: 'not_created', message: 'blocked' }, f.exec);
+  assert.equal(ambiguousProgress.error.code, 'challenge_id_required');
+
+  // Explicit challenge_id succeeds for both challenge-a and challenge-b and keeps their slices isolated in byChallenge.
+  const matB = await f.workflow.setMaterials({ challenge_id: 'challenge-b', bundle_path: join(f.cwd, 'b.zip') }, f.exec);
+  assert.equal(matB.ok, true);
+  f.record(matB);
+  assert.equal(f.states.get('source').byChallenge['challenge-a'].materials.bundle_path, join(f.cwd, 'a.zip'));
+  assert.equal(f.states.get('source').byChallenge['challenge-b'].materials.bundle_path, join(f.cwd, 'b.zip'));
+
+  // track(attempt_id) attributes authoritatively from platform attempt.challengeId without needing bind or challenge_id!
+  f.client.getCurrentUser = async () => ({ authenticated: true, user: { id: 'u1', name: 'Tester' } });
+  f.client.getAttempt = async (id) => ({ id, challengeId: id === 91 ? 'challenge-a' : 'challenge-b', authorId: 'u1', status: 'queued' });
+  const trA = await f.workflow.track({ attempt_id: 91 }, f.exec);
+  assert.equal(trA.ok, true);
+  assert.equal(trA.challengeId, 'challenge-a');
+  f.record(trA);
+  const trB = await f.workflow.track({ attempt_id: 92 }, f.exec);
+  assert.equal(trB.ok, true);
+  assert.equal(trB.challengeId, 'challenge-b');
+  f.record(trB);
+  assert.deepEqual(f.states.get('source').byChallenge['challenge-a'].attemptIds, [91]);
+  assert.deepEqual(f.states.get('source').byChallenge['challenge-b'].attemptIds, [92]);
+  assert.deepEqual(f.states.get('source').attemptIds, [91, 92]);
+
+  // Explicit wrong challenge_id on track is still strictly refused!
+  const wrong = await f.workflow.track({ attempt_id: 91, challenge_id: 'challenge-b' }, f.exec);
+  assert.equal(wrong.ok, false);
+  assert.equal(wrong.error.code, 'challenge_mismatch');
 });
 
 test('#12: the login check tells no token, a refused token and an unreachable platform apart, and reports the token source', async () => {
@@ -2525,9 +2464,9 @@ test('#63: track accepts a confirmed Agent account and refuses other authors, ot
     assert.equal((await f.workflow.track({ attempt_id: id }, f.exec)).error.code, 'invalid_argument', String(id));
   }
   assert.deepEqual(reads, [78]);
-  // A conversation without a task cannot track.
+  // M2: a conversation without a bound task can track directly once platform ownership is verified, and still rejects unknown author.
   const bare = await fixture();
-  assert.equal((await bare.workflow.track({ attempt_id: 77 }, bare.exec)).error.code, 'task_required');
+  assert.equal((await bare.workflow.track({ attempt_id: 77 }, bare.exec)).error.code, 'author_unknown');
 });
 
 test('#63: track clears the open confirmation card and says so', async () => {

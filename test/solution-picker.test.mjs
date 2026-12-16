@@ -158,7 +158,9 @@ test('lists real native cold and live projections with saved references, exclude
   f.add('external', { origin: 'external' });
   const result = await f.query({ action: 'list', baseUrl: 'https://playground.example/tenant/' });
   assert.equal(result.ok, true);
-  assert.deepEqual(result.tasks.map((item) => item.sessionId).sort(), ['child', 'cold', 'standalone']);
+  assert.deepEqual(result.tasks.map((item) => item.sessionId).sort(), ['child', 'cold', 'controller', 'standalone']);
+  assert.equal(result.tasks[0].sessionId, 'controller');
+  assert.equal(result.tasks[0].isController, true);
   assert.deepEqual(result.external, [{ title: 'Child external', childId: 'external' }]);
   const cold = result.tasks.find((item) => item.sessionId === 'cold');
   assert.deepEqual(Object.keys(cold).sort(), ['address', 'cwd', 'running', 'sessionId', 'state', 'title', 'workspaceId']);
@@ -174,7 +176,7 @@ test('lists real native cold and live projections with saved references, exclude
 test('web/API equivalence preserves the full platform path prefix and rejects a different platform', async (t) => {
   const f = await fixture(t);
   for (const input of ['https://playground.example/tenant', baseUrl, `${baseUrl}/`, 'https://PLAYGROUND.example:443/tenant/']) {
-    assert.equal((await f.query({ action: 'list', baseUrl: input })).tasks.length, 3);
+    assert.equal((await f.query({ action: 'list', baseUrl: input })).tasks.length, 4);
   }
   for (const input of ['https://playground.example', 'https://playground.example/another',
     'https://other.example/tenant', 'https://user:password@playground.example/tenant', 'not-a-url']) {
@@ -332,7 +334,7 @@ test('numeric legacy challenge ids remain selectable without weakening receipt o
   f.event('numeric-conflict', { type: 'tool/result', data: { meta: { playgroundWorkflow: { kind: 'receipt',
     receipt: { attemptId: 9, challengeId: '43', baseUrl },
   } } } });
-  assert.deepEqual((await f.query({ action: 'list', challengeId: '42' })).tasks.map((item) => item.sessionId), ['numeric']);
+  assert.deepEqual((await f.query({ action: 'list', challengeId: '42' })).tasks.map((item) => item.sessionId).sort(), ['controller', 'numeric']);
   assert.equal((await f.submit({ action: 'request' }, { sessionId: 'numeric', challengeId: '42' })).status, 'dispatched');
   assert.equal(f.calls.prompts.length, 1);
 });
@@ -436,7 +438,7 @@ test('cold controller and directory aliases resolve through registered metadata 
   f.agents.delete('controller');
   f.records.get('cold').cwd = join(f.root, 'alias');
   const result = await f.query({ action: 'list' });
-  assert.deepEqual(result.tasks.map((task) => task.sessionId).sort(), ['child', 'cold', 'standalone']);
+  assert.deepEqual(result.tasks.map((task) => task.sessionId).sort(), ['child', 'cold', 'controller', 'standalone']);
   assert.equal(f.calls.resolves.includes(join(f.root, 'alias')), true);
   assert.equal(f.agents.has('controller'), false);
   assert.equal((await f.preflight()).status, 'dispatched');
@@ -504,4 +506,35 @@ test('picker provides the native address required to open a child task', async (
   assert.deepEqual(result.tasks.find((item) => item.sessionId === 'child').address,
     { parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable' });
   assert.equal(result.tasks.find((item) => item.sessionId === 'standalone').address, 'standalone');
+});
+
+test('[M2] solution picker routes preflight and quota-verified submission directly to active workspace controller', async (t) => {
+  const f = await fixture(t);
+  // Preflight via active controller succeeds with controller-delegated guidance.
+  const pre = await f.preflight({ sessionId: 'controller' });
+  assert.equal(pre.ok, true);
+  assert.equal(pre.status, 'dispatched');
+  assert.equal(f.calls.prompts.length, 1);
+  assert.equal(f.calls.prompts[0].kind, 'session');
+  assert.equal(f.calls.prompts[0].request.sessionId, 'controller');
+  assert.match(f.calls.prompts[0].request.content[0].text, /由主控安排赛题 "challenge" 的官方预检/);
+
+  // Submission via active controller enforces askFirst quota check and dispatches with controllerDelegated=true.
+  f.state.statement = '每人每天最多提交 2 次。';
+  const req = await f.submit({ action: 'request' }, { sessionId: 'controller' });
+  assert.equal(req.ok, true);
+  assert.equal(req.status, 'awaiting_user');
+  assert.equal(req.submission.controllerDelegated, true);
+  assert.equal(req.submission.challengeId, challengeId);
+  assert.equal(f.calls.prompts.length, 1, 'awaiting_user does not dispatch until confirmed');
+
+  const confirmed = await f.submit({ action: 'confirm_quota', requestId: req.submission.requestId }, { sessionId: 'controller' });
+  assert.equal(confirmed.ok, true);
+  assert.equal(confirmed.status, 'dispatched');
+  assert.equal(f.calls.prompts.length, 2);
+  assert.match(f.calls.prompts[1].request.content[0].text, /由主控安排提交赛题 "challenge"/);
+  // Controller stays valid (no controller_conflict) because state.task remains null!
+  const listed = await f.query({ action: 'list' });
+  assert.equal(listed.tasks[0].sessionId, 'controller');
+  assert.equal(listed.tasks[0].state.submission.status, 'dispatched');
 });
