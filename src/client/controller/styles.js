@@ -160,6 +160,7 @@ ${embeddedThemeCss}
   .pg-workspace-task[aria-pressed=true] { border-color:var(--pg-accent); background:var(--pg-inset); }
   .pg-workspace-task-heading { display:flex; align-items:center; gap:7px; min-width:0; }
   .pg-workspace-task-heading strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:500; }
+  .pg-workspace-task-tag { flex:none; margin-inline-start:auto; padding:0 5px; border:1px solid var(--pg-control-line); border-radius:4px; background:var(--pg-panel); color:var(--pg-muted); font:500 9.5px/1.6 var(--pg-font-mono); white-space:nowrap; }
   .pg-workspace-task-dot { box-sizing:border-box; flex:none; width:7px; height:7px; border:1px solid var(--pg-label); border-radius:50%; }
   .pg-workspace-task-dot[data-tone=running] { border-color:var(--pg-accent); background:var(--pg-accent); }
   .pg-workspace-task-dot[data-tone=result] { border-color:var(--pg-success); background:var(--pg-success); }
@@ -226,6 +227,10 @@ ${embeddedThemeCss}
   .pg-inspector-actions { display:flex; flex-wrap:wrap; gap:8px; margin:0; }
   .pg-inspector-actions .pg-button { min-height:30px; padding:4px 11px; font-size:12px; border-radius:var(--pg-r8); }
   .pg-inspector-actions .pg-inspector-primary { background:var(--pg-inset); font-weight:500; }
+  .pg-inspector-override { display:grid; gap:8px; padding:9px 10px; border:1px dashed var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-inset); }
+  .pg-inspector-reassign { display:grid; gap:4px; font-size:11.5px; color:var(--pg-muted); }
+  .pg-inspector-reassign select { min-height:28px; padding:3px 8px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); color:var(--pg-text); font:inherit; }
+  .pg-inspector-override > .pg-button { justify-self:start; min-height:26px; padding:3px 9px; font-size:11.5px; }
   .pg-controller-inspector .pg-note,.pg-controller-inspector .pg-actions { margin:0; }
   .pg-controller-inspector .pg-controller-directory-body { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:8px 10px 10px; border-top:1px solid var(--pg-line); }
   .pg-controller-inspector .pg-controller-directory code { flex:1 1 180px; min-width:0; display:block; font-size:11px; white-space:pre-wrap; overflow-wrap:anywhere; }

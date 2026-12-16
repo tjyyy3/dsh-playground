@@ -169,12 +169,28 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
       : ['failed', 'error'].includes(row.state) || taskTone(row) === 'error' ? state
         : ['ended', 'settled'].includes(row.state) ? msg('已完成', 'Done') : msg('状态未知', 'Unknown');
   const provider = row.provider === 'spawn' ? (language === 'en' ? 'DSH subagent' : 'DSH 子智能体') : taskProvider(row, language);
-  const providerLabel = ['dsh', 'spawn'].includes(row.provider) || !row.provider && ['continuable', 'one-shot'].includes(row.mode) ? 'DSH' : provider;
+  const providerLabel = row.source === 'controller-direct'
+    ? msg('主控直做', 'Direct')
+    : row.source === 'standalone'
+      ? msg('独立对话', 'Standalone')
+      : ['dsh', 'spawn'].includes(row.provider) || !row.provider && ['continuable', 'one-shot'].includes(row.mode) ? 'DSH' : provider;
+  const badges = row.source === 'controller-direct'
+    ? [{ kind: 'direct', label: msg('主控直做', 'Direct') }]
+    : row.source === 'standalone'
+      ? [
+        { kind: 'standalone', label: msg('独立对话', 'Standalone') },
+        ...(row.reassigned
+          ? [{ kind: 'reassigned', label: msg('已改绑', 'Reassigned') }]
+          : row.recognition === 'auto'
+            ? [{ kind: 'auto', label: msg('自动识别', 'Auto') }]
+            : []),
+      ]
+      : [];
   const time = stamp?.duration ? msg(`本轮用时 ${stamp.duration}`, `Current run ${stamp.duration}`) : stamp?.label;
   return h('button', { ref, type: 'button', className: 'pg-constellation-node', style, 'data-tone': ['waiting', 'attention'].includes(row.state) ? 'warning' : ['failed', 'error'].includes(row.state) ? 'error' : taskTone(row),
-    'data-child-id': row.childId, 'data-role': reportedRole, 'aria-pressed': (selectedTask?.childId ?? selectedTask) === row.childId,
+    'data-child-id': row.childId, 'data-role': reportedRole, 'data-source': row.source, 'data-recognition': row.recognition, 'aria-pressed': (selectedTask?.childId ?? selectedTask) === row.childId,
     'data-summary-open': summaryOpen, 'data-summary-dismissed': summaryDismissed,
-    'aria-label': [workerTitle(row), row.challenge ? challengeTitle(row.challenge) : null, provider, state, evidenceLabel, time, caption, role, verdict, ...relations].filter(Boolean).join(' · '),
+    'aria-label': [workerTitle(row), row.challenge ? challengeTitle(row.challenge) : null, ...badges.map((badge) => badge.label), provider, state, evidenceLabel, time, caption, role, verdict, ...relations].filter(Boolean).join(' · '),
     onMouseEnter: showSummary,
     onFocus: (event) => {
       if (shouldSuppressFocusSummary?.(row.childId)) {
@@ -196,18 +212,20 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
       dismissSummary();
       event.stopPropagation();
     },
-    onClick: () => { dismissSummary(); onSelect(row); } },
+    onClick: () => { dismissSummary(); onSelect(row, { fromCard: true }); } },
   h('span', { className: 'pg-constellation-orb', 'aria-hidden': true }, nodeCode,
     h('svg', { className: 'pg-constellation-reticle', viewBox: '0 0 64 64', fill: 'none', focusable: false },
       h('path', { d: 'M 10 1 H 1 V 10 M 54 1 H 63 V 10 M 1 54 V 63 H 10 M 54 63 H 63 V 54' }))),
   h('span', { className: 'pg-constellation-copy' },
     h('span', { className: 'pg-constellation-title' }, h('strong', null, workerTitle(row))),
+    badges.length ? h('span', { className: 'pg-constellation-badges' },
+      badges.map((badge) => h('span', { key: badge.kind, className: 'pg-constellation-badge', 'data-badge': badge.kind }, badge.label))) : null,
     h('span', { className: 'pg-collaboration-caption' }, caption),
     h('span', { className: 'pg-constellation-evidence' },
       compactState, stamp ? ' · ' : null,
       stamp ? h('time', { dateTime: stamp.dateTime, title: stamp.title }, stamp.duration || stamp.label) : null)),
   h('span', { ref: popover, popover: 'manual', className: 'pg-constellation-popover', 'aria-hidden': true },
-    h('span', { className: 'pg-constellation-popover-meta' }, [nodeCode, providerLabel, roleLabel, state].filter(Boolean).join(' · ')),
+    h('span', { className: 'pg-constellation-popover-meta' }, [nodeCode, providerLabel, ...badges.filter((badge) => badge.label !== providerLabel).map((badge) => badge.label), roleLabel, state].filter(Boolean).join(' · ')),
     h('span', { className: 'pg-constellation-popover-summary' }, caption),
     h('span', { className: 'pg-constellation-popover-meta' }, h('span', { 'data-evidence': evidence }, evidenceLabel), time ? ` · ${time}` : null)),
   verdict || relations.length ? h('span', { className: 'pg-sr-only' }, [verdict, ...relations].filter(Boolean).join('; ')) : null);
@@ -224,6 +242,8 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
     else anchors.delete(group.key);
   }, [anchors, group.key]);
   const positions = [0, 0, 0];
+  const delegatedPositions = [0, 0, 0];
+  let standaloneCount = 0;
   const activeColumns = [1, 2, 3].filter((column) => rows.some((row) => workerColumn(row) === column));
   const hasColumnHeaders = activeColumns.length > 1;
   const labels = [msg('拆解与基线', 'Planning & baseline'), msg('并行求解', 'Parallel solving'), msg('交叉核对', 'Cross-checking')];
@@ -253,17 +273,22 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
     h('div', { className: 'pg-constellation-branch-workers', 'data-headers': hasColumnHeaders },
       ...(hasColumnHeaders ? activeColumns.map((column, index) => h('div', { key: `column-${column}`, className: 'pg-collaboration-column',
         style: { '--pg-map-column': index + 1 } }, labels[column - 1])) : []),
-      ...rows.map((row, index) => {
+      ...rows.map((row) => {
         const column = workerColumn(row);
         const position = ++positions[column - 1];
+        const nodeCode = row.source === 'controller-direct'
+          ? 'DIR'
+          : row.source === 'standalone'
+            ? `T${++standaloneCount}`
+            : `${['P', 'S', 'R'][column - 1]}${++delegatedPositions[column - 1]}`;
         const relationText = relations.filter((relation) => relation.owner === row.childId).map((relation) => {
           const target = byId.get(relation.kind === 'depends' ? relation.from : relation.to);
           const label = relation.kind === 'depends' ? msg('依赖', 'Depends on') : msg('核对', 'Reviews');
           return `${msg('Agent 报告', 'Agent report')} · ${label}: ${workerTitle(target)}${relation.verdict ? ` · ${msg('结论', 'Verdict')}: ${relation.verdict}` : ''}`;
         });
         return h(WorkerCard, { ...cardProps, key: row.childId, row, nodes: nodes.current, relations: relationText,
-          nodeCode: `${['P', 'S', 'R'][column - 1]}${position}`, active: active && visible,
-          onSelect: (selected) => { onFocus(group, false); cardProps.onSelect(selected); },
+          nodeCode, active: active && visible,
+          onSelect: (selected, meta) => { onFocus(group, false); cardProps.onSelect(selected, meta); },
           style: { '--pg-map-column': activeColumns.indexOf(column) + 1, '--pg-map-row': hasColumnHeaders ? position + 1 : position } });
       })));
 }
@@ -271,7 +296,7 @@ function ChallengeGroup({ group, visible, active, cardProps, nodes, anchors, foc
 /** rowRefs is a Map<childId, HTMLButtonElement>, or a React ref containing that Map.
  * renderChallengeActions({ challenge, rows }) renders the parent's verified actions.
  */
-export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelection, shouldSuppressFocusSummary, active = true, headingRef, rowRefs, renderChallengeActions, challengeBestScore, failed = false, onRefresh, notice, updatedAt, destination, projectionError }) {
+export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelection, shouldSuppressFocusSummary, active = true, headingRef, rowRefs, renderChallengeActions, challengeBestScore, failed = false, onRefresh, notice, updatedAt, destination, projectionError, hiddenAutoRows = [], onRestoreHiddenStandalone }) {
   const language = usePluginLanguage();
   const [chosen, setChosen] = React.useState(null);
   const [filter, setFilter] = React.useState('all');
@@ -336,7 +361,7 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
     const selected = group.rows.find((row) => row.childId === selectedId)
       ?? (selectPrimary ? group.rows.find((row) => row.state === 'running') ?? group.rows[0] : null);
     setChosen(group.key);
-    if (selected) onSelect(selected);
+    if (selected) onSelect(selected, { fromCard: false });
   };
   const setRunningFilter = () => {
     if (!runningGroups.length) return;
@@ -365,9 +390,12 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
   const edges = visibleGroups.filter((group) => group.visible).flatMap((group) => {
     const relations = groupRelations(group.rows);
     const incoming = new Set(relations.map((edge) => edge.to));
-    return [{ key: `hub:${group.key}`, kind: 'hub', group, from: 'hub', to: `group:${group.key}` },
+    const allDirect = group.rows.length > 0 && group.rows.every((row) => row.source === 'controller-direct');
+    const allStandalone = group.rows.length > 0 && group.rows.every((row) => row.source === 'standalone');
+    const hubSource = allDirect ? 'controller-direct' : allStandalone ? 'standalone' : undefined;
+    return [{ key: `hub:${group.key}`, kind: 'hub', ...(hubSource ? { source: hubSource } : {}), group, from: 'hub', to: `group:${group.key}` },
       ...group.rows.filter((row) => !incoming.has(row.childId)).map((row) => ({ key: `entry:${group.key}:${row.childId}`,
-        kind: 'entry', group, from: `group:${group.key}`, to: row.childId, owner: row.childId })),
+        kind: 'entry', ...(row.source ? { source: row.source } : {}), group, from: `group:${group.key}`, to: row.childId, owner: row.childId })),
       ...relations.map((relation) => ({ ...relation, key: `${group.key}:${relation.key}`, group }))];
   });
   const layoutKey = JSON.stringify([active, effectiveFilter, effectiveFocusKey, visibleGroups.map((group) =>
@@ -482,7 +510,7 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
         : active && path.group.rows.some((row) => row.childId === (path.owner ?? path.to) && row.state === 'running');
       const useGradient = !running && path.kind !== 'reviews' && Math.hypot(path.x2 - path.x1, path.y2 - path.y1) > 1;
       return h('g', { key: path.key },
-        h('path', { d: path.d, 'data-kind': path.kind, 'data-running': running,
+        h('path', { d: path.d, 'data-kind': path.kind, 'data-source': path.source, 'data-running': running,
           style: useGradient ? { stroke: `url(#${markerId}-grad-${index})` } : undefined,
           markerEnd: `url(#${markerId}-${running || path.kind === 'reviews' ? 'running' : 'default'})` },
           label ? h('title', null, label) : null),
@@ -525,6 +553,7 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
     projectionError ? h('p', { className: 'pg-error', role: 'alert', 'data-projection-errors': true }, projectionError) : null,
     failed ? h('p', { className: 'pg-collaboration-status', role: 'alert' }, msg('无法读取任务，请刷新后重试。', 'Could not load tasks. Refresh to retry.'))
       : rows === undefined ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
+      : !rows.length && hiddenAutoRows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('已隐藏全部自动识别对话，可在下方恢复。', 'All auto-recognized chats are hidden. Restore them below.'))
       : !rows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('暂无任务', 'No tasks yet')) : null,
     totalWorkers ? h('div', { className: 'pg-collaboration-canvas', tabIndex: 0, role: 'region', 'aria-label': msg('协同任务拓扑', 'Collaboration task topology'),
       onClick: (event) => {
@@ -553,6 +582,15 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
         showOlder
           ? msg(`收起更早的历史赛题 (${olderGroups.length})`, `Hide older challenges (${olderGroups.length})`)
           : msg(`历史赛题 (${olderGroups.length})`, `Older challenges (${olderGroups.length})`))) : null,
+    hiddenAutoRows.length ? h('details', { className: 'pg-collaboration-extras pg-collaboration-hidden-auto' },
+      h('summary', null, msg(`已隐藏的自动识别对话 (${hiddenAutoRows.length})`, `Hidden auto-recognized chats (${hiddenAutoRows.length})`)),
+      h('div', { className: 'pg-collaboration-hidden-list' },
+        hiddenAutoRows.map((item) => h('div', { key: item.childId, className: 'pg-collaboration-hidden-item' },
+          h('span', null, workerTitle(item), item.challenge ? ` · ${challengeTitle(item.challenge)}` : null),
+          onRestoreHiddenStandalone ? h('button', { type: 'button', className: 'pg-button',
+            onClick: () => onRestoreHiddenStandalone(item.childId) }, msg('恢复显示', 'Restore')) : null)),
+        hiddenAutoRows.length > 1 && onRestoreHiddenStandalone ? h('button', { type: 'button', className: 'pg-button',
+          onClick: () => onRestoreHiddenStandalone(null) }, msg('全部恢复', 'Restore all')) : null)) : null,
     maintenance.length ? h('details', { className: 'pg-collaboration-extras' },
       h('summary', null, msg('后台维护', 'Background maintenance'), ` (${maintenance.length})`),
       h('div', { className: 'pg-collaboration-list' }, maintenance.map((row, index) => h(WorkerCard, { ...cardProps, key: row.childId, row, nodeCode: `M${index + 1}` })))) : null);

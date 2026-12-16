@@ -10,6 +10,12 @@ export const stopReasonLabels = () => ({
 
 export function taskState(row) {
   if (row.state === 'running') return msg('运行中', 'Running');
+  if (row.source === 'controller-direct') return msg('主控直做', 'Controller direct');
+  if (row.source === 'standalone') {
+    return row.recognition === 'auto'
+      ? msg('自动识别', 'Auto-recognized')
+      : msg('独立任务', 'Standalone task');
+  }
   const reason = stopReasonLabels()[row.liveEnd?.stopReason || (row.state === 'settled' ? row.noticeStopReason : undefined)];
   if (reason?.state) return `${row.state === 'settled' ? msg('上次', 'Previous run: ') : ''}${reason.state}`;
   if (row.state === 'settled') return msg('已收到历史结果', 'Received a previous result');
@@ -22,11 +28,17 @@ export function taskTone(row) {
   if (row.state === 'running') return 'running';
   const reason = row.liveEnd?.stopReason || (row.state === 'settled' ? row.noticeStopReason : undefined);
   if (stopReasonLabels()[reason]?.state) return 'error';
-  if (row.terminalText || row.state === 'ended') return 'result';
+  if (row.terminalText || row.state === 'ended' || row.source === 'controller-direct' || row.source === 'standalone') return 'result';
   return 'unknown';
 }
 
-export function taskProvider({ provider, mode }, language) {
+export function taskProvider({ provider, mode, source }, language) {
+  if (source === 'controller-direct' || mode === 'controller-direct') {
+    return language === 'en' ? 'Controller direct' : '主控直做';
+  }
+  if (source === 'standalone' || mode === 'standalone') {
+    return language === 'en' ? 'Standalone chat' : '独立对话';
+  }
   const known = provider || (mode === 'continuable' || mode === 'one-shot' ? 'dsh' : undefined);
   if (known === 'codex') return 'Codex';
   if (known === 'dsh') return language === 'en' ? 'DSH subagent' : 'DSH 子智能体';

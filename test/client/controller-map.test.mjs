@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
 import { collaborationMapCss } from '../../src/client/controller/collaboration-map-styles.js';
+import {
+  PANORAMA_OVERRIDES_KEY,
+  applyPanoramaOverrides,
+  hideAutoStandalone,
+  loadPanoramaOverrides,
+  reassignAutoStandalone,
+  restoreAutoStandalone,
+  savePanoramaOverrides,
+} from '../../src/client/controller/panorama-overrides.js';
 import test from 'node:test';
 import { createControllerTasks } from '../../lib/controller/tasks.js';
 import {
@@ -1460,4 +1469,226 @@ test('[B18 B19] closing inspector or clicking blank canvas never reopens the orb
   assert.equal(focusCalls, 1, 'clicking blank canvas does not refocus the deselected orb');
   assert.equal(cardOf().props['aria-pressed'], false);
   assert.equal(open, false, 'clicking blank canvas never opens the hover summary');
+});
+
+test('[panorama] panorama-overrides persists per workspace with safe memory fallback and auto-only scoping', () => {
+  const prevWindow = globalThis.window;
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (key) => store.has(key) ? store.get(key) : null,
+      setItem: (key, value) => store.set(key, String(value)),
+    },
+  };
+  try {
+    const chA = { id: 'ch-a', baseUrl: railBase, title: 'Challenge A' };
+    const chB = { id: 'ch-b', baseUrl: railBase, title: 'Challenge B', titleZh: '赛题 B' };
+    const bad = { id: 'bad', baseUrl: 'javascript:alert(1)', title: 'Bad' };
+
+    let ws1 = hideAutoStandalone(loadPanoramaOverrides('ws-1'), 'auto-1');
+    ws1 = reassignAutoStandalone(ws1, 'auto-2', chB);
+    ws1 = reassignAutoStandalone(ws1, 'auto-3', bad);
+    savePanoramaOverrides('ws-1', ws1);
+    assert.ok(store.has(PANORAMA_OVERRIDES_KEY));
+    assert.deepEqual(loadPanoramaOverrides('ws-1'), { hidden: ['auto-1'], reassigned: { 'auto-2': chB } });
+    assert.deepEqual(loadPanoramaOverrides('ws-2'), { hidden: [], reassigned: {} });
+
+    const rows = [
+      { childId: 'auto-1', source: 'standalone', recognition: 'auto', challenge: chA },
+      { childId: 'auto-2', source: 'standalone', recognition: 'auto', challenge: chA },
+      { childId: 'explicit-1', source: 'standalone', recognition: 'explicit', challenge: chA },
+      { childId: 'delegated-1', mode: 'continuable', challenge: chA },
+      { childId: 'controller-direct:a', source: 'controller-direct', challenge: chA },
+    ];
+    const applied = applyPanoramaOverrides(rows, {
+      hidden: ['auto-1', 'explicit-1', 'delegated-1'],
+      reassigned: { 'auto-2': chB, 'explicit-1': chB },
+    });
+    assert.deepEqual(applied.hiddenRows.map((r) => r.childId), ['auto-1']);
+    assert.deepEqual(applied.rows.map((r) => r.childId), ['auto-2', 'explicit-1', 'delegated-1', 'controller-direct:a']);
+    const moved = applied.rows.find((r) => r.childId === 'auto-2');
+    assert.equal(moved.reassigned, true);
+    assert.equal(moved.challenge.id, 'ch-b');
+    assert.equal(moved.originalChallenge.id, 'ch-a');
+    assert.equal(applied.rows.find((r) => r.childId === 'explicit-1').challenge.id, 'ch-a');
+
+    // Restore single and clear.
+    const restored = restoreAutoStandalone(ws1, 'auto-1');
+    assert.deepEqual(restored.hidden, []);
+    savePanoramaOverrides('ws-1', restoreAutoStandalone(reassignAutoStandalone(restored, 'auto-2', null), null));
+    assert.deepEqual(loadPanoramaOverrides('ws-1'), { hidden: [], reassigned: {} });
+
+    // Memory fallback when localStorage throws.
+    globalThis.window = {
+      localStorage: {
+        getItem: () => { throw new Error('denied'); },
+        setItem: () => { throw new Error('quota'); },
+      },
+    };
+    savePanoramaOverrides('ws-mem', hideAutoStandalone({}, 'auto-mem'));
+    assert.deepEqual(loadPanoramaOverrides('ws-mem'), { hidden: ['auto-mem'], reassigned: {} });
+    savePanoramaOverrides('ws-mem', { hidden: [], reassigned: {} });
+    assert.deepEqual(loadPanoramaOverrides('ws-mem'), { hidden: [], reassigned: {} });
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+for (const [language, copy] of [
+  ['zh', { direct: '主控直做', standalone: '独立对话', auto: '自动识别', reassigned: '已改绑', openStandalone: '打开独立对话', returnController: '返回主控对话', hide: '隐藏此识别', restore: '恢复显示', hiddenSummary: '已隐藏的自动识别对话 (1)', directCaption: '主控直做', autoCaption: '自动识别的独立对话' }],
+  ['en', { direct: 'Direct', standalone: 'Standalone', auto: 'Auto', reassigned: 'Reassigned', openStandalone: 'Open standalone chat', returnController: 'Return to controller chat', hide: 'Hide', restore: 'Restore', hiddenSummary: 'Hidden auto-recognized chats (1)', directCaption: 'Handled directly by controller', autoCaption: 'Auto-recognized standalone chat' }],
+]) {
+  test(`[panorama] groups delegated, controller-direct, and standalone chats with dashed links, actions, and auto overrides in ${language}`, async (t) => {
+    const store = new Map([[ 'playground:ui-language', language ]]);
+    const chA = { id: 'ch-a', title: 'Alpha Challenge', titleZh: '阿尔法赛题', baseUrl: railBase };
+    const chB = { id: 'ch-b', title: 'Beta Challenge', titleZh: '贝塔赛题', baseUrl: railBase };
+    const opened = [];
+    const panel = await codexSidebarFixture(t, undefined, {
+      browser: {
+        localStorage: {
+          getItem: (key) => key.endsWith('ui-language') ? language : (store.has(key) ? store.get(key) : null),
+          setItem: (key, value) => store.set(key, String(value)),
+        },
+      },
+      taskRows: [
+        { childId: 'delegated-1', mode: 'continuable', label: 'Delegated solver', state: 'ended', challenge: chA, caption: { text: '运行已结束', source: 'host' } },
+        { childId: 'controller-direct:a', sessionId: 'controller', source: 'controller-direct', mode: 'controller-direct', label: 'Direct work', state: 'settled', challenge: chA, caption: { text: '主控直做', source: 'host' } },
+        { childId: 'standalone-auto', sessionId: 'standalone-auto', source: 'standalone', recognition: 'auto', mode: 'standalone', label: 'Auto notebook', state: 'settled', challenge: chA, caption: { text: '自动识别的独立对话', source: 'host' } },
+        { childId: 'standalone-explicit', sessionId: 'standalone-explicit', source: 'standalone', recognition: 'explicit', mode: 'standalone', label: 'Explicit task', state: 'settled', challenge: chB, caption: { text: '独立参赛任务', source: 'host' } },
+      ],
+    });
+    const { f } = panel;
+    panel.props.openTask = async (target) => { opened.push(target); };
+    const { resize } = attachMapGeometry(f);
+    panel.openMap(); panel.map(); resize();
+    const map = panel.map();
+
+    // Same challenge branch groups delegated (S1), controller-direct (DIR), and standalone (T1).
+    const branchA = mapBranches(map).find((node) => JSON.parse(node.props['data-challenge-key'])[1] === 'ch-a');
+    const nodesA = findAll(branchA, (node) => node.props?.className === 'pg-constellation-node');
+    assert.deepEqual(nodesA.map((node) => node.props['data-child-id']), ['delegated-1', 'controller-direct:a', 'standalone-auto']);
+    assert.deepEqual(nodesA.map((node) => text(f.find(node, (n) => n.props?.className === 'pg-constellation-orb')).trim()), ['S1', 'DIR', 'T1']);
+
+    const directNode = nodesA[1];
+    assert.equal(directNode.props['data-source'], 'controller-direct');
+    assert.ok(text(directNode).includes(copy.direct));
+    assert.ok(text(directNode).includes(copy.directCaption));
+
+    const autoNode = nodesA[2];
+    assert.equal(autoNode.props['data-source'], 'standalone');
+    assert.equal(autoNode.props['data-recognition'], 'auto');
+    assert.ok(text(autoNode).includes(copy.standalone));
+    assert.ok(text(autoNode).includes(copy.auto));
+    assert.ok(text(autoNode).includes(copy.autoCaption));
+
+    const branchB = mapBranches(map).find((node) => JSON.parse(node.props['data-challenge-key'])[1] === 'ch-b');
+    const explicitNode = f.find(branchB, (node) => node.props?.['data-child-id'] === 'standalone-explicit');
+    assert.ok(text(explicitNode).includes(copy.standalone));
+    assert.equal(text(explicitNode).includes(copy.auto), false);
+
+    // Entry edges carry data-source for dashed styling on controller-direct and standalone, solid on delegated.
+    const entryPaths = findAll(map, (node) => node.type === 'path' && node.props?.['data-kind'] === 'entry');
+    assert.equal(entryPaths.find((p) => p.props.d && p.props['data-source'] === 'controller-direct') != null, true);
+    assert.equal(entryPaths.find((p) => p.props.d && p.props['data-source'] === 'standalone') != null, true);
+    assert.equal(entryPaths.find((p) => p.props.d && p.props['data-source'] === undefined) != null, true);
+    assert.match(collaborationMapCss, /path\[data-source=controller-direct\],\.pg-collaboration-links path\[data-source=standalone\]\{stroke-dasharray:5 4\}/);
+
+    if (language === 'en') {
+      assert.doesNotMatch(text(map), /[\u4e00-\u9fff]/, 'no Chinese leaks into English collaboration map');
+    }
+
+    // Clicking controller-direct card switches stage to controller chat.
+    directNode.props.onClick();
+    assert.equal(f.find(panel.stage(), (node) => node.props?.className === 'pg-controller-map-stage').props.hidden, true);
+    assert.ok(buttonLabeled(f, panel.inspector(), copy.returnController));
+
+    // Reopen map, select auto standalone chat -> inspector offers open standalone chat, reassign, and hide.
+    panel.openMap();
+    f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'standalone-auto').props.onClick();
+    const inspector = panel.inspector();
+    if (language === 'en') {
+      assert.doesNotMatch(text(inspector), /[\u4e00-\u9fff]/, 'no Chinese leaks into English inspector');
+    }
+    await buttonLabeled(f, inspector, copy.openStandalone).props.onClick();
+    assert.deepEqual(opened, ['standalone-auto']);
+
+    // Reassign auto standalone chat from ch-a to ch-b.
+    const select = f.find(inspector, (node) => node.type === 'select');
+    assert.ok(select, 'auto standalone inspector renders reassign selector');
+    select.props.onChange({ target: { value: JSON.stringify([railBase, 'ch-b']) } });
+    const afterReassign = panel.map();
+    const movedBranchB = mapBranches(afterReassign).find((node) => JSON.parse(node.props['data-challenge-key'])[1] === 'ch-b');
+    const movedNode = f.find(movedBranchB, (node) => node.props?.['data-child-id'] === 'standalone-auto');
+    assert.ok(movedNode, 'reassigned standalone chat moves into target challenge branch');
+    assert.ok(text(movedNode).includes(copy.reassigned));
+
+    // Reset back to auto original challenge.
+    f.find(panel.inspector(), (node) => node.type === 'select').props.onChange({ target: { value: '' } });
+    const backInA = mapBranches(panel.map()).find((node) => JSON.parse(node.props['data-challenge-key'])[1] === 'ch-a');
+    assert.ok(f.find(backInA, (node) => node.props?.['data-child-id'] === 'standalone-auto'));
+
+    // Hide auto standalone chat -> disappears from map and appears in hidden restore details; restore brings it back.
+    buttonLabeled(f, panel.inspector(), copy.hide).props.onClick();
+    const afterHide = panel.map();
+    assert.equal(f.find(afterHide, (node) => node.props?.['data-child-id'] === 'standalone-auto'), undefined);
+    const hiddenDetails = f.find(afterHide, (node) => node.props?.className === 'pg-collaboration-extras pg-collaboration-hidden-auto');
+    assert.ok(hiddenDetails);
+    assert.ok(text(hiddenDetails).includes(copy.hiddenSummary));
+    buttonLabeled(f, hiddenDetails, copy.restore).props.onClick();
+    assert.ok(f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'standalone-auto'));
+  });
+}
+
+test('[panorama] snapshotRevisions refreshes controllerTasks live when sibling playgroundObserved or playgroundTask changes', async (t) => {
+  let reads = 0;
+  let siblingState = {
+    id: 'sibling-1',
+    workspaceId: 'ws',
+    running: false,
+    displayTitle: 'Sibling chat',
+    projectionValues: { playgroundObserved: { latest: null, challenges: [] } },
+  };
+  const makeSnapshot = () => ({
+    phase: 'ready',
+    byId: {
+      controller: { id: 'controller', workspaceId: 'ws', running: false, projectionValues: { subagentCatalog: [], playgroundObserved: { latest: null, challenges: [] } } },
+      'sibling-1': siblingState,
+    },
+    projectionsBySession: {},
+  });
+  const panel = await codexSidebarFixture(t, undefined, {
+    taskRows: () => {
+      reads++;
+      return siblingState.projectionValues.playgroundObserved.latest
+        ? [{ childId: 'sibling-1', source: 'standalone', recognition: 'auto', mode: 'standalone', state: 'settled', challenge: railChallenge }]
+        : [];
+    },
+  });
+  panel.props.controllerTaskChanges.set(makeSnapshot());
+  await settle();
+  const baseReads = reads;
+  siblingState = {
+    ...siblingState,
+    projectionValues: {
+      playgroundObserved: {
+        latest: { id: railChallenge.id, baseUrl: railBase, title: railChallenge.title, source: 'tool' },
+        challenges: [{ id: railChallenge.id, baseUrl: railBase, title: railChallenge.title, source: 'tool' }],
+      },
+    },
+  };
+  panel.props.controllerTaskChanges.set(makeSnapshot());
+  await settle();
+  assert.equal(reads, baseReads + 1, 'updating sibling playgroundObserved.latest triggers a live controllerTasks refresh');
+  assert.ok(panel.f.find(panel.map(), (node) => node.props?.['data-child-id'] === 'sibling-1'));
+
+  siblingState = {
+    ...siblingState,
+    projectionValues: {
+      ...siblingState.projectionValues,
+      playgroundTask: { task: { challengeId: railChallenge.id, baseUrl: railBase } },
+    },
+  };
+  panel.props.controllerTaskChanges.set(makeSnapshot());
+  await settle();
+  assert.equal(reads, baseReads + 2, 'binding sibling playgroundTask triggers a live controllerTasks refresh');
 });
