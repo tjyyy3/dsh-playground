@@ -274,6 +274,14 @@ test('the first task prompt is short and carries identifiers, not the statement 
   // #63: no terminal ban; a terminal submission is tracked into the task.
   assert.doesNotMatch(text, /不要在终端里运行 playground submit/);
   assert.match(text, /立即调用 playground_task track/);
+  // Packaging, encoding, offline sandbox, CLI identity, trace hygiene and diagnostics guidance.
+  assert.match(text, /__pycache__.*\.git/);
+  assert.match(text, /无 BOM 的 UTF-8/);
+  assert.match(text, /评测沙箱可联网/);
+  assert.match(text, /playground auth status/);
+  assert.match(text, /提交轨迹保持聚焦/);
+  assert.match(text, /playground_get_attempt.*scoringDetails.*report.*zeroReason.*workerStatus/);
+  assert.doesNotMatch(text, /--dry-run/);
 });
 
 test('the author-mode prompt keeps its local-preparation notice', async () => {

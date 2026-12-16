@@ -1016,6 +1016,14 @@ test('handoff, track and results distinguish retryable upload_failed from termin
   assert.match(promptText, /bundleNotReceived/);
   assert.match(promptText, /严禁复用原编号重传/);
   assert.match(promptText, /bundleStatus.*ready.*jobId/);
+  assert.match(promptText, /__pycache__.*\.git/);
+  assert.match(promptText, /无 BOM 的 UTF-8/);
+  assert.match(promptText, /评测沙箱可联网/);
+  assert.match(promptText, /playground auth status/);
+  assert.match(promptText, /提交轨迹保持聚焦/);
+  assert.match(promptText, /playground_get_attempt.*scoringDetails.*report.*zeroReason.*workerStatus/);
+  assert.match(promptText, /不固定命令，不强制独立 dry-run/);
+  assert.doesNotMatch(promptText, /不要在终端里运行 playground submit|禁止.*playground submit/);
 
   // 2. Retryable upload_failed guides reusing the verified attempt ID when official CLI/API allows.
   f.client.getAttempt = async (id) => ({
