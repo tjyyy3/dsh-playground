@@ -668,15 +668,26 @@ test('[M2] SolutionPickerDrawer auto-selects the active controller and routes su
         state: 'ready',
         values: {
           playgroundController: { workspaceId: scopeInput.workspaceId, sessionId: controllerId },
-          playgroundTask: { task: null, prepared: null, receipt: null, attemptIds: [] },
+          playgroundTask: {
+            task: null,
+            prepared: null,
+            receipt: null,
+            attemptIds: [],
+            byChallenge: {
+              [challenge.id]: { receipt: { attemptId: 42, challengeId: challenge.id, status: 'pending' }, attemptIds: [42] },
+              other: { receipt: { attemptId: 99, challengeId: 'other', status: 'scored' }, attemptIds: [99] },
+            },
+          },
           workingDirectory: '/workspace',
         },
       },
     },
   };
+  const runs = [];
   const picker = h.mount(SolutionPickerDrawer, propsFor(service.service, {
     mode: 'submit',
     useSessions: (select) => select(catalog),
+    run: async (sessionId, input) => { runs.push({ sessionId, input }); return { ok: true }; },
   }));
   await settle();
   await service.reply(0, { ok: true, tasks: [controllerEntry], external: [] });
@@ -688,8 +699,13 @@ test('[M2] SolutionPickerDrawer auto-selects the active controller and routes su
   await settle();
   const wf = component(chosen.view(), 'TaskWorkflow');
   assert.ok(wf, 'controller renders TaskWorkflow directly');
+  assert.equal(wf.props.controllerMode, true);
   assert.equal(wf.props.state.task.challengeId, challenge.id);
+  assert.equal(wf.props.state.receipt?.attemptId, 42);
   const wfEl = h.element(wf);
+  button(wfEl.view(), 'Check result #42').props.onClick();
+  await settle();
+  assert.deepEqual(runs, [{ sessionId: controllerId, input: { action: 'results', challenge_id: challenge.id } }]);
   button(wfEl.view(), 'Submit').props.onClick();
   await settle();
   assert.equal(service.calls.length, 2);

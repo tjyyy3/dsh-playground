@@ -125,6 +125,7 @@ function ChosenSolution({ task, challenge, mode, scopeInput, solutionPicker, acc
       sessionId: task.sessionId, state, cwd, workspaceId: task.workspaceId,
       expectedWorkspaceId: scopeInput.workspaceId, account, platformBase, running: session?.running ?? task.running,
       allowed, run, submission, submissionChanges, refreshProjections, t, activeView: true,
+      controllerMode: Boolean(task.isController),
     }) : h(React.Fragment, null,
       h('p', null, task.isController
         ? msg('交由当前主控安排本题官方 CLI/API 校验（如 trace validate），优先委派给子智能体并在主控汇报结果；不会自动提交或消耗名额。',
@@ -148,7 +149,7 @@ function ChosenSolution({ task, challenge, mode, scopeInput, solutionPicker, acc
 
 export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, solutionPicker, close, focusFallback, requestTask, controllerTasks, openControllerTask, ...props }) {
   const focus = useDrawerFocus(focusFallback);
-  const scope = useRequestScope([workspaceId, baseUrl, String(challenge.id), props.account, mode, solutionPicker]);
+  const scope = useRequestScope([workspaceId, baseUrl, String(challenge.id), props.account, mode, solutionPicker, props.controllerId]);
   const [snapshot, setSnapshot] = React.useState(null);
   const [picked, setPicked] = React.useState('');
   const [retry, setRetry] = React.useState(0);
