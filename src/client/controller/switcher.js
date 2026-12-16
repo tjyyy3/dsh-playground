@@ -46,9 +46,15 @@ export function ControllerSwitcher({ controllers = [], activeId = '', sessionsBy
   const [open, setOpen] = React.useState(false);
   const rootRef = React.useRef(null);
   const triggerRef = React.useRef(null);
+  const menuRef = React.useRef(null);
+
+  const menuItems = () => [...(menuRef.current?.querySelectorAll?.('button:not([disabled])') ?? [])];
 
   React.useEffect(() => {
     if (!open) return undefined;
+    const items = menuItems();
+    const initial = items.find((node) => node.getAttribute?.('aria-checked') === 'true') || items[0];
+    initial?.focus?.();
     const doc = rootRef.current?.ownerDocument ?? globalThis.document;
     if (!doc?.addEventListener) return undefined;
     const onPointerDown = (event) => {
@@ -68,6 +74,26 @@ export function ControllerSwitcher({ controllers = [], activeId = '', sessionsBy
       doc.removeEventListener('keydown', onKeyDown);
     };
   }, [open]);
+
+  const onMenuKeyDown = (event) => {
+    const items = menuItems();
+    if (!items.length) return;
+    const doc = rootRef.current?.ownerDocument ?? globalThis.document;
+    const index = items.indexOf(doc?.activeElement);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      items[(index + 1 + items.length) % items.length]?.focus?.();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      items[(index - 1 + items.length) % items.length]?.focus?.();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      items[0]?.focus?.();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      items[items.length - 1]?.focus?.();
+    }
+  };
 
   const list = Array.isArray(controllers) ? controllers : [];
   const multiple = list.length > 1;
@@ -97,7 +123,13 @@ export function ControllerSwitcher({ controllers = [], activeId = '', sessionsBy
     multiple ? h('span', { className: 'pg-controller-switcher-count', 'aria-hidden': true }, String(list.length)) : null,
     h('svg', { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
       h('path', { d: 'M3 4.5 6 7.5l3-3' }))),
-    open ? h('div', { className: 'pg-controller-switcher-menu', role: 'menu', 'aria-label': msg('工作区主控列表', 'Workspace controllers') },
+    open ? h('div', {
+      ref: menuRef,
+      className: 'pg-controller-switcher-menu',
+      role: 'menu',
+      'aria-label': msg('工作区主控列表', 'Workspace controllers'),
+      onKeyDown: onMenuKeyDown,
+    },
       list.length ? h('div', { className: 'pg-controller-switcher-list', role: 'group', 'aria-label': msg('已有主控', 'Existing controllers') },
         list.map((item) => {
           const isCurrent = item.sessionId === activeId;

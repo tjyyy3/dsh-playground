@@ -361,10 +361,11 @@ function challengeName(row) {
 }
 
 export function controllerWorkflowTasks(rows, sessions, archivedIds, controllerId, includeCached = false) {
-  return (rows ?? []).flatMap(({ childId, mode, source, category, state: rowState, challenge }) => {
+  return (rows ?? []).flatMap(({ childId, mode, source, category, state: rowState, challenge, ownerControllerId }) => {
     if (mode === 'external' || mode === 'controller-direct' || source === 'controller-direct' || category === 'maintenance' || archivedIds?.includes(childId)) return [];
+    const owner = ownerControllerId || controllerId;
     const info = sessions.byId[childId];
-    if (info?.parentId && info.parentId !== controllerId) return [];
+    if (info?.parentId && info.parentId !== owner) return [];
     const values = controllerTaskProjection(sessions, childId, challenge, includeCached);
     if (!values) return [];
     return [{ session: { ...info, id: childId, cwd: values.workingDirectory ?? info?.cwd,

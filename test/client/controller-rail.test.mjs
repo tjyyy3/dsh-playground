@@ -1086,10 +1086,11 @@ test('[M1] right-rail shows controller index pill only in multi-controller works
     await openChildBtn.props.onClick();
     assert.deepEqual(opened[0], { parentSessionId: 'ctrl-1', childSessionId: 'c1-child', mode: 'continuable' });
 
-    // Clicking follow-up triggers draft prefill into the active controller.
+    // Clicking follow-up triggers draft prefill scoped to active controller with JSON-escaped data reference.
     await followBtn.props.onClick();
     const slot = f.find(panel.render(), (n) => n.props?.name === 'playground.controller.session');
-    assert.ok(slot.props.data.pendingDraft?.prompt.includes('C1 Worker'));
+    assert.equal(slot.props.data.pendingDraft?.controllerId, 'controller');
+    assert.ok(slot.props.data.pendingDraft?.prompt.includes('"taskLabel":"C1 Worker"'));
     followed.push(slot.props.data.pendingDraft.prompt);
     assert.equal(followed.length, 1);
   });

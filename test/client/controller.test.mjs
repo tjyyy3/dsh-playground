@@ -1421,10 +1421,12 @@ test('[M1] ControllerSwitcher switches controllers, creates new controllers, sho
 
     await items[0].props.onClick();
     await settle();
-    assert.ok(openCalls.some((c) => c.preferredSessionId === 'ctrl-1' && c.createIfMissing === false));
+    assert.ok(openCalls.some((c) => c.preferredSessionId === 'ctrl-1' && c.expectedSessionId === 'ctrl-1' && c.createIfMissing === false));
     assert.equal(JSON.parse(storage.get('playground.controller.activeByWorkspace')).ws, 'ctrl-1');
 
-    // Reopen menu and click + New controller -> calls openController with createNew: true.
+    // Reopen menu, verify heading does not wrap the switcher button, and click + New controller.
+    const stageHeader = f.find(panel.stage(), (n) => n.props?.className === 'pg-controller-chat-head');
+    assert.equal(f.find(stageHeader, (n) => n.type === 'h2' && Boolean(f.find(n, (c) => c.type === 'button'))), undefined);
     f.find(switcher(), (n) => n.props?.className === 'pg-controller-switcher-btn').props.onClick();
     const createBtn = buttonLabeled(f, switcher(), newLabel);
     assert.ok(createBtn);
