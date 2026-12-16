@@ -15,11 +15,18 @@ import { ArchivedTaskRow, TaskDetailDrawer, TaskSummaryRow } from './tasks/list.
 function PlaygroundWorkbench({ libraryOnly, section, active = true, t: hostText, useSessions, useSessionAccess, refreshProjections, openTask, openChat, run, query, requestTask, handoff, controllerRows, controllerTaskAddresses, controllerTaskLinks, controllerRowsPending, controllerWorkspaceId, submissionDestination, account, accountName, authStatus, authRevision, catalogDestination, login, previewToken, saveToken, clearToken, credentialChanges, useWorkspaces, archiveTask, unarchiveTask, ...props }) {
   usePluginLanguage();
   const t = resolveText(hostText);
-  const catalog = useSessions((state) => state);
+  // Subscribe to the session slices this view reads instead of the whole sessions store, so updates to
+  // unrelated fields (streaming output, focus, etc.) do not re-render the catalog and task list.
+  const sessionIds = useSessions((state) => state.ids);
+  const sessionsById = useSessions((state) => state.byId);
+  const projectionsBySession = useSessions((state) => state.projectionsBySession);
+  const catalog = React.useMemo(() => ({
+    ids: sessionIds ?? [], byId: sessionsById ?? {}, projectionsBySession,
+  }), [sessionIds, sessionsById, projectionsBySession]);
   // DSH's archive set lives on the workspace list snapshot. Without it nothing counts as archived and
   // the archive controls stay hidden.
-  const workspaceSnapshot = typeof useWorkspaces === 'function' ? useWorkspaces((value) => value) : undefined;
-  const archivedIds = workspaceSnapshot?.archivedSessionIds;
+  const archivedIds = typeof useWorkspaces === 'function' ? useWorkspaces((value) => value?.archivedSessionIds) : undefined;
+  const workspaceItems = typeof useWorkspaces === 'function' ? useWorkspaces((value) => value?.items) : undefined;
   const archiveAvailable = Array.isArray(archivedIds);
   const archivedSet = new Set(archiveAvailable ? archivedIds : []);
   const allTaskSessions = playgroundTaskSessions(catalog, controllerTaskAddresses, controllerTaskLinks)
@@ -244,7 +251,7 @@ function PlaygroundWorkbench({ libraryOnly, section, active = true, t: hostText,
   };
   if (section === 'submissions') return h(SubmitPage, {
     active, account, accountName, authStatus, authRevision, destination, resolution, owners: knownTaskStates(catalog, archivedIds), destinationError: lostTarget ? unavailable : '',
-    workspaces: workspaceSnapshot?.items, taskSessions, archivedTasks, archive,
+    workspaces: workspaceItems, taskSessions, archivedTasks, archive,
     byId: catalog.byId, projections: catalog.projectionsBySession, selected: session?.id, select: (id) => {
       const address = controllerTaskAddresses?.get(id);
       const projection = catalog.projectionsBySession?.[id];

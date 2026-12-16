@@ -16,7 +16,7 @@ const result = await build({
   platform: 'browser',
   target: 'es2022',
   charset: 'utf8',
-  minify: false,
+  minify: true,
   keepNames: true,
   sourcemap: false,
   legalComments: 'none',
