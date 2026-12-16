@@ -21,6 +21,7 @@ export const collaborationMapCss = `
 .pg-collaboration-links path[data-kind=reviews]{stroke:var(--pg-info);stroke-dasharray:5 4;animation:pg-collaboration-flow 2s linear infinite;filter:drop-shadow(0 0 4px light-dark(transparent,color-mix(in srgb,var(--pg-info) 40%,transparent)))}
 .pg-collaboration-links path[data-running=true]{stroke:var(--pg-accent);stroke-dasharray:5 4;animation:pg-collaboration-flow 1.6s linear infinite;filter:drop-shadow(0 0 4px light-dark(transparent,color-mix(in srgb,var(--pg-accent) 45%,transparent)))}
 .pg-collaboration-links path[data-kind=hub],.pg-collaboration-links path[data-kind=entry]{stroke:var(--pg-line-strong);stroke-width:1.75}
+.pg-collaboration-links path[data-source=controller-direct],.pg-collaboration-links path[data-source=standalone]{stroke-dasharray:5 4}
 .pg-collaboration-links path[data-kind=hub][data-running=true],.pg-collaboration-links path[data-kind=entry][data-running=true]{stroke:var(--pg-success)}
 .pg-collaboration-links path.pg-constellation-fiber-pulse{stroke:var(--pg-success);stroke-width:2;stroke-dasharray:6 18;animation:pg-collaboration-flow 1.5s linear infinite;filter:drop-shadow(0 0 4px color-mix(in srgb,var(--pg-success) 40%,transparent))}
 .pg-collaboration-links circle.pg-collaboration-port{fill:light-dark(var(--pg-panel),var(--pg-base));stroke:light-dark(var(--pg-line-strong),rgb(255 255 255 / .36));stroke-width:1.25}
@@ -64,6 +65,7 @@ export const collaborationMapCss = `
 .pg-constellation-node:hover .pg-constellation-orb{border-color:color-mix(in srgb,var(--pg-orb-color) 85%,var(--pg-text));box-shadow:light-dark(0 3px 10px rgb(15 23 42 / .09),inset 0 1px 0 rgb(255 255 255 / .18),0 0 16px color-mix(in srgb,var(--pg-orb-color) 28%,transparent));transform:scale(1.05)}
 .pg-constellation-node:focus-visible,.pg-collaboration-filter:focus-visible,.pg-constellation-branch-anchor:focus-visible,.pg-collaboration-older-toggle:focus-visible,.pg-collaboration-canvas:focus-visible,.pg-collaboration-map summary:focus-visible,.pg-collaboration-map h2:focus-visible,.pg-collaboration-telemetry:focus-visible{outline:2px solid var(--pg-accent);outline-offset:3px}
 .pg-constellation-orb{position:relative;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex:none;width:42px;height:42px;border:1.5px solid var(--pg-orb-color);border-radius:9999px;corner-shape:round;background:light-dark(#fff,linear-gradient(180deg,#161b24,#0b0e13));box-shadow:light-dark(0 1px 3px rgb(15 23 42 / .06),inset 0 1px 0 rgb(255 255 255 / .12),0 0 12px color-mix(in srgb,var(--pg-orb-color) 16%,transparent));color:light-dark(var(--pg-text),color-mix(in srgb,var(--pg-orb-color) 24%,#fff));font:600 11.5px var(--pg-font-mono);letter-spacing:.02em;transition:transform 160ms cubic-bezier(.16,1,.3,1),border-color 160ms ease-out,box-shadow 160ms ease-out}
+.pg-constellation-node[data-source=controller-direct] .pg-constellation-orb,.pg-constellation-node[data-source=standalone] .pg-constellation-orb{border-style:dashed}
 .pg-constellation-node[aria-pressed=true] .pg-constellation-orb{border-width:2px;border-color:var(--pg-orb-color);background:var(--pg-accent-soft);background-image:light-dark(linear-gradient(180deg,#fff,color-mix(in srgb,var(--pg-orb-color) 7%,#fff)),linear-gradient(180deg,color-mix(in srgb,var(--pg-orb-color) 16%,#161b24),#0b0e13));box-shadow:light-dark(0 2px 8px color-mix(in srgb,var(--pg-orb-color) 16%,transparent),inset 0 1px 0 rgb(255 255 255 / .2),0 0 18px color-mix(in srgb,var(--pg-orb-color) 28%,transparent))}
 .pg-constellation-reticle{position:absolute;top:50%;left:50%;width:64px;height:64px;transform:translate(-50%,-50%);visibility:hidden;stroke:var(--pg-orb-color);stroke-width:1.25;filter:drop-shadow(0 0 4px light-dark(transparent,color-mix(in srgb,var(--pg-orb-color) 55%,transparent)));pointer-events:none}
 .pg-constellation-node[aria-pressed=true] .pg-constellation-reticle,.pg-constellation-node:focus-visible .pg-constellation-reticle{visibility:visible}
@@ -74,6 +76,10 @@ export const collaborationMapCss = `
 .pg-constellation-copy{display:flex;flex-direction:column;gap:4px;min-width:0;width:100%;max-width:268px}
 .pg-constellation-title{display:block;min-width:0}
 .pg-constellation-title strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;line-height:1.45;letter-spacing:-.01em}
+.pg-constellation-badges{display:flex;flex-wrap:wrap;justify-content:center;gap:4px}
+.pg-constellation-badge{padding:0 5px;border:1px solid var(--pg-control-line);border-radius:4px;background:var(--pg-panel);color:var(--pg-muted);font:500 9.5px/1.6 var(--pg-font-mono);white-space:nowrap}
+.pg-constellation-badge[data-badge=auto]{border-color:var(--pg-info);color:var(--pg-info)}
+.pg-constellation-badge[data-badge=reassigned]{border-color:var(--pg-accent-line);color:var(--pg-accent)}
 .pg-collaboration-role{color:var(--pg-label)}
 .pg-collaboration-caption{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--pg-muted);font-size:12px;line-height:1.45}
 .pg-constellation-node[data-tone=running] .pg-collaboration-caption{color:var(--pg-accent)}
@@ -91,6 +97,9 @@ export const collaborationMapCss = `
 .pg-collaboration-extras{margin-top:12px}
 .pg-collaboration-extras h3,.pg-collaboration-extras summary{color:var(--pg-muted);font-size:12px;margin:0 0 4px}
 .pg-collaboration-extras summary{cursor:pointer}
+.pg-collaboration-hidden-list{display:grid;gap:6px;padding:6px 0}
+.pg-collaboration-hidden-item{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--pg-muted)}
+.pg-collaboration-hidden-item .pg-button{min-height:24px;padding:2px 8px;font-size:11.5px}
 .pg-collaboration-list{display:flex;flex-wrap:wrap;gap:4px 16px}
 .pg-collaboration-list .pg-constellation-node{width:300px}
 .pg-collaboration-status{margin:12px 0;color:var(--pg-muted);font-size:12px}

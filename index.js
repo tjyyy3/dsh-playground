@@ -5,7 +5,7 @@ import { registerWorkbenchQueries } from './lib/queries.js';
 import { createReleaseQuery, createReleaseInstaller } from './lib/releases.js';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { controllerCommand, controllerProjection, controllerNoticesProjection, createController } from './lib/controller.js';
+import { controllerCommand, controllerProjection, controllerNoticesProjection, observedProjection, createController } from './lib/controller.js';
 import { createPlaygroundCli } from './lib/cli.js';
 import { createAuthoring } from './lib/authoring.js';
 import { createPlaygroundClient } from './lib/api.js';
@@ -60,6 +60,7 @@ export function apply(ctx, config) {
     scope.sessionProjections.register(workflowProjection);
     scope.sessionProjections.register(controllerProjection);
     scope.sessionProjections.register(controllerNoticesProjection);
+    scope.sessionProjections.register(observedProjection);
     const controller = createController(scope, (name) => scope.get?.(name) ?? ctx.get?.(name), client);
     const validation = createValidation({ ctx: scope, client, controller });
     scope.on?.('subagent/start', controller.observeStart);

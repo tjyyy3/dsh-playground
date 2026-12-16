@@ -161,6 +161,19 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
   const showStableRollback = status === 'ready' && comparison === 'downgrade' && target && info?.channel === 'stable' && !target.prerelease;
   const rollbackSpec = showStableRollback && release.compatible !== false
     ? (gitSource ? gitSpec : `dsh-playground@${target.version}`) : null;
+  const npmRegistryTip = msg(
+    '提示：如果 DSH 使用了自定义 npm 镜像源，刚发布的版本可能存在同步延迟；可稍后检查，或改用官方源 https://registry.npmjs.org。',
+    'Tip: Custom npm mirror registries may lag behind newly published versions. Try again later or use the official registry (https://registry.npmjs.org).',
+  );
+  const showRegistryFailureTip = registrySource && (
+    (status === 'ready' && comparison === 'upgrade' && !registryReady)
+    || (status === 'unavailable' && ['failed', 'timeout'].includes(release.error))
+    || ['failed', 'unavailable'].includes(installState)
+  );
+  const showManualRegistryTip = !showRegistryFailureTip && (
+    (registryUpgrade && !release.canInstall)
+    || (showStableRollback && !gitSource)
+  );
   const copySpec = async (spec) => {
     const request = scope.begin('copy');
     if (!request) return;
@@ -262,6 +275,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
         msg('一键切换至 Beta 渠道', 'Switch to Beta channel'))) : null,
     channelMessage ? h('p', { className: `pg-note pg-release-channel-message ${['error', 'unverified'].includes(channelState.status) ? 'pg-error' : ''}`, role: 'status' }, channelMessage) : null,
     statusText && !showTarget ? h('p', { role: 'status', className: status === 'unavailable' ? 'pg-release-message pg-error' : 'pg-note pg-release-message' }, statusText) : null,
+    showRegistryFailureTip ? h('p', { className: 'pg-note pg-release-message pg-release-registry-tip' }, npmRegistryTip) : null,
     info?.restartRequired && !installState ? h('p', { className: 'pg-note pg-release-message' }, msg('新版已安装，重启 DSH 后生效。', 'Update installed. Restart DSH when ready.')) : null,
     installState ? h('p', { role: 'status', className: `pg-note pg-release-message${installState === 'installing' ? ' pg-release-installing' : ''}` }, ({
       installing: msg(`正在校验并交由 DSH 安装 ${installVersion}… 替换期间 Playground 入口会短暂消失 5–15 秒并自动重载，请勿关闭 DSH。`, `Verifying and handing ${installVersion} to DSH to install… Playground may briefly disappear for 5–15 seconds while DSH reloads it; keep DSH open.`),
@@ -307,6 +321,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
         h('code', { className: 'pg-release-spec' }, installSpec),
         h('button', { type: 'button', className: 'pg-button', onClick: () => copySpec(installSpec) }, msg(`复制 ${specLabel}`, `Copy ${specLabel}`)), h('span', { role: 'status', className: 'pg-note'  }, copyStatus === 'copied' ? msg(`已复制 ${specLabel}`, `Copied ${specLabel}`) : copyStatus === 'failed' ? msg(`无法复制，请选择上方 ${specLabel} 后复制。`, `Could not copy. Select the ${specLabel} above and copy it manually.`) : '')) : null,
       registryUpgrade && !release.canInstall ? h('p', { className: 'pg-note' }, msg('npm 版本及公开安装包已就绪。手动更新时，先在 DSH 插件管理器卸载本插件，再使用上方 npm spec 重新安装，可能提示重启。插件配置会保留。', 'The npm version and public package are ready. To update manually, remove this plugin and reinstall with the npm spec above. Restart if prompted. Your plugin settings are retained.')) : null,
+      showManualRegistryTip ? h('p', { className: 'pg-note pg-release-registry-tip' }, npmRegistryTip) : null,
       target && gitSource && !gitSpec ? h('p', { className: 'pg-note' }, msg('此 Release 未提供完整 commit SHA，无法生成固定 Git spec。', 'This release lacks a full commit SHA, so a pinned Git spec is unavailable.')) : null));
 }
 

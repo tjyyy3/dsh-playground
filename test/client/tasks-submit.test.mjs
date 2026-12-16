@@ -1716,3 +1716,270 @@ test('[081] submission confirmation UI explains unstarted and closed challenges 
     }
   }
 });
+
+test('[B27] target_unverified replaces the dead validation form with an actionable controller analysis button in zh and en', async (t) => {
+  for (const [lang, expectedButton, expectedNote] of [
+    ['zh', '带本次成绩交给主控分析', /未绑定本工作区可续聊的原任务/],
+    ['en', 'Ask controller to analyze this score', /not linked to a continuable original task/],
+  ]) {
+    const prompts = [];
+    const f = await submitFixture(t, {
+      ...(lang === 'en' ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } } : {}),
+      query: async (input) => {
+        if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, sota: { score: 85 } };
+        if (input.action === 'attempt') return { ...submitFinal, scoringDetails: { summary: 'Missing citation table on PDF 3' } };
+        return { ok: true, items: [submitFinal] };
+      },
+    });
+    const flow = {
+      scope: {},
+      enabled: true,
+      platformBase: 'https://example.test',
+      entries: [],
+      inspect: async () => ({ kind: 'blocked', code: 'target_unverified' }),
+      update: async () => ({ kind: 'blocked', code: 'target_unverified' }),
+    };
+    const scoreEl = f.component(f.renderElement(f.openScores(), {
+      history: { items: [submitFinal] },
+      validationFlow: flow,
+      onAnalyzeScore: (prompt) => prompts.push(prompt),
+    }), 'Scorecard');
+    const scoreView = renderWithEffects(f, scoreEl);
+    t.after(() => scoreView.unmount());
+    scoreView.update();
+    await settle();
+    const validationPanel = f.component(scoreView.update(), 'ValidationPanel');
+    const entry = f.renderElement(f.component(f.renderElement(validationPanel), 'ValidationEntry'));
+    const entryText = text(entry);
+    assert.match(entryText, expectedNote);
+    assert.doesNotMatch(entryText, /找不到已核实关联的原任务|The linked original task could not be verified/);
+    assert.equal(f.find(entry, (node) => node.type === 'form'), undefined, 'hides dead validation form on target_unverified');
+    assert.equal(f.btn(entry, lang === 'zh' ? '重新检查' : 'Check again'), undefined, 'hides pointless recheck button on target_unverified');
+    const analyzeBtn = f.btn(entry, expectedButton);
+    assert.ok(analyzeBtn, `renders analyze button (${lang})`);
+    analyzeBtn.props.onClick();
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0], /#21/);
+    assert.match(prompts[0], /71\.5/);
+    assert.match(prompts[0], /Missing citation table on PDF 3/);
+  }
+});
+
+test('[B27] other blocked validation codes keep the explicit alert and recheck button', async (t) => {
+  const f = await submitFixture(t);
+  const flow = {
+    scope: {},
+    enabled: true,
+    platformBase: 'https://example.test',
+    entries: [],
+    inspect: async () => ({ kind: 'blocked', code: 'controller_unavailable' }),
+    update: async () => ({ kind: 'blocked', code: 'controller_unavailable' }),
+  };
+  const scoreEl = f.component(f.renderElement(f.openScores(), {
+    history: { items: [submitFinal] },
+    validationFlow: flow,
+    onAnalyzeScore: () => {},
+  }), 'Scorecard');
+  const scoreView = renderWithEffects(f, scoreEl);
+  t.after(() => scoreView.unmount());
+  scoreView.update();
+  await settle();
+  const validationPanel = f.component(scoreView.update(), 'ValidationPanel');
+  const entry = f.renderElement(f.component(f.renderElement(validationPanel), 'ValidationEntry'));
+  assert.match(text(entry), /此工作区的主控对话暂不可用/);
+  assert.ok(f.btn(entry, '重新检查'));
+  assert.equal(f.btn(entry, '带本次成绩交给主控分析'), undefined);
+});
+
+test('[B27] ValidationEntry hides the optional constraint form while inspect() is loading and avoids UI flash in zh and en', async (t) => {
+  for (const [lang, expectedLoading, expectedFallback] of [
+    ['zh', /正在核查可关联的原任务…/, /本次提交未绑定本工作区可续聊的原任务/],
+    ['en', /Checking linked original task…/, /not linked to a continuable original task/],
+  ]) {
+    const f = await submitFixture(t, lang === 'en'
+      ? { browser: { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } } }
+      : {});
+    const pendingInspect = deferred();
+    const flow = {
+      scope: {},
+      enabled: true,
+      platformBase: 'https://example.test',
+      entries: [],
+      inspect: () => pendingInspect.promise,
+      update: async () => ({ kind: 'blocked', code: 'target_unverified' }),
+    };
+    const scoreEl = f.component(f.renderElement(f.openScores(), {
+      history: { items: [submitFinal] },
+      validationFlow: flow,
+      onAnalyzeScore: () => {},
+    }), 'Scorecard');
+    const scoreView = renderWithEffects(f, scoreEl);
+    t.after(() => scoreView.unmount());
+    // While inspect() is pending, neither the optional constraint form nor preview details should flash.
+    const loadingEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
+    const statusNode = f.find(loadingEntry, (node) => node.type === 'p' && node.props?.role === 'status' && expectedLoading.test(text(node)));
+    assert.ok(statusNode, `renders loading message with role=status (${lang})`);
+    assert.equal(f.find(loadingEntry, (node) => node.type === 'form'), undefined, `hides constraint form while inspecting (${lang})`);
+    assert.doesNotMatch(text(loadingEntry), /限制（可选）|Constraint \(optional\)/, `does not flash constraint label (${lang})`);
+
+    pendingInspect.resolve({ kind: 'blocked', code: 'target_unverified' });
+    await settle();
+    const settledEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
+    assert.match(text(settledEntry), expectedFallback, `transitions cleanly to unlinked fallback (${lang})`);
+    assert.equal(f.find(settledEntry, (node) => node.type === 'form'), undefined, `keeps form hidden after target_unverified (${lang})`);
+  }
+
+  // Successful preview restores the form; failed inspect surfaces validation_unavailable and recheck preserves focus on heading;
+  // retryPlanning entries also gate the form while re-inspecting.
+  const f = await submitFixture(t);
+  let inspectCalls = 0;
+  let nextInspect = deferred();
+  const previewDigest = 'c'.repeat(64);
+  const flow = {
+    scope: {},
+    enabled: true,
+    platformBase: 'https://example.test',
+    entries: [],
+    inspect: () => {
+      inspectCalls += 1;
+      return nextInspect.promise;
+    },
+    update: async () => ({ kind: 'ready' }),
+  };
+  const scoreEl = f.component(f.renderElement(f.openScores(), {
+    history: { items: [submitFinal] },
+    validationFlow: flow,
+  }), 'Scorecard');
+  const scoreView = renderWithEffects(f, scoreEl);
+  t.after(() => scoreView.unmount());
+  scoreView.update();
+  assert.equal(inspectCalls, 1);
+
+  // Rejecting inspect() maps to validation_unavailable and offers recheck.
+  nextInspect.reject(new Error('network blip'));
+  await settle();
+  const failedEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
+  assert.match(text(failedEntry), /暂时无法核实发送内容/);
+  let headingFocused = 0;
+  const headingRef = { current: { focus: () => { headingFocused += 1; } } };
+  const withHeadingRef = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel'), { headingRef }), 'ValidationEntry'));
+  nextInspect = deferred();
+  f.btn(withHeadingRef, '重新检查').props.onClick();
+  assert.equal(headingFocused, 1, 'recheck moves focus to the persistent validation heading instead of unmounted disclosure');
+  assert.equal(inspectCalls, 2);
+
+  // Resolving to a valid preview restores the constraint form.
+  nextInspect.resolve({ kind: 'preview', previewDigest, context: { attemptId: 21, challengeId: 'fixture', taskId: f.session.id, score: 71.5 } });
+  await settle();
+  const readyEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
+  assert.ok(f.find(readyEntry, (node) => node.type === 'form'), 'restores constraint form when preview succeeds');
+
+  // An existing retryPlanning entry also hides the form while preview re-inspection is loading.
+  const retryEntry = { id: 'val-retry', attemptId: 21, challengeId: 'fixture', status: 'blocked', code: 'prompt_refused', retryPlanning: true };
+  const retryLoading = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel'), {
+    entry: retryEntry,
+    previewRequest: () => {},
+    previewState: { loading: true },
+  }), 'ValidationEntry'));
+  assert.equal(f.find(retryLoading, (node) => node.type === 'form'), undefined, 'hides retryPlanning form while preview is loading');
+  assert.match(text(retryLoading), /正在核查可关联的原任务…/);
+});
+
+test('[B28] submissions history caches across tab switches for 60s, revalidates silently when stale, and exposes an explicit refresh button', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  t.mock.timers.setTime(1_700_000_000_000);
+  const firstBatch = {
+    ok: true,
+    items: [submitFinal],
+    challenges: [['fixture', 'Fixture challenge']],
+    challengeTitles: [['fixture', { title: 'Fixture challenge', titleZh: '测试赛题一' }]],
+  };
+  const secondBatch = {
+    ok: true,
+    items: [
+      { ...submitFinal, id: 25, challengeId: 'new-ch', challengeTitle: 'New Challenge', challengeTitleZh: '新赛题二', createdAt: '2026-12-16T01:00:00Z' },
+      submitFinal,
+    ],
+    challenges: [['fixture', 'Fixture challenge'], ['new-ch', 'New Challenge']],
+    challengeTitles: [['fixture', { title: 'Fixture challenge', titleZh: '测试赛题一' }], ['new-ch', { title: 'New Challenge', titleZh: '新赛题二' }]],
+  };
+  let calls = 0;
+  let pendingRefresh = null;
+  const f = await submitFixture(t, {
+    query: (input) => {
+      if (input.action !== 'my_attempts') return { ok: true };
+      calls += 1;
+      if (calls === 1) return Promise.resolve(firstBatch);
+      pendingRefresh = deferred();
+      return pendingRefresh.promise;
+    },
+  });
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+
+  // First entry into Submissions and scores loads once.
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  page.update();
+  await settle();
+  assert.equal(calls, 1);
+  let scores = f.renderElement(f.component(page.update(), 'ScoringPane'));
+  assert.match(text(scores), /#21/);
+
+  // Switching away to Participation tasks and back within 60s uses cache immediately with 0 extra queries.
+  const tasksTab = () => f.find(page.update(), (node) => node.type === 'button' && /^参赛任务/.test(text(node)));
+  tasksTab().props.onClick();
+  page.update();
+  t.mock.timers.tick(20_000);
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  const cachedPage = page.update();
+  await settle();
+  assert.equal(calls, 1, 'within 60s freshness window, switching back does not re-query');
+  scores = f.renderElement(f.component(cachedPage, 'ScoringPane'));
+  assert.match(text(scores), /#21/);
+  assert.doesNotMatch(text(scores), /正在读取提交历史/);
+
+  // Explicit Refresh button keeps existing rows visible while fetching, then shows new challenge & attempt.
+  const refreshBtn = f.btn(cachedPage, '刷新');
+  assert.ok(refreshBtn, 'explicit Refresh button is present in Submissions and scores toolbar');
+  refreshBtn.props.onClick();
+  const busyPage = page.update();
+  assert.equal(calls, 2);
+  assert.equal(f.btn(busyPage, '刷新中…').props.disabled, true);
+  scores = f.renderElement(f.component(busyPage, 'ScoringPane'));
+  assert.match(text(scores), /#21/, 'cached rows stay visible during manual refresh');
+  assert.match(text(scores), /正在刷新…/);
+  pendingRefresh.resolve(secondBatch);
+  await settle();
+  const refreshedPage = page.update();
+  scores = f.renderElement(f.component(refreshedPage, 'ScoringPane'));
+  assert.match(text(scores), /#25/);
+  assert.match(text(refreshedPage), /新赛题二/);
+
+  // After 60s staleness, switching away and back triggers background revalidation without wiping rows.
+  tasksTab().props.onClick();
+  page.update();
+  t.mock.timers.tick(65_000);
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  const stalePage = page.update();
+  assert.equal(calls, 3, 'past 60s window triggers silent background revalidation');
+  scores = f.renderElement(f.component(stalePage, 'ScoringPane'));
+  assert.match(text(scores), /#25/, 'existing rows stay visible during stale background revalidation');
+
+  // Switching away mid-fetch aborts the in-flight refresh, clears busy, and keeps cached rows intact.
+  tasksTab().props.onClick();
+  page.update();
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  const resumedPage = page.update();
+  assert.equal(calls, 4, 'aborted stale revalidation retries when returning');
+  scores = f.renderElement(f.component(resumedPage, 'ScoringPane'));
+  assert.match(text(scores), /#25/, 'cached rows remain intact after mid-fetch abort');
+
+  // A failed manual/background refresh surfaces the error without wiping already loaded rows.
+  pendingRefresh.resolve({ ok: false, error: { message: 'Temporary upstream hiccup' } });
+  await settle();
+  const failedPage = page.update();
+  scores = f.renderElement(f.component(failedPage, 'ScoringPane'));
+  assert.match(text(scores), /#25/, 'refresh error keeps existing cached rows');
+  const failedNotice = f.renderElement(f.component(scores, 'HistoryNotice'));
+  assert.match(text(failedNotice), /Temporary upstream hiccup/);
+});

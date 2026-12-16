@@ -21,6 +21,9 @@ const HOST_STATE_CAPTIONS = new Map([
   ['运行已结束', 'Run ended'],
   ['已收到历史结果', 'Received a previous result'],
   ['状态待确认', 'Status unconfirmed'],
+  ['主控直做', 'Handled directly by controller'],
+  ['独立参赛任务', 'Standalone challenge task'],
+  ['自动识别的独立对话', 'Auto-recognized standalone chat'],
 ]);
 
 export function localizeCaption(caption) {

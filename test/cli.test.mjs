@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { compareVersions, createPlaygroundCli, displayCredentialsPath, parseCliUpdate } from '../lib/cli.js';
+import { cliDiagnosticVersion, compareVersions, createPlaygroundCli, displayCredentialsPath, parseCliUpdate } from '../lib/cli.js';
 import { windowsJobLaunch } from '../lib/windows-process.js';
 import { normalizeSettings } from '../lib/host/settings.js';
 
@@ -1088,4 +1088,15 @@ test('#12: the credentials file path is shown with ~ for the home directory', ()
   const outside = process.platform === 'win32' ? 'D:\\creds\\credentials.env' : '/etc/playground/credentials.env';
   assert.equal(displayCredentialsPath(outside, home), outside);
   if (process.platform === 'win32') assert.equal(displayCredentialsPath('c:\\users\\someone\\x.env', home), '~\\x.env');
+});
+
+test('cliDiagnosticVersion reports runnable semver, not_found, or unknown safely without echoing raw text', () => {
+  assert.equal(cliDiagnosticVersion({ status: 'runnable', version: '0.1.47' }), '0.1.47');
+  assert.equal(cliDiagnosticVersion({ status: 'runnable', version: ' 1.2.3-beta.4 ' }), '1.2.3-beta.4');
+  assert.equal(cliDiagnosticVersion({ status: 'runnable', version: 'leaked token=secret' }), 'unknown');
+  assert.equal(cliDiagnosticVersion({ status: 'not_found' }), 'not_found');
+  for (const status of ['timeout', 'failed', 'invalid_version', 'node_missing', undefined]) {
+    assert.equal(cliDiagnosticVersion({ status }), 'unknown', String(status));
+  }
+  assert.equal(cliDiagnosticVersion(null), 'unknown');
 });

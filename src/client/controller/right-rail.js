@@ -52,11 +52,25 @@ export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs }
       h('span', { className: 'pg-workspace-task-heading' },
         h('span', { className: 'pg-workspace-task-dot', 'data-tone': taskTone(row), 'aria-hidden': true }),
         h('strong', null, row.label || row.childId),
+        row.source === 'controller-direct'
+          ? h('span', { className: 'pg-workspace-task-tag', 'data-source': 'controller-direct' }, msg('主控直做', 'Direct'))
+          : row.source === 'standalone'
+            ? h('span', { className: 'pg-workspace-task-tag', 'data-source': 'standalone' },
+              row.reassigned ? msg('已改绑', 'Reassigned') : row.recognition === 'auto' ? msg('自动识别', 'Auto') : msg('独立对话', 'Standalone'))
+            : null,
         h('span', { className: 'pg-sr-only' }, ` · ${taskState(row)}`)),
       !compact ? h('span', { className: 'pg-workspace-task-summary' }, taskCaption(row)) : null)))))));
 }
 
-export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot }) {
+function challengeOptionKey(challenge) {
+  return challenge?.id && challenge?.baseUrl ? JSON.stringify([challenge.baseUrl, challenge.id]) : '';
+}
+
+function challengeOptionLabel(challenge) {
+  return msg(challenge?.titleZh || challenge?.title, challenge?.title || challenge?.titleZh) || challenge?.id || '';
+}
+
+export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot, availableChallenges = [], onHideAutoStandalone, onReassignAutoStandalone }) {
   const language = usePluginLanguage();
   const [copyError, setCopyError] = React.useState('');
   const [copiedKey, setCopiedKey] = React.useState('');
@@ -90,8 +104,33 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
   const open = async () => {
     setCopyError('');
     try { await openConversation(); }
-    catch { if (scope.isCurrent()) setCopyError(msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')); }
+    catch {
+      if (scope.isCurrent()) {
+        setCopyError(row?.source === 'standalone'
+          ? msg('无法打开独立对话，请重试。', 'Could not open the standalone chat. Try again.')
+          : msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.'));
+      }
+    }
   };
+  const openConversationLabel = row?.source === 'controller-direct'
+    ? msg('返回主控对话', 'Return to controller chat')
+    : row?.source === 'standalone'
+      ? msg('打开独立对话', 'Open standalone chat')
+      : msg('打开子智能体对话', 'Open subagent chat');
+  const isAutoStandalone = row?.source === 'standalone' && row?.recognition === 'auto';
+  const originalChallenge = isAutoStandalone ? (row.originalChallenge ?? row.challenge) : null;
+  const originalKey = challengeOptionKey(originalChallenge);
+  const currentOverrideKey = isAutoStandalone && row.reassigned ? challengeOptionKey(row.challenge) : '';
+  const reassignOptions = [];
+  if (isAutoStandalone) {
+    const seen = new Set(originalKey ? [originalKey] : []);
+    for (const candidate of [...availableChallenges, ...(row.reassigned && row.challenge ? [row.challenge] : [])]) {
+      const key = challengeOptionKey(candidate);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      reassignOptions.push(candidate);
+    }
+  }
   const evidence = row && taskEvidence(row);
   const output = row && currentReply(row);
   const historicalSummary = !output && row?.state === 'settled' && row.terminalText ? historicalExcerpt(row.terminalText) : '';
@@ -138,7 +177,7 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
           time.duration ? msg(`本轮开始于 ${time.title} · 本轮用时 ${time.duration}`, `Run started ${time.title} · Current run ${time.duration}`) : time.label) : null),
       captionText && !genericHistoricalCaption && !duplicateHistoricalCaption ? h('p', { className: 'pg-note' }, captionText) : null,
       h('div', { className: 'pg-actions pg-inspector-actions' },
-        openConversation ? h('button', { type: 'button', className: 'pg-button pg-inspector-primary', onClick: open }, msg('打开子智能体对话', 'Open subagent chat')) : null,
+        openConversation ? h('button', { type: 'button', className: 'pg-button pg-inspector-primary', onClick: open }, openConversationLabel) : null,
         openHistory ? h('button', { type: 'button', className: 'pg-button', onClick: openHistory }, msg('查看提交记录', 'View submission history')) : null),
       output || historicalSummary ? h('section', { className: 'pg-controller-result' },
         h('div', { className: 'pg-controller-result-head' },
@@ -150,10 +189,41 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
           : h(React.Fragment, null,
             h('p', { className: 'pg-controller-historical-summary' }, historicalSummary),
             h('p', { className: 'pg-inspector-footnote' }, historicalFootnote))) :
-        h('p', { className: 'pg-note' }, row.state === 'running' ? msg('原任务正在执行，结果将在回传后显示。', 'The task is running. Its result will appear after it returns.')
-          : row.state === 'ended' ? msg('本轮已结束，暂未取得回复正文。', 'This run ended without a readable reply.')
-          : row.terminalText ? msg('本轮运行尚未核实，历史通知中暂无可摘录正文，可展开下方原始通知查看。', 'The current run is unverified. No readable excerpt was found in the historical notification; expand the raw notification below.')
-            : msg('尚未取得本轮运行记录，这不表示任务失败。', 'No current run record is available. This does not mean the task failed.')),
+        h('p', { className: 'pg-note' }, row.source === 'controller-direct'
+          ? msg('该赛题由主控对话直接处理，点击上方按钮返回主控对话查看完整过程。', 'This challenge is handled directly in the controller chat. Return to the controller chat above to view the full conversation.')
+          : row.source === 'standalone'
+            ? (row.recognition === 'auto'
+              ? msg('该独立对话通过读取赛题或提交工具自动识别。如识别有误，可在下方隐藏或改绑赛题。', 'This standalone chat was auto-recognized from Playground challenge or submission reads. Hide or reassign it below if needed.')
+              : msg('该对话为当前工作区内的独立参赛任务，点击上方按钮打开原对话。', 'This is a standalone challenge task in this workspace. Open its chat above to continue.'))
+            : row.state === 'running' ? msg('原任务正在执行，结果将在回传后显示。', 'The task is running. Its result will appear after it returns.')
+            : row.state === 'ended' ? msg('本轮已结束，暂未取得回复正文。', 'This run ended without a readable reply.')
+            : row.terminalText ? msg('本轮运行尚未核实，历史通知中暂无可摘录正文，可展开下方原始通知查看。', 'The current run is unverified. No readable excerpt was found in the historical notification; expand the raw notification below.')
+              : msg('尚未取得本轮运行记录，这不表示任务失败。', 'No current run record is available. This does not mean the task failed.')),
+      isAutoStandalone && (onHideAutoStandalone || onReassignAutoStandalone) ? h('section', { className: 'pg-inspector-override', 'data-override-section': 'auto-standalone', 'aria-label': msg('自动识别调整', 'Auto-recognition overrides') },
+        onReassignAutoStandalone ? h('label', { className: 'pg-inspector-reassign' },
+          h('span', null, msg('改绑赛题', 'Reassign')),
+          h('select', {
+            'aria-label': msg('改绑赛题', 'Reassign challenge'),
+            value: currentOverrideKey,
+            onChange: (event) => {
+              const nextKey = event.target.value;
+              if (!nextKey) { onReassignAutoStandalone(row.childId, null); return; }
+              const chosen = reassignOptions.find((item) => challengeOptionKey(item) === nextKey);
+              if (chosen) onReassignAutoStandalone(row.childId, chosen);
+            },
+          },
+          h('option', { value: '' }, originalChallenge
+            ? msg(`自动识别：${challengeOptionLabel(originalChallenge)}`, `Auto: ${challengeOptionLabel(originalChallenge)}`)
+            : msg('自动识别（原赛题）', 'Auto-recognized (original)')),
+          reassignOptions.map((item) => {
+            const key = challengeOptionKey(item);
+            return h('option', { key, value: key }, challengeOptionLabel(item));
+          }))) : null,
+        onHideAutoStandalone ? h('button', {
+          type: 'button',
+          className: 'pg-button',
+          onClick: () => onHideAutoStandalone(row.childId),
+        }, msg('隐藏此识别', 'Hide')) : null) : null,
       !historicalSummary && reason ? h('p', { className: 'pg-note' }, row.state === 'settled' ? msg('上次运行：', 'Previous run: ') : '', reason.detail) : null,
       cwd ? h('details', { className: 'pg-controller-directory' },
         h('summary', null, msg('工作目录', 'Working directory')),
@@ -173,8 +243,8 @@ function challengeName(row) {
 }
 
 export function controllerWorkflowTasks(rows, sessions, archivedIds, controllerId, includeCached = false) {
-  return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
-    if (mode === 'external' || category === 'maintenance' || archivedIds?.includes(childId)) return [];
+  return (rows ?? []).flatMap(({ childId, mode, source, category, state: rowState, challenge }) => {
+    if (mode === 'external' || mode === 'controller-direct' || source === 'controller-direct' || category === 'maintenance' || archivedIds?.includes(childId)) return [];
     const info = sessions.byId[childId];
     if (info?.parentId && info.parentId !== controllerId) return [];
     const values = controllerTaskProjection(sessions, childId, challenge, includeCached);

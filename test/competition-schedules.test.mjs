@@ -697,6 +697,30 @@ test('passes an abort signal for the read deadline and returns a stale result on
   assert.equal(aborted, true);
 });
 
+test('caps non-overview schedule reads at 15s while respecting smaller timeouts and full overview timeout', async (t) => {
+  const observedTimeouts = [];
+  const originalTimeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    observedTimeouts.push(ms);
+    return originalTimeout.call(AbortSignal, ms);
+  });
+  const files = new Map([[pageUrl.pathname, page(firstEntry)], [firstEntry, firstBundle]]);
+  const makeReader = (timeoutMs) => createCompetitionSchedulesReader({
+    baseUrl: pageUrl.origin,
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    decodeRetryMs: 0,
+    async readText(url, { signal }) {
+      signal.throwIfAborted();
+      return files.get(url.pathname);
+    },
+  });
+  assert.deepEqual(await makeReader(20_000).read(), firstSchedules);
+  assert.deepEqual(await makeReader(20_000).read({ includeOverview: true }), firstSchedules);
+  assert.deepEqual(await makeReader(3_000).read(), firstSchedules);
+  assert.deepEqual(await makeReader(undefined).read(), firstSchedules);
+  assert.deepEqual(observedTimeouts, [15_000, 20_000, 3_000, 15_000]);
+});
+
 test('explicit grouped slots control membership when they differ from group metadata, and keep the groups', async () => {
   const { reader, files } = fixture();
   files.set(firstEntry, firstBundle.replace('slots: makeSlots(fourthGroups, null)', 'slots: [{ challengeId: "search-z" }]'));
