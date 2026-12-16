@@ -1232,7 +1232,7 @@ function ControllerPanel(props) {
         props.controllerSelection.dismissedBlankNotices = dismissed;
         setDismissedBlankNotices(dismissed);
       } }, lineIcon('M4 4l8 8M12 4l-8 8'))) : null;
-  const singleLine = (value, max = 120) => String(value ?? '').replace(/[\r\n\u2028\u2029\s]+/g, ' ').trim().slice(0, max);
+  const singleLine = (value, max = 120) => [...String(value ?? '').replace(/[\r\n\u2028\u2029\s]+/g, ' ').trim()].slice(0, max).join('');
   const followUpTaskInActiveController = (item) => {
     if (!item || !expectedId) return;
     const taskTitle = singleLine(item.label || item.childId, 120) || item.childId;

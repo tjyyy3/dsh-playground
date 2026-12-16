@@ -742,6 +742,7 @@ test('controller guidance permits local single-session work without binding or s
   assert.match(context, /Manual playground_bind_task is deprecated and unnecessary/);
   assert.match(context, /Submit only after an explicit user request/);
   assert.match(context, /delegate packaging and official CLI or API submission.*to the child subagent/);
+  assert.match(context, /Do not perform other Playground platform writes without an explicit user request/);
   assert.match(context, /Respect explicit provider-only or delegation-only instructions.*approval or safety refusals/);
 });
 

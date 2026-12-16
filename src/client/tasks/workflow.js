@@ -139,7 +139,7 @@ function useAttentionPresence(report, present) {
 }
 
 function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId, running, allowed, run, submission, t: hostText, inline, renderInline, historyCount,
-  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, submissionChanges, rail, controllerDetail, refreshProjections, completionScope, reportAttention, evaluationReview, openEvaluationChat }) {
+  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, submissionChanges, rail, controllerDetail, controllerMode = false, refreshProjections, completionScope, reportAttention, evaluationReview, openEvaluationChat }) {
   usePluginLanguage();
   const t = resolveText(hostText);
   const task = state?.task;
@@ -196,7 +196,10 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     const submits = ['request', 'confirm_quota'].includes(input.action);
     const mutatesSubmission = submits || input.action === 'cancel';
     try {
-      const result = mutatesSubmission ? await submission({ ...input, sessionId }) : await run(sessionId, input);
+      const runInput = !mutatesSubmission && controllerMode && task?.challengeId && input.challenge_id === undefined
+        ? { ...input, challenge_id: task.challengeId }
+        : input;
+      const result = mutatesSubmission ? await submission({ ...input, sessionId }) : await run(sessionId, runInput);
       if (!sharedIsCurrent() || (input.requestId && result.submission && result.submission.requestId !== input.requestId)) {
         if (isCurrent()) update({ busy: false });
         return;
