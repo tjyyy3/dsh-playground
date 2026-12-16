@@ -988,9 +988,9 @@ test('[081] challenge detail drawer shows informational contest_ended banner wit
 test('[B30] all right-side drawer backdrops start below DSH titlebar clearance without adding blank white top padding', async () => {
   const { readFileSync } = await import('node:fs');
   const files = [
-    ['src/client/catalog/styles.js', /\.pg-drawer-backdrop\{[^}]*top:var\(--dsh-frame-top-clearance,0px\)/, /\.pg-challenge-drawer\.pg-drawer\{[^}]*--dsh-frame-top-clearance/],
-    ['src/client/controller/solution-picker.js', /\.pg-drawer-backdrop\{[^}]*top:var\(--dsh-frame-top-clearance,0px\)/, /\.pg-solution-drawer\{[^}]*--dsh-frame-top-clearance/],
-    ['src/client/workbench.js', /\.pg-drawer-backdrop\{[^}]*top:var\(--dsh-frame-top-clearance,0px\)/, /\.pg-drawer\{[^}]*--dsh-frame-top-clearance/],
+    ['src/client/catalog/styles.js', /\.pg-drawer-backdrop\s*\{[^}]*top:\s*var\(\s*--dsh-frame-top-clearance\s*,\s*0px\s*\)/, /\.pg-(?:challenge-)?drawer[^{]*\{[^}]*padding[^;}]*--dsh-frame-top-clearance/],
+    ['src/client/controller/solution-picker.js', /\.pg-drawer-backdrop\s*\{[^}]*top:\s*var\(\s*--dsh-frame-top-clearance\s*,\s*0px\s*\)/, /\.pg-(?:solution-)?drawer[^{]*\{[^}]*padding[^;}]*--dsh-frame-top-clearance/],
+    ['src/client/workbench.js', /\.pg-drawer-backdrop\s*\{[^}]*top:\s*var\(\s*--dsh-frame-top-clearance\s*,\s*0px\s*\)/, /\.pg-drawer[^{]*\{[^}]*padding[^;}]*--dsh-frame-top-clearance/],
   ];
   for (const [rel, expectedBackdrop, forbiddenInnerPadding] of files) {
     const src = readFileSync(new URL(`../../${rel}`, import.meta.url), 'utf8');
