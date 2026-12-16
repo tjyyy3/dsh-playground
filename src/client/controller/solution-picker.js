@@ -8,10 +8,10 @@ import { TaskWorkflow } from '../tasks/workflow.js';
 import { webRootOf } from '../shared/web-address.js';
 
 const pickerCss = `
-.pg-drawer-backdrop{position:fixed;inset:0;z-index:40;display:flex;justify-content:flex-end;background:rgba(15,23,42,.36)}
+.pg-drawer-backdrop{position:fixed;inset:0;top:var(--dsh-frame-top-clearance,0px);z-index:40;display:flex;justify-content:flex-end;background:rgba(15,23,42,.36)}
 .pg-drawer{box-sizing:border-box;width:min(640px,100vw);height:100%;overflow:auto;background:var(--pg-base);color:var(--pg-text);box-shadow:-12px 0 30px rgba(15,23,42,.18)}
 .pg-solution-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.pg-solution-drawer{width:min(640px,100vw);box-sizing:border-box;overflow:auto;padding:calc(var(--dsh-frame-top-clearance, 0px) + 20px) 20px 20px}
+.pg-solution-drawer{width:min(640px,100vw);box-sizing:border-box;overflow:auto;padding:20px}
 .pg-solution-drawer header{display:flex;justify-content:space-between;gap:16px;align-items:start}
 .pg-solution-drawer h2{min-width:0;overflow-wrap:anywhere;font-size:18px;line-height:1.4;font-weight:600;margin:0}
 .pg-solution-drawer header>.pg-button{flex:none;white-space:nowrap}
