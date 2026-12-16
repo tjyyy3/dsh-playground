@@ -60,7 +60,7 @@ const controllerViews = [['chat', () => msg('对话', 'Chat')], [TRAJECTORY_VIEW
 }));
 const [chatView, trajectoryView] = controllerViews;
 
-function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, delegationNotice, starterContext }) {
+function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, delegationNotice, starterContext, pendingDraft, onPendingDraftResult, onDismissPendingDraft }) {
   usePluginLanguage();
   const session = useSession((value) => value);
   const conversation = useConversation((value) => value);
@@ -75,17 +75,19 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
     || session.subagent?.address.mode === 'continuable' && session.subagent.parentAvailable === undefined;
   const hero = shellPhase === 'blank' && (session.openState === 'open' || blank === true);
   return renderSlot('playground.controller.content', { expectedId, stage, onStageChange, map, delegationNotice, starterContext,
+    ...(pendingDraft ? { pendingDraft, onPendingDraftResult, onDismissPendingDraft } : {}),
     telemetry: telemetry && h(CollaborationTelemetry, { ...telemetry.props,
       controllerRunning: telemetry.props.controllerRunning || session.running === true }),
     phase: settling ? 'settling' : hero ? 'hero' : 'active', hero,
     canSwitchView: shellPhase === 'active' && !settling });
 }
 
-function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, delegationNotice, starterContext }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, delegationNotice, starterContext, pendingDraft, onPendingDraftResult, onDismissPendingDraft }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
   const viewRequest = useStore?.((value) => value.viewRequest);
   const [localStage, setLocalStage] = React.useState(null);
+  const [copiedPendingId, setCopiedPendingId] = React.useState(null);
   const requested = stage ?? (localStage?.sessionId === sessionId ? localStage.view : 'chat');
   const setStage = onStageChange ?? ((view) => setLocalStage({ sessionId, view }));
   const showTrajectory = trajectoryAvailable;
@@ -93,6 +95,26 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
   React.useEffect(() => {
     if (showTrajectory && viewRequest?.view === TRAJECTORY_VIEW_ID) setStage('trajectory');
   }, [sessionId, showTrajectory, viewRequest]);
+  React.useEffect(() => {
+    if (!pendingDraft || pendingDraft.fallback || displayed !== 'chat' || phase === 'settling' || sessionId !== expectedId) return;
+    if (typeof initializeDraft !== 'function') {
+      onPendingDraftResult?.(pendingDraft.id, 'blocked');
+      return;
+    }
+    const result = initializeDraft(sessionId, pendingDraft.prompt);
+    onPendingDraftResult?.(pendingDraft.id, result);
+  }, [pendingDraft?.id, pendingDraft?.fallback, displayed, phase, sessionId, expectedId, initializeDraft]);
+  const pendingDraftFallback = pendingDraft?.fallback ? h('div', { className: 'pg-controller-delegation-notice', role: 'status' },
+    h('strong', null, msg('分析指令已就绪', 'Analysis prompt ready')),
+    h('span', { title: pendingDraft.prompt }, msg('输入框暂不可自动预填，可复制后粘贴发送给主控。', 'Could not prefill the composer. Copy and paste the prompt to the controller.')),
+    h('button', { type: 'button', className: 'pg-button', onClick: async () => {
+      try {
+        await navigator.clipboard?.writeText(pendingDraft.prompt);
+        setCopiedPendingId(pendingDraft.id);
+      } catch {}
+    } }, copiedPendingId === pendingDraft.id ? msg('✓ 已复制', '✓ Copied') : msg('复制提示词', 'Copy prompt')),
+    h('button', { type: 'button', className: 'pg-controller-icon', 'aria-label': msg('关闭提示', 'Dismiss notice'),
+      onClick: () => onDismissPendingDraft?.() }, lineIcon('M4 4l8 8M12 4l-8 8'))) : null;
   const view = displayed === 'trajectory' ? trajectoryView : chatView;
   const choices = [['chat', msg('对话', 'Chat')], ['map', msg('协同图谱', 'Collaboration map')],
     ...(showTrajectory ? [['trajectory', msg('轨迹', 'Trajectory')]] : [])];
@@ -104,6 +126,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
         h('span', { className: 'pg-controller-view-short', 'aria-hidden': true },
           id === 'map' ? msg('协同图谱', 'Map') : id === 'trajectory' ? msg('轨迹', 'Trace') : label)))), telemetry),
     delegationNotice,
+    pendingDraftFallback,
     h('div', { className: 'pg-controller-native-stage', style: { display: displayed === 'map' ? 'none' : 'flex' } },
     h(ControllerStarterScope, { sessionId, initializeDraft, starterContext,
       enabled: displayed === 'chat' && phase !== 'settling' && sessionId === expectedId },
@@ -311,6 +334,8 @@ function ControllerPanel(props) {
   const [showTasks, setShowTasks] = React.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.('(max-width: 600px)').matches);
   const [taskWidth, setTaskWidth] = React.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
   const [selectedTask, setSelectedTask] = React.useState('');
+  const [pendingDraft, setPendingDraft] = React.useState(null);
+  const pendingDraftSeq = React.useRef(0);
   const [stageSelection, setStageSelection] = React.useState(null);
   const controllerStage = stageSelection?.sessionId === expectedId ? stageSelection.view : 'chat';
   const setControllerStage = (view) => setStageSelection((previous) => ({ sessionId: expectedId, view,
@@ -383,6 +408,7 @@ function ControllerPanel(props) {
     setInspection(null);
     setError('');
     setSelectedTask('');
+    setPendingDraft(null);
     setStageSelection(null);
     setTaskSnapshot(null);
     setIncludeChallengeId('');
@@ -873,6 +899,20 @@ function ControllerPanel(props) {
     setSelectedTask('');
     selectTab('controller');
   };
+  const analyzeScoreInController = (prompt) => {
+    if (typeof prompt !== 'string' || !prompt.trim()) return;
+    setPendingDraft({ id: ++pendingDraftSeq.current, workspaceId, prompt: prompt.trim(), fallback: false });
+    setControllerStage('chat');
+    setSelectedTask('');
+    selectTab('controller');
+  };
+  const handlePendingDraftResult = (id, result) => {
+    setPendingDraft((previous) => {
+      if (!previous || previous.id !== id) return previous;
+      if (['applied', 'replaced', 'appended', 'unchanged', 'unchanged-with-copy'].includes(result)) return null;
+      return { ...previous, fallback: true };
+    });
+  };
   const [projectionErrors, setProjectionErrors] = React.useState(() => new Set());
   const reportProjectionError = React.useCallback((id, failed) => {
     setProjectionErrors((previous) => {
@@ -1022,6 +1062,9 @@ function ControllerPanel(props) {
   const collaboration = {
     stage: controllerStage,
     delegationNotice,
+    pendingDraft: pendingDraft?.workspaceId === workspaceId ? pendingDraft : null,
+    onPendingDraftResult: handlePendingDraftResult,
+    onDismissPendingDraft: () => setPendingDraft(null),
     starterContext: resolveControllerStarterContext({ taskRows, workflowTasks, attemptsByChallenge, knownLinks, validations,
       archivedSessionIds: workspaces.archivedSessionIds,
       focusedChallenge: (row && !workspaces.archivedSessionIds?.includes(row.childId) ? row.challenge : undefined)
@@ -1153,6 +1196,7 @@ function ControllerPanel(props) {
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
       ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, account: taskAccount, controllerTaskAddresses, ...(section === 'submissions' ? { accountName, authStatus, authRevision, platformBase: configuredBase, controllerTaskLinks,
         controllerRowsPending: tasks?.kind !== 'ready', controllerWorkspaceId: workspaceId, submissionDestination, validationFlow, openValidationController,
+        onAnalyzeScore: analyzeScoreInController,
         onSelectSubmission: selectSubmissionManually } : { handoff, catalogDestination, controllerRows: progressRows }) })) : null),
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,

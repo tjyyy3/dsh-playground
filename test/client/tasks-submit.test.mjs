@@ -1626,3 +1626,160 @@ test('[submit-page] scoring_state not_scored overrides stale status pending_revi
   assert.equal(steps[4].props['data-stage'], 'done', 'not_scored marks submission received');
   assert.equal(steps[5].props['data-stage'], 'done', 'not_scored marks final step complete');
 });
+
+test('[B27] target_unverified replaces the dead validation form with an actionable controller analysis button in zh and en', async (t) => {
+  for (const [lang, expectedButton, expectedNote] of [
+    ['zh', '带本次成绩交给主控分析', /未绑定本工作区可续聊的原任务/],
+    ['en', 'Ask controller to analyze this score', /not linked to a continuable original task/],
+  ]) {
+    const prompts = [];
+    const f = await submitFixture(t, {
+      ...(lang === 'en' ? { browser: { localStorage: { getItem: (key) => key.endsWith('language') ? 'en' : null } } } : {}),
+      query: async (input) => {
+        if (input.action === 'challenge_leaderboard') return { ok: true, challengeId: input.challengeId, sota: { score: 85 } };
+        if (input.action === 'attempt') return { ...submitFinal, scoringDetails: { summary: 'Missing citation table on PDF 3' } };
+        return { ok: true, items: [submitFinal] };
+      },
+    });
+    const flow = {
+      scope: {},
+      enabled: true,
+      platformBase: 'https://example.test',
+      entries: [],
+      inspect: async () => ({ kind: 'blocked', code: 'target_unverified' }),
+      update: async () => ({ kind: 'blocked', code: 'target_unverified' }),
+    };
+    const scoreEl = f.component(f.renderElement(f.openScores(), {
+      history: { items: [submitFinal] },
+      validationFlow: flow,
+      onAnalyzeScore: (prompt) => prompts.push(prompt),
+    }), 'Scorecard');
+    const scoreView = renderWithEffects(f, scoreEl);
+    t.after(() => scoreView.unmount());
+    scoreView.update();
+    await settle();
+    const validationPanel = f.component(scoreView.update(), 'ValidationPanel');
+    const entry = f.renderElement(f.component(f.renderElement(validationPanel), 'ValidationEntry'));
+    const entryText = text(entry);
+    assert.match(entryText, expectedNote);
+    assert.doesNotMatch(entryText, /找不到已核实关联的原任务|The linked original task could not be verified/);
+    assert.equal(f.find(entry, (node) => node.type === 'form'), undefined, 'hides dead validation form on target_unverified');
+    assert.equal(f.btn(entry, lang === 'zh' ? '重新检查' : 'Check again'), undefined, 'hides pointless recheck button on target_unverified');
+    const analyzeBtn = f.btn(entry, expectedButton);
+    assert.ok(analyzeBtn, `renders analyze button (${lang})`);
+    analyzeBtn.props.onClick();
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0], /#21/);
+    assert.match(prompts[0], /71\.5/);
+    assert.match(prompts[0], /Missing citation table on PDF 3/);
+  }
+});
+
+test('[B27] other blocked validation codes keep the explicit alert and recheck button', async (t) => {
+  const f = await submitFixture(t);
+  const flow = {
+    scope: {},
+    enabled: true,
+    platformBase: 'https://example.test',
+    entries: [],
+    inspect: async () => ({ kind: 'blocked', code: 'controller_unavailable' }),
+    update: async () => ({ kind: 'blocked', code: 'controller_unavailable' }),
+  };
+  const scoreEl = f.component(f.renderElement(f.openScores(), {
+    history: { items: [submitFinal] },
+    validationFlow: flow,
+    onAnalyzeScore: () => {},
+  }), 'Scorecard');
+  const scoreView = renderWithEffects(f, scoreEl);
+  t.after(() => scoreView.unmount());
+  scoreView.update();
+  await settle();
+  const validationPanel = f.component(scoreView.update(), 'ValidationPanel');
+  const entry = f.renderElement(f.component(f.renderElement(validationPanel), 'ValidationEntry'));
+  assert.match(text(entry), /此工作区的主控对话暂不可用/);
+  assert.ok(f.btn(entry, '重新检查'));
+  assert.equal(f.btn(entry, '带本次成绩交给主控分析'), undefined);
+});
+
+test('[B28] submissions history caches across tab switches for 60s, revalidates silently when stale, and exposes an explicit refresh button', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  t.mock.timers.setTime(1_700_000_000_000);
+  const firstBatch = {
+    ok: true,
+    items: [submitFinal],
+    challenges: [['fixture', 'Fixture challenge']],
+    challengeTitles: [['fixture', { title: 'Fixture challenge', titleZh: '测试赛题一' }]],
+  };
+  const secondBatch = {
+    ok: true,
+    items: [
+      { ...submitFinal, id: 25, challengeId: 'new-ch', challengeTitle: 'New Challenge', challengeTitleZh: '新赛题二', createdAt: '2026-12-16T01:00:00Z' },
+      submitFinal,
+    ],
+    challenges: [['fixture', 'Fixture challenge'], ['new-ch', 'New Challenge']],
+    challengeTitles: [['fixture', { title: 'Fixture challenge', titleZh: '测试赛题一' }], ['new-ch', { title: 'New Challenge', titleZh: '新赛题二' }]],
+  };
+  let calls = 0;
+  let pendingRefresh = null;
+  const f = await submitFixture(t, {
+    query: (input) => {
+      if (input.action !== 'my_attempts') return { ok: true };
+      calls += 1;
+      if (calls === 1) return Promise.resolve(firstBatch);
+      pendingRefresh = deferred();
+      return pendingRefresh.promise;
+    },
+  });
+  const page = renderWithEffects(f, f.page);
+  t.after(() => page.unmount());
+
+  // First entry into Submissions and scores loads once.
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  page.update();
+  await settle();
+  assert.equal(calls, 1);
+  let scores = f.renderElement(f.component(page.update(), 'ScoringPane'));
+  assert.match(text(scores), /#21/);
+
+  // Switching away to Participation tasks and back within 60s uses cache immediately with 0 extra queries.
+  const tasksTab = () => f.find(page.update(), (node) => node.type === 'button' && /^参赛任务/.test(text(node)));
+  tasksTab().props.onClick();
+  page.update();
+  t.mock.timers.tick(20_000);
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  const cachedPage = page.update();
+  await settle();
+  assert.equal(calls, 1, 'within 60s freshness window, switching back does not re-query');
+  scores = f.renderElement(f.component(cachedPage, 'ScoringPane'));
+  assert.match(text(scores), /#21/);
+  assert.doesNotMatch(text(scores), /正在读取提交历史/);
+
+  // Explicit Refresh button keeps existing rows visible while fetching, then shows new challenge & attempt.
+  const refreshBtn = f.btn(cachedPage, '刷新');
+  assert.ok(refreshBtn, 'explicit Refresh button is present in Submissions and scores toolbar');
+  refreshBtn.props.onClick();
+  const busyPage = page.update();
+  assert.equal(calls, 2);
+  assert.equal(f.btn(busyPage, '刷新中…').props.disabled, true);
+  scores = f.renderElement(f.component(busyPage, 'ScoringPane'));
+  assert.match(text(scores), /#21/, 'cached rows stay visible during manual refresh');
+  assert.match(text(scores), /正在刷新…/);
+  pendingRefresh.resolve(secondBatch);
+  await settle();
+  const refreshedPage = page.update();
+  scores = f.renderElement(f.component(refreshedPage, 'ScoringPane'));
+  assert.match(text(scores), /#25/);
+  assert.match(text(refreshedPage), /新赛题二/);
+
+  // After 60s staleness, switching away and back triggers background revalidation without wiping rows.
+  tasksTab().props.onClick();
+  page.update();
+  t.mock.timers.tick(65_000);
+  f.btn(page.update(), '提交记录与评分').props.onClick();
+  const stalePage = page.update();
+  assert.equal(calls, 3, 'past 60s window triggers silent background revalidation');
+  scores = f.renderElement(f.component(stalePage, 'ScoringPane'));
+  assert.match(text(scores), /#25/, 'existing rows stay visible during stale background revalidation');
+  pendingRefresh.resolve(secondBatch);
+  await settle();
+});

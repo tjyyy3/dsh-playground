@@ -252,7 +252,7 @@ function ValidationRecord({ result, note, saveNote, draft, setDraft, busy, rende
         copyFeedback === 'copied' ? msg('已复制', 'Copied') : copyFeedback === 'failed' ? msg('无法复制验证结果', 'Could not copy validation result') : null)));
 }
 
-function ValidationEntry({ entry, pending, error, start, previewRequest, previewState, unavailableReason, confirm, refresh, saveNote, draft, saveDraft, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
+function ValidationEntry({ entry, pending, error, start, previewRequest, previewState, unavailableReason, analyzeWithController, confirm, refresh, saveNote, draft, saveDraft, openController, openScore, openSubmission, variant, renderFactorySlot, headingRef }) {
   const heading = React.useId();
   const contentId = React.useId();
   const constraintId = React.useId();
@@ -278,6 +278,7 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
   const preview = !handoff && previewRequest ? previewState?.value : undefined;
   const checkingPreview = Boolean(!handoff && previewRequest && previewState?.loading);
   const previewBlocked = preview?.kind === 'blocked';
+  const unlinkedFallback = Boolean(!isController && !entry && previewBlocked && preview.code === 'target_unverified');
   const canSend = Boolean(start && !busy && !checkingPreview && !previewBlocked);
   const checkPreview = () => {
     if (!busy && !checkingPreview) void previewRequest?.();
@@ -359,12 +360,18 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
         'aria-controls': contentId, onClick: () => setExpansion({ needsApproval, open: !expanded }) }, toggleLabel) : null),
     errorText ? h('p', { className: 'pg-validation-error', role: 'alert' }, errorText) : null,
     h('div', { className: 'pg-validation-content', id: contentId, hidden: !expanded },
-    previewBlocked ? h('p', { className: 'pg-validation-error', role: 'alert' },
+    previewBlocked && !unlinkedFallback ? h('p', { className: 'pg-validation-error', role: 'alert' },
       msg(...(Object.hasOwn(reasons, preview.code) ? reasons[preview.code] : reasons.validation_unavailable))) : null,
+    unlinkedFallback ? h(React.Fragment, null,
+      h('p', { className: 'pg-validation-muted pg-validation-body' },
+        msg('本次提交未绑定本工作区可续聊的原任务（例如来自终端、独立对话或未关联子任务），无法自动回传原任务拟计划。',
+          'This submission is not linked to a continuable original task in this workspace (for example, submitted via CLI, standalone chat, or an unlinked task), so automatic original-task handoff is unavailable.')),
+      typeof analyzeWithController === 'function' ? h('div', { className: 'pg-validation-actions' },
+        button(msg('带本次成绩交给主控分析', 'Ask controller to analyze this score'), analyzeWithController, { primary: true })) : null) : null,
     unavailableReason && !previewBlocked && !checkingPreview
       ? h('p', { className: 'pg-validation-muted pg-validation-body' }, unavailableReason) : null,
-    canPrepare ? previewDetails : null,
-    canPrepare ? h('form', { className: 'pg-validation-form', onSubmit: (event) => {
+    canPrepare && !unlinkedFallback ? previewDetails : null,
+    canPrepare && !unlinkedFallback ? h('form', { className: 'pg-validation-form', onSubmit: (event) => {
       event.preventDefault();
       if (!canSend) return;
       void run(async () => {
@@ -379,7 +386,7 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
       button(entry?.retryPlanning ? msg('重新交给主控', 'Retry through the controller')
         : msg('交给主控拟验证计划', 'Ask controller for a validation plan'), undefined,
         { type: 'submit', primary: true, disabled: !canSend }))) : null,
-    previewBlocked ? h('div', { className: 'pg-validation-actions' },
+    previewBlocked && !unlinkedFallback ? h('div', { className: 'pg-validation-actions' },
       button(msg('重新检查', 'Check again'), recheckPreview, { disabled: busy })) : null,
     !isController ? evaluationReview : null,
     status === 'completed' && !openSubmission ? h('p', { className: 'pg-validation-muted pg-validation-body' },

@@ -1274,3 +1274,38 @@ test('[controller-poll] ignores subagentTiming.active.through churn and rate-lim
   await settle();
   assert.equal(reads, baseline + 2, 'coalesced dirty updates flush once at the 4s tick');
 });
+
+test('[B27] ControllerSessionContent prefills pending score-analysis draft and falls back to a copy bar when blocked', async (t) => {
+  const f = await clientFixture(t);
+  const ControllerSessionContent = f.registrations.get('playground.controller.content').Component;
+  const initialized = [];
+  const results = [];
+  const props = {
+    sessionId: 'controller-1',
+    expectedId: 'controller-1',
+    phase: 'active',
+    hero: false,
+    renderFactorySlot: () => null,
+    initializeDraft: (id, prompt) => { initialized.push([id, prompt]); return 'applied'; },
+    pendingDraft: { id: 1, workspaceId: 'ws', prompt: 'Analyze #21', fallback: false },
+    onPendingDraftResult: (id, result) => results.push([id, result]),
+    onDismissPendingDraft: () => {},
+  };
+  const view = renderWithEffects(f, { type: ControllerSessionContent, props }, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => view.unmount());
+  view.update();
+  assert.deepEqual(initialized, [['controller-1', 'Analyze #21']]);
+  assert.deepEqual(results, [[1, 'applied']]);
+
+  let dismissed = false;
+  const fallbackTree = view.update({
+    ...props,
+    initializeDraft: () => 'blocked',
+    pendingDraft: { id: 2, workspaceId: 'ws', prompt: 'Analyze #22', fallback: true },
+    onDismissPendingDraft: () => { dismissed = true; },
+  });
+  assert.match(text(fallbackTree), /分析指令已就绪/);
+  assert.ok(buttonLabeled(f, fallbackTree, '复制提示词'));
+  f.find(fallbackTree, (node) => node.props?.['aria-label'] === '关闭提示').props.onClick();
+  assert.equal(dismissed, true);
+});
