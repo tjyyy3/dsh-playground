@@ -163,7 +163,14 @@ function ControllerPanel(props) {
   const noticeEnabled = useNoticeEnabled(props.noticeMemory);
   const { useWorkspaces, useSessions, useControllerTarget, renderSlot, renderFactorySlot, inspectController, openController, openControllerChat, openTask, promoteController, controllerTasks, controllerChallengeTasks, dispatchChallenge } = props;
   const workspaces = useWorkspaces((value) => value);
-  const sessions = useSessions((value) => value);
+  // Subscribe to only the session slices the controller reads. The whole-store selector re-rendered the
+  // controller panel on every unrelated session update (streaming output, focus, timestamps).
+  const sessionIds = useSessions((value) => value.ids);
+  const sessionsById = useSessions((value) => value.byId);
+  const projectionsBySession = useSessions((value) => value.projectionsBySession);
+  const sessions = React.useMemo(() => ({
+    ids: sessionIds ?? [], byId: sessionsById ?? {}, projectionsBySession,
+  }), [sessionIds, sessionsById, projectionsBySession]);
   const controllerTarget = useControllerTarget((value) => value);
   const selectedSession = sessions.ids.map((id) => sessions.byId[id]).find((item) => (item?.retainedBy?.mainView ?? 0) > 0);
   const selectedMarker = selectedSession?.projectionValues?.playgroundController;
