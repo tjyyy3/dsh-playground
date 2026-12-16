@@ -13,7 +13,7 @@ import { calendarTime, linkingGraceRemainingMs, taskProvider, taskRowTime, taskR
 import { localizeCaption, taskCaption } from './task-caption.js';
 import { currentReply, historicalExcerpt, taskEvidence } from './task-evidence.js';
 
-export const QUICK_LIST_MIN_HEIGHT = 100;
+export const QUICK_LIST_MIN_HEIGHT = 64;
 export const QUICK_LIST_MAX_HEIGHT = 420;
 export const QUICK_LIST_DEFAULT_HEIGHT = 180;
 
@@ -107,7 +107,7 @@ export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, 
       h('div', {
         className: 'pg-workspace-task-groups',
         ref: listRef,
-        style: compact ? { maxHeight: `${clampedHeight}px` } : undefined,
+        style: compact ? { height: `${clampedHeight}px`, maxHeight: `${clampedHeight}px` } : undefined,
         onScroll: updateScrollCue,
       }, h('div', { className: 'pg-workspace-task-groups-inner', ref: contentRef }, entries.map((group) => h('section', { key: group.key, className: 'pg-workspace-task-group', 'data-group': group.kind || 'challenge' },
         h('h3', null, group.challenge ? challengeName(group.rows[0])

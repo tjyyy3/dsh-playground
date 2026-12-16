@@ -955,18 +955,20 @@ test('[B24 + B25] right-rail quick-list splits linking grace state and provides 
   const splitter = () => f.find(quickList(), (node) => node.props?.role === 'separator');
   const groupsBox = () => f.find(quickList(), (node) => node.props?.className === 'pg-workspace-task-groups');
   assert.equal(splitter().props['aria-orientation'], 'horizontal');
-  assert.equal(splitter().props['aria-valuemin'], 100);
+  assert.equal(splitter().props['aria-valuemin'], 64);
   assert.equal(splitter().props['aria-valuemax'], 420);
   assert.equal(splitter().props['aria-valuenow'], 180);
+  assert.equal(groupsBox().props.style.height, '180px');
   assert.equal(groupsBox().props.style.maxHeight, '180px');
 
   splitter().props.onKeyDown({ key: 'ArrowDown', preventDefault() {} });
   assert.equal(splitter().props['aria-valuenow'], 204);
+  assert.equal(groupsBox().props.style.height, '204px');
   assert.equal(groupsBox().props.style.maxHeight, '204px');
   assert.equal(JSON.parse(storage.get('playground.controller.pane')).quickListHeight, 204);
 
   splitter().props.onKeyDown({ key: 'Home', preventDefault() {} });
-  assert.equal(splitter().props['aria-valuenow'], 100);
+  assert.equal(splitter().props['aria-valuenow'], 64);
   splitter().props.onKeyDown({ key: 'End', preventDefault() {} });
   assert.equal(splitter().props['aria-valuenow'], 420);
 

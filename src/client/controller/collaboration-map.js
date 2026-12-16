@@ -498,13 +498,14 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
           const role = collaboration(row).role;
           if (['review', 'reviewer'].includes(role)) return 'var(--pg-info)';
           if (role === 'solve' || row.state === 'running') return 'var(--pg-accent)';
-          return 'var(--pg-line-strong)';
+          if (['ended', 'settled'].includes(row.state) || taskTone(row) === 'result') return 'light-dark(#21633d,#34d399)';
+          return 'var(--pg-muted)';
         };
         return h('linearGradient', { key: `grad-${index}`, id: `${markerId}-grad-${index}`, gradientUnits: 'userSpaceOnUse',
           x1: path.x1, y1: path.y1, x2: path.x2, y2: path.y2 },
-          h('stop', { offset: '0%', stopColor: colorOf(fromRow), stopOpacity: 0.7 }),
-          h('stop', { offset: '50%', stopColor: 'var(--pg-line-strong)', stopOpacity: 0.55 }),
-          h('stop', { offset: '100%', stopColor: colorOf(toRow), stopOpacity: 0.85 }));
+          h('stop', { offset: '0%', stopColor: colorOf(fromRow), stopOpacity: 0.85 }),
+          h('stop', { offset: '50%', stopColor: 'var(--pg-muted)', stopOpacity: 0.72 }),
+          h('stop', { offset: '100%', stopColor: colorOf(toRow), stopOpacity: 0.95 }));
       })),
     paths.map((path, index) => {
       const label = path.verdict ? `${msg('Agent 报告', 'Agent report')} · ${path.verdict}`
