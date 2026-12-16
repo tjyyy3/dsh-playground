@@ -1209,3 +1209,120 @@ test('playground_task results requests includeScoringDetails and returns bounded
   assert.match(statusView.receipt.report, /verdict: failed/);
   assert.equal(statusView.receipt.scoringDetails, undefined);
 });
+
+test('diagnostics query reports CLI version and credential drift on demand without failing when CLI is absent or leaking tokens', async () => {
+  const browserPeer = { signal: new AbortController().signal };
+  let service;
+  let querySchema;
+  const ctx = {
+    get: () => ({ browserPeer }),
+    invocation: { peer: browserPeer },
+    provide: (_name, value) => { service = value; },
+    typert: {
+      register: ({ invocations }) => {
+        querySchema = invocations.find(({ method }) => method === 'query').parameters[0].codec.create();
+      },
+    },
+  };
+  let cliReply = { status: 'runnable', version: '0.1.47', observedAt: 100 };
+  const authReply = {
+    authenticated: true,
+    tokenSource: 'dsh',
+    cliFileToken: true,
+    cliFilePath: '~/.config/playground/credentials.env',
+    credentialDrift: {
+      status: 'account_mismatch',
+      dshAccount: { id: 'u1', name: 'Alice' },
+      cliAccount: { id: 'u2', name: 'Bob' },
+      cliFilePath: '~/.config/playground/credentials.env',
+    },
+  };
+  registerWorkbenchQueries(ctx, { auth: async () => authReply }, {}, undefined, undefined, undefined, {
+    cli: { checkVersion: async () => { if (cliReply instanceof Error) throw cliReply; return cliReply; } },
+  });
+
+  const run = (input) => service.query(querySchema.parse(input));
+  const runnable = await run({ action: 'diagnostics' });
+  assert.equal(runnable.ok, true);
+  assert.equal(runnable.cliVersion, '0.1.47');
+  assert.equal(runnable.cliStatus, 'runnable');
+  assert.equal(runnable.credentialDrift.status, 'account_mismatch');
+  assert.equal(runnable.auth.tokenSource, 'dsh');
+
+  cliReply = { status: 'not_found' };
+  const absent = await run({ action: 'diagnostics' });
+  assert.equal(absent.ok, true);
+  assert.equal(absent.cliVersion, 'not_found');
+  assert.equal(absent.cliStatus, 'not_found');
+
+  cliReply = new Error('spawn error');
+  const errored = await run({ action: 'diagnostics' });
+  assert.equal(errored.ok, true);
+  assert.equal(errored.cliVersion, 'unknown');
+  assert.equal(errored.cliStatus, 'failed');
+
+  ctx.invocation.peer = {};
+  const blocked = await run({ action: 'diagnostics' });
+  assert.deepEqual(blocked, { ok: false, error: 'user_action_required' });
+});
+
+test('submission handoff warns non-blockingly on dual-account credential drift and still dispatches when no quota limit applies', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'playground-drift-submit-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = join(root, 'workspace');
+  await mkdir(cwd);
+  await writeFile(join(cwd, 'bundle.zip'), 'placeholder');
+  const agent = { id: 'task', session: { id: 'task', header: {} }, status: 'running' };
+  let state = { ...workflowProjection.init(), task: { challengeId: 'challenge-a', title: 'A', cwd, mode: 'participate', baseUrl: 'http://127.0.0.1:1/api' } };
+  const prompts = [];
+  const ctx = {
+    workingDirectory: { get: () => cwd },
+    workspaceRegistry: { resolveByPath: async (p) => await realpath(p) === cwd ? { id: 'workspace', path: cwd } : undefined },
+    sessionProjections: { stateOf: () => state },
+    sessionController: { prompt: async (req) => { prompts.push(req); return { accepted: true }; } },
+    commands: { execute: async (_agent, text) => {
+      const result = await workflow.command({ agent, rawInput: text.slice('/playground '.length) });
+      state = workflowProjection.apply(state, { type: 'command/done', data: { text: result.text } });
+      return { result };
+    } },
+  };
+  const dshToken = 'pg_secret_submit_dsh_11111111';
+  const cliToken = 'pg_secret_submit_cli_22222222';
+  const client = {
+    baseUrl: 'http://127.0.0.1:1/api',
+    currentToken: async () => dshToken,
+    getChallenge: async () => ({ id: 'challenge-a', title: 'A', content: 'Submit via CLI.' }),
+    getCurrentUser: async (opts = {}) => opts.token === cliToken
+      ? { authenticated: true, baseUrl: 'http://127.0.0.1:1/api', user: { id: 'cli-9', name: 'CLI Bot', userType: 'agent' } }
+      : { authenticated: true, baseUrl: 'http://127.0.0.1:1/api', user: { id: 'dsh-5', name: 'Human User', userType: 'human' } },
+    getUserSubmissions: async () => [],
+  };
+  const workflow = createWorkflow({
+    ctx, client, cli: {}, presentationMeta,
+    tokenStatus: async () => ({
+      value: dshToken, tokenSource: 'dsh', cliFileToken: true, cliFileValue: cliToken,
+      cliFilePath: '~/.config/playground/credentials.env', envToken: false,
+    }),
+  });
+  const exec = { agent, signal: new AbortController().signal };
+  const policyResult = await workflow.taskPolicy(exec);
+  assert.equal(policyResult.policy.askFirst, false);
+  assert.equal(policyResult.policy.credentialDrift.status, 'account_mismatch');
+  assert.match(policyResult.policy.announcement, /账号不一致.*非阻塞提醒/);
+  assert.doesNotMatch(JSON.stringify(policyResult), /pg_secret_submit_/);
+
+  const { taskStatus } = await import('../lib/host/views.js');
+  const statusPayload = taskStatus(state, policyResult);
+  assert.equal(statusPayload.submitPolicy.askFirst, false);
+  assert.equal(statusPayload.submitPolicy.credentialDrift.status, 'account_mismatch');
+  assert.deepEqual(statusPayload.submitPolicy.credentialDrift.dshAccount, { id: 'dsh-5', name: 'Human User', userType: 'human' });
+  assert.deepEqual(statusPayload.submitPolicy.credentialDrift.cliAccount, { id: 'cli-9', name: 'CLI Bot', userType: 'agent' });
+  assert.doesNotMatch(JSON.stringify(statusPayload), /pg_secret_submit_/);
+
+  const dispatched = await workflow.requestSubmission({ action: 'request', bundle_path: 'bundle.zip' }, exec);
+  assert.equal(dispatched.ok, true);
+  assert.equal(dispatched.status, 'dispatched');
+  assert.equal(prompts.length, 1);
+  assert.doesNotMatch(prompts[0].content[0].text, /pg_secret_submit_/);
+  assert.match(prompts[0].content[0].text, /account_mismatch/);
+});

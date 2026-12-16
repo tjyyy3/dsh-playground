@@ -554,3 +554,46 @@ test('the initial release RPC times out and cannot leave the check button disabl
   assert.doesNotMatch(text(panel.render()), /stale/);
   assert.match(text(panel.render()), /当前版本/);
 });
+
+test('version card displays bilingual npm official registry tip on npm check failure and manual npm reinstall guidance', async (t) => {
+  for (const [language, failurePattern, manualPattern] of [
+    ['zh', /自定义 npm 镜像源.*https:\/\/registry\.npmjs\.org/, /先在 DSH 插件管理器卸载.*https:\/\/registry\.npmjs\.org/],
+    ['en', /Custom npm mirror registries may lag.*https:\/\/registry\.npmjs\.org/, /remove this plugin and reinstall.*https:\/\/registry\.npmjs\.org/],
+  ]) {
+    let reply = {
+      source: 'registry',
+      sourceHint: '通过 npm 安装。',
+      installedVersion: runningRelease.currentVersion,
+      restartRequired: false,
+      target: releaseTarget('0.8.0-beta.5'),
+      comparison: 'upgrade',
+      registry: { status: 'error', stage: 'version', error: 'failed' },
+    };
+    const panel = await releasePanel(t, (input) => releaseReply(input, input.check ? reply : {
+      source: 'registry',
+      sourceHint: '通过 npm 安装。',
+      installedVersion: runningRelease.currentVersion,
+      restartRequired: false,
+    }), { language });
+    await panel.check();
+    const failureText = text(panel.render());
+    assert.match(failureText, failurePattern);
+    if (language === 'en') assert.doesNotMatch(failureText, /[\u4e00-\u9fff]/);
+
+    reply = {
+      source: 'registry',
+      sourceHint: '通过 npm 安装。',
+      installedVersion: runningRelease.currentVersion,
+      restartRequired: false,
+      target: releaseTarget('0.8.0-beta.5'),
+      comparison: 'upgrade',
+      registry: { status: 'ready' },
+      compatible: true,
+      canInstall: false,
+    };
+    await panel.check();
+    const manualText = text(panel.render());
+    assert.match(manualText, manualPattern);
+    if (language === 'en') assert.doesNotMatch(manualText, /[\u4e00-\u9fff]/);
+  }
+});

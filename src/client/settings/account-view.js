@@ -152,11 +152,48 @@ function controllerCodexAccess({ codexAccess }) {
       ? button(msg('刷新权限状态', 'Refresh access status'), { onClick: read }) : null);
 }
 
+function driftAccountLabel(account, fallback) {
+  if (!account || typeof account !== 'object') return fallback;
+  const name = typeof account.name === 'string' && account.name.trim() ? account.name.trim() : '';
+  const id = account.id != null && String(account.id).trim() ? `#${String(account.id).trim()}` : '';
+  if (name && id) return `${name} (${id})`;
+  return name || id || fallback;
+}
+
+export function credentialDriftBanner(drift) {
+  if (!drift || typeof drift !== 'object') return null;
+  const safePath = typeof drift.cliFilePath === 'string' && /^~(?:[\\/]|$)/.test(drift.cliFilePath.trim())
+    ? drift.cliFilePath.trim() : '';
+  const cliFile = safePath
+    ? msg(`CLI 凭据文件（${safePath}）`, `the CLI credentials file (${safePath})`)
+    : msg('自定义 CLI 凭据文件', 'the custom CLI credentials file');
+  if (drift.status === 'account_mismatch') {
+    const dshLabel = driftAccountLabel(drift.dshAccount, msg('DSH 账号', 'DSH account'));
+    const cliLabel = driftAccountLabel(drift.cliAccount, msg('CLI 账号', 'CLI account'));
+    return h('div', { className: 'pg-settings-drift', 'data-tone': 'warning', role: 'status' },
+      h('strong', null, msg('DSH 与 CLI 账号不一致', 'DSH and CLI accounts differ')),
+      h('p', null, msg(
+        `DSH 工作台当前登录 ${dshLabel}，但${cliFile}登录的是 ${cliLabel}。双账号仍可正常使用；使用 CLI 提交时会记入 CLI 账号。如需统一，可在此更换令牌或在终端运行 playground auth login。`,
+        `DSH Workbench is signed in as ${dshLabel}, while ${cliFile} is signed in as ${cliLabel}. Dual-account setups still work; CLI submissions will be attributed to the CLI account. To align them, switch the token here or run playground auth login.`,
+      )));
+  }
+  if (drift.status === 'cli_token_invalid') {
+    return h('div', { className: 'pg-settings-drift', 'data-tone': 'info', role: 'status' },
+      h('strong', null, msg('CLI 凭据无效或已过期', 'CLI token invalid or expired')),
+      h('p', null, msg(
+        `${cliFile}中的令牌无效或已过期。工作台仍使用当前有效令牌正常运行；如需通过终端 CLI 提交，请运行 playground auth login 重新登录。`,
+        `The token in ${cliFile} is invalid or expired. The workbench continues to work with its active token; run playground auth login if you plan to submit with the CLI.`,
+      )));
+  }
+  return null;
+}
+
 export function renderSettingsAuth(props) {
   const { loading, current, user, checkDetail, note, overridden, switchNote, fromConfig,
     configNote, tokenError, otherLogin, lastUser, agent, operator, operatorState } = props;
   return h('section', { className: 'pg-settings-auth', 'aria-label': msg('Playground 登录状态', 'Playground sign-in status') },
     accountCard(props),
+    !loading ? credentialDriftBanner(current.credentialDrift) : null,
     controllerCodexAccess(props),
     checkDetail ? h('p', { className: 'pg-error', role: 'alert' }, checkDetail) : null,
     lastUser && !current.authenticated && !loading ? h('p', { className: 'pg-note' },

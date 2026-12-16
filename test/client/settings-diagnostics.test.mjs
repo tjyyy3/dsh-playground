@@ -171,3 +171,83 @@ test('[settings-diagnostics] records a visible failure from the task detail subm
   assert.equal(entries[0].source, 'submission');
   assert.equal(entries[0].detail[1], 'Upload failed · bundle.zip');
 });
+
+test('[settings-diagnostics] displays CLI version and credential alignment on demand in zh and en without leaking accounts or tokens', async (t) => {
+  let copied;
+  const queries = [];
+  let diagReply = {
+    ok: true,
+    cliVersion: '0.1.47',
+    cliStatus: 'runnable',
+    credentialDrift: {
+      status: 'account_mismatch',
+      dshAccount: { id: 'secret-dsh-id', name: 'Secret Alice' },
+      cliAccount: { id: 'secret-cli-id', name: 'Secret Bob' },
+      cliFilePath: '~/.config/playground/credentials.env',
+    },
+  };
+  const h = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
+  const renderWithQuery = () => {
+    const node = h.component();
+    return h.f.render(node.type, {
+      ...node.props,
+      authStatus: 'authenticated',
+      query: async (input) => { queries.push(input); return diagReply; },
+    });
+  };
+  // Initial render does zero background polling.
+  assert.match(text(renderWithQuery()), /CLI 版本\s*尚未检测/);
+  assert.equal(queries.length, 0);
+
+  // Clicking on-demand check queries diagnostics once and renders CLI version + drift status.
+  await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
+  assert.deepEqual(queries, [{ action: 'diagnostics' }]);
+  const updated = renderWithQuery();
+  assert.match(text(updated), /CLI 版本\s*0\.1\.47/);
+  assert.match(text(updated), /凭据一致性\s*账号不一致（非阻塞）/);
+
+  // Copying diagnostics includes CLI version and fixed drift label, never account names/IDs/paths.
+  await h.f.find(updated, (node) => node.type === 'button' && text(node) === '复制诊断信息').props.onClick();
+  assert.ok(copied.split('\n').includes('CLI 版本：0.1.47'));
+  assert.ok(copied.split('\n').includes('凭据一致性：账号不一致（非阻塞）'));
+  for (const secret of ['Secret Alice', 'Secret Bob', 'secret-dsh-id', 'secret-cli-id', 'credentials.env']) {
+    assert.equal(copied.includes(secret), false, secret);
+  }
+
+  // Absent CLI never fails diagnostics.
+  diagReply = { ok: true, cliVersion: 'not_found', cliStatus: 'not_found' };
+  await h.f.find(renderWithQuery(), (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
+  assert.match(text(renderWithQuery()), /CLI 版本\s*未安装/);
+
+  // A failed diagnostics query preserves previously detected prop-supplied credentialDrift instead of hiding it.
+  const preservedHost = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } } });
+  const renderPreserved = () => {
+    const node = preservedHost.component();
+    return preservedHost.f.render(node.type, {
+      ...node.props,
+      authStatus: 'authenticated',
+      credentialDrift: { status: 'account_mismatch', dshAccount: { id: 'u1' }, cliAccount: { id: 'u2' } },
+      query: async () => ({ ok: false, error: 'failed' }),
+    });
+  };
+  await preservedHost.f.find(renderPreserved(), (node) => node.type === 'button' && text(node) === '检测环境').props.onClick();
+  assert.match(text(renderPreserved()), /CLI 版本\s*未知/);
+  assert.match(text(renderPreserved()), /凭据一致性\s*账号不一致（非阻塞）/);
+
+  // English localization check.
+  const enHost = await diagnosticsFixture(t, { clipboard: { writeText: (value) => { copied = value; } }, language: 'en' });
+  const renderEn = () => {
+    const node = enHost.component();
+    return enHost.f.render(node.type, {
+      ...node.props,
+      authStatus: 'authenticated',
+      query: async () => ({ ok: true, cliVersion: 'not_found', cliStatus: 'not_found', credentialDrift: { status: 'aligned' } }),
+    });
+  };
+  await enHost.f.find(renderEn(), (node) => node.type === 'button' && text(node) === 'Run check').props.onClick();
+  const enTree = renderEn();
+  const enText = text(enTree);
+  assert.match(enText, /CLI version\s*Not found/);
+  assert.match(enText, /Credential alignment\s*Aligned/);
+  assert.doesNotMatch(enText, /[\u4e00-\u9fff]/);
+});

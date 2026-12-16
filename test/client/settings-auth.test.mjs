@@ -1127,3 +1127,89 @@ test('[progress ownership] an Agent receipt advances only its verifying account'
   assert.doesNotMatch(text(card()), /最佳/);
   assert.doesNotMatch(text(card()), /#9|最终分 0/);
 });
+
+test('Settings and Connection status show non-blocking bilingual credential drift warnings for account_mismatch and cli_token_invalid, and stay silent for aligned/same_account', async (t) => {
+  const mismatch = {
+    status: 'account_mismatch',
+    dshAccount: { id: 'dsh-1', name: 'Alice' },
+    cliAccount: { id: 'cli-2', name: 'Bob' },
+    cliFilePath: '~/.config/playground/credentials.env',
+  };
+  const invalid = {
+    status: 'cli_token_invalid',
+    cliFilePath: '~/.config/playground/credentials.env',
+  };
+
+  for (const [language, mismatchPattern, invalidPattern] of [
+    ['zh', /DSH 与 CLI 账号不一致.*Alice \(#dsh-1\).*~\/\.config\/playground\/credentials\.env.*Bob \(#cli-2\).*双账号仍可正常使用/, /CLI 凭据无效或已过期.*playground auth login/],
+    ['en', /DSH and CLI accounts differ.*Alice \(#dsh-1\).*~\/\.config\/playground\/credentials\.env.*Bob \(#cli-2\).*Dual-account setups still work/, /CLI token invalid or expired.*playground auth login/],
+  ]) {
+    const panel = await tokenPanel(t, {
+      authenticated: true,
+      baseUrl: BASE,
+      tokenSource: 'dsh',
+      user: { id: 'dsh-1', name: 'Alice' },
+      credentialDrift: mismatch,
+    }, { settings: true, language });
+    assert.match(panel.text(), mismatchPattern);
+    if (language === 'en') assert.doesNotMatch(panel.text(), /[\u4e00-\u9fff]/);
+
+    panel.setAuth({
+      authenticated: true,
+      baseUrl: BASE,
+      tokenSource: 'dsh',
+      user: { id: 'dsh-1', name: 'Alice' },
+      credentialDrift: invalid,
+    });
+    panel.tree = await panel.f.mount(panel.element);
+    assert.match(panel.text(), invalidPattern);
+    if (language === 'en') assert.doesNotMatch(panel.text(), /[\u4e00-\u9fff]/);
+
+    for (const quiet of [
+      { status: 'aligned', cliFilePath: '~/.config/playground/credentials.env' },
+      { status: 'same_account', dshAccount: { id: 'dsh-1', name: 'Alice' }, cliAccount: { id: 'dsh-1', name: 'Alice' } },
+      { status: 'single_source', activeSource: 'dsh', cliFileMissing: true },
+      { status: 'cli_check_unavailable' },
+    ]) {
+      panel.setAuth({
+        authenticated: true,
+        baseUrl: BASE,
+        tokenSource: 'dsh',
+        user: { id: 'dsh-1', name: 'Alice' },
+        credentialDrift: quiet,
+      });
+      panel.tree = await panel.f.mount(panel.element);
+      assert.doesNotMatch(panel.text(), /DSH 与 CLI 账号不一致|DSH and CLI accounts differ|CLI 凭据无效|CLI token invalid/);
+    }
+
+    // Outside-home absolute paths are redacted across drift banner, clearNote (DSH+CLI file), and rejected CLI-file notices.
+    const outsidePath = 'D:\\SecretHost\\credentials.env';
+    panel.setAuth({
+      authenticated: true,
+      baseUrl: BASE,
+      tokenSource: 'dsh',
+      cliFileToken: true,
+      cliFilePath: outsidePath,
+      user: { id: 'dsh-1', name: 'Alice' },
+      credentialDrift: { ...mismatch, cliFilePath: outsidePath },
+    });
+    panel.tree = await panel.f.mount(panel.element);
+    assert.equal(panel.text().includes('SecretHost'), false);
+    assert.match(panel.text(), language === 'zh' ? /自定义 CLI 凭据文件/ : /custom CLI credentials file/);
+    assert.match(panel.text(), language === 'zh' ? /CLI 凭据文件中也有令牌/ : /The CLI credentials file also contains a token/);
+    if (language === 'en') assert.doesNotMatch(panel.text(), /[\u4e00-\u9fff]/);
+
+    panel.setAuth({
+      authenticated: false,
+      baseUrl: BASE,
+      reason: 'rejected',
+      tokenSource: 'cli_file',
+      cliFileToken: true,
+      cliFilePath: outsidePath,
+    });
+    panel.tree = await panel.f.mount(panel.element);
+    assert.equal(panel.text().includes('SecretHost'), false);
+    assert.match(panel.text(), language === 'zh' ? /当前令牌来自CLI 凭据文件。/ : /comes from the CLI credentials file\./);
+    if (language === 'en') assert.doesNotMatch(panel.text(), /[\u4e00-\u9fff]/);
+  }
+});
