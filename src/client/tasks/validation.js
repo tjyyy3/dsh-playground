@@ -259,7 +259,6 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
   const localHeading = React.useRef(null);
   const headingFocus = headingRef ?? localHeading;
   const statusFocus = React.useRef(null);
-  const previewDisclosure = React.useRef(null);
   const constraint = draft?.constraint ?? entry?.constraint ?? '';
   const [working, setWorking] = React.useState(false);
   const [failure, setFailure] = React.useState(null);
@@ -279,17 +278,15 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
   const checkingPreview = Boolean(!handoff && previewRequest && previewState?.loading);
   const previewBlocked = preview?.kind === 'blocked';
   const unlinkedFallback = Boolean(!isController && !entry && previewBlocked && preview.code === 'target_unverified');
-  const pendingCheck = Boolean(!isController && !entry && (checkingPreview || (previewRequest && !preview)));
+  const pendingCheck = Boolean(!isController && (!entry || entry.retryPlanning) && (checkingPreview || (previewRequest && !preview)));
   const canSend = Boolean(start && !busy && !checkingPreview && !previewBlocked);
   const checkPreview = () => {
     if (!busy && !checkingPreview) void previewRequest?.();
   };
   const recheckPreview = () => {
-    const disclosure = previewDisclosure.current;
-    if (!disclosure || busy || checkingPreview) return;
-    disclosure.firstElementChild?.focus();
-    if (disclosure.open) checkPreview();
-    else disclosure.open = true;
+    if (busy || checkingPreview) return;
+    headingFocus.current?.focus();
+    checkPreview();
   };
   const errorValue = error || failure || entry?.code;
   const errorText = errorValue && (entry?.retryPlanning && errorValue === entry.code && errorValue !== 'preview_changed'
@@ -342,7 +339,7 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
     : canPrepare ? msg('查看发送内容', 'Preview handoff') : msg('查看当前题面与任务', 'View current statement and task'),
     h(ValidationPreview, { context: handoff?.context || (preview?.kind === 'preview' ? preview.context : undefined),
       loading: checkingPreview, constraint: handoff ? handoff.constraint : canPrepare ? constraint : entry?.constraint, renderFactorySlot }),
-    { key: handoff ? 'delivered-handoff' : canPrepare ? 'handoff-preview' : 'current-context', ref: previewDisclosure,
+    { key: handoff ? 'delivered-handoff' : canPrepare ? 'handoff-preview' : 'current-context',
       onToggle: (event) => {
         if (!handoff && event.target === event.currentTarget && event.currentTarget.open && (!preview || previewBlocked)) checkPreview();
       } }) : null;

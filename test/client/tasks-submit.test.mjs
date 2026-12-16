@@ -1727,7 +1727,8 @@ test('[B27] ValidationEntry hides the optional constraint form while inspect() i
     t.after(() => scoreView.unmount());
     // While inspect() is pending, neither the optional constraint form nor preview details should flash.
     const loadingEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
-    assert.match(text(loadingEntry), expectedLoading, `shows loading status (${lang})`);
+    const statusNode = f.find(loadingEntry, (node) => node.type === 'p' && node.props?.role === 'status' && expectedLoading.test(text(node)));
+    assert.ok(statusNode, `renders loading message with role=status (${lang})`);
     assert.equal(f.find(loadingEntry, (node) => node.type === 'form'), undefined, `hides constraint form while inspecting (${lang})`);
     assert.doesNotMatch(text(loadingEntry), /限制（可选）|Constraint \(optional\)/, `does not flash constraint label (${lang})`);
 
@@ -1737,6 +1738,61 @@ test('[B27] ValidationEntry hides the optional constraint form while inspect() i
     assert.match(text(settledEntry), expectedFallback, `transitions cleanly to unlinked fallback (${lang})`);
     assert.equal(f.find(settledEntry, (node) => node.type === 'form'), undefined, `keeps form hidden after target_unverified (${lang})`);
   }
+
+  // Successful preview restores the form; failed inspect surfaces validation_unavailable and recheck preserves focus on heading;
+  // retryPlanning entries also gate the form while re-inspecting.
+  const f = await submitFixture(t);
+  let inspectCalls = 0;
+  let nextInspect = deferred();
+  const previewDigest = 'c'.repeat(64);
+  const flow = {
+    scope: {},
+    enabled: true,
+    platformBase: 'https://example.test',
+    entries: [],
+    inspect: () => {
+      inspectCalls += 1;
+      return nextInspect.promise;
+    },
+    update: async () => ({ kind: 'ready' }),
+  };
+  const scoreEl = f.component(f.renderElement(f.openScores(), {
+    history: { items: [submitFinal] },
+    validationFlow: flow,
+  }), 'Scorecard');
+  const scoreView = renderWithEffects(f, scoreEl);
+  t.after(() => scoreView.unmount());
+  scoreView.update();
+  assert.equal(inspectCalls, 1);
+
+  // Rejecting inspect() maps to validation_unavailable and offers recheck.
+  nextInspect.reject(new Error('network blip'));
+  await settle();
+  const failedEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
+  assert.match(text(failedEntry), /暂时无法核实发送内容/);
+  let headingFocused = 0;
+  const headingRef = { current: { focus: () => { headingFocused += 1; } } };
+  const withHeadingRef = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel'), { headingRef }), 'ValidationEntry'));
+  nextInspect = deferred();
+  f.btn(withHeadingRef, '重新检查').props.onClick();
+  assert.equal(headingFocused, 1, 'recheck moves focus to the persistent validation heading instead of unmounted disclosure');
+  assert.equal(inspectCalls, 2);
+
+  // Resolving to a valid preview restores the constraint form.
+  nextInspect.resolve({ kind: 'preview', previewDigest, context: { attemptId: 21, challengeId: 'fixture', taskId: f.session.id, score: 71.5 } });
+  await settle();
+  const readyEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
+  assert.ok(f.find(readyEntry, (node) => node.type === 'form'), 'restores constraint form when preview succeeds');
+
+  // An existing retryPlanning entry also hides the form while preview re-inspection is loading.
+  const retryEntry = { id: 'val-retry', attemptId: 21, challengeId: 'fixture', status: 'blocked', code: 'prompt_refused', retryPlanning: true };
+  const retryLoading = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel'), {
+    entry: retryEntry,
+    previewRequest: () => {},
+    previewState: { loading: true },
+  }), 'ValidationEntry'));
+  assert.equal(f.find(retryLoading, (node) => node.type === 'form'), undefined, 'hides retryPlanning form while preview is loading');
+  assert.match(text(retryLoading), /正在核查可关联的原任务…/);
 });
 
 test('[B28] submissions history caches across tab switches for 60s, revalidates silently when stale, and exposes an explicit refresh button', async (t) => {
