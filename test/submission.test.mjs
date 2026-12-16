@@ -1218,6 +1218,50 @@ test('playground_task results requests includeScoringDetails and returns bounded
   assert.equal(statusView.receipt.scoringDetails, undefined);
 });
 
+test('[081] submitting to an unstarted or closed challenge requires verified browser confirmation and rechecks lifecycle on confirm', async (t) => {
+  for (const [label, challengePatch, expectedReason, expectedState, expectedTimeKey, expectedTimeVal] of [
+    ['unstarted by startsAt', { status: 'open', startsAt: '2099-05-01T00:00:00Z' }, 'challenge_unstarted', 'unstarted', 'challengeStartsAt', '2099-05-01T00:00:00Z'],
+    ['closed by past deadline', { status: 'open', deadline: '2020-01-01T00:00:00Z' }, 'challenge_closed', 'closed', 'challengeEndsAt', '2020-01-01T00:00:00Z'],
+    ['closed by status', { status: 'closed' }, 'challenge_closed', 'closed', undefined, undefined],
+  ]) {
+    await t.test(label, async (t) => {
+      const f = await fixture(t);
+      f.client.getChallenge = async (id) => ({ id, title: 'A', content: 'Submit via API.', ...challengePatch });
+      const pending = await f.submit();
+      assert.equal(pending.status, 'awaiting_user');
+      assert.equal(pending.submission.policy.askFirst, true);
+      assert.deepEqual(pending.submission.policy.reasons, [expectedReason]);
+      assert.equal(pending.submission.challengeState, expectedState);
+      if (expectedTimeKey) assert.equal(pending.submission[expectedTimeKey], expectedTimeVal);
+      assert.equal(f.calls.length, 0);
+
+      // Unverified peer cannot confirm.
+      f.ctx.invocation = { peer: { principal: { kind: 'owner' }, outcome: 'allowed-once' } };
+      assert.equal((await f.submit({ action: 'confirm_quota', requestId: pending.submission.requestId })).error.code, 'user_action_required');
+      assert.equal(f.calls.length, 0);
+
+      // Verified browser peer confirms and dispatches.
+      f.ctx.invocation = { peer: f.browserPeer };
+      const done = await f.submit({ action: 'confirm_quota', requestId: pending.submission.requestId });
+      assert.equal(done.status, 'dispatched');
+      assert.equal(done.submission.quotaConfirmed, true);
+      assert.equal(f.calls.length, 1);
+    });
+  }
+
+  // Lifecycle state changing between request and confirm invalidates confirmation.
+  const f = await fixture(t);
+  let patch = { status: 'open', startsAt: '2099-05-01T00:00:00Z' };
+  f.client.getChallenge = async (id) => ({ id, title: 'A', content: 'Submit via API.', ...patch });
+  const pending = await f.submit();
+  assert.equal(pending.status, 'awaiting_user');
+  patch = { status: 'closed', endsAt: '2020-01-01T00:00:00Z' };
+  const changed = await f.submit({ action: 'confirm_quota', requestId: pending.submission.requestId });
+  assert.equal(changed.ok, false);
+  assert.equal(changed.error.code, 'request_changed');
+  assert.equal(f.calls.length, 0);
+});
+
 test('diagnostics query reports CLI version and credential drift on demand without failing when CLI is absent or leaking tokens', async () => {
   const browserPeer = { signal: new AbortController().signal };
   let service;

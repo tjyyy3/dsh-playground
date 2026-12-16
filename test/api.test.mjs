@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 
 import {
+  challengeLifecycleState,
   createPlaygroundClient,
   normalizeApiBase,
   normalizeAttempt,
@@ -1560,4 +1561,79 @@ test('normalizeAttempt parses quota_charged, non_scored_subtype, diagnostics, an
   assert.match(notScoredMd, /score: not scored/);
   assert.match(notScoredMd, /- final score: not scored/);
   assert.doesNotMatch(notScoredMd, /pending \(not_scored\)|not final/);
+});
+
+test('[081] challengeLifecycleState classifies unstarted, closed, open, and past-deadline edge cases', () => {
+  const now = Date.parse('2026-12-15T00:00:00Z');
+  for (const status of ['upcoming', 'unstarted', 'not_started', 'not-started', 'UPCOMING', 'scheduled', 'pending_start']) {
+    assert.equal(challengeLifecycleState({ status }, now), 'unstarted', status);
+  }
+  for (const status of ['closed', 'ended', 'archived', 'finished', 'expired', 'CLOSED']) {
+    assert.equal(challengeLifecycleState({ status }, now), 'closed', status);
+  }
+  // Future startsAt / startAt -> unstarted; exact boundary -> open.
+  assert.equal(challengeLifecycleState({ status: 'open', startsAt: '2026-12-15T00:00:01Z' }, now), 'unstarted');
+  assert.equal(challengeLifecycleState({ startAt: '2026-12-20T08:00:00+08:00' }, now), 'unstarted');
+  assert.equal(challengeLifecycleState({ starts_at: '2026-12-15 00:00:01' }, now), 'unstarted');
+  assert.equal(challengeLifecycleState({ status: 'open', startsAt: '2026-12-15T00:00:00Z' }, now), 'open');
+
+  // Past endsAt / endAt / deadline -> closed even when raw status is open; exact boundary -> open.
+  assert.equal(challengeLifecycleState({ status: 'open', endsAt: '2026-12-14T23:59:59Z' }, now), 'closed');
+  assert.equal(challengeLifecycleState({ status: 'open', endAt: '2026-12-14T23:59:59Z' }, now), 'closed');
+  assert.equal(challengeLifecycleState({ status: 'open', deadline: '2026-12-14 23:59:59' }, now), 'closed');
+  assert.equal(challengeLifecycleState({ status: 'open', endsAt: '2026-12-15T00:00:00Z' }, now), 'open');
+
+  // Explicit lifecycle statuses take precedence over timestamps.
+  assert.equal(challengeLifecycleState({ status: 'closed', startsAt: '2030-01-01T00:00:00Z' }, now), 'closed');
+  assert.equal(challengeLifecycleState({ status: 'upcoming', endsAt: '2020-01-01T00:00:00Z' }, now), 'unstarted');
+
+  // Ongoing, undated, invalid dates, and empty inputs default safely to open.
+  assert.equal(challengeLifecycleState({ status: 'open', startsAt: '2026-12-01T00:00:00Z', endsAt: '2026-12-31T00:00:00Z' }, now), 'open');
+  assert.equal(challengeLifecycleState({ status: 'open' }, now), 'open');
+  assert.equal(challengeLifecycleState({ startsAt: '2026-02-30T12:00:00Z', endsAt: 'not-a-date' }, now), 'open');
+  assert.equal(challengeLifecycleState({ startsAt: '2099-01-01T24:00:00Z', endsAt: '2020-01-01T24:00:00Z' }, now), 'open');
+  assert.equal(challengeLifecycleState(null, now), 'open');
+  assert.equal(challengeLifecycleState(undefined, now), 'open');
+});
+
+test('[081] listChallenges and getChallenge preserve valid startsAt, endsAt, and deadline while dropping invalid timestamps', async () => {
+  const client = createPlaygroundClient({
+    baseUrl: 'https://example.test',
+    fetchImpl: async (url) => {
+      if (url.pathname === '/api/challenges') {
+        return jsonResponse({
+          total: 3,
+          items: [
+            { id: 'upcoming-1', title: 'Upcoming', status: 'open', startAt: '2030-01-01T00:00:00Z', end_at: '2030-02-01T00:00:00Z' },
+            { id: 'bad-dates', title: 'Bad', status: 'open', startsAt: '2026-02-30T00:00:00Z', deadline: 'invalid', endsAt: 1234 },
+            { id: 'fallback-valid', title: 'Fallback', status: 'open', startsAt: 'bad', startAt: '2030-03-01T00:00:00Z', endsAt: 'invalid', endAt: '2020-01-01T00:00:00Z', deadline: 'bad', deadline_at: '2020-01-02T00:00:00Z' },
+          ],
+        });
+      }
+      return jsonResponse({
+        id: 'closed-1',
+        title: 'Closed',
+        status: 'open',
+        content: '# Body',
+        starts_at: '2026-01-01T00:00:00Z',
+        endsAt: '2026-06-01T12:00:00+08:00',
+        deadline_at: '2026-06-01 04:00:00',
+      });
+    },
+  });
+  const list = await client.listChallenges();
+  assert.equal(list.items[0].startsAt, '2030-01-01T00:00:00Z');
+  assert.equal(list.items[0].endsAt, '2030-02-01T00:00:00Z');
+  assert.equal(list.items[0].deadline, undefined);
+  assert.equal(list.items[1].startsAt, undefined);
+  assert.equal(list.items[1].endsAt, undefined);
+  assert.equal(list.items[1].deadline, undefined);
+  assert.equal(list.items[2].startsAt, '2030-03-01T00:00:00Z');
+  assert.equal(list.items[2].endsAt, '2020-01-01T00:00:00Z');
+  assert.equal(list.items[2].deadline, '2020-01-02T00:00:00Z');
+
+  const detail = await client.getChallenge('closed-1');
+  assert.equal(detail.startsAt, '2026-01-01T00:00:00Z');
+  assert.equal(detail.endsAt, '2026-06-01T12:00:00+08:00');
+  assert.equal(detail.deadline, '2026-06-01 04:00:00');
 });

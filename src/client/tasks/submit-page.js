@@ -255,10 +255,15 @@ function historyScore(score, scoreMax) {
 
 const loadMoreLabel = (busy) => busy ? msg('正在加载…', 'Loading…') : msg('加载更多', 'Load more');
 
+const isLifecycleOnlyRequest = (request) => request?.status === 'awaiting_user'
+  && Array.isArray(request.policy?.reasons) && request.policy.reasons.length > 0
+  && request.policy.reasons.every((reason) => reason === 'challenge_unstarted' || reason === 'challenge_closed');
+
 function Lifecycle({ session, state, request }) {
   const steps = lifecycle(session, state, request, state.receipt);
   const labels = stages();
   const evidence = sources();
+  const awaitingLifecycleOnly = isLifecycleOnlyRequest(request);
   return h('section', { className: 'pg-submit-lifecycle', 'aria-label': msg('提交进度', 'Submission progress') },
     h('header', null, h('span', { className: 'pg-submit-kicker' }, 'LIFECYCLE'),
       h('div', null, ...Object.entries(evidence).map(([key, label]) => h('span', { key, 'data-source': key }, label)))),
@@ -267,7 +272,7 @@ function Lifecycle({ session, state, request }) {
       h('strong', null, labels[index]),
       h('time', null, step.reached ? displayTime(step.time) : '—'),
       h('small', { 'data-source': step.reached ? step.source : undefined }, step.current && request?.status === 'awaiting_user'
-        ? msg('等待配额答复', 'Waiting for quota decision') : step.reached ? evidence[step.source] : index === 3 && steps[2].reached ? msg('尚未创建', 'Not created') : '—')))));
+        ? (awaitingLifecycleOnly ? msg('等待提交确认', 'Waiting for confirmation') : msg('等待配额答复', 'Waiting for quota decision')) : step.reached ? evidence[step.source] : index === 3 && steps[2].reached ? msg('尚未创建', 'Not created') : '—')))));
 }
 
 function HistoryNotice({ history }) {
@@ -305,7 +310,8 @@ function TaskRail({ taskSessions, archivedTasks, showArchived, setShowArchived, 
       const receipt = withLatestAttempt(state, attempts, session.id);
       const steps = lifecycle(session, state, state?.submission, receipt);
       const status = submissionStatus(receipt);
-      const [label, tone] = steps[2].current && state.submission?.status === 'awaiting_user' ? [msg('等待配额答复', 'Waiting for quota decision'), 'warning']
+      const [label, tone] = steps[2].current && state.submission?.status === 'awaiting_user'
+        ? [isLifecycleOnlyRequest(state.submission) ? msg('等待提交确认', 'Waiting for confirmation') : msg('等待配额答复', 'Waiting for quota decision'), 'warning']
         : session.running ? [msg('Agent 执行中', 'Agent running'), 'active']
           : state?.submission?.status === 'unknown' ? [msg('状态未知 · 先核对已有提交', 'Unknown · Reconcile existing attempts'), 'neutral']
             : status.key === 'evaluating' && platformReceivedBundle(receipt) ? [msg('评测中 · 平台已接收', 'Evaluating · Received'), status.tone] : [status.label, status.tone];
