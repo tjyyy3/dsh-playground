@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Contributing Guide
+    url: https://github.com/tjyyy3/dsh-playground/blob/main/CONTRIBUTING.md
+    about: Read repository setup, PR scope, and testing guidelines.
+  - name: Technical Reference
+    url: https://github.com/tjyyy3/dsh-playground/blob/main/guide/reference.md
+    about: Browse plugin configuration, tools, and local test references.
