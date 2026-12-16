@@ -279,6 +279,7 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
   const checkingPreview = Boolean(!handoff && previewRequest && previewState?.loading);
   const previewBlocked = preview?.kind === 'blocked';
   const unlinkedFallback = Boolean(!isController && !entry && previewBlocked && preview.code === 'target_unverified');
+  const pendingCheck = Boolean(!isController && !entry && (checkingPreview || (previewRequest && !preview)));
   const canSend = Boolean(start && !busy && !checkingPreview && !previewBlocked);
   const checkPreview = () => {
     if (!busy && !checkingPreview) void previewRequest?.();
@@ -368,10 +369,12 @@ function ValidationEntry({ entry, pending, error, start, previewRequest, preview
           'This submission is not linked to a continuable original task in this workspace (for example, submitted via CLI, standalone chat, or an unlinked task), so automatic original-task handoff is unavailable.')),
       typeof analyzeWithController === 'function' ? h('div', { className: 'pg-validation-actions' },
         button(msg('带本次成绩交给主控分析', 'Ask controller to analyze this score'), analyzeWithController, { primary: true })) : null) : null,
-    unavailableReason && !previewBlocked && !checkingPreview
+    pendingCheck ? h('p', { className: 'pg-validation-muted pg-validation-body', role: 'status' },
+      msg('正在核查可关联的原任务…', 'Checking linked original task…')) : null,
+    unavailableReason && !previewBlocked && !checkingPreview && !pendingCheck
       ? h('p', { className: 'pg-validation-muted pg-validation-body' }, unavailableReason) : null,
-    canPrepare && !unlinkedFallback ? previewDetails : null,
-    canPrepare && !unlinkedFallback ? h('form', { className: 'pg-validation-form', onSubmit: (event) => {
+    canPrepare && !unlinkedFallback && !pendingCheck ? previewDetails : null,
+    canPrepare && !unlinkedFallback && !pendingCheck ? h('form', { className: 'pg-validation-form', onSubmit: (event) => {
       event.preventDefault();
       if (!canSend) return;
       void run(async () => {

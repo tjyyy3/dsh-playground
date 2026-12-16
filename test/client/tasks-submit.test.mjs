@@ -1701,6 +1701,44 @@ test('[B27] other blocked validation codes keep the explicit alert and recheck b
   assert.equal(f.btn(entry, '带本次成绩交给主控分析'), undefined);
 });
 
+test('[B27] ValidationEntry hides the optional constraint form while inspect() is loading and avoids UI flash in zh and en', async (t) => {
+  for (const [lang, expectedLoading, expectedFallback] of [
+    ['zh', /正在核查可关联的原任务…/, /本次提交未绑定本工作区可续聊的原任务/],
+    ['en', /Checking linked original task…/, /not linked to a continuable original task/],
+  ]) {
+    const f = await submitFixture(t, lang === 'en'
+      ? { browser: { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } } }
+      : {});
+    const pendingInspect = deferred();
+    const flow = {
+      scope: {},
+      enabled: true,
+      platformBase: 'https://example.test',
+      entries: [],
+      inspect: () => pendingInspect.promise,
+      update: async () => ({ kind: 'blocked', code: 'target_unverified' }),
+    };
+    const scoreEl = f.component(f.renderElement(f.openScores(), {
+      history: { items: [submitFinal] },
+      validationFlow: flow,
+      onAnalyzeScore: () => {},
+    }), 'Scorecard');
+    const scoreView = renderWithEffects(f, scoreEl);
+    t.after(() => scoreView.unmount());
+    // While inspect() is pending, neither the optional constraint form nor preview details should flash.
+    const loadingEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
+    assert.match(text(loadingEntry), expectedLoading, `shows loading status (${lang})`);
+    assert.equal(f.find(loadingEntry, (node) => node.type === 'form'), undefined, `hides constraint form while inspecting (${lang})`);
+    assert.doesNotMatch(text(loadingEntry), /限制（可选）|Constraint \(optional\)/, `does not flash constraint label (${lang})`);
+
+    pendingInspect.resolve({ kind: 'blocked', code: 'target_unverified' });
+    await settle();
+    const settledEntry = f.renderElement(f.component(f.renderElement(f.component(scoreView.update(), 'ValidationPanel')), 'ValidationEntry'));
+    assert.match(text(settledEntry), expectedFallback, `transitions cleanly to unlinked fallback (${lang})`);
+    assert.equal(f.find(settledEntry, (node) => node.type === 'form'), undefined, `keeps form hidden after target_unverified (${lang})`);
+  }
+});
+
 test('[B28] submissions history caches across tab switches for 60s, revalidates silently when stale, and exposes an explicit refresh button', async (t) => {
   t.mock.timers.enable({ apis: ['Date'] });
   t.mock.timers.setTime(1_700_000_000_000);
