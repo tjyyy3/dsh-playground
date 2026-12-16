@@ -1221,8 +1221,8 @@ function ControllerPanel(props) {
   const activeSessionLive = expectedId ? sessions.byId[expectedId] : undefined;
   const activeControllerBlank = Boolean(expectedId && (activeSessionLive?.blank === true
     || (activeSessionLive?.blank === undefined && inspection?.blank === true)));
-  const blankNoticeCopy = msg('未发送初始化消息，不消耗 token。可先自由切换模型和预设，发出第一条目标即开始工作。',
-    'No dummy greeting sent (0 tokens used). Pick any model or preset first, then send your first goal.');
+  const blankNoticeCopy = msg('未发送初始化消息，不消耗 token。可先自由切换模型和预设（推荐无终端工具、仅保留委派与 Playground 工具的编排预设），发出第一条目标即开始工作。',
+    'No dummy greeting sent (0 tokens used). Pick any model or preset first (a shell-free orchestration preset with subagent and Playground tools keeps delegation clean), then send your first goal.');
   const blankNotice = view === 'controller' && activeControllerBlank && !dismissedBlankNotices.includes(expectedId)
     ? h('div', { className: 'pg-controller-delegation-notice', role: 'status', 'data-blank-controller-notice': 'true' },
       h('strong', null, msg('主控已就绪', 'Controller ready')),
