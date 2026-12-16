@@ -5,7 +5,7 @@ import { webRootOf } from './web-address.js';
 function statusTone(state) {
   if (['failed', 'evaluation_failed', 'incomplete', 'rejected'].includes(state)) return 'error';
   if (['queued', 'evaluating', 'scoring', 'provisional'].includes(state)) return 'evaluating';
-  if (['pending_review', 'awaiting_bundle', 'awaiting_review', 'awaiting_confirmation'].includes(state)) return 'warning';
+  if (['pending_review', 'awaiting_bundle', 'awaiting_review', 'awaiting_confirmation', 'unstarted', 'upcoming', 'not_started'].includes(state)) return 'warning';
   if (['scored', 'late_scored', 'final'].includes(state)) return 'scored';
   if (state === 'open') return 'open';
   if (['active', 'running'].includes(state)) return 'running';

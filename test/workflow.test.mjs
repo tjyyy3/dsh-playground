@@ -274,6 +274,14 @@ test('the first task prompt is short and carries identifiers, not the statement 
   // #63: no terminal ban; a terminal submission is tracked into the task.
   assert.doesNotMatch(text, /不要在终端里运行 playground submit/);
   assert.match(text, /立即调用 playground_task track/);
+  // Packaging, encoding, offline sandbox, CLI identity, trace hygiene and diagnostics guidance.
+  assert.match(text, /__pycache__.*\.git/);
+  assert.match(text, /无 BOM 的 UTF-8/);
+  assert.match(text, /评测沙箱可联网/);
+  assert.match(text, /playground auth status/);
+  assert.match(text, /提交轨迹保持聚焦/);
+  assert.match(text, /playground_get_attempt.*scoringDetails.*report.*zeroReason.*workerStatus/);
+  assert.doesNotMatch(text, /--dry-run/);
 });
 
 test('the author-mode prompt keeps its local-preparation notice', async () => {
@@ -2759,4 +2767,201 @@ test('host track -> results refresh persists lateZeroSettled through refreshedAt
   assert.equal(f.states.get('source').receipt.scoringState.scoreIsFinal, true);
   assert.equal(f.states.get('source').receipt.scoringState.displayScore, 0);
   assert.equal(f.states.get('source').receipt.submissionState, 'final');
+});
+
+test('[081] submitPolicy requires extra confirmation for unstarted and closed challenges', () => {
+  const now = Date.parse('2026-12-15T00:00:00Z');
+  const open = submitPolicy({ challenge: { id: 'c-open', title: 'Open', status: 'open', startsAt: '2026-12-01T00:00:00Z', endsAt: '2026-12-31T00:00:00Z' }, now });
+  assert.equal(open.askFirst, false);
+  assert.deepEqual(open.reasons, []);
+  assert.equal(open.challengeState, undefined);
+  assert.doesNotMatch(open.announcement, /尚未开赛|已截止/);
+
+  const unstarted = submitPolicy({ challenge: { id: 'c-future', title: 'Future', status: 'open', startsAt: '2026-12-20T00:00:00Z' }, now });
+  assert.equal(unstarted.askFirst, true);
+  assert.deepEqual(unstarted.reasons, ['challenge_unstarted']);
+  assert.equal(unstarted.challengeState, 'unstarted');
+  assert.match(unstarted.reasonText, /尚未开赛/);
+  assert.match(unstarted.announcement, /赛题尚未开赛/);
+
+  const closedByDeadline = submitPolicy({ challenge: { id: 'c-past', title: 'Past', status: 'open', deadline: '2026-12-10T00:00:00Z' }, now });
+  assert.equal(closedByDeadline.askFirst, true);
+  assert.deepEqual(closedByDeadline.reasons, ['challenge_closed']);
+  assert.equal(closedByDeadline.challengeState, 'closed');
+  assert.match(closedByDeadline.reasonText, /已截止或已关闭/);
+  assert.match(closedByDeadline.announcement, /赛题已截止或已关闭/);
+
+  const combined = submitPolicy({
+    challenge: { id: 'c-closed', title: 'Closed', status: 'ended' },
+    counts: { total: 1, counted: 1, partial: false, limits: [{ source: 'statement', limit: 3 }] },
+    now,
+  });
+  assert.equal(combined.askFirst, true);
+  assert.deepEqual(combined.reasons, ['statement_limit', 'quota_used_today', 'challenge_closed']);
+  assert.equal(combined.challengeState, 'closed');
+});
+
+test('[081] workflow.challenge preserves startsAt, endsAt, and deadline for the drawer when present', async () => {
+  const f = await fixture();
+  f.client.getChallenge = async () => ({
+    id: 'c-sched', title: 'Scheduled', status: 'open', content: 'Body', contentGated: false, resources: [], tags: [],
+    startsAt: '2030-01-01T00:00:00Z', endsAt: '2030-02-01T00:00:00Z', deadline: '2030-01-31T00:00:00Z',
+  });
+  const detail = await f.workflow.challenge('c-sched', { signal: new AbortController().signal });
+  assert.equal(detail.startsAt, '2030-01-01T00:00:00Z');
+  assert.equal(detail.endsAt, '2030-02-01T00:00:00Z');
+  assert.equal(detail.deadline, '2030-01-31T00:00:00Z');
+});
+
+test('on-demand credential drift detection compares locally first, makes at most one GET /auth/me when tokens differ, and never leaks tokens', async () => {
+  const cliFilePath = '~/.config/playground/credentials.env';
+  const dshToken = 'pg_secret_dsh_token_111111111111';
+  const cliToken = 'pg_secret_cli_token_222222222222';
+  let status;
+  const authCalls = [];
+  let cliResponse;
+
+  const f = await fixture(undefined, { tokenStatus: async () => status });
+  f.client.getCurrentUser = async (options = {}) => {
+    authCalls.push(options.token);
+    if (options.token === cliToken) {
+      if (cliResponse instanceof Error) throw cliResponse;
+      return cliResponse;
+    }
+    return { authenticated: true, baseUrl: f.client.baseUrl, user: { id: 'u-dsh', name: 'Alice DSH', userType: 'human' } };
+  };
+
+  // 1. Identical tokens: zero extra GET /auth/me calls!
+  authCalls.length = 0;
+  status = { value: dshToken, tokenSource: 'dsh', cliFileToken: true, cliFileValue: dshToken, cliFilePath, envToken: false };
+  const aligned = await f.workflow.auth(f.exec);
+  assert.deepEqual(authCalls, [dshToken]);
+  assert.deepEqual(aligned.credentialDrift, { status: 'aligned', cliFilePath });
+  assert.doesNotMatch(JSON.stringify(aligned), /pg_secret_/);
+
+  // 2. Single source (DSH only -> CLI file missing): zero extra GET /auth/me calls!
+  authCalls.length = 0;
+  status = { value: dshToken, tokenSource: 'dsh', cliFileToken: false, cliFileValue: '', cliFilePath, envToken: false };
+  const dshOnly = await f.workflow.auth(f.exec);
+  assert.deepEqual(authCalls, [dshToken]);
+  assert.deepEqual(dshOnly.credentialDrift, { status: 'single_source', activeSource: 'dsh', cliFileMissing: true, cliFilePath });
+  assert.doesNotMatch(JSON.stringify(dshOnly), /pg_secret_/);
+
+  // 3. Single source (CLI file only): zero extra GET /auth/me calls!
+  authCalls.length = 0;
+  status = { value: cliToken, tokenSource: 'cli_file', cliFileToken: true, cliFileValue: cliToken, cliFilePath, envToken: false };
+  cliResponse = { authenticated: true, baseUrl: f.client.baseUrl, user: { id: 'u-cli', name: 'Bob CLI' } };
+  const cliOnly = await f.workflow.auth(f.exec);
+  assert.deepEqual(authCalls, [cliToken]);
+  assert.deepEqual(cliOnly.credentialDrift, { status: 'single_source', activeSource: 'cli_file', cliFileMissing: false, cliFilePath });
+  assert.doesNotMatch(JSON.stringify(cliOnly), /pg_secret_/);
+
+  // 4. Different tokens belonging to the SAME account: one extra GET /auth/me, no drift alarm!
+  authCalls.length = 0;
+  status = { value: dshToken, tokenSource: 'dsh', cliFileToken: true, cliFileValue: cliToken, cliFilePath, envToken: false };
+  cliResponse = { authenticated: true, baseUrl: f.client.baseUrl, user: { id: 'u-dsh', name: 'Alice CLI', userType: 'human' } };
+  const sameAccount = await f.workflow.auth(f.exec);
+  assert.deepEqual(authCalls, [dshToken, cliToken]);
+  assert.deepEqual(sameAccount.credentialDrift, {
+    status: 'same_account',
+    dshAccount: { id: 'u-dsh', name: 'Alice DSH', userType: 'human' },
+    cliAccount: { id: 'u-dsh', name: 'Alice CLI', userType: 'human' },
+    cliFilePath,
+  });
+  assert.doesNotMatch(JSON.stringify(sameAccount), /pg_secret_/);
+
+  // 5. Different tokens belonging to DIFFERENT accounts: one extra GET /auth/me, account_mismatch!
+  authCalls.length = 0;
+  cliResponse = { authenticated: true, baseUrl: f.client.baseUrl, user: { id: 'u-cli', name: 'Bob CLI', userType: 'agent' } };
+  const mismatch = await f.workflow.auth(f.exec);
+  assert.deepEqual(authCalls, [dshToken, cliToken]);
+  assert.deepEqual(mismatch.credentialDrift, {
+    status: 'account_mismatch',
+    dshAccount: { id: 'u-dsh', name: 'Alice DSH', userType: 'human' },
+    cliAccount: { id: 'u-cli', name: 'Bob CLI', userType: 'agent' },
+    cliFilePath,
+  });
+  assert.doesNotMatch(JSON.stringify(mismatch), /pg_secret_/);
+
+  // 6. Invalid CLI token (401 / 403): cli_token_invalid!
+  for (const reason of ['rejected', 'forbidden']) {
+    authCalls.length = 0;
+    cliResponse = { authenticated: false, baseUrl: f.client.baseUrl, reason };
+    const invalid = await f.workflow.auth(f.exec);
+    assert.deepEqual(authCalls, [dshToken, cliToken]);
+    assert.deepEqual(invalid.credentialDrift, { status: 'cli_token_invalid', cliFilePath });
+    assert.doesNotMatch(JSON.stringify(invalid), /pg_secret_/);
+  }
+
+  // 7. Network / timeout failure on CLI check: cli_check_unavailable, degrades gracefully!
+  for (const error of [
+    new PlaygroundApiError('fetch failed', { code: 'network_error' }),
+    new PlaygroundApiError('timed out', { code: 'timeout' }),
+  ]) {
+    authCalls.length = 0;
+    cliResponse = error;
+    const unavailable = await f.workflow.auth(f.exec);
+    assert.deepEqual(authCalls, [dshToken, cliToken]);
+    assert.deepEqual(unavailable.credentialDrift, { status: 'cli_check_unavailable', cliFilePath });
+    assert.doesNotMatch(JSON.stringify(unavailable), /pg_secret_|fetch failed/);
+  }
+
+  // 8. Outside-home absolute CLI credentials paths are redacted across the entire auth response and submitPolicy.
+  for (const outsidePath of ['/etc/private/credentials.env', 'D:\\Private\\Host\\credentials.env']) {
+    status = { value: dshToken, tokenSource: 'dsh', cliFileToken: true, cliFileValue: cliToken, cliFilePath: outsidePath, envToken: false };
+    cliResponse = { authenticated: true, baseUrl: f.client.baseUrl, user: { id: 'u-cli', name: 'Bob CLI' } };
+    const redacted = await f.workflow.auth(f.exec);
+    assert.equal(redacted.credentialDrift.status, 'account_mismatch');
+    assert.equal('cliFilePath' in redacted, false);
+    assert.equal('cliFilePath' in redacted.credentialDrift, false);
+    assert.equal(JSON.stringify(redacted).includes(outsidePath), false);
+
+    const invalidPolicy = submitPolicy({
+      counts: { total: 0, counted: 0, partial: false, limits: [] },
+      challenge: { id: 'challenge-a', title: 'Synthetic challenge' },
+      user: { id: 'u-dsh', name: 'Alice' },
+      credentialDrift: { status: 'cli_token_invalid', cliFilePath: outsidePath },
+    });
+    assert.equal(invalidPolicy.announcement.includes(outsidePath), false);
+  }
+});
+
+test('submitPolicy warns non-blockingly on account_mismatch or cli_token_invalid without setting askFirst', () => {
+  const challenge = { id: 'challenge-a', title: 'Synthetic challenge' };
+  const counts = { total: 0, counted: 0, partial: false, limits: [] };
+  const user = { id: 'u-dsh', name: 'Alice', userType: 'human' };
+
+  const mismatched = submitPolicy({
+    counts, challenge, user,
+    credentialDrift: {
+      status: 'account_mismatch',
+      dshAccount: { id: 'u-dsh', name: 'Alice' },
+      cliAccount: { id: 'u-cli', name: 'Bob' },
+      cliFilePath: '~/.config/playground/credentials.env',
+    },
+  });
+  assert.equal(mismatched.askFirst, false);
+  assert.deepEqual(mismatched.reasons, []);
+  assert.equal(mismatched.credentialDrift.status, 'account_mismatch');
+  assert.match(mismatched.announcement, /DSH 工作台（Alice（#u-dsh））与 Playground CLI（Bob（#u-cli））登录的账号不一致.*非阻塞提醒/);
+
+  const invalidCli = submitPolicy({
+    counts, challenge, user,
+    credentialDrift: { status: 'cli_token_invalid', cliFilePath: '~/.config/playground/credentials.env' },
+  });
+  assert.equal(invalidCli.askFirst, false);
+  assert.equal(invalidCli.credentialDrift.status, 'cli_token_invalid');
+  assert.match(invalidCli.announcement, /Playground CLI 凭据文件（~\/\.config\/playground\/credentials\.env）中的令牌无效或已过期/);
+
+  for (const benign of [
+    { status: 'aligned' },
+    { status: 'same_account', dshAccount: { id: 'u-dsh' }, cliAccount: { id: 'u-dsh' } },
+    { status: 'single_source', activeSource: 'dsh', cliFileMissing: true },
+    { status: 'cli_check_unavailable' },
+  ]) {
+    const clean = submitPolicy({ counts, challenge, user, credentialDrift: benign });
+    assert.equal(clean.askFirst, false);
+    assert.equal('credentialDrift' in clean, false);
+    assert.doesNotMatch(clean.announcement, /账号不一致|无效或已过期/);
+  }
 });

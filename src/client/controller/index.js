@@ -24,8 +24,9 @@ import { controllerNativeAddresses, knownTaskStates, playgroundTaskSessions, res
 import { AuthoringPanel } from '../authoring/index.js';
 import { challengeProgress } from './challenge-progress.js';
 import { calendarTime, taskState, taskTone } from './task-presentation.js';
-import { ControllerAttention, ControllerResultsReader, ControllerRailSchedule, RailProjectionReader, SelectedTaskInspector, WorkspaceTaskQuickList, controllerWorkflowTasks, mergeControllerResults } from './right-rail.js';
+import { ControllerAttention, ControllerResultsReader, ControllerRailSchedule, QUICK_LIST_DEFAULT_HEIGHT, QUICK_LIST_MAX_HEIGHT, QUICK_LIST_MIN_HEIGHT, RailProjectionReader, SelectedTaskInspector, WorkspaceTaskQuickList, controllerWorkflowTasks, mergeControllerResults } from './right-rail.js';
 import { CollaborationMap, CollaborationTelemetry } from './collaboration-map.js';
+import { applyPanoramaOverrides, hideAutoStandalone, loadPanoramaOverrides, reassignAutoStandalone, restoreAutoStandalone, savePanoramaOverrides } from './panorama-overrides.js';
 import { useRequestScope } from '../shared/request-scope.js';
 import { ValidationPanel } from '../tasks/validation.js';
 import { validationStyles } from '../tasks/validation-styles.js';
@@ -60,7 +61,7 @@ const controllerViews = [['chat', () => msg('对话', 'Chat')], [TRAJECTORY_VIEW
 }));
 const [chatView, trajectoryView] = controllerViews;
 
-function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, delegationNotice, starterContext }) {
+function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, delegationNotice, starterContext, pendingDraft, onPendingDraftResult, onDismissPendingDraft }) {
   usePluginLanguage();
   const session = useSession((value) => value);
   const conversation = useConversation((value) => value);
@@ -75,17 +76,19 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
     || session.subagent?.address.mode === 'continuable' && session.subagent.parentAvailable === undefined;
   const hero = shellPhase === 'blank' && (session.openState === 'open' || blank === true);
   return renderSlot('playground.controller.content', { expectedId, stage, onStageChange, map, delegationNotice, starterContext,
+    ...(pendingDraft ? { pendingDraft, onPendingDraftResult, onDismissPendingDraft } : {}),
     telemetry: telemetry && h(CollaborationTelemetry, { ...telemetry.props,
       controllerRunning: telemetry.props.controllerRunning || session.running === true }),
     phase: settling ? 'settling' : hero ? 'hero' : 'active', hero,
     canSwitchView: shellPhase === 'active' && !settling });
 }
 
-function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, delegationNotice, starterContext }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, delegationNotice, starterContext, pendingDraft, onPendingDraftResult, onDismissPendingDraft }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
   const viewRequest = useStore?.((value) => value.viewRequest);
   const [localStage, setLocalStage] = React.useState(null);
+  const [copiedPending, setCopiedPending] = React.useState(null);
   const requested = stage ?? (localStage?.sessionId === sessionId ? localStage.view : 'chat');
   const setStage = onStageChange ?? ((view) => setLocalStage({ sessionId, view }));
   const showTrajectory = trajectoryAvailable;
@@ -93,6 +96,40 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
   React.useEffect(() => {
     if (showTrajectory && viewRequest?.view === TRAJECTORY_VIEW_ID) setStage('trajectory');
   }, [sessionId, showTrajectory, viewRequest]);
+  React.useEffect(() => {
+    if (!pendingDraft || pendingDraft.fallback || displayed !== 'chat' || phase === 'settling' || sessionId !== expectedId) return;
+    if (typeof initializeDraft !== 'function') {
+      onPendingDraftResult?.(pendingDraft.id, 'blocked');
+      return;
+    }
+    const result = initializeDraft(sessionId, pendingDraft.prompt);
+    onPendingDraftResult?.(pendingDraft.id, result);
+  }, [pendingDraft?.id, pendingDraft?.fallback, displayed, phase, sessionId, expectedId, initializeDraft]);
+  const revealedPending = Boolean(pendingDraft?.fallback && copiedPending?.id === pendingDraft.id && copiedPending.status === 'failed');
+  const pendingDraftFallback = pendingDraft?.fallback ? h('div', {
+    className: 'pg-controller-delegation-notice',
+    role: 'status',
+    'data-revealed': revealedPending ? 'true' : undefined,
+  },
+    h('strong', null, msg('分析指令已就绪', 'Analysis prompt ready')),
+    h('span', { title: pendingDraft.prompt }, revealedPending
+      ? pendingDraft.prompt
+      : msg('输入框暂不可自动预填，可复制后粘贴发送给主控。', 'Could not prefill the composer. Copy and paste the prompt to the controller.')),
+    h('button', { type: 'button', className: 'pg-button', onClick: async () => {
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+        await navigator.clipboard.writeText(pendingDraft.prompt);
+        setCopiedPending({ id: pendingDraft.id, status: 'copied' });
+      } catch {
+        setCopiedPending({ id: pendingDraft.id, status: 'failed' });
+      }
+    } }, copiedPending?.id === pendingDraft.id && copiedPending.status === 'copied'
+      ? msg('✓ 已复制', '✓ Copied')
+      : revealedPending
+        ? msg('请选中复制', 'Select to copy')
+        : msg('复制提示词', 'Copy prompt')),
+    h('button', { type: 'button', className: 'pg-controller-icon', 'aria-label': msg('关闭提示', 'Dismiss notice'),
+      onClick: () => onDismissPendingDraft?.() }, lineIcon('M4 4l8 8M12 4l-8 8'))) : null;
   const view = displayed === 'trajectory' ? trajectoryView : chatView;
   const choices = [['chat', msg('对话', 'Chat')], ['map', msg('协同图谱', 'Collaboration map')],
     ...(showTrajectory ? [['trajectory', msg('轨迹', 'Trajectory')]] : [])];
@@ -104,6 +141,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
         h('span', { className: 'pg-controller-view-short', 'aria-hidden': true },
           id === 'map' ? msg('协同图谱', 'Map') : id === 'trajectory' ? msg('轨迹', 'Trace') : label)))), telemetry),
     delegationNotice,
+    pendingDraftFallback,
     h('div', { className: 'pg-controller-native-stage', style: { display: displayed === 'map' ? 'none' : 'flex' } },
     h(ControllerStarterScope, { sessionId, initializeDraft, starterContext,
       enabled: displayed === 'chat' && phase !== 'settling' && sessionId === expectedId },
@@ -134,6 +172,12 @@ function ControllerPanel(props) {
   const [errorMessage, setError] = React.useState('');
   const currentWorkspace = workspaceId ? workspaces.items?.find((item) => item.workspaceId === workspaceId) : undefined;
   const workspaceSessionIds = Array.isArray(currentWorkspace?.sessionIds) ? new Set(currentWorkspace.sessionIds) : null;
+  const workspaceSessionIdsRef = React.useRef(workspaceSessionIds);
+  workspaceSessionIdsRef.current = workspaceSessionIds;
+  const [panoramaOverrides, setPanoramaOverrides] = React.useState(() => loadPanoramaOverrides(workspaceId));
+  React.useEffect(() => {
+    setPanoramaOverrides(loadPanoramaOverrides(workspaceId));
+  }, [workspaceId]);
   const workspacePath = currentWorkspace?.path ? currentWorkspace.path.replace(/[\\/]+$/, '') : '';
   const hasWorkspaceWork = Object.values(sessions.byId).some((session) => {
     if (!session || workspaces.archivedSessionIds?.includes(session.id)) return false;
@@ -263,6 +307,7 @@ function ControllerPanel(props) {
   const [accountId, setAccountId] = React.useState(undefined);
   const [configuredBase, setConfiguredBase] = React.useState('');
   const [authReason, setAuthReason] = React.useState('');
+  const [credentialDrift, setCredentialDrift] = React.useState(null);
   const selection = props.controllerSelection;
   const [cliUpdate, setCliUpdate] = React.useState(() => selection.cliUpdate);
   const [cliResult, setCliResult] = React.useState(() => selection.cliResult);
@@ -285,13 +330,14 @@ function ControllerPanel(props) {
     }
     request.finish();
   };
-  const [updateAuthStatus] = React.useState(() => (status, user, baseUrl, update, reason) => {
+  const [updateAuthStatus] = React.useState(() => (status, user, baseUrl, update, reason, drift) => {
     setAuthStatus(status);
     if (status === 'checking') {
       setAuthRevision((revision) => revision + 1);
       return;
     }
     setAuthReason(reason);
+    setCredentialDrift(drift ?? null);
     setAccountName(status === 'authenticated' ? user?.name || user?.email || '' : '');
     setAccountId(status === 'authenticated' ? user?.id : undefined);
     setConfiguredBase(baseUrl || '');
@@ -310,7 +356,10 @@ function ControllerPanel(props) {
   });
   const [showTasks, setShowTasks] = React.useState(() => props.controllerSelection.showTasks ?? preferences.open ?? !window.matchMedia?.('(max-width: 600px)').matches);
   const [taskWidth, setTaskWidth] = React.useState(() => Math.min(520, Math.max(300, Number(props.controllerSelection.taskWidth ?? preferences.width) || 380)));
+  const [quickListHeight, setQuickListHeight] = React.useState(() => Math.min(QUICK_LIST_MAX_HEIGHT, Math.max(QUICK_LIST_MIN_HEIGHT, Number(props.controllerSelection.quickListHeight ?? preferences.quickListHeight) || QUICK_LIST_DEFAULT_HEIGHT)));
   const [selectedTask, setSelectedTask] = React.useState('');
+  const [pendingDraft, setPendingDraft] = React.useState(null);
+  const pendingDraftSeq = React.useRef(0);
   const [stageSelection, setStageSelection] = React.useState(null);
   const controllerStage = stageSelection?.sessionId === expectedId ? stageSelection.view : 'chat';
   const setControllerStage = (view) => setStageSelection((previous) => ({ sessionId: expectedId, view,
@@ -321,6 +370,7 @@ function ControllerPanel(props) {
     focus: '', origin: '', suppressFocusSummary: '', drag: null, listHeading: null, listEntry: null }));
   const savePane = (change) => { Object.assign(preferences, change); try { window.localStorage?.setItem('playground.controller.pane', JSON.stringify(preferences)); } catch {} };
   const resize = (width) => { const next = Math.min(520, Math.max(300, width)); props.controllerSelection.taskWidth = next; savePane({ width: next }); setTaskWidth(next); };
+  const resizeQuickList = (height) => { const next = Math.min(QUICK_LIST_MAX_HEIGHT, Math.max(QUICK_LIST_MIN_HEIGHT, Math.round(height))); props.controllerSelection.quickListHeight = next; savePane({ quickListHeight: next }); setQuickListHeight(next); };
   const toggleTasks = () => { if (!showTasks && pane.body?.clientWidth <= 720) pane.focus = 'heading'; props.controllerSelection.showTasks = !showTasks; savePane({ open: !showTasks }); setShowTasks(!showTasks); };
   React.useEffect(() => {
     if (pane.focus === 'heading') pane.heading?.focus();
@@ -383,6 +433,7 @@ function ControllerPanel(props) {
     setInspection(null);
     setError('');
     setSelectedTask('');
+    setPendingDraft(null);
     setStageSelection(null);
     setTaskSnapshot(null);
     setIncludeChallengeId('');
@@ -471,12 +522,24 @@ function ControllerPanel(props) {
       const saved = props.controllerSelection.taskSnapshot;
       const rows = saved?.workspaceId === workspaceId && saved.sessionId === expectedId ? saved.value.rows : [];
       const taskIds = [...new Set([...children.map(({ id }) => id),
-        ...(rows ?? []).map(({ childId }) => childId)])];
+        ...(rows ?? []).filter(({ source }) => source !== 'controller-direct').map(({ childId }) => childId)])];
+      const knownWorkspaceIds = workspaceSessionIdsRef.current;
+      const workspaceSessionIdsList = [...new Set([
+        ...(knownWorkspaceIds ?? []),
+        ...Object.values(byId ?? {}).filter((session) => session && session.workspaceId === workspaceId).map((session) => session.id),
+      ])].filter((id) => id && id !== expectedId).sort();
       const structural = JSON.stringify([phase, parent?.subagentCatalog, parent?.playgroundController, parent?.playgroundControllerNotices,
-        byId?.[expectedId]?.workspaceId, taskIds.map((id) => {
+        parent?.playgroundObserved, byId?.[expectedId]?.workspaceId, byId?.[expectedId]?.running,
+        taskIds.map((id) => {
           const child = projection(id);
           return [id, byId?.[id]?.running, child?.subagentTiming?.active?.since,
             child?.subagentTiming?.lastTurnCompleted, taskAttemptIds(child?.playgroundTask)];
+        }),
+        workspaceSessionIdsList.map((id) => {
+          const sibling = projection(id);
+          return [id, byId?.[id]?.running, byId?.[id]?.displayTitle,
+            sibling?.playgroundTask?.task?.challengeId, sibling?.playgroundTask?.task?.baseUrl,
+            sibling?.playgroundObserved?.latest];
         })]);
       const activity = JSON.stringify(taskIds.map((id) => {
         const child = projection(id);
@@ -723,13 +786,44 @@ function ControllerPanel(props) {
   const handoffTaskCount = handoffTasks?.workspaceId === workspaceId && handoffTasks.sessionId === selectedController &&
     handoffTasks.challengeId === handoffChallengeId && handoffTasks.base === handoffBase && handoffTasks.retry === retry
     ? handoffTasks.count : undefined;
-  const row = tasks?.rows?.find((item) => item.childId === selectedTask && !workspaces.archivedSessionIds?.includes(item.childId));
-  const controllerRows = tasks?.kind === 'ready' ? tasks.rows : view !== 'controller' ? cachedTasks?.value.rows : undefined;
+  const rawControllerRows = tasks?.kind === 'ready' ? tasks.rows : view !== 'controller' ? cachedTasks?.value.rows : undefined;
+  const { rows: controllerRows, hiddenRows: hiddenAutoRows } = applyPanoramaOverrides(rawControllerRows, panoramaOverrides);
+  const row = (tasks?.kind === 'ready' ? controllerRows : undefined)?.find((item) => item.childId === selectedTask && !workspaces.archivedSessionIds?.includes(item.childId));
   const controllerProjection = sessions.projectionsBySession?.[expectedId];
   const parentValues = controllerProjection?.state === 'ready' ? controllerProjection.values : sessions.byId[expectedId]?.projectionValues;
   const marker = parentValues?.playgroundController;
   const knownLinks = !controllerRows && expectedId && marker?.sessionId === expectedId && marker.workspaceId === workspaceId
     ? Object.entries(marker.taskChallenges ?? {}).map(([childId, challenge]) => ({ childId, challenge, state: 'unknown' })) : undefined;
+  const availableChallenges = (() => {
+    const seen = new Set();
+    const list = [];
+    for (const item of [...(rawControllerRows ?? []), ...(knownLinks ?? [])]) {
+      const challenge = item?.challenge;
+      if (!challenge?.id || !challenge?.baseUrl) continue;
+      const key = JSON.stringify([challenge.baseUrl, challenge.id]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(challenge);
+    }
+    return list;
+  })();
+  const updatePanoramaOverrides = (updater) => {
+    setPanoramaOverrides((previous) => {
+      const next = updater(previous);
+      savePanoramaOverrides(workspaceId, next);
+      return next;
+    });
+  };
+  const handleHideAutoStandalone = (sessionId) => {
+    updatePanoramaOverrides((previous) => hideAutoStandalone(previous, sessionId));
+    if (selectedTask === sessionId) setSelectedTask('');
+  };
+  const handleRestoreHiddenStandalone = (sessionId) => {
+    updatePanoramaOverrides((previous) => restoreAutoStandalone(previous, sessionId));
+  };
+  const handleReassignAutoStandalone = (sessionId, challenge) => {
+    updatePanoramaOverrides((previous) => reassignAutoStandalone(previous, sessionId, challenge));
+  };
   // A saved challenge link can identify local work before the first list read. It carries
   // neither a current run status nor the native address needed to open a child chat.
   const progressRows = controllerRows ?? knownLinks;
@@ -873,6 +967,29 @@ function ControllerPanel(props) {
     setSelectedTask('');
     selectTab('controller');
   };
+  const PENDING_DRAFT_TTL_MS = 5 * 60_000;
+  const analyzeScoreInController = (prompt) => {
+    if (typeof prompt !== 'string' || !prompt.trim()) return;
+    setPendingDraft({
+      id: ++pendingDraftSeq.current,
+      workspaceId,
+      account: taskAccount,
+      platformBase: configuredBase,
+      createdAt: Date.now(),
+      prompt: prompt.trim(),
+      fallback: false,
+    });
+    setControllerStage('chat');
+    setSelectedTask('');
+    selectTab('controller');
+  };
+  const handlePendingDraftResult = (id, result) => {
+    setPendingDraft((previous) => {
+      if (!previous || previous.id !== id) return previous;
+      if (['applied', 'replaced', 'appended', 'unchanged', 'unchanged-with-copy'].includes(result)) return null;
+      return { ...previous, fallback: true };
+    });
+  };
   const [projectionErrors, setProjectionErrors] = React.useState(() => new Set());
   const reportProjectionError = React.useCallback((id, failed) => {
     setProjectionErrors((previous) => {
@@ -888,7 +1005,7 @@ function ControllerPanel(props) {
     `Details for ${failedProjections} tasks could not be loaded. Refresh tasks to retry.`) : '';
   const projectionReader = (item) => {
     if (!item || !taskActions.useSessionAccess || !taskActions.refreshProjections || item.mode === 'external'
-      || item.category === 'maintenance' || workspaces.archivedSessionIds?.includes(item.childId)) return null;
+      || item.source === 'controller-direct' || item.category === 'maintenance' || workspaces.archivedSessionIds?.includes(item.childId)) return null;
     const { childId } = item;
     const projection = sessions.projectionsBySession?.[childId];
     const state = projection?.state;
@@ -908,7 +1025,11 @@ function ControllerPanel(props) {
   const openFailedTask = async (item) => {
     if (!failureOpenScope.isCurrent()) return;
     setFailureOpen(null);
-    try { await openTask({ parentSessionId: expectedId, childSessionId: item.childId, mode: item.mode }); }
+    try {
+      if (item.source === 'controller-direct') setControllerStage('chat');
+      else if (item.source === 'standalone') await openTask(item.childId);
+      else await openTask({ parentSessionId: expectedId, childSessionId: item.childId, mode: item.mode });
+    }
     catch {
       if (failureOpenScope.isCurrent()) setFailureOpen(failureOpenScope);
     }
@@ -925,9 +1046,11 @@ function ControllerPanel(props) {
     setSelectedTask(item.childId);
     setShowTasks(true);
   };
-  const childInfo = row && sessions.byId[row.childId];
-  const childProjection = row && sessions.projectionsBySession?.[row.childId];
-  const cwd = row && row.mode !== 'external' && (!childInfo?.parentId || childInfo.parentId === expectedId)
+  const childInfoSessionId = row?.source === 'controller-direct' ? expectedId : row?.childId;
+  const childInfo = row && sessions.byId[childInfoSessionId];
+  const childProjection = row && sessions.projectionsBySession?.[childInfoSessionId];
+  const cwd = row && row.mode !== 'external'
+    && (row.source === 'standalone' || row.source === 'controller-direct' || !childInfo?.parentId || childInfo.parentId === expectedId)
     && ((childProjection?.state === 'ready' ? childProjection.values : childInfo?.projectionValues)?.workingDirectory || childInfo?.cwd);
   const challengeBestScore = ({ challenge, rows }) => challengeProgress(challenge, rows, receiptStates, ownerStates,
     challenge.baseUrl === configuredBase ? taskAccount : undefined,
@@ -935,8 +1058,9 @@ function ControllerPanel(props) {
     challenge.baseUrl === configuredBase ? accountResults?.observations : undefined).bestScore;
   const challengeActions = ({ challenge, rows }) => {
     const score = challengeBestScore({ challenge, rows });
-    const activeControllerTasks = (rows || []).filter(({ category, childId }) =>
-      category !== 'maintenance' && !workspaces.archivedSessionIds?.includes(childId));
+    const activeControllerTasks = (rows || []).filter(({ category, childId, source }) =>
+      category !== 'maintenance' && source !== 'standalone' && source !== 'controller-direct'
+      && !workspaces.archivedSessionIds?.includes(childId));
     return h(React.Fragment, null,
       Number.isFinite(score) ? h('span', { className: 'pg-collaboration-best' },
         msg(`我的最佳 ${Number(score.toFixed(2))}`, `My best ${Number(score.toFixed(2))}`)) : null,
@@ -1019,9 +1143,18 @@ function ControllerPanel(props) {
     if (inScope && request?.requestId && needsQuotaDecision(request)
       && submissionBelongsTo(request, taskAccount, platform, workspaceId)) pendingIds.add(session.id);
   }
+  const activePendingDraft = view === 'controller' && pendingDraft
+    && pendingDraft.workspaceId === workspaceId
+    && pendingDraft.account === taskAccount
+    && pendingDraft.platformBase === configuredBase
+    && (Date.now() - pendingDraft.createdAt) < PENDING_DRAFT_TTL_MS
+    ? pendingDraft : null;
   const collaboration = {
     stage: controllerStage,
     delegationNotice,
+    pendingDraft: activePendingDraft,
+    onPendingDraftResult: handlePendingDraftResult,
+    onDismissPendingDraft: () => setPendingDraft(null),
     starterContext: resolveControllerStarterContext({ taskRows, workflowTasks, attemptsByChallenge, knownLinks, validations,
       archivedSessionIds: workspaces.archivedSessionIds,
       focusedChallenge: (row && !workspaces.archivedSessionIds?.includes(row.childId) ? row.challenge : undefined)
@@ -1035,7 +1168,10 @@ function ControllerPanel(props) {
     },
     telemetry: h(CollaborationTelemetry, { rows: taskRows, controllerRunning: sessions.byId[expectedId]?.running === true, pendingCount: pendingIds.size,
       mapOpen: controllerStage === 'map', onOpen: toggleCollaborationMap }),
-    map: h(CollaborationMap, { key: expectedId, rows: tasks?.kind === 'ready' ? tasks.rows : undefined,
+    map: h(CollaborationMap, { key: expectedId, rows: tasks?.kind === 'ready' ? controllerRows : undefined,
+      controllerRunning: sessions.byId[expectedId]?.running === true,
+      hiddenAutoRows: tasks?.kind === 'ready' ? hiddenAutoRows : [],
+      onRestoreHiddenStandalone: handleRestoreHiddenStandalone,
       failed: tasks?.kind === 'unavailable',
       onRefresh: (!railVisible || tasks?.kind === 'unavailable') ? refreshTaskList : undefined,
       notice: !railVisible && controllerMessage(taskActionStatus),
@@ -1044,7 +1180,11 @@ function ControllerPanel(props) {
       destination: stageSelection?.sessionId === expectedId && stageSelection.challenge
         ? { baseUrl: stageSelection.challenge.baseUrl, id: stageSelection.challenge.id } : undefined,
       active: workbenchActive && view === 'controller' && controllerStage === 'map', selectedTask,
-      onSelect: (item) => { pane.origin = 'map'; openDetailsRow(item); }, onClearSelection: clearMapSelection,
+      onSelect: (item, meta) => {
+        pane.origin = 'map';
+        openDetailsRow(item);
+        if (meta?.fromCard && item.source === 'controller-direct') setControllerStage('chat');
+      }, onClearSelection: clearMapSelection,
       shouldSuppressFocusSummary: (id) => pane.suppressFocusSummary === id,
       headingRef: (node) => { pane.listHeading = node; }, rowRefs: pane.rows,
       challengeBestScore, renderChallengeActions: challengeActions }),
@@ -1052,12 +1192,22 @@ function ControllerPanel(props) {
   const resultsProps = { account: taskAccount, platformBase: configuredBase, query: props.query, refresh: taskRetry, railVisible,
     active: workbenchActive, items: accountResults?.items, taskRevision, submissionChanges: props.submissionChanges,
     onResults: (snapshot) => setResultsSnapshot((previous) => mergeControllerResults(previous, snapshot)) };
+  const openInspectorConversation = row?.source === 'controller-direct'
+    ? () => setControllerStage('chat')
+    : row?.source === 'standalone' && !workspaces.archivedSessionIds?.includes(row.childId) && typeof openTask === 'function'
+      ? () => openTask(row.childId)
+      : childAddress
+        ? () => openTask(childAddress)
+        : undefined;
   const taskInspector = h(SelectedTaskInspector, {
     key: JSON.stringify([workspaceId, expectedId, selectedTask]), row, selected: selectedTask,
     loading: !tasks, failed: tasks?.kind === 'unavailable', hasTasks: Boolean(workspaceTasks?.length), cwd, onClose: closeInspector,
     headingRef: (node) => { pane.inspector = node; },
-    openConversation: childAddress ? () => openTask(childAddress) : undefined,
-    openHistory: row?.challenge ? () => showHistory(row, row.challenge) : undefined,
+    openConversation: openInspectorConversation,
+    openHistory: row?.challenge ? () => showHistory(row.source === 'standalone' || row.source === 'controller-direct' ? null : row, row.challenge) : undefined,
+    availableChallenges,
+    onHideAutoStandalone: handleHideAutoStandalone,
+    onReassignAutoStandalone: handleReassignAutoStandalone,
     renderFactorySlot,
   });
 
@@ -1143,7 +1293,7 @@ function ControllerPanel(props) {
           error ? h('p', { className: 'pg-controller-error', role: 'alert' }, error) : null)
           : renderSlot('playground.controller.session', { expectedId, ...collaboration })),
       h(SettingsPage, { active: view === 'settings', brand: controllerBrand(closeSettings, msg('返回工作台', 'Back to workbench')), onBack: closeSettings,
-        checks: props.releaseChecks, configuredBase, authStatus, authReason, cliUpdate, cliResult, checkCli, releaseAvailable, releaseVisit,
+        checks: props.releaseChecks, configuredBase, authStatus, authReason, credentialDrift, query: props.query, cliUpdate, cliResult, checkCli, releaseAvailable, releaseVisit,
         diagnostics: props.diagnostics, diagnosticRelease },
         h(AuthStatusPanel, { ...props, settings: true, active: view === 'settings', onStatusChange: updateAuthStatus }),
         view === 'settings' ? h(CompetitionNoticeSetting, { memory: props.noticeMemory, enabled: noticeEnabled }) : null,
@@ -1153,6 +1303,7 @@ function ControllerPanel(props) {
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
       ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, account: taskAccount, controllerTaskAddresses, ...(section === 'submissions' ? { accountName, authStatus, authRevision, platformBase: configuredBase, controllerTaskLinks,
         controllerRowsPending: tasks?.kind !== 'ready', controllerWorkspaceId: workspaceId, submissionDestination, validationFlow, openValidationController,
+        onAnalyzeScore: analyzeScoreInController,
         onSelectSubmission: selectSubmissionManually } : { handoff, catalogDestination, controllerRows: progressRows }) })) : null),
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
@@ -1181,7 +1332,10 @@ function ControllerPanel(props) {
               projectionError ? h('p', { className: 'pg-error', role: 'alert', 'data-projection-errors': true }, projectionError) : null,
               failureOpen && failureOpen === failureOpenScope ? h('p', { className: 'pg-error', role: 'alert' },
                 msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')) : null,
-              h(WorkspaceTaskQuickList, { rows: workspaceTasks, selectedTask: row?.childId ?? '', rowRefs: pane.quickRows, onSelect: (item) => { pane.origin = 'quick-list'; openDetailsRow(item); } }),
+              h(WorkspaceTaskQuickList, { rows: workspaceTasks, selectedTask: row?.childId ?? '',
+                controllerRunning: sessions.byId[expectedId]?.running === true,
+                listHeight: quickListHeight, onResizeList: resizeQuickList,
+                rowRefs: pane.quickRows, onSelect: (item) => { pane.origin = 'quick-list'; openDetailsRow(item); } }),
               taskInspector,
               taskRailStatus,
               showOnboarding ? h('button', { type: 'button', className: 'pg-button', onClick: () => browse() }, msg('浏览赛题', 'Browse challenges')) : null,

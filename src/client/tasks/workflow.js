@@ -8,6 +8,7 @@ import { useRequestScope } from '../shared/request-scope.js';
 import { receiptProgress, submissionCountsLine, submissionLimitsOf, withLatestAttempt } from './attempts.js';
 import { css } from '../shared/styles.js';
 import { matchingSubmissionChange, needsQuotaDecision, submissionBelongsTo, submissionContext, submissionVersion } from './submit-evidence.js';
+import { formatLifecycleTime } from '../catalog/lifecycle.js';
 import { PlaygroundToolCard } from '../cards/tool.js';
 
 const noSubscription = () => () => {};
@@ -18,9 +19,11 @@ const POLICY_REASON_TEXT = {
   statement_limit: ['题面写了提交次数限制', 'The challenge statement specifies a submission limit'],
   quota_used_today: ['今天已有占名额的提交', 'Today already has a submission counted toward quota'],
   platform_limit: ['平台曾返回提交次数上限（HTTP 429）', 'The platform returned a submission limit error (HTTP 429)'],
+  challenge_unstarted: ['该赛题尚未开赛', 'This challenge has not started yet'],
+  challenge_closed: ['该赛题已截止或已关闭', 'This challenge is closed or past its deadline'],
 };
 const HOST_REASON_ZH_TO_EN = new Map(Object.values(POLICY_REASON_TEXT));
-const HOST_ANNOUNCEMENT_RE = /^将以(Agent 账号|本人账号)向「(.*)」[（(]([^）)]+)[）)]新建提交（(.+)；题面(写了|没有写)次数限制）$/;
+const HOST_ANNOUNCEMENT_RE = /^将以(Agent 账号|本人账号)向「(.*)」[（(]([^）)]+)[）)]新建提交（(.+)；题面(写了|没有写)次数限制(；赛题尚未开赛|；赛题已截止或已关闭)?）$/;
 const HOST_COUNTED_RE = /^今天(已核实|已提交) (\d+) 次，(占名额次数未知|占名额 (\d+) 次)(（可能不完整）)?$/;
 const RECOVERY_WITH_IDS_RE = /^已解除本次交接状态。这不会停止 Agent，也不撤回任何已发生的服务器写入。提交编号 (#\d+(?:、#\d+)*) 仍保留并跟踪。再次提交前先核对原请求，不要盲目另建。$/;
 const SUBMISSION_MESSAGES = new Map([
@@ -41,6 +44,8 @@ const SUBMISSION_MESSAGES = new Map([
   ['本次请求仍在处理或结果未知，请先核对，不重复派发。', 'This request is still in progress or its outcome is unknown. Check it first instead of dispatching again.'],
   ['未知提交操作。', 'Unknown submission action.'],
   ['本次提交有配额风险，请在工作台答复后继续。尚未派发给 Agent。', 'This submission carries quota risk. Reply in the workbench to continue. It has not been sent to the Agent.'],
+  ['该赛题尚未开赛，请在工作台确认后继续。尚未派发给 Agent。', 'This challenge has not started yet. Confirm in the workbench to continue. It has not been sent to the Agent.'],
+  ['该赛题已截止或已关闭，请在工作台确认后继续。尚未派发给 Agent。', 'This challenge is closed or past its deadline. Confirm in the workbench to continue. It has not been sent to the Agent.'],
   ['无法核对原提交账号、平台或工作区，请重新请求提交。', 'Could not verify the original submission account, platform, or workspace. Request the submission again.'],
   ['无法核对提交账号，未派发请求。', 'Could not verify the submission account. The request was not dispatched.'],
   ['请在已有的参赛任务对话中提交。', 'Submit from an existing participation task chat.'],
@@ -73,7 +78,7 @@ function policyAnnouncementText(policy) {
   if (currentLanguage() !== 'en') return raw;
   const match = HOST_ANNOUNCEMENT_RE.exec(raw);
   if (!match) return raw;
-  const [, identityZh, title, id, countedZh, statementZh] = match;
+  const [, identityZh, title, id, countedZh, statementZh, lifecycleZh] = match;
   const identity = identityZh === 'Agent 账号' ? 'an Agent account' : 'your account';
   let counted;
   if (countedZh === '今天的提交次数未能读取') {
@@ -87,7 +92,9 @@ function policyAnnouncementText(policy) {
     counted = `${total} ${verb} today, ${quota}${partialZh ? ' (may be incomplete)' : ''}`;
   }
   const statement = statementZh === '写了' ? 'statement specifies a limit' : 'no limit stated in challenge';
-  return `A new submission will be created with ${identity} for “${title}” (${id}) (${counted}; ${statement}).`;
+  const lifecycle = lifecycleZh === '；赛题尚未开赛' ? '; challenge has not started yet'
+    : lifecycleZh === '；赛题已截止或已关闭' ? '; challenge is closed or past its deadline' : '';
+  return `A new submission will be created with ${identity} for “${title}” (${id}) (${counted}; ${statement}${lifecycle}).`;
 }
 
 function policyReasonText(policy) {
@@ -247,6 +254,34 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     try { await execute(input, action.isCurrent, completionScope?.isCurrent ?? action.isCurrent); }
     finally { action.finish(); }
   };
+  const requestReasons = Array.isArray(request?.policy?.reasons) ? request.policy.reasons : [];
+  const hasQuotaReason = requestReasons.some((reason) => !['challenge_unstarted', 'challenge_closed'].includes(reason));
+  const lifecycleReason = requestReasons.includes('challenge_unstarted') ? 'unstarted'
+    : requestReasons.includes('challenge_closed') ? 'closed' : undefined;
+  const lifecycleOnly = Boolean(lifecycleReason && !hasQuotaReason);
+  const lifecycleTime = lifecycleReason === 'unstarted' && request?.challengeStartsAt
+    ? formatLifecycleTime(request.challengeStartsAt)
+    : lifecycleReason === 'closed' && request?.challengeEndsAt
+      ? formatLifecycleTime(request.challengeEndsAt)
+      : '';
+  const lifecycleConfirmExplanation = lifecycleReason === 'unstarted'
+    ? (lifecycleTime
+      ? msg(`该赛题尚未开赛（开赛时间：${lifecycleTime}）。本地准备不受影响；若现在提交，平台可能拒绝或暂不计入正式成绩。`,
+        `This challenge has not started yet (opens ${lifecycleTime}). Local preparation is still available; submitting now may be rejected or excluded from official scoring.`)
+      : msg('该赛题尚未开赛。本地准备不受影响；若现在提交，平台可能拒绝或暂不计入正式成绩。',
+        'This challenge has not started yet. Local preparation is still available; submitting now may be rejected or excluded from official scoring.'))
+    : lifecycleReason === 'closed'
+      ? (lifecycleTime
+        ? msg(`该赛题已截止（截止时间：${lifecycleTime}）。本地练习不受影响；若现在提交，平台可能拒收或仅计为赛后评分。`,
+          `This challenge is closed (deadline: ${lifecycleTime}). Local practice is still allowed; submitting now may be rejected or only late-scored by the platform.`)
+        : msg('该赛题已截止或已关闭。本地练习不受影响；若现在提交，平台可能拒收或仅计为赛后评分。',
+          'This challenge is closed or past its deadline. Local practice is still allowed; submitting now may be rejected or only late-scored by the platform.'))
+      : '';
+  const confirmButtonLabel = lifecycleOnly
+    ? (lifecycleReason === 'unstarted'
+      ? msg('确认仍要提交（尚未开赛）', 'Confirm submission anyway (not started)')
+      : msg('确认仍要提交（已截止）', 'Confirm submission anyway (closed)'))
+    : msg('知悉配额风险，继续本次提交', 'Accept quota risk and continue');
   const quotaCard = React.useId();
   useAttentionPresence(rail === 'quota' ? reportAttention : undefined, Boolean(showQuota || error));
   if (rail === 'quota') {
@@ -258,6 +293,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
       ?.find((entry) => entry.period === 'day' && Number.isSafeInteger(entry.limit))?.limit;
     return h('article', { className: 'pg-rail-action', 'data-kind': 'quota' },
       h('h3', null, msg('待确认的提交', 'Submission awaiting confirmation'), ' · ', task.title || task.challengeId),
+      lifecycleConfirmExplanation ? h('p', null, lifecycleConfirmExplanation) : null,
       h('p', null, msg('今天已占名额', 'Quota used today'), ' ', counts?.counted ?? '—', ' / ', limit ?? '—'),
       h('p', null, msg('本题累计提交', 'Challenge submissions'), ' ', counts?.lifetime ?? '—'),
       h('div', { className: 'pg-actions' },
@@ -267,7 +303,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
           onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request'))),
       error ? h('p', { className: 'pg-error', role: 'alert' }, error) : null);
   }
-  const stages = { awaiting_user: msg('等待配额答复，尚未派发', 'Awaiting your quota decision before dispatch'), dispatching: msg('正在交接', 'Handing off'), dispatched: msg('已派发给 Agent，尚未取得新编号', 'Sent to the Agent. Awaiting a submission ID.'),
+  const stages = { awaiting_user: lifecycleOnly ? msg('等待你确认赛题状态后提交，尚未派发', 'Awaiting your confirmation on challenge status before dispatch') : msg('等待配额答复，尚未派发', 'Awaiting your quota decision before dispatch'), dispatching: msg('正在交接', 'Handing off'), dispatched: msg('已派发给 Agent，尚未取得新编号', 'Sent to the Agent. Awaiting a submission ID.'),
     not_created: msg('未创建新提交', 'No new submission created'), created: msg('已创建，上传状态未确认', 'Created. Upload unconfirmed.'), uploaded: msg('Agent 报告已上传', 'Agent reports a successful upload'), upload_failed: msg('已创建，Agent 报告上传失败', 'Created. Agent reports an upload failure.'),
     unknown: msg('结果未知，先核对已有提交', 'Outcome unknown. Check existing submissions first.'), running: msg('平台已接收，处理中', 'Received by the platform and processing'), final: msg('平台已返回最终结果', 'Final result received') };
   const materialFieldsWithLabels = [
@@ -344,15 +380,26 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
           onClick: () => { if (controlsScope.isCurrent()) openEvaluationChat(); } },
         pendingQuota || active ? msg('查看原任务对话', 'View original task chat')
           : msg('前往原任务对话提交', 'Continue to original task to submit')))
-      : task && (risk ? h('section', { className: 'pg-submit-risk', ...reviewAttributes, 'aria-label': msg('本次提交有配额风险', 'Submission quota risk') },
+      : task && (risk ? h('section', { className: 'pg-submit-risk', ...reviewAttributes, 'aria-label': lifecycleOnly
+          ? (lifecycleReason === 'unstarted' ? msg('赛题尚未开赛，提交前请确认', 'Challenge not started yet — confirm submission') : msg('赛题已截止，提交前请确认', 'Challenge closed — confirm submission'))
+          : msg('本次提交有配额风险', 'Submission quota risk') },
         h('header', null, h('span', { 'aria-hidden': true }, '⚠'), h('div', null,
-          h('h2', null, msg('本次提交有配额风险', 'Submission quota risk')),
-          h('p', null, [countText, limit?.source === 'statement'
-            ? msg(`题面写明每人每天最多 ${limit.limit} 次。`, `The statement allows at most ${limit.limit} submissions per account per day.`) : '', riskText].filter(Boolean).join(' ')),
+          h('h2', null, lifecycleOnly
+            ? (lifecycleReason === 'unstarted' ? msg('赛题尚未开赛，提交前请确认', 'Challenge not started yet — confirm submission') : msg('赛题已截止，提交前请确认', 'Challenge closed — confirm submission'))
+            : msg('本次提交有配额风险', 'Submission quota risk')),
+          h('p', null, [
+            lifecycleConfirmExplanation,
+            countText,
+            limit?.source === 'statement'
+              ? msg(`题面写明每人每天最多 ${limit.limit} 次。`, `The statement allows at most ${limit.limit} submissions per account per day.`) : '',
+            lifecycleOnly ? '' : riskText,
+          ].filter(Boolean).join(' ')),
           h('small', null, msg('来源', 'Source'), ' · ',
             (request.policy?.reasons || []).map((reason) => ({
               statement_limit: msg('题面写明', 'Challenge statement'), quota_used_today: msg('当前账号提交记录', 'Account submission history'),
               platform_limit: msg('平台曾返回 HTTP 429', 'Platform returned HTTP 429'),
+              challenge_unstarted: msg('赛题尚未开赛', 'Challenge not started'),
+              challenge_closed: msg('赛题已截止', 'Challenge closed'),
             })[reason]).filter(Boolean).join(' · ') || '—',
             limit?.source === 'statement' && limit.excerpt ? msg(`（原文：${limit.excerpt}）`, ` (“${limit.excerpt}”)`) : null))),
         h('dl', null, [
@@ -365,7 +412,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
           !review || reviewedMaterials ? h('button', { type: 'button', className: 'pg-button pg-risk', disabled: decisionDisabled,
             onClick: () => act({ action: 'confirm_quota', requestId: request.requestId,
               ...(review ? { expectedMaterials: reviewedMaterials } : {}) }) },
-          msg('知悉配额风险，继续本次提交', 'Accept quota risk and continue')) : null,
+          confirmButtonLabel) : null,
           cancel, h('small', null, announcement)))
         : h('section', { className: 'pg-submit-request', ...reviewAttributes }, referenceFields,
           h('div', { className: 'pg-actions' },
@@ -380,7 +427,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     h('style', null, css + '.pg-form{display:grid;gap:8px;margin-top:10px}.pg-field{display:grid;gap:4px;font-size:12px}.pg-input{width:100%}.pg-confirm{margin-top:10px;padding-top:10px;border-top:1px solid var(--pg-line)}.pg-path{overflow-wrap:anywhere;white-space:pre-line}.pg-advanced{margin-top:10px}'),
     h('h3', { className: 'pg-brand' }, task ? `Playground · ${task.title}` : msg('Playground · 开始任务', 'Playground · Start task')),
     controllerDetail && showQuota ? h('a', { className: 'pg-button', href: '#' + quotaCard },
-      msg('等你处理 · 查看配额答复', 'Needs your attention · Review quota decision')) : null,
+      lifecycleOnly ? msg('等你处理 · 确认赛题状态后提交', 'Needs your attention · Confirm submission status') : msg('等你处理 · 查看配额答复', 'Needs your attention · Review quota decision')) : null,
     task && !controllerDetail ? h('p', { className: 'pg-note pg-path' }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
     task?.mode === 'author' ? h(React.Fragment, null,
       h('p', { className: 'pg-note' }, msg('出题模式目前只支持本地准备。', 'Authoring mode currently supports local preparation only.')),
@@ -401,9 +448,13 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
       showQuota ? h(React.Fragment, null,
         h('p', { className: 'pg-confirm-impact' },
           h('span', { className: 'pg-badge', 'data-tone': 'warning' }, msg('等待你答复', 'Waiting for your reply')),
-          msg(`${policyReasonText(request.policy)}。继续可能消耗提交名额。`, `${policyReasonText(request.policy)}. Continuing may use a submission slot.`)),
+          lifecycleOnly
+            ? (lifecycleConfirmExplanation || msg(`${policyReasonText(request.policy)}。`, `${policyReasonText(request.policy)}.`))
+            : lifecycleReason
+              ? msg(`${policyReasonText(request.policy)}。继续可能消耗提交名额，且平台可能拒收或计为赛后评分。`, `${policyReasonText(request.policy)}. Continuing may use a submission slot and may be rejected or late-scored.`)
+              : msg(`${policyReasonText(request.policy)}。继续可能消耗提交名额。`, `${policyReasonText(request.policy)}. Continuing may use a submission slot.`)),
         h('div', { className: 'pg-actions' },
-          h('button', { className: 'pg-button pg-risk', disabled: decisionDisabled, onClick: () => act({ action: 'confirm_quota', requestId: request.requestId }) }, msg('知悉配额风险，继续本次提交', 'Accept quota risk and continue')))) : null,
+          h('button', { className: 'pg-button pg-risk', disabled: decisionDisabled, onClick: () => act({ action: 'confirm_quota', requestId: request.requestId }) }, confirmButtonLabel))) : null,
       canCancel ? h('button', { className: 'pg-button', disabled: decisionDisabled, onClick: () => act({ action: 'cancel', requestId: request.requestId }) }, msg('取消本次请求', 'Cancel this request')) : null) : null,
     receipt ? h('details', { className: 'pg-raw' },
       h('summary', null, `${t('progress.attempt')} #${receipt.attemptId ?? '—'} · ${progress.badgeText} · ${progress.stageText} · ${progress.scoreText}`),

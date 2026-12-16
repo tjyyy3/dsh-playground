@@ -65,9 +65,57 @@ function browserSystem(browser) {
 
 const publicVersion = (value) => typeof value === 'string'
   && /^(?:\d{1,9}\.){2}\d{1,9}(?:-(?:alpha|beta|rc|dev|preview)(?:\.\d{1,9})*)?$/.test(value) ? value.trim() : undefined;
+const publicCliVersion = (value) => typeof value === 'string'
+  && /^\d+(?:\.\d+){1,3}(?:-[0-9A-Za-z.]{1,20})?$/.test(value.trim()) ? value.trim() : undefined;
 const valueFor = (labels, key) => Object.hasOwn(labels, key) ? labels[key] : undefined;
 
-function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, authStatus, browser }) {
+function resolveCliDiagnostic({ liveCheck, cliResult, cliUpdate }) {
+  if (liveCheck) {
+    if (liveCheck.cliStatus === 'checking') return { state: 'checking' };
+    const version = publicCliVersion(liveCheck.cliVersion);
+    if (version) return { state: 'version', version };
+    if (liveCheck.cliVersion === 'not_found' || liveCheck.cliStatus === 'not_found') return { state: 'not_found' };
+    return { state: 'unknown' };
+  }
+  if (cliResult) {
+    if (cliResult.status === 'checking') return { state: 'checking' };
+    if (cliResult.status === 'runnable') {
+      const version = publicCliVersion(cliResult.version);
+      if (version) return { state: 'version', version };
+    }
+    if (cliResult.status === 'not_found') return { state: 'not_found' };
+    return { state: 'unknown' };
+  }
+  const fromUpdate = publicCliVersion(cliUpdate?.current);
+  if (fromUpdate) return { state: 'version', version: fromUpdate };
+  return { state: 'unchecked' };
+}
+
+function cliVersionLabel(cliDiag, { forSummary = false } = {}) {
+  switch (cliDiag.state) {
+    case 'version': return cliDiag.version;
+    case 'not_found': return msg('未安装', 'Not found');
+    case 'checking': return forSummary ? msg('检测中', 'Checking') : msg('检测中…', 'Checking…');
+    case 'unknown': return msg('未知', 'Unknown');
+    default: return forSummary ? undefined : msg('尚未检测', 'Not checked yet');
+  }
+}
+
+function driftStatusLabel(drift) {
+  switch (drift?.status) {
+    case 'aligned': return msg('已一致（DSH 与 CLI 令牌相同）', 'Aligned (same token in DSH and CLI)');
+    case 'same_account': return msg('同一账号（令牌不同）', 'Same account (different tokens)');
+    case 'account_mismatch': return msg('账号不一致（非阻塞）', 'Account mismatch (non-blocking)');
+    case 'cli_token_invalid': return msg('CLI 令牌无效或已过期', 'CLI token invalid or expired');
+    case 'cli_check_unavailable': return msg('CLI 凭据暂无法核对', 'CLI check unavailable');
+    case 'single_source': return drift.cliFileMissing
+      ? msg('仅工作台凭据（未检测到 CLI 凭据文件）', 'Workbench token only (no CLI credentials file)')
+      : msg('单一来源（CLI 凭据文件）', 'Single source (CLI credentials file)');
+    default: return undefined;
+  }
+}
+
+function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, authStatus, browser, cliDiag, credentialDrift }) {
   const missing = msg('未提供', 'Not provided');
   const releaseMissing = !releaseInfo && (!releaseStatus || releaseStatus === 'loading' || releaseStatus === 'checking')
     ? msg('读取中', 'Loading') : missing;
@@ -82,6 +130,8 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
     unavailable: msg('检测失败', 'Check failed'),
   };
   const recent = diagnostics?.recent() ?? [];
+  const cliText = cliDiag ? cliVersionLabel(cliDiag, { forSummary: true }) : undefined;
+  const driftText = driftStatusLabel(credentialDrift);
   return [
     [msg('生成时间', 'Generated at'), new Date().toISOString()],
     [msg('界面语言', 'Interface language'), currentLanguage()],
@@ -93,6 +143,8 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
       ? (releaseInfo.restartRequired ? msg('是', 'Yes') : msg('否', 'No')) : releaseMissing],
     [msg('安装来源', 'Install source'), valueFor(installSources, releaseInfo?.source) ?? releaseMissing],
     [msg('更新渠道', 'Update channel'), valueFor({ stable: msg('正式版', 'Stable'), beta: 'Beta' }, releaseInfo?.channel) ?? releaseMissing],
+    [msg('CLI 版本', 'CLI version'), cliText],
+    [msg('凭据一致性', 'Credential alignment'), driftText],
     [msg('API 地址', 'API address'), !configuredBase ? missing : webRootOf(configuredBase) === 'https://play.bohrium.com'
       ? msg('默认（play.bohrium.com）', 'Default (play.bohrium.com)') : msg('自定义', 'Custom')],
     [msg('登录状态', 'Sign-in status'), valueFor(authLabels, authStatus) ?? missing],
@@ -103,14 +155,52 @@ function summary({ diagnostics, releaseInfo, releaseStatus, configuredBase, auth
 }
 
 export function DiagnosticsPanel(props) {
+  const { query, cliResult, cliUpdate, checkCli, credentialDrift } = props;
   const scope = useRequestScope([]);
   const [copyResult, setCopyResult] = React.useState(null);
+  const [liveCheck, setLiveCheck] = React.useState(null);
+  const [checkingDiag, setCheckingDiag] = React.useState(false);
   const feedback = useFeedbackLink({ copyOnOpenFailure: false });
+  const cliDiag = resolveCliDiagnostic({ liveCheck, cliResult, cliUpdate });
+  const effectiveDrift = liveCheck?.hasDrift ? liveCheck.credentialDrift : credentialDrift;
+  const driftText = driftStatusLabel(effectiveDrift);
+  const runCheck = async () => {
+    if (checkingDiag) return;
+    if (typeof query !== 'function') {
+      if (typeof checkCli === 'function') await checkCli();
+      return;
+    }
+    const request = scope.begin('diagnostics');
+    if (!request) return;
+    setCheckingDiag(true);
+    setLiveCheck((previous) => ({ ...(previous?.hasDrift ? { hasDrift: true, credentialDrift: previous.credentialDrift } : {}), cliStatus: 'checking' }));
+    try {
+      const result = await query({ action: 'diagnostics' }, request.signal);
+      if (!request.isCurrent()) return;
+      if (result?.ok) {
+        setLiveCheck({
+          cliVersion: result.cliVersion,
+          cliStatus: result.cliStatus,
+          hasDrift: true,
+          credentialDrift: result.credentialDrift ?? null,
+        });
+      } else {
+        setLiveCheck((previous) => ({ ...(previous?.hasDrift ? { hasDrift: true, credentialDrift: previous.credentialDrift } : {}), cliVersion: 'unknown', cliStatus: 'failed' }));
+      }
+    } catch {
+      if (request.isCurrent()) {
+        setLiveCheck((previous) => ({ ...(previous?.hasDrift ? { hasDrift: true, credentialDrift: previous.credentialDrift } : {}), cliVersion: 'unknown', cliStatus: 'failed' }));
+      }
+    } finally {
+      if (request.isCurrent()) setCheckingDiag(false);
+      request.finish();
+    }
+  };
   const copy = async () => {
     const request = scope.begin('copy');
     if (!request) return;
     const browser = globalThis.navigator;
-    const value = summary({ ...props, browser });
+    const value = summary({ ...props, browser, cliDiag, credentialDrift: effectiveDrift });
     setCopyResult(null);
     try {
       await browser.clipboard.writeText(value);
@@ -124,10 +214,21 @@ export function DiagnosticsPanel(props) {
   const label = msg('诊断信息', 'Diagnostics');
   return h(React.Fragment, null,
     h('div', { className: 'pg-settings-diagnostics' },
+      h('dl', { className: 'pg-settings-diagnostics-checks' },
+        h('div', { className: 'pg-settings-diagnostics-item' },
+          h('dt', null, msg('CLI 版本', 'CLI version')),
+          h('dd', null, cliVersionLabel(cliDiag))),
+        driftText ? h('div', { className: 'pg-settings-diagnostics-item', 'data-tone': effectiveDrift?.status === 'account_mismatch' ? 'warning' : undefined },
+          h('dt', null, msg('凭据一致性', 'Credential alignment')),
+          h('dd', null, driftText)) : null),
       h('div', { className: 'pg-settings-diagnostics-row' },
-        h('p', null, msg('复制一份不含令牌的环境摘要（系统、DSH 与插件版本、安装来源、最近错误），附在 GitHub Issue 或试用群反馈里。',
-          'Copy a token-free environment summary (system, DSH and plugin versions, install source, and recent errors) for a GitHub issue or feedback in the trial group.')),
+        h('p', null, msg('复制一份不含令牌的环境摘要（系统、DSH 与插件版本、CLI 版本、安装来源、最近错误），附在 GitHub Issue 或试用群反馈里。',
+          'Copy a token-free environment summary (system, DSH, plugin and CLI versions, install source, and recent errors) for a GitHub issue or feedback in the trial group.')),
         h('div', { className: 'pg-settings-diagnostics-actions' },
+          typeof query === 'function' || typeof checkCli === 'function'
+            ? h('button', { type: 'button', className: 'pg-button', disabled: checkingDiag || cliDiag.state === 'checking', onClick: runCheck },
+              checkingDiag || cliDiag.state === 'checking' ? msg('正在检测…', 'Checking…') : msg('检测环境', 'Run check'))
+            : null,
           h('button', { type: 'button', className: 'pg-button', onClick: copy }, msg('复制诊断信息', 'Copy diagnostics')),
           feedback.link)),
       feedback.fallback),

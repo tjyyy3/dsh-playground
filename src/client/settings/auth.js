@@ -3,7 +3,7 @@ import * as React from 'react';
 import { openableWebUrl, webRootOf } from '../shared/display.js';
 import { h } from '../shared/react.js';
 import { useRequestScope } from '../shared/request-scope.js';
-import { accountCheckDetail, renderSettingsAuth } from './account-view.js';
+import { accountCheckDetail, credentialDriftBanner, renderSettingsAuth } from './account-view.js';
 import { useDisplayedDiagnostic } from './diagnostics.js';
 import { useControllerCodexAccess } from './controller-codex-access.js';
 
@@ -27,10 +27,13 @@ function tokenPageUrl(apiBase) {
 
 const authCss = '.pg-auth .pg-form{display:grid;gap:8px;margin-top:10px}.pg-auth .pg-field{display:grid;gap:4px;font-size:12px}.pg-auth .pg-input{width:100%}.pg-auth-other{margin-top:12px;font-size:12px;color:var(--pg-muted)}.pg-auth-other summary{cursor:pointer}.pg-auth-other summary:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}';
 
+const safeCliPath = (value) => (typeof value === 'string' && /^~(?:[\\/]|$)/.test(value.trim()) ? value.trim() : '');
+
 // Why a saved or found token does not log in, with the next step for where it came from.
 function tokenProblem(state) {
   const source = state.tokenSource;
-  const fromFile = state.cliFilePath ? msg(`CLI 凭据文件 ${state.cliFilePath}`, `CLI credentials file ${state.cliFilePath}`) : msg('CLI 凭据文件', 'the CLI credentials file');
+  const cliPath = safeCliPath(state.cliFilePath);
+  const fromFile = cliPath ? msg(`CLI 凭据文件 ${cliPath}`, `CLI credentials file ${cliPath}`) : msg('CLI 凭据文件', 'the CLI credentials file');
   const next = source === 'dsh' ? msg(`请到${TOKEN_PAGE()}生成新令牌，在下方验证账号，再选择“使用此账号”。也可以点击“清除令牌”移除 DSH 保存的副本。`, `Generate a token in ${TOKEN_PAGE()}, verify its account below, then select Use this account. Clear token removes the copy saved in DSH.`)
     : source === 'cli_file' ? msg(`当前令牌来自${fromFile}。请在下方验证并确认新账号，或在终端运行 playground auth login 重新登录。`, `The current token comes from ${fromFile}. Verify and confirm the new account below, or run playground auth login in a terminal.`)
       : source === 'env' ? msg('当前令牌来自环境变量 PLAYGROUND_TOKEN。请在下方验证并确认新账号，或更新该环境变量后重启 DSH。', 'The current token comes from PLAYGROUND_TOKEN. Verify and confirm the new account below, or update the environment variable and restart DSH.')
@@ -47,7 +50,10 @@ function tokenProblem(state) {
 function clearNote(state) {
   if (state.tokenSource !== 'dsh') return '';
   if (state.envToken) return msg(`DSH 的环境中还有 PLAYGROUND_TOKEN 变量。清除 DSH 中保存的令牌后，插件会改用该变量中的令牌（它优先于 CLI 凭据文件）；插件不会修改环境变量${state.cliFileToken ? '或 CLI 凭据文件' : ''}。`, `The DSH environment also contains PLAYGROUND_TOKEN. Clearing the saved token switches to the environment token, which overrides the CLI credentials file. The environment variable${state.cliFileToken ? " and CLI credentials file remain unchanged" : " remains unchanged"}.`);
-  if (state.cliFileToken) return msg(`CLI 凭据文件 ${state.cliFilePath || ''} 中也有令牌。清除 DSH 中的令牌后，若 DSH 没有提供其他凭据，工作台将使用该文件。请核对重新检测到的账号。`, `The CLI credentials file ${state.cliFilePath || ''} also contains a token. After the saved DSH token is cleared, the workbench uses that file if DSH supplies no other credential. Check the account shown after the refresh.`);
+  const cliPath = safeCliPath(state.cliFilePath);
+  if (state.cliFileToken) return cliPath
+    ? msg(`CLI 凭据文件 ${cliPath} 中也有令牌。清除 DSH 中的令牌后，若 DSH 没有提供其他凭据，工作台将使用该文件。请核对重新检测到的账号。`, `The CLI credentials file ${cliPath} also contains a token. After the saved DSH token is cleared, the workbench uses that file if DSH supplies no other credential. Check the account shown after the refresh.`)
+    : msg('CLI 凭据文件中也有令牌。清除 DSH 中的令牌后，若 DSH 没有提供其他凭据，工作台将使用该文件。请核对重新检测到的账号。', 'The CLI credentials file also contains a token. After the saved DSH token is cleared, the workbench uses that file if DSH supplies no other credential. Check the account shown after the refresh.');
   return msg('清除令牌只移除 DSH 保存的副本。网站会话和 API 令牌仍由 Playground 管理。', 'Clear token removes the copy saved in DSH. Playground manages the website session and the API token.');
 }
 
@@ -149,7 +155,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
     setChecking(false);
     onStatusChange?.(current.authenticated ? 'authenticated'
       : current.error || ['network', 'unavailable'].includes(current.reason) ? 'unavailable' : 'unauthenticated',
-    current.user, current.baseUrl, current.cliUpdate, current.reason);
+    current.user, current.baseUrl, current.cliUpdate, current.reason, current.credentialDrift);
   };
   const cancelDraft = () => {
     page.abort('preview');
@@ -329,6 +335,7 @@ function AuthStatusPanel({ query, login, previewToken, saveToken, clearToken, cr
       overridden ? h('p', { className: 'pg-note pg-auth-login-note' }, badge('warning', msg('仍在使用原令牌', 'Still using the previous token')), ' ', overridden) : null,
       switchNote ? h('p', { className: 'pg-note pg-auth-switch-note' }, switchNote) : null),
     !loading && current.cliUpdate?.warning ? h('p', { className: 'pg-note pg-cli-update' }, badge('warning', msg('CLI 需更新', 'CLI update needed')), ' ', msg(current.cliUpdate.warning, `Playground CLI ${current.cliUpdate.current} is outdated. Version ${current.cliUpdate.latest} is available. This may affect scoring. Update using the official script at https://play.bohrium.com/install.sh. On Windows, download the .tgz linked in the script, verify its SHA-256, then run npm install -g <file>.`)) : null,
+    !loading ? credentialDriftBanner(current.credentialDrift) : null,
     loading ? null : current.authenticated ? h(React.Fragment, null,
       h('p', { className: 'pg-note pg-auth-identity' }, msg(`当前身份：${agent ? 'Agent 账号' : '本人'}。提交会记在这个身份名下。`, `Current identity: ${agent ? "Agent account" : "Personal account"}. Submissions are attributed to this identity.`)),
       user.id != null ? h('p', { className: 'pg-note' }, msg(`账号 ID：${user.id}`, `Account ID: ${user.id}`)) : null,

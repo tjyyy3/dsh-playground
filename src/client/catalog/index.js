@@ -4,7 +4,9 @@ import { h } from '../shared/react.js';
 import { BookmarkButton, BookmarkStar, useBookmarks } from '../shared/bookmarks.js';
 import { openWebButton, statusTone } from '../shared/display.js';
 import { locales } from '../shared/locale.js';
+import { challengeLifecycleState } from '../../../lib/task/evidence.js';
 import { ChallengeDetailDrawer, DispatchChallengeButton } from './detail.js';
+import { challengeLifecycleNotice } from './lifecycle.js';
 import { challengeProgress, progressSummary, samePlatform } from './progress.js';
 import { useChallengeDetailProgress } from './detail-progress.js';
 import { catalogCss } from './styles.js';
@@ -322,7 +324,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     && (!origin || item.origin === origin) && (!discipline || item.discipline === discipline)) : [];
   if (savedOnly && sort === 'attempts') savedChallenges.sort((a, b) => (b.attempts || 0) - (a.attempts || 0));
   const candidates = savedOnly ? savedChallenges : loaded;
-  const challenges = openOnly ? candidates.filter((item) => item.status === 'open') : candidates;
+  const challenges = openOnly ? candidates.filter((item) => item.status === 'open' && challengeLifecycleState(item) === 'open') : candidates;
   const total = shownList?.total;
   const tracked = new Set(taskSessions.flatMap((session) => {
     const state = session.projectionValues?.playgroundTask;
@@ -379,6 +381,9 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     : msg(`时间：${time}`, `Dates: ${time}`);
   const infoName = [competitionName(selectedCompetition), periodName(selectedPeriod)].filter(Boolean).join(' · ');
   const endAt = schedule?.endAt;
+  const contestContext = !savedOnly && selectedCompetition && shownList?.filters.season === season && infoStatus === 'ended'
+    ? { contestStatus: infoStatus, contestEndAt: endAt }
+    : undefined;
   const endTime = typeof endAt === 'string' && /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(endAt) ? Date.parse(endAt) : NaN;
   const daysLeft = Math.ceil((endTime - Date.now()) / 86_400_000);
   const periodTotal = selectedPeriod?.count ?? shownList?.periodTotal ?? (!group && !search.trim() && !origin && !discipline ? total : undefined);
@@ -532,14 +537,16 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         const id = String(item.id);
         const progressLines = progressSummary(progressFor(item, tracked.has(id) ? historyById?.[id] : undefined), msg);
         const itemGroup = groupFor(item);
-        const status = item.status && (locales[currentLanguage()].states[item.status] || item.status);
+        const lifecycle = challengeLifecycleNotice(item, contestContext);
+        const status = lifecycle && !lifecycle.keepOriginalBadge ? lifecycle.pillLabel : (item.status && (locales[currentLanguage()].states[item.status] || item.status));
+        const badgeTone = lifecycle && !lifecycle.keepOriginalBadge ? lifecycle.tone : statusTone(item.status);
         const difficulty = Number.isFinite(item.difficulty) ? item.difficulty : undefined;
         const attempts = Number.isFinite(item.attempts) ? item.attempts : undefined;
         return h('article', { className: 'pg-card pg-challenge', key: item.id,
           onClick: (event) => { if (!event.target.closest('button, a[href]') && !window.getSelection?.()?.toString()) openDetail(item); } },
           h('div', { className: 'pg-head pg-challenge-head' },
             h('span', { className: 'pg-challenge-id' }, openWebButton(item.webUrl, title, { label: String(item.id) }) || item.id),
-            status ? h('span', { className: 'pg-badge', 'data-tone': statusTone(item.status) }, status) : null,
+            status ? h('span', { className: 'pg-badge', 'data-tone': badgeTone }, status) : null,
             h(BookmarkButton, { challenge: item })),
           h('h3', null, title),
           h('p', { className: 'pg-note pg-challenge-meta' }, [itemGroup, item.discipline || item.origin].filter(Boolean).join(' · ') || msg('Playground 赛题', 'Playground challenge')),
@@ -547,6 +554,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
             difficulty !== undefined ? h('span', { 'aria-label': msg(`难度 ${difficulty}`, `Difficulty ${difficulty}`) }, msg('难度', 'Difficulty'),
               h('span', { className: 'pg-challenge-meter', 'aria-hidden': true }, [1, 2, 3, 4, 5].map((step) => h('i', { key: step, 'data-filled': step <= difficulty })))) : null,
             attempts !== undefined ? h('span', null, msg('提交', 'Submissions'), ' ', h('strong', null, attempts)) : null) : null,
+          lifecycle ? h('p', { className: 'pg-lifecycle-notice', 'data-lifecycle': lifecycle.state, role: 'note' }, lifecycle.cardNotice) : null,
           progressLines.length ? h('div', { className: 'pg-challenge-progress-group' },
             progressLines.map(({ text, tone }) => h('p', { key: tone, className: 'pg-challenge-progress', 'data-tone': tone }, text))) : null,
           h('div', { className: 'pg-actions' },
@@ -560,6 +568,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         ref: (node) => { latest.more = node; } }, busy === 'more' ? msg('正在加载…', 'Loading…') : msg('加载更多', 'Load more')) : null),
     // Keyed by challenge, so opening another card (or reopening this one) mounts a fresh drawer that reads again.
     detail ? h(ChallengeDetailDrawer, { key: String(detail.id), challenge: detail, renderFactorySlot, query, handoff: catalogHandoff, requestTask, competition: infoName, group: groupFor(detail),
+      contestStatus: contestContext?.contestStatus, contestEndAt: contestContext?.contestEndAt,
       progress: detailProgress, account, baseUrl: webBase, close: () => setDetail(null),
       focusFallback: () => [latest.details.get(String(detail.id)), latest.heading] }) : null);
 }

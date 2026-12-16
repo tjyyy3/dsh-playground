@@ -30,7 +30,16 @@ export const settingsCss = `
   .pg-settings-section:focus-visible { outline:2px solid var(--pg-accent); outline-offset:4px }
   .pg-settings-section[data-section=account],.pg-settings-auth { display:grid; gap:14px }
   .pg-settings-section:is([data-section=api],[data-section=diagnostics]) { gap:10px }
-  .pg-settings-diagnostics { padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
+  .pg-settings-diagnostics { display:grid; gap:12px; padding:14px 16px; border:1px solid var(--pg-line); border-radius:var(--pg-r10) }
+  .pg-settings-diagnostics-checks { display:grid; gap:6px; margin:0; padding-bottom:10px; border-bottom:1px solid var(--pg-line); font-size:12.5px }
+  .pg-settings-diagnostics-item { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px 12px }
+  .pg-settings-diagnostics-item dt { color:var(--pg-muted) }
+  .pg-settings-diagnostics-item dd { margin:0; font-family:var(--pg-font-mono); color:var(--pg-text) }
+  .pg-settings-diagnostics-item[data-tone=warning] dd { color:var(--pg-warning) }
+  .pg-settings-drift { display:grid; gap:4px; padding:12px 14px; border:1px solid var(--pg-line); border-radius:var(--pg-r10); font-size:12.5px }
+  .pg-settings-drift strong { font-size:13px }
+  .pg-settings-drift[data-tone=warning] { border-color:var(--pg-warning-line); background:var(--pg-warning-soft); color:var(--pg-warning-text) }
+  .pg-settings-drift[data-tone=info] { border-color:var(--pg-info-line); background:var(--pg-info-soft); color:var(--pg-info) }
   .pg-settings-diagnostics-row,.pg-settings-diagnostics-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px }
   .pg-settings-diagnostics p { flex:1 1 260px; color:var(--pg-muted); font-size:12.5px }
   .pg-settings-diagnostics .pg-button { min-height:34px; border-color:var(--pg-control-line) }

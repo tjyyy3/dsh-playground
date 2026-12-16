@@ -96,6 +96,9 @@ ${embeddedThemeCss}
   .pg-controller-delegation-notice strong { flex:none; color:var(--pg-text); font-size:12px; font-weight:500; white-space:nowrap; }
   .pg-controller-delegation-notice > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .pg-controller-delegation-notice > button { flex:none; width:28px; height:28px; }
+  .pg-controller-delegation-notice > .pg-button { width:auto; height:auto; min-height:28px; padding:2px 10px; white-space:nowrap; }
+  .pg-controller-delegation-notice[data-revealed=true] { flex-wrap:wrap; align-items:flex-start; }
+  .pg-controller-delegation-notice[data-revealed=true] > span { flex:1 1 100%; overflow:visible; text-overflow:clip; white-space:normal; overflow-wrap:anywhere; user-select:all; }
   .pg-controller-view-switch { display:flex; margin-left:auto; padding:2px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); }
   .pg-controller-view-switch { flex:none }
   .pg-controller-view-short { display:none }
@@ -147,11 +150,22 @@ ${embeddedThemeCss}
   .pg-rail-action .pg-actions { display:flex; flex-wrap:wrap; gap:6px; margin:0; }
   .pg-rail-action .pg-button { min-height:27px; padding:4px 9px; font-size:11.5px; }
   .pg-workspace-tasks { min-width:0; margin:0 0 12px; padding:0 0 12px; border-bottom:1px solid var(--pg-line); }
+  .pg-workspace-tasks[data-compact=true] { margin-bottom:8px; padding-bottom:0; border-bottom:0; }
   .pg-workspace-tasks-head { display:flex; align-items:center; gap:6px; margin:0 0 6px; }
   .pg-workspace-tasks-head h2 { margin:0; color:var(--pg-muted); font-size:12px; font-weight:600; }
   .pg-workspace-tasks-count { color:var(--pg-label); font-size:11.5px; font-weight:500; font-variant-numeric:tabular-nums; }
-  .pg-workspace-task-groups { display:grid; gap:6px; max-height:360px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--pg-control-line) transparent; }
+  .pg-workspace-task-scroll-wrap { position:relative; min-width:0; }
+  .pg-workspace-task-scroll-wrap[data-scroll-more=true]::after { content:''; position:absolute; inset-inline:0; bottom:0; height:24px; pointer-events:none; background:linear-gradient(to bottom,transparent,var(--pg-panel)); }
+  .pg-workspace-task-groups { max-height:360px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--pg-control-line) transparent; }
+  .pg-workspace-task-groups-inner { display:grid; gap:6px; min-width:0; }
   .pg-workspace-tasks[data-compact=true] .pg-workspace-task-groups { max-height:180px; }
+  .pg-workspace-task-group[data-group=linking] > h3 { color:var(--pg-accent); }
+  .pg-workspace-tasks-splitter { position:relative; display:flex; align-items:center; justify-content:center; height:16px; margin:4px -4px 2px; cursor:row-resize; touch-action:none; user-select:none; border-radius:4px; }
+  .pg-workspace-tasks-splitter::before { content:''; position:absolute; inset-inline:4px; top:50%; height:1px; background:var(--pg-line-strong); transition:background-color 140ms ease; }
+  .pg-workspace-tasks-splitter::after { content:''; position:relative; z-index:1; width:36px; height:4px; border-radius:999px; background:var(--pg-control-line); transition:width 140ms ease,background-color 140ms ease; }
+  .pg-workspace-tasks-splitter:hover::before,.pg-workspace-tasks-splitter:focus-visible::before,.pg-workspace-tasks-splitter[data-dragging=true]::before { background:var(--pg-accent-line); }
+  .pg-workspace-tasks-splitter:hover::after,.pg-workspace-tasks-splitter:focus-visible::after,.pg-workspace-tasks-splitter[data-dragging=true]::after { width:48px; background:var(--pg-accent); }
+  .pg-workspace-tasks-splitter:focus-visible { outline:2px solid var(--pg-accent); outline-offset:-2px; }
   .pg-workspace-task-group > h3 { margin:0 0 4px; color:var(--pg-muted); font-size:11px; font-weight:500; overflow-wrap:anywhere; }
   .pg-workspace-task-group > div { display:grid; gap:3px; }
   .pg-workspace-task { box-sizing:border-box; display:grid; gap:2px; width:100%; min-width:0; padding:6px 9px; border:1px solid transparent; border-radius:var(--pg-r8); background:transparent; color:var(--pg-text); text-align:left; font:inherit; cursor:pointer; }
@@ -160,6 +174,7 @@ ${embeddedThemeCss}
   .pg-workspace-task[aria-pressed=true] { border-color:var(--pg-accent); background:var(--pg-inset); }
   .pg-workspace-task-heading { display:flex; align-items:center; gap:7px; min-width:0; }
   .pg-workspace-task-heading strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:500; }
+  .pg-workspace-task-tag { flex:none; margin-inline-start:auto; padding:0 5px; border:1px solid var(--pg-control-line); border-radius:4px; background:var(--pg-panel); color:var(--pg-muted); font:500 9.5px/1.6 var(--pg-font-mono); white-space:nowrap; }
   .pg-workspace-task-dot { box-sizing:border-box; flex:none; width:7px; height:7px; border:1px solid var(--pg-label); border-radius:50%; }
   .pg-workspace-task-dot[data-tone=running] { border-color:var(--pg-accent); background:var(--pg-accent); }
   .pg-workspace-task-dot[data-tone=result] { border-color:var(--pg-success); background:var(--pg-success); }
@@ -226,6 +241,10 @@ ${embeddedThemeCss}
   .pg-inspector-actions { display:flex; flex-wrap:wrap; gap:8px; margin:0; }
   .pg-inspector-actions .pg-button { min-height:30px; padding:4px 11px; font-size:12px; border-radius:var(--pg-r8); }
   .pg-inspector-actions .pg-inspector-primary { background:var(--pg-inset); font-weight:500; }
+  .pg-inspector-override { display:grid; gap:8px; padding:9px 10px; border:1px dashed var(--pg-control-line); border-radius:var(--pg-r8); background:var(--pg-inset); }
+  .pg-inspector-reassign { display:grid; gap:4px; font-size:11.5px; color:var(--pg-muted); }
+  .pg-inspector-reassign select { min-height:28px; padding:3px 8px; border:1px solid var(--pg-control-line); border-radius:var(--pg-r6); background:var(--pg-control); color:var(--pg-text); font:inherit; }
+  .pg-inspector-override > .pg-button { justify-self:start; min-height:26px; padding:3px 9px; font-size:11.5px; }
   .pg-controller-inspector .pg-note,.pg-controller-inspector .pg-actions { margin:0; }
   .pg-controller-inspector .pg-controller-directory-body { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:8px 10px 10px; border-top:1px solid var(--pg-line); }
   .pg-controller-inspector .pg-controller-directory code { flex:1 1 180px; min-width:0; display:block; font-size:11px; white-space:pre-wrap; overflow-wrap:anywhere; }

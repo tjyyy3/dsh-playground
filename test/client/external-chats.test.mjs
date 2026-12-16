@@ -58,9 +58,9 @@ test('external chats stay in the sidebar and only list when expanded', async (t)
   const sections = findAll(content, (node) => node.type === entry.type || node.props?.['data-rail-section'] != null
     || node.type?.name === 'ControllerRailResults' || node.type?.name === 'ControllerRailSchedule');
   assert.equal(sections.at(-1), entry);
-  assert.doesNotMatch(text(content), /Linked challenge.*没有对上赛题的任务.*后台维护/);
+  assert.doesNotMatch(text(content), /Linked challenge.*未关联赛题.*后台维护/);
   const listPanel = map();
-  assert.match(text(listPanel), /Linked challenge.*没有对上赛题的任务.*后台维护/);
+  assert.match(text(listPanel), /Linked challenge.*未关联赛题.*后台维护/);
   const hiddenChats = f.find(listPanel, (node) => node.props?.hidden && external(node));
   assert.equal(external(hiddenChats).props.key, entry.props.key);
   buttonLabeled(f, stage(), '对话').props.onClick();

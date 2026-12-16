@@ -718,3 +718,86 @@ test('DSH Chinese host + plugin English override keeps workbench, settings, task
   assert.ok(toolCopy.includes('Evaluation results'), 'Tool card should show English title under plugin en override');
   assert.ok(toolCopy.includes('Final score'), 'Tool card should show English score label under plugin en override');
 });
+
+test('[081] unstarted and closed challenge notices and submission confirmation render in English with zero CJK leaks', async (t) => {
+  fakeDocument(t);
+  const cards = [
+    { id: 'c-future', title: 'Future Optics', titleZh: '未来光学', status: 'open', startsAt: '2099-05-01T04:00:00Z', webUrl: 'https://play.bohrium.com/challenge/c-future' },
+    { id: 'c-past', title: 'Past Optics', titleZh: '过往光学', status: 'open', deadline: '2020-06-15T12:00:00Z', webUrl: 'https://play.bohrium.com/challenge/c-past' },
+  ];
+  const f = await clientFixture(t, {
+    connection: {
+      rpc: {
+        call: async (_route, _method, { args: { input } }) => {
+          if (input.action === 'catalog') {
+            return { ok: true, value: { webBase: 'https://play.bohrium.com', competitions: { items: [] }, competitionTable: [], challenges: { items: cards, total: 2, hasMore: false } } };
+          }
+          if (input.action === 'challenge') {
+            const picked = cards.find((item) => item.id === input.challengeId) || cards[0];
+            return { ok: true, value: challengeDetail(picked) };
+          }
+          return { ok: true, value: { ok: true, items: [] } };
+        },
+      },
+    },
+  }, englishBrowser('en'));
+
+  const { catalog } = f.workbench('s1', true, { start: () => {} });
+  await f.mount(catalog);
+  const catalogTree = expandComponents(f, f.render(catalog.type, catalog.props));
+  const catalogCopy = assertNoUnintendedCjk(catalogTree, { label: 'CatalogPanel (unstarted/closed)' });
+  assert.ok(catalogCopy.includes('Not started yet') && catalogCopy.includes('Closed'));
+
+  const detailButtons = findAll(f.render(catalog.type, catalog.props), (node) => node.type === 'button' && text(node) === 'View details');
+  for (const [index, phrase] of [[0, 'This challenge has not started yet'], [1, 'This challenge is closed']]) {
+    detailButtons[index].props.onClick();
+    const drawerEl = f.find(f.render(catalog.type, catalog.props), (n) => n.type?.name === 'ChallengeDetailDrawer');
+    await f.mount(drawerEl);
+    const drawerCopy = assertNoUnintendedCjk(expandComponents(f, f.render(drawerEl.type, drawerEl.props)), {
+      label: `ChallengeDetailDrawer (lifecycle #${index})`,
+    });
+    assert.ok(drawerCopy.includes(phrase), `missing drawer phrase: ${phrase}`);
+  }
+
+  // Non-inline TaskWorkflow confirmation card in English (including Host announcement translation).
+  const state = {
+    task: { challengeId: 'c-past', title: 'Past Optics', mode: 'participate', baseUrl: 'https://play.bohrium.com/api' },
+    submission: {
+      expectedAccount: { id: 'acct-1' },
+      requestId: 'req-past',
+      status: 'awaiting_user',
+      challengeState: 'closed',
+      challengeEndsAt: '2020-06-15T12:00:00Z',
+      policy: {
+        askFirst: true,
+        challengeState: 'closed',
+        reasons: ['challenge_closed'],
+        announcement: '将以本人账号向「Past Optics」（c-past）新建提交（今天已提交 0 次，占名额 0 次；题面没有写次数限制；赛题已截止或已关闭）',
+      },
+      message: '该赛题已截止或已关闭，请在工作台确认后继续。尚未派发给 Agent。',
+    },
+  };
+  const lib = f.registrations.get('playground.library');
+  const session = { id: 's1', displayTitle: 'Playground · Past Optics', retainedBy: { mainView: 1 }, projectionValues: { playgroundTask: state } };
+  const libProps = {
+    ...lib.definition.inject(),
+    account: 'acct-1',
+    platformBase: 'https://play.bohrium.com/api',
+    useSessions: (select) => select({
+      ids: ['s1'],
+      byId: { s1: session },
+      projectionsBySession: { s1: { state: 'ready', values: session.projectionValues } },
+    }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [], archivedSessionIds: [] }),
+    useSessionAccess: () => true,
+    refreshProjections: async () => {},
+  };
+  const row = f.find(f.render(lib.Component, libProps), (n) => n.type?.name === 'TaskSummaryRow');
+  f.find(f.render(row.type, row.props), (n) => n.props?.className === 'pg-task-row-select').props.onClick();
+  const taskDrawerEl = f.find(f.render(lib.Component, libProps), (n) => n.type?.name === 'TaskDetailDrawer');
+  const taskDrawerCopy = assertNoUnintendedCjk(expandComponents(f, f.render(taskDrawerEl.type, taskDrawerEl.props)), {
+    label: 'TaskDetailDrawer (closed confirmation)',
+  });
+  assert.ok(taskDrawerCopy.includes('challenge is closed or past its deadline'));
+  assert.ok(taskDrawerCopy.includes('Confirm submission anyway (closed)'));
+});

@@ -912,3 +912,130 @@ test('all host runtime state captions localize to English across map, telemetry,
   assert.match(telemetryText, /Named worker · Tool returned · playground_task/);
   assert.doesNotMatch(telemetryText, /[\u4e00-\u9fff]/);
 });
+
+test('[B26] SelectedTaskInspector localizes spawn and fork providers instead of leaking raw spawn', async (t) => {
+  for (const [language, expected] of [['zh', 'DSH 子智能体'], ['en', 'DSH subagent']]) {
+    const panel = await codexSidebarFixture(t, undefined, {
+      browser: { localStorage: { getItem: (key) => key.endsWith('ui-language') ? language : null } },
+      taskRows: [
+        { childId: 'spawned', label: 'Spawned worker', state: 'running', provider: 'spawn', mode: 'continuable', challenge: railChallenge },
+        { childId: 'forked', label: 'Forked worker', state: 'running', provider: 'fork', mode: 'continuable', challenge: railChallenge },
+      ],
+    });
+    for (const id of ['spawned', 'forked']) {
+      const inspectorText = text(panel.selectTask(id));
+      assert.ok(inspectorText.includes(expected), `${language} inspector for ${id} should include "${expected}"`);
+      assert.doesNotMatch(inspectorText, /\b(?:spawn|fork)\b/i);
+    }
+  }
+});
+
+test('[B24 + B25] right-rail quick-list splits linking grace state and provides a persisted resizable splitter when compact', async (t) => {
+  const storage = new Map();
+  const now = Date.now();
+  const panel = await codexSidebarFixture(t, undefined, {
+    browser: {
+      localStorage: {
+        getItem: (key) => storage.has(key) ? storage.get(key) : null,
+        setItem: (key, value) => storage.set(key, String(value)),
+      },
+    },
+    taskRows: [
+      { childId: 'active', label: 'Linked active', state: 'running', challenge: railChallenge, createdAt: now - 5000 },
+      { childId: 'fresh', label: 'Linking child', state: 'running', createdAt: now - 3000 },
+      { childId: 'stale', label: 'Older freeform', state: 'unknown', createdAt: now - 120_000 },
+    ],
+  });
+  const { f } = panel;
+  const quickList = () => f.expand(f.find(panel.sidebar(), (node) => node.type?.name === 'WorkspaceTaskQuickList'), ['WorkspaceTaskQuickList'], 'quick-list');
+  assert.deepEqual(findAll(quickList(), (node) => node.type === 'h3').map(text), ['Rail challenge', '正在关联赛题…', '未关联赛题']);
+  assert.equal(f.find(quickList(), (node) => node.props?.role === 'separator'), undefined, 'splitter only appears when a task is selected');
+
+  panel.selectTask('active');
+  const splitter = () => f.find(quickList(), (node) => node.props?.role === 'separator');
+  const groupsBox = () => f.find(quickList(), (node) => node.props?.className === 'pg-workspace-task-groups');
+  assert.equal(splitter().props['aria-orientation'], 'horizontal');
+  assert.equal(splitter().props['aria-valuemin'], 64);
+  assert.equal(splitter().props['aria-valuemax'], 420);
+  assert.equal(splitter().props['aria-valuenow'], 180);
+  assert.equal(groupsBox().props.style.height, '180px');
+  assert.equal(groupsBox().props.style.maxHeight, '180px');
+
+  splitter().props.onKeyDown({ key: 'ArrowDown', preventDefault() {} });
+  assert.equal(splitter().props['aria-valuenow'], 204);
+  assert.equal(groupsBox().props.style.height, '204px');
+  assert.equal(groupsBox().props.style.maxHeight, '204px');
+  assert.equal(JSON.parse(storage.get('playground.controller.pane')).quickListHeight, 204);
+
+  splitter().props.onKeyDown({ key: 'Home', preventDefault() {} });
+  assert.equal(splitter().props['aria-valuenow'], 64);
+  splitter().props.onKeyDown({ key: 'End', preventDefault() {} });
+  assert.equal(splitter().props['aria-valuenow'], 420);
+
+  let captured = null;
+  splitter().props.onPointerDown({ clientY: 200, pointerId: 7, currentTarget: { setPointerCapture: (id) => { captured = id; } } });
+  assert.equal(captured, 7);
+  splitter().props.onPointerMove({ clientY: 80 });
+  assert.equal(splitter().props['aria-valuenow'], 300);
+  splitter().props.onPointerUp();
+
+  splitter().props.onDoubleClick();
+  assert.equal(splitter().props['aria-valuenow'], 180);
+  assert.equal(JSON.parse(storage.get('playground.controller.pane')).quickListHeight, 180);
+});
+
+test('[B25] right-rail scroll-fade observes inner content box and updates on same-count content height changes', async (t) => {
+  let rows = [
+    { childId: 't1', label: 'Short label', state: 'running', challenge: railChallenge },
+    { childId: 't2', label: 'Second label', state: 'ended', challenge: railChallenge },
+  ];
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: () => rows });
+  const { f } = panel;
+  panel.selectTask('t1');
+
+  const observedTargets = [];
+  let observerCallback = null;
+  const listNode = {
+    scrollHeight: 160,
+    scrollTop: 0,
+    clientHeight: 180,
+    ownerDocument: {
+      defaultView: {
+        ResizeObserver: class {
+          constructor(cb) { observerCallback = cb; }
+          observe(target) { observedTargets.push(target); }
+          disconnect() {}
+        },
+      },
+    },
+  };
+  const contentNode = { kind: 'inner-content' };
+
+  const quickElement = f.find(panel.sidebar(), (node) => node.type?.name === 'WorkspaceTaskQuickList');
+  f.setCommitRefs((rendered) => {
+    const groupsEl = f.find(rendered, (n) => n.props?.className === 'pg-workspace-task-groups');
+    const innerEl = f.find(rendered, (n) => n.props?.className === 'pg-workspace-task-groups-inner');
+    if (groupsEl?.props?.ref) groupsEl.props.ref.current = listNode;
+    if (innerEl?.props?.ref) innerEl.props.ref.current = contentNode;
+  });
+  const view = renderWithEffects(f, quickElement, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => { f.setCommitRefs(null); view.unmount(); });
+
+  let tree = view.update();
+  assert.ok(observedTargets.includes(listNode), 'observes scroll container');
+  assert.ok(observedTargets.includes(contentNode), 'observes inner content box');
+  const scrollWrap = (t) => f.find(t, (n) => n.props?.className === 'pg-workspace-task-scroll-wrap');
+  assert.equal(scrollWrap(tree).props['data-scroll-more'], undefined);
+
+  // Same totalCount (2), but content wraps/expands so scrollHeight exceeds clientHeight.
+  listNode.scrollHeight = 260;
+  observerCallback();
+  tree = view.update();
+  assert.equal(scrollWrap(tree).props['data-scroll-more'], 'true');
+
+  // Scrolling to bottom clears the bottom fade cue.
+  listNode.scrollTop = 80;
+  f.find(tree, (n) => n.props?.className === 'pg-workspace-task-groups').props.onScroll();
+  tree = view.update();
+  assert.equal(scrollWrap(tree).props['data-scroll-more'], undefined);
+});

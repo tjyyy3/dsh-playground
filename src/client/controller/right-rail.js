@@ -9,54 +9,178 @@ import { attemptRefreshMs, receiptPending } from '../tasks/attempts.js';
 import { sortSubmissionRows } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
-import { calendarTime, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone, stopReasonLabels } from './task-presentation.js';
+import { calendarTime, linkingGraceRemainingMs, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone, stopReasonLabels } from './task-presentation.js';
 import { localizeCaption, taskCaption } from './task-caption.js';
 import { currentReply, historicalExcerpt, taskEvidence } from './task-evidence.js';
 
-export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs }) {
+export const QUICK_LIST_MIN_HEIGHT = 64;
+export const QUICK_LIST_MAX_HEIGHT = 420;
+export const QUICK_LIST_DEFAULT_HEIGHT = 180;
+
+export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, controllerRunning = false, listHeight = QUICK_LIST_DEFAULT_HEIGHT, onResizeList }) {
   usePluginLanguage();
+  const [, setGraceTick] = React.useState(0);
+  const [dragging, setDragging] = React.useState(false);
+  const [canScrollMore, setCanScrollMore] = React.useState(false);
+  const listRef = React.useRef(null);
+  const contentRef = React.useRef(null);
+  const dragRef = React.useRef(null);
+  const clampedHeight = Math.min(QUICK_LIST_MAX_HEIGHT, Math.max(QUICK_LIST_MIN_HEIGHT, Number(listHeight) || QUICK_LIST_DEFAULT_HEIGHT));
   const groups = new Map();
+  const linking = [];
   const unlinked = [];
+  const currentNow = Date.now();
+  let earliestDeadline = Infinity;
   const taskUpdated = (row) => Math.max(0, ...[row.updatedAt, row.liveEnd?.updatedAt, row.liveEnd?.endedAt,
     row.activeSince, row.createdAt].map((stamp) => (typeof stamp === 'number' || typeof stamp === 'string')
     ? new Date(stamp).getTime() || 0 : 0));
   for (const row of rows ?? []) {
     if (!row.challenge?.id || !row.challenge?.baseUrl) {
-      unlinked.push(row);
+      const remaining = linkingGraceRemainingMs(row, { now: currentNow, controllerRunning });
+      if (remaining > 0) {
+        linking.push(row);
+        if (row.createdAt || row.activeSince) {
+          earliestDeadline = Math.min(earliestDeadline, currentNow + remaining);
+        }
+      } else {
+        unlinked.push(row);
+      }
       continue;
     }
     const key = JSON.stringify([row.challenge.baseUrl, row.challenge.id]);
     if (!groups.has(key)) groups.set(key, { key, challenge: row.challenge, rows: [] });
     groups.get(key).rows.push(row);
   }
+  const nextExpiry = Number.isFinite(earliestDeadline) ? Math.ceil(earliestDeadline / 250) * 250 : 0;
+  React.useEffect(() => {
+    if (!nextExpiry) return;
+    const delay = Math.max(50, nextExpiry - Date.now() + 50);
+    const timer = setTimeout(() => setGraceTick((tick) => tick + 1), delay);
+    return () => clearTimeout(timer);
+  }, [nextExpiry]);
   const byRecent = (a, b) => Number(b.state === 'running') - Number(a.state === 'running')
     || taskUpdated(b) - taskUpdated(a);
   const entries = [...groups.values()].sort((a, b) =>
     Number(b.rows.some((row) => row.state === 'running')) - Number(a.rows.some((row) => row.state === 'running'))
     || Math.max(...b.rows.map(taskUpdated)) - Math.max(...a.rows.map(taskUpdated)));
-  if (unlinked.length) entries.push({ key: 'unlinked', rows: unlinked });
-  if (!entries.length) return null;
+  if (linking.length) {
+    const firstIdleIndex = entries.findIndex((entry) => !entry.rows.some((row) => row.state === 'running'));
+    const linkingEntry = { key: 'linking', kind: 'linking', rows: linking };
+    if (firstIdleIndex === -1) entries.push(linkingEntry);
+    else entries.splice(firstIdleIndex, 0, linkingEntry);
+  }
+  if (unlinked.length) entries.push({ key: 'unlinked', kind: 'unlinked', rows: unlinked });
   const totalCount = entries.reduce((sum, group) => sum + group.rows.length, 0);
+  const entriesSignature = entries.map((group) => `${group.key}:${group.rows.map((row) => `${row.childId}:${row.label || ''}`).join(',')}`).join('|');
   const compact = Boolean(selectedTask);
+  const updateScrollCue = React.useCallback(() => {
+    const node = listRef.current;
+    if (!node) { setCanScrollMore(false); return; }
+    const overflow = node.scrollHeight - node.scrollTop - node.clientHeight > 2;
+    setCanScrollMore((previous) => previous === overflow ? previous : overflow);
+  }, []);
+  React.useLayoutEffect(() => {
+    updateScrollCue();
+    const node = listRef.current;
+    const content = contentRef.current;
+    const browser = node?.ownerDocument?.defaultView;
+    if (!node || !browser) return;
+    const observer = browser.ResizeObserver ? new browser.ResizeObserver(updateScrollCue) : null;
+    observer?.observe(node);
+    if (content) observer?.observe(content);
+    return () => observer?.disconnect();
+  }, [updateScrollCue, entriesSignature, compact, clampedHeight]);
+  if (!entries.length) return null;
+  const resize = (next) => {
+    if (typeof onResizeList !== 'function') return;
+    onResizeList(Math.min(QUICK_LIST_MAX_HEIGHT, Math.max(QUICK_LIST_MIN_HEIGHT, Math.round(next))));
+  };
+  const endDrag = () => {
+    dragRef.current = null;
+    setDragging(false);
+  };
   return h('section', { className: 'pg-workspace-tasks', 'data-rail-section': 'workspace-tasks', 'data-compact': compact, 'aria-label': msg('本工作区任务速览', 'Workspace tasks') },
     h('header', { className: 'pg-workspace-tasks-head' },
       h('h2', null, msg('本工作区任务速览', 'Workspace tasks'),
         totalCount > 1 ? h('span', { className: 'pg-workspace-tasks-count' }, ` (${totalCount})`) : null)),
-    h('div', { className: 'pg-workspace-task-groups' }, entries.map((group) => h('section', { key: group.key, className: 'pg-workspace-task-group' },
-      h('h3', null, group.challenge ? challengeName(group.rows[0]) : msg('未关联赛题', 'No linked challenge')),
-      h('div', null, group.rows.sort(byRecent).map((row) => h('button', {
-        type: 'button', key: row.childId, className: 'pg-workspace-task', 'data-task-id': row.childId,
-        ref: rowRefs ? (node) => { if (node) rowRefs.set(row.childId, node); else rowRefs.delete(row.childId); } : undefined,
-        'aria-pressed': row.childId === selectedTask, onClick: () => onSelect(row),
+    h('div', { className: 'pg-workspace-task-scroll-wrap', 'data-scroll-more': canScrollMore ? 'true' : undefined },
+      h('div', {
+        className: 'pg-workspace-task-groups',
+        ref: listRef,
+        style: compact ? { height: `${clampedHeight}px`, maxHeight: `${clampedHeight}px` } : undefined,
+        onScroll: updateScrollCue,
+      }, h('div', { className: 'pg-workspace-task-groups-inner', ref: contentRef }, entries.map((group) => h('section', { key: group.key, className: 'pg-workspace-task-group', 'data-group': group.kind || 'challenge' },
+        h('h3', null, group.challenge ? challengeName(group.rows[0])
+          : group.kind === 'linking' ? msg('正在关联赛题…', 'Linking challenge…')
+            : msg('未关联赛题', 'Unlinked tasks')),
+        h('div', null, group.rows.sort(byRecent).map((row) => h('button', {
+          type: 'button', key: row.childId, className: 'pg-workspace-task', 'data-task-id': row.childId,
+          ref: rowRefs ? (node) => { if (node) rowRefs.set(row.childId, node); else rowRefs.delete(row.childId); } : undefined,
+          'aria-pressed': row.childId === selectedTask, onClick: () => onSelect(row),
+        },
+        h('span', { className: 'pg-workspace-task-heading' },
+          h('span', { className: 'pg-workspace-task-dot', 'data-tone': taskTone(row), 'aria-hidden': true }),
+          h('strong', null, row.label || row.childId),
+          row.source === 'controller-direct'
+            ? h('span', { className: 'pg-workspace-task-tag', 'data-source': 'controller-direct' }, msg('主控直做', 'Direct'))
+            : row.source === 'standalone'
+              ? h('span', { className: 'pg-workspace-task-tag', 'data-source': 'standalone' },
+                row.reassigned ? msg('已改绑', 'Reassigned') : row.recognition === 'auto' ? msg('自动识别', 'Auto') : msg('独立对话', 'Standalone'))
+              : null,
+          h('span', { className: 'pg-sr-only' }, ` · ${taskState(row)}`)),
+        !compact ? h('span', { className: 'pg-workspace-task-summary' }, taskCaption(row)) : null)))))))),
+    compact && typeof onResizeList === 'function' ? h('div', {
+      className: 'pg-workspace-tasks-splitter',
+      role: 'separator',
+      tabIndex: 0,
+      'aria-orientation': 'horizontal',
+      'aria-label': msg('调节任务速览高度', 'Resize workspace task list'),
+      'aria-valuemin': QUICK_LIST_MIN_HEIGHT,
+      'aria-valuemax': QUICK_LIST_MAX_HEIGHT,
+      'aria-valuenow': Math.round(clampedHeight),
+      'data-dragging': dragging ? 'true' : undefined,
+      title: msg('上下拖拽调节高度，双击恢复默认', 'Drag vertically to resize, double-click to reset'),
+      onDoubleClick: () => resize(QUICK_LIST_DEFAULT_HEIGHT),
+      onKeyDown: (event) => {
+        const next = {
+          ArrowDown: clampedHeight + 24,
+          ArrowUp: clampedHeight - 24,
+          Home: QUICK_LIST_MIN_HEIGHT,
+          End: QUICK_LIST_MAX_HEIGHT,
+        }[event.key];
+        if (next !== undefined) {
+          event.preventDefault();
+          resize(next);
+        }
       },
-      h('span', { className: 'pg-workspace-task-heading' },
-        h('span', { className: 'pg-workspace-task-dot', 'data-tone': taskTone(row), 'aria-hidden': true }),
-        h('strong', null, row.label || row.childId),
-        h('span', { className: 'pg-sr-only' }, ` · ${taskState(row)}`)),
-      !compact ? h('span', { className: 'pg-workspace-task-summary' }, taskCaption(row)) : null)))))));
+      onPointerDown: (event) => {
+        const measured = listRef.current?.getBoundingClientRect?.().height;
+        const startHeight = measured > 0
+          ? Math.min(QUICK_LIST_MAX_HEIGHT, Math.max(QUICK_LIST_MIN_HEIGHT, measured))
+          : clampedHeight;
+        dragRef.current = { y: event.clientY, height: startHeight };
+        setDragging(true);
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      },
+      onPointerMove: (event) => {
+        if (!dragRef.current) return;
+        resize(dragRef.current.height + (event.clientY - dragRef.current.y));
+      },
+      onPointerUp: endDrag,
+      onPointerCancel: endDrag,
+      onLostPointerCapture: endDrag,
+    }) : null);
 }
 
-export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot }) {
+function challengeOptionKey(challenge) {
+  return challenge?.id && challenge?.baseUrl ? JSON.stringify([challenge.baseUrl, challenge.id]) : '';
+}
+
+function challengeOptionLabel(challenge) {
+  return msg(challenge?.titleZh || challenge?.title, challenge?.title || challenge?.titleZh) || challenge?.id || '';
+}
+
+export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot, availableChallenges = [], onHideAutoStandalone, onReassignAutoStandalone }) {
   const language = usePluginLanguage();
   const [copyError, setCopyError] = React.useState('');
   const [copiedKey, setCopiedKey] = React.useState('');
@@ -90,8 +214,33 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
   const open = async () => {
     setCopyError('');
     try { await openConversation(); }
-    catch { if (scope.isCurrent()) setCopyError(msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')); }
+    catch {
+      if (scope.isCurrent()) {
+        setCopyError(row?.source === 'standalone'
+          ? msg('无法打开独立对话，请重试。', 'Could not open the standalone chat. Try again.')
+          : msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.'));
+      }
+    }
   };
+  const openConversationLabel = row?.source === 'controller-direct'
+    ? msg('返回主控对话', 'Return to controller chat')
+    : row?.source === 'standalone'
+      ? msg('打开独立对话', 'Open standalone chat')
+      : msg('打开子智能体对话', 'Open subagent chat');
+  const isAutoStandalone = row?.source === 'standalone' && row?.recognition === 'auto';
+  const originalChallenge = isAutoStandalone ? (row.originalChallenge ?? row.challenge) : null;
+  const originalKey = challengeOptionKey(originalChallenge);
+  const currentOverrideKey = isAutoStandalone && row.reassigned ? challengeOptionKey(row.challenge) : '';
+  const reassignOptions = [];
+  if (isAutoStandalone) {
+    const seen = new Set(originalKey ? [originalKey] : []);
+    for (const candidate of [...availableChallenges, ...(row.reassigned && row.challenge ? [row.challenge] : [])]) {
+      const key = challengeOptionKey(candidate);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      reassignOptions.push(candidate);
+    }
+  }
   const evidence = row && taskEvidence(row);
   const output = row && currentReply(row);
   const historicalSummary = !output && row?.state === 'settled' && row.terminalText ? historicalExcerpt(row.terminalText) : '';
@@ -138,7 +287,7 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
           time.duration ? msg(`本轮开始于 ${time.title} · 本轮用时 ${time.duration}`, `Run started ${time.title} · Current run ${time.duration}`) : time.label) : null),
       captionText && !genericHistoricalCaption && !duplicateHistoricalCaption ? h('p', { className: 'pg-note' }, captionText) : null,
       h('div', { className: 'pg-actions pg-inspector-actions' },
-        openConversation ? h('button', { type: 'button', className: 'pg-button pg-inspector-primary', onClick: open }, msg('打开子智能体对话', 'Open subagent chat')) : null,
+        openConversation ? h('button', { type: 'button', className: 'pg-button pg-inspector-primary', onClick: open }, openConversationLabel) : null,
         openHistory ? h('button', { type: 'button', className: 'pg-button', onClick: openHistory }, msg('查看提交记录', 'View submission history')) : null),
       output || historicalSummary ? h('section', { className: 'pg-controller-result' },
         h('div', { className: 'pg-controller-result-head' },
@@ -150,10 +299,41 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
           : h(React.Fragment, null,
             h('p', { className: 'pg-controller-historical-summary' }, historicalSummary),
             h('p', { className: 'pg-inspector-footnote' }, historicalFootnote))) :
-        h('p', { className: 'pg-note' }, row.state === 'running' ? msg('原任务正在执行，结果将在回传后显示。', 'The task is running. Its result will appear after it returns.')
-          : row.state === 'ended' ? msg('本轮已结束，暂未取得回复正文。', 'This run ended without a readable reply.')
-          : row.terminalText ? msg('本轮运行尚未核实，历史通知中暂无可摘录正文，可展开下方原始通知查看。', 'The current run is unverified. No readable excerpt was found in the historical notification; expand the raw notification below.')
-            : msg('尚未取得本轮运行记录，这不表示任务失败。', 'No current run record is available. This does not mean the task failed.')),
+        h('p', { className: 'pg-note' }, row.source === 'controller-direct'
+          ? msg('该赛题由主控对话直接处理，点击上方按钮返回主控对话查看完整过程。', 'This challenge is handled directly in the controller chat. Return to the controller chat above to view the full conversation.')
+          : row.source === 'standalone'
+            ? (row.recognition === 'auto'
+              ? msg('该独立对话通过读取赛题或提交工具自动识别。如识别有误，可在下方隐藏或改绑赛题。', 'This standalone chat was auto-recognized from Playground challenge or submission reads. Hide or reassign it below if needed.')
+              : msg('该对话为当前工作区内的独立参赛任务，点击上方按钮打开原对话。', 'This is a standalone challenge task in this workspace. Open its chat above to continue.'))
+            : row.state === 'running' ? msg('原任务正在执行，结果将在回传后显示。', 'The task is running. Its result will appear after it returns.')
+            : row.state === 'ended' ? msg('本轮已结束，暂未取得回复正文。', 'This run ended without a readable reply.')
+            : row.terminalText ? msg('本轮运行尚未核实，历史通知中暂无可摘录正文，可展开下方原始通知查看。', 'The current run is unverified. No readable excerpt was found in the historical notification; expand the raw notification below.')
+              : msg('尚未取得本轮运行记录，这不表示任务失败。', 'No current run record is available. This does not mean the task failed.')),
+      isAutoStandalone && (onHideAutoStandalone || onReassignAutoStandalone) ? h('section', { className: 'pg-inspector-override', 'data-override-section': 'auto-standalone', 'aria-label': msg('自动识别调整', 'Auto-recognition overrides') },
+        onReassignAutoStandalone ? h('label', { className: 'pg-inspector-reassign' },
+          h('span', null, msg('改绑赛题', 'Reassign')),
+          h('select', {
+            'aria-label': msg('改绑赛题', 'Reassign challenge'),
+            value: currentOverrideKey,
+            onChange: (event) => {
+              const nextKey = event.target.value;
+              if (!nextKey) { onReassignAutoStandalone(row.childId, null); return; }
+              const chosen = reassignOptions.find((item) => challengeOptionKey(item) === nextKey);
+              if (chosen) onReassignAutoStandalone(row.childId, chosen);
+            },
+          },
+          h('option', { value: '' }, originalChallenge
+            ? msg(`自动识别：${challengeOptionLabel(originalChallenge)}`, `Auto: ${challengeOptionLabel(originalChallenge)}`)
+            : msg('自动识别（原赛题）', 'Auto-recognized (original)')),
+          reassignOptions.map((item) => {
+            const key = challengeOptionKey(item);
+            return h('option', { key, value: key }, challengeOptionLabel(item));
+          }))) : null,
+        onHideAutoStandalone ? h('button', {
+          type: 'button',
+          className: 'pg-button',
+          onClick: () => onHideAutoStandalone(row.childId),
+        }, msg('隐藏此识别', 'Hide')) : null) : null,
       !historicalSummary && reason ? h('p', { className: 'pg-note' }, row.state === 'settled' ? msg('上次运行：', 'Previous run: ') : '', reason.detail) : null,
       cwd ? h('details', { className: 'pg-controller-directory' },
         h('summary', null, msg('工作目录', 'Working directory')),
@@ -173,8 +353,8 @@ function challengeName(row) {
 }
 
 export function controllerWorkflowTasks(rows, sessions, archivedIds, controllerId, includeCached = false) {
-  return (rows ?? []).flatMap(({ childId, mode, category, state: rowState, challenge }) => {
-    if (mode === 'external' || category === 'maintenance' || archivedIds?.includes(childId)) return [];
+  return (rows ?? []).flatMap(({ childId, mode, source, category, state: rowState, challenge }) => {
+    if (mode === 'external' || mode === 'controller-direct' || source === 'controller-direct' || category === 'maintenance' || archivedIds?.includes(childId)) return [];
     const info = sessions.byId[childId];
     if (info?.parentId && info.parentId !== controllerId) return [];
     const values = controllerTaskProjection(sessions, childId, challenge, includeCached);
