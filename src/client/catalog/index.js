@@ -381,6 +381,9 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     : msg(`时间：${time}`, `Dates: ${time}`);
   const infoName = [competitionName(selectedCompetition), periodName(selectedPeriod)].filter(Boolean).join(' · ');
   const endAt = schedule?.endAt;
+  const contestContext = !savedOnly && selectedCompetition && shownList?.filters.season === season && infoStatus === 'ended'
+    ? { contestStatus: infoStatus, contestEndAt: endAt }
+    : undefined;
   const endTime = typeof endAt === 'string' && /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(endAt) ? Date.parse(endAt) : NaN;
   const daysLeft = Math.ceil((endTime - Date.now()) / 86_400_000);
   const periodTotal = selectedPeriod?.count ?? shownList?.periodTotal ?? (!group && !search.trim() && !origin && !discipline ? total : undefined);
@@ -534,9 +537,9 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         const id = String(item.id);
         const progressLines = progressSummary(progressFor(item, tracked.has(id) ? historyById?.[id] : undefined), msg);
         const itemGroup = groupFor(item);
-        const lifecycle = challengeLifecycleNotice(item);
-        const status = lifecycle ? lifecycle.pillLabel : (item.status && (locales[currentLanguage()].states[item.status] || item.status));
-        const badgeTone = lifecycle ? lifecycle.tone : statusTone(item.status);
+        const lifecycle = challengeLifecycleNotice(item, contestContext);
+        const status = lifecycle && !lifecycle.keepOriginalBadge ? lifecycle.pillLabel : (item.status && (locales[currentLanguage()].states[item.status] || item.status));
+        const badgeTone = lifecycle && !lifecycle.keepOriginalBadge ? lifecycle.tone : statusTone(item.status);
         const difficulty = Number.isFinite(item.difficulty) ? item.difficulty : undefined;
         const attempts = Number.isFinite(item.attempts) ? item.attempts : undefined;
         return h('article', { className: 'pg-card pg-challenge', key: item.id,
@@ -565,6 +568,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         ref: (node) => { latest.more = node; } }, busy === 'more' ? msg('正在加载…', 'Loading…') : msg('加载更多', 'Load more')) : null),
     // Keyed by challenge, so opening another card (or reopening this one) mounts a fresh drawer that reads again.
     detail ? h(ChallengeDetailDrawer, { key: String(detail.id), challenge: detail, renderFactorySlot, query, handoff: catalogHandoff, requestTask, competition: infoName, group: groupFor(detail),
+      contestStatus: contestContext?.contestStatus, contestEndAt: contestContext?.contestEndAt,
       progress: detailProgress, account, baseUrl: webBase, close: () => setDetail(null),
       focusFallback: () => [latest.details.get(String(detail.id)), latest.heading] }) : null);
 }

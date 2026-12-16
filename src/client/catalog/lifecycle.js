@@ -35,9 +35,35 @@ export function formatShortLifecycleTime(value) {
   );
 }
 
-export function challengeLifecycleNotice(challenge, now) {
-  const state = challengeLifecycleState(challenge, now);
-  if (state === 'open') return null;
+export function challengeLifecycleNotice(challenge, optionsOrNow) {
+  const options = optionsOrNow && typeof optionsOrNow === 'object' && !(optionsOrNow instanceof Date)
+    ? optionsOrNow
+    : { now: optionsOrNow };
+  const state = challengeLifecycleState(challenge, options.now);
+  if (state === 'open') {
+    if (options.contestStatus !== 'ended') return null;
+    const endAt = options.contestEndAt;
+    const fullTime = endAt ? formatLifecycleTime(endAt) : '';
+    return {
+      state: 'contest_ended',
+      tone: 'neutral',
+      keepOriginalBadge: true,
+      timestamp: endAt,
+      cardNotice: msg(
+        '所属赛事已结束 · 题面仍开放赛后练习与提交',
+        'Competition round ended · Challenge remains open for post-contest practice and submissions',
+      ),
+      drawerNotice: fullTime
+        ? msg(
+          `所属赛事期次已结束（结束时间：${fullTime}），但本题仍处于开放状态，可正常练习与提交（通常不计入原赛事期次排名）。`,
+          `This competition round has ended (ended ${fullTime}), but this challenge remains open for practice and submissions (typically outside the ended round’s ranking).`,
+        )
+        : msg(
+          '所属赛事期次已结束，但本题仍处于开放状态，可正常练习与提交（通常不计入原赛事期次排名）。',
+          'This competition round has ended, but this challenge remains open for practice and submissions (typically outside the ended round’s ranking).',
+        ),
+    };
+  }
   if (state === 'unstarted') {
     const startAt = challengeStartTime(challenge);
     const shortTime = startAt ? formatShortLifecycleTime(startAt) : '';

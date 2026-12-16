@@ -938,3 +938,49 @@ test('[081] challenge detail drawer shows soft lifecycle notices for unstarted a
     }
   }
 });
+
+test('[081] challenge detail drawer shows informational contest_ended banner with open badge when an open challenge belongs to an ended round', async (t) => {
+  fakeDocument(t);
+  const competitionTable = [{
+    kind: 'competition',
+    id: 'scientific-facilities',
+    nameZh: '大科学装置专项赛',
+    nameEn: 'Scientific Facilities Challenge',
+    status: 'ended',
+    defaultPeriod: '2',
+    periods: [{ slug: '2', labelZh: '第二期', labelEn: 'Period 2', status: 'ended', endAt: '2026-11-28T20:00:00+08:00' }],
+  }];
+  for (const [lang, expectedBanner, expectedBadge] of [
+    ['zh', /所属赛事期次已结束（结束时间：2026 年 11 月 28 日 20:00（北京时间）），但本题仍处于开放状态/, '开放'],
+    ['en', /This competition round has ended \(ended 2026-11-28 20:00 \(Beijing time\)\), but this challenge remains open/, 'Open'],
+  ]) {
+    const browser = lang === 'en' ? { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } } : {};
+    const card = { ...challengeCard, status: 'open' };
+    const detail = challengeDetail({ status: 'open' });
+    const f = await clientFixture(t, {
+      connection: {
+        rpc: {
+          call: async (_route, _method, { args: { input } }) => (input.action === 'challenge'
+            ? { ok: true, value: detail }
+            : { ok: true, value: { webBase: 'https://play.bohrium.com', competitionTable, challenges: { items: [card] } } }),
+        },
+      },
+    }, browser);
+    const baseCatalog = f.workbench('s1', true, { start: () => {} }).catalog;
+    const catalog = { ...baseCatalog, props: { ...baseCatalog.props, destination: { value: 'competition:scientific-facilities', period: '2' } } };
+    await f.mount(catalog);
+    const catTree = f.render(catalog.type, catalog.props);
+    f.find(catTree, buttonLabelled(lang === 'zh' ? '查看详情' : 'View details')).props.onClick();
+    const drawerEl = f.find(f.render(catalog.type, catalog.props), (n) => n.type?.name === 'ChallengeDetailDrawer');
+    await f.mount(drawerEl);
+    const drawerTree = f.render(drawerEl.type, drawerEl.props);
+
+    const banner = f.find(drawerTree, (n) => n.props?.className === 'pg-detail-lifecycle-notice');
+    assert.ok(banner, `renders contest_ended drawer banner (${lang})`);
+    assert.equal(banner.props['data-lifecycle'], 'contest_ended', lang);
+    assert.match(text(banner), expectedBanner, lang);
+    const openBadge = f.find(drawerTree, (n) => n.props?.className === 'pg-badge' && n.props['data-tone'] === 'open');
+    assert.ok(openBadge, `keeps green open badge (${lang})`);
+    assert.equal(text(openBadge), expectedBadge, lang);
+  }
+});

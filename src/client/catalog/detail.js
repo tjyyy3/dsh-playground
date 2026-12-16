@@ -85,7 +85,7 @@ function challengeOverview(detail, progress, renderFactorySlot) {
   ];
 }
 
-function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, onRequestSubmit, requestSubmitDisabled, onReturnToChat, competition, group, progress, account, baseUrl, close, focusFallback, initialTab = 'overview' }) {
+function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, requestTask, onRequestSubmit, requestSubmitDisabled, onReturnToChat, competition, group, contestStatus, contestEndAt, progress, account, baseUrl, close, focusFallback, initialTab = 'overview' }) {
   const [detail, setDetail] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
@@ -178,9 +178,9 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   };
   const shown = detail || challenge;
   const title = msg(shown.titleZh || shown.title, shown.title || shown.titleZh) || challengeId;
-  const lifecycle = challengeLifecycleNotice(shown);
-  const statusLabel = lifecycle ? lifecycle.pillLabel : (shown.status && (locales[currentLanguage()].states[shown.status] || shown.status));
-  const badgeTone = lifecycle ? lifecycle.tone : statusTone(shown.status);
+  const lifecycle = challengeLifecycleNotice(shown, { contestStatus, contestEndAt });
+  const statusLabel = lifecycle && !lifecycle.keepOriginalBadge ? lifecycle.pillLabel : (shown.status && (locales[currentLanguage()].states[shown.status] || shown.status));
+  const badgeTone = lifecycle && !lifecycle.keepOriginalBadge ? lifecycle.tone : statusTone(shown.status);
   const source = { benchmark: msg('基准', 'Benchmark'), community: msg('社区', 'Community'),
     hackathon: msg('黑客松', 'Hackathon'), arena: msg('竞技场', 'Arena') };
   const facts = [competition, group || shown.discipline, shown.origin && msg(`来源 · ${Object.hasOwn(source, shown.origin) ? source[shown.origin] : shown.origin}`,

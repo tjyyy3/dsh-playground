@@ -838,3 +838,52 @@ test('[081] catalog cards show soft unstarted and closed notices in zh/en while 
     assert.deepEqual(cardIds(filtered), ['c-open'], lang);
   }
 });
+
+test('[081] open challenges inside an ended competition show a gentle contest_ended notice while keeping the open badge and open-only visibility', async (t) => {
+  const competitionTable = [{
+    kind: 'competition',
+    id: 'scientific-facilities',
+    nameZh: '大科学装置专项赛',
+    nameEn: 'Scientific Facilities Challenge',
+    status: 'ended',
+    defaultPeriod: '2',
+    periods: [{ slug: '2', labelZh: '第二期', labelEn: 'Period 2', status: 'ended', endAt: '2026-11-28T20:00:00+08:00' }],
+  }];
+  const items = [
+    { id: 'c-open-post', title: 'XAS Open Challenge', titleZh: 'XAS 开放题', status: 'open', webUrl: 'https://play.bohrium.com/challenge/c-open-post' },
+    { id: 'c-closed-post', title: 'Closed Challenge', titleZh: '已关闭题', status: 'closed', webUrl: 'https://play.bohrium.com/challenge/c-closed-post' },
+  ];
+  for (const [lang, expected] of [
+    ['zh', { openPill: '开放', closedPill: '已截止', contestNote: /所属赛事已结束 · 题面仍开放赛后练习与提交/, closedNote: /已截止 · 仍可本地练习/, openOnly: '只看开放' }],
+    ['en', { openPill: 'Open', closedPill: 'Closed', contestNote: /Competition round ended · Challenge remains open for post-contest practice and submissions/, closedNote: /Closed · Local practice allowed/, openOnly: 'Open only' }],
+  ]) {
+    const browser = lang === 'en' ? { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } } : {};
+    const f = await clientFixture(t, {
+      connection: { rpc: { call: async () => ({ ok: true, value: { webBase: 'https://play.bohrium.com', competitionTable, challenges: { items, total: 2, hasMore: false } } }) } },
+    }, browser);
+    const { catalog } = f.workbench('s1', true, { start: () => {} });
+    const panel = await f.mount({ ...catalog, props: { ...catalog.props, destination: { value: 'competition:scientific-facilities', period: '2' } } });
+    const cards = findAll(panel, (node) => node.type === 'article');
+    assert.equal(cards.length, 2, lang);
+
+    // Open challenge in an ended round keeps its original green Open badge and shows the informational contest_ended notice.
+    const openNotice = f.find(cards[0], (node) => node.props?.className === 'pg-lifecycle-notice');
+    assert.equal(openNotice.props['data-lifecycle'], 'contest_ended', lang);
+    assert.match(text(openNotice), expected.contestNote, lang);
+    const openBadge = f.find(cards[0], (node) => node.props?.className === 'pg-badge');
+    assert.equal(text(openBadge), expected.openPill, lang);
+    assert.equal(openBadge.props['data-tone'], 'open', lang);
+
+    // Challenge-level closed state still takes precedence over contest_ended.
+    const closedNotice = f.find(cards[1], (node) => node.props?.className === 'pg-lifecycle-notice');
+    assert.equal(closedNotice.props['data-lifecycle'], 'closed', lang);
+    assert.match(text(closedNotice), expected.closedNote, lang);
+    assert.ok(text(cards[1]).includes(expected.closedPill), lang);
+
+    // Open-only filter keeps the post-contest open challenge visible while hiding the closed one.
+    const openCheckbox = f.find(panel, (node) => node.type === 'label' && text(node).includes(expected.openOnly));
+    f.find(openCheckbox, (node) => node.type === 'input').props.onChange({ target: { checked: true } });
+    const filtered = f.render(catalog.type, catalog.props);
+    assert.deepEqual(cardIds(filtered), ['c-open-post'], lang);
+  }
+});
