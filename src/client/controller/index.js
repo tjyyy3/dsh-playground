@@ -87,7 +87,7 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
   const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
   const viewRequest = useStore?.((value) => value.viewRequest);
   const [localStage, setLocalStage] = React.useState(null);
-  const [copiedPendingId, setCopiedPendingId] = React.useState(null);
+  const [copiedPending, setCopiedPending] = React.useState(null);
   const requested = stage ?? (localStage?.sessionId === sessionId ? localStage.view : 'chat');
   const setStage = onStageChange ?? ((view) => setLocalStage({ sessionId, view }));
   const showTrajectory = trajectoryAvailable;
@@ -106,13 +106,22 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
   }, [pendingDraft?.id, pendingDraft?.fallback, displayed, phase, sessionId, expectedId, initializeDraft]);
   const pendingDraftFallback = pendingDraft?.fallback ? h('div', { className: 'pg-controller-delegation-notice', role: 'status' },
     h('strong', null, msg('分析指令已就绪', 'Analysis prompt ready')),
-    h('span', { title: pendingDraft.prompt }, msg('输入框暂不可自动预填，可复制后粘贴发送给主控。', 'Could not prefill the composer. Copy and paste the prompt to the controller.')),
+    h('span', { title: pendingDraft.prompt }, copiedPending?.id === pendingDraft.id && copiedPending.status === 'failed'
+      ? pendingDraft.prompt
+      : msg('输入框暂不可自动预填，可复制后粘贴发送给主控。', 'Could not prefill the composer. Copy and paste the prompt to the controller.')),
     h('button', { type: 'button', className: 'pg-button', onClick: async () => {
       try {
-        await navigator.clipboard?.writeText(pendingDraft.prompt);
-        setCopiedPendingId(pendingDraft.id);
-      } catch {}
-    } }, copiedPendingId === pendingDraft.id ? msg('✓ 已复制', '✓ Copied') : msg('复制提示词', 'Copy prompt')),
+        if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+        await navigator.clipboard.writeText(pendingDraft.prompt);
+        setCopiedPending({ id: pendingDraft.id, status: 'copied' });
+      } catch {
+        setCopiedPending({ id: pendingDraft.id, status: 'failed' });
+      }
+    } }, copiedPending?.id === pendingDraft.id && copiedPending.status === 'copied'
+      ? msg('✓ 已复制', '✓ Copied')
+      : copiedPending?.id === pendingDraft.id && copiedPending.status === 'failed'
+        ? msg('请选中复制', 'Select to copy')
+        : msg('复制提示词', 'Copy prompt')),
     h('button', { type: 'button', className: 'pg-controller-icon', 'aria-label': msg('关闭提示', 'Dismiss notice'),
       onClick: () => onDismissPendingDraft?.() }, lineIcon('M4 4l8 8M12 4l-8 8'))) : null;
   const view = displayed === 'trajectory' ? trajectoryView : chatView;
@@ -1062,7 +1071,7 @@ function ControllerPanel(props) {
   const collaboration = {
     stage: controllerStage,
     delegationNotice,
-    pendingDraft: pendingDraft?.workspaceId === workspaceId ? pendingDraft : null,
+    pendingDraft: view === 'controller' && pendingDraft?.workspaceId === workspaceId ? pendingDraft : null,
     onPendingDraftResult: handlePendingDraftResult,
     onDismissPendingDraft: () => setPendingDraft(null),
     starterContext: resolveControllerStarterContext({ taskRows, workflowTasks, attemptsByChallenge, knownLinks, validations,
