@@ -2194,3 +2194,57 @@ test('[panorama] workspace scan discovers standalone explicit/auto chats and con
   assert.equal(resolvedDirect.ok, false);
   assert.equal(resolvedDirect.error.code, 'child_task_unavailable');
 });
+
+test('[B24] live unlinked delegated child falls back to its own observed challenge in panorama while keeping explicit lookup strict', async (t) => {
+  const f = await fixture(t);
+  const { sessionId } = await open(f.controller);
+  const baseUrl = f.client.baseUrl;
+  const controllerEntry = f.live.get(sessionId);
+  f.options.children = [{ id: 'fresh-child', mode: 'continuable', label: 'Fresh solver', createdAt: 100 }];
+
+  // Controller observed ch-race when starting, and spawned fresh-child which already called playground_get_challenge
+  // before the controller's next turn calls playground_controller_link_task.
+  let controllerObs = observedProjection.init({ id: sessionId }, 0);
+  controllerObs = observedProjection.apply(controllerObs, {
+    seq: 1, time: 1000, type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_challenge', playground: { ok: true, id: 'ch-race', baseUrl, title: 'Race Challenge', titleZh: '并发赛题' } } },
+  });
+  controllerEntry.observed = controllerObs;
+
+  let childObs = observedProjection.init({ id: 'fresh-child' }, 0);
+  childObs = observedProjection.apply(childObs, {
+    seq: 1, time: 1500, type: 'tool/result',
+    data: { meta: { playgroundToolName: 'playground_get_challenge', playground: { ok: true, id: 'ch-race', baseUrl, title: 'Race Challenge', titleZh: '并发赛题' } } },
+  });
+  const childSession = { id: 'fresh-child' };
+  f.live.set('fresh-child', { agent: { id: 'fresh-child', status: 'running', session: childSession }, observed: childObs });
+
+  const origStateOf = f.ctx.sessionProjections.stateOf;
+  f.ctx.sessionProjections.stateOf = (session, key) => {
+    if (key === observedKey) return f.live.get(session.id)?.observed;
+    if (session.id === 'fresh-child' && key === 'playgroundTask') return { task: null };
+    return origStateOf(session, key);
+  };
+
+  const panorama = await f.controller.tasks({ workspaceId: 'one', sessionId });
+  assert.equal(panorama.kind, 'ready');
+  const childRow = panorama.rows.find((row) => row.childId === 'fresh-child');
+  assert.equal(childRow?.challenge?.id, 'ch-race');
+  assert.equal(childRow?.challenge?.titleZh, '并发赛题');
+  assert.equal(childRow?.challengeSource, 'observed');
+  assert.equal(panorama.rows.some((row) => row.source === 'controller-direct' && row.challenge?.id === 'ch-race'), false,
+    'running observed delegated child suppresses duplicate controller-direct row');
+
+  // Once the unlinked observed child ends without ever being explicitly linked, controller-direct is preserved.
+  f.live.get('fresh-child').agent.status = 'idle';
+  const afterEnd = await f.controller.tasks({ workspaceId: 'one', sessionId });
+  assert.equal(afterEnd.rows.some((row) => row.source === 'controller-direct' && row.challenge?.id === 'ch-race'), true,
+    'ended unlinked observed child does not suppress controller-direct evidence');
+
+  // Strict lookup (includePanorama: false / challengeTasks) must NOT fabricate explicit links.
+  const strict = await f.controller.tasks({ workspaceId: 'one', sessionId, includePanorama: false });
+  assert.equal(strict.rows.find((row) => row.childId === 'fresh-child')?.challenge, undefined);
+  const lookup = await f.controller.challengeTasks({ workspaceId: 'one', sessionId, challengeId: 'ch-race' });
+  assert.deepEqual(lookup.linkedChildIds, []);
+  assert.deepEqual(lookup.rows, []);
+});

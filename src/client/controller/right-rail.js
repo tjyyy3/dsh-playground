@@ -9,57 +9,167 @@ import { attemptRefreshMs, receiptPending } from '../tasks/attempts.js';
 import { sortSubmissionRows } from '../tasks/submit-evidence.js';
 import { TaskWorkflow } from '../tasks/workflow.js';
 import { collectNoticeItems, noticeIsActive, noticeScheduleDate } from './competition-notice-state.js';
-import { calendarTime, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone, stopReasonLabels } from './task-presentation.js';
+import { calendarTime, linkingGraceRemainingMs, taskProvider, taskRowTime, taskRunningTime, taskState, taskTone, stopReasonLabels } from './task-presentation.js';
 import { localizeCaption, taskCaption } from './task-caption.js';
 import { currentReply, historicalExcerpt, taskEvidence } from './task-evidence.js';
 
-export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs }) {
+export const QUICK_LIST_MIN_HEIGHT = 64;
+export const QUICK_LIST_MAX_HEIGHT = 420;
+export const QUICK_LIST_DEFAULT_HEIGHT = 180;
+
+export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, controllerRunning = false, listHeight = QUICK_LIST_DEFAULT_HEIGHT, onResizeList }) {
   usePluginLanguage();
+  const [, setGraceTick] = React.useState(0);
+  const [dragging, setDragging] = React.useState(false);
+  const [canScrollMore, setCanScrollMore] = React.useState(false);
+  const listRef = React.useRef(null);
+  const contentRef = React.useRef(null);
+  const dragRef = React.useRef(null);
+  const clampedHeight = Math.min(QUICK_LIST_MAX_HEIGHT, Math.max(QUICK_LIST_MIN_HEIGHT, Number(listHeight) || QUICK_LIST_DEFAULT_HEIGHT));
   const groups = new Map();
+  const linking = [];
   const unlinked = [];
+  const currentNow = Date.now();
+  let earliestDeadline = Infinity;
   const taskUpdated = (row) => Math.max(0, ...[row.updatedAt, row.liveEnd?.updatedAt, row.liveEnd?.endedAt,
     row.activeSince, row.createdAt].map((stamp) => (typeof stamp === 'number' || typeof stamp === 'string')
     ? new Date(stamp).getTime() || 0 : 0));
   for (const row of rows ?? []) {
     if (!row.challenge?.id || !row.challenge?.baseUrl) {
-      unlinked.push(row);
+      const remaining = linkingGraceRemainingMs(row, { now: currentNow, controllerRunning });
+      if (remaining > 0) {
+        linking.push(row);
+        if (row.createdAt || row.activeSince) {
+          earliestDeadline = Math.min(earliestDeadline, currentNow + remaining);
+        }
+      } else {
+        unlinked.push(row);
+      }
       continue;
     }
     const key = JSON.stringify([row.challenge.baseUrl, row.challenge.id]);
     if (!groups.has(key)) groups.set(key, { key, challenge: row.challenge, rows: [] });
     groups.get(key).rows.push(row);
   }
+  const nextExpiry = Number.isFinite(earliestDeadline) ? Math.ceil(earliestDeadline / 250) * 250 : 0;
+  React.useEffect(() => {
+    if (!nextExpiry) return;
+    const delay = Math.max(50, nextExpiry - Date.now() + 50);
+    const timer = setTimeout(() => setGraceTick((tick) => tick + 1), delay);
+    return () => clearTimeout(timer);
+  }, [nextExpiry]);
   const byRecent = (a, b) => Number(b.state === 'running') - Number(a.state === 'running')
     || taskUpdated(b) - taskUpdated(a);
   const entries = [...groups.values()].sort((a, b) =>
     Number(b.rows.some((row) => row.state === 'running')) - Number(a.rows.some((row) => row.state === 'running'))
     || Math.max(...b.rows.map(taskUpdated)) - Math.max(...a.rows.map(taskUpdated)));
-  if (unlinked.length) entries.push({ key: 'unlinked', rows: unlinked });
-  if (!entries.length) return null;
+  if (linking.length) {
+    const firstIdleIndex = entries.findIndex((entry) => !entry.rows.some((row) => row.state === 'running'));
+    const linkingEntry = { key: 'linking', kind: 'linking', rows: linking };
+    if (firstIdleIndex === -1) entries.push(linkingEntry);
+    else entries.splice(firstIdleIndex, 0, linkingEntry);
+  }
+  if (unlinked.length) entries.push({ key: 'unlinked', kind: 'unlinked', rows: unlinked });
   const totalCount = entries.reduce((sum, group) => sum + group.rows.length, 0);
+  const entriesSignature = entries.map((group) => `${group.key}:${group.rows.map((row) => `${row.childId}:${row.label || ''}`).join(',')}`).join('|');
   const compact = Boolean(selectedTask);
+  const updateScrollCue = React.useCallback(() => {
+    const node = listRef.current;
+    if (!node) { setCanScrollMore(false); return; }
+    const overflow = node.scrollHeight - node.scrollTop - node.clientHeight > 2;
+    setCanScrollMore((previous) => previous === overflow ? previous : overflow);
+  }, []);
+  React.useLayoutEffect(() => {
+    updateScrollCue();
+    const node = listRef.current;
+    const content = contentRef.current;
+    const browser = node?.ownerDocument?.defaultView;
+    if (!node || !browser) return;
+    const observer = browser.ResizeObserver ? new browser.ResizeObserver(updateScrollCue) : null;
+    observer?.observe(node);
+    if (content) observer?.observe(content);
+    return () => observer?.disconnect();
+  }, [updateScrollCue, entriesSignature, compact, clampedHeight]);
+  if (!entries.length) return null;
+  const resize = (next) => {
+    if (typeof onResizeList !== 'function') return;
+    onResizeList(Math.min(QUICK_LIST_MAX_HEIGHT, Math.max(QUICK_LIST_MIN_HEIGHT, Math.round(next))));
+  };
+  const endDrag = () => {
+    dragRef.current = null;
+    setDragging(false);
+  };
   return h('section', { className: 'pg-workspace-tasks', 'data-rail-section': 'workspace-tasks', 'data-compact': compact, 'aria-label': msg('本工作区任务速览', 'Workspace tasks') },
     h('header', { className: 'pg-workspace-tasks-head' },
       h('h2', null, msg('本工作区任务速览', 'Workspace tasks'),
         totalCount > 1 ? h('span', { className: 'pg-workspace-tasks-count' }, ` (${totalCount})`) : null)),
-    h('div', { className: 'pg-workspace-task-groups' }, entries.map((group) => h('section', { key: group.key, className: 'pg-workspace-task-group' },
-      h('h3', null, group.challenge ? challengeName(group.rows[0]) : msg('未关联赛题', 'No linked challenge')),
-      h('div', null, group.rows.sort(byRecent).map((row) => h('button', {
-        type: 'button', key: row.childId, className: 'pg-workspace-task', 'data-task-id': row.childId,
-        ref: rowRefs ? (node) => { if (node) rowRefs.set(row.childId, node); else rowRefs.delete(row.childId); } : undefined,
-        'aria-pressed': row.childId === selectedTask, onClick: () => onSelect(row),
+    h('div', { className: 'pg-workspace-task-scroll-wrap', 'data-scroll-more': canScrollMore ? 'true' : undefined },
+      h('div', {
+        className: 'pg-workspace-task-groups',
+        ref: listRef,
+        style: compact ? { height: `${clampedHeight}px`, maxHeight: `${clampedHeight}px` } : undefined,
+        onScroll: updateScrollCue,
+      }, h('div', { className: 'pg-workspace-task-groups-inner', ref: contentRef }, entries.map((group) => h('section', { key: group.key, className: 'pg-workspace-task-group', 'data-group': group.kind || 'challenge' },
+        h('h3', null, group.challenge ? challengeName(group.rows[0])
+          : group.kind === 'linking' ? msg('正在关联赛题…', 'Linking challenge…')
+            : msg('未关联赛题', 'Unlinked tasks')),
+        h('div', null, group.rows.sort(byRecent).map((row) => h('button', {
+          type: 'button', key: row.childId, className: 'pg-workspace-task', 'data-task-id': row.childId,
+          ref: rowRefs ? (node) => { if (node) rowRefs.set(row.childId, node); else rowRefs.delete(row.childId); } : undefined,
+          'aria-pressed': row.childId === selectedTask, onClick: () => onSelect(row),
+        },
+        h('span', { className: 'pg-workspace-task-heading' },
+          h('span', { className: 'pg-workspace-task-dot', 'data-tone': taskTone(row), 'aria-hidden': true }),
+          h('strong', null, row.label || row.childId),
+          row.source === 'controller-direct'
+            ? h('span', { className: 'pg-workspace-task-tag', 'data-source': 'controller-direct' }, msg('主控直做', 'Direct'))
+            : row.source === 'standalone'
+              ? h('span', { className: 'pg-workspace-task-tag', 'data-source': 'standalone' },
+                row.reassigned ? msg('已改绑', 'Reassigned') : row.recognition === 'auto' ? msg('自动识别', 'Auto') : msg('独立对话', 'Standalone'))
+              : null,
+          h('span', { className: 'pg-sr-only' }, ` · ${taskState(row)}`)),
+        !compact ? h('span', { className: 'pg-workspace-task-summary' }, taskCaption(row)) : null)))))))),
+    compact && typeof onResizeList === 'function' ? h('div', {
+      className: 'pg-workspace-tasks-splitter',
+      role: 'separator',
+      tabIndex: 0,
+      'aria-orientation': 'horizontal',
+      'aria-label': msg('调节任务速览高度', 'Resize workspace task list'),
+      'aria-valuemin': QUICK_LIST_MIN_HEIGHT,
+      'aria-valuemax': QUICK_LIST_MAX_HEIGHT,
+      'aria-valuenow': Math.round(clampedHeight),
+      'data-dragging': dragging ? 'true' : undefined,
+      title: msg('上下拖拽调节高度，双击恢复默认', 'Drag vertically to resize, double-click to reset'),
+      onDoubleClick: () => resize(QUICK_LIST_DEFAULT_HEIGHT),
+      onKeyDown: (event) => {
+        const next = {
+          ArrowDown: clampedHeight + 24,
+          ArrowUp: clampedHeight - 24,
+          Home: QUICK_LIST_MIN_HEIGHT,
+          End: QUICK_LIST_MAX_HEIGHT,
+        }[event.key];
+        if (next !== undefined) {
+          event.preventDefault();
+          resize(next);
+        }
       },
-      h('span', { className: 'pg-workspace-task-heading' },
-        h('span', { className: 'pg-workspace-task-dot', 'data-tone': taskTone(row), 'aria-hidden': true }),
-        h('strong', null, row.label || row.childId),
-        row.source === 'controller-direct'
-          ? h('span', { className: 'pg-workspace-task-tag', 'data-source': 'controller-direct' }, msg('主控直做', 'Direct'))
-          : row.source === 'standalone'
-            ? h('span', { className: 'pg-workspace-task-tag', 'data-source': 'standalone' },
-              row.reassigned ? msg('已改绑', 'Reassigned') : row.recognition === 'auto' ? msg('自动识别', 'Auto') : msg('独立对话', 'Standalone'))
-            : null,
-        h('span', { className: 'pg-sr-only' }, ` · ${taskState(row)}`)),
-      !compact ? h('span', { className: 'pg-workspace-task-summary' }, taskCaption(row)) : null)))))));
+      onPointerDown: (event) => {
+        const measured = listRef.current?.getBoundingClientRect?.().height;
+        const startHeight = measured > 0
+          ? Math.min(QUICK_LIST_MAX_HEIGHT, Math.max(QUICK_LIST_MIN_HEIGHT, measured))
+          : clampedHeight;
+        dragRef.current = { y: event.clientY, height: startHeight };
+        setDragging(true);
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      },
+      onPointerMove: (event) => {
+        if (!dragRef.current) return;
+        resize(dragRef.current.height + (event.clientY - dragRef.current.y));
+      },
+      onPointerUp: endDrag,
+      onPointerCancel: endDrag,
+      onLostPointerCapture: endDrag,
+    }) : null);
 }
 
 function challengeOptionKey(challenge) {

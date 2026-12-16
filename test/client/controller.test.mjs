@@ -849,10 +849,10 @@ test('[tasks-rail] summarizes each challenge and names the unassociated group', 
   const { map, f } = await codexSidebarFixture(t, undefined, { taskRows: rows });
   assert.equal(text(f.find(map(), (node) => node.props?.className === 'pg-collaboration-hub')), 'HUB 工作区主控 1 并发执行中');
   assert.equal(findAll(map(), (node) => node.props?.['data-child-id']).length, 3);
-  assert.match(text(map()), /没有对上赛题的任务.*状态未知/);
+  assert.match(text(map()), /未关联赛题.*状态未知/);
   f.find(map(), (node) => node.props?.['data-filter'] === 'running').props.onClick();
   assert.equal(f.find(map(), (node) => node.type === 'section' && node.props?.className === 'pg-collaboration-group pg-constellation-branch').props.hidden, false);
-  assert.doesNotMatch(text(map()), /没有对上赛题的任务/);
+  assert.doesNotMatch(text(map()), /未关联赛题/);
   assert.match(f.find(map(), (node) => node.type === 'section' && node.props?.className === 'pg-collaboration-group pg-constellation-branch')
     .props['aria-label'], /fixture-rail/);
   assert.equal(findAll(map(), (node) => node.props?.['data-child-id']).length, 2);

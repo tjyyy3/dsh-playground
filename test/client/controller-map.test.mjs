@@ -1692,3 +1692,61 @@ test('[panorama] snapshotRevisions refreshes controllerTasks live when sibling p
   await settle();
   assert.equal(reads, baseReads + 2, 'binding sibling playgroundTask triggers a live controllerTasks refresh');
 });
+
+test('[B23] running fiber pulse paths explicitly disable SVG fill without altering markers', async (t) => {
+  assert.match(collaborationMapCss, /\.pg-collaboration-links path\.pg-constellation-fiber-pulse\{[^}]*fill:none[;}]/);
+  assert.doesNotMatch(collaborationMapCss, /\.pg-collaboration-links path\{/);
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'active-solver', label: 'Active solver', state: 'running', challenge: railChallenge },
+  ] });
+  const { f } = panel;
+  const { resize } = attachMapGeometry(f);
+  panel.openMap(); panel.map(); resize();
+  const pulses = findAll(panel.map(), (node) => node.type === 'path' && node.props?.className === 'pg-constellation-fiber-pulse');
+  assert.ok(pulses.length >= 2);
+  for (const pulse of pulses) assert.equal(pulse.props.fill, 'none');
+});
+
+test('[B24] newly spawned unlinked running tasks show a calm linking state during grace and settle to unlinked afterwards', async (t) => {
+  const now = Date.now();
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'fresh-child', label: 'Fresh solver', state: 'running', createdAt: now - 3000 },
+    { childId: 'stale-child', label: 'Old freeform', state: 'running', createdAt: now - 120_000 },
+    { childId: 'ended-child', label: 'Done freeform', state: 'ended', createdAt: now - 2000 },
+  ] });
+  const { f } = panel;
+  const mapTree = panel.map();
+  const linkingSection = f.find(mapTree, (node) => node.type === 'section' && node.props?.['data-linking'] === true);
+  assert.ok(linkingSection);
+  assert.match(text(linkingSection), /正在关联赛题….*Fresh solver/);
+  assert.doesNotMatch(text(linkingSection), /Old freeform|Done freeform/);
+  const unlinkedSection = f.find(mapTree, (node) => node.type === 'section'
+    && node.props?.className === 'pg-collaboration-extras' && !node.props?.['data-linking']);
+  assert.ok(unlinkedSection);
+  assert.match(text(unlinkedSection), /未关联赛题/);
+  assert.match(text(unlinkedSection), /Old freeform/);
+  assert.match(text(unlinkedSection), /Done freeform/);
+  assert.doesNotMatch(text(unlinkedSection), /Fresh solver/);
+
+  // Long-running controller must NOT indefinitely keep an old (>60s) unlinked child in linking state.
+  const longPanel = await codexSidebarFixture(t, undefined, {
+    taskRows: [
+      { childId: 'fresh-with-ctrl', label: 'Fresh during controller run', state: 'running', createdAt: now - 40_000 },
+      { childId: 'ancient-with-ctrl', label: 'Old freeform during controller run', state: 'running', createdAt: now - 120_000 },
+    ],
+  });
+  longPanel.props.useSessions = (select) => select({
+    ids: ['controller'],
+    byId: { controller: { id: 'controller', workspaceId: 'ws', running: true } },
+    projectionsBySession: {},
+  });
+  const longMap = longPanel.map();
+  const longLinking = longPanel.f.find(longMap, (node) => node.type === 'section' && node.props?.['data-linking'] === true);
+  assert.ok(longLinking);
+  assert.match(text(longLinking), /Fresh during controller run/);
+  assert.doesNotMatch(text(longLinking), /Old freeform during controller run/);
+  const longUnlinked = longPanel.f.find(longMap, (node) => node.type === 'section'
+    && node.props?.className === 'pg-collaboration-extras' && !node.props?.['data-linking']);
+  assert.ok(longUnlinked);
+  assert.match(text(longUnlinked), /Old freeform during controller run/);
+});
