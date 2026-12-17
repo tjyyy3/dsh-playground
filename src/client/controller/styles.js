@@ -98,7 +98,7 @@ ${embeddedThemeCss}
   .pg-controller-switcher-dot[data-draft=true] { background:var(--pg-accent); }
   .pg-controller-switcher-menu { position:absolute; z-index:30; top:calc(100% + 6px); left:0; min-width:216px; max-width:min(300px,calc(100vw - 24px)); padding:5px; box-sizing:border-box; border:1px solid var(--pg-control-line); border-radius:10px; background:var(--pg-control); box-shadow:0 12px 32px rgba(15,23,42,.24); }
   .pg-controller-switcher-list { display:grid; gap:2px; max-height:240px; overflow:auto; }
-  .pg-controller-switcher-item,.pg-controller-switcher-new { display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; min-height:32px; padding:0 9px; border:0; border-radius:6px; background:transparent; color:var(--pg-text); font:13px/1 inherit; text-align:start; cursor:pointer; }
+  .pg-controller-switcher-item,.pg-controller-switcher-new { display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; min-height:32px; padding:0 9px; border:0; border-radius:6px; background:transparent; color:var(--pg-text); font-family:inherit; font-size:13px; line-height:1; text-align:start; cursor:pointer; }
   .pg-controller-switcher-item:hover:not(:disabled),.pg-controller-switcher-new:hover:not(:disabled) { background:var(--pg-hover); }
   .pg-controller-switcher-item[aria-checked=true] { background:var(--pg-selected); font-weight:600; }
   .pg-controller-switcher-item:disabled,.pg-controller-switcher-new:disabled { color:var(--pg-label); cursor:default; }

@@ -1210,7 +1210,7 @@ function ControllerPanel(props) {
     const owner = item?.ownerControllerId;
     if (owner) taskCountsByController[owner] = (taskCountsByController[owner] || 0) + 1;
   }
-  const controllerCount = workspaceControllers.length;
+  const showOwnerControllerTag = new Set((workspaceTasks ?? []).map((item) => item?.ownerControllerId).filter(Boolean)).size > 1;
   const controllerSwitcher = workspaceId && expectedId
     ? h(ControllerSwitcher, {
       controllers: workspaceControllers,
@@ -1304,7 +1304,7 @@ function ControllerPanel(props) {
     loading: !tasks, failed: tasks?.kind === 'unavailable', hasTasks: Boolean(workspaceTasks?.length), cwd, onClose: closeInspector,
     headingRef: (node) => { pane.inspector = node; },
     openConversation: openInspectorConversation,
-    controllerCount,
+    showOwnerControllerTag,
     onFollowUpInActive: canFollowUpInActive ? () => followUpTaskInActiveController(row) : undefined,
     openHistory: row?.challenge ? () => showHistory(row.source === 'standalone' || row.source === 'controller-direct' ? null : row, row.challenge) : undefined,
     availableChallenges,
@@ -1440,7 +1440,6 @@ function ControllerPanel(props) {
                 msg('无法打开子智能体对话，请重试。', 'Could not open the subagent chat. Try again.')) : null,
               h(WorkspaceTaskQuickList, { rows: workspaceTasks, selectedTask: row?.childId ?? '',
                 controllerRunning: sessions.byId[expectedId]?.running === true,
-                controllerCount,
                 listHeight: quickListHeight, onResizeList: resizeQuickList,
                 rowRefs: pane.quickRows, onSelect: (item) => { pane.origin = 'quick-list'; openDetailsRow(item); } }),
               taskInspector,
