@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply, presentationMeta } from '../index.js';
 import { registerTaskTools } from '../lib/host/tools.js';
-import { createWorkflow, workflowProjection } from '../lib/workflow.js';
+import { createWorkflow, SUBMISSION_EXECUTION_RULES, workflowProjection } from '../lib/workflow.js';
 import { createPlaygroundClient } from '../lib/api.js';
 import { createPlaygroundCli } from '../lib/cli.js';
 import { createSubmissionHandoff } from '../lib/submission/handoff.js';
@@ -996,22 +996,27 @@ test('the Host checks the current and saved request before dispatching reviewed 
 test('handoff, track and results distinguish retryable upload_failed from terminal evaluation_failed, bundleNotReceived and ready-without-job', async (t) => {
   const f = await fixture(t);
 
-  // 1. Dispatch prompt explicitly distinguishes retryable upload_failed vs terminal evaluation_failed / bundleNotReceived.
+  // 1. Static submission rules hold the hygiene/terminal guidance while the per-dispatch user prompt stays concise.
   const dispatched = await f.submit({ action: 'request', bundle_path: 'bundle.zip' });
   assert.equal(dispatched.status, 'dispatched');
   const promptText = f.calls[0].content[0].text;
-  assert.match(promptText, /upload_failed/);
-  assert.match(promptText, /evaluation_failed/);
-  assert.match(promptText, /bundleNotReceived/);
-  assert.match(promptText, /严禁复用原编号重传/);
-  assert.match(promptText, /bundleStatus.*ready.*jobId/);
-  assert.match(promptText, /__pycache__.*\.git/);
-  assert.match(promptText, /无 BOM 的 UTF-8/);
-  assert.match(promptText, /评测沙箱可联网/);
-  assert.match(promptText, /playground auth status/);
-  assert.match(promptText, /提交轨迹保持聚焦/);
-  assert.match(promptText, /playground_get_attempt.*scoringDetails.*report.*zeroReason.*workerStatus/);
-  assert.match(promptText, /不固定命令，不强制独立 dry-run/);
+  assert.ok(promptText.length < 700, `dispatch prompt stays concise (${promptText.length} chars)`);
+  assert.match(promptText, /playground_task track/);
+  assert.match(promptText, /bundle\.zip/);
+  assert.doesNotMatch(promptText, /"materialScopes":\[\]|"attemptIds":\[\]|"limits":\[\]/);
+  assert.match(SUBMISSION_EXECUTION_RULES, /upload_failed/);
+  assert.match(SUBMISSION_EXECUTION_RULES, /evaluation_failed/);
+  assert.match(SUBMISSION_EXECUTION_RULES, /bundleNotReceived/);
+  assert.match(SUBMISSION_EXECUTION_RULES, /严禁复用原编号重传/);
+  assert.match(SUBMISSION_EXECUTION_RULES, /bundleStatus.*ready.*jobId/);
+  assert.match(SUBMISSION_EXECUTION_RULES, /__pycache__.*\.git/);
+  assert.match(SUBMISSION_EXECUTION_RULES, /无 BOM 的 UTF-8/);
+  assert.match(SUBMISSION_EXECUTION_RULES, /评测沙箱可联网/);
+  assert.match(SUBMISSION_EXECUTION_RULES, /playground auth status/);
+  assert.match(SUBMISSION_EXECUTION_RULES, /提交轨迹保持聚焦/);
+  assert.match(SUBMISSION_EXECUTION_RULES, /playground_get_attempt.*scoringDetails.*report.*zeroReason.*workerStatus/);
+  assert.match(SUBMISSION_EXECUTION_RULES, /不固定命令，不强制独立 dry-run/);
+  assert.doesNotMatch(SUBMISSION_EXECUTION_RULES, /不要在终端里运行 playground submit|禁止.*playground submit/);
   assert.doesNotMatch(promptText, /不要在终端里运行 playground submit|禁止.*playground submit/);
 
   // 2. Retryable upload_failed guides reusing the verified attempt ID when official CLI/API allows.

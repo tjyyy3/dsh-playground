@@ -704,6 +704,7 @@ function mountWorkflowScope(state, { config, cwd = '/synthetic/workspace', crede
       stateOf(requestedSession, key) {
         assert.equal(requestedSession, session);
         if (key === 'playgroundController') return { marker: controllerMarker };
+        if (key === 'playgroundObserved') return { challenges: [] };
         assert.equal(key, 'playgroundTask');
         return state;
       },
@@ -1017,6 +1018,41 @@ test('#61 r1: no tool description or prompt context bans `playground submit` wit
   for (const entry of contexts) assert.deepEqual(unqualifiedSubmitBans(entry.text({ agent: exec.agent })), [], entry.name);
   // The helper itself catches the old wording.
   assert.equal(unqualifiedSubmitBans('Never ask the user to type a command, and never run `playground submit` in the terminal.').length, 1);
+});
+
+test('playground-submission:rules injects static submission rules for Playground tasks, controllers and subagents, and omits unrelated chats', () => {
+  const withTask = mountWorkflowScope({ task: { challengeId: 'challenge-a', mode: 'participate' }, prepared: null, receipt: null });
+  const rulesEntry = withTask.contexts.find((entry) => entry.name === 'playground-submission:rules');
+  assert.ok(rulesEntry);
+  const rulesText = rulesEntry.text({ agent: withTask.exec.agent });
+  assert.match(rulesText, /upload_failed/);
+  assert.match(rulesText, /evaluation_failed/);
+  assert.match(rulesText, /bundleNotReceived/);
+  assert.match(rulesText, /严禁复用原编号重传/);
+  assert.match(rulesText, /bundleStatus.*ready.*jobId/);
+  assert.match(rulesText, /__pycache__.*\.git/);
+  assert.match(rulesText, /无 BOM 的 UTF-8/);
+  assert.match(rulesText, /评测沙箱可联网/);
+  assert.match(rulesText, /playground auth status/);
+  assert.match(rulesText, /提交轨迹保持聚焦/);
+  assert.match(rulesText, /playground_get_attempt.*scoringDetails.*report.*zeroReason.*workerStatus/);
+  assert.match(rulesText, /不固定命令，不强制独立 dry-run/);
+
+  const plainChat = mountWorkflowScope({ task: null, prepared: null, receipt: null });
+  const plainRules = plainChat.contexts.find((entry) => entry.name === 'playground-submission:rules');
+  assert.equal(plainRules.text({ agent: plainChat.exec.agent }), '');
+  // An unrelated subagent (no Playground parent) does not receive Playground submission rules.
+  plainChat.session.header = { origin: 'subagent' };
+  assert.equal(plainRules.text({ agent: plainChat.exec.agent }), '');
+  // A subagent spawned by a Playground controller receives the static submission rules.
+  const ctrlParent = { id: 'controller-1', session: { id: 'controller-1' } };
+  plainChat.scope.agents = new Map([['controller-1', ctrlParent]]);
+  const origStateOf = plainChat.scope.sessionProjections.stateOf;
+  plainChat.scope.sessionProjections.stateOf = (s, k) => (s === ctrlParent.session
+    ? (k === 'playgroundController' ? { marker: { sessionId: 'controller-1', workspaceId: 'workspace' } } : {})
+    : origStateOf(s, k));
+  plainChat.session.header = { origin: 'subagent', parentId: 'controller-1' };
+  assert.match(plainRules.text({ agent: plainChat.exec.agent }), /bundleNotReceived/);
 });
 
 

@@ -761,30 +761,40 @@ test('[M2 Plan C] SolutionPickerDrawer shows 1-line target, auto-loads quota pre
   button(wfTree, 'Check result #42').props.onClick();
   await settle();
   assert.deepEqual(runs, [{ sessionId: controllerId, input: { action: 'results', challenge_id: challenge.id } }]);
-  // Clicking the confirmed risk button passes previewId for 1-click confirmed dispatch.
+  // Clicking the confirmed risk button passes previewId and auto-returns to controller chat once dispatched.
   const confirmBtn = button(wfTree, 'Confirm and submit via controller');
   assert.equal(confirmBtn.props.className, 'pg-button pg-risk');
-  confirmBtn.props.onClick();
+  const submitDone = confirmBtn.props.onClick();
   await settle();
   assert.equal(service.calls.length, 3);
   assert.equal(service.calls[2].input.action, 'submission');
   assert.equal(service.calls[2].input.sessionId, controllerId);
   assert.equal(service.calls[2].input.submission.challengeId, challenge.id);
   assert.equal(service.calls[2].input.submission.previewId, '11111111-1111-4111-8111-111111111111');
-  // Open controller chat and official validation sit side-by-side in the action row.
+  assert.equal(returnedToChat, 0, 'does not navigate before dispatch completes');
+  await service.reply(2, { ok: true, status: 'dispatched', submission: { requestId: 'req-1', status: 'dispatched' } });
+  await submitDone;
+  assert.equal(returnedToChat, 1, 'auto-navigates to Playground controller chat after submit dispatches');
+  assert.equal(closed, 1);
+  assert.deepEqual(openedTasks, []);
+  // Open controller chat and official validation sit side-by-side in the action row; preflight also auto-navigates on dispatch.
   const actionsRow = find(wfTree, (node) => node.props?.className === 'pg-actions');
   const openBtn = button(actionsRow, 'Open controller chat');
   const preflightBtn = button(actionsRow, 'Run official validation only (no submit)');
   assert.equal(openBtn.props.className, 'pg-button');
   assert.equal(preflightBtn.props.className, 'pg-button');
-  preflightBtn.props.onClick();
+  const preflightDone = preflightBtn.props.onClick();
   await settle();
   assert.equal(service.calls[3].input.action, 'preflight');
   assert.equal(service.calls[3].input.sessionId, controllerId);
-  // Open controller chat returns inside Playground controller tab instead of leaving for DSH plain session view.
+  await service.reply(3, { ok: true, status: 'dispatched' });
+  await preflightDone;
+  assert.equal(returnedToChat, 2, 'auto-navigates to Playground controller chat after preflight dispatches');
+  assert.equal(closed, 2);
+  // Open controller chat button also returns inside Playground controller tab instead of leaving for DSH plain session view.
   await openBtn.props.onClick();
-  assert.equal(returnedToChat, 1);
-  assert.equal(closed, 1);
+  assert.equal(returnedToChat, 3);
+  assert.equal(closed, 3);
   assert.deepEqual(openedTasks, []);
 });
 

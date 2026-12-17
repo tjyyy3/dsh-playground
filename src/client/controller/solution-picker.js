@@ -133,6 +133,21 @@ function ChosenSolution({ task, challenge, mode, scopeInput, solutionPicker, acc
     return solutionPicker({ ...scopeInput, action: 'submission', sessionId: task.sessionId,
       submission: { ...input, ...(task.isController ? { challengeId: scopeInput.challengeId } : {}) } });
   }, [solutionPicker, scope, task.sessionId, task.isController, scopeInput.challengeId]);
+  const open = async () => {
+    if (!eligible || !scope.isCurrent()) return;
+    setOpenError('');
+    if (task.isController && (!controllerId || task.sessionId === controllerId) && typeof onReturnToChat === 'function') {
+      onDismiss?.();
+      onReturnToChat();
+      return;
+    }
+    try {
+      await openTask(task.address || task.sessionId);
+      if (scope.isCurrent()) onDismiss?.();
+    } catch {
+      if (scope.isCurrent()) setOpenError(msg('无法打开任务对话，请重试。', 'Could not open the task chat. Try again.'));
+    }
+  };
   const preflight = async () => {
     if (!allowed || !scope.isCurrent() || scope.pending('preflight') || result?.status === 'dispatched') return;
     const operation = scope.begin('preflight');
@@ -145,6 +160,7 @@ function ChosenSolution({ task, challenge, mode, scopeInput, solutionPicker, acc
       if (operation.isCurrent()) {
         if (reply.ok === false) requestId.current = null;
         setResult(reply);
+        if (reply?.ok !== false && reply?.status === 'dispatched') void open();
       }
     } catch {
       if (operation.isCurrent()) setResult({ status: 'unknown' });
@@ -152,17 +168,6 @@ function ChosenSolution({ task, challenge, mode, scopeInput, solutionPicker, acc
       if (operation.isCurrent()) setBusy(false);
       operation.finish();
     }
-  };
-  const open = async () => {
-    if (!eligible || !scope.isCurrent()) return;
-    setOpenError('');
-    if (task.isController && (!controllerId || task.sessionId === controllerId) && typeof onReturnToChat === 'function') {
-      onDismiss?.();
-      onReturnToChat();
-      return;
-    }
-    try { await openTask(task.address || task.sessionId); }
-    catch { if (scope.isCurrent()) setOpenError(msg('无法打开任务对话，请重试。', 'Could not open the task chat. Try again.')); }
   };
   if (!refreshed) return h('div', { className: 'pg-solution-fallback' },
     h('p', { role: projectionResult?.scope === projectionScope ? 'alert' : 'status' },
@@ -204,6 +209,7 @@ function ChosenSolution({ task, challenge, mode, scopeInput, solutionPicker, acc
         controllerMode: Boolean(task.isController),
         compactSubmit: true,
         quotaPreview,
+        onDispatched: () => { void open(); },
       }, openButton, preflightOption),
       preflightStatus) : h(React.Fragment, null,
       h('h3', null, task.isController ? msg('当前工作区主控', 'Active workspace controller') : (task.title || task.sessionId)),
