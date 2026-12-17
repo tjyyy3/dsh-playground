@@ -28,11 +28,15 @@ const pickerCss = `
 .pg-solution-bridge li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--pg-control-line);border-radius:var(--pg-r6);background:var(--pg-panel)}
 .pg-solution-bridge li strong{font-size:12.5px;font-weight:600;overflow-wrap:anywhere}
 .pg-solution-bridge li .pg-button{min-height:28px;padding:3px 10px;font-size:12px}
-.pg-solution-drawer .pg-actions{display:flex;flex-wrap:wrap;gap:8px}
-.pg-solution-footer-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}
-.pg-solution-tertiary{margin-inline-start:auto;padding:4px 2px;border:0;background:transparent;color:var(--pg-muted);font:12px/1.4 inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.pg-solution-drawer .pg-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.pg-solution-drawer .pg-workflow{margin-top:12px}
+.pg-solution-tertiary{margin-inline-start:auto;padding:4px 2px;border:0;background:transparent;color:var(--pg-muted);font-family:inherit;font-size:12px;line-height:1.4;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .pg-solution-tertiary:hover:not(:disabled){color:var(--pg-text)}
 .pg-solution-tertiary:disabled{color:var(--pg-label);text-decoration:none;cursor:default}
+.pg-solution-drawer-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:18px;padding-top:12px;border-top:1px solid var(--pg-line)}
+.pg-solution-footer-link{padding:5px 8px;border:0;border-radius:var(--pg-r6);background:transparent;color:var(--pg-muted);font-family:inherit;font-size:12.5px;line-height:1.3;cursor:pointer}
+.pg-solution-footer-link:hover:not(:disabled){background:var(--pg-hover);color:var(--pg-text)}
+.pg-solution-footer-link:disabled{color:var(--pg-label);cursor:default}
 .pg-author-beta{font-size:10px;margin-inline-start:5px;color:var(--pg-muted);font-weight:400}
 `;
 
@@ -135,34 +139,35 @@ function ChosenSolution({ task, challenge, mode, scopeInput, solutionPicker, acc
   const openButton = h('button', { type: 'button', className: 'pg-button', onClick: open },
     task.isController ? msg('打开主控对话', 'Open controller chat') : msg('打开任务对话', 'Open task chat'));
   return h('section', { 'aria-label': msg('所选方案', 'Selected solution') },
-    h('h3', null, task.isController ? msg('当前工作区主控', 'Active workspace controller') : (task.title || task.sessionId)),
-    h('p', { className: 'pg-path pg-note' }, cwd),
     mode === 'submit' ? h(React.Fragment, null,
       h(TaskWorkflow, {
         sessionId: task.sessionId, state, cwd, workspaceId: task.workspaceId,
         expectedWorkspaceId: scopeInput.workspaceId, account, platformBase, running: session?.running ?? task.running,
         allowed, run, submission, submissionChanges, refreshProjections, t, activeView: true,
         controllerMode: Boolean(task.isController),
-      }),
-      h('div', { className: 'pg-solution-footer-actions' },
-        openButton,
-        h('button', {
-          type: 'button',
-          className: 'pg-solution-tertiary',
-          'data-action': 'preflight',
-          disabled: preflightDisabled,
-          onClick: preflight,
-        }, busy ? msg('正在派发预检…', 'Dispatching validation…') : msg('仅运行官方预检（不提交）', 'Run official validation only (no submit)'))),
+        compactHeader: true,
+      },
+      openButton,
+      h('button', {
+        type: 'button',
+        className: 'pg-solution-tertiary',
+        'data-action': 'preflight',
+        disabled: preflightDisabled,
+        onClick: preflight,
+      }, busy ? msg('正在派发预检…', 'Dispatching validation…') : msg('仅运行官方预检（不提交）', 'Run official validation only (no submit)'))),
       preflightStatus) : h(React.Fragment, null,
+      h('h3', null, task.isController ? msg('当前工作区主控', 'Active workspace controller') : (task.title || task.sessionId)),
+      h('p', { className: 'pg-path pg-note' }, cwd),
       h('p', null, task.isController
         ? msg('交由当前主控安排本题官方 CLI/API 校验（如 trace validate），优先委派给子智能体并在主控汇报结果；不会自动提交或消耗名额。',
           'Ask the active controller to run official CLI/API validation (such as trace validate), delegating to a subagent when available and reporting back without submitting or consuming quota.')
         : msg('请此任务 Agent 按题面运行官方 CLI/API 校验，例如 trace validate，并在原会话报告结果。材料读取沿用已有授权；若校验会产生平台写入或消耗次数，先等待用户另行确认。',
           'Ask this task Agent to run official CLI/API validation, such as trace validate, according to the statement and report in its existing chat. Material access follows existing grants. Validation that writes to the platform or consumes quota requires a separate user confirmation.')),
-      h('button', { type: 'button', className: 'pg-button', disabled: preflightDisabled,
-        onClick: preflight }, busy ? msg('正在派发…', 'Dispatching…') : msg('派发官方预检', 'Dispatch official validation')),
-      preflightStatus,
-      openButton),
+      h('div', { className: 'pg-actions' },
+        h('button', { type: 'button', className: 'pg-button', disabled: preflightDisabled,
+          onClick: preflight }, busy ? msg('正在派发…', 'Dispatching…') : msg('派发官方预检', 'Dispatch official validation')),
+        openButton),
+      preflightStatus),
     openError ? h('p', { role: 'alert' }, openError) : null);
 }
 
@@ -207,7 +212,8 @@ export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, so
       h('style', null, pickerCss),
       h('header', null, h('h2', { tabIndex: -1, ref: (node) => { focus.title = node; } },
         msg(challenge.titleZh || challenge.title, challenge.title || challenge.titleZh) || challenge.id),
-      h('button', { className: 'pg-button', type: 'button', onClick: dismiss }, msg('关闭', 'Close'))),
+      h('button', { className: 'pg-button', type: 'button', 'aria-label': msg('关闭', 'Close'), onClick: dismiss },
+        h('span', { 'aria-hidden': true }, '× '), msg('关闭', 'Close'))),
       h('p', null, defaultController
         ? msg('默认交由当前工作区主控统筹预检或提交，也可选择下方既有独立参赛对话。', 'By default, route validation or submission through the active workspace controller, or choose a legacy task chat below.')
         : msg('选择本工作区中可继续的对话，或先在工作区新建主控对话。', 'Choose an eligible chat in this workspace, or create a workspace controller first.')),
@@ -237,9 +243,9 @@ export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, so
           : task.sessionId))))),
       selected ? h(ChosenSolution, { key: JSON.stringify([workspaceId, baseUrl, challenge.id, selected.sessionId, mode, props.account]),
         ...props, challenge, task: selected, mode, scopeInput: input, solutionPicker, platformBase: baseUrl }) : null,
-      h('div', { className: 'pg-actions' },
-        h('button', { className: 'pg-button', type: 'button', onClick: () => { setSnapshot(null); setPicked(''); setRetry(retry + 1); } }, msg('刷新方案', 'Refresh solutions')),
-        requestTask ? h('button', { className: 'pg-button', type: 'button', disabled: value?.error?.code === 'scope_changed', onClick: () => {
+      h('footer', { className: 'pg-solution-drawer-footer' },
+        h('button', { className: 'pg-solution-footer-link', type: 'button', onClick: () => { setSnapshot(null); setPicked(''); setRetry(retry + 1); } }, msg('刷新方案', 'Refresh solutions')),
+        requestTask ? h('button', { className: 'pg-solution-footer-link', type: 'button', disabled: value?.error?.code === 'scope_changed', onClick: () => {
           if (!scope.isCurrent() || value?.error?.code === 'scope_changed') return;
           dismiss();
           requestTask({ id: String(challenge.id), title: challenge.title, mode: 'participate', workspaceId,

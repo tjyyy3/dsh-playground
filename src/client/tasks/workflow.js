@@ -139,7 +139,7 @@ function useAttentionPresence(report, present) {
 }
 
 function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId, running, allowed, run, submission, t: hostText, inline, renderInline, historyCount,
-  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, submissionChanges, rail, controllerDetail, controllerMode = false, refreshProjections, completionScope, reportAttention, evaluationReview, openEvaluationChat }) {
+  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, submissionChanges, rail, controllerDetail, controllerMode = false, compactHeader = false, refreshProjections, completionScope, reportAttention, evaluationReview, openEvaluationChat, children }) {
   usePluginLanguage();
   const t = resolveText(hostText);
   const task = state?.task;
@@ -429,7 +429,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
   }
   return h('section', { className: 'pg-guide pg-workflow', 'aria-label': msg('Playground 任务', 'Playground task') },
     h('style', null, css + '.pg-form{display:grid;gap:8px;margin-top:10px}.pg-field{display:grid;gap:4px;font-size:12px}.pg-input{width:100%}.pg-confirm{margin-top:10px;padding-top:10px;border-top:1px solid var(--pg-line)}.pg-path{overflow-wrap:anywhere;white-space:pre-line}.pg-advanced{margin-top:10px}'),
-    h('h3', { className: 'pg-brand' }, task ? `Playground · ${task.title}` : msg('Playground · 开始任务', 'Playground · Start task')),
+    compactHeader ? null : h('h3', { className: 'pg-brand' }, task ? `Playground · ${task.title}` : msg('Playground · 开始任务', 'Playground · Start task')),
     controllerDetail && showQuota ? h('a', { className: 'pg-button', href: '#' + quotaCard },
       lifecycleOnly ? msg('等你处理 · 确认赛题状态后提交', 'Needs your attention · Confirm submission status') : msg('等你处理 · 查看配额答复', 'Needs your attention · Review quota decision')) : null,
     task && !controllerDetail ? h('p', { className: 'pg-note pg-path' }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
@@ -441,7 +441,8 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
       materialReferences(taskControlDisabled || active),
       h('div', { className: 'pg-actions' },
         h('button', { className: 'pg-button pg-primary', disabled: taskControlDisabled || active || pendingQuota, onClick: () => act({ action: 'request', ...files }) }, msg('提交', 'Submit')),
-        receipt?.attemptId ? h('button', { className: 'pg-button', disabled: taskControlDisabled, onClick: () => act({ action: 'results' }) }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null),
+        receipt?.attemptId ? h('button', { className: 'pg-button', disabled: taskControlDisabled, onClick: () => act({ action: 'results' }) }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null,
+        children),
       historyCount && !showQuota ? h('p', { className: 'pg-note pg-submission-counts' }, historyCount) : null) : null,
     request ? h('div', { className: 'pg-confirm', role: 'status',
       ...(controllerDetail && showQuota ? { id: quotaCard, tabIndex: -1 } : {}) },
