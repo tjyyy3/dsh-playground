@@ -139,7 +139,7 @@ function useAttentionPresence(report, present) {
 }
 
 function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId, running, allowed, run, submission, t: hostText, inline, renderInline, historyCount,
-  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, submissionChanges, rail, controllerDetail, controllerMode = false, compactHeader = false, compactSubmit = false, quotaPreview, refreshProjections, completionScope, reportAttention, evaluationReview, openEvaluationChat, children }) {
+  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, submissionChanges, rail, controllerDetail, controllerMode = false, compactHeader = false, compactSubmit = false, quotaPreview, onDispatched, refreshProjections, completionScope, reportAttention, evaluationReview, openEvaluationChat, children }) {
   usePluginLanguage();
   const t = resolveText(hostText);
   const task = state?.task;
@@ -212,30 +212,35 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
           ...(result.submission ? { request: result.submission } : {}),
         });
       }
-      // The original session owns an accepted mutation even after the initiating card closes.
-      if (!mutatesSubmission || !canPublish() || (result.ok === false && !result.submission)) return result;
-      const { submissionKey: currentKey, requestId: projectedId } = committed.current;
-      const resultId = result.submission?.requestId;
-      if (currentKey === submissionKey && projectedId !== initialProjectedId && projectedId !== resultId) return;
-      if (submissionChanges?.getSnapshot().get(submissionKey) !== sharedAtStart) return;
-      const version = submissionVersion(result.submission);
-      if (submissionChanges && resultId && version !== submissionVersion(request)) {
-        // Use the Host reply while either view still has a predecessor of this submission.
-        // A different projected request or status takes precedence as soon as it arrives.
-        const previous = new Set(shared?.previous);
-        previous.add(projectedVersion);
-        previous.add(submissionVersion(request));
-        // Another view can observe the same handoff's intermediate status before this reply.
-        if (submits && ['dispatched', 'not_created', 'unknown'].includes(result.submission.status)) {
-          previous.add(submissionVersion({ requestId: resultId, status: 'dispatching' }));
+      const dispatched = submits && isCurrent() && result.ok !== false && !result.alreadyDispatched && result.submission?.status === 'dispatched';
+      try {
+        // The original session owns an accepted mutation even after the initiating card closes.
+        if (!mutatesSubmission || !canPublish() || (result.ok === false && !result.submission)) return result;
+        const { submissionKey: currentKey, requestId: projectedId } = committed.current;
+        const resultId = result.submission?.requestId;
+        if (currentKey === submissionKey && projectedId !== initialProjectedId && projectedId !== resultId) return result;
+        if (submissionChanges?.getSnapshot().get(submissionKey) !== sharedAtStart) return result;
+        const version = submissionVersion(result.submission);
+        if (submissionChanges && resultId && version !== submissionVersion(request)) {
+          // Use the Host reply while either view still has a predecessor of this submission.
+          // A different projected request or status takes precedence as soon as it arrives.
+          const previous = new Set(shared?.previous);
+          previous.add(projectedVersion);
+          previous.add(submissionVersion(request));
+          // Another view can observe the same handoff's intermediate status before this reply.
+          if (submits && ['dispatched', 'not_created', 'unknown'].includes(result.submission.status)) {
+            previous.add(submissionVersion({ requestId: resultId, status: 'dispatching' }));
+          }
+          previous.delete(version);
+          const changes = new Map(submissionChanges.getSnapshot());
+          changes.set(submissionKey, { previous, version, request: result.submission });
+          submissionChanges.set(changes);
         }
-        previous.delete(version);
-        const changes = new Map(submissionChanges.getSnapshot());
-        changes.set(submissionKey, { previous, version, request: result.submission });
-        submissionChanges.set(changes);
+        if (refreshProjections) void refreshProjections(sessionId).catch(() => {});
+        return result;
+      } finally {
+        if (dispatched) onDispatched?.(result.submission);
       }
-      if (refreshProjections) void refreshProjections(sessionId).catch(() => {});
-      return result;
     } catch (failure) {
       if (isCurrent()) update(sharedIsCurrent()
         ? { busy: false, error: failure.message, submissionFailure: submits } : { busy: false });
