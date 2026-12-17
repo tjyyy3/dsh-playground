@@ -1037,6 +1037,9 @@ test('playground-submission:rules injects static submission rules for Playground
   assert.match(rulesText, /提交轨迹保持聚焦/);
   assert.match(rulesText, /playground_get_attempt.*scoringDetails.*report.*zeroReason.*workerStatus/);
   assert.match(rulesText, /不固定命令，不强制独立 dry-run/);
+  assert.match(rulesText, /trace validate/);
+  assert.match(rulesText, /没有读取或检查任何材料/);
+  assert.match(rulesText, /不授权提交、上传、创建 attempt/);
 
   const plainChat = mountWorkflowScope({ task: null, prepared: null, receipt: null });
   const plainRules = plainChat.contexts.find((entry) => entry.name === 'playground-submission:rules');

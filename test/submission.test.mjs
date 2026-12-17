@@ -111,8 +111,8 @@ for (const route of ['CLI', 'API']) test('#74/#75: one click dispatches referenc
   assert.equal(one.submission.workspaceId, 'workspace');
   assert.equal(one.submission.workspaceRoot, f.cwd);
   const prompt = f.calls[0].content[0].text;
-  assert.match(prompt, /CLI 或 API/);
-  assert.match(prompt, /track/);
+  assert.match(prompt, /请提交当前赛题.*challenge-a/);
+  assert.match(prompt, /#12/);
   assert.doesNotMatch(prompt, /invalid material content|SYNTHETIC-TOKEN|never-log@example|stale.zip|retired-card|sha256/i);
   assert.equal(f.state().prepared, null);
   assert.equal((await f.submit(input)).alreadyDispatched, true);
@@ -177,7 +177,7 @@ for (const action of ['confirm_quota', 'cancel']) {
       assert.equal(child.delivered.length, 2);
       // This fixture runs both steps concurrently, so only the set of messages is stable.
       assert.deepEqual(new Set(f.calls.map((call) => call.content[0].text.split('\n')[0])),
-        new Set(['用户在 Playground 工作台确认了提交，交接内容随后送达。', '用户在 Playground 工作台明确请求提交当前任务。请在本会话执行本次请求，不创建任务或更换账号。']));
+        new Set(['用户在 Playground 工作台确认了提交，交接内容随后送达。', '请提交当前赛题「A」（challenge-a）。']));
     } else {
       // The child never received this request, so it only gets a round it can end.
       assert.equal(result.submission.status, 'not_created');
@@ -711,7 +711,7 @@ test('#74 r1: browser cancellation resets stranded handoffs and keeps attempts f
     assert.equal(next.status, 'dispatched');
     assert.deepEqual(next.submission.attemptIds, attemptIds);
     assert.match(f.calls[1].content[0].text, /先核对上次请求是否已在服务器创建提交/);
-    if (status === 'created') assert.match(f.calls[1].content[0].text, /"attemptIds":\[41\]/);
+    if (status === 'created') assert.match(f.calls[1].content[0].text, /既有提交编号：#41/);
   }
 });
 
@@ -1000,10 +1000,10 @@ test('handoff, track and results distinguish retryable upload_failed from termin
   const dispatched = await f.submit({ action: 'request', bundle_path: 'bundle.zip' });
   assert.equal(dispatched.status, 'dispatched');
   const promptText = f.calls[0].content[0].text;
-  assert.ok(promptText.length < 700, `dispatch prompt stays concise (${promptText.length} chars)`);
-  assert.match(promptText, /playground_task track/);
+  assert.ok(promptText.length < 260, `dispatch prompt stays human-readable and concise (${promptText.length} chars)`);
+  assert.match(promptText, /请提交当前赛题.*challenge-a/);
   assert.match(promptText, /bundle\.zip/);
-  assert.doesNotMatch(promptText, /"materialScopes":\[\]|"attemptIds":\[\]|"limits":\[\]/);
+  assert.doesNotMatch(promptText, /"challengeId"|"materialScopes"|"attemptIds"/);
   assert.match(SUBMISSION_EXECUTION_RULES, /upload_failed/);
   assert.match(SUBMISSION_EXECUTION_RULES, /evaluation_failed/);
   assert.match(SUBMISSION_EXECUTION_RULES, /bundleNotReceived/);
