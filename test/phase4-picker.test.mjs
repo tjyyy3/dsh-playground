@@ -698,10 +698,16 @@ test('[M2 Plan C] SolutionPickerDrawer shows 1-line target, auto-loads quota pre
     },
   };
   const runs = [];
+  let returnedToChat = 0;
+  let closed = 0;
+  const openedTasks = [];
   const picker = h.mount(SolutionPickerDrawer, propsFor(service.service, {
     mode: 'submit',
     useSessions: (select) => select(catalog),
     run: async (sessionId, input) => { runs.push({ sessionId, input }); return { ok: true }; },
+    openTask: (target) => openedTasks.push(target),
+    onReturnToChat: () => { returnedToChat++; },
+    close: () => { closed++; },
   }));
   await settle();
   await service.reply(0, { ok: true, tasks: [controllerEntry], external: [] });
@@ -749,6 +755,9 @@ test('[M2 Plan C] SolutionPickerDrawer shows 1-line target, auto-loads quota pre
   assert.match(text(wfTree), /Challenge total\s+3/);
   assert.match(text(wfTree), /Your account · Alice/);
   assert.match(text(wfTree), /DSH workbench and Playground CLI are signed into different accounts/);
+  // Compact drawer omits manual 4-field material inputs.
+  assert.equal(findAll(wfTree, (node) => node.type === 'input').length, 0);
+  assert.equal(find(wfTree, (node) => node.type === 'details' && node.props.className === 'pg-submit-more'), undefined);
   button(wfTree, 'Check result #42').props.onClick();
   await settle();
   assert.deepEqual(runs, [{ sessionId: controllerId, input: { action: 'results', challenge_id: challenge.id } }]);
@@ -762,20 +771,24 @@ test('[M2 Plan C] SolutionPickerDrawer shows 1-line target, auto-loads quota pre
   assert.equal(service.calls[2].input.sessionId, controllerId);
   assert.equal(service.calls[2].input.submission.challengeId, challenge.id);
   assert.equal(service.calls[2].input.submission.previewId, '11111111-1111-4111-8111-111111111111');
-  // Secondary Open controller chat stays primary-row bordered; official validation is tucked inside More options details.
-  const openBtn = button(chosen.view(), 'Open controller chat');
+  // Open controller chat and official validation sit side-by-side in the action row.
+  const actionsRow = find(wfTree, (node) => node.props?.className === 'pg-actions');
+  const openBtn = button(actionsRow, 'Open controller chat');
+  const preflightBtn = button(actionsRow, 'Run official validation only (no submit)');
   assert.equal(openBtn.props.className, 'pg-button');
-  const moreDetails = find(wfTree, (node) => node.type === 'details' && node.props.className === 'pg-submit-more');
-  assert.ok(moreDetails, 'More options details wraps material paths and official validation');
-  const preflightBtn = button(moreDetails, 'Run official validation only (no submit)');
-  assert.ok(preflightBtn);
+  assert.equal(preflightBtn.props.className, 'pg-button');
   preflightBtn.props.onClick();
   await settle();
   assert.equal(service.calls[3].input.action, 'preflight');
   assert.equal(service.calls[3].input.sessionId, controllerId);
+  // Open controller chat returns inside Playground controller tab instead of leaving for DSH plain session view.
+  await openBtn.props.onClick();
+  assert.equal(returnedToChat, 1);
+  assert.equal(closed, 1);
+  assert.deepEqual(openedTasks, []);
 });
 
-test('[M2 Plan C] multiple targets show a compact select switcher and editing materials drops previewId', async (t) => {
+test('[M2 Plan C] multiple targets show a compact select switcher and stale preview materials drop previewId', async (t) => {
   const h = sourceHarness(t);
   const service = deferredService();
   const controllerEntry = {
@@ -797,25 +810,20 @@ test('[M2 Plan C] multiple targets show a compact select switcher and editing ma
   select.props.onChange({ target: { value: task.sessionId } });
   const chosen = h.element(component(picker.view(), 'ChosenSolution'));
   await settle();
+  // Preview reports older materials than current task state; client drops previewId so Host re-verifies.
   await service.reply(1, {
     ok: true,
     preview: {
       previewId: '22222222-2222-4222-8222-222222222222',
-      materials: { trace_path: 'trace.jsonl' },
+      materials: { trace_path: 'old-trace.jsonl' },
       counts: { scope: 'current_account', counted: 0, lifetime: 1 },
       limits: [{ period: 'day', limit: 3, source: 'statement' }],
       policy: { askFirst: true, reasons: ['statement_limit'] },
     },
   });
   const wf = h.element(component(chosen.view(), 'TaskWorkflow'));
-  // Before editing, button reflects confirmed preview.
-  assert.ok(button(wf.view(), 'Confirm and submit'));
-  // Editing a material path invalidates previewId so Host re-verifies with awaiting_user.
-  const inputs = findAll(wf.view(), (node) => node.type === 'input');
-  inputs[1].props.onChange({ target: { value: 'custom-bundle.zip' } });
-  const afterEdit = wf.view();
-  button(afterEdit, 'Submit').props.onClick();
+  button(wf.view(), 'Submit').props.onClick();
   await settle();
-  assert.equal(service.calls[2].input.submission.bundle_path, 'custom-bundle.zip');
+  assert.equal(service.calls[2].input.submission.trace_path, 'trace.jsonl');
   assert.equal(service.calls[2].input.submission.previewId, undefined);
 });

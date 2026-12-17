@@ -31,7 +31,6 @@ const pickerCss = `
 .pg-solution-bridge li strong{font-size:12.5px;font-weight:600;overflow-wrap:anywhere}
 .pg-solution-bridge li .pg-button{min-height:28px;padding:3px 10px;font-size:12px}
 .pg-solution-drawer .pg-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.pg-solution-preflight-btn{min-height:30px;padding:4px 12px;font-size:12px}
 .pg-solution-fallback{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .pg-author-beta{font-size:10px;margin-inline-start:5px;color:var(--pg-muted);font-weight:400}
 `;
@@ -58,7 +57,7 @@ function targetOptionLabel(task, multiple) {
 }
 
 function ChosenSolution({ task, challenge, mode, scopeInput, solutionPicker, account, platformBase, useSessionAccess,
-  run, submissionChanges, refreshProjections, t, openTask, useSessions, archivedSessionIds, onRefreshSolutions }) {
+  run, submissionChanges, refreshProjections, t, openTask, onReturnToChat, onDismiss, controllerId, useSessions, archivedSessionIds, onRefreshSolutions }) {
   const access = useSessionAccess(task.sessionId, 'commands/execute');
   const catalog = useSessions?.((value) => value);
   const session = catalog?.byId?.[task.sessionId];
@@ -157,6 +156,11 @@ function ChosenSolution({ task, challenge, mode, scopeInput, solutionPicker, acc
   const open = async () => {
     if (!eligible || !scope.isCurrent()) return;
     setOpenError('');
+    if (task.isController && (!controllerId || task.sessionId === controllerId) && typeof onReturnToChat === 'function') {
+      onDismiss?.();
+      onReturnToChat();
+      return;
+    }
     try { await openTask(task.address || task.sessionId); }
     catch { if (scope.isCurrent()) setOpenError(msg('无法打开任务对话，请重试。', 'Could not open the task chat. Try again.')); }
   };
@@ -185,7 +189,7 @@ function ChosenSolution({ task, challenge, mode, scopeInput, solutionPicker, acc
     task.isController ? msg('打开主控对话', 'Open controller chat') : msg('打开任务对话', 'Open task chat'));
   const preflightOption = h('button', {
     type: 'button',
-    className: 'pg-button pg-solution-preflight-btn',
+    className: 'pg-button',
     'data-action': 'preflight',
     disabled: preflightDisabled,
     onClick: preflight,
@@ -200,8 +204,7 @@ function ChosenSolution({ task, challenge, mode, scopeInput, solutionPicker, acc
         controllerMode: Boolean(task.isController),
         compactSubmit: true,
         quotaPreview,
-        extraOptions: preflightOption,
-      }, openButton),
+      }, openButton, preflightOption),
       preflightStatus) : h(React.Fragment, null,
       h('h3', null, task.isController ? msg('当前工作区主控', 'Active workspace controller') : (task.title || task.sessionId)),
       h('p', { className: 'pg-path pg-note' }, cwd),
@@ -297,7 +300,7 @@ export function SolutionPickerDrawer({ challenge, workspaceId, baseUrl, mode, so
             targetOptionLabel(task, true))))) : null,
         selected ? h(ChosenSolution, { key: JSON.stringify([workspaceId, baseUrl, challenge.id, selected.sessionId, mode, props.account]),
           ...props, challenge, task: selected, mode, scopeInput: input, solutionPicker, platformBase: baseUrl,
-          onRefreshSolutions: reloadSolutions }) : null,
+          onDismiss: dismiss, onRefreshSolutions: reloadSolutions }) : null,
         showFallbackActions ? h('div', { className: 'pg-solution-fallback' },
           value?.ok === false
             ? h('button', { className: 'pg-button', type: 'button', onClick: reloadSolutions }, msg('重试', 'Retry'))
