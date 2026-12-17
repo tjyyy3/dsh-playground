@@ -1372,7 +1372,7 @@ test('[B16 P4] solution picker lists existing unbound controller tasks with dire
   buttonLabeled(f, bar, '请求提交').props.onClick();
   const picker = f.find(f.render(mapBar.type, mapBar.props), (node) => node.type?.name === 'SolutionPickerDrawer');
   const mounted = await f.mount(picker);
-  assert.match(text(mounted), /主控已有 1 个此赛题子任务。当前面板暂不支持直接点按钮提交主控子任务/);
+  assert.match(text(mounted), /主控已有 1 个此赛题子任务。你可以在主控对话或打开下方子对话后直接发消息要求提交/);
   assert.doesNotMatch(text(mounted), /此工作区还没有可继续的参赛任务/);
   assert.match(text(mounted), /Solve branch 1/);
   await buttonLabeled(f, mounted, '打开子对话').props.onClick();
