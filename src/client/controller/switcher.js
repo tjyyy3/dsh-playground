@@ -128,7 +128,9 @@ export function ControllerSwitcher({ controllers = [], activeId = '', sessionsBy
       title: activeId || undefined,
       'aria-haspopup': 'menu',
       'aria-expanded': open,
-      'aria-label': msg(`切换或新建主控（当前：${triggerText}）`, `Switch or create controller (active: ${triggerText})`),
+      'aria-label': activeRunning
+        ? msg(`切换或新建主控（当前：${triggerText}，运行中）`, `Switch or create controller (active: ${triggerText}, running)`)
+        : msg(`切换或新建主控（当前：${triggerText}）`, `Switch or create controller (active: ${triggerText})`),
       onClick: () => setOpen((previous) => !previous),
     },
     activeRunning
