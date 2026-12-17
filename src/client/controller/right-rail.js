@@ -63,6 +63,8 @@ export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, 
   const entries = [...groups.values()].sort((a, b) =>
     Number(b.rows.some((row) => row.state === 'running')) - Number(a.rows.some((row) => row.state === 'running'))
     || Math.max(...b.rows.map(taskUpdated)) - Math.max(...a.rows.map(taskUpdated)));
+  const ownerControllerIds = new Set((rows ?? []).map((row) => row?.ownerControllerId).filter(Boolean));
+  const showOwnerControllerTag = ownerControllerIds.size > 1;
   if (linking.length) {
     const firstIdleIndex = entries.findIndex((entry) => !entry.rows.some((row) => row.state === 'running'));
     const linkingEntry = { key: 'linking', kind: 'linking', rows: linking };
@@ -127,7 +129,7 @@ export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, 
               ? h('span', { className: 'pg-workspace-task-tag', 'data-source': 'standalone' },
                 row.reassigned ? msg('已改绑', 'Reassigned') : row.recognition === 'auto' ? msg('自动识别', 'Auto') : msg('独立对话', 'Standalone'))
               : null,
-          controllerCount > 1 && row.ownerControllerIndex
+          showOwnerControllerTag && row.ownerControllerIndex
             ? h('span', { className: 'pg-workspace-task-tag', 'data-source': 'owner-controller' },
               msg(`主控 #${row.ownerControllerIndex}`, `Ctrl #${row.ownerControllerIndex}`))
             : null,

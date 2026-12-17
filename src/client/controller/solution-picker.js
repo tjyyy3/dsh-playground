@@ -29,6 +29,10 @@ const pickerCss = `
 .pg-solution-bridge li strong{font-size:12.5px;font-weight:600;overflow-wrap:anywhere}
 .pg-solution-bridge li .pg-button{min-height:28px;padding:3px 10px;font-size:12px}
 .pg-solution-drawer .pg-actions{display:flex;flex-wrap:wrap;gap:8px}
+.pg-solution-footer-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}
+.pg-solution-tertiary{margin-inline-start:auto;padding:4px 2px;border:0;background:transparent;color:var(--pg-muted);font:12px/1.4 inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.pg-solution-tertiary:hover:not(:disabled){color:var(--pg-text)}
+.pg-solution-tertiary:disabled{color:var(--pg-label);text-decoration:none;cursor:default}
 .pg-author-beta{font-size:10px;margin-inline-start:5px;color:var(--pg-muted);font-weight:400}
 `;
 
@@ -118,32 +122,47 @@ function ChosenSolution({ task, challenge, mode, scopeInput, solutionPicker, acc
       ? msg('无法刷新任务状态，请刷新方案后重试。', 'Could not refresh task state. Refresh solutions and try again.')
       : msg('正在刷新任务状态…', 'Refreshing task state…'));
   if (!eligible) return h('p', { role: 'alert' }, msg('所选任务已变化，请刷新方案后重新选择。', 'The selected task changed. Refresh solutions and select it again.'));
+  const preflightDisabled = !allowed || busy || result?.status === 'dispatched' || result?.status === 'unknown';
+  const preflightStatus = result ? h('p', { role: result.ok === false ? 'alert' : 'status' }, result.status === 'dispatched'
+    ? (task.isController
+      ? msg('已派发，请在主控对话查看校验报告。', 'Dispatched. Read the validation report in the controller chat.')
+      : msg('已派发，请在任务对话查看校验报告。', 'Dispatched. Read the validation report in the task chat.'))
+    : result.status === 'unknown'
+      ? (task.isController
+        ? msg('派发结果未知，请先查看主控对话。', 'Delivery is uncertain. Check the controller chat first.')
+        : msg('派发结果未知，请先查看任务对话。', 'Delivery is uncertain. Check the task chat first.'))
+      : result.error?.message || msg('无法派发，请刷新并重新选择任务。', 'Dispatch failed. Refresh and select the task again.')) : null;
+  const openButton = h('button', { type: 'button', className: 'pg-button', onClick: open },
+    task.isController ? msg('打开主控对话', 'Open controller chat') : msg('打开任务对话', 'Open task chat'));
   return h('section', { 'aria-label': msg('所选方案', 'Selected solution') },
     h('h3', null, task.isController ? msg('当前工作区主控', 'Active workspace controller') : (task.title || task.sessionId)),
     h('p', { className: 'pg-path pg-note' }, cwd),
-    mode === 'submit' ? h(TaskWorkflow, {
-      sessionId: task.sessionId, state, cwd, workspaceId: task.workspaceId,
-      expectedWorkspaceId: scopeInput.workspaceId, account, platformBase, running: session?.running ?? task.running,
-      allowed, run, submission, submissionChanges, refreshProjections, t, activeView: true,
-      controllerMode: Boolean(task.isController),
-    }) : h(React.Fragment, null,
+    mode === 'submit' ? h(React.Fragment, null,
+      h(TaskWorkflow, {
+        sessionId: task.sessionId, state, cwd, workspaceId: task.workspaceId,
+        expectedWorkspaceId: scopeInput.workspaceId, account, platformBase, running: session?.running ?? task.running,
+        allowed, run, submission, submissionChanges, refreshProjections, t, activeView: true,
+        controllerMode: Boolean(task.isController),
+      }),
+      h('div', { className: 'pg-solution-footer-actions' },
+        openButton,
+        h('button', {
+          type: 'button',
+          className: 'pg-solution-tertiary',
+          'data-action': 'preflight',
+          disabled: preflightDisabled,
+          onClick: preflight,
+        }, busy ? msg('正在派发预检…', 'Dispatching validation…') : msg('仅运行官方预检（不提交）', 'Run official validation only (no submit)'))),
+      preflightStatus) : h(React.Fragment, null,
       h('p', null, task.isController
         ? msg('交由当前主控安排本题官方 CLI/API 校验（如 trace validate），优先委派给子智能体并在主控汇报结果；不会自动提交或消耗名额。',
           'Ask the active controller to run official CLI/API validation (such as trace validate), delegating to a subagent when available and reporting back without submitting or consuming quota.')
         : msg('请此任务 Agent 按题面运行官方 CLI/API 校验，例如 trace validate，并在原会话报告结果。材料读取沿用已有授权；若校验会产生平台写入或消耗次数，先等待用户另行确认。',
           'Ask this task Agent to run official CLI/API validation, such as trace validate, according to the statement and report in its existing chat. Material access follows existing grants. Validation that writes to the platform or consumes quota requires a separate user confirmation.')),
-      h('button', { type: 'button', className: 'pg-button pg-primary', disabled: !allowed || busy || result?.status === 'dispatched' || result?.status === 'unknown',
+      h('button', { type: 'button', className: 'pg-button', disabled: preflightDisabled,
         onClick: preflight }, busy ? msg('正在派发…', 'Dispatching…') : msg('派发官方预检', 'Dispatch official validation')),
-      result ? h('p', { role: result.ok === false ? 'alert' : 'status' }, result.status === 'dispatched'
-        ? (task.isController
-          ? msg('已派发，请在主控对话查看校验报告。', 'Dispatched. Read the validation report in the controller chat.')
-          : msg('已派发，请在任务对话查看校验报告。', 'Dispatched. Read the validation report in the task chat.'))
-        : result.status === 'unknown'
-          ? (task.isController
-            ? msg('派发结果未知，请先查看主控对话。', 'Delivery is uncertain. Check the controller chat first.')
-            : msg('派发结果未知，请先查看任务对话。', 'Delivery is uncertain. Check the task chat first.'))
-          : result.error?.message || msg('无法派发，请刷新并重新选择任务。', 'Dispatch failed. Refresh and select the task again.')) : null),
-    h('button', { type: 'button', className: 'pg-button', onClick: open }, task.isController ? msg('打开主控对话', 'Open controller chat') : msg('打开任务对话', 'Open task chat')),
+      preflightStatus,
+      openButton),
     openError ? h('p', { role: 'alert' }, openError) : null);
 }
 
@@ -241,7 +260,6 @@ export function ChallengeActionBar({ challenge, workspaceId, baseUrl, requestTas
     h('style', null, pickerCss),
     h('div', { className: 'pg-solution-actions', 'aria-label': msg('赛题操作', 'Challenge actions') },
       h('button', { type: 'button', className: 'pg-button', onClick: () => open('statement') }, msg('题面与规则', 'Statement and rules')),
-      h('button', { type: 'button', className: 'pg-button', disabled: !workspaceId || !props.solutionPicker, onClick: () => open('preflight') }, msg('官方预检', 'Official validation')),
       h('button', { type: 'button', className: 'pg-button pg-primary', disabled: !workspaceId || !props.solutionPicker, onClick: () => open('submit') }, msg('请求提交', 'Request submission'))),
     current === 'statement' ? h(ChallengeDetailDrawer, { key: identity, ...props, challenge, baseUrl, initialTab: 'statement',
       query: statementQuery,

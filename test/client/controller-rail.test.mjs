@@ -1040,7 +1040,7 @@ test('[B25] right-rail scroll-fade observes inner content box and updates on sam
   assert.equal(scrollWrap(tree).props['data-scroll-more'], undefined);
 });
 
-test('[M1] right-rail shows controller index pill only in multi-controller workspaces and routes cross-controller follow-up', async (t) => {
+test('[M1] right-rail shows controller index pill only when 2+ controllers actually own tasks and routes cross-controller follow-up', async (t) => {
   for (const [language, quickPill, inspectorPill, followUpLabel] of [
     ['zh', '主控 #1', '主控 #1', '交给当前主控跟进'],
     ['en', 'Ctrl #1', 'Controller #1', 'Follow up in active controller'],
@@ -1056,6 +1056,15 @@ test('[M1] right-rail shows controller index pill only in multi-controller works
       ownerControllerId: 'ctrl-1',
       ownerControllerIndex: 1,
     };
+    const activeRow = {
+      childId: 'c2-child',
+      label: 'C2 Worker',
+      state: 'running',
+      mode: 'continuable',
+      challenge: railChallenge,
+      ownerControllerId: 'controller',
+      ownerControllerIndex: 2,
+    };
     const panel = await codexSidebarFixture(t, undefined, {
       browser: { localStorage: { getItem: (key) => key.endsWith('ui-language') ? language : null } },
       inspectController: async () => ({
@@ -1068,12 +1077,12 @@ test('[M1] right-rail shows controller index pill only in multi-controller works
           { sessionId: 'controller', index: 2, archived: false, blank: false },
         ],
       }),
-      taskRows: [siblingRow],
+      taskRows: [siblingRow, activeRow],
     });
     panel.props.openTask = async (target) => { opened.push(target); };
     const { f } = panel;
     const quickList = f.expand(f.find(panel.sidebar(), (n) => n.type?.name === 'WorkspaceTaskQuickList'), ['WorkspaceTaskQuickList'], 'm1-quick');
-    assert.ok(text(quickList).includes(quickPill), `${language} quick list shows ${quickPill} when controllerCount > 1`);
+    assert.ok(text(quickList).includes(quickPill), `${language} quick list shows ${quickPill} when 2+ controllers own tasks`);
 
     const inspector = panel.selectTask('c1-child');
     assert.ok(text(inspector).includes(inspectorPill), `${language} inspector shows ${inspectorPill}`);
@@ -1095,12 +1104,22 @@ test('[M1] right-rail shows controller index pill only in multi-controller works
     assert.equal(followed.length, 1);
   });
 
-  // Single-controller workspace hides the controller index pill completely.
-  const singlePanel = await codexSidebarFixture(t, undefined, {
+  // Even when a second unused draft controller exists, if only 1 controller owns tasks, hide ownership pills.
+  const singleOwnerPanel = await codexSidebarFixture(t, undefined, {
+    inspectController: async () => ({
+      kind: 'existing',
+      sessionId: 'draft-ctrl',
+      archived: false,
+      blank: true,
+      controllers: [
+        { sessionId: 'controller', index: 1, archived: false, blank: false },
+        { sessionId: 'draft-ctrl', index: 2, archived: false, blank: true },
+      ],
+    }),
     taskRows: [{ childId: 'solo', label: 'Solo worker', state: 'running', challenge: railChallenge, ownerControllerId: 'controller', ownerControllerIndex: 1 }],
   });
-  const singleQuick = singlePanel.f.expand(
-    singlePanel.f.find(singlePanel.sidebar(), (n) => n.type?.name === 'WorkspaceTaskQuickList'),
+  const singleQuick = singleOwnerPanel.f.expand(
+    singleOwnerPanel.f.find(singleOwnerPanel.sidebar(), (n) => n.type?.name === 'WorkspaceTaskQuickList'),
     ['WorkspaceTaskQuickList'],
     'm1-single',
   );

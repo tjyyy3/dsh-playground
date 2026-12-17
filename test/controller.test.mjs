@@ -2264,18 +2264,28 @@ test('[B24] live unlinked delegated child falls back to its own observed challen
   assert.deepEqual(lookup.rows, []);
 });
 
-test('[M1] multi-controller creation, naming, switching, archive fallback, and zero-message readiness', async (t) => {
+test('[M1] multi-controller creation, ephemeral blank reuse, switching, archive fallback, and zero-message readiness', async (t) => {
   const f = await fixture(t);
   const first = await f.controller.open({ workspaceId: 'one', createIfMissing: true });
   assert.deepEqual(first, { kind: 'opened', sessionId: 'session-1', created: true, blank: true });
   assert.equal(f.live.get('session-1').title, 'Playground 主控 · One');
   assert.deepEqual(f.promptRequests, []);
 
-  // Creating a second controller in the same workspace succeeds with #2 naming and zero prompts.
+  // Re-requesting createNew while an unarchived blank controller already exists reuses it (at most 1 draft).
+  const reusedFirst = await f.controller.open({ workspaceId: 'one', createNew: true });
+  assert.deepEqual(reusedFirst, { kind: 'opened', sessionId: 'session-1', created: false, blank: true });
+
+  // Once session-1 receives its first message (blank: false), createNew creates #2 with zero prompts.
+  f.live.get('session-1').blank = false;
+  await f.ctx.get('sessions').flush(f.live.get('session-1').agent.session);
   const second = await f.controller.open({ workspaceId: 'one', createNew: true });
   assert.deepEqual(second, { kind: 'opened', sessionId: 'session-2', created: true, blank: true });
   assert.equal(f.live.get('session-2').title, 'Playground 主控 #2 · One');
   assert.deepEqual(f.promptRequests, []);
+
+  // Requesting createNew again while session-2 is still blank reuses session-2 without creating #3.
+  const reusedSecond = await f.controller.open({ workspaceId: 'one', createNew: true });
+  assert.deepEqual(reusedSecond, { kind: 'opened', sessionId: 'session-2', created: false, blank: true });
 
   // Inspect lists both controllers in index order and defaults active to the most recently opened/created.
   const afterSecond = await f.controller.inspect({ workspaceId: 'one' });
@@ -2283,13 +2293,13 @@ test('[M1] multi-controller creation, naming, switching, archive fallback, and z
   assert.equal(afterSecond.sessionId, 'session-2');
   assert.equal(afterSecond.blank, true);
   assert.deepEqual(afterSecond.controllers.map(({ sessionId, index, archived, blank }) => ({ sessionId, index, archived, blank })), [
-    { sessionId: 'session-1', index: 1, archived: false, blank: true },
+    { sessionId: 'session-1', index: 1, archived: false, blank: false },
     { sessionId: 'session-2', index: 2, archived: false, blank: true },
   ]);
 
   // Switching via preferredSessionId updates active controller and survives subsequent inspect calls.
   const switched = await f.controller.open({ workspaceId: 'one', createIfMissing: false, preferredSessionId: 'session-1' });
-  assert.deepEqual(switched, { kind: 'opened', sessionId: 'session-1', created: false, blank: true });
+  assert.deepEqual(switched, { kind: 'opened', sessionId: 'session-1', created: false, blank: false });
   assert.equal((await f.controller.inspect({ workspaceId: 'one' })).sessionId, 'session-1');
 
   // Archiving the active controller automatically falls back to the remaining unarchived controller.
@@ -2315,6 +2325,8 @@ test('[M1] workspace panorama aggregates sibling controllers and excludes them f
   const f = await fixture(t);
   const baseUrl = f.client.baseUrl;
   const c1 = await f.controller.open({ workspaceId: 'one', createIfMissing: true });
+  f.live.get(c1.sessionId).blank = false;
+  await f.ctx.get('sessions').flush(f.live.get(c1.sessionId).agent.session);
   const c2 = await f.controller.open({ workspaceId: 'one', createNew: true });
 
   // Give each controller its own distinct subagentCatalog and observed challenges.
@@ -2402,5 +2414,5 @@ test('[M1] controllers keep chronological #1/#2 numbering even when DSH lists wo
       { id: 'ctrl-new', index: 2, title: 'Playground 主控 #2 · One' },
     ],
   );
-  assert.equal(inspected.sessionId, 'ctrl-new', 'defaults to newest unarchived controller when none saved');
+  assert.equal(inspected.sessionId, 'ctrl-old', 'defaults to non-blank controller over an abandoned blank draft');
 });
