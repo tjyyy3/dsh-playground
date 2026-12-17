@@ -17,7 +17,7 @@ export const QUICK_LIST_MIN_HEIGHT = 64;
 export const QUICK_LIST_MAX_HEIGHT = 420;
 export const QUICK_LIST_DEFAULT_HEIGHT = 180;
 
-export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, controllerRunning = false, controllerCount = 1, listHeight = QUICK_LIST_DEFAULT_HEIGHT, onResizeList }) {
+export function WorkspaceTaskQuickList({ rows, selectedTask, onSelect, rowRefs, controllerRunning = false, listHeight = QUICK_LIST_DEFAULT_HEIGHT, onResizeList }) {
   usePluginLanguage();
   const [, setGraceTick] = React.useState(0);
   const [dragging, setDragging] = React.useState(false);
@@ -186,7 +186,7 @@ function challengeOptionLabel(challenge) {
   return msg(challenge?.titleZh || challenge?.title, challenge?.title || challenge?.titleZh) || challenge?.id || '';
 }
 
-export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot, availableChallenges = [], onHideAutoStandalone, onReassignAutoStandalone, controllerCount = 1, onFollowUpInActive }) {
+export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks, cwd, openConversation, openHistory, onClose, headingRef, renderFactorySlot, availableChallenges = [], onHideAutoStandalone, onReassignAutoStandalone, showOwnerControllerTag = false, onFollowUpInActive }) {
   const language = usePluginLanguage();
   const [copyError, setCopyError] = React.useState('');
   const [copiedKey, setCopiedKey] = React.useState('');
@@ -289,7 +289,7 @@ export function SelectedTaskInspector({ row, selected, loading, failed, hasTasks
           h('span', { className: 'pg-inspector-meta-sep', 'aria-hidden': true }, '·'),
           h('span', { className: 'pg-inspector-meta-item pg-controller-evidence', 'data-evidence': evidence },
             { host: msg('宿主记录', 'Host record'), report: msg('Agent 报告', 'Agent report'), none: msg('无运行记录', 'No run record') }[evidence]),
-          controllerCount > 1 && row.ownerControllerIndex ? h(React.Fragment, null,
+          showOwnerControllerTag && row.ownerControllerIndex ? h(React.Fragment, null,
             h('span', { className: 'pg-inspector-meta-sep', 'aria-hidden': true }, '·'),
             h('span', { className: 'pg-inspector-meta-item' }, msg(`主控 #${row.ownerControllerIndex}`, `Controller #${row.ownerControllerIndex}`))) : null),
         time ? h('time', { className: 'pg-inspector-meta-item', dateTime: time.dateTime, title: time.title },

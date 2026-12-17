@@ -1124,4 +1124,11 @@ test('[M1] right-rail shows controller index pill only when 2+ controllers actua
     'm1-single',
   );
   assert.doesNotMatch(text(singleQuick), /主控 #1|Ctrl #1/);
+  singleOwnerPanel.f.find(singleQuick, (n) => n.props?.['data-task-id'] === 'solo').props.onClick();
+  const singleInspector = singleOwnerPanel.f.expand(
+    singleOwnerPanel.f.find(singleOwnerPanel.sidebar(), (n) => n.type?.name === 'SelectedTaskInspector'),
+    ['SelectedTaskInspector'],
+    'm1-single-inspector',
+  );
+  assert.doesNotMatch(text(singleInspector), /主控 #1|Controller #1/);
 });
