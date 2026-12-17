@@ -1024,6 +1024,7 @@ test('playground-submission:rules injects static submission rules for Playground
   const withTask = mountWorkflowScope({ task: { challengeId: 'challenge-a', mode: 'participate' }, prepared: null, receipt: null });
   const rulesEntry = withTask.contexts.find((entry) => entry.name === 'playground-submission:rules');
   assert.ok(rulesEntry);
+  assert.equal(rulesEntry.required, true);
   const rulesText = rulesEntry.text({ agent: withTask.exec.agent });
   assert.match(rulesText, /upload_failed/);
   assert.match(rulesText, /evaluation_failed/);
@@ -1055,6 +1056,9 @@ test('playground-submission:rules injects static submission rules for Playground
     ? (k === 'playgroundController' ? { marker: { sessionId: 'controller-1', workspaceId: 'workspace' } } : {})
     : origStateOf(s, k));
   plainChat.session.header = { origin: 'subagent', parentId: 'controller-1' };
+  assert.match(plainRules.text({ agent: plainChat.exec.agent }), /bundleNotReceived/);
+  // Rules remain available to the native subagent even after the parent controller is unloaded from live agents.
+  plainChat.scope.agents.delete('controller-1');
   assert.match(plainRules.text({ agent: plainChat.exec.agent }), /bundleNotReceived/);
 });
 

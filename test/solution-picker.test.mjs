@@ -518,7 +518,7 @@ test('[M2] solution picker routes preflight and quota-verified submission direct
   assert.equal(f.calls.prompts.length, 1);
   assert.equal(f.calls.prompts[0].kind, 'session');
   assert.equal(f.calls.prompts[0].request.sessionId, 'controller');
-  assert.match(f.calls.prompts[0].request.content[0].text, /请安排对赛题 challenge 运行官方预检（仅校验，不提交）/);
+  assert.match(f.calls.prompts[0].request.content[0].text, /请安排对赛题 "challenge" 运行官方预检（仅校验，不提交）/);
 
   // Submission via active controller enforces askFirst quota check and dispatches with controllerDelegated=true.
   f.state.statement = '每人每天最多提交 2 次。';
