@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createController, controllerProjection, controllerNoticesProjection } from '../lib/controller.js';
-import { createWorkflow, workflowProjection } from '../lib/workflow.js';
+import { createWorkflow, SUBMISSION_EXECUTION_RULES, workflowProjection } from '../lib/workflow.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
 
 const baseUrl = 'https://playground.example/tenant/api';
@@ -201,10 +201,11 @@ test('preflight delivers exactly one official-validation prompt to a cold child 
     if (sessionId === 'child') assert.equal(request.parentSessionId, 'controller');
     assert.equal(request.requestId, `playground-preflight:${result.requestId}`);
     assert.equal(request.content.length, 1);
-    assert.match(request.content[0].text, /trace validate/);
+    assert.ok(request.content[0].text.length < 80, `preflight chat prompt stays concise (${request.content[0].text.length} chars)`);
     assert.match(request.content[0].text, /仅校验，不提交/);
-    assert.match(request.content[0].text, /没有读取或检查任何材料/);
-    assert.match(request.content[0].text, /不授权提交、上传、创建 attempt/);
+    assert.match(SUBMISSION_EXECUTION_RULES, /trace validate/);
+    assert.match(SUBMISSION_EXECUTION_RULES, /没有读取或检查任何材料/);
+    assert.match(SUBMISSION_EXECUTION_RULES, /不授权提交、上传、创建 attempt/);
     assert.deepEqual(f.calls.submissions, []);
   }
 });
@@ -517,7 +518,7 @@ test('[M2] solution picker routes preflight and quota-verified submission direct
   assert.equal(f.calls.prompts.length, 1);
   assert.equal(f.calls.prompts[0].kind, 'session');
   assert.equal(f.calls.prompts[0].request.sessionId, 'controller');
-  assert.match(f.calls.prompts[0].request.content[0].text, /由主控安排赛题 "challenge" 的官方预检/);
+  assert.match(f.calls.prompts[0].request.content[0].text, /请安排对赛题 challenge 运行官方预检（仅校验，不提交）/);
 
   // Submission via active controller enforces askFirst quota check and dispatches with controllerDelegated=true.
   f.state.statement = '每人每天最多提交 2 次。';
@@ -532,7 +533,8 @@ test('[M2] solution picker routes preflight and quota-verified submission direct
   assert.equal(confirmed.ok, true);
   assert.equal(confirmed.status, 'dispatched');
   assert.equal(f.calls.prompts.length, 2);
-  assert.match(f.calls.prompts[1].request.content[0].text, /由主控安排提交赛题 "challenge"/);
+  assert.match(f.calls.prompts[1].request.content[0].text, /请安排提交赛题.*challenge/);
+  assert.match(f.calls.prompts[1].request.content[0].text, /已由用户在工作台确认提交风险/);
   // Controller stays valid (no controller_conflict) because state.task remains null!
   const listed = await f.query({ action: 'list' });
   assert.equal(listed.tasks[0].sessionId, 'controller');
