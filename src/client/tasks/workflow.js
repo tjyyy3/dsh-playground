@@ -139,7 +139,7 @@ function useAttentionPresence(report, present) {
 }
 
 function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId, running, allowed, run, submission, t: hostText, inline, renderInline, historyCount,
-  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, submissionChanges, rail, controllerDetail, controllerMode = false, compactHeader = false, compactSubmit = false, quotaPreview, extraOptions, refreshProjections, completionScope, reportAttention, evaluationReview, openEvaluationChat, children }) {
+  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, submissionChanges, rail, controllerDetail, controllerMode = false, compactHeader = false, compactSubmit = false, quotaPreview, refreshProjections, completionScope, reportAttention, evaluationReview, openEvaluationChat, children }) {
   usePluginLanguage();
   const t = resolveText(hostText);
   const task = state?.task;
@@ -505,15 +505,8 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
           ? h('p', { className: 'pg-note' }, msg('未能预查今日配额，点击提交时将实时核对。', 'Could not preview quota. It will be checked when you submit.'))
           : null
   ) : null;
-  const compactMoreOptions = compactSubmit ? h('details', { className: 'pg-submit-more' },
-    h('summary', null, extraOptions
-      ? msg('更多选项（指定材料路径 / 仅运行官方预检）', 'More options (material paths / official validation only)')
-      : msg('更多选项（指定材料路径）', 'More options (material paths)')),
-    h('div', { className: 'pg-form' }, ...materialReferenceInputs(taskControlDisabled || active)),
-    materialReferenceNote,
-    extraOptions ? h('div', { className: 'pg-submit-more-action' }, extraOptions) : null) : null;
   return h('section', { className: compactSubmit ? 'pg-workflow pg-workflow-plain' : 'pg-guide pg-workflow', 'aria-label': msg('Playground 任务', 'Playground task') },
-    h('style', null, css + '.pg-form{display:grid;gap:8px;margin-top:10px}.pg-field{display:grid;gap:4px;font-size:12px}.pg-input{width:100%}.pg-confirm{margin-top:12px;padding-top:12px;border-top:1px solid var(--pg-line)}.pg-path{overflow-wrap:anywhere;white-space:pre-line}.pg-advanced{margin-top:10px}.pg-workflow-plain{display:grid;gap:12px;min-width:0;color:var(--pg-text)}.pg-workflow-plain .pg-actions{margin-top:0}.pg-workflow-plain .pg-note{margin:0}.pg-submit-quota{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--pg-line);border-radius:var(--pg-r8);background:var(--pg-inset);font-size:12px}.pg-submit-quota[data-tone=warning]{border-color:var(--pg-warning-line);background:var(--pg-warning-soft)}.pg-submit-quota[data-tone=warning]>strong{color:var(--pg-warning)}.pg-submit-quota>strong{font-size:12.5px;font-weight:600;color:var(--pg-text)}.pg-submit-quota-stats{display:flex;flex-wrap:wrap;gap:6px 16px;font-family:var(--pg-font-mono);font-size:12px;font-variant-numeric:tabular-nums;color:var(--pg-text)}.pg-submit-quota-note{margin:0;font-size:12px;line-height:1.5;color:var(--pg-muted)}.pg-submit-more{border-top:1px solid var(--pg-line);padding-top:10px;font-size:12px;color:var(--pg-muted)}.pg-submit-more>summary{cursor:pointer;user-select:none;color:var(--pg-muted);font-size:12px;line-height:1.4}.pg-submit-more>summary:hover{color:var(--pg-text)}.pg-submit-more>summary:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px;border-radius:var(--pg-r4)}.pg-submit-more-action{margin-top:10px;padding-top:10px;border-top:1px solid var(--pg-line)}'),
+    h('style', null, css + '.pg-form{display:grid;gap:8px;margin-top:10px}.pg-field{display:grid;gap:4px;font-size:12px}.pg-input{width:100%}.pg-confirm{margin-top:12px;padding-top:12px;border-top:1px solid var(--pg-line)}.pg-path{overflow-wrap:anywhere;white-space:pre-line}.pg-advanced{margin-top:10px}.pg-workflow-plain{display:grid;gap:12px;min-width:0;color:var(--pg-text)}.pg-workflow-plain .pg-actions{margin-top:0}.pg-workflow-plain .pg-note{margin:0}.pg-submit-quota{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--pg-line);border-radius:var(--pg-r8);background:var(--pg-inset);font-size:12px}.pg-submit-quota[data-tone=warning]{border-color:var(--pg-warning-line);background:var(--pg-warning-soft)}.pg-submit-quota[data-tone=warning]>strong{color:var(--pg-warning)}.pg-submit-quota>strong{font-size:12.5px;font-weight:600;color:var(--pg-text)}.pg-submit-quota-stats{display:flex;flex-wrap:wrap;gap:6px 16px;font-family:var(--pg-font-mono);font-size:12px;font-variant-numeric:tabular-nums;color:var(--pg-text)}.pg-submit-quota-note{margin:0;font-size:12px;line-height:1.5;color:var(--pg-muted)}'),
     compactHeader || compactSubmit ? null : h('h3', { className: 'pg-brand' }, task ? `Playground · ${task.title}` : msg('Playground · 开始任务', 'Playground · Start task')),
     controllerDetail && showQuota ? h('a', { className: 'pg-button', href: '#' + quotaCard },
       lifecycleOnly ? msg('等你处理 · 确认赛题状态后提交', 'Needs your attention · Confirm submission status') : msg('等你处理 · 查看配额答复', 'Needs your attention · Review quota decision')) : null,
@@ -537,8 +530,7 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
         }, compactSubmit ? compactSubmitLabel : msg('提交', 'Submit')),
         receipt?.attemptId ? h('button', { className: 'pg-button', disabled: taskControlDisabled, onClick: () => act({ action: 'results' }) }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null,
         children),
-      historyCount && !showQuota ? h('p', { className: 'pg-note pg-submission-counts' }, historyCount) : null,
-      compactSubmit ? compactMoreOptions : null) : null,
+      historyCount && !showQuota ? h('p', { className: 'pg-note pg-submission-counts' }, historyCount) : null) : null,
     request ? h('div', { className: 'pg-confirm', role: 'status',
       ...(controllerDetail && showQuota ? { id: quotaCard, tabIndex: -1 } : {}) },
       h('p', { className: 'pg-note' }, request.status === 'not_created' && request.recovery ? msg('已解除交接状态，服务器结果待核对', 'Handoff cleared. The server outcome still needs verification.') : stages[request.status] || request.status),
