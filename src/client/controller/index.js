@@ -63,7 +63,7 @@ const controllerViews = [['chat', () => msg('对话', 'Chat')], [TRAJECTORY_VIEW
 }));
 const [chatView, trajectoryView] = controllerViews;
 
-function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, switcher, blankNotice, delegationNotice, starterContext, pendingDraft, onPendingDraftResult, onDismissPendingDraft }) {
+function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, switcher, delegationNotice, starterContext, pendingDraft, onPendingDraftResult, onDismissPendingDraft }) {
   usePluginLanguage();
   const session = useSession((value) => value);
   const conversation = useConversation((value) => value);
@@ -79,7 +79,6 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
   const hero = shellPhase === 'blank' && (session.openState === 'open' || blank === true);
   return renderSlot('playground.controller.content', { expectedId, stage, onStageChange, map, delegationNotice, starterContext,
     ...(switcher ? { switcher } : {}),
-    ...(blankNotice ? { blankNotice } : {}),
     ...(pendingDraft ? { pendingDraft, onPendingDraftResult, onDismissPendingDraft } : {}),
     telemetry: telemetry && h(CollaborationTelemetry, { ...telemetry.props,
       controllerRunning: telemetry.props.controllerRunning || session.running === true }),
@@ -87,7 +86,7 @@ function ControllerSession({ sessionId, useSession, useConversation, useSessions
     canSwitchView: shellPhase === 'active' && !settling });
 }
 
-function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, switcher, blankNotice, delegationNotice, starterContext, pendingDraft, onPendingDraftResult, onDismissPendingDraft }) {
+function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, switcher, delegationNotice, starterContext, pendingDraft, onPendingDraftResult, onDismissPendingDraft }) {
   usePluginLanguage();
   const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
   const viewRequest = useStore?.((value) => value.viewRequest);
@@ -145,7 +144,6 @@ function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phas
         h('span', { className: 'pg-controller-view-short', 'aria-hidden': true },
           id === 'map' ? msg('协同图谱', 'Map') : id === 'trajectory' ? msg('轨迹', 'Trace') : label)))), telemetry, switcher),
     delegationNotice,
-    displayed === 'chat' ? blankNotice : null,
     pendingDraftFallback,
     h('div', { className: 'pg-controller-native-stage', style: { display: displayed === 'map' ? 'none' : 'flex' } },
     h(ControllerStarterScope, { sessionId, initializeDraft, starterContext,
@@ -209,7 +207,6 @@ function ControllerPanel(props) {
     }
   }, [hasWorkspaceWork, inspection, workspaceId]);
   const [dismissedDelegationNotices, setDismissedDelegationNotices] = React.useState(() => props.controllerSelection.dismissedDelegationNotices ?? []);
-  const [dismissedBlankNotices, setDismissedBlankNotices] = React.useState(() => props.controllerSelection.dismissedBlankNotices ?? []);
   const homeView = view === 'home';
   const [homeSections, refreshHome, refreshingHome, homeRefreshDisabled] = useHomeSections(homeView ? props.query : null);
   const homeRefreshLabelId = React.useId();
@@ -1208,30 +1205,22 @@ function ControllerPanel(props) {
     : Array.isArray(inspection?.controllers) && inspection.controllers.length
       ? inspection.controllers
       : expectedId ? [{ sessionId: expectedId, index: 1, archived: false, blank: inspection?.blank === true }] : [];
+  const taskCountsByController = {};
+  for (const item of taskRows ?? []) {
+    const owner = item?.ownerControllerId;
+    if (owner) taskCountsByController[owner] = (taskCountsByController[owner] || 0) + 1;
+  }
   const controllerCount = workspaceControllers.length;
   const controllerSwitcher = workspaceId && expectedId
     ? h(ControllerSwitcher, {
       controllers: workspaceControllers,
       activeId: expectedId,
       sessionsById: sessions.byId,
+      taskCountsByController,
       busy: busy || handoffBusy,
       onSelect: switchController,
       onCreate: createNewController,
     }) : null;
-  const activeSessionLive = expectedId ? sessions.byId[expectedId] : undefined;
-  const activeControllerBlank = Boolean(expectedId && (activeSessionLive?.blank === true
-    || (activeSessionLive?.blank === undefined && inspection?.blank === true)));
-  const blankNoticeCopy = msg('未发送初始化消息，不消耗 token。可先自由切换模型和预设，发出第一条目标即开始工作。',
-    'No dummy greeting sent (0 tokens used). Pick any model or preset first, then send your first goal.');
-  const blankNotice = view === 'controller' && activeControllerBlank && !dismissedBlankNotices.includes(expectedId)
-    ? h('div', { className: 'pg-controller-delegation-notice', role: 'status', 'data-blank-controller-notice': 'true' },
-      h('strong', null, msg('主控已就绪', 'Controller ready')),
-      h('span', { title: blankNoticeCopy }, blankNoticeCopy),
-      h('button', { type: 'button', className: 'pg-controller-icon', 'aria-label': msg('关闭提示', 'Dismiss notice'), onClick: () => {
-        const dismissed = [...dismissedBlankNotices, expectedId];
-        props.controllerSelection.dismissedBlankNotices = dismissed;
-        setDismissedBlankNotices(dismissed);
-      } }, lineIcon('M4 4l8 8M12 4l-8 8'))) : null;
   const singleLine = (value, max = 120) => [...String(value ?? '').replace(/[\r\n\u2028\u2029\s]+/g, ' ').trim()].slice(0, max).join('');
   const followUpTaskInActiveController = (item) => {
     if (!item || !expectedId) return;
@@ -1255,7 +1244,6 @@ function ControllerPanel(props) {
   const collaboration = {
     stage: controllerStage,
     switcher: controllerSwitcher,
-    blankNotice,
     delegationNotice,
     pendingDraft: activePendingDraft,
     onPendingDraftResult: handlePendingDraftResult,

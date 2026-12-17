@@ -1355,10 +1355,10 @@ test('[B27] ControllerSessionContent prefills pending score-analysis draft and f
   assert.equal(dismissed, true);
 });
 
-test('[M1] ControllerSwitcher switches controllers, creates new controllers, shows dismissible blankNotice, and offers archived recovery', async (t) => {
-  for (const [language, newLabel, blankPattern] of [
-    ['zh', '+ 新建主控', /主控已就绪/],
-    ['en', '+ New controller', /Controller ready/],
+test('[M1] ControllerSwitcher hides unused blank drafts, omits duplicate subtitles, renders zero blank banner, and offers archived recovery', async (t) => {
+  for (const [language, draftLabel, newLabel] of [
+    ['zh', '新主控', '新建主控'],
+    ['en', 'New controller', 'New controller'],
   ]) await t.test(language, async (t) => {
     const storage = new Map([['dsh-playground.ui-language', language]]);
     const openCalls = [];
@@ -1384,13 +1384,8 @@ test('[M1] ControllerSwitcher switches controllers, creates new controllers, sho
     panel.props.openController = async (input) => {
       openCalls.push(input);
       if (input.createNew) {
-        currentInspection = {
-          ...currentInspection,
-          sessionId: 'ctrl-3',
-          blank: true,
-          controllers: [...currentInspection.controllers, { sessionId: 'ctrl-3', index: 3, archived: false, blank: true }],
-        };
-        return { kind: 'opened', sessionId: 'ctrl-3', created: true, blank: true };
+        currentInspection = { ...currentInspection, sessionId: 'controller', blank: true };
+        return { kind: 'opened', sessionId: 'controller', created: false, blank: true };
       }
       const target = input.preferredSessionId || 'ctrl-1';
       currentInspection = { ...currentInspection, sessionId: target, blank: target === 'controller' };
@@ -1398,38 +1393,43 @@ test('[M1] ControllerSwitcher switches controllers, creates new controllers, sho
     };
     const { f } = panel;
 
-    // Zero-message blankNotice appears when blank: true and dismisses cleanly.
-    const blankBanner = () => f.find(panel.stage(), (n) => n.props?.['data-blank-controller-notice'] === 'true');
-    assert.ok(blankBanner());
-    assert.match(text(blankBanner()), blankPattern);
-    f.find(blankBanner(), (n) => n.type === 'button').props.onClick();
-    assert.equal(blankBanner(), undefined);
+    // Blank controller renders ZERO top notice banner (native composer already exposes model/preset).
+    assert.equal(f.find(panel.stage(), (n) => n.props?.['data-blank-controller-notice'] === 'true'), undefined);
 
-    // ControllerSwitcher opens menu, switches to ctrl-1 (persisting active controller), and triggers + New controller.
     const switcher = () => {
       const slot = f.find(panel.render(), (n) => n.props?.name === 'playground.controller.session');
       return f.expand(slot.props.data.switcher, ['ControllerSwitcher'], 'm1-switcher');
     };
     const trigger = f.find(switcher(), (n) => n.props?.className === 'pg-controller-switcher-btn');
     assert.equal(trigger.props['aria-haspopup'], 'menu');
+    assert.ok(text(trigger).includes(draftLabel), `${language} active draft trigger shows ${draftLabel}`);
     trigger.props.onClick();
     const menu = f.find(switcher(), (n) => n.props?.role === 'menu');
     assert.ok(menu);
+    // Zero duplicate default subtitles ("Playground 主控 · One").
+    assert.doesNotMatch(text(menu), /Playground 主控/);
     const items = findAll(menu, (n) => n.props?.role === 'menuitemradio');
-    assert.equal(items.length, 2);
+    assert.equal(items.length, 2, 'active blank draft is shown alongside persisted controller');
     assert.equal(items[1].props['aria-checked'], true);
+    const createDisabled = f.find(menu, (n) => n.props?.className === 'pg-controller-switcher-new');
+    assert.equal(createDisabled.props.disabled, true, 'duplicate creation disabled while already in draft');
 
+    // Switching away to ctrl-1 automatically hides the unused blank draft from the menu.
     await items[0].props.onClick();
     await settle();
     assert.ok(openCalls.some((c) => c.preferredSessionId === 'ctrl-1' && c.expectedSessionId === 'ctrl-1' && c.createIfMissing === false));
     assert.equal(JSON.parse(storage.get('playground.controller.activeByWorkspace')).ws, 'ctrl-1');
 
-    // Reopen menu, verify heading does not wrap the switcher button, and click + New controller.
+    // Reopen menu: heading does not wrap the switcher button, blank draft disappeared, and New controller is enabled.
     const stageHeader = f.find(panel.stage(), (n) => n.props?.className === 'pg-controller-chat-head');
     assert.equal(f.find(stageHeader, (n) => n.type === 'h2' && Boolean(f.find(n, (c) => c.type === 'button'))), undefined);
     f.find(switcher(), (n) => n.props?.className === 'pg-controller-switcher-btn').props.onClick();
-    const createBtn = buttonLabeled(f, switcher(), newLabel);
+    const menuAfterSwitch = f.find(switcher(), (n) => n.props?.role === 'menu');
+    const itemsAfterSwitch = findAll(menuAfterSwitch, (n) => n.props?.role === 'menuitemradio');
+    assert.equal(itemsAfterSwitch.length, 1, 'unused blank draft vanishes automatically after switching away');
+    const createBtn = buttonLabeled(f, menuAfterSwitch, newLabel);
     assert.ok(createBtn);
+    assert.equal(createBtn.props.disabled, false);
     await createBtn.props.onClick();
     await settle();
     assert.ok(openCalls.some((c) => c.createNew === true));
