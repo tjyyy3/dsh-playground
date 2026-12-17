@@ -177,7 +177,7 @@ test('ChallengeActionBar opens statements directly and selects the requested dra
   assert.equal(text(find(drawer.view(), (node) => node.props?.['aria-current'] === 'location')), 'Full statement');
   assert.equal(text(find(drawer.view(), (node) => node.type === 'pre')), '# Official statement');
   drawer.unmount();
-  for (const [label, mode] of [['Official validation', 'preflight'], ['Request submission', 'submit']]) {
+  for (const [label, mode] of [['Request submission', 'submit']]) {
     button(bar.view(), label).props.onClick();
     const picker = component(bar.view(), 'SolutionPickerDrawer');
     assert.equal(picker.type, SolutionPickerDrawer);
@@ -189,9 +189,9 @@ test('ChallengeActionBar opens statements directly and selects the requested dra
     picker.props.close();
     assert.equal(component(bar.view(), 'SolutionPickerDrawer'), undefined);
   }
+  assert.equal(button(bar.view(), 'Official validation'), undefined, 'map bar omits standalone Official validation button');
   assert.equal(service.calls.length, 0, 'opening a drawer never dispatches validation or submission');
   bar.update({ workspaceId: '' });
-  assert.equal(button(bar.view(), 'Official validation').props.disabled, true);
   assert.equal(button(bar.view(), 'Request submission').props.disabled, true);
 });
 
@@ -252,7 +252,7 @@ test('ChallengeActionBar clears each drawer when workspace, base, challenge, acc
       const h = sourceHarness(t);
       const props = propsFor(async () => ({ ok: true, tasks: [] }), { active: true });
       const bar = h.mount(ChallengeActionBar, props);
-      for (const label of ['Statement and rules', 'Official validation', 'Request submission']) {
+      for (const label of ['Statement and rules', 'Request submission']) {
         button(bar.view(), label).props.onClick();
         assert.ok(find(bar.view(), (node) => [ChallengeDetailDrawer, SolutionPickerDrawer].includes(node.type)));
         const changedTree = bar.update({ [name]: changed });
@@ -303,7 +303,6 @@ test('listing failures use a fixed explanation and Refresh retries; empty/extern
 test('solution picker entries create a separate task through standard workspace confirmation', async (t) => {
   for (const [entry, drawerName, startLabel] of [
     ['Statement and rules', 'SolutionPickerDrawer', 'Start participation task…'],
-    ['Official validation', 'SolutionPickerDrawer', 'Start participation task…'],
     ['Request submission', 'SolutionPickerDrawer', 'Start participation task…'],
   ]) {
     await t.test(entry, async (t) => {
@@ -712,4 +711,13 @@ test('[M2] SolutionPickerDrawer auto-selects the active controller and routes su
   assert.equal(service.calls[1].input.action, 'submission');
   assert.equal(service.calls[1].input.sessionId, controllerId);
   assert.equal(service.calls[1].input.submission.challengeId, challenge.id);
+  // Secondary Open controller chat keeps full button weight; official validation is tucked as tertiary action.
+  const openBtn = button(chosen.view(), 'Open controller chat');
+  assert.equal(openBtn.props.className, 'pg-button');
+  const tertiaryPreflight = button(chosen.view(), 'Run official validation only (no submit)');
+  assert.equal(tertiaryPreflight.props.className, 'pg-solution-tertiary');
+  tertiaryPreflight.props.onClick();
+  await settle();
+  assert.equal(service.calls[2].input.action, 'preflight');
+  assert.equal(service.calls[2].input.sessionId, controllerId);
 });
