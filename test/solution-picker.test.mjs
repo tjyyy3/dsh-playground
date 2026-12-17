@@ -538,3 +538,50 @@ test('[M2] solution picker routes preflight and quota-verified submission direct
   assert.equal(listed.tasks[0].sessionId, 'controller');
   assert.equal(listed.tasks[0].state.submission.status, 'dispatched');
 });
+
+test('[M2 Plan C] read-only preview returns live quota without mutating state, and verified previewId enables 1-click confirmed dispatch', async (t) => {
+  const f = await fixture(t);
+  f.state.statement = '每人每天最多提交 5 次。';
+  // Read-only preview returns live policy and previewId without dispatching or recording awaiting_user.
+  const preview = await f.submit({ action: 'preview' }, { sessionId: 'controller' });
+  assert.equal(preview.ok, true);
+  assert.ok(preview.preview?.previewId);
+  assert.equal(preview.preview.policy.askFirst, true);
+  assert.equal(preview.preview.limits[0].limit, 5);
+  assert.equal(f.calls.prompts.length, 0);
+  const statusAfterPreview = await f.submit({ action: 'status' }, { sessionId: 'controller' });
+  assert.equal(statusAfterPreview.submission, null, 'preview never mutates stored submission state');
+
+  // If materials change after preview, Host rejects auto-confirm and safely falls back to awaiting_user.
+  const changed = await f.submit({ action: 'request', previewId: preview.preview.previewId, outputs_path: f.workspaces[1].path }, { sessionId: 'controller' });
+  assert.equal(changed.ok, true);
+  assert.equal(changed.status, 'awaiting_user');
+  assert.equal(f.calls.prompts.length, 0);
+
+  // Cancel awaiting_user, run fresh preview, then confirm in 1 click with matching context.
+  await f.submit({ action: 'cancel', requestId: changed.submission.requestId }, { sessionId: 'controller' });
+  const freshPreview = await f.submit({ action: 'preview' }, { sessionId: 'controller' });
+  assert.equal(freshPreview.ok, true);
+  const dispatched = await f.submit({ action: 'request', previewId: freshPreview.preview.previewId }, { sessionId: 'controller' });
+  assert.equal(dispatched.ok, true);
+  assert.equal(dispatched.status, 'dispatched');
+  assert.equal(dispatched.submission.quotaConfirmed, true);
+  assert.equal(f.calls.prompts.length, 1);
+
+  // A consumed previewId cannot be replayed on a subsequent request.
+  await f.submit({ action: 'cancel', requestId: dispatched.submission.requestId }, { sessionId: 'controller' });
+  const replay = await f.submit({ action: 'request', previewId: freshPreview.preview.previewId }, { sessionId: 'controller' });
+  assert.equal(replay.ok, true);
+  assert.equal(replay.status, 'awaiting_user', 'consumed previewId must not authorize a second dispatch');
+
+  // Preview never wakes a cold subagent child and requires execute permission.
+  f.agents.delete('child');
+  const coldPreview = await f.submit({ action: 'preview' }, { sessionId: 'child' });
+  assert.equal(coldPreview.ok, false);
+  assert.equal(f.calls.prompts.length, 1, 'cold child preview must not queue a wake prompt');
+
+  f.state.deny.add('session/prompt');
+  const deniedPreview = await f.submit({ action: 'preview' }, { sessionId: 'controller' });
+  assert.equal(deniedPreview.ok, false);
+  assert.equal(deniedPreview.error.code, 'permission_denied');
+});
