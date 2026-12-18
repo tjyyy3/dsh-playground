@@ -714,13 +714,13 @@ test('controller guidance delegates solution work to a separate DSH child when C
   assert.match(context, /If Codex cannot start or ends with a failure.*delegate the unfinished work/);
   assert.match(context, /When delegation is available, delegate actual challenge work/);
   assert.doesNotMatch(context, /Never solve the challenge in this controller conversation/);
-  assert.match(context, /task conversation for the specific challenge.*playground_task materials.*inside or outside the workspace/);
+  assert.match(context, /Manual playground_bind_task is deprecated and unnecessary.*Use playground_task directly with an explicit challenge_id/);
   assert.doesNotMatch(context, /grant access/);
-  assert.match(context, /The Agent in that task conversation submits only after an explicit user request/);
-  assert.match(context, /official CLI or API.*inspection, packaging, and upload/);
-  assert.match(context, /playground_task status.*submitPolicy\.announcement.*additional user confirmation/);
+  assert.match(context, /Submit only after an explicit user request/);
+  assert.match(context, /official CLI or API requirements.*inspection, packaging, and upload/);
+  assert.match(context, /playground_task status with challenge_id.*submitPolicy\.announcement.*additional user confirmation/);
+  assert.match(context, /Do not perform other Playground platform writes without an explicit user request/);
   assert.match(context, /The plugin records material references only/);
-  assert.match(context, /Do not delegate Playground submissions/);
   assert.equal(f.controller.initialize({ agent }).kind, 'error', 'chat commands cannot reinitialize the controller');
   agent.session.cwd = `${f.workspaces[0].path}/.`;
   assert.match(f.controller.context(agent), /subagent_codex/, 'directory aliases retain controller guidance');
@@ -738,9 +738,9 @@ test('controller guidance permits local single-session work without binding or s
   assert.match(context, /If neither subagent nor subagent_codex is available, inform the user.*single-session mode/);
   assert.match(context, /switch to a DSH preset that exposes subagent for multi-agent delegation/);
   assert.match(context, /analyze, build and verify locally in this conversation using a dedicated challenge subdirectory inside this workspace/);
-  assert.match(context, /Never call playground_bind_task.*or mix playgroundTask evidence/);
-  assert.match(context, /Do not submit or perform other Playground platform writes without an explicit user request/);
-  assert.match(context, /tracked submission.*standalone task chat.*register known material paths there/);
+  assert.match(context, /Manual playground_bind_task is deprecated and unnecessary/);
+  assert.match(context, /Submit only after an explicit user request/);
+  assert.match(context, /Do not perform other Playground platform writes without an explicit user request/);
   assert.match(context, /Respect explicit provider-only or delegation-only instructions.*approval or safety refusals/);
 });
 
@@ -753,8 +753,8 @@ test('challenge handoff keeps delegation primary and permits isolated local work
   assert.match(prompt, /有 subagent 或 subagent_codex 工具时/);
   assert.match(prompt, /若两种委派工具均不可用.*单会话模式.*分析、构建和验证/);
   assert.match(prompt, /当前工作区内为该题使用专用子目录，保留已有工作/);
-  assert.match(prompt, /不要在本主控对话调用 playground_bind_task 或写入 playgroundTask/);
-  assert.match(prompt, /本题的独立任务对话.*未经明确请求，不得提交或执行其他平台写入/);
+  assert.match(prompt, /无需调用 playground_bind_task 或另开独立任务对话.*直接调用 playground_task（传入 challenge_id）/);
+  assert.match(prompt, /未经用户明确请求，不得提交或执行其他平台写入/);
   assert.match(prompt, /一并写入子任务或在单会话解题时遵守.*__pycache__.*\.git/);
   assert.match(prompt, /无 BOM 的 UTF-8/);
   assert.match(prompt, /评测沙箱可联网/);
