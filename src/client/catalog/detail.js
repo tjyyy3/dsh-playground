@@ -11,6 +11,22 @@ import { challengeLifecycleNotice } from './lifecycle.js';
 import { publicDiscussUrl } from '../../../lib/links.js';
 import { detectStatementLimit } from '../../../lib/submission/policy.js';
 
+const TABBABLE_SELECTOR = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
+
+function focusNextDrawerControl(dialog, moreEl, triggerEl) {
+  if (!dialog?.querySelectorAll || !triggerEl) return false;
+  const items = [...dialog.querySelectorAll(TABBABLE_SELECTOR)].filter((node) => {
+    if (node.tabIndex === -1) return false;
+    if (typeof node.getClientRects === 'function' && !node.getClientRects().length) return false;
+    if (node !== triggerEl && moreEl?.contains?.(node)) return false;
+    return true;
+  });
+  const index = items.indexOf(triggerEl);
+  if (index === -1 || items.length <= 1) return false;
+  items[(index + 1) % items.length]?.focus?.();
+  return true;
+}
+
 // Right-side drawer for one catalog challenge. It reads the detail once when it opens, through the
 // session-free query service, so opening it writes nothing into any conversation. Closing aborts the read.
 function DispatchChallengeButton({ challenge, handoff, beforeDispatch, primary = false }) {
@@ -89,9 +105,13 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   const [detail, setDetail] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
+  const [menuOpen, setMenuOpen] = React.useState(false);
   const initialSection = ['statement', 'resources'].includes(initialTab) ? initialTab : 'overview';
   const [activeSection, setActiveSection] = React.useState(initialSection);
   const bodyRef = React.useRef(null);
+  const moreRef = React.useRef(null);
+  const moreTriggerRef = React.useRef(null);
+  const firstMenuItemRef = React.useRef(null);
   const sectionRefs = React.useRef({ overview: null, statement: null, resources: null });
   const initialJump = React.useRef(null);
   const pendingJump = React.useRef(initialSection !== 'overview' ? initialSection : null);
@@ -102,6 +122,9 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   // Mutable holder (not render state): only the newest read may update the drawer, and none after closing.
   const [latest] = React.useState(() => ({ controller: null, closed: false }));
   const challengeId = String(challenge.id);
+  const taskStartDisabled = detail?.contentGated === true || handoff?.gatedIds?.has(challengeId) === true;
+  const showMoreMenu = menuOpen && Boolean(requestTask && handoff) && !taskStartDisabled;
+  const moreMenuId = `${sectionId}-more-menu`;
   const load = async () => {
     latest.controller?.abort();
     if (latest.closed) return;
@@ -126,8 +149,13 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
       if (latest.controller === controller) { latest.controller = null; setBusy(false); }
     }
   };
+  const closeMenu = ({ restoreFocus = false } = {}) => {
+    setMenuOpen(false);
+    if (restoreFocus) moreTriggerRef.current?.focus?.();
+  };
   const focus = useDrawerFocus(focusFallback);
   const dismiss = () => {
+    setMenuOpen(false);
     latest.closed = true;
     latest.controller?.abort();
     latest.controller = null;
@@ -135,16 +163,42 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
     close();
   };
   // The Escape listener calls through the holder, so it subscribes once even though `close` changes per render.
-  focus.dismiss = dismiss;
+  focus.dismiss = () => {
+    if (showMoreMenu) {
+      closeMenu({ restoreFocus: true });
+      return;
+    }
+    dismiss();
+  };
   React.useEffect(() => {
     latest.closed = false;
     setDetail(null);
+    setMenuOpen(false);
     setActiveSection(initialSection);
     initialJump.current = null;
     pendingJump.current = initialSection !== 'overview' ? initialSection : null;
     load();
     return () => { latest.closed = true; latest.controller?.abort(); latest.controller = null; };
   }, [query, challengeId]);
+  React.useEffect(() => {
+    if (menuOpen && (!requestTask || !handoff || taskStartDisabled)) {
+      setMenuOpen(false);
+      const active = typeof document === 'undefined' ? null : document.activeElement;
+      const inMore = Boolean(active && moreRef.current?.contains?.(active));
+      if (!active || active === document.body || inMore) focus.title?.focus?.();
+      return;
+    }
+    if (!showMoreMenu) return;
+    firstMenuItemRef.current?.focus?.();
+    if (typeof document === 'undefined') return;
+    const onOutsideMouseDown = (event) => {
+      if (typeof event?.key === 'string') return;
+      if (moreRef.current?.contains?.(event?.target)) return;
+      setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onOutsideMouseDown, true);
+    return () => document.removeEventListener('mousedown', onOutsideMouseDown, true);
+  }, [menuOpen, showMoreMenu, taskStartDisabled]);
   const jumpTo = (id) => {
     setActiveSection(id);
     const body = bodyRef.current;
@@ -231,7 +285,15 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
           onClick: () => copyText(item.source, msg('已复制资源来源', 'Resource source copied')) }, msg('复制来源', 'Copy source'))) : null)))
     : h('p', { className: 'pg-note' }, msg('这道题没有列出资源。', 'No resources are listed for this challenge.'));
   return h('div', { className: 'pg-drawer-backdrop', 'data-drawer': 'challenge', onMouseDown: dismiss },
-    h('aside', { className: 'pg-drawer pg-challenge-drawer', role: 'dialog', 'aria-modal': true, 'aria-label': msg(`${title} 赛题详情`, `Challenge details: ${title}`), 'aria-busy': busy, onMouseDown: (event) => event.stopPropagation(), ref: (node) => { focus.dialog = node; } },
+    h('aside', {
+      className: 'pg-drawer pg-challenge-drawer', role: 'dialog', 'aria-modal': true,
+      'aria-label': msg(`${title} 赛题详情`, `Challenge details: ${title}`), 'aria-busy': busy,
+      onMouseDown: (event) => {
+        event?.stopPropagation?.();
+        if (showMoreMenu && (!moreRef.current || !moreRef.current.contains?.(event?.target))) setMenuOpen(false);
+      },
+      ref: (node) => { focus.dialog = node; },
+    },
       h('style', null, challengeDetailCss),
       h('p', { className: 'pg-sr-only', role: 'status', 'aria-live': 'polite' }, status && msg(...status)),
       h('div', { className: 'pg-detail-top' },
@@ -275,9 +337,90 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
           onClick: () => { dismiss(); onRequestSubmit(); } }, msg('请求提交', 'Request submission')) : null,
         onReturnToChat ? h('button', { type: 'button', className: 'pg-button',
           onClick: () => { dismiss(); onReturnToChat(); } }, msg('回到主控对话', 'Back to controller chat')) : null,
-        handoff ? h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true }) : null,
-        requestTask ? h('button', { type: 'button', className: handoff ? 'pg-button' : 'pg-button pg-primary', disabled: detail?.contentGated === true || handoff?.gatedIds?.has(challengeId) || undefined,
-          onClick: () => { dismiss(); requestTask({ id: challengeId, title, mode: 'participate' }); } }, msg('开始参赛任务', 'Start participation task')) : null,
+        handoff && requestTask ? h('div', { className: 'pg-detail-primary-group' },
+          h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true }),
+          h('div', {
+            className: 'pg-detail-more',
+            ref: moreRef,
+            onMouseDown: (event) => event?.stopPropagation?.(),
+            onKeyDown: (event) => {
+              if (showMoreMenu && event?.key === 'Escape') {
+                event.preventDefault?.();
+                event.stopPropagation?.();
+                closeMenu({ restoreFocus: true });
+              }
+            },
+            onBlur: (event) => {
+              if (showMoreMenu && event?.relatedTarget && moreRef.current && !moreRef.current.contains?.(event.relatedTarget)) {
+                setMenuOpen(false);
+              }
+            },
+          },
+            h('button', {
+              type: 'button',
+              className: 'pg-button pg-detail-more-trigger',
+              ref: moreTriggerRef,
+              disabled: taskStartDisabled || undefined,
+              'aria-label': msg('更多开题方式', 'More start options'),
+              title: msg('更多开题方式', 'More start options'),
+              'aria-haspopup': 'menu',
+              'aria-expanded': showMoreMenu,
+              'aria-controls': showMoreMenu ? moreMenuId : undefined,
+              onClick: () => { if (!taskStartDisabled) setMenuOpen((open) => !open); },
+              onKeyDown: (event) => {
+                if (taskStartDisabled || (event?.key !== 'ArrowDown' && event?.key !== 'ArrowUp')) return;
+                event.preventDefault?.();
+                if (showMoreMenu) firstMenuItemRef.current?.focus?.();
+                else setMenuOpen(true);
+              },
+            }, h('svg', { width: 16, height: 16, viewBox: '0 0 20 20', fill: 'currentColor', 'aria-hidden': true, focusable: 'false' },
+              h('circle', { cx: 4.5, cy: 10, r: 1.5 }),
+              h('circle', { cx: 10, cy: 10, r: 1.5 }),
+              h('circle', { cx: 15.5, cy: 10, r: 1.5 }))),
+            showMoreMenu ? h('div', {
+              id: moreMenuId,
+              role: 'menu',
+              className: 'pg-detail-more-menu',
+              'aria-label': msg('更多开题方式', 'More start options'),
+              onKeyDown: (event) => {
+                if (event?.key === 'Tab') {
+                  setMenuOpen(false);
+                  if (event.shiftKey) {
+                    event.preventDefault?.();
+                    moreTriggerRef.current?.focus?.();
+                  } else if (focusNextDrawerControl(focus.dialog, moreRef.current, moreTriggerRef.current)) {
+                    event.preventDefault?.();
+                  }
+                  return;
+                }
+                if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event?.key)) {
+                  event.preventDefault?.();
+                  firstMenuItemRef.current?.focus?.();
+                }
+              },
+            },
+              h('button', {
+                type: 'button',
+                role: 'menuitem',
+                className: 'pg-detail-more-item',
+                ref: firstMenuItemRef,
+                disabled: taskStartDisabled || undefined,
+                onClick: () => {
+                  if (taskStartDisabled) return;
+                  setMenuOpen(false);
+                  dismiss();
+                  requestTask({ id: challengeId, title, mode: 'participate' });
+                },
+              },
+                h('span', { className: 'pg-detail-more-item-title' }, msg('新建独立对话', 'New standalone chat')),
+                h('span', { className: 'pg-detail-more-item-desc' }, msg('不经主控，新建单独解题会话', 'Open an isolated chat without the controller')))) : null))
+          : handoff ? h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true })
+          : requestTask ? h('button', {
+            type: 'button',
+            className: 'pg-button pg-primary',
+            disabled: taskStartDisabled || undefined,
+            onClick: () => { dismiss(); requestTask({ id: challengeId, title, mode: 'participate' }); },
+          }, msg('新建独立对话', 'New standalone chat')) : null,
         openWebButton(publicDiscussUrl(baseUrl), undefined, { label: msg('讨论区', 'Discuss'), className: 'pg-detail-discuss' }),
         openWebButton(detail?.webUrl || challenge.webUrl, title, { label: msg('在网页中查看', 'View on the web'), className: 'pg-detail-web' }))));
 }

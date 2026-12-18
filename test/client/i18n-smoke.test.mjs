@@ -445,8 +445,16 @@ test('CatalogPanel and ChallengeDetailDrawer render cleanly in English with zero
   await f.mount(drawerEl);
   const drawerTree = expandComponents(f, f.render(drawerEl.type, drawerEl.props));
   const drawerCopy = assertNoUnintendedCjk(drawerTree, { label: 'ChallengeDetailDrawer' });
-  for (const phrase of ['Synthetic Optics', 'Overview', 'Full statement', 'Resources', 'Close']) {
+  for (const phrase of ['Synthetic Optics', 'Overview', 'Full statement', 'Resources', 'Close', 'Hand off to controller']) {
     assert.ok(drawerCopy.includes(phrase), `missing ChallengeDetailDrawer phrase: ${phrase}`);
+  }
+  const moreTrigger = f.find(drawerTree, (n) => n.type === 'button' && n.props?.['aria-label'] === 'More start options');
+  assert.ok(moreTrigger, 'ChallengeDetailDrawer should render English secondary start menu trigger');
+  moreTrigger.props.onClick();
+  const drawerWithMenu = expandComponents(f, f.render(drawerEl.type, drawerEl.props));
+  const drawerMenuCopy = assertNoUnintendedCjk(drawerWithMenu, { label: 'ChallengeDetailDrawer (more start options menu)' });
+  for (const phrase of ['New standalone chat', 'Open an isolated chat without the controller']) {
+    assert.ok(drawerMenuCopy.includes(phrase), `missing ChallengeDetailDrawer menu phrase: ${phrase}`);
   }
 });
 
