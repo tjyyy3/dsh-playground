@@ -1,12 +1,13 @@
 import { webRootOf } from '../shared/web-address.js';
 
 export function controllerNativeAddresses(rows, catalog, archivedIds, controllerId, workspaceId) {
-  return new Map(rows?.flatMap(({ childId, mode }) => {
+  return new Map(rows?.flatMap(({ childId, mode, ownerControllerId }) => {
+    const owner = ownerControllerId || controllerId;
     const child = catalog.byId[childId];
-    if (!controllerId || !child || child.id !== childId || child.parentId !== controllerId
+    if (!owner || !child || child.id !== childId || child.parentId !== owner
       || (child.workspaceId && child.workspaceId !== workspaceId) || archivedIds?.includes(childId)
       || (mode !== 'continuable' && mode !== 'one-shot')) return [];
-    return [[childId, { parentSessionId: controllerId, childSessionId: childId, mode }]];
+    return [[childId, { parentSessionId: owner, childSessionId: childId, mode }]];
   }));
 }
 

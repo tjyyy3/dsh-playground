@@ -32,6 +32,7 @@ const SUBMISSION_MESSAGES = new Map([
   ['宿主拒绝了本次交接，未启动这次提交。', 'The host rejected this handoff. No submission was started.'],
   ['宿主没有确认接收本次请求。', 'The host did not confirm receiving this request.'],
   ['已交给本任务 Agent。尚未取得新的提交编号。', 'Handed off to the task Agent. Awaiting a submission ID.'],
+  ['已交给当前工作区主控安排提交。尚未取得新的提交编号。', 'Handed off to the active workspace controller to arrange submission. Awaiting a submission ID.'],
   ['交接结果未知。请先核对任务对话和已有提交，不能直接再次创建。', 'The handoff outcome is unknown. Check the task chat and existing submissions before creating another.'],
   ['用户取消交接，未向 Agent 派发这次提交请求。', 'Canceled by user. The submission request was not sent to the Agent.'],
   ['配额请求已失效，未派发提交。请重新发起请求。', 'The quota confirmation expired before dispatch. Start the request again.'],
@@ -138,7 +139,7 @@ function useAttentionPresence(report, present) {
 }
 
 function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId, running, allowed, run, submission, t: hostText, inline, renderInline, historyCount,
-  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, submissionChanges, rail, controllerDetail, refreshProjections, completionScope, reportAttention, evaluationReview, openEvaluationChat }) {
+  account, platformBase, authorizationScope, activeView = true, diagnostics, suppressError, submissionChanges, rail, controllerDetail, controllerMode = false, compactHeader = false, compactSubmit = false, quotaPreview, onDispatched, refreshProjections, completionScope, reportAttention, evaluationReview, openEvaluationChat, children }) {
   usePluginLanguage();
   const t = resolveText(hostText);
   const task = state?.task;
@@ -195,7 +196,10 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
     const submits = ['request', 'confirm_quota'].includes(input.action);
     const mutatesSubmission = submits || input.action === 'cancel';
     try {
-      const result = mutatesSubmission ? await submission({ ...input, sessionId }) : await run(sessionId, input);
+      const runInput = !mutatesSubmission && controllerMode && task?.challengeId && input.challenge_id === undefined
+        ? { ...input, challenge_id: task.challengeId }
+        : input;
+      const result = mutatesSubmission ? await submission({ ...input, sessionId }) : await run(sessionId, runInput);
       if (!sharedIsCurrent() || (input.requestId && result.submission && result.submission.requestId !== input.requestId)) {
         if (isCurrent()) update({ busy: false });
         return;
@@ -208,30 +212,35 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
           ...(result.submission ? { request: result.submission } : {}),
         });
       }
-      // The original session owns an accepted mutation even after the initiating card closes.
-      if (!mutatesSubmission || !canPublish() || (result.ok === false && !result.submission)) return result;
-      const { submissionKey: currentKey, requestId: projectedId } = committed.current;
-      const resultId = result.submission?.requestId;
-      if (currentKey === submissionKey && projectedId !== initialProjectedId && projectedId !== resultId) return;
-      if (submissionChanges?.getSnapshot().get(submissionKey) !== sharedAtStart) return;
-      const version = submissionVersion(result.submission);
-      if (submissionChanges && resultId && version !== submissionVersion(request)) {
-        // Use the Host reply while either view still has a predecessor of this submission.
-        // A different projected request or status takes precedence as soon as it arrives.
-        const previous = new Set(shared?.previous);
-        previous.add(projectedVersion);
-        previous.add(submissionVersion(request));
-        // Another view can observe the same handoff's intermediate status before this reply.
-        if (submits && ['dispatched', 'not_created', 'unknown'].includes(result.submission.status)) {
-          previous.add(submissionVersion({ requestId: resultId, status: 'dispatching' }));
+      const dispatched = submits && isCurrent() && result.ok !== false && !result.alreadyDispatched && result.submission?.status === 'dispatched';
+      try {
+        // The original session owns an accepted mutation even after the initiating card closes.
+        if (!mutatesSubmission || !canPublish() || (result.ok === false && !result.submission)) return result;
+        const { submissionKey: currentKey, requestId: projectedId } = committed.current;
+        const resultId = result.submission?.requestId;
+        if (currentKey === submissionKey && projectedId !== initialProjectedId && projectedId !== resultId) return result;
+        if (submissionChanges?.getSnapshot().get(submissionKey) !== sharedAtStart) return result;
+        const version = submissionVersion(result.submission);
+        if (submissionChanges && resultId && version !== submissionVersion(request)) {
+          // Use the Host reply while either view still has a predecessor of this submission.
+          // A different projected request or status takes precedence as soon as it arrives.
+          const previous = new Set(shared?.previous);
+          previous.add(projectedVersion);
+          previous.add(submissionVersion(request));
+          // Another view can observe the same handoff's intermediate status before this reply.
+          if (submits && ['dispatched', 'not_created', 'unknown'].includes(result.submission.status)) {
+            previous.add(submissionVersion({ requestId: resultId, status: 'dispatching' }));
+          }
+          previous.delete(version);
+          const changes = new Map(submissionChanges.getSnapshot());
+          changes.set(submissionKey, { previous, version, request: result.submission });
+          submissionChanges.set(changes);
         }
-        previous.delete(version);
-        const changes = new Map(submissionChanges.getSnapshot());
-        changes.set(submissionKey, { previous, version, request: result.submission });
-        submissionChanges.set(changes);
+        if (refreshProjections) void refreshProjections(sessionId).catch(() => {});
+        return result;
+      } finally {
+        if (dispatched) onDispatched?.(result.submission);
       }
-      if (refreshProjections) void refreshProjections(sessionId).catch(() => {});
-      return result;
     } catch (failure) {
       if (isCurrent()) update(sharedIsCurrent()
         ? { busy: false, error: failure.message, submissionFailure: submits } : { busy: false });
@@ -423,21 +432,109 @@ function TaskWorkflow({ sessionId, state, cwd, workspaceId, expectedWorkspaceId,
           request?.message ? h('p', { className: 'pg-note' }, submissionRequestMessage(request)) : null));
     return renderInline({ state, request, controls, error, allowed, showSubmissionCounts: Boolean(task && task.mode !== 'author' && !risk) });
   }
-  return h('section', { className: 'pg-guide pg-workflow', 'aria-label': msg('Playground 任务', 'Playground task') },
-    h('style', null, css + '.pg-form{display:grid;gap:8px;margin-top:10px}.pg-field{display:grid;gap:4px;font-size:12px}.pg-input{width:100%}.pg-confirm{margin-top:10px;padding-top:10px;border-top:1px solid var(--pg-line)}.pg-path{overflow-wrap:anywhere;white-space:pre-line}.pg-advanced{margin-top:10px}'),
-    h('h3', { className: 'pg-brand' }, task ? `Playground · ${task.title}` : msg('Playground · 开始任务', 'Playground · Start task')),
+  const normalizedMaterials = (value) => Object.fromEntries(
+    materialReferenceKeys
+      .map((key) => [key, typeof value?.[key] === 'string' ? value[key].trim() : ''])
+      .filter(([, path]) => Boolean(path)),
+  );
+  const previewData = quotaPreview?.status === 'ready' ? quotaPreview.data : undefined;
+  const previewCounts = previewData?.counts?.scope === 'current_account' ? previewData.counts : undefined;
+  const previewDayLimit = (previewData?.limits || previewCounts?.limits)
+    ?.find((entry) => entry.period === 'day' && Number.isSafeInteger(entry.limit));
+  const previewReasons = Array.isArray(previewData?.policy?.reasons) ? previewData.policy.reasons : [];
+  const previewHasQuotaReason = previewReasons.some((reason) => !['challenge_unstarted', 'challenge_closed'].includes(reason));
+  const previewLifecycleReason = previewReasons.includes('challenge_unstarted') ? 'unstarted'
+    : previewReasons.includes('challenge_closed') ? 'closed' : undefined;
+  const previewLifecycleOnly = Boolean(previewLifecycleReason && !previewHasQuotaReason);
+  const previewAskFirst = Boolean(previewData?.policy?.askFirst);
+  const previewMaterialsMatch = Boolean(
+    previewData?.previewId
+    && JSON.stringify(normalizedMaterials(files)) === JSON.stringify(normalizedMaterials(previewData.materials)),
+  );
+  const usePreviewConfirm = Boolean(compactSubmit && previewMaterialsMatch && previewAskFirst);
+  const compactSubmitLabel = usePreviewConfirm
+    ? (previewLifecycleOnly
+      ? (previewLifecycleReason === 'unstarted'
+        ? msg('确认仍要提交（尚未开赛）', 'Confirm submission anyway (not started)')
+        : msg('确认仍要提交（已截止）', 'Confirm submission anyway (closed)'))
+      : (controllerMode
+        ? msg('确认并交给主控提交', 'Confirm and submit via controller')
+        : msg('确认并提交', 'Confirm and submit')))
+    : (controllerMode ? msg('交给主控提交', 'Submit via controller') : msg('提交', 'Submit'));
+  const previewDrift = previewData?.policy?.credentialDrift;
+  const previewDriftWarning = previewDrift?.status === 'account_mismatch'
+    ? msg('注意：DSH 工作台与 Playground CLI 登录账号不一致，若通过 CLI 提交将记入 CLI 账号。',
+      'Note: DSH workbench and Playground CLI are signed into different accounts. CLI submissions will use the CLI account.')
+    : previewDrift?.status === 'cli_token_invalid'
+      ? msg('注意：Playground CLI 凭据当前无效，若通过 CLI 提交请先重新登录或使用 API。',
+        'Note: Playground CLI credentials are invalid. Re-authenticate the CLI or use the API.')
+      : '';
+  const previewAccountText = previewData?.expectedAccount
+    ? (previewData.expectedAccount.userType === 'agent'
+      ? msg(`Agent 账号${previewData.expectedAccount.name ? ` · ${previewData.expectedAccount.name}` : ''}`,
+        `Agent account${previewData.expectedAccount.name ? ` · ${previewData.expectedAccount.name}` : ''}`)
+      : msg(`本人账号${previewData.expectedAccount.name ? ` · ${previewData.expectedAccount.name}` : ''}`,
+        `Your account${previewData.expectedAccount.name ? ` · ${previewData.expectedAccount.name}` : ''}`))
+    : '';
+  const compactSubmitClass = usePreviewConfirm ? 'pg-button pg-risk' : 'pg-button pg-primary';
+  const compactQuotaPreview = compactSubmit && task && task.mode !== 'author' && !showQuota && !active ? (
+    quotaPreview?.status === 'loading'
+      ? h('div', { className: 'pg-submit-quota', 'data-tone': 'loading', role: 'status' },
+        h('span', null, msg('正在核对今日配额…', 'Checking today’s quota…')))
+      : previewData
+        ? h('div', { className: 'pg-submit-quota', 'data-tone': previewAskFirst || previewDriftWarning ? 'warning' : 'neutral' },
+          h('strong', null, previewLifecycleOnly
+            ? (previewLifecycleReason === 'unstarted'
+              ? msg('赛题尚未开赛（已自动核对）', 'Challenge not started (checked)')
+              : msg('赛题已截止（已自动核对）', 'Challenge closed (checked)'))
+            : msg('今日配额概况（已自动核对）', 'Today’s quota (checked)')),
+          h('div', { className: 'pg-submit-quota-stats' },
+            h('span', null, msg('今日占名额', 'Quota used today'), ' ',
+              previewCounts?.counted == null ? '—' : previewDayLimit ? `${previewCounts.counted} / ${previewDayLimit.limit}` : String(previewCounts.counted)),
+            h('span', null, msg('本题累计', 'Challenge total'), ' ',
+              previewCounts?.lifetime == null ? '—' : msg(`${previewCounts.lifetime} 次`, String(previewCounts.lifetime))),
+            previewAccountText ? h('span', null, previewAccountText) : null),
+          h('p', { className: 'pg-submit-quota-note' }, previewLifecycleReason === 'unstarted'
+            ? msg('该赛题尚未开赛，现在提交可能被平台拒收或暂不计入正式成绩。', 'This challenge has not started yet. Submitting now may be rejected or excluded from official scoring.')
+            : previewLifecycleReason === 'closed'
+              ? msg('该赛题已截止或已关闭，现在提交可能被拒收或仅计为赛后评分。', 'This challenge is closed. Submitting now may be rejected or only late-scored.')
+              : previewDayLimit?.source === 'statement'
+                ? msg(`题面写明每人每天最多 ${previewDayLimit.limit} 次，继续提交会消耗 1 次名额。`, `The statement allows up to ${previewDayLimit.limit} submissions per day. Continuing uses 1 slot.`)
+                : previewAskFirst
+                  ? msg(`${policyReasonText(previewData.policy)}，继续可能消耗提交名额。`, `${policyReasonText(previewData.policy)}. Continuing may use a submission slot.`)
+                  : (controllerMode
+                    ? msg('当前无已知限额风险，提交将交由当前主控安排并跟踪编号。', 'No known quota risk. The active controller will handle submission and track the ID.')
+                    : msg('当前无已知限额风险，提交将交由本任务 Agent 执行并跟踪编号。', 'No known quota risk. This task Agent will submit and track the ID.'))),
+          previewDriftWarning ? h('p', { className: 'pg-submit-quota-note' }, previewDriftWarning) : null)
+        : quotaPreview?.status === 'error'
+          ? h('p', { className: 'pg-note' }, msg('未能预查今日配额，点击提交时将实时核对。', 'Could not preview quota. It will be checked when you submit.'))
+          : null
+  ) : null;
+  return h('section', { className: compactSubmit ? 'pg-workflow pg-workflow-plain' : 'pg-guide pg-workflow', 'aria-label': msg('Playground 任务', 'Playground task') },
+    h('style', null, css + '.pg-form{display:grid;gap:8px;margin-top:10px}.pg-field{display:grid;gap:4px;font-size:12px}.pg-input{width:100%}.pg-confirm{margin-top:12px;padding-top:12px;border-top:1px solid var(--pg-line)}.pg-path{overflow-wrap:anywhere;white-space:pre-line}.pg-advanced{margin-top:10px}.pg-workflow-plain{display:grid;gap:12px;min-width:0;color:var(--pg-text)}.pg-workflow-plain .pg-actions{margin-top:0}.pg-workflow-plain .pg-note{margin:0}.pg-submit-quota{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--pg-line);border-radius:var(--pg-r8);background:var(--pg-inset);font-size:12px}.pg-submit-quota[data-tone=warning]{border-color:var(--pg-warning-line);background:var(--pg-warning-soft)}.pg-submit-quota[data-tone=warning]>strong{color:var(--pg-warning)}.pg-submit-quota>strong{font-size:12.5px;font-weight:600;color:var(--pg-text)}.pg-submit-quota-stats{display:flex;flex-wrap:wrap;gap:6px 16px;font-family:var(--pg-font-mono);font-size:12px;font-variant-numeric:tabular-nums;color:var(--pg-text)}.pg-submit-quota-note{margin:0;font-size:12px;line-height:1.5;color:var(--pg-muted)}'),
+    compactHeader || compactSubmit ? null : h('h3', { className: 'pg-brand' }, task ? `Playground · ${task.title}` : msg('Playground · 开始任务', 'Playground · Start task')),
     controllerDetail && showQuota ? h('a', { className: 'pg-button', href: '#' + quotaCard },
       lifecycleOnly ? msg('等你处理 · 确认赛题状态后提交', 'Needs your attention · Confirm submission status') : msg('等你处理 · 查看配额答复', 'Needs your attention · Review quota decision')) : null,
-    task && !controllerDetail ? h('p', { className: 'pg-note pg-path' }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
+    task && !controllerDetail && !compactSubmit ? h('p', { className: 'pg-note pg-path' }, msg(`赛题 ${task.challengeId} · ${cwd || task.cwd}`, `Challenge ${task.challengeId} · ${cwd || task.cwd}`)) : null,
     task?.mode === 'author' ? h(React.Fragment, null,
       h('p', { className: 'pg-note' }, msg('出题模式目前只支持本地准备。', 'Authoring mode currently supports local preparation only.')),
       h('button', { className: 'pg-button', disabled: taskControlDisabled, onClick: () => act({ action: 'mode', mode: 'participate' }) }, msg('切回参赛', 'Switch to participation'))) : null,
     task && task.mode !== 'author' ? h(React.Fragment, null,
-      h('p', { className: 'pg-note' }, msg('提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。', 'The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.')),
-      materialReferences(taskControlDisabled || active),
+      compactSubmit ? compactQuotaPreview : h('p', { className: 'pg-note' }, msg('提交会交给本任务的 Agent。Agent 按当前题目和官方要求选择 CLI 或 API，取得编号后关联并跟踪结果。', 'The task Agent submits through the official CLI or API according to the challenge requirements. It records the submission ID and tracks the result.')),
+      compactSubmit ? null : materialReferences(taskControlDisabled || active),
       h('div', { className: 'pg-actions' },
-        h('button', { className: 'pg-button pg-primary', disabled: taskControlDisabled || active || pendingQuota, onClick: () => act({ action: 'request', ...files }) }, msg('提交', 'Submit')),
-        receipt?.attemptId ? h('button', { className: 'pg-button', disabled: taskControlDisabled, onClick: () => act({ action: 'results' }) }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null),
+        h('button', {
+          type: 'button',
+          className: compactSubmit ? compactSubmitClass : 'pg-button pg-primary',
+          disabled: taskControlDisabled || active || pendingQuota,
+          onClick: () => act({
+            action: 'request',
+            ...files,
+            ...(usePreviewConfirm ? { previewId: previewData.previewId } : {}),
+          }),
+        }, compactSubmit ? compactSubmitLabel : msg('提交', 'Submit')),
+        receipt?.attemptId ? h('button', { className: 'pg-button', disabled: taskControlDisabled, onClick: () => act({ action: 'results' }) }, msg(`查询结果 #${receipt.attemptId}`, `Check result #${receipt.attemptId}`)) : null,
+        children),
       historyCount && !showQuota ? h('p', { className: 'pg-note pg-submission-counts' }, historyCount) : null) : null,
     request ? h('div', { className: 'pg-confirm', role: 'status',
       ...(controllerDetail && showQuota ? { id: quotaCard, tabIndex: -1 } : {}) },

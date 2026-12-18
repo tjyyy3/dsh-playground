@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createController, controllerProjection, controllerNoticesProjection } from '../lib/controller.js';
-import { createWorkflow, workflowProjection } from '../lib/workflow.js';
+import { createWorkflow, SUBMISSION_EXECUTION_RULES, workflowProjection } from '../lib/workflow.js';
 import { registerWorkbenchQueries } from '../lib/queries.js';
 
 const baseUrl = 'https://playground.example/tenant/api';
@@ -158,7 +158,9 @@ test('lists real native cold and live projections with saved references, exclude
   f.add('external', { origin: 'external' });
   const result = await f.query({ action: 'list', baseUrl: 'https://playground.example/tenant/' });
   assert.equal(result.ok, true);
-  assert.deepEqual(result.tasks.map((item) => item.sessionId).sort(), ['child', 'cold', 'standalone']);
+  assert.deepEqual(result.tasks.map((item) => item.sessionId).sort(), ['child', 'cold', 'controller', 'standalone']);
+  assert.equal(result.tasks[0].sessionId, 'controller');
+  assert.equal(result.tasks[0].isController, true);
   assert.deepEqual(result.external, [{ title: 'Child external', childId: 'external' }]);
   const cold = result.tasks.find((item) => item.sessionId === 'cold');
   assert.deepEqual(Object.keys(cold).sort(), ['address', 'cwd', 'running', 'sessionId', 'state', 'title', 'workspaceId']);
@@ -174,7 +176,7 @@ test('lists real native cold and live projections with saved references, exclude
 test('web/API equivalence preserves the full platform path prefix and rejects a different platform', async (t) => {
   const f = await fixture(t);
   for (const input of ['https://playground.example/tenant', baseUrl, `${baseUrl}/`, 'https://PLAYGROUND.example:443/tenant/']) {
-    assert.equal((await f.query({ action: 'list', baseUrl: input })).tasks.length, 3);
+    assert.equal((await f.query({ action: 'list', baseUrl: input })).tasks.length, 4);
   }
   for (const input of ['https://playground.example', 'https://playground.example/another',
     'https://other.example/tenant', 'https://user:password@playground.example/tenant', 'not-a-url']) {
@@ -199,10 +201,11 @@ test('preflight delivers exactly one official-validation prompt to a cold child 
     if (sessionId === 'child') assert.equal(request.parentSessionId, 'controller');
     assert.equal(request.requestId, `playground-preflight:${result.requestId}`);
     assert.equal(request.content.length, 1);
-    assert.match(request.content[0].text, /trace validate/);
+    assert.ok(request.content[0].text.length < 80, `preflight chat prompt stays concise (${request.content[0].text.length} chars)`);
     assert.match(request.content[0].text, /仅校验，不提交/);
-    assert.match(request.content[0].text, /没有读取或检查任何材料/);
-    assert.match(request.content[0].text, /不授权提交、上传、创建 attempt/);
+    assert.match(SUBMISSION_EXECUTION_RULES, /trace validate/);
+    assert.match(SUBMISSION_EXECUTION_RULES, /没有读取或检查任何材料/);
+    assert.match(SUBMISSION_EXECUTION_RULES, /不授权提交、上传、创建 attempt/);
     assert.deepEqual(f.calls.submissions, []);
   }
 });
@@ -332,7 +335,7 @@ test('numeric legacy challenge ids remain selectable without weakening receipt o
   f.event('numeric-conflict', { type: 'tool/result', data: { meta: { playgroundWorkflow: { kind: 'receipt',
     receipt: { attemptId: 9, challengeId: '43', baseUrl },
   } } } });
-  assert.deepEqual((await f.query({ action: 'list', challengeId: '42' })).tasks.map((item) => item.sessionId), ['numeric']);
+  assert.deepEqual((await f.query({ action: 'list', challengeId: '42' })).tasks.map((item) => item.sessionId).sort(), ['controller', 'numeric']);
   assert.equal((await f.submit({ action: 'request' }, { sessionId: 'numeric', challengeId: '42' })).status, 'dispatched');
   assert.equal(f.calls.prompts.length, 1);
 });
@@ -436,7 +439,7 @@ test('cold controller and directory aliases resolve through registered metadata 
   f.agents.delete('controller');
   f.records.get('cold').cwd = join(f.root, 'alias');
   const result = await f.query({ action: 'list' });
-  assert.deepEqual(result.tasks.map((task) => task.sessionId).sort(), ['child', 'cold', 'standalone']);
+  assert.deepEqual(result.tasks.map((task) => task.sessionId).sort(), ['child', 'cold', 'controller', 'standalone']);
   assert.equal(f.calls.resolves.includes(join(f.root, 'alias')), true);
   assert.equal(f.agents.has('controller'), false);
   assert.equal((await f.preflight()).status, 'dispatched');
@@ -504,4 +507,83 @@ test('picker provides the native address required to open a child task', async (
   assert.deepEqual(result.tasks.find((item) => item.sessionId === 'child').address,
     { parentSessionId: 'controller', childSessionId: 'child', mode: 'continuable' });
   assert.equal(result.tasks.find((item) => item.sessionId === 'standalone').address, 'standalone');
+});
+
+test('[M2] solution picker routes preflight and quota-verified submission directly to active workspace controller', async (t) => {
+  const f = await fixture(t);
+  // Preflight via active controller succeeds with controller-delegated guidance.
+  const pre = await f.preflight({ sessionId: 'controller' });
+  assert.equal(pre.ok, true);
+  assert.equal(pre.status, 'dispatched');
+  assert.equal(f.calls.prompts.length, 1);
+  assert.equal(f.calls.prompts[0].kind, 'session');
+  assert.equal(f.calls.prompts[0].request.sessionId, 'controller');
+  assert.match(f.calls.prompts[0].request.content[0].text, /请安排对赛题 "challenge" 运行官方预检（仅校验，不提交）/);
+
+  // Submission via active controller enforces askFirst quota check and dispatches with controllerDelegated=true.
+  f.state.statement = '每人每天最多提交 2 次。';
+  const req = await f.submit({ action: 'request' }, { sessionId: 'controller' });
+  assert.equal(req.ok, true);
+  assert.equal(req.status, 'awaiting_user');
+  assert.equal(req.submission.controllerDelegated, true);
+  assert.equal(req.submission.challengeId, challengeId);
+  assert.equal(f.calls.prompts.length, 1, 'awaiting_user does not dispatch until confirmed');
+
+  const confirmed = await f.submit({ action: 'confirm_quota', requestId: req.submission.requestId }, { sessionId: 'controller' });
+  assert.equal(confirmed.ok, true);
+  assert.equal(confirmed.status, 'dispatched');
+  assert.equal(f.calls.prompts.length, 2);
+  assert.match(f.calls.prompts[1].request.content[0].text, /请安排提交赛题.*challenge/);
+  assert.match(f.calls.prompts[1].request.content[0].text, /已由用户在工作台确认提交风险/);
+  // Controller stays valid (no controller_conflict) because state.task remains null!
+  const listed = await f.query({ action: 'list' });
+  assert.equal(listed.tasks[0].sessionId, 'controller');
+  assert.equal(listed.tasks[0].state.submission.status, 'dispatched');
+});
+
+test('[M2 Plan C] read-only preview returns live quota without mutating state, and verified previewId enables 1-click confirmed dispatch', async (t) => {
+  const f = await fixture(t);
+  f.state.statement = '每人每天最多提交 5 次。';
+  // Read-only preview returns live policy and previewId without dispatching or recording awaiting_user.
+  const preview = await f.submit({ action: 'preview' }, { sessionId: 'controller' });
+  assert.equal(preview.ok, true);
+  assert.ok(preview.preview?.previewId);
+  assert.equal(preview.preview.policy.askFirst, true);
+  assert.equal(preview.preview.limits[0].limit, 5);
+  assert.equal(f.calls.prompts.length, 0);
+  const statusAfterPreview = await f.submit({ action: 'status' }, { sessionId: 'controller' });
+  assert.equal(statusAfterPreview.submission, null, 'preview never mutates stored submission state');
+
+  // If materials change after preview, Host rejects auto-confirm and safely falls back to awaiting_user.
+  const changed = await f.submit({ action: 'request', previewId: preview.preview.previewId, outputs_path: f.workspaces[1].path }, { sessionId: 'controller' });
+  assert.equal(changed.ok, true);
+  assert.equal(changed.status, 'awaiting_user');
+  assert.equal(f.calls.prompts.length, 0);
+
+  // Cancel awaiting_user, run fresh preview, then confirm in 1 click with matching context.
+  await f.submit({ action: 'cancel', requestId: changed.submission.requestId }, { sessionId: 'controller' });
+  const freshPreview = await f.submit({ action: 'preview' }, { sessionId: 'controller' });
+  assert.equal(freshPreview.ok, true);
+  const dispatched = await f.submit({ action: 'request', previewId: freshPreview.preview.previewId }, { sessionId: 'controller' });
+  assert.equal(dispatched.ok, true);
+  assert.equal(dispatched.status, 'dispatched');
+  assert.equal(dispatched.submission.quotaConfirmed, true);
+  assert.equal(f.calls.prompts.length, 1);
+
+  // A consumed previewId cannot be replayed on a subsequent request.
+  await f.submit({ action: 'cancel', requestId: dispatched.submission.requestId }, { sessionId: 'controller' });
+  const replay = await f.submit({ action: 'request', previewId: freshPreview.preview.previewId }, { sessionId: 'controller' });
+  assert.equal(replay.ok, true);
+  assert.equal(replay.status, 'awaiting_user', 'consumed previewId must not authorize a second dispatch');
+
+  // Preview never wakes a cold subagent child and requires execute permission.
+  f.agents.delete('child');
+  const coldPreview = await f.submit({ action: 'preview' }, { sessionId: 'child' });
+  assert.equal(coldPreview.ok, false);
+  assert.equal(f.calls.prompts.length, 1, 'cold child preview must not queue a wake prompt');
+
+  f.state.deny.add('session/prompt');
+  const deniedPreview = await f.submit({ action: 'preview' }, { sessionId: 'controller' });
+  assert.equal(deniedPreview.ok, false);
+  assert.equal(deniedPreview.error.code, 'permission_denied');
 });

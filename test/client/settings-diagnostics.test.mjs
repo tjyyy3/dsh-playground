@@ -249,5 +249,10 @@ test('[settings-diagnostics] displays CLI version and credential alignment on de
   const enText = text(enTree);
   assert.match(enText, /CLI version\s*Not found/);
   assert.match(enText, /Credential alignment\s*Aligned/);
+  assert.match(enText, /token-free summary/i);
+  assert.doesNotMatch(enText, /shell-free DSH preset/i);
   assert.doesNotMatch(enText, /[\u4e00-\u9fff]/);
+  const zhTree = renderWithQuery();
+  assert.match(text(zhTree), /检测环境或复制脱敏摘要/);
+  assert.doesNotMatch(text(zhTree), /编排建议/);
 });

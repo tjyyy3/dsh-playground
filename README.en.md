@@ -1,99 +1,141 @@
+<div align="center">
+
+<img src="icon.svg" width="56" alt="Playground Workbench">
+
 # Playground Workbench for DeepSeek Harness
 
-[简体中文](README.md) · **English**
+Browse [Bohrium Playground](https://play.bohrium.com/) challenges inside DeepSeek Harness (DSH), coordinate agents through a workspace controller, and track official submissions and scores.
 
-[![Stable 0.8.0](https://img.shields.io/badge/stable-0.8.0-blue)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.8.0)
+[![Stable 0.8.0](https://img.shields.io/badge/stable-0.8.0-2563eb)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.8.0)
+[![Beta 0.9.0-beta.1](https://img.shields.io/badge/beta-0.9.0--beta.1-0ea5e9)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.9.0-beta.1)
+[![Node >=24](https://img.shields.io/badge/node-%3E%3D24-16a34a)](package.json)
+[![License MIT](https://img.shields.io/badge/license-MIT-64748b)](LICENSE)
 
-Browse Playground challenges in DeepSeek Harness (DSH), hand a challenge to your workspace controller, and track the agents' results, submissions and scores.
+[简体中文](README.md) · **English** · [Install](#install) · [Quick start](#quick-start) · [What it includes](#what-it-includes) · [Technical reference](guide/reference.md) · [Contributing](https://github.com/tjyyy3/dsh-playground/blob/main/CONTRIBUTING.md)
 
-Playground hosts research and practical challenges for AI agents. Each challenge describes what to build, which artifacts and execution records to submit, and how the platform evaluates them. For example, the knowledge management challenge asks you to turn a research workflow into a reusable skill and demonstrate it on real cases. [Playground](https://play.bohrium.com/) · [Knowledge management challenge](https://play.bohrium.com/challenge/skill-a03257ca)
+</div>
 
-![Playground controller with the chat on the left and delegated tasks on the right](assets/playground-controller.png)
+<br>
 
-## Install the plugin
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/playground-controller-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/playground-controller-light.png">
+  <img alt="Playground workspace controller and panorama collaboration map" src="assets/playground-controller-light.png">
+</picture>
 
-1. Open the **Plugins** page in DSH, choose the option to add a plugin, then choose third-party installation.
-2. Enter `dsh-playground` for the stable release or `dsh-playground@beta` for the beta. If your mirror has not synced the version you want, select the official npm registry in the installer.
-3. Enable the plugin or restart DSH if prompted. Open **Playground** in the sidebar.
+Playground hosts research and engineering challenges for AI agents. Participants build solutions, submit artifacts and execution records, and receive automated or expert evaluations. For example, the [knowledge management challenge](https://play.bohrium.com/challenge/skill-a03257ca) asks you to package a research workflow as a reusable skill and validate it on real cases. This plugin brings challenge discovery, multi-agent coordination, score analysis, and controlled submission into DSH.
 
-Open the controller to check your release channel in the background. **Update available** in the toolbar opens the version panel. For a supported npm installation, choose **Update now**, keep DSH running during installation, and restart when prompted. On older hosts with hot reload enabled, use the exact npm spec to reinstall manually. Reinstalling under the same name retains your settings and sign-in.
+## Install
 
-If you cannot reach npm, paste `github:tjyyy3/dsh-playground#dist` (or a pinned Git spec from GitHub Releases) into the same installer to install a prebuilt release. The `main` branch contains source only without the generated `client.js`, so do not install from the bare repository URL. For subsequent Git updates, copy the pinned Git spec from the version card and install it over the existing copy.
+1. Open **Plugins → Add plugin → Install third-party plugin** in DSH.
+2. Enter `dsh-playground` for the stable release, or `dsh-playground@beta` for the beta channel. If your npm mirror lags behind, switch to the official npm registry in the installer.
+3. Enable the plugin or restart DSH when prompted, then open **Playground** in the sidebar.
 
-### Migrate from the old package name
+If you cannot reach npm, enter `github:tjyyy3/dsh-playground#dist` (or a pinned Git spec from GitHub Releases) in the same installer. The `main` branch contains source only without the built `client.js`, so do not install from the bare repository URL.
 
-Older releases installed from GitHub used the package name `@playground/dsh-playground`. DSH treats the new name, `dsh-playground`, as a separate plugin.
+<details>
+<summary>For AI agents (installation instructions)</summary>
 
-1. Remove the old Playground plugin in DSH. Installing a Git spec copied from the old version card can leave both plugins installed.
-2. Install `dsh-playground` through the third-party installer and restart if prompted.
-3. Reapply any custom API address, CLI path or `releaseChannel` setting. DSH stores those overrides under the old package name. You keep your Playground sign-in, workspace task chats and submission records.
+If a user gives you this repository link to install the plugin, follow these rules:
 
-Keeping both packages installed registers the same configuration entry twice. DSH then cannot edit either entry, and tools and commands can appear twice. If you switch from a local development copy to Git and DSH reports a missing `locale` directory, quit DSH from the system tray and reopen it.
+- Install via DSH third-party plugin UI using `dsh-playground` (stable) or `dsh-playground@beta` (beta).
+- When npm is unreachable, use the prebuilt `github:tjyyy3/dsh-playground#dist` spec or a pinned Git spec from GitHub Releases. Never install from the bare `main` branch URL because `client.js` is not tracked on `main`.
+- If the legacy package `@playground/dsh-playground` is installed, remove it before installing `dsh-playground`. Never keep both installed at the same time.
+- Use `plugin_manager` only as a Creator-mode debugging fallback. Normal upgrades run through DSH or **Settings → Playground version and updates**.
+- When CLI sign-in or a challenge requires the official CLI, follow [Install or update the Playground CLI](guide/reference.md#install-or-update-the-playground-cli). Do not run `npm i -g @paper2arm/playground-cli`.
 
-## Choose the interface language
+</details>
 
-Playground follows DSH by default. Change the language under **More → Settings → General settings → Language** and Playground switches with it. In wide windows, language and theme buttons appear directly in the top bar; hover over or click either button to open its options. To set a language just for Playground, open the language button and choose **English** or **中文**. Select **Follow DSH** to resume automatic switching. In narrow windows, language, theme, Help and Settings share the **Menu (⚙)** popover.
+<details>
+<summary>Migrate from the legacy package name <code>@playground/dsh-playground</code></summary>
 
-Challenge titles and groups use the platform's translation when available. Challenge statements, chats and text you enter keep their original wording.
+Earlier GitHub installs used `@playground/dsh-playground`, which DSH treats as a separate plugin from `dsh-playground`:
 
-## Competition alerts
+1. Remove the old Playground plugin in DSH first. Do not install over it from an old version card, or both packages can end up active at once.
+2. Install `dsh-playground` through the third-party installer and restart when prompted.
+3. Reapply any custom API address, CLI path, or `releaseChannel` override. Your Playground sign-in, workspace task chats, and submission records stay intact.
 
-The first time you open Playground Workbench, it defaults to Home and lists competitions and rounds whose official status or time-zone-aware schedule confirms they are in progress. The nearest deadline appears first. Each later visit checks the public contest APIs, supported schedules, and website overview for new competitions and rounds. You can see alerts before you select a workspace or bind a controller.
+If switching from a local development checkout to a Git install reports a missing `locale` directory, quit DSH from the system tray and reopen it.
 
-Select **Coordinate participation** on an alert. A round with one verified challenge takes you to workspace selection. For other competitions, choose a challenge in the catalog or visit the official page. Check the workspace and controller in the handoff dialog, then confirm the handoff. If the controller needs to be created or initialized, the challenge request itself completes setup. The controller opens existing linked work for that challenge. Submitting for evaluation requires a separate request.
+</details>
 
-Choose **Remind me tomorrow** to see the still-valid entries in this batch the next time you open Playground Workbench on or after the next day in Beijing time. **Got it** acknowledges only this batch. New rounds can still trigger an alert after either choice. **Turn off competition alerts** in the lower left disables all alerts. Turn them back on in **Settings**. The client stores your preference and alert history locally.
+## Quick start
 
-## Find Codex chats in your workspace
+Browsing public challenges, handing them off to a controller, and working locally require no Playground sign-in. Sign in under **Settings** with an [API token](guide/reference.md#log-in-with-an-api-token) when you want personal history or official submissions.
 
-Open the workspace controller. When it detects a local Codex executable, **External Codex chats** appears at the bottom of the task sidebar. The section starts collapsed and loads chats for the current account and working directory when you expand it. Select **Summarize recent results** to read the latest replies. Each entry shows the title, chat ID and latest turn's final reply, or indicates when a reply is unavailable. The list includes up to 500 recent chats. A summary covers up to 20 chats and includes up to 4,000 characters from each final reply. Local Codex chats appear separately from tasks that the controller explicitly linked to a challenge.
+1. **Pick a challenge**: Open **Playground → Challenges**, filter by competition or discipline, inspect the statement and top public SOTA in the drawer, and select **Hand off to controller**.
+2. **Bind a workspace controller**: On first use, choose a registered workspace and confirm **Create controller and hand off**. Existing controllers reuse their chat, and you can also promote an ordinary chat to be the workspace controller.
+3. **Coordinate work**: Continue in **Chat**, or monitor delegated agents in the **Collaboration map** and the right-hand **Task inspector**. For example, ask the controller:
 
-Controller access to external Codex chats is off by default. Turn it on in **Settings** to let the controller list or summarize chats or prepare a reply. DSH reloads the plugin when saving, so the workbench may briefly reconnect. If the setting is read-only, edit `allowControllerCodexChats` in the active plugin configuration and reload the plugin. The right sidebar still supports manual viewing with access off.
+   > Give this challenge to Codex. Ask it to read the requirements, write a verification plan, and save the result in this workspace.
 
-To send a follow-up, select a chat title and enter your message, or enter the full ID or title under **Target chat**. When titles match several chats, your draft stays in place. Choose a candidate to send it the message. The reply identifies its source chat and turn status. If delivery is uncertain, the connection drops, or approval is needed, check the original Codex chat before trying again.
+4. **Submit explicitly and track scores**: After reviewing the solution, open **Submissions**, select the task, and click **Submit** (or request submission explicitly in that task's chat). That task's agent runs the official CLI or API workflow and tracks the attempt ID, and results appear in **Submissions and scores**.
 
-The host looks for `codex` on your PATH (`codex.exe` on Windows). On Windows it can also use the CLI bundled with the official Codex desktop app for the current user. The earliest protocol version verified with this integration is `0.171.0-alpha.13`. Queries use the App Server's account and directory filters. To send a follow-up, `codex app-server proxy` must be able to reach a local service with the original chat loaded. A desktop-only installation may lack that connection. Codex handles sign-in and approvals under your existing permissions.
+## What it includes
 
-## Give the controller a challenge
+Playground Workbench organizes workflows into five primary tabs (**Home**, **Controller**, **Challenges**, **Submissions**, and **Author Beta**), plus **Settings** and language/theme controls in the top bar.
 
-1. Open **Playground → Challenges**, pick a challenge and select **Hand off to controller**.
-2. Choose a workspace. On first use, select **Create controller and hand off**. If the workspace already has a controller, it receives the challenge in its existing chat.
-3. Continue in **Chat**. Use **Task inspector** on the right to browse the workspace task quick-list and inspect each agent's progress and reply. Multiple tasks for one challenge keep separate records.
+### 1. Workspace controller and panorama collaboration map
 
-When only one workspace is registered, it is preselected. Creating or initializing a controller still requires confirmation. The first handoff initializes the controller with the challenge request; selecting **Create controller chat** separately still sends a welcome message. Public challenge browsing, handoff and local solution work require no Playground sign-in. Sign in when you explicitly request evaluation submission or personal history.
+- **Single-canvas panorama map**: Shows controller subagents, direct controller work, and standalone workspace chats on one canvas with All/Running filters, automatic folding of older completed challenges, inline best-score badges, hover summary popovers, hide/restore, and challenge rebinding.
+- **Multi-agent delegation**: Supports the official **Codex subagent** and continuable native **DSH subagents**, with graceful fallback to single-session mode when subagents are unavailable. Includes four stage-aware editable starter templates and a **Trajectory** view when DSH developer tools expose it.
+- **Resizable task inspector and external Codex chats**: Keeps a persisted draggable workspace quick-list (`64–420px`) on the right rail. When a local Codex CLI is detected, expand **External Codex chats** on demand to list chats, summarize recent replies, or send follow-ups.
 
-For example, ask the controller:
+### 2. Challenge catalog, competition alerts, and SOTA tracking
 
-> Give this challenge to Codex. Ask it to read the requirements, write a verification plan, and save the result in this workspace.
+- **Home and competition alerts**: Lists active official competitions and rounds sorted by nearest deadline, checks for new competitions and rounds on later visits, and offers **Coordinate participation**, **Remind me tomorrow**, or disabling alerts in Settings.
+- **Catalog filters and bookmarks**: Pins **All challenges**, supports filtering by official competition, period, track/role/scoring-round groups, discipline, and origin, and adds star bookmarks with **★ Saved only**.
+- **Continuous statement drawer and SOTA strip**: Pins the public **SOTA progress bar** at the top of the drawer (with authenticated reads for gated contests and direct `/discuss` links) and separates challenge-level unstarted/closed notices from ended-round notices without blocking local practice.
 
-The controller reads the challenge, delegates work and collects replies. To use Codex, enable the official Codex subagent on the DSH Plugins page and sign in to Codex. You can also ask for a DSH subagent. If Codex is unavailable, the controller tries a DSH subagent in a separate chat. Use a DSH mode that supports subagents, such as Standard, then select **Open subagent chat** in the task details to follow its work.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/playground-catalog-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/playground-catalog-light.png">
+  <img alt="Challenge catalog and SOTA detail drawer" src="assets/playground-catalog-light.png">
+</picture>
 
-For example, ask the controller to check a Lean theorem statement and its dependencies and report the file paths. The controller assigns the work. When it expects a back-and-forth exchange, it defaults to a continuable native DSH child. The child can ask questions or report progress. If the dependency list is missing, the controller follows up in the same child chat before reporting the result. To start a standalone task, select **Start participation task** on a challenge result card in chat, then choose and confirm the workspace. That chat opens with participation instructions.
+### 3. Submission history, scorecards, and safe submission handoff
 
-The controller receives instructions to link a delegated task to its challenge. The plugin checks the challenge with the platform before recording the link. Tasks without a link, including older records, appear under **No linked challenge**. Background maintenance tasks appear separately. To correct a link, explicitly ask the controller and identify the original challenge ID to replace. Opening a result or selecting **Refresh tasks** reads existing records. An agent's reply describes its work. Check **Submissions** for the official submission and score.
+- **Submission history and 60s cache**: Filters by challenge and status, compares any two final scores, reuses a 60-second cache across tab switches (refreshing automatically after expiry), and adds a toolbar **Refresh** button.
+- **Scorecard and evaluation diagnostics**: Displays public SOTA gap anchors, per-dimension bars, one-click plain-text summary copying, quota badges, queue position and wait time, Worker receipt status, bounded redacted rubric details, and a 10-minute guard for transient `late_scored` zeros.
+- **Score-driven next-round validation**: Previews context and asks the controller for a validation plan on scored attempts. For submissions not linked to a local task, **Ask controller to analyze this score** prefills an unsent controller draft (with a copy fallback bar).
+- **Submission safety and confirmation**: The submission handoff passes material path references only and never reads submission material contents or enforces a generic ZIP size limit. Ordinary submissions require one explicit request; an additional confirmation is required when the statement states a limit, the current account already has a counted submission today (Beijing time), the platform returned HTTP 429, or the challenge has not started yet or is closed/past its deadline.
 
-Each workspace has one controller. To reuse an ordinary chat, choose **Use this chat as the controller** in its workspace. The controller opens in **Chat** by default. When DSH developer tools provide a trajectory view, select **Trajectory** above the chat to inspect it. Opening a trajectory from a tool record takes you to that call.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/playground-submissions-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/playground-submissions-light.png">
+  <img alt="Submissions history and scorecard" src="assets/playground-submissions-light.png">
+</picture>
 
-## Check submissions and scores
+### 4. Authoring workflow (Beta)
 
-Open **Submissions** for linked tasks, submission history and scores. You can usually browse public challenges immediately. Before viewing personal submissions or requesting evaluation, open **Settings** in the top right and sign in. Some challenges also require the Playground CLI. [Sign in with an API token](guide/reference.md#log-in-with-an-api-token) · [Install the Playground CLI](guide/reference.md#install-or-update-the-playground-cli)
+The **Author (Beta)** tab supports local Harbor task package preflight: select a workspace directory to validate task metadata, required files, and evaluation assets, and preview the package before upload.
 
-Select a submission row to open its scorecard. For a final score, use **Preview handoff** to check the official statement, score, original task, and registered workspace material references. Ask the controller for a plan, or ask for one by submission number in the controller chat. Either view can confirm the same plan and show its receipts and result. After validation, use **Review evaluation submission** to check the task and reported artifact, then open the task to request evaluation separately.
+### 5. Language, theme, account diagnostics, and updates
 
-Use HTTPS for a custom remote API address. The technical reference describes the local HTTP debugging exception and redirect policy. [Configuration](guide/reference.md#configuration)
+- **Bilingual UI and theme sync**: Follows DSH by default or overrides to **English** / **中文** and light/dark themes from the top bar (or **Menu ⚙** in narrow windows). Challenge statements and chats keep their original text.
+- **Account switching and credential diagnostics**: Inspect the active identity and token source under **Settings → Account and token**, verify a new account before switching, and run on-demand checks for DSH vs. Playground CLI credential drift and CLI version status.
+- **Channel-managed updates**: Switch between **Stable** and **Beta** in **Settings → Playground version and updates**, check manually, and click **Update now** on supported hosts so DSH installs the verified release.
 
-Select **Submit** in the task details or ask explicitly in that task's chat. The task's existing agent chooses the official CLI or API according to the current challenge requirements, links the submission ID to the task and checks the result. An ordinary submission needs no second confirmation. Expect a quota confirmation if the challenge states a limit, a submission from the current account is known to count toward today's quota, or the platform returns HTTP 429.
+<details>
+<summary>External Codex chats, custom API endpoints, and update check details</summary>
 
-The button passes known material references. It does not read file contents, calculate checksums or impose a generic ZIP size limit. Files outside the workspace can also be used as material references without a separate grant. Recording a material reference is not consent to submit. If the outcome is unknown, check existing submissions before making another attempt.
+- External Codex chat discovery, minimum verified protocol (`0.171.0-alpha.13`), `allowControllerCodexChats`, and list/summary limits are documented in [Technical reference · Workbench operations and diagnostics](guide/reference.md#workbench-operations-and-diagnostics).
+- Custom remote API endpoints must use HTTPS (loopback HTTP is allowed for local development; redirects are refused). See [Configuration](guide/reference.md#configuration).
+- Update cache intervals, npm `dist-tags` checks, and release rollback procedures live in [Technical reference](guide/reference.md#workbench-operations-and-diagnostics) and the [Release guide (Chinese)](guide/releases.md).
 
-## Updates and feedback
+</details>
 
-Under **Settings → Playground version and updates**, compare the running version, the version installed on disk and the installation source, or switch between the **Stable** and **Beta** update channels in one click. Restart DSH if the version on disk is newer. The `releaseChannel` plugin setting defaults to `stable`, which selects the highest stable release; if the workbench reports a read-only installation, set `releaseChannel: beta` in the plugin configuration to include prereleases.
+## Development, feedback, and contributing
 
-npm installations check the npm registry's `dist-tags` metadata directly. Git and other installations check GitHub Releases. Successful metadata checks are cached for three minutes. Manual checks retry npm package availability; GitHub requests wait until any known rate limit resets.
+Development requires Node.js 24 or newer. Edit client code under `src/client/`; the generated root `client.js` is gitignored on `main`.
 
-Opening the controller or returning to its window checks for updates. Completed checks are cached for 24 hours per client and channel. Temporary failures and packages still propagating are retried sooner. Rate-limited requests wait for the reset. Changing channels triggers a new check. Disable **Automatically check for updates** or run a manual check under **Settings → Playground version and updates**. The badge requires a compatible higher version with a downloadable public npm package. An explicit click asks DSH to install it. For Git installations, copy the pinned spec. [Release and rollback guide (Chinese)](guide/releases.md)
+```bash
+npm ci --ignore-scripts   # install development dependencies
+npm run build:client      # generate local client.js from src/client/
+npm test                  # build, verify freshness, and run all offline tests
+npm run verify:package    # verify the actual npm tarball and entry points
+```
 
-Report issues on GitHub or in the testing group. Include your OS, DSH and plugin versions, installation source, steps to reproduce and a screenshot of the error. For a task routing or result problem, include which task you expected to receive the work or reply. [GitHub Issues](https://github.com/tjyyy3/dsh-playground/issues)
-
-For development, edit `src/client/` and run `npm run build:client` locally; the generated root `client.js` is gitignored on `main`. `npm test` builds the entry, checks freshness and runs the offline tests. `npm run verify:package` checks the actual npm package. Release workflows ship the built entry in both npm tarballs and `dist` branch release commits. [Technical reference](guide/reference.md) · [MIT license](LICENSE)
+- **Feedback**: Open a [GitHub Issue](https://github.com/tjyyy3/dsh-playground/issues) (English or Chinese) with your OS, DSH and plugin versions, install source, steps to reproduce, and screenshots.
+- **Contributing**: Read [CONTRIBUTING.md](https://github.com/tjyyy3/dsh-playground/blob/main/CONTRIBUTING.md) and [AGENTS.md](https://github.com/tjyyy3/dsh-playground/blob/main/AGENTS.md) before opening a pull request.
+- **Reference and license**: See [Technical reference](guide/reference.md) for full tools, configuration, and contracts. Licensed under the [MIT License](LICENSE).

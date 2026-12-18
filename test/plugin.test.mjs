@@ -638,20 +638,11 @@ test('native task creation tool requires an explicit target directory in its sch
   const tool = tools.find((item) => item.name === 'playground_start_task');
   assert.deepEqual(tool.parameters.required, ['challenge_id', 'cwd']);
   assert.match(tool.parameters.properties.cwd.description, /absolute path of a registered DSH workspace/);
-  // Without this guidance the model tends to solve challenges in place, so they never reach the task list.
-  // #25: in place now means binding the current conversation; a new one only on explicit request.
-  assert.match(tool.description, /when the user explicitly asks to work on, solve or submit a specific Playground challenge in this conversation, call playground_bind_task to bind this conversation instead of creating a new one/);
-  assert.match(tool.description, /before preparing materials for submission in this conversation, bind it/);
-  assert.match(tool.description, /Reading, browsing, explaining or comparing challenges needs neither tool/);
-  assert.doesNotMatch(tool.description, /never work on a challenge in a conversation that is not bound to it/);
-  assert.match(tool.description, /Call this tool only when the user explicitly asks for a new or separate task conversation\./);
-  // A refused bind is no reason to create a conversation the user did not ask for.
-  assert.doesNotMatch(tool.description, /refuses/);
-  assert.match(tool.description, /If this conversation already has a Playground task, continue working here/);
-  assert.match(tool.description, /Only create another task when the user explicitly requests a new task/);
+  assert.match(tool.description, /playground_task works directly by challenge_id/);
+  assert.match(tool.description, /Call playground_start_task only when the user explicitly asks for a new standalone task conversation\./);
 });
 
-test('#25: the bind tool takes a challenge and an optional mode, never a directory', () => {
+test('#25 + M2: playground_bind_task is a deprecated no-op taking a challenge, never a directory', () => {
   const { tools } = mountWorkflowScope({ task: null, prepared: null, receipt: null });
   const tool = tools.find((item) => item.name === 'playground_bind_task');
   assert.ok(tool);
@@ -659,46 +650,36 @@ test('#25: the bind tool takes a challenge and an optional mode, never a directo
   assert.deepEqual(Object.keys(tool.parameters.properties).sort(), ['challenge_id', 'mode']);
   assert.deepEqual(tool.parameters.properties.mode.enum, ['participate', 'author']);
   assert.equal(typeof tool.output.presentationMeta, 'function');
-  assert.match(tool.description, /CURRENT conversation/);
-  assert.match(tool.description, /Creates no conversation, sends no prompt and writes nothing to the platform/);
-  assert.match(tool.description, /this conversation's own working directory, which must be a registered DSH workspace/);
-  assert.match(tool.description, /use playground_start_task only when the user explicitly asks for a new task/);
-  assert.match(tool.description, /Call it only when the user explicitly asks to work on, solve or submit a specific challenge in this conversation; reading, browsing, explaining or comparing challenges must not bind/);
-  assert.match(tool.description, /A binding cannot be undone/);
-  assert.doesNotMatch(tool.description, /start, do or solve/);
-  assert.match(tool.description, /explain that to the user and wait; do not create a task conversation on your own/);
+  assert.match(tool.description, /Deprecated compatibility no-op/i);
+  assert.match(tool.description, /playground_task/);
+  assert.match(tool.description, /takes no directory/);
 });
 
-test('#25: playground_bind_task binds the calling conversation through its tool result', async () => {
+test('#25 + M2: playground_bind_task verifies workspace and returns deprecated no-op while playground_task works by challenge_id', async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'playground-bind-')));
   try {
     await withSyntheticPlatform(async () => {
-      // Mutated in place, so the strict stateOf stub keeps checking the session and key the tools read.
       const state = workflowProjection.init();
       const { tools, scope, exec } = mountWorkflowScope(state, { config: SYNTHETIC_CONFIG, cwd: directory });
       const resolved = [];
       scope.workspaceRegistry = { list: () => [{ id: 'workspace', path: directory }],
         async resolveByPath(path) { resolved.push(path); return (await realpath(path)) === directory ? { id: 'workspace', path: directory } : undefined; } };
-      const tool = tools.find((item) => item.name === 'playground_bind_task');
+      const bindTool = tools.find((item) => item.name === 'playground_bind_task');
       // A directory argument is ignored: the workspace is the conversation's own.
       const args = { challenge_id: 'challenge-a', cwd: tmpdir() };
-      const value = await tool.execute(args, exec);
+      const value = await bindTool.execute(args, exec);
       assert.equal(value.ok, true);
+      assert.equal(value.deprecated, true);
+      assert.equal(value.challengeId, 'challenge-a');
       assert.deepEqual(resolved, [directory]);
-      const meta = tool.output.presentationMeta(args, value);
-      assert.equal(meta.playgroundWorkflow.kind, 'bind');
-      Object.assign(state, workflowProjection.apply(state, { type: 'tool/result', data: { meta } }));
-      assert.equal(state.task.challengeId, 'challenge-a');
-      assert.equal(state.task.cwd, directory);
-      assert.equal(state.task.mode, 'participate');
-      assert.equal(state.task.sourceSessionId, 'synthetic-agent');
-      // The status tool now reports the bound task.
-      const status = await tools.find((item) => item.name === 'playground_task').execute({ action: 'status' }, exec);
-      assert.deepEqual(status.task, { challengeId: 'challenge-a', title: 'Synthetic challenge', mode: 'participate', cwd: directory });
-      const refused = await tool.execute({ challenge_id: 'challenge-b' }, exec);
-      assert.equal(refused.ok, false);
-      assert.match(refused.error.message, /如需做另一道题，请新开任务对话/);
-      assert.match(renderedText(tool, { challenge_id: 'challenge-b' }, refused), /如需做另一道题/);
+      // Deprecated no-op emits no workflow mutation and leaves state.task null.
+      assert.equal(bindTool.output.presentationMeta(args, value).playgroundWorkflow, undefined);
+      assert.equal(state.task, null);
+      // playground_task status works directly by explicit challenge_id without binding.
+      const status = await tools.find((item) => item.name === 'playground_task').execute({ action: 'status', challenge_id: 'challenge-a' }, exec);
+      assert.equal(status.ok, true);
+      assert.equal(status.challengeId, 'challenge-a');
+      assert.ok(status.submitPolicy?.announcement);
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -723,6 +704,7 @@ function mountWorkflowScope(state, { config, cwd = '/synthetic/workspace', crede
       stateOf(requestedSession, key) {
         assert.equal(requestedSession, session);
         if (key === 'playgroundController') return { marker: controllerMarker };
+        if (key === 'playgroundObserved') return { challenges: [] };
         assert.equal(key, 'playgroundTask');
         return state;
       },
@@ -811,14 +793,34 @@ test('controller association tool confirms the persisted command before returnin
   assert.equal(Object.hasOwn(tool.parameters.properties, 'title'), false);
 }));
 
-test('a workspace controller cannot bind a challenge or change task state', async () => {
-  const state = workflowProjection.init();
-  const { tools, exec } = mountWorkflowScope(state, { controllerMarker: { workspaceId: 'workspace', sessionId: 'synthetic-agent' } });
-  const tool = tools.find((item) => item.name === 'playground_bind_task');
-  const value = await tool.execute({ challenge_id: 'challenge-a' }, exec);
-  assert.equal(value.error.code, 'controller_conversation');
-  assert.equal(tool.output.presentationMeta({}, value).playgroundWorkflow, undefined);
-  assert.deepEqual(state, workflowProjection.init());
+test('[M2] a workspace controller never locks state.task on bind and can account per challenge via playground_task', async () => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'playground-ctrl-m2-')));
+  try {
+    const bundlePath = join(directory, 'a.zip');
+    await writeFile(bundlePath, 'zip');
+    const state = workflowProjection.init();
+    const { tools, scope, exec } = mountWorkflowScope(state, {
+      cwd: directory,
+      controllerMarker: { workspaceId: 'workspace', sessionId: 'synthetic-agent' },
+    });
+    scope.workspaceRegistry = { list: () => [{ id: 'workspace', path: directory }],
+      async resolveByPath(path) { return (await realpath(path)) === directory ? { id: 'workspace', path: directory } : undefined; } };
+    const bindTool = tools.find((item) => item.name === 'playground_bind_task');
+    const bindRes = await bindTool.execute({ challenge_id: 'challenge-a' }, exec);
+    assert.equal(bindRes.ok, true);
+    assert.equal(bindRes.deprecated, true);
+    assert.equal(bindTool.output.presentationMeta({}, bindRes).playgroundWorkflow, undefined);
+    assert.deepEqual(state, workflowProjection.init());
+    // Recording materials on a controller requires challenge_id when none is observed, and succeeds with challenge_id.
+    const taskTool = tools.find((item) => item.name === 'playground_task');
+    assert.equal((await taskTool.execute({ action: 'materials', bundle_path: bundlePath }, exec)).error.code, 'challenge_id_required');
+    const matRes = await taskTool.execute({ action: 'materials', challenge_id: 'challenge-a', bundle_path: bundlePath }, exec);
+    assert.equal(matRes.ok, true);
+    assert.equal(matRes.challengeId, 'challenge-a');
+    assert.equal(taskTool.output.presentationMeta({}, matRes).playgroundWorkflow.challengeId, 'challenge-a');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('the controller tool offers the native session of the explicitly named workspace', async () => {
@@ -833,7 +835,7 @@ test('the controller tool offers the native session of the explicitly named work
   const tool = tools.find((item) => item.name === 'playground_open_controller');
   assert.equal((await tool.execute({ cwd: 'relative' }, exec)).error.code, 'workspace_missing');
   const result = await tool.execute({ cwd }, exec);
-  assert.deepEqual(result, { ok: true, sessionId: 'controller-session', workspaceId: workspace.id, created: false });
+  assert.deepEqual(result, { ok: true, sessionId: 'controller-session', workspaceId: workspace.id, created: false, blank: false });
   const { playground } = tool.output.presentationMeta({ cwd }, result);
   assert.equal(playground.sessionId, 'controller-session');
   assert.equal(playground.workspaceId, workspace.id);
@@ -857,13 +859,14 @@ test('the controller task query sees subagent events registered by the Host', as
   const tasks = () => scope.provided.playgroundQueries.controllerTasks({ workspaceId, sessionId }, exec.signal);
   const event = { id: 'child', runId: 'run', provider: 'codex' };
 
+  const controllers = [{ sessionId, index: 1, archived: false, blank: false }];
   events.get('subagent/start')(event);
-  assert.deepEqual(await tasks(), { kind: 'ready', rows: [
+  assert.deepEqual(await tasks(), { kind: 'ready', activeControllerId: sessionId, controllers, rows: [
     { childId: 'child', mode: 'external', createdAt: 1, provider: 'codex', state: 'running', caption: { text: '运行中', source: 'host' } },
   ] });
 
   events.get('subagent/end')({ ...event, stopReason: 'completed' });
-  assert.deepEqual(await tasks(), { kind: 'ready', rows: [
+  assert.deepEqual(await tasks(), { kind: 'ready', activeControllerId: sessionId, controllers, rows: [
     { childId: 'child', mode: 'external', createdAt: 1, provider: 'codex', state: 'ended',
       liveEnd: { stopReason: 'completed' }, caption: { text: '运行已结束', source: 'host' } },
   ] });
@@ -1015,6 +1018,48 @@ test('#61 r1: no tool description or prompt context bans `playground submit` wit
   for (const entry of contexts) assert.deepEqual(unqualifiedSubmitBans(entry.text({ agent: exec.agent })), [], entry.name);
   // The helper itself catches the old wording.
   assert.equal(unqualifiedSubmitBans('Never ask the user to type a command, and never run `playground submit` in the terminal.').length, 1);
+});
+
+test('playground-submission:rules injects static submission rules for Playground tasks, controllers and subagents, and omits unrelated chats', () => {
+  const withTask = mountWorkflowScope({ task: { challengeId: 'challenge-a', mode: 'participate' }, prepared: null, receipt: null });
+  const rulesEntry = withTask.contexts.find((entry) => entry.name === 'playground-submission:rules');
+  assert.ok(rulesEntry);
+  assert.equal(rulesEntry.required, true);
+  const rulesText = rulesEntry.text({ agent: withTask.exec.agent });
+  assert.match(rulesText, /upload_failed/);
+  assert.match(rulesText, /evaluation_failed/);
+  assert.match(rulesText, /bundleNotReceived/);
+  assert.match(rulesText, /严禁复用原编号重传/);
+  assert.match(rulesText, /bundleStatus.*ready.*jobId/);
+  assert.match(rulesText, /__pycache__.*\.git/);
+  assert.match(rulesText, /无 BOM 的 UTF-8/);
+  assert.match(rulesText, /评测沙箱可联网/);
+  assert.match(rulesText, /playground auth status/);
+  assert.match(rulesText, /提交轨迹保持聚焦/);
+  assert.match(rulesText, /playground_get_attempt.*scoringDetails.*report.*zeroReason.*workerStatus/);
+  assert.match(rulesText, /不固定命令，不强制独立 dry-run/);
+  assert.match(rulesText, /trace validate/);
+  assert.match(rulesText, /没有读取或检查任何材料/);
+  assert.match(rulesText, /不授权提交、上传、创建 attempt/);
+
+  const plainChat = mountWorkflowScope({ task: null, prepared: null, receipt: null });
+  const plainRules = plainChat.contexts.find((entry) => entry.name === 'playground-submission:rules');
+  assert.equal(plainRules.text({ agent: plainChat.exec.agent }), '');
+  // An unrelated subagent (no Playground parent) does not receive Playground submission rules.
+  plainChat.session.header = { origin: 'subagent' };
+  assert.equal(plainRules.text({ agent: plainChat.exec.agent }), '');
+  // A subagent spawned by a Playground controller receives the static submission rules.
+  const ctrlParent = { id: 'controller-1', session: { id: 'controller-1' } };
+  plainChat.scope.agents = new Map([['controller-1', ctrlParent]]);
+  const origStateOf = plainChat.scope.sessionProjections.stateOf;
+  plainChat.scope.sessionProjections.stateOf = (s, k) => (s === ctrlParent.session
+    ? (k === 'playgroundController' ? { marker: { sessionId: 'controller-1', workspaceId: 'workspace' } } : {})
+    : origStateOf(s, k));
+  plainChat.session.header = { origin: 'subagent', parentId: 'controller-1' };
+  assert.match(plainRules.text({ agent: plainChat.exec.agent }), /bundleNotReceived/);
+  // Rules remain available to the native subagent even after the parent controller is unloaded from live agents.
+  plainChat.scope.agents.delete('controller-1');
+  assert.match(plainRules.text({ agent: plainChat.exec.agent }), /bundleNotReceived/);
 });
 
 

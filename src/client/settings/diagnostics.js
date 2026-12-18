@@ -222,8 +222,8 @@ export function DiagnosticsPanel(props) {
           h('dt', null, msg('凭据一致性', 'Credential alignment')),
           h('dd', null, driftText)) : null),
       h('div', { className: 'pg-settings-diagnostics-row' },
-        h('p', null, msg('复制一份不含令牌的环境摘要（系统、DSH 与插件版本、CLI 版本、安装来源、最近错误），附在 GitHub Issue 或试用群反馈里。',
-          'Copy a token-free environment summary (system, DSH, plugin and CLI versions, install source, and recent errors) for a GitHub issue or feedback in the trial group.')),
+        h('p', null, msg('遇到异常时可检测环境或复制脱敏摘要用于反馈。',
+          'Run a check or copy a token-free summary when troubleshooting or reporting an issue.')),
         h('div', { className: 'pg-settings-diagnostics-actions' },
           typeof query === 'function' || typeof checkCli === 'function'
             ? h('button', { type: 'button', className: 'pg-button', disabled: checkingDiag || cliDiag.state === 'checking', onClick: runCheck },

@@ -605,10 +605,9 @@ test('an unarchive failure in the host\'s own format shows only the generic mess
   assert.deepEqual(await actions.unarchiveTask('b'), { ok: false, message: '取消归档未完成，请重试。' });
 });
 
-test('#25: an ordinary conversation bound with playground_bind_task appears in the workbench task list', async (t) => {
+test('#25 + M2: historical bound projection still appears in the workbench task list while deprecated bind is a no-op', async (t) => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'playground-bind-client-')));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  // The Host side binds the conversation; its tool result feeds the projection exactly as DSH applies it.
   let state = workflowProjection.init();
   const workflow = createWorkflow({ ctx: {
     workingDirectory: { get: () => directory },
@@ -617,11 +616,16 @@ test('#25: an ordinary conversation bound with playground_bind_task appears in t
   }, client: { baseUrl: 'https://play.bohrium.com/api', getChallenge: async (id) => ({ id, title: 'Bound challenge', content: 'x', resources: [] }) } });
   const bound = await workflow.bind({ challenge_id: 'challenge-a' }, { agent: { id: 'bound', session: { id: 'bound' } }, signal: new AbortController().signal });
   assert.equal(bound.ok, true);
-  state = workflowProjection.apply(state, { type: 'tool/result', data: { meta: { playgroundWorkflow: bound.workflow } } });
+  assert.equal(bound.deprecated, true);
+  assert.equal(bound.workflow, undefined);
+  // Historical bind events persisted prior to M2 still replay and appear in the workbench task list.
+  state = workflowProjection.apply(state, { type: 'tool/result', data: { meta: { playgroundWorkflow: {
+    kind: 'bind', task: { challengeId: 'challenge-a', title: 'Bound challenge', cwd: directory, mode: 'participate', baseUrl: 'https://play.bohrium.com/api' },
+  } } } });
   const view = workflowProjection.wire.view(state);
   const f = await clientFixture(t);
   const main = f.registrations.get('playground.library');
-  // Neither conversation has a "Playground · " title: only the bound projection puts one in the list.
+  // Neither conversation has a "Playground · " title: only the historical bound projection puts one in the list.
   const sessions = [{ id: 'bound', displayTitle: '普通对话', projectionValues: { playgroundTask: view } },
     { id: 'plain', displayTitle: '另一个普通对话', projectionValues: { playgroundTask: workflowProjection.wire.view(workflowProjection.init()) } }];
   const props = { ...main.definition.inject(),

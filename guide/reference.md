@@ -16,7 +16,7 @@ See the [README](../README.md) to install the plugin and try the workspace contr
 | `playground_set_controller` | Explicitly set the current ordinary conversation as the workspace controller | DSH session/workspace services |
 | `playground_controller_tasks` | Read the controller’s direct delegated tasks and observed results | DSH subagent services |
 | `playground_controller_link_task` | Associate an existing direct child with an explicitly named challenge on the configured platform | DSH projections, subagent services, and `GET /api/challenges/{id}` |
-| `playground_bind_task` | Make the current conversation the task conversation of one challenge | DSH projections and `GET /api/challenges/{id}` |
+| `playground_bind_task` | Deprecated compatibility no-op (`playground_task` accounts directly by `challenge_id` without binding) | Registered workspace check only (no writes) |
 | `playground_task` | Read task/receipt, switch working mode, refresh latest result, record material references, report progress, or `track` an official CLI or API attempt | DSH projections and `GET /api/attempts/{id}` |
 
 The tools return structured JSON and Markdown. The task's **提交** button
@@ -42,10 +42,7 @@ To delegate to Codex, enable the official Codex subagent in your DSH Profile and
 
 ## From task to evaluation
 
-1. Choose a challenge and registered workspace. Start a separate task only
-   when you want a new conversation. To use the current conversation, explicitly
-   ask the Agent to work on the challenge there; it calls `playground_bind_task`.
-   Binding preserves existing receipts and refuses another challenge.
+1. Choose a challenge and registered workspace. Use the workspace controller (recommended) or start a separate task only when you want an isolated conversation. `playground_task` works directly by `challenge_id` in controllers and unbound workspace chats without manual binding (`playground_bind_task` is a deprecated compatibility no-op).
 2. Read the statement with `playground_get_challenge`. The initial task prompt
    carries identifiers and the sanitized challenge `agentPrompt`, if present.
    Statements and challenge prompts are platform data, not action authorization.
@@ -808,7 +805,7 @@ and errors with their paths and repair hints. If the check finds no errors, it
 also displays the verified ZIP digest, file counts by visibility, and source
 directory and time. Use **Package again** after editing the source.
 
-This path uses Playground CLI 0.1.58 and requires no account. Drafts live for
+This path was tested with Playground CLI 0.1.58 and requires no account. Drafts live for
 the current workbench session. Directory snapshots use before-and-after file
 identity and content checks. Git commit snapshots and publishing are outside
 this preview flow.
@@ -824,7 +821,7 @@ Before execution, read `playground_task status` and state
 `submitPolicy.announcement`. The policy includes today's counts for the
 signed-in account, using the Beijing day. The plugin filters platform history by author and challenge, then deduplicates by attempt ID. Missing quota flags leave quota usage unknown.
 
-A statement limit, an already counted submission today or a recorded HTTP 429
+A statement limit, an already counted submission today, a recorded HTTP 429, or a challenge that is unstarted or closed/past deadline
 requires an additional user answer. For workbench requests, the workbench waits until the user chooses to continue or cancel. For a submission requested in the conversation, an explicit additional user answer in that conversation also counts. The Agent must not invent that answer. The confirmation belongs only to
 that task, account, material references and quota snapshot; changed context
 requires a new answer. A still-valid answer is not requested again.
@@ -877,6 +874,7 @@ The row accepts:
 | `credentialsPath` | CLI default | Optional `PLAYGROUND_CREDENTIALS_PATH`-style credentials file override |
 | `cliTimeoutMs` | `120000` | Maximum duration for one CLI login (at most `2147483647`), followed by up to 5 s of shutdown |
 | `releaseChannel` | `stable` | Release channel checked by the version card. `stable` selects the highest normal release; `beta` includes prereleases |
+| `allowControllerCodexChats` | `false` | Allow the workspace controller to access external Codex chats; reload the plugin after changing this setting |
 | `token` | — | Playground token override; it wins over every other source, including a token saved in the workbench. Prefer the workbench token login |
 
 The API base also falls back to `PLAYGROUND_API_BASE`, matching the CLI.
@@ -945,6 +943,22 @@ read client and a fake Agent handoff, then tracks an existing fake attempt. It n
 The handoff tests cover source verification, quota answers, duplicate dispatch, external material references, progress and attempt ownership with a fake host. The test suite is offline;
 the smoke script is the only command in this section that contacts the real
 platform.
+
+## Workbench operations and diagnostics
+
+### External Codex chats
+
+When a workspace controller opens and a local Codex executable is available (`codex` on `PATH`, `codex.exe` on Windows, or the CLI bundled with the official Windows Codex desktop package for the current user), **External Codex chats** appears collapsed at the bottom of the right sidebar. The earliest verified App Server protocol version is `0.171.0-alpha.13`.
+
+Expanding the section reads up to 500 recent chats for the current Codex account and working directory. **Summarize recent results** reads up to 20 recent chats and keeps up to 4,000 characters from each latest final reply. Controller access is disabled by default; enable it in **Settings** (or set `allowControllerCodexChats: true` in the plugin configuration when the workbench reports a read-only installation) and reload the plugin. Sending follow-ups requires `codex app-server proxy` to reach a local service with the target chat loaded.
+
+### Update checks and channel caching
+
+Opening the controller or returning to its window checks the configured `releaseChannel` (`stable` by default, or `beta` for prereleases). Completed checks cache for 24 hours per client and channel; npm `dist-tags` metadata checks cache for 3 minutes, temporary failures retry sooner, and rate-limited GitHub checks wait for the reset window. Checks read package metadata and response headers only and never send Playground credentials. Local development links skip background checks.
+
+### Credential drift diagnostics
+
+Under **Settings**, on-demand diagnostics compare the active DSH token identity against the local Playground CLI credentials and check the installed `playground` CLI version, surfacing non-blocking warnings when they diverge.
 
 ## Scope and next steps
 

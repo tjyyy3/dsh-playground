@@ -1,115 +1,143 @@
-# Playground 比赛助手（DSH 插件）
+<div align="center">
 
-**简体中文** · [English](README.en.md)
+<img src="icon.svg" width="56" alt="Playground Workbench">
 
-[![正式版 0.8.0](https://img.shields.io/badge/stable-0.8.0-blue)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.8.0)
+# Playground Workbench（DSH 插件）
 
-在 DeepSeek Harness（DSH）里浏览赛题，让工作区主控分派任务、汇总结果，并查看提交历史和评分。
+在 DeepSeek Harness（DSH）里浏览 [Bohrium Playground](https://play.bohrium.com/) 赛题，用工作区主控协调多个 Agent 解题，并跟踪官方提交与评分。
 
-Playground 是一个面向 AI Agent 的科研与实践挑战平台。参赛者按题目要求完成任务，提交产物和执行记录，由平台评测。例如，知识管理赛题要求把整理科研资料的方法做成可复用的 Skill，并用实际案例验证效果。[Playground 官网](https://play.bohrium.com/) · [知识管理 Skill 赛题](https://play.bohrium.com/challenge/skill-a03257ca)
+[![Stable 0.8.0](https://img.shields.io/badge/stable-0.8.0-2563eb)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.8.0)
+[![Beta 0.9.0-beta.1](https://img.shields.io/badge/beta-0.9.0--beta.1-0ea5e9)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.9.0-beta.1)
+[![Node >=24](https://img.shields.io/badge/node-%3E%3D24-16a34a)](package.json)
+[![License MIT](https://img.shields.io/badge/license-MIT-64748b)](LICENSE)
 
-![Playground 主控界面，左侧是对话，右侧是已派发的任务列表](assets/playground-controller.png)
+**简体中文** · [English](README.en.md) · [安装插件](#安装插件) · [快速上手](#快速上手) · [核心功能](#核心功能) · [技术参考](guide/reference.md) · [参与贡献](https://github.com/tjyyy3/dsh-playground/blob/main/CONTRIBUTING.md)
+
+</div>
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/playground-controller-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/playground-controller-light.png">
+  <img alt="Playground 工作区主控与全景协同图谱" src="assets/playground-controller-light.png">
+</picture>
+
+Playground 是面向 AI Agent 的科研与工程挑战平台，参赛者按题面完成任务并提交产物与执行记录，由平台自动或专家评测。例如[知识管理 Skill 赛题](https://play.bohrium.com/challenge/skill-a03257ca)要求把科研资料整理流程做成可复用的 Skill 并用案例验证效果。本插件把选赛题、多 Agent 协作、评分分析与安全提交整合进 DSH 工作台。
 
 ## 安装插件
 
 1. 在 DSH 中打开 **插件 → 添加插件 → 安装第三方插件**。
-2. 填入 `dsh-playground` 安装正式版。要试用测试版，填 `dsh-playground@beta`。如果镜像还没有所需版本，可在安装源中选择 npm 官方源。
-3. 安装完成后，按提示启用或重启。左侧导航出现 **Playground** 即可开始使用。
+2. 输入 `dsh-playground` 安装正式版，或输入 `dsh-playground@beta` 试用测试版。若镜像尚未同步，可在安装源中切换为 npm 官方源。
+3. 按提示启用或重启 DSH，左侧导航出现 **Playground** 即可使用。
 
-从 npm 安装时，打开主控后会在后台检查所选渠道。顶栏出现 **有新版本** 后可直达 **版本与更新**。宿主支持时，点击 **立即更新**，由 DSH 安装已核实的精确版本。升级期间请保持 DSH 运行，完成后按提示重启。旧宿主的热重载模式请用卡片中的 npm spec 手动重装，同名重装保留配置与登录。
+无法访问 npm 时，可在同一安装框填入 `github:tjyyy3/dsh-playground#dist`（或从 GitHub Releases 复制固定 Git spec）安装预构建版本。`main` 分支只含源码、不含生成的 `client.js`，不要直接填裸仓库地址。
 
-无法访问 npm 时，也可以在安装框填 `github:tjyyy3/dsh-playground#dist`（或从 GitHub Release 复制固定 Git spec）从 GitHub 安装已构建版本。`main` 分支仅保留源码、不包含编译产物 `client.js`，请勿直接填裸仓库地址。后续更新可复制 **版本与更新** 里的固定 Git spec，填入安装框覆盖安装。
+<details>
+<summary>交给 AI Agent 安装（复制给 DSH / Codex / Claude Code 等助手）</summary>
 
-### 从旧版迁移
+如果用户把本仓库链接交给你来安装插件，请遵循以下规则：
 
-早期通过 GitHub 安装的旧插件包名是 `@playground/dsh-playground`。新版改名为 `dsh-playground`，DSH 会把它当作另一个插件。旧版用户请按以下步骤迁移：
+- 推荐在 DSH 第三方插件安装界面安装 npm 包：`dsh-playground`（正式版）或 `dsh-playground@beta`（测试版）。
+- 无法访问 npm 时，使用预构建分支 `github:tjyyy3/dsh-playground#dist` 或 GitHub Release 提供的固定 Git spec。**不要**直接安装 `main` 分支裸仓库地址（缺少编译产物 `client.js`）。
+- 若机器上曾装过旧包名 `@playground/dsh-playground`，先卸载旧插件再安装 `dsh-playground`，不要同时保留两个包。
+- 仅在 Creator 模式调试时作为兜底使用 `plugin_manager` 命令；正常升级由用户在 DSH 界面或 **设置 → 版本与更新** 触发。
+- 需 CLI 登录或赛题要求官方 CLI 时，按[技术参考](guide/reference.md#install-or-update-the-playground-cli)安装 `playground` CLI，切勿自行执行 `npm i -g @paper2arm/playground-cli`。
 
-1. 在 DSH 插件页卸载旧的 Playground 插件。不要用旧版本卡片里的 **复制 Git spec** 覆盖安装新版，那样会同时装上新旧两个插件。
-2. 在第三方插件安装框填入 `dsh-playground`，安装后按提示重启。
-3. 如果改过插件配置（API 地址、CLI 路径或 `releaseChannel`），在新插件中重新设置。旧配置按旧包名保存，新插件不会读取。Playground 登录、工作区里的任务对话和提交记录不受影响。
+</details>
 
-不要同时保留新旧两个插件。两者注册同一个配置项，DSH 无法编辑其中任何一个，工具和命令也可能重复。
+<details>
+<summary>从旧包名 <code>@playground/dsh-playground</code> 迁移</summary>
 
-**从本地开发版切换到 Git 安装后**，如果启用时报旧目录的 `locale` 找不到，请从托盘完全退出 DSH，再重新打开。
+早期通过 GitHub 安装的包名为 `@playground/dsh-playground`，DSH 会将其视为与 `dsh-playground` 不同的插件：
 
-## 切换界面语言
+1. 先在 DSH 插件页卸载旧插件（不要用旧卡片里的 **复制 Git spec** 覆盖安装，以免同时装上两份导致配置和工具重复）。
+2. 在第三方插件安装框填入 `dsh-playground` 并按提示重启。
+3. 如曾自定义 API 地址、CLI 路径或 `releaseChannel`，在新插件中重新配置即可。Playground 登录、工作区对话和提交记录均会保留。
 
-Playground 默认跟随 DSH。打开 DSH 的 **更多 → 设置 → 通用设置 → 语言**，更改后插件会同步切换。宽窗口中，语言和主题按钮直接显示在顶栏，悬停或点击即可打开选项。要单独设置 Playground 的语言，打开语言按钮，选择 **中文** 或 **English**；选择 **跟随 DSH** 可恢复同步。窄窗口中，语言、主题、帮助和设置合并到 **菜单（⚙）** 中。
+若从本地开发版切回 Git 安装后报旧目录 `locale` 找不到，请从系统托盘完全退出 DSH 后重新打开。
 
-赛题标题和分组优先使用平台提供的对应语言，题面正文、聊天记录和用户输入保留原文。
+</details>
 
-## 新比赛提醒
+<a id="让主控处理一道题"></a>
 
-首次打开 Playground 工作台时，默认进入首页，并展示能由官方状态或带时区的赛程确认正在进行的比赛和赛期，按最近截止排序。之后每次打开工作台时，插件检查官方赛事接口、支持的赛程和官网赛事总览，在一个弹窗中列出新比赛和新一期。选择工作区或绑定主控前也能看到提醒。
+## 快速上手
 
-点击某条提醒的 **协调参赛**。赛期只有一道已确认的赛题时，直接选择工作区。其他赛事先进入赛题目录选题，也可打开官方赛事页。在交接弹窗中核对工作区和主控，确认后直接交接赛题；需要创建或初始化主控时，会以该赛题请求完成初始化。同一主控已有该题的关联任务时会打开现有工作。提交评测需另行授权。
+浏览公开赛题、派工和本地解题均无需登录 Playground；需要提交评测或查看个人记录时，再在右上角 **设置** 中[使用 API 令牌登录](guide/reference.md#log-in-with-an-api-token)。
 
-右下角的 **明天再提醒** 将本批推迟到北京时间次日再次打开工作台时，届时只显示仍有效的项目。**知道了** 仅确认本批。这两项操作都保留新赛期提醒。左下角的 **关闭新比赛提醒** 停用全部提醒，可在 **设置** 中重新开启。提醒偏好和历史保存在当前客户端的本地存储中。
+1. **选赛题**：打开 **Playground → 赛题**，筛选比赛或学科，点开题面抽屉查看要求与公开榜首 SOTA，点击 **交给主控**。
+2. **绑定工作区主控**：首次使用时选择已注册的工作区并确认 **创建主控并交接**；已有主控的工作区会直接复用原对话，也可以把已有普通对话设为该工作区主控。
+3. **派工与协作**：在主控 **对话** 中继续提要求，或在 **协同图谱** 与右侧 **任务检查器** 中查看各子智能体进度与回复。例如可以直接对主控说：
 
-## 查看工作区里的 Codex 对话
+   > 帮我把这道题交给 Codex，先读题并列一个验证计划，把结果写在当前工作区里。
 
-打开工作区主控后，检测到本机 Codex 时，任务侧栏底部会出现 **外部 Codex 对话**。该区域默认折叠，展开后才读取当前账号在该工作目录中的对话列表。点 **汇总最近结果**，可以按标题、会话编号查看最近一轮的最终回复或缺失状态。列表最多显示最近 500 个对话。每次汇总最多读取最近 20 个对话，各显示最新一轮最终回复的前 4000 个字符。外部对话单独列出，赛题归属仍由主控的明确派工记录决定。
+4. **显式提交与查分**：检查方案无误后，进入 **提交** 页对应任务点击 **提交**（或在任务对话中明确要求提交）。任务自身的 Agent 会按官方 CLI 或 API 流程执行、记录真实提交编号，随后可在 **提交记录与评分** 查看最终分与评测细目。
 
-主控读取外部 Codex 对话默认关闭。要允许主控列出、总结或为外部对话准备回复，请在**设置**开启对应开关。DSH 保存后会重新加载插件，工作台可能短暂重连。如果工作台显示只读，可在当前生效的插件配置中修改 `allowControllerCodexChats`，然后重新加载插件。关闭时仍可在右栏手动查看。
+## 核心功能
 
-点会话标题并填写追问，或在目标栏输入完整会话编号、完整标题。标题重复时，工作台保留原文，点候选会话即可发送。回复显示来源及该轮状态。遇到状态未知、需要审批或断线时，先在原 Codex 对话查看该轮。
+工作台包含五个主视图：**首页**、**主控**、**赛题**、**提交**、**出题（Beta）**，以及右上角 **设置** 与语言/主题切换。
 
-Host 使用 PATH 中的 `codex`，Windows 使用 `codex.exe`。Windows 的 PATH 中没有 CLI 时，Host 会查询当前用户安装的官方 Codex 桌面包并使用其捆绑 CLI。已核对的最低协议版本为 `0.171.0-alpha.13`。查询使用 App Server 的账号和目录筛选。发送要求 `codex app-server proxy` 可以连接已加载原会话的本机服务；仅安装桌面应用时，该连接可能不可用。工作台沿用 Codex 的权限和登录设置。遇到审批或账号交互，请在 Codex 处理。
+### 1. 工作区主控与全景协同图谱
 
-## 让主控处理一道题
+- **单画布全景协同图谱**：在同一张画布上汇总当前工作区的主控子任务、主控直做与独立对话，支持「全部 / 运行中」筛选、历史赛题自动折叠、分支最佳分徽标、悬停摘要浮窗、隐藏/恢复与改绑赛题。
+- **灵活的多智能体路由**：支持官方 **Codex 子智能体** 与可续聊的原生 **DSH 子智能体**，无可用子智能体时自动回退为单会话模式；主控面板同时提供 4 阶段可编辑起步模板，以及开发者模式下的 **轨迹** 视图切换。
+- **可拖拽任务检查器与外部 Codex 对话**：右侧任务检查器常驻可拖拽调高的工作区任务速览（`64–420px` 持久化）；检测到本机 Codex 时，底部可按需展开 **外部 Codex 对话** 查看列表、汇总最近结果或定向追问。
 
-1. 打开 **Playground → 赛题**，选一道题并点击 **交给主控**。
-2. 首次使用时，选定工作区并点击 **创建主控并交接**。工作区已有主控时，插件会把赛题发到该对话。
-3. 在 **对话** 中继续提要求。在右侧 **任务检查器** 的工作区任务速览中查看各个 Agent 的执行情况和返回结果。同题的多个任务分别保留。
+### 2. 赛题目录、新比赛提醒与榜首 SOTA
 
-只有一个已注册工作区时会自动预选，仍需确认才能创建或初始化主控。首次交接直接以赛题请求初始化主控；单独点击 **创建主控对话** 时仍会发送欢迎消息。浏览公开赛题、交接和本地解题无需登录 Playground；明确请求提交评测或查看个人记录时再登录。
+- **首页与新比赛提醒**：首次进入工作台展示正在进行的官方比赛与赛期（按最近截止排序）；后续打开自动检查新赛事与新一期，支持 **协调参赛**、**明天再提醒** 或在设置中关闭。
+- **赛题筛选与收藏**：置顶「全部赛题」，支持按官方比赛、分期、赛道/岗位/计分轮分组、学科与来源筛选，支持星标收藏与 **★ 只看收藏**。
+- **题面抽屉与 SOTA 锚点**：连续滚动题面抽屉顶部常驻公开榜首 **SOTA 进度条**（含需登录赛事的认证拉取与 `/discuss` 讨论区直达），并区分展示题面级「未开赛 / 已截止」与赛事期次已结束的两层软提示，不阻碍本地练习。
 
-主控会收到在派发后登记子任务与赛题关联的指令。若主控遗漏登记，该任务仍保留在 **未关联赛题**，旧记录也保留在这里；后台维护任务单独显示。关联前会向平台核实赛题。更正错误关联需要用户明确提出，并指定要替换的原赛题编号。展开、查看结果和 **刷新任务** 只读取已有记录。收到 Agent 结果不表示比赛已提交或完成评分。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/playground-catalog-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/playground-catalog-light.png">
+  <img alt="赛题目录与 SOTA 题面抽屉" src="assets/playground-catalog-light.png">
+</picture>
 
-主控页在工作台和窗口可见时，收到 DSH 会话或任务投影变化后更新派工列表。首页、赛题和提交页使用已有的任务记录。赛题和提交页可直接从 DSH 主控的子任务目录打开已有任务。首次打开时，已登记的赛题关联仍可显示，主控运行状态可能未知。交接时会单独核对此题已关联的任务。
+### 3. 提交历史、评分卡与安全提交流程
 
-例如，可以对主控说：
+- **提交历史与缓存**：**提交记录与评分** 支持按赛题与状态筛选、双提交总分对比、60 秒内切页复用缓存并在过期后自动刷新，以及顶栏 **刷新** 按钮。
+- **评分卡与评测诊断**：展示公开榜首进度锚点、分维度评分条、一键复制战绩摘要、轻量化 `不扣次` / `占名额` 徽章、排队位次与等待时长、Worker 接收状态及脱敏评分细目，并内置 `late_scored` 瞬态 0 分 10 分钟保护窗。
+- **基于分数的下一轮验证**：对已出最终分的提交，可预览上下文并交给主控拟验证计划；若提交未绑定本地原任务，可直接点击 **带本次成绩交给主控分析** 预填草稿（不自动发送）。
+- **提交安全与确认**：提交流程只传递材料路径引用，不读取提交材料内容，也不设置通用 ZIP 大小上限；普通提交只需一次明确请求。遇到题面限次、当前账号在北京时间当日已有占名额提交、已记录平台 HTTP 429，或赛题尚未开赛、已截止/已关闭时，需要二次确认后才能继续提交。
 
-> 帮我把这道题交给 Codex，先读题并列一个验证计划。把结果写在当前工作区里。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/playground-submissions-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/playground-submissions-light.png">
+  <img alt="提交记录与评分卡" src="assets/playground-submissions-light.png">
+</picture>
 
-主控负责读题、派工和汇总。Codex 不可用时，主控会尝试把解题交给 DSH 子智能体，在独立对话中执行。可以在右侧任务详情点 **打开子智能体对话**。请使用支持子智能体的 DSH 模式，例如标准模式。
+### 4. 出题工作流（Beta）
 
-例如，在主控里说「核对这道 Lean 题的定理声明和依赖，给我文件路径和检查结果」。主控自行分工。需要往返核对时，默认选可继续的原生 DSH 子智能体。子智能体可以提问或回报；如果结果缺了依赖清单，主控会向原子对话补问，核齐后再汇总。需要独立参赛时，在聊天的赛题结果卡点击 **开始参赛任务**，选择并确认工作区后，会打开带参赛说明的任务对话。
+在 **出题（Beta）** 视图中面向赛题作者提供本地 Harbor 赛题包预检：选择工作区目录即可校验题面元数据、必需文件结构与评测资产并生成打包预览。
 
-要用 Codex，在 DSH 的 **插件** 页启用官方 **Codex 子智能体** 并完成 Codex 认证。也可以在主控对话中指定使用 DSH 子智能体。
+### 5. 语言、主题、账号诊断与更新管理
 
-想沿用已有的普通对话时，可以在该对话所在的工作区点击 **把当前对话设为主控**。每个工作区使用一个主控。
+- **中英双语与日夜主题**：默认跟随 DSH 语言和主题，也可在顶栏（窄屏在 **菜单 ⚙**）单独切换 **中文 / English** 与日夜主题；题面正文与聊天内容保留原文。
+- **账号切换与凭据诊断**：在 **设置 → 账号与令牌** 查看当前身份与令牌来源、先验证再安全切换账号，并支持按需检测 DSH 与 Playground CLI 之间的凭据漂移及 CLI 版本状态。
+- **双渠道更新**：在 **设置 → 版本与更新** 一键切换 **正式版 / 测试版 (Beta)** 渠道、手动查更新或在宿主支持时点击 **立即更新**，由 DSH 安装经核验的精确版本。
 
-Playground 主控面板默认显示对话。DSH 开启开发者工具并提供轨迹视图时，可以在主控内容区上方切换 **对话** 和 **轨迹**。从工具记录打开轨迹会定位到对应的调用。
+<details>
+<summary>外部 Codex 对话、自定义 API 与更新检查细则</summary>
 
-## 查看提交和评分
+- 外部 Codex 对话检测、协议版本（最低 `0.171.0-alpha.13`）、`allowControllerCodexChats` 开关与汇总截断上限见 [技术参考 · 外部 Codex 与运维细则](guide/reference.md#workbench-operations-and-diagnostics)。
+- 自定义远程 API 地址必须使用 HTTPS（仅本机回环地址例外，且不跟随重定向），详见 [配置说明](guide/reference.md#configuration)。
+- npm / Git 更新检查缓存策略、宿主兼容校验与发版回退流程见 [技术参考](guide/reference.md#workbench-operations-and-diagnostics) 与 [发布指南](guide/releases.md)。
 
-在 **提交** 页查看已关联的任务、提交历史和评分。浏览公开赛题通常可以直接开始。查看个人提交或提交评测前，打开右上角的 **设置**，[登录 Playground](guide/reference.md#log-in-with-an-api-token)。需要 CLI 的题目可安装 [Playground CLI](guide/reference.md#install-or-update-the-playground-cli)。
+</details>
 
-在 **提交记录与评分** 点击一整行即可查看详情。对已出分的提交，可以先展开 **查看发送内容**，核对官方题面、评分、原任务和已登记的工作区材料引用，再点 **交给主控拟验证计划**。也可以在主控对话中说「请根据提交 #101 制定验证计划」，把 `#101` 换成自己的提交编号。
+## 开发、反馈与贡献
 
-在评分页或主控中确认同一份计划后，主控将验证派给原任务。两处都能查看转交和执行回执、原任务报告和备注。下一轮出分后可以查看两次平台分数和验证记录。验证完成后，点 **核对提交评测** 查看原任务和它回传的产物名称，再进入该参赛任务另行发起评测。
+开发需要 Node.js 24 或更高版本，客户端源码位于 `src/client/`，根目录 `client.js` 由构建脚本生成且不提交到 `main`。
 
-自定义远程 API 地址必须使用 HTTPS。本机 HTTP 调试例外和重定向策略见[配置说明](guide/reference.md#configuration)。
+```bash
+npm ci --ignore-scripts   # 安装开发依赖
+npm run build:client      # 从 src/client/ 构建本地 client.js
+npm test                  # 构建、校验新鲜度并运行全部离线测试
+npm run verify:package    # 核验实际 npm 打包产物与入口
+```
 
-已登录时，**设置 → 账号与令牌** 会显示当前账号和令牌来源。在 **切换账号** 区域粘贴目标账号的令牌并点击 **验证新账号**。核对账号后选择 **使用此账号**，工作台会再次验证实际生效的身份。切换仅影响之后的操作，已有任务和提交记录保留原归属。按 Esc 或点击 **返回工作台** 回到此前的页面。
-
-在参赛任务详情点击 **提交**，插件把本次请求交给该任务现有的 Agent。Agent 根据当前题面和官方要求选择 CLI 或 API，取得编号后关联任务并查询结果。也可以在任务对话中明确要求提交。普通提交无需检查卡或第二次确认；题面限次、当前账号当天已有明确占名额的提交或平台返回 429 时，需要额外答复配额风险。
-
-按钮只传递已知材料引用，不读取文件全文、计算摘要或套用通用 ZIP 大小限制。工作区外的文件也可以直接作为材料引用，不需要额外授权。记录材料引用不代表同意提交。结果未知时先核对已有提交，不换路线盲目新建。
-
-## 更新和反馈
-
-在 **设置 → 版本与更新** 可关闭 **自动检查更新**、一键切换 **正式版 / 测试版 (Beta)** 更新渠道或立即手动检查。打开主控或返回窗口时，工作台按客户端和渠道检查更新。成功完成的检查缓存 24 小时。临时失败和安装包同步中会较早重试，限流时等待额度恢复。切换渠道会重新检查。默认渠道为 `stable`；若工作台显示当前安装只读，也可在插件配置中将 `releaseChannel` 设为 `beta` 查看测试版。磁盘版本较新时请重启 DSH。
-
-仅查看本地版本信息不会发起远程检查。手动检查发现目标版本后，会核对 npm 公开元数据、安装包是否可访问，以及宿主兼容性。后台检查对 npm、Git 和本地压缩包来源执行同样的核验，本地开发链接跳过后台检查。安装包返回 404 时可以稍后重查。检查只读取包元数据和响应头，不上传 Playground 凭据。
-
-更新提示要求目标版本较新、与宿主兼容，且对应的公开 npm 包可下载。自动检查仅查询版本，点击 **立即更新** 才请求 DSH 安装。Git 安装可复制 Release 提供的固定 Git spec；本地开发链接请在源码目录更新。
-
-维护者的发版及回退验证流程见 [发布指南](guide/releases.md)。预发布统一使用 `beta.N`。
-
-欢迎在 [GitHub Issues](https://github.com/tjyyy3/dsh-playground/issues) 或试用群反馈。请带上操作系统、DSH 和插件版本、安装来源、复现步骤及错误截图。我们尤其想知道安装或登录卡在哪一步、任务是否派错或重复、结果有没有回来。
-
-开发时只需编辑 `src/client/`，根目录 `client.js` 由 `npm run build:client` 现场生成且不提交到 `main`。`npm test` 会先构建并核对入口再运行测试；`npm run verify:package` 验证实际 npm 包；发版流程会自动把含 `client.js` 的构建产物发布到 npm 与 `dist` 分支，安装者直接使用已构建入口。
-
-工具、配置和开发测试见 [技术参考](guide/reference.md)。项目采用 [MIT 许可证](LICENSE)。
+- **问题与建议**：欢迎在 [GitHub Issues](https://github.com/tjyyy3/dsh-playground/issues) 反馈 Bug 或提出新想法（中英文均可），排查问题时请附操作系统、DSH 与插件版本、安装来源和复现步骤。
+- **参与贡献**：提交 PR 前请先阅读 [CONTRIBUTING.md](https://github.com/tjyyy3/dsh-playground/blob/main/CONTRIBUTING.md) 与 [AGENTS.md](https://github.com/tjyyy3/dsh-playground/blob/main/AGENTS.md)。
+- **文档与协议**：完整工具、配置与边界说明见 [技术参考](guide/reference.md)。项目采用 [MIT 许可证](LICENSE)。

@@ -132,7 +132,7 @@ function sourceHarness(t) {
 }
 
 const challenge = { id: 'challenge-a', title: 'Challenge A', webUrl: 'https://play.example.test/challenge/challenge-a' };
-const scopeInput = { workspaceId: 'workspace-a', baseUrl: 'https://play.example.test', challengeId: challenge.id };
+const scopeInput = { workspaceId: 'workspace-a', baseUrl: 'https://play.example.test', challengeId: challenge.id, preferredControllerId: 'controller-a' };
 const controllerId = 'controller-a';
 const task = {
   sessionId: 'task-a', title: 'Solution A', cwd: '/workspace/solution-a', workspaceId: scopeInput.workspaceId, running: false,
@@ -153,10 +153,8 @@ async function selectSolution(t, overrides = {}, listedTask = task) {
   const picker = h.mount(SolutionPickerDrawer, propsFor(service.service, overrides));
   await settle();
   await service.reply(0, { ok: true, tasks: [listedTask], external: [] });
-  const option = find(picker.view(), (node) => node.type === 'button' && node.props['aria-pressed'] === false);
-  option.props.onClick();
   const element = component(picker.view(), 'ChosenSolution');
-  assert.ok(element, 'selecting a listed task renders ChosenSolution');
+  assert.ok(element, 'listed task auto-selects ChosenSolution');
   return { h, picker, ...service, chosen: h.element(element), chosenElement: element };
 }
 
@@ -177,7 +175,7 @@ test('ChallengeActionBar opens statements directly and selects the requested dra
   assert.equal(text(find(drawer.view(), (node) => node.props?.['aria-current'] === 'location')), 'Full statement');
   assert.equal(text(find(drawer.view(), (node) => node.type === 'pre')), '# Official statement');
   drawer.unmount();
-  for (const [label, mode] of [['Official validation', 'preflight'], ['Request submission', 'submit']]) {
+  for (const [label, mode] of [['Request submission', 'submit']]) {
     button(bar.view(), label).props.onClick();
     const picker = component(bar.view(), 'SolutionPickerDrawer');
     assert.equal(picker.type, SolutionPickerDrawer);
@@ -189,9 +187,9 @@ test('ChallengeActionBar opens statements directly and selects the requested dra
     picker.props.close();
     assert.equal(component(bar.view(), 'SolutionPickerDrawer'), undefined);
   }
+  assert.equal(button(bar.view(), 'Official validation'), undefined, 'map bar omits standalone Official validation button');
   assert.equal(service.calls.length, 0, 'opening a drawer never dispatches validation or submission');
   bar.update({ workspaceId: '' });
-  assert.equal(button(bar.view(), 'Official validation').props.disabled, true);
   assert.equal(button(bar.view(), 'Request submission').props.disabled, true);
 });
 
@@ -252,7 +250,7 @@ test('ChallengeActionBar clears each drawer when workspace, base, challenge, acc
       const h = sourceHarness(t);
       const props = propsFor(async () => ({ ok: true, tasks: [] }), { active: true });
       const bar = h.mount(ChallengeActionBar, props);
-      for (const label of ['Statement and rules', 'Official validation', 'Request submission']) {
+      for (const label of ['Statement and rules', 'Request submission']) {
         button(bar.view(), label).props.onClick();
         assert.ok(find(bar.view(), (node) => [ChallengeDetailDrawer, SolutionPickerDrawer].includes(node.type)));
         const changedTree = bar.update({ [name]: changed });
@@ -264,7 +262,7 @@ test('ChallengeActionBar clears each drawer when workspace, base, challenge, acc
   }
 });
 
-test('listing failures use a fixed explanation and Refresh retries; empty/external lists explain the next step', async (t) => {
+test('listing failures use a fixed explanation and Retry reloads; empty/external lists explain the next step', async (t) => {
   const h = sourceHarness(t);
   const service = deferredService();
   const starts = [];
@@ -274,27 +272,31 @@ test('listing failures use a fixed explanation and Refresh retries; empty/extern
   }));
   await settle();
   assert.deepEqual(service.calls[0].input, { ...scopeInput, action: 'list' });
-  assert.match(text(picker.view()), /Loading solutions/);
+  assert.match(text(picker.view()), /Loading submission target/);
   assert.equal(find(picker.view(), (node) => node.type === 'aside').props['aria-modal'], true);
+  // Header close button is icon-only with accessible Close label and no visible text.
+  const closeBtn = button(picker.view(), 'Close');
+  assert.ok(closeBtn);
+  assert.equal(text(closeBtn).trim(), '');
   service.calls[0].reject(Error('Bearer private-token at /private/materials'));
   await settle();
   assert.equal(text(find(picker.view(), (node) => node.props?.role === 'alert')), 'Could not load solutions. Try again.');
   assert.doesNotMatch(text(picker.view()), /private-token|private\/materials/);
-  button(picker.view(), 'Refresh solutions').props.onClick();
+  button(picker.view(), 'Retry').props.onClick();
   picker.view();
   await settle();
   await service.reply(1, { ok: false, error: { message: 'private upstream error' } });
   assert.doesNotMatch(text(picker.view()), /private upstream/);
-  button(picker.view(), 'Refresh solutions').props.onClick();
+  button(picker.view(), 'Retry').props.onClick();
   picker.view();
   await settle();
   await service.reply(2, { ok: true, tasks: [], external: [{ id: 'external-child' }] });
   const tree = picker.view();
-  assert.match(text(tree), /no continuable task for this challenge/);
+  assert.match(text(tree), /no available controller or task chat yet/);
   assert.match(text(tree), /External Codex children have no continuable DSH session/);
   assert.equal(component(tree, 'ChosenSolution'), undefined);
-  assert.equal(findAll(tree, (node) => node.type === 'button' && node.props['aria-pressed'] !== undefined).length, 0);
-  button(tree, 'Start participation task…').props.onClick();
+  assert.equal(findAll(tree, (node) => node.type === 'select').length, 0);
+  button(tree, 'Start participation task').props.onClick();
   assert.equal(closed, 1);
   assert.deepEqual(starts, [{ id: challenge.id, title: challenge.title, mode: 'participate',
     workspaceId: scopeInput.workspaceId, sessionId: controllerId, baseUrl: scopeInput.baseUrl }]);
@@ -302,9 +304,8 @@ test('listing failures use a fixed explanation and Refresh retries; empty/extern
 
 test('solution picker entries create a separate task through standard workspace confirmation', async (t) => {
   for (const [entry, drawerName, startLabel] of [
-    ['Statement and rules', 'SolutionPickerDrawer', 'Start participation task…'],
-    ['Official validation', 'SolutionPickerDrawer', 'Start participation task…'],
-    ['Request submission', 'SolutionPickerDrawer', 'Start participation task…'],
+    ['Statement and rules', 'SolutionPickerDrawer', 'Start participation task'],
+    ['Request submission', 'SolutionPickerDrawer', 'Start participation task'],
   ]) {
     await t.test(entry, async (t) => {
       const h = sourceHarness(t);
@@ -381,20 +382,25 @@ test('selected solutions embed the real TaskWorkflow and scoped submission/quota
   assert.deepEqual(accesses[0], [task.sessionId, 'commands/execute']);
   button(f.chosen.view(), 'Open task chat').props.onClick();
   assert.deepEqual(opened, [task.sessionId]);
+  // Read-only preview is requested on mount in submit mode.
+  await settle();
+  assert.deepEqual(f.calls[1].input, { ...scopeInput, action: 'submission', sessionId: task.sessionId,
+    submission: { action: 'preview', sessionId: task.sessionId } });
+  await f.reply(1, { ok: false });
   const form = f.h.element(workflow);
   const submitting = button(form.view(), 'Submit').props.onClick();
-  assert.deepEqual(f.calls[1].input, { ...scopeInput, action: 'submission', sessionId: task.sessionId,
+  assert.deepEqual(f.calls[2].input, { ...scopeInput, action: 'submission', sessionId: task.sessionId,
     submission: { action: 'request', sessionId: task.sessionId, trace_path: 'trace.jsonl' } });
   const quota = { requestId: 'quota-a', status: 'awaiting_user', expectedAccount: { id: 'account-a' },
     workspaceId: scopeInput.workspaceId, baseUrl: scopeInput.baseUrl,
     policy: { askFirst: true, announcement: 'Fixture quota announcement', reasonText: 'Daily limit' } };
-  await f.reply(1, { ok: true, submission: quota });
+  await f.reply(2, { ok: true, submission: quota });
   await submitting;
   assert.match(text(form.view()), /Fixture quota announcement/);
   const confirming = button(form.view(), 'Accept quota risk and continue').props.onClick();
-  assert.deepEqual(f.calls[2].input, { ...scopeInput, action: 'submission', sessionId: task.sessionId,
+  assert.deepEqual(f.calls[3].input, { ...scopeInput, action: 'submission', sessionId: task.sessionId,
     submission: { action: 'confirm_quota', requestId: 'quota-a', sessionId: task.sessionId } });
-  await f.reply(2, { ok: true, submission: { ...quota, status: 'dispatched' } });
+  await f.reply(3, { ok: true, submission: { ...quota, status: 'dispatched' } });
   await confirming;
   assert.equal(button(form.view(), 'Accept quota risk and continue'), undefined);
   assert.equal(button(form.view(), 'Submit').props.disabled, true);
@@ -414,7 +420,7 @@ test('preflight dispatch deduplicates rapid clicks and reports accepted delivery
   assert.equal(button(f.chosen.view(), 'Dispatching…').props.disabled, true);
   await f.reply(1, { ok: true, status: 'dispatched' });
   await first;
-  assert.match(text(f.chosen.view()), /Dispatched. Read the validation report/);
+  assert.match(text(f.chosen.view()), /Official validation dispatched\. Read the report/);
   assert.equal(button(f.chosen.view(), 'Dispatch official validation').props.disabled, true);
   await button(f.chosen.view(), 'Dispatch official validation').props.onClick();
   assert.equal(f.calls.length, 2);
@@ -458,6 +464,8 @@ test('session command permission disables preflight and submission through norma
   for (const mode of ['preflight', 'submit']) {
     await t.test(mode, async (t) => {
       const f = await selectSolution(t, { mode, useSessionAccess: () => false });
+      await settle();
+      assert.equal(f.calls.length, 1, 'disallowed peer never auto-fetches live quota preview');
       const target = mode === 'submit' ? f.h.element(component(f.chosen.view(), 'TaskWorkflow')) : f.chosen;
       const action = button(target.view(), mode === 'submit' ? 'Submit' : 'Dispatch official validation');
       assert.equal(action.props.disabled, true);
@@ -476,7 +484,7 @@ test('changing picker scope hides old listings and ignores their late responses'
       const picker = h.mount(SolutionPickerDrawer, propsFor(service.service));
       await settle();
       const tree = picker.update({ [field]: value });
-      assert.match(text(tree), /Loading solutions/);
+      assert.match(text(tree), /Loading submission target/);
       assert.equal(service.calls[0].signal.aborted, true);
       await settle();
       await service.reply(1, { ok: true, tasks: [{ ...task, sessionId: 'fresh', title: 'Fresh solution' }] });
@@ -489,21 +497,22 @@ test('changing picker scope hides old listings and ignores their late responses'
   }
 });
 
-test('refresh clears the selected solution and ignores an older list completion', async (t) => {
-  const f = await selectSolution(t);
-  assert.ok(component(f.picker.view(), 'ChosenSolution'));
-  button(f.picker.view(), 'Refresh solutions').props.onClick();
-  assert.equal(component(f.picker.view(), 'ChosenSolution'), undefined);
-  f.chosen.unmount();
+test('retry after list failure ignores an older list completion', async (t) => {
+  const h = sourceHarness(t);
+  const service = deferredService();
+  const picker = h.mount(SolutionPickerDrawer, propsFor(service.service));
   await settle();
-  button(f.picker.view(), 'Refresh solutions').props.onClick();
-  f.picker.view();
+  await service.reply(0, { ok: false });
+  button(picker.view(), 'Retry').props.onClick();
+  picker.view();
   await settle();
-  assert.equal(f.calls[1].signal.aborted, true);
-  await f.reply(2, { ok: true, tasks: [] });
-  await f.reply(1, { ok: true, tasks: [task] });
-  assert.match(text(f.picker.view()), /no continuable task/);
-  assert.equal(component(f.picker.view(), 'ChosenSolution'), undefined);
+  await service.reply(1, { ok: false });
+  button(picker.view(), 'Retry').props.onClick();
+  picker.view();
+  await settle();
+  await service.reply(2, { ok: true, tasks: [] });
+  assert.match(text(picker.view()), /no available controller or task chat yet/);
+  assert.equal(component(picker.view(), 'ChosenSolution'), undefined);
 });
 
 test('closing or unmounting a picker aborts reads and prevents late state updates', async (t) => {
@@ -544,16 +553,21 @@ test('unmounting ChosenSolution aborts validation and prevents late results or s
 
 test('a previous submission wrapper cannot dispatch after account scope changes or unmount', async (t) => {
   const f = await selectSolution(t);
+  await settle();
+  const callsAfterPreview = f.calls.length;
   const previous = component(f.chosen.view(), 'TaskWorkflow').props.submission;
   f.chosen.update({ account: 'account-b' });
   const denied = await previous({ action: 'confirm_quota', requestId: 'quota-a' });
   assert.equal(denied.ok, false);
   assert.match(denied.error.message, /scope changed/);
-  assert.equal(f.calls.length, 1);
+  await settle();
+  const callsAfterAccountSwitch = f.calls.length;
+  assert.equal(callsAfterAccountSwitch, callsAfterPreview + 1, 'account switch triggers fresh read-only preview only');
+  assert.equal(f.calls.at(-1).input.submission.action, 'preview');
   const current = component(f.chosen.view(), 'TaskWorkflow').props.submission;
   f.chosen.unmount();
   assert.equal((await current({ action: 'request' })).ok, false);
-  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls.length, callsAfterAccountSwitch);
 });
 
 test('solution addresses open native children through their parent and report navigation failures', async (t) => {
@@ -631,7 +645,7 @@ test('a platform-mismatched picker blocks creating a task on another platform', 
   const picker = h.mount(SolutionPickerDrawer, propsFor(service.service, { requestTask: (input) => starts.push(input) }));
   await settle();
   await service.reply(0, { ok: false, error: { code: 'scope_changed' } });
-  const create = button(picker.view(), 'Start participation task…');
+  const create = button(picker.view(), 'Start participation task');
   assert.equal(create.props.disabled, true);
   create.props.onClick();
   assert.deepEqual(starts, []);
@@ -646,4 +660,180 @@ test('failed projection refresh keeps cached references out of the submission fo
   await settle();
   assert.equal(component(f.chosen.view(), 'TaskWorkflow'), undefined);
   assert.match(text(f.chosen.view()), /Could not refresh task state/);
+});
+
+test('[M2 Plan C] SolutionPickerDrawer shows 1-line target, auto-loads quota preview, submits in 1 click with previewId, and tucks preflight into More options', async (t) => {
+  const h = sourceHarness(t);
+  const service = deferredService();
+  const controllerEntry = {
+    sessionId: controllerId,
+    address: controllerId,
+    isController: true,
+    title: '',
+    cwd: '/workspace',
+    workspaceId: scopeInput.workspaceId,
+    running: false,
+    state: { task: null, prepared: null, receipt: null, attemptIds: [] },
+  };
+  const catalog = {
+    byId: { [controllerId]: { id: controllerId, workspaceId: scopeInput.workspaceId, cwd: '/workspace', running: false } },
+    projectionsBySession: {
+      [controllerId]: {
+        state: 'ready',
+        values: {
+          playgroundController: { workspaceId: scopeInput.workspaceId, sessionId: controllerId },
+          playgroundTask: {
+            task: null,
+            prepared: null,
+            receipt: null,
+            attemptIds: [],
+            byChallenge: {
+              [challenge.id]: { receipt: { attemptId: 42, challengeId: challenge.id, status: 'pending' }, attemptIds: [42] },
+              other: { receipt: { attemptId: 99, challengeId: 'other', status: 'scored' }, attemptIds: [99] },
+            },
+          },
+          workingDirectory: '/workspace',
+        },
+      },
+    },
+  };
+  const runs = [];
+  let returnedToChat = 0;
+  let closed = 0;
+  const openedTasks = [];
+  const picker = h.mount(SolutionPickerDrawer, propsFor(service.service, {
+    mode: 'submit',
+    useSessions: (select) => select(catalog),
+    run: async (sessionId, input) => { runs.push({ sessionId, input }); return { ok: true }; },
+    openTask: (target) => openedTasks.push(target),
+    onReturnToChat: () => { returnedToChat++; },
+    close: () => { closed++; },
+  }));
+  await settle();
+  await service.reply(0, { ok: true, tasks: [controllerEntry], external: [] });
+  const pickerTree = picker.view();
+  // Single target renders compact 1-line label without select or bottom footer clutter.
+  assert.equal(find(pickerTree, (node) => node.type === 'select'), undefined);
+  assert.match(text(pickerTree), /Target.*Active workspace controller/);
+  assert.equal(button(pickerTree, 'Refresh solutions'), undefined);
+  assert.equal(button(pickerTree, 'Start participation task'), undefined);
+  const chosenEl = component(pickerTree, 'ChosenSolution');
+  assert.ok(chosenEl, 'active controller auto-selects ChosenSolution');
+  assert.equal(chosenEl.props.task.sessionId, controllerId);
+  const chosen = h.element(chosenEl);
+  await settle();
+  chosen.view();
+  await settle();
+  // Read-only quota preview is fetched automatically once projection refreshes.
+  assert.equal(service.calls.length, 2);
+  assert.deepEqual(service.calls[1].input, {
+    ...scopeInput,
+    action: 'submission',
+    sessionId: controllerId,
+    submission: { action: 'preview', sessionId: controllerId, challengeId: challenge.id },
+  });
+  await service.reply(1, {
+    ok: true,
+    preview: {
+      previewId: '11111111-1111-4111-8111-111111111111',
+      expectedAccount: { id: 'account-a', name: 'Alice', userType: 'human' },
+      materials: {},
+      counts: { scope: 'current_account', counted: 1, lifetime: 3 },
+      limits: [{ period: 'day', limit: 5, source: 'statement' }],
+      policy: { askFirst: true, reasons: ['statement_limit', 'quota_used_today'], credentialDrift: { status: 'account_mismatch' } },
+    },
+  });
+  const wf = component(chosen.view(), 'TaskWorkflow');
+  assert.ok(wf, 'controller renders TaskWorkflow directly');
+  assert.equal(wf.props.controllerMode, true);
+  assert.equal(wf.props.compactSubmit, true);
+  assert.equal(wf.props.state.task.challengeId, challenge.id);
+  assert.equal(wf.props.state.receipt?.attemptId, 42);
+  const wfEl = h.element(wf);
+  const wfTree = wfEl.view();
+  assert.match(text(wfTree), /Quota used today\s+1 \/ 5/);
+  assert.match(text(wfTree), /Challenge total\s+3/);
+  assert.match(text(wfTree), /Your account · Alice/);
+  assert.match(text(wfTree), /DSH workbench and Playground CLI are signed into different accounts/);
+  // Compact drawer omits manual 4-field material inputs.
+  assert.equal(findAll(wfTree, (node) => node.type === 'input').length, 0);
+  assert.equal(find(wfTree, (node) => node.type === 'details' && node.props.className === 'pg-submit-more'), undefined);
+  button(wfTree, 'Check result #42').props.onClick();
+  await settle();
+  assert.deepEqual(runs, [{ sessionId: controllerId, input: { action: 'results', challenge_id: challenge.id } }]);
+  // Clicking the confirmed risk button passes previewId and auto-returns to controller chat once dispatched.
+  const confirmBtn = button(wfTree, 'Confirm and submit via controller');
+  assert.equal(confirmBtn.props.className, 'pg-button pg-risk');
+  const submitDone = confirmBtn.props.onClick();
+  await settle();
+  assert.equal(service.calls.length, 3);
+  assert.equal(service.calls[2].input.action, 'submission');
+  assert.equal(service.calls[2].input.sessionId, controllerId);
+  assert.equal(service.calls[2].input.submission.challengeId, challenge.id);
+  assert.equal(service.calls[2].input.submission.previewId, '11111111-1111-4111-8111-111111111111');
+  assert.equal(returnedToChat, 0, 'does not navigate before dispatch completes');
+  await service.reply(2, { ok: true, status: 'dispatched', submission: { requestId: 'req-1', status: 'dispatched' } });
+  await submitDone;
+  assert.equal(returnedToChat, 1, 'auto-navigates to Playground controller chat after submit dispatches');
+  assert.equal(closed, 1);
+  assert.deepEqual(openedTasks, []);
+  // Open controller chat and official validation sit side-by-side in the action row; preflight also auto-navigates on dispatch.
+  const actionsRow = find(wfTree, (node) => node.props?.className === 'pg-actions');
+  const openBtn = button(actionsRow, 'Open controller chat');
+  const preflightBtn = button(actionsRow, 'Run official validation only (no submit)');
+  assert.equal(openBtn.props.className, 'pg-button');
+  assert.equal(preflightBtn.props.className, 'pg-button');
+  const preflightDone = preflightBtn.props.onClick();
+  await settle();
+  assert.equal(service.calls[3].input.action, 'preflight');
+  assert.equal(service.calls[3].input.sessionId, controllerId);
+  await service.reply(3, { ok: true, status: 'dispatched' });
+  await preflightDone;
+  assert.equal(returnedToChat, 2, 'auto-navigates to Playground controller chat after preflight dispatches');
+  assert.equal(closed, 2);
+  // Open controller chat button also returns inside Playground controller tab instead of leaving for DSH plain session view.
+  await openBtn.props.onClick();
+  assert.equal(returnedToChat, 3);
+  assert.equal(closed, 3);
+  assert.deepEqual(openedTasks, []);
+});
+
+test('[M2 Plan C] multiple targets show a compact select switcher and stale preview materials drop previewId', async (t) => {
+  const h = sourceHarness(t);
+  const service = deferredService();
+  const controllerEntry = {
+    sessionId: controllerId,
+    address: controllerId,
+    isController: true,
+    title: '',
+    cwd: '/workspace',
+    workspaceId: scopeInput.workspaceId,
+    running: false,
+    state: { task: null, prepared: null, receipt: null, attemptIds: [] },
+  };
+  const picker = h.mount(SolutionPickerDrawer, propsFor(service.service, { mode: 'submit' }));
+  await settle();
+  await service.reply(0, { ok: true, tasks: [controllerEntry, task], external: [] });
+  const select = find(picker.view(), (node) => node.type === 'select');
+  assert.ok(select, 'multiple targets render a compact select');
+  assert.equal(select.props.value, controllerId);
+  select.props.onChange({ target: { value: task.sessionId } });
+  const chosen = h.element(component(picker.view(), 'ChosenSolution'));
+  await settle();
+  // Preview reports older materials than current task state; client drops previewId so Host re-verifies.
+  await service.reply(1, {
+    ok: true,
+    preview: {
+      previewId: '22222222-2222-4222-8222-222222222222',
+      materials: { trace_path: 'old-trace.jsonl' },
+      counts: { scope: 'current_account', counted: 0, lifetime: 1 },
+      limits: [{ period: 'day', limit: 3, source: 'statement' }],
+      policy: { askFirst: true, reasons: ['statement_limit'] },
+    },
+  });
+  const wf = h.element(component(chosen.view(), 'TaskWorkflow'));
+  button(wf.view(), 'Submit').props.onClick();
+  await settle();
+  assert.equal(service.calls[2].input.submission.trace_path, 'trace.jsonl');
+  assert.equal(service.calls[2].input.submission.previewId, undefined);
 });
