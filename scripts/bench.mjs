@@ -64,7 +64,15 @@ for (const sessions of [10, 50, 200]) {
     getService: () => undefined,
   });
   // Validate and warm up before timing, including scanning every session.
-  assert.deepEqual(await lifecycle.inspect({ workspaceId }), { kind: 'existing', sessionId: controllerId, archived: false, codex: 'unavailable' });
+  assert.deepEqual(await lifecycle.inspect({ workspaceId }), {
+    kind: 'existing',
+    sessionId: controllerId,
+    archived: false,
+    blank: false,
+    controllers: [{ sessionId: controllerId, archived: false, blank: false, index: 1 }],
+    codex: 'unavailable',
+    delegation: 'unavailable',
+  });
   assert.equal(projectionReads, sessions);
   controllerInspect.push({ sessions, ...await measureAsync(() => lifecycle.inspect({ workspaceId }), 5) });
   assert.equal(projectionReads, sessions * 6);

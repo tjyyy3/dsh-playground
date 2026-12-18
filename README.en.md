@@ -7,7 +7,7 @@
 Browse [Bohrium Playground](https://play.bohrium.com/) challenges inside DeepSeek Harness (DSH), coordinate agents through a workspace controller, and track official submissions and scores.
 
 [![Stable 0.8.0](https://img.shields.io/badge/stable-0.8.0-2563eb)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.8.0)
-[![Beta 0.8.1-beta.1](https://img.shields.io/badge/beta-0.8.1--beta.1-0ea5e9)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.8.1-beta.1)
+[![Beta 0.9.0-beta.1](https://img.shields.io/badge/beta-0.9.0--beta.1-0ea5e9)](https://github.com/tjyyy3/dsh-playground/releases/tag/v0.9.0-beta.1)
 [![Node >=24](https://img.shields.io/badge/node-%3E%3D24-16a34a)](package.json)
 [![License MIT](https://img.shields.io/badge/license-MIT-64748b)](LICENSE)
 

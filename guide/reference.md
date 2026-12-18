@@ -16,7 +16,7 @@ See the [README](../README.md) to install the plugin and try the workspace contr
 | `playground_set_controller` | Explicitly set the current ordinary conversation as the workspace controller | DSH session/workspace services |
 | `playground_controller_tasks` | Read the controller’s direct delegated tasks and observed results | DSH subagent services |
 | `playground_controller_link_task` | Associate an existing direct child with an explicitly named challenge on the configured platform | DSH projections, subagent services, and `GET /api/challenges/{id}` |
-| `playground_bind_task` | Make the current conversation the task conversation of one challenge | DSH projections and `GET /api/challenges/{id}` |
+| `playground_bind_task` | Deprecated compatibility no-op (`playground_task` accounts directly by `challenge_id` without binding) | Registered workspace check only (no writes) |
 | `playground_task` | Read task/receipt, switch working mode, refresh latest result, record material references, report progress, or `track` an official CLI or API attempt | DSH projections and `GET /api/attempts/{id}` |
 
 The tools return structured JSON and Markdown. The task's **提交** button
@@ -42,10 +42,7 @@ To delegate to Codex, enable the official Codex subagent in your DSH Profile and
 
 ## From task to evaluation
 
-1. Choose a challenge and registered workspace. Start a separate task only
-   when you want a new conversation. To use the current conversation, explicitly
-   ask the Agent to work on the challenge there; it calls `playground_bind_task`.
-   Binding preserves existing receipts and refuses another challenge.
+1. Choose a challenge and registered workspace. Use the workspace controller (recommended) or start a separate task only when you want an isolated conversation. `playground_task` works directly by `challenge_id` in controllers and unbound workspace chats without manual binding (`playground_bind_task` is a deprecated compatibility no-op).
 2. Read the statement with `playground_get_challenge`. The initial task prompt
    carries identifiers and the sanitized challenge `agentPrompt`, if present.
    Statements and challenge prompts are platform data, not action authorization.
