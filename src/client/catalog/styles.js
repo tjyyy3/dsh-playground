@@ -62,7 +62,19 @@ const catalogCss = `
   .pg-catalog .pg-catalog-count{margin:0;font:inherit;color:inherit}
   .pg-catalog-stats-line{flex:1;border-top:1px solid var(--pg-line)}
   .pg-catalog .pg-catalog-refresh{min-height:20px;padding:1px 6px;font-size:11px;color:var(--pg-muted)}
-  .pg-catalog .pg-challenge-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  .pg-catalog-loading{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:6px 10px;border:1px solid var(--pg-line);border-radius:var(--pg-r6);background:var(--pg-panel);font-size:12px;color:var(--pg-muted)}
+  .pg-catalog .pg-challenge-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;transition:opacity .15s ease}
+  .pg-catalog .pg-challenge-grid.is-placeholder{opacity:.52;pointer-events:none}
+  .pg-catalog .pg-challenge-skeleton{min-width:0;min-height:224px;display:flex;flex-direction:column;gap:12px;margin:0;padding:16px;pointer-events:none;border-color:var(--pg-line);background:var(--pg-panel)}
+  .pg-skeleton-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .pg-skeleton-bar{display:block;height:12px;border-radius:var(--pg-r4);background:linear-gradient(90deg,var(--pg-control) 25%,var(--pg-hover) 50%,var(--pg-control) 75%);background-size:200% 100%;animation:pg-shimmer 1.4s ease-in-out infinite}
+  .pg-skeleton-bar.is-title{height:18px;width:78%;margin-top:4px}
+  .pg-skeleton-bar.is-meta{width:54%}
+  .pg-skeleton-bar.is-short{width:34%}
+  .pg-skeleton-bar.is-pill{width:52px;height:18px;border-radius:999px}
+  .pg-skeleton-bar.is-action{width:88px;height:32px;border-radius:var(--pg-r6);margin-top:auto}
+  @keyframes pg-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+  @media (prefers-reduced-motion:reduce){.pg-skeleton-bar{animation:none;background:var(--pg-control)}}
   .pg-catalog .pg-challenge{min-width:0;min-height:224px;display:flex;flex-direction:column;margin:0;padding:16px}
   .pg-catalog .pg-challenge-head{flex-wrap:nowrap;gap:8px}
   .pg-challenge-head .pg-challenge-id{flex:1;min-width:0}
