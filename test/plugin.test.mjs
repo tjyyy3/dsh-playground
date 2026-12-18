@@ -833,7 +833,7 @@ test('the controller tool offers the native session of the explicitly named work
   const tool = tools.find((item) => item.name === 'playground_open_controller');
   assert.equal((await tool.execute({ cwd: 'relative' }, exec)).error.code, 'workspace_missing');
   const result = await tool.execute({ cwd }, exec);
-  assert.deepEqual(result, { ok: true, sessionId: 'controller-session', workspaceId: workspace.id, created: false });
+  assert.deepEqual(result, { ok: true, sessionId: 'controller-session', workspaceId: workspace.id, created: false, blank: false });
   const { playground } = tool.output.presentationMeta({ cwd }, result);
   assert.equal(playground.sessionId, 'controller-session');
   assert.equal(playground.workspaceId, workspace.id);
@@ -857,13 +857,14 @@ test('the controller task query sees subagent events registered by the Host', as
   const tasks = () => scope.provided.playgroundQueries.controllerTasks({ workspaceId, sessionId }, exec.signal);
   const event = { id: 'child', runId: 'run', provider: 'codex' };
 
+  const controllers = [{ sessionId, index: 1, archived: false, blank: false }];
   events.get('subagent/start')(event);
-  assert.deepEqual(await tasks(), { kind: 'ready', rows: [
+  assert.deepEqual(await tasks(), { kind: 'ready', activeControllerId: sessionId, controllers, rows: [
     { childId: 'child', mode: 'external', createdAt: 1, provider: 'codex', state: 'running', caption: { text: '运行中', source: 'host' } },
   ] });
 
   events.get('subagent/end')({ ...event, stopReason: 'completed' });
-  assert.deepEqual(await tasks(), { kind: 'ready', rows: [
+  assert.deepEqual(await tasks(), { kind: 'ready', activeControllerId: sessionId, controllers, rows: [
     { childId: 'child', mode: 'external', createdAt: 1, provider: 'codex', state: 'ended',
       liveEnd: { stopReason: 'completed' }, caption: { text: '运行已结束', source: 'host' } },
   ] });
