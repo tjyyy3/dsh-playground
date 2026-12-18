@@ -1,0 +1,32 @@
+name: Feature request
+description: Share an idea, workflow need, or enhancement (English or Chinese is welcome)
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: English or Chinese is welcome. You do not need to write code to open a feature request. For larger changes, align on scope here before opening a PR.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow or problem does this address?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed idea
+      description: Describe how you would like this to work. Mockups or screenshots are welcome.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Optional notes, constraints, or whether you plan to work on a PR.
+    validations:
+      required: false

@@ -19,8 +19,6 @@ const DICTIONARY_FILES = new Set([
 const ALLOWED_LITERALS = new Map([
   // Autonym for the Chinese language picker option (always shown as "中文").
   ['src/client/settings/appearance.js', new Set(['中文'])],
-  // URL anchor pointing to the Chinese README section.
-  ['src/client/shared/help.js', new Set(['/blob/main/README.md#让主控处理一道题'])],
   // Host caption prefix used with `.slice('上次运行：'.length)` when translating host captions.
   ['src/client/controller/task-caption.js', new Set(['上次运行：'])],
 ]);

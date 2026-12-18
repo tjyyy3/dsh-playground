@@ -9,10 +9,10 @@ import { webRootOf } from '../shared/web-address.js';
 import { challengeViewState } from '../../../lib/task/evidence.js';
 
 const pickerCss = `
-.pg-drawer-backdrop{position:fixed;inset:0;z-index:40;display:flex;justify-content:flex-end;background:rgba(15,23,42,.36)}
+.pg-drawer-backdrop{position:fixed;inset:0;top:var(--dsh-frame-top-clearance,0px);z-index:40;display:flex;justify-content:flex-end;background:rgba(15,23,42,.36)}
 .pg-drawer{box-sizing:border-box;width:min(640px,100vw);height:100%;overflow:auto;background:var(--pg-base);color:var(--pg-text);box-shadow:-12px 0 30px rgba(15,23,42,.18)}
 .pg-solution-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.pg-solution-drawer{width:min(520px,100vw);box-sizing:border-box;overflow:auto;padding-top:var(--dsh-frame-top-clearance, 0px)}
+.pg-solution-drawer{width:min(520px,100vw);box-sizing:border-box;overflow:auto}
 .pg-solution-drawer>header{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:16px 20px 14px;border-bottom:1px solid var(--pg-line)}
 .pg-solution-drawer h2{min-width:0;overflow-wrap:anywhere;font-size:16px;line-height:1.4;font-weight:600;margin:0}
 .pg-drawer-icon-close{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:var(--pg-r6);background:transparent;color:var(--pg-muted);cursor:pointer}

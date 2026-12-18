@@ -108,10 +108,10 @@ const catalogCss = `
 `;
 
 const challengeDetailCss = `
-  .pg-drawer-backdrop{position:fixed;inset:0;z-index:40;display:flex;justify-content:flex-end;background:rgba(15,23,42,.36)}
+  .pg-drawer-backdrop{position:fixed;inset:0;top:var(--dsh-frame-top-clearance,0px);z-index:40;display:flex;justify-content:flex-end;background:rgba(15,23,42,.36)}
   .pg-drawer{box-sizing:border-box;width:min(640px,100vw);height:100%;overflow:auto;background:var(--pg-base);color:var(--pg-text);box-shadow:-12px 0 30px rgba(15,23,42,.18)}
   .pg-drawer-backdrop[data-drawer=challenge]{background:rgba(4,5,7,.66);padding:0}
-  .pg-challenge-drawer.pg-drawer{width:min(640px,100%);height:100%;padding:0;padding-top:var(--dsh-frame-top-clearance,0px);display:flex;flex-direction:column;overflow:hidden;border:0;border-inline-start:1px solid var(--pg-line);border-radius:0;background:var(--pg-base);box-shadow:none}
+  .pg-challenge-drawer.pg-drawer{width:min(640px,100%);height:100%;padding:0;display:flex;flex-direction:column;overflow:hidden;border:0;border-inline-start:1px solid var(--pg-line);border-radius:0;background:var(--pg-base);box-shadow:none}
   .pg-detail-top{display:flex;flex:none;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--pg-line)}
   .pg-detail-id,.pg-detail-copy-status{font:12px/1.5 var(--pg-font-mono);color:var(--pg-muted);overflow-wrap:anywhere}
   .pg-detail-copy-status{flex:1}
