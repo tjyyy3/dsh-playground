@@ -76,6 +76,9 @@ const listSelection = ({ season, period, group }) => JSON.stringify([season, per
 // matches `disc` exactly and cannot ask for "none of the top ones". The API has no open-status filter, so
 // 只看开放 hides the loaded cards that are not open and reads nothing.
 const CATALOG_PER_PAGE = 20;
+const CATALOG_BUCKET_MAX = 24;
+const CATALOG_BUCKET_STALE_MS = 30_000;
+const CATALOG_SKELETON_COUNT = 6;
 
 const OTHER_DISCIPLINE = '__other__';
 
@@ -143,7 +146,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   const [list, setList] = React.useState(null);
   // The first available 学科 choices, replaced by an explicit refresh that returns new choices.
   const [facets, setFacets] = React.useState(null);
-  // '' when idle, 'load' for a first page, 'more' for an appended page.
+  // '' when idle, 'load' for a foreground page-1 read, 'revalidate' for a silent background SWR refresh, 'more' for an appended page.
   const [busy, setBusy] = React.useState('');
   // The failed read: { kind: 'load', filters } or { kind: 'more' }. Its text is fixed; causes are not shown.
   const [failure, setFailure] = React.useState(null);
@@ -152,7 +155,57 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   // Only the newest read may update the panel. An in-flight first read can be kept for its metadata alone.
   // Its focus targets come from callback refs: the heading, the count line, 加载更多 and each card's 查看详情 by id.
   // `refocus` holds the ids a last 加载更多 added while it had focus; the effect below moves focus once they render.
-  const [latest] = React.useState(() => ({ controller: null, metadataOnly: false, facets: null, heading: null, count: null, more: null, details: new Map(), refocus: null }));
+  // `buckets` keeps a bounded per-query LRU cache scoped by account, query and platform webBase.
+  const [latest] = React.useState(() => ({
+    controller: null, revalidating: false, metadataOnly: false, facets: null, heading: null, count: null, more: null,
+    details: new Map(), refocus: null, buckets: new Map(), bucketScope: null, bucketQuery: null, bucketWebBase: '',
+    identityInitialized: false, lastAccount: undefined, lastWebBase: '', resolvedWebBase: '', currentAccountKey: '', currentWebBaseKey: '',
+  }));
+  const currentAccountKey = `${account ?? ''}`;
+  const currentWebBaseKey = typeof webBase === 'string' ? webBase : '';
+  latest.currentAccountKey = currentAccountKey;
+  latest.currentWebBaseKey = currentWebBaseKey;
+  const listMatchesPlatform = (entry) => {
+    if (!entry) return false;
+    const entryBase = entry.webBase || '';
+    if (currentWebBaseKey) return entryBase === currentWebBaseKey;
+    return !entryBase || entryBase === latest.resolvedWebBase;
+  };
+  const ensureBucketScope = (nextWebBase = currentWebBaseKey) => {
+    const normalizedBase = typeof nextWebBase === 'string' ? nextWebBase : '';
+    const scope = currentAccountKey;
+    if (latest.bucketScope !== scope || latest.bucketQuery !== query) {
+      latest.buckets.clear();
+      latest.bucketScope = scope;
+      latest.bucketQuery = query;
+      latest.bucketWebBase = normalizedBase;
+      return;
+    }
+    if (normalizedBase && latest.bucketWebBase !== normalizedBase) {
+      latest.buckets.clear();
+      latest.bucketWebBase = normalizedBase;
+    }
+  };
+  ensureBucketScope(currentWebBaseKey);
+  const bucketKey = (input) => JSON.stringify(input);
+  const readBucket = (key) => {
+    ensureBucketScope(webBase);
+    const hit = latest.buckets.get(key);
+    if (!hit) return undefined;
+    latest.buckets.delete(key);
+    latest.buckets.set(key, hit);
+    return hit;
+  };
+  const writeBucket = (key, entry, responseWebBase) => {
+    ensureBucketScope(typeof responseWebBase === 'string' ? responseWebBase : webBase);
+    latest.buckets.delete(key);
+    latest.buckets.set(key, { entry, cachedAt: Date.now() });
+    while (latest.buckets.size > CATALOG_BUCKET_MAX) {
+      const oldest = latest.buckets.keys().next().value;
+      if (oldest === undefined) break;
+      latest.buckets.delete(oldest);
+    }
+  };
   // The catalog card whose detail drawer is open; the drawer reads the full detail itself.
   const [detail, setDetail] = React.useState(null);
   const [catalogHistory, setCatalogHistory] = React.useState(null);
@@ -194,44 +247,78 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       return;
     }
     const firstPage = kind === 'load';
+    if (firstPage && list && (list.accountKey ?? '') !== currentAccountKey) setList(null);
     setFailure(firstPage ? { kind, filters: requestedFilters, refresh } : { kind });
     setStatus(firstPage ? ['赛题目录读取失败。', 'Could not load the challenge catalog.'] : ['加载更多赛题失败。', 'Could not load more challenges.']);
   };
   // Read page 1 for an accepted filter set. A fallback reuses the filters of the request that triggered it.
-  const readFirstPage = async (next, { refresh = false, notice: nextNotice = null } = {}) => {
+  const readFirstPage = async (next, { refresh = false, notice: nextNotice = null, bypassBucket = false } = {}) => {
     latest.controller?.abort();
+    const requestAccount = currentAccountKey;
+    const requestWebBase = currentWebBaseKey;
+    const input = catalogInput(next);
+    const key = bucketKey(input);
+    const cached = !refresh && !bypassBucket ? readBucket(key) : undefined;
+    const background = Boolean(cached);
+    if (cached) {
+      setList(cached.entry);
+      setFailure(null);
+      setNotice(nextNotice);
+    }
     const controller = new AbortController();
     latest.controller = controller;
+    latest.revalidating = background;
     latest.metadataOnly = false;
-    setBusy('load'); setFailure(null); setNotice(nextNotice); setStatus(['正在读取比赛和赛题…', 'Loading competitions and challenges…']);
+    if (background) {
+      setBusy('revalidate');
+      if (Date.now() - cached.cachedAt >= CATALOG_BUCKET_STALE_MS) {
+        setStatus(['正在后台刷新赛题目录…', 'Refreshing challenge catalog in background…']);
+      }
+    } else {
+      setBusy('load'); setFailure(null); setNotice(nextNotice); setStatus(['正在读取比赛和赛题…', 'Loading competitions and challenges…']);
+    }
     try {
-      const input = catalogInput(next);
       const result = await query(refresh ? { ...input, refresh: true } : input, controller.signal);
       if (latest.controller !== controller) return;
+      const responseWebBase = typeof result?.webBase === 'string' ? result.webBase : '';
+      if (latest.currentAccountKey !== requestAccount
+        || (latest.currentWebBaseKey && requestWebBase !== latest.currentWebBaseKey && responseWebBase !== latest.currentWebBaseKey)) return;
       if (result?.ok === false) {
-        if (!latest.metadataOnly) return handleReadFailure('load', next, result.error, refresh);
+        if (!latest.metadataOnly) {
+          if (background && !['period_not_available', 'group_not_available'].includes(result.error?.reason)) return;
+          return handleReadFailure('load', next, result.error, refresh);
+        }
         return;
       }
       const table = Array.isArray(result?.competitionTable) ? result.competitionTable : undefined;
       setCompetitionTable(table ?? []);
       const received = refresh || !latest.facets ? catalogFacets(result?.disciplineFacets) : undefined;
       if (received) { latest.facets = received; setFacets(received); }
-      if (typeof result?.webBase === 'string') onWebBase?.(result.webBase);
+      const entryWebBase = responseWebBase || latest.currentWebBaseKey || requestWebBase;
+      if (responseWebBase) {
+        latest.resolvedWebBase = responseWebBase;
+        ensureBucketScope(responseWebBase);
+        onWebBase?.(responseWebBase);
+      }
       if (latest.metadataOnly) return;
 
       const facts = pageFacts(result?.challenges);
-      // Keep the filters with the results so 重试 can repeat the same query.
-      setList({ selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, ...facts });
       // A chosen competition the new table no longer lists: go back to 全部比赛 and read once more.
       if (next.season && table && !table.some((item) => item && typeof item === 'object' && competitionValue(item) === next.season)) {
+        latest.buckets.delete(key);
+        setList({ selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, accountKey: requestAccount, webBase: entryWebBase, ...facts });
         setSeason(''); setPeriod(''); setGroup('');
-        return readFirstPage({ ...next, season: '', period: '', group: '' }, { notice: ['之前选择的比赛已不在列表中，已改为显示全部比赛。', 'The selected competition is no longer listed. Showing all competitions.'] });
+        return readFirstPage({ ...next, season: '', period: '', group: '' }, { bypassBucket: true, notice: ['之前选择的比赛已不在列表中，已改为显示全部比赛。', 'The selected competition is no longer listed. Showing all competitions.'] });
       }
+      // Keep the filters with the results so 重试 can repeat the same query, and save to the scoped bucket cache.
+      const nextEntry = { selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, accountKey: requestAccount, webBase: entryWebBase, ...facts };
+      writeBucket(key, nextEntry, entryWebBase);
+      setList(nextEntry);
       setStatus(facts.missing ? [`赛题目录已更新，有 ${facts.missing} 道赛题读取失败。`, `Catalog updated. Challenges that failed to load: ${facts.missing}.`] : ['赛题目录已更新。', 'Challenge catalog updated.']);
     } catch {
-      if (latest.controller === controller && !latest.metadataOnly) handleReadFailure('load', next, undefined, refresh);
+      if (latest.controller === controller && !latest.metadataOnly && !background) handleReadFailure('load', next, undefined, refresh);
     } finally {
-      if (latest.controller === controller) { latest.controller = null; latest.metadataOnly = false; setBusy(''); }
+      if (latest.controller === controller) { latest.controller = null; latest.revalidating = false; latest.metadataOnly = false; setBusy(''); }
     }
   };
   const load = (changes = {}, { discipline: nextDiscipline = discipline, ...options } = {}) => {
@@ -241,18 +328,39 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   };
   const toggleSavedOnly = (enabled) => {
     setSavedOnly(enabled);
-    if (!enabled && !otherPending && JSON.stringify(list?.input) !== JSON.stringify(catalogInput(filters))) readFirstPage(filters);
+    const staleAccount = Boolean(list && (list.accountKey ?? '') !== currentAccountKey);
+    if (!enabled && !otherPending && (staleAccount || JSON.stringify(list?.input) !== JSON.stringify(catalogInput(filters)))) readFirstPage(filters);
   };
-  // 加载更多 is offered only while the shown list is the one the controls describe: not after a failed
-  // page-1 read (the old list stays under the new controls), not while the controls hold edits not
-  // read yet (typed search, another filter) and not while 其他 waits for a key, whose query would
-  // otherwise equal 全部学科's. Otherwise it would append the old query's next page.
-  const canLoadMore = Boolean(list?.hasMore) && list.selection === listSelection(filters) && (!failure || failure.kind === 'more') && !otherPending
-    && JSON.stringify(list.input) === JSON.stringify(catalogInput(filters));
+  const identityMatchedList = listMatchesPlatform(list) ? list : null;
+  const accountMismatch = Boolean(identityMatchedList && (identityMatchedList.accountKey ?? '') !== currentAccountKey);
+  const sameCompetition = Boolean(identityMatchedList && (identityMatchedList.filters?.season ?? '') === filters.season);
+  const matchesSelection = Boolean(identityMatchedList && identityMatchedList.selection === listSelection(filters));
+  const matchesQuery = Boolean(matchesSelection && !accountMismatch && JSON.stringify(identityMatchedList.input) === JSON.stringify(catalogInput(filters)));
+  // Within the same competition (changing period, group, sort, search, origin, discipline) or during a
+  // same-platform account transition, keep previous cards visible in a subtle dimmed non-interactive
+  // placeholder state. When cold-switching to a different uncached competition (or initial cold load),
+  // show lightweight skeleton cards instead of another competition's cards.
+  const isPlaceholderData = Boolean(
+    !savedOnly && !otherPending && identityMatchedList && !failure
+    && ((accountMismatch && (busy === 'load' || latest.lastAccount !== currentAccountKey))
+      || (sameCompetition && !matchesQuery && busy === 'load')),
+  );
+  const showSkeleton = Boolean(
+    !savedOnly && !otherPending && busy === 'load' && !failure
+    && !isPlaceholderData && (!identityMatchedList || !sameCompetition),
+  );
+  // 加载更多 is offered only while the shown list is the one the controls describe: never while showing
+  // placeholder or skeleton state, not after a failed page-1 read, not while controls hold unread edits,
+  // and not while 其他 waits for a key. Otherwise it would append the old query's next page.
+  const canLoadMore = Boolean(identityMatchedList?.hasMore) && matchesQuery && !isPlaceholderData && !showSkeleton && (!failure || failure.kind === 'more') && !otherPending;
   // The next page of the shown list's own query, appended without repeats.
   const loadMore = async () => {
     const shown = list;
-    if (!canLoadMore || latest.controller) return;
+    if (!canLoadMore || (latest.controller && !latest.revalidating)) return;
+    if (latest.revalidating) {
+      latest.controller?.abort();
+      latest.revalidating = false;
+    }
     const controller = new AbortController();
     latest.controller = controller;
     setBusy('more'); setFailure(null); setStatus(['正在加载更多赛题…', 'Loading more challenges…']);
@@ -269,8 +377,10 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       if (!hasMore && latest.more && typeof document !== 'undefined' && document.activeElement === latest.more) latest.refocus = added.map((item) => String(item.id));
       // Each page re-reads the fixed ids, so an id that page 1 could not read may still be absent: the larger
       // unread count stays until the next page-1 read.
-      setList({ ...shown, page, items: [...shown.items, ...added], updatedAt: Date.now(), ...facts, total: facts.total ?? shown.total,
-        missing: Math.max(shown.missing, facts.missing), hasMore });
+      const nextEntry = { ...shown, page, items: [...shown.items, ...added], updatedAt: Date.now(), ...facts, total: facts.total ?? shown.total,
+        missing: Math.max(shown.missing, facts.missing), hasMore };
+      writeBucket(bucketKey(shown.input), nextEntry, webBase);
+      setList(nextEntry);
       setStatus(added.length ? [`已加载 ${added.length} 道赛题。`, `Challenges loaded: ${added.length}.`] : ['没有更多赛题。', 'No more challenges.']);
     } catch {
       if (latest.controller === controller) handleReadFailure('more', shown.filters);
@@ -282,9 +392,30 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   // 重试 reads page 1 of the controls.
   const retry = () => (failure?.kind === 'more' ? (canLoadMore ? loadMore() : load()) : load(failure?.filters, { refresh: failure?.refresh }));
   React.useEffect(() => {
+    latest.identityInitialized = true;
+    latest.lastAccount = currentAccountKey;
+    latest.lastWebBase = currentWebBaseKey;
     load();
-    return () => { latest.controller?.abort(); latest.controller = null; };
+    return () => { latest.controller?.abort(); latest.controller = null; latest.revalidating = false; };
   }, [query]);
+  // Synchronously fence old in-flight requests, clear cached buckets, and reload on account or platform change.
+  React.useLayoutEffect(() => {
+    if (!latest.identityInitialized) return;
+    const accountChanged = latest.lastAccount !== currentAccountKey;
+    const resolvedOwnBase = Boolean(!latest.lastWebBase && currentWebBaseKey && latest.resolvedWebBase === currentWebBaseKey);
+    const webBaseChanged = Boolean(currentWebBaseKey !== latest.lastWebBase && !resolvedOwnBase);
+    latest.lastAccount = currentAccountKey;
+    latest.lastWebBase = currentWebBaseKey;
+    if (!accountChanged && !webBaseChanged) return;
+    latest.controller?.abort();
+    latest.controller = null;
+    latest.revalidating = false;
+    latest.resolvedWebBase = '';
+    latest.buckets.clear();
+    if (webBaseChanged || otherPending || savedOnly) setList(null);
+    setFailure(null);
+    if (!otherPending && !savedOnly) load();
+  }, [currentAccountKey, currentWebBaseKey]);
   // After the last 加载更多: the first added card that is shown (只看开放 may hide it), else the count line, else
   // the heading (the count line is absent when the list reports no total).
   React.useEffect(() => {
@@ -305,14 +436,16 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     setGroup(key);
     load({ group: key });
   };
-  // Challenges show only for the selection they were read for, never under another competition's, period's or group's controls.
-  const shownList = list && list.selection === listSelection(filters) ? list : null;
+  // Show exact selection cards when matched, or keep previous cards dimmed as placeholder data while loading.
+  const exactList = !otherPending && matchesSelection && !(accountMismatch && failure) ? identityMatchedList : null;
+  const shownList = exactList ?? (isPlaceholderData ? identityMatchedList : null);
   const loaded = shownList ? shownList.items : [];
+  const exactLoaded = exactList ? exactList.items : [];
   const catalogHandoff = handoff && { state: handoff.state, gatedIds: catalogNotice ? gatedIds : handoff.gatedIds, start: (challenge) => {
     if (catalogNotice && gatedIds.has(challenge.id)) return;
     // Keep the notice for deduplication within its competition. The Host verifies exact membership.
-    const fromNoticeCompetition = noticeCompetition && shownList?.filters.season === noticeCompetition
-      && loaded.some((item) => String(item.id) === challenge.id);
+    const fromNoticeCompetition = !isPlaceholderData && noticeCompetition && exactList?.filters.season === noticeCompetition
+      && exactLoaded.some((item) => String(item.id) === challenge.id);
     handoff.start(challenge, fromNoticeCompetition ? catalogNotice : undefined,
       { competition: competitionName(selectedCompetition), period: periodName(selectedPeriod), webBase });
   } };
@@ -325,14 +458,14 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   if (savedOnly && sort === 'attempts') savedChallenges.sort((a, b) => (b.attempts || 0) - (a.attempts || 0));
   const candidates = savedOnly ? savedChallenges : loaded;
   const challenges = openOnly ? candidates.filter((item) => item.status === 'open' && challengeLifecycleState(item) === 'open') : candidates;
-  const total = shownList?.total;
+  const total = exactList?.total;
   const tracked = new Set(taskSessions.flatMap((session) => {
     const state = session.projectionValues?.playgroundTask;
     return state?.task && (state.receipt?.attemptId || state.attemptIds?.length)
       && samePlatform(state.task.baseUrl, webBase) ? [String(state.task.challengeId)] : [];
   }));
   // One snapshot per loaded catalog result, shared by its tracked cards.
-  const trackedIds = JSON.stringify(loaded.map(({ id }) => String(id)).filter((id) => tracked.has(id)));
+  const trackedIds = JSON.stringify(exactLoaded.map(({ id }) => String(id)).filter((id) => tracked.has(id)));
   const signedIn = account != null && account !== '';
   React.useEffect(() => {
     if (!signedIn) {
@@ -347,7 +480,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     };
     void read();
     return () => abort.abort();
-  }, [active, account, webBase, query, shownList, trackedIds]);
+  }, [active, account, webBase, query, exactList, trackedIds]);
   const detailProgress = useChallengeDetailProgress({ detail, active, account, webBase, query, controllerRows, taskSessions });
   const matchesAccount = (snapshot) => snapshot && snapshot.account === account && snapshot.webBase === webBase && snapshot.query === query;
   const historyById = matchesAccount(catalogHistory) ? catalogHistory.byId : undefined;
@@ -367,11 +500,11 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     setPeriod(value); setGroup(''); load({ period: value, group: '' });
   };
   // Fixed ids of the shown list that the Host could not read; the info row says the list is incomplete.
-  const missing = shownList?.missing || 0;
+  const missing = !isPlaceholderData && exactList ? (exactList.missing || 0) : 0;
   // Under 只看开放 the grid shows fewer cards than are loaded, so the line counts loaded, then open ones.
   const countLine = savedOnly ? msg(`显示 ${challenges.length} 道收藏赛题`, `${challenges.length} saved challenges shown`)
-    : shownList ? [total !== undefined ? msg(`共 ${total} 道`, `${total} total`) : '',
-    openOnly ? msg(`已加载 ${loaded.length} 道`, `${loaded.length} loaded`) : total !== undefined && loaded.length < total ? msg(`已显示 ${loaded.length} 道`, `${loaded.length} shown`) : '',
+    : exactList && !isPlaceholderData ? [total !== undefined ? msg(`共 ${total} 道`, `${total} total`) : '',
+    openOnly ? msg(`已加载 ${exactLoaded.length} 道`, `${exactLoaded.length} loaded`) : total !== undefined && exactLoaded.length < total ? msg(`已显示 ${exactLoaded.length} 道`, `${exactLoaded.length} shown`) : '',
     openOnly ? msg(`其中开放 ${challenges.length} 道（只看开放仅筛选已加载的赛题）`, `${challenges.length} open (among loaded challenges)`) : ''].filter(Boolean).join(' · ') : '';
   // The info row describes the chosen period when there is one, else the whole competition.
   const infoStatus = selectedPeriod ? selectedPeriod.status : selectedCompetition?.status;
@@ -381,15 +514,15 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     : msg(`时间：${time}`, `Dates: ${time}`);
   const infoName = [competitionName(selectedCompetition), periodName(selectedPeriod)].filter(Boolean).join(' · ');
   const endAt = schedule?.endAt;
-  const contestContext = !savedOnly && selectedCompetition && shownList?.filters.season === season && infoStatus === 'ended'
+  const contestContext = !isPlaceholderData && !savedOnly && selectedCompetition && exactList?.filters.season === season && infoStatus === 'ended'
     ? { contestStatus: infoStatus, contestEndAt: endAt }
     : undefined;
   const endTime = typeof endAt === 'string' && /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(endAt) ? Date.parse(endAt) : NaN;
   const daysLeft = Math.ceil((endTime - Date.now()) / 86_400_000);
-  const periodTotal = selectedPeriod?.count ?? shownList?.periodTotal ?? (!group && !search.trim() && !origin && !discipline ? total : undefined);
-  const lastRead = shownList && new Intl.DateTimeFormat(currentLanguage() === 'zh' ? 'zh-CN' : 'en-GB', {
+  const periodTotal = selectedPeriod?.count ?? exactList?.periodTotal ?? (!group && !search.trim() && !origin && !discipline ? total : undefined);
+  const lastRead = exactList && !isPlaceholderData && new Intl.DateTimeFormat(currentLanguage() === 'zh' ? 'zh-CN' : 'en-GB', {
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).format(shownList.updatedAt);
+  }).format(exactList.updatedAt);
   const failureText = failure?.kind === 'changed' ? msg(failure.message,
     (failure.message || '').replace('赛题列表已变化。', 'The challenge list has changed. ').replace(/有 (\d+) 道赛题读取失败，列表不完整。/, 'Failed to load $1 challenges. ').replace('请从第一页重新读取。', 'Reload from the first page.'))
     : failure?.kind === 'more' ? msg('加载更多赛题失败，已加载的赛题仍保留。', 'Could not load more challenges. Previously loaded challenges are still shown.')
@@ -402,7 +535,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     setAppliedOther(key);
     load({}, { discipline: key });
   };
-  return h('section', { className: 'pg-guide pg-catalog', 'aria-label': msg('Playground 赛题目录', 'Playground challenge catalog'), 'aria-busy': Boolean(busy) },
+  return h('section', { className: 'pg-guide pg-catalog', 'aria-label': msg('Playground 赛题目录', 'Playground challenge catalog'), 'aria-busy': busy === 'load' || busy === 'more' },
     h('p', { className: 'pg-sr-only', role: 'status', 'aria-live': 'polite' }, status && msg(...status)),
     h('style', null, catalogCss),
     h('nav', { className: 'pg-catalog-sidebar', 'aria-label': msg('比赛', 'Competitions') },
@@ -519,12 +652,12 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       failure ? h('div', { className: 'pg-catalog-failure' }, h('p', { className: 'pg-error', role: 'alert' }, failureText),
         h('button', { type: 'button', className: 'pg-button', disabled: Boolean(busy) || otherPending, onClick: retry }, failure.kind === 'changed' ? msg('从第一页重新读取', 'Reload from the first page') : msg('重试', 'Retry'))) : null,
       busy === 'load' && competitionTable === null ? h('p', { className: 'pg-note', role: 'status' }, msg('正在读取比赛和赛题…', 'Loading competitions and challenges…')) : null,
-      busy === 'load' && competitionTable !== null && !shownList ? h('p', { className: 'pg-note' }, msg('正在读取所选比赛的赛题…', 'Loading challenges for this competition…')) : null,
+      busy === 'load' && competitionTable !== null && (!exactList || isPlaceholderData || showSkeleton) ? h('p', { className: 'pg-note pg-catalog-loading', role: 'status' }, msg('正在读取所选比赛的赛题…', 'Loading challenges for this competition…')) : null,
       savedOnly && !challenges.length ? h('div', { className: 'pg-catalog-saved-empty' },
         h('p', { className: 'pg-note', role: 'status' }, msg('暂无收藏赛题', 'No saved challenges match')),
         h('button', { type: 'button', className: 'pg-button', onClick: () => toggleSavedOnly(false) }, msg('显示全部赛题', 'Show all challenges'))) : null,
-      !savedOnly && shownList && !loaded.length ? h('p', { className: 'pg-note' }, msg('没有找到匹配赛题。换一个关键词或筛选条件试试。', 'No matching challenges. Try another keyword or filter.')) : null,
-      !savedOnly && shownList && loaded.length > 0 && !challenges.length ? h('p', { className: 'pg-note' }, `${msg('已加载的赛题中没有开放的题。', 'No open challenges among those loaded. ')}${canLoadMore ? msg('可以点“加载更多”继续查找。', 'Select “Load more” to keep looking.') : ''}`) : null,
+      !savedOnly && exactList && !isPlaceholderData && !showSkeleton && !exactLoaded.length ? h('p', { className: 'pg-note' }, msg('没有找到匹配赛题。换一个关键词或筛选条件试试。', 'No matching challenges. Try another keyword or filter.')) : null,
+      !savedOnly && exactList && !isPlaceholderData && !showSkeleton && exactLoaded.length > 0 && !challenges.length ? h('p', { className: 'pg-note' }, `${msg('已加载的赛题中没有开放的题。', 'No open challenges among those loaded. ')}${canLoadMore ? msg('可以点“加载更多”继续查找。', 'Select “Load more” to keep looking.') : ''}`) : null,
       otherPending ? h('p', { className: 'pg-note pg-catalog-hint' }, msg('输入学科后按回车筛选', 'Enter a discipline and press Enter to filter')) : null,
       h('div', { className: 'pg-catalog-stats' },
         countLine ? h('p', { className: 'pg-note pg-catalog-count', tabIndex: -1, ref: (node) => { latest.count = node; } }, countLine) : null,
@@ -532,7 +665,21 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         lastRead ? h('span', null, msg(`目录更新于 ${lastRead}`, `Catalog updated at ${lastRead}`)) : null,
         h('button', { className: 'pg-button pg-catalog-refresh', disabled: busy === 'load' || otherPending, onClick: () => load({}, { refresh: true }) },
           busy === 'load' ? msg('正在刷新…', 'Refreshing…') : msg('刷新目录', 'Refresh catalog'))),
-      h('div', { className: 'pg-challenge-grid' }, challenges.map((item) => {
+      showSkeleton ? h('div', { className: 'pg-challenge-grid is-skeleton', 'data-skeleton': 'true', 'aria-hidden': true },
+        Array.from({ length: CATALOG_SKELETON_COUNT }, (_, index) => h('div', { key: `sk-${index}`, className: 'pg-card pg-challenge-skeleton' },
+          h('div', { className: 'pg-skeleton-row' },
+            h('span', { className: 'pg-skeleton-bar is-short' }),
+            h('span', { className: 'pg-skeleton-bar is-pill' })),
+          h('span', { className: 'pg-skeleton-bar is-title' }),
+          h('span', { className: 'pg-skeleton-bar is-meta' }),
+          h('span', { className: 'pg-skeleton-bar is-short' }),
+          h('span', { className: 'pg-skeleton-bar is-action' }))))
+        : h('div', {
+          className: isPlaceholderData ? 'pg-challenge-grid is-placeholder' : 'pg-challenge-grid',
+          'data-placeholder': isPlaceholderData ? 'true' : undefined,
+          'aria-hidden': isPlaceholderData ? true : undefined,
+          inert: isPlaceholderData ? '' : undefined,
+        }, challenges.map((item) => {
         const title = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
         const id = String(item.id);
         const progressLines = progressSummary(progressFor(item, tracked.has(id) ? historyById?.[id] : undefined), msg);
@@ -543,11 +690,11 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         const difficulty = Number.isFinite(item.difficulty) ? item.difficulty : undefined;
         const attempts = Number.isFinite(item.attempts) ? item.attempts : undefined;
         return h('article', { className: 'pg-card pg-challenge', key: item.id,
-          onClick: (event) => { if (!event.target.closest('button, a[href]') && !window.getSelection?.()?.toString()) openDetail(item); } },
+          onClick: isPlaceholderData ? undefined : (event) => { if (!event.target.closest('button, a[href]') && !window.getSelection?.()?.toString()) openDetail(item); } },
           h('div', { className: 'pg-head pg-challenge-head' },
-            h('span', { className: 'pg-challenge-id' }, openWebButton(item.webUrl, title, { label: String(item.id) }) || item.id),
+            h('span', { className: 'pg-challenge-id' }, isPlaceholderData ? String(item.id) : (openWebButton(item.webUrl, title, { label: String(item.id) }) || item.id)),
             status ? h('span', { className: 'pg-badge', 'data-tone': badgeTone }, status) : null,
-            h(BookmarkButton, { challenge: item })),
+            isPlaceholderData ? null : h(BookmarkButton, { challenge: item })),
           h('h3', null, title),
           h('p', { className: 'pg-note pg-challenge-meta' }, [itemGroup, item.discipline || item.origin].filter(Boolean).join(' · ') || msg('Playground 赛题', 'Playground challenge')),
           difficulty !== undefined || attempts !== undefined ? h('div', { className: 'pg-challenge-facts' },
@@ -558,13 +705,13 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
           progressLines.length ? h('div', { className: 'pg-challenge-progress-group' },
             progressLines.map(({ text, tone }) => h('p', { key: tone, className: 'pg-challenge-progress', 'data-tone': tone }, text))) : null,
           h('div', { className: 'pg-actions' },
-            h('button', { type: 'button', className: 'pg-button pg-challenge-detail', 'aria-haspopup': 'dialog', 'aria-label': msg(`查看详情：${title}`, `View details: ${title}`), onClick: () => openDetail(item),
+            h('button', { type: 'button', className: 'pg-button pg-challenge-detail', disabled: isPlaceholderData, tabIndex: isPlaceholderData ? -1 : undefined, 'aria-haspopup': 'dialog', 'aria-label': msg(`查看详情：${title}`, `View details: ${title}`), onClick: isPlaceholderData ? undefined : () => openDetail(item),
               ref: (node) => { if (node) latest.details.set(String(item.id), node); else latest.details.delete(String(item.id)); } }, msg('查看详情', 'View details')),
-            handoff ? h(DispatchChallengeButton, { challenge: item, handoff: catalogHandoff }) : null));
+            !isPlaceholderData && handoff ? h(DispatchChallengeButton, { challenge: item, handoff: catalogHandoff }) : null));
       })),
       // aria-disabled, not disabled, while a read runs: a disabled button would drop keyboard focus. loadMore
       // itself ignores a press while any read is running.
-      !savedOnly && canLoadMore ? h('button', { type: 'button', className: 'pg-button pg-load-more', 'aria-disabled': busy ? true : undefined, 'aria-busy': busy === 'more', onClick: loadMore,
+      !savedOnly && canLoadMore ? h('button', { type: 'button', className: 'pg-button pg-load-more', 'aria-disabled': busy && busy !== 'revalidate' ? true : undefined, 'aria-busy': busy === 'more', onClick: loadMore,
         ref: (node) => { latest.more = node; } }, busy === 'more' ? msg('正在加载…', 'Loading…') : msg('加载更多', 'Load more')) : null),
     // Keyed by challenge, so opening another card (or reopening this one) mounts a fresh drawer that reads again.
     detail ? h(ChallengeDetailDrawer, { key: String(detail.id), challenge: detail, renderFactorySlot, query, handoff: catalogHandoff, requestTask, competition: infoName, group: groupFor(detail),
