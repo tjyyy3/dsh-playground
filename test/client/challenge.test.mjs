@@ -386,7 +386,8 @@ test('the challenge drawer keeps Hand off to controller as single primary CTA an
     const trig = moreButton(nextTree);
     if (trig?.props.ref) trig.props.ref.current = triggerNode;
     const item = h.f.find(nextTree, (node) => node.props?.role === 'menuitem');
-    if (item?.props.ref) item.props.ref.current = itemNode;
+    if (typeof item?.props.ref === 'function') item.props.ref(itemNode);
+    else if (item?.props.ref) item.props.ref.current = itemNode;
     const nextEffects = h.f.effects.splice(0);
     nextEffects.forEach((run, index) => {
       const old = syncEffects[index];
@@ -502,6 +503,102 @@ test('the challenge drawer keeps Hand off to controller as single primary CTA an
   assert.equal(moreButton(tree).props['aria-expanded'], false);
   assert.equal(dom.active(), 'title', 'gating an open menu moves focus back to the drawer title');
   syncCleanups.forEach((cleanup) => cleanup?.());
+});
+
+test('the challenge drawer shows workspace-explicit direct handoff CTA, other-workspace menu option, multi-item arrow navigation, and ellipsis styling', async (t) => {
+  assert.match(challengeDetailCss, /\.pg-detail-dispatch-label\{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/);
+  assert.match(challengeDetailCss, /\.pg-detail-more-sep\{height:1px;[^}]*background:var\(--pg-line\)\}/);
+  for (const [lang, expectedLabel, expectedMultiLabel, otherLabel, otherDesc, standaloneLabel] of [
+    ['zh', '交给 DSH-Test 主控', '交给 DSH-Test 主控 #2', '交给其他工作区主控…', '选择或新增其他工作区的主控', '新建独立对话'],
+    ['en', 'Hand off to DSH-Test controller', 'Hand off to DSH-Test controller #2', 'Hand off to another workspace…', 'Choose or add another workspace controller', 'New standalone chat'],
+  ]) {
+    await t.test(lang, async (sub) => {
+      const browser = lang === 'en' ? { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } } : {};
+      const f = await clientFixture(sub, {
+        connection: {
+          rpc: {
+            call: async (_route, _method, { args: { input } }) => (input.action === 'challenge'
+              ? { ok: true, value: challengeDetail() }
+              : { ok: true, value: { webBase: 'https://play.bohrium.com', competitions: { items: [] }, challenges: { items: [challengeCard] } } }),
+          },
+        },
+      }, browser);
+      const dom = focusDom(sub);
+      const handoffCalls = [];
+      let direct = { workspaceId: 'ws-test', workspaceName: 'DSH-Test', workspacePath: 'D:/work/DSH-Test', sessionId: 'ctrl-1', controllerIndex: 1, controllerCount: 1 };
+      const makeCatalog = () => f.workbench('s1', true, {
+        direct,
+        start: (challenge, _notice, _context, options) => handoffCalls.push([challenge, options]),
+      }).catalog;
+
+      const catalog = makeCatalog();
+      await f.mount(catalog);
+      const openDrawer = () => {
+        const current = makeCatalog();
+        const catTree = f.render(current.type, current.props);
+        f.find(catTree, buttonLabelled(lang === 'zh' ? '查看详情' : 'View details')).props.onClick();
+        return f.find(f.render(current.type, current.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
+      };
+
+      const drawerEl = openDrawer();
+      await f.mount(drawerEl);
+      let drawerTree = f.render(drawerEl.type, drawerEl.props);
+
+      // Single initialized controller: label explicitly names workspace and tooltip carries path + sessionId.
+      const dispatchCmp = f.find(drawerTree, (node) => node.type?.name === 'DispatchChallengeButton');
+      assert.equal(dispatchCmp.props.allowDirect, true);
+      const dispatchBtn = f.render(dispatchCmp.type, dispatchCmp.props);
+      assert.equal(text(dispatchBtn), expectedLabel);
+      assert.equal(dispatchBtn.props['aria-haspopup'], undefined);
+      assert.ok(dispatchBtn.props.title.includes('DSH-Test'));
+      assert.ok(dispatchBtn.props.title.includes('D:/work/DSH-Test'));
+      assert.ok(dispatchBtn.props.title.includes('ctrl-1'));
+
+      // Secondary menu reveals "Hand off to another workspace…" above "New standalone chat" with arrow cycling.
+      const moreBtn = f.find(drawerTree, (node) => node.type === 'button' && node.props['aria-label'] === (lang === 'zh' ? '更多开题方式' : 'More start options'));
+      moreBtn.props.onClick();
+      drawerTree = f.render(drawerEl.type, drawerEl.props);
+      const menu = f.find(drawerTree, (node) => node.props?.role === 'menu');
+      const items = findAll(menu, (node) => node.type === 'button' && node.props.role === 'menuitem');
+      assert.equal(items.length, 2);
+      assert.ok(text(items[0]).includes(otherLabel));
+      assert.ok(text(items[0]).includes(otherDesc));
+      assert.ok(text(items[1]).includes(standaloneLabel));
+      assert.ok(f.find(menu, (node) => node.props?.role === 'separator'));
+
+      const firstNode = dom.node('other');
+      const secondNode = dom.node('standalone');
+      items[0].props.ref(firstNode);
+      items[1].props.ref(secondNode);
+      dom.focus(firstNode);
+      menu.props.onKeyDown({ key: 'ArrowDown', preventDefault() {} });
+      assert.equal(dom.active(), 'standalone');
+      menu.props.onKeyDown({ key: 'ArrowUp', preventDefault() {} });
+      assert.equal(dom.active(), 'other');
+      menu.props.onKeyDown({ key: 'End', preventDefault() {} });
+      assert.equal(dom.active(), 'standalone');
+      menu.props.onKeyDown({ key: 'Home', preventDefault() {} });
+      assert.equal(dom.active(), 'other');
+
+      // Clicking "Hand off to another workspace…" requests modal flow ({ openDialog: true }).
+      items[0].props.onClick();
+      assert.equal(handoffCalls.length, 1);
+      assert.deepEqual(handoffCalls[0][1], { openDialog: true });
+
+      // Clicking primary CTA with >= 2 controllers displays #index and requests direct handoff ({ direct: true }).
+      direct = { ...direct, sessionId: 'ctrl-2', controllerIndex: 2, controllerCount: 2 };
+      const multiDrawerEl = openDrawer();
+      await f.mount(multiDrawerEl);
+      const multiTree = f.render(multiDrawerEl.type, multiDrawerEl.props);
+      const multiDispatchCmp = f.find(multiTree, (node) => node.type?.name === 'DispatchChallengeButton');
+      const multiDispatchBtn = f.render(multiDispatchCmp.type, multiDispatchCmp.props);
+      assert.equal(text(multiDispatchBtn), expectedMultiLabel);
+      assert.ok(multiDispatchBtn.props.title.includes('#2'));
+      multiDispatchBtn.props.onClick();
+      assert.equal(handoffCalls.length, 2);
+      assert.deepEqual(handoffCalls[1][1], { direct: true });
+    });
+  }
 });
 
 test('statement text is immediately readable verbatim when the factory is unavailable', async (t) => {

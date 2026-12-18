@@ -441,14 +441,20 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   const shownList = exactList ?? (isPlaceholderData ? identityMatchedList : null);
   const loaded = shownList ? shownList.items : [];
   const exactLoaded = exactList ? exactList.items : [];
-  const catalogHandoff = handoff && { state: handoff.state, gatedIds: catalogNotice ? gatedIds : handoff.gatedIds, start: (challenge) => {
-    if (catalogNotice && gatedIds.has(challenge.id)) return;
-    // Keep the notice for deduplication within its competition. The Host verifies exact membership.
-    const fromNoticeCompetition = !isPlaceholderData && noticeCompetition && exactList?.filters.season === noticeCompetition
-      && exactLoaded.some((item) => String(item.id) === challenge.id);
-    handoff.start(challenge, fromNoticeCompetition ? catalogNotice : undefined,
-      { competition: competitionName(selectedCompetition), period: periodName(selectedPeriod), webBase });
-  } };
+  const catalogHandoff = handoff && {
+    state: handoff.state,
+    gatedIds: catalogNotice ? gatedIds : handoff.gatedIds,
+    direct: catalogNotice ? undefined : handoff.direct,
+    start: (challenge, options) => {
+      if (catalogNotice && gatedIds.has(challenge.id)) return;
+      // Keep the notice for deduplication within its competition. The Host verifies exact membership.
+      const fromNoticeCompetition = !isPlaceholderData && noticeCompetition && exactList?.filters.season === noticeCompetition
+        && exactLoaded.some((item) => String(item.id) === challenge.id);
+      return handoff.start(challenge, fromNoticeCompetition ? catalogNotice : undefined,
+        { competition: competitionName(selectedCompetition), period: periodName(selectedPeriod), webBase },
+        fromNoticeCompetition ? undefined : options);
+    },
+  };
   const loadedById = new Map(loaded.map((item) => [String(item.id), item]));
   const searchText = search.trim().toLowerCase();
   const savedChallenges = savedOnly ? bookmarks.map((item) => ({ ...item, ...loadedById.get(item.id) })).filter((item) =>

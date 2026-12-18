@@ -173,11 +173,16 @@ const challengeDetailCss = `
   .pg-detail-footer .pg-primary{flex:1 1 200px}
   .pg-detail-primary-group{position:relative;display:flex;flex:1 1 250px;min-width:0;align-items:center;gap:8px}
   .pg-detail-primary-group .pg-primary{flex:1 1 0;min-width:0}
+  .pg-detail-dispatch{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:0}
+  .pg-detail-dispatch-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .pg-detail-dispatch:not(:is(:disabled,[aria-disabled=true]))::after{content:' →'}
+  .pg-detail-dispatch::after{flex:none}
   .pg-detail-more{flex:none}
   .pg-detail-footer .pg-detail-more-trigger{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:var(--pg-h42);min-width:var(--pg-h42);min-height:var(--pg-h42);padding:0;border-color:var(--pg-control-line);background:var(--pg-control);color:var(--pg-muted)}
   .pg-detail-footer .pg-detail-more-trigger:hover:not(:disabled),.pg-detail-footer .pg-detail-more-trigger[aria-expanded=true]{background:var(--pg-hover);border-color:var(--pg-line-strong);color:var(--pg-text)}
-  .pg-detail-more-menu{position:absolute;inset-inline-end:0;bottom:calc(100% + 8px);z-index:10;box-sizing:border-box;width:max-content;min-width:min(248px,100%);max-width:min(304px,100%);padding:5px;border:1px solid var(--pg-line-strong);border-radius:var(--pg-r10);background:var(--pg-panel);box-shadow:0 12px 28px light-dark(rgba(15,23,42,.14),rgba(0,0,0,.48))}
+  .pg-detail-footer .pg-detail-more-trigger:disabled{background:var(--pg-hover);border-color:var(--pg-control-line);color:var(--pg-label)}
+  .pg-detail-more-menu{position:absolute;inset-inline-end:0;bottom:calc(100% + 8px);z-index:10;box-sizing:border-box;width:max-content;min-width:min(248px,100%);max-width:min(304px,100%);display:grid;gap:2px;padding:5px;border:1px solid var(--pg-line-strong);border-radius:var(--pg-r10);background:var(--pg-panel);box-shadow:0 12px 28px light-dark(rgba(15,23,42,.14),rgba(0,0,0,.48))}
+  .pg-detail-more-sep{height:1px;margin:3px 6px;background:var(--pg-line)}
   .pg-detail-more-item{box-sizing:border-box;display:grid;gap:2px;width:100%;padding:9px 11px;border:0;border-radius:var(--pg-r6);background:transparent;color:var(--pg-text);font:inherit;text-align:start;cursor:pointer}
   .pg-detail-more-item:hover:not(:disabled){background:var(--pg-hover)}
   .pg-detail-more-item:focus-visible{outline:2px solid var(--pg-accent);outline-offset:-2px}

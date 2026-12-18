@@ -456,6 +456,20 @@ test('CatalogPanel and ChallengeDetailDrawer render cleanly in English with zero
   for (const phrase of ['New standalone chat', 'Open an isolated chat without the controller']) {
     assert.ok(drawerMenuCopy.includes(phrase), `missing ChallengeDetailDrawer menu phrase: ${phrase}`);
   }
+
+  // Also verify direct-handoff English drawer copy and the two-item secondary menu have zero CJK leaks.
+  const directDrawerProps = {
+    ...drawerEl.props,
+    handoff: {
+      ...drawerEl.props.handoff,
+      direct: { workspaceId: 'ws-1', workspaceName: 'DSH-Test', workspacePath: '/ws/dsh-test', sessionId: 'ctrl-2', controllerIndex: 2, controllerCount: 2 },
+    },
+  };
+  const directTree = expandComponents(f, f.render(drawerEl.type, directDrawerProps));
+  const directCopy = assertNoUnintendedCjk(directTree, { label: 'ChallengeDetailDrawer (direct handoff)' });
+  for (const phrase of ['Hand off to DSH-Test controller #2', 'Hand off to another workspace…', 'Choose or add another workspace controller', 'New standalone chat']) {
+    assert.ok(directCopy.includes(phrase), `missing direct ChallengeDetailDrawer phrase: ${phrase}`);
+  }
 });
 
 test('SettingsPage renders cleanly in English with only intentional language-picker autonym', async (t) => {

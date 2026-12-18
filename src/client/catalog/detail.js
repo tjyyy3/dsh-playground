@@ -29,16 +29,44 @@ function focusNextDrawerControl(dialog, moreEl, triggerEl) {
 
 // Right-side drawer for one catalog challenge. It reads the detail once when it opens, through the
 // session-free query service, so opening it writes nothing into any conversation. Closing aborts the read.
-function DispatchChallengeButton({ challenge, handoff, beforeDispatch, primary = false }) {
+function directControllerSuffix(direct) {
+  return direct?.controllerCount >= 2 && Number.isInteger(direct.controllerIndex) ? ` #${direct.controllerIndex}` : '';
+}
+
+function DispatchChallengeButton({ challenge, handoff, beforeDispatch, primary = false, allowDirect = false }) {
   const busy = ['sending', 'initializing', 'opening'].includes(handoff.state?.phase);
   const gated = handoff.gatedIds?.has(String(challenge.id)) === true;
-  return h('button', { type: 'button', className: primary ? 'pg-button pg-primary pg-detail-dispatch' : 'pg-button pg-list-action', disabled: gated,
-    'aria-haspopup': 'dialog', 'aria-disabled': busy || gated || undefined, onClick: (event) => {
-    if (busy || handoff.gatedIds?.has(String(challenge.id))) return;
-    event?.currentTarget?.focus();
-    beforeDispatch?.();
-    handoff.start({ id: String(challenge.id), title: msg(challenge.titleZh || challenge.title, challenge.title || challenge.titleZh) || String(challenge.id) });
-  } }, gated ? msg('题面需要权限', 'Statement access required') : busy && handoff.state.challenge?.id === String(challenge.id) ? msg('正在交接…', 'Handing off…') : msg('交给主控', 'Hand off to controller'));
+  const direct = allowDirect && handoff.direct ? handoff.direct : null;
+  const suffix = directControllerSuffix(direct);
+  const label = gated
+    ? msg('题面需要权限', 'Statement access required')
+    : busy && handoff.state.challenge?.id === String(challenge.id)
+      ? msg('正在交接…', 'Handing off…')
+      : direct
+        ? msg(`交给 ${direct.workspaceName} 主控${suffix}`, `Hand off to ${direct.workspaceName} controller${suffix}`)
+        : msg('交给主控', 'Hand off to controller');
+  const title = direct && !gated
+    ? [
+      msg(`直接交给工作区「${direct.workspaceName}」主控${suffix}`, `Hand off directly to workspace “${direct.workspaceName}” controller${suffix}`),
+      direct.workspacePath,
+      direct.sessionId,
+    ].filter(Boolean).join('\n')
+    : undefined;
+  return h('button', {
+    type: 'button',
+    className: primary ? 'pg-button pg-primary pg-detail-dispatch' : 'pg-button pg-list-action',
+    disabled: gated,
+    title,
+    'aria-haspopup': direct ? undefined : 'dialog',
+    'aria-disabled': busy || gated || undefined,
+    onClick: (event) => {
+      if (busy || handoff.gatedIds?.has(String(challenge.id))) return;
+      event?.currentTarget?.focus();
+      beforeDispatch?.();
+      const payload = { id: String(challenge.id), title: msg(challenge.titleZh || challenge.title, challenge.title || challenge.titleZh) || String(challenge.id) };
+      return direct ? handoff.start(payload, { direct: true }) : handoff.start(payload);
+    },
+  }, primary ? h('span', { className: 'pg-detail-dispatch-label' }, label) : label);
 }
 
 function overviewSection(title, children) {
@@ -111,7 +139,9 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   const bodyRef = React.useRef(null);
   const moreRef = React.useRef(null);
   const moreTriggerRef = React.useRef(null);
-  const firstMenuItemRef = React.useRef(null);
+  const moreMenuRef = React.useRef(null);
+  const menuItemRefs = React.useRef([]);
+  const menuInitialFocusRef = React.useRef('first');
   const sectionRefs = React.useRef({ overview: null, statement: null, resources: null });
   const initialJump = React.useRef(null);
   const pendingJump = React.useRef(initialSection !== 'overview' ? initialSection : null);
@@ -123,8 +153,17 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   const [latest] = React.useState(() => ({ controller: null, closed: false }));
   const challengeId = String(challenge.id);
   const taskStartDisabled = detail?.contentGated === true || handoff?.gatedIds?.has(challengeId) === true;
-  const showMoreMenu = menuOpen && Boolean(requestTask && handoff) && !taskStartDisabled;
+  const handoffBusy = ['sending', 'initializing', 'opening'].includes(handoff?.state?.phase);
+  const directHandoff = handoff?.direct || null;
+  const hasMoreMenu = Boolean(handoff && (requestTask || directHandoff));
+  const moreTriggerDisabled = taskStartDisabled || (!requestTask && handoffBusy);
+  const showMoreMenu = menuOpen && hasMoreMenu && !moreTriggerDisabled;
   const moreMenuId = `${sectionId}-more-menu`;
+  const activeMenuItems = () => {
+    const queried = moreMenuRef.current?.querySelectorAll?.('[role="menuitem"]:not([disabled])');
+    if (queried?.length) return [...queried];
+    return menuItemRefs.current.filter((node) => node && !node.disabled);
+  };
   const load = async () => {
     latest.controller?.abort();
     if (latest.closed) return;
@@ -181,7 +220,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
     return () => { latest.closed = true; latest.controller?.abort(); latest.controller = null; };
   }, [query, challengeId]);
   React.useEffect(() => {
-    if (menuOpen && (!requestTask || !handoff || taskStartDisabled)) {
+    if (menuOpen && (!hasMoreMenu || moreTriggerDisabled)) {
       setMenuOpen(false);
       const active = typeof document === 'undefined' ? null : document.activeElement;
       const inMore = Boolean(active && moreRef.current?.contains?.(active));
@@ -189,7 +228,10 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
       return;
     }
     if (!showMoreMenu) return;
-    firstMenuItemRef.current?.focus?.();
+    const items = activeMenuItems();
+    const target = menuInitialFocusRef.current === 'last' ? items.at(-1) : items[0];
+    menuInitialFocusRef.current = 'first';
+    target?.focus?.();
     if (typeof document === 'undefined') return;
     const onOutsideMouseDown = (event) => {
       if (typeof event?.key === 'string') return;
@@ -198,7 +240,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
     };
     document.addEventListener('mousedown', onOutsideMouseDown, true);
     return () => document.removeEventListener('mousedown', onOutsideMouseDown, true);
-  }, [menuOpen, showMoreMenu, taskStartDisabled]);
+  }, [menuOpen, showMoreMenu, hasMoreMenu, moreTriggerDisabled]);
   const jumpTo = (id) => {
     setActiveSection(id);
     const body = bodyRef.current;
@@ -337,84 +379,128 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
           onClick: () => { dismiss(); onRequestSubmit(); } }, msg('请求提交', 'Request submission')) : null,
         onReturnToChat ? h('button', { type: 'button', className: 'pg-button',
           onClick: () => { dismiss(); onReturnToChat(); } }, msg('回到主控对话', 'Back to controller chat')) : null,
-        handoff && requestTask ? h('div', { className: 'pg-detail-primary-group' },
-          h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true }),
-          h('div', {
-            className: 'pg-detail-more',
-            ref: moreRef,
-            onMouseDown: (event) => event?.stopPropagation?.(),
-            onKeyDown: (event) => {
-              if (showMoreMenu && event?.key === 'Escape') {
-                event.preventDefault?.();
-                event.stopPropagation?.();
-                closeMenu({ restoreFocus: true });
-              }
-            },
-            onBlur: (event) => {
-              if (showMoreMenu && event?.relatedTarget && moreRef.current && !moreRef.current.contains?.(event.relatedTarget)) {
-                setMenuOpen(false);
-              }
-            },
-          },
-            h('button', {
-              type: 'button',
-              className: 'pg-button pg-detail-more-trigger',
-              ref: moreTriggerRef,
-              disabled: taskStartDisabled || undefined,
-              'aria-label': msg('更多开题方式', 'More start options'),
-              title: msg('更多开题方式', 'More start options'),
-              'aria-haspopup': 'menu',
-              'aria-expanded': showMoreMenu,
-              'aria-controls': showMoreMenu ? moreMenuId : undefined,
-              onClick: () => { if (!taskStartDisabled) setMenuOpen((open) => !open); },
-              onKeyDown: (event) => {
-                if (taskStartDisabled || (event?.key !== 'ArrowDown' && event?.key !== 'ArrowUp')) return;
-                event.preventDefault?.();
-                if (showMoreMenu) firstMenuItemRef.current?.focus?.();
-                else setMenuOpen(true);
-              },
-            }, h('svg', { width: 16, height: 16, viewBox: '0 0 20 20', fill: 'currentColor', 'aria-hidden': true, focusable: 'false' },
-              h('circle', { cx: 4.5, cy: 10, r: 1.5 }),
-              h('circle', { cx: 10, cy: 10, r: 1.5 }),
-              h('circle', { cx: 15.5, cy: 10, r: 1.5 }))),
-            showMoreMenu ? h('div', {
-              id: moreMenuId,
-              role: 'menu',
-              className: 'pg-detail-more-menu',
-              'aria-label': msg('更多开题方式', 'More start options'),
-              onKeyDown: (event) => {
-                if (event?.key === 'Tab') {
+        hasMoreMenu ? h('div', { className: 'pg-detail-primary-group' },
+          h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true, allowDirect: true }),
+          (() => {
+            const menuEntries = [
+              ...(directHandoff ? [{
+                key: 'other-workspace',
+                title: msg('交给其他工作区主控…', 'Hand off to another workspace…'),
+                desc: msg('选择或新增其他工作区的主控', 'Choose or add another workspace controller'),
+                disabled: taskStartDisabled || handoffBusy,
+                onSelect: () => {
+                  if (taskStartDisabled || handoffBusy) return;
                   setMenuOpen(false);
-                  if (event.shiftKey) {
-                    event.preventDefault?.();
-                    moreTriggerRef.current?.focus?.();
-                  } else if (focusNextDrawerControl(focus.dialog, moreRef.current, moreTriggerRef.current)) {
-                    event.preventDefault?.();
-                  }
-                  return;
-                }
-                if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event?.key)) {
-                  event.preventDefault?.();
-                  firstMenuItemRef.current?.focus?.();
-                }
-              },
-            },
-              h('button', {
-                type: 'button',
-                role: 'menuitem',
-                className: 'pg-detail-more-item',
-                ref: firstMenuItemRef,
-                disabled: taskStartDisabled || undefined,
-                onClick: () => {
+                  dismiss();
+                  handoff.start({ id: challengeId, title }, { openDialog: true });
+                },
+              }] : []),
+              ...(requestTask ? [{
+                key: 'standalone',
+                title: msg('新建独立对话', 'New standalone chat'),
+                desc: msg('不经主控，新建单独解题会话', 'Open an isolated chat without the controller'),
+                disabled: taskStartDisabled,
+                onSelect: () => {
                   if (taskStartDisabled) return;
                   setMenuOpen(false);
                   dismiss();
                   requestTask({ id: challengeId, title, mode: 'participate' });
                 },
+              }] : []),
+            ];
+            menuItemRefs.current.length = menuEntries.length;
+            return h('div', {
+              className: 'pg-detail-more',
+              ref: moreRef,
+              onMouseDown: (event) => event?.stopPropagation?.(),
+              onKeyDown: (event) => {
+                if (showMoreMenu && event?.key === 'Escape') {
+                  event.preventDefault?.();
+                  event.stopPropagation?.();
+                  closeMenu({ restoreFocus: true });
+                }
               },
-                h('span', { className: 'pg-detail-more-item-title' }, msg('新建独立对话', 'New standalone chat')),
-                h('span', { className: 'pg-detail-more-item-desc' }, msg('不经主控，新建单独解题会话', 'Open an isolated chat without the controller')))) : null))
-          : handoff ? h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true })
+              onBlur: (event) => {
+                if (showMoreMenu && event?.relatedTarget && moreRef.current && !moreRef.current.contains?.(event.relatedTarget)) {
+                  setMenuOpen(false);
+                }
+              },
+            },
+              h('button', {
+                type: 'button',
+                className: 'pg-button pg-detail-more-trigger',
+                ref: moreTriggerRef,
+                disabled: moreTriggerDisabled || undefined,
+                'aria-label': msg('更多开题方式', 'More start options'),
+                title: msg('更多开题方式', 'More start options'),
+                'aria-haspopup': 'menu',
+                'aria-expanded': showMoreMenu,
+                'aria-controls': showMoreMenu ? moreMenuId : undefined,
+                onClick: () => {
+                  if (moreTriggerDisabled) return;
+                  menuInitialFocusRef.current = 'first';
+                  setMenuOpen((open) => !open);
+                },
+                onKeyDown: (event) => {
+                  if (moreTriggerDisabled || (event?.key !== 'ArrowDown' && event?.key !== 'ArrowUp')) return;
+                  event.preventDefault?.();
+                  if (showMoreMenu) {
+                    const items = activeMenuItems();
+                    (event.key === 'ArrowUp' ? items.at(-1) : items[0])?.focus?.();
+                  } else {
+                    menuInitialFocusRef.current = event.key === 'ArrowUp' ? 'last' : 'first';
+                    setMenuOpen(true);
+                  }
+                },
+              }, h('svg', { width: 16, height: 16, viewBox: '0 0 20 20', fill: 'currentColor', 'aria-hidden': true, focusable: 'false' },
+                h('circle', { cx: 4.5, cy: 10, r: 1.5 }),
+                h('circle', { cx: 10, cy: 10, r: 1.5 }),
+                h('circle', { cx: 15.5, cy: 10, r: 1.5 }))),
+              showMoreMenu ? h('div', {
+                id: moreMenuId,
+                role: 'menu',
+                ref: moreMenuRef,
+                className: 'pg-detail-more-menu',
+                'aria-label': msg('更多开题方式', 'More start options'),
+                onKeyDown: (event) => {
+                  if (event?.key === 'Tab') {
+                    setMenuOpen(false);
+                    if (event.shiftKey) {
+                      event.preventDefault?.();
+                      moreTriggerRef.current?.focus?.();
+                    } else if (focusNextDrawerControl(focus.dialog, moreRef.current, moreTriggerRef.current)) {
+                      event.preventDefault?.();
+                    }
+                    return;
+                  }
+                  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event?.key)) return;
+                  const items = activeMenuItems();
+                  if (!items.length) return;
+                  event.preventDefault?.();
+                  const doc = moreRef.current?.ownerDocument ?? (typeof document === 'undefined' ? undefined : document);
+                  const currentIndex = items.indexOf(doc?.activeElement);
+                  if (event.key === 'Home') items[0]?.focus?.();
+                  else if (event.key === 'End') items.at(-1)?.focus?.();
+                  else if (event.key === 'ArrowDown') items[(currentIndex + 1 + items.length) % items.length]?.focus?.();
+                  else items[(currentIndex <= 0 ? items.length - 1 : currentIndex - 1)]?.focus?.();
+                },
+              },
+                menuEntries.flatMap((entry, index) => [
+                  ...(index > 0 ? [h('div', { key: `${entry.key}-sep`, role: 'separator', className: 'pg-detail-more-sep' })] : []),
+                  h('button', {
+                    key: entry.key,
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'pg-detail-more-item',
+                    ref: (node) => { menuItemRefs.current[index] = node; },
+                    disabled: entry.disabled || undefined,
+                    onClick: entry.onSelect,
+                  },
+                    h('span', { className: 'pg-detail-more-item-title' }, entry.title),
+                    h('span', { className: 'pg-detail-more-item-desc' }, entry.desc)),
+                ])) : null);
+          })())
+          : handoff ? h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true, allowDirect: true })
           : requestTask ? h('button', {
             type: 'button',
             className: 'pg-button pg-primary',
