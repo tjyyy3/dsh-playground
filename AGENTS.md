@@ -117,22 +117,17 @@ title or description uses another language.
   Resolve path identity through `workspaceRegistry.resolveByPath`, including
   directory aliases. In an existing Playground task conversation, continue that
   task; create another only when the user explicitly asks for a new task.
-- Binding (`playground_bind_task`) turns the current conversation into a task
-  conversation without creating a session or sending a prompt. It takes no
-  directory: the conversation's own working directory must resolve through
-  `workspaceRegistry.resolveByPath` to a registered DSH workspace, otherwise
-  binding is refused. It writes nothing to the platform. A bound conversation
-  keeps its task: the same challenge is a no-op that leaves receipts and
-  `attemptIds` untouched, and another challenge is refused. Binding a
-  conversation without a task keeps its historical receipt and `attemptIds`
-  for the bound challenge and is refused when they belong to another one. Bind
-  only on an explicit request to work on or submit a challenge in this
-  conversation; a refused bind is reported to the user, never followed by an
-  unrequested `playground_start_task`.
+- `playground_bind_task` is a deprecated compatibility no-op. Manual task binding
+  is no longer required: `playground_task` accounts directly by
+  `(workspace, challenge_id)` in any registered workspace chat or controller
+  without binding. It still checks that the conversation's working directory
+  resolves through `workspaceRegistry.resolveByPath` to a registered DSH
+  workspace, writes nothing to session state or the platform, and takes no
+  directory.
 
 ## Current state
 
-Version `0.6.0` was the first stable release, `0.8.0` is the latest stable release on npm under the `latest` dist-tag, and `0.8.1-beta.1` is the latest beta release on `beta`. Version `0.6.0-beta.1` was the first version published to npm as `dsh-playground`.
+Version `0.6.0` was the first stable release, `0.8.0` is the latest stable release on npm under the `latest` dist-tag, and `0.9.0-beta.1` is the latest beta release on `beta`. Version `0.6.0-beta.1` was the first version published to npm as `dsh-playground`.
 
 The workbench dispatches submission requests to each task's existing Agent,
 passes known material references, and tracks verified attempt IDs and results.
