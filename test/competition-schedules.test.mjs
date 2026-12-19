@@ -317,7 +317,10 @@ test('contest alerts read standalone cards from the official overview and skip e
     noticeSeasons: async () => [], noticeHub: async () => [
       { slug: 'hub-alias', nameEn: 'Hub contest', hasPage: true }, { slug: 'future-masters', nameEn: 'Separate hub contest', hasPage: true },
     ] };
-  files.set(firstEntry, firstBundle + overviewSource());
+  files.set(firstEntry, firstBundle + overviewSource(`
+    {id: "materials-card", track: "research", title: "材料科研专项赛", description: "", enterTarget: "competition/dpa-eval/overview"},
+    {id: "industries-card", track: "research", title: "未来产业专项赛", description: "", enterTarget: "competition/FutureIndustries"},
+  `));
   const baseline = await readCompetitionNotices(client);
   assert.ok(baseline.sources.includes('overview'));
   assert.deepEqual(baseline.items.filter((item) => item.source === 'overview'), []);

@@ -13,9 +13,21 @@ const PERIOD_2 = ['product-arena-08-3027d350', 'product-arena-01-5a9928c1', 'pro
   'product-arena-10-760d1a0b', 'product-arena-02-7051d92d', 'product-arena-03-429cc14d', 'product-arena-04-4b82ad21',
   'product-arena-05-64faa4a2', 'product-arena-07-865de7e4'];
 
+test('DPA evaluation stays live and Future Industries has a fixed window with no published challenges', () => {
+  assert.deepEqual(competitionSelection('dpa-eval'), { challengeIds: ['dpa-mtt-s5000-400f6b3d'] });
+  assert.deepEqual(competitionSelection('future-industries'), { challengeIds: [] });
+  const dpa = findCompetition('dpa-eval');
+  const future = findCompetition('future-industries');
+  assert.equal(competitionStatus(dpa, at('2026-12-11T12:00:00Z')), 'live');
+  assert.equal(competitionStatus(dpa, at('2027-01-01T00:00:00Z')), 'live');
+  assert.equal(competitionStatus(future, at('2026-12-21T11:59:59Z')), 'upcoming');
+  assert.equal(competitionStatus(future, at('2026-12-21T12:00:00Z')), 'live');
+  assert.equal(competitionStatus(future, at('2026-12-28T12:00:01Z')), 'ended');
+});
+
 test('the built-in table is well formed', () => {
   assert.deepEqual(COMPETITION_IDS, ['bohr-product', 'scientific-facilities', 'light-chasing', 'pku', 'llm-deploy', 'dpa-deploy', 'harness', 'agent',
-    'science-reliability', 'knight-s4', 'paper2arm-s3', 'paper2arm-s2', 'paper2arm-s1']);
+    'science-reliability', 'dpa-eval', 'future-industries', 'knight-s4', 'paper2arm-s3', 'paper2arm-s2', 'paper2arm-s1']);
   assert.equal(new Set(COMPETITION_IDS).size, COMPETITIONS.length);
   assert.equal(new Set(COMPETITIONS.map((item) => item.nameZh)).size, COMPETITIONS.length, 'names differ, including the three hackathons');
   for (const item of COMPETITIONS) {
@@ -23,7 +35,7 @@ test('the built-in table is well formed', () => {
     assert.ok(item.nameZh, `${item.id} has a Chinese name`);
     assert.match(item.pagePath, /^(?:competition|hackathon-s)[A-Za-z0-9/-]+$/, `${item.id} page path is relative`);
     const { tag, season, challengeIds } = item.select;
-    assert.ok(tag || season || challengeIds?.length || item.periods?.length, `${item.id} selects its challenges`);
+    assert.ok(tag || season || Array.isArray(challengeIds) || item.periods?.length, `${item.id} selects its challenges`);
     if (season) assert.ok(!tag && !challengeIds, `${item.id} selects by season only`);
     // An entry with periods selects only through its periods' fixed ids.
     if (item.periods) assert.deepEqual(item.select, {}, `${item.id} has no tag, season or ids besides its periods`);
@@ -143,7 +155,8 @@ test('table statuses at one fixed time', () => {
   const statuses = Object.fromEntries(COMPETITIONS.map((item) => [item.id, competitionStatus(item, now)]));
   assert.deepEqual(statuses, {
     'bohr-product': 'live', 'scientific-facilities': 'upcoming', 'light-chasing': 'ended', pku: 'upcoming', 'llm-deploy': 'live', 'dpa-deploy': 'live', harness: 'live',
-    agent: 'live', 'science-reliability': 'live', 'knight-s4': 'live', 'paper2arm-s3': 'ended', 'paper2arm-s2': 'ended', 'paper2arm-s1': 'ended',
+    agent: 'live', 'science-reliability': 'live', 'dpa-eval': 'upcoming', 'future-industries': 'upcoming',
+    'knight-s4': 'live', 'paper2arm-s3': 'ended', 'paper2arm-s2': 'ended', 'paper2arm-s1': 'ended',
   });
   // Before the website launched them, the later contests are not live yet.
   const early = at('2026-09-19T00:00:00Z');
@@ -206,7 +219,7 @@ test('competitionList computes status now, groups live first and keeps API seaso
   const items = competitionList({ seasons, now });
   assert.deepEqual(items.map((item) => `${item.status}:${item.id}`), [
     'live:science-reliability', 'live:bohr-product', 'live:agent', 'live:harness', 'live:dpa-deploy', 'live:llm-deploy', 'live:knight-s4',
-    'upcoming:season:s5', 'upcoming:scientific-facilities', 'upcoming:pku',
+    'upcoming:future-industries', 'upcoming:dpa-eval', 'upcoming:season:s5', 'upcoming:scientific-facilities', 'upcoming:pku',
     'ended:light-chasing', 'ended:paper2arm-s3', 'ended:paper2arm-s2', 'ended:paper2arm-s1',
   ]);
   // s1-s4 are in the table, so only s5 is added from the API.
