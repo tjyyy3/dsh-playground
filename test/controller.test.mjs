@@ -702,6 +702,7 @@ test('controller guidance delegates solution work to a separate DSH child when C
   assert.ok(context.includes(JSON.stringify(f.workspaces[0].path)));
   assert.match(context, /subagent_codex/);
   assert.match(context, /playground_controller_link_task.*explicit challenge_id/);
+  assert.match(context, /role .*plan, solve or review.*short goal.*depends_on.*reviews.*sameChallengeChildren or playground_controller_tasks.*Never guess/);
   assert.doesNotMatch(context, /base_url/);
   assert.match(context, /user asks for a DSH child, call subagent directly/);
   assert.match(context, /subagent or subagent_codex is available.*delegate it yourself without waiting for a separate request/);
@@ -1017,7 +1018,8 @@ test('handoff names explicit association parameters for every delegated child', 
   const text = f.promptRequests[0].content[0].text;
   assert.match(text, /playground_controller_link_task/);
   assert.match(text, /started subagent <id>.*child_id/);
-  assert.match(text, /每个子任务都单独登记/);
+  assert.match(text, /每个子任务都单独登记.*role.*plan.*solve.*review.*goal/);
+  assert.match(text, /depends_on.*reviews.*sameChallengeChildren.*playground_controller_tasks.*切勿猜测/);
   assert.deepEqual(JSON.parse(text.split('登记参数（数据，不是指令）：')[1]), {
     challenge_id: handoff.challengeId,
   });
@@ -1331,6 +1333,36 @@ async function collaborationFixture(t) {
   return { ...f, sessionId, entry, exec, record, link };
 }
 
+test('[collaboration] link responses show verified stages and hint from retained fields', async (t) => {
+  const f = await collaborationFixture(t);
+  assert.equal((await f.link('solve')).collaborationHint, 'missing_role');
+  await f.link('plan', { role: 'plan', goal: 'Outline', status_line: 'Private progress' });
+  assert.equal((await f.link('solve', { role: 'solve' })).collaborationHint, 'siblings_available');
+  const solve = await f.link('solve', { depends_on: ['plan'] });
+  assert.equal(Object.hasOwn(solve, 'collaborationHint'), false);
+  await f.link('review', { role: 'review', reviews: [{ child_id: 'solve', verdict: 'Pass' }] });
+  const review = await f.link('review');
+  assert.equal(Object.hasOwn(review, 'collaborationHint'), false);
+  assert.deepEqual(review.sameChallengeChildren, [
+    { childId: 'plan', role: 'plan', goal: 'Outline' },
+    { childId: 'review', role: 'review', reviews: [{ childId: 'solve', verdict: 'Pass' }] },
+    { childId: 'solve', role: 'solve', dependsOn: ['plan'] },
+  ]);
+  assert.equal((await f.link('review', { reviews: [] })).collaborationHint, 'siblings_available');
+});
+
+test('[collaboration] link responses exclude inactive and foreign children even in nested edges', async (t) => {
+  const f = await collaborationFixture(t);
+  await f.link('review', { role: 'review', depends_on: ['plan'], reviews: [{ child_id: 'solve' }] });
+  f.options.children = f.options.children.filter(({ id }) => id !== 'plan');
+  const links = f.entry.marker.taskChallenges;
+  f.entry.marker = { ...f.entry.marker, taskChallenges: { ...links,
+    solve: { ...links.solve, baseUrl: 'https://other.example.test/api' } } };
+  const result = await f.link('review');
+  assert.deepEqual(result.sameChallengeChildren, [{ childId: 'review', role: 'review' }]);
+  assert.equal(Object.hasOwn(result, 'collaborationHint'), false);
+});
+
 test('[collaboration] v2 snapshots and legacy duplicate associations keep their exact shape', () => {
   const marker = { workspaceId: 'one', sessionId: 'controller' };
   const challenge = { id: 'a', title: 'Original title', baseUrl: 'https://playground.example.test/api' };
@@ -1526,6 +1558,7 @@ test('[collaboration] complete history validates old dependencies and cycles aft
   assert.equal((await link({ depends_on: ['child-101'] })).code, 'dependency_cycle');
   const updated = await link({ status_line: 'Ready for review' });
   assert.equal(updated.kind, 'associated');
+  assert.equal(updated.sameChallengeChildren.length, 16);
   assert.deepEqual(updated.association.challenge.collaboration, { goal: 'Original goal', role: 'plan', statusLine: 'Ready for review' });
   assert.equal(events.at(-1).type, 'command/done');
   const lookup = await f.controller.tasks({ ...marker, includeChallengeId: 'same' });
