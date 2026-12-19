@@ -766,6 +766,21 @@ test('a failed challenge read shows a fixed message and "重试" without tokens 
   assert.match(text(jumpToChallengeSection(h, '资源 · 1')), /data\.csv/);
 });
 
+test('a gated statement blocks direct drawer handoff without a gatedIds set', async (t) => {
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail({ contentGated: true }));
+  const dispatch = h.f.find(h.view(), (node) => node.type?.name === 'DispatchChallengeButton');
+  const handoff = {
+    direct: { workspaceName: 'Test', sessionId: 'ctrl-1' },
+    start: t.mock.fn(),
+  };
+  const button = h.f.render(dispatch.type, { ...dispatch.props, handoff });
+  button.props.onClick();
+  assert.equal(handoff.start.mock.callCount(), 0);
+  assert.equal(button.props.disabled, true);
+});
+
 test('the drawer handoff closes the drawer and sends the same catalog challenge', async (t) => {
   const h = await challengeDrawerHarness(t);
   h.open();

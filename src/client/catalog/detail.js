@@ -33,10 +33,10 @@ function directControllerSuffix(direct) {
   return direct?.controllerCount >= 2 && Number.isInteger(direct.controllerIndex) ? ` #${direct.controllerIndex}` : '';
 }
 
-function DispatchChallengeButton({ challenge, handoff, beforeDispatch, primary = false, allowDirect = false }) {
+function DispatchChallengeButton({ challenge, handoff, beforeDispatch, primary = false, allowDirect = false, contentGated = false }) {
   const busy = ['sending', 'initializing', 'opening'].includes(handoff.state?.phase);
-  const gated = handoff.gatedIds?.has(String(challenge.id)) === true;
-  const direct = allowDirect && handoff.direct ? handoff.direct : null;
+  const gated = contentGated || handoff.gatedIds?.has(String(challenge.id)) === true;
+  const direct = !gated && allowDirect && handoff.direct ? handoff.direct : null;
   const suffix = directControllerSuffix(direct);
   const label = gated
     ? msg('题面需要权限', 'Statement access required')
@@ -45,7 +45,7 @@ function DispatchChallengeButton({ challenge, handoff, beforeDispatch, primary =
       : direct
         ? msg(`交给 ${direct.workspaceName} 主控${suffix}`, `Hand off to ${direct.workspaceName} controller${suffix}`)
         : msg('交给主控', 'Hand off to controller');
-  const title = direct && !gated
+  const title = direct
     ? [
       msg(`直接交给工作区「${direct.workspaceName}」主控${suffix}`, `Hand off directly to workspace “${direct.workspaceName}” controller${suffix}`),
       direct.workspacePath,
@@ -60,7 +60,7 @@ function DispatchChallengeButton({ challenge, handoff, beforeDispatch, primary =
     'aria-haspopup': direct ? undefined : 'dialog',
     'aria-disabled': busy || gated || undefined,
     onClick: (event) => {
-      if (busy || handoff.gatedIds?.has(String(challenge.id))) return;
+      if (busy || gated || handoff.gatedIds?.has(String(challenge.id))) return;
       event?.currentTarget?.focus();
       beforeDispatch?.();
       const payload = { id: String(challenge.id), title: msg(challenge.titleZh || challenge.title, challenge.title || challenge.titleZh) || String(challenge.id) };
@@ -152,7 +152,8 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   // Mutable holder (not render state): only the newest read may update the drawer, and none after closing.
   const [latest] = React.useState(() => ({ controller: null, closed: false }));
   const challengeId = String(challenge.id);
-  const taskStartDisabled = detail?.contentGated === true || handoff?.gatedIds?.has(challengeId) === true;
+  const contentGated = detail?.contentGated === true;
+  const taskStartDisabled = contentGated || handoff?.gatedIds?.has(challengeId) === true;
   const handoffBusy = ['sending', 'initializing', 'opening'].includes(handoff?.state?.phase);
   const directHandoff = handoff?.direct || null;
   const hasMoreMenu = Boolean(handoff && (requestTask || directHandoff));
@@ -380,7 +381,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
         onReturnToChat ? h('button', { type: 'button', className: 'pg-button',
           onClick: () => { dismiss(); onReturnToChat(); } }, msg('回到主控对话', 'Back to controller chat')) : null,
         hasMoreMenu ? h('div', { className: 'pg-detail-primary-group' },
-          h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true, allowDirect: true }),
+          h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, contentGated, beforeDispatch: dismiss, primary: true, allowDirect: true }),
           (() => {
             const menuEntries = [
               ...(directHandoff ? [{
@@ -500,7 +501,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
                     h('span', { className: 'pg-detail-more-item-desc' }, entry.desc)),
                 ])) : null);
           })())
-          : handoff ? h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, beforeDispatch: dismiss, primary: true, allowDirect: true })
+          : handoff ? h(DispatchChallengeButton, { challenge: { id: challengeId, title }, handoff, contentGated, beforeDispatch: dismiss, primary: true, allowDirect: true })
           : requestTask ? h('button', {
             type: 'button',
             className: 'pg-button pg-primary',
