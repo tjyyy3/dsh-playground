@@ -644,3 +644,53 @@ test('a reset whose reload fails shows the notice and the error, without cards',
   assert.deepEqual(calls[4], { action: 'catalog', search: '', per_page: 20, refresh: true });
   assert.deepEqual(cardIds(view()), ['c5']);
 });
+
+test('an upcoming competition counts down to start and explains unpublished challenges when unfiltered', async (t) => {
+  const startAt = new Date(Date.now() + 2 * 86_400_000).toISOString();
+  const endAt = new Date(Date.now() + 9 * 86_400_000).toISOString();
+  const upcomingTable = [
+    ...competitionTable,
+    {
+      id: 'future-industries',
+      nameZh: '未来产业专项赛',
+      nameEn: 'Future Industries Challenge',
+      status: 'upcoming',
+      startAt,
+      endAt,
+      dateText: '2026.12.21 — 2026.12.28',
+      timeText: '2026.12.21 20:00 — 2026.12.28 20:00',
+      webUrl: 'https://play.bohrium.com/competition/FutureIndustries',
+    },
+  ];
+  const f = await clientFixture(t, { connection: { rpc: { call: async (_route, _endpoint, payload) => {
+    const input = payload.args.input;
+    const isUpcoming = input.competition === 'future-industries';
+    return {
+      ok: true,
+      value: {
+        competitions: { items: [] },
+        competitionTable: upcomingTable,
+        challenges: { total: isUpcoming ? 0 : 1, items: isUpcoming ? [] : [{ id: 'c1', title: 'Challenge 1' }] },
+      },
+    };
+  } } } });
+  const { catalog } = f.workbench('A');
+  const view = () => f.render(catalog.type, catalog.props);
+  await f.mount(catalog);
+  f.find(view(), (node) => node.type === 'select').props.onChange({ target: { value: 'competition:future-industries' } });
+  await settle();
+  let panel = view();
+  assert.match(text(panel), /2\s*天后开赛/);
+  assert.doesNotMatch(text(panel), /天后截止/);
+  assert.match(text(panel), /赛题将在开赛后公布。/);
+  assert.doesNotMatch(text(panel), /没有找到匹配赛题/);
+  // Applying a search filter switches back to the standard filter-miss copy.
+  const searchInput = f.find(panel, (node) => node.type === 'input' && node.props.type === 'search');
+  searchInput.props.onChange({ target: { value: 'quantum' } });
+  await settle();
+  f.find(view(), (node) => node.type === 'input' && node.props.type === 'search').props.onKeyDown({ key: 'Enter' });
+  await settle();
+  panel = view();
+  assert.match(text(panel), /没有找到匹配赛题/);
+  assert.doesNotMatch(text(panel), /赛题将在开赛后公布/);
+});
