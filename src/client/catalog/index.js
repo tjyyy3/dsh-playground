@@ -520,11 +520,16 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     : msg(`时间：${time}`, `Dates: ${time}`);
   const infoName = [competitionName(selectedCompetition), periodName(selectedPeriod)].filter(Boolean).join(' · ');
   const endAt = schedule?.endAt;
+  const startAt = schedule?.startAt;
   const contestContext = !isPlaceholderData && !savedOnly && selectedCompetition && exactList?.filters.season === season && infoStatus === 'ended'
     ? { contestStatus: infoStatus, contestEndAt: endAt }
     : undefined;
-  const endTime = typeof endAt === 'string' && /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(endAt) ? Date.parse(endAt) : NaN;
-  const daysLeft = Math.ceil((endTime - Date.now()) / 86_400_000);
+  const parseScheduleInstant = (value) => (typeof value === 'string' && /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? Date.parse(value) : NaN);
+  const startTime = parseScheduleInstant(startAt);
+  const endTime = parseScheduleInstant(endAt);
+  const daysUntilStart = infoStatus === 'upcoming' ? Math.ceil((startTime - Date.now()) / 86_400_000) : NaN;
+  const daysLeft = infoStatus === 'upcoming' ? NaN : Math.ceil((endTime - Date.now()) / 86_400_000);
+  const hasExactFilter = Boolean(exactList?.filters?.search?.trim() || exactList?.filters?.discipline || exactList?.filters?.origin || exactList?.filters?.group);
   const periodTotal = selectedPeriod?.count ?? exactList?.periodTotal ?? (!group && !search.trim() && !origin && !discipline ? total : undefined);
   const lastRead = exactList && !isPlaceholderData && new Intl.DateTimeFormat(currentLanguage() === 'zh' ? 'zh-CN' : 'en-GB', {
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -588,8 +593,10 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
               return h('button', { type: 'button', key: value, className: 'pg-button', 'aria-pressed': period === value, onClick: () => choosePeriod(value) },
                 item ? periodName(item) : msg('全部期', 'All periods'));
             }))) : null,
-        daysLeft > 0 ? h('div', { className: 'pg-catalog-deadline' }, h('strong', null, daysLeft),
-          h('span', null, msg('天后截止', daysLeft === 1 ? 'day until deadline' : 'days until deadline'))) : null,
+        daysUntilStart > 0 ? h('div', { className: 'pg-catalog-deadline' }, h('strong', null, daysUntilStart),
+          h('span', null, msg('天后开赛', daysUntilStart === 1 ? 'day until start' : 'days until start')))
+          : daysLeft > 0 ? h('div', { className: 'pg-catalog-deadline' }, h('strong', null, daysLeft),
+            h('span', null, msg('天后截止', daysLeft === 1 ? 'day until deadline' : 'days until deadline'))) : null,
         openWebButton(schedule?.webUrl, infoName, { label: msg('查看比赛', 'View competition'), className: 'pg-catalog-open' }),
         missing ? h('div', { className: 'pg-catalog-incomplete' },
           h('p', { className: 'pg-note pg-catalog-missing' }, msg(`有 ${missing} 道赛题读取失败，列表不完整。`, `The list is incomplete. Challenges that failed to load: ${missing}.`)),
@@ -662,7 +669,10 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       savedOnly && !challenges.length ? h('div', { className: 'pg-catalog-saved-empty' },
         h('p', { className: 'pg-note', role: 'status' }, msg('暂无收藏赛题', 'No saved challenges match')),
         h('button', { type: 'button', className: 'pg-button', onClick: () => toggleSavedOnly(false) }, msg('显示全部赛题', 'Show all challenges'))) : null,
-      !savedOnly && exactList && !isPlaceholderData && !showSkeleton && !exactLoaded.length ? h('p', { className: 'pg-note' }, msg('没有找到匹配赛题。换一个关键词或筛选条件试试。', 'No matching challenges. Try another keyword or filter.')) : null,
+      !savedOnly && exactList && !isPlaceholderData && !showSkeleton && !exactLoaded.length ? h('p', { className: 'pg-note' },
+        infoStatus === 'upcoming' && !hasExactFilter
+          ? msg('赛题将在开赛后公布。', 'Challenges will be published when the competition starts.')
+          : msg('没有找到匹配赛题。换一个关键词或筛选条件试试。', 'No matching challenges. Try another keyword or filter.')) : null,
       !savedOnly && exactList && !isPlaceholderData && !showSkeleton && exactLoaded.length > 0 && !challenges.length ? h('p', { className: 'pg-note' }, `${msg('已加载的赛题中没有开放的题。', 'No open challenges among those loaded. ')}${canLoadMore ? msg('可以点“加载更多”继续查找。', 'Select “Load more” to keep looking.') : ''}`) : null,
       otherPending ? h('p', { className: 'pg-note pg-catalog-hint' }, msg('输入学科后按回车筛选', 'Enter a discipline and press Enter to filter')) : null,
       h('div', { className: 'pg-catalog-stats' },
