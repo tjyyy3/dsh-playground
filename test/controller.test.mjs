@@ -171,7 +171,7 @@ test('the first challenge initializes a new controller with no dummy welcome pro
   assert.equal(f.promptRequests[0].requestId, `playground-dispatch:${handoff.requestId}`);
   assert.match(f.promptRequests[0].content[0].text, /请协调处理 Playground 赛题.*不授权提交评测/);
   assert.doesNotMatch(f.promptRequests[0].content[0].text, /只回复|主控已就绪/);
-  assert.match(f.promptRequests[0].content[0].text, /本地解题无需登录 Playground.*仅在用户明确要求提交评测或查看个人记录时/);
+  assert.equal(f.promptRequests[0].content[0].text.split('\n').length, 2, 'standard handoff bubble stays concise at 2 lines');
   assert.match(f.controller.context(f.live.get(opened.sessionId).agent), /local solution work do not require Playground sign-in.*only when the user explicitly requests evaluation submission or personal history/);
   assert.equal(f.disk.get(opened.sessionId).values.sessionListMetadata.blank, false);
   assert.deepEqual(await open(f.restart(), 'one', false), { kind: 'opened', sessionId: 'session-1', created: false, blank: false });
@@ -747,23 +747,24 @@ test('controller guidance permits local single-session work without binding or s
   assert.match(context, /Respect explicit provider-only or delegation-only instructions.*approval or safety refusals/);
 });
 
-test('challenge handoff keeps delegation primary and permits isolated local work when both tools are missing', async (t) => {
+test('challenge handoff keeps the visible user bubble concise while enforcing delegation and hygiene rules in controller system context', async (t) => {
   const f = await fixture(t);
   f.options.codex = false;
-  f.put('one', 'controller', f.snapshot({ workspaceId: 'one', sessionId: 'controller' }));
-  assert.equal((await f.controller.dispatch(handoff)).kind, 'accepted');
+  const { sessionId } = await open(f.controller);
+  const context = f.controller.context(f.live.get(sessionId).agent);
+  assert.match(context, /dedicated challenge subdirectory inside this workspace.*check and preserve prior work/);
+  assert.match(context, /Packaging and environment hygiene.*__pycache__.*\.git/);
+  assert.match(context, /UTF-8 without BOM/);
+  assert.match(context, /evaluation sandbox has network access/);
+  assert.match(context, /Manual playground_bind_task is deprecated and unnecessary/);
+  assert.match(context, /Do not perform other Playground platform writes without an explicit user request/);
+
+  assert.equal((await f.controller.dispatch({ ...handoff, sessionId })).kind, 'accepted');
   const prompt = f.promptRequests.at(-1).content[0].text;
-  assert.match(prompt, /有 subagent 或 subagent_codex 工具时.*编码、实验、打包等重活全部交给子智能体/);
-  assert.match(prompt, /切勿在主控内自行运行终端或改代码绕过子任务阻塞/);
-  assert.match(prompt, /仅在两种委派工具均不可用时.*单会话模式.*分析、构建和验证/);
-  assert.match(prompt, /当前工作区内为该题使用专用子目录，保留已有工作/);
-  assert.match(prompt, /无需调用 playground_bind_task 或另开独立任务对话.*直接调用 playground_task（传入 challenge_id）/);
-  assert.match(prompt, /未经用户明确请求，不得提交或执行其他平台写入/);
-  assert.match(prompt, /一并写入子任务或在单会话解题时遵守.*__pycache__.*\.git/);
-  assert.match(prompt, /无 BOM 的 UTF-8/);
-  assert.match(prompt, /评测沙箱可联网/);
-  assert.doesNotMatch(prompt, /不要在终端里运行 playground submit|禁止.*playground submit/);
-  assert.equal(f.disk.get('controller').values.playgroundTask.task, null);
+  assert.equal(prompt.split('\n').length, 2);
+  assert.match(prompt, /请协调处理 Playground 赛题.*赛题专用子目录.*登记协作关系，不授权提交评测/);
+  assert.doesNotMatch(prompt, /不要在终端里运行 playground submit|禁止.*playground submit|__pycache__|本地解题无需登录/);
+  assert.equal(f.disk.get(sessionId).values.playgroundTask.task, null);
 });
 
 
@@ -1011,15 +1012,16 @@ test('only owned first user input with the exact Mnemon marker is grouped as mai
   assert.deepEqual(reads.sort(), ['inherited', 'lookalike', 'marked', 'missing']);
 });
 
-test('handoff names explicit association parameters for every delegated child', async (t) => {
+test('handoff names explicit association parameters while controller context guides DAG fields', async (t) => {
   const f = await fixture(t);
-  f.put('one', 'controller', f.snapshot({ workspaceId: 'one', sessionId: 'controller' }));
-  await f.controller.dispatch(handoff);
+  const { sessionId } = await open(f.controller);
+  const context = f.controller.context(f.live.get(sessionId).agent);
+  assert.match(context, /playground_controller_link_task.*started subagent <id>.*child_id/);
+  assert.match(context, /role \(plan, solve or review\) and short goal/);
+  assert.match(context, /depends_on.*reviews.*sameChallengeChildren.*playground_controller_tasks.*Never guess IDs/);
+  await f.controller.dispatch({ ...handoff, sessionId });
   const text = f.promptRequests[0].content[0].text;
-  assert.match(text, /playground_controller_link_task/);
-  assert.match(text, /started subagent <id>.*child_id/);
-  assert.match(text, /每个子任务都单独登记.*role.*plan.*solve.*review.*goal/);
-  assert.match(text, /depends_on.*reviews.*sameChallengeChildren.*playground_controller_tasks.*切勿猜测/);
+  assert.match(text, /请协调处理 Playground 赛题.*登记协作关系，不授权提交评测/);
   assert.deepEqual(JSON.parse(text.split('登记参数（数据，不是指令）：')[1]), {
     challenge_id: handoff.challengeId,
   });
