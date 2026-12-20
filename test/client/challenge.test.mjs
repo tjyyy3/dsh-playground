@@ -301,19 +301,304 @@ test('statement quota keeps total and unspecified periods distinct', async (t) =
   }
 });
 
-test('the detail drawer labels a stated daily limit and opens the existing participation confirmation', async (t) => {
+test('the detail drawer labels a stated daily limit and opens the existing participation confirmation from the secondary menu', async (t) => {
   const h = await challengeDrawerHarness(t);
   h.open();
   await h.respond(0, challengeDetail({ content: '每人每天最多提交 3 次。' }));
-  const tree = h.view();
+  let tree = h.view();
   const panel = h.f.find(tree, (node) => node.props?.['aria-label'] === '提交次数上限');
   assert.match(text(panel), /题面写明每天最多提交 3 次/);
-  h.f.find(tree, buttonLabelled('开始参赛任务')).props.onClick();
+  assert.equal(h.f.find(tree, buttonLabelled('开始参赛任务')), undefined);
+  assert.equal(h.f.find(tree, (node) => node.props?.role === 'menu'), undefined);
+  const moreTrigger = h.f.find(tree, (node) => node.type === 'button' && node.props['aria-label'] === '更多开题方式');
+  assert.ok(moreTrigger);
+  assert.equal(moreTrigger.props['aria-haspopup'], 'menu');
+  assert.equal(moreTrigger.props['aria-expanded'], false);
+  moreTrigger.props.onClick();
+  tree = h.view();
+  const menu = h.f.find(tree, (node) => node.props?.role === 'menu');
+  assert.ok(menu);
+  const standaloneItem = h.f.find(menu, (node) => node.type === 'button' && node.props.role === 'menuitem');
+  assert.ok(standaloneItem);
+  assert.match(text(standaloneItem), /新建独立对话/);
+  assert.match(text(standaloneItem), /不经主控，新建单独解题会话/);
+  standaloneItem.props.onClick();
   assert.equal(h.drawerElement(), undefined);
   const overlay = h.f.registrations.get('playground.task-start');
   const { taskRequest } = overlay.definition.inject().hooks;
   assert.deepEqual(taskRequest.getSnapshot(), { id: 'a b/c', title: '合成赛题', mode: 'participate' });
   assert.equal(h.handoffs.length, 0);
+});
+
+test('the challenge drawer keeps Hand off to controller as single primary CTA and dismisses the standalone chat menu on Escape, Tab, outside click, drawer close, and gating', async (t) => {
+  assert.match(challengeDetailCss, /\.pg-detail-dispatch:not\(:is\(:disabled,\[aria-disabled=true\]\)\)::after\{content:' →'\}/);
+  assert.match(challengeDetailCss, /\.pg-detail-primary-group\{position:relative;display:flex;[^}]*\}/);
+  assert.match(challengeDetailCss, /\.pg-detail-more-menu\{[^}]*position:absolute;inset-inline-end:0;bottom:calc\(100% \+ 8px\);[^}]*max-width:min\(304px,100%\)/);
+  assert.doesNotMatch(challengeDetailCss, /\.pg-detail-more-menu\{[^}]*\bright:/);
+  const h = await challengeDrawerHarness(t);
+  const dom = focusDom(t);
+  const outsideMousedown = new Set();
+  const prevAdd = globalThis.document.addEventListener;
+  const prevRemove = globalThis.document.removeEventListener;
+  globalThis.document.addEventListener = (type, listener, capture) => {
+    if (type === 'mousedown') outsideMousedown.add(listener);
+    else prevAdd(type, listener, capture);
+  };
+  globalThis.document.removeEventListener = (type, listener, capture) => {
+    if (type === 'mousedown') outsideMousedown.delete(listener);
+    else prevRemove(type, listener, capture);
+  };
+  const drawer = fakeDrawer(dom);
+  let opened = h.open(drawer.attach);
+  await h.respond(0, challengeDetail());
+
+  const moreButton = (tree) => h.f.find(tree, (node) => node.type === 'button' && node.props['aria-label'] === '更多开题方式');
+  const moreMenu = (tree) => h.f.find(tree, (node) => node.props?.role === 'menu');
+
+  let tree = h.view();
+  const dispatchCmp = h.f.find(tree, (node) => node.type?.name === 'DispatchChallengeButton');
+  assert.ok(dispatchCmp && dispatchCmp.props.primary === true);
+  assert.equal(text(h.f.render(dispatchCmp.type, dispatchCmp.props)), '交给主控');
+  assert.equal(h.f.find(tree, buttonLabelled('开始参赛任务')), undefined);
+  assert.equal(h.f.find(tree, buttonLabelled('新建独立对话')), undefined);
+  assert.equal(moreMenu(tree), undefined);
+  assert.equal(outsideMousedown.size, 0);
+
+  // Open menu via ArrowDown on trigger and attach DOM refs for trigger, wrapper, next footer control, and first item.
+  const triggerNode = dom.node('更多开题方式');
+  const itemNode = dom.node('新建独立对话');
+  const nextControlNode = dom.node('讨论区');
+  const insideNode = dom.node('inside');
+  const outsideNode = dom.node('outside');
+  const baseContains = drawer.dialog.contains;
+  drawer.dialog.contains = (target) => target === triggerNode || target === itemNode || target === nextControlNode || target === insideNode || baseContains(target);
+  drawer.dialog.querySelectorAll = () => [drawer.items[0], triggerNode, itemNode, nextControlNode];
+  let arrowPrevented = false;
+  moreButton(tree).props.onKeyDown({ key: 'ArrowDown', preventDefault: () => { arrowPrevented = true; } });
+  assert.equal(arrowPrevented, true);
+  let syncEffects = opened.effects;
+  const syncCleanups = [...opened.cleanups];
+  const syncView = () => {
+    h.f.effects.length = 0;
+    const nextTree = h.f.render(opened.element.type, opened.element.props);
+    const wrapper = h.f.find(nextTree, (node) => node.props?.className === 'pg-detail-more');
+    if (wrapper?.props.ref) wrapper.props.ref.current = { contains: (target) => target === insideNode || target === triggerNode || target === itemNode };
+    const trig = moreButton(nextTree);
+    if (trig?.props.ref) trig.props.ref.current = triggerNode;
+    const item = h.f.find(nextTree, (node) => node.props?.role === 'menuitem');
+    if (typeof item?.props.ref === 'function') item.props.ref(itemNode);
+    else if (item?.props.ref) item.props.ref.current = itemNode;
+    const nextEffects = h.f.effects.splice(0);
+    nextEffects.forEach((run, index) => {
+      const old = syncEffects[index];
+      if (old && run.deps && old.deps?.length === run.deps.length && run.deps.every((dep, i) => Object.is(dep, old.deps[i]))) return;
+      syncCleanups[index]?.();
+      syncCleanups[index] = run();
+    });
+    syncEffects = nextEffects;
+    return nextTree;
+  };
+  tree = syncView();
+  assert.ok(moreMenu(tree));
+  assert.equal(moreButton(tree).props['aria-expanded'], true);
+  assert.equal(moreButton(tree).props['aria-controls'], moreMenu(tree).props.id);
+  assert.equal(outsideMousedown.size, 1);
+  assert.equal(dom.active(), '新建独立对话', 'opening menu moves focus to first menuitem');
+
+  // ArrowDown on trigger while menu is open returns focus into the menuitem.
+  dom.focus(triggerNode);
+  let reopenArrowPrevented = false;
+  moreButton(tree).props.onKeyDown({ key: 'ArrowDown', preventDefault: () => { reopenArrowPrevented = true; } });
+  assert.equal(reopenArrowPrevented, true);
+  assert.equal(dom.active(), '新建独立对话');
+
+  // Shift+Tab from menu closes it and restores focus cleanly to the trigger button.
+  let shiftTabPrevented = false;
+  moreMenu(tree).props.onKeyDown({ key: 'Tab', shiftKey: true, preventDefault: () => { shiftTabPrevented = true; } });
+  assert.equal(shiftTabPrevented, true);
+  tree = syncView();
+  assert.equal(moreMenu(tree), undefined);
+  assert.equal(dom.active(), '更多开题方式');
+
+  // Reopen menu; forward Tab closes it and advances focus to the next drawer control outside the menu.
+  moreButton(tree).props.onClick();
+  tree = syncView();
+  assert.ok(moreMenu(tree));
+  let forwardTabPrevented = false;
+  moreMenu(tree).props.onKeyDown({ key: 'Tab', shiftKey: false, preventDefault: () => { forwardTabPrevented = true; } });
+  assert.equal(forwardTabPrevented, true);
+  tree = syncView();
+  assert.equal(moreMenu(tree), undefined);
+  assert.equal(dom.active(), '讨论区');
+
+  // Reopen menu; Escape closes ONLY the menu (not the drawer) and restores focus to the trigger button.
+  moreButton(tree).props.onClick();
+  tree = syncView();
+  assert.ok(moreMenu(tree));
+  press(h.listeners, 'Escape');
+  tree = syncView();
+  assert.equal(moreMenu(tree), undefined);
+  assert.equal(outsideMousedown.size, 0, 'closing menu removes outside mousedown listener');
+  assert.ok(h.drawerElement(), 'Escape with open menu keeps drawer open');
+  assert.equal(dom.active(), '更多开题方式');
+
+  // Reopen menu and verify Escape on the wrapper keydown also closes only the menu.
+  moreButton(tree).props.onClick();
+  tree = syncView();
+  assert.ok(moreMenu(tree));
+  let prevented = false;
+  let stopped = false;
+  h.f.find(tree, (node) => node.props?.className === 'pg-detail-more').props.onKeyDown({
+    key: 'Escape',
+    preventDefault: () => { prevented = true; },
+    stopPropagation: () => { stopped = true; },
+  });
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  tree = syncView();
+  assert.equal(moreMenu(tree), undefined);
+  assert.ok(h.drawerElement());
+
+  // Reopen menu; mousedown inside wrapper keeps it open, while document mousedown outside closes it.
+  moreButton(tree).props.onClick();
+  tree = syncView();
+  assert.ok(moreMenu(tree));
+  for (const listener of outsideMousedown) listener({ target: insideNode });
+  tree = syncView();
+  assert.ok(moreMenu(tree), 'mousedown inside wrapper keeps menu open');
+  for (const listener of outsideMousedown) listener({ target: outsideNode });
+  tree = syncView();
+  assert.equal(moreMenu(tree), undefined, 'outside mousedown dismisses menu');
+  assert.equal(outsideMousedown.size, 0);
+  assert.ok(h.drawerElement(), 'outside mousedown inside drawer keeps drawer open');
+
+  // Reopen menu; aside mousedown outside wrapper closes menu without closing drawer.
+  moreButton(tree).props.onClick();
+  tree = syncView();
+  assert.ok(moreMenu(tree));
+  h.f.find(tree, (node) => node.type === 'aside').props.onMouseDown({ target: outsideNode, stopPropagation: () => {} });
+  tree = syncView();
+  assert.equal(moreMenu(tree), undefined);
+  assert.ok(h.drawerElement());
+
+  // Second Escape (menu already closed) closes the drawer.
+  dom.focus(drawer.title);
+  press(h.listeners, 'Escape');
+  assert.equal(h.drawerElement(), undefined);
+  syncCleanups.forEach((cleanup) => cleanup?.());
+
+  // Gated challenge disables the secondary menu trigger, closes any open menu, and keeps focus inside the drawer.
+  opened = h.open(drawer.attach);
+  syncEffects = opened.effects;
+  syncCleanups.splice(0, syncCleanups.length, ...opened.cleanups);
+  moreButton(h.view()).props.onClick();
+  tree = syncView();
+  assert.ok(moreMenu(tree));
+  assert.equal(dom.active(), '新建独立对话');
+  await h.respond(1, challengeDetail({ contentGated: true }));
+  tree = syncView();
+  assert.equal(moreMenu(tree), undefined);
+  assert.equal(outsideMousedown.size, 0);
+  assert.equal(moreButton(tree).props.disabled, true);
+  assert.equal(moreButton(tree).props['aria-expanded'], false);
+  assert.equal(dom.active(), 'title', 'gating an open menu moves focus back to the drawer title');
+  syncCleanups.forEach((cleanup) => cleanup?.());
+});
+
+test('the challenge drawer shows workspace-explicit direct handoff CTA, other-workspace menu option, multi-item arrow navigation, and ellipsis styling', async (t) => {
+  assert.match(challengeDetailCss, /\.pg-detail-dispatch-label\{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/);
+  assert.match(challengeDetailCss, /\.pg-detail-more-sep\{height:1px;[^}]*background:var\(--pg-line\)\}/);
+  for (const [lang, expectedLabel, expectedMultiLabel, otherLabel, otherDesc, standaloneLabel] of [
+    ['zh', '交给 DSH-Test 主控', '交给 DSH-Test 主控 #2', '交给其他工作区主控…', '选择或新增其他工作区的主控', '新建独立对话'],
+    ['en', 'Hand off to DSH-Test controller', 'Hand off to DSH-Test controller #2', 'Hand off to another workspace…', 'Choose or add another workspace controller', 'New standalone chat'],
+  ]) {
+    await t.test(lang, async (sub) => {
+      const browser = lang === 'en' ? { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } } : {};
+      const f = await clientFixture(sub, {
+        connection: {
+          rpc: {
+            call: async (_route, _method, { args: { input } }) => (input.action === 'challenge'
+              ? { ok: true, value: challengeDetail() }
+              : { ok: true, value: { webBase: 'https://play.bohrium.com', competitions: { items: [] }, challenges: { items: [challengeCard] } } }),
+          },
+        },
+      }, browser);
+      const dom = focusDom(sub);
+      const handoffCalls = [];
+      let direct = { workspaceId: 'ws-test', workspaceName: 'DSH-Test', workspacePath: 'D:/work/DSH-Test', sessionId: 'ctrl-1', controllerIndex: 1, controllerCount: 1 };
+      const makeCatalog = () => f.workbench('s1', true, {
+        direct,
+        start: (challenge, _notice, _context, options) => handoffCalls.push([challenge, options]),
+      }).catalog;
+
+      const catalog = makeCatalog();
+      await f.mount(catalog);
+      const openDrawer = () => {
+        const current = makeCatalog();
+        const catTree = f.render(current.type, current.props);
+        f.find(catTree, buttonLabelled(lang === 'zh' ? '查看详情' : 'View details')).props.onClick();
+        return f.find(f.render(current.type, current.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
+      };
+
+      const drawerEl = openDrawer();
+      await f.mount(drawerEl);
+      let drawerTree = f.render(drawerEl.type, drawerEl.props);
+
+      // Single initialized controller: label explicitly names workspace and tooltip carries path + sessionId.
+      const dispatchCmp = f.find(drawerTree, (node) => node.type?.name === 'DispatchChallengeButton');
+      assert.equal(dispatchCmp.props.allowDirect, true);
+      const dispatchBtn = f.render(dispatchCmp.type, dispatchCmp.props);
+      assert.equal(text(dispatchBtn), expectedLabel);
+      assert.equal(dispatchBtn.props['aria-haspopup'], undefined);
+      assert.ok(dispatchBtn.props.title.includes('DSH-Test'));
+      assert.ok(dispatchBtn.props.title.includes('D:/work/DSH-Test'));
+      assert.ok(dispatchBtn.props.title.includes('ctrl-1'));
+
+      // Secondary menu reveals "Hand off to another workspace…" above "New standalone chat" with arrow cycling.
+      const moreBtn = f.find(drawerTree, (node) => node.type === 'button' && node.props['aria-label'] === (lang === 'zh' ? '更多开题方式' : 'More start options'));
+      moreBtn.props.onClick();
+      drawerTree = f.render(drawerEl.type, drawerEl.props);
+      const menu = f.find(drawerTree, (node) => node.props?.role === 'menu');
+      const items = findAll(menu, (node) => node.type === 'button' && node.props.role === 'menuitem');
+      assert.equal(items.length, 2);
+      assert.ok(text(items[0]).includes(otherLabel));
+      assert.ok(text(items[0]).includes(otherDesc));
+      assert.ok(text(items[1]).includes(standaloneLabel));
+      assert.ok(f.find(menu, (node) => node.props?.role === 'separator'));
+
+      const firstNode = dom.node('other');
+      const secondNode = dom.node('standalone');
+      items[0].props.ref(firstNode);
+      items[1].props.ref(secondNode);
+      dom.focus(firstNode);
+      menu.props.onKeyDown({ key: 'ArrowDown', preventDefault() {} });
+      assert.equal(dom.active(), 'standalone');
+      menu.props.onKeyDown({ key: 'ArrowUp', preventDefault() {} });
+      assert.equal(dom.active(), 'other');
+      menu.props.onKeyDown({ key: 'End', preventDefault() {} });
+      assert.equal(dom.active(), 'standalone');
+      menu.props.onKeyDown({ key: 'Home', preventDefault() {} });
+      assert.equal(dom.active(), 'other');
+
+      // Clicking "Hand off to another workspace…" requests modal flow ({ openDialog: true }).
+      items[0].props.onClick();
+      assert.equal(handoffCalls.length, 1);
+      assert.deepEqual(handoffCalls[0][1], { openDialog: true });
+
+      // Clicking primary CTA with >= 2 controllers displays #index and requests direct handoff ({ direct: true }).
+      direct = { ...direct, sessionId: 'ctrl-2', controllerIndex: 2, controllerCount: 2 };
+      const multiDrawerEl = openDrawer();
+      await f.mount(multiDrawerEl);
+      const multiTree = f.render(multiDrawerEl.type, multiDrawerEl.props);
+      const multiDispatchCmp = f.find(multiTree, (node) => node.type?.name === 'DispatchChallengeButton');
+      const multiDispatchBtn = f.render(multiDispatchCmp.type, multiDispatchCmp.props);
+      assert.equal(text(multiDispatchBtn), expectedMultiLabel);
+      assert.ok(multiDispatchBtn.props.title.includes('#2'));
+      multiDispatchBtn.props.onClick();
+      assert.equal(handoffCalls.length, 2);
+      assert.deepEqual(handoffCalls[1][1], { direct: true });
+    });
+  }
 });
 
 test('statement text is immediately readable verbatim when the factory is unavailable', async (t) => {
@@ -479,6 +764,21 @@ test('a failed challenge read shows a fixed message and "重试" without tokens 
   tree = h.view();
   assert.equal(h.f.find(tree, (node) => node.props?.role === 'alert'), undefined);
   assert.match(text(jumpToChallengeSection(h, '资源 · 1')), /data\.csv/);
+});
+
+test('a gated statement blocks direct drawer handoff without a gatedIds set', async (t) => {
+  const h = await challengeDrawerHarness(t);
+  h.open();
+  await h.respond(0, challengeDetail({ contentGated: true }));
+  const dispatch = h.f.find(h.view(), (node) => node.type?.name === 'DispatchChallengeButton');
+  const handoff = {
+    direct: { workspaceName: 'Test', sessionId: 'ctrl-1' },
+    start: t.mock.fn(),
+  };
+  const button = h.f.render(dispatch.type, { ...dispatch.props, handoff });
+  button.props.onClick();
+  assert.equal(handoff.start.mock.callCount(), 0);
+  assert.equal(button.props.disabled, true);
 });
 
 test('the drawer handoff closes the drawer and sends the same catalog challenge', async (t) => {
@@ -895,9 +1195,9 @@ test('[081] challenge detail drawer shows soft lifecycle notices for unstarted a
     ['closed with deadline', { status: 'open', deadline: '2020-06-15T12:00:00Z' }, 'closed', /该赛题已截止（截止时间：2020 年 6 月 15 日 20:00（北京时间））/, /This challenge is closed \(deadline: 2020-06-15 20:00 \(Beijing time\)\)/],
     ['closed by status', { status: 'ended' }, 'closed', /该赛题已截止或已关闭。你仍可创建本地任务或交给主控练习/, /This challenge is closed\. You can still start a local task or hand it off/],
   ]) {
-    for (const [lang, expectedRegex, startLabel, dispatchLabel] of [
-      ['zh', expectedZh, '开始参赛任务', '交给主控'],
-      ['en', expectedEn, 'Start participation task', 'Hand off to controller'],
+    for (const [lang, expectedRegex, moreLabel, standaloneLabel, dispatchLabel] of [
+      ['zh', expectedZh, '更多开题方式', '新建独立对话', '交给主控'],
+      ['en', expectedEn, 'More start options', 'New standalone chat', 'Hand off to controller'],
     ]) {
       const browser = lang === 'en' ? { localStorage: { getItem: (key) => (key.endsWith('language') ? 'en' : null) } } : {};
       const card = { ...challengeCard, ...patch };
@@ -918,17 +1218,24 @@ test('[081] challenge detail drawer shows soft lifecycle notices for unstarted a
       f.find(catTree, buttonLabelled(lang === 'zh' ? '查看详情' : 'View details')).props.onClick();
       const drawerEl = f.find(f.render(catalog.type, catalog.props), (n) => n.type?.name === 'ChallengeDetailDrawer');
       await f.mount(drawerEl);
-      const drawerTree = f.render(drawerEl.type, drawerEl.props);
+      let drawerTree = f.render(drawerEl.type, drawerEl.props);
 
       const banner = f.find(drawerTree, (n) => n.props?.className === 'pg-detail-lifecycle-notice');
       assert.ok(banner, `${label} (${lang}): renders lifecycle banner`);
       assert.equal(banner.props['data-lifecycle'], expectedState, `${label} (${lang})`);
       assert.match(text(banner), expectedRegex, `${label} (${lang})`);
 
-      // Local practice ("Start participation task") and controller handoff ("Hand off to controller") stay enabled!
-      const startBtn = f.find(drawerTree, buttonLabelled(startLabel));
-      assert.ok(startBtn, `${label} (${lang}): start task button exists`);
-      assert.equal(startBtn.props.disabled, undefined, `${label} (${lang}): start task button must stay enabled`);
+      // Local practice ("New standalone chat" inside secondary menu) and controller handoff ("Hand off to controller") stay enabled!
+      assert.equal(f.find(drawerTree, buttonLabelled(lang === 'zh' ? '开始参赛任务' : 'Start participation task')), undefined, `${label} (${lang}): no competing legacy start button`);
+      const moreBtn = f.find(drawerTree, (n) => n.type === 'button' && n.props['aria-label'] === moreLabel);
+      assert.ok(moreBtn, `${label} (${lang}): secondary start menu trigger exists`);
+      assert.equal(moreBtn.props.disabled, undefined, `${label} (${lang}): secondary start menu trigger must stay enabled`);
+      moreBtn.props.onClick();
+      drawerTree = f.render(drawerEl.type, drawerEl.props);
+      const standaloneItem = f.find(drawerTree, (n) => n.type === 'button' && n.props.role === 'menuitem');
+      assert.ok(standaloneItem, `${label} (${lang}): standalone chat menu item exists`);
+      assert.ok(text(standaloneItem).includes(standaloneLabel), `${label} (${lang}): standalone chat label`);
+      assert.equal(standaloneItem.props.disabled, undefined, `${label} (${lang}): standalone chat item must stay enabled`);
       const dispatchCmp = f.find(drawerTree, (n) => n.type?.name === 'DispatchChallengeButton');
       const dispatchBtn = f.render(dispatchCmp.type, dispatchCmp.props);
       assert.equal(text(dispatchBtn), dispatchLabel, `${label} (${lang})`);

@@ -1372,3 +1372,200 @@ test('controller handoff blocked notices including controller_history_unavailabl
     f.unmount(Main);
   }
 });
+
+test('drawer hands off directly to the selected top-bar workspace initialized controller without opening the confirmation modal', async (t) => {
+  focusDom(t);
+  const h = await controllerHandoffHarness(t, {
+    workspaceId: 'one',
+    workspaceItems: [
+      { workspaceId: 'one', title: 'DSH-Test', path: '/ws/dsh-test', sessionIds: ['main-one'] },
+      { workspaceId: 'two', title: 'Other', path: '/ws/other', sessionIds: ['main-two'] },
+    ],
+    inspections: { one: { ...existingController('main-one'), blank: false, controllers: [{ sessionId: 'main-one', index: 1, archived: false, blank: false }] } },
+    dispatch: admittedController,
+    query: (input) => (input.action === 'challenge'
+      ? challengeDetail()
+      : { ok: true, webBase: noticeScope, competitions: { items: [] }, challenges: { items: [challengeCard] } }),
+  });
+
+  const openDrawer = async () => {
+    const cat = h.catalog();
+    buttonLabeled(h.f, h.f.render(cat.type, cat.props), '查看详情').props.onClick();
+    const drawer = h.f.find(h.f.render(cat.type, cat.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
+    assert.ok(drawer);
+    await h.f.mount(drawer);
+    return { drawer, tree: h.f.render(drawer.type, drawer.props) };
+  };
+
+  // Primary CTA names the top-bar workspace and dispatches directly with zero confirmation modal.
+  const { tree } = await openDrawer();
+  const dispatchCmp = h.f.find(tree, (node) => node.type?.name === 'DispatchChallengeButton');
+  const dispatchBtn = h.f.render(dispatchCmp.type, dispatchCmp.props);
+  assert.equal(text(dispatchBtn), '交给 DSH-Test 主控');
+  await dispatchBtn.props.onClick();
+  assert.equal(h.modal(), undefined, 'direct handoff must not pop up the confirmation modal');
+  assert.equal(h.dispatchCalls().length, 1);
+  assert.deepEqual(h.dispatchCalls()[0], {
+    workspaceId: 'one',
+    sessionId: 'main-one',
+    challengeId: challengeCard.id,
+    requestId: h.dispatchCalls()[0].requestId,
+  });
+  assert.deepEqual(h.calls.at(-1), ['open', 'main-one']);
+  assert.equal(h.f.find(h.view(), buttonLabelled('主控')).props['aria-selected'], true);
+
+  // Switch back to Catalog; "交给其他工作区主控…" inside the ⋯ menu explicitly opens the modal.
+  h.f.find(h.view(), buttonLabelled('赛题')).props.onClick();
+  const second = await openDrawer();
+  const moreBtn = h.f.find(second.tree, (node) => node.type === 'button' && node.props['aria-label'] === '更多开题方式');
+  moreBtn.props.onClick();
+  const withMenu = h.f.render(second.drawer.type, second.drawer.props);
+  const items = findAll(h.f.find(withMenu, (node) => node.props?.role === 'menu'), (node) => node.type === 'button' && node.props.role === 'menuitem');
+  assert.equal(items.length, 2);
+  assert.match(text(items[0]), /交给其他工作区主控…/);
+  items[0].props.onClick();
+  assert.ok(h.modal(), 'Hand off to another workspace… must open the workspace confirmation modal');
+  assert.equal(h.dispatchCalls().length, 1, 'opening the modal dispatches nothing until confirmed');
+  h.modalButton('取消').props.onClick();
+
+  // "新建独立对话" ALWAYS opens the registered-workspace task confirmation modal (never bypasses workspace selection).
+  const third = await openDrawer();
+  h.f.find(third.tree, (node) => node.type === 'button' && node.props['aria-label'] === '更多开题方式').props.onClick();
+  const thirdMenu = h.f.render(third.drawer.type, third.drawer.props);
+  const standaloneItem = findAll(h.f.find(thirdMenu, (node) => node.props?.role === 'menu'), (node) => node.type === 'button' && node.props.role === 'menuitem')[1];
+  assert.match(text(standaloneItem), /新建独立对话/);
+  standaloneItem.props.onClick();
+  const { taskRequest } = h.f.registrations.get('playground.task-start').definition.inject().hooks;
+  assert.deepEqual(taskRequest.getSnapshot(), { id: challengeCard.id, title: challengeCard.titleZh, mode: 'participate' });
+  assert.equal(h.dispatchCalls().length, 1);
+});
+
+test('drawer preserves the confirmation modal when workspace is unselected or controller is absent, incomplete, blank, unknown-blank, archived, or notice-scoped, and falls back to modal on direct dispatch refusal', async (t) => {
+  focusDom(t);
+  for (const [label, workspaceId, inspection, extra] of [
+    ['no workspace selected', '', {}],
+    ['loading workspace registry', 'one', { one: { ...existingController('main-one'), blank: false } }, { workspacePhase: 'loading' }],
+    ['absent controller', 'one', { one: { kind: 'absent' } }],
+    ['incomplete controller', 'one', { one: { kind: 'incomplete', sessionId: 'partial' } }],
+    ['blank uninitialized controller', 'one', { one: { ...existingController('blank-1'), blank: true } }],
+    ['unconfirmed blank metadata', 'one', { one: existingController('unknown-blank') }],
+    ['archived controller', 'one', { one: { ...existingController('arch-1'), archived: true, blank: false } }],
+  ]) {
+    await t.test(label, async (sub) => {
+      const h = await controllerHandoffHarness(sub, {
+        workspaceId,
+        inspections: inspection,
+        ...extra,
+        dispatch: admittedController,
+        query: (input) => (input.action === 'challenge'
+          ? challengeDetail()
+          : { ok: true, webBase: noticeScope, competitions: { items: [] }, challenges: { items: [challengeCard] } }),
+      });
+      const cat = h.catalog();
+      buttonLabeled(h.f, h.f.render(cat.type, cat.props), '查看详情').props.onClick();
+      const drawer = h.f.find(h.f.render(cat.type, cat.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
+      await h.f.mount(drawer);
+      let drawerTree = h.f.render(drawer.type, drawer.props);
+
+      // Generic CTA label and no duplicate "Hand off to another workspace…" menu item.
+      const dispatchCmp = h.f.find(drawerTree, (node) => node.type?.name === 'DispatchChallengeButton');
+      const dispatchBtn = h.f.render(dispatchCmp.type, dispatchCmp.props);
+      assert.equal(text(dispatchBtn), '交给主控');
+      h.f.find(drawerTree, (node) => node.type === 'button' && node.props['aria-label'] === '更多开题方式').props.onClick();
+      drawerTree = h.f.render(drawer.type, drawer.props);
+      const items = findAll(h.f.find(drawerTree, (node) => node.props?.role === 'menu'), (node) => node.type === 'button' && node.props.role === 'menuitem');
+      assert.equal(items.length, 1, `${label}: menu must omit other-workspace item when direct handoff is inactive`);
+      assert.match(text(items[0]), /新建独立对话/);
+
+      // Clicking primary CTA opens the confirmation modal instead of dispatching directly.
+      dispatchBtn.props.onClick();
+      assert.ok(h.modal(), `${label}: primary CTA must open confirmation modal`);
+      assert.deepEqual(h.dispatchCalls(), []);
+    });
+  }
+
+  // Competition-notice coordination through the drawer must still require explicit modal confirmation.
+  await t.test('competition notice coordination through drawer', async (sub) => {
+    const noticeQ = noticeQuery({ kind: 'collection', competition: 'bohr-product', period: '5' });
+    const h = await controllerHandoffHarness(sub, {
+      workspaceId: 'one',
+      inspections: { one: { ...existingController('main-one'), blank: false } },
+      dispatch: admittedController,
+      query: (input) => (input.action === 'challenge' ? challengeDetail() : noticeQ(input)),
+    });
+    await buttonLabeled(h.f, await h.notices(), '协调参赛').props.onClick();
+    await h.f.mount(h.catalog());
+    const cat = h.catalog();
+    buttonLabeled(h.f, h.f.render(cat.type, cat.props), '查看详情').props.onClick();
+    const drawer = h.f.find(h.f.render(cat.type, cat.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
+    await h.f.mount(drawer);
+    const drawerTree = h.f.render(drawer.type, drawer.props);
+    const dispatchCmp = h.f.find(drawerTree, (node) => node.type?.name === 'DispatchChallengeButton');
+    const dispatchBtn = h.f.render(dispatchCmp.type, dispatchCmp.props);
+    assert.equal(text(dispatchBtn), '交给主控');
+    dispatchBtn.props.onClick();
+    assert.ok(h.modal(), 'notice-scoped drawer must open the confirmation modal');
+    assert.equal(h.modalWorkspace(), '');
+    assert.deepEqual(h.dispatchCalls(), []);
+  });
+
+  // Fallback to modal when direct dispatch is refused or throws.
+  for (const [label, dispatchImpl, expectedPattern, expectRecheck] of [
+    ['needs_choice', async () => ({ kind: 'blocked', code: 'needs_choice' }), /请确认工作区和主控后再交接/, true],
+    ['workspace_not_found', async () => ({ kind: 'blocked', code: 'workspace_not_found' }), /所选工作区已移除，请重新选择/, true],
+    ['controller_archived', async () => ({ kind: 'blocked', code: 'controller_archived', reason: '主控对话已归档，请先取消归档。' }), /主控对话已归档/, true],
+    ['controller_init_required', async () => ({ kind: 'blocked', code: 'controller_init_required', reason: '请先完成主控初始化。' }), /请先完成主控初始化/, true],
+    ['transport throw', async () => { throw new Error('transport lost'); }, /无法连接 DSH 服务/, false],
+  ]) {
+    await t.test(`direct fallback on ${label}`, async (sub) => {
+      const h = await controllerHandoffHarness(sub, {
+        workspaceId: 'one',
+        inspections: { one: { ...existingController('main-one'), blank: false } },
+        dispatch: dispatchImpl,
+        query: (input) => (input.action === 'challenge'
+          ? challengeDetail()
+          : { ok: true, webBase: noticeScope, competitions: { items: [] }, challenges: { items: [challengeCard] } }),
+      });
+      const cat = h.catalog();
+      buttonLabeled(h.f, h.f.render(cat.type, cat.props), '查看详情').props.onClick();
+      const drawer = h.f.find(h.f.render(cat.type, cat.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
+      await h.f.mount(drawer);
+      const drawerTree = h.f.render(drawer.type, drawer.props);
+      const dispatchCmp = h.f.find(drawerTree, (node) => node.type?.name === 'DispatchChallengeButton');
+      await h.f.render(dispatchCmp.type, dispatchCmp.props).props.onClick();
+      assert.ok(h.modal(), `${label}: refused direct dispatch must fall back to confirmation modal`);
+      assert.match(text(h.modal()), expectedPattern);
+      if (expectRecheck) assert.ok(h.modalButton('重新核对'), `${label}: modal offers recheck / workspace switching`);
+    });
+  }
+
+  // English localization of fallback messages for needs_choice and workspace_not_found in the rendered modal.
+  for (const [code, expectedEnglish] of [
+    ['needs_choice', /Confirm the workspace and controller before handing off\./],
+    ['workspace_not_found', /The selected workspace was removed\. Choose another\./],
+  ]) {
+    await t.test(`English direct fallback on ${code}`, async (sub) => {
+      const h = await controllerHandoffHarness(sub, {
+        workspaceId: 'one',
+        inspections: { one: { ...existingController('main-one'), blank: false } },
+        dispatch: async () => ({ kind: 'blocked', code }),
+        query: (input) => (input.action === 'challenge'
+          ? challengeDetail()
+          : { ok: true, webBase: noticeScope, competitions: { items: [] }, challenges: { items: [challengeCard] } }),
+      });
+      const renderMenu = () => renderPreferenceMenu(h.f, h.view(), 'language');
+      h.f.find(renderMenu(), (node) => node.props?.['aria-label'] === '界面语言').props.onClick();
+      h.f.find(renderMenu(), (node) => node.props?.role === 'menuitemradio' && /English/.test(text(node))).props.onClick();
+      const cat = h.catalog();
+      buttonLabeled(h.f, h.f.render(cat.type, cat.props), 'View details').props.onClick();
+      const drawer = h.f.find(h.f.render(cat.type, cat.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
+      await h.f.mount(drawer);
+      const drawerTree = h.f.render(drawer.type, drawer.props);
+      const dispatchCmp = h.f.find(drawerTree, (node) => node.type?.name === 'DispatchChallengeButton');
+      await h.f.render(dispatchCmp.type, dispatchCmp.props).props.onClick();
+      const modalText = text(h.modal());
+      assert.match(modalText, expectedEnglish);
+      assert.doesNotMatch(modalText, /[\u4e00-\u9fff]/, `English modal fallback must not leak CJK: ${modalText}`);
+    });
+  }
+});

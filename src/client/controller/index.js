@@ -670,9 +670,39 @@ function ControllerPanel(props) {
   };
   const handoffWorkspace = dispatchState?.coordination && dispatchState.workspaceId !== workspaceId ? undefined : selectedWorkspace;
   const selectedController = selectedWorkspace && inspection?.kind === 'existing' && !inspection.archived ? inspection.sessionId : '';
+  const workspaceControllers = Array.isArray(tasks?.controllers) && tasks.controllers.length
+    ? tasks.controllers
+    : Array.isArray(inspection?.controllers) && inspection.controllers.length
+      ? inspection.controllers
+      : expectedId ? [{ sessionId: expectedId, index: 1, archived: false, blank: inspection?.blank === true }] : [];
+  const controllerBlankState = (sessionId, fallbackBlank) => {
+    const live = sessionId ? sessions.byId?.[sessionId] : undefined;
+    if (typeof live?.blank === 'boolean') return live.blank;
+    const projectionBlank = live?.projectionValues?.sessionListMetadata?.blank;
+    if (typeof projectionBlank === 'boolean') return projectionBlank;
+    return typeof fallbackBlank === 'boolean' ? fallbackBlank : undefined;
+  };
+  const activeControllerBlank = controllerBlankState(selectedController, inspection?.blank);
+  const initializedControllers = workspaceControllers.filter((item) => {
+    if (!item || item.archived !== false || workspaces.archivedSessionIds?.includes(item.sessionId)) return false;
+    return controllerBlankState(item.sessionId, item.blank) === false;
+  });
+  const activeControllerEntry = initializedControllers.find((item) => item.sessionId === selectedController);
+  const directHandoffTarget = workspaces.phase === 'ready' && workspaces.state !== 'error'
+    && selectedWorkspace && selectedController && inspection?.archived === false && activeControllerBlank === false && !error
+    && !workspaces.archivedSessionIds?.includes(selectedController)
+    ? {
+      workspaceId,
+      workspaceName: selectedWorkspace.title?.trim() || workspaceId,
+      workspacePath: selectedWorkspace.path || '',
+      sessionId: selectedController,
+      controllerIndex: activeControllerEntry?.index,
+      controllerCount: Math.max(initializedControllers.length, 1),
+    }
+    : undefined;
   const canInitialize = selectedWorkspace && (inspection?.kind === 'absent' || inspection?.kind === 'incomplete');
   const needsRecheck = dispatchState?.phase === 'error' && dispatchState.workspaceId === workspaceId &&
-    (['controller_changed', 'controller_missing', 'controller_init_required', 'controller_archived', 'workspace_mismatch'].includes(dispatchState.code) ||
+    (['controller_changed', 'controller_missing', 'controller_init_required', 'controller_archived', 'workspace_mismatch', 'needs_choice', 'workspace_not_found', 'workspace_missing', 'directory_missing'].includes(dispatchState.code) ||
       dispatchState.coordination && ['controller_init_failed', 'controller_attach_failed', 'controller_open_failed'].includes(dispatchState.code) ||
       dispatchState.sessionId && inspection?.sessionId && dispatchState.sessionId !== inspection.sessionId);
   const recheckHandoff = () => {
@@ -742,23 +772,46 @@ function ControllerPanel(props) {
       if ((result.kind === 'accepted' || result.kind === 'linked') && result.sessionId === attempt.sessionId) {
         await openAfterDispatch({ ...attempt, linked: result.kind === 'linked', childIds: result.childIds, noticeKey: result.noticeKey });
       } else {
-        setDispatchState({ ...attempt, phase: 'error', code: result.code, message: result.reason || 'DSH 未确认接收请求，请重试。' });
+        setDispatchState({
+          ...attempt,
+          showDialog: true,
+          phase: 'error',
+          code: result.code,
+          message: result.reason || (result.code === 'needs_choice'
+            ? '请确认工作区和主控后再交接。'
+            : (result.code === 'workspace_not_found' || result.code === 'workspace_missing')
+              ? '所选工作区已移除，请重新选择。'
+              : 'DSH 未确认接收请求，请重试。'),
+        });
       }
     } catch (failure) {
-      setDispatchState({ ...attempt, phase: 'error', message: failure.message || '无法交给主控，请重试。' });
+      setDispatchState({ ...attempt, showDialog: true, phase: 'error', message: failure.message || '无法交给主控，请重试。' });
     } finally {
       dispatchControls.busy = false;
     }
   };
-  const startHandoff = (challenge, coordination, context) => {
+  const startHandoff = (challenge, coordination, context, options = {}) => {
     if (busy || dispatchControls.busy) return;
     if (coordination) {
       setDispatchState({ phase: 'guide', challenge, context, coordination, workspaceId: '', showDialog: true });
       return;
     }
     if (dispatchState?.phase === 'accepted' && dispatchState.challenge.id === challenge.id && dispatchState.workspaceId === workspaceId) return retryOpenAfterDispatch(dispatchState);
+    if (options?.direct && directHandoffTarget && !options.openDialog) {
+      const sameError = dispatchState?.phase === 'error' && dispatchState.challenge.id === challenge.id && dispatchState.workspaceId === directHandoffTarget.workspaceId;
+      if (sameError) {
+        setDispatchState({ ...dispatchState, showDialog: true });
+        return;
+      }
+      return sendChallenge(
+        { phase: 'sending', challenge, context, showDialog: false },
+        { workspaceId: directHandoffTarget.workspaceId, sessionId: directHandoffTarget.sessionId },
+        false,
+      );
+    }
     const retry = dispatchState?.phase === 'error' && dispatchState.challenge.id === challenge.id && dispatchState.workspaceId === workspaceId;
     if (!retry) setDispatchState({ phase: 'guide', challenge, context, showDialog: true });
+    else if (!dispatchState.showDialog) setDispatchState({ ...dispatchState, showDialog: true });
   };
   const coordinate = (target, notice) => {
     if (target.kind === 'challenge') return startHandoff({ id: target.challengeId, title: target.title }, { notice },
@@ -766,7 +819,12 @@ function ControllerPanel(props) {
     setCatalogNotice({ ...notice, target, visit: (catalogNotice?.visit ?? 0) + 1 });
     setView('catalog');
   };
-  const handoff = { state: dispatchState, start: (challenge, notice, context) => startHandoff(challenge, catalogNotice ? { notice } : undefined, context), catalogNotice };
+  const handoff = {
+    state: dispatchState,
+    direct: catalogNotice ? undefined : directHandoffTarget,
+    start: (challenge, notice, context, options) => startHandoff(challenge, catalogNotice ? { notice } : undefined, context, options),
+    catalogNotice,
+  };
   const selectHandoffWorkspace = (id) => {
     if (workspaceId !== id || dispatchState.coordination && dispatchState.workspaceId !== id) {
       setDispatchState({ phase: 'guide', challenge: dispatchState.challenge, context: dispatchState.context,
@@ -1207,11 +1265,6 @@ function ControllerPanel(props) {
     && pendingDraft.platformBase === configuredBase
     && (Date.now() - pendingDraft.createdAt) < PENDING_DRAFT_TTL_MS
     ? pendingDraft : null;
-  const workspaceControllers = Array.isArray(tasks?.controllers) && tasks.controllers.length
-    ? tasks.controllers
-    : Array.isArray(inspection?.controllers) && inspection.controllers.length
-      ? inspection.controllers
-      : expectedId ? [{ sessionId: expectedId, index: 1, archived: false, blank: inspection?.blank === true }] : [];
   const taskCountsByController = {};
   for (const item of taskRows ?? []) {
     const owner = item?.ownerControllerId;
@@ -1369,7 +1422,7 @@ function ControllerPanel(props) {
       homeView ? h(HomePanel, { sections: homeSections, renderFactorySlot, query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
         inspection, controllerId: homeController, taskRows, controllerRows: progressRows, taskSessions: homeTaskSessions, webBase: configuredBase,
         requestTask: props.requestTask,
-        handoff: { state: dispatchState, start: (challenge) => startHandoff(challenge, undefined, { webBase: configuredBase }) },
+        handoff: { state: dispatchState, direct: directHandoffTarget, start: (challenge, options) => startHandoff(challenge, undefined, { webBase: configuredBase }, options) },
         actions: { browse, controller: showController, submissions: () => selectTab('submissions'),
           settings: openSettings, versions: showVersion, recheck: () => setRetry(retry + 1),
           focusWorkspace: () => workspacePicker.current?.focus() } }) : null,
@@ -1460,7 +1513,11 @@ function ControllerPanel(props) {
     showHandoffDialog ? h(ControllerHandoffDialog, { state: dispatchState, workspaces, workspace: handoffWorkspace, busy: handoffBusy,
       inspection: handoffWorkspace ? inspection : null, inspectionFailed: Boolean(error), inspectController, query: props.query, checkAttempt: retry, taskCount: handoffTaskCount,
       selectWorkspace: selectHandoffWorkspace, addTaskWorkspace: props.addTaskWorkspace, message: handoffMessage, action: handoffAction,
-      close: () => { if (!dispatchControls.busy) setDispatchState(null); } }) : null);
+      close: () => {
+        if (dispatchControls.busy) return;
+        if (needsRecheck) setRetry((value) => value + 1);
+        setDispatchState(null);
+      } }) : null);
 
 }
 

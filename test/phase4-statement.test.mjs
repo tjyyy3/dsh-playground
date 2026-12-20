@@ -170,14 +170,36 @@ test('overview omits heading-led summaries and absent progress without redundant
   assert.ok(find(h.view(), (node) => node.props?.className === 'pg-detail-progress-grid'));
 });
 
-test('participation is primary only when the drawer has no controller handoff', async (t) => {
-  for (const handoff of [undefined, { start() {} }]) {
-    await t.test(handoff ? 'with handoff' : 'without handoff', (t) => {
-      const h = drawerHarness(t, { handoff, requestTask() {} });
-      assert.equal(button(h.view(), 'Start participation task').props.className,
-        handoff ? 'pg-button' : 'pg-button pg-primary');
-    });
-  }
+test('standalone chat is primary without controller handoff and lives in the secondary menu when handoff is available', async (t) => {
+  await t.test('without handoff', (t) => {
+    const h = drawerHarness(t, { handoff: undefined, requestTask() {} });
+    const standalone = button(h.view(), 'New standalone chat');
+    assert.ok(standalone);
+    assert.equal(standalone.props.className, 'pg-button pg-primary');
+    assert.equal(button(h.view(), 'More start options'), undefined);
+  });
+  await t.test('with handoff', (t) => {
+    const requested = [];
+    const h = drawerHarness(t, { handoff: { start() {} }, requestTask: (value) => requested.push(value) });
+    let tree = h.view();
+    assert.equal(button(tree, 'Start participation task'), undefined);
+    assert.equal(button(tree, 'New standalone chat'), undefined);
+    const trigger = button(tree, 'More start options');
+    assert.ok(trigger);
+    assert.equal(trigger.props['aria-haspopup'], 'menu');
+    assert.equal(trigger.props['aria-expanded'], false);
+    trigger.props.onClick();
+    tree = h.view();
+    const menu = find(tree, (node) => node.props?.role === 'menu');
+    assert.ok(menu);
+    const item = find(menu, (node) => node.type === 'button' && node.props.role === 'menuitem');
+    assert.ok(item);
+    assert.match(text(item), /New standalone chat/);
+    assert.match(text(item), /Open an isolated chat without the controller/);
+    item.props.onClick();
+    assert.equal(h.closed(), 1);
+    assert.deepEqual(requested, [{ id: 'safe-statement', title: 'Statement fixture', mode: 'participate' }]);
+  });
 });
 
 test('statement opens directly and passes the complete original content to the host factory', async (t) => {

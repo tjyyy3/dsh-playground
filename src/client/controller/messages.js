@@ -66,6 +66,7 @@ const controllerMessages = new Map([
   ['协作记录请求已失效。', 'The collaboration link request has expired.'],
   ['已复制路径', 'Path copied'],
   ['无法复制，请选择文本后复制。', 'Could not copy. Select the text and copy it manually.'],
+  ['请确认工作区和主控后再交接。', 'Confirm the workspace and controller before handing off.'],
 ]);
 
 export function controllerMessage(value) {
