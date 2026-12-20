@@ -317,7 +317,10 @@ test('contest alerts read standalone cards from the official overview and skip e
     noticeSeasons: async () => [], noticeHub: async () => [
       { slug: 'hub-alias', nameEn: 'Hub contest', hasPage: true }, { slug: 'future-masters', nameEn: 'Separate hub contest', hasPage: true },
     ] };
-  files.set(firstEntry, firstBundle + overviewSource());
+  files.set(firstEntry, firstBundle + overviewSource(`
+    {id: "materials-card", track: "research", title: "材料科研专项赛", description: "", enterTarget: "competition/dpa-eval/overview"},
+    {id: "industries-card", track: "research", title: "未来产业专项赛", description: "", enterTarget: "competition/FutureIndustries"},
+  `));
   const baseline = await readCompetitionNotices(client);
   assert.ok(baseline.sources.includes('overview'));
   assert.deepEqual(baseline.items.filter((item) => item.source === 'overview'), []);
@@ -994,4 +997,156 @@ test('groups Scientific Facilities periods by the website\'s research directions
   const unreadableUnit = pkuBundle(true).replace('{key: "writing", title: {zh: "写作", en: "Writing"}}', 'unknownGroup');
   assert.deepEqual((await readBundle(bohrBundle(true) + facilities + unreadableUnit))[pku],
     { periods: [...extendedPkuPeriods.slice(0, 2), ungrouped(extendedPkuPeriods[2])] });
+});
+
+test('disambiguates Scientific Facilities periods when another contest shares the same period-table schema', async () => {
+  const futureContestPeriods = `
+    const fStart = "2026-12-21T20:00+08:00", fEnd = "2026-12-28T20:00+08:00";
+    const futurePeriods = [{key: "p1", name: {zh: "预赛阶段", en: "Preliminary round"}, openAt: fStart, endAt: fEnd}];
+  `;
+  // 1. Disambiguated by a top-level function joining the Scientific Facilities period and question tables.
+  const viaFunction = facilitiesBundle(true) + futureContestPeriods +
+    'function renderSfEvents() { return [...rQ].reverse().map((p) => xJ.filter((q) => q.period === p.key).length); }';
+  assert.deepEqual((await readBundle(viaFunction))[scientificFacilities], { periods: publishedFacilitiesPeriods });
+
+  // 2. Disambiguated by the Scientific Facilities overview card referencing its period table (including with `...status()` spreads after `id`).
+  const viaOverview = facilitiesBundle(true) + futureContestPeriods + overviewSource(
+    '{id: "scientific-facilities", track: "knight", startAt: aK, endAt: fmt(Math.max(...rQ.map(p => Date.parse(p.endAt ?? "")))), ...status(), title: "大科学装置专项赛", description: "", enterTarget: "competition/ScientificFacilities"},' +
+    '{id: "future-industries", track: "knight", startAt: fStart, endAt: fEnd, ...status(), title: "未来产业专项赛", description: "", enterTarget: "competition/FutureIndustries"},',
+  );
+  assert.deepEqual((await readBundle(viaOverview))[scientificFacilities], { periods: publishedFacilitiesPeriods });
+
+  // 3. Mere co-reference, dead branches, loose equality, generators, shadowed callback params, class fields,
+  // ambiguous joins, duplicate overview cards, and conflicting join vs overview signals all fail closed.
+  for (const [reason, bad] of [
+    ['co-reference without join', facilitiesBundle(true) + futureContestPeriods +
+      'function summary() { return xJ.length + futurePeriods.length; }'],
+    ['dead-branch conditional receiver', facilitiesBundle(true) + futureContestPeriods +
+      'function deadBranch() { return (false ? futurePeriods : other).map((p) => xJ.filter((q) => q.period === p.key)); }'],
+    ['dead-branch logical &&', facilitiesBundle(true) + futureContestPeriods +
+      'function deadAnd() { return false && futurePeriods.map((p) => xJ.filter((q) => q.period === p.key)); }'],
+    ['dead-branch nullish ??', facilitiesBundle(true) + futureContestPeriods +
+      'function deadNullish() { return 0 ?? futurePeriods.map((p) => xJ.filter((q) => q.period === p.key)); }'],
+    ['dead-branch predicate &&', facilitiesBundle(true) + futureContestPeriods +
+      'function deadPred() { return futurePeriods.map((p) => xJ.filter((q) => false && q.period === p.key)); }'],
+    ['generator callback', facilitiesBundle(true) + futureContestPeriods +
+      'function genJoin() { return futurePeriods.map(function*(p) { return xJ.filter((q) => q.period === p.key); }); }'],
+    ['class shadowing in predicate', facilitiesBundle(true) + futureContestPeriods +
+      'function classShadow() { return futurePeriods.map((p) => xJ.filter((q) => { class p {} return q.period === p.key; })); }'],
+    ['hoisted var shadowing table', facilitiesBundle(true) + futureContestPeriods +
+      'function varShadow() { return futurePeriods.map((p) => { if (cond) { var xJ = []; } return xJ.filter((q) => q.period === p.key); }); }'],
+    ['loose equality', facilitiesBundle(true) + futureContestPeriods +
+      'function looseEq() { return rQ.map((p) => xJ.filter((q) => q.period == p.key)); }'],
+    ['shadowed first param', facilitiesBundle(true) + futureContestPeriods +
+      'function notJoined(rQ) { return rQ.map((p) => xJ.filter((q) => q.period === p.key).length); }'],
+    ['shadowed second callback param', facilitiesBundle(true) + futureContestPeriods +
+      'function shadowSecond() { return futurePeriods.map((p, xJ) => xJ.filter((q) => q.period === p.key)); }'],
+    ['class PropertyDefinition decoy on overview card', facilitiesBundle(true) + futureContestPeriods + overviewSource(
+      '{id: "scientific-facilities", track: "knight", ...status(), decoy: (() => { class C { futurePeriods = 1; } return C; })(), title: "大科学装置专项赛", description: "", enterTarget: "competition/ScientificFacilities"},')],
+    ['ambiguous joins', facilitiesBundle(true) + futureContestPeriods +
+      'function both() { return rQ.map((p) => xJ.filter((q) => q.period === p.key)) + futurePeriods.map((p) => xJ.filter((q) => q.period === p.key)); }'],
+    ['conflicting join vs overview card with spread', viaOverview +
+      'function wrongJoin() { return futurePeriods.map((p) => xJ.filter((q) => q.period === p.key)); }'],
+    ['duplicate SF overview cards with spread', viaFunction + overviewSource(
+      '{id: "scientific-facilities", track: "knight", ...status(), endAt: fmt(rQ), title: "大科学装置专项赛", description: "", enterTarget: "competition/ScientificFacilities"},' +
+      '{id: "scientific-facilities", track: "knight", endAt: fmt(futurePeriods), title: "大科学装置专项赛", description: "", enterTarget: "competition/ScientificFacilities"},')],
+  ]) {
+    assert.deepEqual((await readBundle(bad))[scientificFacilities], unavailable, reason);
+  }
+
+  // 4. Both signals agreeing (join + overview card) succeeds, including parameter defaults with body var and destructuring targets.
+  const agreedSignals = viaOverview +
+    'function renderSf({ items = rQ } = {}) { var rQ = []; return items.length; }' +
+    'function renderReal() { return [...rQ].reverse().map((p) => xJ.filter((q) => q.period === p.key).length); }';
+  assert.deepEqual((await readBundle(agreedSignals))[scientificFacilities], { periods: publishedFacilitiesPeriods });
+  const paramDefaultCard = facilitiesBundle(true) + futureContestPeriods + overviewSource(
+    '{id: "scientific-facilities", track: "knight", ...status(), endAt: ((x = rQ) => { var rQ = []; return x; })(), title: "大科学装置专项赛", description: "", enterTarget: "competition/ScientificFacilities"},',
+  );
+  assert.deepEqual((await readBundle(paramDefaultCard))[scientificFacilities], { periods: publishedFacilitiesPeriods });
+});
+
+test('decodes Bohr monthly linked groups through a loopback proxy while keeping foreign and non-loopback checks strict', async () => {
+  const monthlyWithCanonicalLinks = (link = 'https://play.bohrium.com/challenge/month-01/guide') => weeklyBundle()
+    .replace('const Ss=', 'const month="2026-12",from="2026-12-02T21:00:00+08:00",until="2027-01-01T00:00:00+08:00";\n' +
+      'const rows=Object.freeze([{key:"reading",links:["https://play.bohrium.com/challenge/month-02/guide",' + JSON.stringify(link) + ']},' +
+        '{key:"plugins",links:["https://play.bohrium.com/challenge/plugin-01"]}]);\n' +
+      'function fromLink(e){return e.match(/\\/challenge\\/([^/]+)/)[1]}\n' +
+      'const monthly=Object.freeze(rows.map(({key:e,links:n})=>Object.freeze({key:e,challengeIds:Object.freeze(n.map(fromLink))})));\n' +
+      'const Ss=')
+    .replace('slots:n2(t2,null)}]', 'slots:n2(t2,null)},' +
+      '{slug:month,labelZh:"12月赛",startAt:from,endAt:until,layout:"trackGroups",groups:monthly,bonusId:null,copy:"p4",slots:n2(monthly,null)}]');
+
+  async function readVia(baseUrl, bundle) {
+    const reader = createCompetitionSchedulesReader({
+      baseUrl,
+      decodeRetryMs: 0,
+      async readText(url) {
+        return url.pathname === '/contests' ? page(firstEntry) : bundle;
+      },
+    });
+    return (await reader.read())[bohrProduct];
+  }
+
+  // Loopback proxy accepts canonical play.bohrium.com links (with or without /guide).
+  const proxied = await readVia('http://127.0.0.1:43100/api', monthlyWithCanonicalLinks());
+  assert.equal(proxied.stale, undefined);
+  assert.deepEqual(proxied.periods.map(({ slug }) => slug), ['3', '4', '2026-12']);
+  assert.deepEqual(proxied.periods.at(-1).challengeIds, ['month-02', 'month-01', 'plugin-01']);
+
+  // Loopback proxy still rejects arbitrary foreign origins and malformed challenge links.
+  for (const invalid of ['https://elsewhere.test/challenge/month-01', 'https://play.bohrium.com/challenge/month-01/extra',
+    'https://play.bohrium.com/challenge/month-01?x=1', 'https://play.bohrium.com/challenge/month%2F01']) {
+    assert.deepEqual(await readVia('http://127.0.0.1:43100/api', monthlyWithCanonicalLinks(invalid)), unavailable, invalid);
+  }
+
+  // Non-loopback origins stay strictly same-origin and reject play.bohrium.com links.
+  assert.deepEqual((await readBundle(monthlyWithCanonicalLinks()))[bohrProduct], unavailable);
+});
+
+test('decodes overview cards with nested static copy members and nested template routes', async () => {
+  const { reader, files } = fixture();
+  const extra = `
+    const evalSlug = "dpa-eval";
+    const evalBase = \`competition/\${evalSlug}\`;
+    const evalRoute = \`\${evalBase}/overview\`;
+    const blockedRoute = \`\${evalBase}/admin\`;
+    const evalCopy = Object.freeze({
+      zh: { landing: { title: "DPA 材料专项赛", intro: "国产 GPU 材料物理挑战" } },
+      en: { landing: { title: "DPA Materials Contest", intro: "Materials physics on domestic GPUs" } },
+    });
+  `;
+  const source = extra + overviewSource(`
+    {id: "dpa-eval", track: "deploy", title: evalCopy.zh.landing.title, titleEn: evalCopy.en.landing.title,
+      description: evalCopy.zh.landing.intro, descriptionEn: evalCopy.en.landing.intro, enterTarget: evalRoute},
+    {id: "non-overview-subpath", track: "deploy", title: "Subpath", description: "", enterTarget: blockedRoute},
+  `);
+  files.set(firstEntry, firstBundle + source);
+  const { overview } = await reader.read({ includeOverview: true });
+  assert.deepEqual(overview.find((card) => card.id === 'dpa-eval'), {
+    id: 'dpa-eval',
+    pagePath: 'competition/dpa-eval/overview',
+    titleZh: 'DPA 材料专项赛',
+    title: 'DPA Materials Contest',
+    summaryZh: '国产 GPU 材料物理挑战',
+    summary: 'Materials physics on domestic GPUs',
+  });
+  assert.equal(overview.some((card) => card.id === 'non-overview-subpath'), false);
+
+  // Cyclic bindings, trailing spreads, computed keys, or accessors shadowing a static copy property fail safely.
+  for (const bad of [
+    'const a = b, b = a;' + overviewSource('{id: "cycle", track: "deploy", title: a, description: "", enterTarget: "competition/cycle"},'),
+    'const spreadCopy = { zh: { title: "Shadowed", ...dyn } };' +
+      overviewSource('{id: "spread", track: "deploy", title: spreadCopy.zh.title, description: "", enterTarget: "competition/spread"},'),
+    'const computedCopy = { zh: { title: "Safe", [dynamicKey]: "Override" } };' +
+      overviewSource('{id: "computed", track: "deploy", title: computedCopy.zh.title, description: "", enterTarget: "competition/computed"},'),
+    'const dupComputedCopy = { zh: { title: "Safe", ["title"]: "Override" } };' +
+      overviewSource('{id: "dup-computed", track: "deploy", title: dupComputedCopy.zh.title, description: "", enterTarget: "competition/dup-computed"},'),
+    'const getterCopy = { zh: { get title() { return "Dynamic"; } } };' +
+      overviewSource('{id: "getter", track: "deploy", title: getterCopy.zh.title, description: "", enterTarget: "competition/getter"},'),
+  ]) {
+    const fresh = fixture();
+    fresh.files.set(firstEntry, firstBundle + bad);
+    const result = await fresh.reader.read({ includeOverview: true });
+    assert.equal(result.overview, undefined);
+  }
 });
