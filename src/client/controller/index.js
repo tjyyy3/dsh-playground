@@ -3,7 +3,6 @@ import { ChallengeActionBar } from './solution-picker.js';
 import { msg, usePluginLanguage, useThemeClass } from '../shared/preferences.js';
 import { resolveText } from '../shared/locale.js';
 import * as React from 'react';
-import { PlaygroundIcon } from '../shared/brand-icon.js';
 import { h } from '../shared/react.js';
 import { workspaceOptions } from '../shared/workspaces.js';
 import { webRootOf } from '../shared/web-address.js';
@@ -16,12 +15,15 @@ import { ReleaseStatusPanel, ReleaseIndicator, ReleaseUpgradeNotice } from '../s
 import { controllerMessage } from './messages.js';
 import { codexCss, ExternalCodexChats } from './codex-chats.js';
 import { ControllerHandoffDialog, noticeHandoffCopy } from './handoff.js';
-import { ControllerStarterScope, resolveControllerStarterContext } from './starters.js';
+import { resolveControllerStarterContext } from './starters.js';
+import { ControllerSession, ControllerSessionContent, TRAJECTORY_VIEW_ID, controllerBrand, controllerHeader, refreshIcon, lineIcon } from './session-panel.js';
+import { useControllerTaskSnapshot } from './use-controller-tasks.js';
 import { CompetitionNotices, CompetitionNoticeSetting, useCompetitionNoticeReader, useNoticeEnabled } from './competition-notices.js';
 import { controllerPanelCss } from './styles.js';
 import { HomePanel, useHomeSections } from '../home/index.js';
 import { controllerNativeAddresses, knownTaskStates, playgroundTaskSessions, resolveControllerDestination } from '../tasks/sessions.js';
 import { AuthoringPanel } from '../authoring/index.js';
+import { Universe } from '../universe/index.js';
 import { challengeProgress } from './challenge-progress.js';
 import { calendarTime, taskState, taskTone } from './task-presentation.js';
 import { ControllerAttention, ControllerResultsReader, ControllerRailSchedule, QUICK_LIST_DEFAULT_HEIGHT, QUICK_LIST_MAX_HEIGHT, QUICK_LIST_MIN_HEIGHT, RailProjectionReader, SelectedTaskInspector, WorkspaceTaskQuickList, controllerWorkflowTasks, mergeControllerResults } from './right-rail.js';
@@ -37,122 +39,7 @@ import { matchingSubmissionChange, needsQuotaDecision, submissionBelongsTo, subm
 const noSubscription = () => () => {};
 const noSnapshot = () => undefined;
 
-function lineIcon(path, size = 16, viewBox = '0 0 16 16') {
-  return h('svg', { width: size, height: size, viewBox, fill: 'none', stroke: 'currentColor', strokeWidth: 1.3,
-    strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: path }));
-}
-
-const refreshIcon = (size) => lineIcon('M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75', size);
-
-function controllerBrand(onClick, label = msg('Playground 首页', 'Playground home')) {
-  return h('button', { type: 'button', className: 'pg-controller-brand', onClick, 'aria-label': label },
-    h(PlaygroundIcon, { size: 26 }),
-    h('strong', null, 'Playground'), h('small', null, 'DSH'));
-}
-
-function controllerHeader(sessionId, viewSwitch, telemetry, switcher) {
-  return h('div', { className: 'pg-controller-chat-head' },
-    h('h2', { title: sessionId, className: switcher ? 'pg-sr-only' : undefined }, msg('工作区主控', 'Workspace controller')),
-    switcher || null,
-    telemetry, viewSwitch);
-}
-
-const TRAJECTORY_VIEW_ID = 'trajectory';
-const controllerViews = [['chat', () => msg('对话', 'Chat')], [TRAJECTORY_VIEW_ID, () => msg('轨迹', 'Trajectory')]].map(([id, label]) => ({
-  id, label, slots: { views: ({ renderSlot }) => renderSlot('conversation.session', { view: id }) },
-}));
-const [chatView, trajectoryView] = controllerViews;
-
-function ControllerSession({ sessionId, useSession, useConversation, useSessions, renderSlot, expectedId, onPromote, busy, stage, onStageChange, map, telemetry, switcher, delegationNotice, starterContext, pendingDraft, onPendingDraftResult, onDismissPendingDraft }) {
-  usePluginLanguage();
-  const session = useSession((value) => value);
-  const conversation = useConversation((value) => value);
-  const blank = useSessions((value) => sessionId === undefined ? undefined : value.byId[sessionId]?.blank);
-  if (!expectedId) return sessionId && onPromote ? h('button', { className: 'pg-button', disabled: busy, onClick: () => onPromote(sessionId) }, msg('把当前对话设为主控', 'Use this chat as the controller')) : null;
-  if (sessionId !== expectedId) return h('div', { className: 'pg-controller-placeholder', role: 'status' }, msg('正在打开所选主控对话…', 'Opening the selected controller chat…'));
-  if (session?.openState === 'error') return h('div', { className: 'pg-controller-placeholder pg-controller-error', role: 'alert' }, msg('无法加载主控对话，请重新打开。', 'Could not load the controller chat. Reopen it to try again.'));
-  if (!session || !conversation) return h('div', { className: 'pg-controller-placeholder', role: 'status' }, msg('正在加载主控对话…', 'Loading controller chat…'));
-  const shellPhase = conversation.activeTargets.size > 0 || !session.blank && !session.awaitingFirstTurn || session.running
-    ? 'active' : session.promptAttempted ? 'engaging' : 'blank';
-  const settling = shellPhase === 'blank' && session.openState === 'loading' && blank !== true
-    || session.subagent?.address.mode === 'continuable' && session.subagent.parentAvailable === undefined;
-  const hero = shellPhase === 'blank' && (session.openState === 'open' || blank === true);
-  return renderSlot('playground.controller.content', { expectedId, stage, onStageChange, map, delegationNotice, starterContext,
-    ...(switcher ? { switcher } : {}),
-    ...(pendingDraft ? { pendingDraft, onPendingDraftResult, onDismissPendingDraft } : {}),
-    telemetry: telemetry && h(CollaborationTelemetry, { ...telemetry.props,
-      controllerRunning: telemetry.props.controllerRunning || session.running === true }),
-    phase: settling ? 'settling' : hero ? 'hero' : 'active', hero,
-    canSwitchView: shellPhase === 'active' && !settling });
-}
-
-function ControllerSessionContent({ sessionId, expectedId, initializeDraft, phase, hero, useControllerTrajectory, useStore, renderFactorySlot, stage, onStageChange, map, telemetry, switcher, delegationNotice, starterContext, pendingDraft, onPendingDraftResult, onDismissPendingDraft }) {
-  usePluginLanguage();
-  const trajectoryAvailable = useControllerTrajectory?.((value) => value) ?? false;
-  const viewRequest = useStore?.((value) => value.viewRequest);
-  const [localStage, setLocalStage] = React.useState(null);
-  const [copiedPending, setCopiedPending] = React.useState(null);
-  const requested = stage ?? (localStage?.sessionId === sessionId ? localStage.view : 'chat');
-  const setStage = onStageChange ?? ((view) => setLocalStage({ sessionId, view }));
-  const showTrajectory = trajectoryAvailable;
-  const displayed = requested === 'map' || requested === 'trajectory' && showTrajectory ? requested : 'chat';
-  React.useEffect(() => {
-    if (showTrajectory && viewRequest?.view === TRAJECTORY_VIEW_ID) setStage('trajectory');
-  }, [sessionId, showTrajectory, viewRequest]);
-  React.useEffect(() => {
-    if (!pendingDraft || pendingDraft.fallback || displayed !== 'chat' || phase === 'settling' || sessionId !== expectedId) return;
-    if (typeof initializeDraft !== 'function') {
-      onPendingDraftResult?.(pendingDraft.id, 'blocked');
-      return;
-    }
-    const result = initializeDraft(sessionId, pendingDraft.prompt);
-    onPendingDraftResult?.(pendingDraft.id, result);
-  }, [pendingDraft?.id, pendingDraft?.fallback, displayed, phase, sessionId, expectedId, initializeDraft]);
-  const revealedPending = Boolean(pendingDraft?.fallback && copiedPending?.id === pendingDraft.id && copiedPending.status === 'failed');
-  const pendingDraftFallback = pendingDraft?.fallback ? h('div', {
-    className: 'pg-controller-delegation-notice',
-    role: 'status',
-    'data-revealed': revealedPending ? 'true' : undefined,
-  },
-    h('strong', null, msg('分析指令已就绪', 'Analysis prompt ready')),
-    h('span', { title: pendingDraft.prompt }, revealedPending
-      ? pendingDraft.prompt
-      : msg('输入框暂不可自动预填，可复制后粘贴发送给主控。', 'Could not prefill the composer. Copy and paste the prompt to the controller.')),
-    h('button', { type: 'button', className: 'pg-button', onClick: async () => {
-      try {
-        if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
-        await navigator.clipboard.writeText(pendingDraft.prompt);
-        setCopiedPending({ id: pendingDraft.id, status: 'copied' });
-      } catch {
-        setCopiedPending({ id: pendingDraft.id, status: 'failed' });
-      }
-    } }, copiedPending?.id === pendingDraft.id && copiedPending.status === 'copied'
-      ? msg('✓ 已复制', '✓ Copied')
-      : revealedPending
-        ? msg('请选中复制', 'Select to copy')
-        : msg('复制提示词', 'Copy prompt')),
-    h('button', { type: 'button', className: 'pg-controller-icon', 'aria-label': msg('关闭提示', 'Dismiss notice'),
-      onClick: () => onDismissPendingDraft?.() }, lineIcon('M4 4l8 8M12 4l-8 8'))) : null;
-  const view = displayed === 'trajectory' ? trajectoryView : chatView;
-  const choices = [['chat', msg('对话', 'Chat')], ['map', msg('协同图谱', 'Collaboration map')],
-    ...(showTrajectory ? [['trajectory', msg('轨迹', 'Trajectory')]] : [])];
-  return h(React.Fragment, null,
-    controllerHeader(sessionId, h('div', { className: 'pg-controller-view-switch', role: 'group', 'aria-label': msg('主控视图', 'Controller view') },
-      choices.map(([id, label]) => h('button', { key: id, className: 'pg-button', type: 'button', 'aria-pressed': displayed === id,
-        'aria-label': label, onClick: () => setStage(id) },
-        h('span', { className: 'pg-controller-view-label' }, label),
-        h('span', { className: 'pg-controller-view-short', 'aria-hidden': true },
-          id === 'map' ? msg('协同图谱', 'Map') : id === 'trajectory' ? msg('轨迹', 'Trace') : label)))), telemetry, switcher),
-    delegationNotice,
-    pendingDraftFallback,
-    h('div', { className: 'pg-controller-native-stage', style: { display: displayed === 'map' ? 'none' : 'flex' } },
-    h(ControllerStarterScope, { sessionId, initializeDraft, starterContext,
-      enabled: displayed === 'chat' && phase !== 'settling' && sessionId === expectedId },
-    renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, { slots: view.slots }))),
-    h('div', { className: 'pg-controller-map-stage', hidden: displayed !== 'map' }, map));
-}
-
-const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'author'];
+const PRIMARY_TABS = ['home', 'controller', 'catalog', 'submissions', 'universe', 'author'];
 
 function ControllerPanel(props) {
   const themeClass = useThemeClass('pg-controller');
@@ -231,6 +118,7 @@ function ControllerPanel(props) {
   };
   const [authorWorkspaceId, setAuthorWorkspaceId] = React.useState(() => props.authoringMemory?.workspaceId || '');
   const authoringView = view === 'author';
+  const universeView = view === 'universe';
   const [releaseVisit, setReleaseVisit] = React.useState(0);
   const [helpOpen, setHelpOpen] = React.useState(false);
   const [releaseAvailable, setReleaseAvailable] = React.useState(null);
@@ -425,14 +313,18 @@ function ControllerPanel(props) {
       chat.inert = false;
     };
   }, [view, showTasks, pane]);
-  const [taskSnapshot, setTaskSnapshot] = React.useState(null);
+  const [includeChallengeId, setIncludeChallengeId] = React.useState('');
   // Keep the last verified list across panel remounts, scoped to this plugin instance.
   const savedTasks = props.controllerSelection.taskSnapshot;
   const cachedTasks = savedTasks?.workspaceId === workspaceId && savedTasks.sessionId === expectedId ? savedTasks : null;
-  const [includeChallengeId, setIncludeChallengeId] = React.useState('');
-  const tasks = taskSnapshot?.workspaceId === workspaceId && taskSnapshot.sessionId === expectedId ? taskSnapshot.value : null;
   const [retry, setRetry] = React.useState(0);
   const [taskRetry, setTaskRetry] = React.useState(0);
+  const tasksVisible = workbenchActive && view === 'controller';
+  const { taskSnapshot, setTaskSnapshot } = useControllerTaskSnapshot({
+    workspaceId, expectedId, tasksVisible, controllerTasks, includeChallengeId, taskRetry,
+    controllerSelection: props.controllerSelection, controllerTaskChanges: props.controllerTaskChanges, workspaceSessionIdsRef,
+  });
+  const tasks = taskSnapshot?.workspaceId === workspaceId && taskSnapshot.sessionId === expectedId ? taskSnapshot.value : null;
   const selectWorkspace = (id) => {
     if (id === workspaceId) return;
     autoLandingRef.current.pending = false;
@@ -497,117 +389,6 @@ function ControllerPanel(props) {
     }).catch((failure) => { if (!abort.signal.aborted) setError(failure.message); });
     return () => abort.abort();
   }, [workspaceId, retry]);
-  React.useEffect(() => {
-    setTaskSnapshot((current) => current?.workspaceId === workspaceId && current.sessionId === expectedId ? current : null);
-  }, [workspaceId, expectedId]);
-  const tasksVisible = workbenchActive && view === 'controller';
-  const taskReadScope = useRequestScope([workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskRetry]);
-  React.useEffect(() => {
-    if (!tasksVisible || !workspaceId || !expectedId || !controllerTasks) return;
-    let queued = false;
-    const refresh = async () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (taskReadScope.pending('tasks')) { queued = true; return; }
-      const read = taskReadScope.begin('tasks');
-      if (!read) return;
-      try {
-        const value = await controllerTasks({ workspaceId, sessionId: expectedId, ...(includeChallengeId && { includeChallengeId }) }, read.signal);
-        if (read.isCurrent()) {
-          const snapshot = { workspaceId, sessionId: expectedId, value, updatedAt: Date.now() };
-          if (value?.kind === 'ready') props.controllerSelection.taskSnapshot = snapshot;
-          setTaskSnapshot(snapshot);
-        }
-      } catch {
-        if (read.isCurrent()) setTaskSnapshot({ workspaceId, sessionId: expectedId, value: { kind: 'unavailable' } });
-      } finally {
-        const current = read.isCurrent();
-        read.finish();
-        if (current && queued) { queued = false; void refresh(); }
-      }
-    };
-    const changes = props.controllerTaskChanges;
-    const snapshotRevisions = (snapshot) => {
-      if (!snapshot || typeof snapshot !== 'object') return { structural: snapshot, activity: snapshot };
-      const { byId, phase, projectionsBySession } = snapshot;
-      const projection = (id) => projectionsBySession?.[id]?.values ?? byId?.[id]?.projectionValues;
-      const parent = projection(expectedId);
-      const children = parent?.subagentCatalog ?? [];
-      const saved = props.controllerSelection.taskSnapshot;
-      const rows = saved?.workspaceId === workspaceId && saved.sessionId === expectedId ? saved.value.rows : [];
-      const taskIds = [...new Set([...children.map(({ id }) => id),
-        ...(rows ?? []).filter(({ source }) => source !== 'controller-direct').map(({ childId }) => childId)])];
-      const knownWorkspaceIds = workspaceSessionIdsRef.current;
-      const workspaceSessionIdsList = [...new Set([
-        ...(knownWorkspaceIds ?? []),
-        ...Object.values(byId ?? {}).filter((session) => session && session.workspaceId === workspaceId).map((session) => session.id),
-      ])].filter((id) => id && id !== expectedId).sort();
-      const structural = JSON.stringify([phase, parent?.subagentCatalog, parent?.playgroundController, parent?.playgroundControllerNotices,
-        parent?.playgroundObserved, byId?.[expectedId]?.workspaceId, byId?.[expectedId]?.running,
-        taskIds.map((id) => {
-          const child = projection(id);
-          return [id, byId?.[id]?.running, child?.subagentTiming?.active?.since,
-            child?.subagentTiming?.lastTurnCompleted, taskAttemptIds(child?.playgroundTask)];
-        }),
-        workspaceSessionIdsList.map((id) => {
-          const sibling = projection(id);
-          return [id, byId?.[id]?.running, byId?.[id]?.displayTitle,
-            sibling?.playgroundController, sibling?.subagentCatalog, sibling?.playgroundControllerNotices,
-            sibling?.playgroundTask?.task?.challengeId, sibling?.playgroundTask?.task?.baseUrl,
-            sibling?.playgroundObserved?.latest];
-        })]);
-      const activity = JSON.stringify(taskIds.map((id) => {
-        const child = projection(id);
-        return [id, byId?.[id]?.updatedAt, child?.turnOutline];
-      }));
-      return { structural, activity };
-    };
-    let observed = snapshotRevisions(changes?.getSnapshot());
-    let activityWindowOpen = true;
-    let dirty = false;
-    const stop = changes?.subscribe(() => {
-      const next = snapshotRevisions(changes.getSnapshot());
-      const structuralChanged = next.structural !== observed.structural;
-      const activityChanged = next.activity !== observed.activity;
-      observed = next;
-      if (structuralChanged) {
-        dirty = false;
-        activityWindowOpen = false;
-        void refresh();
-        return;
-      }
-      if (!activityChanged) return;
-      if (activityWindowOpen) {
-        activityWindowOpen = false;
-        dirty = false;
-        void refresh();
-      } else {
-        dirty = true;
-      }
-    });
-    const timer = setInterval(() => {
-      if (!changes?.getSnapshot() || dirty) {
-        dirty = false;
-        activityWindowOpen = false;
-        void refresh();
-      } else {
-        activityWindowOpen = true;
-      }
-    }, 4000);
-    const onVisibility = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      dirty = false;
-      activityWindowOpen = false;
-      void refresh();
-    };
-    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', onVisibility);
-    void refresh();
-    return () => {
-      stop?.();
-      clearInterval(timer);
-      taskReadScope.abort('tasks');
-      if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onVisibility);
-    };
-  }, [workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskReadScope, props.controllerTaskChanges, props.controllerSelection]);
   const selectController = (sessionId, extra = {}) => {
     setInspection((previous) => ({ ...previous, kind: 'existing', sessionId, archived: false, ...extra }));
     props.controllerSelection.sessionId = sessionId;
@@ -1030,6 +811,14 @@ function ControllerPanel(props) {
     setView('submissions', { followValidation: false });
     return true;
   };
+  // A star in the participation universe opens the Submit tab on that challenge's attempt.
+  const openUniverseAttempt = (challengeId, attempt) => {
+    if (!challengeId) return;
+    selectSubmissionManually();
+    setSubmissionDestination({ challengeId, baseUrl: configuredBase, account: taskAccount, workspaceId,
+      ...(attempt ? { attempt: { id: attempt.id, challengeId, baseUrl: configuredBase } } : {}) });
+    setView('submissions', { followValidation: false });
+  };
   const validations = validationFlow.entries.filter((entry) => entry.controllerId === expectedId);
   const composerValidations = validations.filter(({ composerRequest }) => composerRequest)
     .sort((a, b) => b.composerRequest.seq - a.composerRequest.seq);
@@ -1397,7 +1186,7 @@ function ControllerPanel(props) {
           } }, h('option', { value: '' }, msg('选择工作区', 'Select workspace')), workspaceOptions(workspaces.items),
           authoringView ? null : h('option', { value: '__add_workspace__', disabled: busy }, msg('添加工作区…', 'Add workspace…')))),
       h('nav', { className: 'pg-controller-tabs', role: 'tablist', 'aria-label': msg('Playground 导航', 'Playground navigation'), onKeyDown: (event) => { const ids = PRIMARY_TABS; const index = Math.max(0, ids.indexOf(view)); if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const next = event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length; selectTab(ids[next]); event.currentTarget.querySelectorAll('[role=tab]')[next]?.focus(); } },
-        [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')], ['author', msg('出题', 'Author')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, ...(id === 'author' ? [title, h('small', { className: 'pg-author-beta', style: { fontSize: '10px', marginInlineStart: '5px', fontWeight: 400 }, 'aria-label': msg('测试版', 'Beta') }, 'Beta')] : [title])))),
+        [['home', msg('首页', 'Home')], ['controller', msg('主控', 'Controller')], ['catalog', msg('赛题', 'Challenges')], ['submissions', msg('提交', 'Submissions')], ['universe', msg('参赛宇宙', 'Universe')], ['author', msg('出题', 'Author')]].map(([id, title]) => h('button', { key: id, className: 'pg-controller-tab', role: 'tab', tabIndex: view === id ? 0 : -1, 'aria-selected': view === id, onClick: () => selectTab(id) }, ...(id === 'author' ? [title, h('small', { className: 'pg-author-beta', style: { fontSize: '10px', marginInlineStart: '5px', fontWeight: 400 }, 'aria-label': msg('测试版', 'Beta') }, 'Beta')] : [title])))),
       h('div', { className: 'pg-controller-account' },
         homeView ? h('div', { className: 'pg-preference pg-overview-refresh' },
           h('button', { type: 'button', className: 'pg-controller-icon', 'aria-labelledby': homeRefreshLabelId,
@@ -1461,7 +1250,8 @@ function ControllerPanel(props) {
       h(SettingsPage, { active: view === 'settings', brand: controllerBrand(closeSettings, msg('返回工作台', 'Back to workbench')), onBack: closeSettings,
         checks: props.releaseChecks, configuredBase, authStatus, authReason, credentialDrift, query: props.query, cliUpdate, cliResult, checkCli, releaseAvailable, releaseVisit,
         diagnostics: props.diagnostics, diagnosticRelease },
-        h(AuthStatusPanel, { ...props, settings: true, active: view === 'settings', onStatusChange: updateAuthStatus }),
+        h(AuthStatusPanel, { ...props, settings: true, active: view === 'settings', onStatusChange: updateAuthStatus,
+          onOpenUniverse: () => selectTab('universe') }),
         view === 'settings' ? h(CompetitionNoticeSetting, { memory: props.noticeMemory, enabled: noticeEnabled }) : null,
         view === 'settings' ? h(ReleaseStatusPanel, { query: props.query, checks: props.releaseChecks,
           setReleaseChannel: props.setReleaseChannel,
@@ -1478,6 +1268,8 @@ function ControllerPanel(props) {
         onHandoffChallenge: (challenge) => startHandoff(challenge, undefined, { webBase: configuredBase }),
         onOpenController: showController,
         onBrowseCatalog: browse } : { handoff, catalogDestination, controllerRows: progressRows }) })) : null),
+      universeView ? h(Universe, { query: props.query, accountId: taskAccount, webBase: configuredBase,
+        openAttempt: openUniverseAttempt, onSignIn: openSettings, copyText: props.copyText }) : null,
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
         authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory }) : null,
