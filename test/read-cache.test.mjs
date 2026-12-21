@@ -471,6 +471,80 @@ test('malformed replacement bundle preserves persisted overview fallback on disk
   assert.equal(recovered.overviewStale, undefined);
 });
 
+for (const [label, brokenSource] of [
+  ['unparsable syntax error', 'const broken = ['],
+  ['valid JS with zero decodable tables', 'const unrelated = 1;'],
+]) {
+  test(`completely malformed replacement bundle (${label}) persists fallbacks and never revives obsolete overview as fresh within freshMs`, async (t) => {
+    const diskDir = await tempCacheDir(t, 'playground-sched-allbad-');
+    let clock = Date.parse('2026-11-10T12:00:00+08:00');
+    t.mock.method(Date, 'now', () => clock);
+
+    const page = (entry) => `<!doctype html><head><script type="module" src="${entry}"></script></head>`;
+    const v1Bundle = `
+      const slots = Object.freeze([{key: "a", challengeId: "weekly-1"}]);
+      const bohr = Object.freeze([{slug: "1", labelZh: "第一期", startAt: "2026-10-21T16:00:00+08:00", endAt: "2026-12-31T16:00:00+08:00", layout: "challenges", slots}]
+        .map(p => Object.freeze({ ...p, challengeIds: Object.freeze(p.slots.map(s => s.challengeId).filter(Boolean)) })));
+      const sfP = [{key: "p1", name: {zh: "第一期"}, openAt: "2026-10-21", endAt: "2026-12-31"}];
+      const sfQ = [{code: "Q1", period: "p1", direction: "optics", challengeId: "sf-1"}];
+      const pkuT = [{key: "science", name: {zh: "科学挑战", en: "Science"}, desc: {zh: "科学", en: "Science"}}];
+      const pkuU = [{id: "science-1", track: "science", name: {zh: "第一期", en: "Round 1"}, startAt: "2026-10-21T16:00:00+08:00", endAt: "2026-12-31T16:00:00+08:00", challenges: [{id: "pku-1"}]}];
+      const overviewCards = [{id: "quantum-old", track: "research", title: "旧量子赛", titleEn: "Old Quantum", description: "", enterTarget: "questions/quantum-old"}];
+    `;
+
+    // 1. Reader 1 decodes v1 and persists to disk.
+    let activeEntry = '/assets/bundle-v1.js';
+    const bundles = new Map([
+      ['/assets/bundle-v1.js', v1Bundle],
+      ['/assets/bundle-broken.js', brokenSource],
+    ]);
+    const reader1 = createCompetitionSchedulesReader({
+      baseUrl: 'https://play.example',
+      readCache: createReadCache({ diskDir, now: () => clock }),
+      readText: async (url) => (url.pathname.endsWith('.js') ? bundles.get(url.pathname) : page(activeEntry)),
+    });
+    const first = await reader1.read({ revalidate: true, includeOverview: true });
+    assert.equal(first.overview[0].id, 'quantum-old');
+    assert.equal(first.overviewStale, undefined);
+    await reader1.flush();
+
+    // 2. Replacement bundle is completely malformed (0 decoded tables); persists { entryUrl: broken, snapshots: {}, fallbacks }.
+    activeEntry = '/assets/bundle-broken.js';
+    const afterBroken = await reader1.read({ revalidate: true, includeOverview: true });
+    assert.equal(afterBroken['bohr-product'].stale, true);
+    assert.deepEqual(afterBroken['bohr-product'].periods[0].challengeIds, ['weekly-1']);
+    assert.equal(afterBroken.overview[0].id, 'quantum-old');
+    assert.equal(afterBroken.overviewStale, true);
+    await reader1.flush();
+
+    // 3. Cold restart within freshMs (10s later) must NOT revive v1 as fresh; overview stays stale and skipped by notices.
+    clock += 10_000;
+    const restartReader = createCompetitionSchedulesReader({
+      baseUrl: 'https://play.example',
+      readCache: createReadCache({ diskDir, now: () => clock }),
+      readText: async () => { throw new Error('offline'); },
+    });
+    const cached = await restartReader.read({ revalidate: false, includeOverview: true });
+    assert.equal(cached['bohr-product'].stale, true);
+    assert.deepEqual(cached['bohr-product'].periods[0].challengeIds, ['weekly-1']);
+    assert.equal(cached.overview[0].id, 'quantum-old');
+    assert.equal(cached.overviewStale, true);
+
+    const revalidatedOffline = await restartReader.read({ revalidate: true, includeOverview: true });
+    assert.equal(revalidatedOffline.overview[0].id, 'quantum-old');
+    assert.equal(revalidatedOffline.overviewStale, true);
+
+    const notices = await readCompetitionNotices({
+      baseUrl: 'https://play.example',
+      getCompetitionSchedules: (options) => restartReader.read(options),
+      noticeSeasons: async () => [],
+      noticeHub: async () => [],
+    });
+    assert.equal(notices.sources.includes('overview'), false);
+    assert.equal(notices.items.some((item) => item.source === 'overview'), false);
+  });
+}
+
 test('catalog readCache deduplicates concurrent reads, isolates accounts, and skips persisting gated challenges', async (t) => {
   const diskDir = await tempCacheDir(t, 'playground-cat-');
   const readCache = createReadCache({ diskDir });
