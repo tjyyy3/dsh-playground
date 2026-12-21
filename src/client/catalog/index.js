@@ -228,12 +228,12 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     setStatus(['输入学科后按回车筛选', 'Enter a discipline and press Enter to filter']);
   };
   const handleReadFailure = (kind, requestedFilters, error, refresh = false) => {
-    if (requestedFilters.period && error?.reason === 'period_not_available') {
+    if (requestedFilters.period && (error?.reason === 'period_not_available' || error?.reason === 'competition_has_no_periods')) {
       setPeriod(''); setGroup('');
       return readFirstPage({ ...requestedFilters, period: '', group: '' }, { refresh, notice: ['之前选择的分期已不在列表中，已改为显示全部期。', 'The selected period is no longer listed. Showing all periods.'] });
     }
     // The fresh official schedule cannot give this group now; the reason does not say why.
-    if (requestedFilters.group && error?.reason === 'group_not_available') {
+    if (requestedFilters.group && (error?.reason === 'group_not_available' || error?.reason === 'competition_has_no_groups')) {
       setGroup('');
       // A competition the website groups without periods has no 本期 to fall back to, only its own list.
       return readFirstPage({ ...requestedFilters, group: '' }, { refresh,
@@ -659,6 +659,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
             msg('只看收藏', 'Saved only'), bookmarks.length ? ` (${bookmarks.length})` : ''))),
       selectedCompetition?.periodsStale ? h('p', { className: 'pg-note', role: 'status' }, msg('赛程暂未同步，当前显示已有分期。', 'The schedule is out of date. Showing available periods.')) : null,
       selectedCompetition?.groupsStale ? h('p', { className: 'pg-note', role: 'status' }, msg('官方分类暂未同步，当前显示已有分类。', 'The official groups could not be refreshed. Showing the available groups.')) : null,
+      selectedCompetition?.overviewStale ? h('p', { className: 'pg-note', role: 'status' }, msg('官网赛事列表暂未同步，当前显示已缓存的赛事信息。', 'Website contest list could not be refreshed. Showing cached contest details.')) : null,
       // Wraps onto further lines in a narrow column, so every group stays reachable.
       groups.length ? h('div', { className: 'pg-catalog-groups', role: 'group', 'aria-label': msg('按分类筛选', 'Filter by group') },
         h('button', { type: 'button', className: 'pg-group-chip', 'aria-pressed': !group, onClick: () => chooseGroup('') }, msg('全部', 'All'),

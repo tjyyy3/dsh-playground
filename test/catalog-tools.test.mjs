@@ -1014,3 +1014,55 @@ test('catalog() passes includeOverview: true and returns empty overviewOnly meta
   assert.equal(afterRemoval.competition, undefined);
   assert.equal(afterRemoval.competitionTable.some((item) => item.id === 'overview:fresh-lab'), false);
 });
+
+test('overview contest deduplication against API seasons is identical on page 1 and page 2', async () => {
+  const seasons = [{ slug: 's5', name: 'Spring Cup', nameZh: '春季赛', status: 'active' }];
+  const overview = [
+    { id: 's5-card', pagePath: 'competition/s5/overview', titleZh: '春季赛重复卡片', title: 'S5 Dup Card' },
+    { id: 'quantum-2027', pagePath: 'competition/quantum-2027', titleZh: '量子前沿赛', title: 'Quantum Frontier' },
+  ];
+  const { challenges } = toolsFor({
+    listCompetitions: async () => ({ items: seasons }),
+    schedules: { overview },
+  });
+
+  // Duplicate of API season s5 is rejected identically on page 1 and page 2.
+  for (const page of [1, 2]) {
+    const dup = await challenges.execute({ competition: 'overview:s5-card', page }, exec);
+    assert.deepEqual([dup.ok, dup.error?.reason], [false, 'unknown_competition'], `page ${page} must deduplicate against API seasons`);
+  }
+
+  // Genuine unknown overview contest succeeds identically on page 1 and page 2.
+  for (const page of [1, 2]) {
+    const valid = await challenges.execute({ competition: 'overview:quantum-2027', page }, exec);
+    assert.deepEqual([valid.ok, valid.overviewOnly, valid.competition?.id, valid.items], [true, true, 'overview:quantum-2027', []], `page ${page}`);
+  }
+});
+
+test('untrusted website overview titles escape Markdown links, images, backticks, angle brackets, pipes, and standalone CR', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-20T12:00:00+08:00'));
+  const hostileTitle = 'Title [Official page](https://evil.example) ![img](https://evil.example/x.png) `cmd` <https://evil.example> | cell\rInjected';
+  const overview = [{
+    id: 'hostile-md',
+    pagePath: 'competition/hostile-md',
+    titleZh: hostileTitle,
+    title: hostileTitle,
+    startAt: '2026-12-18T20:00:00+08:00',
+  }];
+  const { competitions, challenges } = toolsFor({ schedules: { overview } });
+  const table = await competitions.execute({ view: 'contests' }, exec);
+  const contestsRendered = text(competitions, table);
+  const listResult = await challenges.execute({ competition: 'overview:hostile-md' }, exec);
+  const listRendered = text(challenges, listResult);
+
+  for (const [label, rendered] of [['formatContests', contestsRendered], ['formatContestList', listRendered]]) {
+    assert.equal(rendered.includes('\r'), false, `${label}: standalone CR must be stripped`);
+    assert.doesNotMatch(rendered, /(?<!\\)\[Official page\]\(https:\/\/evil\.example\)/, `${label}: Markdown link must be escaped`);
+    assert.doesNotMatch(rendered, /(?<!\\)!\[img\]\(https:\/\/evil\.example\/x\.png\)/, `${label}: Markdown image must be escaped`);
+    assert.match(rendered, /\\\[Official page\\\]\\\(https:\/\/evil\.example\\\)/, `${label}: escaped link text preserved`);
+    assert.match(rendered, /\\!\\\[img\\\]\\\(https:\/\/evil\.example\/x\.png\\\)/, `${label}: escaped image text preserved`);
+    assert.match(rendered, /\\`cmd\\`/, `${label}: backticks must be escaped`);
+    assert.match(rendered, /\\<https:\/\/evil\.example\\>/, `${label}: angle brackets must be escaped`);
+    assert.match(rendered, /\\\| cell Injected/, `${label}: pipe escaped and CR replaced with space`);
+  }
+});

@@ -366,6 +366,23 @@ test('the catalog query accepts a competition only by an id of the built-in tabl
   }
   assert.equal(schema.safeParse({ action: 'catalog', competition: 'overview:quantum-2027', period: '1' }).success, false);
   assert.equal(schema.safeParse({ action: 'catalog', competition: 'overview:quantum-2027', group: 'slides' }).success, false);
+  const overviewPeriodIssue = schema.safeParse({ action: 'catalog', competition: 'overview:quantum-2027', period: '1' })
+    .error.issues.find((issue) => issue.path.join('.') === 'period');
+  const overviewGroupIssue = schema.safeParse({ action: 'catalog', competition: 'overview:quantum-2027', group: 'slides' })
+    .error.issues.find((issue) => issue.path.join('.') === 'group');
+  assert.equal(overviewPeriodIssue?.message, 'competition_has_no_periods');
+  assert.equal(overviewGroupIssue?.message, 'competition_has_no_groups');
+
+  // Direct workflow.catalog / service.query calls also return structured invalid_argument reasons without Chinese prose.
+  const workflow = createWorkflow({ ctx: {}, client: { baseUrl: 'https://example.test/api' } });
+  const directServices = new Map();
+  registerWorkbenchQueries({ provide: (key, value) => directServices.set(key, value), typert: { register() {} } }, workflow);
+  const directPeriod = await directServices.get('playgroundQueries').query({ action: 'catalog', competition: 'overview:quantum-2027', period: '1' }, new AbortController().signal);
+  const directGroup = await directServices.get('playgroundQueries').query({ action: 'catalog', competition: 'overview:quantum-2027', group: 'slides' }, new AbortController().signal);
+  assert.deepEqual([directPeriod.ok, directPeriod.error.code, directPeriod.error.reason], [false, 'invalid_argument', 'competition_has_no_periods']);
+  assert.deepEqual([directGroup.ok, directGroup.error.code, directGroup.error.reason], [false, 'invalid_argument', 'competition_has_no_groups']);
+  assert.doesNotMatch(directPeriod.error.message, /[\u4e00-\u9fff]/);
+  assert.doesNotMatch(directGroup.error.message, /[\u4e00-\u9fff]/);
   // Only the catalog action takes a competition; tag and challenge ids are not query fields.
   assert.equal(schema.safeParse({ action: 'auth', competition: 'agent' }).success, false);
   assert.equal(schema.safeParse({ action: 'catalog', tag: 'product-arena' }).success, false);

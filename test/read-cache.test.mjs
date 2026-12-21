@@ -290,15 +290,18 @@ test('competition-schedules disk SWR hydrates cold restarts without re-downloadi
   await reader3.pendingRevalidation();
   assert.deepEqual(calls3, ['/contests'], 'background revalidation checks tiny HTML and skips downloading unchanged 2 MB bundle');
 
-  // Outage on explicit refresh keeps disk-hydrated periods as stale-if-error
+  // Outage on explicit refresh keeps disk-hydrated periods and overview as stale-if-error
   const reader4 = createCompetitionSchedulesReader({
     baseUrl: 'https://play.example',
     readCache: createReadCache({ diskDir, now: () => clock }),
     async readText() { throw new Error('offline'); },
   });
-  const outage = await reader4.read({ refresh: true });
+  const outage = await reader4.read({ refresh: true, includeOverview: true });
   assert.equal(outage['bohr-product'].stale, true);
   assert.deepEqual(outage['bohr-product'].periods[0].challengeIds, ['weekly-1']);
+  assert.equal(outage.overviewStale, true);
+  assert.equal(outage.overview[0].id, 'quantum-disk');
+  assert.equal(outage.overview[0].title, 'Quantum Disk Contest');
 });
 
 test('catalog readCache deduplicates concurrent reads, isolates accounts, and skips persisting gated challenges', async (t) => {

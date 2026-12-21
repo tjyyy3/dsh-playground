@@ -1150,3 +1150,57 @@ test('decodes overview cards with nested static copy members and nested template
     assert.equal(result.overview, undefined);
   }
 });
+
+test('failed schedule refresh preserves last-known-good overview for catalog while keeping notices fresh-only', async () => {
+  const { reader, files } = fixture();
+  const extra = '{id: "quantum-keep", track: "research", title: "量子保持赛", titleEn: "Quantum Keep", description: "", enterTarget: "questions/quantum-keep"},';
+  files.set(firstEntry, firstBundle + overviewSource(extra));
+
+  const client = {
+    baseUrl: pageUrl.origin,
+    getCompetitionSchedules: (options) => reader.read(options),
+    listCompetitions: async () => ({ items: [] }),
+    listChallenges: async () => { throw new Error('must not call listChallenges'); },
+    noticeSeasons: async () => [],
+    noticeHub: async () => [],
+  };
+  const { catalog } = createCatalog({ client });
+
+  // Warm in-memory overview snapshot.
+  const fresh = await catalog({ competition: 'overview:quantum-keep' }, { signal: new AbortController().signal });
+  assert.equal(fresh.ok, true);
+  assert.equal(fresh.overviewOnly, true);
+  assert.equal(fresh.competition.id, 'overview:quantum-keep');
+  assert.equal(fresh.competition.overviewStale, undefined);
+  assert.equal((await readCompetitionNotices(client)).sources.includes('overview'), true);
+
+  // Transient page outage: reader keeps last-known-good overview marked overviewStale: true.
+  files.set(pageUrl.pathname, '<p>Unavailable</p>');
+  const duringOutage = await reader.read({ revalidate: true, includeOverview: true });
+  assert.equal(duringOutage.overviewStale, true);
+  assert.equal(duringOutage.overview.some((card) => card.id === 'quantum-keep'), true);
+
+  // Catalog keeps the discovered contest instead of vanishing/resetting; notices ignores stale overview.
+  const catalogDuringOutage = await catalog({ competition: 'overview:quantum-keep' }, { signal: new AbortController().signal });
+  assert.equal(catalogDuringOutage.ok, true);
+  assert.equal(catalogDuringOutage.overviewOnly, true);
+  assert.equal(catalogDuringOutage.competition.id, 'overview:quantum-keep');
+  assert.equal(catalogDuringOutage.competition.overviewStale, true);
+  assert.equal(catalogDuringOutage.competitionTable.some((item) => item.id === 'overview:quantum-keep'), true);
+  const noticesDuringOutage = await readCompetitionNotices(client);
+  assert.equal(noticesDuringOutage.sources.includes('overview'), false);
+  assert.equal(noticesDuringOutage.items.some((item) => item.source === 'overview'), false);
+
+  // Malformed replacement bundle also keeps last-known-good overview stale, then recovers cleanly.
+  files.set(pageUrl.pathname, page(nextEntry));
+  files.set(nextEntry, nextBundle);
+  const malformed = await reader.read({ revalidate: true, includeOverview: true });
+  assert.equal(malformed.overviewStale, true);
+  assert.equal(malformed.overview.some((card) => card.id === 'quantum-keep'), true);
+
+  files.set(nextEntry, nextBundle + overviewSource(extra));
+  const recovered = await reader.read({ revalidate: true, includeOverview: true });
+  assert.equal(recovered.overviewStale, undefined);
+  assert.equal(recovered.overview.some((card) => card.id === 'quantum-keep'), true);
+  assert.equal((await readCompetitionNotices(client)).sources.includes('overview'), true);
+});
