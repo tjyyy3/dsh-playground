@@ -215,7 +215,7 @@ function ControllerPanel(props) {
   }, [hasWorkspaceWork, inspection, workspaceId]);
   const [dismissedDelegationNotices, setDismissedDelegationNotices] = React.useState(() => props.controllerSelection.dismissedDelegationNotices ?? []);
   const homeView = view === 'home';
-  const [homeSections, refreshHome, refreshingHome, homeRefreshDisabled] = useHomeSections(homeView ? props.query : null);
+  const [homeSections, refreshHome, refreshingHome, homeRefreshDisabled] = useHomeSections(workbenchActive && homeView ? props.query : null);
   const homeRefreshLabelId = React.useId();
   const setView = (next, { followValidation = true } = {}) => {
     autoLandingRef.current.pending = false;
@@ -433,12 +433,38 @@ function ControllerPanel(props) {
   const tasks = taskSnapshot?.workspaceId === workspaceId && taskSnapshot.sessionId === expectedId ? taskSnapshot.value : null;
   const [retry, setRetry] = React.useState(0);
   const [taskRetry, setTaskRetry] = React.useState(0);
-  const selectWorkspace = (id) => {
+  const workspaceIdRef = React.useRef(workspaceId);
+  workspaceIdRef.current = workspaceId;
+  const pendingTargetRef = React.useRef(null);
+  const controllerMutationRef = React.useRef({ seq: 0, unmounted: false });
+  React.useEffect(() => {
+    controllerMutationRef.current.unmounted = false;
+    return () => {
+      controllerMutationRef.current.unmounted = true;
+      controllerMutationRef.current.seq += 1;
+    };
+  }, []);
+  const beginControllerMutation = (targetWorkspaceId) => {
+    pendingTargetRef.current = null;
+    const seq = ++controllerMutationRef.current.seq;
+    return () => !controllerMutationRef.current.unmounted
+      && controllerMutationRef.current.seq === seq
+      && workspaceIdRef.current === targetWorkspaceId;
+  };
+  const selectWorkspace = (id, { preserveTarget = false } = {}) => {
     if (id === workspaceId) return;
+    controllerMutationRef.current.seq += 1;
+    workspaceIdRef.current = id;
+    setBusy(false);
     autoLandingRef.current.pending = false;
     props.retainControllerDraft?.(expectedId);
     props.controllerSelection.workspaceId = id;
-    props.controllerSelection.sessionId = '';
+    if (!preserveTarget) {
+      pendingTargetRef.current = null;
+      props.controllerSelection.sessionId = '';
+    } else if (pendingTargetRef.current?.workspaceId === id && pendingTargetRef.current.sessionId) {
+      props.controllerSelection.sessionId = pendingTargetRef.current.sessionId;
+    }
     setExpectedId('');
     setInspection(null);
     setError('');
@@ -454,8 +480,16 @@ function ControllerPanel(props) {
   React.useEffect(() => {
     if (!targetWorkspaceId) return;
     setView('controller');
-    if (targetWorkspaceId !== workspaceId) selectWorkspace(targetWorkspaceId);
-    else if (controllerTarget.sessionId !== expectedId) setRetry(retry + 1);
+    const requestedSessionId = controllerTarget.sessionId || '';
+    const switchingWorkspace = targetWorkspaceId !== workspaceId;
+    const switchingSession = Boolean(requestedSessionId) && (switchingWorkspace || requestedSessionId !== expectedId);
+    pendingTargetRef.current = switchingSession ? { workspaceId: targetWorkspaceId, sessionId: requestedSessionId } : null;
+    if (switchingWorkspace) {
+      selectWorkspace(targetWorkspaceId, { preserveTarget: Boolean(requestedSessionId) });
+    } else {
+      if (requestedSessionId) props.controllerSelection.sessionId = requestedSessionId;
+      if (requestedSessionId !== expectedId) setRetry((value) => value + 1);
+    }
     props.clearControllerTarget(controllerTarget);
   }, [controllerTarget, targetWorkspaceId]);
   React.useEffect(() => {
@@ -481,10 +515,23 @@ function ControllerPanel(props) {
     setExpectedId(''); setInspection(null); setError('');
     if (!workspaceId) return;
     const abort = new AbortController();
-    const preferredSessionId = (props.controllerSelection.workspaceId === workspaceId && props.controllerSelection.sessionId)
+    const pendingTarget = pendingTargetRef.current?.workspaceId === workspaceId ? pendingTargetRef.current : null;
+    const requestedSessionId = pendingTarget?.sessionId || '';
+    const preferredSessionId = requestedSessionId
+      || (props.controllerSelection.workspaceId === workspaceId && props.controllerSelection.sessionId)
       || loadActiveController(workspaceId) || undefined;
     inspectController({ workspaceId, ...(preferredSessionId ? { preferredSessionId } : {}) }, abort.signal).then(async (value) => {
       if (abort.signal.aborted) return;
+      if (pendingTarget && pendingTargetRef.current === pendingTarget) pendingTargetRef.current = null;
+      if (requestedSessionId && (value.kind !== 'existing' || value.archived || value.sessionId !== requestedSessionId)) {
+        const requestedEntry = value.controllers?.find((item) => item.sessionId === requestedSessionId);
+        if (props.controllerSelection.sessionId === requestedSessionId) props.controllerSelection.sessionId = '';
+        setInspection(requestedEntry?.archived ? { ...value, archived: true, sessionId: requestedSessionId } : value);
+        setError(requestedEntry?.archived
+          ? msg('主控对话已归档，请先取消归档。', 'The controller chat is archived. Unarchive it to continue.')
+          : msg('无法打开所选主控对话，可能已归档或不属于当前工作区。', 'Could not open the requested controller chat. It may be archived or no longer belong to this workspace.'));
+        return;
+      }
       setInspection(value);
       if (value.kind !== 'existing' || value.archived) return;
       try { await openControllerChat(value.sessionId); }
@@ -494,7 +541,12 @@ function ControllerPanel(props) {
         saveActiveController(workspaceId, value.sessionId);
         setExpectedId(value.sessionId);
       }
-    }).catch((failure) => { if (!abort.signal.aborted) setError(failure.message); });
+    }).catch((failure) => {
+      if (!abort.signal.aborted) {
+        if (pendingTarget && pendingTargetRef.current === pendingTarget) pendingTargetRef.current = null;
+        setError(failure.message);
+      }
+    });
     return () => abort.abort();
   }, [workspaceId, retry]);
   React.useEffect(() => {
@@ -608,55 +660,68 @@ function ControllerPanel(props) {
       if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onVisibility);
     };
   }, [workspaceId, expectedId, controllerTasks, includeChallengeId, tasksVisible, taskReadScope, props.controllerTaskChanges, props.controllerSelection]);
-  const selectController = (sessionId, extra = {}) => {
+  const selectController = (sessionId, extra = {}, targetWorkspaceId = workspaceId) => {
     setInspection((previous) => ({ ...previous, kind: 'existing', sessionId, archived: false, ...extra }));
     props.controllerSelection.sessionId = sessionId;
-    saveActiveController(workspaceId, sessionId);
+    saveActiveController(targetWorkspaceId, sessionId);
     setExpectedId(sessionId);
   };
   const open = async () => {
+    if (!workspaceId || busy || dispatchControls.busy) return;
+    const targetWorkspaceId = workspaceId;
+    const isCurrent = beginControllerMutation(targetWorkspaceId);
     setBusy(true); setError('');
     try {
-      const result = await openController({ workspaceId, createIfMissing: true });
+      const result = await openController({ workspaceId: targetWorkspaceId, createIfMissing: true });
+      if (!isCurrent()) return;
       if (result.kind !== 'opened') setError(result.reason);
       else {
         await openControllerChat(result.sessionId);
-        selectController(result.sessionId, { blank: result.blank === true });
+        if (!isCurrent()) return;
+        selectController(result.sessionId, { blank: result.blank === true }, targetWorkspaceId);
         if (result.created) setRetry((value) => value + 1);
       }
-    } catch (failure) { setError(failure.message); }
-    finally { setBusy(false); }
+    } catch (failure) { if (isCurrent()) setError(failure.message); }
+    finally { if (isCurrent()) setBusy(false); }
   };
   const switchController = async (nextSessionId) => {
     if (!workspaceId || !nextSessionId || nextSessionId === expectedId || busy || dispatchControls.busy) return;
+    const targetWorkspaceId = workspaceId;
+    const isCurrent = beginControllerMutation(targetWorkspaceId);
     setBusy(true); setError('');
     try {
       props.retainControllerDraft?.(expectedId);
       setPendingDraft(null);
-      const result = await openController({ workspaceId, createIfMissing: false, preferredSessionId: nextSessionId, expectedSessionId: nextSessionId });
+      const result = await openController({ workspaceId: targetWorkspaceId, createIfMissing: false, preferredSessionId: nextSessionId, expectedSessionId: nextSessionId });
+      if (!isCurrent()) return;
       if (result.kind !== 'opened' || result.sessionId !== nextSessionId) {
         setError(result.reason || msg('无法切换到所选主控，请重试。', 'Could not switch to the selected controller. Try again.'));
         return;
       }
       await openControllerChat(result.sessionId);
-      selectController(result.sessionId, { blank: result.blank === true });
-    } catch (failure) { setError(failure.message); }
-    finally { setBusy(false); }
+      if (!isCurrent()) return;
+      selectController(result.sessionId, { blank: result.blank === true }, targetWorkspaceId);
+    } catch (failure) { if (isCurrent()) setError(failure.message); }
+    finally { if (isCurrent()) setBusy(false); }
   };
   const createNewController = async () => {
     if (!workspaceId || busy || dispatchControls.busy) return;
+    const targetWorkspaceId = workspaceId;
+    const isCurrent = beginControllerMutation(targetWorkspaceId);
     setBusy(true); setError('');
     try {
       props.retainControllerDraft?.(expectedId);
       setPendingDraft(null);
-      const result = await openController({ workspaceId, createIfMissing: true, createNew: true });
+      const result = await openController({ workspaceId: targetWorkspaceId, createIfMissing: true, createNew: true });
+      if (!isCurrent()) return;
       if (result.kind !== 'opened') { setError(result.reason); return; }
       await openControllerChat(result.sessionId);
-      selectController(result.sessionId, { blank: result.blank === true });
+      if (!isCurrent()) return;
+      selectController(result.sessionId, { blank: result.blank === true }, targetWorkspaceId);
       setStageSelection({ sessionId: result.sessionId, view: 'chat' });
       setRetry((value) => value + 1);
-    } catch (failure) { setError(failure.message); }
-    finally { setBusy(false); }
+    } catch (failure) { if (isCurrent()) setError(failure.message); }
+    finally { if (isCurrent()) setBusy(false); }
   };
   const selectedWorkspace = workspaces.phase === 'ready' && workspaces.items.find((item) => item.workspaceId === workspaceId);
   const homeController = selectedWorkspace && inspection?.kind === 'existing' && !inspection.archived ? inspection.sessionId : '';
@@ -824,6 +889,11 @@ function ControllerPanel(props) {
     direct: catalogNotice ? undefined : directHandoffTarget,
     start: (challenge, notice, context, options) => startHandoff(challenge, catalogNotice ? { notice } : undefined, context, options),
     catalogNotice,
+  };
+  const directHandoff = {
+    state: dispatchState,
+    direct: directHandoffTarget,
+    start: (challenge, options) => startHandoff(challenge, undefined, { webBase: configuredBase }, options),
   };
   const selectHandoffWorkspace = (id) => {
     if (workspaceId !== id || dispatchState.coordination && dispatchState.workspaceId !== id) {
@@ -1392,7 +1462,20 @@ function ControllerPanel(props) {
               return;
             }
             if (dispatchControls.busy) return;
-            if (event.target.value === '__add_workspace__') { setBusy(true); setError(''); try { const created = await props.addTaskWorkspace(); if (created?.workspaceId) selectWorkspace(created.workspaceId); } catch { setError('无法添加工作区，请重试。'); } finally { setBusy(false); } return; }
+            if (event.target.value === '__add_workspace__') {
+              const isCurrent = beginControllerMutation(workspaceId);
+              setBusy(true); setError('');
+              try {
+                const created = await props.addTaskWorkspace();
+                if (!isCurrent()) return;
+                if (created?.workspaceId) selectWorkspace(created.workspaceId);
+              } catch {
+                if (isCurrent()) setError('无法添加工作区，请重试。');
+              } finally {
+                if (isCurrent()) setBusy(false);
+              }
+              return;
+            }
             selectWorkspace(event.target.value);
           } }, h('option', { value: '' }, msg('选择工作区', 'Select workspace')), workspaceOptions(workspaces.items),
           authoringView ? null : h('option', { value: '__add_workspace__', disabled: busy }, msg('添加工作区…', 'Add workspace…')))),
@@ -1405,7 +1488,7 @@ function ControllerPanel(props) {
           h('span', { id: homeRefreshLabelId, className: 'pg-preference-tip', role: 'tooltip' }, msg('刷新平台概览', 'Refresh overview'))) : null,
         compactTopbar ? null : h('button', { type: 'button', className: 'pg-button', 'aria-haspopup': 'dialog', 'data-overflow-control': 'help',
           onClick: () => setHelpOpen(true) }, msg('帮助', 'Help')),
-        h(ReleaseIndicator, { checks: props.releaseChecks, active: view === 'controller', open: showVersion }),
+        h(ReleaseIndicator, { checks: props.releaseChecks, active: workbenchActive && view === 'controller', open: showVersion }),
         compactTopbar ? h(PreferenceMenu, { key: 'appearance', kind: 'appearance', onHelp: () => setHelpOpen(true), onSettings: openSettings })
           : [
             h(PreferenceMenu, { key: 'language', kind: 'language' }),
@@ -1419,10 +1502,10 @@ function ControllerPanel(props) {
           h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true }, h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }), h('path', { d: 'M15 4v16' }))) : null)),
     h(ReleaseUpgradeNotice, { checks: props.releaseChecks }),
     h('div', { className: 'pg-controller-body', ref: (node) => { pane.body = node; } },
-      homeView ? h(HomePanel, { sections: homeSections, renderFactorySlot, query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
+      homeView ? h(HomePanel, { active: workbenchActive && homeView, sections: homeSections, renderFactorySlot, query: props.query, authStatus, account: accountId, workspace: selectedWorkspace,
         inspection, controllerId: homeController, taskRows, controllerRows: progressRows, taskSessions: homeTaskSessions, webBase: configuredBase,
         requestTask: props.requestTask,
-        handoff: { state: dispatchState, direct: directHandoffTarget, start: (challenge, options) => startHandoff(challenge, undefined, { webBase: configuredBase }, options) },
+        handoff: directHandoff,
         actions: { browse, controller: showController, submissions: () => selectTab('submissions'),
           settings: openSettings, versions: showVersion, recheck: () => setRetry(retry + 1),
           focusWorkspace: () => workspacePicker.current?.focus() } }) : null,
@@ -1449,31 +1532,39 @@ function ControllerPanel(props) {
               : null,
           h('p', null, msg('创建后不发送初始化消息，也不锁定模型和预设。', 'No dummy greeting is sent and your model/preset stays unlocked.')),
           renderSlot('playground.controller.session', { expectedId: '', busy, onPromote: async (sessionId) => {
+            if (!workspaceId || busy || dispatchControls.busy) return;
+            const targetWorkspaceId = workspaceId;
+            const isCurrent = beginControllerMutation(targetWorkspaceId);
             setBusy(true); setError('');
             try {
-              const result = await promoteController({ workspaceId, sessionId });
-              if (result.kind === 'opened') { await openControllerChat(result.sessionId); selectController(result.sessionId); }
-              else setError(result.reason);
-            } catch (failure) { setError(failure.message); } finally { setBusy(false); }
+              const result = await promoteController({ workspaceId: targetWorkspaceId, sessionId });
+              if (!isCurrent()) return;
+              if (result.kind === 'opened') {
+                await openControllerChat(result.sessionId);
+                if (!isCurrent()) return;
+                selectController(result.sessionId, {}, targetWorkspaceId);
+              } else setError(result.reason);
+            } catch (failure) { if (isCurrent()) setError(failure.message); }
+            finally { if (isCurrent()) setBusy(false); }
           } }),
           error ? h('p', { className: 'pg-controller-error', role: 'alert' }, error) : null)
           : renderSlot('playground.controller.session', { expectedId, ...collaboration })),
-      h(SettingsPage, { active: view === 'settings', brand: controllerBrand(closeSettings, msg('返回工作台', 'Back to workbench')), onBack: closeSettings,
+      h(SettingsPage, { active: workbenchActive && view === 'settings', brand: controllerBrand(closeSettings, msg('返回工作台', 'Back to workbench')), onBack: closeSettings,
         checks: props.releaseChecks, configuredBase, authStatus, authReason, credentialDrift, query: props.query, cliUpdate, cliResult, checkCli, releaseAvailable, releaseVisit,
         diagnostics: props.diagnostics, diagnosticRelease },
-        h(AuthStatusPanel, { ...props, settings: true, active: view === 'settings', onStatusChange: updateAuthStatus }),
+        h(AuthStatusPanel, { ...props, settings: true, active: workbenchActive && view === 'settings', onStatusChange: updateAuthStatus }),
         view === 'settings' ? h(CompetitionNoticeSetting, { memory: props.noticeMemory, enabled: noticeEnabled }) : null,
         view === 'settings' ? h(ReleaseStatusPanel, { query: props.query, checks: props.releaseChecks,
           setReleaseChannel: props.setReleaseChannel,
           installRelease: props.installRelease, visit: releaseVisit, onAvailable: setReleaseAvailable,
           diagnostics: props.diagnostics, onDiagnosticRelease: setDiagnosticRelease }) : null),
-      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: view === section, account: taskAccount, controllerTaskAddresses, ...(section === 'submissions' ? { accountName, authStatus, authRevision, platformBase: configuredBase, controllerTaskLinks,
+      ['catalog', 'submissions'].map((section) => visited.has(section) ? h('div', { key: section, style: { display: view === section ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 } }, renderSlot('playground.library', { libraryOnly: true, section, active: workbenchActive && view === section, account: taskAccount, controllerTaskAddresses, ...(section === 'submissions' ? { accountName, authStatus, authRevision, platformBase: configuredBase, controllerTaskLinks,
         controllerRowsPending: tasks?.kind !== 'ready', controllerWorkspaceId: workspaceId, submissionDestination, validationFlow, openValidationController,
         onAnalyzeScore: analyzeScoreInController,
         onSelectSubmission: selectSubmissionManually,
         workspaceTasks,
         controllerSelection: props.controllerSelection,
-        handoff,
+        handoff: directHandoff,
         requestTask: props.requestTask,
         onHandoffChallenge: (challenge) => startHandoff(challenge, undefined, { webBase: configuredBase }),
         onOpenController: showController,
@@ -1485,7 +1576,7 @@ function ControllerPanel(props) {
          showTaskPane && railVisible ? h('div', { className: 'pg-controller-resize', role: 'separator', tabIndex: 0, 'aria-label': msg('调整任务侧栏宽度', 'Resize task sidebar'), 'aria-orientation': 'vertical', 'aria-valuemin': 300, 'aria-valuemax': 520, 'aria-valuenow': taskWidth,
           onKeyDown: (event) => { const next = { ArrowLeft: taskWidth + 10, ArrowRight: taskWidth - 10, Home: 300, End: 520 }[event.key]; if (next !== undefined) { event.preventDefault(); resize(next); } },
           onPointerDown: (event) => { pane.drag = { x: event.clientX, width: taskWidth }; event.currentTarget.setPointerCapture(event.pointerId); },
-           onPointerMove: (event) => { if (pane.drag) resize(pane.drag.width + pane.drag.x - event.clientX); }, onPointerUp: () => { pane.drag = null; }, onPointerCancel: () => { pane.drag = null; } }) : null,
+           onPointerMove: (event) => { if (pane.drag) resize(pane.drag.width + pane.drag.x - event.clientX); }, onPointerUp: () => { pane.drag = null; }, onPointerCancel: () => { pane.drag = null; }, onLostPointerCapture: () => { pane.drag = null; } }) : null,
          h('aside', {
            id: 'pg-controller-tasks', className: 'pg-controller-tasks', 'aria-label': msg('派出的任务', 'Dispatched tasks'), hidden: !showTaskPane,
            style: showTaskPane ? { width: taskWidth } : { display: 'none' },

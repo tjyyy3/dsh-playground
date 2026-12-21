@@ -212,6 +212,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   };
   React.useEffect(() => {
     latest.closed = false;
+    loadedChallenge.current = null;
     setDetail(null);
     setMenuOpen(false);
     setActiveSection(initialSection);
@@ -219,7 +220,7 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
     pendingJump.current = initialSection !== 'overview' ? initialSection : null;
     load();
     return () => { latest.closed = true; latest.controller?.abort(); latest.controller = null; };
-  }, [query, challengeId]);
+  }, [query, challengeId, account, baseUrl]);
   React.useEffect(() => {
     if (menuOpen && (!hasMoreMenu || moreTriggerDisabled)) {
       setMenuOpen(false);

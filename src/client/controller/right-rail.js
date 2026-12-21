@@ -548,8 +548,22 @@ export function ControllerRailSchedule({ platformBase, readNotices, refresh, tas
   }, [scope]);
   React.useEffect(() => {
     if (!readNotices) return;
-    const timer = setInterval(() => setTick((previous) => previous + 1), scheduleRefreshMs);
-    return () => clearInterval(timer);
+    let missed = false;
+    const timer = setInterval(() => {
+      if (globalThis.document?.visibilityState === 'hidden') { missed = true; return; }
+      missed = false;
+      setTick((previous) => previous + 1);
+    }, scheduleRefreshMs);
+    const onVisible = () => {
+      if (!missed || globalThis.document?.visibilityState === 'hidden') return;
+      missed = false;
+      setTick((previous) => previous + 1);
+    };
+    globalThis.document?.addEventListener?.('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      globalThis.document?.removeEventListener?.('visibilitychange', onVisible);
+    };
   }, [identity]);
   if (snapshot?.identity !== identity) return null;
   const now = Date.now();

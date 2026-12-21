@@ -597,3 +597,77 @@ test('version card displays bilingual npm official registry tip on npm check fai
     if (language === 'en') assert.doesNotMatch(manualText, /[\u4e00-\u9fff]/);
   }
 });
+
+test('[A4] switchChannel preserves the new channel and clears stale target when post-switch check fails or returns invalid data', async (t) => {
+  let channel = 'stable';
+  let checkCount = 0;
+  const stableTarget = { ...releaseTarget('0.7.0'), prerelease: false };
+  const panel = await releasePanel(t, (input, method) => {
+    if (method?.endsWith('/setReleaseChannel')) {
+      channel = input.channel;
+      return { ok: true, value: { ok: true, channel } };
+    }
+    if (input.check) {
+      checkCount += 1;
+      if (checkCount === 1) {
+        return releaseReply(input, { channel: 'stable', source: 'registry', currentVersion: '0.6.0',
+          target: stableTarget, comparison: 'upgrade', registry: { status: 'ready' }, compatible: true });
+      }
+      // Post-switch check throws/fails transport
+      return { ok: false, error: { code: 'transport' } };
+    }
+    return releaseReply(input, { channel, source: 'registry', currentVersion: '0.6.0' });
+  });
+
+  // First check populates stable target 0.7.0
+  await panel.check();
+  assert.match(text(panel.render()), /0\.7\.0/);
+
+  // Switch to beta; post-switch check fails -> must stay on beta and NOT show stale 0.7.0 target from stable!
+  await buttonLabeled(panel, panel.render(), '测试版(Beta)').props.onClick();
+  const tree = panel.render();
+  assert.equal(buttonLabeled(panel, tree, '测试版(Beta)').props['aria-pressed'], true, 'channel stays beta after failed post-switch check');
+  assert.doesNotMatch(text(tree), /0\.7\.0/, 'stale target from previous stable channel is cleared');
+  assert.match(text(tree), /无法读取发布版本/);
+});
+
+test('[A3] ReleaseIndicator skips checks when document is hidden and resumes when visible', async (t) => {
+  const docListeners = new Set();
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    visibilityState: 'hidden',
+    addEventListener: (type, fn) => { if (type === 'visibilitychange') docListeners.add(fn); },
+    removeEventListener: (type, fn) => { if (type === 'visibilitychange') docListeners.delete(fn); },
+  };
+  t.after(() => {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  });
+
+  let checkCalls = 0;
+  const f = await clientFixture(t);
+  const main = f.registrations.get('main');
+  const root = f.render(main.Component, {
+    ...main.definition.inject(),
+    controllerSelection: { view: 'controller' },
+    useControllerTarget: (fn) => fn(null),
+    useWorkspaces: (fn) => fn({ phase: 'ready', items: [] }),
+    useSessions: (fn) => fn({ ids: [], byId: {} }),
+    renderSlot: () => null,
+  });
+  const ReleaseIndicator = f.find(root, (node) => node.type?.name === 'ReleaseIndicator').type;
+  const checks = {
+    subscribe: () => () => {},
+    getSnapshot: () => ({ version: null }),
+    check: async () => { checkCalls += 1; },
+  };
+  f.effects.length = 0;
+  f.render(ReleaseIndicator, { checks, active: true, open: () => {} });
+  const cleanups = f.effects.splice(0).map((effect) => effect());
+  t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
+  assert.equal(checkCalls, 0, 'does not run check while document is hidden');
+
+  globalThis.document.visibilityState = 'visible';
+  for (const fn of [...docListeners]) fn();
+  assert.equal(checkCalls, 1, 'runs check when document becomes visible');
+});

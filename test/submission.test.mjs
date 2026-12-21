@@ -1415,3 +1415,86 @@ test('concise submit bubble sanitizes hostile title/account strings and preserve
   assert.equal(f2.calls[0].content[0].text.split('\n').length, 2);
   assert.match(f2.calls[0].content[0].text, /id="5\\"\\\\fake line"/);
 });
+
+test('[B2] late dispatch acknowledgement never regresses an uploaded receipt in task-bound or challenge-sliced state', async (t) => {
+  // 1. Direct projection replay test for both task-bound and byChallenge sliced state.
+  const baseSubmission = {
+    requestId: 'req-late-1',
+    challengeId: 'challenge-a',
+    baseUrl: 'https://example.test/api',
+    status: 'dispatching',
+  };
+  const receipt = {
+    ok: true,
+    attemptId: 123,
+    challengeId: 'challenge-a',
+    baseUrl: 'https://example.test/api',
+    submissionState: 'uploaded',
+  };
+  const apply = (state, playgroundWorkflow) => workflowProjection.apply(state, {
+    type: 'tool/result',
+    data: { meta: { playgroundWorkflow } },
+  });
+
+  // Task-bound state
+  let taskState = workflowProjection.init();
+  taskState = apply(taskState, { kind: 'task', task: { challengeId: 'challenge-a', baseUrl: 'https://example.test/api' } });
+  taskState = apply(taskState, { kind: 'submission', submission: baseSubmission });
+  taskState = apply(taskState, { kind: 'receipt', receipt });
+  assert.equal(taskState.submission.status, 'uploaded');
+  assert.equal(taskState.submission.attemptId, 123);
+  for (const lateStatus of ['dispatched', 'unknown', 'not_created', 'dispatching']) {
+    taskState = apply(taskState, {
+      kind: 'submission',
+      submission: { ...baseSubmission, status: lateStatus, dispatchedAt: '2026-12-21T00:00:00Z' },
+    });
+    assert.equal(taskState.submission.status, 'uploaded', `task-bound status must not regress on late ${lateStatus}`);
+    assert.equal(taskState.submission.attemptId, 123, `task-bound attemptId must survive late ${lateStatus}`);
+  }
+
+  // Challenge-sliced state (controller-delegated without state.task)
+  let slicedState = workflowProjection.init();
+  const slicedSub = { ...baseSubmission, controllerDelegated: true };
+  slicedState = apply(slicedState, { kind: 'submission', challengeId: 'challenge-a', submission: slicedSub });
+  slicedState = apply(slicedState, { kind: 'receipt', receipt });
+  assert.equal(slicedState.byChallenge['challenge-a'].submission.status, 'uploaded');
+  assert.equal(slicedState.byChallenge['challenge-a'].submission.attemptId, 123);
+  for (const lateStatus of ['dispatched', 'unknown', 'not_created', 'dispatching']) {
+    slicedState = apply(slicedState, {
+      kind: 'submission',
+      challengeId: 'challenge-a',
+      submission: { ...slicedSub, status: lateStatus, dispatchedAt: '2026-12-21T00:00:00Z' },
+    });
+    assert.equal(slicedState.byChallenge['challenge-a'].submission.status, 'uploaded', `sliced status must not regress on late ${lateStatus}`);
+    assert.equal(slicedState.byChallenge['challenge-a'].submission.attemptId, 123, `sliced attemptId must survive late ${lateStatus}`);
+  }
+
+  // 2. End-to-end handoff race: receipt arrives during prompt(), then prompt() resolves accepted: true.
+  // Resulting submission remains 'uploaded' (attemptId 123) and does NOT block a subsequent submission.
+  const f = await fixture(t);
+  let promptCalls = 0;
+  f.ctx.sessionController.prompt = async (request) => {
+    promptCalls += 1;
+    f.calls.push(request);
+    if (promptCalls === 1) {
+      f.record({
+        workflow: {
+          kind: 'receipt',
+          receipt: { ok: true, attemptId: 123, challengeId: 'challenge-a', baseUrl: f.client.baseUrl, submissionState: 'uploaded' },
+        },
+      });
+    }
+    return { accepted: true };
+  };
+  const first = await f.submit();
+  assert.equal(first.ok, true);
+  assert.equal(first.status, 'uploaded');
+  assert.equal(first.submission.attemptId, 123);
+  assert.equal(f.state().submission.status, 'uploaded');
+  assert.equal(f.state().submission.attemptId, 123);
+
+  // Subsequent submission is NOT blocked with alreadyDispatched.
+  const second = await f.submit();
+  assert.equal(second.alreadyDispatched, undefined);
+  assert.equal(promptCalls, 2);
+});

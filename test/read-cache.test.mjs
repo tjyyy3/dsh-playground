@@ -856,3 +856,67 @@ test('readCache fails closed for missing or invalid visibility and skips disk pe
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('[B1] disk pruning and invalidation never delete unrelated JSON files in diskDir', async (t) => {
+  const diskDir = await tempCacheDir(t, 'playground-foreign-json-');
+  const foreignRegular = join(diskDir, 'user-settings.json');
+  const foreignHexName = `${'a'.repeat(64)}.json`;
+  const foreignHexPath = join(diskDir, foreignHexName);
+  const foreignMatchingFieldsName = `${'b'.repeat(64)}.json`;
+  const foreignMatchingFieldsPath = join(diskDir, foreignMatchingFieldsName);
+
+  await writeFile(foreignRegular, JSON.stringify({ theme: 'dark' }), 'utf8');
+  await writeFile(foreignHexPath, JSON.stringify({ custom: true }), 'utf8');
+  await writeFile(foreignMatchingFieldsPath, JSON.stringify({
+    schemaVersion: READ_CACHE_SCHEMA_VERSION,
+    baseUrl: 'https://prod.example/api',
+    visibility: 'public',
+    scopeHash: ANON_SCOPE,
+    namespace: 'catalog',
+    key: 'spoofed',
+    writtenAt: 1,
+    data: { spoof: true },
+  }), 'utf8');
+  // Make foreign files appear oldest so naive mtime-based pruning would delete them first.
+  const ancient = new Date('2020-01-01T00:00:00Z');
+  await Promise.all([
+    utimes(foreignRegular, ancient, ancient),
+    utimes(foreignHexPath, ancient, ancient),
+    utimes(foreignMatchingFieldsPath, ancient, ancient),
+  ]);
+
+  const cache = createReadCache({ diskDir, maxDiskEntries: 2 });
+  for (let i = 1; i <= 4; i += 1) {
+    await cache.read(
+      { namespace: 'catalog', key: `k${i}`, baseUrl: 'https://prod.example/api', visibility: 'public' },
+      async () => ({ i }),
+      { freshMs: 60_000 },
+    );
+    await cache.flush();
+  }
+
+  // All 3 foreign JSON files survive pruning; excess owned cache entries were pruned to 2.
+  const afterPrune = new Set(await readdir(diskDir));
+  assert.equal(afterPrune.has('user-settings.json'), true, 'regular foreign JSON survives pruning');
+  assert.equal(afterPrune.has(foreignHexName), true, '64-hex foreign JSON survives pruning');
+  assert.equal(afterPrune.has(foreignMatchingFieldsName), true, 'hash-mismatched foreign JSON survives pruning');
+  assert.equal(afterPrune.size, 5, '3 foreign files + 2 retained owned cache files');
+
+  // Filtered invalidation deletes matching owned files, leaves all foreign files untouched.
+  cache.invalidate({ baseUrl: 'https://prod.example/api', visibility: 'public', deleteDisk: true });
+  await cache.flush();
+  const afterFiltered = new Set(await readdir(diskDir));
+  assert.deepEqual([...afterFiltered].sort(), ['user-settings.json', foreignHexName, foreignMatchingFieldsName].sort());
+
+  // Re-seed one owned entry and run unfiltered invalidate({ deleteDisk: true }): foreign files still survive!
+  await cache.read(
+    { namespace: 'catalog', key: 'k5', baseUrl: 'https://prod.example/api', visibility: 'public' },
+    async () => ({ i: 5 }),
+    { freshMs: 60_000 },
+  );
+  await cache.flush();
+  cache.invalidate({ deleteDisk: true });
+  await cache.flush();
+  const afterAll = new Set(await readdir(diskDir));
+  assert.deepEqual([...afterAll].sort(), ['user-settings.json', foreignHexName, foreignMatchingFieldsName].sort());
+});

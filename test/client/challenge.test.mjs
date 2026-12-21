@@ -1305,3 +1305,46 @@ test('[B30] all right-side drawer backdrops start below DSH titlebar clearance w
     assert.doesNotMatch(src, forbiddenInnerPadding, `${rel} omits redundant inner drawer top clearance padding`);
   }
 });
+
+test('[A6] ChallengeDetailDrawer reloads details when account or baseUrl changes while open', async (t) => {
+  focusDom(t);
+  const reads = [];
+  let account = 'acc-1';
+  let baseUrl = 'https://alpha.example';
+  const f = await clientFixture(t, {
+    connection: {
+      rpc: {
+        call: async (_route, _method, { args: { input } }) => (input.action === 'challenge'
+          ? { ok: true, value: challengeDetail({ id: input.challengeId, title: `Title ${account} ${baseUrl}` }) }
+          : { ok: true, value: { webBase: baseUrl, competitions: { items: [] }, challenges: { items: [challengeCard] } } }),
+      },
+    },
+  });
+  const catalog = f.workbench('s1', true, { start: () => {} }).catalog;
+  await f.mount(catalog);
+  f.find(f.render(catalog.type, catalog.props), buttonLabelled('查看详情')).props.onClick();
+  const drawerEl = f.find(f.render(catalog.type, catalog.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
+  const Drawer = drawerEl.type;
+  const query = async (input) => {
+    reads.push({ challengeId: input.challengeId, account, baseUrl });
+    return challengeDetail({ id: input.challengeId, titleZh: `Title ${account} ${baseUrl}`, title: `Title ${account} ${baseUrl}` });
+  };
+  const mounted = renderWithEffects(f, { type: Drawer, props: { challenge: { id: 'ch-reload', title: 'Initial' }, query, account, baseUrl, close: () => {} } },
+    (node) => f.render(node.type, { ...node.props, account, baseUrl }));
+
+  mounted.update();
+  await settle();
+  assert.equal(reads.length, 1);
+
+  account = 'acc-2';
+  mounted.update();
+  await settle();
+  assert.equal(reads.length, 2, 'account switch reloads challenge detail');
+
+  baseUrl = 'https://beta.example';
+  const tree = mounted.update();
+  await settle();
+  assert.equal(reads.length, 3, 'baseUrl switch reloads challenge detail');
+  assert.match(text(mounted.update() ?? tree), /Title acc-2 https:\/\/beta\.example/);
+  mounted.unmount();
+});

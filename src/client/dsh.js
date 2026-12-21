@@ -133,7 +133,10 @@ const plugin = {
       openTask: (sessionId) => ctx.uiWorkspace.openSession(sessionId),
       openControllerChat: (sessionId, workspaceId) => {
         if (sessionId !== controllerSelection.sessionId) retainControllerDraft(controllerSelection.sessionId);
-        if (workspaceId) controllerSelection.workspaceId = workspaceId;
+        if (workspaceId) {
+          controllerSelection.workspaceId = workspaceId;
+          controllerSelection.sessionId = sessionId;
+        }
         if (workspaceId !== undefined) controllerTarget.set({ workspaceId, sessionId });
         const opened = ctx.uiWorkspace.openSession(sessionId);
         ctx.layout.selectPanel('playground');

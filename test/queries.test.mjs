@@ -1219,7 +1219,8 @@ test('[submit-page] reads account-wide pages and scoring totals without changing
     baseUrl: 'https://example.test/api',
     getCurrentUser: async () => ({ authenticated: true, user: { id: 'member' } }),
     getUserSubmissions: async (options) => {
-      assert.equal(options.signal, signal);
+      assert.ok(options.signal instanceof AbortSignal);
+    assert.equal(options.signal.aborted, false);
       return [
         { ...member, attemptId: 1, challengeId: 'alpha', status: 'final', scoringState: { state: 'final', scoreIsFinal: true, displayScore: 71.5 } },
         { ...member, attemptId: 2, challengeId: 'beta', status: 'failed', execStatus: 'failed', execLog: '[Not evaluated - bundle missing]' },
@@ -1360,7 +1361,8 @@ test('[frontier] public leaderboard filters final finite scores, keeps top-page 
   const client = { baseUrl: 'https://a.example/api', async listAttempts(id, params, options) {
     calls++;
     assert.deepEqual(params, { sort: 'score', perPage: 30 });
-    assert.equal(options.signal, signal);
+    assert.ok(options.signal instanceof AbortSignal);
+    assert.equal(options.signal.aborted, false);
     return { items: rows.map((row) => ({ ...row, challengeId: row.challengeId === 'a' ? id : row.challengeId })), total: 80 };
   } };
   const ctx = { provide: (_, value) => { service = value; }, typert: { register: ({ invocations }) => {
@@ -1669,4 +1671,80 @@ test('[starfield] atlas_schedules, includeMembership, and atlasPreview return li
   assert.equal(dense.challenges.total, 57);
   assert.equal(fetchedIds.length, 0);
   assert.equal(dense.membership.periods.length, 2);
+});
+
+test('[A7] challenge_leaderboard coalesces concurrent reads, isolates single-caller abort, handles refresh, and computes tied ranks in O(n)', async () => {
+  let calls = 0;
+  let gates = [];
+  const signals = [];
+  const client = {
+    baseUrl: 'https://coalesce.example/api',
+    async listAttempts(_id, _params, options) {
+      const idx = ++calls;
+      signals.push(options.signal);
+      const gate = Promise.withResolvers();
+      gates.push(gate);
+      options.signal?.addEventListener('abort', () => gate.reject(options.signal.reason), { once: true });
+      return gate.promise;
+    },
+  };
+  const workflow = createWorkflow({ ctx: {}, client });
+
+  // 1. Two concurrent callers coalesce into 1 upstream request; aborting caller 1 does not break caller 2.
+  const abort1 = new AbortController();
+  const abort2 = new AbortController();
+  const p1 = workflow.challengeLeaderboard({ challengeId: 'tied' }, { signal: abort1.signal });
+  const p2 = workflow.challengeLeaderboard({ challengeId: 'tied' }, { signal: abort2.signal });
+  await Promise.resolve();
+  assert.equal(calls, 1);
+
+  abort1.abort(Object.assign(new Error('caller-1-cancelled'), { name: 'AbortError' }));
+  await assert.rejects(p1, /caller-1-cancelled/);
+  assert.equal(signals[0].aborted, false, 'upstream stays alive while caller 2 is still waiting');
+
+  gates[0].resolve({
+    total: 4,
+    items: [
+      { id: 11, score: 100, scoringState: { scoreIsFinal: true } },
+      { id: 12, score: 90, scoringState: { scoreIsFinal: true } },
+      { id: 13, score: 90, scoringState: { scoreIsFinal: true } },
+      { id: 14, score: 80, scoringState: { scoreIsFinal: true } },
+    ],
+  });
+  const r2 = await p2;
+  assert.equal(r2.ok, true);
+  assert.deepEqual(r2.ranks, [
+    { id: 11, rank: 1 },
+    { id: 12, rank: 2 },
+    { id: 13, rank: 2 },
+    { id: 14, rank: 4 },
+  ]);
+
+  // 2. When ALL callers abort, the shared upstream signal aborts too.
+  const aAll1 = new AbortController();
+  const aAll2 = new AbortController();
+  const q1 = workflow.challengeLeaderboard({ challengeId: 'cancel-all' }, { signal: aAll1.signal });
+  const q2 = workflow.challengeLeaderboard({ challengeId: 'cancel-all' }, { signal: aAll2.signal });
+  await Promise.resolve();
+  assert.equal(calls, 2);
+  aAll1.abort();
+  await assert.rejects(q1);
+  assert.equal(signals[1].aborted, false);
+  aAll2.abort();
+  await assert.rejects(q2);
+  assert.equal(signals[1].aborted, true, 'aborting all waiters aborts the upstream fetch');
+
+  // 3. refresh: true starts a fresh request without breaking an existing waiter.
+  const staleWaiter = workflow.challengeLeaderboard({ challengeId: 'refresh-race' });
+  await Promise.resolve();
+  assert.equal(calls, 3);
+  const freshWaiter = workflow.challengeLeaderboard({ challengeId: 'refresh-race', refresh: true });
+  await Promise.resolve();
+  assert.equal(calls, 4);
+  gates[2].resolve({ total: 1, items: [{ id: 21, score: 50, scoringState: { scoreIsFinal: true } }] });
+  gates[3].resolve({ total: 1, items: [{ id: 22, score: 88, scoringState: { scoreIsFinal: true } }] });
+  assert.equal((await staleWaiter).sota.score, 50);
+  assert.equal((await freshWaiter).sota.score, 88);
+  assert.equal((await workflow.challengeLeaderboard({ challengeId: 'refresh-race' })).sota.score, 88);
+  assert.equal(calls, 4);
 });

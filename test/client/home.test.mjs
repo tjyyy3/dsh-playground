@@ -686,3 +686,63 @@ test('signed-out Home and its challenge details use only public reads without op
   assert.ok(reads.includes('challenge'));
   assert.equal(page.props.controllerSelection.view, undefined);
 });
+
+test('[A3][A6] Home pauses polling when hidden or workbench inactive, resumes on visibility restore, and passes account/baseUrl to ChallengeDetailDrawer', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2026, 11, 21, 10, 0, 0) });
+  const visibilityListeners = new Set();
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    visibilityState: 'visible',
+    addEventListener: (type, fn) => { if (type === 'visibilitychange') visibilityListeners.add(fn); },
+    removeEventListener: (type, fn) => { if (type === 'visibilitychange') visibilityListeners.delete(fn); },
+  };
+  t.after(() => {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  });
+
+  let panelId = 'playground';
+  const sectionReads = [];
+  const webBase = 'https://home-audit.example.test';
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home' },
+    usePanelInfo: (select) => select({ activePanelId: panelId }),
+    query: async (input) => {
+      if (input.action === 'home_section') sectionReads.push(input.section);
+      if (input.action === 'challenge') return challengeDetail({ id: 'fixture-maps' });
+      return homeSectionReply(homeReply, input);
+    },
+  });
+  page.f.find(page.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'acc-home' }, webBase);
+  await page.mount();
+  assert.equal(sectionReads.length, 6, 'initial mount fetches 6 home sections');
+
+  // A6: opening ChallengeDetailDrawer from Home passes account and baseUrl (enabling SotaSummary).
+  buttonLabeled(page.f, page.renderHome(), '比较虚构地图').props.onClick();
+  const drawer = page.f.find(page.renderHome(), (n) => n.type?.name === 'ChallengeDetailDrawer');
+  assert.equal(drawer.props.account, 'acc-home');
+  assert.equal(drawer.props.baseUrl, webBase);
+
+  // A3: when tab is hidden, 5-minute interval ticks do NOT fire home_section RPCs; restoring visibility refreshes once.
+  globalThis.document.visibilityState = 'hidden';
+  t.mock.timers.tick(5 * 60 * 1000);
+  await settle();
+  assert.equal(sectionReads.length, 6, 'no home_section RPCs while document is hidden');
+
+  globalThis.document.visibilityState = 'visible';
+  for (const fn of [...visibilityListeners]) fn();
+  await settle();
+  assert.equal(sectionReads.length, 12, 'restoring visibility resumes deferred home refresh');
+
+  // A3: when workbench panel is inactive, ReleaseIndicator, SettingsPage, and playground.library receive active: false.
+  panelId = 'chat';
+  const inactiveTree = page.render();
+  assert.equal(page.f.find(inactiveTree, (n) => n.type?.name === 'ReleaseIndicator').props.active, false);
+  assert.equal(page.f.find(inactiveTree, (n) => n.type?.name === 'SettingsPage').props.active, false);
+  assert.equal(page.f.find(inactiveTree, (n) => n.type?.name === 'HomePanel').props.active, false);
+  // Interval stops while workbench is inactive.
+  page.commit();
+  t.mock.timers.tick(5 * 60 * 1000);
+  await settle();
+  assert.equal(sectionReads.length, 12, 'no home_section RPCs while workbench is inactive');
+});

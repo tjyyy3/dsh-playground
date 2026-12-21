@@ -12,6 +12,8 @@ import {
 import { computeProgressFrontier } from '../../src/client/starfield/progress-frontier.js';
 import { starfieldCss } from '../../src/client/starfield/styles.js';
 import {
+  clientFixture,
+  deferred,
   railAccount,
   railBase,
   renderWithEffects,
@@ -214,4 +216,204 @@ test('[starfield] SubmitPage mounts 参赛星海 as 3rd subview, loads atlas_sch
   assert.equal(submitMain.props['data-view'], 'scores');
   const challengeSelect = f.find(tree, (n) => n.type === 'select');
   assert.equal(challengeSelect.props.value, 'new-p5-xrd');
+});
+
+test('[A1] ControllerPanel -> PlaygroundWorkbench -> SubmitPage -> StarfieldView forwards 2-arg handoff and requestTask to ChallengeDetailDrawer', async (t) => {
+  const dispatchCalls = [];
+  const requestedTasks = [];
+  const f = await clientFixture(t, {
+    connection: {
+      rpc: {
+        call: async (_route, method, { args: { input } }) => {
+          if (method.endsWith('/dispatchChallenge')) {
+            dispatchCalls.push(input);
+            return { ok: true, value: { kind: 'accepted', sessionId: input.sessionId } };
+          }
+          if (input?.action === 'challenge') return { ok: true, value: { id: 'star-ch-1', title: 'Star Challenge', content: 'Body', contentGated: false } };
+          if (input?.action === 'atlas_schedules') return { ok: true, value: { ok: true, memberships: {} } };
+          if (input?.action === 'my_attempts') return {
+            ok: true,
+            value: {
+              ok: true,
+              baseUrl: railBase,
+              items: [{ id: 701, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase, score: 85, scoringState: { scoreIsFinal: true } }],
+              attemptEvidence: [{ id: 701, challengeId: 'star-ch-1', challengeTitle: 'Star Challenge', baseUrl: railBase, score: 85, scoringState: { scoreIsFinal: true } }],
+            },
+          };
+          if (input?.action === 'challenge_leaderboard') return { ok: true, value: { ok: true, sota: { score: 95 } } };
+          return { ok: true, value: { ok: true } };
+        },
+      },
+    },
+  });
+  const main = f.registrations.get('main');
+  const library = f.registrations.get('playground.library');
+  const baseInjected = main.definition.inject();
+  let libraryProps;
+  const controllerProps = {
+    ...baseInjected,
+    controllerSelection: { view: 'submissions', workspaceId: 'ws-star', sessionId: 'ctrl-star' },
+    useControllerTarget: (fn) => fn(null),
+    useWorkspaces: (fn) => fn({ phase: 'ready', items: [{ workspaceId: 'ws-star', title: 'Star WS', path: '/ws/star', sessionIds: ['ctrl-star'] }], archivedSessionIds: [] }),
+    useSessions: (fn) => fn({ ids: ['ctrl-star'], byId: { 'ctrl-star': { id: 'ctrl-star', workspaceId: 'ws-star', blank: false } }, projectionsBySession: {} }),
+    inspectController: async () => ({ kind: 'existing', sessionId: 'ctrl-star', archived: false, blank: false, controllers: [{ sessionId: 'ctrl-star', index: 1, archived: false, blank: false }] }),
+    openControllerChat: async () => {},
+    controllerTasks: async () => ({ kind: 'ready', rows: [] }),
+    requestTask: (req) => requestedTasks.push(req),
+    renderSlot: (name, data) => {
+      if (name === 'playground.library' && data.section === 'submissions') libraryProps = data;
+      return null;
+    },
+  };
+  let root = f.render(main.Component, controllerProps);
+  const cleanups = f.effects.splice(0).map((effect) => effect());
+  t.after(() => cleanups.forEach((cleanup) => cleanup?.()));
+  await settle();
+  root = f.render(main.Component, controllerProps);
+  f.find(root, (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: railAccount }, railBase);
+  root = f.render(main.Component, controllerProps);
+  assert.ok(libraryProps?.handoff?.direct, 'submissions library receives direct handoff target');
+  assert.equal(typeof libraryProps.requestTask, 'function', 'submissions library receives requestTask');
+
+  // Verify PlaygroundWorkbench forwards BOTH handoff and requestTask into SubmitPage (not dropped by destructuring!)
+  const wbTree = f.render(library.Component, {
+    ...library.definition.inject(),
+    ...libraryProps,
+    useSessions: controllerProps.useSessions,
+    useWorkspaces: controllerProps.useWorkspaces,
+  });
+  assert.equal(wbTree.type?.name, 'SubmitPage');
+  assert.equal(wbTree.props.handoff, libraryProps.handoff, 'PlaygroundWorkbench forwards handoff to SubmitPage');
+  assert.equal(wbTree.props.requestTask, libraryProps.requestTask, 'PlaygroundWorkbench forwards requestTask to SubmitPage');
+
+  // Verify 2-arg handoff.start({ id, title }, { direct: true }) triggers direct dispatch without treating options as notice
+  await wbTree.props.handoff.start({ id: 'star-ch-1', title: 'Star Challenge' }, { direct: true });
+  await settle();
+  assert.equal(dispatchCalls.length, 1);
+  assert.equal(dispatchCalls[0].challengeId, 'star-ch-1');
+  assert.equal(dispatchCalls[0].workspaceId, 'ws-star');
+  assert.equal(dispatchCalls[0].notice, undefined, '2nd arg options must never be misinterpreted as a notice');
+
+  // Verify 2-arg handoff.start({ id, title }, { openDialog: true }) opens the workspace dialog instead of direct dispatch
+  wbTree.props.handoff.start({ id: 'star-ch-2', title: 'Second Challenge' }, { openDialog: true });
+  root = f.render(main.Component, controllerProps);
+  const dialog = f.find(root, (n) => n.type?.name === 'ControllerHandoffDialog');
+  assert.ok(dialog, '{ openDialog: true } opens ControllerHandoffDialog');
+  assert.equal(dialog.props.state.challenge.id, 'star-ch-2');
+
+  // Verify requestTask works end-to-end
+  wbTree.props.requestTask({ id: 'star-ch-1', title: 'Star Challenge', mode: 'participate' });
+  assert.deepEqual(requestedTasks, [{ id: 'star-ch-1', title: 'Star Challenge', mode: 'participate' }]);
+});
+
+test('[A6][B4][B5][B6] Starfield defaults rail width to 340px, resets selection/drawer on authScope change, revalidates expired SOTA per-challenge, and cleans drag state on blur/deactivate', async (t) => {
+  let clock = Date.UTC(2026, 11, 21, 10, 0, 0);
+  t.mock.method(Date, 'now', () => clock);
+
+  const storage = new Map();
+  const winListeners = new Map();
+  const sotaCalls = [];
+  let sotaScore = 80;
+  let currentAccount = 'acc-1';
+  let currentActive = true;
+  const f = await submitFixture(t, {
+    account: currentAccount,
+    platformBase: railBase,
+    sessions: [],
+    query: async (input) => {
+      if (input.action === 'atlas_schedules') return { ok: true, memberships: {} };
+      if (input.action === 'my_attempts') {
+        const id = currentAccount === 'acc-1' ? 'ch-a' : 'ch-b';
+        return {
+          ok: true,
+          baseUrl: railBase,
+          items: [{ id: 1, challengeId: id, challengeTitle: id, baseUrl: railBase, score: 70, scoringState: { scoreIsFinal: true } }],
+          attemptEvidence: [{ id: 1, challengeId: id, challengeTitle: id, baseUrl: railBase, score: 70, scoringState: { scoreIsFinal: true } }],
+        };
+      }
+      if (input.action === 'challenge_leaderboard') {
+        sotaCalls.push(input.challengeId);
+        return { ok: true, sota: { score: sotaScore } };
+      }
+      return { ok: true };
+    },
+  });
+  Object.assign(globalThis.window, {
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k),
+    },
+    addEventListener: (type, fn) => {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener: (type, fn) => winListeners.get(type)?.delete(fn),
+  });
+
+  const mounted = renderWithEffects(
+    f,
+    f.page,
+    (node, extra) => f.expand(
+      f.render(node.type, { ...node.props, account: currentAccount, active: currentActive, ...extra }),
+      ['SubmitPage', 'StarfieldView', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+      'starfield-audit',
+    ),
+  );
+  t.after(() => mounted.unmount());
+
+  let tree = mounted.update();
+  f.find(tree, (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  tree = mounted.update();
+  await settle();
+  tree = mounted.update();
+  await settle();
+  tree = mounted.update();
+
+  // B6: clean profile defaults rail width to 340px (not 260px from Number(null) === 0).
+  const splitter = f.find(tree, (n) => n.props?.role === 'separator' && n.props?.['aria-orientation'] === 'vertical');
+  assert.equal(splitter.props['aria-valuenow'], 340, 'clean profile uses RAIL_WIDTH_DEFAULT (340px)');
+
+  // B4: initial SOTA fetch for ch-a records per-challenge fetchedAt timestamp.
+  assert.ok(sotaCalls.includes('ch-a'), 'initial SOTA fetch runs for ch-a');
+  const cachedSota = JSON.parse(storage.get('playground.starfield.sota.v1'));
+  const entryA = cachedSota.entries.find(([k]) => k.includes('"ch-a"'));
+  assert.ok(entryA, 'SOTA cache entry exists for ch-a');
+  assert.equal(entryA[2], clock, 'SOTA cache entry stores its own fetchedAt timestamp');
+
+  // B5: start splitter drag, then fire window blur -> resizing state resets cleanly.
+  splitter.props.onPointerDown({ button: 0, clientX: 500, preventDefault() {} });
+  tree = mounted.update();
+  assert.equal(f.find(tree, (n) => n.props?.['data-starfield-page'] === 'true').props['data-resizing-rail'], 'true');
+  for (const fn of [...(winListeners.get('blur') ?? [])]) fn();
+  tree = mounted.update();
+  assert.equal(f.find(tree, (n) => n.props?.['data-starfield-page'] === 'true').props['data-resizing-rail'], undefined);
+
+  // Select star and open statement drawer, then switch account -> selection & drawer reset (A6).
+  const starA = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'ch-a' && n.props?.['data-star']);
+  assert.ok(starA);
+  starA.props.onClick();
+  tree = mounted.update();
+  const openStmt = f.find(tree, (n) => n.type === 'button' && (n.props?.['data-action'] === 'open-statement' || String(n.props?.children).includes('查看题面')));
+  if (openStmt) {
+    openStmt.props.onClick();
+    tree = mounted.update();
+    assert.ok(f.find(tree, (n) => n.type?.name === 'ChallengeDetailDrawer'), 'drawer opened for ch-a');
+  }
+  currentAccount = 'acc-2';
+  tree = mounted.update();
+  await settle();
+  tree = mounted.update();
+  assert.equal(f.find(tree, (n) => n.type?.name === 'ChallengeDetailDrawer'), undefined, 'drawer closes on authScope switch');
+
+  // B4: advance clock past 1h TTL and reactivate panel -> expired in-memory SOTA revalidates!
+  sotaScore = 99;
+  clock += 61 * 60 * 1000;
+  currentActive = false;
+  tree = mounted.update();
+  currentActive = true;
+  tree = mounted.update();
+  await settle();
+  tree = mounted.update();
+  assert.equal(sotaCalls.filter((id) => id === 'ch-b').length, 2, 'expired in-memory SOTA revalidates on reactivation');
 });

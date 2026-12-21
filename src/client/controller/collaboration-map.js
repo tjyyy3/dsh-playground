@@ -90,9 +90,12 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
   };
   const keepSummary = (event) => {
     const node = trigger.current;
-    if (summaryFromFocus.current && node.contains(node.ownerDocument.activeElement)) return true;
+    if (!node) return false;
+    if (summaryFromFocus.current && node.contains?.(node.ownerDocument?.activeElement)) return true;
+    const popupNode = popover.current;
+    if (!popupNode || typeof node.getBoundingClientRect !== 'function' || typeof popupNode.getBoundingClientRect !== 'function') return false;
     const anchor = node.getBoundingClientRect();
-    const popup = popover.current.getBoundingClientRect();
+    const popup = popupNode.getBoundingClientRect();
     // Keep the non-interactive summary readable while crossing the gap to it.
     return event.clientX >= Math.min(anchor.left, popup.left) && event.clientX <= Math.max(anchor.right, popup.right)
       && event.clientY >= Math.min(anchor.top, popup.top) && event.clientY <= Math.max(anchor.bottom, popup.bottom);
@@ -102,11 +105,13 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
     setSummaryOpen(true);
     const popup = popover.current;
     if (!popup?.showPopover) return;
-    const node = event.currentTarget;
-    const orb = node.querySelector('.pg-constellation-orb').getBoundingClientRect();
+    const node = event?.currentTarget ?? trigger.current;
+    const orbEl = node?.querySelector?.('.pg-constellation-orb');
+    const browser = node?.ownerDocument?.defaultView;
+    if (!orbEl || !browser) return;
+    const orb = orbEl.getBoundingClientRect();
     if (!popup.matches(':popover-open')) popup.showPopover();
     const bounds = popup.getBoundingClientRect();
-    const browser = node.ownerDocument.defaultView;
     popup.style.setProperty('--pg-popover-left', `${Math.max(12, Math.min(orb.left + orb.width / 2 - bounds.width / 2, browser.innerWidth - bounds.width - 12))}px`);
     const above = orb.top - bounds.height - 12;
     const rawTop = above >= 12 ? above : orb.bottom + 12;
@@ -120,7 +125,8 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
       if (!active && summaryOpen) setSummaryOpen(false);
       return;
     }
-    const document = trigger.current.ownerDocument;
+    const document = trigger.current?.ownerDocument;
+    if (!document) return;
     const browser = document.defaultView;
     const move = (event) => { if (!keepSummary(event)) hideSummary(); };
     const escape = (event) => {
@@ -131,12 +137,12 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
     document.addEventListener('pointermove', move);
     document.addEventListener('keydown', escape, true);
     document.addEventListener('scroll', hideSummary, true);
-    browser.addEventListener('resize', hideSummary);
+    browser?.addEventListener?.('resize', hideSummary);
     return () => {
       document.removeEventListener('pointermove', move);
       document.removeEventListener('keydown', escape, true);
       document.removeEventListener('scroll', hideSummary, true);
-      browser.removeEventListener('resize', hideSummary);
+      browser?.removeEventListener?.('resize', hideSummary);
       popover.current?.hidePopover?.();
     };
   }, [active, summaryOpen]);
@@ -205,7 +211,7 @@ function WorkerCard({ row, selectedTask, onSelect, rowRefs, nodes, language, now
     },
     onBlur: (event) => {
       summaryFromFocus.current = false;
-      if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) hideSummary();
+      if (!event.currentTarget?.contains?.(event.relatedTarget) && !event.currentTarget?.matches?.(':hover')) hideSummary();
     },
     onKeyDown: (event) => {
       if (event.key !== 'Escape' || summaryDismissed) return;
@@ -496,9 +502,18 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
   }, [active, layoutKey]);
   const hasWorkers = totalWorkers > 0;
   React.useEffect(() => {
+    const resetDrag = () => {
+      dragMapRef.current.dragging = false;
+      dragMapRef.current.moved = false;
+      dragMapRef.current.suppressClick = false;
+      setDraggingMap(false);
+    };
     const el = canvas.current;
     const win = el?.ownerDocument?.defaultView ?? globalThis.window;
-    if (!active || !hasWorkers || typeof el?.addEventListener !== 'function' || typeof win?.addEventListener !== 'function') return undefined;
+    if (!active || !hasWorkers || typeof el?.addEventListener !== 'function' || typeof win?.addEventListener !== 'function') {
+      resetDrag();
+      return undefined;
+    }
     const onMove = (event) => {
       if (!dragMapRef.current.dragging) return;
       const dx = event.clientX - dragMapRef.current.lx;
@@ -547,12 +562,17 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
     win.addEventListener('pointermove', onMove);
     win.addEventListener('pointerup', onUp);
     win.addEventListener('pointercancel', onUp);
+    win.addEventListener('blur', resetDrag);
+    el.addEventListener('lostpointercapture', resetDrag);
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       win.removeEventListener('pointermove', onMove);
       win.removeEventListener('pointerup', onUp);
       win.removeEventListener('pointercancel', onUp);
+      win.removeEventListener('blur', resetDrag);
+      el.removeEventListener('lostpointercapture', resetDrag);
       el.removeEventListener('wheel', onWheel);
+      resetDrag();
     };
   }, [active, hasWorkers]);
   const mapTransformed = viewport.x !== 0 || viewport.y !== 0 || viewport.zoom !== 1;

@@ -147,6 +147,7 @@ export function useHomeSections(query) {
 
   React.useEffect(() => {
     if (!query) return;
+    const pageVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
     const request = scope.begin('cache');
     if (!request) return;
     const showCached = async () => {
@@ -166,11 +167,22 @@ export function useHomeSections(query) {
       }
     };
     void showCached();
-    void refreshAll();
+    let needsRefresh = !pageVisible();
+    if (!needsRefresh) void refreshAll();
     const timer = setInterval(() => {
-      if (!scope.pending('manual-refresh')) void refreshAll();
+      if (!pageVisible()) { needsRefresh = true; return; }
+      if (!scope.pending('manual-refresh')) { needsRefresh = false; void refreshAll(); }
     }, HOME_REFRESH_MS);
-    return () => clearInterval(timer);
+    const onVisibility = () => {
+      if (!pageVisible() || !needsRefresh || scope.pending('manual-refresh')) return;
+      needsRefresh = false;
+      void refreshAll();
+    };
+    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onVisibility);
+    };
   }, [scope, query]);
 
   const sections = home?.scope === scope ? home.sections : {};
@@ -278,7 +290,7 @@ function latestAttempt(result, account) {
       ? item : latest, undefined);
 }
 
-export function HomePanel({ sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
+export function HomePanel({ active = true, sections, query, account, authStatus, workspace, inspection, controllerId, taskRows, controllerRows, taskSessions, webBase, actions, handoff, requestTask, renderFactorySlot }) {
   usePluginLanguage();
   const bookmarks = useBookmarks();
   const [attempt, setAttempt] = React.useState(null);
@@ -288,16 +300,17 @@ export function HomePanel({ sections, query, account, authStatus, workspace, ins
 
   React.useEffect(() => {
     setAttempt(null);
-    if (!controllerId || authStatus !== 'authenticated' || account == null) return;
+    if (!active || !controllerId || authStatus !== 'authenticated' || account == null) return;
     const abort = new AbortController();
     void Promise.resolve().then(() => query({ action: 'my_attempts_summary' }, abort.signal)).then((result) => {
       if (!abort.signal.aborted) setAttempt({ account, value: latestAttempt(result, account) });
     }).catch(() => {});
     return () => abort.abort();
-  }, [query, controllerId, authStatus, account]);
+  }, [active, query, controllerId, authStatus, account]);
 
-  const detailProgress = useChallengeDetailProgress({ detail, query, webBase, controllerRows, taskSessions,
-    account: authStatus === 'authenticated' ? account : undefined });
+  const signedInAccount = authStatus === 'authenticated' ? account : undefined;
+  const detailProgress = useChallengeDetailProgress({ detail, active, query, webBase, controllerRows, taskSessions,
+    account: signedInAccount });
   const now = Date.now();
   const feed = sections.feed?.entry?.value?.slice(0, 8).map((item) => ({ ...item, text: feedText(item.text) })).filter((item) => item.text);
   const challenges = sections.challenges?.entry?.value?.slice(0, 6);
@@ -346,6 +359,6 @@ export function HomePanel({ sections, query, account, authStatus, workspace, ins
     competitionsSection(sections.competitions, now, actions),
     latestSection || feedSection ? h('div', { className: 'pg-home-lists' }, latestSection, feedSection) : null,
     detail ? h(ChallengeDetailDrawer, { key: detail.id, challenge: detail, query, handoff, requestTask, renderFactorySlot,
-      progress: detailProgress,
+      progress: detailProgress, account: signedInAccount, baseUrl: webBase,
       close: () => setDetail(null), focusFallback: () => [entries.current.get(detail.focusKey ?? detail.id), heading.current] }) : null);
 }
