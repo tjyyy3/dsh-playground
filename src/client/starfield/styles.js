@@ -68,12 +68,13 @@ export const starfieldCss = `
 .pg-star-group{cursor:pointer;transition:opacity 260ms cubic-bezier(.22,1,.36,1)}
 .pg-star-group:focus{outline:none}
 .pg-star-group:focus-visible [data-sel-ring]{opacity:1 !important;stroke-width:2.2;stroke-dasharray:4 3}
-.pg-star-visual{transform-box:fill-box;transform-origin:center;transition:transform 180ms cubic-bezier(.22,1,.36,1)}
+.pg-star-visual{transform-box:fill-box;transform-origin:center;transition:transform 180ms cubic-bezier(.22,1,.36,1);will-change:transform}
 .pg-star-group:hover .pg-star-visual,.pg-star-group:focus-visible .pg-star-visual{transform:scale(1.24)}
-.pg-star-pulse{transform-box:fill-box;transform-origin:center;animation:pg-star-pulse 2.2s cubic-bezier(.22,1,.36,1) infinite}
+.pg-star-pulse{transform-box:fill-box;transform-origin:center;animation:pg-star-pulse 2.2s cubic-bezier(.22,1,.36,1) infinite;will-change:transform,opacity}
 .pg-star-bg-dust{opacity:.58;fill:light-dark(#78716c,#e2e8f0)}
 .pg-star-bg-dust circle{fill:inherit}
-.pg-star-twinkle{animation:pg-star-twinkle 3.8s ease-in-out infinite}
+.pg-star-twinkle{animation:pg-star-twinkle 3.8s ease-in-out infinite;will-change:opacity}
+.pg-star-svg[data-dragging=true] .pg-star-twinkle{animation:none}
 .pg-star-label,.pg-star-sub{paint-order:stroke;stroke:light-dark(rgba(248,244,234,.94),#070d1e);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
 .pg-star-label{fill:light-dark(#1c1917,#f8fafc);stroke:light-dark(#f4efe3,#070d1e);stroke-width:3.4px;font-family:var(--pg-font-body)}
 .pg-star-sub{font-family:var(--pg-font-mono);font-variant-numeric:tabular-nums}
@@ -90,6 +91,8 @@ export const starfieldCss = `
 .pg-star-legend-dot[data-tone=done]{background:var(--pg-star-done)}
 .pg-starfield-empty{display:grid;place-items:center;gap:8px;flex:1;padding:36px 20px;text-align:center;border:1px dashed var(--pg-line);border-radius:12px;background:var(--pg-panel);color:var(--pg-muted)}
 .pg-starfield-empty strong{color:var(--pg-text);font-size:14px}
+.pg-starfield-loading{display:grid;place-items:center;gap:8px;flex:1;min-height:420px;text-align:center;border:1px solid var(--pg-line);border-top:0;border-radius:0 0 12px 12px;background:var(--pg-panel);color:var(--pg-muted)}
+.pg-starfield-loading strong{color:var(--pg-text);font-size:14px;font-weight:600}
 
 /* Dedicated Starfield Right Inspector Rail */
 .pg-starfield-rail{display:flex;flex-direction:column;flex:none;min-width:260px;min-height:0;background:var(--pg-panel)}

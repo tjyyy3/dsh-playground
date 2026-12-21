@@ -62,6 +62,70 @@ function writeStorageJson(key, value) {
   }
 }
 
+// Runs at most `limit` async operations at once, preserving input order. The
+// starfield fans out one RPC per SOTA score and competition preview; without a
+// cap a cold mount saturates the DSH RPC channel with 24+ simultaneous calls.
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    for (;;) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+const SOTA_STORAGE_KEY = 'playground.starfield.sota.v1';
+const ACCOUNT_EVIDENCE_STORAGE_KEY = 'playground.starfield.accountEvidence.v1';
+const SOTA_TTL_MS = 60 * 60 * 1000;
+const ACCOUNT_EVIDENCE_TTL_MS = 4 * 60 * 60 * 1000;
+const ACCOUNT_EVIDENCE_MAX_ITEMS = 200;
+const SOTA_CONCURRENCY = 4;
+const CATALOG_CONCURRENCY = 4;
+
+// `accountEvidence` is the Host's already-whitelisted attempt-evidence list
+// (challenge id/title, score and status metadata only; zero tokens/secrets).
+// Keep a bounded, auth-scoped SWR copy so a restart paints the full starfield
+// in one frame instead of flashing workspace -> account -> schedules -> catalog.
+function loadAccountEvidenceCache(authScope) {
+  const parsed = readStorageJson(ACCOUNT_EVIDENCE_STORAGE_KEY);
+  if (parsed?.authScope !== authScope || !Array.isArray(parsed.items)) return null;
+  if (Date.now() - (parsed.savedAt ?? 0) > ACCOUNT_EVIDENCE_TTL_MS) return null;
+  return parsed.items.slice(0, ACCOUNT_EVIDENCE_MAX_ITEMS);
+}
+
+function saveAccountEvidenceCache(authScope, items) {
+  writeStorageJson(ACCOUNT_EVIDENCE_STORAGE_KEY, {
+    authScope,
+    items: Array.isArray(items) ? items.slice(0, ACCOUNT_EVIDENCE_MAX_ITEMS) : [],
+    savedAt: Date.now(),
+  });
+}
+
+function loadSotaCache(authScope) {
+  const parsed = readStorageJson(SOTA_STORAGE_KEY);
+  if (parsed?.authScope !== authScope || !Array.isArray(parsed.entries)) return null;
+  if (Date.now() - (parsed.savedAt ?? 0) > SOTA_TTL_MS) return null;
+  const scores = new Map();
+  for (const pair of parsed.entries) {
+    if (Array.isArray(pair) && typeof pair[0] === 'string' && Number.isFinite(pair[1])) scores.set(pair[0], pair[1]);
+  }
+  return scores.size ? scores : null;
+}
+
+function saveSotaCache(authScope, scores) {
+  writeStorageJson(SOTA_STORAGE_KEY, {
+    authScope,
+    entries: [...scores.entries()].slice(-300),
+    savedAt: Date.now(),
+  });
+}
+
 function loadSchedulesCache(selection, baseScope) {
   if (selection?.starfieldSchedules?.baseScope === baseScope && selection.starfieldSchedules.memberships) {
     return selection.starfieldSchedules.memberships;
@@ -219,6 +283,26 @@ export function StarfieldView({
     ? schedulesState.memberships
     : loadSchedulesCache(controllerSelection, baseScope);
 
+  // 2. Full account-wide attempt evidence when signed in (with in-memory + localStorage SWR across restarts).
+  const [accountEvidenceState, setAccountEvidenceState] = React.useState(() => {
+    const cached = verified ? (accountEvidenceMemory.get(authScope) ?? loadAccountEvidenceCache(authScope)) : null;
+    return cached ? { authScope, items: cached } : null;
+  });
+  const cachedAccountEvidence = verified
+    ? (accountEvidenceState?.authScope === authScope
+      ? accountEvidenceState.items
+      : (accountEvidenceMemory.get(authScope) ?? loadAccountEvidenceCache(authScope)))
+    : null;
+  const accountEvidence = cachedAccountEvidence ?? (verified && Array.isArray(historyItems) ? historyItems : []);
+
+  // Coalesce the first cold-start wave (atlas_schedules + my_attempts) before
+  // committing the first layout. Warm SWR caches skip the gate and paint in 1 frame.
+  const [schedulesSettledScope, setSchedulesSettledScope] = React.useState('');
+  const [attemptsSettledScope, setAttemptsSettledScope] = React.useState('');
+  const schedulesReady = Boolean(liveMemberships) || schedulesSettledScope === baseScope;
+  const attemptsReady = !verified || scopeMode !== 'account' || Boolean(cachedAccountEvidence) || attemptsSettledScope === authScope;
+  const initializing = Boolean(query) && !(schedulesReady && attemptsReady);
+
   React.useEffect(() => {
     if (!active || !query) return;
     const abort = new AbortController();
@@ -226,19 +310,11 @@ export function StarfieldView({
       if (abort.signal.aborted || !result?.ok || !result.memberships) return;
       saveSchedulesCache(controllerSelection, baseScope, result.memberships);
       setSchedulesState({ baseScope, memberships: result.memberships });
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      if (!abort.signal.aborted) setSchedulesSettledScope(baseScope);
+    });
     return () => abort.abort();
   }, [active, query, baseScope, controllerSelection]);
-
-  // 2. Full account-wide attempt evidence when signed in (with in-memory SWR across tab switches).
-  const [accountEvidenceState, setAccountEvidenceState] = React.useState(() => {
-    const cached = verified ? accountEvidenceMemory.get(authScope) : null;
-    return cached ? { authScope, items: cached } : null;
-  });
-  const accountEvidence = accountEvidenceState?.authScope === authScope
-    ? accountEvidenceState.items
-    : (verified && accountEvidenceMemory.get(authScope))
-      || (verified && Array.isArray(historyItems) ? historyItems : []);
 
   React.useEffect(() => {
     if (!active || !query || !verified) return;
@@ -266,8 +342,11 @@ export function StarfieldView({
       if (!list) return;
       const normalized = list.map((item) => (item?.baseUrl || !resolvedBase ? item : { ...item, baseUrl: resolvedBase }));
       saveAccountEvidenceMemory(authScope, normalized);
+      saveAccountEvidenceCache(authScope, normalized);
       setAccountEvidenceState({ authScope, items: normalized });
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      if (!abort.signal.aborted) setAttemptsSettledScope(authScope);
+    });
     return () => abort.abort();
   }, [active, query, verified, account, authRevision, platformBase, authScope]);
 
@@ -306,77 +385,123 @@ export function StarfieldView({
     if (!active || !query || !competitionIds || (!showUnlit && !denseCompetitionSig)) return;
     const abort = new AbortController();
     const denseSet = new Set(denseCompetitionSig ? denseCompetitionSig.split(',') : []);
-    const commit = (competition, pageEntry) => {
-      saveCatalogsCache(controllerSelection, authScope, competition, pageEntry);
+    const ids = competitionIds.split(',').filter(Boolean);
+    if (!ids.length) return undefined;
+    const fetched = new Map();
+    let disposed = false;
+    const run = async () => {
+      await mapWithConcurrency(ids, CATALOG_CONCURRENCY, async (competition) => {
+        try {
+          const isDense = denseSet.has(competition);
+          if (!showUnlit && !isDense) return;
+          const result = await query({
+            action: 'catalog',
+            competition,
+            page: 1,
+            per_page: 20,
+            atlasPreview: true,
+            ...(isDense ? { includeMembership: true } : {}),
+          }, abort.signal);
+          const page = result?.challenges;
+          if (abort.signal.aborted || !result?.ok || !Array.isArray(page?.items)) return;
+          const allItems = page.items.filter((item) => item?.id && typeof item.title === 'string');
+          const total = Number.isInteger(page.total) ? page.total : allItems.length;
+          const currentPeriodIds = Array.isArray(result.currentPeriodIds) ? result.currentPeriodIds.map(String) : [];
+          fetched.set(competition, {
+            total,
+            items: allItems,
+            currentPeriodIds,
+            ...(result.membership ? { membership: result.membership } : {}),
+            savedAt: Date.now(),
+          });
+        } catch {
+          // Optional catalog enrichment; keep lit stars available offline.
+        }
+      });
+      if (disposed || abort.signal.aborted || !fetched.size) return;
+      for (const [competition, pageEntry] of fetched) {
+        saveCatalogsCache(controllerSelection, authScope, competition, pageEntry);
+      }
       setCatalogState((previous) => {
         const seed = previous?.scope === catalogScope
           ? previous.pages
           : loadCatalogsCache(controllerSelection, authScope, competitionIds) ?? [];
         const pages = new Map(seed);
-        pages.set(competition, pageEntry);
+        for (const [competition, pageEntry] of fetched) pages.set(competition, pageEntry);
         return { scope: catalogScope, pages };
       });
     };
-    const load = async (competition) => {
-      try {
-        const isDense = denseSet.has(competition);
-        if (!showUnlit && !isDense) return;
-        const result = await query({
-          action: 'catalog',
-          competition,
-          page: 1,
-          per_page: 20,
-          atlasPreview: true,
-          ...(isDense ? { includeMembership: true } : {}),
-        }, abort.signal);
-        const page = result?.challenges;
-        if (abort.signal.aborted || !result?.ok || !Array.isArray(page?.items)) return;
-        const allItems = page.items.filter((item) => item?.id && typeof item.title === 'string');
-        const total = Number.isInteger(page.total) ? page.total : allItems.length;
-        const currentPeriodIds = Array.isArray(result.currentPeriodIds) ? result.currentPeriodIds.map(String) : [];
-        commit(competition, {
-          total,
-          items: allItems,
-          currentPeriodIds,
-          ...(result.membership ? { membership: result.membership } : {}),
-          savedAt: Date.now(),
-        });
-      } catch {
-        // Optional catalog enrichment; keep lit stars available offline.
-      }
+    void run();
+    return () => {
+      disposed = true;
+      abort.abort();
     };
-    for (const id of competitionIds.split(',')) void load(id);
-    return () => abort.abort();
   }, [active, query, catalogScope, authScope, competitionIds, showUnlit, denseCompetitionSig, controllerSelection]);
 
-  // 4. SOTA leaderboard cache for lit challenges (bounded, account-scoped).
-  const [sotaState, setSotaState] = React.useState({ authScope: '', scores: new Map() });
-  const sotaByKey = sotaState.authScope === authScope ? sotaState.scores : new Map();
+  // 4. SOTA leaderboard cache for lit challenges (bounded, account-scoped SWR).
+  const [sotaState, setSotaState] = React.useState(() => {
+    const cached = loadSotaCache(authScope);
+    return cached ? { authScope, scores: cached } : { authScope: '', scores: new Map() };
+  });
+  const sotaByKey = React.useMemo(
+    () => (sotaState.authScope === authScope ? sotaState.scores : (loadSotaCache(authScope) ?? new Map())),
+    [sotaState, authScope],
+  );
   const sotaTargets = React.useMemo(
     () => entries.slice(0, 24).map((g) => g.key),
     [entries],
   );
   const sotaSig = sotaTargets.join('|');
   React.useEffect(() => {
-    if (!active || !query || !sotaTargets.length) return;
-    const abort = new AbortController();
+    if (!active || !query || !sotaTargets.length) return undefined;
     const pending = sotaTargets.filter((key) => !sotaByKey.has(key));
     if (!pending.length) return undefined;
-    for (const key of pending) {
-      const [base, id] = JSON.parse(key);
-      void query({ action: 'challenge_leaderboard', challengeId: id, ...(base ? { baseUrl: base } : {}) }, abort.signal)
-        .then((result) => {
+    const abort = new AbortController();
+    const scores = new Map();
+    let disposed = false;
+    const run = async () => {
+      await mapWithConcurrency(pending, SOTA_CONCURRENCY, async (key) => {
+        let base;
+        let id;
+        try {
+          [base, id] = JSON.parse(key);
+        } catch {
+          return;
+        }
+        try {
+          const result = await query({ action: 'challenge_leaderboard', challengeId: id, ...(base ? { baseUrl: base } : {}) }, abort.signal);
           if (abort.signal.aborted || !result?.ok) return;
           const score = Number.isFinite(result.sota?.score) ? result.sota.score : null;
-          setSotaState((previous) => {
-            const next = new Map(previous.authScope === authScope ? previous.scores : []);
-            next.set(key, score);
-            return { authScope, scores: next };
-          });
-        }).catch(() => {});
-    }
-    return () => abort.abort();
+          scores.set(key, score);
+        } catch {
+          // One failed leaderboard read must not blank the rest of the atlas.
+        }
+      });
+      if (disposed || abort.signal.aborted || !scores.size) return;
+      setSotaState((previous) => {
+        const baseScores = previous.authScope === authScope ? previous.scores : (loadSotaCache(authScope) ?? new Map());
+        const merged = new Map(baseScores);
+        for (const [key, score] of scores) merged.set(key, score);
+        saveSotaCache(authScope, merged);
+        return { authScope, scores: merged };
+      });
+    };
+    void run();
+    return () => {
+      disposed = true;
+      abort.abort();
+    };
   }, [active, query, authScope, sotaSig]);
+
+  // Submission count feeds only nebula pill widths in the layout pass, so it is
+  // kept independent of `sotaByKey`: leaderboard responses must not re-run the
+  // full `computeStarfieldLayout` force-separation every time one score lands.
+  const pillSubmissionsOf = React.useCallback((group) => {
+    if (!group || group.unlit) return 0;
+    const attempts = attemptsByKey.get(group.key) ?? [];
+    const localCount = (group.rows ?? []).reduce((sum, row) => sum + (Number(row.attemptCount) || 0), 0);
+    return Math.max(attempts.length, localCount);
+  }, [attemptsByKey]);
 
   const metricsOf = React.useCallback((group) => {
     if (!group || group.unlit) return { bestScore: undefined, sota: undefined, submissionCount: 0, attempts: [] };
@@ -390,13 +515,12 @@ export function StarfieldView({
     }
     const rawSota = sotaByKey.get(group.key);
     const sota = Number.isFinite(rawSota) ? rawSota : undefined;
-    const localCount = (group.rows ?? []).reduce((sum, row) => sum + (Number(row.attemptCount) || 0), 0);
-    return { bestScore, sota, submissionCount: Math.max(attempts.length, localCount), attempts };
-  }, [attemptsByKey, sotaByKey]);
+    return { bestScore, sota, submissionCount: pillSubmissionsOf(group), attempts };
+  }, [attemptsByKey, sotaByKey, pillSubmissionsOf]);
 
   const measurePill = (nb) => {
     const pillName = shortChallengeTitle(nebulaDisplayName(nb), 18);
-    const nbSubs = nb.members.reduce((sum, star) => sum + (star.group.unlit ? 0 : metricsOf(star.group).submissionCount), 0);
+    const nbSubs = nb.members.reduce((sum, star) => sum + (star.group.unlit ? 0 : pillSubmissionsOf(star.group)), 0);
     const pillMeta = !showUnlit
       ? msg(`${nb.litCount} 题 / ${nbSubs} 次提交`, `${nb.litCount} / ${nbSubs} subs`)
       : nb.total === 1
@@ -415,7 +539,7 @@ export function StarfieldView({
     showUnlit,
     bookmarks,
     liveMemberships,
-  }), [entries, language, competitionCatalogs, showUnlit, bookmarks, liveMemberships, metricsOf]);
+  }), [entries, language, competitionCatalogs, showUnlit, bookmarks, liveMemberships, pillSubmissionsOf]);
 
   const worldW = layout.worldW ?? WORLD_W;
   const worldH = layout.worldH ?? WORLD_H;
@@ -471,12 +595,12 @@ export function StarfieldView({
 
   React.useEffect(() => cancelCameraAnimation, [cancelCameraAnimation]);
 
-  // Drag pan + wheel zoom around cursor (re-binds when svg mounts after async evidence load)
-  const hasEntries = entries.length > 0;
+  // Drag pan + wheel zoom around cursor (re-binds when svg mounts after initializing gate / async load)
+  const canvasReady = !initializing && entries.length > 0;
   React.useEffect(() => {
     const svg = svgRef.current;
     const win = svg?.ownerDocument?.defaultView ?? globalThis.window;
-    if (!active || !hasEntries || !svg || typeof win?.addEventListener !== 'function') return undefined;
+    if (!active || !canvasReady || !svg || typeof win?.addEventListener !== 'function') return undefined;
     const onMove = (event) => {
       if (!dragRef.current.dragging) return;
       const targetSvg = svgRef.current;
@@ -514,11 +638,11 @@ export function StarfieldView({
       win.removeEventListener('pointerup', onUp);
       win.removeEventListener('pointercancel', onUp);
     };
-  }, [active, hasEntries, worldW, worldH]);
+  }, [active, canvasReady, worldW, worldH]);
 
   React.useEffect(() => {
     const svg = svgRef.current;
-    if (!active || !hasEntries || typeof svg?.addEventListener !== 'function') return undefined;
+    if (!active || !canvasReady || typeof svg?.addEventListener !== 'function') return undefined;
     const onWheel = (event) => {
       if (!event.deltaY) return;
       const rect = svg.getBoundingClientRect();
@@ -539,7 +663,7 @@ export function StarfieldView({
     };
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
-  }, [active, hasEntries, worldW, worldH, zoomMin, cancelCameraAnimation]);
+  }, [active, canvasReady, worldW, worldH, zoomMin, cancelCameraAnimation]);
 
   const maxRailWidth = React.useCallback(() => {
     const hostW = pageRef.current?.getBoundingClientRect?.().width;
@@ -613,10 +737,16 @@ export function StarfieldView({
     [layout.nebulae],
   );
   const focusedStarKey = focusedStar?.key ?? null;
+  // Label positions live in world space; only the in-view candidate window
+  // depends on the camera. Quantize the pan/zoom inputs so the O(n^2) greedy
+  // solver does not re-run on every pointermove or rAF micro-step.
+  const labelZoom = Math.round(z * 50) / 50;
+  const labelCamX = Math.round(camera.x / 20) * 20;
+  const labelCamY = Math.round(camera.y / 20) * 20;
   const resolvedLabels = React.useMemo(() => resolveStarLabels(layout.stars, {
-    z,
-    camX: camera.x,
-    camY: camera.y,
+    z: labelZoom,
+    camX: labelCamX,
+    camY: labelCamY,
     worldW,
     worldH,
     focusedKey: focusedStarKey,
@@ -625,7 +755,7 @@ export function StarfieldView({
     highDensityIds,
     titleOf: (star, dense) => shortChallengeTitle(challengeDisplayTitle(star.group.challenge), dense ? 10 : 13),
     dimTitleOf: (star) => shortChallengeTitle(challengeDisplayTitle(star.group.challenge), 8),
-  }), [layout.stars, z, camera.x, camera.y, worldW, worldH, focusedStarKey, hoveredStarKey, activeNebulaId, highDensityIds, language]);
+  }), [layout.stars, labelZoom, labelCamX, labelCamY, worldW, worldH, focusedStarKey, hoveredStarKey, activeNebulaId, highDensityIds, language]);
 
   const resetOverview = () => {
     setSelectedNebula(null);
@@ -799,7 +929,8 @@ export function StarfieldView({
             onClick: () => jumpLevel(2),
           }, msg(...activeSubCluster.labelPair))) : null) : null,
 
-      entries.length ? h('div', { className: 'pg-starfield-stage', 'data-starfield': 'true', 'data-semantic-level': semLevel },
+      initializing ? h('div', { className: 'pg-starfield-loading', 'data-starfield-loading': 'true' },
+        h('strong', null, msg('正在整理星海…', 'Gathering your starfield…'))) : entries.length ? h('div', { className: 'pg-starfield-stage', 'data-starfield': 'true', 'data-semantic-level': semLevel },
         h('svg', {
           ref: svgRef,
           className: 'pg-star-svg',
@@ -816,8 +947,7 @@ export function StarfieldView({
         h('defs', null,
           h('radialGradient', { id: `${markerPrefix}-light` },
             h('stop', { stopColor: '#fffdf8', stopOpacity: 0.9 }),
-            h('stop', { offset: 1, stopColor: '#fffdf8', stopOpacity: 0 })),
-          h('filter', { id: `${markerPrefix}-mist` }, h('feGaussianBlur', { stdDeviation: hasHighDensity ? 14 : 9 }))),
+            h('stop', { offset: 1, stopColor: '#fffdf8', stopOpacity: 0 }))),
         h('g', { fill: 'none', stroke: 'var(--pg-atlas-arc)', strokeWidth: 0.85, pointerEvents: 'none', 'aria-hidden': true },
           [132, 242, 358, 490, 640].map((r) => h('circle', { key: r, cx: worldW / 2, cy: worldH / 2, r: Number((r * arcScale).toFixed(1)) })),
           compassTicks.map((tick) => h('line', { key: `t-${tick.key}`, x1: tick.x1, y1: tick.y1, x2: tick.x2, y2: tick.y2, strokeWidth: tick.key % 3 === 0 ? 1.1 : 0.7 })),
@@ -854,8 +984,8 @@ export function StarfieldView({
             },
             h('path', { d: nb.path, className: 'pg-nebula-hull', 'data-nb-hull': nb.id, fill: 'transparent' }),
             h('defs', null, h('radialGradient', { id: glow },
-              [0.46, 0.2, 0].map((stopOpacity, i) => h('stop', { key: i, offset: i / 2, stopColor: nb.color, stopOpacity })))),
-            h('g', { pointerEvents: 'none', className: 'pg-atlas-gas', filter: solo ? undefined : `url(#${markerPrefix}-mist)` },
+              [0.5, 0.36, 0.22, 0.1, 0].map((stopOpacity, i) => h('stop', { key: i, offset: i / 4, stopColor: nb.color, stopOpacity })))),
+            h('g', { pointerEvents: 'none', className: 'pg-atlas-gas' },
               (solo ? [[0, 0, 1]] : [[0, 0, 1], [-0.46, -0.16, 0.63], [0.4, 0.26, 0.7], [0.22, -0.38, 0.52]]).map(([ox, oy, k], i) =>
                 h('ellipse', { key: i, cx: center.x + rx * ox, cy: center.y + ry * oy, rx: rx * k, ry: ry * k, fill: `url(#${glow})` }))),
             solo ? [42, 54].map((r) => h('circle', { key: r, cx: center.x, cy: center.y, r, fill: 'none', pointerEvents: 'none', stroke: nb.color, strokeWidth: 0.75, opacity: 0.45, strokeDasharray: r === 42 ? '2 6' : undefined })) : null,
