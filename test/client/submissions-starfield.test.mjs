@@ -191,12 +191,25 @@ test('[starfield] SubmitPage mounts 参赛星海 as 3rd subview, loads atlas_sch
 
   const litStar = f.find(tree, (n) => n.props?.['data-challenge-id'] === 'new-p5-xrd' && n.props?.['data-star']);
   assert.ok(litStar, 'new-p5-xrd star appears in account scope');
+  const splitter = f.find(tree, (n) => n.props?.role === 'separator' && n.props?.['aria-orientation'] === 'vertical');
+  assert.ok(splitter, 'vertical resizable splitter sits between canvas and inspector rail');
+  const initialW = splitter.props['aria-valuenow'];
+  splitter.props.onKeyDown({ key: 'ArrowLeft', preventDefault() {} });
+  tree = mounted.update();
+  const resizedSplitter = f.find(tree, (n) => n.props?.role === 'separator' && n.props?.['aria-orientation'] === 'vertical');
+  assert.equal(resizedSplitter.props['aria-valuenow'], initialW + 24);
+  assert.equal(f.find(tree, (n) => typeof n === 'string' && n.includes('点星云筛选整场')), undefined, 'verbose legend hint removed');
+
   litStar.props.onClick();
   tree = mounted.update();
   const openSubs = f.find(tree, (n) => n.props?.['data-action'] === 'open-submissions');
   assert.ok(openSubs, 'selected lit star shows 查看提交记录 action');
+  const attemptsBox = f.find(tree, (n) => n.props?.['data-starfield-attempts'] === 'true');
+  assert.ok(attemptsBox, 'selected lit star displays inline submission history below actions');
+  const inlineAttemptBtn = f.find(attemptsBox, (n) => n.props?.['data-attempt-id'] === '501');
+  assert.ok(inlineAttemptBtn, 'inline submission history lists attempt #501');
 
-  openSubs.props.onClick();
+  inlineAttemptBtn.props.onClick();
   tree = mounted.update();
   const submitMain = f.find(tree, (n) => n.props?.['data-view'] !== undefined);
   assert.equal(submitMain.props['data-view'], 'scores');

@@ -1,8 +1,23 @@
 import * as React from 'react';
+import { attemptScore, parsePlatformTime } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
+import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
 import { computeProgressFrontier } from './progress-frontier.js';
 import { clamp } from './layout.js';
+
+const briefTime = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', month: 'numeric', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+function displayAttemptTime(value) {
+  const time = parsePlatformTime(value);
+  return Number.isFinite(time) ? briefTime.format(time).replace('/', '.').replace(', ', ' ') : '—';
+}
+
+function statusDotTone(tone) {
+  if (tone === 'active') return 'running';
+  if (tone === 'warning') return 'attention';
+  if (tone === 'error') return 'error';
+  return 'done';
+}
 
 function nebulaName(nebula) {
   if (!nebula) return '';
@@ -93,10 +108,16 @@ export function StarfieldInspectorRail({
   usePluginLanguage();
   const [searchQuery, setSearchQuery] = React.useState('');
   const [periodFilter, setPeriodFilter] = React.useState('all');
+  const [showAllAttempts, setShowAllAttempts] = React.useState(false);
 
   React.useEffect(() => {
     setPeriodFilter('all');
+    setSearchQuery('');
   }, [selectedNebulaId]);
+
+  React.useEffect(() => {
+    setShowAllAttempts(false);
+  }, [focusedStarKey]);
 
   const nebulae = layout?.nebulae ?? [];
   const stars = layout?.stars ?? [];
@@ -178,7 +199,48 @@ export function StarfieldInspectorRail({
             ? h('button', { type: 'button', className: 'pg-button', 'data-action': 'open-controller', onClick: () => onOpenController(ch) }, msg('前往主控', 'Open controller'))
             : onHandoffChallenge
               ? h('button', { type: 'button', className: 'pg-button', 'data-action': 'handoff-challenge', onClick: () => onHandoffChallenge(ch) }, msg('交给主控', 'Hand off to controller'))
-              : null)));
+              : null)),
+      (() => {
+        const sortedAttempts = [...(metrics.attempts ?? [])].sort(sortSubmissionRows);
+        const visibleAttempts = showAllAttempts ? sortedAttempts : sortedAttempts.slice(0, 8);
+        return h('section', { className: 'pg-sf-attempts-box', 'data-starfield-attempts': 'true', 'aria-label': msg('提交记录', 'Submissions') },
+          h('div', { className: 'pg-sf-attempts-head' },
+            h('strong', null, msg('提交记录', 'Submissions')),
+            h('span', { className: 'pg-sf-attempts-count' }, String(sortedAttempts.length))),
+          sortedAttempts.length ? h('div', { className: 'pg-sf-attempts-list' },
+            visibleAttempts.map((item) => {
+              const { finalScore } = attemptScore(item);
+              const status = submissionStatus(item);
+              const isBest = Number.isFinite(finalScore) && Number.isFinite(metrics.bestScore) && finalScore === metrics.bestScore;
+              return h('button', {
+                key: `${item.id ?? ''}-${item.createdAt ?? ''}`,
+                type: 'button',
+                className: 'pg-sf-attempt-row',
+                'data-attempt-id': item.id != null ? String(item.id) : undefined,
+                onClick: () => onOpenSubmissions?.(ch.id, item),
+                title: msg('点击打开该次提交的完整评分详情', 'Open scorecard for this submission'),
+              },
+              h('span', { className: 'pg-sf-attempt-left' },
+                h('span', { className: 'pg-sf-dot', 'data-tone': statusDotTone(status.tone) }),
+                h('span', { className: 'pg-sf-attempt-id' }, item.id != null ? `#${item.id}` : '—'),
+                h('span', { className: 'pg-sf-attempt-status', 'data-tone': status.tone }, status.label)),
+              h('span', { className: 'pg-sf-attempt-right' },
+                isBest ? h('span', { className: 'pg-sf-best-pill' }, msg('最佳', 'Best')) : null,
+                Number.isFinite(finalScore)
+                  ? h('span', { className: 'pg-sf-attempt-score' }, formatNum(finalScore, 2))
+                  : null,
+                h('time', { className: 'pg-sf-attempt-time' }, displayAttemptTime(item.createdAt))));
+            }),
+            sortedAttempts.length > 8 ? h('button', {
+              type: 'button',
+              className: 'pg-sf-attempts-more',
+              onClick: () => setShowAllAttempts((prev) => !prev),
+            }, showAllAttempts
+              ? msg('收起记录', 'Show fewer')
+              : msg(`展开全部 ${sortedAttempts.length} 条提交`, `Show all ${sortedAttempts.length} submissions`)) : null)
+            : h('p', { className: 'pg-note', style: { margin: '4px 0 0', fontSize: '11.5px' } },
+              msg('暂无提交记录。', 'No submissions yet.')));
+      })());
   }
 
   // Mode A: Overview or Selected Competition Nebula

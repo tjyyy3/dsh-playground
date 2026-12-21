@@ -1010,9 +1010,10 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
       };
     }).filter(Boolean);
   }, [workspaceTasks, taskSessions, platformBase]);
-  const openStarfieldSubmissions = (challengeId) => {
+  const openStarfieldSubmissions = (challengeId, attempt) => {
     if (!active || !viewScope.isCurrent()) return;
     onSelectSubmission?.();
+    if (attempt) pickScore(attempt);
     setFilters({ scope: accountScope, challenge: challengeId || '', status: '' });
     setView('scores', true);
   };

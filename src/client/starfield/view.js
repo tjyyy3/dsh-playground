@@ -29,6 +29,10 @@ import { starfieldCss } from './styles.js';
 
 const SCHEDULES_STORAGE_KEY = 'playground.starfield.schedules.v1';
 const CATALOGS_STORAGE_KEY = 'playground.starfield.catalogs.v1';
+const RAIL_WIDTH_STORAGE_KEY = 'playground.starfield.railWidth.v1';
+const RAIL_WIDTH_DEFAULT = 340;
+const RAIL_WIDTH_MIN = 260;
+const RAIL_WIDTH_MAX = 580;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 function readStorageJson(key) {
@@ -193,9 +197,18 @@ export function StarfieldView({
   const [drawerChallenge, setDrawerChallenge] = React.useState(null);
 
   const markerPrefix = `pg-sf-${React.useId()}`;
+  const pageRef = React.useRef(null);
   const svgRef = React.useRef(null);
   const animFrameRef = React.useRef(null);
   const dragRef = React.useRef({ dragging: false, moved: false, suppressClick: false, lx: 0, ly: 0 });
+  const [railWidth, setRailWidth] = React.useState(() => {
+    const saved = Number(readStorageJson(RAIL_WIDTH_STORAGE_KEY));
+    return Number.isFinite(saved) ? clamp(saved, RAIL_WIDTH_MIN, RAIL_WIDTH_MAX) : RAIL_WIDTH_DEFAULT;
+  });
+  const railWidthRef = React.useRef(railWidth);
+  railWidthRef.current = railWidth;
+  const [resizingRail, setResizingRail] = React.useState(false);
+  const resizeRailRef = React.useRef({ dragging: false, startX: 0, startW: RAIL_WIDTH_DEFAULT });
 
   const baseScope = webRootOf(platformBase) || 'default';
   const authScope = JSON.stringify([baseScope, verified ? String(account) : '']);
@@ -458,13 +471,16 @@ export function StarfieldView({
 
   React.useEffect(() => cancelCameraAnimation, [cancelCameraAnimation]);
 
-  // Drag pan + wheel zoom around cursor
+  // Drag pan + wheel zoom around cursor (re-binds when svg mounts after async evidence load)
+  const hasEntries = entries.length > 0;
   React.useEffect(() => {
     const svg = svgRef.current;
     const win = svg?.ownerDocument?.defaultView ?? globalThis.window;
-    if (!svg || !win) return undefined;
+    if (!active || !hasEntries || !svg || typeof win?.addEventListener !== 'function') return undefined;
     const onMove = (event) => {
       if (!dragRef.current.dragging) return;
+      const targetSvg = svgRef.current;
+      if (!targetSvg) return;
       const dx = event.clientX - dragRef.current.lx;
       const dy = event.clientY - dragRef.current.ly;
       if (!dragRef.current.moved && Math.hypot(dx, dy) < 4) return;
@@ -474,7 +490,7 @@ export function StarfieldView({
       }
       dragRef.current.lx = event.clientX;
       dragRef.current.ly = event.clientY;
-      const rect = svg.getBoundingClientRect();
+      const rect = targetSvg.getBoundingClientRect();
       const scale = Math.min(rect.width / worldW, rect.height / worldH);
       if (!scale) return;
       const cam = cameraRef.current;
@@ -498,11 +514,11 @@ export function StarfieldView({
       win.removeEventListener('pointerup', onUp);
       win.removeEventListener('pointercancel', onUp);
     };
-  }, [worldW, worldH]);
+  }, [active, hasEntries, worldW, worldH]);
 
   React.useEffect(() => {
     const svg = svgRef.current;
-    if (!svg || !entries.length) return undefined;
+    if (!active || !hasEntries || typeof svg?.addEventListener !== 'function') return undefined;
     const onWheel = (event) => {
       if (!event.deltaY) return;
       const rect = svg.getBoundingClientRect();
@@ -523,7 +539,46 @@ export function StarfieldView({
     };
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
-  }, [entries.length, worldW, worldH, zoomMin, cancelCameraAnimation]);
+  }, [active, hasEntries, worldW, worldH, zoomMin, cancelCameraAnimation]);
+
+  const maxRailWidth = React.useCallback(() => {
+    const hostW = pageRef.current?.getBoundingClientRect?.().width;
+    if (!hostW) return RAIL_WIDTH_MAX;
+    return clamp(Math.floor(hostW * 0.56), RAIL_WIDTH_MIN, RAIL_WIDTH_MAX);
+  }, []);
+
+  const commitRailWidth = React.useCallback((nextWidth) => {
+    const clamped = Math.round(clamp(nextWidth, RAIL_WIDTH_MIN, maxRailWidth()));
+    railWidthRef.current = clamped;
+    setRailWidth(clamped);
+    writeStorageJson(RAIL_WIDTH_STORAGE_KEY, clamped);
+  }, [maxRailWidth]);
+
+  React.useEffect(() => {
+    const win = pageRef.current?.ownerDocument?.defaultView ?? globalThis.window;
+    if (!active || typeof win?.addEventListener !== 'function') return undefined;
+    const onMove = (event) => {
+      if (!resizeRailRef.current.dragging) return;
+      const delta = resizeRailRef.current.startX - event.clientX;
+      const next = Math.round(clamp(resizeRailRef.current.startW + delta, RAIL_WIDTH_MIN, maxRailWidth()));
+      railWidthRef.current = next;
+      setRailWidth(next);
+    };
+    const onUp = () => {
+      if (!resizeRailRef.current.dragging) return;
+      resizeRailRef.current.dragging = false;
+      setResizingRail(false);
+      writeStorageJson(RAIL_WIDTH_STORAGE_KEY, railWidthRef.current);
+    };
+    win.addEventListener('pointermove', onMove);
+    win.addEventListener('pointerup', onUp);
+    win.addEventListener('pointercancel', onUp);
+    return () => {
+      win.removeEventListener('pointermove', onMove);
+      win.removeEventListener('pointerup', onUp);
+      win.removeEventListener('pointercancel', onUp);
+    };
+  }, [active, maxRailWidth]);
 
   const z = camera.zoom;
   const vw = worldW / z;
@@ -655,7 +710,7 @@ export function StarfieldView({
     ? [[0, msg('星域', 'Galaxy')], [1, msg('分期', 'Periods')], [2, msg('星座', 'Constellations')]]
     : [[0, msg('星域', 'Galaxy')], [2, msg('星座', 'Constellations')]];
 
-  return h('section', { className: 'pg-starfield-page', 'data-starfield-page': 'true', 'aria-label': msg('参赛星海', 'Participation starfield') },
+  return h('section', { ref: pageRef, className: 'pg-starfield-page', 'data-starfield-page': 'true', 'data-resizing-rail': resizingRail ? 'true' : undefined, 'aria-label': msg('参赛星海', 'Participation starfield') },
     h('style', null, starfieldCss),
     h('div', { className: 'pg-starfield-main' },
       h('div', { className: 'pg-starfield-toolbar' },
@@ -1013,8 +1068,7 @@ export function StarfieldView({
               ].filter(Boolean).join(' · '))) : null,
         h('div', { className: 'pg-star-legend', 'aria-hidden': true },
           h('span', { className: 'pg-star-legend-item' }, h('span', { className: 'pg-star-legend-dot', 'data-tone': 'running' }), msg('运行中', 'Running')),
-          h('span', { className: 'pg-star-legend-item' }, h('span', { className: 'pg-star-legend-dot', 'data-tone': 'done' }), msg('已点亮', 'Lit')),
-          h('span', null, msg('· 点星云筛选整场 · 点星核看 SOTA 与成绩曲线 · 滚轮平滑缩放', '· Click nebula to filter · Click star for SOTA & frontier · Scroll to zoom'))))
+          h('span', { className: 'pg-star-legend-item' }, h('span', { className: 'pg-star-legend-dot', 'data-tone': 'done' }), msg('已点亮', 'Lit'))))
         : h('div', { className: 'pg-starfield-empty' },
           h('strong', null, scopeMode === 'workspace' && !verified
             ? msg('当前工作区暂无点亮赛题', 'No lit challenges in this workspace yet')
@@ -1025,7 +1079,33 @@ export function StarfieldView({
               : msg('在赛题库挑一道赛题交给主控，或完成一次提交后，这里将点亮你的参赛星海。', 'Start a challenge from the catalog or submit a solution to light up your starfield.')),
           onBrowseCatalog ? h('button', { type: 'button', className: 'pg-button pg-primary', onClick: () => onBrowseCatalog() }, msg('浏览赛题库', 'Browse challenges')) : null)),
 
-    h('aside', { className: 'pg-starfield-rail', 'aria-label': msg('星海战绩检查器', 'Starfield achievement inspector') },
+    h('div', {
+      className: 'pg-starfield-splitter',
+      role: 'separator',
+      'aria-orientation': 'vertical',
+      'aria-label': msg('调节主栏与侧边栏宽度', 'Resize starfield and inspector width'),
+      'aria-valuemin': RAIL_WIDTH_MIN,
+      'aria-valuemax': RAIL_WIDTH_MAX,
+      'aria-valuenow': railWidth,
+      'data-dragging': resizingRail ? 'true' : undefined,
+      tabIndex: 0,
+      title: msg('左右拖动调节宽度，双击复位', 'Drag to resize, double-click to reset'),
+      onPointerDown: (event) => {
+        if (event.button && event.button !== 0) return;
+        event.preventDefault();
+        resizeRailRef.current = { dragging: true, startX: event.clientX, startW: railWidthRef.current };
+        setResizingRail(true);
+      },
+      onDoubleClick: () => commitRailWidth(RAIL_WIDTH_DEFAULT),
+      onKeyDown: (event) => {
+        if (event.key === 'ArrowLeft') { event.preventDefault(); commitRailWidth(railWidthRef.current + 24); }
+        else if (event.key === 'ArrowRight') { event.preventDefault(); commitRailWidth(railWidthRef.current - 24); }
+        else if (event.key === 'Home') { event.preventDefault(); commitRailWidth(RAIL_WIDTH_MIN); }
+        else if (event.key === 'End') { event.preventDefault(); commitRailWidth(maxRailWidth()); }
+      },
+    }),
+
+    h('aside', { className: 'pg-starfield-rail', style: { width: `${railWidth}px` }, 'aria-label': msg('星海战绩检查器', 'Starfield achievement inspector') },
       h('header', { className: 'pg-starfield-rail-head' },
         h('h2', null, msg('星海战绩检查器', 'Starfield inspector')),
         h('span', { className: 'pg-badge' }, scopeMode === 'account' ? msg('全账号融合', 'Account-wide') : msg('当前工作区', 'Workspace'))),
