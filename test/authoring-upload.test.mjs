@@ -613,3 +613,164 @@ test('[authoring-upload] production Host apply() wires uploadCli and invalidates
   // Calling credentialListener must not throw and should cleanly invalidate confirmations.
   credentialListener('PLAYGROUND_TOKEN');
 });
+
+test('[review-fix-1&2] unified exclusive journal lock prevents duplicate wins, recovers orphaned locks, and rejects live lock contention', async (t) => {
+  const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-journal-lock-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const journal = uploadJournal(root);
+  const id = digest('lock-test-op');
+  const base = {
+    version: 2, id, attempt: 1, status: 'uploading',
+    site: 'https://site.invalid/api', workspaceId: 'workspace', draftId: 'draft',
+    accountId: '17', accountName: 'Fixture author', endpoint: 'https://worker.invalid/api/task-packages',
+    visibility: 'private', sha256: 'c'.repeat(64), sizeBytes: 120, idempotencyKey: 'task-package:12345678',
+    startedAt: new Date().toISOString(),
+  };
+
+  // Two exclusive writes for the same (id, attempt): first wins, second returns false without overwriting.
+  assert.equal(journal.write({ ...base, accountName: 'First writer' }, true), true);
+  assert.equal(journal.write({ ...base, accountName: 'Second writer' }, true), false);
+  assert.equal(journal.read(id)[0].accountName, 'First writer');
+
+  // Orphaned .lock from an expired lease is safely reclaimed and attempt 2 publishes cleanly.
+  const uploadsDir = join(root, 'uploads');
+  const attempt2Lock = join(uploadsDir, `${id}.2.json.lock`);
+  await writeFile(attempt2Lock, JSON.stringify({
+    version: 1, pid: process.pid, startedAt: new Date(Date.now() - 120_000).toISOString(),
+  }), { mode: 0o600 });
+  assert.equal(journal.write({ ...base, attempt: 2, accountName: 'Recovered writer' }, true), true);
+  assert.equal(journal.read(id)[0].attempt, 2);
+  assert.equal(journal.read(id)[0].accountName, 'Recovered writer');
+  await assert.rejects(lstat(attempt2Lock), { code: 'ENOENT' });
+
+  // Live .lock held by an active PID throws upload_lock_busy (distinguished from already-published final).
+  const attempt3Lock = join(uploadsDir, `${id}.3.json.lock`);
+  await writeFile(attempt3Lock, JSON.stringify({
+    version: 1, pid: process.pid, startedAt: new Date().toISOString(),
+  }), { mode: 0o600 });
+  assert.throws(() => journal.write({ ...base, attempt: 3 }, true), { code: 'upload_lock_busy' });
+  await rm(attempt3Lock, { force: true });
+});
+
+test('[review-fix-3] concurrent confirmations with distinct dry-run keys for the same package share one reservation and upload once', async (t) => {
+  let drySeq = 0;
+  const uploadStarted = Promise.withResolvers();
+  const finishUpload = Promise.withResolvers();
+  const f = await uploadFixture(t, {
+    dryRun: (bytes, options) => ({
+      schema_version: uploadSchema,
+      status: 'dry_run',
+      endpoint: 'https://worker.invalid/api/task-packages',
+      package_sha256: digest(bytes),
+      package_bytes: bytes.length,
+      visibility: options.visibility,
+      idempotency_key: options.idempotencyKey ?? `task-package:distinct-${++drySeq}-${digest(bytes).slice(0, 12)}`,
+    }),
+    upload: async (options, bytes) => {
+      uploadStarted.resolve(options.idempotencyKey);
+      await finishUpload.promise;
+      return uploaded(options, bytes);
+    },
+  });
+  const peerA = new AbortController().signal;
+  const peerB = new AbortController().signal;
+  await f.invoke('prepare', {}, peerA);
+  await f.invoke('prepare', {}, peerB);
+
+  // Both peers plan BEFORE either confirms, receiving two distinct dry-run keys!
+  const planA = await f.plan('private', {}, peerA);
+  const planB = await f.plan('private', {}, peerB);
+  assert.equal(planA.status, 'confirm_upload');
+  assert.equal(planB.status, 'confirm_upload');
+  assert.notEqual(planA.idempotencyKey, planB.idempotencyKey);
+
+  const confirmA = f.confirm(planA, peerA);
+  const confirmB = f.confirm(planB, peerB);
+  let resA, resB;
+  try {
+    const winningKey = await uploadStarted.promise;
+    assert.ok([planA.idempotencyKey, planB.idempotencyKey].includes(winningKey));
+    finishUpload.resolve();
+    [resA, resB] = await Promise.all([confirmA, confirmB]);
+  } finally {
+    finishUpload.resolve();
+  }
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
+  assert.equal(resA.status, 'received');
+  assert.equal(resB.status, 'received');
+  assert.equal(resA.id, resB.id);
+  assert.equal(resA.idempotencyKey, resB.idempotencyKey);
+});
+
+test('[review-fix-4] stopUpload aborts during pre-upload verification before journal write or CLI dispatch', async (t) => {
+  const verifyEntered = Promise.withResolvers();
+  const releaseVerify = Promise.withResolvers();
+  let calls = 0;
+  const f = await uploadFixture(t, {
+    identifyUploadAccount: async (signal) => {
+      calls++;
+      // Call 1 = plan; Call 2 = start() pre-upload account check (pause here); Call 3 = stopUpload() check.
+      if (calls === 2) {
+        verifyEntered.resolve();
+        await new Promise((resolve) => {
+          signal.addEventListener('abort', resolve, { once: true });
+          releaseVerify.promise.then(resolve);
+        });
+      }
+      return account;
+    },
+  });
+  const peer = new AbortController().signal;
+  await f.invoke('prepare', {}, peer);
+  const confirmation = await f.plan('private', {}, peer);
+  const pending = f.confirm(confirmation, peer);
+  await verifyEntered.promise;
+  const stopped = await f.invoke('stopUpload', { confirmationId: confirmation.confirmationId }, peer);
+  assert.equal(stopped.status, 'stopping');
+  releaseVerify.resolve();
+  const outcome = await pending;
+  assert.equal(outcome.status, 'cancelled');
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 0);
+  assert.deepEqual((await f.invoke('uploadStatus', {}, peer)).operations, []);
+});
+
+test('[review-fix-5] retryOperationId binds strictly to original endpoint and key and rejects target endpoint changes', async (t) => {
+  let activeEndpoint = 'https://worker-a.invalid/api/task-packages';
+  let uploadCount = 0;
+  const f = await uploadFixture(t, {
+    dryRun: (bytes, options) => ({
+      schema_version: uploadSchema,
+      status: 'dry_run',
+      endpoint: activeEndpoint,
+      package_sha256: digest(bytes),
+      package_bytes: bytes.length,
+      visibility: options.visibility,
+      idempotency_key: options.idempotencyKey ?? `task-package:ep-${++uploadCount}-${digest(bytes).slice(0, 12)}`,
+    }),
+    upload: () => null, // First attempt ends unknown.
+  });
+  await f.invoke('prepare');
+  const firstPlan = await f.plan();
+  const firstResult = await f.confirm(firstPlan);
+  assert.equal(firstResult.status, 'unknown');
+
+  // If the configured Worker endpoint changes, explicit retry for the original operation MUST fail with retry_target_changed.
+  activeEndpoint = 'https://worker-b.invalid/api/task-packages';
+  const mismatch = await f.plan('private', { retryOperationId: firstResult.id });
+  assert.equal(mismatch.error, 'retry_target_changed');
+
+  // A separate non-retry plan() against Worker B still works explicitly as a new upload.
+  const freshOnB = await f.plan();
+  assert.equal(freshOnB.status, 'confirm_upload');
+  assert.equal(freshOnB.endpoint, 'https://worker-b.invalid/api/task-packages');
+  assert.equal(freshOnB.retryOf, undefined);
+
+  // Restoring Worker A allows explicit retryOperationId with the exact original idempotencyKey.
+  activeEndpoint = 'https://worker-a.invalid/api/task-packages';
+  const boundRetry = await f.plan('private', { retryOperationId: firstResult.id });
+  assert.equal(boundRetry.status, 'confirm_upload');
+  assert.equal(boundRetry.endpoint, firstResult.endpoint);
+  assert.equal(boundRetry.idempotencyKey, firstResult.idempotencyKey);
+  assert.deepEqual(boundRetry.retryOf, { attempt: 1, status: 'unknown' });
+});

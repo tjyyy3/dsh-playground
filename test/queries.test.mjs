@@ -1335,6 +1335,8 @@ test('[authoring-upload] authoring codec restricts plan visibility to private an
   const schema = invocations.find(({ method }) => method === 'authoring').parameters[0].codec.create();
   const base = { workspaceId: 'workspace', draftId: crypto.randomUUID(), taskDir: '/work/task' };
   assert.equal(schema.safeParse({ ...base, action: 'plan', visibility: 'private' }).success, true);
+  assert.equal(schema.safeParse({ ...base, action: 'plan', visibility: 'private', retryOperationId: 'a'.repeat(64) }).success, true);
+  assert.equal(schema.safeParse({ ...base, action: 'plan', visibility: 'private', operationId: 'a'.repeat(64), retryOperationId: 'b'.repeat(64) }).success, false);
   assert.equal(schema.safeParse({ ...base, action: 'plan', visibility: 'public' }).success, false);
   const confirmationId = crypto.randomUUID();
   const operationId = 'a'.repeat(64);

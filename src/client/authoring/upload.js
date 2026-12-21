@@ -27,6 +27,8 @@ function errorText(code) {
     local_preparation_only: msg('当前宿主仅启用本地预检、打包预览和只读回执核对。',
       'This host currently runs local preflight, package previews and read-only receipt checks only.'),
     confirm_again: msg('确认已失效。请检查当前账号和上传设置，再次核对。', 'Review the current account and upload settings, then open confirmation again.'),
+    retry_target_changed: msg('当前上传端点与原记录不一致，无法沿用原幂等键重试。请检查上传端点配置，或通过「核对上传信息」重新发起上传。',
+      'The current upload endpoint differs from the original record, so this operation cannot be retried with the same key. Check your upload endpoint settings or use Review upload for a new upload.'),
     insecure_endpoint: msg('完整题包含隐藏评测材料，需要 HTTPS 上传端点。', 'Complete packages include hidden grading files and require an HTTPS upload endpoint.'),
     upload_record_failed: msg('无法读写 Host 的上传记录，请检查准备目录。', 'Could not access the Host upload record. Check the preparation directory.'),
     upload_worker_not_configured: msg('请为当前 Playground 站点配置匹配的上传端点。', 'Configure an upload endpoint for the current Playground site.'),
@@ -154,6 +156,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
   const [confirmation, setConfirmation] = React.useState(null);
   const [operations, setOperations] = React.useState([]);
   const [error, setError] = React.useState('');
+  const [refreshError, setRefreshError] = React.useState('');
   const [busy, setBusy] = React.useState('');
   const held = React.useRef(null);
   const operationUpdates = React.useRef(0);
@@ -169,10 +172,10 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
         // A status read started before a confirmation response may omit its operation.
         const replace = revision === operationUpdates.current;
         setOperations((before) => mergeOperations(before, value.operations || [], replace));
-        if (value.error) setError(value.error);
+        setRefreshError(value.error || '');
       }
     } catch {
-      if (operation.isCurrent()) setError('upload_status_failed');
+      if (operation.isCurrent()) setRefreshError('upload_status_failed');
     } finally { operation.finish(); }
   };
   React.useEffect(() => {
@@ -203,7 +206,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
     setOperations((before) => mergeOperations(before, [value]));
   }
 
-  async function open() {
+  async function open(retryOperationId) {
     const operation = scope.begin('upload');
     if (!operation) return;
     clear();
@@ -211,7 +214,12 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
     setError('');
     const target = bound();
     try {
-      const value = await authoring({ action: 'plan', ...target, visibility: 'private' }, operation.signal);
+      const value = await authoring({
+        action: 'plan',
+        ...target,
+        visibility: 'private',
+        ...(retryOperationId ? { retryOperationId } : {}),
+      }, operation.signal);
       if (!operation.isCurrent()) return;
       if (value.status === 'confirm_upload') {
         held.current = { action: 'cancelUpload', ...target, confirmationId: value.confirmationId };
@@ -238,6 +246,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
       const value = await authoring({ ...request, action: 'confirm' }, operation.signal);
       if (!operation.isCurrent()) return;
       if (value.id) record(value);
+      else if (value.status === 'cancelled') { /* Stopped before dispatch. */ }
       else if (value.error === 'prepare_again') expirePreview();
       else setError(value.error || 'upload_status_failed');
     } catch {
@@ -299,6 +308,7 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
     error ? h('p', { className: 'pg-author-upload-alert', role: 'alert' }, errorText(error)) : null,
     canRefresh ? h('section', { className: 'pg-author-upload-history', 'aria-label': msg('上传记录', 'Upload history') },
       h('header', null, h('h2', null, msg('上传记录', 'Upload history')), action(msg('刷新', 'Refresh'), refresh)),
+      refreshError ? h('p', { className: 'pg-author-upload-alert', role: 'alert' }, errorText(refreshError)) : null,
       operations.map((item) => h(Receipt, {
         key: JSON.stringify([item.id, item.attempt]),
         operation: item,
@@ -307,6 +317,6 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
         busy,
         canRetry: showConfirmation && Boolean(archiveSha256) && item.sha256 === archiveSha256
           && (item.status === 'unknown' || item.status === 'rejected'),
-        onRetry: () => open(),
+        onRetry: () => open(item.id),
       }))) : null);
 }

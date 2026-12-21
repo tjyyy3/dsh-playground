@@ -662,6 +662,78 @@ test('[authoring-upload] confirmation gates insecure endpoints, renders receipt 
   assert.match(text(verified), /审核状态 pending/);
 });
 
+test('[review-fix-5&6] UploadPanel binds retryOperationId, shows retry_target_changed, and isolates/clears refreshError', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const sha256 = 'c'.repeat(64);
+  const opId = 'd'.repeat(64);
+  const taskDir = '/workspace/task';
+  const planCalls = [];
+  let statusFail = true;
+  let retryMismatch = true;
+  const ready = {
+    status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', uploadAvailable: true,
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] },
+    archive: { sizeBytes: 500, sha256, counts: { agent: 1, runtime: 1, hidden: 1 } },
+  };
+  const unknownOp = {
+    id: opId, attempt: 1, status: 'unknown', accountName: 'Fixture author',
+    site: 'https://site.invalid/api', endpoint: 'https://worker-a.invalid/api/task-packages',
+    visibility: 'private', sha256, sizeBytes: 500, idempotencyKey: 'task-package:retry-bound-key',
+    maxSends: 3, timeout: 20 * 60 * 1000, startedAt: '2026-11-29T01:00:00Z', packageRetained: true,
+  };
+  const { f, click, render, setAuthUser } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => taskDir,
+    authoring: async (input) => {
+      if (input.action === 'prepare') return ready;
+      if (input.action === 'uploadStatus') {
+        if (statusFail) throw new Error('network down');
+        return { operations: [unknownOp] };
+      }
+      if (input.action === 'plan') {
+        planCalls.push(input);
+        if (retryMismatch) return { status: 'unavailable', error: 'retry_target_changed' };
+        return {
+          status: 'confirm_upload', confirmationId: 'conf-retry', canUpload: true,
+          ...unknownOp, retryOf: { attempt: 1, status: 'unknown' },
+        };
+      }
+      return { status: 'cancelled' };
+    },
+  });
+  setAuthUser({ id: 17, name: 'Fixture author' });
+  await click('开始预检');
+  const uploadEl = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  t.after(() => f.unmount(uploadEl.type));
+  await f.mount(uploadEl);
+  const view = () => f.render(uploadEl.type, uploadEl.props);
+
+  // Initial uploadStatus failed -> refreshError is shown.
+  assert.match(text(view()), /暂时无法核对上传/);
+
+  // Successful refresh clears refreshError AND loads the unknown operation card.
+  statusFail = false;
+  await buttonLabeled(f, view(), '刷新').props.onClick();
+  assert.doesNotMatch(text(view()), /暂时无法核对上传/);
+
+  // Clicking retry on the Receipt card passes retryOperationId and renders retry_target_changed when endpoint differs.
+  const receipt = f.find(view(), (node) => node.type?.name === 'Receipt');
+  await buttonLabeled(f, f.render(receipt.type, receipt.props), '沿用幂等键重试').props.onClick();
+  assert.equal(planCalls.at(-1).retryOperationId, opId);
+  assert.match(text(view()), /当前上传端点与原记录不一致/);
+
+  // A subsequent failed background refresh sets refreshError WITHOUT overwriting the action error.
+  statusFail = true;
+  await buttonLabeled(f, view(), '刷新').props.onClick();
+  assert.match(text(view()), /当前上传端点与原记录不一致/);
+  assert.match(text(view()), /暂时无法核对上传/);
+
+  // Recovering refresh clears refreshError while preserving action state.
+  statusFail = false;
+  await buttonLabeled(f, view(), '刷新').props.onClick();
+  assert.match(text(view()), /当前上传端点与原记录不一致/);
+  assert.doesNotMatch(text(view()), /暂时无法核对上传/);
+});
+
 test('PlaygroundCommandCard respects active language for challenge titles and keeps historical fallbacks', async (t) => {
   const payload = {
     playgroundCatalog: {
