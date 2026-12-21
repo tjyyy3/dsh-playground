@@ -1,6 +1,7 @@
 export const submitCss = `
   .pg-workbench.pg-submit-page { padding:0; }
   .pg-workbench.pg-submit-page { padding-bottom:32px; scroll-padding-bottom:32px; }
+  .pg-workbench.pg-submit-page[data-view=starfield] { padding-bottom:0; overflow:hidden; }
   .pg-submit-page { height:100%; width:100%; min-width:0; display:flex; flex-direction:column; overflow:auto; background:var(--pg-base); font-size:13px; container:pg-submit-page / inline-size; }
   .pg-submit-page * { box-sizing:border-box; }
   .pg-submit-page :is(h1,h2,h3,p,dl,dd) { margin:0; }

@@ -1,0 +1,338 @@
+import * as React from 'react';
+import { attemptScore } from '../../../lib/task/evidence.js';
+import { h } from '../shared/react.js';
+import { msg, usePluginLanguage } from '../shared/preferences.js';
+import { displayAttemptTime } from '../tasks/attempts.js';
+import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
+import { computeProgressFrontier } from './progress-frontier.js';
+import { challengeDisplayTitle, formatScore as formatNum, nebulaDisplayName as nebulaName } from './format.js';
+import { clamp } from './layout.js';
+
+function statusDotTone(tone) {
+  if (tone === 'evaluating' || tone === 'running' || tone === 'active') return 'running';
+  if (tone === 'warning') return 'attention';
+  if (tone === 'error') return 'error';
+  if (tone === 'muted' || tone === 'neutral') return 'muted';
+  return 'done';
+}
+
+export function OfficialProgressChart({ attempts, sota }) {
+  usePluginLanguage();
+  const frontier = computeProgressFrontier(attempts, { sota, width: 292, height: 124 });
+  if (!frontier.points.length) {
+    return h('div', { className: 'pg-sf-chart-box' },
+      h('div', { className: 'pg-sf-chart-head' },
+        h('span', null, msg('官方成绩爬升曲线', 'Official progress frontier')),
+        Number.isFinite(sota) ? h('span', { className: 'pg-mono' }, `SOTA ${formatNum(sota, 1)}`) : null),
+      h('p', { className: 'pg-note', style: { margin: '6px 0 2px', fontSize: '11.5px' } },
+        msg('暂无已出分的本人提交记录。', 'No scored personal submissions yet.')));
+  }
+  const { width, height, padL, padR, padT, padB, ticks, points, stepCoords, sotaY, toY } = frontier;
+  return h('div', { className: 'pg-sf-chart-box', 'data-chart': 'progress-frontier' },
+    h('div', { className: 'pg-sf-chart-head' },
+      h('span', null, msg(`成绩爬升 (${points.length} 次出分)`, `Progress (${points.length} scored)`)),
+      Number.isFinite(sota) ? h('span', { style: { fontFamily: 'var(--pg-font-mono)' } }, `SOTA ${formatNum(sota, 1)}`) : null),
+    h('svg', { viewBox: `0 0 ${width} ${height}`, width: '100%', height: 124, style: { display: 'block' }, role: 'img', 'aria-label': msg('官方成绩爬升曲线', 'Official progress frontier') },
+      ticks.map((tick) => {
+        const y = toY(tick);
+        return h('g', { key: tick },
+          h('line', { x1: padL, x2: width - padR, y1: y.toFixed(1), y2: y.toFixed(1), stroke: 'var(--pg-line)', strokeDasharray: tick > 0 ? '2 3' : undefined }),
+          h('text', { x: padL - 5, y: (y + 3).toFixed(1), textAnchor: 'end', fontSize: 9, fill: 'var(--pg-label)', fontFamily: 'var(--pg-font-mono)' }, String(Math.round(tick))));
+      }),
+      sotaY !== null ? h('g', { 'data-sota-line': 'true' },
+        h('line', { x1: padL, x2: width - padR, y1: sotaY.toFixed(1), y2: sotaY.toFixed(1), stroke: 'var(--pg-warning)', strokeWidth: 1.2, strokeDasharray: '4 3' }),
+        h('text', { x: width - padR, y: Math.max(padT + 8, sotaY - 4).toFixed(1), textAnchor: 'end', fontSize: 9, fill: 'var(--pg-warning)', fontFamily: 'var(--pg-font-mono)' }, `SOTA ${formatNum(sota, 1)}`)) : null,
+      stepCoords.length >= 2 ? h('polyline', {
+        'data-step-frontier': 'true',
+        points: stepCoords.join(' '),
+        fill: 'none',
+        stroke: 'var(--pg-accent)',
+        strokeWidth: 2,
+        strokeLinejoin: 'round',
+      }) : null,
+      points.map((pt) => h('g', { key: `${pt.id}-${pt.n}` },
+        h('circle', {
+          cx: pt.x.toFixed(1),
+          cy: pt.y.toFixed(1),
+          r: pt.isBest ? 3.8 : 2.6,
+          fill: pt.isBest ? 'var(--pg-accent)' : 'var(--pg-muted)',
+          stroke: 'var(--pg-panel)',
+          strokeWidth: 1.2,
+          'data-point-kind': pt.isBest ? 'best' : 'other',
+        }, h('title', null, `#${pt.id} · ${formatNum(pt.score, 2)}${pt.date ? ` (${pt.date})` : ''}`)),
+        pt.date && (pt.n === 1 || pt.n === points.length) ? h('text', {
+          x: pt.x.toFixed(1),
+          y: height - 4,
+          textAnchor: pt.n === 1 ? 'start' : 'end',
+          fontSize: 8.5,
+          fill: 'var(--pg-label)',
+          fontFamily: 'var(--pg-font-mono)',
+        }, pt.date) : null))));
+}
+
+export function StarfieldInspectorRail({
+  layout,
+  mode,
+  selectedNebulaId,
+  focusedStarKey,
+  metricsOf,
+  onSelectChallenge,
+  onSelectNebula,
+  onResetScope,
+  onOpenSubmissions,
+  onOpenStatement,
+  onHandoffChallenge,
+  onOpenController,
+  onBrowseCatalog,
+  showUnlit,
+}) {
+  usePluginLanguage();
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [periodFilter, setPeriodFilter] = React.useState('all');
+  const [showAllAttempts, setShowAllAttempts] = React.useState(false);
+
+  React.useEffect(() => {
+    setPeriodFilter('all');
+    setSearchQuery('');
+  }, [selectedNebulaId]);
+
+  React.useEffect(() => {
+    setShowAllAttempts(false);
+  }, [focusedStarKey]);
+
+  const nebulae = layout?.nebulae ?? [];
+  const stars = layout?.stars ?? [];
+  const activeNebula = selectedNebulaId ? nebulae.find((nb) => nb.id === selectedNebulaId) : null;
+  const focusedStar = focusedStarKey ? stars.find((s) => s.key === focusedStarKey) : null;
+  const nebulaById = new Map(nebulae.map((nb) => [nb.id, nb]));
+
+  // Mode C: Selected Unlit Dim Star
+  if (mode === 'unlit' && focusedStar?.group?.unlit) {
+    const ch = focusedStar.group.challenge;
+    const series = focusedStar.nebulae.map((id) => nebulaById.get(id)).filter(Boolean);
+    return h('div', { className: 'pg-starfield-rail-body', 'data-rail-mode': 'unlit' },
+      h('div', { className: 'pg-sf-rail-header' },
+        h('h3', { className: 'pg-sf-rail-title' }, h('span', null, msg('未做赛题', 'Unlit challenge'))),
+        h('button', { type: 'button', className: 'pg-sf-back', 'data-action': 'rail-back', onClick: onResetScope }, msg('返回总览', 'Back'))),
+      h('div', { className: 'pg-sf-detail-card' },
+        h('div', { className: 'pg-sf-detail-head' },
+          h('h4', { className: 'pg-sf-detail-title' }, challengeDisplayTitle(ch)),
+          series.length ? h('div', { className: 'pg-sf-series-tags' },
+            series.map((nb) => h('span', { key: nb.id, className: 'pg-sf-series-chip' },
+              h('span', { className: 'pg-sf-dot', style: { background: nb.color } }), nebulaName(nb)))) : null),
+        h('p', { className: 'pg-note', style: { margin: 0, fontSize: '12px' } },
+          msg('该赛题尚未点亮。可先查看完整题面与评测规则，或直接交给工作区主控开始解题。',
+            'This challenge is not lit yet. Inspect its statement and rules, or hand it to the workspace controller.')),
+        h('div', { className: 'pg-sf-actions' },
+          onOpenStatement ? h('button', { type: 'button', className: 'pg-button', onClick: () => onOpenStatement(ch) }, msg('查看题面', 'View statement')) : null,
+          onHandoffChallenge ? h('button', { type: 'button', className: 'pg-button pg-primary', onClick: () => onHandoffChallenge(ch) }, msg('交给主控点亮此星 →', 'Hand off to controller →')) : null)));
+  }
+
+  // Mode B: Selected Lit Challenge Star
+  if (mode === 'challenge' && focusedStar && !focusedStar.group?.unlit) {
+    const ch = focusedStar.group.challenge;
+    const metrics = metricsOf(focusedStar.group);
+    const series = focusedStar.nebulae.map((id) => nebulaById.get(id)).filter(Boolean);
+    const hasSota = Number.isFinite(metrics.bestScore) && Number.isFinite(metrics.sota) && metrics.sota > 0;
+    const gap = hasSota ? metrics.sota - metrics.bestScore : null;
+    const localTaskCount = focusedStar.group.rows?.length ?? 0;
+    return h('div', { className: 'pg-starfield-rail-body', 'data-rail-mode': 'challenge' },
+      h('div', { className: 'pg-sf-rail-header' },
+        h('h3', { className: 'pg-sf-rail-title' },
+          h('span', { className: 'pg-sf-dot', 'data-tone': focusedStar.status }),
+          h('span', null, msg('单题战绩详情', 'Challenge details'))),
+        h('button', { type: 'button', className: 'pg-sf-back', 'data-action': 'rail-back', onClick: onResetScope },
+          activeNebula ? msg('返回赛事', 'Back to contest') : msg('返回总览', 'Back'))),
+      h('div', { className: 'pg-sf-detail-card' },
+        h('div', { className: 'pg-sf-detail-head' },
+          h('h4', { className: 'pg-sf-detail-title' }, challengeDisplayTitle(ch)),
+          series.length ? h('div', { className: 'pg-sf-series-tags' },
+            series.map((nb) => h('button', {
+              key: nb.id, type: 'button', className: 'pg-sf-series-chip', style: { cursor: 'pointer' },
+              onClick: () => onSelectNebula?.(nb.id),
+            }, h('span', { className: 'pg-sf-dot', style: { background: nb.color } }), nebulaName(nb)))) : null),
+        h('div', { className: 'pg-sf-metrics' },
+          h('div', { className: 'pg-sf-metric-box' },
+            h('div', { className: 'pg-sf-metric-val' },
+              Number.isFinite(metrics.bestScore) ? formatNum(metrics.bestScore, 2) : '—',
+              Number.isFinite(metrics.sota) ? h('small', { style: { fontSize: '11px', fontWeight: 400, color: 'var(--pg-muted)' } }, ` / ${formatNum(metrics.sota, 1)}`) : null),
+            h('div', { className: 'pg-sf-metric-lbl' },
+              gap !== null
+                ? (gap <= 0 ? msg('已追平/领先 SOTA', 'Matched/beat SOTA') : msg(`距 SOTA 差 ${formatNum(gap, 2)}`, `${formatNum(gap, 2)} below SOTA`))
+                : msg('本人最佳 / SOTA', 'Best / SOTA'))),
+          h('div', { className: 'pg-sf-metric-box' },
+            h('div', { className: 'pg-sf-metric-val' }, String(metrics.submissionCount || 0)),
+            h('div', { className: 'pg-sf-metric-lbl' },
+              localTaskCount > 0
+                ? msg(`次提交 · ${localTaskCount} 本地任务`, `subs · ${localTaskCount} local`)
+                : msg('次提交', 'submissions')))),
+        h(OfficialProgressChart, { attempts: metrics.attempts, sota: metrics.sota }),
+        h('div', { className: 'pg-sf-actions' },
+          localTaskCount > 0 && onOpenController
+            ? h('button', { type: 'button', className: 'pg-button pg-primary', 'data-action': 'open-controller', onClick: () => onOpenController(ch) }, msg('前往主控', 'Open controller'))
+            : null,
+          onOpenStatement ? h('button', {
+            type: 'button', className: 'pg-button', 'data-action': 'open-statement',
+            onClick: () => onOpenStatement(ch),
+          }, msg('查看题面', 'View statement')) : null)),
+      (() => {
+        const sortedAttempts = [...(metrics.attempts ?? [])].sort(sortSubmissionRows);
+        const visibleAttempts = showAllAttempts ? sortedAttempts : sortedAttempts.slice(0, 8);
+        return h('section', { className: 'pg-sf-attempts-box', 'data-starfield-attempts': 'true', 'aria-label': msg('提交记录', 'Submissions') },
+          h('div', { className: 'pg-sf-attempts-head' },
+            h('strong', null, msg('提交记录', 'Submissions')),
+            h('span', { className: 'pg-sf-attempts-count' }, String(sortedAttempts.length))),
+          sortedAttempts.length ? h('div', { className: 'pg-sf-attempts-list' },
+            visibleAttempts.map((item) => {
+              const { finalScore } = attemptScore(item);
+              const status = submissionStatus(item);
+              const isBest = Number.isFinite(finalScore) && Number.isFinite(metrics.bestScore) && finalScore === metrics.bestScore;
+              return h('button', {
+                key: `${item.id ?? ''}-${item.createdAt ?? ''}`,
+                type: 'button',
+                className: 'pg-sf-attempt-row',
+                'data-attempt-id': item.id != null ? String(item.id) : undefined,
+                onClick: () => onOpenSubmissions?.(ch.id, item),
+                title: msg('点击打开该次提交的完整评分详情', 'Open scorecard for this submission'),
+              },
+              h('span', { className: 'pg-sf-attempt-left' },
+                h('span', { className: 'pg-sf-dot', 'data-tone': statusDotTone(status.tone) }),
+                h('span', { className: 'pg-sf-attempt-id' }, item.id != null ? `#${item.id}` : '—'),
+                h('span', { className: 'pg-sf-attempt-status', 'data-tone': status.tone }, status.label)),
+              h('span', { className: 'pg-sf-attempt-right' },
+                isBest ? h('span', { className: 'pg-sf-best-pill' }, msg('最佳', 'Best')) : null,
+                Number.isFinite(finalScore)
+                  ? h('span', { className: 'pg-sf-attempt-score' }, formatNum(finalScore, 2))
+                  : null,
+                h('time', { className: 'pg-sf-attempt-time' }, displayAttemptTime(item.createdAt))));
+            }),
+            sortedAttempts.length > 8 ? h('button', {
+              type: 'button',
+              className: 'pg-sf-attempts-more',
+              onClick: () => setShowAllAttempts((prev) => !prev),
+            }, showAllAttempts
+              ? msg('收起记录', 'Show fewer')
+              : msg(`展开全部 ${sortedAttempts.length} 条提交`, `Show all ${sortedAttempts.length} submissions`)) : null)
+            : h('p', { className: 'pg-note', style: { margin: '4px 0 0', fontSize: '11.5px' } },
+              msg('暂无提交记录。', 'No submissions yet.')));
+      })());
+  }
+
+  // Mode A: Overview or Selected Competition Nebula
+  const scopedStars = activeNebula ? activeNebula.members : stars;
+  const litStars = scopedStars.filter((s) => !s.group?.unlit);
+  const unlitStars = showUnlit ? scopedStars.filter((s) => s.group?.unlit) : [];
+  const totalSubs = litStars.reduce((sum, s) => sum + (metricsOf(s.group).submissionCount || 0), 0);
+  const totalPool = activeNebula
+    ? Math.max(activeNebula.total || 0, litStars.length)
+    : nebulae.reduce((sum, nb) => sum + (nb.total || nb.litCount || 0), 0);
+  const showSearch = litStars.length >= 10;
+  const subClusterChoices = activeNebula?.subClusters?.length > 1
+    ? activeNebula.subClusters
+    : nebulae.flatMap((nb) => nb.subClusters ?? []);
+  const needle = searchQuery.trim().toLowerCase();
+  const filteredLit = litStars.filter((star) => {
+    if (periodFilter !== 'all' && star.subClusterKey !== periodFilter) return false;
+    if (!needle) return true;
+    const ch = star.group.challenge;
+    const hay = [
+      ch?.title, ch?.titleZh, ch?.id, ch?.discipline,
+      ...(Array.isArray(ch?.tags) ? ch.tags : []),
+      ...(star.subClusterLabelPair ?? []),
+      ...(star.trackLabelPair ?? []),
+    ].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(needle);
+  });
+
+  const heading = activeNebula ? nebulaName(activeNebula) : msg('全部参赛星域', 'All starfield contests');
+  const suppressedUnlit = activeNebula ? activeNebula.suppressedUnlit : nebulae.some((nb) => nb.suppressedUnlit);
+  const curatedCount = unlitStars.length;
+
+  return h('div', { className: 'pg-starfield-rail-body', 'data-rail-mode': activeNebula ? 'nebula' : 'all' },
+    h('div', { className: 'pg-sf-rail-header' },
+      h('h3', { className: 'pg-sf-rail-title' },
+        activeNebula ? h('span', { className: 'pg-sf-dot', style: { background: activeNebula.color } }) : null,
+        h('span', null, heading)),
+      activeNebula ? h('button', { type: 'button', className: 'pg-sf-back', onClick: onResetScope }, msg('全部赛事', 'All contests')) : null),
+    h('div', { className: 'pg-sf-metrics' },
+      h('div', { className: 'pg-sf-metric-box' },
+        h('div', { className: 'pg-sf-metric-val' }, totalPool > litStars.length ? `${litStars.length} / ${totalPool}` : String(litStars.length)),
+        h('div', { className: 'pg-sf-metric-lbl' }, totalPool > litStars.length ? msg('已点亮 / 总赛题', 'Lit / Total') : msg('已点亮赛题', 'Lit challenges'))),
+      h('div', { className: 'pg-sf-metric-box' },
+        h('div', { className: 'pg-sf-metric-val' }, String(totalSubs)),
+        h('div', { className: 'pg-sf-metric-lbl' }, msg('累计提交', 'Submissions')))),
+    showSearch ? h('div', { className: 'pg-sf-search-bar' },
+      h('input', {
+        type: 'search',
+        className: 'pg-sf-search-input',
+        value: searchQuery,
+        placeholder: msg(`搜索 ${litStars.length} 道已点亮赛题…`, `Search ${litStars.length} lit challenges…`),
+        'aria-label': msg('搜索已点亮赛题', 'Search lit challenges'),
+        onChange: (event) => setSearchQuery(event.target.value),
+      }),
+      subClusterChoices.length > 1 ? h('select', {
+        className: 'pg-sf-period-select',
+        value: periodFilter,
+        'aria-label': msg('按分期筛选', 'Filter by period'),
+        onChange: (event) => setPeriodFilter(event.target.value),
+      },
+      h('option', { value: 'all' }, msg('全部分期', 'All periods')),
+      subClusterChoices.map((sc) => h('option', { key: sc.id, value: sc.id }, msg(...sc.labelPair)))) : null) : null,
+    h('div', { className: 'pg-sf-list' },
+      filteredLit.map((star) => {
+        const ch = star.group.challenge;
+        const m = metricsOf(star.group);
+        const hasRatio = Number.isFinite(m.bestScore) && Number.isFinite(m.sota) && m.sota > 0;
+        const pct = hasRatio ? clamp((m.bestScore / m.sota) * 100, 0, 100) : 0;
+        const localCount = star.group.rows?.length ?? 0;
+        return h('button', {
+          key: star.key,
+          type: 'button',
+          className: 'pg-sf-row',
+          'data-challenge-id': ch.id,
+          'data-active': star.key === focusedStarKey ? 'true' : undefined,
+          onClick: () => onSelectChallenge?.(star),
+        },
+        h('span', { className: 'pg-sf-row-main' },
+          h('span', { className: 'pg-sf-row-title' },
+            h('span', { className: 'pg-sf-dot', 'data-tone': star.status }),
+            h('span', { title: challengeDisplayTitle(ch) }, challengeDisplayTitle(ch)),
+            star.nebulae.length > 1 ? h('span', { className: 'pg-sf-overlap-tag' }, msg('∩ 跨赛', '∩ Multi')) : null),
+          h('span', { className: 'pg-sf-row-sub' },
+            [
+              m.submissionCount > 0 ? msg(`${m.submissionCount} 次提交`, `${m.submissionCount} subs`) : msg('本地探索中', 'Local work'),
+              localCount > 0 ? msg(`${localCount} 任务`, `${localCount} tasks`) : null,
+              star.subClusterLabelPair ? msg(...star.subClusterLabelPair) : null,
+            ].filter(Boolean).join(' · '))),
+        h('span', { className: 'pg-sf-row-score' },
+          h('span', { className: 'pg-sf-score-text' },
+            Number.isFinite(m.bestScore) ? formatNum(m.bestScore, 2) : '—',
+            Number.isFinite(m.sota) ? h('small', null, ` / ${formatNum(m.sota, 1)}`) : null),
+          hasRatio ? h('span', { className: 'pg-sf-bar' }, h('span', { className: 'pg-sf-bar-fill', style: { width: `${pct.toFixed(0)}%` } })) : null));
+      }),
+      !filteredLit.length && showSearch ? h('p', { className: 'pg-note', style: { margin: '6px 0' } }, msg('没有匹配的赛题。', 'No matching challenges.')) : null),
+    unlitStars.length ? h('div', { className: 'pg-sf-list' },
+      unlitStars.slice(0, 12).map((star) => {
+        const ch = star.group.challenge;
+        return h('button', {
+          key: star.key,
+          type: 'button',
+          className: 'pg-sf-row',
+          'data-unlit': ch.id,
+          onClick: () => onSelectChallenge?.(star),
+        },
+        h('span', { className: 'pg-sf-row-main' },
+          h('span', { className: 'pg-sf-row-title' },
+            h('span', null, `${star.group.bookmarked ? '★ ' : '✦ '}${challengeDisplayTitle(ch)}`))),
+        h('span', { className: 'pg-sf-row-sub' }, msg('未做', 'Unlit')));
+      })) : null,
+    activeNebula && (suppressedUnlit || totalPool > litStars.length) ? h('div', { className: 'pg-sf-footer' },
+      h('span', { className: 'pg-sf-footer-title' },
+        suppressedUnlit
+          ? msg(`已点亮 ${litStars.length} 题，画布仅展示已做题 · 本赛共 ${totalPool} 题`, `${litStars.length} lit shown on canvas · ${totalPool} total`)
+          : msg(`画布展示精选 ${curatedCount} 题（收藏与当期优先）· 本赛共 ${totalPool} 题`, `Showing ${curatedCount} featured (bookmarks & current period first) · ${totalPool} total`)),
+      onBrowseCatalog ? h('button', {
+        type: 'button', className: 'pg-button',
+        onClick: () => onBrowseCatalog({ competition: activeNebula.id }),
+      }, msg('去赛题库查看全部 →', 'Browse all in catalog →')) : null) : null);
+}

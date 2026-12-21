@@ -1618,3 +1618,55 @@ test('challenge_leaderboard falls back to anonymous read on 401 for public chall
     { path: '/api/challenges/gated-board/attempts', auth: 'Bearer expired-token', credentials: undefined },
   ]);
 });
+
+test('[starfield] atlas_schedules, includeMembership, and atlasPreview return live period memberships and cap card reads', async () => {
+  let invocations;
+  registerWorkbenchQueries({ provide() {}, typert: { register: (value) => { invocations = value.invocations; } } }, {});
+  const schema = invocations.find(({ method }) => method === 'query').parameters[0].codec.create();
+  assert.equal(schema.safeParse({ action: 'atlas_schedules' }).success, true);
+  assert.equal(schema.safeParse({ action: 'catalog', includeMembership: true }).success, false);
+  assert.equal(schema.safeParse({ action: 'catalog', atlasPreview: true }).success, false);
+  assert.equal(schema.safeParse({ action: 'catalog', competition: 'bohr-product', atlasPreview: true, includeMembership: true }).success, true);
+
+  const fetchedIds = [];
+  let seasonsCalled = 0;
+  let facetsCalled = 0;
+  const oldIds = Array.from({ length: 45 }, (_, i) => `old-${i}`);
+  const curIds = Array.from({ length: 12 }, (_, i) => `cur-${i}`);
+  const client = {
+    baseUrl: 'https://platform.example/api',
+    listCompetitions: async () => { seasonsCalled += 1; return { items: [] }; },
+    getChallengeFacets: async () => { facetsCalled += 1; return {}; },
+    getCompetitionSchedules: async () => ({
+      'bohr-product': {
+        periods: [
+          { slug: '1', labelZh: '第一期', startAt: '2025-01-01T00:00:00Z', endAt: '2025-01-08T00:00:00Z', challengeIds: oldIds },
+          { slug: '2026-12', labelZh: '2026-12期', startAt: '2026-12-01T00:00:00Z', endAt: '2027-01-01T00:00:00Z', challengeIds: curIds },
+        ],
+      },
+    }),
+    getChallenge: async (id) => { fetchedIds.push(id); return { id, title: `Challenge ${id}`, status: 'open' }; },
+  };
+  const workflow = createWorkflow({ ctx: {}, client });
+
+  const schedules = await workflow.atlasSchedules({});
+  assert.equal(schedules.ok, true);
+  assert.equal(schedules.memberships['bohr-product'].periods.length, 2);
+  assert.deepEqual(schedules.memberships['bohr-product'].periods[1].challengeIds, curIds);
+
+  const preview = await workflow.catalog({ competition: 'bohr-product', page: 1, per_page: 20, atlasPreview: true }, {});
+  assert.equal(preview.ok, true);
+  assert.equal(preview.challenges.total, 57);
+  assert.equal(fetchedIds.length, 20);
+  assert.deepEqual(fetchedIds.slice(0, 12), curIds);
+  assert.deepEqual(preview.currentPeriodIds, curIds);
+  assert.equal(seasonsCalled, 0);
+  assert.equal(facetsCalled, 0);
+
+  fetchedIds.length = 0;
+  const dense = await workflow.catalog({ competition: 'bohr-product', page: 1, per_page: 20, atlasPreview: true, includeMembership: true }, {});
+  assert.equal(dense.ok, true);
+  assert.equal(dense.challenges.total, 57);
+  assert.equal(fetchedIds.length, 0);
+  assert.equal(dense.membership.periods.length, 2);
+});

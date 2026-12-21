@@ -289,5 +289,11 @@ async function refreshAttempts(store, keys, scope) {
   store.publish();
 }
 
-export { attemptKey, attemptRefreshMs, bundleSummaryLine, clock, noArchiveError, receiptAttemptId, receiptKey, receiptPending, receiptProgress, refreshAttempts, scoreLabel, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, unarchiveFocusMs, visibleRefreshGapMs, withHistoryAttempt, withLatestAttempt };
+const briefAttemptTime = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', month: 'numeric', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+function displayAttemptTime(value) {
+  const time = parsePlatformTime(value);
+  return Number.isFinite(time) ? briefAttemptTime.format(time).replace('/', '.').replace(', ', ' ') : '—';
+}
+
+export { attemptKey, attemptRefreshMs, bundleSummaryLine, clock, displayAttemptTime, noArchiveError, receiptAttemptId, receiptKey, receiptPending, receiptProgress, refreshAttempts, scoreLabel, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, unarchiveFocusMs, visibleRefreshGapMs, withHistoryAttempt, withLatestAttempt };
 

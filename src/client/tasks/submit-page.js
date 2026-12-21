@@ -9,7 +9,7 @@ import { useRequestScope } from '../shared/request-scope.js';
 import { css } from '../shared/styles.js';
 import { safeMessage } from '../shared/errors.js';
 import { webRootOf } from '../shared/web-address.js';
-import { attemptKey, clock, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
+import { attemptKey, clock, displayAttemptTime as displayTime, receiptAttemptId, submissionCountsLine, submissionLimitsOf, taskAttemptScope, taskBundleMissingIds, withHistoryAttempt, withLatestAttempt } from './attempts.js';
 import { evaluationDiagnosticsBlock, quotaBadge, scoringQueueBlock, subtypeBadge } from './attempt-diagnostics.js';
 import { ArchivedTaskRow, TaskArchiveControl } from './list.js';
 import { SelectedTask } from './workflow.js';
@@ -18,17 +18,13 @@ import { submitCss } from './submit-styles.js';
 import { ValidationContent, ValidationPanel } from './validation.js';
 import { validationActions } from './validation-state.js';
 import { validationStyles } from './validation-styles.js';
+import { StarfieldView } from '../starfield/view.js';
 
 const stages = () => [
   msg('任务创建', 'Task created'), msg('Agent 执行', 'Agent execution'), msg('请求提交', 'Request submission'),
   msg('取得编号', 'Submission ID'), msg('平台评测', 'Platform evaluation'), msg('最终结果', 'Final result'),
 ];
 const sources = () => ({ agent: msg('Agent 报告', 'Agent report'), host: msg('宿主记录', 'Host record'), platform: msg('平台回执', 'Platform receipt') });
-const briefTime = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', month: 'numeric', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const displayTime = (value) => {
-  const time = parsePlatformTime(value);
-  return Number.isFinite(time) ? briefTime.format(time).replace('/', '.').replace(', ', ' ') : '—';
-};
 const titleOf = (session, task) => task?.title || session?.displayTitle?.replace(/^Playground · /, '') || msg('Playground 任务', 'Playground task');
 const stateOf = (session) => session?.projectionValues?.playgroundTask;
 const rowKey = ({ id, challengeId, baseUrl }) => JSON.stringify([challengeId, id, baseUrl]);
@@ -788,7 +784,8 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
 export function SubmitPage({ active, account, accountName, authStatus, authRevision, platformBase, destination, resolution, destinationError, owners, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
   showArchived, setShowArchived, nav, refInto, announcement, openError, openConversation, nativeTaskAddress, archiveError, store, useSessionAccess,
   refreshProjections, query, run, submission, submissionChanges, t: hostText, taskFeedback, diagnostics,
-  validationFlow, openValidationController, onAnalyzeScore, onSelectSubmission, renderFactorySlot }) {
+  validationFlow, openValidationController, onAnalyzeScore, onSelectSubmission, renderFactorySlot,
+  workspaceTasks, controllerSelection, handoff, requestTask, onHandoffChallenge, onOpenController, onBrowseCatalog }) {
   usePluginLanguage();
   const t = resolveText(hostText);
   const [tab, setTab] = React.useState({});
@@ -992,19 +989,60 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
     }, h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
       h('path', { d: 'M13 8a5 5 0 1 1-1.46-3.54M13 2.5v2.75h-2.75' })),
       history.busy ? msg('刷新中…', 'Refreshing…') : msg('刷新', 'Refresh'))) : null;
-  return h('main', { className: 'pg-workbench pg-submit-page', 'aria-label': msg('Playground 提交', 'Playground submissions') },
+  const derivedWorkspaceTasks = React.useMemo(() => {
+    if (Array.isArray(workspaceTasks) && workspaceTasks.length) return workspaceTasks;
+    return (taskSessions ?? []).map((item) => {
+      const task = stateOf(item)?.task;
+      if (!task?.challengeId) return null;
+      return {
+        childId: item.id,
+        state: item.running ? 'running' : 'ended',
+        challenge: {
+          id: String(task.challengeId),
+          title: task.title || titleOf(item, task),
+          baseUrl: task.baseUrl || platformBase,
+        },
+      };
+    }).filter(Boolean);
+  }, [workspaceTasks, taskSessions, platformBase]);
+  const openStarfieldSubmissions = (challengeId, attempt) => {
+    if (!active || !viewScope.isCurrent()) return;
+    onSelectSubmission?.();
+    if (attempt) pickScore(attempt);
+    setFilters({ scope: accountScope, challenge: challengeId || '', status: '' });
+    setView('scores', true);
+  };
+  return h('main', { className: 'pg-workbench pg-submit-page', 'data-view': view, 'aria-label': msg('Playground 提交', 'Playground submissions') },
     h('style', null, css + submitCss + validationStyles),
     h('p', { className: 'pg-sr-only', role: 'status', 'aria-live': 'polite' }, feedback.announcement),
     h('header', { className: 'pg-submit-bar' },
       h('div', { role: 'group', 'aria-label': msg('提交视图', 'Submission view'), className: 'pg-submit-tabs' },
         button(h(React.Fragment, null, msg('参赛任务', 'Participation tasks'), h('small', null, taskSessions.length)), () => { if (active && viewScope.isCurrent()) setView('tasks', true); }, { 'aria-pressed': view === 'tasks' }),
-        button(msg('提交记录与评分', 'Submissions and scores'), () => { if (active && viewScope.isCurrent()) setView('scores', true); }, { ref: scoresTab, 'aria-pressed': view === 'scores' })),
+        button(msg('提交记录与评分', 'Submissions and scores'), () => { if (active && viewScope.isCurrent()) setView('scores', true); }, { ref: scoresTab, 'aria-pressed': view === 'scores' }),
+        button(msg('参赛星海', 'Starfield'), () => { if (active && viewScope.isCurrent()) setView('starfield', true); }, { 'aria-pressed': view === 'starfield', 'data-submit-tab': 'starfield' })),
       (verified && accountName) || store.refreshedAt ? h('span', { className: 'pg-submit-kicker pg-submit-account' },
         [verified && accountName ? msg(`当前账号 ${accountName}`, `Account ${accountName}`) : '', store.refreshedAt ? msg(`状态更新于 ${clock(store.refreshedAt)}`, `Updated at ${clock(store.refreshedAt)}`) : ''].filter(Boolean).join(' · ')) : null,
       filters),
     destinationError && (!destination?.validationId || view === 'tasks')
       ? h('p', { role: 'alert', className: 'pg-error', tabIndex: -1, ref: destinationAlert }, destinationError) : null,
-    view === 'tasks' ? taskPane : !verified ? h('p', { className: 'pg-note', role: 'status' },
+    view === 'starfield' ? h(StarfieldView, {
+      active: active && view === 'starfield',
+      query,
+      account,
+      authStatus,
+      authRevision,
+      platformBase,
+      historyItems: history.items,
+      workspaceTasks: derivedWorkspaceTasks,
+      controllerSelection,
+      renderFactorySlot,
+      handoff,
+      requestTask,
+      onOpenSubmissions: openStarfieldSubmissions,
+      onHandoffChallenge,
+      onOpenController,
+      onBrowseCatalog,
+    }) : view === 'tasks' ? taskPane : !verified ? h('p', { className: 'pg-note', role: 'status' },
       authStatus === 'checking' ? msg('正在核对当前账号…', 'Checking the current account…')
         : authStatus === 'unauthenticated' ? msg('登录后可查看提交历史。', 'Sign in to view submissions.')
           : msg('暂时无法确认账号，请在连接设置中重新检测。', 'Could not verify the account. Check sign-in again in Connection settings.'))
