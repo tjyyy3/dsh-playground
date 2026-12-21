@@ -469,6 +469,10 @@ export function StarfieldView({
   );
   const sotaSig = sotaTargets.join('|');
   const [sotaTick, setSotaTick] = React.useState(0);
+  const [sotaRetryAt, setSotaRetryAt] = React.useState(0);
+  React.useEffect(() => {
+    setSotaRetryAt(0);
+  }, [authScope, sotaSig]);
   React.useEffect(() => {
     if (!active || !query || !sotaTargets.length) return undefined;
     const now = Date.now();
@@ -498,7 +502,12 @@ export function StarfieldView({
           // One failed leaderboard read must not blank the rest of the atlas.
         }
       });
-      if (disposed || abort.signal.aborted || !scores.size) return;
+      if (disposed || abort.signal.aborted) return;
+      if (!scores.size) {
+        setSotaRetryAt(Date.now() + 5 * 60 * 1000);
+        return;
+      }
+      setSotaRetryAt(0);
       setSotaState((previous) => {
         const baseScores = previous.authScope === authScope ? previous.scores : (loadSotaCache(authScope) ?? new Map());
         const merged = new Map(baseScores);
@@ -519,25 +528,28 @@ export function StarfieldView({
     if (!active || !query || !sotaTargets.length) return undefined;
     const pageVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
     const now = Date.now();
-    let earliestExpiry = Infinity;
+    let nextWakeAt = Infinity;
     for (const key of sotaTargets) {
       const entry = sotaByKey.get(key);
-      if (!entry || !Number.isFinite(entry.fetchedAt)) return undefined;
+      if (!entry || !Number.isFinite(entry.fetchedAt)) continue;
       const expiresAt = entry.fetchedAt + SOTA_TTL_MS;
-      if (expiresAt < earliestExpiry) earliestExpiry = expiresAt;
+      if (expiresAt > now && expiresAt < nextWakeAt) nextWakeAt = expiresAt;
     }
-    if (!Number.isFinite(earliestExpiry)) return undefined;
+    if (Number.isFinite(sotaRetryAt) && sotaRetryAt > now && sotaRetryAt < nextWakeAt) {
+      nextWakeAt = sotaRetryAt;
+    }
+    if (!Number.isFinite(nextWakeAt)) return undefined;
     let dueWhileHidden = false;
     const bump = () => {
       if (!pageVisible()) { dueWhileHidden = true; return; }
       dueWhileHidden = false;
       setSotaTick((tick) => tick + 1);
     };
-    const timer = setTimeout(bump, Math.max(0, earliestExpiry - now + 1));
+    const timer = setTimeout(bump, Math.max(0, nextWakeAt - now + 1));
     timer?.unref?.();
     const onVisibility = () => {
       if (!pageVisible()) return;
-      if (dueWhileHidden || Date.now() > earliestExpiry) {
+      if (dueWhileHidden || Date.now() > nextWakeAt) {
         dueWhileHidden = false;
         setSotaTick((tick) => tick + 1);
       }
@@ -547,7 +559,7 @@ export function StarfieldView({
       clearTimeout(timer);
       if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onVisibility);
     };
-  }, [active, query, authScope, sotaSig, sotaByKey]);
+  }, [active, query, authScope, sotaSig, sotaByKey, sotaRetryAt]);
 
   // Submission count feeds only nebula pill widths in the layout pass, so it is
   // kept independent of `sotaByKey`: leaderboard responses must not re-run the
