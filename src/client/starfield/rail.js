@@ -13,9 +13,10 @@ function displayAttemptTime(value) {
 }
 
 function statusDotTone(tone) {
-  if (tone === 'active') return 'running';
+  if (tone === 'evaluating' || tone === 'running' || tone === 'active') return 'running';
   if (tone === 'warning') return 'attention';
   if (tone === 'error') return 'error';
+  if (tone === 'muted' || tone === 'neutral') return 'muted';
   return 'done';
 }
 

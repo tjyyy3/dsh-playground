@@ -34,6 +34,7 @@ const RAIL_WIDTH_DEFAULT = 340;
 const RAIL_WIDTH_MIN = 260;
 const RAIL_WIDTH_MAX = 580;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const accountEvidenceMemory = new Map();
 
 function readStorageJson(key) {
   try {
@@ -233,11 +234,15 @@ export function StarfieldView({
     return () => abort.abort();
   }, [active, query, baseScope, controllerSelection]);
 
-  // 2. Full account-wide attempt evidence when signed in.
-  const [accountEvidenceState, setAccountEvidenceState] = React.useState(null);
+  // 2. Full account-wide attempt evidence when signed in (with in-memory SWR across tab switches).
+  const [accountEvidenceState, setAccountEvidenceState] = React.useState(() => {
+    const cached = verified ? accountEvidenceMemory.get(authScope) : null;
+    return cached ? { authScope, items: cached } : null;
+  });
   const accountEvidence = accountEvidenceState?.authScope === authScope
     ? accountEvidenceState.items
-    : (verified && Array.isArray(historyItems) ? historyItems : []);
+    : (verified && accountEvidenceMemory.get(authScope))
+      || (verified && Array.isArray(historyItems) ? historyItems : []);
 
   React.useEffect(() => {
     if (!active || !query || !verified) return;
@@ -263,10 +268,9 @@ export function StarfieldView({
         ? result.attemptEvidence
         : Array.isArray(result?.items) ? result.items : null;
       if (!list) return;
-      setAccountEvidenceState({
-        authScope,
-        items: list.map((item) => (item?.baseUrl || !resolvedBase ? item : { ...item, baseUrl: resolvedBase })),
-      });
+      const normalized = list.map((item) => (item?.baseUrl || !resolvedBase ? item : { ...item, baseUrl: resolvedBase }));
+      accountEvidenceMemory.set(authScope, normalized);
+      setAccountEvidenceState({ authScope, items: normalized });
     }).catch(() => {});
     return () => abort.abort();
   }, [active, query, verified, account, authRevision, platformBase, authScope]);
