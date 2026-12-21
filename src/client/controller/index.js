@@ -479,6 +479,8 @@ function ControllerPanel(props) {
     workspaces.items.find((item) => item.sessionIds?.includes(controllerTarget.sessionId))?.workspaceId);
   React.useEffect(() => {
     if (!targetWorkspaceId) return;
+    controllerMutationRef.current.seq += 1;
+    setBusy(false);
     setView('controller');
     const requestedSessionId = controllerTarget.sessionId || '';
     const switchingWorkspace = targetWorkspaceId !== workspaceId;

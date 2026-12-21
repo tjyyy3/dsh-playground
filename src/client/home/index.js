@@ -303,10 +303,10 @@ export function HomePanel({ active = true, sections, query, account, authStatus,
     if (!active || !controllerId || authStatus !== 'authenticated' || account == null) return;
     const abort = new AbortController();
     void Promise.resolve().then(() => query({ action: 'my_attempts_summary' }, abort.signal)).then((result) => {
-      if (!abort.signal.aborted) setAttempt({ account, value: latestAttempt(result, account) });
+      if (!abort.signal.aborted) setAttempt({ account, webBase, value: latestAttempt(result, account) });
     }).catch(() => {});
     return () => abort.abort();
-  }, [active, query, controllerId, authStatus, account]);
+  }, [active, query, controllerId, authStatus, account, webBase]);
 
   const signedInAccount = authStatus === 'authenticated' ? account : undefined;
   const detailProgress = useChallengeDetailProgress({ detail, active, query, webBase, controllerRows, taskSessions,
@@ -355,7 +355,7 @@ export function HomePanel({ active = true, sections, query, account, authStatus,
         h('p', { className: 'pg-note pg-home-browse-hint' }, msg('浏览公开赛题无需登录。', 'Browse public challenges without signing in.')),
         statsRow(sections)),
       myWork({ workspace, inspection, controllerId, taskRows, authStatus,
-        latest: authStatus === 'authenticated' && attempt?.account === account ? attempt?.value : undefined, actions, savedList })),
+        latest: authStatus === 'authenticated' && attempt?.account === account && attempt?.webBase === webBase ? attempt?.value : undefined, actions, savedList })),
     competitionsSection(sections.competitions, now, actions),
     latestSection || feedSection ? h('div', { className: 'pg-home-lists' }, latestSection, feedSection) : null,
     detail ? h(ChallengeDetailDrawer, { key: detail.id, challenge: detail, query, handoff, requestTask, renderFactorySlot,

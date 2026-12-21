@@ -1497,4 +1497,58 @@ test('[B2] late dispatch acknowledgement never regresses an uploaded receipt in 
   const second = await f.submit();
   assert.equal(second.alreadyDispatched, undefined);
   assert.equal(promptCalls, 2);
+
+  // 3. Inherited recovery metadata from an earlier cancelled request must NOT bypass receipt monotonicity
+  // in either task-bound or byChallenge sliced state, while genuine user cancellation still transitions.
+  const inheritedRecovery = { requestId: 'prev-cancelled-req', status: 'dispatched' };
+  const subWithRecovery = { ...baseSubmission, requestId: 'req-with-recovery', recovery: inheritedRecovery };
+  let taskWithRec = workflowProjection.init();
+  taskWithRec = apply(taskWithRec, { kind: 'task', task: { challengeId: 'challenge-a', baseUrl: 'https://example.test/api' } });
+  taskWithRec = apply(taskWithRec, { kind: 'submission', submission: subWithRecovery });
+  taskWithRec = apply(taskWithRec, { kind: 'receipt', receipt });
+  assert.equal(taskWithRec.submission.status, 'uploaded');
+  assert.equal(taskWithRec.submission.attemptId, 123);
+  for (const lateStatus of ['dispatched', 'unknown', 'not_created']) {
+    taskWithRec = apply(taskWithRec, {
+      kind: 'submission',
+      submission: { ...subWithRecovery, status: lateStatus, dispatchedAt: '2026-12-21T01:00:00Z' },
+    });
+    assert.equal(taskWithRec.submission.status, 'uploaded', `task-bound with inherited recovery must not regress on late ${lateStatus}`);
+    assert.equal(taskWithRec.submission.attemptId, 123);
+  }
+
+  let slicedWithRec = workflowProjection.init();
+  const slicedSubWithRec = { ...subWithRecovery, controllerDelegated: true };
+  slicedWithRec = apply(slicedWithRec, { kind: 'submission', challengeId: 'challenge-a', submission: slicedSubWithRec });
+  slicedWithRec = apply(slicedWithRec, { kind: 'receipt', receipt });
+  assert.equal(slicedWithRec.byChallenge['challenge-a'].submission.status, 'uploaded');
+  assert.equal(slicedWithRec.byChallenge['challenge-a'].submission.attemptId, 123);
+  for (const lateStatus of ['dispatched', 'unknown', 'not_created']) {
+    slicedWithRec = apply(slicedWithRec, {
+      kind: 'submission',
+      challengeId: 'challenge-a',
+      submission: { ...slicedSubWithRec, status: lateStatus, dispatchedAt: '2026-12-21T01:00:00Z' },
+    });
+    assert.equal(slicedWithRec.byChallenge['challenge-a'].submission.status, 'uploaded', `sliced with inherited recovery must not regress on late ${lateStatus}`);
+    assert.equal(slicedWithRec.byChallenge['challenge-a'].submission.attemptId, 123);
+  }
+
+  // Genuine user cancellation of a created submission still transitions to not_created and preserves recovery.attemptId.
+  let cancellable = workflowProjection.init();
+  cancellable = apply(cancellable, { kind: 'task', task: { challengeId: 'challenge-a', baseUrl: 'https://example.test/api' } });
+  cancellable = apply(cancellable, { kind: 'submission', submission: { ...baseSubmission, requestId: 'req-cancel-created' } });
+  cancellable = apply(cancellable, { kind: 'receipt', receipt: { ...receipt, submissionState: 'created', attemptId: 456 } });
+  assert.equal(cancellable.submission.status, 'created');
+  cancellable = apply(cancellable, {
+    kind: 'submission',
+    submission: {
+      ...baseSubmission,
+      requestId: 'req-cancel-created',
+      status: 'not_created',
+      reportedBy: 'workbench',
+      recovery: { requestId: 'req-cancel-created', status: 'created' },
+    },
+  });
+  assert.equal(cancellable.submission.status, 'not_created');
+  assert.equal(cancellable.submission.recovery.attemptId, 456);
 });

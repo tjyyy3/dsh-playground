@@ -1747,4 +1747,36 @@ test('[A7] challenge_leaderboard coalesces concurrent reads, isolates single-cal
   assert.equal((await freshWaiter).sota.score, 88);
   assert.equal((await workflow.challengeLeaderboard({ challengeId: 'refresh-race' })).sota.score, 88);
   assert.equal(calls, 4);
+
+  // 4. When the last waiter aborts and transport settles slowly (not rejecting immediately on abort),
+  // an immediate retry must evict the aborted entry and start a fresh fetch instead of receiving AbortError.
+  let slowCalls = 0;
+  const slowGates = [];
+  const slowClient = {
+    baseUrl: 'https://slow-abort.example/api',
+    async listAttempts() {
+      slowCalls += 1;
+      const gate = Promise.withResolvers();
+      slowGates.push(gate);
+      return gate.promise;
+    },
+  };
+  const slowWorkflow = createWorkflow({ ctx: {}, client: slowClient });
+  const firstAbort = new AbortController();
+  const firstRead = slowWorkflow.challengeLeaderboard({ challengeId: 'slow-retry' }, { signal: firstAbort.signal });
+  await Promise.resolve();
+  assert.equal(slowCalls, 1);
+
+  firstAbort.abort(Object.assign(new Error('first-aborted'), { name: 'AbortError' }));
+  await assert.rejects(firstRead, /first-aborted/);
+
+  // Transport 1 has NOT settled yet; immediate retry must launch call #2 cleanly!
+  const retryRead = slowWorkflow.challengeLeaderboard({ challengeId: 'slow-retry' });
+  await Promise.resolve();
+  assert.equal(slowCalls, 2, 'immediate retry after last-waiter abort starts a fresh upstream request');
+  slowGates[0].resolve({ total: 1, items: [{ id: 1, score: 10, scoringState: { scoreIsFinal: true } }] });
+  slowGates[1].resolve({ total: 1, items: [{ id: 2, score: 92, scoringState: { scoreIsFinal: true } }] });
+  const retryResult = await retryRead;
+  assert.equal(retryResult.ok, true);
+  assert.equal(retryResult.sota.score, 92);
 });

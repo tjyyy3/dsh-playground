@@ -919,4 +919,22 @@ test('[B1] disk pruning and invalidation never delete unrelated JSON files in di
   await cache.flush();
   const afterAll = new Set(await readdir(diskDir));
   assert.deepEqual([...afterAll].sort(), ['user-settings.json', foreignHexName, foreignMatchingFieldsName].sort());
+
+  // Regression: if a previously cached entry's disk file is replaced with unrelated JSON while still in memory,
+  // invalidation must verify the on-disk envelope before unlinking and leave the replaced file intact.
+  const desc = { namespace: 'catalog', key: 'replaced-on-disk', baseUrl: 'https://prod.example/api', visibility: 'public' };
+  await cache.read(desc, async () => ({ v: 1 }), { freshMs: 60_000 });
+  await cache.flush();
+  const beforeReplace = (await readdir(diskDir)).filter((name) => !['user-settings.json', foreignHexName, foreignMatchingFieldsName].includes(name));
+  assert.equal(beforeReplace.length, 1);
+  const replacedPath = join(diskDir, beforeReplace[0]);
+  await writeFile(replacedPath, JSON.stringify({ external: 'do-not-delete' }), 'utf8');
+  cache.invalidate({ baseUrl: 'https://prod.example/api', visibility: 'public', deleteDisk: true });
+  await cache.flush();
+  const afterReplaceFiltered = new Set(await readdir(diskDir));
+  assert.equal(afterReplaceFiltered.has(beforeReplace[0]), true, 'filtered invalidate must not unlink a cache path replaced by foreign JSON');
+  cache.invalidate({ deleteDisk: true });
+  await cache.flush();
+  const afterReplaceAll = new Set(await readdir(diskDir));
+  assert.equal(afterReplaceAll.has(beforeReplace[0]), true, 'unfiltered invalidate must not unlink a cache path replaced by foreign JSON');
 });

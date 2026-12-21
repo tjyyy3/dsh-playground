@@ -1648,3 +1648,71 @@ test('[B3] explicit controllerTarget carries requested sessionId across inspecti
   assert.equal(openedChats.length, chatsBefore, 'unavailable/archived target must not snap back to ctrl-w2-a');
   assert.match(text(treeAfter), /已归档/);
 });
+
+test('[B3][A8] same-workspace explicit controllerTarget invalidates an in-flight controller mutation and clears busy', async (t) => {
+  const f = await clientFixture(t);
+  const Main = f.registrations.get('main').Component;
+  const pendingCreate = deferred();
+  let target = null;
+  const openedChats = [];
+  const selection = { view: 'controller', workspaceId: 'ws-1', sessionId: 'ctrl-a' };
+  const props = {
+    ...f.registrations.get('main').definition.inject(),
+    controllerSelection: selection,
+    useControllerTarget: (fn) => fn(target),
+    clearControllerTarget: (seen) => { if (target === seen) target = null; },
+    useWorkspaces: (fn) => fn({
+      phase: 'ready',
+      items: [{ workspaceId: 'ws-1', title: 'WS 1', path: '/ws-1', sessionIds: ['ctrl-a', 'ctrl-b'] }],
+      archivedSessionIds: [],
+    }),
+    useSessions: (fn) => fn({ ids: [], byId: {}, projectionsBySession: {} }),
+    inspectController: async ({ preferredSessionId }) => ({
+      kind: 'existing',
+      sessionId: preferredSessionId === 'ctrl-b' ? 'ctrl-b' : 'ctrl-a',
+      archived: false,
+      blank: false,
+      controllers: [
+        { sessionId: 'ctrl-a', index: 1, archived: false, blank: false },
+        { sessionId: 'ctrl-b', index: 2, archived: false, blank: false },
+      ],
+    }),
+    openController: async ({ createNew }) => (createNew ? pendingCreate.promise : { kind: 'opened', sessionId: 'ctrl-a', blank: false }),
+    openControllerChat: async (sessionId) => { openedChats.push(sessionId); },
+    controllerTasks: async () => ({ kind: 'ready', rows: [] }),
+    renderSlot: (name, data) => ({ type: 'slot', props: { name, data, children: [] } }),
+  };
+
+  const mounted = renderWithEffects(f, { type: Main, props }, (node, extra) => f.render(node.type, { ...node.props, ...extra }));
+  t.after(() => mounted.unmount());
+  const flush = async () => {
+    mounted.update();
+    await settle();
+    return mounted.update();
+  };
+
+  let tree = await flush();
+  assert.equal(selection.sessionId, 'ctrl-a');
+
+  // Start createNewController() in ws-1 (in-flight).
+  const slot = f.find(tree, (n) => n.props?.name === 'playground.controller.session');
+  const switcher = slot.props.data.switcher;
+  const createRun = switcher.props.onCreate();
+  tree = mounted.update();
+  assert.equal(f.find(tree, (n) => n.props?.name === 'playground.controller.session').props.data.switcher.props.busy, true);
+
+  // Explicit controllerTarget for ctrl-b in the SAME workspace arrives while createNewController is pending.
+  target = { workspaceId: 'ws-1', sessionId: 'ctrl-b' };
+  await flush();
+  tree = await flush();
+  assert.equal(selection.sessionId, 'ctrl-b');
+  assert.equal(openedChats.at(-1), 'ctrl-b');
+  assert.equal(f.find(tree, (n) => n.props?.name === 'playground.controller.session').props.data.switcher.props.busy, false);
+
+  // Now the superseded createNewController resolves: it MUST NOT overwrite ctrl-b!
+  pendingCreate.resolve({ kind: 'opened', sessionId: 'ctrl-stale-new', created: true, blank: true });
+  await createRun;
+  await settle();
+  assert.equal(openedChats.includes('ctrl-stale-new'), false, 'same-workspace controllerTarget must invalidate prior mutation');
+  assert.equal(selection.sessionId, 'ctrl-b');
+});

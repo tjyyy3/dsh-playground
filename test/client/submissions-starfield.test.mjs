@@ -417,3 +417,63 @@ test('[A6][B4][B5][B6] Starfield defaults rail width to 340px, resets selection/
   tree = mounted.update();
   assert.equal(sotaCalls.filter((id) => id === 'ch-b').length, 2, 'expired in-memory SOTA revalidates on reactivation');
 });
+
+test('[B4] continuously active Starfield refreshes expired SOTA scores automatically when TTL elapses', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.UTC(2026, 11, 21, 10, 0, 0) });
+  let sotaCalls = 0;
+  let score = 81;
+  const f = await submitFixture(t, {
+    account: railAccount,
+    platformBase: railBase,
+    sessions: [],
+    query: async (input) => {
+      if (input.action === 'atlas_schedules') return { ok: true, memberships: {} };
+      if (input.action === 'my_attempts') {
+        return {
+          ok: true,
+          baseUrl: railBase,
+          items: [{ id: 9, challengeId: 'ttl-ch', challengeTitle: 'TTL Ch', baseUrl: railBase, score: 70, scoringState: { scoreIsFinal: true } }],
+          attemptEvidence: [{ id: 9, challengeId: 'ttl-ch', challengeTitle: 'TTL Ch', baseUrl: railBase, score: 70, scoringState: { scoreIsFinal: true } }],
+        };
+      }
+      if (input.action === 'challenge_leaderboard' && input.challengeId === 'ttl-ch') {
+        sotaCalls += 1;
+        return { ok: true, sota: { score } };
+      }
+      return { ok: true };
+    },
+  });
+  const mounted = renderWithEffects(
+    f,
+    f.page,
+    (node, extra) => f.expand(
+      f.render(node.type, { ...node.props, active: true, ...extra }),
+      ['SubmitPage', 'StarfieldView', 'StarfieldInspectorRail', 'OfficialProgressChart'],
+      'starfield-ttl',
+    ),
+  );
+  t.after(() => mounted.unmount());
+
+  let tree = mounted.update();
+  f.find(tree, (n) => n.props?.['data-submit-tab'] === 'starfield').props.onClick();
+  tree = mounted.update();
+  await settle();
+  tree = mounted.update();
+  await settle();
+  tree = mounted.update();
+  assert.equal(sotaCalls, 1, 'initial SOTA fetch runs once');
+
+  // Stay continuously active: advancing 59 minutes must NOT refresh yet.
+  t.mock.timers.tick(59 * 60 * 1000);
+  mounted.update();
+  await settle();
+  assert.equal(sotaCalls, 1, 'SOTA does not refresh before 1h TTL expires');
+
+  // Advancing past 1h triggers scheduled expiry refresh while staying continuously active!
+  score = 95;
+  t.mock.timers.tick(2 * 60 * 1000);
+  mounted.update();
+  await settle();
+  mounted.update();
+  assert.equal(sotaCalls, 2, 'continuously active Starfield refreshes SOTA after 1h TTL elapses');
+});

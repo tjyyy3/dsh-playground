@@ -468,6 +468,7 @@ export function StarfieldView({
     [entries],
   );
   const sotaSig = sotaTargets.join('|');
+  const [sotaTick, setSotaTick] = React.useState(0);
   React.useEffect(() => {
     if (!active || !query || !sotaTargets.length) return undefined;
     const now = Date.now();
@@ -511,7 +512,42 @@ export function StarfieldView({
       disposed = true;
       abort.abort();
     };
-  }, [active, query, authScope, sotaSig]);
+  }, [active, query, authScope, sotaSig, sotaTick]);
+
+  // Refresh expired SOTA scores while Starfield remains continuously active (pausing when tab is hidden).
+  React.useEffect(() => {
+    if (!active || !query || !sotaTargets.length) return undefined;
+    const pageVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    const now = Date.now();
+    let earliestExpiry = Infinity;
+    for (const key of sotaTargets) {
+      const entry = sotaByKey.get(key);
+      if (!entry || !Number.isFinite(entry.fetchedAt)) return undefined;
+      const expiresAt = entry.fetchedAt + SOTA_TTL_MS;
+      if (expiresAt < earliestExpiry) earliestExpiry = expiresAt;
+    }
+    if (!Number.isFinite(earliestExpiry)) return undefined;
+    let dueWhileHidden = false;
+    const bump = () => {
+      if (!pageVisible()) { dueWhileHidden = true; return; }
+      dueWhileHidden = false;
+      setSotaTick((tick) => tick + 1);
+    };
+    const timer = setTimeout(bump, Math.max(0, earliestExpiry - now + 1));
+    timer?.unref?.();
+    const onVisibility = () => {
+      if (!pageVisible()) return;
+      if (dueWhileHidden || Date.now() > earliestExpiry) {
+        dueWhileHidden = false;
+        setSotaTick((tick) => tick + 1);
+      }
+    };
+    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', onVisibility);
+    return () => {
+      clearTimeout(timer);
+      if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onVisibility);
+    };
+  }, [active, query, authScope, sotaSig, sotaByKey]);
 
   // Submission count feeds only nebula pill widths in the layout pass, so it is
   // kept independent of `sotaByKey`: leaderboard responses must not re-run the

@@ -12,6 +12,7 @@ import {
   homeFixture,
   homeReply,
   homeSectionReply,
+  renderWithEffects,
   settle,
   text,
 } from './harness.mjs';
@@ -745,4 +746,58 @@ test('[A3][A6] Home pauses polling when hidden or workbench inactive, resumes on
   t.mock.timers.tick(5 * 60 * 1000);
   await settle();
   assert.equal(sectionReads.length, 12, 'no home_section RPCs while workbench is inactive');
+});
+
+test('[A6] Home latest-attempt resets and reloads when webBase switches with the same account ID', async (t) => {
+  let currentBase = 'https://alpha.example.test';
+  let summaryCalls = 0;
+  const pendingBeta = deferred();
+  const page = await homeFixture(t, undefined, {
+    controllerSelection: { view: 'home', workspaceId: 'ws' },
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'ws', title: 'WS' }] }),
+    inspectController: async () => ({ kind: 'existing', sessionId: 'ctrl-1', archived: false }),
+    openControllerChat: async () => {},
+    query: async (input) => {
+      if (input.action === 'my_attempts_summary') {
+        summaryCalls += 1;
+        if (currentBase === 'https://alpha.example.test') {
+          return { ok: true, byId: { c1: { items: [{ id: 101, authorId: 'same-acc', score: 88, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-20T00:00:00Z' }] } } };
+        }
+        return pendingBeta.promise;
+      }
+      return homeSectionReply(homeReply, input);
+    },
+  });
+  const setAuth = (base) => {
+    currentBase = base;
+    page.f.find(page.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'same-acc' }, base);
+  };
+  setAuth('https://alpha.example.test');
+  await page.mount();
+  await settle();
+  const mountedHome = renderWithEffects(
+    page.f,
+    page.home(),
+    () => {
+      const current = page.home();
+      return page.f.render(current.type, current.props);
+    },
+  );
+  t.after(() => mountedHome.unmount());
+
+  mountedHome.update();
+  await settle();
+  assert.match(text(mountedHome.update()), /#101/);
+  assert.equal(summaryCalls, 1);
+
+  // Switch platform to beta with the SAME account ID: #101 must disappear immediately and trigger a fresh fetch!
+  setAuth('https://beta.example.test');
+  const betaTree = mountedHome.update();
+  assert.doesNotMatch(text(betaTree), /#101/, 'previous platform attempt must not remain visible after webBase switch');
+  await settle();
+  assert.equal(summaryCalls, 2, 'switching webBase refetches my_attempts_summary');
+
+  pendingBeta.resolve({ ok: true, byId: { c2: { items: [{ id: 202, authorId: 'same-acc', score: 91, scoringState: { scoreIsFinal: true }, createdAt: '2026-12-21T00:00:00Z' }] } } });
+  await settle();
+  assert.match(text(mountedHome.update()), /#202/);
 });
