@@ -229,20 +229,31 @@ export function StarfieldView({
   React.useEffect(() => {
     if (!active || !query || !verified) return;
     const abort = new AbortController();
-    void query({
-      action: 'my_attempts',
-      allChallenges: true,
-      includeAttemptEvidence: true,
-      expectedAccountId: String(account),
-      ...(platformBase ? { baseUrl: platformBase } : {}),
-      limit: 100,
-    }, abort.signal).then((result) => {
+    const request = platformBase
+      ? {
+          action: 'my_attempts',
+          allChallenges: true,
+          includeAttemptEvidence: true,
+          expectedAccountId: String(account),
+          baseUrl: platformBase,
+          limit: 100,
+        }
+      : {
+          action: 'my_attempts',
+          allChallenges: true,
+          limit: 100,
+        };
+    void query(request, abort.signal).then((result) => {
       if (abort.signal.aborted || result?.ok === false) return;
+      const resolvedBase = result?.baseUrl || platformBase;
       const list = Array.isArray(result?.attemptEvidence)
         ? result.attemptEvidence
         : Array.isArray(result?.items) ? result.items : null;
       if (!list) return;
-      setAccountEvidenceState({ authScope, items: list });
+      setAccountEvidenceState({
+        authScope,
+        items: list.map((item) => (item?.baseUrl || !resolvedBase ? item : { ...item, baseUrl: resolvedBase })),
+      });
     }).catch(() => {});
     return () => abort.abort();
   }, [active, query, verified, account, authRevision, platformBase, authScope]);

@@ -88,6 +88,16 @@ test('[starfield] mergeStarfieldChallenges merges account-wide submissions with 
   const localOnly = mergeStarfieldChallenges({ scopeMode: 'workspace', accountEvidence, workspaceTasks, platformBase: railBase });
   assert.deepEqual(localOnly.entries.map((e) => e.challenge.id).sort(), ['local-only-1', 'shared-1']);
   assert.equal(localOnly.attemptsByKey.get(JSON.stringify([railBase, 'shared-1'])).length, 1);
+
+  // Regression: cross-competition sibling challenge (e.g. bohr-product + pku sharing product-arena-08-3027d350)
+  // must lay out sibling nebula pairs cleanly without crashing on removed DAG_ZOOM.
+  const siblingLayout = computeStarfieldLayout([{
+    key: JSON.stringify([railBase, 'product-arena-08-3027d350']),
+    challenge: { id: 'product-arena-08-3027d350', title: '阅读01｜科研 PDF 文档解析', baseUrl: railBase },
+    rows: [],
+  }]);
+  assert.equal(siblingLayout.nebulae.length, 2);
+  assert.ok(siblingLayout.nebulae.every((nb) => Number.isFinite(nb.labelX) && Number.isFinite(nb.labelY)));
 });
 
 test('[starfield] OfficialProgressFrontier computes monotonic step curve accurately', () => {

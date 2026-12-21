@@ -1159,7 +1159,7 @@ export function computeStarfieldLayout(groups, options = {}) {
     // Keep a pair inside the focused viewport, shifting the gap for unequal titles.
     if (lobes.length === 2) {
       const [left, right] = lobes;
-      const halfView = worldW / DAG_ZOOM / 2 - 6;
+      const halfView = worldW / ZOOM_L2 / 2 - 6;
       if (left.pillW + right.pillW + 16 > 2 * halfView) {
         left.labelX = right.labelX = center;
         left.labelY = Math.max(28, top - 32);
