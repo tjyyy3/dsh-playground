@@ -1314,6 +1314,50 @@ test('[authoring-local] restricts local authoring to the admitted browser and ex
   assert.deepEqual(calls, ['prepare', 'preview']);
 });
 
+test('[authoring-upload] authoring codec restricts plan visibility to private and dispatches upload actions only for verified browser peer', async () => {
+  let invocations;
+  let service;
+  const calls = [];
+  const browser = { signal: new AbortController().signal };
+  const ctx = {
+    get: (name) => name === 'connection' ? { browserPeer: browser } : undefined,
+    provide: (_name, value) => { service = value; },
+    typert: { register: (value) => { invocations = value.invocations; } },
+  };
+  const authoring = Object.fromEntries(
+    ['prepare', 'preview', 'plan', 'confirm', 'cancelUpload', 'stopUpload', 'refreshDetails', 'uploadStatus', 'invalidateUploadConfirmations']
+      .map((name) => [name, (...args) => { calls.push([name, args[0]]); return { status: 'ok', action: name }; }]),
+  );
+  registerWorkbenchQueries(ctx, {
+    login: async () => ({ ok: true }),
+    verifyAccount: async () => ({ authenticated: true }),
+  }, {}, undefined, undefined, undefined, { authoring });
+  const schema = invocations.find(({ method }) => method === 'authoring').parameters[0].codec.create();
+  const base = { workspaceId: 'workspace', draftId: crypto.randomUUID(), taskDir: '/work/task' };
+  assert.equal(schema.safeParse({ ...base, action: 'plan', visibility: 'private' }).success, true);
+  assert.equal(schema.safeParse({ ...base, action: 'plan', visibility: 'public' }).success, false);
+  const confirmationId = crypto.randomUUID();
+  const operationId = 'a'.repeat(64);
+  for (const payload of [
+    { ...base, action: 'plan', visibility: 'private' },
+    { ...base, action: 'confirm', confirmationId },
+    { ...base, action: 'cancelUpload', confirmationId },
+    { ...base, action: 'stopUpload', confirmationId },
+    { action: 'refreshDetails', workspaceId: 'workspace', operationId, attempt: 1 },
+    { action: 'uploadStatus', workspaceId: 'workspace', draftId: base.draftId },
+  ]) {
+    const parsed = schema.parse(payload);
+    // Unverified caller is blocked.
+    assert.equal((await service.authoring.call({ ctx }, parsed)).error, 'user_action_required');
+    // Verified browser peer succeeds.
+    const verified = { ...ctx, invocation: { peer: browser } };
+    assert.equal((await service.authoring.call({ ctx: verified }, parsed)).action, payload.action);
+  }
+  await service.login({ email: 'author@example.invalid' });
+  await service.verifyAccount.call({ ctx: { ...ctx, invocation: { peer: browser } } }, { id: crypto.randomUUID() });
+  assert.equal(calls.filter(([name]) => name === 'invalidateUploadConfirmations').length, 2);
+});
+
 test('scoped statement reads reject another platform and a configuration change during loading', async () => {
   let service;
   let resolve;

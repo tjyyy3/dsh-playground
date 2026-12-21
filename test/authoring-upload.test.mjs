@@ -1,0 +1,615 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { crc32 } from 'node:zlib';
+import test from 'node:test';
+
+const fixture = fileURLToPath(new URL('./fixtures/authoring', import.meta.url));
+const uploadSchema = 'playground-task-package-upload/v1';
+const account = { id: 17, name: 'Fixture author', token: 'private-fixture-token' };
+const digest = (value) => createHash('sha256').update(value).digest('hex');
+
+async function withWindowsRenameDeniedOnce(t, matchesSource, operation) {
+  if (process.platform !== 'win32') return operation();
+  const rename = fs.renameSync;
+  let denied = false;
+  const simulatedRename = t.mock.method(fs, 'renameSync', (source, target) => {
+    if (!denied && matchesSource(source)) {
+      denied = true;
+      throw Object.assign(new Error('Temporary Windows rename failure'), { code: 'EPERM' });
+    }
+    return rename(source, target);
+  });
+  syncBuiltinESMExports();
+  try {
+    const result = await operation();
+    assert.equal(denied, true);
+    return result;
+  } finally {
+    simulatedRename.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+function archive(files) {
+  const local = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, data] of files) {
+    const bytes = Buffer.from(name);
+    const body = Buffer.from(data);
+    const sum = crc32(body) >>> 0;
+    const header = Buffer.alloc(30);
+    const entry = Buffer.alloc(46);
+    header.writeUInt32LE(0x04034b50, 0);
+    entry.writeUInt32LE(0x02014b50, 0);
+    header.writeUInt16LE(20, 4);
+    entry.writeUInt16LE(20, 6);
+    header.writeUInt16LE(0x800, 6);
+    entry.writeUInt16LE(0x800, 8);
+    header.writeUInt32LE(sum, 14);
+    entry.writeUInt32LE(sum, 16);
+    header.writeUInt32LE(body.length, 18);
+    header.writeUInt32LE(body.length, 22);
+    entry.writeUInt32LE(body.length, 20);
+    entry.writeUInt32LE(body.length, 24);
+    header.writeUInt16LE(bytes.length, 26);
+    entry.writeUInt16LE(bytes.length, 28);
+    entry.writeUInt32LE(name.endsWith('/') ? 0o40755 * 65536 : 0o100644 * 65536, 38);
+    entry.writeUInt32LE(offset, 42);
+    local.push(header, bytes, body);
+    central.push(entry, bytes);
+    offset += header.length + bytes.length + body.length;
+  }
+  const directory = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, directory, end]);
+}
+
+async function inspect(taskDir) {
+  const files = [];
+  const walk = async (dir, prefix = '') => {
+    for (const entry of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
+      const name = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full, name);
+      else files.push([name, await readFile(full)]);
+    }
+  };
+  await walk(taskDir);
+  const classification = (name) => name === 'task.toml' ? 'trusted_runtime'
+    : name.startsWith('tests/') || name.startsWith('solution/') ? 'hidden_grading' : 'public_agent_visible';
+  const inventory = files.map(([path, body]) => ({
+    path, size_bytes: body.length, sha256: digest(body), classification: classification(path),
+  }));
+  return {
+    files,
+    report: {
+      schema_version: 'playground-task-preflight/v1',
+      profile: 'standard',
+      summary: { errors: 0, warnings: 0, files: files.length, total_bytes: files.reduce((n, [, b]) => n + b.length, 0) },
+      findings: [],
+      inventory,
+      public_metadata: { title: 'Fixture task' },
+    },
+  };
+}
+
+function uploaded(options, bytes, extra = {}) {
+  return {
+    schema_version: uploadSchema,
+    status: 'uploaded',
+    endpoint: options.endpoint,
+    package_sha256: digest(bytes),
+    package_bytes: bytes.length,
+    visibility: options.visibility,
+    idempotency_key: options.idempotencyKey,
+    challenge_id: 42,
+    challenge_url: 'https://site.invalid/challenge/42',
+    sourceQuestionId: 'source-1',
+    package_id: 'pkg-99',
+    version: '1.0.0',
+    worker_response: { challenge_id: 42, packageSha256: digest(bytes), package_sha256: digest(bytes) },
+    ...extra,
+  };
+}
+
+async function uploadFixture(t, { identifyUploadAccount, endpoint = 'https://worker.invalid/api/task-packages', dryRun, upload } = {}) {
+  const { createAuthoring } = await import('../lib/authoring.js');
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-authoring-upload-'));
+  const services = [];
+  t.after(async () => {
+    for (const service of services) await service.dispose();
+    await rm(root, { recursive: true, force: true });
+  });
+  const workspace = join(root, 'workspace');
+  const dataDir = join(root, 'data');
+  const taskDir = join(workspace, 'task');
+  await mkdir(workspace);
+  await cp(fixture, taskDir, { recursive: true });
+
+  let zipPath;
+  let currentAccount = account;
+  const calls = [];
+  const cli = {
+    async taskPreflight({ taskDir: dir }) {
+      return (await inspect(dir)).report;
+    },
+    async taskPackage({ taskDir: dir, out }) {
+      zipPath = out;
+      const { files, report } = await inspect(dir);
+      const bytes = archive(files);
+      await writeFile(out, bytes);
+      await writeFile(out + '.manifest.json', JSON.stringify({
+        schema_version: 'playground-task-package/v1',
+        preflight: report,
+        archive: { path: 'task.zip', size_bytes: bytes.length, sha256: digest(bytes) },
+      }));
+    },
+    async taskUploadPlan(options) {
+      calls.push({ kind: 'dry', ...options });
+      const bytes = await readFile(options.packagePath);
+      if (dryRun) return dryRun(bytes, options);
+      return {
+        schema_version: uploadSchema,
+        status: 'dry_run',
+        endpoint,
+        package_sha256: digest(bytes),
+        package_bytes: bytes.length,
+        visibility: options.visibility,
+        idempotency_key: options.idempotencyKey ?? ('task-package:' + digest(bytes)),
+      };
+    },
+    async taskUploadPackage(options) {
+      calls.push({ kind: 'upload', ...options });
+      const bytes = await readFile(options.packagePath);
+      if (upload) return upload(options, bytes);
+      return uploaded(options, bytes);
+    },
+  };
+  const workspaces = [{ id: 'workspace', path: workspace }];
+  const input = { workspaceId: 'workspace', draftId: 'draft', taskDir };
+  const open = (options = {}) => {
+    const service = createAuthoring({
+      dataDir,
+      workspaceRegistry: { list: () => workspaces },
+      cli,
+      uploadCli: cli,
+      site: 'https://site.invalid/api',
+      identifyUploadAccount: identifyUploadAccount ?? (async () => currentAccount),
+      ...options,
+    });
+    services.push(service);
+    const invoke = (action, params, peerSignal) => service[action]({ ...input, ...params }, undefined, peerSignal);
+    return { service, invoke };
+  };
+  const { service, invoke } = open();
+  const plan = (visibility = 'private', params, peer) => invoke('plan', { visibility, ...params }, peer);
+  const confirm = (confirmation, peer) => invoke('confirm', { confirmationId: confirmation.confirmationId }, peer);
+  return {
+    root, workspace, dataDir, taskDir, input, workspaces, cli, calls, service, invoke, open, plan, confirm,
+    setAccount: (next) => { currentAccount = next; },
+    get zip() { return zipPath; },
+  };
+}
+
+test('[authoring-upload] requires verified account and trusted preview before dry-run', async (t) => {
+  const f = await uploadFixture(t);
+  assert.equal((await f.plan()).error, 'prepare_again');
+  await f.invoke('prepare');
+  f.setAccount(null);
+  assert.equal((await f.plan()).error, 'account_required');
+  f.setAccount({ name: 'Name Only', token: account.token });
+  assert.equal((await f.plan()).error, 'account_identity_missing');
+  assert.deepEqual(f.calls, []);
+});
+
+test('[authoring-upload] blocks non-local plain HTTP and allows localhost and HTTPS', async (t) => {
+  const plain = await uploadFixture(t, { endpoint: 'http://worker.invalid/api/task-packages' });
+  await plain.invoke('prepare');
+  const blocked = await plain.plan();
+  assert.equal(blocked.status, 'confirm_upload');
+  assert.equal(blocked.canUpload, false);
+  assert.equal((await plain.confirm(blocked)).error, 'insecure_endpoint');
+  assert.deepEqual(plain.calls.map(({ kind }) => kind), ['dry']);
+
+  const local = await uploadFixture(t, { endpoint: 'http://127.0.0.1:4444/api/task-packages' });
+  await local.invoke('prepare');
+  const allowed = await local.plan();
+  assert.equal(allowed.canUpload, true);
+  const receipt = await local.confirm(allowed);
+  assert.equal(receipt.status, 'received');
+  assert.equal(receipt.receipt.challengeId, '42');
+  assert.equal(receipt.receipt.packageId, 'pkg-99');
+  assert.equal(receipt.receipt.version, '1.0.0');
+  assert.equal(receipt.receipt.challengeUrl, 'https://site.invalid/challenge/42');
+});
+
+test('[authoring-upload] never uploads before confirmation or after cancellation, account switch, or draft change', async (t) => {
+  const f = await uploadFixture(t);
+  await f.invoke('prepare');
+  const first = await f.plan();
+  assert.equal(first.status, 'confirm_upload');
+  assert.equal((await f.invoke('cancelUpload', { confirmationId: first.confirmationId })).status, 'cancelled');
+  assert.equal((await f.confirm(first)).error, 'confirm_again');
+
+  const second = await f.plan();
+  f.setAccount({ ...account, id: 18 });
+  assert.equal((await f.confirm(second)).error, 'confirm_again');
+  f.setAccount(account);
+
+  const third = await f.plan();
+  await writeFile(join(f.taskDir, 'instruction.md'), 'Modified after confirmation');
+  assert.equal((await f.confirm(third)).error, 'prepare_again');
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 0);
+});
+
+test('[authoring-upload] rejects tampered sealed task.zip or manifest before invoking upload CLI', async (t) => {
+  for (const target of ['zip', 'manifest']) {
+    const f = await uploadFixture(t);
+    await f.invoke('prepare');
+    const confirmation = await f.plan();
+    assert.equal(confirmation.status, 'confirm_upload');
+    const path = target === 'zip' ? f.zip : f.zip + '.manifest.json';
+    const bytes = await readFile(path);
+    bytes[0] ^= 0xff;
+    await writeFile(path, bytes);
+    assert.equal((await f.confirm(confirmation)).error, 'prepare_again');
+    assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 0);
+  }
+});
+
+test('[authoring-upload] retries after unknown timeout reusing journaled idempotencyKey and generates fresh key on sha256 change', async (t) => {
+  let dryCounter = 0;
+  let uploadCalls = 0;
+  const f = await uploadFixture(t, {
+    // Simulate a CLI whose default dry-run key would vary unless --idempotency-key is explicitly passed.
+    dryRun: (bytes, options) => ({
+      schema_version: uploadSchema,
+      status: 'dry_run',
+      endpoint: 'https://worker.invalid/api/task-packages',
+      package_sha256: digest(bytes),
+      package_bytes: bytes.length,
+      visibility: options.visibility,
+      idempotency_key: options.idempotencyKey ?? `task-package:fresh-${++dryCounter}-${digest(bytes).slice(0, 16)}`,
+    }),
+    upload: (options, bytes) => {
+      uploadCalls++;
+      if (uploadCalls === 1) return null; // Simulates timeout / unknown outcome.
+      return uploaded(options, bytes);
+    },
+  });
+
+  await f.invoke('prepare');
+  const firstPlan = await f.plan();
+  assert.equal(firstPlan.status, 'confirm_upload');
+  assert.equal(firstPlan.retryOf, undefined);
+  const firstResult = await f.confirm(firstPlan);
+  assert.equal(firstResult.status, 'unknown');
+  assert.equal(firstResult.attempt, 1);
+  assert.equal(firstResult.packageRetained, true);
+
+  // Retry for the SAME sealed package: MUST reuse the exact journaled idempotencyKey!
+  const retryPlan = await f.plan();
+  assert.equal(retryPlan.status, 'confirm_upload');
+  assert.equal(retryPlan.idempotencyKey, firstPlan.idempotencyKey);
+  assert.deepEqual(retryPlan.retryOf, { attempt: 1, status: 'unknown' });
+  const retryResult = await f.confirm(retryPlan);
+  assert.equal(retryResult.status, 'received');
+  assert.equal(retryResult.attempt, 2);
+  assert.equal(retryResult.idempotencyKey, firstPlan.idempotencyKey);
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload')[1].idempotencyKey, firstPlan.idempotencyKey);
+
+  // Calling plan again on the already-received package returns the existing receipt without re-uploading.
+  const duplicatePlan = await f.plan();
+  assert.equal(duplicatePlan.status, 'received');
+  assert.equal(duplicatePlan.attempt, 2);
+
+  // Modifying the task produces a new sha256 -> MUST generate a fresh idempotencyKey!
+  await writeFile(join(f.taskDir, 'instruction.md'), '# Updated instruction for new package digest\n');
+  await f.invoke('prepare');
+  const nextPlan = await f.plan();
+  assert.equal(nextPlan.status, 'confirm_upload');
+  assert.notEqual(nextPlan.sha256, firstPlan.sha256);
+  assert.notEqual(nextPlan.idempotencyKey, firstPlan.idempotencyKey);
+  assert.equal(nextPlan.retryOf, undefined);
+});
+
+test('[authoring-upload] journal persists cleanly, strips secrets, survives Windows rename retries, and fails closed on corruption', async (t) => {
+  const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
+  const f = await uploadFixture(t, {
+    upload: (options, bytes) => uploaded(options, bytes, {
+      worker_response: { challenge_id: 42, packageSha256: digest(bytes), echoed: account.token },
+      sourceQuestionId: account.token,
+    }),
+  });
+  await f.invoke('prepare');
+  const confirmation = await f.plan();
+  const journalDir = join(f.dataDir, 'uploads');
+  const received = await withWindowsRenameDeniedOnce(
+    t,
+    (source) => source.endsWith('.tmp') && dirname(source) === journalDir,
+    () => f.confirm(confirmation),
+  );
+  assert.equal(received.status, 'received');
+  assert.equal(received.receipt.sourceQuestionId, undefined);
+  assert.equal(JSON.stringify(received).includes(account.token), false);
+
+  // Persist check after Host restart and verify no secret ever reached disk.
+  await f.service.dispose();
+  for (const name of await readdir(journalDir)) {
+    assert.equal((await readFile(join(journalDir, name), 'utf8')).includes(account.token), false);
+  }
+  const reopened = f.open();
+  const status = await reopened.invoke('uploadStatus');
+  assert.deepEqual(status.operations, [received]);
+
+  // Direct journal write strips forbidden credential keys defensively.
+  const journal = uploadJournal(await realpath(f.dataDir));
+  const syntheticId = digest('synthetic-record');
+  journal.write({
+    version: 2, id: syntheticId, attempt: 1, status: 'rejected', httpStatus: 403,
+    site: 'https://site.invalid/api', workspaceId: 'workspace', draftId: 'draft',
+    accountId: '17', accountName: 'Fixture author', endpoint: 'https://worker.invalid/api/task-packages',
+    visibility: 'private', sha256: 'b'.repeat(64), sizeBytes: 120, idempotencyKey: 'task-package:12345678',
+    startedAt: new Date().toISOString(), token: 'MUST_NOT_PERSIST', password: 'SECRET_PASSWORD',
+  });
+  const savedRaw = await readFile(join(journalDir, `${syntheticId}.1.json`), 'utf8');
+  assert.equal(savedRaw.includes('MUST_NOT_PERSIST'), false);
+  assert.equal(savedRaw.includes('SECRET_PASSWORD'), false);
+
+  // Corrupted JSON in the journal fails closed with upload_record_failed instead of crashing.
+  await writeFile(join(journalDir, `${digest('corrupt')}.1.json`), '{broken-json', { mode: 0o600 });
+  const corrupted = await reopened.invoke('uploadStatus');
+  assert.deepEqual(corrupted, { operations: [], error: 'upload_record_failed' });
+});
+
+test('[authoring-upload] enforces Worker digest attestation, HTTP refusal classification, and stop isolation', async (t) => {
+  // Mismatched worker digest spells must NOT be marked received.
+  const mismatch = await uploadFixture(t, {
+    upload: (options, bytes) => uploaded(options, bytes, {
+      worker_response: { challengeId: 42, packageSha256: digest(bytes), package_sha256: '0'.repeat(64) },
+    }),
+  });
+  await mismatch.invoke('prepare');
+  const unattested = await mismatch.confirm(await mismatch.plan());
+  assert.equal(unattested.status, 'unknown');
+  assert.equal(unattested.receipt, undefined);
+
+  // Definite HTTP 403 -> rejected; retryable HTTP 429 -> unknown.
+  let code = 403;
+  const refused = await uploadFixture(t, { upload: () => ({ rejection: code }) });
+  await refused.invoke('prepare');
+  const rejected = await refused.confirm(await refused.plan());
+  assert.equal(rejected.status, 'rejected');
+  assert.equal(rejected.httpStatus, 403);
+  code = 429;
+  const rateLimited = await refused.confirm(await refused.plan());
+  assert.equal(rateLimited.status, 'unknown');
+  assert.equal(rateLimited.attempt, 2);
+
+  // Only the initiating confirmation/peer/account can stop a running upload.
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const running = await uploadFixture(t, {
+    upload: async (options, bytes) => {
+      started.resolve(options.signal);
+      await finish.promise;
+      return uploaded(options, bytes);
+    },
+  });
+  const peer = new AbortController().signal;
+  const other = new AbortController().signal;
+  await running.invoke('prepare', {}, peer);
+  const confirmation = await running.plan('private', {}, peer);
+  const inflight = running.confirm(confirmation, peer);
+  try {
+    const signal = await started.promise;
+    assert.equal((await running.invoke('stopUpload', { confirmationId: confirmation.confirmationId }, other)).error, 'confirm_again');
+    assert.equal(signal.aborted, false);
+    assert.equal((await running.invoke('stopUpload', { confirmationId: confirmation.confirmationId }, peer)).status, 'stopping');
+    assert.equal(signal.aborted, true);
+  } finally {
+    finish.resolve();
+  }
+  const stopped = await inflight;
+  assert.equal(stopped.status, 'unknown');
+  assert.equal(stopped.packageRetained, true);
+});
+
+test('[authoring-upload] binds custom site/Worker overrides and verifies readable details via readClient', async (t) => {
+  const { createPlaygroundCli } = await import('../lib/cli.js');
+  const { createPlaygroundClient } = await import('../lib/api.js');
+  const site = 'https://site.invalid/api';
+  const worker = 'https://stage-worker.invalid/packages/api';
+  for (const key of ['PLAYGROUND_WORKER_API_BASE', 'PLAYGROUND_WORKER_SITE_BASE']) {
+    const saved = process.env[key];
+    delete process.env[key];
+    t.after(() => { if (saved === undefined) delete process.env[key]; else process.env[key] = saved; });
+  }
+  const f = await uploadFixture(t, {
+    dryRun: (bytes, { target, visibility, idempotencyKey }) => ({
+      schema_version: uploadSchema, status: 'dry_run',
+      endpoint: (target || 'https://default-worker.invalid/api') + '/task-packages',
+      package_sha256: digest(bytes), package_bytes: bytes.length, visibility,
+      idempotency_key: idempotencyKey ?? ('task-package:' + digest(bytes)),
+    }),
+  });
+  f.cli.taskUploadTarget = createPlaygroundCli({ baseUrl: site }).taskUploadTarget;
+  await f.invoke('prepare');
+  assert.equal((await f.plan()).error, 'upload_worker_not_configured');
+
+  process.env.PLAYGROUND_WORKER_API_BASE = worker;
+  process.env.PLAYGROUND_WORKER_SITE_BASE = 'https://other-site.invalid';
+  assert.equal((await f.plan()).error, 'upload_worker_not_configured');
+
+  process.env.PLAYGROUND_WORKER_SITE_BASE = 'https://site.invalid/';
+  const confirmation = await f.plan();
+  assert.equal(confirmation.endpoint, worker + '/task-packages');
+  const receipt = await f.confirm(confirmation);
+  assert.equal(receipt.status, 'received');
+
+  const readClient = createPlaygroundClient({
+    baseUrl: site,
+    fetchImpl: async (url, options) => {
+      assert.equal(options.headers.authorization, 'Bearer ' + account.token);
+      assert.equal(url.pathname, '/api/challenges/42');
+      return Response.json({ id: '42', contentGated: false, content: 'Readable statement', reviewStatus: 'pending', visibility: 'private' });
+    },
+  });
+  const reader = f.open({ readClient });
+  const details = await reader.invoke('refreshDetails', { operationId: receipt.id, attempt: receipt.attempt });
+  assert.deepEqual(details, {
+    status: 'readable',
+    challengeId: '42',
+    challengeUrl: 'https://site.invalid/challenge/42',
+    reviewStatus: 'pending',
+    visibility: 'private',
+  });
+});
+
+test('[authoring-upload] CLI taskUploadPlan and taskUploadPackage pass exact flags, parse JSON, and classify missing/old CLI', async (t) => {
+  const { createPlaygroundCli } = await import('../lib/cli.js');
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-cli-upload-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cliPath = join(root, 'fake-cli.cjs');
+  const oldCliPath = join(root, 'old-cli.cjs');
+  const packagePath = join(root, 'task.zip');
+  const log = join(root, 'invocations.ndjson');
+  await writeFile(packagePath, 'fake-zip-bytes');
+  await writeFile(cliPath, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({
+  args,
+  workerBase: process.env.PLAYGROUND_WORKER_API_BASE ?? null,
+  tokenMatch: process.env.PLAYGROUND_TOKEN === ${JSON.stringify(account.token)},
+  hasToken: Object.hasOwn(process.env, 'PLAYGROUND_TOKEN'),
+}) + '\\n');
+if (args.includes('--dry-run')) {
+  console.log(JSON.stringify({ schema_version: 'playground-task-package-upload/v1', status: 'dry_run' }));
+} else if (args.includes('reject-403-key')) {
+  process.stderr.write('error: Worker HTTP 403: forbidden');
+  process.exitCode = 1;
+} else if (args.includes('retry-429-key')) {
+  process.stderr.write('error: Worker HTTP 429: too many requests');
+  process.exitCode = 1;
+} else {
+  console.log(JSON.stringify({ schema_version: 'playground-task-package-upload/v1', status: 'uploaded', challenge_id: 7 }));
+}
+`, { mode: 0o700 });
+  await writeFile(oldCliPath, `#!/usr/bin/env node
+process.stderr.write("error: unknown option '--idempotency-key'\\n");
+process.exitCode = 1;
+`, { mode: 0o700 });
+
+  const cli = createPlaygroundCli({ command: cliPath });
+  const endpoint = 'https://confirmed.invalid/api/task-packages';
+
+  const dry = await cli.taskUploadPlan({
+    packagePath, visibility: 'private', target: 'https://configured.invalid/api', idempotencyKey: 'task-package:retry-key',
+  });
+  assert.equal(dry.status, 'dry_run');
+
+  const ok = await cli.taskUploadPackage({
+    packagePath, endpoint, visibility: 'private', idempotencyKey: 'task-package:good-key', token: account.token, timeout: 10000,
+  });
+  assert.equal(ok.status, 'uploaded');
+  assert.equal(ok.challenge_id, 7);
+
+  const rejected = await cli.taskUploadPackage({
+    packagePath, endpoint, visibility: 'private', idempotencyKey: 'reject-403-key', token: account.token, timeout: 10000,
+  });
+  assert.deepEqual(rejected, { rejection: 403 });
+
+  const retryable = await cli.taskUploadPackage({
+    packagePath, endpoint, visibility: 'private', idempotencyKey: 'retry-429-key', token: account.token, timeout: 10000,
+  });
+  assert.equal(retryable, null);
+
+  const entries = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(entries[0], {
+    args: ['task', 'upload-package', '--package', packagePath, '--visibility', 'private', '--dry-run', '--json', '--idempotency-key', 'task-package:retry-key'],
+    workerBase: 'https://configured.invalid/api',
+    tokenMatch: false,
+    hasToken: false,
+  });
+  assert.deepEqual(entries[1], {
+    args: ['task', 'upload-package', '--package', packagePath, '--visibility', 'private', '--idempotency-key', 'task-package:good-key',
+      '--worker-api-base', 'https://confirmed.invalid/api', '--token-env', 'PLAYGROUND_TOKEN', '--json'],
+    workerBase: null,
+    tokenMatch: true,
+    hasToken: true,
+  });
+
+  // Missing CLI -> cli_not_found; older CLI without upload-package/--idempotency-key -> cli_upload_unsupported.
+  const missingCli = createPlaygroundCli({ command: join(root, 'does-not-exist.cjs') });
+  await assert.rejects(missingCli.taskUploadPlan({ packagePath, visibility: 'private' }), { code: 'cli_not_found' });
+
+  const oldCli = createPlaygroundCli({ command: oldCliPath });
+  await assert.rejects(oldCli.taskUploadPlan({ packagePath, visibility: 'private' }), { code: 'cli_upload_unsupported' });
+
+  // Verify authoring-upload surfaces cli_not_found and cli_upload_unsupported cleanly to the UI.
+  const fOld = await uploadFixture(t, {
+    dryRun: () => { throw Object.assign(new Error('old cli'), { code: 'cli_upload_unsupported' }); },
+  });
+  await fOld.invoke('prepare');
+  assert.equal((await fOld.plan()).error, 'cli_upload_unsupported');
+});
+
+test('[authoring-upload] production Host apply() wires uploadCli and invalidates upload confirmations on credential change', async (t) => {
+  const { apply } = await import('../index.js');
+  let providedQueries;
+  let credentialListener;
+  const disposers = [];
+  const ctx = {
+    tools: { register() {} },
+    inject(deps, fn) {
+      if (deps.includes('workspaceRegistry')) {
+        const scope = {
+          tools: { register() {} },
+          workspaceRegistry: { list: () => [] },
+          credentials: {
+            get: async () => '',
+            onChange: (listener) => {
+              credentialListener = listener;
+              return () => {};
+            },
+          },
+          sessionProjections: { register() {} },
+          sessionController: {},
+          agents: {},
+          workingDirectory: { get: () => '' },
+          commands: { register() {} },
+          effect(fnEffect) { disposers.push(fnEffect()); },
+          inject(_subDeps, subFn) {
+            subFn({
+              provide(name, service) { if (name === 'playgroundQueries') providedQueries = service; },
+              typert: { register() {} },
+              systemPrompt: { context() {}, getContextOrder: () => 0 },
+            });
+          },
+        };
+        fn(scope);
+      }
+    },
+  };
+  apply(ctx, { baseUrl: 'https://play.invalid/api' });
+  t.after(async () => {
+    for (const dispose of disposers) await dispose?.();
+  });
+  assert.ok(providedQueries, 'playgroundQueries service should be registered');
+  assert.equal(typeof credentialListener, 'function');
+  // Calling credentialListener must not throw and should cleanly invalidate confirmations.
+  credentialListener('PLAYGROUND_TOKEN');
+});

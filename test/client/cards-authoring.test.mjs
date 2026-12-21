@@ -390,7 +390,10 @@ async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
   };
   click('新建出题任务');
   await click('选择题目目录');
-  return { f, render, click, report, async revisit() {
+  return { f, render, click, report, setAuthUser(user) {
+    const auth = f.find(top(), (node) => node.type?.name === 'AuthStatusPanel' && node.props.onStatusChange);
+    auth.props.onStatusChange('authenticated', user);
+  }, async revisit() {
     const previous = view();
     tab('首页');
     assert.equal(f.find(top(), (node) => node.type === previous.type), undefined);
@@ -557,6 +560,106 @@ test('[review-142c] shows the Forge output diagnosis for a blank file and blocks
     assert.doesNotMatch(text(render()), /预检响应格式无效/);
   }
   assert.equal(packageCalls, 0);
+});
+
+test('[authoring-upload] confirmation gates insecure endpoints, renders receipt details, and supports unknown retry & CLI errors', async (t) => {
+  const inputs = [];
+  const sha256 = 'a'.repeat(64);
+  const taskDir = '/workspace/task';
+  const details = {
+    site: 'https://site.invalid/api', maxSends: 3, accountName: 'Fixture author', sizeBytes: 500, timeout: 20 * 60 * 1000,
+    visibility: 'private', sha256, idempotencyKey: 'task-package:fixture-idempotency-key',
+  };
+  let secure = false;
+  let confirmMode = 'unknown';
+  let planError = '';
+  const expected = {
+    status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', uploadAvailable: true,
+    preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] },
+    archive: { sizeBytes: details.sizeBytes, sha256, counts: { agent: 2, runtime: 1, hidden: 2 } },
+  };
+  const { f, click, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => taskDir,
+    authoring: async (input) => {
+      inputs.push(input.action);
+      if (input.action === 'prepare') return expected;
+      if (input.action === 'refreshDetails') return {
+        status: 'readable', challengeId: '42', reviewStatus: 'pending', visibility: 'private',
+        challengeUrl: 'https://site.invalid/challenge/42',
+      };
+      if (input.action === 'uploadStatus') return { operations: [] };
+      if (input.action === 'plan') {
+        if (planError) return { status: 'unavailable', error: planError };
+        const endpoint = (secure ? 'https:' : 'http:') + '//worker.invalid/api/task-packages';
+        return {
+          status: 'confirm_upload', confirmationId: 'new-confirmation', canUpload: secure, ...details, endpoint,
+          ...(confirmMode === 'received' ? { retryOf: { attempt: 1, status: 'unknown' } } : {}),
+        };
+      }
+      if (input.action === 'confirm') {
+        const endpoint = 'https://worker.invalid/api/task-packages';
+        if (confirmMode === 'unknown') {
+          return {
+            status: 'unknown', id: 'upload-fixture', attempt: 1, ...details, endpoint,
+            startedAt: '2026-11-29T01:00:00Z', packageRetained: true,
+          };
+        }
+        return {
+          status: 'received', id: 'upload-fixture', attempt: 2, ...details, endpoint,
+          startedAt: '2026-11-29T01:01:00Z',
+          receipt: { challengeId: '42', packageId: 'pkg-9', version: '1.0', challengeUrl: 'https://site.invalid/challenge/42' },
+        };
+      }
+      return { status: 'cancelled' };
+    },
+  });
+  await click('开始预检');
+  const upload = f.find(render(), (node) => node.type?.name === 'UploadPanel');
+  const local = f.render(upload.type, { ...upload.props, accountVerified: true, uploadAvailable: false });
+  assert.match(text(local), /只读回执核对/);
+  assert.equal(buttonLabeled(f, local, '核对上传信息'), undefined);
+
+  const right = (accountVerified) => f.render(upload.type, { ...upload.props, accountVerified });
+  assert.match(text(right(false)), /核实 Playground 账号/);
+  assert.equal(f.find(right(false), (node) => node.type === 'section' && node.props['aria-label'] === '上传到平台'), undefined);
+
+  // CLI too old error displays clear upgrade guidance.
+  planError = 'cli_upload_unsupported';
+  await buttonLabeled(f, right(true), '核对上传信息').props.onClick();
+  assert.match(text(right(true)), /0\.1\.61/);
+  planError = '';
+
+  // Insecure HTTP endpoint disables Confirm upload.
+  await buttonLabeled(f, right(true), '核对上传信息').props.onClick();
+  assert.ok(buttonLabeled(f, right(true), '确认上传').props.disabled);
+  assert.match(text(right(true)), /完整题包含隐藏评测材料/);
+  assert.doesNotMatch(inputs.join(' '), /confirm/);
+  buttonLabeled(f, right(true), '取消').props.onClick();
+
+  // HTTPS endpoint -> first attempt ends unknown -> retry button opens confirmation with retry dedup note -> second attempt receives receipt.
+  secure = true;
+  await buttonLabeled(f, right(true), '核对上传信息').props.onClick();
+  await buttonLabeled(f, right(true), '确认上传').props.onClick();
+  const unknownReceipt = f.find(right(true), (node) => node.type?.name === 'Receipt');
+  const unknownView = f.render(unknownReceipt.type, unknownReceipt.props);
+  assert.match(text(unknownView), /结果待核对/);
+  assert.match(text(unknownView), /沿用同一幂等键/);
+
+  confirmMode = 'received';
+  await buttonLabeled(f, unknownView, '沿用幂等键重试').props.onClick();
+  assert.match(text(right(true)), /沿用已记录的幂等键重试上传/);
+  await buttonLabeled(f, right(true), '确认上传').props.onClick();
+
+  const receivedReceipt = f.find(right(true), (node) => node.type?.name === 'Receipt');
+  const displayed = f.render(receivedReceipt.type, receivedReceipt.props);
+  assert.match(text(displayed), /题包已接收/);
+  assert.match(text(displayed), /赛题编号 42/);
+  assert.match(text(displayed), /题包编号 pkg-9/);
+  assert.match(text(displayed), /题包版本 1\.0/);
+  await buttonLabeled(f, displayed, '核对赛题详情').props.onClick();
+  const verified = f.render(receivedReceipt.type, receivedReceipt.props);
+  assert.match(text(verified), /在 Playground 查看 · 42/);
+  assert.match(text(verified), /审核状态 pending/);
 });
 
 test('PlaygroundCommandCard respects active language for challenge titles and keeps historical fallbacks', async (t) => {

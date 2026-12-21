@@ -560,6 +560,90 @@ test('AuthoringPanel renders cleanly in English with zero unintended CJK leaks',
   }
 });
 
+test('Authoring UploadPanel confirmation, retry notice, receipt, and errors render cleanly in English with zero CJK leaks', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const sha256 = 'b'.repeat(64);
+  const facts = {
+    status: 'ready',
+    uploadAvailable: true,
+    source: '/workspace/task',
+    snapshotAt: '2026-11-29T01:00:00Z',
+    preflight: { summary: { errors: 0, warnings: 1 }, metadata: { title: 'Fixture task', profile: 'standard' }, findings: [] },
+    archive: { sizeBytes: 1024, sha256, counts: { agent: 1, runtime: 1, hidden: 1, unknown: 0 } },
+  };
+  const f = await clientFixture(t, {
+    uiWorkspace: { pickDirectory: async () => '/workspace/task' },
+    connection: {
+      rpc: {
+        call: async (_route, _action, { args: { input } }) => {
+          if (input.action === 'prepare') return { ok: true, value: facts };
+          if (input.action === 'uploadStatus') {
+            return {
+              ok: true,
+              value: {
+                operations: [{
+                  id: 'op-1', attempt: 1, status: 'unknown', accountName: 'Fixture author',
+                  site: 'https://site.invalid/api', endpoint: 'https://worker.invalid/api/task-packages',
+                  visibility: 'private', sha256, sizeBytes: 1024, idempotencyKey: 'task-package:en-fixture-key',
+                  maxSends: 3, timeout: 20 * 60 * 1000, startedAt: '2026-11-29T01:00:00Z', packageRetained: true,
+                }],
+              },
+            };
+          }
+          if (input.action === 'plan') {
+            return {
+              ok: true,
+              value: {
+                status: 'confirm_upload', confirmationId: 'c-1', canUpload: true,
+                site: 'https://site.invalid/api', endpoint: 'https://worker.invalid/api/task-packages',
+                accountName: 'Fixture author', visibility: 'private', sha256, sizeBytes: 1024,
+                idempotencyKey: 'task-package:en-fixture-key', maxSends: 3, timeout: 20 * 60 * 1000,
+                retryOf: { attempt: 1, status: 'unknown' },
+              },
+            };
+          }
+          return { ok: true, value: { status: 'cancelled' } };
+        },
+      },
+    },
+  }, englishBrowser('en'));
+
+  const main = f.registrations.get('main');
+  const injected = main.definition.inject();
+  injected.authoringMemory.workspaceId = 'work';
+  const props = {
+    ...injected,
+    controllerSelection: { view: 'author', workspaceId: 'work' },
+    useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'work', title: 'Workspace' }] }),
+    renderSlot: () => null,
+  };
+  const top = () => f.render(main.Component, props);
+  const auth = f.find(top(), (n) => n.type?.name === 'AuthStatusPanel' && n.props.onStatusChange);
+  auth.props.onStatusChange('authenticated', { id: 17, name: 'Fixture author' }, 'https://site.invalid/api');
+
+  const view = () => f.find(top(), (n) => n.type?.name === 'AuthoringPanel');
+  const render = () => f.render(view().type, view().props);
+  buttonLabeled(f, render(), 'New authoring task').props.onClick();
+  await buttonLabeled(f, render(), 'Choose task directory').props.onClick();
+  await buttonLabeled(f, render(), 'Run preflight').props.onClick();
+
+  const uploadEl = f.find(render(), (n) => n.type?.name === 'UploadPanel');
+  t.after(() => f.unmount(uploadEl.type));
+  await f.mount(uploadEl);
+  await buttonLabeled(f, f.render(uploadEl.type, uploadEl.props), 'Review upload').props.onClick();
+  const uploadTree = expandComponents(f, f.render(uploadEl.type, uploadEl.props));
+  const copy = assertNoUnintendedCjk(uploadTree, { label: 'Authoring UploadPanel' });
+  for (const phrase of [
+    'Upload to Playground', 'Confirm upload', 'Idempotency key',
+    'This retry reuses the recorded idempotency key so Playground deduplicates safely.',
+    'Upload history', 'Upload result unconfirmed', 'Retry with same key',
+  ]) {
+    assert.ok(copy.includes(phrase), `missing UploadPanel phrase: ${phrase}`);
+  }
+});
+
 test('TaskDetailDrawer renders cleanly in English with zero unintended CJK leaks', async (t) => {
   const receipt = confirmedReceipt(42, '2026-11-26T16:00:00Z', {
     status: 'scored',
