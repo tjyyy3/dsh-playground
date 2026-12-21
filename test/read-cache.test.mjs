@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createCatalog } from '../lib/catalog.js';
 import { createPlaygroundCli } from '../lib/cli.js';
+import { readCompetitionNotices } from '../lib/competition-notices.js';
 import { createCompetitionSchedulesReader } from '../lib/competition-schedules.js';
 import { createHomeReader } from '../lib/home.js';
 import { ANON_SCOPE, createReadCache, defaultReadCacheDir, READ_CACHE_SCHEMA_VERSION, scopeHashFor } from '../lib/read-cache.js';
@@ -302,6 +303,172 @@ test('competition-schedules disk SWR hydrates cold restarts without re-downloadi
   assert.equal(outage.overviewStale, true);
   assert.equal(outage.overview[0].id, 'quantum-disk');
   assert.equal(outage.overview[0].title, 'Quantum Disk Contest');
+});
+
+test('stale disk-hydrated overview marks overviewStale and is skipped by readCompetitionNotices until revalidation succeeds', async (t) => {
+  const diskDir = await tempCacheDir(t, 'playground-sched-swr-');
+  let clock = Date.parse('2026-11-10T12:00:00+08:00');
+  t.mock.method(Date, 'now', () => clock);
+
+  const html = '<!doctype html><head><script type="module" src="/assets/bundle-v1.js"></script></head>';
+  const bundle = `
+    const slots = Object.freeze([{key: "a", challengeId: "weekly-1"}]);
+    const bohr = Object.freeze([{slug: "1", labelZh: "第一期", startAt: "2026-10-21T16:00:00+08:00", endAt: "2026-12-31T16:00:00+08:00", layout: "challenges", slots}]
+      .map(p => Object.freeze({ ...p, challengeIds: Object.freeze(p.slots.map(s => s.challengeId).filter(Boolean)) })));
+    const sfP = [{key: "p1", name: {zh: "第一期"}, openAt: "2026-10-21", endAt: "2026-12-31"}];
+    const sfQ = [{code: "Q1", period: "p1", direction: "optics", challengeId: "sf-1"}];
+    const pkuT = [{key: "science", name: {zh: "科学挑战", en: "Science"}, desc: {zh: "科学", en: "Science"}}];
+    const pkuU = [{id: "science-1", track: "science", name: {zh: "第一期", en: "Round 1"}, startAt: "2026-10-21T16:00:00+08:00", endAt: "2026-12-31T16:00:00+08:00", challenges: [{id: "pku-1"}]}];
+    const overviewCards = [{id: "quantum-swr", track: "research", title: "量子SWR赛", titleEn: "Quantum SWR", description: "", enterTarget: "questions/quantum-swr"}];
+  `;
+  const makeNoticesClient = (reader) => ({
+    baseUrl: 'https://play.example',
+    getCompetitionSchedules: (options) => reader.read(options),
+    noticeSeasons: async () => [],
+    noticeHub: async () => [],
+  });
+
+  // 1. Cold start persists v1 bundle with overview.
+  const writer = createCompetitionSchedulesReader({
+    baseUrl: 'https://play.example',
+    readCache: createReadCache({ diskDir, now: () => clock }),
+    readText: async (url) => (url.pathname.endsWith('.js') ? bundle : html),
+  });
+  await writer.read({ revalidate: true, includeOverview: true });
+  await writer.flush();
+
+  // 2. Within freshMs (60s): disk hit is fresh (overviewStale undefined) and accepted by notices.
+  clock += 60_000;
+  const freshReader = createCompetitionSchedulesReader({
+    baseUrl: 'https://play.example',
+    readCache: createReadCache({ diskDir, now: () => clock }),
+    readText: async () => { throw new Error('must not hit network while fresh'); },
+  });
+  const freshRead = await freshReader.read({ revalidate: true, includeOverview: true });
+  assert.equal(freshRead.overviewStale, undefined);
+  assert.equal(freshRead.overview[0].id, 'quantum-swr');
+  assert.equal((await readCompetitionNotices(makeNoticesClient(freshReader))).sources.includes('overview'), true);
+
+  // 3. Past freshMs (+10min, in stale SWR window): stale disk-hydrated overview sets overviewStale: true
+  // and is skipped by readCompetitionNotices while background revalidation is in flight or fails.
+  clock += 10 * 60_000;
+  const gate = Promise.withResolvers();
+  const swrReader = createCompetitionSchedulesReader({
+    baseUrl: 'https://play.example',
+    readCache: createReadCache({ diskDir, now: () => clock }),
+    readText: async (url) => {
+      await gate.promise;
+      return url.pathname.endsWith('.js') ? bundle : html;
+    },
+  });
+  const swrNotices = await readCompetitionNotices(makeNoticesClient(swrReader));
+  assert.equal(swrNotices.sources.includes('overview'), false, 'stale disk-hydrated overview must not enter notices');
+  assert.equal(swrNotices.items.some((item) => item.source === 'overview'), false);
+  const cachedDuringPending = await swrReader.read({ revalidate: false, includeOverview: true });
+  assert.equal(cachedDuringPending.overviewStale, true);
+  assert.equal(cachedDuringPending.overview[0].id, 'quantum-swr');
+
+  // Once background revalidation succeeds, overviewStale clears and notices accepts overview again.
+  gate.resolve();
+  await swrReader.pendingRevalidation();
+  const afterRevalidate = await swrReader.read({ revalidate: false, includeOverview: true });
+  assert.equal(afterRevalidate.overviewStale, undefined);
+  assert.equal((await readCompetitionNotices(makeNoticesClient(swrReader))).sources.includes('overview'), true);
+
+  // If background revalidation fails, overview stays stale and notices keeps skipping it.
+  const failingSwrReader = createCompetitionSchedulesReader({
+    baseUrl: 'https://play.example',
+    readCache: createReadCache({ diskDir, now: () => clock }),
+    readText: async () => { throw new Error('offline'); },
+  });
+  clock += 10 * 60_000;
+  const staleBeforeFail = await failingSwrReader.read({ revalidate: true, includeOverview: true });
+  assert.equal(staleBeforeFail.overviewStale, true);
+  await failingSwrReader.pendingRevalidation();
+  const afterFail = await failingSwrReader.read({ revalidate: false, includeOverview: true });
+  assert.equal(afterFail.overviewStale, true);
+  assert.equal((await readCompetitionNotices(makeNoticesClient(failingSwrReader))).sources.includes('overview'), false);
+});
+
+test('malformed replacement bundle preserves persisted overview fallback on disk across cold restarts', async (t) => {
+  const diskDir = await tempCacheDir(t, 'playground-sched-fb-');
+  let clock = Date.parse('2026-11-10T12:00:00+08:00');
+  t.mock.method(Date, 'now', () => clock);
+
+  const page = (entry) => `<!doctype html><head><script type="module" src="${entry}"></script></head>`;
+  const makeBundle = (weeklyId, overviewCode = '') => `
+    const slots = Object.freeze([{key: "a", challengeId: ${JSON.stringify(weeklyId)}}]);
+    const bohr = Object.freeze([{slug: "1", labelZh: "第一期", startAt: "2026-10-21T16:00:00+08:00", endAt: "2026-12-31T16:00:00+08:00", layout: "challenges", slots}]
+      .map(p => Object.freeze({ ...p, challengeIds: Object.freeze(p.slots.map(s => s.challengeId).filter(Boolean)) })));
+    const sfP = [{key: "p1", name: {zh: "第一期"}, openAt: "2026-10-21", endAt: "2026-12-31"}];
+    const sfQ = [{code: "Q1", period: "p1", direction: "optics", challengeId: "sf-1"}];
+    const pkuT = [{key: "science", name: {zh: "科学挑战", en: "Science"}, desc: {zh: "科学", en: "Science"}}];
+    const pkuU = [{id: "science-1", track: "science", name: {zh: "第一期", en: "Round 1"}, startAt: "2026-10-21T16:00:00+08:00", endAt: "2026-12-31T16:00:00+08:00", challenges: [{id: "pku-1"}]}];
+    ${overviewCode}
+  `;
+  const v1Overview = 'const overviewCards = [{id: "quantum-persist", track: "research", title: "量子持久化赛", titleEn: "Quantum Persist", description: "", enterTarget: "questions/quantum-persist"}];';
+  const v3Overview = 'const overviewCards = [{id: "quantum-v3", track: "research", title: "量子三代赛", titleEn: "Quantum V3", description: "", enterTarget: "questions/quantum-v3"}];';
+
+  // 1. Reader 1 decodes v1 (periods + overview) and persists to disk.
+  let activeEntry = '/assets/bundle-v1.js';
+  const bundles = new Map([
+    ['/assets/bundle-v1.js', makeBundle('weekly-1', v1Overview)],
+    ['/assets/bundle-v2.js', makeBundle('weekly-2', '')], // Periods decode, overview missing/malformed.
+    ['/assets/bundle-v3.js', makeBundle('weekly-3', v3Overview)],
+  ]);
+  const reader1 = createCompetitionSchedulesReader({
+    baseUrl: 'https://play.example',
+    readCache: createReadCache({ diskDir, now: () => clock }),
+    readText: async (url) => (url.pathname.endsWith('.js') ? bundles.get(url.pathname) : page(activeEntry)),
+  });
+  const first = await reader1.read({ revalidate: true, includeOverview: true });
+  assert.equal(first.overview[0].id, 'quantum-persist');
+  assert.equal(first.overviewStale, undefined);
+  await reader1.flush();
+
+  // 2. Replacement bundle v2 decodes periods (weekly-2) but fails overview; persists v2 + v1 overview fallback.
+  activeEntry = '/assets/bundle-v2.js';
+  const afterMalformed = await reader1.read({ revalidate: true, includeOverview: true });
+  assert.deepEqual(afterMalformed['bohr-product'].periods[0].challengeIds, ['weekly-2']);
+  assert.equal(afterMalformed['bohr-product'].stale, undefined);
+  assert.equal(afterMalformed.overview[0].id, 'quantum-persist');
+  assert.equal(afterMalformed.overviewStale, true);
+  await reader1.flush();
+
+  // 3. Cold restart into a brand-new reader during an offline outage still retains the v1 overview fallback as stale.
+  const offlineReader = createCompetitionSchedulesReader({
+    baseUrl: 'https://play.example',
+    readCache: createReadCache({ diskDir, now: () => clock }),
+    readText: async () => { throw new Error('offline'); },
+  });
+  const hydratedOffline = await offlineReader.read({ revalidate: false, includeOverview: true });
+  assert.deepEqual(hydratedOffline['bohr-product'].periods[0].challengeIds, ['weekly-2']);
+  assert.equal(hydratedOffline.overview[0].id, 'quantum-persist');
+  assert.equal(hydratedOffline.overviewStale, true, 'fallback hydrated from disk must never masquerade as fresh');
+
+  const failedRefresh = await offlineReader.read({ revalidate: true, includeOverview: true });
+  assert.equal(failedRefresh['bohr-product'].stale, true);
+  assert.equal(failedRefresh.overview[0].id, 'quantum-persist');
+  assert.equal(failedRefresh.overviewStale, true);
+  const offlineNotices = await readCompetitionNotices({
+    baseUrl: 'https://play.example',
+    getCompetitionSchedules: (options) => offlineReader.read(options),
+    noticeSeasons: async () => [],
+    noticeHub: async () => [],
+  });
+  assert.equal(offlineNotices.sources.includes('overview'), false);
+
+  // 4. Cold restart when server deploys fixed v3 recovers cleanly and clears overviewStale.
+  activeEntry = '/assets/bundle-v3.js';
+  const recoveredReader = createCompetitionSchedulesReader({
+    baseUrl: 'https://play.example',
+    readCache: createReadCache({ diskDir, now: () => clock }),
+    readText: async (url) => (url.pathname.endsWith('.js') ? bundles.get(url.pathname) : page(activeEntry)),
+  });
+  const recovered = await recoveredReader.read({ revalidate: true, includeOverview: true });
+  assert.deepEqual(recovered['bohr-product'].periods[0].challengeIds, ['weekly-3']);
+  assert.equal(recovered.overview[0].id, 'quantum-v3');
+  assert.equal(recovered.overviewStale, undefined);
 });
 
 test('catalog readCache deduplicates concurrent reads, isolates accounts, and skips persisting gated challenges', async (t) => {
