@@ -1,16 +1,12 @@
 import * as React from 'react';
-import { attemptScore, parsePlatformTime } from '../../../lib/task/evidence.js';
+import { attemptScore } from '../../../lib/task/evidence.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
+import { displayAttemptTime } from '../tasks/attempts.js';
 import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
 import { computeProgressFrontier } from './progress-frontier.js';
+import { challengeDisplayTitle, formatScore as formatNum, nebulaDisplayName as nebulaName } from './format.js';
 import { clamp } from './layout.js';
-
-const briefTime = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', month: 'numeric', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-function displayAttemptTime(value) {
-  const time = parsePlatformTime(value);
-  return Number.isFinite(time) ? briefTime.format(time).replace('/', '.').replace(', ', ' ') : '—';
-}
 
 function statusDotTone(tone) {
   if (tone === 'evaluating' || tone === 'running' || tone === 'active') return 'running';
@@ -18,22 +14,6 @@ function statusDotTone(tone) {
   if (tone === 'error') return 'error';
   if (tone === 'muted' || tone === 'neutral') return 'muted';
   return 'done';
-}
-
-function nebulaName(nebula) {
-  if (!nebula) return '';
-  if (nebula.labelPair) return msg(...nebula.labelPair);
-  return msg(nebula.nameZh || nebula.nameEn, nebula.nameEn || nebula.nameZh) || nebula.id;
-}
-
-function challengeDisplayTitle(challenge) {
-  return msg(challenge?.titleZh || challenge?.title, challenge?.title || challenge?.titleZh) || challenge?.id || '';
-}
-
-function formatNum(value, digits = 2) {
-  if (!Number.isFinite(value)) return '—';
-  const fixed = Number(value).toFixed(digits);
-  return digits > 0 ? fixed.replace(/\.?0+$/, '') : fixed;
 }
 
 export function OfficialProgressChart({ attempts, sota }) {

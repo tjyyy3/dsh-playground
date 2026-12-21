@@ -6,8 +6,8 @@ export const WORLD_H = 660;
 export const ZOOM_MIN = 0.6;
 export const ZOOM_MIN_DENSE = 0.54;
 export const ZOOM_MAX = 2.2;
-export const ZOOM_L1 = 0.88;
-export const ZOOM_L2 = 1.3;
+const ZOOM_L1 = 0.88;
+const ZOOM_L2 = 1.3;
 export const HIGH_DENSITY_THRESHOLD = 13;
 
 export function semanticZoomLevel(zoom, hasHighDensity = false) {
@@ -25,11 +25,11 @@ export function fitCamera(count, worldW = WORLD_W, worldH = WORLD_H, hasHighDens
   return { x: worldW / 2, y: worldH / 2, zoom };
 }
 
-export const OTHER_NEBULA_ID = 'other';
-export const OTHER_NEBULA_LABEL = Object.freeze(['其他赛题星域', 'Other challenges']);
-export const OTHER_NEBULA_COLOR = '#a78bfa';
+const OTHER_NEBULA_ID = 'other';
+const OTHER_NEBULA_LABEL = Object.freeze(['其他赛题星域', 'Other challenges']);
+const OTHER_NEBULA_COLOR = '#a78bfa';
 
-export const NEBULA_PALETTE = Object.freeze([
+const NEBULA_PALETTE = Object.freeze([
   '#f472b6',
   '#38bdf8',
   '#34d399',
@@ -1220,9 +1220,12 @@ export function computeStarfieldLayout(groups, options = {}) {
   return { nebulae: laidNebulae, stars, worldW, worldH, hasHighDensity };
 }
 
+export function estimateTextWidth(text, fontSize = 11.5) {
+  return [...String(text ?? '')].reduce((w, ch) => w + (ch.codePointAt(0) > 255 ? fontSize * 0.96 : fontSize * 0.58), 0);
+}
+
 function estimateLabelWidth(text, fontSize = 11.5) {
-  const est = [...String(text ?? '')].reduce((w, ch) => w + (ch.codePointAt(0) > 255 ? fontSize * 0.96 : fontSize * 0.58), 0);
-  return Math.max(40, est + 10);
+  return Math.max(40, estimateTextWidth(text, fontSize) + 10);
 }
 
 function boxesOverlap(a, b, pad = 2) {

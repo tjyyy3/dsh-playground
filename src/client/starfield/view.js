@@ -16,6 +16,7 @@ import {
   buildLiveChallengeSeriesIndex,
   clamp,
   computeStarfieldLayout,
+  estimateTextWidth,
   fitCamera,
   mergeStarfieldChallenges,
   resolveChallengeSeries,
@@ -24,6 +25,7 @@ import {
   shortChallengeTitle,
   smoothstep,
 } from './layout.js';
+import { challengeDisplayTitle, formatScore, nebulaDisplayName } from './format.js';
 import { StarfieldInspectorRail } from './rail.js';
 import { starfieldCss } from './styles.js';
 
@@ -35,6 +37,13 @@ const RAIL_WIDTH_MIN = 260;
 const RAIL_WIDTH_MAX = 580;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const accountEvidenceMemory = new Map();
+function saveAccountEvidenceMemory(authScope, items) {
+  accountEvidenceMemory.delete(authScope);
+  accountEvidenceMemory.set(authScope, items);
+  while (accountEvidenceMemory.size > 8) {
+    accountEvidenceMemory.delete(accountEvidenceMemory.keys().next().value);
+  }
+}
 
 function readStorageJson(key) {
   try {
@@ -132,24 +141,11 @@ function saveCatalogsCache(selection, authScope, competition, entry) {
   writeStorageJson(CATALOGS_STORAGE_KEY, { authScope, entries: [...existing.entries()].slice(-8) });
 }
 
-function challengeDisplayTitle(challenge) {
-  return msg(challenge?.titleZh || challenge?.title, challenge?.title || challenge?.titleZh) || challenge?.id || '';
-}
-
-function nebulaDisplayName(nebula) {
-  if (nebula.labelPair) return msg(...nebula.labelPair);
-  return msg(nebula.nameZh || nebula.nameEn, nebula.nameEn || nebula.nameZh) || nebula.id;
-}
-
 function statusStrokeVar(status) {
   if (status === 'running') return 'var(--pg-star-running)';
   if (status === 'attention') return 'var(--pg-star-attention)';
   if (status === 'error') return 'var(--pg-star-error)';
   return 'var(--pg-star-done)';
-}
-
-function formatScore(value, digits = 2) {
-  return Number.isFinite(value) ? Number(value).toFixed(digits) : '—';
 }
 
 function prefersReducedMotion() {
@@ -269,7 +265,7 @@ export function StarfieldView({
         : Array.isArray(result?.items) ? result.items : null;
       if (!list) return;
       const normalized = list.map((item) => (item?.baseUrl || !resolvedBase ? item : { ...item, baseUrl: resolvedBase }));
-      accountEvidenceMemory.set(authScope, normalized);
+      saveAccountEvidenceMemory(authScope, normalized);
       setAccountEvidenceState({ authScope, items: normalized });
     }).catch(() => {});
     return () => abort.abort();
@@ -407,8 +403,8 @@ export function StarfieldView({
         ? msg(`1/1 · ${nbSubs} 次提交`, `1/1 · ${nbSubs} subs`)
         : msg(`点亮 ${nb.litCount}/${nb.total} · ${nbSubs} 次提交`, `${nb.litCount}/${nb.total} lit · ${nbSubs} subs`);
     const pillText = `${pillName} · ${pillMeta}`;
-    const nameW = [...pillName].reduce((w, ch) => w + (ch.codePointAt(0) > 255 ? 12.6 : 7.6), 0) + 18;
-    const metaW = [...pillMeta].reduce((w, ch) => w + (ch.codePointAt(0) > 255 ? 9.8 : 6.1), 0) + 14;
+    const nameW = estimateTextWidth(pillName, 13) + 18;
+    const metaW = estimateTextWidth(pillMeta, 10) + 14;
     const pillW = Math.max(132, Math.min(280, Math.max(nameW, metaW) + 16));
     return { pillName, pillMeta, pillText, pillW };
   };
@@ -612,20 +608,24 @@ export function StarfieldView({
     ?? primaryDenseNebula?.subClusters?.[0]
     ?? null;
 
-  const highDensityIds = new Set(layout.nebulae.filter((nb) => nb.highDensity).map((nb) => nb.id));
-  const resolvedLabels = resolveStarLabels(layout.stars, {
+  const highDensityIds = React.useMemo(
+    () => new Set(layout.nebulae.filter((nb) => nb.highDensity).map((nb) => nb.id)),
+    [layout.nebulae],
+  );
+  const focusedStarKey = focusedStar?.key ?? null;
+  const resolvedLabels = React.useMemo(() => resolveStarLabels(layout.stars, {
     z,
     camX: camera.x,
     camY: camera.y,
     worldW,
     worldH,
-    focusedKey: focusedStar?.key ?? null,
+    focusedKey: focusedStarKey,
     hoveredKey: hoveredStarKey,
     activeNebulaId,
     highDensityIds,
     titleOf: (star, dense) => shortChallengeTitle(challengeDisplayTitle(star.group.challenge), dense ? 10 : 13),
     dimTitleOf: (star) => shortChallengeTitle(challengeDisplayTitle(star.group.challenge), 8),
-  });
+  }), [layout.stars, z, camera.x, camera.y, worldW, worldH, focusedStarKey, hoveredStarKey, activeNebulaId, highDensityIds, language]);
 
   const resetOverview = () => {
     setSelectedNebula(null);
@@ -937,7 +937,7 @@ export function StarfieldView({
             },
             h('rect', { x: (nb.labelX - pillW / 2).toFixed(1), y: (nb.labelY - 17).toFixed(1), width: pillW.toFixed(1), height: 33, rx: 8, className: 'pg-nebula-pill-hit' }),
             h('circle', {
-              cx: (nb.labelX - Math.min(pillW / 2 - 8, ([...pillName].reduce((w, ch) => w + (ch.codePointAt(0) > 255 ? 6.2 : 3.7), 0) + 9))).toFixed(1),
+              cx: (nb.labelX - Math.min(pillW / 2 - 8, estimateTextWidth(pillName, 13) / 2 + 9)).toFixed(1),
               cy: (nb.labelY - 5).toFixed(1),
               r: isActive ? 4 : 3.4,
               fill: nb.color,
