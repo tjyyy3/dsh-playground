@@ -304,10 +304,16 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
   const [openSummaryId, setOpenSummaryId] = React.useState(null);
   const appliedDestination = React.useRef(null);
   const graph = React.useRef(null);
+  const canvas = React.useRef(null);
   const hub = React.useRef(null);
   const nodes = React.useRef(new Map());
   const anchors = React.useRef(new Map());
   const [paths, setPaths] = React.useState([]);
+  const [viewport, setViewport] = React.useState({ x: 0, y: 0, zoom: 1 });
+  const viewportRef = React.useRef(viewport);
+  viewportRef.current = viewport;
+  const [draggingMap, setDraggingMap] = React.useState(false);
+  const dragMapRef = React.useRef({ dragging: false, moved: false, suppressClick: false, lx: 0, ly: 0 });
   const markerId = `pg-collaboration-${React.useId()}`;
   const [now, setNow] = React.useState(Date.now);
   const updated = calendarTime(updatedAt, language, now);
@@ -395,12 +401,17 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
   const cardProps = { selectedTask, onSelect, rowRefs, language, now, active, openSummaryId, onSummaryChange: setOpenSummaryId, shouldSuppressFocusSummary };
   const edges = visibleGroups.filter((group) => group.visible).flatMap((group) => {
     const relations = groupRelations(group.rows);
-    const incoming = new Set(relations.map((edge) => edge.to));
+    const dependsIncoming = new Set(relations.filter((edge) => edge.kind === 'depends').map((edge) => edge.to));
+    let roots = group.rows.filter((row) => !dependsIncoming.has(row.childId));
+    if (!roots.length && group.rows.length) {
+      const firstColumn = Math.min(...group.rows.map((row) => workerColumn(row)));
+      roots = group.rows.filter((row) => workerColumn(row) === firstColumn);
+    }
     const allDirect = group.rows.length > 0 && group.rows.every((row) => row.source === 'controller-direct');
     const allStandalone = group.rows.length > 0 && group.rows.every((row) => row.source === 'standalone');
     const hubSource = allDirect ? 'controller-direct' : allStandalone ? 'standalone' : undefined;
     return [{ key: `hub:${group.key}`, kind: 'hub', ...(hubSource ? { source: hubSource } : {}), group, from: 'hub', to: `group:${group.key}` },
-      ...group.rows.filter((row) => !incoming.has(row.childId)).map((row) => ({ key: `entry:${group.key}:${row.childId}`,
+      ...roots.map((row) => ({ key: `entry:${group.key}:${row.childId}`,
         kind: 'entry', ...(row.source ? { source: row.source } : {}), group, from: `group:${group.key}`, to: row.childId, owner: row.childId })),
       ...relations.map((relation) => ({ ...relation, key: `${group.key}:${relation.key}`, group }))];
   });
@@ -415,6 +426,7 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
     let disposed = false;
     const measure = () => {
       if (disposed) return;
+      const scale = viewportRef.current.zoom || 1;
       const origin = element.getBoundingClientRect();
       const next = origin.width && origin.height ? edges.flatMap((edge) => {
         const source = edge.from === 'hub' ? hub.current
@@ -426,15 +438,15 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
         const a = (source.querySelector?.('.pg-constellation-orb') ?? source).getBoundingClientRect();
         const b = (target.querySelector?.('.pg-constellation-orb') ?? target).getBoundingClientRect();
         if (!a.width || !b.width) return [];
-        const sameColumn = !['hub', 'entry'].includes(edge.kind) && Math.abs(a.left - b.left) < 20;
+        const sameColumn = !['hub', 'entry'].includes(edge.kind) && Math.abs(a.left - b.left) / scale < 20;
         const forward = ['hub', 'entry'].includes(edge.kind) || a.left < b.left;
-        const x1 = (sameColumn || !forward ? a.left - 5 : a.right + 5) - origin.left;
-        const y1 = a.top + a.height / 2 - origin.top;
-        const x2 = (sameColumn || forward ? b.left - 5 : b.right + 5) - origin.left;
-        const y2 = b.top + b.height / 2 - origin.top;
+        const x1 = ((sameColumn || !forward ? a.left : a.right) - origin.left) / scale + (sameColumn || !forward ? -5 : 5);
+        const y1 = (a.top + a.height / 2 - origin.top) / scale;
+        const x2 = ((sameColumn || forward ? b.left : b.right) - origin.left) / scale + (sameColumn || forward ? -5 : 5);
+        const y2 = (b.top + b.height / 2 - origin.top) / scale;
         const direction = forward ? 1 : -1;
         if (sameColumn) {
-          const gutter = Math.min(sourceBox.left, targetBox.left) - origin.left - 20;
+          const gutter = (Math.min(sourceBox.left, targetBox.left) - origin.left) / scale - 20;
           const vertical = Math.sign(y2 - y1);
           const turn = Math.min(20, Math.abs(y2 - y1) / 2) * vertical;
           return [{ ...edge, x1, y1, x2, y2,
@@ -442,7 +454,7 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
             x: gutter, y: (y1 + y2) / 2, width: Math.min(40, Math.max(0, (gutter - 8) * 2)) }];
         }
         if (edge.kind === 'entry') {
-          const gutter = Math.max(x1 + 10, targetBox.left - origin.left - 18);
+          const gutter = Math.max(x1 + 10, (targetBox.left - origin.left) / scale - 18);
           const vertical = Math.sign(y2 - y1);
           const turn = Math.min(18, Math.abs(y2 - y1) / 2) * vertical;
           return [{ ...edge, x1, y1, x2, y2,
@@ -451,8 +463,8 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
         }
         const level = Math.abs(y2 - y1) < 1;
         const direct = edge.kind === 'hub';
-        const depart = level || direct ? x1 : (direction > 0 ? sourceBox.right + 5 : sourceBox.left - 5) - origin.left;
-        const arrive = level || direct ? x2 : (direction > 0 ? targetBox.left - 5 : targetBox.right + 5) - origin.left;
+        const depart = level || direct ? x1 : ((direction > 0 ? sourceBox.right : sourceBox.left) - origin.left) / scale + (direction > 0 ? 5 : -5);
+        const arrive = level || direct ? x2 : ((direction > 0 ? targetBox.left : targetBox.right) - origin.left) / scale + (direction > 0 ? -5 : 5);
         const bend = Math.max(direct ? 24 : 0, Math.abs(arrive - depart) * .5);
         const lift = edge.kind === 'reviews' && !forward && level ? 28 : 0;
         const curve = `C ${depart + bend * direction} ${y1 - lift}, ${arrive - bend * direction} ${y2 - lift}, ${arrive} ${y2}`;
@@ -482,6 +494,68 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
       if (fallbackObserver != null) browser.clearInterval(fallbackObserver);
     };
   }, [active, layoutKey]);
+  const hasWorkers = totalWorkers > 0;
+  React.useEffect(() => {
+    const el = canvas.current;
+    const win = el?.ownerDocument?.defaultView ?? globalThis.window;
+    if (!active || !hasWorkers || typeof el?.addEventListener !== 'function' || typeof win?.addEventListener !== 'function') return undefined;
+    const onMove = (event) => {
+      if (!dragMapRef.current.dragging) return;
+      const dx = event.clientX - dragMapRef.current.lx;
+      const dy = event.clientY - dragMapRef.current.ly;
+      if (!dragMapRef.current.moved && Math.hypot(dx, dy) < 4) return;
+      if (!dragMapRef.current.moved) {
+        dragMapRef.current.moved = true;
+        setDraggingMap(true);
+      }
+      dragMapRef.current.lx = event.clientX;
+      dragMapRef.current.ly = event.clientY;
+      setViewport((prev) => {
+        const next = { ...prev, x: prev.x + dx, y: prev.y + dy };
+        viewportRef.current = next;
+        return next;
+      });
+    };
+    const onUp = () => {
+      if (!dragMapRef.current.dragging) return;
+      dragMapRef.current.dragging = false;
+      if (dragMapRef.current.moved) {
+        dragMapRef.current.suppressClick = true;
+        setDraggingMap(false);
+      }
+    };
+    const onWheel = (event) => {
+      if (!event.deltaY) return;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const cur = viewportRef.current;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1;
+      const nextZoom = Math.max(0.55, Math.min(1.85, cur.zoom * Math.exp(-event.deltaY * unit * 0.0014)));
+      if (nextZoom === cur.zoom) return;
+      event.preventDefault();
+      const px = event.clientX - rect.left + el.scrollLeft;
+      const py = event.clientY - rect.top + el.scrollTop;
+      const ratio = nextZoom / cur.zoom;
+      const next = {
+        x: px - (px - cur.x) * ratio,
+        y: py - (py - cur.y) * ratio,
+        zoom: nextZoom,
+      };
+      viewportRef.current = next;
+      setViewport(next);
+    };
+    win.addEventListener('pointermove', onMove);
+    win.addEventListener('pointerup', onUp);
+    win.addEventListener('pointercancel', onUp);
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      win.removeEventListener('pointermove', onMove);
+      win.removeEventListener('pointerup', onUp);
+      win.removeEventListener('pointercancel', onUp);
+      el.removeEventListener('wheel', onWheel);
+    };
+  }, [active, hasWorkers]);
+  const mapTransformed = viewport.x !== 0 || viewport.y !== 0 || viewport.zoom !== 1;
   const links = totalWorkers ? h('svg', { className: 'pg-collaboration-links', 'aria-hidden': true, focusable: false },
     h('defs', null,
       ['default', 'running'].map((tone) => h('marker', { key: tone, id: `${markerId}-${tone}`,
@@ -552,6 +626,10 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
             || other.challenge.baseUrl !== shownGroup.challenge.baseUrl))
           ? h('small', { title: challengeIdentity(shownGroup.challenge) }, challengeIdentity(shownGroup.challenge)) : null),
       shownGroup && renderChallengeActions ? renderChallengeActions(shownGroup) : null,
+      mapTransformed ? h('button', { type: 'button', className: 'pg-button', 'data-action': 'reset-map-view',
+        onClick: () => { const next = { x: 0, y: 0, zoom: 1 }; viewportRef.current = next; setViewport(next); },
+        title: msg('复位协同图谱缩放与平移', 'Reset collaboration map zoom and pan') },
+        `${Math.round(viewport.zoom * 100)}% · ${msg('复位', 'Reset')}`) : null,
       onRefresh ? h('button', { type: 'button', className: 'pg-button', onClick: onRefresh,
         title: updated && rows ? msg(`状态更新于 ${updated.label}`, `Updated ${updated.label}`) : undefined },
         h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'aria-hidden': true },
@@ -562,13 +640,23 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
       : rows === undefined ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('正在读取任务…', 'Loading tasks…'))
       : !rows.length && hiddenAutoRows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('已隐藏全部自动识别对话，可在下方恢复。', 'All auto-recognized chats are hidden. Restore them below.'))
       : !rows.length ? h('p', { className: 'pg-collaboration-status', role: 'status' }, msg('暂无任务', 'No tasks yet')) : null,
-    totalWorkers ? h('div', { className: 'pg-collaboration-canvas', tabIndex: 0, role: 'region', 'aria-label': msg('协同任务拓扑', 'Collaboration task topology'),
+    totalWorkers ? h('div', { ref: canvas, className: 'pg-collaboration-canvas', 'data-dragging': draggingMap ? 'true' : undefined, tabIndex: 0, role: 'region', 'aria-label': msg('协同任务拓扑', 'Collaboration task topology'),
+      onPointerDown: (event) => {
+        if (event.button && event.button !== 0) return;
+        if (event.target?.closest?.('button, a, input, select, summary, details')) return;
+        dragMapRef.current = { dragging: true, moved: false, suppressClick: false, lx: event.clientX, ly: event.clientY };
+      },
       onClick: (event) => {
+        if (dragMapRef.current.suppressClick) {
+          dragMapRef.current.suppressClick = false;
+          return;
+        }
         if (!selectedId || typeof onClearSelection !== 'function') return;
         if (event.target?.closest?.('button, a, input, select, summary, details')) return;
         onClearSelection();
       } },
-      h('div', { className: 'pg-collaboration-graph', ref: graph },
+      h('div', { className: 'pg-collaboration-graph', ref: graph,
+        style: mapTransformed ? { transform: `translate(${viewport.x.toFixed(1)}px, ${viewport.y.toFixed(1)}px) scale(${viewport.zoom.toFixed(3)})`, transformOrigin: '0 0' } : undefined },
         links,
         h('div', { ref: hub, className: 'pg-collaboration-hub', 'data-running': runningCount > 0 },
           h('span', { className: 'pg-constellation-orb pg-constellation-core', 'aria-hidden': true }, 'HUB'),

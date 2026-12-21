@@ -681,7 +681,8 @@ test('[HUD Flow] edges between different rows and distant same-column nodes clea
   const { boxes, origin, resize } = attachMapGeometry(panel.f);
   panel.openMap(); panel.map(); resize();
   const paths = findAll(panel.map(), (node) => node.type === 'path' && node.props['data-kind']);
-  assert.equal(paths.length, 13);
+  // 1 hub + 7 entry roots (depends_on-free nodes; backward reviews never suppress entry) + 6 directed edges.
+  assert.equal(paths.length, 14);
   assert.equal(paths.filter(isDirectedEdge).length, 6);
   for (const path of paths.filter(isDirectedEdge)) assertMapPathClearsText(path.props.d, boxes, origin);
 });
@@ -1745,4 +1746,22 @@ test('[B24] newly spawned unlinked running tasks show a calm linking state durin
     && node.props?.className === 'pg-collaboration-extras' && !node.props?.['data-linking']);
   assert.ok(longUnlinked);
   assert.match(text(longUnlinked), /Old freeform during controller run/);
+});
+
+test('[map-entry] backward reviews edge never suppresses the challenge entry wire to P1', async (t) => {
+  const panel = await codexSidebarFixture(t, undefined, { taskRows: [
+    { childId: 'plan-1', label: 'Plan solution', state: 'ended', challenge: railChallenge, collaboration: { role: 'plan' } },
+    { childId: 'review-1', label: 'Cross-review plan', state: 'ended', challenge: railChallenge,
+      collaboration: { role: 'review', dependsOn: ['plan-1'], reviews: ['plan-1'], verdict: 'needs_revision' } },
+  ] });
+  const { f } = panel;
+  const { resize } = attachMapGeometry(f);
+  panel.openMap(); panel.map(); resize();
+  const mapTree = panel.map();
+  const entryPaths = findAll(mapTree, (node) => node.type === 'path' && node.props?.['data-kind'] === 'entry');
+  const dependsPaths = findAll(mapTree, (node) => node.type === 'path' && node.props?.['data-kind'] === 'depends');
+  const reviewsPaths = findAll(mapTree, (node) => node.type === 'path' && node.props?.['data-kind'] === 'reviews');
+  assert.equal(entryPaths.length, 1, 'challenge branch still connects to root P1 even when R1 reviews P1');
+  assert.equal(dependsPaths.length, 1);
+  assert.equal(reviewsPaths.length, 1);
 });

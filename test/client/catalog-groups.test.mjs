@@ -374,7 +374,9 @@ test('switching the group pages that group from 1, 加载更多 keeps it, and a 
 
   chooseGroupChip(view(), '文献阅读');
   assert.deepEqual(pending[2].input, { ...base, group: 'reading' });
-  assert.deepEqual(cardIds(view()), [], 'the cards of 全部 are not shown under 文献阅读');
+  assert.deepEqual(cardIds(view()), range(0, 20), 'cold miss keeps previous cards dimmed as placeholder data');
+  assert.equal(f.find(view(), (node) => node.props?.['data-placeholder'] === 'true')?.props.className, 'pg-challenge-grid is-placeholder');
+  assert.equal(button('加载更多'), undefined, '加载更多 stays disabled while showing placeholder data');
   await resolve(2, page(range(0, 20), { total: 30, hasMore: true }));
   button('加载更多').props.onClick();
   assert.deepEqual(pending[3].input, { ...base, group: 'reading', page: 2 });
@@ -383,7 +385,9 @@ test('switching the group pages that group from 1, 加载更多 keeps it, and a 
 
   chooseGroupChip(view(), '科研绘图');
   assert.deepEqual(pending[4].input, { ...base, group: 'graphics' });
-  assert.deepEqual(cardIds(view()), []);
+  assert.deepEqual(cardIds(view()), range(0, 30));
+  assert.equal(f.find(view(), (node) => node.props?.['data-placeholder'] === 'true')?.props.className, 'pg-challenge-grid is-placeholder');
+  assert.equal(button('加载更多'), undefined);
   await resolve(4, page(['g1', 'g2', 'g3'], { total: 3 }));
   assert.deepEqual(cardIds(view()), ['g1', 'g2', 'g3']);
   assert.equal(button('加载更多'), undefined);

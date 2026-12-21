@@ -9,6 +9,7 @@ import { controllerCommand, controllerProjection, controllerNoticesProjection, o
 import { createPlaygroundCli } from './lib/cli.js';
 import { createAuthoring } from './lib/authoring.js';
 import { createPlaygroundClient } from './lib/api.js';
+import { createReadCache, defaultReadCacheDir } from './lib/read-cache.js';
 import { normalizeSettings, createTokenResolver, pluginConfigTarget } from './lib/host/settings.js';
 import { presentationMeta, promptFailure } from './lib/host/views.js';
 import { registerReadOnlyTools, registerTaskTools } from './lib/host/tools.js';
@@ -42,21 +43,35 @@ export function apply(ctx, config) {
     } });
   const installRelease = createReleaseInstaller(releaseQuery, pluginManager);
   const resolveToken = createTokenResolver(settings, ctx);
+  const readCache = createReadCache({ diskDir: defaultReadCacheDir() });
   const client = createPlaygroundClient({
     baseUrl: settings.baseUrl,
     resolveToken,
     timeoutMs: settings.timeoutMs,
+    readCache,
   });
   const cli = createPlaygroundCli({
     command: settings.cliPath,
     credentialsPath: settings.credentialsPath,
     baseUrl: settings.baseUrl,
     timeoutMs: settings.cliTimeoutMs,
+    readCache,
   });
-  const overview = createSubmissionOverview(client);
+  const overview = createSubmissionOverview(client, { readCache });
   let workflow;
   registerReadOnlyTools(ctx, client, overview);
   ctx.inject?.(['commands', 'sessionProjections', 'sessionController', 'agents', 'workingDirectory', 'workspaceRegistry', 'credentials'], (scope) => {
+    const unsubscribeCredentials = typeof scope.credentials?.onChange === 'function'
+      ? scope.credentials.onChange((name) => {
+        if (!name || name === 'PLAYGROUND_TOKEN') {
+          cli.invalidateAuthStatus();
+          readCache.invalidate({ visibility: 'private', deleteDisk: true });
+        }
+      })
+      : undefined;
+    if (typeof unsubscribeCredentials === 'function') {
+      scope.effect?.(() => () => { unsubscribeCredentials(); });
+    }
     scope.sessionProjections.register(workflowProjection);
     scope.sessionProjections.register(controllerProjection);
     scope.sessionProjections.register(controllerNoticesProjection);
@@ -65,13 +80,13 @@ export function apply(ctx, config) {
     const validation = createValidation({ ctx: scope, client, controller });
     scope.on?.('subagent/start', controller.observeStart);
     scope.on?.('subagent/end', controller.observeEnd);
-    workflow = createWorkflow({ ctx: scope, client, cli, overview, presentationMeta,
+    workflow = createWorkflow({ ctx: scope, client, cli, overview, readCache, presentationMeta,
       tokenStatus: resolveToken.inspect, isController: controller.owns });
     const authoring = createAuthoring({ workspaceRegistry: scope.workspaceRegistry, cli });
     scope.effect?.(() => () => { void authoring.dispose(); });
     scope.inject(['typert'], (queryScope) =>
       registerWorkbenchQueries(queryScope, workflow, controller, releaseQuery, installRelease, client, {
-        authoring, cli, validation, allowControllerCodexChats, resolvePluginConfig: () => pluginConfigTarget(ctx),
+        authoring, cli, validation, readCache, allowControllerCodexChats, resolvePluginConfig: () => pluginConfigTarget(ctx),
       }));
     scope.inject(['systemPrompt'], (promptScope) => {
       promptScope.systemPrompt.context({ name: 'playground-controller:current',

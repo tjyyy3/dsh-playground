@@ -228,10 +228,12 @@ test('changing the period reads page 1 again with the other controls, and 全部
   pending[3].resolve(catalogPage(range(20, 30), { total: 30, hasMore: false }));
   await settle();
   assert.deepEqual(cardIds(view()), range(0, 30));
-  // Period 1: page 1 of the same sort; the period 2 cards are hidden while it loads.
+  // Period 1: page 1 of the same sort; previous cards stay visible as dimmed placeholder data while it loads, and 加载更多 stays disabled.
   control('选择分期').props.onChange({ target: { value: '1' } });
   assert.deepEqual(pending[4].input, { action: 'catalog', search: '', competition: 'bohr-product', period: '1', sort: 'attempts', per_page: 20 });
-  assert.deepEqual(cardIds(view()), []);
+  assert.deepEqual(cardIds(view()), range(0, 30));
+  assert.equal(f.find(view(), (node) => node.props?.['data-placeholder'] === 'true')?.props.className, 'pg-challenge-grid is-placeholder');
+  assert.equal(button('加载更多'), undefined);
   assert.match(text(view()), /正在读取所选比赛的赛题/);
   assert.equal(squash(text(f.find(infoRow(view()), (node) => node.type === 'p'))), '第一期 · 2026.10.21 16:00 — 2026.11.03 24:00');
   pending[4].resolve(catalogPage(['p1', 'p2', 'p3'], { total: 3, hasMore: false }));
@@ -446,7 +448,7 @@ test('a catalog without a competition table still renders the plain selector', a
   assert.equal(findAll(panel, (node) => node.props?.['aria-label'] === '比赛信息').length, 0);
 });
 
-test('while a newly chosen competition loads, or after its read fails, the previous challenges stay hidden', async (t) => {
+test('while a newly chosen uncached competition loads, shimmer skeleton cards show instead of previous competition cards, and after failure cards stay hidden', async (t) => {
   const pending = [];
   const f = await clientFixture(t, { connection: { rpc: { call: (_route, _endpoint, payload) => new Promise((resolve) => pending.push({ input: payload.args.input, resolve })) } } });
   const { catalog } = f.workbench('A');
@@ -457,18 +459,24 @@ test('while a newly chosen competition loads, or after its read fails, the previ
   pending[0].resolve(page('all-1'));
   await settle();
   assert.deepEqual(cardIds(view()), ['all-1']);
-  // Pending: the new info row shows, the previous competition's cards do not.
+  // Pending cold cross-competition switch: the new info row and shimmer skeleton cards show, never the previous competition's cards.
   choose('competition:knight-s4');
   let panel = view();
   assert.deepEqual(pending[1].input, { action: 'catalog', search: '', competition: 'knight-s4', per_page: 20 });
   assert.match(text(infoRow(panel)), /2026\.07\.27 — 2027\.01\.31/);
   assert.deepEqual(cardIds(panel), []);
+  const skeletonGrid = f.find(panel, (node) => node.props?.['data-skeleton'] === 'true');
+  assert.equal(skeletonGrid?.props.className, 'pg-challenge-grid is-skeleton');
+  assert.equal(skeletonGrid?.props['aria-hidden'], true);
+  assert.equal(findAll(skeletonGrid, (node) => node.props?.className === 'pg-card pg-challenge-skeleton').length, 6);
+  assert.equal(f.find(panel, (node) => node.props?.['data-placeholder'] === 'true'), undefined);
   assert.match(text(panel), /正在读取所选比赛的赛题/);
   assert.doesNotMatch(text(panel), /没有找到匹配赛题/);
   pending[1].resolve(page('s4-1'));
   await settle();
   assert.deepEqual(cardIds(view()), ['s4-1']);
-  // Failed: the fixed error text shows under the new row, still without the old cards.
+  assert.equal(f.find(view(), (node) => node.props?.['data-skeleton'] === 'true'), undefined);
+  // Failed: the fixed error text shows under the new row, without skeleton or old cards.
   choose('competition:bohr-product');
   pending[2].resolve({ ok: false, error: { code: 'gateway/internal', message: 'upstream returned 503' } });
   await settle();
@@ -477,10 +485,13 @@ test('while a newly chosen competition loads, or after its read fails, the previ
   assert.equal(text(f.find(panel, (node) => node.props?.role === 'alert')), '赛题目录读取失败。');
   assert.doesNotMatch(text(panel), /upstream returned 503/);
   assert.deepEqual(cardIds(panel), []);
+  assert.equal(f.find(panel, (node) => node.props?.['data-skeleton'] === 'true'), undefined);
   assert.doesNotMatch(text(panel), /正在读取所选比赛的赛题/);
-  // Choosing the loaded competition again shows its cards without waiting for the new read.
+  // Choosing the loaded competition again hits the bucket cache and shows its cards immediately without skeleton or placeholder dimming.
   choose('competition:knight-s4');
   assert.deepEqual(cardIds(view()), ['s4-1']);
+  assert.equal(f.find(view(), (node) => node.props?.['data-skeleton'] === 'true'), undefined);
+  assert.equal(f.find(view(), (node) => node.props?.['data-placeholder'] === 'true'), undefined);
 });
 
 test('a chosen competition the new table no longer lists resets the selector to 全部比赛 and reads once more', async (t) => {
@@ -588,10 +599,11 @@ test('an older competition answer that arrives after a newer selection is droppe
   assert.equal(f.find(panel, (node) => node.type === 'select').props.value, 'competition:bohr-product');
   assert.match(text(infoRow(panel)), /第二期 · 2026\.11\.04 16:00/);
   assert.deepEqual(cardIds(panel), ['bohr-1']);
-  // The late answer was never kept for knight-s4: choosing it again waits for its own read.
+  // The late answer was never kept for knight-s4: choosing it again is a cold cross-competition switch showing skeleton cards, never bohr-1.
   choose('competition:knight-s4');
   panel = view();
   assert.deepEqual(cardIds(panel), []);
+  assert.equal(f.find(panel, (node) => node.props?.['data-skeleton'] === 'true')?.props.className, 'pg-challenge-grid is-skeleton');
   assert.match(text(panel), /正在读取所选比赛的赛题/);
   pending[3].resolve(page('s4-1'));
   await settle();
@@ -631,4 +643,54 @@ test('a reset whose reload fails shows the notice and the error, without cards',
   assert.equal(calls.length, 5);
   assert.deepEqual(calls[4], { action: 'catalog', search: '', per_page: 20, refresh: true });
   assert.deepEqual(cardIds(view()), ['c5']);
+});
+
+test('an upcoming competition counts down to start and explains unpublished challenges when unfiltered', async (t) => {
+  const startAt = new Date(Date.now() + 2 * 86_400_000).toISOString();
+  const endAt = new Date(Date.now() + 9 * 86_400_000).toISOString();
+  const upcomingTable = [
+    ...competitionTable,
+    {
+      id: 'future-industries',
+      nameZh: '未来产业专项赛',
+      nameEn: 'Future Industries Challenge',
+      status: 'upcoming',
+      startAt,
+      endAt,
+      dateText: '2026.12.21 — 2026.12.28',
+      timeText: '2026.12.21 20:00 — 2026.12.28 20:00',
+      webUrl: 'https://play.bohrium.com/competition/FutureIndustries',
+    },
+  ];
+  const f = await clientFixture(t, { connection: { rpc: { call: async (_route, _endpoint, payload) => {
+    const input = payload.args.input;
+    const isUpcoming = input.competition === 'future-industries';
+    return {
+      ok: true,
+      value: {
+        competitions: { items: [] },
+        competitionTable: upcomingTable,
+        challenges: { total: isUpcoming ? 0 : 1, items: isUpcoming ? [] : [{ id: 'c1', title: 'Challenge 1' }] },
+      },
+    };
+  } } } });
+  const { catalog } = f.workbench('A');
+  const view = () => f.render(catalog.type, catalog.props);
+  await f.mount(catalog);
+  f.find(view(), (node) => node.type === 'select').props.onChange({ target: { value: 'competition:future-industries' } });
+  await settle();
+  let panel = view();
+  assert.match(text(panel), /2\s*天后开赛/);
+  assert.doesNotMatch(text(panel), /天后截止/);
+  assert.match(text(panel), /赛题将在开赛后公布。/);
+  assert.doesNotMatch(text(panel), /没有找到匹配赛题/);
+  // Applying a search filter switches back to the standard filter-miss copy.
+  const searchInput = f.find(panel, (node) => node.type === 'input' && node.props.type === 'search');
+  searchInput.props.onChange({ target: { value: 'quantum' } });
+  await settle();
+  f.find(view(), (node) => node.type === 'input' && node.props.type === 'search').props.onKeyDown({ key: 'Enter' });
+  await settle();
+  panel = view();
+  assert.match(text(panel), /没有找到匹配赛题/);
+  assert.doesNotMatch(text(panel), /赛题将在开赛后公布/);
 });

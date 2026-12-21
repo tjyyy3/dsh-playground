@@ -1052,7 +1052,9 @@ test('the catalog returns the competition table with status computed now, web ad
     const table = result.competitionTable;
     assert.deepEqual(table.map((item) => item.id).filter((id) => COMPETITION_IDS.includes(id)).sort(), [...COMPETITION_IDS].sort());
     assert.deepEqual(table.map((item) => item.id).filter((id) => !COMPETITION_IDS.includes(id)), ['season:s5']);
-    assert.deepEqual(table.map((item) => item.status), ['live', 'live', 'live', 'live', 'live', 'live', 'live', 'upcoming', 'upcoming', 'upcoming', 'ended', 'ended', 'ended', 'ended']);
+    assert.deepEqual(table.map((item) => item.status), [
+      ...Array(7).fill('live'), ...Array(5).fill('upcoming'), ...Array(4).fill('ended'),
+    ]);
     const bohr = table.find((item) => item.id === 'bohr-product');
     assert.equal(bohr.webUrl, 'https://play.bohrium.com/competition/bohr-product');
     assert.equal(bohr.nameZh, '玻尔AI产品周赛');
@@ -1292,6 +1294,21 @@ test('an API season with an unusual slug is listed without a web address', async
   assert.ok(odd);
   assert.equal('webUrl' in odd, false);
   assert.equal(competitionTable.find((item) => item.id === 'season:s9').webUrl, 'https://play.bohrium.com/hackathon-s9');
+});
+
+test('Future Industries reads no challenges and DPA evaluation reads only its fixed ID', async () => {
+  const f = await fixture();
+  const reads = [];
+  f.client.listChallenges = async () => { reads.push('list'); return { items: [] }; };
+  f.client.getChallenge = async (id) => { reads.push(id); return { id, title: id }; };
+  const empty = await f.workflow.catalog({ competition: 'future-industries' }, f.exec);
+  assert.deepEqual(reads, []);
+  assert.deepEqual(empty.challenges.items, []);
+  assert.equal(empty.challenges.total, 0);
+  assert.equal(empty.challenges.hasMore, false);
+  const dpa = await f.workflow.catalog({ competition: 'dpa-eval' }, f.exec);
+  assert.deepEqual(reads, ['dpa-mtt-s5000-400f6b3d']);
+  assert.deepEqual(dpa.challenges.items.map((item) => item.id), reads);
 });
 
 test('the model deployment contest lists both arena rounds', async () => {
