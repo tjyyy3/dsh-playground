@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
@@ -614,7 +615,13 @@ test('[authoring-upload] production Host apply() wires uploadCli and invalidates
   credentialListener('PLAYGROUND_TOKEN');
 });
 
-test('[review-fix-1&2] unified exclusive journal lock prevents duplicate wins, recovers orphaned locks, and rejects live lock contention', async (t) => {
+function deadProcessPid() {
+  const child = spawnSync(process.execPath, ['-e', ''], { windowsHide: true });
+  assert.ok(Number.isInteger(child.pid) && child.pid > 0);
+  return child.pid;
+}
+
+test('[review-fix-1&2] unified exclusive journal lock never reclaims live PIDs, reclaims dead PIDs, and kernel-enforces non-overwrite', async (t) => {
   const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
   const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-journal-lock-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -633,24 +640,167 @@ test('[review-fix-1&2] unified exclusive journal lock prevents duplicate wins, r
   assert.equal(journal.write({ ...base, accountName: 'Second writer' }, true), false);
   assert.equal(journal.read(id)[0].accountName, 'First writer');
 
-  // Orphaned .lock from an expired lease is safely reclaimed and attempt 2 publishes cleanly.
+  // A valid lock held by a LIVE PID is NEVER reclaimed based on elapsed time alone.
   const uploadsDir = join(root, 'uploads');
   const attempt2Lock = join(uploadsDir, `${id}.2.json.lock`);
   await writeFile(attempt2Lock, JSON.stringify({
     version: 1, pid: process.pid, startedAt: new Date(Date.now() - 120_000).toISOString(),
+  }), { mode: 0o600 });
+  assert.throws(() => journal.write({ ...base, attempt: 2 }, true), { code: 'upload_lock_busy' });
+  await rm(attempt2Lock, { force: true });
+
+  // An orphaned .lock from an EXITED process is safely reclaimed and attempt 2 publishes cleanly.
+  const deadPid = deadProcessPid();
+  await writeFile(attempt2Lock, JSON.stringify({
+    version: 1, pid: deadPid, startedAt: new Date().toISOString(),
   }), { mode: 0o600 });
   assert.equal(journal.write({ ...base, attempt: 2, accountName: 'Recovered writer' }, true), true);
   assert.equal(journal.read(id)[0].attempt, 2);
   assert.equal(journal.read(id)[0].accountName, 'Recovered writer');
   await assert.rejects(lstat(attempt2Lock), { code: 'ENOENT' });
 
-  // Live .lock held by an active PID throws upload_lock_busy (distinguished from already-published final).
-  const attempt3Lock = join(uploadsDir, `${id}.3.json.lock`);
-  await writeFile(attempt3Lock, JSON.stringify({
-    version: 1, pid: process.pid, startedAt: new Date().toISOString(),
+  // Paused-writer reproduction: even if another writer publishes final AFTER stat(final)
+  // saw absent (and before linkSync / O_CREAT|O_EXCL), kernel EEXIST guarantees the paused
+  // writer returns owner: false and NEVER overwrites the already-published reservation!
+  const scopeId = digest('paused-writer-scope');
+  const finalPkg = join(uploadsDir, `${scopeId}.pkg.json`);
+  const idA = digest('op-paused-A');
+  const idB = digest('op-winner-B');
+  const origLstat = fs.lstatSync;
+  let injected = false;
+  const mockLstat = t.mock.method(fs, 'lstatSync', (path, options) => {
+    const result = origLstat(path, options);
+    if (!injected && path === finalPkg && result === undefined) {
+      injected = true;
+      // Simulate concurrent writer B publishing finalPkg right after writer A's stat(final) returned undefined.
+      fs.writeFileSync(finalPkg, JSON.stringify({
+        version: 2, id: idB, idempotencyKey: 'task-package:winner-key-B', pid: process.pid, reservedAt: new Date().toISOString(),
+      }), { flag: 'wx', mode: 0o600 });
+    }
+    return result;
+  });
+  syncBuiltinESMExports();
+  try {
+    const resA = journal.reservePackage(scopeId, { id: idA, idempotencyKey: 'task-package:paused-key-A' });
+    assert.equal(injected, true);
+    assert.equal(resA.owner, false);
+    assert.equal(resA.id, idB);
+    assert.equal(resA.idempotencyKey, 'task-package:winner-key-B');
+    // Confirm the file on disk still holds writer B's reservation untouched.
+    const onDisk = journal.readPackageReservation(scopeId);
+    assert.equal(onDisk.id, idB);
+    assert.equal(onDisk.idempotencyKey, 'task-package:winner-key-B');
+  } finally {
+    mockLstat.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('[review-fix-r2-2] recovers an orphaned package reservation whose owner exited before writing any attempt record', async (t) => {
+  const f = await uploadFixture(t);
+  const ready = await f.invoke('prepare');
+  assert.equal(ready.status, 'ready');
+  const uploadsDir = join(f.dataDir, 'uploads');
+  await mkdir(uploadsDir, { recursive: true, mode: 0o700 });
+  const endpoint = 'https://worker.invalid/api/task-packages';
+  const scopeId = digest(JSON.stringify(['17', 'https://site.invalid/api', endpoint, ready.archive.sha256, 'private']));
+  const orphanedId = digest('crashed-before-attempt-write');
+  const deadPid = deadProcessPid();
+  const pkgFile = join(uploadsDir, `${scopeId}.pkg.json`);
+
+  // Case A: orphaned reservation exists BEFORE plan() runs -> plan() reclaims it and upload succeeds.
+  await writeFile(pkgFile, JSON.stringify({
+    version: 2, id: orphanedId, idempotencyKey: 'task-package:orphaned-key-1', pid: deadPid, reservedAt: new Date().toISOString(),
   }), { mode: 0o600 });
-  assert.throws(() => journal.write({ ...base, attempt: 3 }, true), { code: 'upload_lock_busy' });
-  await rm(attempt3Lock, { force: true });
+  const planned = await f.plan();
+  assert.equal(planned.status, 'confirm_upload');
+  assert.notEqual(planned.idempotencyKey, 'task-package:orphaned-key-1');
+  await assert.rejects(lstat(pkgFile), { code: 'ENOENT' });
+
+  // Case B: orphaned reservation appears AFTER plan() and BEFORE confirm() -> start() reclaims it and uploads cleanly.
+  await writeFile(pkgFile, JSON.stringify({
+    version: 2, id: orphanedId, idempotencyKey: 'task-package:orphaned-key-2', pid: deadPid, reservedAt: new Date().toISOString(),
+  }), { mode: 0o600 });
+  const result = await f.confirm(planned);
+  assert.equal(result.status, 'received');
+  assert.equal(result.idempotencyKey, planned.idempotencyKey);
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
+});
+
+test('[review-fix-r2-3] cross-workspace concurrent confirmation on activePackages fast path associates the second workspace for status and refreshDetails', async (t) => {
+  const { createPlaygroundClient } = await import('../lib/api.js');
+  let drySeq = 0;
+  const uploadStarted = Promise.withResolvers();
+  const finishUpload = Promise.withResolvers();
+  const site = 'https://site.invalid/api';
+  const f = await uploadFixture(t, {
+    dryRun: (bytes, options) => ({
+      schema_version: uploadSchema,
+      status: 'dry_run',
+      endpoint: 'https://worker.invalid/api/task-packages',
+      package_sha256: digest(bytes),
+      package_bytes: bytes.length,
+      visibility: options.visibility,
+      idempotency_key: options.idempotencyKey ?? `task-package:ws-${++drySeq}-${digest(bytes).slice(0, 12)}`,
+    }),
+    upload: async (options, bytes) => {
+      uploadStarted.resolve(options.idempotencyKey);
+      await finishUpload.promise;
+      return uploaded(options, bytes);
+    },
+  });
+
+  // Set up a second registered workspace with an identical Harbor task copy.
+  const workspaceB = join(f.root, 'workspace-b');
+  const taskDirB = join(workspaceB, 'task');
+  await mkdir(workspaceB);
+  await cp(f.taskDir, taskDirB, { recursive: true });
+  f.workspaces.push({ id: 'workspace-b', path: workspaceB });
+
+  const readClient = createPlaygroundClient({
+    baseUrl: site,
+    fetchImpl: async (url) => {
+      assert.equal(url.pathname, '/api/challenges/42');
+      return Response.json({ id: '42', contentGated: false, content: 'Readable across workspaces', reviewStatus: 'pending', visibility: 'private' });
+    },
+  });
+  const { service } = f.open({ readClient });
+
+  const peerA = new AbortController().signal;
+  const peerB = new AbortController().signal;
+  const inputA = { workspaceId: 'workspace', draftId: 'draft-a', taskDir: f.taskDir };
+  const inputB = { workspaceId: 'workspace-b', draftId: 'draft-b', taskDir: taskDirB };
+  await service.prepare(inputA, undefined, peerA);
+  await service.prepare(inputB, undefined, peerB);
+
+  const planA = await service.plan({ ...inputA, visibility: 'private' }, undefined, peerA);
+  const planB = await service.plan({ ...inputB, visibility: 'private' }, undefined, peerB);
+  assert.notEqual(planA.idempotencyKey, planB.idempotencyKey);
+
+  const confirmA = service.confirm({ ...inputA, confirmationId: planA.confirmationId }, undefined, peerA);
+  const confirmB = service.confirm({ ...inputB, confirmationId: planB.confirmationId }, undefined, peerB);
+  let resA, resB;
+  try {
+    await uploadStarted.promise;
+    finishUpload.resolve();
+    [resA, resB] = await Promise.all([confirmA, confirmB]);
+  } finally {
+    finishUpload.resolve();
+  }
+  assert.equal(f.calls.filter(({ kind }) => kind === 'upload').length, 1);
+  assert.equal(resA.status, 'received');
+  assert.equal(resB.status, 'received');
+  assert.equal(resB.id, resA.id);
+
+  // Workspace B MUST see the operation in uploadStatus and be authorized for refreshDetails!
+  const statusB = await service.uploadStatus({ workspaceId: 'workspace-b', draftId: 'draft-b' }, undefined, peerB);
+  assert.equal(statusB.operations.length, 1);
+  assert.equal(statusB.operations[0].id, resA.id);
+  const detailsB = await service.refreshDetails({
+    workspaceId: 'workspace-b', operationId: resB.id, attempt: resB.attempt,
+  }, undefined, peerB);
+  assert.equal(detailsB.status, 'readable');
+  assert.equal(detailsB.challengeId, '42');
 });
 
 test('[review-fix-3] concurrent confirmations with distinct dry-run keys for the same package share one reservation and upload once', async (t) => {
