@@ -777,6 +777,8 @@ test('controller association tool confirms the persisted command before returnin
   assert.equal(Object.hasOwn(tool.parameters.properties, 'base_url'), false);
   const result = await tool.execute(input, exec);
   assert.equal(result.ok, true);
+  assert.deepEqual(result.sameChallengeChildren, [{ childId: input.child_id }]);
+  assert.equal(result.collaborationHint, 'missing_role');
   assert.deepEqual(persisted, state);
   assert.equal(Object.hasOwn(tool.output.presentationMeta(input, result), 'playgroundControllerAssociation'), false);
   assert.equal(events.length, 1);
