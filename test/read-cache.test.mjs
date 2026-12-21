@@ -236,6 +236,7 @@ test('competition-schedules disk SWR hydrates cold restarts without re-downloadi
     const sfQ = [{code: "Q1", period: "p1", direction: "optics", challengeId: "sf-1"}];
     const pkuT = [{key: "science", name: {zh: "科学挑战", en: "Science"}, desc: {zh: "科学", en: "Science"}}];
     const pkuU = [{id: "science-1", track: "science", name: {zh: "第一期", en: "Round 1"}, startAt: "2026-10-21T16:00:00+08:00", endAt: "2026-12-31T16:00:00+08:00", challenges: [{id: "pku-1"}]}];
+    const overviewCards = [{id: "quantum-disk", track: "research", title: "量子磁盘赛", titleEn: "Quantum Disk Contest", description: "来自磁盘缓存", enterTarget: "competition/quantum-disk"}];
   `;
 
   // Cold start populates disk
@@ -248,12 +249,14 @@ test('competition-schedules disk SWR hydrates cold restarts without re-downloadi
       return url.pathname.endsWith('.js') ? bundle : html;
     },
   });
-  const first = await reader1.read({ revalidate: true });
+  const first = await reader1.read({ revalidate: true, includeOverview: true });
   assert.deepEqual(first['bohr-product'].periods[0].challengeIds, ['weekly-1']);
+  assert.equal(first.overview.length, 1);
+  assert.equal(first.overview[0].id, 'quantum-disk');
   assert.deepEqual(calls1, ['/contests', '/assets/bundle-v1.js']);
   await reader1.flush();
 
-  // Cold restart within freshMs: 0 network calls!
+  // Cold restart within freshMs: 0 network calls (including overview)!
   clock += 60_000;
   const calls2 = [];
   const reader2 = createCompetitionSchedulesReader({
@@ -264,8 +267,11 @@ test('competition-schedules disk SWR hydrates cold restarts without re-downloadi
       return url.pathname.endsWith('.js') ? bundle : html;
     },
   });
-  const warmDisk = await reader2.read({ revalidate: true });
+  const warmDisk = await reader2.read({ revalidate: true, includeOverview: true });
   assert.deepEqual(warmDisk['bohr-product'].periods[0].challengeIds, ['weekly-1']);
+  assert.equal(warmDisk.overview[0].id, 'quantum-disk');
+  assert.equal(warmDisk.overview[0].titleEn, undefined);
+  assert.equal(warmDisk.overview[0].title, 'Quantum Disk Contest');
   assert.deepEqual(calls2, []);
 
   // Cold restart past freshMs (SWR): returns immediately AND background check skips bundle download when entry URL matches!

@@ -694,3 +694,125 @@ test('an upcoming competition counts down to start and explains unpublished chal
   assert.match(text(panel), /没有找到匹配赛题/);
   assert.doesNotMatch(text(panel), /赛题将在开赛后公布/);
 });
+
+test('auto-discovered overview contests render cleanly in zh and en with official link and browse-all action', async (t) => {
+  const startAt = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  const endAt = new Date(Date.now() + 10 * 86_400_000).toISOString();
+  const overviewTable = [
+    ...competitionTable,
+    {
+      id: 'overview:quantum-live',
+      kind: 'overview',
+      overviewOnly: true,
+      nameZh: '量子前沿专项赛',
+      name: 'Quantum Frontier Challenge',
+      summaryZh: '面向国产量子硬件的算法挑战。',
+      summary: 'Algorithm challenges on domestic quantum hardware.',
+      status: 'live',
+      startAt: '2026-12-18T20:00:00+08:00',
+      dateText: '2026.12.18 起',
+      timeText: '2026.12.18 20:00 起',
+      webUrl: 'https://play.bohrium.com/competition/quantum-live/overview',
+    },
+    {
+      id: 'overview:bio-upcoming',
+      kind: 'overview',
+      overviewOnly: true,
+      nameZh: '生物合成挑战赛',
+      name: 'Biosynthesis Challenge',
+      summaryZh: '即将开启的新方向赛事。',
+      summary: 'Upcoming frontier biosynthesis contest.',
+      status: 'upcoming',
+      startAt,
+      endAt,
+      dateText: '2026.12.24 — 2026.12.31',
+      timeText: '2026.12.24 20:00 — 2026.12.31 20:00',
+      webUrl: 'https://play.bohrium.com/questions/bio-upcoming',
+    },
+  ];
+  for (const lang of ['zh', 'en']) {
+    await t.test(`renders in ${lang}`, async (t) => {
+      const calls = [];
+      const opened = [];
+      const values = new Map([['dsh-playground.ui-language', lang]]);
+      const f = await clientFixture(t, {
+        connection: {
+          rpc: {
+            call: async (_route, _endpoint, payload) => {
+              const input = payload.args.input;
+              calls.push(input);
+              const matched = overviewTable.find((item) => item.id === input.competition && item.kind === 'overview');
+              return {
+                ok: true,
+                value: {
+                  webBase: 'https://play.bohrium.com',
+                  competitions: { items: [] },
+                  competitionTable: overviewTable,
+                  ...(matched ? { overviewOnly: true, competition: matched } : {}),
+                  challenges: { total: matched ? 0 : 1, page: 1, perPage: 20, pages: 1, hasMore: false,
+                    items: matched ? [] : [{ id: 'c1', title: 'Challenge 1' }] },
+                },
+              };
+            },
+          },
+        },
+      }, {
+        localStorage: {
+          getItem: (key) => values.get(key) ?? null,
+          setItem: (key, value) => values.set(key, value),
+          removeItem: (key) => values.delete(key),
+        },
+        open: (...args) => { opened.push(args); return null; },
+      });
+      const { catalog } = f.workbench('A');
+      const view = () => f.render(catalog.type, catalog.props);
+      await f.mount(catalog);
+
+      // Select live overview contest
+      f.find(view(), (node) => node.type === 'select').props.onChange({ target: { value: 'competition:overview:quantum-live' } });
+      await settle();
+      assert.deepEqual(calls.at(-1), { action: 'catalog', search: '', competition: 'overview:quantum-live', per_page: 20 });
+      let panel = view();
+      const card = f.find(panel, (node) => node.props?.['data-overview-only'] === 'true');
+      assert.ok(card, 'renders overview empty-state card');
+      if (lang === 'zh') {
+        assert.match(text(card), /官网自动发现/);
+        assert.match(text(card), /面向国产量子硬件的算法挑战/);
+        assert.match(text(card), /该赛事由官网自动发现，赛题列表尚未同步到本地目录/);
+        assert.match(text(card), /前往官网查看比赛/);
+      } else {
+        assert.match(text(card), /Auto-discovered/);
+        assert.match(text(card), /Algorithm challenges on domestic quantum hardware/);
+        assert.match(text(card), /Auto-discovered from the website; challenge list is not synced yet/);
+        assert.match(text(card), /Open official contest page/);
+      }
+      // Clicking the official page button opens webUrl
+      const [officialBtn] = findAll(card, (node) => node.type === 'button' && /^(?:在网页中打开：|Open in browser: )/.test(node.props?.['aria-label'] || ''));
+      assert.ok(officialBtn);
+      officialBtn.props.onClick();
+      assert.deepEqual(opened.at(-1), ['https://play.bohrium.com/competition/quantum-live/overview', '_blank', 'noopener,noreferrer']);
+
+      // Select upcoming overview contest: integrates countdown + upcoming overview copy
+      f.find(view(), (node) => node.type === 'select').props.onChange({ target: { value: 'competition:overview:bio-upcoming' } });
+      await settle();
+      panel = view();
+      const upcomingCard = f.find(panel, (node) => node.props?.['data-overview-only'] === 'true');
+      assert.ok(upcomingCard);
+      if (lang === 'zh') {
+        assert.match(text(panel), /3\s*天后开赛/);
+        assert.match(text(upcomingCard), /尚未开赛/);
+      } else {
+        assert.match(text(panel), /3\s*days until start/);
+        assert.match(text(upcomingCard), /has not started yet/);
+      }
+
+      // Clicking "Browse all challenges" returns to all competitions and loads challenges
+      const browseAll = findAll(upcomingCard, (node) => node.type === 'button' && /浏览全部赛题|Browse all challenges/.test(text(node)))[0];
+      assert.ok(browseAll);
+      browseAll.props.onClick();
+      await settle();
+      assert.deepEqual(calls.at(-1), { action: 'catalog', search: '', per_page: 20 });
+      assert.deepEqual(cardIds(view()), ['c1']);
+    });
+  }
+});

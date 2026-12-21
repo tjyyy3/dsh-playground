@@ -902,7 +902,10 @@ test('the contest tools tell the controller to copy periods and groups instead o
   assert.match(challenges.description, /This tool itself does not recommend challenges\./);
   assert.doesNotMatch(challenges.description, /Do not choose or recommend/);
   assert.match(challenges.parameters.properties.season.description, /does not select a period/);
-  assert.ok(challenges.parameters.properties.competition.enum.includes('bohr-product'));
+  assert.equal(challenges.parameters.properties.competition.type, 'string');
+  assert.equal(challenges.parameters.properties.competition.enum, undefined);
+  assert.match(challenges.parameters.properties.competition.description, /bohr-product/);
+  assert.match(challenges.parameters.properties.competition.description, /overview:<id>/);
   assert.match(detail.description, /never to select a period/);
   assert.doesNotMatch(detail.description, /Use its slug as the season filter/);
   assert.match(challenges.description, /cannot provide this classification at this moment/);
@@ -927,4 +930,87 @@ test('a platform search stays on the challenge list and does not read the contes
   assert.equal(called.includes('getCompetitionSchedules'), false);
   assert.equal(called.includes('getChallenge'), false);
   assert.deepEqual(writes(called), []);
+});
+
+test('auto-discovered overview contests appear in view contests and return an empty overviewOnly catalog without hitting listChallenges', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-20T12:00:00+08:00'));
+  const overview = [
+    {
+      id: 'quantum-2027',
+      pagePath: 'competition/quantum-2027/overview',
+      titleZh: '量子前沿专项赛',
+      title: 'Quantum Frontier Challenge',
+      summaryZh: '面向国产量子硬件的算法优化挑战',
+      summary: 'Algorithm optimization for domestic quantum hardware',
+      startAt: '2026-12-18T20:00:00+08:00',
+      endAt: '2027-01-10T20:00:00+08:00',
+    },
+  ];
+  const { competitions, challenges, called } = toolsFor({ schedules: { overview } });
+  const table = await competitions.execute({ view: 'contests' }, exec);
+  const discovered = contest(table, 'overview:quantum-2027');
+  assert.equal(discovered.kind, 'overview');
+  assert.equal(discovered.overviewOnly, true);
+  assert.equal(discovered.status, 'live');
+  assert.equal(discovered.webUrl, 'https://play.example.test/competition/quantum-2027/overview');
+  assert.equal(discovered.summaryZh, '面向国产量子硬件的算法优化挑战');
+  assert.equal(discovered.summary, 'Algorithm optimization for domestic quantum hardware');
+  const contestsText = text(competitions, table);
+  assert.match(contestsText, /- `overview:quantum-2027` 量子前沿专项赛 · live .*overview only \(challenge list not synced\)/);
+  assert.match(contestsText, /Official page: https:\/\/play\.example\.test\/competition\/quantum-2027\/overview/);
+
+  // Selecting the auto-discovered contest returns an empty list with overviewOnly: true and never calls listChallenges/getChallenge.
+  const listed = await challenges.execute({ competition: 'overview:quantum-2027' }, exec);
+  assert.equal(listed.ok, true, JSON.stringify(listed.error));
+  assert.deepEqual([listed.total, listed.hasMore, listed.items, listed.overviewOnly], [0, false, [], true]);
+  assert.equal(listed.competition.id, 'overview:quantum-2027');
+  assert.equal(listed.competition.webUrl, 'https://play.example.test/competition/quantum-2027/overview');
+  assert.match(text(challenges, listed), /Auto-discovered from the website; challenge list is not synced locally yet\./);
+  assert.match(text(challenges, listed), /https:\/\/play\.example\.test\/competition\/quantum-2027\/overview/);
+  assert.equal(called.includes('listChallenges'), false);
+  assert.equal(called.includes('getChallenge'), false);
+
+  // Period, group, and nonexistent overview ids fail cleanly with structured reasons.
+  const withPeriod = await challenges.execute({ competition: 'overview:quantum-2027', period: '1' }, exec);
+  assert.deepEqual([withPeriod.ok, withPeriod.error.reason], [false, 'competition_has_no_periods']);
+  const withGroup = await challenges.execute({ competition: 'overview:quantum-2027', group: 'slides' }, exec);
+  assert.deepEqual([withGroup.ok, withGroup.error.reason], [false, 'competition_has_no_groups']);
+  const absent = await challenges.execute({ competition: 'overview:not-on-site' }, exec);
+  assert.deepEqual([absent.ok, absent.error.reason], [false, 'unknown_competition']);
+  assert.deepEqual(writes(called), []);
+});
+
+test('catalog() passes includeOverview: true and returns empty overviewOnly metadata without failing when an overview contest disappears', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-20T12:00:00+08:00'));
+  const scheduleCalls = [];
+  let includeCard = true;
+  const client = {
+    baseUrl: 'https://play.example.test/api',
+    listCompetitions: async () => ({ items: [] }),
+    listChallenges: async () => { throw new Error('must not call listChallenges for overview contest'); },
+    getCompetitionSchedules: async (options) => {
+      scheduleCalls.push(options);
+      return includeCard ? {
+        overview: [{ id: 'fresh-lab', pagePath: 'questions/fresh-lab', titleZh: '新实验室赛', title: 'Fresh Lab',
+          startAt: '2026-12-19T20:00:00+08:00' }],
+      } : {};
+    },
+  };
+  const { catalog } = createCatalog({ client });
+  const first = await catalog({ competition: 'overview:fresh-lab' }, exec);
+  assert.equal(first.ok, true);
+  assert.equal(first.overviewOnly, true);
+  assert.equal(first.competition.id, 'overview:fresh-lab');
+  assert.deepEqual(first.challenges.items, []);
+  assert.equal(first.challenges.total, 0);
+  assert.equal(first.challenges.hasMore, false);
+  assert.equal(scheduleCalls[0].includeOverview, true);
+
+  // When the card is removed from the website, catalog() still returns the updated competitionTable so the UI resets cleanly.
+  includeCard = false;
+  const afterRemoval = await catalog({ competition: 'overview:fresh-lab' }, exec);
+  assert.equal(afterRemoval.ok, true);
+  assert.equal(afterRemoval.overviewOnly, undefined);
+  assert.equal(afterRemoval.competition, undefined);
+  assert.equal(afterRemoval.competitionTable.some((item) => item.id === 'overview:fresh-lab'), false);
 });

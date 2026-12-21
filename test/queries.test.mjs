@@ -359,10 +359,13 @@ test('the catalog query accepts a competition only by an id of the built-in tabl
   }
   assert.equal(calls.length, COMPETITION_IDS.length);
   assert.equal(schema.safeParse({ action: 'catalog', competition: 'bohr-product' }).success, true);
+  assert.equal(schema.safeParse({ action: 'catalog', competition: 'overview:quantum-2027' }).success, true, 'auto-discovered overview ids are accepted');
   assert.equal(schema.safeParse({ action: 'catalog', season: 's5' }).success, true, 'API seasons keep using season');
-  for (const invalid of ['', 'unknown', 'Bohr-Product', ' bohr-product', 'bohr-product ', 's4', 'season:s5', 'product-arena', '../x', 7, null, ['agent'], {}]) {
+  for (const invalid of ['', 'unknown', 'Bohr-Product', ' bohr-product', 'bohr-product ', 's4', 'season:s5', 'overview:', 'overview:BAD', 'overview:../x', 'overview:a/b', 'product-arena', '../x', 7, null, ['agent'], {}]) {
     assert.equal(schema.safeParse({ action: 'catalog', competition: invalid }).success, false, JSON.stringify(invalid));
   }
+  assert.equal(schema.safeParse({ action: 'catalog', competition: 'overview:quantum-2027', period: '1' }).success, false);
+  assert.equal(schema.safeParse({ action: 'catalog', competition: 'overview:quantum-2027', group: 'slides' }).success, false);
   // Only the catalog action takes a competition; tag and challenge ids are not query fields.
   assert.equal(schema.safeParse({ action: 'auth', competition: 'agent' }).success, false);
   assert.equal(schema.safeParse({ action: 'catalog', tag: 'product-arena' }).success, false);

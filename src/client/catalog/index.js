@@ -303,15 +303,16 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       if (latest.metadataOnly) return;
 
       const facts = pageFacts(result?.challenges);
+      const overviewOnly = result?.overviewOnly === true;
       // A chosen competition the new table no longer lists: go back to 全部比赛 and read once more.
       if (next.season && table && !table.some((item) => item && typeof item === 'object' && competitionValue(item) === next.season)) {
         latest.buckets.delete(key);
-        setList({ selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, accountKey: requestAccount, webBase: entryWebBase, ...facts });
+        setList({ selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, overviewOnly, accountKey: requestAccount, webBase: entryWebBase, ...facts });
         setSeason(''); setPeriod(''); setGroup('');
         return readFirstPage({ ...next, season: '', period: '', group: '' }, { bypassBucket: true, notice: ['之前选择的比赛已不在列表中，已改为显示全部比赛。', 'The selected competition is no longer listed. Showing all competitions.'] });
       }
       // Keep the filters with the results so 重试 can repeat the same query, and save to the scoped bucket cache.
-      const nextEntry = { selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, accountKey: requestAccount, webBase: entryWebBase, ...facts };
+      const nextEntry = { selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, overviewOnly, accountKey: requestAccount, webBase: entryWebBase, ...facts };
       writeBucket(key, nextEntry, entryWebBase);
       setList(nextEntry);
       setStatus(facts.missing ? [`赛题目录已更新，有 ${facts.missing} 道赛题读取失败。`, `Catalog updated. Challenges that failed to load: ${facts.missing}.`] : ['赛题目录已更新。', 'Challenge catalog updated.']);
@@ -530,6 +531,13 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   const daysUntilStart = infoStatus === 'upcoming' ? Math.ceil((startTime - Date.now()) / 86_400_000) : NaN;
   const daysLeft = infoStatus === 'upcoming' ? NaN : Math.ceil((endTime - Date.now()) / 86_400_000);
   const hasExactFilter = Boolean(exactList?.filters?.search?.trim() || exactList?.filters?.discipline || exactList?.filters?.origin || exactList?.filters?.group);
+  const isOverviewOnly = Boolean(
+    selectedCompetition && (selectedCompetition.kind === 'overview' || selectedCompetition.overviewOnly === true)
+    || (exactList?.overviewOnly === true && exactList?.filters?.season === season),
+  );
+  const overviewSummary = (selectedCompetition?.summaryZh || selectedCompetition?.summary)
+    ? msg(selectedCompetition.summaryZh || selectedCompetition.summary, selectedCompetition.summary || selectedCompetition.summaryZh)
+    : '';
   const periodTotal = selectedPeriod?.count ?? exactList?.periodTotal ?? (!group && !search.trim() && !origin && !discipline ? total : undefined);
   const lastRead = exactList && !isPlaceholderData && new Intl.DateTimeFormat(currentLanguage() === 'zh' ? 'zh-CN' : 'en-GB', {
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -669,10 +677,25 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
       savedOnly && !challenges.length ? h('div', { className: 'pg-catalog-saved-empty' },
         h('p', { className: 'pg-note', role: 'status' }, msg('暂无收藏赛题', 'No saved challenges match')),
         h('button', { type: 'button', className: 'pg-button', onClick: () => toggleSavedOnly(false) }, msg('显示全部赛题', 'Show all challenges'))) : null,
-      !savedOnly && exactList && !isPlaceholderData && !showSkeleton && !exactLoaded.length ? h('p', { className: 'pg-note' },
-        infoStatus === 'upcoming' && !hasExactFilter
-          ? msg('赛题将在开赛后公布。', 'Challenges will be published when the competition starts.')
-          : msg('没有找到匹配赛题。换一个关键词或筛选条件试试。', 'No matching challenges. Try another keyword or filter.')) : null,
+      !savedOnly && exactList && !isPlaceholderData && !showSkeleton && !exactLoaded.length ? (
+        isOverviewOnly ? h('div', { className: 'pg-card pg-overview-empty', 'data-overview-only': 'true', role: 'region', 'aria-label': msg('官网自动发现赛事', 'Auto-discovered competition') },
+          h('div', { className: 'pg-overview-empty-head' },
+            h('span', { className: 'pg-badge' }, msg('官网自动发现', 'Auto-discovered')),
+            infoStatus ? h('span', { className: 'pg-badge', 'data-tone': COMPETITION_TONES[infoStatus] }, competitionStatusText(infoStatus)) : null,
+            h('span', { className: 'pg-note pg-overview-empty-time' }, infoTime)),
+          overviewSummary ? h('p', { className: 'pg-overview-summary' }, overviewSummary) : null,
+          h('p', { className: 'pg-note' },
+            infoStatus === 'upcoming'
+              ? msg('该赛事由官网自动发现，尚未开赛，赛题列表尚未同步到本地目录。', 'Auto-discovered from the website; this competition has not started yet and its challenge list is not synced locally.')
+              : msg('该赛事由官网自动发现，赛题列表尚未同步到本地目录。', 'Auto-discovered from the website; challenge list is not synced yet.')),
+          h('div', { className: 'pg-actions' },
+            openWebButton(selectedCompetition?.webUrl, infoName, { label: msg('前往官网查看比赛', 'Open official contest page'), className: 'pg-primary pg-catalog-open' }),
+            h('button', { type: 'button', className: 'pg-button', onClick: () => chooseCompetition('') }, msg('浏览全部赛题', 'Browse all challenges'))))
+          : h('p', { className: 'pg-note' },
+            infoStatus === 'upcoming' && !hasExactFilter
+              ? msg('赛题将在开赛后公布。', 'Challenges will be published when the competition starts.')
+              : msg('没有找到匹配赛题。换一个关键词或筛选条件试试。', 'No matching challenges. Try another keyword or filter.'))
+      ) : null,
       !savedOnly && exactList && !isPlaceholderData && !showSkeleton && exactLoaded.length > 0 && !challenges.length ? h('p', { className: 'pg-note' }, `${msg('已加载的赛题中没有开放的题。', 'No open challenges among those loaded. ')}${canLoadMore ? msg('可以点“加载更多”继续查找。', 'Select “Load more” to keep looking.') : ''}`) : null,
       otherPending ? h('p', { className: 'pg-note pg-catalog-hint' }, msg('输入学科后按回车筛选', 'Enter a discipline and press Enter to filter')) : null,
       h('div', { className: 'pg-catalog-stats' },
