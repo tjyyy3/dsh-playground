@@ -1,0 +1,1055 @@
+import * as React from 'react';
+import { attemptScore } from '../../../lib/task/evidence.js';
+import { h } from '../shared/react.js';
+import { msg, usePluginLanguage } from '../shared/preferences.js';
+import { useBookmarks } from '../shared/bookmarks.js';
+import { webRootOf } from '../shared/web-address.js';
+import { ChallengeDetailDrawer } from '../catalog/detail.js';
+import {
+  HIGH_DENSITY_THRESHOLD,
+  WORLD_H,
+  WORLD_W,
+  ZOOM_MAX,
+  ZOOM_MIN,
+  ZOOM_MIN_DENSE,
+  atlasCompetitionIds,
+  buildLiveChallengeSeriesIndex,
+  clamp,
+  computeStarfieldLayout,
+  fitCamera,
+  mergeStarfieldChallenges,
+  resolveChallengeSeries,
+  resolveStarLabels,
+  semanticZoomLevel,
+  shortChallengeTitle,
+  smoothstep,
+} from './layout.js';
+import { StarfieldInspectorRail } from './rail.js';
+import { starfieldCss } from './styles.js';
+
+const SCHEDULES_STORAGE_KEY = 'playground.starfield.schedules.v1';
+const CATALOGS_STORAGE_KEY = 'playground.starfield.catalogs.v1';
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function readStorageJson(key) {
+  try {
+    const raw = globalThis.window?.localStorage?.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStorageJson(key, value) {
+  try {
+    globalThis.window?.localStorage?.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore restricted storage or quota errors.
+  }
+}
+
+function loadSchedulesCache(selection, baseScope) {
+  if (selection?.starfieldSchedules?.baseScope === baseScope && selection.starfieldSchedules.memberships) {
+    return selection.starfieldSchedules.memberships;
+  }
+  const saved = readStorageJson(SCHEDULES_STORAGE_KEY);
+  if (saved?.baseScope === baseScope && saved.memberships && Date.now() - (saved.savedAt ?? 0) < CACHE_TTL_MS) {
+    return saved.memberships;
+  }
+  return null;
+}
+
+function saveSchedulesCache(selection, baseScope, memberships) {
+  const payload = { baseScope, memberships, savedAt: Date.now() };
+  if (selection) selection.starfieldSchedules = payload;
+  writeStorageJson(SCHEDULES_STORAGE_KEY, payload);
+}
+
+function compactCatalogEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const items = Array.isArray(entry.items)
+    ? entry.items.slice(0, 24).filter((item) => item?.id && typeof item.title === 'string').map((item) => ({
+      id: item.id,
+      title: item.title,
+      ...(item.titleZh ? { titleZh: item.titleZh } : {}),
+      ...(item.status ? { status: item.status } : {}),
+      ...(item.discipline ? { discipline: item.discipline } : {}),
+      ...(Array.isArray(item.tags) && item.tags.length ? { tags: item.tags.slice(0, 6) } : {}),
+      ...(item.webUrl ? { webUrl: item.webUrl } : {}),
+    }))
+    : [];
+  return {
+    total: Number.isInteger(entry.total) ? entry.total : items.length,
+    items,
+    currentPeriodIds: Array.isArray(entry.currentPeriodIds) ? entry.currentPeriodIds.slice(0, 40) : [],
+    ...(entry.membership ? { membership: entry.membership } : {}),
+    savedAt: Number.isFinite(entry.savedAt) ? entry.savedAt : Date.now(),
+  };
+}
+
+function loadCatalogsCache(selection, authScope, wantedIds) {
+  const wanted = wantedIds ? new Set(wantedIds.split(',').filter(Boolean)) : null;
+  const pick = (map) => {
+    if (!(map instanceof Map) || !map.size) return null;
+    const out = new Map();
+    for (const [id, entry] of map) {
+      if (wanted && !wanted.has(id)) continue;
+      if (entry && (!Number.isFinite(entry.savedAt) || Date.now() - entry.savedAt < CACHE_TTL_MS)) {
+        out.set(id, entry);
+      }
+    }
+    return out.size ? out : null;
+  };
+  if (selection?.starfieldCatalogCache?.authScope === authScope) {
+    const hit = pick(selection.starfieldCatalogCache.pages);
+    if (hit) return hit;
+  }
+  const parsed = readStorageJson(CATALOGS_STORAGE_KEY);
+  if (parsed?.authScope !== authScope || !Array.isArray(parsed.entries)) return null;
+  const map = new Map();
+  for (const pair of parsed.entries) {
+    if (!Array.isArray(pair) || typeof pair[0] !== 'string') continue;
+    const entry = compactCatalogEntry(pair[1]);
+    if (entry) map.set(pair[0], entry);
+  }
+  return pick(map);
+}
+
+function saveCatalogsCache(selection, authScope, competition, entry) {
+  const compact = compactCatalogEntry(entry);
+  if (!compact) return;
+  const existing = selection?.starfieldCatalogCache?.authScope === authScope
+    ? new Map(selection.starfieldCatalogCache.pages)
+    : new Map();
+  existing.set(competition, compact);
+  while (existing.size > 10) existing.delete(existing.keys().next().value);
+  if (selection) selection.starfieldCatalogCache = { authScope, pages: existing };
+  writeStorageJson(CATALOGS_STORAGE_KEY, { authScope, entries: [...existing.entries()].slice(-8) });
+}
+
+function challengeDisplayTitle(challenge) {
+  return msg(challenge?.titleZh || challenge?.title, challenge?.title || challenge?.titleZh) || challenge?.id || '';
+}
+
+function nebulaDisplayName(nebula) {
+  if (nebula.labelPair) return msg(...nebula.labelPair);
+  return msg(nebula.nameZh || nebula.nameEn, nebula.nameEn || nebula.nameZh) || nebula.id;
+}
+
+function statusStrokeVar(status) {
+  if (status === 'running') return 'var(--pg-star-running)';
+  if (status === 'attention') return 'var(--pg-star-attention)';
+  if (status === 'error') return 'var(--pg-star-error)';
+  return 'var(--pg-star-done)';
+}
+
+function formatScore(value, digits = 2) {
+  return Number.isFinite(value) ? Number(value).toFixed(digits) : '—';
+}
+
+function prefersReducedMotion() {
+  return Boolean(globalThis.window?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+}
+
+const BG_DUST = Array.from({ length: 78 }, (_, index) => ({
+  key: `dust-${index}`,
+  x: ((index * 227 + 31) % (WORLD_W - 24)) + 12,
+  y: ((index * 151 + 47) % (WORLD_H - 24)) + 12,
+  r: index % 9 === 0 ? 1.35 : index % 3 === 0 ? 0.9 : 0.6,
+  delay: `${((index % 11) * 0.32).toFixed(2)}s`,
+}));
+
+export function StarfieldView({
+  active = true,
+  query,
+  account,
+  authStatus,
+  authRevision = 0,
+  platformBase,
+  historyItems,
+  workspaceTasks,
+  controllerSelection,
+  renderFactorySlot,
+  handoff,
+  requestTask,
+  onOpenSubmissions,
+  onHandoffChallenge,
+  onOpenController,
+  onBrowseCatalog,
+}) {
+  const language = usePluginLanguage();
+  const bookmarks = useBookmarks();
+  const verified = account != null && authStatus === 'authenticated';
+  const [scopeChoice, setScopeChoice] = React.useState('account');
+  const scopeMode = verified ? scopeChoice : 'workspace';
+  const [showUnlit, setShowUnlit] = React.useState(true);
+  const [selectedNebula, setSelectedNebula] = React.useState(null);
+  const [activeSubClusterId, setActiveSubClusterId] = React.useState(null);
+  const [hoveredSubClusterId, setHoveredSubClusterId] = React.useState(null);
+  const [focusedKey, setFocusedKey] = React.useState(null);
+  const [railMode, setRailMode] = React.useState('all');
+  const [hoveredStarKey, setHoveredStarKey] = React.useState(null);
+  const [isDragging, setIsDragging] = React.useState(false);
+  const [drawerChallenge, setDrawerChallenge] = React.useState(null);
+
+  const markerPrefix = `pg-sf-${React.useId()}`;
+  const svgRef = React.useRef(null);
+  const animFrameRef = React.useRef(null);
+  const dragRef = React.useRef({ dragging: false, moved: false, suppressClick: false, lx: 0, ly: 0 });
+
+  const baseScope = webRootOf(platformBase) || 'default';
+  const authScope = JSON.stringify([baseScope, verified ? String(account) : '']);
+
+  // 1. Live Host schedules (fixes newer periods like bohr-product 3-5 & pku units classifying as Other).
+  const [schedulesState, setSchedulesState] = React.useState(() => {
+    const cached = loadSchedulesCache(controllerSelection, baseScope);
+    return cached ? { baseScope, memberships: cached } : null;
+  });
+  const liveMemberships = schedulesState?.baseScope === baseScope
+    ? schedulesState.memberships
+    : loadSchedulesCache(controllerSelection, baseScope);
+
+  React.useEffect(() => {
+    if (!active || !query) return;
+    const abort = new AbortController();
+    void query({ action: 'atlas_schedules' }, abort.signal).then((result) => {
+      if (abort.signal.aborted || !result?.ok || !result.memberships) return;
+      saveSchedulesCache(controllerSelection, baseScope, result.memberships);
+      setSchedulesState({ baseScope, memberships: result.memberships });
+    }).catch(() => {});
+    return () => abort.abort();
+  }, [active, query, baseScope, controllerSelection]);
+
+  // 2. Full account-wide attempt evidence when signed in.
+  const [accountEvidenceState, setAccountEvidenceState] = React.useState(null);
+  const accountEvidence = accountEvidenceState?.authScope === authScope
+    ? accountEvidenceState.items
+    : (verified && Array.isArray(historyItems) ? historyItems : []);
+
+  React.useEffect(() => {
+    if (!active || !query || !verified) return;
+    const abort = new AbortController();
+    void query({
+      action: 'my_attempts',
+      allChallenges: true,
+      includeAttemptEvidence: true,
+      expectedAccountId: String(account),
+      ...(platformBase ? { baseUrl: platformBase } : {}),
+      limit: 100,
+    }, abort.signal).then((result) => {
+      if (abort.signal.aborted || result?.ok === false) return;
+      const list = Array.isArray(result?.attemptEvidence)
+        ? result.attemptEvidence
+        : Array.isArray(result?.items) ? result.items : null;
+      if (!list) return;
+      setAccountEvidenceState({ authScope, items: list });
+    }).catch(() => {});
+    return () => abort.abort();
+  }, [active, query, verified, account, authRevision, platformBase, authScope]);
+
+  const { entries, attemptsByKey } = React.useMemo(
+    () => mergeStarfieldChallenges({ scopeMode, accountEvidence, workspaceTasks, platformBase }),
+    [scopeMode, accountEvidence, workspaceTasks, platformBase],
+  );
+
+  // 3. Competition catalogs via fast atlasPreview + localStorage SWR.
+  const competitionIds = React.useMemo(
+    () => atlasCompetitionIds(entries, liveMemberships).join(','),
+    [entries, liveMemberships],
+  );
+  const denseCompetitionSig = React.useMemo(() => {
+    const liveIndex = buildLiveChallengeSeriesIndex(liveMemberships);
+    const counts = new Map();
+    for (const group of entries) {
+      for (const series of resolveChallengeSeries(group.challenge, liveIndex)) {
+        counts.set(series.id, (counts.get(series.id) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()].filter(([, c]) => c >= HIGH_DENSITY_THRESHOLD).map(([id]) => id).sort().join(',');
+  }, [entries, liveMemberships]);
+
+  const catalogScope = JSON.stringify([authScope, competitionIds, denseCompetitionSig]);
+  const [catalogState, setCatalogState] = React.useState(null);
+  const persistedCatalogs = React.useMemo(
+    () => (competitionIds ? loadCatalogsCache(controllerSelection, authScope, competitionIds) : null),
+    [controllerSelection, authScope, competitionIds],
+  );
+  const competitionCatalogs = catalogState?.scope === catalogScope
+    ? catalogState.pages
+    : persistedCatalogs ?? undefined;
+
+  React.useEffect(() => {
+    if (!active || !query || !competitionIds || (!showUnlit && !denseCompetitionSig)) return;
+    const abort = new AbortController();
+    const denseSet = new Set(denseCompetitionSig ? denseCompetitionSig.split(',') : []);
+    const commit = (competition, pageEntry) => {
+      saveCatalogsCache(controllerSelection, authScope, competition, pageEntry);
+      setCatalogState((previous) => {
+        const seed = previous?.scope === catalogScope
+          ? previous.pages
+          : loadCatalogsCache(controllerSelection, authScope, competitionIds) ?? [];
+        const pages = new Map(seed);
+        pages.set(competition, pageEntry);
+        return { scope: catalogScope, pages };
+      });
+    };
+    const load = async (competition) => {
+      try {
+        const isDense = denseSet.has(competition);
+        if (!showUnlit && !isDense) return;
+        const result = await query({
+          action: 'catalog',
+          competition,
+          page: 1,
+          per_page: 20,
+          atlasPreview: true,
+          ...(isDense ? { includeMembership: true } : {}),
+        }, abort.signal);
+        const page = result?.challenges;
+        if (abort.signal.aborted || !result?.ok || !Array.isArray(page?.items)) return;
+        const allItems = page.items.filter((item) => item?.id && typeof item.title === 'string');
+        const total = Number.isInteger(page.total) ? page.total : allItems.length;
+        const currentPeriodIds = Array.isArray(result.currentPeriodIds) ? result.currentPeriodIds.map(String) : [];
+        commit(competition, {
+          total,
+          items: allItems,
+          currentPeriodIds,
+          ...(result.membership ? { membership: result.membership } : {}),
+          savedAt: Date.now(),
+        });
+      } catch {
+        // Optional catalog enrichment; keep lit stars available offline.
+      }
+    };
+    for (const id of competitionIds.split(',')) void load(id);
+    return () => abort.abort();
+  }, [active, query, catalogScope, authScope, competitionIds, showUnlit, denseCompetitionSig, controllerSelection]);
+
+  // 4. SOTA leaderboard cache for lit challenges (bounded, account-scoped).
+  const [sotaState, setSotaState] = React.useState({ authScope: '', scores: new Map() });
+  const sotaByKey = sotaState.authScope === authScope ? sotaState.scores : new Map();
+  const sotaTargets = React.useMemo(
+    () => entries.slice(0, 24).map((g) => g.key),
+    [entries],
+  );
+  const sotaSig = sotaTargets.join('|');
+  React.useEffect(() => {
+    if (!active || !query || !sotaTargets.length) return;
+    const abort = new AbortController();
+    const pending = sotaTargets.filter((key) => !sotaByKey.has(key));
+    if (!pending.length) return undefined;
+    for (const key of pending) {
+      const [base, id] = JSON.parse(key);
+      void query({ action: 'challenge_leaderboard', challengeId: id, ...(base ? { baseUrl: base } : {}) }, abort.signal)
+        .then((result) => {
+          if (abort.signal.aborted || !result?.ok) return;
+          const score = Number.isFinite(result.sota?.score) ? result.sota.score : null;
+          setSotaState((previous) => {
+            const next = new Map(previous.authScope === authScope ? previous.scores : []);
+            next.set(key, score);
+            return { authScope, scores: next };
+          });
+        }).catch(() => {});
+    }
+    return () => abort.abort();
+  }, [active, query, authScope, sotaSig]);
+
+  const metricsOf = React.useCallback((group) => {
+    if (!group || group.unlit) return { bestScore: undefined, sota: undefined, submissionCount: 0, attempts: [] };
+    const attempts = attemptsByKey.get(group.key) ?? [];
+    let bestScore;
+    for (const item of attempts) {
+      const { finalScore } = attemptScore(item);
+      if (Number.isFinite(finalScore) && (bestScore === undefined || finalScore > bestScore)) {
+        bestScore = finalScore;
+      }
+    }
+    const rawSota = sotaByKey.get(group.key);
+    const sota = Number.isFinite(rawSota) ? rawSota : undefined;
+    const localCount = (group.rows ?? []).reduce((sum, row) => sum + (Number(row.attemptCount) || 0), 0);
+    return { bestScore, sota, submissionCount: Math.max(attempts.length, localCount), attempts };
+  }, [attemptsByKey, sotaByKey]);
+
+  const measurePill = (nb) => {
+    const pillName = shortChallengeTitle(nebulaDisplayName(nb), 18);
+    const nbSubs = nb.members.reduce((sum, star) => sum + (star.group.unlit ? 0 : metricsOf(star.group).submissionCount), 0);
+    const pillMeta = !showUnlit
+      ? msg(`${nb.litCount} 题 / ${nbSubs} 次提交`, `${nb.litCount} / ${nbSubs} subs`)
+      : nb.total === 1
+        ? msg(`1/1 · ${nbSubs} 次提交`, `1/1 · ${nbSubs} subs`)
+        : msg(`点亮 ${nb.litCount}/${nb.total} · ${nbSubs} 次提交`, `${nb.litCount}/${nb.total} lit · ${nbSubs} subs`);
+    const pillText = `${pillName} · ${pillMeta}`;
+    const nameW = [...pillName].reduce((w, ch) => w + (ch.codePointAt(0) > 255 ? 12.6 : 7.6), 0) + 18;
+    const metaW = [...pillMeta].reduce((w, ch) => w + (ch.codePointAt(0) > 255 ? 9.8 : 6.1), 0) + 14;
+    const pillW = Math.max(132, Math.min(280, Math.max(nameW, metaW) + 16));
+    return { pillName, pillMeta, pillText, pillW };
+  };
+
+  const layout = React.useMemo(() => computeStarfieldLayout(entries, {
+    measurePill,
+    unlitByCompetition: competitionCatalogs,
+    showUnlit,
+    bookmarks,
+    liveMemberships,
+  }), [entries, language, competitionCatalogs, showUnlit, bookmarks, liveMemberships, metricsOf]);
+
+  const worldW = layout.worldW ?? WORLD_W;
+  const worldH = layout.worldH ?? WORLD_H;
+  const hasHighDensity = Boolean(layout.hasHighDensity);
+  const zoomMin = hasHighDensity ? ZOOM_MIN_DENSE : ZOOM_MIN;
+  const fit = fitCamera(layout.stars.length, worldW, worldH, hasHighDensity);
+  const [manualCamera, setCamera] = React.useState(null);
+  const camera = manualCamera ?? fit;
+  const cameraRef = React.useRef(camera);
+  cameraRef.current = camera;
+
+  // Reset camera cleanly when switching scope mode or density tier.
+  React.useEffect(() => {
+    setCamera(null);
+    setSelectedNebula(null);
+    setActiveSubClusterId(null);
+    setFocusedKey(null);
+    setRailMode('all');
+  }, [scopeMode, hasHighDensity]);
+
+  const cancelCameraAnimation = React.useCallback(() => {
+    if (animFrameRef.current != null && typeof globalThis.cancelAnimationFrame === 'function') {
+      globalThis.cancelAnimationFrame(animFrameRef.current);
+    }
+    animFrameRef.current = null;
+  }, []);
+
+  const animateCamera = React.useCallback((tx, ty, tz, duration = 420) => {
+    cancelCameraAnimation();
+    const target = { x: tx, y: ty, zoom: clamp(tz, zoomMin, ZOOM_MAX) };
+    if (prefersReducedMotion() || typeof globalThis.requestAnimationFrame !== 'function' || duration <= 0) {
+      setCamera(target);
+      return;
+    }
+    const start = cameraRef.current;
+    const t0 = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    const step = (nowMs) => {
+      const cur = Number.isFinite(nowMs) ? nowMs : (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+      const p = clamp((cur - t0) / duration, 0, 1);
+      const ease = 1 - Math.pow(1 - p, 3);
+      const next = {
+        x: start.x + (target.x - start.x) * ease,
+        y: start.y + (target.y - start.y) * ease,
+        zoom: start.zoom + (target.zoom - start.zoom) * ease,
+      };
+      cameraRef.current = next;
+      setCamera(next);
+      if (p < 1) animFrameRef.current = globalThis.requestAnimationFrame(step);
+      else animFrameRef.current = null;
+    };
+    animFrameRef.current = globalThis.requestAnimationFrame(step);
+  }, [cancelCameraAnimation, zoomMin]);
+
+  React.useEffect(() => cancelCameraAnimation, [cancelCameraAnimation]);
+
+  // Drag pan + wheel zoom around cursor
+  React.useEffect(() => {
+    const svg = svgRef.current;
+    const win = svg?.ownerDocument?.defaultView ?? globalThis.window;
+    if (!svg || !win) return undefined;
+    const onMove = (event) => {
+      if (!dragRef.current.dragging) return;
+      const dx = event.clientX - dragRef.current.lx;
+      const dy = event.clientY - dragRef.current.ly;
+      if (!dragRef.current.moved && Math.hypot(dx, dy) < 4) return;
+      if (!dragRef.current.moved) {
+        dragRef.current.moved = true;
+        setIsDragging(true);
+      }
+      dragRef.current.lx = event.clientX;
+      dragRef.current.ly = event.clientY;
+      const rect = svg.getBoundingClientRect();
+      const scale = Math.min(rect.width / worldW, rect.height / worldH);
+      if (!scale) return;
+      const cam = cameraRef.current;
+      const next = { x: cam.x - dx / (scale * cam.zoom), y: cam.y - dy / (scale * cam.zoom), zoom: cam.zoom };
+      cameraRef.current = next;
+      setCamera(next);
+    };
+    const onUp = () => {
+      if (!dragRef.current.dragging) return;
+      dragRef.current.dragging = false;
+      if (dragRef.current.moved) {
+        dragRef.current.suppressClick = true;
+        setIsDragging(false);
+      }
+    };
+    win.addEventListener('pointermove', onMove);
+    win.addEventListener('pointerup', onUp);
+    win.addEventListener('pointercancel', onUp);
+    return () => {
+      win.removeEventListener('pointermove', onMove);
+      win.removeEventListener('pointerup', onUp);
+      win.removeEventListener('pointercancel', onUp);
+    };
+  }, [worldW, worldH]);
+
+  React.useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg || !entries.length) return undefined;
+    const onWheel = (event) => {
+      if (!event.deltaY) return;
+      const rect = svg.getBoundingClientRect();
+      const scale = Math.min(rect.width / worldW, rect.height / worldH);
+      if (!scale) return;
+      const cam = cameraRef.current;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1;
+      const zoom = clamp(cam.zoom * Math.exp(-event.deltaY * unit * 0.0015), zoomMin, ZOOM_MAX);
+      if (zoom === cam.zoom) return;
+      event.preventDefault();
+      cancelCameraAnimation();
+      const dx = event.clientX - rect.left - rect.width / 2;
+      const dy = event.clientY - rect.top - rect.height / 2;
+      const shift = (1 / cam.zoom - 1 / zoom) / scale;
+      const next = { x: cam.x + dx * shift, y: cam.y + dy * shift, zoom };
+      cameraRef.current = next;
+      setCamera(next);
+    };
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onWheel);
+  }, [entries.length, worldW, worldH, zoomMin, cancelCameraAnimation]);
+
+  const z = camera.zoom;
+  const vw = worldW / z;
+  const vh = worldH / z;
+  const viewBox = `${(camera.x - vw / 2).toFixed(1)} ${(camera.y - vh / 2).toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`;
+  const activeNebulaId = railMode === 'nebula' ? selectedNebula : null;
+  const semLevel = semanticZoomLevel(z, hasHighDensity);
+  const doneLabelAlpha = smoothstep(0.82, 1, z);
+  const periodCalloutAlpha = hasHighDensity ? smoothstep(0.84, 0.98, z) * (1 - smoothstep(1.36, 1.54, z)) : 0;
+  const trackCaptionAlpha = hasHighDensity ? smoothstep(1.24, 1.38, z) : 0;
+  const filamentAlpha = 0.14 + smoothstep(0.85, 1.35, z) * 0.42;
+  const starScaleMorph = smoothstep(0.88, 1.34, z);
+
+  const nebulaById = new Map(layout.nebulae.map((nb) => [nb.id, nb]));
+  const focusedStar = focusedKey ? layout.stars.find((s) => s.key === focusedKey) : null;
+  const primaryDenseNebula = layout.nebulae.find((nb) => nb.highDensity && nb.id === selectedNebula)
+    ?? layout.nebulae.find((nb) => nb.highDensity && focusedStar?.nebulae.includes(nb.id))
+    ?? layout.nebulae.find((nb) => nb.highDensity)
+    ?? null;
+  const activeContextNebula = (selectedNebula ? nebulaById.get(selectedNebula) : null)
+    ?? primaryDenseNebula
+    ?? (focusedStar?.nebulae?.[0] ? nebulaById.get(focusedStar.nebulae[0]) : null)
+    ?? layout.nebulae[0]
+    ?? null;
+  const activeSubCluster = primaryDenseNebula?.subClusters?.find((sc) => sc.id === activeSubClusterId)
+    ?? primaryDenseNebula?.subClusters?.find((sc) => sc.id === focusedStar?.subClusterKey)
+    ?? primaryDenseNebula?.subClusters?.[0]
+    ?? null;
+
+  const highDensityIds = new Set(layout.nebulae.filter((nb) => nb.highDensity).map((nb) => nb.id));
+  const resolvedLabels = resolveStarLabels(layout.stars, {
+    z,
+    camX: camera.x,
+    camY: camera.y,
+    worldW,
+    worldH,
+    focusedKey: focusedStar?.key ?? null,
+    hoveredKey: hoveredStarKey,
+    activeNebulaId,
+    micro: false,
+    highDensityIds,
+    titleOf: (star, dense) => shortChallengeTitle(challengeDisplayTitle(star.group.challenge), dense ? 10 : 13),
+    dimTitleOf: (star) => shortChallengeTitle(challengeDisplayTitle(star.group.challenge), 8),
+  });
+
+  const resetOverview = () => {
+    setSelectedNebula(null);
+    setActiveSubClusterId(null);
+    setHoveredSubClusterId(null);
+    setFocusedKey(null);
+    setRailMode('all');
+    animateCamera(fit.x, fit.y, fit.zoom, 420);
+  };
+
+  const selectStar = (star, { zoom = false } = {}) => {
+    if (!star) return;
+    setFocusedKey(star.key);
+    if (star.subClusterKey) setActiveSubClusterId(star.subClusterKey);
+    setRailMode(star.group?.unlit ? 'unlit' : 'challenge');
+    if (zoom) animateCamera(star.x, star.y, Math.max(cameraRef.current.zoom, 1.48), 420);
+  };
+
+  const toggleNebula = (nebulaId) => {
+    setActiveSubClusterId(null);
+    if (railMode === 'nebula' && selectedNebula === nebulaId) {
+      setSelectedNebula(null);
+      setRailMode('all');
+    } else {
+      setSelectedNebula(nebulaId);
+      setRailMode('nebula');
+    }
+  };
+
+  const jumpLevel = (lv) => {
+    if (lv === 0) {
+      resetOverview();
+      return;
+    }
+    if (lv === 1 && primaryDenseNebula) {
+      setSelectedNebula(primaryDenseNebula.id);
+      setActiveSubClusterId(null);
+      setRailMode('nebula');
+      animateCamera(primaryDenseNebula.cx, primaryDenseNebula.cy, 1.06, 420);
+      return;
+    }
+    if (lv === 2) {
+      if (hasHighDensity && activeSubCluster) {
+        setActiveSubClusterId(activeSubCluster.id);
+        animateCamera(activeSubCluster.x, activeSubCluster.y, 1.46, 420);
+        return;
+      }
+      if (activeContextNebula) {
+        setSelectedNebula(activeContextNebula.id);
+        setRailMode('nebula');
+        animateCamera(activeContextNebula.cx, activeContextNebula.cy, 1.36, 420);
+      }
+    }
+  };
+
+  const handleBlankClick = (event) => {
+    if (dragRef.current.suppressClick) {
+      dragRef.current.suppressClick = false;
+      return;
+    }
+    if (event?.target?.closest?.('[data-star], [data-nebula], [data-subcluster-callout], button, a, input, select')) return;
+    setSelectedNebula(null);
+    setActiveSubClusterId(null);
+    setFocusedKey(null);
+    setRailMode('all');
+  };
+
+  const arcScale = worldW / WORLD_W;
+  const outerCompassR = Number((490 * arcScale).toFixed(1));
+  const compassTicks = Array.from({ length: 36 }, (_, idx) => {
+    const a = (idx * 10 * Math.PI) / 180;
+    const inner = idx % 3 === 0 ? outerCompassR - 10 : outerCompassR - 5;
+    return {
+      key: idx,
+      x1: (worldW / 2 + Math.cos(a) * inner).toFixed(1),
+      y1: (worldH / 2 + Math.sin(a) * inner).toFixed(1),
+      x2: (worldW / 2 + Math.cos(a) * outerCompassR).toFixed(1),
+      y2: (worldH / 2 + Math.sin(a) * outerCompassR).toFixed(1),
+    };
+  });
+
+  const hoveredStar = hoveredStarKey ? layout.stars.find((s) => s.key === hoveredStarKey) : null;
+  const hoveredMetrics = hoveredStar ? metricsOf(hoveredStar.group) : null;
+  const levelChoices = hasHighDensity
+    ? [[0, msg('星域', 'Galaxy')], [1, msg('分期', 'Periods')], [2, msg('星座', 'Constellations')]]
+    : [[0, msg('星域', 'Galaxy')], [2, msg('星座', 'Constellations')]];
+
+  return h('section', { className: 'pg-starfield-page', 'data-starfield-page': 'true', 'aria-label': msg('参赛星海', 'Participation starfield') },
+    h('style', null, starfieldCss),
+    h('div', { className: 'pg-starfield-main' },
+      h('div', { className: 'pg-starfield-toolbar' },
+        h('div', { className: 'pg-starfield-zoom-group' },
+          h('div', { className: 'pg-starfield-scope-seg', role: 'group', 'aria-label': msg('星海数据范围', 'Starfield data scope') },
+            h('button', {
+              type: 'button',
+              className: 'pg-starfield-seg-btn',
+              'data-scope-btn': 'account',
+              'aria-pressed': scopeMode === 'account',
+              disabled: !verified,
+              title: verified ? msg('融合全账号提交与本地工作区任务', 'Merge account-wide submissions with local workspace tasks') : msg('登录后可查看跨工作区与终端全量战绩', 'Sign in to view account-wide submissions'),
+              onClick: () => setScopeChoice('account'),
+            }, msg('全部账号战绩', 'Account-wide')),
+            h('button', {
+              type: 'button',
+              className: 'pg-starfield-seg-btn',
+              'data-scope-btn': 'workspace',
+              'aria-pressed': scopeMode === 'workspace',
+              onClick: () => setScopeChoice('workspace'),
+            }, msg('仅当前工作区', 'This workspace'))),
+          entries.length ? h('div', { className: 'pg-starfield-level-seg', role: 'group', 'aria-label': msg('语义缩放层级', 'Semantic zoom levels') },
+            levelChoices.map(([lv, label]) => h('button', {
+              key: lv,
+              type: 'button',
+              className: 'pg-starfield-seg-btn',
+              'data-level-btn': lv,
+              'aria-pressed': semLevel === lv,
+              onClick: () => jumpLevel(lv),
+            }, label))) : null,
+          entries.length ? h('label', { className: 'pg-starfield-zoom-label' },
+            h('span', null, msg('缩放', 'Zoom')),
+            h('input', {
+              type: 'range',
+              className: 'pg-starfield-zoom-slider',
+              min: zoomMin,
+              max: ZOOM_MAX,
+              step: 0.01,
+              value: Number(z.toFixed(2)),
+              'aria-label': msg('画布缩放', 'Canvas zoom'),
+              onChange: (event) => {
+                cancelCameraAnimation();
+                const nextZoom = clamp(Number(event.target.value), zoomMin, ZOOM_MAX);
+                const next = { ...(cameraRef.current ?? fit), zoom: nextZoom };
+                cameraRef.current = next;
+                setCamera(next);
+              },
+            }),
+            h('span', { className: 'pg-starfield-zoom-readout', 'data-zoom-readout': 'true' }, `${z.toFixed(2)}x`)) : null),
+        h('div', { className: 'pg-starfield-actions' },
+          entries.length ? h('button', {
+            type: 'button',
+            className: 'pg-starfield-cam-btn',
+            'aria-pressed': showUnlit,
+            onClick: () => {
+              setShowUnlit((prev) => !prev);
+              if (railMode === 'unlit') { setFocusedKey(null); setRailMode('all'); }
+            },
+          }, msg('未做暗星', 'Unlit stars')) : null,
+          entries.length ? h('button', {
+            type: 'button',
+            className: 'pg-starfield-cam-btn',
+            'data-action': 'reset-view',
+            onClick: resetOverview,
+          }, msg('全景复位', 'Reset view')) : null)),
+
+      entries.length && (semLevel >= 1 || Boolean(selectedNebula)) ? h('nav', { className: 'pg-starfield-breadcrumb', 'aria-label': msg('星海层级导航', 'Starfield hierarchy') },
+        h('button', { type: 'button', className: 'pg-starfield-crumb-btn', onClick: () => jumpLevel(0) }, msg('星海全景', 'Overview')),
+        activeContextNebula ? h(React.Fragment, null,
+          h('span', { className: 'pg-starfield-crumb-sep', 'aria-hidden': true }, '/'),
+          h('button', {
+            type: 'button',
+            className: 'pg-starfield-crumb-btn',
+            'aria-current': (!hasHighDensity || semLevel === 1) ? 'location' : undefined,
+            onClick: () => jumpLevel(hasHighDensity ? 1 : 2),
+          }, nebulaDisplayName(activeContextNebula))) : null,
+        hasHighDensity && semLevel >= 2 && activeSubCluster ? h(React.Fragment, null,
+          h('span', { className: 'pg-starfield-crumb-sep', 'aria-hidden': true }, '/'),
+          h('button', {
+            type: 'button',
+            className: 'pg-starfield-crumb-btn',
+            'aria-current': 'location',
+            onClick: () => jumpLevel(2),
+          }, msg(...activeSubCluster.labelPair))) : null) : null,
+
+      entries.length ? h('div', { className: 'pg-starfield-stage', 'data-starfield': 'true', 'data-semantic-level': semLevel },
+        h('svg', {
+          ref: svgRef,
+          className: 'pg-star-svg',
+          viewBox,
+          'data-dragging': isDragging ? 'true' : undefined,
+          role: 'region',
+          'aria-label': msg('参赛星海画布', 'Participation starfield canvas'),
+          onPointerDown: (event) => {
+            if (event.button && event.button !== 0) return;
+            dragRef.current = { dragging: true, moved: false, suppressClick: false, lx: event.clientX, ly: event.clientY };
+          },
+          onClick: handleBlankClick,
+        },
+        h('defs', null,
+          h('radialGradient', { id: `${markerPrefix}-light` },
+            h('stop', { stopColor: '#fffdf8', stopOpacity: 0.9 }),
+            h('stop', { offset: 1, stopColor: '#fffdf8', stopOpacity: 0 })),
+          h('filter', { id: `${markerPrefix}-mist` }, h('feGaussianBlur', { stdDeviation: hasHighDensity ? 14 : 9 }))),
+        h('g', { fill: 'none', stroke: 'var(--pg-atlas-arc)', strokeWidth: 0.85, pointerEvents: 'none', 'aria-hidden': true },
+          [132, 242, 358, 490, 640].map((r) => h('circle', { key: r, cx: worldW / 2, cy: worldH / 2, r: Number((r * arcScale).toFixed(1)) })),
+          compassTicks.map((tick) => h('line', { key: `t-${tick.key}`, x1: tick.x1, y1: tick.y1, x2: tick.x2, y2: tick.y2, strokeWidth: tick.key % 3 === 0 ? 1.1 : 0.7 })),
+          h('ellipse', { cx: worldW / 2, cy: worldH / 2, rx: Number((690 * arcScale).toFixed(1)), ry: Number((186 * (worldH / WORLD_H)).toFixed(1)), transform: `rotate(-23 ${worldW / 2} ${worldH / 2})` }),
+          h('path', { d: `M${-400} ${worldH / 2}H${worldW + 400}M${worldW / 2} ${-260}V${worldH + 260}` })),
+        h('g', { className: 'pg-star-bg-dust', 'aria-hidden': true },
+          BG_DUST.map((dot) => h('circle', {
+            key: dot.key, cx: (dot.x * arcScale).toFixed(1), cy: (dot.y * (worldH / WORLD_H)).toFixed(1), r: dot.r,
+            fill: 'var(--pg-star-muted)', className: 'pg-star-twinkle', style: { animationDelay: dot.delay }, pointerEvents: 'none',
+          }))),
+        h('g', { className: 'pg-star-nebulae' },
+          layout.nebulae.map((nb, index) => {
+            const isActive = activeNebulaId === nb.id;
+            const isDimmed = Boolean(activeNebulaId && !isActive);
+            const glow = `${markerPrefix}-gas-${index}`;
+            const solo = nb.tier === 1;
+            const center = solo ? nb.members[0] : { x: nb.cx, y: nb.cy };
+            const rx = solo ? 54 : (nb.bounds.maxX - nb.bounds.minX) * 0.72;
+            const ry = solo ? 54 : (nb.bounds.maxY - nb.bounds.minY) * 0.72;
+            const { pillName, pillMeta, pillText, pillW } = nb;
+            return h('g', {
+              key: nb.id,
+              'data-nebula': nb.id,
+              'data-high-density': nb.highDensity ? 'true' : undefined,
+              'data-active': isActive ? 'true' : undefined,
+              'data-dimmed': isDimmed ? 'true' : undefined,
+              className: 'pg-star-fade',
+              style: { '--pg-nebula-color': nb.color, opacity: isDimmed ? 0.18 : 1 },
+              onClick: (event) => {
+                event?.stopPropagation?.();
+                if (dragRef.current.suppressClick) { dragRef.current.suppressClick = false; return; }
+                toggleNebula(nb.id);
+              },
+            },
+            h('path', { d: nb.path, className: 'pg-nebula-hull', 'data-nb-hull': nb.id, fill: 'transparent' }),
+            h('defs', null, h('radialGradient', { id: glow },
+              [0.46, 0.2, 0].map((stopOpacity, i) => h('stop', { key: i, offset: i / 2, stopColor: nb.color, stopOpacity })))),
+            h('g', { pointerEvents: 'none', className: 'pg-atlas-gas', filter: solo ? undefined : `url(#${markerPrefix}-mist)` },
+              (solo ? [[0, 0, 1]] : [[0, 0, 1], [-0.46, -0.16, 0.63], [0.4, 0.26, 0.7], [0.22, -0.38, 0.52]]).map(([ox, oy, k], i) =>
+                h('ellipse', { key: i, cx: center.x + rx * ox, cy: center.y + ry * oy, rx: rx * k, ry: ry * k, fill: `url(#${glow})` }))),
+            solo ? [42, 54].map((r) => h('circle', { key: r, cx: center.x, cy: center.y, r, fill: 'none', pointerEvents: 'none', stroke: nb.color, strokeWidth: 0.75, opacity: 0.45, strokeDasharray: r === 42 ? '2 6' : undefined })) : null,
+            h('g', { pointerEvents: 'none', fill: nb.color, opacity: 0.55 },
+              nb.dust.map(({ x, y }, i) => h('circle', { key: i, cx: x, cy: y, r: 0.8 + (i % 3) * 0.25 }))),
+            nb.highDensity && nb.subClusterWeb?.length ? h('g', {
+              pointerEvents: 'none', stroke: nb.color, strokeWidth: 0.9,
+              opacity: semLevel === 0 ? 0.16 : semLevel === 1 ? 0.28 : 0.12,
+            }, nb.subClusterWeb.map((line) => h('line', { key: line.key, x1: line.x1.toFixed(1), y1: line.y1.toFixed(1), x2: line.x2.toFixed(1), y2: line.y2.toFixed(1) }))) : null,
+            nb.highDensity && nb.subClusters?.length
+              ? nb.subClusters.map((sc) => {
+                const scHovered = hoveredSubClusterId === sc.id;
+                const siblingHovered = Boolean(hoveredSubClusterId && hoveredSubClusterId.startsWith(`${nb.id}:`) && !scHovered);
+                const scLabel = msg(...sc.labelPair);
+                const scMeta = sc.multiTrack
+                  ? msg(`${sc.litCount}/${sc.total} 题 · ${sc.tracks.length} 赛道`, `${sc.litCount}/${sc.total} · ${sc.tracks.length} tracks`)
+                  : msg(`${sc.litCount}/${sc.total} 题`, `${sc.litCount}/${sc.total}`);
+                return h('g', { key: sc.id, 'data-subcluster': sc.id, className: 'pg-star-fade', style: { opacity: siblingHovered ? 0.3 : 1 } },
+                  sc.tracks.map((tr) => h('g', { key: tr.key },
+                    tr.edges?.length ? h('g', {
+                      pointerEvents: 'none', stroke: nb.color, strokeWidth: scHovered ? 1.2 : 0.85,
+                      opacity: scHovered ? 0.72 : filamentAlpha.toFixed(2),
+                    }, tr.edges.map((line) => h('line', { key: line.key, x1: line.x1.toFixed(1), y1: line.y1.toFixed(1), x2: line.x2.toFixed(1), y2: line.y2.toFixed(1) }))) : null,
+                    sc.multiTrack && trackCaptionAlpha > 0.04 ? h('text', {
+                      'data-track-caption': tr.key, x: tr.captionX.toFixed(1), y: tr.captionY.toFixed(1), textAnchor: 'middle',
+                      className: 'pg-atlas-track-caption pg-star-fade', style: { opacity: (trackCaptionAlpha * 0.88).toFixed(2) },
+                    }, `${msg(...tr.labelPair)} · ${tr.stars.length}`) : null)),
+                  periodCalloutAlpha > 0.04 ? h('g', {
+                    'data-subcluster-callout': sc.id, className: 'pg-atlas-callout pg-star-fade', role: 'button', tabIndex: 0,
+                    'aria-label': `${scLabel} · ${scMeta}`, style: { opacity: periodCalloutAlpha.toFixed(2) },
+                    onMouseEnter: () => setHoveredSubClusterId(sc.id),
+                    onMouseLeave: () => setHoveredSubClusterId((prev) => (prev === sc.id ? null : prev)),
+                    onClick: (event) => {
+                      event?.stopPropagation?.();
+                      if (dragRef.current.suppressClick) { dragRef.current.suppressClick = false; return; }
+                      setHoveredSubClusterId(null);
+                      setSelectedNebula(nb.id);
+                      setActiveSubClusterId(sc.id);
+                      setRailMode('nebula');
+                      animateCamera(sc.x, sc.y, 1.46, 420);
+                    },
+                    onKeyDown: (event) => {
+                      if (event.key !== 'Enter' && event.key !== ' ') return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setSelectedNebula(nb.id);
+                      setActiveSubClusterId(sc.id);
+                      setRailMode('nebula');
+                      animateCamera(sc.x, sc.y, 1.46, 420);
+                    },
+                  },
+                  h('circle', { cx: sc.x.toFixed(1), cy: sc.y.toFixed(1), r: sc.multiTrack ? 96 : 64, fill: 'transparent' }),
+                  h('text', { x: sc.calloutX.toFixed(1), y: sc.calloutY.toFixed(1), textAnchor: 'middle', className: 'pg-atlas-callout-title' }, scLabel),
+                  h('text', { x: sc.calloutX.toFixed(1), y: (sc.calloutY + 14).toFixed(1), textAnchor: 'middle', className: 'pg-atlas-callout-meta' }, scMeta)) : null);
+              })
+              : h('g', { 'data-nb-threads': nb.id, className: 'pg-star-fade', pointerEvents: 'none' },
+                nb.tier === 4 && nb.arms.length
+                  ? nb.arms.map((d, i) => h('path', { key: i, d, fill: 'none', stroke: nb.color, strokeWidth: 1.4 }))
+                  : nb.threads.map((line) => h('line', { key: line.key, x1: line.x1.toFixed(1), y1: line.y1.toFixed(1), x2: line.x2.toFixed(1), y2: line.y2.toFixed(1), stroke: nb.color, strokeWidth: 0.95 }))),
+            h('g', {
+              'data-nb-pill': nb.id,
+              className: 'pg-nebula-pill pg-star-fade',
+              role: 'button',
+              tabIndex: 0,
+              'aria-pressed': isActive,
+              'aria-label': pillText,
+              onClick: nb.highDensity && semLevel === 0 ? (event) => {
+                event?.stopPropagation?.();
+                if (dragRef.current.suppressClick) { dragRef.current.suppressClick = false; return; }
+                setSelectedNebula(nb.id);
+                setActiveSubClusterId(null);
+                setRailMode('nebula');
+                animateCamera(nb.cx, nb.cy, 1.06, 420);
+              } : undefined,
+              onKeyDown: (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                event.stopPropagation();
+                toggleNebula(nb.id);
+              },
+            },
+            h('rect', { x: (nb.labelX - pillW / 2).toFixed(1), y: (nb.labelY - 17).toFixed(1), width: pillW.toFixed(1), height: 33, rx: 8, className: 'pg-nebula-pill-hit' }),
+            h('circle', {
+              cx: (nb.labelX - Math.min(pillW / 2 - 8, ([...pillName].reduce((w, ch) => w + (ch.codePointAt(0) > 255 ? 6.2 : 3.7), 0) + 9))).toFixed(1),
+              cy: (nb.labelY - 5).toFixed(1),
+              r: isActive ? 4 : 3.4,
+              fill: nb.color,
+            }),
+            h('text', { x: (nb.labelX + 5).toFixed(1), y: (nb.labelY - 1).toFixed(1), textAnchor: 'middle', className: 'pg-atlas-nebula-title' }, pillName),
+            h('text', { x: nb.labelX.toFixed(1), y: (nb.labelY + 12).toFixed(1), textAnchor: 'middle', className: 'pg-atlas-nebula-sub' }, pillMeta)));
+          })),
+        h('g', { className: 'pg-star-nodes' },
+          layout.stars.map((star) => {
+            const isActive = star.status !== 'done';
+            const isFocused = star.key === focusedStar?.key;
+            const isOverlap = star.nebulae.length > 1;
+            const inComp = !activeNebulaId || star.nebulae.includes(activeNebulaId);
+            const inDense = star.nebulae.some((id) => highDensityIds.has(id));
+            const hoveredSiblingCluster = Boolean(hoveredSubClusterId && inDense && star.subClusterKey
+              && hoveredSubClusterId.split(':')[0] === star.subClusterKey.split(':')[0]
+              && hoveredSubClusterId !== star.subClusterKey);
+            const finalOp = hoveredSiblingCluster ? 0.3 : (inComp ? 1 : 0.18);
+            if (star.group.unlit) {
+              const title = challengeDisplayTitle(star.group.challenge);
+              const dimLbl = resolvedLabels.get(star.key);
+              const pick = (event) => {
+                event?.stopPropagation?.();
+                if (!dragRef.current.suppressClick) selectStar(star);
+                dragRef.current.suppressClick = false;
+              };
+              return h('g', {
+                key: star.key, transform: `translate(${star.x} ${star.y})`, className: 'pg-atlas-dim',
+                'data-unlit': star.group.challenge.id, 'data-star': star.key, 'data-challenge-key': star.key,
+                role: 'button', tabIndex: 0, 'aria-label': title, 'aria-pressed': isFocused, opacity: finalOp,
+                onMouseEnter: () => setHoveredStarKey(star.key),
+                onMouseLeave: () => setHoveredStarKey((prev) => (prev === star.key ? null : prev)),
+                onClick: pick,
+                onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(event); } },
+              },
+              h('title', null, msg(`${title} · 点击查看未做赛题`, `${title} · Inspect unlit challenge`)),
+              h('circle', { r: 15, fill: 'transparent' }),
+              h('path', { d: 'M0 -5.5 Q1 -1 4.6 0 Q1 1 0 5.5 Q-1 1 -4.6 0 Q-1 -1 0 -5.5' }),
+              dimLbl ? h('text', { x: (dimLbl.x - star.x).toFixed(1), y: (dimLbl.y - star.y).toFixed(1), fontSize: dimLbl.fontSize, textAnchor: 'middle', className: 'pg-star-sub' }, dimLbl.text) : null);
+            }
+            const toneColor = statusStrokeVar(star.status);
+            const { bestScore, sota, submissionCount } = metricsOf(star.group);
+            const hasSotaRatio = Number.isFinite(bestScore) && Number.isFinite(sota) && sota > 0 && bestScore >= 0;
+            const pct = hasSotaRatio ? clamp(bestScore / sota, 0, 1) : null;
+            const morph = inDense ? starScaleMorph : 1;
+            const ringAlpha = inDense ? smoothstep(0.25, 0.82, morph) : 1;
+            const r = isActive ? 10.5 : 8.5;
+            const circ = 2 * Math.PI * r;
+            const coreS = inDense
+              ? (isActive ? (5.2 + morph * 2.4) : (3.3 + ((pct ?? 0) > 0.85 ? 0.9 : 0) + morph * 3.8))
+              : 8;
+            const coreQ = (coreS * 0.15).toFixed(2);
+            const coreW = (coreS * 0.88).toFixed(1);
+            const coreH = coreS.toFixed(1);
+            const fullTitle = challengeDisplayTitle(star.group.challenge);
+            const labelPlacement = resolvedLabels.get(star.key);
+            const showLbl = Boolean(labelPlacement) && (isActive || isFocused || Boolean(activeNebulaId && inComp) || doneLabelAlpha > 0.04 || inDense);
+            const scoreSub = Number.isFinite(bestScore) && Number.isFinite(sota)
+              ? `${bestScore.toFixed(1)} / ${sota.toFixed(1)}`
+              : Number.isFinite(bestScore)
+                ? msg(`最佳 ${Number(bestScore.toFixed(2))}`, `Best ${Number(bestScore.toFixed(2))}`)
+                : submissionCount > 0
+                  ? msg(`${submissionCount} 次提交`, `${submissionCount} subs`)
+                  : msg('本地探索中', 'Local work');
+            const subY = labelPlacement?.placement === 'below' ? labelPlacement.y + 13 : star.y + 24;
+            return h('g', {
+              key: star.key, className: 'pg-star-group', 'data-star': star.key, 'data-challenge-key': star.key,
+              'data-challenge-id': star.group.challenge.id, 'data-status': star.status,
+              'data-overlap': isOverlap ? 'true' : undefined, 'data-focused': isFocused ? 'true' : undefined,
+              role: 'button', tabIndex: 0, 'aria-pressed': isFocused && railMode === 'challenge',
+              'aria-label': `${fullTitle} · ${scoreSub}`, style: { opacity: finalOp.toFixed(2) },
+              onMouseEnter: () => setHoveredStarKey(star.key),
+              onMouseLeave: () => setHoveredStarKey((prev) => (prev === star.key ? null : prev)),
+              onClick: (event) => {
+                event?.stopPropagation?.();
+                if (dragRef.current.suppressClick) { dragRef.current.suppressClick = false; return; }
+                selectStar(star);
+              },
+              onKeyDown: (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                selectStar(star);
+              },
+            },
+            h('circle', { cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: morph > 0.5 ? 26 : 16, fill: 'transparent', pointerEvents: 'all' }),
+            h('g', { className: 'pg-star-visual' },
+              h('circle', { cx: star.x, cy: star.y, r: inDense ? (9 + morph * 15) : 25, fill: `url(#${markerPrefix}-light)`, opacity: inDense ? (0.26 + morph * 0.16) : 0.42 }),
+              star.status === 'running' ? h('circle', { cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: inDense ? (6 + morph * 6) : 12, fill: 'none', stroke: toneColor, strokeWidth: 1.3, className: 'pg-star-pulse' }) : null,
+              ringAlpha > 0.04 ? h('circle', {
+                cx: star.x.toFixed(1), cy: star.y.toFixed(1), r, fill: 'var(--pg-star-card-bg)',
+                stroke: hasSotaRatio ? 'var(--pg-track)' : toneColor, style: { '--pg-tone': toneColor },
+                strokeOpacity: hasSotaRatio ? 0.44 : (isActive ? 0.58 : 0.38),
+                opacity: ringAlpha < 1 ? ringAlpha.toFixed(2) : undefined, strokeWidth: 1.8,
+              }) : null,
+              pct !== null && ringAlpha > 0.04 ? h('circle', {
+                cx: star.x.toFixed(1), cy: star.y.toFixed(1), r, fill: 'none', stroke: toneColor, strokeWidth: 2, strokeLinecap: 'round',
+                opacity: ringAlpha < 1 ? ringAlpha.toFixed(2) : undefined,
+                strokeDasharray: `${(circ * pct).toFixed(1)} ${circ.toFixed(1)}`,
+                transform: `rotate(-90 ${star.x.toFixed(1)} ${star.y.toFixed(1)})`,
+                'data-sota-arc': Math.round(pct * 100),
+              }) : null,
+              h('path', { transform: `translate(${star.x} ${star.y})`, fill: toneColor,
+                d: `M0 -${coreH} Q${coreQ} -${coreQ} ${coreW} 0 Q${coreQ} ${coreQ} 0 ${coreH} Q-${coreQ} ${coreQ} -${coreW} 0 Q-${coreQ} -${coreQ} 0 -${coreH}` }),
+              isOverlap && ringAlpha > 0.04 ? h('circle', { cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: isActive ? 15.5 : 13, fill: 'none', stroke: 'var(--pg-star-text)', strokeOpacity: (0.34 * ringAlpha).toFixed(2), strokeWidth: 0.9 }) : null,
+              h('circle', { 'data-sel-ring': star.key, cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: 18.5, fill: 'none', stroke: toneColor, strokeWidth: 1.6, className: 'pg-star-fade', style: { opacity: isFocused && railMode === 'challenge' && ringAlpha > 0.4 ? 1 : 0 } })),
+            labelPlacement ? h('text', {
+              x: labelPlacement.x.toFixed(1), y: labelPlacement.y.toFixed(1), textAnchor: 'middle',
+              fontSize: labelPlacement.fontSize, fontWeight: 700, className: 'pg-star-label pg-star-fade',
+              style: { opacity: showLbl ? (isActive || isFocused || Boolean(activeNebulaId && inComp) || inDense ? 1 : doneLabelAlpha.toFixed(2)) : 0 },
+            }, labelPlacement.text) : null,
+            h('text', {
+              x: star.x.toFixed(1), y: subY.toFixed(1), textAnchor: 'middle', fill: 'var(--pg-star-muted)', fontSize: 9.5,
+              className: 'pg-star-sub pg-star-fade', style: { opacity: (ringAlpha > 0.6 && ((activeNebulaId && inComp) || (isFocused && railMode === 'challenge'))) ? 0.92 : 0 },
+            }, scoreSub));
+          }))),
+        hoveredStar ? h('div', { className: 'pg-star-hover-pill', role: 'status' },
+          h('div', { className: 'pg-star-hover-title' }, challengeDisplayTitle(hoveredStar.group.challenge)),
+          h('div', { className: 'pg-star-hover-series' }, hoveredStar.nebulae.map((id) => nebulaById.get(id)).filter(Boolean).map(nebulaDisplayName).join(' ∩ ')),
+          h('div', { className: 'pg-star-hover-metrics' },
+            hoveredStar.group.unlit
+              ? msg('未做赛题 · 点击查看题面', 'Unlit challenge · Click to inspect')
+              : [
+                hoveredMetrics.submissionCount > 0 ? msg(`提交 ${hoveredMetrics.submissionCount} 次`, `${hoveredMetrics.submissionCount} subs`) : msg('本地探索中', 'Local work'),
+                Number.isFinite(hoveredMetrics.bestScore)
+                  ? Number.isFinite(hoveredMetrics.sota)
+                    ? msg(`最佳 ${formatScore(hoveredMetrics.bestScore, 2)} / SOTA ${formatScore(hoveredMetrics.sota, 2)}`, `Best ${formatScore(hoveredMetrics.bestScore, 2)} / SOTA ${formatScore(hoveredMetrics.sota, 2)}`)
+                    : msg(`最佳 ${formatScore(hoveredMetrics.bestScore, 2)}`, `Best ${formatScore(hoveredMetrics.bestScore, 2)}`)
+                  : Number.isFinite(hoveredMetrics.sota) ? `SOTA ${formatScore(hoveredMetrics.sota, 2)}` : null,
+              ].filter(Boolean).join(' · '))) : null,
+        h('div', { className: 'pg-star-legend', 'aria-hidden': true },
+          h('span', { className: 'pg-star-legend-item' }, h('span', { className: 'pg-star-legend-dot', 'data-tone': 'running' }), msg('运行中', 'Running')),
+          h('span', { className: 'pg-star-legend-item' }, h('span', { className: 'pg-star-legend-dot', 'data-tone': 'done' }), msg('已点亮', 'Lit')),
+          h('span', null, msg('· 点星云筛选整场 · 点星核看 SOTA 与成绩曲线 · 滚轮平滑缩放', '· Click nebula to filter · Click star for SOTA & frontier · Scroll to zoom'))))
+        : h('div', { className: 'pg-starfield-empty' },
+          h('strong', null, scopeMode === 'workspace' && !verified
+            ? msg('当前工作区暂无点亮赛题', 'No lit challenges in this workspace yet')
+            : msg('暂无已点亮的参赛赛题', 'No lit challenges yet')),
+          h('p', { style: { margin: 0, maxWidth: 420 } },
+            !verified
+              ? msg('登录后将自动融合全账号在各工作区与终端的提交战绩，或先去赛题库挑一题开始参赛。', 'Sign in to merge account-wide submissions, or pick a challenge from the catalog to start.')
+              : msg('在赛题库挑一道赛题交给主控，或完成一次提交后，这里将点亮你的参赛星海。', 'Start a challenge from the catalog or submit a solution to light up your starfield.')),
+          onBrowseCatalog ? h('button', { type: 'button', className: 'pg-button pg-primary', onClick: () => onBrowseCatalog() }, msg('浏览赛题库', 'Browse challenges')) : null)),
+
+    h('aside', { className: 'pg-starfield-rail', 'aria-label': msg('星海战绩检查器', 'Starfield achievement inspector') },
+      h('header', { className: 'pg-starfield-rail-head' },
+        h('h2', null, msg('星海战绩检查器', 'Starfield inspector')),
+        h('span', { className: 'pg-badge' }, scopeMode === 'account' ? msg('全账号融合', 'Account-wide') : msg('当前工作区', 'Workspace'))),
+      h(StarfieldInspectorRail, {
+        layout,
+        mode: railMode,
+        selectedNebulaId: selectedNebula,
+        focusedStarKey: focusedKey,
+        metricsOf,
+        showUnlit,
+        onSelectChallenge: (star) => selectStar(star, { zoom: true }),
+        onSelectNebula: (id) => { setSelectedNebula(id); setRailMode('nebula'); },
+        onResetScope: () => {
+          if (railMode === 'challenge' && selectedNebula) {
+            setFocusedKey(null);
+            setRailMode('nebula');
+          } else {
+            resetOverview();
+          }
+        },
+        onOpenSubmissions,
+        onOpenStatement: (ch) => setDrawerChallenge(ch),
+        onHandoffChallenge,
+        onOpenController,
+        onBrowseCatalog,
+      })),
+
+    drawerChallenge ? h(ChallengeDetailDrawer, {
+      challenge: drawerChallenge,
+      query,
+      renderFactorySlot,
+      handoff,
+      requestTask,
+      account,
+      baseUrl: drawerChallenge.baseUrl || platformBase,
+      close: () => setDrawerChallenge(null),
+    }) : null);
+}

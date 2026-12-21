@@ -19,6 +19,7 @@ test('Client builds are deterministic and freshness checks detect missing or sta
   await cp(join(root, 'lib/redaction.js'), join(fixture, 'lib/redaction.js'));
   await cp(join(root, 'lib/links.js'), join(fixture, 'lib/links.js'));
   await cp(join(root, 'lib/authoring-metadata.js'), join(fixture, 'lib/authoring-metadata.js'));
+  await cp(join(root, 'lib/competitions.js'), join(fixture, 'lib/competitions.js'));
   await cp(join(root, 'lib/release-versions.js'), join(fixture, 'lib/release-versions.js'));
   await mkdir(join(fixture, 'lib/submission'));
   await cp(join(root, 'lib/submission/policy.js'), join(fixture, 'lib/submission/policy.js'));
