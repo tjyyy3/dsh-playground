@@ -235,8 +235,13 @@ test('competition-schedules disk SWR hydrates cold restarts without re-downloadi
       .map(p => Object.freeze({ ...p, challengeIds: Object.freeze(p.slots.map(s => s.challengeId).filter(Boolean)) })));
     const sfP = [{key: "p1", name: {zh: "第一期"}, openAt: "2026-10-21", endAt: "2026-12-31"}];
     const sfQ = [{code: "Q1", period: "p1", direction: "optics", challengeId: "sf-1"}];
+    function sfJoin() { return sfP.map((p) => sfQ.filter((q) => q.period === p.key)); }
     const pkuT = [{key: "science", name: {zh: "科学挑战", en: "Science"}, desc: {zh: "科学", en: "Science"}}];
     const pkuU = [{id: "science-1", track: "science", name: {zh: "第一期", en: "Round 1"}, startAt: "2026-10-21T16:00:00+08:00", endAt: "2026-12-31T16:00:00+08:00", challenges: [{id: "pku-1"}]}];
+    const fiP = [{key: "p1", name: {zh: "预赛阶段", en: "Preliminary round"}, openAt: "2026-12-21T20:00+08:00", endAt: "2026-12-28T20:00+08:00"}];
+    const fiD = [{key: "quantum", title: {zh: "量子计算", en: "Quantum computing"}, summary: {zh: "量子", en: "Quantum"}}];
+    const fiQ = [{code: "F01", period: "p1", direction: "quantum", challengeId: "fi-1", summary: {zh: "简介"}, resources: "GPU"}];
+    function fiJoin() { return fiP.map((p) => fiQ.filter((q) => q.period === p.key)); }
     const overviewCards = [{id: "quantum-disk", track: "research", title: "量子磁盘赛", titleEn: "Quantum Disk Contest", description: "来自磁盘缓存", enterTarget: "competition/quantum-disk"}];
   `;
 

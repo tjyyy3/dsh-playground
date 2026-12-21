@@ -816,3 +816,99 @@ test('auto-discovered overview contests render cleanly in zh and en with officia
     });
   }
 });
+
+test('Future Industries renders its bilingual period and quantum/fusion groups cleanly in zh and en', async (t) => {
+  const fiTable = [
+    ...competitionTable,
+    {
+      id: 'future-industries',
+      nameZh: '未来产业专项赛',
+      name: 'Future Industries Challenge',
+      status: 'live',
+      startAt: '2026-12-21T20:00:00+08:00',
+      endAt: '2026-12-28T20:00:00+08:00',
+      dateText: '2026.12.21 — 2026.12.28',
+      timeText: '2026.12.21 20:00 — 2026.12.28 20:00',
+      webUrl: 'https://play.bohrium.com/competition/FutureIndustries',
+      defaultPeriod: '1',
+      periods: [{
+        slug: '1',
+        labelZh: '预赛阶段',
+        labelEn: 'Preliminary round',
+        status: 'live',
+        count: 9,
+        webUrl: 'https://play.bohrium.com/competition/FutureIndustries',
+        groups: [
+          { key: 'quantum', labelZh: '量子计算', labelEn: 'Quantum computing', count: 6 },
+          { key: 'fusion', labelZh: '核聚变', labelEn: 'Nuclear fusion', count: 3 },
+        ],
+      }],
+    },
+  ];
+  for (const lang of ['zh', 'en']) {
+    await t.test(`language=${lang}`, async (sub) => {
+      const values = new Map([['dsh-playground.ui-language', lang]]);
+      const calls = [];
+      const f = await clientFixture(sub, {
+        connection: {
+          rpc: {
+            call: async (_route, _endpoint, payload) => {
+              const input = payload.args.input;
+              calls.push(input);
+              const isFusion = input.group === 'fusion';
+              return {
+                ok: true,
+                value: {
+                  competitions: { items: [] },
+                  competitionTable: fiTable,
+                  challenges: {
+                    total: isFusion ? 3 : 9,
+                    items: isFusion
+                      ? [{ id: 'challenge-40bba745', title: 'Fusion 1' }]
+                      : [{ id: 'husihan-hsh-qi-0001-66e37f38', title: 'Quantum 1' }],
+                  },
+                },
+              };
+            },
+          },
+        },
+      }, {
+        localStorage: {
+          getItem: (key) => values.get(key) ?? null,
+          setItem: (key, value) => values.set(key, value),
+          removeItem: (key) => values.delete(key),
+        },
+      });
+      const { catalog } = f.workbench('A');
+      const view = () => f.render(catalog.type, catalog.props);
+      await f.mount(catalog);
+
+      f.find(view(), (node) => node.type === 'select').props.onChange({ target: { value: 'competition:future-industries' } });
+      await settle();
+      let panel = view();
+      if (lang === 'zh') {
+        assert.match(text(panel), /预赛阶段/);
+        assert.match(text(panel), /量子计算/);
+        assert.match(text(panel), /核聚变/);
+      } else {
+        assert.match(text(panel), /Preliminary round/);
+        assert.match(text(panel), /Quantum computing/);
+        assert.match(text(panel), /Nuclear fusion/);
+      }
+
+      const fusionBtn = findAll(panel, (node) => node.type === 'button' && /核聚变|Nuclear fusion/.test(text(node)))[0];
+      assert.ok(fusionBtn, 'renders fusion group pill');
+      fusionBtn.props.onClick();
+      await settle();
+      assert.deepEqual(calls.at(-1), {
+        action: 'catalog',
+        search: '',
+        competition: 'future-industries',
+        period: '1',
+        group: 'fusion',
+        per_page: 20,
+      });
+      assert.deepEqual(cardIds(view()), ['challenge-40bba745']);
+    });
+  }
+});

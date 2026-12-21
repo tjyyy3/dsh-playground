@@ -13,9 +13,8 @@ const PERIOD_2 = ['product-arena-08-3027d350', 'product-arena-01-5a9928c1', 'pro
   'product-arena-10-760d1a0b', 'product-arena-02-7051d92d', 'product-arena-03-429cc14d', 'product-arena-04-4b82ad21',
   'product-arena-05-64faa4a2', 'product-arena-07-865de7e4'];
 
-test('DPA evaluation stays live and Future Industries has a fixed window with no published challenges', () => {
+test('DPA evaluation stays live and Future Industries opens its 9 challenges and 2 groups at start', () => {
   assert.deepEqual(competitionSelection('dpa-eval'), { challengeIds: ['dpa-mtt-s5000-400f6b3d'] });
-  assert.deepEqual(competitionSelection('future-industries'), { challengeIds: [] });
   const dpa = findCompetition('dpa-eval');
   const future = findCompetition('future-industries');
   assert.equal(competitionStatus(dpa, at('2026-12-11T12:00:00Z')), 'live');
@@ -23,6 +22,35 @@ test('DPA evaluation stays live and Future Industries has a fixed window with no
   assert.equal(competitionStatus(future, at('2026-12-21T11:59:59Z')), 'upcoming');
   assert.equal(competitionStatus(future, at('2026-12-21T12:00:00Z')), 'live');
   assert.equal(competitionStatus(future, at('2026-12-28T12:00:01Z')), 'ended');
+  assert.equal(PUBLISHED_SCHEDULE_IDS.includes('future-industries'), true);
+  assert.equal(future.periodPagePath('1'), 'competition/FutureIndustries');
+  assert.deepEqual(competitionSelection('future-industries', undefined, undefined, at('2026-12-21T11:59:59Z')), { challengeIds: [] });
+  assert.deepEqual(competitionSelection('future-industries', '1', undefined, at('2026-12-21T11:59:59Z')), {
+    challengeIds: [],
+    groups: [
+      { key: 'quantum', labelZh: '量子计算', labelEn: 'Quantum computing', challengeIds: [] },
+      { key: 'fusion', labelZh: '核聚变', labelEn: 'Nuclear fusion', challengeIds: [] },
+    ],
+  });
+  const liveIds = [
+    'husihan-hsh-qi-0001-66e37f38',
+    'quantum-neutral-atom-array-joint-control-v4-15b2905b',
+    'science-joint-mismatch-transmon-xpi-0297ffc8',
+    'taskfoundry-noise-adapted-qec-robust-frontier-5bae1803',
+    'reduce-t-count-while-preserving-the-exact-phase-fu-8598d4b7',
+    'challenge-041a4b21',
+    'challenge-40bba745',
+    'challenge-fe4f2e99',
+    'challenge-e695018b',
+  ];
+  assert.deepEqual(competitionSelection('future-industries', undefined, undefined, at('2026-12-21T12:00:00Z')), { challengeIds: liveIds });
+  assert.deepEqual(competitionSelection('future-industries', '1', undefined, at('2026-12-21T12:00:00Z')), {
+    challengeIds: liveIds,
+    groups: [
+      { key: 'quantum', labelZh: '量子计算', labelEn: 'Quantum computing', challengeIds: liveIds.slice(0, 6) },
+      { key: 'fusion', labelZh: '核聚变', labelEn: 'Nuclear fusion', challengeIds: liveIds.slice(6) },
+    ],
+  });
 });
 
 test('the built-in table is well formed', () => {
@@ -50,6 +78,12 @@ test('the built-in table is well formed', () => {
       if (period.startAt !== undefined) assert.ok(Number.isFinite(at(period.startAt)));
       if (period.endAt !== undefined) assert.ok(Number.isFinite(at(period.endAt)) && at(period.startAt) < at(period.endAt));
       assert.ok(Object.isFrozen(period) && Object.isFrozen(period.challengeIds));
+      if (period.groups) {
+        assert.ok(Object.isFrozen(period.groups));
+        for (const group of period.groups) {
+          assert.ok(Object.isFrozen(group) && Object.isFrozen(group.challengeIds));
+        }
+      }
     }
     if (item.periods) assert.equal(new Set(item.periods.map((period) => period.slug)).size, item.periods.length);
     const start = item.startAt === undefined ? undefined : at(item.startAt);

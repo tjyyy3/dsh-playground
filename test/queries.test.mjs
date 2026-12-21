@@ -359,6 +359,9 @@ test('the catalog query accepts a competition only by an id of the built-in tabl
   }
   assert.equal(calls.length, COMPETITION_IDS.length);
   assert.equal(schema.safeParse({ action: 'catalog', competition: 'bohr-product' }).success, true);
+  assert.equal(schema.safeParse({ action: 'catalog', competition: 'future-industries', period: '1', group: 'quantum' }).success, true);
+  assert.equal(schema.safeParse({ action: 'catalog', competition: 'future-industries', period: '1', group: 'fusion' }).success, true);
+  assert.equal(schema.safeParse({ action: 'catalog', competition: 'future-industries', period: 'invalid' }).success, false);
   assert.equal(schema.safeParse({ action: 'catalog', competition: 'overview:quantum-2027' }).success, true, 'auto-discovered overview ids are accepted');
   assert.equal(schema.safeParse({ action: 'catalog', season: 's5' }).success, true, 'API seasons keep using season');
   for (const invalid of ['', 'unknown', 'Bohr-Product', ' bohr-product', 'bohr-product ', 's4', 'season:s5', 'overview:', 'overview:BAD', 'overview:../x', 'overview:a/b', 'product-arena', '../x', 7, null, ['agent'], {}]) {

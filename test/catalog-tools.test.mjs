@@ -1066,3 +1066,56 @@ test('untrusted website overview titles escape Markdown links, images, backticks
     assert.match(rendered, /\\\| cell Injected/, `${label}: pipe escaped and CR replaced with space`);
   }
 });
+
+test('Future Industries exposes its 9 challenges and 2 groups across contests view, challenge listing, and atlas_schedules', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-22T12:00:00+08:00'));
+  const { competitions, challenges } = toolsFor({
+    getChallenge: async (id) => ({ id, title: `Title ${id}`, status: 'open' }),
+  });
+  const table = await competitions.execute({ view: 'contests' }, exec);
+  const fi = contest(table, 'future-industries');
+  assert.equal(fi.status, 'live');
+  assert.equal(fi.periods.length, 1);
+  assert.deepEqual(fi.periods[0], {
+    slug: '1',
+    labelZh: '预赛阶段',
+    labelEn: 'Preliminary round',
+    startAt: '2026-12-21T20:00:00+08:00',
+    endAt: '2026-12-28T20:00:00+08:00',
+    dateText: '2026.12.21 — 2026.12.28',
+    timeText: '2026.12.21 20:00 — 2026.12.28 20:00',
+    status: 'live',
+    count: 9,
+    groupedCount: 9,
+    webUrl: 'https://play.example.test/competition/FutureIndustries',
+    groups: [
+      { key: 'quantum', labelZh: '量子计算', labelEn: 'Quantum computing', count: 6 },
+      { key: 'fusion', labelZh: '核聚变', labelEn: 'Nuclear fusion', count: 3 },
+    ],
+  });
+
+  const fusion = await challenges.execute({ competition: 'future-industries', period: '1', group: 'fusion' }, exec);
+  assert.equal(fusion.ok, true);
+  assert.equal(fusion.total, 3);
+  assert.deepEqual(fusion.items.map((item) => item.id), [
+    'challenge-40bba745',
+    'challenge-fe4f2e99',
+    'challenge-e695018b',
+  ]);
+
+  const { atlasSchedules } = createCatalog({
+    client: {
+      baseUrl: 'https://play.example.test',
+      getCompetitionSchedules: async () => ({}),
+      getSeasonRounds: async () => ({ rounds: [] }),
+    },
+  });
+  const atlas = await atlasSchedules(exec);
+  assert.equal(atlas.ok, true);
+  assert.equal(atlas.memberships['future-industries'].periods.length, 1);
+  assert.equal(atlas.memberships['future-industries'].periods[0].challengeIds.length, 9);
+  assert.deepEqual(atlas.memberships['future-industries'].periods[0].groups.map((g) => [g.key, g.challengeIds.length]), [
+    ['quantum', 6],
+    ['fusion', 3],
+  ]);
+});
