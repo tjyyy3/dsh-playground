@@ -913,9 +913,7 @@ export function StarfieldView({
                   h('text', { x: sc.calloutX.toFixed(1), y: (sc.calloutY + 14).toFixed(1), textAnchor: 'middle', className: 'pg-atlas-callout-meta' }, scMeta)) : null);
               })
               : h('g', { 'data-nb-threads': nb.id, className: 'pg-star-fade', pointerEvents: 'none' },
-                nb.tier === 4 && nb.arms.length
-                  ? nb.arms.map((d, i) => h('path', { key: i, d, fill: 'none', stroke: nb.color, strokeWidth: 1.4 }))
-                  : nb.threads.map((line) => h('line', { key: line.key, x1: line.x1.toFixed(1), y1: line.y1.toFixed(1), x2: line.x2.toFixed(1), y2: line.y2.toFixed(1), stroke: nb.color, strokeWidth: 0.95 }))),
+                nb.threads.map((line) => h('line', { key: line.key, x1: line.x1.toFixed(1), y1: line.y1.toFixed(1), x2: line.x2.toFixed(1), y2: line.y2.toFixed(1), stroke: nb.color, strokeWidth: 0.95 }))),
             h('g', {
               'data-nb-pill': nb.id,
               className: 'pg-nebula-pill pg-star-fade',
@@ -1005,7 +1003,7 @@ export function StarfieldView({
                 : submissionCount > 0
                   ? msg(`${submissionCount} 次提交`, `${submissionCount} subs`)
                   : msg('本地探索中', 'Local work');
-            const subY = labelPlacement?.placement === 'below' ? labelPlacement.y + 13 : star.y + 24;
+            const subY = labelPlacement?.placement === 'below' ? labelPlacement.y + 13 : star.y + 29;
             return h('g', {
               key: star.key, className: 'pg-star-group', 'data-star': star.key, 'data-challenge-key': star.key,
               'data-challenge-id': star.group.challenge.id, 'data-status': star.status,

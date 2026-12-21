@@ -190,9 +190,7 @@ export function StarfieldInspectorRail({
         h('div', { className: 'pg-sf-actions' },
           localTaskCount > 0 && onOpenController
             ? h('button', { type: 'button', className: 'pg-button pg-primary', 'data-action': 'open-controller', onClick: () => onOpenController(ch) }, msg('前往主控', 'Open controller'))
-            : onHandoffChallenge
-              ? h('button', { type: 'button', className: 'pg-button pg-primary', 'data-action': 'handoff-challenge', onClick: () => onHandoffChallenge(ch) }, msg('交给主控', 'Hand off to controller'))
-              : null,
+            : null,
           onOpenStatement ? h('button', {
             type: 'button', className: 'pg-button', 'data-action': 'open-statement',
             onClick: () => onOpenStatement(ch),
