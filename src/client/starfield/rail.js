@@ -188,19 +188,15 @@ export function StarfieldInspectorRail({
                 : msg('次提交', 'submissions')))),
         h(OfficialProgressChart, { attempts: metrics.attempts, sota: metrics.sota }),
         h('div', { className: 'pg-sf-actions' },
-          onOpenSubmissions && metrics.submissionCount > 0 ? h('button', {
-            type: 'button', className: 'pg-button pg-primary', 'data-action': 'open-submissions',
-            onClick: () => onOpenSubmissions(ch.id),
-          }, msg('查看提交记录', 'View submissions')) : null,
+          localTaskCount > 0 && onOpenController
+            ? h('button', { type: 'button', className: 'pg-button pg-primary', 'data-action': 'open-controller', onClick: () => onOpenController(ch) }, msg('前往主控', 'Open controller'))
+            : onHandoffChallenge
+              ? h('button', { type: 'button', className: 'pg-button pg-primary', 'data-action': 'handoff-challenge', onClick: () => onHandoffChallenge(ch) }, msg('交给主控', 'Hand off to controller'))
+              : null,
           onOpenStatement ? h('button', {
             type: 'button', className: 'pg-button', 'data-action': 'open-statement',
             onClick: () => onOpenStatement(ch),
-          }, msg('查看题面', 'View statement')) : null,
-          localTaskCount > 0 && onOpenController
-            ? h('button', { type: 'button', className: 'pg-button', 'data-action': 'open-controller', onClick: () => onOpenController(ch) }, msg('前往主控', 'Open controller'))
-            : onHandoffChallenge
-              ? h('button', { type: 'button', className: 'pg-button', 'data-action': 'handoff-challenge', onClick: () => onHandoffChallenge(ch) }, msg('交给主控', 'Hand off to controller'))
-              : null)),
+          }, msg('查看题面', 'View statement')) : null)),
       (() => {
         const sortedAttempts = [...(metrics.attempts ?? [])].sort(sortSubmissionRows);
         const visibleAttempts = showAllAttempts ? sortedAttempts : sortedAttempts.slice(0, 8);

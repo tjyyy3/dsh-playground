@@ -977,8 +977,8 @@ export function StarfieldView({
                 onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(event); } },
               },
               h('title', null, msg(`${title} · 点击查看未做赛题`, `${title} · Inspect unlit challenge`)),
-              h('circle', { r: 15, fill: 'transparent' }),
-              h('path', { d: 'M0 -5.5 Q1 -1 4.6 0 Q1 1 0 5.5 Q-1 1 -4.6 0 Q-1 -1 0 -5.5' }),
+              h('circle', { r: 12, fill: 'transparent' }),
+              h('path', { d: 'M0 -3.2 Q0.55 -0.55 2.7 0 Q0.55 0.55 0 3.2 Q-0.55 0.55 -2.7 0 Q-0.55 -0.55 0 -3.2', opacity: isFocused ? 1 : 0.62 }),
               dimLbl ? h('text', { x: (dimLbl.x - star.x).toFixed(1), y: (dimLbl.y - star.y).toFixed(1), fontSize: dimLbl.fontSize, textAnchor: 'middle', className: 'pg-star-sub' }, dimLbl.text) : null);
             }
             const toneColor = statusStrokeVar(star.status);

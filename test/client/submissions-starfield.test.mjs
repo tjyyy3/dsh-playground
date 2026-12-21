@@ -202,8 +202,7 @@ test('[starfield] SubmitPage mounts 参赛星海 as 3rd subview, loads atlas_sch
 
   litStar.props.onClick();
   tree = mounted.update();
-  const openSubs = f.find(tree, (n) => n.props?.['data-action'] === 'open-submissions');
-  assert.ok(openSubs, 'selected lit star shows 查看提交记录 action');
+  assert.equal(f.find(tree, (n) => n.props?.['data-action'] === 'open-submissions'), undefined, 'redundant 查看提交记录 button removed above inline list');
   const attemptsBox = f.find(tree, (n) => n.props?.['data-starfield-attempts'] === 'true');
   assert.ok(attemptsBox, 'selected lit star displays inline submission history below actions');
   const inlineAttemptBtn = f.find(attemptsBox, (n) => n.props?.['data-attempt-id'] === '501');

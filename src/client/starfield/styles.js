@@ -49,6 +49,7 @@ export const starfieldCss = `
 .pg-nebula-hull,.pg-atlas-dim{cursor:pointer}
 .pg-atlas-dim{fill:var(--pg-star-muted);transition:opacity .25s}
 .pg-atlas-dim:is(:hover,:focus-visible,[aria-pressed=true]){fill:var(--pg-star-running)}
+.pg-atlas-dim:is(:hover,:focus-visible,[aria-pressed=true]) path{opacity:1}
 .pg-atlas-gas,[data-nb-threads]{opacity:.36;transition:opacity .25s}
 [data-nebula]:is(:hover,:focus-within,[data-active=true]) :is(.pg-atlas-gas,[data-nb-threads]){opacity:.68}
 .pg-nebula-pill{cursor:pointer}
