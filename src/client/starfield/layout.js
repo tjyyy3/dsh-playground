@@ -350,21 +350,6 @@ export function starStatusOf(group) {
   return 'done';
 }
 
-export function ownerControllerOfGroup(group) {
-  const counts = new Map();
-  for (const row of group.rows ?? []) {
-    if (!row.ownerControllerId) continue;
-    const id = row.ownerControllerId;
-    const index = row.ownerControllerIndex || 1;
-    const entry = counts.get(id) ?? { id, index, total: 0, running: 0 };
-    entry.total += 1;
-    if (row.state === 'running') entry.running += 1;
-    counts.set(id, entry);
-  }
-  const ranked = [...counts.values()].sort((a, b) => b.running - a.running || b.total - a.total || a.index - b.index);
-  return ranked[0] ?? null;
-}
-
 export function mergeStarfieldChallenges({ scopeMode, accountEvidence, workspaceTasks, platformBase }) {
   const fallbackBase = webRootOf(platformBase) || 'https://play.bohrium.com';
   const groups = new Map();
@@ -490,21 +475,43 @@ function constellationGeometry(id, total, count) {
   return { tier: total === 1 ? 1 : 2, name: ['','solitary','binary','triangle','diamond'][count], points, edges };
 }
 
-// Interpolate through the final (collision-adjusted) positions on each arm.
-function armPath(points) {
-  let path = `M ${points[0].x} ${points[0].y}`;
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1];
-    const b = points[i];
-    const before = points[i - 2] ?? a;
-    const after = points[i + 1] ?? b;
-    const x1 = a.x + (b.x - before.x) / 6;
-    const y1 = a.y + (b.y - before.y) / 6;
-    const x2 = b.x - (after.x - a.x) / 6;
-    const y2 = b.y - (after.y - a.y) / 6;
-    path += ` C ${x1} ${y1} ${x2} ${y2} ${b.x} ${b.y}`;
+/**
+ * Prim's Euclidean Minimum Spanning Tree over final star coordinates.
+ * Guarantees a connected, non-crossing constellation skeleton for large (>=13) nebulae.
+ */
+function mstThreads(prefix, members) {
+  if (!Array.isArray(members) || members.length < 2) return [];
+  const n = members.length;
+  const inTree = new Uint8Array(n);
+  inTree[0] = 1;
+  const edges = [];
+  for (let step = 1; step < n; step++) {
+    let bestA = -1;
+    let bestB = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!inTree[i]) continue;
+      for (let j = 0; j < n; j++) {
+        if (inTree[j]) continue;
+        const d = Math.hypot(members[i].x - members[j].x, members[i].y - members[j].y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestA = i;
+          bestB = j;
+        }
+      }
+    }
+    if (bestB === -1) break;
+    inTree[bestB] = 1;
+    edges.push({
+      key: `${prefix}:mst:${step - 1}`,
+      x1: members[bestA].x,
+      y1: members[bestA].y,
+      x2: members[bestB].x,
+      y2: members[bestB].y,
+    });
   }
-  return path;
+  return edges;
 }
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
@@ -913,7 +920,6 @@ export function computeStarfieldLayout(groups, options = {}) {
       bucketKey,
       slot,
       status: group.unlit ? 'unlit' : starStatusOf(group),
-      owner: ownerControllerOfGroup(group),
       ...(meta ?? {}),
       targetX: worldW / 2,
       targetY: worldH / 2,
@@ -1056,16 +1062,18 @@ export function computeStarfieldLayout(groups, options = {}) {
     // Shift only the padded contours. Stars and threads stay in the intersection.
     const points = shared ? members.map(({ x, y }) => ({ x: x + dx, y: y + dy })) : members;
     const hull = buildOrganicNebulaHull(points, shared ? 84 : members.length === 1 ? 66 : 62, worldW, worldH);
-    // Keep Tier-1 solitary stars' pills above the star so the space below stays 100% clear for micro DAG expansion.
+    // Keep solitary competition titles above the star for clean visual balance.
     const placeBottom = !shared && !nb.highDensity && nb.shape.tier !== 1 && members.length > 1 && nebulae.length >= 3 && hull.cy > worldH * 0.60;
     const labelX = clamp(hull.cx, 166, worldW - 166);
     const labelY = clamp(placeBottom ? hull.bounds.maxY + 2 : hull.bounds.minY - 2, 34, worldH - 26);
 
-    let threads = nb.shape.edges.map(([a, b], i) => ({
-      key: nb.id + ':' + i,
-      x1: members[a].x, y1: members[a].y,
-      x2: members[b].x, y2: members[b].y,
-    }));
+    let threads = nb.shape.tier === 4
+      ? mstThreads(nb.id, members)
+      : nb.shape.edges.map(([a, b], i) => ({
+          key: nb.id + ':' + i,
+          x1: members[a].x, y1: members[a].y,
+          x2: members[b].x, y2: members[b].y,
+        }));
     let subClusters = [];
     let subClusterWeb = [];
     if (nb.highDensity && nb.subClusters?.length) {
@@ -1090,11 +1098,13 @@ export function computeStarfieldLayout(groups, options = {}) {
           const trMinY = Math.min(...trYs);
           const cx = trXs.reduce((sum, v) => sum + v, 0) / trStars.length;
           const cy = trYs.reduce((sum, v) => sum + v, 0) / trStars.length;
-          const edges = (tr.shape?.edges ?? []).flatMap(([a, b], i) => {
-            const sa = trStars[a];
-            const sb = trStars[b];
-            return sa && sb ? [{ key: `${sc.id}:${tr.key}:${i}`, x1: sa.x, y1: sa.y, x2: sb.x, y2: sb.y }] : [];
-          });
+          const edges = trStars.length >= HIGH_DENSITY_THRESHOLD
+            ? mstThreads(`${sc.id}:${tr.key}`, trStars)
+            : (tr.shape?.edges ?? []).flatMap(([a, b], i) => {
+                const sa = trStars[a];
+                const sb = trStars[b];
+                return sa && sb ? [{ key: `${sc.id}:${tr.key}:${i}`, x1: sa.x, y1: sa.y, x2: sb.x, y2: sb.y }] : [];
+              });
           return {
             ...tr,
             stars: trStars,
@@ -1136,8 +1146,6 @@ export function computeStarfieldLayout(groups, options = {}) {
       ...nb,
       members, dust, tier: nb.shape.tier, template: nb.shape.name,
       subClusters, subClusterWeb,
-      arms: !nb.highDensity && nb.shape.tier === 4 && members.length >= 4
-        ? [0, 1].map(side => armPath(members.filter((_, i) => i % 2 === side))) : [],
       ...measurePill({ ...nb, members }),
       path: hull.path,
       bounds: hull.bounds,
@@ -1225,8 +1233,8 @@ function boxesOverlap(a, b, pad = 2) {
  * Greedy Priority Label Placement & Collision Resolver.
  * Guarantees zero overlapping star titles across dense constellations (10-80+ lit stars)
  * by prioritizing hovered/focused/running stars, trying above then below slots, avoiding
- * neighboring star cores and the focused DAG zone, and suppressing colliding lower-priority
- * labels until hovered or zoomed closer.
+ * neighboring star cores, and suppressing colliding lower-priority labels until hovered
+ * or zoomed closer.
  */
 export function resolveStarLabels(stars, options = {}) {
   const {
@@ -1238,9 +1246,7 @@ export function resolveStarLabels(stars, options = {}) {
     focusedKey = null,
     hoveredKey = null,
     activeNebulaId = null,
-    micro = false,
     highDensityIds = new Set(),
-    dagBox = null,
     titleOf = (star) => shortChallengeTitle(star?.group?.challenge?.title || star?.group?.challenge?.id || '', 13),
     dimTitleOf = (star) => shortChallengeTitle(star?.group?.challenge?.title || star?.group?.challenge?.id || '', 8),
   } = options;
@@ -1284,8 +1290,7 @@ export function resolveStarLabels(stars, options = {}) {
     || Math.hypot(a.x - camX, a.y - camY) - Math.hypot(b.x - camX, b.y - camY),
   );
 
-  // Obstacles: placed labels + focused micro DAG box.
-  const placedBoxes = dagBox ? [{ ...dagBox }] : [];
+  const placedBoxes = [];
   const coreRadius = hasAnyDense ? 13 : 15;
   const labelH = 16;
 
@@ -1299,9 +1304,7 @@ export function resolveStarLabels(stars, options = {}) {
     const w = estimateLabelWidth(text, fontSize);
     const aboveY = star.y - (denseStar ? 20 : 24);
     const belowY = star.y + (denseStar ? 24 : 28);
-    const slots = micro && isFocused
-      ? [{ y: aboveY, placement: 'above' }]
-      : [{ y: aboveY, placement: 'above' }, { y: belowY, placement: 'below' }];
+    const slots = [{ y: aboveY, placement: 'above' }, { y: belowY, placement: 'below' }];
 
     let chosen = null;
     for (const slot of slots) {
@@ -1347,7 +1350,7 @@ export function resolveStarLabels(stars, options = {}) {
   }
 
   // Place eligible unlit dim-star labels only where they never collide with lit labels, cores, or sibling dim labels.
-  if (!micro && dim.length) {
+  if (dim.length) {
     const dimCandidates = dim.filter((star) => {
       if (star.key === hoveredKey || star.key === focusedKey) return true;
       const inActive = Boolean(activeNebulaId && star.nebulae.includes(activeNebulaId));
@@ -1397,170 +1400,4 @@ export function resolveStarLabels(stars, options = {}) {
     }
   }
   return placed;
-}
-
-export function workerCollaboration(row) {
-  return {
-    role: row.collaboration?.role ?? row.role,
-    dependsOn: row.collaboration?.dependsOn ?? row.dependsOn,
-    reviews: row.collaboration?.reviews ?? row.reviews,
-  };
-}
-
-export function workerStageColumn(row) {
-  const collab = workerCollaboration(row);
-  if (['plan', 'baseline', 'planner', 'decompose'].includes(collab.role)) return 0;
-  if (['reviewer', 'review'].includes(collab.role) || collab.reviews?.length) return 2;
-  return 1;
-}
-
-export function workerDagRelations(rows) {
-  const ids = new Set(rows.map((row) => row.childId));
-  return rows.flatMap((row) => {
-    const collab = workerCollaboration(row);
-    const rawDeps = Array.isArray(collab.dependsOn) ? collab.dependsOn : [];
-    const deps = [...new Set(rawDeps)]
-      .filter((id) => id !== row.childId && ids.has(id))
-      .map((id) => ({
-        key: JSON.stringify(['depends', row.childId, id]),
-        from: id,
-        to: row.childId,
-        owner: row.childId,
-        kind: 'depends',
-      }));
-    const rawRevs = Array.isArray(collab.reviews) ? collab.reviews : [];
-    const revs = rawRevs
-      .map((review) => (typeof review === 'string' ? { childId: review } : review))
-      .filter((review, index, list) => review && review.childId !== row.childId && ids.has(review.childId)
-        && list.findIndex((item) => item?.childId === review.childId) === index)
-      .map((review) => ({
-        key: JSON.stringify(['reviews', row.childId, review.childId]),
-        from: row.childId,
-        to: review.childId,
-        owner: row.childId,
-        kind: 'reviews',
-        verdict: review.verdict,
-      }));
-    return [...deps, ...revs];
-  });
-}
-
-export function assignWorkerCodes(rows) {
-  const delegated = [0, 0, 0];
-  let standalone = 0;
-  return rows.map((row) => {
-    const col = workerStageColumn(row);
-    const code = row.source === 'controller-direct'
-      ? 'DIR'
-      : row.source === 'standalone'
-        ? `T${++standalone}`
-        : `${['P', 'S', 'R'][col]}${++delegated[col]}`;
-    return { row, col, code };
-  });
-}
-
-/**
- * Zero-overlap single-focus DAG layout rendered directly beneath the focused
- * challenge star in a dedicated top-most SVG layer.
- */
-export function layoutFocusedDag(star, rows) {
-  const cardW = 124;
-  const cardH = 38;
-  if (!star || !rows?.length) return { nodes: [], edges: [], cardW, cardH };
-  const colSpacing = cardW + 24;
-  const rowSpacing = 48;
-
-  const coded = assignWorkerCodes(rows);
-  const byCol = new Map();
-  for (const item of coded) {
-    if (!byCol.has(item.col)) byCol.set(item.col, []);
-    byCol.get(item.col).push(item);
-  }
-  const colsUsed = [...byCol.keys()].sort((a, b) => a - b);
-  const midCol = (colsUsed[0] + colsUsed[colsUsed.length - 1]) / 2;
-  const maxRowsInCol = Math.max(1, ...[...byCol.values()].map((list) => list.length));
-  const verticalSpan = (maxRowsInCol - 1) * rowSpacing;
-  const baseY = star.y + 78 + verticalSpan / 2;
-
-  const nodes = [];
-  for (const col of colsUsed) {
-    const colItems = byCol.get(col);
-    colItems.forEach((item, idx) => {
-      const rowOffset = idx - (colItems.length - 1) / 2;
-      nodes.push({
-        ...item,
-        nx: star.x + (col - midCol) * colSpacing,
-        ny: baseY + rowOffset * rowSpacing,
-      });
-    });
-  }
-
-  const byId = new Map(nodes.map((node) => [node.row.childId, node]));
-  const relations = workerDagRelations(rows);
-  // Only depends_on edges establish downstream hierarchy; review edges should not hide a root solver's entry link.
-  const incoming = new Set(relations.filter((edge) => edge.kind === 'depends').map((edge) => edge.to));
-  const edges = [];
-
-  const addEntryEdge = (node) => {
-    const x1 = star.x;
-    const y1 = star.y + 42;
-    const x2 = node.nx;
-    const y2 = node.ny - cardH / 2 - 2;
-    const midY = (y1 + y2) / 2;
-    edges.push({
-      key: `entry:${star.key}:${node.row.childId}`,
-      kind: 'entry',
-      source: node.row.source,
-      to: node.row.childId,
-      owner: node.row.childId,
-      running: node.row.state === 'running',
-      d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${x1.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`,
-    });
-  };
-  for (const node of nodes) {
-    if (!incoming.has(node.row.childId)) addEntryEdge(node);
-  }
-  if (nodes.length && !edges.length) addEntryEdge(nodes[0]);
-
-  for (const rel of relations) {
-    const from = byId.get(rel.from);
-    const to = byId.get(rel.to);
-    if (!from || !to) continue;
-    const ownerRow = byId.get(rel.owner)?.row;
-    const running = ownerRow?.state === 'running';
-    const sameCol = Math.abs(from.nx - to.nx) < 1;
-    let d;
-    let vx;
-    let vy;
-    if (sameCol) {
-      const gutter = Math.min(from.nx, to.nx) - cardW / 2 - 20;
-      const x1 = from.nx - cardW / 2 - 2;
-      const y1 = from.ny;
-      const x2 = to.nx - cardW / 2 - 3;
-      const y2 = to.ny;
-      d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${gutter.toFixed(1)} ${y1.toFixed(1)}, ${gutter.toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-      vx = gutter;
-      vy = (y1 + y2) / 2;
-    } else {
-      const forward = from.nx < to.nx;
-      const x1 = forward ? from.nx + cardW / 2 + 2 : from.nx - cardW / 2 - 2;
-      const y1 = from.ny;
-      const x2 = forward ? to.nx - cardW / 2 - 3 : to.nx + cardW / 2 + 3;
-      const y2 = to.ny;
-      const cx = (x1 + x2) / 2;
-      const lift = rel.kind === 'reviews' && !forward && Math.abs(y1 - y2) < 4 ? 26 : 0;
-      d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${cx.toFixed(1)} ${(y1 - lift).toFixed(1)}, ${cx.toFixed(1)} ${(y2 - lift).toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-      vx = cx;
-      vy = (y1 + y2) / 2 - lift * 0.72;
-    }
-    edges.push({
-      ...rel,
-      running,
-      d,
-      vx,
-      vy,
-    });
-  }
-
-  return { nodes, edges, cardW, cardH };
 }

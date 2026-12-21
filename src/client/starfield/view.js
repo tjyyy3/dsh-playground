@@ -622,7 +622,6 @@ export function StarfieldView({
     focusedKey: focusedStar?.key ?? null,
     hoveredKey: hoveredStarKey,
     activeNebulaId,
-    micro: false,
     highDensityIds,
     titleOf: (star, dense) => shortChallengeTitle(challengeDisplayTitle(star.group.challenge), dense ? 10 : 13),
     dimTitleOf: (star) => shortChallengeTitle(challengeDisplayTitle(star.group.challenge), 8),
