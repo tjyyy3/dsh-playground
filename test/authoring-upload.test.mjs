@@ -924,3 +924,56 @@ test('[review-fix-5] retryOperationId binds strictly to original endpoint and ke
   assert.equal(boundRetry.idempotencyKey, firstResult.idempotencyKey);
   assert.deepEqual(boundRetry.retryOf, { attempt: 1, status: 'unknown' });
 });
+
+test('[review-fix-r3] atomic orphan reclaim preserves reservations with published attempts and guards second dry-run endpoint drift', async (t) => {
+  const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-r3-reclaim-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const uploadsDir = join(root, 'uploads');
+  await mkdir(uploadsDir, { recursive: true, mode: 0o700 });
+  const journal = uploadJournal(root);
+  const scopeId = digest('r3-scope');
+  const opId = digest('r3-op');
+  const deadPid = deadProcessPid();
+  await writeFile(join(uploadsDir, `${scopeId}.pkg.json`), JSON.stringify({
+    version: 2, id: opId, idempotencyKey: 'task-package:r3-key', pid: deadPid, reservedAt: new Date().toISOString(),
+  }), { mode: 0o600 });
+  // Publish an attempt record for opId -> atomic reclaim MUST NOT delete the reservation even though pid exited!
+  journal.write({
+    version: 2, id: opId, attempt: 1, status: 'unknown',
+    site: 'https://site.invalid/api', workspaceId: 'workspace', draftId: 'draft',
+    accountId: '17', accountName: 'Fixture author', endpoint: 'https://worker.invalid/api/task-packages',
+    visibility: 'private', sha256: 'e'.repeat(64), sizeBytes: 100, idempotencyKey: 'task-package:r3-key',
+    startedAt: new Date().toISOString(),
+  }, true);
+  assert.equal(journal.reclaimOrphanedPackageReservation(scopeId), false);
+  assert.equal(journal.readPackageReservation(scopeId)?.id, opId);
+
+  // Endpoint drift between first dry-run and second dry-run (when reusing a live reservation without target override) fails with upload_plan_failed.
+  let dryCalls = 0;
+  const f = await uploadFixture(t, {
+    dryRun: (bytes, options) => {
+      dryCalls++;
+      return {
+        schema_version: uploadSchema,
+        status: 'dry_run',
+        endpoint: dryCalls === 1 ? 'https://worker-1.invalid/api/task-packages' : 'https://worker-2.invalid/api/task-packages',
+        package_sha256: digest(bytes),
+        package_bytes: bytes.length,
+        visibility: options.visibility,
+        idempotency_key: options.idempotencyKey ?? 'task-package:initial-dry-key',
+      };
+    },
+  });
+  const ready = await f.invoke('prepare');
+  const fUploads = join(f.dataDir, 'uploads');
+  await mkdir(fUploads, { recursive: true, mode: 0o700 });
+  const driftScope = digest(JSON.stringify(['17', 'https://site.invalid/api', 'https://worker-1.invalid/api/task-packages', ready.archive.sha256, 'private']));
+  await writeFile(join(fUploads, `${driftScope}.pkg.json`), JSON.stringify({
+    version: 2, id: digest('live-res-id'), idempotencyKey: 'task-package:reserved-key', pid: process.pid, reservedAt: new Date().toISOString(),
+  }), { mode: 0o600 });
+  const drifted = await f.plan();
+  assert.equal(drifted.status, 'unavailable');
+  assert.equal(drifted.error, 'upload_plan_failed');
+  assert.equal(dryCalls, 2);
+});
