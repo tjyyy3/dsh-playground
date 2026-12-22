@@ -2,16 +2,24 @@ import * as React from 'react';
 import { msg } from '../shared/preferences.js';
 import { h } from '../shared/react.js';
 
-// Pure-SVG star map for the V1 prototype. Selection is a stroke highlight, score
-// height is never encoded in color or brightness, and filtering only dims stars.
+// Star map for the V1 prototype, restyled to the starfield design language
+// (see src/client/starfield/): circles with dashed selection rings on a
+// warm-paper / deep-navy radial stage, an HTML hover pill and a floating
+// legend. Score height is never encoded in color or brightness; filtering
+// only dims stars. All classes live in the pg-sm-* namespace so they can
+// never collide with the author's .pg-star-* / .pg-starfield-* styles.
 const INNER_R = 46;
 const RING_STEP = 46;
 const STAR_R = [7.5, 11, 15];
+const UNKNOWN_R = 8;
 
-const starPath = (r) => {
-  const k = 0.3;
-  return `M 0 ${-r} L ${r * k} ${-r * k} L ${r} 0 L ${r * k} ${r * k} L 0 ${r} L ${-r * k} ${r * k} L ${-r} 0 L ${-r * k} ${-r * k} Z`;
-};
+// Deterministic background dust: seeded LCG so every render (and every test
+// or screenshot) sees the same sky. Animation is disabled for reduced motion.
+const DUST = (() => {
+  let seed = 0x2f6e2b1;
+  const next = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  return Array.from({ length: 44 }, () => ({ x: next(), y: next(), r: 0.7 + next() * 1.5, o: 0.14 + next() * 0.26 }));
+})();
 
 // Geometry adapts to the month count so outer rings never clip.
 const geometry = (ringCount) => {
@@ -26,6 +34,23 @@ const position = (star, cx, cy) => {
   const radius = INNER_R + star.ring * RING_STEP;
   return [cx + radius * Math.cos(star.angle), cy + radius * Math.sin(star.angle)];
 };
+
+const starNode = ({ star, x, y, r, selected, dimmed, unknown, handlers }) => h('g', {
+  key: star.id, className: 'pg-star', 'data-star': true, 'data-challenge-id': star.id,
+  'data-tone': star.hasFinal ? 'done' : 'pending',
+  'data-unknown': unknown || undefined,
+  'data-selected': selected || undefined, 'data-dimmed': dimmed || undefined,
+  tabIndex: 0, role: 'button', 'aria-pressed': selected,
+  'aria-label': unknown
+    ? msg(`${star.title} · 提交 ${star.count} 次 · 时间未知`, `${star.title} · ${star.count} submissions · time unknown`)
+    : msg(`${star.title} · 提交 ${star.count} 次 · ${star.month ?? ''}`, `${star.title} · ${star.count} submissions · ${star.month ?? ''}`),
+  ...handlers,
+},
+  h('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: r + 7, fill: 'transparent', pointerEvents: 'all' }),
+  h('g', { className: 'pg-sm-visual' },
+    h('circle', { className: 'pg-sm-core-bg', cx: x.toFixed(1), cy: y.toFixed(1), r }),
+    h('circle', { className: 'pg-sm-core', cx: x.toFixed(1), cy: y.toFixed(1), r: Math.max(2.6, r * 0.42) })),
+  h('circle', { className: 'pg-sm-sel-ring', 'data-sel-ring': star.id, cx: x.toFixed(1), cy: y.toFixed(1), r: r + 7.5 }));
 
 export function StarMap({ index, selection, filters, onSelect }) {
   const [focusedId, setFocusedId] = React.useState(undefined);
@@ -51,68 +76,68 @@ export function StarMap({ index, selection, filters, onSelect }) {
     else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') { event.preventDefault(); move(-1); }
     else if ((event.key === 'Enter' || event.key === ' ') && focusedId) { event.preventDefault(); pick(focusedId); }
   };
-  const hint = labeledStar
-    ? msg(`${labeledStar.title} · 提交 ${labeledStar.count} 次${labeledStar.hasFinal ? ` · 最终分 ${labeledStar.finalCount}` : ''}`,
-      `${labeledStar.title} · ${labeledStar.count} submissions${labeledStar.hasFinal ? ` · ${labeledStar.finalCount} final` : ''}`)
-    : msg('悬停或用方向键查看赛题', 'Hover or use arrow keys to inspect challenges');
-  return h('figure', { className: 'pg-star-figure' },
+  const bind = (star) => ({
+    onClick: () => pick(star.id), onMouseEnter: () => setHoveredId(star.id), onMouseLeave: () => setHoveredId(undefined),
+    onFocus: () => setFocusedId(star.id), onBlur: () => setFocusedId(undefined),
+    onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(star.id); } },
+  });
+  const metrics = (star) => msg(`提交 ${star.count} 次`, `${star.count} subs`);
+  return h('figure', { className: 'pg-star-figure pg-star-stage' },
     h('svg', {
       className: 'pg-star-map', viewBox: `0 0 ${geo.width} ${geo.height}`, role: 'img', tabIndex: 0, onKeyDown: keyDown,
-      'aria-label': msg('参赛履历星图：同心环为提交月份，四角星大小为提交次数，实心表示已有最终分',
-        'Participation star map: rings are submission months, star size is submission count, filled stars have a final score'),
+      'aria-label': msg('参赛履历星图：同心环为提交月份，圆形大小为提交次数，实心表示已有最终分',
+        'Participation star map: rings are submission months, circle size is submission count, filled circles have a final score'),
     },
+      // background dust (decorative only)
+      h('g', { className: 'pg-sm-dust', 'aria-hidden': true },
+        DUST.map((dot, i) => h('circle', { key: i, className: 'pg-sm-dust-dot', cx: (dot.x * geo.width).toFixed(1), cy: (dot.y * geo.height).toFixed(1), r: dot.r.toFixed(2), style: { opacity: dot.o.toFixed(2) } }))),
       // rings + month labels
-      index.months.map((month, ring) => h('g', { key: month.key, className: 'pg-star-ring' },
-        h('circle', { className: 'pg-star-ring-circle', cx: CX, cy: CY, r: INNER_R + ring * RING_STEP }),
-        h('text', { className: 'pg-star-ring-label', x: CX, y: CY - INNER_R - ring * RING_STEP - 4, textAnchor: 'middle' }, month.label))),
-      h('line', { className: 'pg-star-axis', x1: CX - 6, y1: CY, x2: CX + 6, y2: CY }),
-      h('line', { className: 'pg-star-axis', x1: CX, y1: CY - 6, x2: CX, y2: CY + 6 }),
+      index.months.map((month, ring) => h('g', { key: month.key, className: 'pg-sm-ring' },
+        h('circle', { className: 'pg-sm-ring-circle', cx: CX, cy: CY, r: INNER_R + ring * RING_STEP }),
+        h('text', { className: 'pg-sm-ring-label', x: CX, y: CY - INNER_R - ring * RING_STEP - 4, textAnchor: 'middle' }, month.label))),
+      h('line', { className: 'pg-sm-axis', x1: CX - 6, y1: CY, x2: CX + 6, y2: CY }),
+      h('line', { className: 'pg-sm-axis', x1: CX, y1: CY - 6, x2: CX, y2: CY + 6 }),
       // dated stars, ordered ring by ring
       ...dated.map((star) => {
         const [x, y] = position(star, CX, CY);
-        const selected = selection === star.id;
-        const dimmed = !visible.has(star.id);
-        return h('g', {
-          key: star.id, className: 'pg-star', 'data-star': true, 'data-challenge-id': star.id,
-          'data-selected': selected || undefined, 'data-dimmed': dimmed || undefined,
-          tabIndex: 0, role: 'button', 'aria-pressed': selected,
-          'aria-label': msg(`${star.title} · 提交 ${star.count} 次 · ${star.month ?? ''}`,
-            `${star.title} · ${star.count} submissions · ${star.month ?? ''}`),
-          onClick: () => pick(star.id), onMouseEnter: () => setHoveredId(star.id), onMouseLeave: () => setHoveredId(undefined),
-          onFocus: () => setFocusedId(star.id), onBlur: () => setFocusedId(undefined),
-          onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(star.id); } },
-        },
-          h('path', { className: 'pg-star-shape', d: starPath(STAR_R[star.size]), transform: `translate(${x} ${y})` }),
-          h('title', null, msg(`${star.title} · 提交 ${star.count} 次`, `${star.title} · ${star.count} submissions`)));
+        return starNode({ star, x, y, r: STAR_R[star.size], selected: selection === star.id, dimmed: !visible.has(star.id), handlers: bind(star) });
       }),
       // unknown-time zone
-      unknown.length ? h('g', { className: 'pg-star-unknown' },
-        h('rect', { className: 'pg-star-zone-rect', x: UNKNOWN_BOX.x, y: UNKNOWN_BOX.y, width: UNKNOWN_BOX.w, height: UNKNOWN_BOX.h, rx: 8 }),
-        h('text', { className: 'pg-star-zone-label', x: UNKNOWN_BOX.x + 10, y: UNKNOWN_BOX.y + 16 }, msg('时间未知', 'Time unknown')),
+      unknown.length ? h('g', { className: 'pg-sm-unknown' },
+        h('rect', { className: 'pg-sm-zone-rect', x: UNKNOWN_BOX.x, y: UNKNOWN_BOX.y, width: UNKNOWN_BOX.w, height: UNKNOWN_BOX.h, rx: 8 }),
+        h('text', { className: 'pg-sm-zone-label', x: UNKNOWN_BOX.x + 10, y: UNKNOWN_BOX.y + 16 }, msg('时间未知', 'Time unknown')),
         ...unknown.map((star, i) => {
           const x = UNKNOWN_BOX.x + 24 + i * 40;
           const y = UNKNOWN_BOX.y + 32;
-          const selected = selection === star.id;
-          return h('g', {
-            key: star.id, className: 'pg-star', 'data-star': true, 'data-challenge-id': star.id, 'data-unknown': true,
-            'data-selected': selected || undefined, tabIndex: 0, role: 'button', 'aria-pressed': selected,
-            'aria-label': msg(`${star.title} · 提交 ${star.count} 次 · 时间未知`, `${star.title} · ${star.count} submissions · time unknown`),
-            onClick: () => pick(star.id), onFocus: () => setFocusedId(star.id), onBlur: () => setFocusedId(undefined),
-            onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(star.id); } },
-          },
-            h('path', { className: 'pg-star-shape', d: starPath(STAR_R[star.size]), transform: `translate(${x} ${y})` }),
-            h('title', null, star.title));
+          return starNode({ star, x, y, r: UNKNOWN_R, selected: selection === star.id, dimmed: false, unknown: true, handlers: bind(star) });
         })) : null,
-      // label for the hovered / focused / selected star (selected by default)
+      // label for the hovered / focused / selected star (selected by default):
+      // outlined title + mono tabular metrics sub-line
       labeledStar ? (() => {
         const [x, y] = labeledStar.dated ? position(labeledStar, CX, CY) : [UNKNOWN_BOX.x + 24, UNKNOWN_BOX.y + 32];
         const anchor = x > CX ? 'end' : 'start';
         const dx = x > CX ? -14 : 14;
-        return h('text', { className: 'pg-star-hint', x: x + dx, y, textAnchor: anchor }, hint);
+        return h('g', { className: 'pg-sm-hint' },
+          h('text', { className: 'pg-sm-hint-title', x: x + dx, y, textAnchor: anchor }, labeledStar.title),
+          h('text', { className: 'pg-sm-hint-sub', x: x + dx, y: y + 13, textAnchor: anchor },
+            metrics(labeledStar) + (labeledStar.hasFinal
+              ? msg(` · 有最终分 ${labeledStar.finalCount} 次`, ` · ${labeledStar.finalCount} attempts with final score`)
+              : '')));
       })() : null),
-    h('figcaption', { className: 'pg-star-legend' },
-      h('span', { className: 'pg-star-legend-item' }, h('span', { className: 'pg-star-legend-swatch pg-star-legend-filled', 'aria-hidden': true }), msg('有最终分', 'Has final score')),
-      h('span', { className: 'pg-star-legend-item' }, h('span', { className: 'pg-star-legend-swatch pg-star-legend-hollow', 'aria-hidden': true }), msg('暂无最终分', 'No final score yet')),
-      h('span', { className: 'pg-star-legend-item' }, h('span', { className: 'pg-star-legend-swatch pg-star-legend-small', 'aria-hidden': true }), msg('1 / 2–4 / 5+ 次提交', '1 / 2–4 / 5+ submissions')),
-      h('span', { className: 'pg-star-legend-item' }, msg('环由内到外按月份由早到晚', 'Rings run earliest to latest month outward'))));
+    // HTML hover pill (never an inline SVG <title>), anchored top-left
+    labeledStar ? h('div', { className: 'pg-sm-hover-pill', role: 'status' },
+      h('div', { className: 'pg-sm-hover-title' }, labeledStar.title),
+      h('div', { className: 'pg-sm-hover-series' },
+        labeledStar.competitions.length ? labeledStar.competitions.join(' · ') : msg('无赛事标签', 'No competition tags')),
+      h('div', { className: 'pg-sm-hover-metrics' },
+        metrics(labeledStar),
+        labeledStar.hasFinal
+          ? msg(` · 有最终分 ${labeledStar.finalCount} 次`, ` · ${labeledStar.finalCount} attempts with final score`)
+          : msg(' · 暂无最终分', ' · no final score yet'))) : null,
+    // floating legend overlay, bottom-left of the stage
+    h('figcaption', { className: 'pg-sm-legend' },
+      h('span', { className: 'pg-sm-legend-item' }, h('span', { className: 'pg-sm-legend-dot', 'data-tone': 'done', 'aria-hidden': true }), msg('有最终分', 'Has final score')),
+      h('span', { className: 'pg-sm-legend-item' }, h('span', { className: 'pg-sm-legend-dot', 'data-tone': 'pending', 'aria-hidden': true }), msg('暂无最终分', 'No final score yet')),
+      h('span', { className: 'pg-sm-legend-item' }, msg('1 / 2–4 / 5+ 次提交', '1 / 2–4 / 5+ submissions')),
+      h('span', { className: 'pg-sm-legend-item' }, msg('环由内到外按月份由早到晚', 'Rings run earliest to latest month outward'))));
 }
