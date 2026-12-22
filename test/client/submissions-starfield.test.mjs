@@ -212,6 +212,7 @@ test('[starfield] SubmitPage mounts 参赛星海 as 3rd subview, loads atlas_sch
   tree = mounted.update();
   const submitMain = f.find(tree, (n) => n.props?.['data-view'] !== undefined);
   assert.equal(submitMain.props['data-view'], 'scores');
-  const challengeSelect = f.find(tree, (n) => n.type === 'select');
+  const challengeSelect = f.find(tree, (n) => n.type === 'select' && n.props.value === 'new-p5-xrd');
+  assert.ok(challengeSelect, 'the challenge filter select carries the jumped challenge');
   assert.equal(challengeSelect.props.value, 'new-p5-xrd');
 });

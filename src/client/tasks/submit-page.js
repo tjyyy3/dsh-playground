@@ -19,6 +19,10 @@ import { ValidationContent, ValidationPanel } from './validation.js';
 import { validationActions } from './validation-state.js';
 import { validationStyles } from './validation-styles.js';
 import { StarfieldView } from '../starfield/view.js';
+import { ScoreTrail } from './score-trail.js';
+import { StarMap } from './star-map.js';
+import { useParticipantHistory } from './star-data.js';
+import { buildGroups, buildStarIndex, buildTrail, filterStars } from './star-model.js';
 
 const stages = () => [
   msg('任务创建', 'Task created'), msg('Agent 执行', 'Agent execution'), msg('请求提交', 'Request submission'),
@@ -675,7 +679,8 @@ function Scorecard({ row, comparison, query, account, active, openTask, onRefres
         'aria-label': msg('战绩摘要', 'Result summary') })) : null);
 }
 
-function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onAnalyzeScore, onSelectSubmission, renderFactorySlot }) {
+function ScoringPane({ history, account, challenge, status, query, attempts, tasks, owners, openTask, active, picked, setPicked, compare, setCompare, headingRef, validationFlow, openValidationController, onAnalyzeScore, onSelectSubmission, renderFactorySlot,
+  layout = 'list', participant, starIndex, starFilter, onLayoutChange }) {
   const scope = useRequestScope([account, query, active, history.accountInvalid]);
   const [updates, setUpdates] = React.useState({});
   const focusScore = React.useRef(null);
@@ -732,16 +737,72 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
     setPicked(null);
     setDismissed({ scope, challenge, status });
   };
-  return h('div', { className: 'pg-submit-scoring' },
-    h('dl', { className: 'pg-submit-totals' }, ...[
-      [msg('累计提交', 'Total submissions'), totals.total, msg('当前账号 · 所有赛题', 'Current account · All challenges')],
-      [msg('今天', 'Today'), totals.today, `${msg('北京时间', 'Beijing time')} ${totals.date ?? '—'}`],
-      [msg('已出最终分', 'Final scores'), totals.final, msg('平台已确认的最终结果', 'Final results confirmed by the platform')],
-      [msg('需处理', 'Needs attention'), totals.attention, msg('评测包未收到 · 上传未确认', 'Bundle missing · Upload unconfirmed')],
-    ].map(([label, value, hint]) => h('div', { key: label }, h('dt', null, label), h('dd', null, value ?? '—'), h('small', null, hint)))),
-    h('div', { className: 'pg-submit-scoring-grid', 'data-score-dismissed': !focused },
+  // Star-map layout (issue #256 V1). Selection is shared with the list through
+  // `picked`: the highlighted star is the explicitly picked submission's
+  // challenge, and clicking a star picks that challenge's latest final
+  // submission (or its latest one when no final score exists).
+  const selectedStarId = picked ? String(picked.challengeId ?? picked.target?.challengeId ?? '') : undefined;
+  const selectedStar = selectedStarId ? starIndex?.stars.find((star) => star.id === selectedStarId) : undefined;
+  const trail = selectedStar ? buildTrail(selectedStar) : undefined;
+  const pickStar = (id) => {
+    const star = starIndex?.stars.find((item) => item.id === id);
+    if (!star || !active || !table.isCurrent()) return;
+    const candidates = (loaded || []).filter((row) => String(row.attempt.challengeId ?? '') === id);
+    const finals = candidates.filter((row) => attemptScore(row.attempt).scoreIsFinal);
+    const latest = (finals.length ? finals : candidates)
+      .map((row) => ({ row, time: Date.parse(row.attempt.createdAt) }))
+      .sort((a, b) => (Number.isFinite(b.time) ? b.time : -Infinity) - (Number.isFinite(a.time) ? a.time : -Infinity))[0]?.row;
+    if (latest) pick(latest.attempt);
+  };
+  const pickTrailPoint = (attemptId) => {
+    const row = (loaded || []).find((item) => String(item.attempt.id) === String(attemptId));
+    if (row) pick(row.attempt);
+  };
+  const layoutToggle = h('div', { role: 'radiogroup', 'aria-label': msg('履历视图', 'History layout'), className: 'pg-star-layout-toggle' },
+    [['list', msg('列表', 'List')], ['star', msg('星图', 'Star map')]].map(([value, label]) =>
+      h('button', { key: value, type: 'button', role: 'radio', 'aria-checked': layout === value, 'data-layout': value,
+        className: 'pg-star-layout-option', onClick: () => { if (active && layout !== value) onLayoutChange?.(value); } }, label)));
+  const participantStatus = participant?.error
+    ? h('p', { className: 'pg-note', role: 'status' }, participant.error, ' ',
+      button(msg('重试', 'Retry'), () => participant.reload()))
+    : participant?.partial
+      ? h('p', { className: 'pg-note', role: 'status' }, msg('部分记录 · 星图结果可能不完整。', 'Partial records · the star map may be incomplete.'))
+      : participant?.source === 'sample'
+        ? h('p', { className: 'pg-note pg-star-sample-note' }, msg('示例数据 · 星图为合成样本，不代表真实平台成绩。', 'Sample data · the star map shows a synthetic sample, not real platform results.'))
+        : null;
+  const starHeader = selectedStar
+    ? h('div', { className: 'pg-star-header', 'data-star-header': true },
+      h('h3', null, selectedStar.title),
+      selectedStar.competitions.length ? h('div', { className: 'pg-star-tags' },
+        selectedStar.competitions.map((tag) => h('span', { key: tag, className: 'pg-badge pg-star-tag' }, tag))) : null,
+      h('dl', { className: 'pg-star-stats' },
+        h('div', null, h('dt', null, msg('首次提交', 'First submission')),
+          h('dd', null, selectedStar.firstAt !== undefined ? displayTime(new Date(selectedStar.firstAt).toISOString()) : '—')),
+        h('div', null, h('dt', null, msg('提交次数', 'Submissions')), h('dd', null, String(selectedStar.count))),
+        ...((trail?.lanes ?? []).map((lane) => h('div', { key: lane.key },
+          h('dt', null, lane.scoreMax ? msg(`满分 ${lane.scoreMax}`, `Max ${lane.scoreMax}`) : msg('满分未知', 'Unknown max')),
+          h('dd', null, msg(`最高 ${formatAttemptScore(lane.best?.score, lane.scoreMax)} · 最近 ${formatAttemptScore(lane.latest?.score, lane.scoreMax)}`,
+            `Best ${formatAttemptScore(lane.best?.score, lane.scoreMax)} · Latest ${formatAttemptScore(lane.latest?.score, lane.scoreMax)}`)))))),
+      trail?.undated ? h('p', { className: 'pg-note' }, msg(`${trail.undated} 条提交缺少时间，未计入轨迹。`, `${trail.undated} submissions without a time are excluded from the trail.`)) : null)
+    : h('div', { className: 'pg-star-header' },
+      h('h3', null, msg('尚未选择赛题', 'No challenge selected')),
+      h('p', { className: 'pg-note' }, msg('点击星图上的赛题查看提交详情。', 'Click a star on the map to inspect its submissions.')));
+  const scorecard = focused ? h(Scorecard, { row: focused, comparison, query, account, active, openTask, headingRef, onClose: close,
+    validationFlow, openValidationController, onAnalyzeScore, invalidateReader: history.invalidateReader, openEarlier: (attempt) => pick(attempt, true), renderFactorySlot,
+    onRefresh: (value) => {
+      if (!scope.isCurrent()) return;
+      setUpdates((previous) => ({ scope, items: { ...(previous.scope === scope ? previous.items : {}),
+        [rowKey(value)]: { observation: focused.observation, attempt: value } } }));
+    } }) : null;
+  const totalsDl = h('dl', { className: 'pg-submit-totals' }, ...[
+    [msg('累计提交', 'Total submissions'), totals.total, msg('当前账号 · 所有赛题', 'Current account · All challenges')],
+    [msg('今天', 'Today'), totals.today, `${msg('北京时间', 'Beijing time')} ${totals.date ?? '—'}`],
+    [msg('已出最终分', 'Final scores'), totals.final, msg('平台已确认的最终结果', 'Final results confirmed by the platform')],
+    [msg('需处理', 'Needs attention'), totals.attention, msg('评测包未收到 · 上传未确认', 'Bundle missing · Upload unconfirmed')],
+  ].map(([label, value, hint]) => h('div', { key: label }, h('dt', null, label), h('dd', null, value ?? '—'), h('small', null, hint))));
+  const listGrid = h('div', { className: 'pg-submit-scoring-grid', 'data-score-dismissed': !focused },
       h('section', { className: 'pg-submit-table-card', 'aria-label': msg('提交历史', 'Submission history') },
-        h('header', null, h('h2', null, msg('提交历史', 'Submission history')), h('small', null, description()),
+        h('header', null, h('h2', null, msg('提交历史', 'Submission history')), layoutToggle, h('small', null, description()),
           loaded ? h('span', { className: 'pg-submit-kicker' },
             history.busy ? msg('正在刷新…', 'Refreshing…') : h(React.Fragment, null, msg(`已加载 ${loaded.length}`, `Loaded ${loaded.length}`), totals.total == null ? '' : ` / ${totals.total}`)) : null),
         h(HistoryNotice, { history }),
@@ -772,13 +833,22 @@ function ScoringPane({ history, account, challenge, status, query, attempts, tas
           })))),
         loaded?.length && !filtered.length ? h('p', { className: 'pg-note' }, msg('已加载记录中没有匹配的提交。', 'No matching submissions in the loaded history.')) : null,
         history.nextCursor ? h('footer', null, button(loadMoreLabel(history.busy), history.loadMore, { disabled: history.busy })) : null),
-      focused ? h(Scorecard, { row: focused, comparison, query, account, active, openTask, headingRef, onClose: close,
-        validationFlow, openValidationController, onAnalyzeScore, invalidateReader: history.invalidateReader, openEarlier: (attempt) => pick(attempt, true), renderFactorySlot,
-        onRefresh: (value) => {
-          if (!scope.isCurrent()) return;
-          setUpdates((previous) => ({ scope, items: { ...(previous.scope === scope ? previous.items : {}),
-            [rowKey(value)]: { observation: focused.observation, attempt: value } } }));
-        } }) : null));
+      scorecard);
+  const starLayout = h('div', { className: 'pg-submit-scoring-grid pg-star-layout', 'data-score-dismissed': !focused },
+    h('section', { className: 'pg-submit-table-card', 'aria-label': msg('提交历史', 'Submission history') },
+      h('header', null, h('h2', null, msg('提交历史', 'Submission history')), layoutToggle, h('small', null, description()),
+        loaded ? h('span', { className: 'pg-submit-kicker' },
+          history.busy ? msg('正在刷新…', 'Refreshing…') : msg(`已加载 ${loaded.length}`, `Loaded ${loaded.length}`)) : null),
+      h('div', { className: 'pg-star-map-box' },
+        starIndex ? h(StarMap, { index: starIndex, selection: selectedStarId, filters: starFilter, onSelect: pickStar }) : null)),
+    focused ? h('div', { className: 'pg-star-detail' },
+      starHeader,
+      selectedStar ? h(ScoreTrail, { trail, selectedId: focused?.attempt?.id, onSelect: pickTrailPoint }) : null,
+      scorecard) : null);
+  return h('div', { className: 'pg-submit-scoring' },
+    totalsDl,
+    participantStatus,
+    layout === 'star' ? starLayout : listGrid);
 }
 
 export function SubmitPage({ active, account, accountName, authStatus, authRevision, platformBase, destination, resolution, destinationError, owners, taskSessions, archivedTasks, workspaces, archive, byId, projections, selected, select,
@@ -802,6 +872,7 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
   const [requestedReview, setRequestedReview] = React.useState(null);
   const [comparison, setComparison] = React.useState({});
   const [filtersByAccount, setFilters] = React.useState({});
+  const [layoutByAccount, setLayout] = React.useState({});
   const scoreHeading = React.useRef(null);
   const scoresTab = React.useRef(null);
   const destinationAlert = React.useRef(null);
@@ -866,6 +937,12 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
   const viewScope = useRequestScope([active, accountScope, view, selected, destination, resolution?.kind]);
   const feedback = taskFeedback?.(viewScope) ?? { announcement, openError, archiveError, archiveBusy: archive?.busy };
   const history = useHistory(query, scoreActive, { account, authRevision, platformBase }, 6);
+  // Participation history for the star map (issue #256 V1, sample provider).
+  const participant = useParticipantHistory(query, scoreActive, { account, authRevision, platformBase });
+  const participantGroups = React.useMemo(() => buildGroups(participant.items), [participant.items]);
+  const starIndex = React.useMemo(
+    () => buildStarIndex(participantGroups, { now: participant.loadedAt }),
+    [participantGroups, participant.loadedAt]);
   const session = byId[selected];
   const reviewRoute = arrived ? { id: destination.validationId, scope: validationFlow?.scope } : requestedReview;
   const sameReviewScope = reviewRoute?.scope === validationFlow?.scope;
@@ -882,7 +959,16 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
     ? { id: reviewed.id, taskId: reviewed.taskId, taskLabel: reviewed.taskLabel,
       artifact: reviewed.result.artifact, completedAt: reviewed.completedAt } : undefined;
   const archived = archivedTasks.some(({ id }) => id === selected);
-  const { challenge: activeChallenge = '', status: activeStatus = '' } = filtersByAccount.scope === accountScope ? filtersByAccount : {};
+  const { challenge: activeChallenge = '', status: activeStatus = '', search: activeSearch = '', competition: activeCompetition = '' } = filtersByAccount.scope === accountScope ? filtersByAccount : {};
+  const activeLayout = layoutByAccount.scope === accountScope ? layoutByAccount.layout ?? 'list' : 'list';
+  const setLayoutState = (next) => setLayout({ scope: accountScope, layout: next });
+  const updateFilters = (change) => {
+    if (scoreActive && viewScope.isCurrent()) setFilters({ scope: accountScope, challenge: activeChallenge,
+      status: activeStatus, search: activeSearch, competition: activeCompetition, ...change });
+  };
+  const starFilter = React.useMemo(
+    () => filterStars(starIndex, { search: activeSearch, competition: activeCompetition }),
+    [starIndex, activeSearch, activeCompetition]);
   const tasks = [...taskSessions, ...archivedTasks].map((task) => projections?.[task.id]?.state === 'ready'
     ? { ...task, projectionValues: projections[task.id].values } : task);
   const workspaceOf = (item, task) => workspaces?.find((workspace) => (item.workspaceId && workspace.workspaceId === item.workspaceId)
@@ -970,14 +1056,25 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
   const challengeOptions = history.challengeTitles
     ? history.challengeTitles.map(([id, entry]) => [id, msg(entry?.titleZh || entry?.title, entry?.title || entry?.titleZh)])
     : history.challenges || [...new Map((history.items || []).map((item) => [item.challengeId, attemptChallengeTitle(item)])).entries()];
+  const competitionOptions = [...(starIndex?.competitions ?? [])].sort();
+  const starCountsLabel = starFilter
+    ? `${msg('赛题', 'Challenges')} ${starFilter.challengeCount} · ${msg('提交', 'Submissions')} ${starFilter.attemptCount}` : '';
   const filters = view === 'scores' && verified ? h('div', { className: 'pg-submit-filters' },
-    h('label', null, msg('赛题', 'Challenge'), h('select', { value: activeChallenge, onChange: (event) => { if (scoreActive && viewScope.isCurrent()) setFilters({ scope: accountScope, challenge: event.target.value, status: activeStatus }); } },
+    h('span', { className: 'pg-submit-star-counts', 'data-star-counts': true, title: msg('当前筛选下的赛题与提交数量', 'Challenges and submissions under the current filters') }, starCountsLabel),
+    h('label', null, msg('搜索赛题', 'Search challenges'), h('input', { type: 'search', value: activeSearch,
+      placeholder: msg('标题或 ID', 'Title or ID'),
+      onChange: (event) => updateFilters({ search: event.target.value }) })),
+    h('label', null, msg('赛事', 'Competition'), h('select', { value: activeCompetition,
+      onChange: (event) => updateFilters({ competition: event.target.value }) },
+      h('option', { value: '' }, msg('全部赛事', 'All competitions')),
+      ...competitionOptions.map((id) => h('option', { key: id, value: id }, id)))),
+    h('label', null, msg('赛题', 'Challenge'), h('select', { value: activeChallenge, onChange: (event) => updateFilters({ challenge: event.target.value }) },
       h('option', { value: '' }, msg('全部赛题', 'All challenges')),
       ...challengeOptions.map(([id, title]) => h('option', { key: id, value: id }, title || id)))),
-    h('label', null, msg('状态', 'Status'), h('select', { value: activeStatus, onChange: (event) => { if (scoreActive && viewScope.isCurrent()) setFilters({ scope: accountScope, challenge: activeChallenge, status: event.target.value }); } },
+    ...(activeLayout === 'list' ? [h('label', { key: 'status' }, msg('状态', 'Status'), h('select', { value: activeStatus, onChange: (event) => updateFilters({ status: event.target.value }) },
       ...[['', msg('全部', 'All')], ['final', msg('评分完成', 'Scored')], ['evaluating', msg('评测中', 'Evaluating')], ['missing', msg('未收到评测包', 'Bundle missing')],
         ['failed', msg('未通过', 'Failed')], ['created', msg('上传未确认', 'Upload unconfirmed')], ['attention', msg('待处理', 'Needs attention')],
-        ['other', msg('其他', 'Other')]].map(([value, label]) => h('option', { key: value, value }, label)))),
+        ['other', msg('其他', 'Other')]].map(([value, label]) => h('option', { key: value, value }, label))))] : []),
     h('button', {
       type: 'button',
       className: 'pg-button pg-submit-refresh',
@@ -1048,6 +1145,7 @@ export function SubmitPage({ active, account, accountName, authStatus, authRevis
           : msg('暂时无法确认账号，请在连接设置中重新检测。', 'Could not verify the account. Check sign-in again in Connection settings.'))
       : h(ScoringPane, { key: JSON.stringify([account, authRevision]), account, history, challenge: activeChallenge, status: activeStatus, query, attempts: store.attempts, tasks, owners, active: scoreActive,
       openTask, validationFlow, openValidationController, onAnalyzeScore, onSelectSubmission, renderFactorySlot, headingRef: scoreHeading, picked: arrived && !failed && !pending ? destination.attempt : pickedAttempt,
+      layout: activeLayout, participant, starIndex, starFilter, onLayoutChange: setLayoutState,
       setPicked: pickScore,
       compare: !arrived && comparison.scope === accountScope ? comparison.keys : [], setCompare: (change) =>
         setComparison((previous) => ({ scope: accountScope, keys: typeof change === 'function' ? change(previous.scope === accountScope ? previous.keys : []) : change })) }));
