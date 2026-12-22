@@ -42,7 +42,7 @@ function laneChart({ lane, selectedId, onSelect }) {
   return h('svg', { className: 'pg-sm-lane', viewBox: `0 0 ${W} ${H}`, role: 'img',
     'aria-label': msg(`得分轨迹：${label}`, `Score trail: ${label}`) },
     h('text', { className: 'pg-sm-lane-label', x: PAD.l, y: 12 }, label),
-    h('line', { className: 'pg-sm-axis', x1: PAD.l, y1: PAD.t, x2: PAD.l, y2: H - PAD.b }),
+    h('line', { className: 'pg-sm-trail-axis', x1: PAD.l, y1: PAD.t, x2: PAD.l, y2: H - PAD.b }),
     h('text', { className: 'pg-sm-tick', x: PAD.l - 5, y: PAD.t + 4, textAnchor: 'end' }, axisLabel),
     h('text', { className: 'pg-sm-tick', x: PAD.l - 5, y: H - PAD.b, textAnchor: 'end' }, '0'),
     step ? h('path', { className: 'pg-sm-step', d: step }) : null,

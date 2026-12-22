@@ -334,7 +334,7 @@ export const submitCss = `
   .pg-sm-point:focus-visible .pg-sm-dot { stroke:var(--pg-accent); stroke-width:3; }
   .pg-sm-record { fill:var(--pg-sm-done); }
   .pg-sm-lane-label { fill:var(--pg-sm-muted); font:500 11px var(--pg-font-mono); }
-  .pg-sm-axis { stroke:var(--pg-line); }
+  .pg-sm-trail-axis { stroke:var(--pg-line); }
   .pg-sm-tick { fill:var(--pg-sm-muted); font:500 9px var(--pg-font-mono); font-variant-numeric:tabular-nums; }
   .pg-sm-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
   .pg-sm-metric-box { padding:8px 10px; border:1px solid var(--pg-line); border-radius:8px; background:var(--pg-inset); text-align:center; }
