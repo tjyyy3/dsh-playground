@@ -158,11 +158,11 @@ function facilitiesBundle(published = false) {
     ];
     const hR = ${published ? '"facility-new"' : 'null'};
     const xJ = [
-      {code: "Q01", period: "p1", direction: "microscopy", challengeId: "facility-z", title: {zh: "样品分析"}},
-      {code: "Q02", period: "p2", direction: "imaging", challengeId: "facility-future"},
-      {code: "Q03", period: "p1", direction: "imaging", challengeId: "facility-a"},
-      {code: "Q04", period: "p2", direction: "microscopy", challengeId: hR},
-      {code: "Q05", period: "p1", direction: "imaging", challengeId: null},
+      {code: "Q01", period: "p1", direction: "microscopy", challengeId: "facility-z", title: {zh: "样品分析"}, summary: {zh: "样品分析摘要", en: "Sample summary"}, facts: {zh: "要点"}},
+      {code: "Q02", period: "p2", direction: "imaging", challengeId: "facility-future", summary: {zh: "成像摘要", en: "Imaging summary"}, facts: {zh: "要点"}},
+      {code: "Q03", period: "p1", direction: "imaging", challengeId: "facility-a", summary: {zh: "成像二摘要"}, facts: {zh: "要点"}},
+      {code: "Q04", period: "p2", direction: "microscopy", challengeId: hR, summary: {zh: "显微二摘要"}, facts: {zh: "要点"}},
+      {code: "Q05", period: "p1", direction: "imaging", challengeId: null, summary: {zh: "待公布"}, facts: {zh: "要点"}},
     ];
     const decoy = [{code: "Q01", period: "p1", challengeId: "unrelated"}];
   `;
@@ -1290,9 +1290,17 @@ test('decodes live-shaped Future Industries bundle alongside Scientific Faciliti
     '{id: "future-industries", track: "knight", startAt: vc, endAt: vu, ...IA(), title: "未来产业专项赛", description: "", enterTarget: "competition/FutureIndustries"},',
   );
 
-  // 1. Live single-period bundle without `period` on questions decodes BOTH scientific-facilities and future-industries cleanly.
-  const combined = await readBundle(facilitiesBundle(true) + liveFutureSource + combinedOverview);
-  assert.deepEqual(combined[scientificFacilities], { periods: publishedFacilitiesPeriods });
+  // 1. Live single-period bundle without `period` on questions (and with `summary` + `facts` on SF questions,
+  // matching live index-arxMfBuI.js) decodes BOTH scientific-facilities and future-industries cleanly.
+  const sfDirections = `
+    const cg = [
+      {key: "microscopy", sources: [{zh: "装置一"}], title: {zh: "显微", en: "Microscopy"}},
+      {key: "imaging", sources: [{zh: "装置二"}], title: {zh: "成像", en: "Imaging"}},
+    ];
+  `;
+  const combined = await readBundle(facilitiesBundle(true) + sfDirections + liveFutureSource + combinedOverview);
+  assert.deepEqual(combined[scientificFacilities].periods.map(({ slug, challengeIds }) => ({ slug, challengeIds })),
+    publishedFacilitiesPeriods.map(({ slug, challengeIds }) => ({ slug, challengeIds })));
   assert.deepEqual(combined[futureIndustries], {
     periods: [{
       slug: '1',
@@ -1308,10 +1316,53 @@ test('decodes live-shaped Future Industries bundle alongside Scientific Faciliti
     }],
   });
 
-  // 2. Future multi-period bundle with optional `period` field on questions decodes cleanly alongside Scientific Facilities.
+  // 2. Future multi-period bundle with optional `period` field on questions decodes cleanly alongside Scientific Facilities,
+  // including when both question tables share `period` + `summary` without `facts`/`resources`/`dailyLimit` (separated by direction ownership).
   const multiPeriod = await readBundle(facilitiesBundle(true) + sfPeriodJoin + futureIndustriesBundle(true));
   assert.deepEqual(multiPeriod[scientificFacilities], { periods: publishedFacilitiesPeriods });
   assert.deepEqual(multiPeriod[futureIndustries], { periods: extendedFutureIndustriesPeriods });
+
+  const structuralOverlap = `
+    const rQ = [{key: "p1", name: {zh: "第一期"}, openAt: "2026-11-13T20:00:00+08:00", endAt: "2026-11-14T20:00:00+08:00"}];
+    const cg = [{key: "microscopy", sources: [{zh: "装置"}], title: {zh: "显微", en: "Microscopy"}}];
+    const xJ = [{code: "Q01", period: "p1", direction: "microscopy", challengeId: "sf-overlap-1", summary: {zh: "SF摘要"}}];
+    function sfJoin() { return rQ.map((p) => xJ.filter((q) => q.period === p.key)); }
+    const Lm = [{key: "p1", name: {zh: "预赛阶段", en: "Preliminary round"}, openAt: "2026-12-21T20:00+08:00", endAt: "2026-12-28T20:00+08:00"}];
+    const $S = [{key: "quantum", title: {zh: "量子计算", en: "Quantum computing"}, summary: {zh: "量子"}}];
+    const Fb = [{code: "F01", period: "p1", direction: "quantum", challengeId: "fi-overlap-1", summary: {zh: "FI摘要"}}];
+    function fiJoin() { return Lm.map((p) => Fb.filter((q) => q.period === p.key)); }
+  `;
+  const overlapped = await readBundle(structuralOverlap);
+  assert.deepEqual(overlapped[scientificFacilities].periods[0].challengeIds, ['sf-overlap-1']);
+  assert.deepEqual(overlapped[futureIndustries].periods[0].challengeIds, ['fi-overlap-1']);
+
+  // Overlapping direction keys between SF and FI direction tables fail closed for both.
+  const ambiguousDirections = structuralOverlap.replace('key: "quantum"', 'key: "microscopy"').replace('direction: "quantum"', 'direction: "microscopy"');
+  const ambiguousDirsResult = await readBundle(ambiguousDirections);
+  assert.deepEqual(ambiguousDirsResult[scientificFacilities], unavailable);
+  assert.deepEqual(ambiguousDirsResult[futureIndustries], unavailable);
+
+  // Cross-contest period ownership conflict: if SF join and FI overview card claim the exact same period table, BOTH fail closed.
+  const crossContestConflict = facilitiesBundle(true) + sfPeriodJoin + liveFutureSource.slice(liveFutureSource.indexOf('const $S')) + overviewSource(
+    '{id: "future-industries", track: "knight", startAt: "2026-12-21T20:00+08:00", endAt: fmt(rQ), ...status(), title: "未来产业专项赛", description: "", enterTarget: "competition/FutureIndustries"},',
+  );
+  const crossConflictResult = await readBundle(crossContestConflict);
+  assert.deepEqual(crossConflictResult[scientificFacilities], unavailable);
+  assert.deepEqual(crossConflictResult[futureIndustries], unavailable);
+
+  // Sole period table with NO ownership signals fails closed when the other contest is also present in the bundle.
+  const soleNoSignalSfPresent = facilitiesBundle(true) + liveFutureSource.slice(liveFutureSource.indexOf('const $S'));
+  const soleNoSignalResult = await readBundle(soleNoSignalSfPresent);
+  assert.deepEqual(soleNoSignalResult[scientificFacilities], unavailable);
+  assert.deepEqual(soleNoSignalResult[futureIndustries], unavailable);
+
+  // Invalid calendar dates (zoned and date-only) fail closed for both Scientific Facilities and Future Industries.
+  for (const badDate of ['2027-02-30T20:00+08:00', '2027-02-30']) {
+    const badFi = await readBundle(liveFutureSource.replace('2026-12-28T20:00+08:00', badDate));
+    assert.deepEqual(badFi[futureIndustries], unavailable, `FI invalid calendar date ${badDate}`);
+    const badSf = await readBundle(facilitiesBundle(true).replace('2026-12-10T20:00:00+08:00', badDate));
+    assert.deepEqual(badSf[scientificFacilities], unavailable, `SF invalid calendar date ${badDate}`);
+  }
 
   // 3. Fail-closed cases: multi-period without `period` field on questions, ambiguous period tables,
   // conflicting join vs overview signals, sole period table owned by Scientific Facilities, and ambiguous/incomplete directions.

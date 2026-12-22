@@ -386,6 +386,29 @@ test('the catalog query accepts a competition only by an id of the built-in tabl
   assert.deepEqual([directGroup.ok, directGroup.error.code, directGroup.error.reason], [false, 'invalid_argument', 'competition_has_no_groups']);
   assert.doesNotMatch(directPeriod.error.message, /[\u4e00-\u9fff]/);
   assert.doesNotMatch(directGroup.error.message, /[\u4e00-\u9fff]/);
+
+  // atlasPreview is a competition-level summary and rejects period/group in both schema validation and direct catalog calls.
+  const atlasPeriodIssue = schema.safeParse({ action: 'catalog', competition: 'future-industries', atlasPreview: true, period: '1' })
+    .error?.issues.find((issue) => issue.path.join('.') === 'period');
+  const atlasGroupIssue = schema.safeParse({ action: 'catalog', competition: 'future-industries', atlasPreview: true, group: 'fusion' })
+    .error?.issues.find((issue) => issue.path.join('.') === 'group');
+  assert.equal(atlasPeriodIssue?.message, 'atlasPreview_does_not_accept_period');
+  assert.equal(atlasGroupIssue?.message, 'atlasPreview_does_not_accept_group');
+  const directAtlasPeriod = await directServices.get('playgroundQueries').query(
+    { action: 'catalog', competition: 'future-industries', atlasPreview: true, period: '2' }, new AbortController().signal,
+  );
+  const directAtlasGroup = await directServices.get('playgroundQueries').query(
+    { action: 'catalog', competition: 'future-industries', atlasPreview: true, group: 'fusion' }, new AbortController().signal,
+  );
+  const directAtlasSeasonGroup = await directServices.get('playgroundQueries').query(
+    { action: 'catalog', competition: 'knight-s4', atlasPreview: true, group: 'r8' }, new AbortController().signal,
+  );
+  assert.deepEqual([directAtlasPeriod.ok, directAtlasPeriod.error.code, directAtlasPeriod.error.reason],
+    [false, 'invalid_argument', 'atlasPreview_does_not_accept_period']);
+  assert.deepEqual([directAtlasGroup.ok, directAtlasGroup.error.code, directAtlasGroup.error.reason],
+    [false, 'invalid_argument', 'atlasPreview_does_not_accept_group']);
+  assert.deepEqual([directAtlasSeasonGroup.ok, directAtlasSeasonGroup.error.code, directAtlasSeasonGroup.error.reason],
+    [false, 'invalid_argument', 'atlasPreview_does_not_accept_group']);
   // Only the catalog action takes a competition; tag and challenge ids are not query fields.
   assert.equal(schema.safeParse({ action: 'auth', competition: 'agent' }).success, false);
   assert.equal(schema.safeParse({ action: 'catalog', tag: 'product-arena' }).success, false);
