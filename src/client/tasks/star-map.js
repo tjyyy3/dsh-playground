@@ -41,9 +41,10 @@ const sparkle = (x, y, s) => {
   return `M ${f(x)} ${f(y - s)} Q ${f(x)} ${f(y)} ${f(x + s)} ${f(y)} Q ${f(x)} ${f(y)} ${f(x)} ${f(y + s)} Q ${f(x)} ${f(y)} ${f(x - s)} ${f(y)} Q ${f(x)} ${f(y)} ${f(x)} ${f(y - s)} Z`;
 };
 
-const starNode = ({ star, x, y, r, selected, dimmed, unknown, handlers }) => h('g', {
+const starNode = ({ star, x, y, r, series, selected, dimmed, unknown, handlers }) => h('g', {
   key: star.id, className: 'pg-star', 'data-star': true, 'data-challenge-id': star.id,
   'data-tone': star.hasFinal ? 'done' : 'pending',
+  'data-series': series,
   'data-unknown': unknown || undefined,
   'data-selected': selected || undefined, 'data-dimmed': dimmed || undefined,
   tabIndex: 0, role: 'button', 'aria-pressed': selected,
@@ -62,6 +63,10 @@ export function StarMap({ index, selection, filters, onSelect }) {
   const [focusedId, setFocusedId] = React.useState(undefined);
   const [hoveredId, setHoveredId] = React.useState(undefined);
   const visible = new Set(filters?.visibleIds ?? index.stars.map((star) => star.id));
+  // Hue = competition series (stable palette order); fill = has a final score or not.
+  const SERIES_COUNT = 6;
+  const seriesOf = new Map((index.competitions ?? []).map((competition, i) => [competition, `s${i % SERIES_COUNT}`]));
+  const seriesAttr = (star) => (star.competitions?.length ? seriesOf.get(star.competitions[0]) : 'sx');
   const dated = index.stars.filter((star) => star.dated);
   const order = [...dated].sort((a, b) => a.ring - b.ring || a.angle - b.angle);
   const unknown = index.unknown;
@@ -106,7 +111,7 @@ export function StarMap({ index, selection, filters, onSelect }) {
       // dated stars, ordered ring by ring
       ...dated.map((star) => {
         const [x, y] = position(star, CX, CY);
-        return starNode({ star, x, y, r: STAR_R[star.size], selected: selection === star.id, dimmed: !visible.has(star.id), handlers: bind(star) });
+        return starNode({ star, x, y, r: STAR_R[star.size], series: seriesAttr(star), selected: selection === star.id, dimmed: !visible.has(star.id), handlers: bind(star) });
       }),
       // unknown-time zone
       unknown.length ? h('g', { className: 'pg-sm-unknown' },
@@ -115,7 +120,7 @@ export function StarMap({ index, selection, filters, onSelect }) {
         ...unknown.map((star, i) => {
           const x = UNKNOWN_BOX.x + 24 + i * 40;
           const y = UNKNOWN_BOX.y + 32;
-          return starNode({ star, x, y, r: UNKNOWN_R, selected: selection === star.id, dimmed: false, unknown: true, handlers: bind(star) });
+          return starNode({ star, x, y, r: UNKNOWN_R, series: seriesAttr(star), selected: selection === star.id, dimmed: false, unknown: true, handlers: bind(star) });
         })) : null,
       // label for the hovered / focused / selected star (selected by default):
       // outlined title + mono tabular metrics sub-line
@@ -142,8 +147,11 @@ export function StarMap({ index, selection, filters, onSelect }) {
           : msg(' · 暂无最终分', ' · no final score yet'))) : null,
     // floating legend overlay, bottom-left of the stage
     h('figcaption', { className: 'pg-sm-legend' },
-      h('span', { className: 'pg-sm-legend-item' }, h('span', { className: 'pg-sm-legend-dot', 'data-tone': 'done', 'aria-hidden': true }), msg('有最终分', 'Has final score')),
-      h('span', { className: 'pg-sm-legend-item' }, h('span', { className: 'pg-sm-legend-dot', 'data-tone': 'pending', 'aria-hidden': true }), msg('暂无最终分', 'No final score yet')),
+      ...(index.competitions ?? []).map((competition, i) => h('span', { className: 'pg-sm-legend-item', key: competition },
+        h('span', { className: 'pg-sm-legend-dot', 'data-series': `s${i % SERIES_COUNT}`, 'aria-hidden': true }), competition)),
+      index.stars.some((star) => !star.competitions?.length) ? h('span', { className: 'pg-sm-legend-item' },
+        h('span', { className: 'pg-sm-legend-dot', 'data-series': 'sx', 'aria-hidden': true }), msg('无赛事标签', 'No competition tags')) : null,
+      h('span', { className: 'pg-sm-legend-item' }, msg('实心=有最终分 · 空心=暂无', 'Filled = final score · hollow = none yet')),
       h('span', { className: 'pg-sm-legend-item' }, msg('1 / 2–4 / 5+ 次提交', '1 / 2–4 / 5+ submissions')),
       h('span', { className: 'pg-sm-legend-item' }, msg('环由内到外按月份由早到晚', 'Rings run earliest to latest month outward'))));
 }
