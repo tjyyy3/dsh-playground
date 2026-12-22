@@ -35,6 +35,12 @@ const position = (star, cx, cy) => {
   return [cx + radius * Math.cos(star.angle), cy + radius * Math.sin(star.angle)];
 };
 
+// Four-point star glyph (✦) centered at (x, y); matches the starfield's star badge.
+const sparkle = (x, y, s) => {
+  const f = (v) => v.toFixed(1);
+  return `M ${f(x)} ${f(y - s)} Q ${f(x)} ${f(y)} ${f(x + s)} ${f(y)} Q ${f(x)} ${f(y)} ${f(x)} ${f(y + s)} Q ${f(x)} ${f(y)} ${f(x - s)} ${f(y)} Q ${f(x)} ${f(y)} ${f(x)} ${f(y - s)} Z`;
+};
+
 const starNode = ({ star, x, y, r, selected, dimmed, unknown, handlers }) => h('g', {
   key: star.id, className: 'pg-star', 'data-star': true, 'data-challenge-id': star.id,
   'data-tone': star.hasFinal ? 'done' : 'pending',
@@ -49,7 +55,7 @@ const starNode = ({ star, x, y, r, selected, dimmed, unknown, handlers }) => h('
   h('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: r + 7, fill: 'transparent', pointerEvents: 'all' }),
   h('g', { className: 'pg-sm-visual' },
     h('circle', { className: 'pg-sm-core-bg', cx: x.toFixed(1), cy: y.toFixed(1), r }),
-    h('circle', { className: 'pg-sm-core', cx: x.toFixed(1), cy: y.toFixed(1), r: Math.max(2.6, r * 0.42) })),
+    h('path', { className: 'pg-sm-core', d: sparkle(x, y, r * 0.62) })),
   h('circle', { className: 'pg-sm-sel-ring', 'data-sel-ring': star.id, cx: x.toFixed(1), cy: y.toFixed(1), r: r + 7.5 }));
 
 export function StarMap({ index, selection, filters, onSelect }) {
