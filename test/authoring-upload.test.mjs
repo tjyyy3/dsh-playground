@@ -534,27 +534,38 @@ process.stderr.write("error: unknown option '--idempotency-key'\\n");
 process.exitCode = 1;
 `, { mode: 0o700 });
 
-  const cli = createPlaygroundCli({ command: cliPath });
+  // Real Windows Job Object supervisor execution is covered in test/cli.test.mjs; stub it here so
+  // five upload invocations do not compile C# via Add-Type five times on slow CI runners while
+  // still asserting that taskUploadPackage enables contain: true on Windows.
+  let containedLaunches = 0;
+  const cli = createPlaygroundCli({
+    command: cliPath,
+    launchWindowsJob: async (launch) => {
+      containedLaunches += 1;
+      return launch;
+    },
+  });
   const endpoint = 'https://confirmed.invalid/api/task-packages';
 
   const dry = await cli.taskUploadPlan({
     packagePath, visibility: 'private', target: 'https://configured.invalid/api', idempotencyKey: 'task-package:retry-key',
   });
   assert.equal(dry.status, 'dry_run');
+  assert.equal(containedLaunches, 0);
 
   const ok = await cli.taskUploadPackage({
-    packagePath, endpoint, visibility: 'private', idempotencyKey: 'task-package:good-key', token: account.token, timeout: 30000,
+    packagePath, endpoint, visibility: 'private', idempotencyKey: 'task-package:good-key', token: account.token, timeout: 10000,
   });
   assert.equal(ok.status, 'uploaded');
   assert.equal(ok.challenge_id, 7);
 
   const rejected = await cli.taskUploadPackage({
-    packagePath, endpoint, visibility: 'private', idempotencyKey: 'reject-403-key', token: account.token, timeout: 30000,
+    packagePath, endpoint, visibility: 'private', idempotencyKey: 'reject-403-key', token: account.token, timeout: 10000,
   });
   assert.deepEqual(rejected, { rejection: 403 });
 
   const retryable = await cli.taskUploadPackage({
-    packagePath, endpoint, visibility: 'private', idempotencyKey: 'retry-429-key', token: account.token, timeout: 30000,
+    packagePath, endpoint, visibility: 'private', idempotencyKey: 'retry-429-key', token: account.token, timeout: 10000,
   });
   assert.equal(retryable, null);
 
@@ -574,10 +585,11 @@ process.exitCode = 1;
   });
 
   for (const idempotencyKey of ['large-stdout', 'large-stderr']) {
-    const options = { packagePath, endpoint, visibility: 'private', idempotencyKey, token: account.token, timeout: 30000 };
+    const options = { packagePath, endpoint, visibility: 'private', idempotencyKey, token: account.token, timeout: 10000 };
     await assert.rejects(cli.taskUploadPlan(options), { code: 'cli_output_truncated' });
     assert.equal(await cli.taskUploadPackage(options), null);
   }
+  if (process.platform === 'win32') assert.equal(containedLaunches, 5);
 
   // Missing CLI -> cli_not_found; older CLI without upload-package/--idempotency-key -> cli_upload_unsupported.
   const missingCli = createPlaygroundCli({ command: join(root, 'does-not-exist.cjs') });
