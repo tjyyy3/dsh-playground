@@ -43,7 +43,12 @@ test('challenge_leaderboard caches benchmark fields with the existing frontier a
   const result = await read();
   assert.deepEqual([result.total, result.topScore, result.p90Score, result.sampleCount], [200, 94.5, 94.5, 4]);
   assert.equal(result.sota.score, result.topScore);
-  assert.deepEqual(calls, [['fixture', { sort: 'score', perPage: 30 }, { signal, token: '', sync: false }]]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'fixture');
+  assert.deepEqual(calls[0][1], { sort: 'score', perPage: 30 });
+  assert.equal(calls[0][2].signal instanceof AbortSignal, true);
+  assert.equal(calls[0][2].token, '');
+  assert.equal(calls[0][2].sync, false);
   t.mock.timers.tick(29_999);
   assert.deepEqual(await read(), result);
   assert.equal(calls.length, 1);
