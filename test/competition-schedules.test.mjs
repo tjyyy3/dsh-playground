@@ -1336,6 +1336,23 @@ test('decodes live-shaped Future Industries bundle alongside Scientific Faciliti
   assert.deepEqual(overlapped[scientificFacilities].periods[0].challengeIds, ['sf-overlap-1']);
   assert.deepEqual(overlapped[futureIndustries].periods[0].challengeIds, ['fi-overlap-1']);
 
+  // Distinct periods share p1. Only the SF card references the question table.
+  const missingSfDirections = `
+    const rQ = [{key: "p1", name: {zh: "第一期"}, openAt: "2026-11-13", endAt: "2026-11-14"}];
+    const sfQuestions = [{code: "Q1", period: "p1", direction: "fusion", challengeId: "sf-only"}];
+    ${liveFutureSource.slice(0, liveFutureSource.indexOf('const Fb'))}
+    function IA() { return Lm[0]; }
+  `;
+  const sfClaim = combinedOverview.replace('fmt(Math.max', 'fmt(sfQuestions, Math.max');
+  for (const source of [
+    missingSfDirections + combinedOverview,
+    missingSfDirections + sfClaim,
+    missingSfDirections.replace('code: "Q1"', 'code: "Q1", resources: "CPU"') + sfClaim,
+  ]) {
+    const result = await readBundle(source);
+    assert.deepEqual(result[futureIndustries], unavailable);
+  }
+
   // Overlapping direction keys between SF and FI direction tables fail closed for both.
   const ambiguousDirections = structuralOverlap.replace('key: "quantum"', 'key: "microscopy"').replace('direction: "quantum"', 'direction: "microscopy"');
   const ambiguousDirsResult = await readBundle(ambiguousDirections);

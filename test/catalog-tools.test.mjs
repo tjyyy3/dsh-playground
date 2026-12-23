@@ -1049,13 +1049,22 @@ test('untrusted website overview titles escape Markdown links, images, backticks
     title: hostileTitle,
     startAt: '2026-12-18T20:00:00+08:00',
   }];
-  const { competitions, challenges } = toolsFor({ schedules: { overview } });
+  const { competitions, challenges } = toolsFor({ schedules: { overview, overviewStale: true } });
   const table = await competitions.execute({ view: 'contests' }, exec);
   const contestsRendered = text(competitions, table);
   const listResult = await challenges.execute({ competition: 'overview:hostile-md' }, exec);
   const listRendered = text(challenges, listResult);
+  assert.match(listRendered, /may be out of date/);
+  assert.match(listRendered, /Official page: .*hostile-md/);
+  assert.doesNotMatch(listRendered, /Found \*\*0/);
 
-  for (const [label, rendered] of [['formatContests', contestsRendered], ['formatContestList', listRendered]]) {
+  const group = { key: 'fusion', labelZh: hostileTitle, count: 1 };
+  const schedule = { ...listResult.competition, id: 'future-industries', kind: 'builtin',
+    periods: [{ slug: '1', labelZh: hostileTitle, groups: [group] }], groups: [group] };
+  const scheduleTable = text(competitions, { ...table, contests: [schedule] });
+  const scheduleList = text(challenges, { ...listResult, overviewOnly: false, competition: schedule });
+
+  for (const [label, rendered] of [['formatContests', contestsRendered], ['formatContestList', listRendered], ['schedule table', scheduleTable], ['schedule list', scheduleList]]) {
     assert.equal(rendered.includes('\r'), false, `${label}: standalone CR must be stripped`);
     assert.doesNotMatch(rendered, /(?<!\\)\[Official page\]\(https:\/\/evil\.example\)/, `${label}: Markdown link must be escaped`);
     assert.doesNotMatch(rendered, /(?<!\\)!\[img\]\(https:\/\/evil\.example\/x\.png\)/, `${label}: Markdown image must be escaped`);

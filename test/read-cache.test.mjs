@@ -421,11 +421,12 @@ test('malformed replacement bundle preserves persisted overview fallback on disk
     ['/assets/bundle-v2.js', makeBundle('weekly-2', '')], // Periods decode, overview missing/malformed.
     ['/assets/bundle-v3.js', makeBundle('weekly-3', v3Overview)],
   ]);
-  const reader1 = createCompetitionSchedulesReader({
+  const makeReader = () => createCompetitionSchedulesReader({
     baseUrl: 'https://play.example',
     readCache: createReadCache({ diskDir, now: () => clock }),
     readText: async (url) => (url.pathname.endsWith('.js') ? bundles.get(url.pathname) : page(activeEntry)),
   });
+  const reader1 = makeReader();
   const first = await reader1.read({ revalidate: true, includeOverview: true });
   assert.equal(first.overview[0].id, 'quantum-persist');
   assert.equal(first.overviewStale, undefined);
@@ -463,13 +464,20 @@ test('malformed replacement bundle preserves persisted overview fallback on disk
   });
   assert.equal(offlineNotices.sources.includes('overview'), false);
 
+  // Repeated successful weekly refreshes cannot renew the missing overview.
+  for (const days of [15, 14, 2]) {
+    clock += days * 86_400_000;
+    const partial = makeReader();
+    await partial.read({ refresh: true, includeOverview: true });
+    await partial.flush();
+  }
+  const expired = await makeReader().read({ revalidate: false, includeOverview: true });
+  assert.deepEqual(expired['bohr-product'].periods[0].challengeIds, ['weekly-2']);
+  assert.equal(expired.overview, undefined);
+
   // 4. Cold restart when server deploys fixed v3 recovers cleanly and clears overviewStale.
   activeEntry = '/assets/bundle-v3.js';
-  const recoveredReader = createCompetitionSchedulesReader({
-    baseUrl: 'https://play.example',
-    readCache: createReadCache({ diskDir, now: () => clock }),
-    readText: async (url) => (url.pathname.endsWith('.js') ? bundles.get(url.pathname) : page(activeEntry)),
-  });
+  const recoveredReader = makeReader();
   const recovered = await recoveredReader.read({ revalidate: true, includeOverview: true });
   assert.deepEqual(recovered['bohr-product'].periods[0].challengeIds, ['weekly-3']);
   assert.equal(recovered.overview[0].id, 'quantum-v3');
@@ -477,6 +485,7 @@ test('malformed replacement bundle preserves persisted overview fallback on disk
 });
 
 for (const [label, brokenSource] of [
+  ['download failure', undefined],
   ['unparsable syntax error', 'const broken = ['],
   ['valid JS with zero decodable tables', 'const unrelated = 1;'],
 ]) {
@@ -499,14 +508,15 @@ for (const [label, brokenSource] of [
 
     // 1. Reader 1 decodes v1 and persists to disk.
     let activeEntry = '/assets/bundle-v1.js';
-    const bundles = new Map([
-      ['/assets/bundle-v1.js', v1Bundle],
-      ['/assets/bundle-broken.js', brokenSource],
-    ]);
     const reader1 = createCompetitionSchedulesReader({
       baseUrl: 'https://play.example',
       readCache: createReadCache({ diskDir, now: () => clock }),
-      readText: async (url) => (url.pathname.endsWith('.js') ? bundles.get(url.pathname) : page(activeEntry)),
+      readText: async (url) => {
+        if (!url.pathname.endsWith('.js')) return page(activeEntry);
+        if (url.pathname === '/assets/bundle-v1.js') return v1Bundle;
+        if (brokenSource === undefined) throw new Error('download failed');
+        return brokenSource;
+      },
     });
     const first = await reader1.read({ revalidate: true, includeOverview: true });
     assert.equal(first.overview[0].id, 'quantum-old');

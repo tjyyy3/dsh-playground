@@ -806,11 +806,19 @@ test('auto-discovered overview contests render cleanly in zh and en with officia
         assert.match(text(upcomingCard), /has not started yet/);
       }
 
-      // Clicking "Browse all challenges" returns to all competitions and loads challenges
-      const browseAll = findAll(upcomingCard, (node) => node.type === 'button' && /浏览全部赛题|Browse all challenges/.test(text(node)))[0];
+      f.find(view(), (node) => node.props?.type === 'search').props.onChange({ target: { value: 'no-match' } });
+      for (const [label, value] of [[/按学科筛选|Filter by discipline/, 'Physics'], [/按来源筛选|Filter by source/, 'official']]) {
+        f.find(view(), (node) => label.test(node.props?.['aria-label'])).props.onChange({ target: { value } });
+        await settle();
+      }
+      const openOnly = () => f.find(view(), (node) => node.type === 'label' && /只看开放|Open only/.test(text(node)));
+      f.find(openOnly(), (node) => node.type === 'input').props.onChange({ target: { checked: true } });
+      assert.equal(calls.at(-1).search, 'no-match');
+      const browseAll = findAll(view(), (node) => node.type === 'button' && /浏览全部赛题|Browse all challenges/.test(text(node)))[0];
       assert.ok(browseAll);
       browseAll.props.onClick();
       await settle();
+      assert.equal(f.find(openOnly(), (node) => node.type === 'input').props.checked, false);
       assert.deepEqual(calls.at(-1), { action: 'catalog', search: '', per_page: 20 });
       assert.deepEqual(cardIds(view()), ['c1']);
     });

@@ -304,15 +304,15 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
 
       const facts = pageFacts(result?.challenges);
       const overviewOnly = result?.overviewOnly === true;
+      const nextEntry = { selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, overviewOnly, accountKey: requestAccount, webBase: entryWebBase, ...facts };
       // A chosen competition the new table no longer lists: go back to 全部比赛 and read once more.
       if (next.season && table && !table.some((item) => item && typeof item === 'object' && competitionValue(item) === next.season)) {
         latest.buckets.delete(key);
-        setList({ selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, overviewOnly, accountKey: requestAccount, webBase: entryWebBase, ...facts });
+        setList(nextEntry);
         setSeason(''); setPeriod(''); setGroup('');
         return readFirstPage({ ...next, season: '', period: '', group: '' }, { bypassBucket: true, notice: ['之前选择的比赛已不在列表中，已改为显示全部比赛。', 'The selected competition is no longer listed. Showing all competitions.'] });
       }
       // Keep the filters with the results so 重试 can repeat the same query, and save to the scoped bucket cache.
-      const nextEntry = { selection: listSelection(next), filters: next, input, page: 1, items: uniqueCards(result?.challenges?.items), updatedAt: Date.now(), periodTotal: result?.periodCounts?.count, overviewOnly, accountKey: requestAccount, webBase: entryWebBase, ...facts };
       writeBucket(key, nextEntry, entryWebBase);
       setList(nextEntry);
       setStatus(facts.missing ? [`赛题目录已更新，有 ${facts.missing} 道赛题读取失败。`, `Catalog updated. Challenges that failed to load: ${facts.missing}.`] : ['赛题目录已更新。', 'Challenge catalog updated.']);
@@ -691,7 +691,11 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
               : msg('该赛事由官网自动发现，赛题列表尚未同步到本地目录。', 'Auto-discovered from the website; challenge list is not synced yet.')),
           h('div', { className: 'pg-actions' },
             openWebButton(selectedCompetition?.webUrl, infoName, { label: msg('前往官网查看比赛', 'Open official contest page'), className: 'pg-primary pg-catalog-open' }),
-            h('button', { type: 'button', className: 'pg-button', onClick: () => chooseCompetition('') }, msg('浏览全部赛题', 'Browse all challenges'))))
+            h('button', { type: 'button', className: 'pg-button', onClick: () => {
+              setSeason(''); setPeriod(''); setGroup(''); setSearch(''); setOrigin(''); setOpenOnly(false);
+              setDisciplineChoice(''); setOtherDiscipline(''); setAppliedOther(null);
+              load({ season: '', period: '', group: '', search: '', origin: '' }, { discipline: '' });
+            } }, msg('浏览全部赛题', 'Browse all challenges'))))
           : h('p', { className: 'pg-note' },
             infoStatus === 'upcoming' && !hasExactFilter
               ? msg('赛题将在开赛后公布。', 'Challenges will be published when the competition starts.')
