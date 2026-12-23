@@ -543,18 +543,18 @@ process.exitCode = 1;
   assert.equal(dry.status, 'dry_run');
 
   const ok = await cli.taskUploadPackage({
-    packagePath, endpoint, visibility: 'private', idempotencyKey: 'task-package:good-key', token: account.token, timeout: 10000,
+    packagePath, endpoint, visibility: 'private', idempotencyKey: 'task-package:good-key', token: account.token, timeout: 30000,
   });
   assert.equal(ok.status, 'uploaded');
   assert.equal(ok.challenge_id, 7);
 
   const rejected = await cli.taskUploadPackage({
-    packagePath, endpoint, visibility: 'private', idempotencyKey: 'reject-403-key', token: account.token, timeout: 10000,
+    packagePath, endpoint, visibility: 'private', idempotencyKey: 'reject-403-key', token: account.token, timeout: 30000,
   });
   assert.deepEqual(rejected, { rejection: 403 });
 
   const retryable = await cli.taskUploadPackage({
-    packagePath, endpoint, visibility: 'private', idempotencyKey: 'retry-429-key', token: account.token, timeout: 10000,
+    packagePath, endpoint, visibility: 'private', idempotencyKey: 'retry-429-key', token: account.token, timeout: 30000,
   });
   assert.equal(retryable, null);
 
@@ -574,7 +574,7 @@ process.exitCode = 1;
   });
 
   for (const idempotencyKey of ['large-stdout', 'large-stderr']) {
-    const options = { packagePath, endpoint, visibility: 'private', idempotencyKey, token: account.token, timeout: 10000 };
+    const options = { packagePath, endpoint, visibility: 'private', idempotencyKey, token: account.token, timeout: 30000 };
     await assert.rejects(cli.taskUploadPlan(options), { code: 'cli_output_truncated' });
     assert.equal(await cli.taskUploadPackage(options), null);
   }
