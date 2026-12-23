@@ -1810,11 +1810,12 @@ test('[A2][A5][B5] collaboration map CSS has no invalid light-dark() values, Wor
     scrollLeft: 0,
     scrollTop: 0,
   };
+  let clears = 0;
   let isActive = true;
   const rows = [{ childId: 'w-drag', label: 'Drag worker', state: 'ended', challenge: railChallenge }];
   const mounted = renderWithEffects(
     panel.f,
-    { type: CollaborationMap, props: { rows, active: isActive, onSelect: () => {} } },
+    { type: CollaborationMap, props: { rows, selectedTask: 'w-drag', onClearSelection: () => { clears += 1; }, active: isActive, onSelect: () => {} } },
     (node) => {
       const tree = panel.f.render(node.type, { ...node.props, active: isActive });
       const canvasNode = panel.f.find(tree, (n) => n.props?.className === 'pg-collaboration-canvas');
@@ -1834,6 +1835,22 @@ test('[A2][A5][B5] collaboration map CSS has no invalid light-dark() values, Wor
   assert.equal(panel.f.find(tree, (n) => n.props?.className === 'pg-collaboration-canvas').props['data-dragging'], 'true');
 
   for (const fn of [...(winListeners.get('blur') ?? [])]) fn();
+  tree = mounted.update();
+  assert.equal(panel.f.find(tree, (n) => n.props?.className === 'pg-collaboration-canvas').props['data-dragging'], undefined);
+  const drag = () => {
+    canvasNode.props.onPointerDown({ button: 0, clientX: 100, clientY: 100, target: {} });
+    for (const fn of winListeners.get('pointermove')) fn({ clientX: 140, clientY: 120 });
+  };
+  drag();
+  for (const fn of winListeners.get('pointerup')) fn();
+  for (const fn of elListeners.get('lostpointercapture')) fn();
+  canvasNode.props.onClick({});
+  assert.equal(clears, 0);
+  canvasNode.props.onClick({});
+  assert.equal(clears, 1);
+  drag();
+  isActive = false;
+  mounted.update();
   tree = mounted.update();
   assert.equal(panel.f.find(tree, (n) => n.props?.className === 'pg-collaboration-canvas').props['data-dragging'], undefined);
 });

@@ -703,20 +703,20 @@ test('[A3][A6] Home pauses polling when hidden or workbench inactive, resumes on
   });
 
   let panelId = 'playground';
-  const sectionReads = [];
+  let sectionReads = 0;
   const webBase = 'https://home-audit.example.test';
   const page = await homeFixture(t, undefined, {
     controllerSelection: { view: 'home' },
     usePanelInfo: (select) => select({ activePanelId: panelId }),
     query: async (input) => {
-      if (input.action === 'home_section') sectionReads.push(input.section);
+      if (input.action === 'home_section') sectionReads += 1;
       if (input.action === 'challenge') return challengeDetail({ id: 'fixture-maps' });
       return homeSectionReply(homeReply, input);
     },
   });
   page.f.find(page.render(), (n) => n.type?.name === 'AuthStatusPanel').props.onStatusChange('authenticated', { id: 'acc-home' }, webBase);
   await page.mount();
-  assert.equal(sectionReads.length, 6, 'initial mount fetches 6 home sections');
+  assert.equal(sectionReads, 6, 'initial mount fetches 6 home sections');
 
   // A6: opening ChallengeDetailDrawer from Home passes account and baseUrl (enabling SotaSummary).
   buttonLabeled(page.f, page.renderHome(), '比较虚构地图').props.onClick();
@@ -728,12 +728,12 @@ test('[A3][A6] Home pauses polling when hidden or workbench inactive, resumes on
   globalThis.document.visibilityState = 'hidden';
   t.mock.timers.tick(5 * 60 * 1000);
   await settle();
-  assert.equal(sectionReads.length, 6, 'no home_section RPCs while document is hidden');
+  assert.equal(sectionReads, 6, 'no home_section RPCs while document is hidden');
 
   globalThis.document.visibilityState = 'visible';
   for (const fn of [...visibilityListeners]) fn();
   await settle();
-  assert.equal(sectionReads.length, 12, 'restoring visibility resumes deferred home refresh');
+  assert.equal(sectionReads, 12, 'restoring visibility resumes deferred home refresh');
 
   // A3: when workbench panel is inactive, ReleaseIndicator, SettingsPage, and playground.library receive active: false.
   panelId = 'chat';
@@ -745,7 +745,7 @@ test('[A3][A6] Home pauses polling when hidden or workbench inactive, resumes on
   page.commit();
   t.mock.timers.tick(5 * 60 * 1000);
   await settle();
-  assert.equal(sectionReads.length, 12, 'no home_section RPCs while workbench is inactive');
+  assert.equal(sectionReads, 12, 'no home_section RPCs while workbench is inactive');
 });
 
 test('[A6] Home latest-attempt resets and reloads when webBase switches with the same account ID', async (t) => {

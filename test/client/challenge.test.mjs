@@ -1308,7 +1308,7 @@ test('[B30] all right-side drawer backdrops start below DSH titlebar clearance w
 
 test('[A6] ChallengeDetailDrawer reloads details when account or baseUrl changes while open', async (t) => {
   focusDom(t);
-  const reads = [];
+  let reads = 0;
   let account = 'acc-1';
   let baseUrl = 'https://alpha.example';
   const f = await clientFixture(t, {
@@ -1326,7 +1326,7 @@ test('[A6] ChallengeDetailDrawer reloads details when account or baseUrl changes
   const drawerEl = f.find(f.render(catalog.type, catalog.props), (node) => node.type?.name === 'ChallengeDetailDrawer');
   const Drawer = drawerEl.type;
   const query = async (input) => {
-    reads.push({ challengeId: input.challengeId, account, baseUrl });
+    reads += 1;
     return challengeDetail({ id: input.challengeId, titleZh: `Title ${account} ${baseUrl}`, title: `Title ${account} ${baseUrl}` });
   };
   const mounted = renderWithEffects(f, { type: Drawer, props: { challenge: { id: 'ch-reload', title: 'Initial' }, query, account, baseUrl, close: () => {} } },
@@ -1334,17 +1334,17 @@ test('[A6] ChallengeDetailDrawer reloads details when account or baseUrl changes
 
   mounted.update();
   await settle();
-  assert.equal(reads.length, 1);
+  assert.equal(reads, 1);
 
   account = 'acc-2';
   mounted.update();
   await settle();
-  assert.equal(reads.length, 2, 'account switch reloads challenge detail');
+  assert.equal(reads, 2, 'account switch reloads challenge detail');
 
   baseUrl = 'https://beta.example';
   const tree = mounted.update();
   await settle();
-  assert.equal(reads.length, 3, 'baseUrl switch reloads challenge detail');
+  assert.equal(reads, 3, 'baseUrl switch reloads challenge detail');
   assert.match(text(mounted.update() ?? tree), /Title acc-2 https:\/\/beta\.example/);
   mounted.unmount();
 });

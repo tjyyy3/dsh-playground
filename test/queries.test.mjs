@@ -1673,14 +1673,14 @@ test('[starfield] atlas_schedules, includeMembership, and atlasPreview return li
   assert.equal(dense.membership.periods.length, 2);
 });
 
-test('[A7] challenge_leaderboard coalesces concurrent reads, isolates single-caller abort, handles refresh, and computes tied ranks in O(n)', async () => {
+test('[A7] challenge_leaderboard coalesces concurrent reads, isolates single-caller abort, handles refresh, and computes tied ranks', async () => {
   let calls = 0;
   let gates = [];
   const signals = [];
   const client = {
     baseUrl: 'https://coalesce.example/api',
     async listAttempts(_id, _params, options) {
-      const idx = ++calls;
+      calls += 1;
       signals.push(options.signal);
       const gate = Promise.withResolvers();
       gates.push(gate);

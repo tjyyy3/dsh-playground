@@ -60,6 +60,12 @@ function ReleaseUpgradeNotice({ checks }) {
 
 const channelNames = { stable: ['正式版', 'Stable'], beta: ['测试版(Beta)', 'Beta'] };
 
+function resetReleaseChannel(current, channel) {
+  if (!channel) return current;
+  return { ...current, channel, target: undefined, comparison: undefined, warnings: undefined,
+    registry: undefined, error: undefined, resetAt: undefined };
+}
+
 function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, visit, onAvailable, diagnostics, onDiagnosticRelease }) {
   const { enabled } = React.useSyncExternalStore(checks.subscribe, checks.getSnapshot);
   const heading = React.useRef(null);
@@ -78,9 +84,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
     const timeout = new AbortController();
     const signal = AbortSignal.any([request.signal, timeout.signal]);
     setRelease((current) => ({
-      ...current,
-      ...(targetChannel ? { channel: targetChannel, target: undefined, comparison: undefined, warnings: undefined,
-        registry: undefined, error: undefined, resetAt: undefined } : {}),
+      ...resetReleaseChannel(current, targetChannel),
       status: check ? 'checking' : 'loading',
     }));
     const timer = setTimeout(() => timeout.abort(new Error('release_rpc_timeout')), check ? 150000 : 10000);
@@ -90,7 +94,8 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
         new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
       ]);
       if (!request.isCurrent()) return;
-      if (!['ready', 'unchecked', 'unavailable'].includes(next?.status)) {
+      if ((targetChannel && next?.channel && next.channel !== targetChannel)
+        || !['ready', 'unchecked', 'unavailable'].includes(next?.status)) {
         setRelease((current) => ({
           ...current,
           ...(targetChannel ? { channel: targetChannel } : {}),
@@ -239,8 +244,7 @@ function ReleaseStatusPanel({ query, checks, installRelease, setReleaseChannel, 
         return;
       }
       setInfo((current) => ({ ...current, channel }));
-      setRelease((current) => ({ ...current, channel, target: undefined, comparison: undefined, warnings: undefined,
-        registry: undefined, error: undefined, resetAt: undefined }));
+      setRelease((current) => resetReleaseChannel(current, channel));
       setChannelState({ status: 'saved', channel });
       const refreshed = await load(true, { channel });
       if (request.isCurrent() && refreshed?.status === 'ready' && refreshed.channel === channel) {

@@ -563,14 +563,14 @@ export function CollaborationMap({ rows, selectedTask, onSelect, onClearSelectio
     win.addEventListener('pointerup', onUp);
     win.addEventListener('pointercancel', onUp);
     win.addEventListener('blur', resetDrag);
-    el.addEventListener('lostpointercapture', resetDrag);
+    el.addEventListener('lostpointercapture', onUp);
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       win.removeEventListener('pointermove', onMove);
       win.removeEventListener('pointerup', onUp);
       win.removeEventListener('pointercancel', onUp);
       win.removeEventListener('blur', resetDrag);
-      el.removeEventListener('lostpointercapture', resetDrag);
+      el.removeEventListener('lostpointercapture', onUp);
       el.removeEventListener('wheel', onWheel);
       resetDrag();
     };

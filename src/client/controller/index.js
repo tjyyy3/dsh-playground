@@ -436,24 +436,19 @@ function ControllerPanel(props) {
   const workspaceIdRef = React.useRef(workspaceId);
   workspaceIdRef.current = workspaceId;
   const pendingTargetRef = React.useRef(null);
-  const controllerMutationRef = React.useRef({ seq: 0, unmounted: false });
-  React.useEffect(() => {
-    controllerMutationRef.current.unmounted = false;
-    return () => {
-      controllerMutationRef.current.unmounted = true;
-      controllerMutationRef.current.seq += 1;
-    };
+  const controllerGeneration = React.useRef(0);
+  React.useEffect(() => () => {
+    controllerGeneration.current += 1;
   }, []);
   const beginControllerMutation = (targetWorkspaceId) => {
     pendingTargetRef.current = null;
-    const seq = ++controllerMutationRef.current.seq;
-    return () => !controllerMutationRef.current.unmounted
-      && controllerMutationRef.current.seq === seq
+    const generation = ++controllerGeneration.current;
+    return () => controllerGeneration.current === generation
       && workspaceIdRef.current === targetWorkspaceId;
   };
   const selectWorkspace = (id, { preserveTarget = false } = {}) => {
     if (id === workspaceId) return;
-    controllerMutationRef.current.seq += 1;
+    controllerGeneration.current += 1;
     workspaceIdRef.current = id;
     setBusy(false);
     autoLandingRef.current.pending = false;
@@ -479,8 +474,6 @@ function ControllerPanel(props) {
     workspaces.items.find((item) => item.sessionIds?.includes(controllerTarget.sessionId))?.workspaceId);
   React.useEffect(() => {
     if (!targetWorkspaceId) return;
-    controllerMutationRef.current.seq += 1;
-    setBusy(false);
     setView('controller');
     const requestedSessionId = controllerTarget.sessionId || '';
     const switchingWorkspace = targetWorkspaceId !== workspaceId;
@@ -489,6 +482,8 @@ function ControllerPanel(props) {
     if (switchingWorkspace) {
       selectWorkspace(targetWorkspaceId, { preserveTarget: Boolean(requestedSessionId) });
     } else {
+      controllerGeneration.current += 1;
+      setBusy(false);
       if (requestedSessionId) props.controllerSelection.sessionId = requestedSessionId;
       if (requestedSessionId !== expectedId) setRetry((value) => value + 1);
     }
@@ -517,18 +512,20 @@ function ControllerPanel(props) {
     setExpectedId(''); setInspection(null); setError('');
     if (!workspaceId) return;
     const abort = new AbortController();
+    const generation = controllerGeneration.current;
+    const isCurrent = () => !abort.signal.aborted && controllerGeneration.current === generation;
     const pendingTarget = pendingTargetRef.current?.workspaceId === workspaceId ? pendingTargetRef.current : null;
     const requestedSessionId = pendingTarget?.sessionId || '';
     const preferredSessionId = requestedSessionId
       || (props.controllerSelection.workspaceId === workspaceId && props.controllerSelection.sessionId)
       || loadActiveController(workspaceId) || undefined;
     inspectController({ workspaceId, ...(preferredSessionId ? { preferredSessionId } : {}) }, abort.signal).then(async (value) => {
-      if (abort.signal.aborted) return;
+      if (!isCurrent()) return;
       if (pendingTarget && pendingTargetRef.current === pendingTarget) pendingTargetRef.current = null;
       if (requestedSessionId && (value.kind !== 'existing' || value.archived || value.sessionId !== requestedSessionId)) {
         const requestedEntry = value.controllers?.find((item) => item.sessionId === requestedSessionId);
         if (props.controllerSelection.sessionId === requestedSessionId) props.controllerSelection.sessionId = '';
-        setInspection(requestedEntry?.archived ? { ...value, archived: true, sessionId: requestedSessionId } : value);
+        setInspection({ ...value, kind: 'unavailable', sessionId: '', archived: Boolean(requestedEntry?.archived) });
         setError(requestedEntry?.archived
           ? msg('主控对话已归档，请先取消归档。', 'The controller chat is archived. Unarchive it to continue.')
           : msg('无法打开所选主控对话，可能已归档或不属于当前工作区。', 'Could not open the requested controller chat. It may be archived or no longer belong to this workspace.'));
@@ -537,14 +534,14 @@ function ControllerPanel(props) {
       setInspection(value);
       if (value.kind !== 'existing' || value.archived) return;
       try { await openControllerChat(value.sessionId); }
-      catch { if (!abort.signal.aborted) setError('无法打开主控对话，请重试。'); return; }
-      if (!abort.signal.aborted) {
+      catch { if (isCurrent()) setError('无法打开主控对话，请重试。'); return; }
+      if (isCurrent()) {
         props.controllerSelection.sessionId = value.sessionId;
         saveActiveController(workspaceId, value.sessionId);
         setExpectedId(value.sessionId);
       }
     }).catch((failure) => {
-      if (!abort.signal.aborted) {
+      if (isCurrent()) {
         if (pendingTarget && pendingTargetRef.current === pendingTarget) pendingTargetRef.current = null;
         setError(failure.message);
       }
@@ -736,7 +733,7 @@ function ControllerPanel(props) {
     openSettings(event);
   };
   const handoffWorkspace = dispatchState?.coordination && dispatchState.workspaceId !== workspaceId ? undefined : selectedWorkspace;
-  const selectedController = selectedWorkspace && inspection?.kind === 'existing' && !inspection.archived ? inspection.sessionId : '';
+  const selectedController = homeController;
   const workspaceControllers = Array.isArray(tasks?.controllers) && tasks.controllers.length
     ? tasks.controllers
     : Array.isArray(inspection?.controllers) && inspection.controllers.length
@@ -1472,7 +1469,7 @@ function ControllerPanel(props) {
                 if (!isCurrent()) return;
                 if (created?.workspaceId) selectWorkspace(created.workspaceId);
               } catch {
-                if (isCurrent()) setError('无法添加工作区，请重试。');
+                if (isCurrent()) setError(msg('无法添加工作区，请重试。', 'Could not add the workspace. Try again.'));
               } finally {
                 if (isCurrent()) setBusy(false);
               }

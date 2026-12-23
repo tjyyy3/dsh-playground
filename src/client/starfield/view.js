@@ -117,7 +117,7 @@ function loadSotaCache(authScope) {
     if (!Array.isArray(item) || typeof item[0] !== 'string') continue;
     const score = item[1];
     const fetchedAt = Number.isFinite(item[2]) ? item[2] : fallbackAt;
-    if (!Number.isFinite(fetchedAt) || now - fetchedAt > SOTA_TTL_MS) continue;
+    if (now - fetchedAt >= SOTA_TTL_MS) continue;
     if (score === null || Number.isFinite(score)) {
       scores.set(item[0], { score, fetchedAt });
     }
@@ -128,10 +128,8 @@ function loadSotaCache(authScope) {
 function saveSotaCache(authScope, scores) {
   const now = Date.now();
   const entries = [];
-  for (const [key, value] of scores.entries()) {
-    const score = value && typeof value === 'object' ? value.score : value;
-    const fetchedAt = value && typeof value === 'object' && Number.isFinite(value.fetchedAt) ? value.fetchedAt : now;
-    if (now - fetchedAt > SOTA_TTL_MS) continue;
+  for (const [key, { score, fetchedAt }] of scores) {
+    if (now - fetchedAt >= SOTA_TTL_MS) continue;
     if (score === null || Number.isFinite(score)) entries.push([key, score, fetchedAt]);
   }
   writeStorageJson(SOTA_STORAGE_KEY, {
@@ -478,12 +476,11 @@ export function StarfieldView({
     const now = Date.now();
     const pending = sotaTargets.filter((key) => {
       const entry = sotaByKey.get(key);
-      return !entry || !Number.isFinite(entry.fetchedAt) || now - entry.fetchedAt > SOTA_TTL_MS;
+      return !entry || !Number.isFinite(entry.fetchedAt) || now - entry.fetchedAt >= SOTA_TTL_MS;
     });
     if (!pending.length) return undefined;
     const abort = new AbortController();
     const scores = new Map();
-    let disposed = false;
     const run = async () => {
       await mapWithConcurrency(pending, SOTA_CONCURRENCY, async (key) => {
         let base;
@@ -502,7 +499,7 @@ export function StarfieldView({
           // One failed leaderboard read must not blank the rest of the atlas.
         }
       });
-      if (disposed || abort.signal.aborted) return;
+      if (abort.signal.aborted) return;
       if (!scores.size) {
         setSotaRetryAt(Date.now() + 5 * 60 * 1000);
         return;
@@ -517,10 +514,7 @@ export function StarfieldView({
       });
     };
     void run();
-    return () => {
-      disposed = true;
-      abort.abort();
-    };
+    return () => abort.abort();
   }, [active, query, authScope, sotaSig, sotaTick]);
 
   // Refresh expired SOTA scores while Starfield remains continuously active (pausing when tab is hidden).
@@ -581,8 +575,7 @@ export function StarfieldView({
         bestScore = finalScore;
       }
     }
-    const rawEntry = sotaByKey.get(group.key);
-    const rawSota = rawEntry && typeof rawEntry === 'object' ? rawEntry.score : rawEntry;
+    const rawSota = sotaByKey.get(group.key)?.score;
     const sota = Number.isFinite(rawSota) ? rawSota : undefined;
     return { bestScore, sota, submissionCount: pillSubmissionsOf(group), attempts };
   }, [attemptsByKey, sotaByKey, pillSubmissionsOf]);
@@ -719,13 +712,13 @@ export function StarfieldView({
     win.addEventListener('pointerup', onUp);
     win.addEventListener('pointercancel', onUp);
     win.addEventListener('blur', resetDrag);
-    svg.addEventListener?.('lostpointercapture', resetDrag);
+    svg.addEventListener?.('lostpointercapture', onUp);
     return () => {
       win.removeEventListener('pointermove', onMove);
       win.removeEventListener('pointerup', onUp);
       win.removeEventListener('pointercancel', onUp);
       win.removeEventListener('blur', resetDrag);
-      svg.removeEventListener?.('lostpointercapture', resetDrag);
+      svg.removeEventListener?.('lostpointercapture', onUp);
       resetDrag();
     };
   }, [active, canvasReady, worldW, worldH]);
