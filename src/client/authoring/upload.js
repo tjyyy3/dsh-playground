@@ -105,8 +105,14 @@ function Receipt({ operation, workspaceId, authoring, canRetry, onRetry, busy })
       details?.status === 'readable' ? facts([
         [msg('详情可查看', 'Details readable'), h('a', { href: details.challengeUrl, target: '_blank', rel: 'noopener noreferrer' },
           msg(`在 Playground 查看 · ${details.challengeId}`, `View in Playground · ${details.challengeId}`))],
-        [msg('审核状态', 'Review status'), details.reviewStatus],
-        [msg('平台可见范围', 'Platform visibility'), details.visibility],
+        [msg('审核状态', 'Review status'), new Map([
+          ['pending', msg('待审核', 'Pending')], ['approved', msg('已通过', 'Approved')],
+          ['rejected', msg('已拒绝', 'Rejected')],
+        ]).get(details.reviewStatus) ?? details.reviewStatus],
+        [msg('平台可见范围', 'Platform visibility'), new Map([
+          ['private', msg('私有', 'Private')], ['public', msg('公开', 'Public')],
+          ['unlisted', msg('仅凭链接可见', 'Unlisted')],
+        ]).get(details.visibility) ?? details.visibility],
       ]) : details?.status === 'unavailable' ? h('p', null, msg('尚未核实同题号的可读题面。已保留接收回执。',
         'Readable challenge details could not be verified. The Worker receipt is retained.')) : null) : null,
     status === 'rejected' ? h(React.Fragment, null,
@@ -178,13 +184,12 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
       if (operation.isCurrent()) setRefreshError('upload_status_failed');
     } finally { operation.finish(); }
   };
-  React.useEffect(() => {
-    return () => {
-      const request = held.current;
-      held.current = null;
-      if (request) void Promise.resolve().then(() => authoring(request)).catch(() => {});
-    };
-  }, []);
+  function releaseHeldConfirmation() {
+    const request = held.current;
+    held.current = null;
+    if (request) void Promise.resolve().then(() => authoring(request)).catch(() => {});
+  }
+  React.useEffect(() => releaseHeldConfirmation, []);
   React.useEffect(() => {
     if (!canRefresh) return;
     void refresh();
@@ -195,10 +200,8 @@ export function UploadPanel({ authoring, workspaceId, draft, ready, archiveSha25
   }, [scope, canRefresh]);
 
   function clear() {
-    const request = held.current;
-    held.current = null;
+    releaseHeldConfirmation();
     setConfirmation(null);
-    if (request) void Promise.resolve().then(() => authoring(request)).catch(() => {});
   }
 
   function record(value) {

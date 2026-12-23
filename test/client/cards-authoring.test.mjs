@@ -659,7 +659,8 @@ test('[authoring-upload] confirmation gates insecure endpoints, renders receipt 
   await buttonLabeled(f, displayed, '核对赛题详情').props.onClick();
   const verified = f.render(receivedReceipt.type, receivedReceipt.props);
   assert.match(text(verified), /在 Playground 查看 · 42/);
-  assert.match(text(verified), /审核状态 pending/);
+  assert.match(text(verified), /审核状态 待审核/);
+  assert.match(text(verified), /平台可见范围 私有/);
 });
 
 test('[review-fix-5&6] UploadPanel binds retryOperationId, shows retry_target_changed, and isolates/clears refreshError', async (t) => {
@@ -669,7 +670,6 @@ test('[review-fix-5&6] UploadPanel binds retryOperationId, shows retry_target_ch
   const taskDir = '/workspace/task';
   const planCalls = [];
   let statusFail = true;
-  let retryMismatch = true;
   const ready = {
     status: 'ready', source: taskDir, snapshotAt: '2026-11-29T01:00:00Z', uploadAvailable: true,
     preflight: { summary: { errors: 0, warnings: 0 }, metadata: {}, findings: [] },
@@ -691,11 +691,7 @@ test('[review-fix-5&6] UploadPanel binds retryOperationId, shows retry_target_ch
       }
       if (input.action === 'plan') {
         planCalls.push(input);
-        if (retryMismatch) return { status: 'unavailable', error: 'retry_target_changed' };
-        return {
-          status: 'confirm_upload', confirmationId: 'conf-retry', canUpload: true,
-          ...unknownOp, retryOf: { attempt: 1, status: 'unknown' },
-        };
+        return { status: 'unavailable', error: 'retry_target_changed' };
       }
       return { status: 'cancelled' };
     },

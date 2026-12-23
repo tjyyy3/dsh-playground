@@ -1351,6 +1351,9 @@ test('[authoring-upload] authoring codec restricts plan visibility to private an
     const parsed = schema.parse(payload);
     // Unverified caller is blocked.
     assert.equal((await service.authoring.call({ ctx }, parsed)).error, 'user_action_required');
+    const peer = {};
+    const signalLess = { ...ctx, invocation: { peer }, get: () => ({ browserPeer: peer }) };
+    assert.equal((await service.authoring.call({ ctx: signalLess }, parsed)).error, 'user_action_required');
     // Verified browser peer succeeds.
     const verified = { ...ctx, invocation: { peer: browser } };
     assert.equal((await service.authoring.call({ ctx: verified }, parsed)).action, payload.action);

@@ -571,6 +571,13 @@ test('Authoring UploadPanel confirmation, retry notice, receipt, and errors rend
     preflight: { summary: { errors: 0, warnings: 1 }, metadata: { title: 'Fixture task', profile: 'standard' }, findings: [] },
     archive: { sizeBytes: 1024, sha256, counts: { agent: 1, runtime: 1, hidden: 1, unknown: 0 } },
   };
+  const packageFields = {
+    accountName: 'Fixture author', site: 'https://site.invalid/api', endpoint: 'https://worker.invalid/api/task-packages',
+    visibility: 'private', sha256, sizeBytes: 1024, idempotencyKey: 'task-package:en-fixture-key',
+    maxSends: 3, timeout: 20 * 60 * 1000,
+  };
+  let confirmed = false;
+  let checked = false;
   const f = await clientFixture(t, {
     uiWorkspace: { pickDirectory: async () => '/workspace/task' },
     connection: {
@@ -582,22 +589,34 @@ test('Authoring UploadPanel confirmation, retry notice, receipt, and errors rend
               ok: true,
               value: {
                 operations: [{
-                  id: 'op-1', attempt: 1, status: 'unknown', accountName: 'Fixture author',
-                  site: 'https://site.invalid/api', endpoint: 'https://worker.invalid/api/task-packages',
-                  visibility: 'private', sha256, sizeBytes: 1024, idempotencyKey: 'task-package:en-fixture-key',
-                  maxSends: 3, timeout: 20 * 60 * 1000, startedAt: '2026-11-29T01:00:00Z', packageRetained: true,
+                  ...packageFields, id: 'op-1', attempt: 1, status: 'unknown',
+                  startedAt: '2026-11-29T01:00:00Z', packageRetained: true,
                 }],
               },
             };
           }
+          if (input.action === 'confirm') {
+            confirmed = true;
+            return { ok: true, value: {
+              ...packageFields, id: 'op-1', attempt: 2, status: 'received',
+              startedAt: '2026-11-29T01:01:00Z', receipt: { challengeId: '42' },
+            } };
+          }
+          if (input.action === 'refreshDetails') {
+            if (checked) return { ok: true, value: { status: 'unavailable' } };
+            checked = true;
+            return { ok: true, value: {
+              status: 'readable', challengeId: '42', reviewStatus: 'pending', visibility: 'private',
+              challengeUrl: 'https://site.invalid/challenge/42',
+            } };
+          }
           if (input.action === 'plan') {
+            if (confirmed) return { ok: true, value: { status: 'unavailable', error: 'upload_plan_failed' } };
             return {
               ok: true,
               value: {
                 status: 'confirm_upload', confirmationId: 'c-1', canUpload: true,
-                site: 'https://site.invalid/api', endpoint: 'https://worker.invalid/api/task-packages',
-                accountName: 'Fixture author', visibility: 'private', sha256, sizeBytes: 1024,
-                idempotencyKey: 'task-package:en-fixture-key', maxSends: 3, timeout: 20 * 60 * 1000,
+                ...packageFields,
                 retryOf: { attempt: 1, status: 'unknown' },
               },
             };
@@ -642,6 +661,19 @@ test('Authoring UploadPanel confirmation, retry notice, receipt, and errors rend
   ]) {
     assert.ok(copy.includes(phrase), `missing UploadPanel phrase: ${phrase}`);
   }
+  const panel = () => f.render(uploadEl.type, uploadEl.props);
+  await buttonLabeled(f, panel(), 'Confirm upload').props.onClick();
+  const received = f.find(panel(), (n) => n.type?.name === 'Receipt' && n.props.operation.status === 'received');
+  const receipt = () => f.render(received.type, received.props);
+  await buttonLabeled(f, receipt(), 'Check challenge details').props.onClick();
+  const details = assertNoUnintendedCjk(receipt(), { label: 'Received upload' });
+  for (const phrase of ['Challenge ID', 'Review status', 'Pending', 'Platform visibility', 'Private']) {
+    assert.ok(details.includes(phrase), phrase);
+  }
+  await buttonLabeled(f, receipt(), 'Check challenge details').props.onClick();
+  assert.match(assertNoUnintendedCjk(receipt(), { label: 'Unavailable details' }), /could not be verified/);
+  await buttonLabeled(f, panel(), 'Review upload').props.onClick();
+  assert.match(assertNoUnintendedCjk(panel(), { label: 'Plan failure' }), /Could not prepare confirmation/);
 });
 
 test('TaskDetailDrawer renders cleanly in English with zero unintended CJK leaks', async (t) => {

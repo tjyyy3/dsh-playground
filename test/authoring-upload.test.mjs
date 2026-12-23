@@ -326,6 +326,22 @@ test('[authoring-upload] retries after unknown timeout reusing journaled idempot
   assert.equal(nextPlan.retryOf, undefined);
 });
 
+test('[authoring-upload] ambiguous Worker aliases and dot source IDs cannot verify a receipt', async (t) => {
+  for (const sourceQuestionId of ['.', '..', undefined]) {
+    const f = await uploadFixture(t, {
+      upload: (options, bytes) => uploaded(options, bytes, {
+        challenge_id: sourceQuestionId ? undefined : 42, sourceQuestionId,
+        worker_response: {
+          packageSha256: digest(bytes),
+          ...(sourceQuestionId ? { sourceQuestionId } : { challenge_id: 42, challengeId: 43 }),
+        },
+      }),
+    });
+    await f.invoke('prepare');
+    assert.equal((await f.confirm(await f.plan())).status, 'unknown');
+  }
+});
+
 test('[authoring-upload] journal persists cleanly, strips secrets, survives Windows rename retries, and fails closed on corruption', async (t) => {
   const { uploadJournal } = await import('../lib/authoring-upload-journal.js');
   const f = await uploadFixture(t, {
@@ -497,10 +513,14 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({
   tokenMatch: process.env.PLAYGROUND_TOKEN === ${JSON.stringify(account.token)},
   hasToken: Object.hasOwn(process.env, 'PLAYGROUND_TOKEN'),
 }) + '\\n');
-if (args.includes('--dry-run')) {
+if (args.includes('large-stdout') || args.includes('large-stderr')) {
+  process.stdout.write('{}');
+  const stream = args.includes('large-stdout') ? process.stdout : process.stderr;
+  stream.write(' '.repeat(2 * 1024 * 1024 + 1));
+} else if (args.includes('--dry-run')) {
   console.log(JSON.stringify({ schema_version: 'playground-task-package-upload/v1', status: 'dry_run' }));
 } else if (args.includes('reject-403-key')) {
-  process.stderr.write('error: Worker HTTP 403: forbidden');
+  process.stderr.write('error: Worker HTTP 403: forbidden' + 'x'.repeat(2 * 1024 * 1024));
   process.exitCode = 1;
 } else if (args.includes('retry-429-key')) {
   process.stderr.write('error: Worker HTTP 429: too many requests');
@@ -552,6 +572,12 @@ process.exitCode = 1;
     tokenMatch: true,
     hasToken: true,
   });
+
+  for (const idempotencyKey of ['large-stdout', 'large-stderr']) {
+    const options = { packagePath, endpoint, visibility: 'private', idempotencyKey, token: account.token, timeout: 10000 };
+    await assert.rejects(cli.taskUploadPlan(options), { code: 'cli_output_truncated' });
+    assert.equal(await cli.taskUploadPackage(options), null);
+  }
 
   // Missing CLI -> cli_not_found; older CLI without upload-package/--idempotency-key -> cli_upload_unsupported.
   const missingCli = createPlaygroundCli({ command: join(root, 'does-not-exist.cjs') });
@@ -658,6 +684,106 @@ test('[review-fix-1&2] unified exclusive journal lock never reclaims live PIDs, 
   assert.equal(journal.read(id)[0].attempt, 2);
   assert.equal(journal.read(id)[0].accountName, 'Recovered writer');
   await assert.rejects(lstat(attempt2Lock), { code: 'ENOENT' });
+
+  const scope = digest('same-operation');
+  const secondary = uploadJournal(root);
+  assert.equal(journal.reservePackage(scope, base).owner, true);
+  assert.equal(secondary.reservePackage(scope, base).owner, false);
+  assert.equal(secondary.writeReserved(scope, { ...base, attempt: 3 }).status, 'written');
+  journal.releasePackageReservation(scope, id);
+  assert.equal(journal.reservePackage(scope, { ...base, id: digest('different') }).id, id);
+
+  const busy = digest('busy');
+  journal.reservePackage(busy, base);
+  await writeFile(join(uploadsDir, busy + '.pkg.json.lock'), JSON.stringify({ pid: process.pid }), { mode: 0o600 });
+  assert.doesNotThrow(() => journal.releasePackageReservation(busy, id));
+  assert.equal(journal.readPackageReservation(busy).id, id);
+
+  // Hold two failed exclusive opens across replacement of a stale guard.
+  const { fingerprint } = await import('../lib/authoring-snapshot.js');
+  const lock = join(uploadsDir, id + '.4.json.lock');
+  const publish = () => journal.write({ ...base, attempt: 4 }, true);
+  await writeFile(lock, JSON.stringify({ pid: process.pid }), { mode: 0o600 });
+  fs.utimesSync(lock, 1, 1);
+  const read = fs.readFileSync;
+  let failedRead = false;
+  const transient = t.mock.method(fs, 'readFileSync', (path, ...args) => {
+    if (path === lock && !failedRead) {
+      failedRead = true;
+      throw Object.assign(new Error('Transient read failure'), { code: 'EIO' });
+    }
+    return read(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(publish, { code: 'upload_lock_busy' });
+    assert.ok(failedRead);
+  } finally {
+    transient.mock.restore();
+    syncBuiltinESMExports();
+  }
+
+  await writeFile(lock, JSON.stringify({ pid: deadPid }));
+  const guard = lock + '.reclaim-' + digest(fingerprint(await lstat(lock, { bigint: true }))).slice(0, 16);
+  await writeFile(guard, JSON.stringify({ pid: deadPid }), { mode: 0o600 });
+  const open = fs.openSync;
+  let observers = 0;
+  const replacement = JSON.stringify({ pid: process.pid });
+  const contention = t.mock.method(fs, 'openSync', (path, ...args) => {
+    if (path !== guard || observers >= 2) return open(path, ...args);
+    try {
+      return open(path, ...args);
+    } catch (error) {
+      if (++observers === 1) {
+        assert.throws(publish, { code: 'upload_lock_busy' });
+      } else {
+        fs.rmSync(guard);
+        fs.writeFileSync(guard, replacement, { mode: 0o600, flag: 'wx' });
+      }
+      throw error;
+    }
+  });
+  // A delayed read from either observer would still describe the old owner.
+  const staleView = t.mock.method(fs, 'readFileSync', (path, ...args) =>
+    path === guard ? JSON.stringify({ pid: deadPid }) : read(path, ...args));
+  syncBuiltinESMExports();
+  try {
+    assert.throws(publish, { code: 'upload_lock_busy' });
+    assert.equal(observers, 2);
+    assert.equal(await readFile(guard, 'utf8'), replacement);
+  } finally {
+    staleView.mock.restore();
+    contention.mock.restore();
+    syncBuiltinESMExports();
+  }
+
+  // Resume reclamation without hard links. A competing writer must stay out
+  // during both stale-lock removal and the final rename.
+  await rm(guard);
+  const remove = fs.rmSync;
+  let contender;
+  const removal = t.mock.method(fs, 'rmSync', (path, ...args) => {
+    if (path === lock && !contender) {
+      contender = true;
+      assert.throws(publish, { code: 'upload_lock_busy' });
+    }
+    return remove(path, ...args);
+  });
+  const fallback = t.mock.method(fs, 'linkSync', () => {
+    assert.throws(publish, { code: 'upload_lock_busy' });
+    throw Object.assign(new Error('No hard links'), { code: 'ENOTSUP' });
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(publish(), true);
+    assert.ok(contender);
+    assert.equal(fallback.mock.callCount(), 1);
+    assert.equal(secondary.write({ ...base, attempt: 4 }, true), false);
+  } finally {
+    fallback.mock.restore();
+    removal.mock.restore();
+    syncBuiltinESMExports();
+  }
 
   // Paused-writer reproduction: even if another writer publishes final AFTER stat(final)
   // saw absent (and before linkSync / O_CREAT|O_EXCL), kernel EEXIST guarantees the paused
