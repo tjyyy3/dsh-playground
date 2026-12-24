@@ -51,6 +51,25 @@ export const authoringCss = `
   .pg-author-meta dl{display:grid;gap:10px;margin-top:14px;font-size:12px}
   .pg-author-meta dd{margin-top:3px}
   .pg-author :is(button,a,input,summary):focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
+  .pg-author-upload{display:grid;gap:10px;margin-top:20px;font-size:12px}
+  .pg-author-upload-card,.pg-author-upload-record{min-width:0;display:grid;gap:10px;padding:12px;border:1px solid var(--pg-line);border-radius:8px;background:var(--pg-base)}
+  .pg-author-upload-card h2{padding-bottom:10px;border-bottom:1px solid var(--pg-line)}
+  .pg-author-upload :is(p,dl){margin:0}
+  .pg-author-upload p,.pg-author-upload time{color:var(--pg-muted);line-height:1.45}
+  .pg-author-upload select{width:100%;min-width:0;padding:6px;border:1px solid var(--pg-line);border-radius:6px;background:var(--pg-panel);color:var(--pg-text)}
+  .pg-author-upload select:focus-visible{outline:2px solid var(--pg-accent);outline-offset:2px}
+  .pg-author-upload-sha{display:block;margin-top:4px}
+  .pg-author-upload p.pg-author-upload-alert{color:var(--pg-error)}
+  .pg-author-upload-history{display:grid;gap:8px}
+  .pg-author-upload-history header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+  .pg-author-upload-status{display:grid;gap:3px}
+  .pg-author-upload-status time{font-family:var(--pg-font-mono,ui-monospace,monospace);font-size:10px}
+  .pg-author-upload-status[data-state=received]{color:var(--pg-accent-strong)}
+  .pg-author-upload-status[data-state=unknown]{color:var(--pg-warning)}
+  .pg-author-upload-status[data-state=rejected]{color:var(--pg-error)}
+  .pg-author-upload-record details dl{margin-top:8px}
+  .pg-author-upload-record summary{cursor:pointer}
+  .pg-author-upload a{color:var(--pg-accent-strong)}
   @container (max-width:1080px){.pg-author{grid-template-columns:minmax(145px,190px) minmax(0,1fr) minmax(145px,195px)}.pg-author-core{padding-inline:18px}}
   @container (max-width:760px){.pg-author{grid-template-columns:minmax(135px,175px) minmax(0,1fr)}.pg-author-meta{grid-column:2;border-inline-start:0;border-top:1px solid var(--pg-line)}.pg-author-rail{grid-row:span 2}}
   @container (max-width:500px){.pg-author{grid-template-columns:minmax(0,1fr)}.pg-author-meta,.pg-author-rail{grid-column:auto;grid-row:auto}.pg-author-rail{border-inline-end:0;border-bottom:1px solid var(--pg-line)}.pg-author-core{padding:14px}.pg-author-findings li{grid-template-columns:auto minmax(0,1fr)}.pg-author-findings code{grid-column:2}}

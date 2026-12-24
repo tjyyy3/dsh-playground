@@ -22,6 +22,7 @@ import { controllerPanelCss } from './styles.js';
 import { HomePanel, useHomeSections } from '../home/index.js';
 import { controllerNativeAddresses, knownTaskStates, playgroundTaskSessions, resolveControllerDestination } from '../tasks/sessions.js';
 import { AuthoringPanel } from '../authoring/index.js';
+import { uploadAccountIdentity } from '../../../lib/authoring-account.js';
 import { challengeProgress } from './challenge-progress.js';
 import { calendarTime, taskState, taskTone } from './task-presentation.js';
 import { ControllerAttention, ControllerResultsReader, ControllerRailSchedule, QUICK_LIST_DEFAULT_HEIGHT, QUICK_LIST_MAX_HEIGHT, QUICK_LIST_MIN_HEIGHT, RailProjectionReader, SelectedTaskInspector, WorkspaceTaskQuickList, controllerWorkflowTasks, mergeControllerResults } from './right-rail.js';
@@ -315,6 +316,7 @@ function ControllerPanel(props) {
   const [authRevision, setAuthRevision] = React.useState(0);
   const [accountName, setAccountName] = React.useState('');
   const [accountId, setAccountId] = React.useState(undefined);
+  const [uploadAccount, setUploadAccount] = React.useState(undefined);
   const [configuredBase, setConfiguredBase] = React.useState('');
   const [authReason, setAuthReason] = React.useState('');
   const [credentialDrift, setCredentialDrift] = React.useState(null);
@@ -350,6 +352,7 @@ function ControllerPanel(props) {
     setCredentialDrift(drift ?? null);
     setAccountName(status === 'authenticated' ? user?.name || user?.email || '' : '');
     setAccountId(status === 'authenticated' ? user?.id : undefined);
+    setUploadAccount(status === 'authenticated' ? uploadAccountIdentity(user) : undefined);
     setConfiguredBase(baseUrl || '');
     // A cache replay keeps its identity. Rechecking the same version pair is new evidence.
     if (selection.cliUpdate?.current !== update?.current || selection.cliUpdate?.latest !== update?.latest
@@ -1568,9 +1571,11 @@ function ControllerPanel(props) {
         onHandoffChallenge: (challenge) => startHandoff(challenge, undefined, { webBase: configuredBase }),
         onOpenController: showController,
         onBrowseCatalog: browse } : { handoff, catalogDestination, controllerRows: progressRows }) })) : null),
-      authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace)]),
+      authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace), configuredBase]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
-        authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory }) : null,
+        authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory,
+        accountVerified: authStatus === 'authenticated' && Boolean(uploadAccount), uploadAccount,
+        accountIdentityMissing: authStatus === 'authenticated' && !uploadAccount }) : null,
        showTaskPane || hasExternalCodexChats ? h(React.Fragment, null,
          showTaskPane && railVisible ? h('div', { className: 'pg-controller-resize', role: 'separator', tabIndex: 0, 'aria-label': msg('调整任务侧栏宽度', 'Resize task sidebar'), 'aria-orientation': 'vertical', 'aria-valuemin': 300, 'aria-valuemax': 520, 'aria-valuenow': taskWidth,
           onKeyDown: (event) => { const next = { ArrowLeft: taskWidth + 10, ArrowRight: taskWidth - 10, Home: 300, End: 520 }[event.key]; if (next !== undefined) { event.preventDefault(); resize(next); } },

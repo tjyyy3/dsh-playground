@@ -3,6 +3,7 @@ import { validPreflightMetadata } from '../../../lib/authoring-metadata.js';
 import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { useRequestScope } from '../shared/request-scope.js';
+import { UploadPanel } from './upload.js';
 import { authoringCss } from './styles.js';
 
 const emptyDrafts = () => ({ items: [], selected: '' });
@@ -72,7 +73,7 @@ function Preview({ result, prepare, enabled }) {
       : h('p', { className: 'pg-author-note' }, msg('预检通过后生成打包预览。', 'A package preview appears after preflight passes.')));
 }
 
-export function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory }) {
+export function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirectory, accountVerified, uploadAccount, accountIdentityMissing }) {
   usePluginLanguage();
   const scope = useRequestScope([workspaceId]);
   const [session] = React.useState(() => {
@@ -215,5 +216,15 @@ export function AuthoringPanel({ workspaceId, memory, authoring, pickAuthorDirec
         [msg('评测检查', 'Grading checks'), metadata.checks || undefined],
         [msg('评测主张', 'Grading claims'), metadata.claims || undefined],
       ].filter(([, value]) => value !== undefined).map(([name, value]) =>
-        h('div', { key: name }, h('dt', null, name), h('dd', null, value)))) : null));
+        h('div', { key: name }, h('dt', null, name), h('dd', null, value)))) : null,
+      h(UploadPanel, {
+        key: JSON.stringify([draft?.id, draft?.directory, draft?.name, result?.snapshotAt, accountVerified, uploadAccount]),
+        authoring, workspaceId, draft, ready: Boolean(result?.archive), archiveSha256: result?.archive?.sha256,
+        uploadAvailable: result?.uploadAvailable === true, accountVerified, accountIdentityMissing, warnings: report?.summary.warnings,
+        expirePreview: () => {
+          if (draft) draft.hasPreview = false;
+          setResult(null);
+          setError('prepare_again');
+        },
+      })));
 }
