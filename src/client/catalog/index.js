@@ -7,7 +7,7 @@ import { locales } from '../shared/locale.js';
 import { challengeLifecycleState } from '../../../lib/task/evidence.js';
 import { ChallengeDetailDrawer, DispatchChallengeButton } from './detail.js';
 import { challengeLifecycleNotice } from './lifecycle.js';
-import { challengeProgress, progressSummary, samePlatform } from './progress.js';
+import { challengeProgress, progressSummary, revisitFromProgress } from './progress.js';
 import { useChallengeDetailProgress } from './detail-progress.js';
 import { catalogCss } from './styles.js';
 
@@ -466,20 +466,13 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
   const candidates = savedOnly ? savedChallenges : loaded;
   const challenges = openOnly ? candidates.filter((item) => item.status === 'open' && challengeLifecycleState(item) === 'open') : candidates;
   const total = exactList?.total;
-  const tracked = new Set(taskSessions.flatMap((session) => {
-    const state = session.projectionValues?.playgroundTask;
-    return state?.task && (state.receipt?.attemptId || state.attemptIds?.length)
-      && samePlatform(state.task.baseUrl, webBase) ? [String(state.task.challengeId)] : [];
-  }));
-  // One snapshot per loaded catalog result, shared by its tracked cards.
-  const trackedIds = JSON.stringify(exactLoaded.map(({ id }) => String(id)).filter((id) => tracked.has(id)));
   const signedIn = account != null && account !== '';
   React.useEffect(() => {
     if (!signedIn) {
       setCatalogHistory(null);
       return;
     }
-    if (!active || !webBase || trackedIds === '[]') return;
+    if (!active || !webBase) return;
     const abort = new AbortController();
     const read = async () => {
       const result = await Promise.resolve().then(() => query({ action: 'my_attempts_summary' }, abort.signal)).catch(() => undefined);
@@ -487,7 +480,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
     };
     void read();
     return () => abort.abort();
-  }, [active, account, webBase, query, exactList, trackedIds]);
+  }, [active, account, webBase, query]);
   const detailProgress = useChallengeDetailProgress({ detail, active, account, webBase, query, controllerRows, taskSessions });
   const matchesAccount = (snapshot) => snapshot && snapshot.account === account && snapshot.webBase === webBase && snapshot.query === query;
   const historyById = matchesAccount(catalogHistory) ? catalogHistory.byId : undefined;
@@ -726,7 +719,11 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         }, challenges.map((item) => {
         const title = msg(item.titleZh || item.title, item.title || item.titleZh) || item.id;
         const id = String(item.id);
-        const progressLines = progressSummary(progressFor(item, tracked.has(id) ? historyById?.[id] : undefined), msg);
+        const history = historyById?.[id];
+        const progress = progressFor(item, history);
+        const progressLines = progressSummary(progress, msg);
+        const revisit = revisitFromProgress(progress, history, account, id);
+        const cardTarget = revisit ? { ...item, revisit } : item;
         const itemGroup = groupFor(item);
         const lifecycle = challengeLifecycleNotice(item, contestContext);
         const status = lifecycle && !lifecycle.keepOriginalBadge ? lifecycle.pillLabel : (item.status && (locales[currentLanguage()].states[item.status] || item.status));
@@ -734,7 +731,7 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
         const difficulty = Number.isFinite(item.difficulty) ? item.difficulty : undefined;
         const attempts = Number.isFinite(item.attempts) ? item.attempts : undefined;
         return h('article', { className: 'pg-card pg-challenge', key: item.id,
-          onClick: isPlaceholderData ? undefined : (event) => { if (!event.target.closest('button, a[href]') && !window.getSelection?.()?.toString()) openDetail(item); } },
+          onClick: isPlaceholderData ? undefined : (event) => { if (!event.target.closest('button, a[href]') && !window.getSelection?.()?.toString()) openDetail(cardTarget); } },
           h('div', { className: 'pg-head pg-challenge-head' },
             h('span', { className: 'pg-challenge-id' }, isPlaceholderData ? String(item.id) : (openWebButton(item.webUrl, title, { label: String(item.id) }) || item.id)),
             status ? h('span', { className: 'pg-badge', 'data-tone': badgeTone }, status) : null,
@@ -749,9 +746,9 @@ function CatalogPanel({ renderFactorySlot, query, handoff, onWebBase, requestTas
           progressLines.length ? h('div', { className: 'pg-challenge-progress-group' },
             progressLines.map(({ text, tone }) => h('p', { key: tone, className: 'pg-challenge-progress', 'data-tone': tone }, text))) : null,
           h('div', { className: 'pg-actions' },
-            h('button', { type: 'button', className: 'pg-button pg-challenge-detail', disabled: isPlaceholderData, tabIndex: isPlaceholderData ? -1 : undefined, 'aria-haspopup': 'dialog', 'aria-label': msg(`查看详情：${title}`, `View details: ${title}`), onClick: isPlaceholderData ? undefined : () => openDetail(item),
+            h('button', { type: 'button', className: 'pg-button pg-challenge-detail', disabled: isPlaceholderData, tabIndex: isPlaceholderData ? -1 : undefined, 'aria-haspopup': 'dialog', 'aria-label': msg(`查看详情：${title}`, `View details: ${title}`), onClick: isPlaceholderData ? undefined : () => openDetail(cardTarget),
               ref: (node) => { if (node) latest.details.set(String(item.id), node); else latest.details.delete(String(item.id)); } }, msg('查看详情', 'View details')),
-            !isPlaceholderData && handoff ? h(DispatchChallengeButton, { challenge: item, handoff: catalogHandoff }) : null));
+            !isPlaceholderData && handoff ? h(DispatchChallengeButton, { challenge: cardTarget, handoff: catalogHandoff }) : null));
       })),
       // aria-disabled, not disabled, while a read runs: a disabled button would drop keyboard focus. loadMore
       // itself ignores a press while any read is running.

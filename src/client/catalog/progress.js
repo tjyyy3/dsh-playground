@@ -30,6 +30,31 @@ function challengeProgress(challengeId, controllerRows = [], sessions = [], hist
   return { workspace, submissions, partial, score };
 }
 
+function revisitFromProgress(progress, history, account, challengeId) {
+  if (!progress) return undefined;
+  const localTaskCount = (progress.workspace?.controllers ?? 0) + (progress.workspace?.participation ?? 0);
+  const submissionCount = progress.submissions ?? 0;
+  if (submissionCount <= 0 && localTaskCount <= 0) return undefined;
+  let bestScore = progress.score;
+  let latestAttemptId;
+  const accountId = typeof account === 'string' || Number.isSafeInteger(account) ? String(account).trim() : '';
+  const items = history?.items;
+  if (submissionCount > 0 && accountId && challengeId != null && Array.isArray(items) && items.length
+    && !items.some((item) => String(item?.challengeId) !== String(challengeId) || String(item?.authorId ?? '') !== accountId)) {
+    for (const item of items) {
+      const value = item?.scoringState?.scoreIsFinal === true ? item.scoringState.displayScore : undefined;
+      if (Number.isFinite(value) && (!Number.isFinite(bestScore) || value > bestScore)) bestScore = value;
+    }
+    if (Number.isSafeInteger(items[0]?.id) && items[0].id > 0) latestAttemptId = items[0].id;
+  }
+  return {
+    ...(Number.isFinite(bestScore) && { bestScore }),
+    ...(submissionCount > 0 && { submissionCount }),
+    ...(latestAttemptId != null && { latestAttemptId }),
+    ...(localTaskCount > 0 && { localTaskCount }),
+  };
+}
+
 function progressSummary(progress, msg) {
   const { workspace, submissions, partial, score } = progress;
   const { controllers, running, unknown } = workspace;
@@ -50,4 +75,4 @@ function progressSummary(progress, msg) {
   return lines;
 }
 
-export { challengeProgress, progressSummary, samePlatform };
+export { challengeProgress, progressSummary, revisitFromProgress, samePlatform };

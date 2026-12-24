@@ -8,6 +8,7 @@ import { BookmarkButton } from '../shared/bookmarks.js';
 import { openWebButton, statusTone } from '../shared/display.js';
 import { challengeDetailCss } from './styles.js';
 import { challengeLifecycleNotice } from './lifecycle.js';
+import { revisitFromProgress } from './progress.js';
 import { publicDiscussUrl } from '../../../lib/links.js';
 import { detectStatementLimit } from '../../../lib/submission/policy.js';
 
@@ -279,7 +280,14 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
   };
   const shown = detail || challenge;
   const title = msg(shown.titleZh || shown.title, shown.title || shown.titleZh) || challengeId;
-  const target = { id: challengeId, title, ...(challenge.revisit && { revisit: challenge.revisit }) };
+  const derivedRevisit = revisitFromProgress(progress);
+  const revisit = challenge.revisit || derivedRevisit ? {
+    ...derivedRevisit,
+    ...challenge.revisit,
+    ...(derivedRevisit?.submissionCount != null ? { submissionCount: Math.max(derivedRevisit.submissionCount, challenge.revisit?.submissionCount ?? 0) } : {}),
+    ...(derivedRevisit?.latestAttemptId != null && !challenge.revisit?.latestAttemptId ? { latestAttemptId: derivedRevisit.latestAttemptId } : {}),
+  } : undefined;
+  const target = { id: challengeId, title, ...(revisit && { revisit }) };
   const dispatchButton = handoff && h(DispatchChallengeButton, { challenge: target, handoff, contentGated, beforeDispatch: dismiss, primary: true, allowDirect: true });
   const lifecycle = challengeLifecycleNotice(shown, { contestStatus, contestEndAt });
   const statusLabel = lifecycle && !lifecycle.keepOriginalBadge ? lifecycle.pillLabel : (shown.status && (locales[currentLanguage()].states[shown.status] || shown.status));
@@ -392,8 +400,8 @@ function ChallengeDetailDrawer({ challenge, query, renderFactorySlot, handoff, r
             const menuEntries = [
               ...(directHandoff ? [{
                 key: 'other-workspace',
-                title: challenge.revisit ? msg('在其他工作区预填…', 'Prefill in another workspace…') : msg('交给其他工作区主控…', 'Hand off to another workspace…'),
-                desc: challenge.revisit ? msg('选择主控并预填，不会自动发送', 'Choose a controller and prefill without sending') : msg('选择或新增其他工作区的主控', 'Choose or add another workspace controller'),
+                title: revisit ? msg('在其他工作区预填…', 'Prefill in another workspace…') : msg('交给其他工作区主控…', 'Hand off to another workspace…'),
+                desc: revisit ? msg('选择主控并预填，不会自动发送', 'Choose a controller and prefill without sending') : msg('选择或新增其他工作区的主控', 'Choose or add another workspace controller'),
                 disabled: taskStartDisabled || handoffBusy,
                 onSelect: () => {
                   if (taskStartDisabled || handoffBusy) return;
