@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   buttonLabeled,
   clientFixture,
+  findAll,
   localizedFixture,
   text,
   view,
@@ -288,6 +289,119 @@ test('the submission library registers the translator needed to render a receipt
   assert.equal(f.registrations.get('playground.library').definition.locale, 'playground');
 });
 
+test('[authoring-ai] starts from an empty tab, reopens without dispatch and routes bounded fixes to the same draft', async (t) => {
+  const calls = [], opened = [];
+  const findings = Array.from({ length: 23 }, (_, i) => ({
+    severity: 'warning', code: 'C'.repeat(70), path: 'tests/' + 'a'.repeat(250),
+    message: 'Bearer raw-credential\n' + '🧪'.repeat(250), fix: 'token: private-value',
+    contents: 'excluded', number: i,
+  }));
+  const f = await clientFixture(t, {
+    uiWorkspace: { openSession: (id) => opened.push(id), pickDirectory: async () => '/lab/tasks/example' },
+    connection: { rpc: { async call(_path, method, { args: { input } }) {
+      calls.push({ method, input });
+      return { ok: true, value: input.action === 'prepare'
+        ? { status: 'preflight_failed', preflight: { summary: { errors: 0, warnings: 23 }, findings } }
+        : { status: 'started', sessionId: 'author' } };
+    } } },
+  });
+  const main = f.registrations.get('main');
+  const actions = main.definition.inject();
+  Object.assign(actions.controllerSelection, { workspaceId: 'competition', sessionId: 'controller', view: 'author' });
+  const props = { ...actions, useControllerTarget: (select) => select(null),
+    useSessions: (select) => select({ ids: [], byId: {} }),
+    useWorkspaces: (select) => select({ phase: 'ready', items: [{ workspaceId: 'lab' }, { workspaceId: 'competition' }] }),
+    renderSlot: () => null };
+  const top = () => f.render(main.Component, props);
+  const panel = () => f.find(top(), (n) => n.type?.name === 'AuthoringPanel');
+  const render = () => f.render(panel().type, panel().props);
+  const click = (label) => buttonLabeled(f, render(), label).props.onClick();
+  assert.equal(buttonLabeled(f, render(), 'AI 辅助出题').props.disabled, true);
+  f.find(top(), (n) => n.type === 'select' && n.props['aria-label'] === '工作区').props.onChange({ target: { value: 'lab' } });
+  f.unmount(panel().type);
+  assert.equal(buttonLabeled(f, render(), 'AI 辅助出题').props.disabled, false);
+  assert.equal(f.find(render(), (n) => n.props?.role === 'dialog' || n.type === 'input'), undefined);
+  await click('AI 辅助出题');
+  const [draft] = actions.authoringMemory.workspaces.get('lab').items;
+  assert.equal(draft.authoringSessionId, 'author');
+  assert.equal(draft.directory, '');
+  assert.deepEqual(calls, [{ method: 'playgroundQueries/authoring', input: { action: 'start', workspaceId: 'lab', draftId: draft.id } }]);
+  assert.deepEqual(opened, ['author']);
+  assert.equal(actions.controllerSelection.sessionId, 'controller');
+  assert.equal(actions.controllerSelection.workspaceId, 'competition');
+  f.unmount(panel().type);
+  await click('打开出题对话');
+  assert.deepEqual(opened, ['author', 'author']);
+  assert.equal(calls.length, 1);
+  await click('选择题目目录');
+  const preflight = () => f.expand(render(), ['Preflight']);
+  assert.equal(buttonLabeled(f, preflight(), '让 AI 修复预检问题'), undefined);
+  await click('开始预检');
+  await buttonLabeled(f, preflight(), '让 AI 修复预检问题').props.onClick();
+  const fix = calls.at(-1).input;
+  assert.deepEqual(calls.map(({ input }) => input.action), ['start', 'prepare', 'fixPreflight']);
+  assert.equal(fix.sessionId, 'author');
+  assert.equal(fix.draftId, draft.id);
+  assert.equal(fix.taskDir, '/lab/tasks/example');
+  assert.equal(fix.truncated, true);
+  assert.equal(fix.findings.length, 20);
+  for (const item of fix.findings) {
+    assert.deepEqual(Object.keys(item).sort(), ['code', 'fix', 'message', 'path', 'severity']);
+    assert.ok(item.code.length <= 64 && item.path.length <= 240 && item.message.length <= 240 && item.fix.length <= 240);
+    assert.ok(item.message.isWellFormed());
+    assert.doesNotMatch(JSON.stringify(item), /raw-credential|private-value|excluded/);
+  }
+  assert.deepEqual(opened, ['author', 'author', 'author']);
+});
+
+test('[authoring-ai] starter chips only append editable text to a retained blank authoring chat', async (t) => {
+  const sessionId = 'author';
+  const binding = { sessionId, ctx: {} };
+  let current = binding, draft = 'My draft', focused = 0;
+  const requests = [];
+  const f = await clientFixture(t, {
+    sessions: { binding: () => current, list: { getSnapshot: () => ({ byId: { author: { retainedBy: { mainView: 1 } } } }) } },
+    get: () => ({ input: {
+      requestDraftInitialization(target, options) {
+        requests.push({ target, ...options });
+        draft += '\n' + options.prompt;
+        return 'applied';
+      },
+      for: () => ({ focus() { focused++; } }),
+    } }),
+  });
+  const slot = f.registrations.get('playground.authoring.starters');
+  assert.equal(slot.definition.name, 'conversation.input.dock');
+  const injected = slot.definition.inject(sessionId);
+  const marker = { sessionId, workspaceId: 'lab', draftId: crypto.randomUUID() };
+  const render = (values, session = { blank: true }) => f.render(slot.Component,
+    { ...injected, sessionId, session, useProjection: (key) => values[key] });
+  const author = { playgroundAuthoring: marker };
+  for (const values of [{}, { playgroundAuthoring: { ...marker, sessionId: 'other' } },
+    { ...author, playgroundController: {} }, { ...author, playgroundTask: { task: {} } }]) {
+    assert.equal(render(values), null);
+  }
+  assert.equal(render(author, { blank: false }), null);
+  assert.equal(render(author, { blank: true, running: true }), null);
+  assert.equal(render(author, { blank: true, promptAttempted: true }), null);
+  const chips = findAll(render(author), (n) => n.type === 'button');
+  assert.deepEqual(chips.map(text), ['基于一篇论文出题', '把现有实验/代码改成评测题', '从想法直接设计新题']);
+  assert.deepEqual(requests, []);
+  for (const chip of chips) chip.props.onClick();
+  assert.equal(requests.length, 3);
+  assert.equal(focused, 3);
+  assert.equal(draft, ['My draft', ...requests.map(({ prompt }) => prompt)].join('\n'));
+  for (const { target, prompt, whenDraftExists } of requests) {
+    assert.equal(target, binding);
+    assert.equal(whenDraftExists, 'append');
+    assert.match(prompt, /Harbor/);
+  }
+  current = { ...binding };
+  chips[0].props.onClick();
+  assert.equal(requests.length, 3);
+  assert.match(text(render(author)), /暂时无法预填/);
+});
+
 test('[authoring-local] renders the selected draft, CLI findings and trusted preview', async (t) => {
   const expected = { workspaceId: 'work', taskDir: '/workspace/task' };
   const facts = { status: 'ready', source: expected.taskDir, snapshotAt: '2026-11-29T01:00:00Z',
@@ -368,8 +482,8 @@ test('[authoring-local] ignores stale results after restart, workspace switch or
   assert.doesNotMatch(text(render()), /Exited draft/);
 });
 
-async function authoringReviewFixture(t, { authoring, pickAuthorDirectory }) {
-  const f = await clientFixture(t);
+async function authoringReviewFixture(t, { authoring, pickAuthorDirectory, openSession }) {
+  const f = await clientFixture(t, { uiWorkspace: { openSession } });
   const main = f.registrations.get('main');
   const props = { ...main.definition.inject(), useControllerTarget: (select) => select(null),
     useSessions: (select) => select({ ids: [], byId: {} }),
@@ -407,6 +521,55 @@ const authoringReviewFailure = { status: 'preflight_failed', preflight: {
   summary: { errors: 1, warnings: 0 }, metadata: {},
   findings: [{ severity: 'error', code: 'MISSING', path: 'instruction.md', message: 'Missing instruction.', fix: 'Add a task instruction.' }],
 } };
+
+test('[authoring-ai] a first fix can create a chat and a late response cannot steal focus from a new draft', async (t) => {
+  const pending = Promise.withResolvers();
+  const fixes = [], opened = [];
+  const { click, report, f, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => '/lab/task',
+    openSession: (id) => opened.push(id),
+    authoring: async (input) => {
+      if (input.action === 'prepare') return authoringReviewFailure;
+      fixes.push(input);
+      return pending.promise;
+    },
+  });
+  await click('开始预检');
+  const fix = buttonLabeled(f, report(), '让 AI 修复预检问题').props.onClick;
+  const sending = fix();
+  await fix();
+  assert.equal(fixes.length, 1);
+  assert.equal(fixes[0].action, 'fixPreflight');
+  assert.ok(!Object.hasOwn(fixes[0], 'sessionId'));
+  click('新建出题任务');
+  pending.resolve({ status: 'started', sessionId: 'author' });
+  await sending;
+  assert.deepEqual(opened, []);
+  assert.equal(buttonLabeled(f, render(), '打开出题对话'), undefined);
+  click('task');
+  await click('打开出题对话');
+  assert.deepEqual(opened, ['author']);
+});
+
+test('[authoring-ai] an uncertain fix stays inspectable and switching directories keeps the previous chat on its draft', async (t) => {
+  const paths = ['/lab/one', '/lab/two'];
+  const opened = [];
+  const { click, report, f, render } = await authoringReviewFixture(t, {
+    pickAuthorDirectory: async () => paths.shift(), openSession: (id) => opened.push(id),
+    authoring: async ({ action }) => action === 'prepare' ? authoringReviewFailure
+      : { status: 'unavailable', error: 'prompt_unconfirmed', sessionId: 'check-me' },
+  });
+  await click('开始预检');
+  await buttonLabeled(f, report(), '让 AI 修复预检问题').props.onClick();
+  assert.match(text(render()), /无法确认修复请求/);
+  assert.deepEqual(opened, []);
+  await click('为新草稿选择目录');
+  assert.match(text(render()), /\/lab\/two/);
+  assert.equal(buttonLabeled(f, render(), '打开出题对话'), undefined);
+  click('one');
+  await click('打开出题对话');
+  assert.deepEqual(opened, ['check-me']);
+});
 
 test('[review-142] restores completed findings after leaving Author and clears them on a new run or directory', async (t) => {
   const paths = ['/workspace/task', '/workspace/other'];

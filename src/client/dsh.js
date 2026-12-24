@@ -7,6 +7,7 @@ import { createReleaseChecks } from './settings/release-checks.js';
 import { locales } from './shared/locale.js';
 import { ControllerPanel, ControllerSession, ControllerSessionContent, TRAJECTORY_VIEW_ID } from './controller/index.js';
 import { ControllerStarterDock, ControllerStarterPreview } from './controller/starters.js';
+import { AuthoringStarterDock } from './authoring/starters.js';
 import { PlaygroundWorkbench } from './workbench.js';
 import { TaskStartOverlay } from './tasks/start.js';
 import { PlaygroundToolCard } from './cards/tool.js';
@@ -50,6 +51,10 @@ const plugin = {
     const controllerSelection = { workspaceId: '', sessionId: '' };
     const controllerDrafts = new Map();
     const appliedStarters = new WeakMap();
+    function activeComposer(binding, sessionId) {
+      return binding && binding.sessionId === sessionId && ctx.sessions.binding(sessionId) === binding
+        && ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView > 0;
+    }
     ctx.effect(() => () => { for (const release of controllerDrafts.values()) release(); });
     function retainControllerDraft(sessionId) {
       if (!sessionId || controllerDrafts.has(sessionId) || !ctx.sessions?.retain) return;
@@ -248,9 +253,7 @@ const plugin = {
           return {
             hooks: { controllerTrajectory },
             initializeDraft(expectedId, prompt) {
-              if (!binding || binding.sessionId !== sessionId || expectedId !== sessionId
-                || controllerSelection.sessionId !== sessionId || ctx.sessions.binding(sessionId) !== binding
-                || !(ctx.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView > 0)) return 'stale';
+              if (expectedId !== sessionId || controllerSelection.sessionId !== sessionId || !activeComposer(binding, sessionId)) return 'stale';
               const input = ctx.get?.('conversation')?.input;
               if (typeof input?.requestDraftInitialization !== 'function') return 'blocked';
               try {
@@ -292,6 +295,25 @@ const plugin = {
     ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
       name: 'conversation.input.dock', id: 'playground.controller.starters',
     }, ControllerStarterDock));
+    ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+      name: 'conversation.input.dock', id: 'playground.authoring.starters',
+      inject: (sessionId) => {
+        const binding = ctx.sessions.binding?.(sessionId);
+        return {
+          initializeDraft(expectedId, prompt) {
+            if (expectedId !== sessionId || !activeComposer(binding, sessionId)) return 'stale';
+            const input = ctx.get?.('conversation')?.input;
+            try {
+              const result = input?.requestDraftInitialization?.(binding, { prompt, whenDraftExists: 'append' });
+              if (result === 'applied') {
+                try { input.for?.(binding.ctx)?.focus?.(); } catch { /* The draft was applied. */ }
+              }
+              return result;
+            } catch { return 'blocked'; }
+          },
+        };
+      },
+    }, AuthoringStarterDock));
     ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
       name: 'conversation.input.overlay', id: 'playground.controller.starter-preview',
     }, ControllerStarterPreview));

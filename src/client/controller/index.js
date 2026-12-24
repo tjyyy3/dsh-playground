@@ -1573,7 +1573,7 @@ function ControllerPanel(props) {
         onBrowseCatalog: browse } : { handoff, catalogDestination, controllerRows: progressRows }) })) : null),
       authoringView ? h(AuthoringPanel, { key: JSON.stringify([authorWorkspaceId, activeWorkspace?.path, Boolean(activeWorkspace), configuredBase]),
         workspaceId: activeWorkspace ? authorWorkspaceId : '', memory: props.authoringMemory,
-        authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory,
+        authoring: props.authoring, pickAuthorDirectory: props.pickAuthorDirectory, openTask,
         accountVerified: authStatus === 'authenticated' && Boolean(uploadAccount), uploadAccount,
         accountIdentityMissing: authStatus === 'authenticated' && !uploadAccount }) : null,
        showTaskPane || hasExternalCodexChats ? h(React.Fragment, null,

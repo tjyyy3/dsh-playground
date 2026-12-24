@@ -162,6 +162,11 @@ test('all localized slot and panel roots subscribe to language changes via usePl
       const slot = f.registrations.get('playground.controller.starters');
       return () => f.render(slot.Component, { sessionId: 's1', input: {} });
     }, '', ''],
+    ['AuthoringStarterDock (conversation.input.dock slot)', (f) => {
+      const slot = f.registrations.get('playground.authoring.starters');
+      return () => f.render(slot.Component, { sessionId: 'a1', session: { blank: true },
+        useProjection: (key) => key === 'playgroundAuthoring' ? { sessionId: 'a1' } : null });
+    }, '基于一篇论文出题', 'Author from a paper'],
     ['TaskStartOverlay (shell.overlay slot)', (f) => {
       const slot = f.registrations.get('playground.task-start');
       const actions = slot.definition.inject();
@@ -513,6 +518,22 @@ test('SettingsPage renders cleanly in English with only intentional language-pic
   }
 });
 
+test('AuthoringStarterDock has English labels, editable prompts and feedback without CJK leaks', async (t) => {
+  const f = await clientFixture(t, {}, englishBrowser());
+  const { Component } = f.registrations.get('playground.authoring.starters');
+  const prompts = [];
+  const render = () => f.render(Component, {
+    sessionId: 'author', session: { blank: true },
+    useProjection: (key) => key === 'playgroundAuthoring' ? { sessionId: 'author' } : null,
+    initializeDraft(_id, prompt) { prompts.push(prompt); return 'blocked'; },
+  });
+  const buttons = findAll(render(), (node) => node.type === 'button');
+  assert.deepEqual(buttons.map(text), ['Author from a paper', 'Turn code or experiment into a task', 'Design a new task from an idea']);
+  for (const button of buttons) button.props.onClick();
+  assert.deepEqual(prompts, buttons.map((button) => button.props['aria-description']));
+  assert.match(assertNoUnintendedCjk(render(), { label: 'AuthoringStarterDock' }), /composer is unavailable/);
+});
+
 test('AuthoringPanel renders cleanly in English with zero unintended CJK leaks', async (t) => {
   const facts = {
     status: 'ready',
@@ -526,8 +547,10 @@ test('AuthoringPanel renders cleanly in English with zero unintended CJK leaks',
     archive: { sizeBytes: 3132, sha256: 'a'.repeat(64), counts: { agent: 2, runtime: 1, hidden: 2, unknown: 0 } },
   };
   const f = await clientFixture(t, {
-    uiWorkspace: { pickDirectory: async () => '/workspace/task' },
-    connection: { rpc: { call: async () => ({ ok: true, value: facts }) } },
+    uiWorkspace: { pickDirectory: async () => '/workspace/task', openSession() {} },
+    connection: { rpc: { call: async (_path, _method, { args: { input } }) => ({ ok: true,
+      value: input.action === 'start' ? { status: 'started', sessionId: 'author' }
+        : input.action === 'fixPreflight' ? { status: 'unavailable', error: 'chat_mismatch' } : facts }) } },
   }, englishBrowser('en'));
 
   const main = f.registrations.get('main');
@@ -545,7 +568,9 @@ test('AuthoringPanel renders cleanly in English with zero unintended CJK leaks',
   const view = () => f.find(top(), (n) => n.type?.name === 'AuthoringPanel');
   const render = () => f.render(view().type, view().props);
 
-  buttonLabeled(f, render(), 'New authoring task').props.onClick();
+  const empty = assertNoUnintendedCjk(render(), { label: 'AuthoringPanel empty' });
+  assert.match(empty, /AI Author Task/);
+  await buttonLabeled(f, render(), 'AI Author Task').props.onClick();
   await buttonLabeled(f, render(), 'Choose task directory').props.onClick();
   await buttonLabeled(f, render(), 'Run preflight').props.onClick();
 
@@ -553,11 +578,14 @@ test('AuthoringPanel renders cleanly in English with zero unintended CJK leaks',
   const copy = assertNoUnintendedCjk(panelTree, { label: 'AuthoringPanel' });
   for (const phrase of [
     'Local preflight and package previews do not write to the platform.',
+    'Open authoring chat', 'Ask AI to fix findings',
     'Metadata', 'File preflight', 'Package preview', 'Warning',
     'Snapshot source', 'Agent-visible', 'Hidden grading', 'Package again', 'Fixture task',
   ]) {
     assert.ok(copy.includes(phrase), `missing AuthoringPanel phrase: ${phrase}`);
   }
+  await buttonLabeled(f, panelTree, 'Ask AI to fix findings').props.onClick();
+  assert.match(assertNoUnintendedCjk(render(), { label: 'AuthoringPanel error' }), /No fix request was sent/);
 });
 
 test('Authoring UploadPanel confirmation, retry notice, receipt, and errors render cleanly in English with zero CJK leaks', async (t) => {
