@@ -569,15 +569,19 @@ export function StarfieldView({
     if (!group || group.unlit) return { bestScore: undefined, sota: undefined, submissionCount: 0, attempts: [] };
     const attempts = attemptsByKey.get(group.key) ?? [];
     let bestScore;
+    let scoreMax;
     for (const item of attempts) {
-      const { finalScore } = attemptScore(item);
+      const { finalScore, scoring } = attemptScore(item);
       if (Number.isFinite(finalScore) && (bestScore === undefined || finalScore > bestScore)) {
         bestScore = finalScore;
+      }
+      if (scoreMax === undefined && Number.isFinite(scoring.scoreMax) && scoring.scoreMax > 0) {
+        scoreMax = scoring.scoreMax;
       }
     }
     const rawSota = sotaByKey.get(group.key)?.score;
     const sota = Number.isFinite(rawSota) ? rawSota : undefined;
-    return { bestScore, sota, submissionCount: pillSubmissionsOf(group), attempts };
+    return { bestScore, sota, scoreMax, submissionCount: pillSubmissionsOf(group), attempts };
   }, [attemptsByKey, sotaByKey, pillSubmissionsOf]);
 
   const measurePill = (nb) => {
