@@ -4,8 +4,8 @@ import { h } from '../shared/react.js';
 import { msg, usePluginLanguage } from '../shared/preferences.js';
 import { displayAttemptTime } from '../tasks/attempts.js';
 import { sortSubmissionRows, submissionStatus } from '../tasks/submit-evidence.js';
-import { computeProgressFrontier } from './progress-frontier.js';
-import { challengeDisplayTitle, formatScore as formatNum, nebulaDisplayName as nebulaName } from './format.js';
+import { attemptTimestampMs, computeProgressFrontier } from './progress-frontier.js';
+import { challengeDisplayTitle, formatScore as formatNum, nebulaDisplayName as nebulaName, starSearchText } from './format.js';
 import { clamp } from './layout.js';
 
 function statusDotTone(tone) {
@@ -72,6 +72,16 @@ export function OfficialProgressChart({ attempts, sota, scoreMax }) {
         }, pt.date) : null))));
 }
 
+function sortValue({ attempts, bestScore, sota, submissionCount }, mode) {
+  if (mode === 'recent') {
+    return attempts.reduce((latest, item) => Math.max(latest, attemptTimestampMs(item) ?? -Infinity), -Infinity);
+  }
+  if (mode === 'subs-desc') return submissionCount;
+  if (!Number.isFinite(bestScore)) return -Infinity;
+  if (mode === 'gap-desc') return Number.isFinite(sota) ? sota - bestScore : -Infinity;
+  return mode === 'score-asc' ? -bestScore : bestScore;
+}
+
 export function StarfieldInspectorRail({
   layout,
   mode,
@@ -88,9 +98,10 @@ export function StarfieldInspectorRail({
   onBrowseCatalog,
   showUnlit,
 }) {
-  usePluginLanguage();
+  const language = usePluginLanguage();
   const [searchQuery, setSearchQuery] = React.useState('');
   const [periodFilter, setPeriodFilter] = React.useState('all');
+  const [sortMode, setSortMode] = React.useState('recent');
   const [showAllAttempts, setShowAllAttempts] = React.useState(false);
 
   React.useEffect(() => {
@@ -107,6 +118,18 @@ export function StarfieldInspectorRail({
   const activeNebula = selectedNebulaId ? nebulae.find((nb) => nb.id === selectedNebulaId) : null;
   const focusedStar = focusedStarKey ? stars.find((s) => s.key === focusedStarKey) : null;
   const nebulaById = new Map(nebulae.map((nb) => [nb.id, nb]));
+  const scopedStars = activeNebula ? activeNebula.members : stars;
+  const litStars = React.useMemo(() => scopedStars.filter((star) => !star.group.unlit).map((star) => {
+    const metrics = metricsOf(star.group);
+    return { star, metrics, title: challengeDisplayTitle(star.group.challenge), value: sortValue(metrics, sortMode) };
+  }).sort((a, b) => {
+    if (a.value !== b.value) return b.value - a.value;
+    if (sortMode === 'recent') {
+      const fallback = b.metrics.submissionCount - a.metrics.submissionCount || a.title.localeCompare(b.title, language);
+      if (fallback) return fallback;
+    }
+    return a.star.group.challenge.id.localeCompare(b.star.group.challenge.id) || a.star.key.localeCompare(b.star.key);
+  }), [scopedStars, metricsOf, sortMode, language]);
 
   // Mode C: Selected Unlit Dim Star
   if (mode === 'unlit' && focusedStar?.group?.unlit) {
@@ -115,7 +138,8 @@ export function StarfieldInspectorRail({
     return h('div', { className: 'pg-starfield-rail-body', 'data-rail-mode': 'unlit' },
       h('div', { className: 'pg-sf-rail-header' },
         h('h3', { className: 'pg-sf-rail-title' }, h('span', null, msg('未做赛题', 'Unlit challenge'))),
-        h('button', { type: 'button', className: 'pg-sf-back', 'data-action': 'rail-back', onClick: onResetScope }, msg('返回总览', 'Back'))),
+        h('button', { type: 'button', className: 'pg-sf-back', 'data-action': 'rail-back', onClick: onResetScope },
+          activeNebula ? msg('返回赛事', 'Back to contest') : msg('返回总览', 'Back'))),
       h('div', { className: 'pg-sf-detail-card' },
         h('div', { className: 'pg-sf-detail-head' },
           h('h4', { className: 'pg-sf-detail-title' }, challengeDisplayTitle(ch)),
@@ -131,14 +155,14 @@ export function StarfieldInspectorRail({
   }
 
   // Mode B: Selected Lit Challenge Star
-  if (mode === 'challenge' && focusedStar && !focusedStar.group?.unlit) {
+  if (mode === 'star' && focusedStar && !focusedStar.group?.unlit) {
     const ch = focusedStar.group.challenge;
     const metrics = metricsOf(focusedStar.group);
     const series = focusedStar.nebulae.map((id) => nebulaById.get(id)).filter(Boolean);
     const hasSota = Number.isFinite(metrics.bestScore) && Number.isFinite(metrics.sota) && metrics.sota > 0;
     const gap = hasSota ? metrics.sota - metrics.bestScore : null;
     const localTaskCount = focusedStar.group.rows?.length ?? 0;
-    return h('div', { className: 'pg-starfield-rail-body', 'data-rail-mode': 'challenge' },
+    return h('div', { className: 'pg-starfield-rail-body', 'data-rail-mode': 'star' },
       h('div', { className: 'pg-sf-rail-header' },
         h('h3', { className: 'pg-sf-rail-title' },
           h('span', { className: 'pg-sf-dot', 'data-tone': focusedStar.status }),
@@ -221,30 +245,20 @@ export function StarfieldInspectorRail({
   }
 
   // Mode A: Overview or Selected Competition Nebula
-  const scopedStars = activeNebula ? activeNebula.members : stars;
-  const litStars = scopedStars.filter((s) => !s.group?.unlit);
   const unlitStars = showUnlit ? scopedStars.filter((s) => s.group?.unlit) : [];
-  const totalSubs = litStars.reduce((sum, s) => sum + (metricsOf(s.group).submissionCount || 0), 0);
+  const totalSubs = litStars.reduce((sum, { metrics }) => sum + metrics.submissionCount, 0);
   const totalPool = activeNebula
     ? Math.max(activeNebula.total || 0, litStars.length)
     : nebulae.reduce((sum, nb) => sum + (nb.total || nb.litCount || 0), 0);
-  const showSearch = litStars.length >= 10;
+  const showSearch = litStars.length >= 5;
   const subClusterChoices = activeNebula?.subClusters?.length > 1
     ? activeNebula.subClusters
     : nebulae.flatMap((nb) => nb.subClusters ?? []);
+  const showPeriods = showSearch && subClusterChoices.length > 1;
   const needle = searchQuery.trim().toLowerCase();
-  const filteredLit = litStars.filter((star) => {
-    if (periodFilter !== 'all' && star.subClusterKey !== periodFilter) return false;
-    if (!needle) return true;
-    const ch = star.group.challenge;
-    const hay = [
-      ch?.title, ch?.titleZh, ch?.id, ch?.discipline,
-      ...(Array.isArray(ch?.tags) ? ch.tags : []),
-      ...(star.subClusterLabelPair ?? []),
-      ...(star.trackLabelPair ?? []),
-    ].filter(Boolean).join(' ').toLowerCase();
-    return hay.includes(needle);
-  });
+  const filteredLit = showSearch ? litStars.filter(({ star }) =>
+    (!showPeriods || periodFilter === 'all' || star.subClusterKey === periodFilter)
+    && (!needle || starSearchText(star).includes(needle))) : litStars;
 
   const heading = activeNebula ? nebulaName(activeNebula) : msg('全部参赛星域', 'All starfield contests');
   const suppressedUnlit = activeNebula ? activeNebula.suppressedUnlit : nebulae.some((nb) => nb.suppressedUnlit);
@@ -263,27 +277,37 @@ export function StarfieldInspectorRail({
       h('div', { className: 'pg-sf-metric-box' },
         h('div', { className: 'pg-sf-metric-val' }, String(totalSubs)),
         h('div', { className: 'pg-sf-metric-lbl' }, msg('累计提交', 'Submissions')))),
-    showSearch ? h('div', { className: 'pg-sf-search-bar' },
-      h('input', {
+    litStars.length >= 2 ? h('div', { className: 'pg-sf-search-bar' },
+      showSearch ? h('input', {
         type: 'search',
         className: 'pg-sf-search-input',
         value: searchQuery,
         placeholder: msg(`搜索 ${litStars.length} 道已点亮赛题…`, `Search ${litStars.length} lit challenges…`),
         'aria-label': msg('搜索已点亮赛题', 'Search lit challenges'),
         onChange: (event) => setSearchQuery(event.target.value),
-      }),
-      subClusterChoices.length > 1 ? h('select', {
+      }) : null,
+      showPeriods ? h('select', {
         className: 'pg-sf-period-select',
         value: periodFilter,
         'aria-label': msg('按分期筛选', 'Filter by period'),
         onChange: (event) => setPeriodFilter(event.target.value),
       },
       h('option', { value: 'all' }, msg('全部分期', 'All periods')),
-      subClusterChoices.map((sc) => h('option', { key: sc.id, value: sc.id }, msg(...sc.labelPair)))) : null) : null,
+      subClusterChoices.map((sc) => h('option', { key: sc.id, value: sc.id }, msg(...sc.labelPair)))) : null,
+      h('select', {
+        className: 'pg-sf-sort-select',
+        value: sortMode,
+        'aria-label': msg('赛题排序', 'Sort challenges'),
+        onChange: (event) => setSortMode(event.target.value),
+      },
+      h('option', { value: 'recent' }, msg('最近提交', 'Recent')),
+      h('option', { value: 'score-desc' }, msg('得分高→低', 'Score: high to low')),
+      h('option', { value: 'score-asc' }, msg('得分低→高', 'Score: low to high')),
+      h('option', { value: 'gap-desc' }, msg('提分空间', 'SOTA gap')),
+      h('option', { value: 'subs-desc' }, msg('提交最多', 'Most submissions')))) : null,
     h('div', { className: 'pg-sf-list' },
-      filteredLit.map((star) => {
+      filteredLit.map(({ star, metrics: m, title }) => {
         const ch = star.group.challenge;
-        const m = metricsOf(star.group);
         const hasRatio = Number.isFinite(m.bestScore) && Number.isFinite(m.sota) && m.sota > 0;
         const pct = hasRatio ? clamp((m.bestScore / m.sota) * 100, 0, 100) : 0;
         const localCount = star.group.rows?.length ?? 0;
@@ -298,7 +322,7 @@ export function StarfieldInspectorRail({
         h('span', { className: 'pg-sf-row-main' },
           h('span', { className: 'pg-sf-row-title' },
             h('span', { className: 'pg-sf-dot', 'data-tone': star.status }),
-            h('span', { title: challengeDisplayTitle(ch) }, challengeDisplayTitle(ch)),
+            h('span', { title }, title),
             star.nebulae.length > 1 ? h('span', { className: 'pg-sf-overlap-tag' }, msg('∩ 跨赛', '∩ Multi')) : null),
           h('span', { className: 'pg-sf-row-sub' },
             [

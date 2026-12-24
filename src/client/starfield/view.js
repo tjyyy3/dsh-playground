@@ -25,7 +25,9 @@ import {
   shortChallengeTitle,
   smoothstep,
 } from './layout.js';
-import { challengeDisplayTitle, formatScore, nebulaDisplayName } from './format.js';
+import { periodLabelPair } from './constellation.js';
+import { builtInPeriodsForCompetition } from './domains.js';
+import { challengeDisplayTitle, formatScore, nebulaDisplayName, starSearchText } from './format.js';
 import { StarfieldInspectorRail } from './rail.js';
 import { starfieldCss } from './styles.js';
 
@@ -236,6 +238,106 @@ const BG_DUST = Array.from({ length: 78 }, (_, index) => ({
   r: index % 9 === 0 ? 1.35 : index % 3 === 0 ? 0.9 : 0.6,
   delay: `${((index % 11) * 0.32).toFixed(2)}s`,
 }));
+
+function buildSearchIndex(layout, catalogs) {
+  const byId = new Map(layout.nebulae.map((nb) => [nb.id, nb]));
+  return layout.stars.map((star) => {
+    const { id } = star.group.challenge;
+    const series = star.nebulae.map((key) => byId.get(key));
+    // Sparse nebulae have no subclusters, and account evidence lacks catalog tags.
+    const periods = series.flatMap((nb) => {
+      const items = nb.membership?.periods?.length ? nb.membership.periods : builtInPeriodsForCompetition(nb.id);
+      return items.filter((p) => p.challengeIds?.includes(id) || p.groups?.some((g) => g.challengeIds?.includes(id)));
+    });
+    const preview = series.flatMap((nb) => catalogs?.get(nb.id)?.items ?? []).find((item) => item.id === id);
+    const text = starSearchText(star, [
+      preview?.title, preview?.titleZh, preview?.discipline, ...(preview?.tags ?? []),
+      ...series.flatMap((nb) => [nb.id, nb.nameZh, nb.nameEn, ...(nb.labelPair ?? [])]),
+      ...periods.flatMap((p) => [p.slug, ...periodLabelPair(p)]),
+    ]);
+    const period = periods.length ? periodLabelPair(periods.at(-1)) : star.subClusterLabelPair;
+    const context = [series.map(nebulaDisplayName).join(' ∩ '), period && msg(...period)].filter(Boolean).join(' · ');
+    return { star, text, context };
+  }).sort((a, b) => Number(Boolean(a.star.group.unlit)) - Number(Boolean(b.star.group.unlit)));
+}
+
+function StarfieldQuickSearch({ layout, catalogs, metricsOf, onSelect }) {
+  const language = usePluginLanguage();
+  const listId = React.useId();
+  const inputRef = React.useRef(null);
+  const optionRef = React.useRef(null);
+  const [query, setQuery] = React.useState('');
+  const [open, setOpen] = React.useState(false);
+  const [cursor, setCursor] = React.useState(0);
+  const needle = query.trim().toLowerCase();
+  const index = React.useMemo(() => buildSearchIndex(layout, catalogs), [layout, catalogs, language]);
+  const matches = React.useMemo(() => needle ? index.filter((entry) => entry.text.includes(needle)).slice(0, 8) : [], [needle, index]);
+  const expanded = open && Boolean(needle);
+  const active = Math.min(cursor, matches.length - 1);
+  React.useLayoutEffect(() => {
+    if (expanded) optionRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [expanded, active, needle]);
+
+  const changeQuery = (value) => {
+    setQuery(value);
+    setOpen(Boolean(value.trim()));
+    setCursor(0);
+  };
+  const pick = (star) => {
+    setOpen(false);
+    onSelect(star);
+  };
+  const onKeyDown = (event) => {
+    if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape' && query) {
+      changeQuery('');
+    } else if (event.key === 'Enter' && expanded && active >= 0) {
+      pick(matches[active].star);
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && matches.length) {
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      setCursor(expanded ? (active + delta + matches.length) % matches.length : delta > 0 ? 0 : matches.length - 1);
+      setOpen(true);
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  return h('div', { className: 'pg-star-search' },
+    h('div', { className: 'pg-star-search-field' },
+      h('input', {
+        ref: inputRef, type: 'search', role: 'combobox', autoComplete: 'off', value: query,
+        placeholder: msg('搜索并定位赛题…', 'Find a challenge…'),
+        'aria-label': msg('搜索并定位赛题', 'Find a challenge'),
+        'aria-autocomplete': 'list', 'aria-expanded': expanded,
+        'aria-controls': expanded ? listId : undefined,
+        'aria-activedescendant': expanded && active >= 0 ? `${listId}-${active}` : undefined,
+        onChange: (event) => changeQuery(event.target.value),
+        onClick: () => setOpen(true),
+        onFocus: () => setOpen(true),
+        onBlur: () => setOpen(false),
+        onKeyDown,
+      }),
+      query ? h('button', {
+        type: 'button', 'aria-label': msg('清空搜索', 'Clear search'),
+        onClick: () => { changeQuery(''); inputRef.current?.focus(); },
+      }, '×') : null),
+    expanded ? h('div', { id: listId, role: 'listbox', className: 'pg-star-search-results', 'aria-label': msg('匹配的赛题', 'Matching challenges') },
+      matches.map(({ star, context }, i) => {
+        const { bestScore, sota } = metricsOf(star.group);
+        const title = challengeDisplayTitle(star.group.challenge);
+        return h('div', {
+          key: star.key, id: `${listId}-${i}`, role: 'option', 'aria-selected': i === active,
+          ref: i === active ? optionRef : null,
+          onMouseDown: (event) => event.preventDefault(),
+          onClick: () => pick(star),
+        },
+        h('span', { className: 'pg-star-search-title', title }, title),
+        h('span', { className: 'pg-star-search-context', title: context }, context),
+        h('span', { className: 'pg-star-search-score', 'data-unlit': star.group.unlit || undefined },
+          star.group.unlit ? msg('未做', 'Unlit') : `${formatScore(bestScore)} / ${formatScore(sota)}`));
+      }),
+      !matches.length ? h('div', { role: 'status' }, msg('没有匹配的赛题。', 'No matching challenges.')) : null) : null);
+}
 
 export function StarfieldView({
   active = true,
@@ -823,8 +925,8 @@ export function StarfieldView({
     ?? layout.nebulae.find((nb) => nb.highDensity)
     ?? null;
   const activeContextNebula = (selectedNebula ? nebulaById.get(selectedNebula) : null)
-    ?? primaryDenseNebula
     ?? (focusedStar?.nebulae?.[0] ? nebulaById.get(focusedStar.nebulae[0]) : null)
+    ?? primaryDenseNebula
     ?? layout.nebulae[0]
     ?? null;
   const activeSubCluster = primaryDenseNebula?.subClusters?.find((sc) => sc.id === activeSubClusterId)
@@ -869,10 +971,12 @@ export function StarfieldView({
   const selectStar = (star, { zoom = false } = {}) => {
     if (!star) return;
     setFocusedKey(star.key);
-    if (star.subClusterKey) setActiveSubClusterId(star.subClusterKey);
-    setRailMode(star.group?.unlit ? 'unlit' : 'challenge');
+    if (selectedNebula && !star.nebulae.includes(selectedNebula)) setSelectedNebula(null);
+    setActiveSubClusterId(star.subClusterKey ?? null);
+    setRailMode(star.group.unlit ? 'unlit' : 'star');
     if (zoom) animateCamera(star.x, star.y, Math.max(cameraRef.current.zoom, 1.48), 420);
   };
+  const flyToStar = (star) => selectStar(star, { zoom: true });
 
   const toggleNebula = (nebulaId) => {
     setActiveSubClusterId(null);
@@ -1031,6 +1135,7 @@ export function StarfieldView({
 
       initializing ? h('div', { className: 'pg-starfield-loading', 'data-starfield-loading': 'true' },
         h('strong', null, msg('正在整理星海…', 'Gathering your starfield…'))) : entries.length ? h('div', { className: 'pg-starfield-stage', 'data-starfield': 'true', 'data-semantic-level': semLevel },
+        h(StarfieldQuickSearch, { key: `${authScope}:${scopeMode}`, layout, catalogs: competitionCatalogs, metricsOf, onSelect: flyToStar }),
         h('svg', {
           ref: svgRef,
           className: 'pg-star-svg',
@@ -1197,6 +1302,7 @@ export function StarfieldView({
               return h('g', {
                 key: star.key, transform: `translate(${star.x} ${star.y})`, className: 'pg-atlas-dim',
                 'data-unlit': star.group.challenge.id, 'data-star': star.key, 'data-challenge-key': star.key,
+                'data-focused': isFocused ? 'true' : undefined,
                 role: 'button', tabIndex: 0, 'aria-label': title, 'aria-pressed': isFocused, opacity: finalOp,
                 onMouseEnter: () => setHoveredStarKey(star.key),
                 onMouseLeave: () => setHoveredStarKey((prev) => (prev === star.key ? null : prev)),
@@ -1237,7 +1343,7 @@ export function StarfieldView({
               key: star.key, className: 'pg-star-group', 'data-star': star.key, 'data-challenge-key': star.key,
               'data-challenge-id': star.group.challenge.id, 'data-status': star.status,
               'data-overlap': isOverlap ? 'true' : undefined, 'data-focused': isFocused ? 'true' : undefined,
-              role: 'button', tabIndex: 0, 'aria-pressed': isFocused && railMode === 'challenge',
+              role: 'button', tabIndex: 0, 'aria-pressed': isFocused && railMode === 'star',
               'aria-label': `${fullTitle} · ${scoreSub}`, style: { opacity: finalOp.toFixed(2) },
               onMouseEnter: () => setHoveredStarKey(star.key),
               onMouseLeave: () => setHoveredStarKey((prev) => (prev === star.key ? null : prev)),
@@ -1272,7 +1378,7 @@ export function StarfieldView({
               h('path', { transform: `translate(${star.x} ${star.y})`, fill: toneColor,
                 d: `M0 -${coreH} Q${coreQ} -${coreQ} ${coreW} 0 Q${coreQ} ${coreQ} 0 ${coreH} Q-${coreQ} ${coreQ} -${coreW} 0 Q-${coreQ} -${coreQ} 0 -${coreH}` }),
               isOverlap && ringAlpha > 0.04 ? h('circle', { cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: isActive ? 15.5 : 13, fill: 'none', stroke: 'var(--pg-star-text)', strokeOpacity: (0.34 * ringAlpha).toFixed(2), strokeWidth: 0.9 }) : null,
-              h('circle', { 'data-sel-ring': star.key, cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: 18.5, fill: 'none', stroke: toneColor, strokeWidth: 1.6, className: 'pg-star-fade', style: { opacity: isFocused && railMode === 'challenge' && ringAlpha > 0.4 ? 1 : 0 } })),
+              h('circle', { 'data-sel-ring': star.key, cx: star.x.toFixed(1), cy: star.y.toFixed(1), r: 18.5, fill: 'none', stroke: toneColor, strokeWidth: 1.6, className: 'pg-star-fade', style: { opacity: isFocused && railMode === 'star' && ringAlpha > 0.4 ? 1 : 0 } })),
             labelPlacement ? h('text', {
               x: labelPlacement.x.toFixed(1), y: labelPlacement.y.toFixed(1), textAnchor: 'middle',
               fontSize: labelPlacement.fontSize, fontWeight: 700, className: 'pg-star-label pg-star-fade',
@@ -1280,7 +1386,7 @@ export function StarfieldView({
             }, labelPlacement.text) : null,
             h('text', {
               x: star.x.toFixed(1), y: subY.toFixed(1), textAnchor: 'middle', fill: 'var(--pg-star-muted)', fontSize: 9.5,
-              className: 'pg-star-sub pg-star-fade', style: { opacity: (ringAlpha > 0.6 && ((activeNebulaId && inComp) || (isFocused && railMode === 'challenge'))) ? 0.92 : 0 },
+              className: 'pg-star-sub pg-star-fade', style: { opacity: (ringAlpha > 0.6 && ((activeNebulaId && inComp) || (isFocused && railMode === 'star'))) ? 0.92 : 0 },
             }, scoreSub));
           }))),
         hoveredStar ? h('div', { className: 'pg-star-hover-pill', role: 'status' },
@@ -1347,10 +1453,10 @@ export function StarfieldView({
         focusedStarKey: focusedKey,
         metricsOf,
         showUnlit,
-        onSelectChallenge: (star) => selectStar(star, { zoom: true }),
+        onSelectChallenge: flyToStar,
         onSelectNebula: (id) => { setSelectedNebula(id); setRailMode('nebula'); },
         onResetScope: () => {
-          if (railMode === 'challenge' && selectedNebula) {
+          if ((railMode === 'star' || railMode === 'unlit') && selectedNebula) {
             setFocusedKey(null);
             setRailMode('nebula');
           } else {

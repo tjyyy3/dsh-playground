@@ -12,6 +12,7 @@ import {
   localizedFixture,
   releaseReply,
   settle,
+  starfieldFixture,
   text,
   withReceipt,
 } from './harness.mjs';
@@ -469,6 +470,37 @@ test('CatalogPanel and ChallengeDetailDrawer render cleanly in English with zero
   const directCopy = assertNoUnintendedCjk(directTree, { label: 'ChallengeDetailDrawer (direct handoff)' });
   for (const phrase of ['Hand off to DSH-Test controller #2', 'Hand off to another workspace…', 'Choose or add another workspace controller', 'New standalone chat']) {
     assert.ok(directCopy.includes(phrase), `missing direct ChallengeDetailDrawer phrase: ${phrase}`);
+  }
+});
+
+test('Starfield search suggestions, detail views and rail sorting render in English with zero CJK leaks', async (t) => {
+  const f = await starfieldFixture(t, {
+    browser: englishBrowser(),
+    attempts: [
+      { id: 1, challengeId: 'lit', challengeTitle: 'Spectra', challengeTitleZh: '光谱', score: 0, scoringState: { scoreIsFinal: true } },
+      { id: 2, challengeId: 'local', challengeTitle: 'Forecast', challengeTitleZh: '预测' },
+    ],
+    periods: [{ slug: '2026-12', labelZh: '2026-12期', challengeIds: ['lit', 'local', 'new'] }],
+    catalog: [{ id: 'new', title: 'Structure', titleZh: '结构' }],
+    sota: { lit: 90 },
+  });
+  let tree = f.renderStarfield();
+  const search = (value) => {
+    f.find(tree, (n) => n.props?.role === 'combobox').props.onChange({ target: { value } });
+    tree = f.renderStarfield();
+    return assertNoUnintendedCjk(tree, { label: 'Starfield search' });
+  };
+  const labels = search('玻尔');
+  for (const label of ['Find a challenge', 'Clear search', 'Matching challenges', 'Spectra', '0 / 90', 'Structure', 'Unlit',
+    'Sort challenges', 'Recent', 'Score: high to low', 'Score: low to high', 'SOTA gap', 'Most submissions']) {
+    assert.ok(labels.includes(label), label);
+  }
+  assert.match(search('no match'), /No matching challenges/);
+  for (const [query, heading] of [['光谱', 'Challenge details'], ['结构', 'Unlit challenge']]) {
+    search(query);
+    f.find(tree, (n) => n.props?.role === 'option').props.onClick();
+    tree = f.renderStarfield();
+    assert.ok(assertNoUnintendedCjk(tree, { label: heading }).includes(heading));
   }
 });
 
